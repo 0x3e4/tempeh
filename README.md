@@ -1,24 +1,248 @@
+<p align="center"><img width="120" src="./docs/logo.svg" alt="tempeh logo" /></p>
+
 # tempeh
 
-tempeh is an inline bot-management and request-filtering proxy. It sits in
-front of your reverse proxy (nginx, Caddy, Traefik, …) and decides for every
-request whether to **allow**, **slow down (tarpit)** or **block** it, and it
-records why.
+> A self-hosted request firewall that knows who it is talking to. tempeh sits in front of your reverse proxy, recognises clients by their TLS fingerprint, behaviour and reputation, scores every request with CEL policies and Sigma rules, and drops repeat offenders in the Linux kernel.
 
-It does not just compare each request against a list of signatures. It:
+For every request tempeh decides whether to **allow**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
-- **builds a client identity** from the TLS handshake (JA4 fingerprint),
-  the header set and the User-Agent, and checks that they agree. A Python
-  script with a copied Chrome User-Agent still has Python's TLS handshake.
-- **tracks behaviour over time**: request rate, 404s, distinct paths and a
-  reputation score that decays.
-- **adds up risk** from many signals into one score, instead of stopping at
-  the first match. Every decision keeps a trace (`tempeh ctl why <id>`).
-- **runs community detections**: [Sigma](https://sigmahq.io) rules for web
-  servers are compiled and evaluated inline.
-- **lets you test rules safely**: new rules can run in *shadow mode* (record
-  what they would do), and `tempeh simulate` replays recorded traffic
-  against changed rules before you enable them.
+[![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
+![Status](https://img.shields.io/badge/status-beta-orange)
+![Go](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)
+![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
+![Sigma](https://img.shields.io/badge/detections-Sigma-4B32C3)
+![JA4](https://img.shields.io/badge/fingerprint-JA4-2E7D32)
+![nftables](https://img.shields.io/badge/kernel-nftables-FCC624?logo=linux&logoColor=black)
+![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?logo=prometheus&logoColor=white)
+![Grafana](https://img.shields.io/badge/Grafana-F46800?logo=grafana&logoColor=white)
+![Apprise](https://img.shields.io/badge/alerts-Apprise-6E40C9)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+
+---
+
+<p align="center">
+  <img src="./docs/grafana-dashboard.png" alt="tempeh overview dashboard in Grafana: decisions, client categories, top rules, clients, paths and JA4 fingerprints" width="100%" />
+</p>
+
+---
+
+## Table of contents
+
+- [Tempeh's vision](#tempehs-vision)
+- [Highlights](#highlights)
+- [Architecture](#architecture)
+- [Quick start](#quick-start)
+- [How a decision is made](#how-a-decision-is-made)
+- [Policies (CEL)](#policies-cel)
+- [Sigma rules](#sigma-rules)
+- [Kernel blocking](#kernel-blocking)
+- [Alerts (Apprise)](#alerts-apprise)
+- [Reporting and Grafana](#reporting-and-grafana)
+- [CLI](#cli)
+- [Configuration](#configuration)
+- [Running it for real](#running-it-for-real)
+- [Project layout](#project-layout)
+- [Development](#development)
+- [Tech stack](#tech-stack)
+- [Licenses](#licenses)
+- [Support](#support)
+
+---
+
+## Tempeh's vision
+
+Classic WAFs are signature lists. A request comes in, is compared against
+patterns, and the first match wins. That worked when an attack was one bad
+request. The traffic that hurts today looks harmless one request at a time:
+credential stuffing over residential proxies, scrapers that rotate
+User-Agents, AI crawlers that ignore `robots.txt`, and scanners that sweep
+for a new CVE within hours of its publication. None of them have to send
+anything a signature would catch.
+
+tempeh starts from a different question. It doesn't only ask "does this
+request look bad?" but also **"who is sending it, how are they behaving, and
+does their story add up?"** Its design follows from that:
+
+1. **Identity before content.** The TLS handshake (JA4), the set of headers
+   and the User-Agent each say what software is talking, and tempeh checks
+   that they agree. A Python script with a copied Chrome User-Agent still has
+   Python's TLS stack. Claims are verified, not trusted: "I am Googlebot"
+   only counts after forward-confirmed reverse DNS.
+2. **Behaviour over single requests.** Every client has counters for the
+   last minute (rate, errors, 404s, distinct paths) and a reputation that
+   decays over time. A client is judged by what it has been doing, not just
+   by its latest request.
+3. **Evidence adds up.** Weak signals that mean little alone (no
+   `Accept-Language`, a scripted TLS stack, a burst of 404s) are scored and
+   added up. Thresholds decide, not a single brittle tripwire, so one noisy
+   rule can't take your site down.
+4. **Every decision explains itself.** `tempeh ctl why <id>` shows the
+   client, every rule that matched and the points each one added. A block
+   you can't explain is a block you can't defend or fix.
+5. **Change without fear.** New rules can run in shadow mode, which records
+   what they would have done. `tempeh simulate` replays recorded traffic
+   against changed rules. `tempeh ctl sigma test` shows what an uploaded
+   rule would have matched before it is loaded.
+6. **Shared detections, local control.** The community writes
+   [Sigma](https://sigmahq.io) rules and tempeh runs them inline. Your own
+   logic is written in [CEL](https://cel.dev). Both reload at runtime, from
+   disk or through the API, without a restart.
+7. **Stop it where it's cheapest.** A repeat offender is dropped by the
+   kernel before the TCP handshake. Everything else is judged at the edge,
+   before your upstream spends a cycle. What only the response reveals (a
+   webshell URL that answered `200`) feeds back into the client's reputation.
+8. **Safe by default, small by design.** tempeh fails open, every kernel
+   block expires on its own, and private ranges are never escalated.
+   Alerts leave out User-Agents and query strings and defuse links, so they
+   can't be turned into phishing. It is a single static binary
+   in a ~27 MB distroless image, with no cloud service and no telemetry.
+
+### What tempeh is not
+
+- **Not a DDoS scrubber.** Kernel drops make floods cheap to reject, but
+  traffic that saturates your uplink has to be stopped upstream.
+- **Not a substitute for patching.** Sigma rules catch known exploitation
+  patterns. They buy time; they don't fix the vulnerable service.
+- **Not a body-inspecting WAF.** Rules see the request line, the headers,
+  the client and the TLS handshake, but not request bodies.
+
+### Where it's going
+
+| | |
+| --- | --- |
+| **Today** | JA4 identity, behaviour and reputation, CEL + Sigma scoring, shadow mode and replay, runtime rule uploads, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting. |
+| **Next: prove you're human, cheaply** | Challenges instead of hard blocks for the grey zone: proof-of-work and Privacy Pass, with signed clearance cookies tied to the fingerprint, so a cookie can't be copied into a script. |
+| **Next: identity beyond the address** | Rate and reputation per JA4 and header hash, not only per IP, so rotating through a residential proxy pool or a /48 of IPv6 no longer resets a client. HTTP/2 fingerprints (SETTINGS, priorities) and header-order fingerprints. |
+| **Next: good bots that can prove it** | Verification by published IP ranges for crawlers without reverse DNS, and Web Bot Auth (HTTP message signatures) for AI agents that identify themselves. |
+| **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
+| **Later: scale** | Shared state for multi-node deployments, a multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
+
+---
+
+## Highlights
+
+|     |     |
+| --- | --- |
+| **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack. |
+| **Verified crawlers** | Googlebot, Bingbot, Applebot, YandexBot, Baiduspider and PetalBot claims are checked with forward-confirmed reverse DNS. |
+| **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. |
+| **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block` and `tarpit` rules can still decide outright. |
+| **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 15 default policies included. |
+| **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile. Upload your own through the API, test them against recent traffic, and reload without a restart. |
+| **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
+| **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
+| **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
+| **Reporting** | Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
+| **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, and a tarpit that holds connections instead of the upstream. |
+| **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. |
+| **Footprint** | A ~27 MB distroless image that runs as non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client([Clients])
+
+    subgraph Kernel["Linux kernel · nftables"]
+        NFT["inet tempeh<br/>drop sets, expiring"]
+    end
+
+    subgraph Tempeh["tempeh · Go · :8080 / :8443"]
+        Edge["Edge<br/>TLS · JA4 capture · limits"]
+        Engine["Engine<br/>identity · counters · bans<br/>CEL + Sigma · score"]
+        Admin["Admin API :9000"]
+    end
+
+    Enforcer["tempeh enforce<br/>CAP_NET_ADMIN"]
+    Proxy["nginx / Caddy / Traefik"]
+    Services[("Your services")]
+    Events[("events.jsonl<br/>SIEM · simulate")]
+    Monitoring["Prometheus + Grafana"]
+    Apprise["apprise-api<br/>Discord · ntfy · Matrix · …"]
+    CLI(["tempeh ctl"])
+
+    Client --> NFT --> Edge --> Engine
+    Engine -->|allow / tarpit| Proxy --> Services
+    Engine --> Events
+    Engine -->|alerts| Apprise
+    CLI --> Admin
+    Monitoring -->|/metrics · /v1/stats| Admin
+    Enforcer -->|long-poll /v1/blocklist| Admin
+    Enforcer --> NFT
+```
+
+tempeh and the enforcer are the same binary. tempeh itself stays unprivileged; only the enforcer container may change firewall rules.
+
+---
+
+## Quick start
+
+> [!NOTE]
+> Requires Docker and Docker Compose. Kernel blocking needs a Linux host.
+
+```sh
+docker compose up -d --build     # tempeh on :8080 (HTTP) and :8443 (HTTPS) in front of nginx
+scripts/demo.sh                  # send normal and malicious requests
+docker compose exec tempeh tempeh ctl events
+docker compose exec tempeh tempeh ctl why <request-id>
+```
+
+The image build downloads the SigmaHQ web rules (`--build-arg SIGMA_SYNC=false`
+for an offline build). State (events, bans, the admin token) lives in the
+`/data` volume.
+
+The demo sends every request from the same address, so reputation builds up
+and the later requests get blocked even when they would pass on their own.
+That escalation is intended.
+
+### Optional profiles
+
+| Profile | Adds | Command |
+| --- | --- | --- |
+| `monitoring` | Prometheus and Grafana with the tempeh dashboard | `docker compose --profile monitoring up -d` |
+| `kernel` | the nftables enforcer (Linux host) | `docker compose --profile kernel up -d` |
+| `notify` | apprise-api for alerts | `docker compose --profile notify up -d` |
+
+### Default endpoints
+
+| Service | URL |
+| --- | --- |
+| tempeh (HTTP) | <http://localhost:8080> |
+| tempeh (HTTPS, self-signed in the demo) | <https://localhost:8443> |
+| Admin API (localhost only) | <http://127.0.0.1:9000> |
+| Health check | <http://127.0.0.1:9000/healthz> |
+| Grafana (`monitoring`, admin/admin) | <http://127.0.0.1:3000> |
+| Prometheus (`monitoring`) | <http://127.0.0.1:9090> |
+| apprise-api (`notify`, internal) | `http://apprise:8000` |
+
+### In front of your reverse proxy
+
+> [!IMPORTANT]
+> tempeh has to be the first hop that terminates TLS, otherwise it cannot
+> compute JA4. Point your DNS or port forwarding at tempeh and set
+> `upstream` to your reverse proxy. If a CDN or load balancer sits in front,
+> list it in `trusted_proxies` and, if it can compute JA4, set `ja4_header`.
+
+```yaml
+# tempeh.yaml
+upstream: "http://127.0.0.1:8081"   # nginx, now listening only locally
+trusted_proxies: []                  # empty while tempeh is the first hop
+```
+
+tempeh appends the client address to `X-Forwarded-For` and adds
+`X-Tempeh-*` headers (request id, score, category, JA4) that nginx can log or
+route on. Trust the header from tempeh only (see [`deploy/nginx.conf`](deploy/nginx.conf)):
+
+```nginx
+set_real_ip_from 127.0.0.1;   # the address tempeh connects from
+real_ip_header   X-Forwarded-For;
+```
+
+---
+
+## How a decision is made
 
 ```
                     ┌────────────────────── tempeh ──────────────────────┐
@@ -29,26 +253,6 @@ client ──TLS/HTTP──►│ JA4 capture → identity & classification → 
                      admin API :9000│                       │ events.jsonl
                          tempeh ctl ┘                       └ SIEM / simulate
 ```
-
-## Quick start (Docker)
-
-```sh
-docker compose up -d --build     # tempeh on :8080 (HTTP) and :8443 (HTTPS) in front of nginx
-scripts/demo.sh                  # send normal and malicious requests
-docker compose exec tempeh tempeh ctl events
-docker compose exec tempeh tempeh ctl why <request-id>
-```
-
-The image build downloads the SigmaHQ web rules (`--build-arg SIGMA_SYNC=false`
-for an offline build). The image is about 27 MB and is based on distroless.
-It runs as a non-root user with a read-only filesystem. State (events, bans,
-the admin token) lives in the `/data` volume.
-
-The demo sends every request from the same address, so reputation builds up
-and the later requests get blocked even when they would pass on their own.
-That escalation is intended.
-
-## How a decision is made
 
 1. **Identity.** tempeh resolves the client IP. `X-Forwarded-For` is only
    honoured from `trusted_proxies`, walking the header from the right. It
@@ -85,6 +289,8 @@ That escalation is intended.
 Shadow-mode rules are evaluated and recorded (`shadow_action`) but never
 change what happens. To see what they would have done, run
 `tempeh ctl events -action shadow`.
+
+---
 
 ## Policies (CEL)
 
@@ -124,6 +330,8 @@ Available extensions:
 - regex `matches` (RE2 syntax);
 - lists and sets;
 - network: `cidr("10.0.0.0/8").containsIP(req.ip)`.
+
+---
 
 ## Sigma rules
 
@@ -232,6 +440,8 @@ works for every rule, CEL policies and SigmaHQ rules included, without
 editing files. `-mode default` removes the override. Overrides are kept in
 `state.rule_modes_file`, and `check` and `simulate` read the same file.
 
+---
+
 ## Kernel blocking
 
 ```sh
@@ -291,6 +501,8 @@ any of that.
 Without Docker, run `sudo tempeh enforce -ports 80,443 -token-file /path/read.token`.
 `-dry-run` prints the nftables script instead of applying it.
 
+---
+
 ## Alerts (Apprise)
 
 tempeh sends alerts through [Apprise](https://github.com/caronc/apprise-api),
@@ -343,9 +555,9 @@ tempeh: 1× escalation, 1× ban
 - **Saved configurations.** With a saved apprise-api configuration, set
   `notify.key` (and optionally `notify.tag`) instead of stateless URLs.
 
-## Reporting and Grafana
+---
 
-![tempeh overview dashboard](docs/grafana-dashboard.png)
+## Reporting and Grafana
 
 ```sh
 docker compose --profile monitoring up -d --build   # + Prometheus and Grafana on http://localhost:3000 (admin/admin)
@@ -354,8 +566,8 @@ docker compose --profile monitoring up -d --build   # + Prometheus and Grafana o
 The **tempeh overview** dashboard is provisioned automatically. It shows
 requests by decision and by client category, blocked share, shadow-mode
 blocks, the top rules, top blocked clients and paths, top JA4 fingerprints,
-rule evaluation latency, response classes and errors. The screenshot comes
-from the demo, where every request arrives from one address; that is why
+rule evaluation latency, response classes and errors. The screenshot at the top
+comes from the demo, where every request arrives from one address; that is why
 nearly everything ends up blocked.
 
 **Prometheus (`GET /metrics`; no token unless `admin.metrics_auth: true`).**
@@ -398,6 +610,10 @@ usual collectors (Promtail, Vector, Filebeat).
 
 ### Admin API reference
 
+> [!TIP]
+> Every `GET` endpoint accepts the read-only token. Give that one to
+> dashboards and scripts; only `tempeh ctl` needs the admin token.
+
 | Endpoint | Token | Purpose |
 |---|---|---|
 | `GET /healthz` | none | health |
@@ -417,6 +633,8 @@ usual collectors (Promtail, Vector, Filebeat).
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans |
 | `GET /v1/blocklist?since=&wait=30s` | read | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | admin | unblock an escalated client and reset its reputation |
+
+---
 
 ## CLI
 
@@ -450,6 +668,43 @@ block   4         6
   tarpit → block     1
 ```
 
+---
+
+## Configuration
+
+Everything is configured in one YAML file. [`deploy/tempeh.yaml`](deploy/tempeh.yaml)
+documents every key with its default. tempeh reloads it on `SIGHUP`,
+`tempeh ctl reload`, or on its own with `watch_rules`.
+
+| Section | What it controls |
+| --- | --- |
+| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, certificates, where allowed requests go |
+| **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
+| **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
+| **`verify_crawlers`** | reverse-DNS verification of crawler claims |
+| **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, automatic reload |
+| **`thresholds`, `tarpit`** | score thresholds (tarpit 50, block 80), tarpit delay and capacity |
+| **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
+| **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
+| **`limits`** | read timeout, body buffering, per-client concurrency cap |
+| **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
+| **`notify`** | apprise-api URL or key, events, batching, attack threshold |
+| **`stats`** | retention, top-N size, which top-N tables go to Prometheus |
+| **`fail_open`** | let requests through on internal errors (default `true`) |
+
+Environment variables override the file where secrets or per-deployment values belong:
+
+| Variable | Purpose |
+| --- | --- |
+| `TEMPEH_CONFIG` | config file path |
+| `TEMPEH_UPSTREAM` | upstream URL |
+| `TEMPEH_ADMIN_TOKEN` | admin token (otherwise generated in `/data/admin.token`) |
+| `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
+| `TEMPEH_APPRISE_URL`, `TEMPEH_APPRISE_URLS` | apprise-api address and stateless Apprise URLs |
+| `TEMPEH_ADMIN_URL`, `TEMPEH_ADMIN_TOKEN_FILE` | where `tempeh ctl` finds the admin API (default `http://127.0.0.1:9000`) and its token |
+
+---
+
 ## Running it for real
 
 - **TLS.** Point `tls.cert`/`tls.key` at real certificates. tempeh must
@@ -465,7 +720,7 @@ block   4         6
   for IPv6). Many users behind one NAT share a reputation, so keep
   `block_penalty` moderate if that applies to you. Someone holding a large
   IPv6 allocation (a /48) can still rotate through many /64s; per-fingerprint
-  counters are on the roadmap.
+  counters are on the [roadmap](#where-its-going).
 - **Fail-open.** With `fail_open: true` (the default), an internal error lets
   the request through rather than taking your site down.
 - **Slow clients.** Request bodies up to `limits.buffer_body` (64 KiB) are
@@ -480,6 +735,49 @@ block   4         6
   Secrets inside the path itself (`/reset/<token>`) are stored as they are.
 
 All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
+
+---
+
+## Project layout
+
+```text
+.
+├── cmd/tempeh/           CLI: run · ctl · check · simulate · sigma · enforce
+├── internal/             the packages below (importable only from this module)
+├── policies/             default CEL policies
+├── rules/sigma/          local Sigma rules; SigmaHQ rules are synced into sigmahq/
+├── deploy/               tempeh.yaml, nginx.conf, Prometheus and Grafana provisioning
+├── docs/                 logo and screenshots
+├── scripts/demo.sh       sends normal and malicious requests
+├── Dockerfile            build → distroless runtime, plus the enforcer target
+└── compose.yml           tempeh + nginx; profiles monitoring · kernel · notify
+```
+
+<details>
+<summary><strong>Packages</strong></summary>
+
+<br/>
+
+| Package | Role |
+|---|---|
+| `cmd/tempeh` | CLI entry point |
+| `internal/edge` | listeners, TLS + ClientHello capture, proxying, tarpit |
+| `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark) |
+| `internal/classify` | User-Agent categories, UA/TLS consistency, header hash |
+| `internal/engine` | request model, scoring, decision traces |
+| `internal/policy` | CEL policies |
+| `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping) |
+| `internal/state` | per-client counters (bounded), bans |
+| `internal/events` | ring buffer and JSONL event log |
+| `internal/stats` | per-minute aggregates and top-N tables for reporting |
+| `internal/verify` | reverse-DNS verification of crawler claims |
+| `internal/kernel` | nftables enforcer (`tempeh enforce`) |
+| `internal/notify` | alerts through Apprise (batching, attack detection) |
+| `internal/api` | admin API |
+
+</details>
+
+---
 
 ## Development
 
@@ -504,44 +802,27 @@ If you're coming from Python or JavaScript:
   (`Evaluate`). Rules plug in through the two-method `engine.Rule`
   interface.
 
-Package overview:
-
-| Package | Role |
-|---|---|
-| `cmd/tempeh` | CLI entry point |
-| `internal/edge` | listeners, TLS + ClientHello capture, proxying, tarpit |
-| `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark) |
-| `internal/classify` | User-Agent categories, UA/TLS consistency, header hash |
-| `internal/engine` | request model, scoring, decision traces |
-| `internal/policy` | CEL policies |
-| `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping) |
-| `internal/state` | per-client counters (bounded), bans |
-| `internal/events` | ring buffer and JSONL event log |
-| `internal/stats` | per-minute aggregates and top-N tables for reporting |
-| `internal/verify` | reverse-DNS verification of crawler claims |
-| `internal/kernel` | nftables enforcer (`tempeh enforce`) |
-| `internal/notify` | alerts through Apprise (batching, attack detection) |
-| `internal/api` | admin API |
-
 **Performance.** With the default policies plus all 88 SigmaHQ webserver
 rules, evaluation takes about 100 µs per request on one core. The next step
 is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
 
-## Roadmap
+---
 
-- **Challenges:** proof-of-work and Privacy Pass, with signed clearance
-  cookies tied to the fingerprint.
-- **Verified bots:** published IP ranges (for crawlers without reverse DNS)
-  and Web Bot Auth (HTTP message signatures) for AI agents.
-- **Per-fingerprint counters:** rate and reputation per JA4 / header hash, not
-  only per address.
-- **Better fingerprints:** HTTP/2 fingerprints (SETTINGS, priorities) and
-  header-order fingerprints (needs raw header capture).
-- **Detection:** Sigma correlation rules on the per-client counters, and an
-  asynchronous analyzer that clusters fingerprints into campaigns and pushes
-  expiring decisions back to the edge.
-- **Scale:** shared state for multi-node deployments.
-- **Kernel blocking:** an XDP backend for very large floods.
+## Tech stack
+
+| Component | Technology |
+| --- | --- |
+| Language | Go 1.24, standard library HTTP server and `httputil.ReverseProxy` |
+| Policies | [cel-go](https://github.com/google/cel-go) with the strings, network, sets and lists extensions |
+| Detections | [Sigma](https://sigmahq.io) compiled by tempeh's own engine; [SigmaHQ](https://github.com/SigmaHQ/sigma) web rules |
+| Fingerprinting | [JA4](https://github.com/FoxIO-LLC/ja4) from the raw ClientHello; forward-confirmed reverse DNS |
+| Kernel | nftables (`nft -f`, interval sets with timeouts, prerouting at priority raw) |
+| Alerts | [apprise-api](https://github.com/caronc/apprise-api) |
+| Reporting | Prometheus text exposition, Space-Saving top-N, Grafana 12 dashboard |
+| Container | distroless static (non-root, read-only); Alpine with nftables for the enforcer |
+| Deployment | Docker Compose |
+
+---
 
 ## Licenses
 
@@ -551,3 +832,19 @@ is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
   commercial use, and are not implemented here.
 - **SigmaHQ rules:** these are under the Detection Rule License (DRL) 1.1.
   `tempeh sigma sync` keeps the license file next to the downloaded rules.
+
+---
+
+## Support
+
+tempeh is built and maintained as a labour of love. If it keeps unwanted traffic away from your services, a small tip keeps the lights on:
+
+<a href="https://ko-fi.com/0x3e4" target="_blank"><img height="36" src="https://storage.ko-fi.com/cdn/kofi1.png" alt="Buy me a coffee on Ko-fi" /></a>
+
+A star on the [GitHub repo](https://github.com/0x3e4/tempeh) is just as welcome, and so are bug reports and pull requests.
+
+<br>
+
+<div align="center">
+Made with ❤ in Austria
+</div>

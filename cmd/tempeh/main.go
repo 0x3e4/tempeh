@@ -1,5 +1,6 @@
-// Command tempeh is an inline bot-management and request-filtering proxy
-// that sits in front of a reverse proxy such as nginx.
+// Command tempeh is a request firewall that sits in front of a reverse proxy
+// such as nginx. It identifies clients by their TLS fingerprint, behaviour
+// and reputation, and scores every request with CEL policies and Sigma rules.
 //
 //	tempeh run       start the edge proxy and the admin API
 //	tempeh ctl       talk to a running instance (bans, events, rules, ...)
@@ -16,7 +17,7 @@ import (
 
 var version = "0.1.0" // set with -ldflags "-X main.version=..."
 
-const usage = `tempeh - inline bot management and request filtering
+const usage = `tempeh - identity-aware request firewall for self-hosted services
 
 Usage:
   tempeh run      [-config file]                 start the proxy and admin API
