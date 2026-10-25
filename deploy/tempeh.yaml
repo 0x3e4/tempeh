@@ -1,0 +1,66 @@
+# tempeh configuration used by the Docker image (/etc/tempeh/tempeh.yaml).
+# Every key is optional; these are the defaults unless noted.
+
+listen:
+  http: ":8080"
+  https: ":8443"          # default: disabled
+
+tls:
+  cert: ""                # PEM files; mount them into the container
+  key: ""
+  self_signed: true       # demo only: generate a certificate when cert is empty
+
+upstream: "http://nginx:80"   # or TEMPEH_UPSTREAM
+
+admin:
+  listen: ":9000"         # never publish this port to the internet
+  token_file: /data/admin.token   # created on first start; or TEMPEH_ADMIN_TOKEN
+
+# Peers allowed to set X-Forwarded-For (and ja4_header). Leave empty when
+# tempeh is the first hop, otherwise clients could spoof their address.
+trusted_proxies: []
+# ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
+
+policies:
+  - /etc/tempeh/policies
+
+sigma:
+  paths:
+    - /etc/tempeh/rules/sigma
+  categories: [webserver]          # add "proxy" for the SigmaHQ proxy rules
+  enforce_statuses: [stable, test] # other statuses (experimental) run in shadow mode
+  level_scores:
+    informational: 0
+    low: 10
+    medium: 30
+    high: 60
+    critical: 90
+  # field_map:                     # map extra Sigma fields, e.g. a custom header
+  #   cs-x-api-client: "header:x-api-client"
+  # overrides:                     # per Sigma rule id
+  #   5513deaf-f49a-46c2-a6c8-3f111b5cb453: {action: block}
+  #   19aa4f58-94ca-45ff-bc34-92e533c0994a: {mode: shadow}
+
+thresholds:
+  tarpit: 50
+  block: 80
+
+tarpit:
+  delay: 10s
+  max_concurrent: 256     # beyond this, tarpit decisions become blocks
+  then: forward           # forward | block
+
+state:
+  max_clients: 200000
+  penalty_half_life: 10m
+  block_penalty: 25       # reputation added per blocked request
+  bans_file: /data/bans.json
+
+events:
+  path: /data/events.jsonl   # "-" for stdout, "" to disable
+  max_size_mb: 100
+  ring: 10000
+  sample_allowed: 1.0        # fraction of clean allowed requests written to disk
+  redact_headers: [authorization, proxy-authorization, x-api-key, x-auth-token]
+
+fail_open: true

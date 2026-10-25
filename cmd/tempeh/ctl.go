@@ -1,0 +1,366 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/api"
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/state"
+)
+
+const ctlUsage = `Usage: tempeh ctl [-url URL] [-token T] [-json] <command> [args]
+
+Commands:
+  status                          counters and loaded rules
+  rules [-source policy|sigma] [-hits]
+                                  rules with hit counters
+  reload                          reload policies and Sigma rules from disk
+  bans                            list active bans
+  ban <ip|cidr|ja4> [-ttl 1h] [-reason text]
+                                  ban a client identity
+  unban <ban-id>                  remove a ban
+  events [-n 20] [-action allow|block|tarpit|shadow] [-ip IP] [-rule ID]
+                                  recent decisions, newest first
+  why <request-id>                explain one decision
+  client <ip>                     behaviour counters of a client
+
+Environment: TEMPEH_ADMIN_URL (default http://127.0.0.1:9000),
+TEMPEH_ADMIN_TOKEN or TEMPEH_ADMIN_TOKEN_FILE.
+`
+
+type ctl struct {
+	base  string
+	token string
+	json  bool
+}
+
+func cmdCtl(args []string) error {
+	fs := flag.NewFlagSet("ctl", flag.ExitOnError)
+	fs.Usage = func() { fmt.Fprint(os.Stderr, ctlUsage) }
+	base := fs.String("url", envOr("TEMPEH_ADMIN_URL", "http://127.0.0.1:9000"), "admin API URL")
+	token := fs.String("token", os.Getenv("TEMPEH_ADMIN_TOKEN"), "admin token")
+	tokenFile := fs.String("token-file", envOr("TEMPEH_ADMIN_TOKEN_FILE", "/data/admin.token"), "file containing the admin token")
+	asJSON := fs.Bool("json", false, "print raw JSON")
+	fs.Parse(args)
+	if fs.NArg() == 0 || fs.Arg(0) == "help" {
+		fs.Usage()
+		return nil
+	}
+	c := &ctl{base: strings.TrimRight(*base, "/"), token: *token, json: *asJSON}
+	if c.token == "" {
+		if data, err := os.ReadFile(*tokenFile); err == nil {
+			c.token = strings.TrimSpace(string(data))
+		}
+	}
+	cmd, rest := fs.Arg(0), fs.Args()[1:]
+	switch cmd {
+	case "status":
+		return c.status()
+	case "rules":
+		return c.rules(rest)
+	case "reload":
+		return c.reload()
+	case "bans":
+		return c.bans()
+	case "ban":
+		return c.ban(rest)
+	case "unban":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: tempeh ctl unban <ban-id>")
+		}
+		return c.do("DELETE", "/v1/bans/"+url.PathEscape(rest[0]), nil, nil)
+	case "events":
+		return c.events(rest)
+	case "why":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: tempeh ctl why <request-id>")
+		}
+		return c.why(rest[0])
+	case "client":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: tempeh ctl client <ip>")
+		}
+		var st state.Stats
+		return c.get("/v1/clients/"+url.PathEscape(rest[0]), &st, func() {
+			fmt.Printf("rate_1m=%d errors_1m=%d not_found_1m=%d distinct_paths_1m=%d penalty=%.1f\n",
+				st.Rate1m, st.Errors1m, st.NotFound1m, st.DistinctPaths1m, st.Penalty)
+		})
+	}
+	fs.Usage()
+	return fmt.Errorf("unknown ctl command %q", cmd)
+}
+
+func cmdHealth() error {
+	u := strings.TrimRight(envOr("TEMPEH_ADMIN_URL", "http://127.0.0.1:9000"), "/") + "/healthz"
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Get(u)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: HTTP %d", u, resp.StatusCode)
+	}
+	return nil
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+// do performs an API call and decodes the JSON response into out.
+func (c *ctl) do(method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, c.base+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		var e struct{ Error string }
+		if json.Unmarshal(data, &e) == nil && e.Error != "" {
+			return fmt.Errorf("%s (HTTP %d)", e.Error, resp.StatusCode)
+		}
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if c.json {
+		os.Stdout.Write(data)
+		return nil
+	}
+	if out != nil && len(data) > 0 {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+func (c *ctl) get(path string, out any, print func()) error {
+	if err := c.do("GET", path, nil, out); err != nil {
+		return err
+	}
+	if !c.json {
+		print()
+	}
+	return nil
+}
+
+func table() *tabwriter.Writer { return tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0) }
+
+func (c *ctl) status() error {
+	var st api.Status
+	return c.get("/v1/status", &st, func() {
+		fmt.Printf("uptime %s, %d tracked clients, %d bans, thresholds tarpit=%d block=%d\n\n",
+			st.Uptime, st.Clients, st.Bans, st.Threshold.Tarpit, st.Threshold.Block)
+		w := table()
+		for _, k := range []string{"requests", "allowed", "tarpitted", "blocked", "ban_hits", "shadow_blocks", "engine_errors", "upstream_errs"} {
+			fmt.Fprintf(w, "%s\t%d\n", k, st.Counters[k])
+		}
+		w.Flush()
+		fmt.Println()
+		keys := make([]string, 0, len(st.Rules))
+		for k := range st.Rules {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		w = table()
+		fmt.Fprintln(w, "RULES\tCOUNT")
+		for _, k := range keys {
+			fmt.Fprintf(w, "%s\t%d\n", k, st.Rules[k])
+		}
+		w.Flush()
+	})
+}
+
+func (c *ctl) rules(args []string) error {
+	fs := flag.NewFlagSet("rules", flag.ExitOnError)
+	source := fs.String("source", "", "policy or sigma")
+	hitsOnly := fs.Bool("hits", false, "only rules that matched at least once")
+	fs.Parse(args)
+	var rules []engine.RuleStat
+	return c.get("/v1/rules?source="+url.QueryEscape(*source), &rules, func() {
+		sort.SliceStable(rules, func(i, j int) bool { return rules[i].Hits > rules[j].Hits })
+		w := table()
+		fmt.Fprintln(w, "HITS\tSOURCE\tMODE\tACTION\tSCORE\tID\tTITLE")
+		for _, r := range rules {
+			if *hitsOnly && r.Hits == 0 {
+				continue
+			}
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\t%s\t%s\n", r.Hits, r.Source, r.Mode, r.Action, r.Score, short(r.ID, 36), short(r.Title, 60))
+		}
+		w.Flush()
+	})
+}
+
+func (c *ctl) reload() error {
+	var res api.ReloadResult
+	if err := c.do("POST", "/v1/reload", nil, &res); err != nil || c.json {
+		return err
+	}
+	fmt.Printf("loaded %d policy rules, %d Sigma rules (%d skipped)\n", res.Policies, res.Sigma, res.SigmaSkipped)
+	for _, e := range res.Errors {
+		fmt.Println("  policy error:", e)
+	}
+	for _, f := range res.SigmaFailed {
+		fmt.Printf("  sigma failed: %s: %s\n", f.File, f.Reason)
+	}
+	return nil
+}
+
+func (c *ctl) bans() error {
+	var bans []state.Ban
+	return c.get("/v1/bans", &bans, func() {
+		w := table()
+		fmt.Fprintln(w, "ID\tKIND\tVALUE\tEXPIRES\tHITS\tREASON")
+		for _, b := range bans {
+			exp := "never"
+			if !b.Expires.IsZero() {
+				exp = time.Until(b.Expires).Round(time.Second).String()
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", b.ID, b.Kind, b.Value, exp, b.Hits, b.Reason)
+		}
+		w.Flush()
+	})
+}
+
+func (c *ctl) ban(args []string) error {
+	// Allow flags before or after the value: "ban 1.2.3.4 -ttl 1h".
+	var value string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		value, args = args[0], args[1:]
+	}
+	fs := flag.NewFlagSet("ban", flag.ExitOnError)
+	ttl := fs.String("ttl", "", "duration, e.g. 30m or 24h (default: permanent)")
+	reason := fs.String("reason", "", "free text")
+	fs.Parse(args)
+	if value == "" {
+		value = fs.Arg(0)
+	}
+	if value == "" {
+		return fmt.Errorf("usage: tempeh ctl ban <ip|cidr|ja4> [-ttl 1h] [-reason text]")
+	}
+	kind := "ja4"
+	if _, err := netip.ParseAddr(value); err == nil {
+		kind = "ip"
+	} else if _, err := netip.ParsePrefix(value); err == nil {
+		kind = "cidr"
+	}
+	var ban state.Ban
+	if err := c.do("POST", "/v1/bans", api.BanRequest{Kind: kind, Value: value, Reason: *reason, TTL: *ttl}, &ban); err != nil || c.json {
+		return err
+	}
+	fmt.Printf("banned %s %s (id %s)\n", ban.Kind, ban.Value, ban.ID)
+	return nil
+}
+
+func (c *ctl) events(args []string) error {
+	fs := flag.NewFlagSet("events", flag.ExitOnError)
+	n := fs.Int("n", 20, "number of events")
+	action := fs.String("action", "", "allow, block, tarpit or shadow (shadow differs from enforced)")
+	ip := fs.String("ip", "", "client ip")
+	rule := fs.String("rule", "", "rule id")
+	fs.Parse(args)
+	q := url.Values{"limit": {fmt.Sprint(*n)}, "action": {*action}, "ip": {*ip}, "rule": {*rule}}
+	var evs []events.Event
+	return c.get("/v1/events?"+q.Encode(), &evs, func() {
+		w := table()
+		fmt.Fprintln(w, "TIME\tID\tACTION\tSCORE\tSTATUS\tCLIENT\tCATEGORY\tREQUEST\tREASON")
+		for _, e := range evs {
+			r := e.Request
+			act := string(e.Decision.Action)
+			if e.Decision.ShadowAction != e.Decision.Action {
+				act += " (shadow: " + string(e.Decision.ShadowAction) + ")"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s %s\t%s\n", r.Time.Local().Format("15:04:05"), r.ID, act,
+				e.Decision.Score, r.Status, r.ClientIP, r.Client.Category, r.Method, short(r.URI(), 50), short(e.Decision.Reason, 40))
+		}
+		w.Flush()
+	})
+}
+
+func (c *ctl) why(id string) error {
+	var e events.Event
+	return c.get("/v1/events/"+url.PathEscape(id), &e, func() { explain(os.Stdout, &e) })
+}
+
+// explain prints a human-readable decision trace.
+func explain(w io.Writer, e *events.Event) {
+	r, d := &e.Request, &e.Decision
+	fmt.Fprintf(w, "Request %s at %s\n", r.ID, r.Time.Format(time.RFC3339))
+	fmt.Fprintf(w, "  %s %s://%s%s  %s\n", r.Method, r.Scheme, r.Host, r.URI(), r.Proto)
+	fmt.Fprintf(w, "  client %s  category=%s family=%s", r.ClientIP, r.Client.Category, r.Client.UAFamily)
+	if r.Client.Bot != "" {
+		fmt.Fprintf(w, " bot=%s", r.Client.Bot)
+	}
+	fmt.Fprintf(w, "\n  user-agent: %q\n", r.Headers["user-agent"])
+	if r.TLS.Present {
+		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s\n", r.TLS.JA4, r.TLS.ALPN, r.TLS.GREASE, r.TLS.SNI)
+	}
+	if r.Client.UATLSMismatch {
+		fmt.Fprintln(w, "  ! user-agent claims a browser the TLS handshake does not match")
+	}
+	fmt.Fprintf(w, "  behaviour: rate_1m=%d not_found_1m=%d errors_1m=%d distinct_paths_1m=%d penalty=%.1f\n",
+		r.Client.Rate1m, r.Client.NotFound1m, r.Client.Errors1m, r.Client.DistinctPaths1m, r.Client.Penalty)
+
+	fmt.Fprintf(w, "\nDecision: %s  (score %d", strings.ToUpper(string(d.Action)), d.Score)
+	if d.Reason != "" {
+		fmt.Fprintf(w, ", reason: %s", d.Reason)
+	}
+	fmt.Fprintln(w, ")")
+	if d.ShadowAction != d.Action || d.ShadowScore != d.Score {
+		fmt.Fprintf(w, "  with shadow rules enforced: %s (score %d)\n", d.ShadowAction, d.ShadowScore)
+	}
+	printMatches := func(title string, ms []engine.Match) {
+		if len(ms) == 0 {
+			return
+		}
+		fmt.Fprintf(w, "\n%s:\n", title)
+		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		for _, m := range ms {
+			effect := string(m.Action)
+			if m.Action == engine.ActionScore {
+				effect = fmt.Sprintf("+%d", m.Score)
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", effect, m.Mode, m.Source, short(m.Rule, 36), m.Title)
+		}
+		tw.Flush()
+	}
+	printMatches("Matched rules", d.Matches)
+	printMatches("Matched after the response (added to the client's reputation)", e.ResponseMatches)
+	for _, err := range d.Errors {
+		fmt.Fprintln(w, "  rule error:", err)
+	}
+	fmt.Fprintf(w, "\nResponse status %d, handled in %.2f ms\n", r.Status, e.DurationMS)
+}
+
+func short(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}

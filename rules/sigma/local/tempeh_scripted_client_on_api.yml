@@ -1,0 +1,24 @@
+title: Scripted Client With Browser User-Agent On API
+id: 3a5d7c19-8e2b-4f60-a1c4-9b0e6d2f8a33
+status: experimental
+description: |
+    Example of a rule using tempeh's own fields (logsource product: tempeh):
+    the User-Agent claims a browser but the TLS fingerprint has no GREASE
+    values, i.e. a script pretending to be a browser. Experimental rules run
+    in shadow mode.
+author: tempeh
+date: 2026-10-25
+logsource:
+    product: tempeh
+detection:
+    selection:
+        cs-uri-stem|startswith: '/api/'
+        client.family:
+            - chrome
+            - edge
+    filter_real_browser:
+        ja4|re: '^t1[23]d\d{4}h2_'
+    filter_plain_http:
+        ja4: null
+    condition: selection and not 1 of filter_*
+level: medium

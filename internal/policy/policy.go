@@ -1,0 +1,201 @@
+// Package policy loads rules written in CEL (Common Expression Language,
+// https://cel.dev) from YAML files and compiles them into engine rules.
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/ext"
+	"gopkg.in/yaml.v3"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+)
+
+// File is the on-disk format of a policy file.
+type File struct {
+	Rules []Spec `yaml:"rules"`
+}
+
+// Spec is one policy rule as written by a user.
+type Spec struct {
+	ID          string   `yaml:"id"`
+	Title       string   `yaml:"title"`
+	Description string   `yaml:"description"`
+	When        string   `yaml:"when"`
+	Action      string   `yaml:"action"` // allow | block | tarpit | score (default)
+	Score       int      `yaml:"score"`
+	Mode        string   `yaml:"mode"`  // enforce (default) | shadow | off
+	Phase       string   `yaml:"phase"` // request (default) | response
+	Tags        []string `yaml:"tags"`
+}
+
+// costLimit caps the work a single expression may do per request, so a
+// careless policy (e.g. nested comprehensions over headers) cannot become a
+// CPU sink under load.
+const costLimit = 100_000
+
+var env = mustEnv()
+
+func mustEnv() *cel.Env {
+	dyn := cel.MapType(cel.StringType, cel.DynType)
+	e, err := cel.NewEnv(
+		cel.Variable("req", dyn),
+		cel.Variable("tls", dyn),
+		cel.Variable("client", dyn),
+		cel.Variable("resp", dyn),
+		ext.Strings(),
+		ext.Network(),
+		ext.Sets(),
+		ext.Lists(),
+	)
+	if err != nil {
+		panic(err)
+	}
+	return e
+}
+
+type rule struct {
+	meta engine.Meta
+	prg  cel.Program
+}
+
+func (r *rule) Meta() *engine.Meta { return &r.meta }
+
+func (r *rule) Eval(req *engine.Request, _ engine.Phase) (engine.Tri, error) {
+	out, _, err := r.prg.Eval(req.Activation())
+	if err != nil {
+		return engine.False, err
+	}
+	if b, ok := out.Value().(bool); ok && b {
+		return engine.True, nil
+	}
+	return engine.False, nil
+}
+
+// Compile turns one spec into an engine rule.
+func Compile(s Spec, file string) (engine.Rule, error) {
+	if s.ID == "" {
+		return nil, errors.New("rule without id")
+	}
+	if strings.TrimSpace(s.When) == "" {
+		return nil, fmt.Errorf("%s: empty 'when'", s.ID)
+	}
+	ast, iss := env.Compile(s.When)
+	if iss.Err() != nil {
+		return nil, fmt.Errorf("%s: %w", s.ID, iss.Err())
+	}
+	if ast.OutputType() != cel.BoolType && ast.OutputType() != cel.DynType {
+		return nil, fmt.Errorf("%s: 'when' must be a boolean expression, got %s", s.ID, ast.OutputType())
+	}
+	prg, err := env.Program(ast, cel.CostLimit(costLimit), cel.EvalOptions(cel.OptOptimize))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", s.ID, err)
+	}
+
+	m := engine.Meta{ID: s.ID, Title: s.Title, Source: "policy", File: file, Tags: s.Tags, Score: s.Score}
+	switch s.Action {
+	case "", "score":
+		m.Action = engine.ActionScore
+	case "allow", "block", "tarpit":
+		m.Action = engine.Action(s.Action)
+	default:
+		return nil, fmt.Errorf("%s: unknown action %q", s.ID, s.Action)
+	}
+	switch s.Mode {
+	case "", "enforce":
+		m.Mode = engine.ModeEnforce
+	case "shadow", "off":
+		m.Mode = engine.Mode(s.Mode)
+	default:
+		return nil, fmt.Errorf("%s: unknown mode %q", s.ID, s.Mode)
+	}
+	switch s.Phase {
+	case "", "request":
+		m.Phase = engine.PhaseRequest
+	case "response":
+		m.Phase = engine.PhaseResponse
+		if m.Action == engine.ActionAllow {
+			return nil, fmt.Errorf("%s: response-phase rules cannot allow", s.ID)
+		}
+	default:
+		return nil, fmt.Errorf("%s: unknown phase %q", s.ID, s.Phase)
+	}
+	if m.Title == "" {
+		m.Title = s.Description
+	}
+	return &rule{meta: m, prg: prg}, nil
+}
+
+// LoadPaths loads every .yml/.yaml file in the given files or directories.
+// Errors are collected per rule so one broken rule does not hide the rest.
+func LoadPaths(paths []string) ([]engine.Rule, []error) {
+	var rules []engine.Rule
+	var errs []error
+	seen := map[string]string{}
+	for _, file := range expand(paths, &errs) {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		var f File
+		if err := yaml.Unmarshal(data, &f); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", file, err))
+			continue
+		}
+		for _, s := range f.Rules {
+			r, err := Compile(s, file)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", file, err))
+				continue
+			}
+			if prev, dup := seen[s.ID]; dup {
+				errs = append(errs, fmt.Errorf("%s: duplicate rule id %q (first in %s)", file, s.ID, prev))
+				continue
+			}
+			seen[s.ID] = file
+			rules = append(rules, r)
+		}
+	}
+	return rules, errs
+}
+
+// expand resolves directories into the YAML files they contain (recursively,
+// in lexical order so evaluation order is predictable).
+func expand(paths []string, errs *[]error) []string {
+	var files []string
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			*errs = append(*errs, err)
+			continue
+		}
+		if !info.IsDir() {
+			files = append(files, p)
+			continue
+		}
+		_ = filepath.WalkDir(p, func(path string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && isYAML(path) {
+				files = append(files, path)
+			}
+			return nil
+		})
+	}
+	return files
+}
+
+func isYAML(p string) bool {
+	ext := strings.ToLower(filepath.Ext(p))
+	return ext == ".yml" || ext == ".yaml"
+}
+
+// Expand is exported for other rule loaders.
+func Expand(paths []string) ([]string, []error) {
+	var errs []error
+	return expand(paths, &errs), errs
+}

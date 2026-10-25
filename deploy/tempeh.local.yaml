@@ -1,0 +1,19 @@
+# Configuration for running tempeh directly from the repository
+# (`go run ./cmd/tempeh run -config deploy/tempeh.local.yaml`), with nginx or
+# any other upstream on localhost:80. See deploy/tempeh.yaml for all options.
+listen:
+  http: ":8080"
+  https: ":8443"
+tls:
+  self_signed: true
+upstream: "http://127.0.0.1:80"
+admin:
+  listen: "127.0.0.1:9000"
+  token_file: data/admin.token
+policies: [policies]
+sigma:
+  paths: [rules/sigma]
+state:
+  bans_file: data/bans.json
+events:
+  path: data/events.jsonl

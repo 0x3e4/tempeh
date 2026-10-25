@@ -1,0 +1,33 @@
+# Demo stack: client -> tempeh (:8080 / :8443) -> nginx -> demo content.
+#
+#   docker compose up --build
+#   curl http://localhost:8080/
+#   docker compose exec tempeh tempeh ctl events
+services:
+  tempeh:
+    build: .
+    image: tempeh:dev
+    ports:
+      - "8080:8080"
+      - "8443:8443"
+      - "127.0.0.1:9000:9000" # admin API: localhost only
+    environment:
+      TEMPEH_UPSTREAM: http://nginx:80
+    volumes:
+      - ./policies:/etc/tempeh/policies:ro # edit, then `tempeh ctl reload`
+      - ./rules/sigma/local:/etc/tempeh/rules/sigma/local:ro
+      - tempeh-data:/data # events, bans, admin token
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    depends_on: [nginx]
+
+  nginx:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    # Not published: only reachable through tempeh.
+
+volumes:
+  tempeh-data:

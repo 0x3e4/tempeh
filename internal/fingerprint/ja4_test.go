@@ -1,0 +1,96 @@
+package fingerprint
+
+import (
+	"encoding/binary"
+	"testing"
+)
+
+// buildClientHello assembles a raw TLS record containing a ClientHello.
+func buildClientHello(ciphers []uint16, exts map[uint16][]byte, extOrder []uint16) []byte {
+	u16 := func(v uint16) []byte { return []byte{byte(v >> 8), byte(v)} }
+	var body []byte
+	body = append(body, u16(0x0303)...)
+	body = append(body, make([]byte, 32)...) // random
+	body = append(body, 0)                   // session id
+	body = append(body, u16(uint16(2*len(ciphers)))...)
+	for _, c := range ciphers {
+		body = append(body, u16(c)...)
+	}
+	body = append(body, 1, 0) // compression: null
+	var ext []byte
+	for _, id := range extOrder {
+		ext = append(ext, u16(id)...)
+		ext = append(ext, u16(uint16(len(exts[id])))...)
+		ext = append(ext, exts[id]...)
+	}
+	body = append(body, u16(uint16(len(ext)))...)
+	body = append(body, ext...)
+
+	hs := []byte{1, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}
+	hs = append(hs, body...)
+	rec := []byte{22, 3, 1, 0, 0}
+	binary.BigEndian.PutUint16(rec[3:], uint16(len(hs)))
+	return append(rec, hs...)
+}
+
+// specHello reproduces the example from the JA4 technical documentation.
+func specHello() []byte {
+	ciphers := []uint16{0x1a1a, // GREASE
+		0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9,
+		0xcca8, 0xc013, 0xc014, 0x009c, 0x009d, 0x002f, 0x0035}
+	sni := []byte{0, 14, 0, 0, 11, 'e', 'x', 'a', 'm', 'p', 'l', 'e', '.', 'c', 'o', 'm'}
+	alpn := []byte{0, 12, 2, 'h', '2', 8, 'h', 't', 't', 'p', '/', '1', '.', '1'}
+	versions := []byte{6, 0x3a, 0x3a, 0x03, 0x04, 0x03, 0x03}
+	sigs := []byte{0, 16, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x05, 0x03, 0x08, 0x05, 0x05, 0x01, 0x08, 0x06, 0x06, 0x01}
+	exts := map[uint16][]byte{
+		0x0a0a: nil, 0x0000: sni, 0x0010: alpn, 0x002b: versions, 0x000d: sigs,
+		0x0005: {1, 0, 0, 0, 0}, 0x000a: {0, 2, 0, 0x1d}, 0x000b: {1, 0}, 0x0012: nil,
+		0x0015: {0}, 0x0017: nil, 0x001b: {2, 0, 2}, 0x0023: nil, 0x002d: {1, 1},
+		0x0033: {0, 0}, 0x4469: {0, 3, 2, 'h', '2'}, 0xff01: {0},
+	}
+	order := []uint16{0x0a0a, 0x0000, 0x0017, 0xff01, 0x000a, 0x000b, 0x0023, 0x0010,
+		0x0005, 0x000d, 0x0012, 0x0033, 0x002d, 0x002b, 0x001b, 0x4469, 0x0015}
+	return buildClientHello(ciphers, exts, order)
+}
+
+func TestJA4SpecExample(t *testing.T) {
+	var c Capture
+	raw := specHello()
+	// Feed byte by byte to exercise reassembly.
+	for i := range raw {
+		c.Feed(raw[i : i+1])
+	}
+	if !c.Done() || c.Hello == nil {
+		t.Fatal("capture did not complete")
+	}
+	if got, want := JA4(c.Hello), "t13d1516h2_8daaf6152771_e5627efa2ab1"; got != want {
+		t.Fatalf("JA4 = %s, want %s", got, want)
+	}
+	if c.Hello.ServerName != "example.com" {
+		t.Errorf("SNI = %q", c.Hello.ServerName)
+	}
+	if !c.Hello.HasGREASE() {
+		t.Error("expected GREASE")
+	}
+}
+
+func TestCaptureNonTLS(t *testing.T) {
+	var c Capture
+	c.Feed([]byte("GET / HTTP/1.1\r\n"))
+	if !c.Done() || c.Hello != nil {
+		t.Fatal("plain HTTP should finish without a hello")
+	}
+}
+
+func TestALPNCode(t *testing.T) {
+	cases := map[string]string{"h2": "h2", "http/1.1": "h1", "": "00", "\xab\xcd": "ad"}
+	for in, want := range cases {
+		var alpn []string
+		if in != "" {
+			alpn = []string{in}
+		}
+		if got := alpnCode(alpn); got != want {
+			t.Errorf("alpnCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

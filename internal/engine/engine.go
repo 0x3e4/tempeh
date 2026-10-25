@@ -1,0 +1,293 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+	"sync/atomic"
+)
+
+// Tri is a three-valued match result. Unknown means the rule depends on
+// data that does not exist yet (the response status during the request
+// phase); such rules are re-evaluated once the response is known.
+type Tri int8
+
+const (
+	False Tri = iota
+	True
+	Unknown
+)
+
+// Phase says when a rule is evaluated.
+type Phase int
+
+const (
+	PhaseRequest  Phase = iota // inline, before the request reaches upstream
+	PhaseResponse              // after upstream answered; can only affect later requests
+)
+
+func (p Phase) String() string {
+	if p == PhaseResponse {
+		return "response"
+	}
+	return "request"
+}
+
+// Action is what a matching rule asks for.
+type Action string
+
+const (
+	ActionAllow  Action = "allow"  // trusted: skip everything else
+	ActionBlock  Action = "block"  // reject with 403
+	ActionTarpit Action = "tarpit" // hold the connection, then reject
+	ActionScore  Action = "score"  // add the rule's score to the risk score
+)
+
+// Mode controls whether a rule's action is applied.
+type Mode string
+
+const (
+	ModeEnforce Mode = "enforce"
+	ModeShadow  Mode = "shadow" // recorded as "would have", never applied
+	ModeOff     Mode = "off"
+)
+
+// Meta describes a rule independent of where it came from.
+type Meta struct {
+	ID     string   `json:"id"`
+	Title  string   `json:"title,omitempty"`
+	Source string   `json:"source"` // "policy" or "sigma"
+	File   string   `json:"file,omitempty"`
+	Level  string   `json:"level,omitempty"`
+	Tags   []string `json:"tags,omitempty"`
+	Action Action   `json:"action"`
+	Score  int      `json:"score"`
+	Mode   Mode     `json:"mode"`
+	Phase  Phase    `json:"-"`
+}
+
+// Rule is implemented by every rule source.
+type Rule interface {
+	Meta() *Meta
+	Eval(req *Request, phase Phase) (Tri, error)
+}
+
+// Thresholds turn the accumulated risk score into an action.
+type Thresholds struct {
+	Tarpit int `yaml:"tarpit" json:"tarpit"`
+	Block  int `yaml:"block" json:"block"`
+}
+
+// RuleSet is an immutable, compiled set of rules. Reloading builds a new set
+// and swaps it in atomically, so requests never see a half-loaded state.
+type RuleSet struct {
+	Rules      []Rule
+	Thresholds Thresholds
+	MaxPenalty float64
+	hits       []atomic.Uint64
+	errs       []atomic.Uint64
+}
+
+// NewRuleSet wraps compiled rules.
+func NewRuleSet(rules []Rule, th Thresholds) *RuleSet {
+	return &RuleSet{
+		Rules:      rules,
+		Thresholds: th,
+		MaxPenalty: float64(th.Block),
+		hits:       make([]atomic.Uint64, len(rules)),
+		errs:       make([]atomic.Uint64, len(rules)),
+	}
+}
+
+// Match records one rule that fired.
+type Match struct {
+	Rule   string `json:"rule"`
+	Title  string `json:"title,omitempty"`
+	Source string `json:"source"`
+	Mode   Mode   `json:"mode"`
+	Action Action `json:"action"`
+	Score  int    `json:"score,omitempty"`
+	Phase  string `json:"phase"`
+}
+
+// Decision is the outcome of evaluating a request, including a full trace of
+// why. ShadowAction is what would have happened with shadow rules enforced.
+type Decision struct {
+	Action       Action   `json:"action"`
+	Score        int      `json:"score"`
+	Reason       string   `json:"reason"`
+	ShadowAction Action   `json:"shadow_action"`
+	ShadowScore  int      `json:"shadow_score"`
+	Matches      []Match  `json:"matches,omitempty"`
+	Errors       []string `json:"errors,omitempty"`
+	deferred     []int
+}
+
+// tally accumulates the effect of matches for one view (enforced or shadow).
+type tally struct {
+	score                int
+	allow, block, tarpit string // id of the first rule asking for it
+}
+
+func (t *tally) add(m *Meta) {
+	switch m.Action {
+	case ActionAllow:
+		if t.allow == "" {
+			t.allow = m.ID
+		}
+	case ActionBlock:
+		if t.block == "" {
+			t.block = m.ID
+		}
+	case ActionTarpit:
+		if t.tarpit == "" {
+			t.tarpit = m.ID
+		}
+	default:
+		t.score += m.Score
+	}
+}
+
+func (t *tally) decide(th Thresholds) (Action, string) {
+	switch {
+	case t.allow != "":
+		return ActionAllow, t.allow
+	case t.block != "":
+		return ActionBlock, t.block
+	case th.Block > 0 && t.score >= th.Block:
+		return ActionBlock, fmt.Sprintf("score %d >= %d", t.score, th.Block)
+	case t.tarpit != "":
+		return ActionTarpit, t.tarpit
+	case th.Tarpit > 0 && t.score >= th.Tarpit:
+		return ActionTarpit, fmt.Sprintf("score %d >= %d", t.score, th.Tarpit)
+	}
+	return ActionAllow, ""
+}
+
+const maxErrors = 5
+
+// Evaluate runs all request-phase rules against req.
+func (s *RuleSet) Evaluate(req *Request) Decision {
+	var d Decision
+	var enforced, shadow tally
+
+	if p := int(math.Round(math.Min(req.Client.Penalty, s.MaxPenalty))); p > 0 {
+		// Reputation from earlier requests (e.g. response-phase matches).
+		d.Matches = append(d.Matches, Match{Rule: "reputation", Source: "state",
+			Mode: ModeEnforce, Action: ActionScore, Score: p, Phase: "request"})
+		enforced.score += p
+		shadow.score += p
+	}
+
+	for i, r := range s.Rules {
+		m := r.Meta()
+		if m.Mode == ModeOff {
+			continue
+		}
+		if m.Phase == PhaseResponse {
+			d.deferred = append(d.deferred, i)
+			continue
+		}
+		res, err := r.Eval(req, PhaseRequest)
+		if err != nil {
+			s.errs[i].Add(1)
+			if len(d.Errors) < maxErrors {
+				d.Errors = append(d.Errors, m.ID+": "+err.Error())
+			}
+			continue
+		}
+		switch res {
+		case Unknown:
+			d.deferred = append(d.deferred, i)
+		case True:
+			s.hits[i].Add(1)
+			d.Matches = append(d.Matches, matchOf(m, PhaseRequest))
+			shadow.add(m)
+			if m.Mode == ModeEnforce {
+				enforced.add(m)
+			}
+		}
+	}
+
+	d.Action, d.Reason = enforced.decide(s.Thresholds)
+	d.Score = enforced.score
+	d.ShadowAction, _ = shadow.decide(s.Thresholds)
+	d.ShadowScore = shadow.score
+	return d
+}
+
+// EvaluateResponse runs the rules that were deferred during the request
+// phase, now that req.Status is set. It returns the new matches and the
+// penalty to add to the client's reputation (enforced rules only): a
+// response can no longer be blocked, but the client's next requests can.
+func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64) {
+	var matches []Match
+	var penalty float64
+	for _, i := range d.deferred {
+		r := s.Rules[i]
+		m := r.Meta()
+		res, err := r.Eval(req, PhaseResponse)
+		if err != nil {
+			s.errs[i].Add(1)
+			continue
+		}
+		if res != True {
+			continue
+		}
+		s.hits[i].Add(1)
+		matches = append(matches, matchOf(m, PhaseResponse))
+		if m.Mode != ModeEnforce {
+			continue
+		}
+		switch m.Action {
+		case ActionBlock:
+			penalty += float64(s.Thresholds.Block)
+		case ActionTarpit:
+			penalty += float64(s.Thresholds.Tarpit)
+		case ActionScore:
+			penalty += float64(m.Score)
+		}
+	}
+	return matches, penalty
+}
+
+func matchOf(m *Meta, p Phase) Match {
+	return Match{Rule: m.ID, Title: m.Title, Source: m.Source, Mode: m.Mode,
+		Action: m.Action, Score: m.Score, Phase: p.String()}
+}
+
+// RuleStat is a rule's metadata plus counters, for the admin API.
+type RuleStat struct {
+	Meta
+	Phase  string `json:"phase"`
+	Hits   uint64 `json:"hits"`
+	Errors uint64 `json:"errors"`
+}
+
+// Stats lists every rule with its hit and error counters.
+func (s *RuleSet) Stats() []RuleStat {
+	out := make([]RuleStat, len(s.Rules))
+	for i, r := range s.Rules {
+		m := r.Meta()
+		out[i] = RuleStat{Meta: *m, Phase: m.Phase.String(), Hits: s.hits[i].Load(), Errors: s.errs[i].Load()}
+	}
+	return out
+}
+
+// Engine holds the active rule set.
+type Engine struct {
+	set atomic.Pointer[RuleSet]
+}
+
+// New returns an engine using rs.
+func New(rs *RuleSet) *Engine {
+	e := &Engine{}
+	e.set.Store(rs)
+	return e
+}
+
+// Rules returns the active rule set. Callers should use the same set for
+// the request and the response phase of one request.
+func (e *Engine) Rules() *RuleSet { return e.set.Load() }
+
+// Swap atomically replaces the active rule set.
+func (e *Engine) Swap(rs *RuleSet) { e.set.Store(rs) }

@@ -1,0 +1,5 @@
+/tempeh
+/bin/
+/data/
+# Synced with `tempeh sigma sync` (or at image build time); not vendored.
+/rules/sigma/sigmahq/

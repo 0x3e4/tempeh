@@ -1,0 +1,99 @@
+# tempeh policy rules, written in CEL (https://cel.dev).
+#
+# Each rule has a boolean `when` expression and an action:
+#   allow   trusted traffic, skips everything else
+#   block   reject with 403
+#   tarpit  hold the request for tarpit.delay, then forward (or block)
+#   score   add `score` to the request's risk score (default)
+# The summed score is compared against thresholds.tarpit / thresholds.block.
+#
+# mode: shadow records what a rule *would* do without applying it. Use it for
+# every new rule, check `tempeh ctl events -action shadow` or
+# `tempeh simulate`, then switch to enforce.
+#
+# Variables: req.*, client.*, tls.*, resp.* (see README "Policy reference").
+
+rules:
+  # --- trusted traffic -------------------------------------------------------
+  - id: allow-internal-health
+    title: Health checks from the internal network
+    when: req.path == "/healthz" && cidr("10.0.0.0/8").containsIP(req.ip)
+    action: allow
+
+  # --- obvious attacks -------------------------------------------------------
+  - id: sensitive-files
+    title: Probing for secrets, backups and VCS metadata
+    when: >
+      req.path_decoded.matches('(?i)/(\\.env|\\.git/|\\.svn/|\\.hg/|\\.ds_store|\\.htpasswd|wp-config\\.php|id_rsa|\\.aws/|\\.ssh/)')
+      || req.path_decoded.matches('(?i)\\.(bak|old|sql|swp)$')
+    action: block
+
+  - id: known-scanner
+    title: Self-declared vulnerability scanners
+    when: client.category == "scanner"
+    action: block
+
+  # --- bots and automation ---------------------------------------------------
+  - id: ai-training-crawlers
+    title: AI training crawlers (GPTBot, ClaudeBot, CCBot, ...)
+    when: client.category == "ai_crawler"
+    action: block
+    mode: shadow # decide whether you want to be in training sets, then enforce
+
+  - id: ua-tls-mismatch
+    title: User-Agent claims a browser, TLS handshake disagrees
+    when: client.ua_tls_mismatch
+    score: 40
+
+  - id: scripted-client
+    title: HTTP library or command-line tool
+    when: client.category == "tool"
+    score: 15
+
+  - id: no-user-agent
+    title: No User-Agent header
+    when: req.ua == ""
+    score: 20
+
+  - id: browser-without-accept-language
+    title: Claims to be a browser but sends no Accept-Language
+    when: client.claims_browser && !("accept-language" in req.headers)
+    score: 20
+
+  # --- behaviour -------------------------------------------------------------
+  - id: high-request-rate
+    title: More than 300 requests per minute
+    when: client.rate_1m > 300
+    score: 40
+
+  - id: flood
+    title: More than 1200 requests per minute
+    when: client.rate_1m > 1200
+    action: block
+
+  - id: content-discovery
+    title: Many distinct paths and many 404s (directory brute-forcing)
+    when: client.not_found_1m >= 15 && client.distinct_paths_1m >= 20
+    score: 50
+
+  - id: scripted-login
+    title: Login attempts from scripts
+    when: >
+      req.method == "POST" && req.path.startsWith("/login")
+      && (client.category == "tool" || client.ua_tls_mismatch)
+    action: tarpit
+
+  - id: wordpress-probe
+    title: WordPress endpoints (remove this rule if you run WordPress)
+    when: req.path.matches('^/(wp-admin|wp-login\\.php|xmlrpc\\.php|wp-includes)')
+    score: 40
+
+  # --- after the response ----------------------------------------------------
+  # Response-phase rules cannot block the current request (it already went
+  # through) but add their score to the client's reputation, which decays
+  # over state.penalty_half_life.
+  - id: admin-auth-failures
+    title: Rejected requests to admin areas (credential guessing)
+    phase: response
+    when: resp.status in [401, 403] && req.path.startsWith("/admin")
+    score: 10

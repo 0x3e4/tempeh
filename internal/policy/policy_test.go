@@ -1,0 +1,63 @@
+package policy
+
+import (
+	"testing"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+)
+
+func TestCompileAndEval(t *testing.T) {
+	r, err := Compile(Spec{ID: "t", When: `req.path.startsWith("/admin") && cidr("10.0.0.0/8").containsIP(req.ip) && client.rate_1m > 5`, Action: "block"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &engine.Request{Path: "/admin/users", ClientIP: "10.1.2.3", Headers: map[string]string{}}
+	req.Client.Rate1m = 6
+	if got, err := r.Eval(req, engine.PhaseRequest); err != nil || got != engine.True {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if got, _ := r.Eval(&engine.Request{Path: "/admin", ClientIP: "192.0.2.1", Headers: map[string]string{}}, engine.PhaseRequest); got != engine.False {
+		t.Fatalf("outside cidr: got %v", got)
+	}
+}
+
+func TestResponsePhaseSeesStatus(t *testing.T) {
+	r, err := Compile(Spec{ID: "t", When: `resp.status == 404`, Phase: "response", Score: 5}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &engine.Request{Headers: map[string]string{}}
+	if got, _ := r.Eval(req, engine.PhaseRequest); got != engine.False {
+		t.Fatal("status 0 should not match")
+	}
+	req.Status = 404 // the cached activation must pick up the new status
+	if got, _ := r.Eval(req, engine.PhaseResponse); got != engine.True {
+		t.Fatal("status 404 should match")
+	}
+}
+
+func TestCompileErrors(t *testing.T) {
+	for name, s := range map[string]Spec{
+		"no id":        {When: "true"},
+		"syntax":       {ID: "x", When: "req.path =="},
+		"not bool":     {ID: "x", When: `req.path + "x" == 1`},
+		"bad action":   {ID: "x", When: "true", Action: "nuke"},
+		"bad mode":     {ID: "x", When: "true", Mode: "maybe"},
+		"resp + allow": {ID: "x", When: "true", Phase: "response", Action: "allow"},
+		"unknown var":  {ID: "x", When: "request.path == '/'"},
+	} {
+		if _, err := Compile(s, ""); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestRepositoryPolicies(t *testing.T) {
+	rules, errs := LoadPaths([]string{"../../policies"})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if len(rules) == 0 {
+		t.Fatal("no rules")
+	}
+}

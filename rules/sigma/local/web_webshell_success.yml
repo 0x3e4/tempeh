@@ -1,0 +1,24 @@
+title: Successful Request To Common Webshell Names
+id: 0c9b8e47-2f6a-4b3c-8d1e-5a7f9c2b4d10
+status: test
+description: |
+    A request to a well-known webshell file name that the upstream answered
+    with 200. Needs the response status, so tempeh evaluates it after the
+    response and raises the client's reputation instead of blocking.
+author: tempeh
+date: 2026-10-25
+logsource:
+    category: webserver
+detection:
+    selection:
+        cs-uri-stem|endswith:
+            - '/c99.php'
+            - '/r57.php'
+            - '/wso.php'
+            - '/b374k.php'
+            - '/shell.php'
+            - '/cmd.jsp'
+            - '/cmd.aspx'
+        sc-status: 200
+    condition: selection
+level: critical

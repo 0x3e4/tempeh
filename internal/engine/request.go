@@ -1,0 +1,219 @@
+// Package engine holds the request model and the decision engine that every
+// rule source (CEL policies, Sigma rules) plugs into.
+package engine
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Request is everything the engine knows about one HTTP request. It is also
+// what gets written to the event log, so recorded traffic can be replayed
+// against new rules later ("simulate").
+type Request struct {
+	ID       string            `json:"id"`
+	Time     time.Time         `json:"time"`
+	ClientIP string            `json:"client_ip"`
+	Method   string            `json:"method"`
+	Scheme   string            `json:"scheme"`
+	Host     string            `json:"host"`
+	Path     string            `json:"path"`  // raw, still percent-encoded
+	Query    string            `json:"query"` // raw, without the leading '?'
+	Proto    string            `json:"proto"`
+	Headers  map[string]string `json:"headers"` // lowercase name -> values joined with ", "
+	TLS      TLSInfo           `json:"tls"`
+	Client   ClientInfo        `json:"client"`
+
+	// Status is the upstream response status. It is 0 while the request
+	// phase is evaluated and set before the response phase.
+	Status int `json:"status,omitempty"`
+
+	memo *memo // values derived once per request and shared by all rules
+}
+
+type memo struct {
+	act  map[string]any
+	vals map[string]Values
+}
+
+// Values are the candidate strings of a field and their lowercase forms.
+type Values struct {
+	Raw, Lower []string
+}
+
+// NewValues pairs raw strings with their lowercase forms.
+func NewValues(raw []string) Values {
+	lower := make([]string, len(raw))
+	for i, s := range raw {
+		lower[i] = strings.ToLower(s)
+	}
+	return Values{Raw: raw, Lower: lower}
+}
+
+// Memo returns f(r) for key, computing it only once per request. Rules
+// evaluate the same fields over and over (decoding the URI, lowercasing it),
+// so this keeps the per-rule cost to the actual comparison. f must not
+// depend on Status, which changes between phases.
+func (r *Request) Memo(key string, f func(*Request) []string) Values {
+	if r.memo == nil {
+		r.memo = &memo{}
+	}
+	if v, ok := r.memo.vals[key]; ok {
+		return v
+	}
+	if r.memo.vals == nil {
+		r.memo.vals = make(map[string]Values, 8)
+	}
+	v := NewValues(f(r))
+	r.memo.vals[key] = v
+	return v
+}
+
+// TLSInfo describes the TLS handshake, when tempeh terminated TLS itself or
+// received a fingerprint from a trusted proxy.
+type TLSInfo struct {
+	Present     bool   `json:"present"`
+	JA4         string `json:"ja4,omitempty"`
+	Version     string `json:"version,omitempty"`
+	SNI         string `json:"sni,omitempty"`
+	ALPN        string `json:"alpn,omitempty"` // first ALPN value offered
+	GREASE      bool   `json:"grease,omitempty"`
+	CipherCount int    `json:"cipher_count,omitempty"`
+}
+
+// ClientInfo is derived knowledge about the client: classification of its
+// User-Agent, consistency checks and behaviour counters from recent requests.
+type ClientInfo struct {
+	UAFamily      string `json:"ua_family"`
+	Category      string `json:"category"`
+	Bot           string `json:"bot,omitempty"`
+	ClaimsBrowser bool   `json:"claims_browser"`
+	UATLSMismatch bool   `json:"ua_tls_mismatch"`
+	HeaderHash    string `json:"header_hash"`
+
+	Rate1m          int     `json:"rate_1m"`
+	Errors1m        int     `json:"errors_1m"`
+	NotFound1m      int     `json:"not_found_1m"`
+	DistinctPaths1m int     `json:"distinct_paths_1m"`
+	Penalty         float64 `json:"penalty"`
+}
+
+// Header returns a request header by lowercase name.
+func (r *Request) Header(name string) string { return r.Headers[name] }
+
+// URI returns path and query as sent by the client.
+func (r *Request) URI() string {
+	if r.Query == "" {
+		return r.Path
+	}
+	return r.Path + "?" + r.Query
+}
+
+// Decode percent-decodes s, tolerating malformed escapes (left as is) and
+// treating '+' as a space like form encoding does.
+func Decode(s string) string {
+	if !strings.ContainsAny(s, "%+") {
+		return s
+	}
+	if d, err := url.QueryUnescape(s); err == nil {
+		return d
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '+':
+			b.WriteByte(' ')
+		case s[i] == '%' && i+2 < len(s):
+			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 2
+				continue
+			}
+			b.WriteByte(s[i])
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+// Variants returns the raw value plus its decoded forms (decoded once and
+// twice), so rules written against plain text also catch encoded payloads
+// such as %252e%252e%252f.
+func Variants(s string) []string {
+	d1 := Decode(s)
+	if d1 == s {
+		return []string{s}
+	}
+	d2 := Decode(d1)
+	if d2 == d1 {
+		return []string{s, d1}
+	}
+	return []string{s, d1, d2}
+}
+
+// Activation renders the request as the variables visible to CEL policies.
+// It is built once per request; only resp.status is refreshed.
+func (r *Request) Activation() map[string]any {
+	if r.memo == nil {
+		r.memo = &memo{}
+	}
+	if r.memo.act == nil {
+		r.memo.act = r.activation()
+	}
+	r.memo.act["resp"].(map[string]any)["status"] = r.Status
+	return r.memo.act
+}
+
+func (r *Request) activation() map[string]any {
+	names := make([]string, 0, len(r.Headers))
+	for k := range r.Headers {
+		names = append(names, k)
+	}
+	return map[string]any{
+		"req": map[string]any{
+			"id":            r.ID,
+			"ip":            r.ClientIP,
+			"method":        r.Method,
+			"scheme":        r.Scheme,
+			"host":          r.Host,
+			"path":          r.Path,
+			"path_decoded":  Decode(Decode(r.Path)),
+			"query":         r.Query,
+			"query_decoded": Decode(Decode(r.Query)),
+			"uri":           r.URI(),
+			"proto":         r.Proto,
+			"ua":            r.Header("user-agent"),
+			"headers":       r.Headers,
+			"header_names":  names,
+		},
+		"tls": map[string]any{
+			"present":      r.TLS.Present,
+			"ja4":          r.TLS.JA4,
+			"version":      r.TLS.Version,
+			"sni":          r.TLS.SNI,
+			"alpn":         r.TLS.ALPN,
+			"grease":       r.TLS.GREASE,
+			"cipher_count": r.TLS.CipherCount,
+		},
+		"client": map[string]any{
+			"ip":                r.ClientIP,
+			"ua_family":         r.Client.UAFamily,
+			"category":          r.Client.Category,
+			"bot":               r.Client.Bot,
+			"claims_browser":    r.Client.ClaimsBrowser,
+			"ua_tls_mismatch":   r.Client.UATLSMismatch,
+			"header_hash":       r.Client.HeaderHash,
+			"rate_1m":           r.Client.Rate1m,
+			"errors_1m":         r.Client.Errors1m,
+			"not_found_1m":      r.Client.NotFound1m,
+			"distinct_paths_1m": r.Client.DistinctPaths1m,
+			"penalty":           r.Client.Penalty,
+		},
+		"resp": map[string]any{
+			"status": r.Status,
+		},
+	}
+}

@@ -1,0 +1,24 @@
+title: Cloud Metadata Endpoint In Request Parameters
+id: 6f1e2a0c-7d43-4c55-9a1b-0d7b6c3e9a01
+status: test
+description: |
+    Detects requests that pass a cloud instance metadata address in the URL,
+    a common server-side request forgery (SSRF) probe.
+author: tempeh
+date: 2026-10-25
+tags:
+    - attack.initial-access
+    - attack.t1190
+logsource:
+    category: webserver
+detection:
+    selection:
+        cs-uri-query|contains:
+            - '169.254.169.254'
+            - 'metadata.google.internal'
+            - '100.100.100.200'
+            - '[fd00:ec2::254]'
+    condition: selection
+falsepositives:
+    - Applications that legitimately accept URLs as parameters
+level: high

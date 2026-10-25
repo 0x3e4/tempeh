@@ -1,0 +1,255 @@
+package edge
+
+import (
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/state"
+)
+
+const browserUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+
+type harness struct {
+	t        *testing.T
+	srv      *Server
+	front    *httptest.Server
+	upstream *httptest.Server
+	lastHdr  http.Header
+}
+
+// newHarness runs the repository's default policies and local Sigma rules
+// in front of a fake upstream.
+func newHarness(t *testing.T, extraYAML string) *harness {
+	t.Helper()
+	h := &harness{t: t}
+	h.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.lastHdr = r.Header.Clone()
+		if strings.HasPrefix(r.URL.Path, "/missing") {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, "hello")
+	}))
+	t.Cleanup(h.upstream.Close)
+
+	dir := t.TempDir()
+	cfgFile := filepath.Join(dir, "tempeh.yaml")
+	yaml := `
+upstream: ` + h.upstream.URL + `
+policies: [../../policies]
+sigma: {paths: [../../rules/sigma/local]}
+events: {path: ""}
+` + extraYAML
+	if !strings.Contains(extraYAML, "tarpit:") {
+		yaml += "tarpit: {delay: 10ms}\n"
+	}
+	if err := os.WriteFile(cfgFile, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, diag := cfg.BuildRules()
+	if !diag.OK() {
+		t.Fatalf("rules failed to load: %v %+v", diag.PolicyErrors, diag.Sigma.Failed)
+	}
+	bans, _ := state.NewBans("")
+	evlog, _ := events.Open(cfg.Events)
+	tr := state.NewTracker(1000, time.Hour)
+	h.srv, err = New(cfg, engine.New(rs), tr, bans, evlog, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.front = httptest.NewServer(h.srv)
+	t.Cleanup(h.front.Close)
+	return h
+}
+
+func (h *harness) get(path string, hdr map[string]string) (*http.Response, events.Event) {
+	h.t.Helper()
+	req, _ := http.NewRequest("GET", h.front.URL+path, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	return h.do(h.front.Client(), req)
+}
+
+func (h *harness) do(c *http.Client, req *http.Request) (*http.Response, events.Event) {
+	h.t.Helper()
+	resp, err := c.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	evs := h.srv.Events.Recent(1, nil)
+	if len(evs) == 0 {
+		h.t.Fatal("no event recorded")
+	}
+	if errs := evs[0].Decision.Errors; len(errs) > 0 {
+		h.t.Errorf("rule errors: %v", errs)
+	}
+	return resp, evs[0]
+}
+
+var browserHeaders = map[string]string{"User-Agent": browserUA, "Accept-Language": "en-US,en;q=0.9", "Accept": "text/html"}
+
+func TestAllowAndForwardHeaders(t *testing.T) {
+	h := newHarness(t, "")
+	resp, ev := h.get("/", browserHeaders)
+	if resp.StatusCode != 200 || ev.Decision.Action != engine.ActionAllow {
+		t.Fatalf("status %d, decision %+v", resp.StatusCode, ev.Decision)
+	}
+	if h.lastHdr.Get("X-Tempeh-Request-Id") != ev.Request.ID || h.lastHdr.Get("X-Real-Ip") != "127.0.0.1" {
+		t.Errorf("upstream headers: %v", h.lastHdr)
+	}
+	if ev.Request.Client.Category != "browser" {
+		t.Errorf("category = %s", ev.Request.Client.Category)
+	}
+}
+
+func TestClientCannotSpoofTempehHeaders(t *testing.T) {
+	h := newHarness(t, "")
+	hdr := map[string]string{"X-Tempeh-JA4": "fake"}
+	for k, v := range browserHeaders {
+		hdr[k] = v
+	}
+	h.get("/", hdr)
+	if h.lastHdr.Get("X-Tempeh-Ja4") != "" {
+		t.Errorf("spoofed header reached upstream: %v", h.lastHdr)
+	}
+}
+
+func TestBlocks(t *testing.T) {
+	h := newHarness(t, "")
+	cases := []struct {
+		path, ua, rule string
+	}{
+		{"/", "sqlmap/1.8.2#stable (https://sqlmap.org)", "known-scanner"},
+		{"/.git/config", browserUA, "sensitive-files"},
+		{"/%2e%65nv", browserUA, "sensitive-files"},                                                      // encoded /.env
+		{"/fetch?url=http://169.254.169.254/latest/", browserUA, "6f1e2a0c-7d43-4c55-9a1b-0d7b6c3e9a01"}, // Sigma, score 60 ...
+	}
+	for _, c := range cases {
+		hdr := map[string]string{"User-Agent": c.ua, "Accept-Language": "en"}
+		_, ev := h.get(c.path, hdr)
+		found := false
+		for _, m := range ev.Decision.Matches {
+			found = found || m.Rule == c.rule
+		}
+		if !found {
+			t.Errorf("%s (%s): rule %s did not match; matches %+v", c.path, c.ua, c.rule, ev.Decision.Matches)
+		}
+	}
+	// The scanner and the file probes are blocked outright.
+	resp, ev := h.get("/.env", browserHeaders)
+	if resp.StatusCode != 403 || ev.Decision.Action != engine.ActionBlock {
+		t.Errorf(".env: status %d, %+v", resp.StatusCode, ev.Decision)
+	}
+}
+
+func TestReputationEscalates(t *testing.T) {
+	h := newHarness(t, "")
+	// A webshell hit that succeeds is only known after the response ...
+	resp, ev := h.get("/uploads/shell.php", browserHeaders)
+	if resp.StatusCode != 200 || len(ev.ResponseMatches) != 1 {
+		t.Fatalf("webshell request: status %d, response matches %+v", resp.StatusCode, ev.ResponseMatches)
+	}
+	// ... and makes the client's next, harmless request blocked.
+	resp, ev = h.get("/", browserHeaders)
+	if resp.StatusCode != 403 || ev.Decision.Matches[0].Rule != "reputation" {
+		t.Fatalf("follow-up: status %d, %+v", resp.StatusCode, ev.Decision)
+	}
+}
+
+func TestBan(t *testing.T) {
+	h := newHarness(t, "")
+	ban, err := h.srv.Bans.Add("ip", "127.0.0.1", "test", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, ev := h.get("/", browserHeaders)
+	if resp.StatusCode != 403 || ev.Ban != ban.ID {
+		t.Fatalf("status %d, ban %q", resp.StatusCode, ev.Ban)
+	}
+}
+
+func TestForwardedForTrust(t *testing.T) {
+	hdr := map[string]string{"X-Forwarded-For": "198.51.100.7, 10.1.1.1"}
+	for k, v := range browserHeaders {
+		hdr[k] = v
+	}
+	untrusted := newHarness(t, "")
+	_, ev := untrusted.get("/", hdr)
+	if ev.Request.ClientIP != "127.0.0.1" {
+		t.Errorf("untrusted peer could set client ip: %s", ev.Request.ClientIP)
+	}
+	if got := untrusted.lastHdr.Get("X-Forwarded-For"); got != "127.0.0.1" {
+		t.Errorf("untrusted X-Forwarded-For forwarded: %q", got)
+	}
+
+	trusted := newHarness(t, "trusted_proxies: [127.0.0.1, 10.0.0.0/8]\n")
+	_, ev = trusted.get("/", hdr)
+	if ev.Request.ClientIP != "198.51.100.7" {
+		t.Errorf("client ip = %s, want 198.51.100.7", ev.Request.ClientIP)
+	}
+}
+
+// TestTLSFingerprint terminates TLS with the capturing listener. Go's TLS
+// client sends no GREASE, so a Chrome User-Agent over it is a mismatch.
+func TestTLSFingerprint(t *testing.T) {
+	h := newHarness(t, "")
+	ts := httptest.NewUnstartedServer(h.srv)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.Listener = captureListener{ln}
+	ts.Config.ConnContext = connContext
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	defer ts.Close()
+
+	req, _ := http.NewRequest("GET", ts.URL+"/", nil)
+	req.Header.Set("User-Agent", browserUA)
+	req.Header.Set("Accept-Language", "en")
+	resp, ev := h.do(ts.Client(), req)
+	tl := ev.Request.TLS
+	if !tl.Present || !strings.HasPrefix(tl.JA4, "t13i") || tl.ALPN != "h2" || tl.GREASE {
+		t.Fatalf("tls info: %+v", tl)
+	}
+	if ev.Request.Proto != "HTTP/2.0" || ev.Request.Scheme != "https" {
+		t.Errorf("proto %s scheme %s", ev.Request.Proto, ev.Request.Scheme)
+	}
+	if !ev.Request.Client.UATLSMismatch {
+		t.Error("expected ua_tls_mismatch")
+	}
+	if resp.StatusCode != 200 {
+		t.Errorf("status %d", resp.StatusCode)
+	}
+	t.Logf("Go client JA4: %s", tl.JA4)
+}
+
+func TestTarpitCap(t *testing.T) {
+	h := newHarness(t, "tarpit: {delay: 10ms, max_concurrent: 1, then: block}\n")
+	// Scripted login: tarpit, then block (then: block).
+	req, _ := http.NewRequest("POST", h.front.URL+"/login", strings.NewReader("u=a&p=b"))
+	req.Header.Set("User-Agent", "python-requests/2.32.3")
+	start := time.Now()
+	resp, ev := h.do(h.front.Client(), req)
+	if ev.Decision.Action != engine.ActionTarpit || resp.StatusCode != 403 || time.Since(start) < 10*time.Millisecond {
+		t.Fatalf("status %d after %v, %+v", resp.StatusCode, time.Since(start), ev.Decision)
+	}
+}
