@@ -40,6 +40,11 @@ type Config struct {
 		// A read-only token (GET endpoints only), e.g. for Grafana.
 		ReadTokenFile string `yaml:"read_token_file"`
 		ReadToken     string `yaml:"-"` // from TEMPEH_READ_TOKEN or read_token_file
+		// MetricsAuth requires the read (or admin) token on /metrics. Turn it
+		// on when stats.prometheus_top is set and anything besides your
+		// Prometheus can reach the admin port: the top-N series contain
+		// client addresses and request paths.
+		MetricsAuth bool `yaml:"metrics_auth"`
 	} `yaml:"admin"`
 
 	// TrustedProxies may set X-Forwarded-For and the JA4 header. Leave
@@ -80,7 +85,22 @@ type Config struct {
 		BlockPenalty float64 `yaml:"block_penalty"`
 	} `yaml:"state"`
 	Events events.Options `yaml:"events"`
-	Stats  struct {
+
+	// Limits protect the upstream from clients that hold connections open.
+	Limits struct {
+		// ReadTimeout bounds reading a whole request, body included. Large
+		// uploads over slow links need it raised.
+		ReadTimeout time.Duration `yaml:"read_timeout"`
+		// BufferBody: request bodies up to this size are read completely
+		// before anything is sent upstream, so a slow sender never ties up
+		// an upstream connection. Larger bodies are streamed.
+		BufferBody int64 `yaml:"buffer_body"`
+		// MaxInflightPerClient caps concurrent requests per client (per IP,
+		// per /64 for IPv6); excess requests get 429. 0 disables the cap.
+		MaxInflightPerClient int `yaml:"max_inflight_per_client"`
+	} `yaml:"limits"`
+
+	Stats struct {
 		Retention time.Duration `yaml:"retention"` // per-minute aggregates kept for /v1/stats
 		TopK      int           `yaml:"top_k"`     // keys tracked per minute and top-N table
 		// PrometheusTop exports the top N clients, rules, paths and JA4
@@ -112,8 +132,12 @@ func Default() *Config {
 	c.State.PenaltyHalfLife = 10 * time.Minute
 	c.State.BlockPenalty = 25
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
-		Redact: []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token"}}
+		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token"},
+		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
 	c.FailOpen = true
+	c.Limits.ReadTimeout = 60 * time.Second
+	c.Limits.BufferBody = 64 << 10
+	c.Limits.MaxInflightPerClient = 256
 	c.VerifyCrawlers = true
 	c.Stats.Retention = 24 * time.Hour
 	c.Stats.TopK = 32

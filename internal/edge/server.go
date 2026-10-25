@@ -38,6 +38,7 @@ type Counters struct {
 	ShadowBlocks atomic.Uint64 // requests shadow rules would have blocked
 	EngineErrors atomic.Uint64
 	UpstreamErrs atomic.Uint64
+	Limited      atomic.Uint64 // requests rejected by the per-client concurrency cap
 }
 
 // Server is the inline proxy.
@@ -53,6 +54,7 @@ type Server struct {
 
 	proxy    *httputil.ReverseProxy
 	tarpit   chan struct{}
+	inflight *inflight
 	verifier classify.Verifier
 	log      *slog.Logger
 }
@@ -65,7 +67,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		return nil, fmt.Errorf("invalid upstream %q", cfg.Upstream)
 	}
 	s := &Server{cfg: cfg, Engine: eng, Tracker: tr, Bans: bans, Events: ev, log: log,
-		tarpit: make(chan struct{}, max(cfg.Tarpit.MaxConcurrent, 1))}
+		tarpit: make(chan struct{}, max(cfg.Tarpit.MaxConcurrent, 1)), inflight: newInflight(cfg.Limits.MaxInflightPerClient)}
 	if cfg.VerifyCrawlers {
 		s.verifier = verify.New(50_000)
 	}
@@ -127,6 +129,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req := s.buildRequest(r, peer, rc.trustedPeer)
 	rc.req = req
 	client, _ := netip.ParseAddr(req.ClientIP)
+	limited := !s.inflight.acquire(client)
+	if !limited {
+		defer s.inflight.release(client)
+	}
 
 	st := s.Tracker.ObserveRequest(client, req.Path)
 	req.Client.Rate1m, req.Client.Errors1m, req.Client.NotFound1m = st.Rate1m, st.Errors1m, st.NotFound1m
@@ -135,7 +141,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	rs := s.Engine.Rules()
 	ev := events.Event{}
-	if ban := s.Bans.Match(client, req.TLS.JA4); ban != nil {
+	if limited {
+		s.Counters.Limited.Add(1)
+		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+			Reason: fmt.Sprintf("more than %d concurrent requests from this client", s.cfg.Limits.MaxInflightPerClient)}
+	} else if ban := s.Bans.Match(client, req.TLS.JA4); ban != nil {
 		s.Counters.BannedHits.Add(1)
 		ev.Ban = ban.ID
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
@@ -155,7 +165,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch d.Action {
 	case engine.ActionBlock:
 		s.Counters.Blocked.Add(1)
-		s.deny(rec, req)
+		if limited {
+			rec.Header().Set("Retry-After", "1")
+			http.Error(rec, "too many concurrent requests", http.StatusTooManyRequests)
+		} else {
+			s.deny(rec, req)
+		}
 	case engine.ActionTarpit:
 		s.Counters.Tarpitted.Add(1)
 		proxied = s.doTarpit(rec, r, req)
@@ -176,7 +191,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if proxied {
 		upstreamStatus = req.Status
 		ev.ResponseMatches, penalty = rs.EvaluateResponse(req, d)
-	} else if d.Action == engine.ActionBlock && ev.Ban == "" {
+	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited {
+		// No penalty for the concurrency cap: it is usually a busy NAT, not abuse.
 		penalty = s.cfg.State.BlockPenalty
 	}
 	s.Tracker.ObserveResponse(client, upstreamStatus, penalty)
@@ -231,6 +247,9 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		if strings.HasPrefix(k, "X-Tempeh-") { // never trust these from clients
 			r.Header.Del(k)
 		}
+	}
+	if !bufferBody(w, r, s.cfg.Limits.BufferBody) {
+		return
 	}
 	s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
 }

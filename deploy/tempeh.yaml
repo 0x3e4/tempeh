@@ -17,6 +17,10 @@ admin:
   token_file: /data/admin.token   # created on first start; or TEMPEH_ADMIN_TOKEN
   # Read-only token for dashboards (GET endpoints only), or TEMPEH_READ_TOKEN.
   read_token_file: /data/read.token
+  # Require the read token on /metrics. Recommended when prometheus_top is on
+  # and anything other than Prometheus can reach this port (the top-N series
+  # contain client IPs and paths). Prometheus: authorization.credentials_file.
+  metrics_auth: false
 
 # Peers allowed to set X-Forwarded-For (and ja4_header). Leave empty when
 # tempeh is the first hop, otherwise clients could spoof their address.
@@ -75,6 +79,16 @@ events:
   ring: 10000
   sample_allowed: 1.0        # fraction of clean allowed requests written to disk
   redact_headers: [authorization, proxy-authorization, x-api-key, x-auth-token]
+  # Query parameters whose name contains one of these words are stored as
+  # "[redacted]" (reset tokens, OAuth codes, keys in URLs). [] disables.
+  redact_query_params: [token, secret, password, passwd, pwd, signature, sig, apikey, api_key,
+                        key, code, session, jwt, auth, otp, ticket, credential]
+
+# Protect the upstream from clients that hold connections open.
+limits:
+  read_timeout: 60s             # whole request incl. body; raise for slow large uploads
+  buffer_body: 65536            # bodies up to this size are fully received before going upstream
+  max_inflight_per_client: 256  # concurrent requests per IP (/64 for IPv6); 0 disables
 
 stats:
   retention: 24h             # per-minute aggregates for /v1/stats

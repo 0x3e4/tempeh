@@ -33,14 +33,19 @@ type Options struct {
 	Ring          int      `yaml:"ring"`           // events kept in memory for the API
 	SampleAllowed float64  `yaml:"sample_allowed"` // fraction of clean allowed requests written to disk
 	Redact        []string `yaml:"redact_headers"` // header values never stored
+	// RedactQuery lists query parameter names whose values are never
+	// stored (reset tokens, OAuth codes, API keys in URLs). A name matches
+	// if it contains one of these words; nil means DefaultRedactQuery.
+	RedactQuery []string `yaml:"redact_query_params"`
 }
 
 // Log is safe for concurrent use. Disk writes happen on a background
 // goroutine so a slow disk never stalls request handling; if the queue is
 // full, events are dropped (and counted) rather than blocking.
 type Log struct {
-	opt    Options
-	redact map[string]bool
+	opt         Options
+	redact      map[string]bool
+	redactQuery []string
 
 	mu   sync.Mutex
 	ring []Event
@@ -69,6 +74,13 @@ func Open(opt Options) (*Log, error) {
 	l := &Log{opt: opt, redact: map[string]bool{}, ring: make([]Event, opt.Ring), done: make(chan struct{})}
 	for _, h := range opt.Redact {
 		l.redact[strings.ToLower(h)] = true
+	}
+	words := opt.RedactQuery
+	if words == nil {
+		words = DefaultRedactQuery
+	}
+	for _, w := range words {
+		l.redactQuery = append(l.redactQuery, strings.ToLower(w))
 	}
 	if opt.Path == "" {
 		close(l.done)
@@ -145,7 +157,7 @@ func (l *Log) Close() {
 func (l *Log) Record(ev Event) {
 	ev.Request.Headers = l.redacted(ev.Request.Headers)
 	ev.Request.Path = truncate(ev.Request.Path, maxFieldBytes)
-	ev.Request.Query = truncate(ev.Request.Query, maxFieldBytes)
+	ev.Request.Query = truncate(redactQuery(ev.Request.Query, l.redactQuery), maxFieldBytes)
 
 	l.mu.Lock()
 	l.ring[l.next] = ev
@@ -178,6 +190,39 @@ func (l *Log) Record(ev Event) {
 	default:
 		l.Dropped.Add(1)
 	}
+}
+
+// DefaultRedactQuery covers the usual names of secrets carried in URLs.
+var DefaultRedactQuery = []string{"token", "secret", "password", "passwd", "pwd", "signature", "sig",
+	"apikey", "api_key", "key", "code", "session", "jwt", "auth", "otp", "ticket", "credential"}
+
+// redactQuery replaces the values of sensitive parameters, keeping the raw
+// form of everything else so rules replayed by `simulate` still see it.
+func redactQuery(q string, words []string) string {
+	if q == "" || len(words) == 0 {
+		return q
+	}
+	parts := strings.Split(q, "&")
+	changed := false
+	for i, p := range parts {
+		name, _, hasValue := strings.Cut(p, "=")
+		if !hasValue {
+			continue
+		}
+		// Decode twice so %2574oken style names are caught too.
+		n := strings.ToLower(engine.Decode(engine.Decode(name)))
+		for _, w := range words {
+			if strings.Contains(n, w) {
+				parts[i] = name + "=[redacted]"
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed {
+		return q
+	}
+	return strings.Join(parts, "&")
 }
 
 // truncate shortens s to at most n bytes, marking the cut.

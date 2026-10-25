@@ -1,0 +1,117 @@
+package edge
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+)
+
+// startEdge serves the harness through the same http.Server settings Run
+// uses, so the timeouts under test are the real ones.
+func startEdge(t *testing.T, h *harness) string {
+	ts := httptest.NewUnstartedServer(nil)
+	ts.Config = h.srv.httpServer()
+	ts.Start()
+	t.Cleanup(ts.Close)
+	return ts.Listener.Addr().String()
+}
+
+// Regression: a client trickling a request body must not reach (and hold)
+// an upstream connection, and must be cut off after limits.read_timeout.
+func TestSlowBodyNeverReachesUpstream(t *testing.T) {
+	h := newHarness(t, "limits: {read_timeout: 300ms}\n")
+	addr := startEdge(t, h)
+
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST /upload HTTP/1.1\r\nHost: x\r\nUser-Agent: %s\r\nAccept-Language: en\r\nContent-Length: 1000\r\n\r\nA", browserUA)
+	start := time.Now()
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusRequestTimeout {
+			t.Errorf("status %d, want 408", resp.StatusCode)
+		}
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("slow body held the connection for %v", d)
+	}
+	if n := h.hits.Load(); n != 0 {
+		t.Errorf("slow body reached the upstream (%d requests)", n)
+	}
+}
+
+func TestBodiesArriveIntact(t *testing.T) {
+	h := newHarness(t, "limits: {buffer_body: 1024}\n")
+	for _, size := range []int{10, 1024, 50_000} { // buffered, at the limit, streamed
+		body := bytes.Repeat([]byte("x"), size)
+		for _, chunked := range []bool{false, true} {
+			req, _ := http.NewRequest("POST", h.front.URL+"/form", bytes.NewReader(body))
+			if chunked {
+				req.ContentLength = -1 // forces chunked encoding
+			}
+			for k, v := range browserHeaders {
+				req.Header.Set(k, v)
+			}
+			resp, _ := h.do(h.front.Client(), req)
+			if resp.StatusCode != 200 || !bytes.Equal(h.lastBody, body) {
+				t.Errorf("size %d chunked %v: status %d, upstream got %d bytes", size, chunked, resp.StatusCode, len(h.lastBody))
+			}
+		}
+	}
+}
+
+// Regression: one client cannot hold more than max_inflight_per_client
+// upstream requests.
+func TestPerClientConcurrencyCap(t *testing.T) {
+	h := newHarness(t, "limits: {max_inflight_per_client: 2}\n")
+	done := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			req, _ := http.NewRequest("GET", h.front.URL+"/slow", nil)
+			for k, v := range browserHeaders {
+				req.Header.Set(k, v)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				done <- 0
+				return
+			}
+			resp.Body.Close()
+			done <- resp.StatusCode
+		}()
+	}
+	for deadline := time.Now().Add(3 * time.Second); h.hits.Load() < 2; {
+		if time.Now().After(deadline) {
+			t.Fatal("slow requests never reached the upstream")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	resp, ev := h.get("/", browserHeaders)
+	if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(ev.Decision.Reason, "concurrent") {
+		t.Errorf("third request: status %d, reason %q", resp.StatusCode, ev.Decision.Reason)
+	}
+	close(h.hold)
+	for i := 0; i < 2; i++ {
+		if code := <-done; code != 200 {
+			t.Errorf("held request finished with %d", code)
+		}
+	}
+	if resp, _ := h.get("/", browserHeaders); resp.StatusCode != 200 {
+		t.Errorf("after release: status %d", resp.StatusCode)
+	}
+	if s, _ := h.srv.Tracker.Lookup(netip.MustParseAddr("127.0.0.1")); s.Penalty != 0 {
+		t.Errorf("concurrency rejections must not add reputation penalty, got %v", s.Penalty)
+	}
+}

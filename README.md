@@ -247,13 +247,13 @@ rule evaluation latency, response classes and errors. The screenshot comes
 from the demo, where every request arrives from one address; that is why
 nearly everything ends up blocked.
 
-**Prometheus (`GET /metrics`, no token).**
+**Prometheus (`GET /metrics`; no token unless `admin.metrics_auth: true`).**
 
 | Metric | Labels / meaning |
 |---|---|
 | `tempeh_requests_total` | `action` (allow, tarpit, block), `category` (browser, ai_crawler, scanner, …) |
 | `tempeh_rule_hits_total` | `rule`, `title`, `source`, `mode` |
-| `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total` | counters |
+| `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total`, `tempeh_concurrency_limited_total` | counters |
 | `tempeh_responses_total` | `class` (2xx … 5xx) |
 | `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
@@ -264,7 +264,9 @@ nearly everything ends up blocked.
 would be unbounded as normal Prometheus labels. tempeh keeps approximate
 top-N tables in fixed memory (the Space-Saving algorithm) and exports only
 the current top `stats.prometheus_top` entries. Set it to 0 if client
-addresses must not end up in your metrics store.
+addresses must not end up in your metrics store. Set `admin.metrics_auth: true`
+if anything other than Prometheus can reach the admin port. Prometheus then
+scrapes with `authorization: {credentials_file: …}` containing the read token.
 
 **JSON (`GET /v1/stats?window=1h&step=5m&top=10`).**
 - **What it returns:** per-minute aggregates for the last
@@ -287,7 +289,8 @@ usual collectors (Promtail, Vector, Filebeat).
 
 | Endpoint | Token | Purpose |
 |---|---|---|
-| `GET /healthz`, `GET /metrics` | none | health, Prometheus |
+| `GET /healthz` | none | health |
+| `GET /metrics` | none, or read with `admin.metrics_auth` | Prometheus |
 | `GET /v1/status` | read | counters, loaded rules |
 | `GET /v1/stats` | read | aggregates and top-N tables |
 | `GET /v1/rules?source=` | read | rules with hit counters |
@@ -350,6 +353,16 @@ block   4         6
   counters are on the roadmap.
 - **Fail-open.** With `fail_open: true` (the default), an internal error lets
   the request through rather than taking your site down.
+- **Slow clients.** Request bodies up to `limits.buffer_body` (64 KiB) are
+  received completely before anything goes upstream. Every request must
+  arrive within `limits.read_timeout` (60 s), and one client can have at most
+  `limits.max_inflight_per_client` (256) requests in flight; beyond that it
+  gets 429. Raise the timeout if you accept large uploads over slow links.
+  Raise the cap if many users share one address and you can't set
+  `trusted_proxies`.
+- **What gets stored.** Events redact credentials in headers, cookie values,
+  and query parameters whose names look secret (`events.redact_query_params`).
+  Secrets inside the path itself (`/reset/<token>`) are stored as they are.
 
 All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 

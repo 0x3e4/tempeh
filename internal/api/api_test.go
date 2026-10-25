@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/edge"
@@ -192,12 +193,29 @@ func TestUploadRejects(t *testing.T) {
 	}
 }
 
+func TestMetricsAuth(t *testing.T) {
+	e := setup(t)
+	if resp, _ := http.Get(e.admin.URL + "/metrics"); resp.StatusCode != 200 {
+		t.Fatalf("metrics_auth off: %d", resp.StatusCode)
+	}
+	a := &API{Edge: nil, Token: "admin", ReadToken: "reader", MetricsAuth: true}
+	srv := httptest.NewServer(a.Handler())
+	defer srv.Close()
+	if resp, _ := http.Get(srv.URL + "/metrics"); resp.StatusCode != 401 {
+		t.Errorf("metrics_auth on, no token: %d", resp.StatusCode)
+	}
+	if code := (&env{t: t, admin: srv}).call("GET", "/healthz", "", nil, nil); code != 200 {
+		t.Errorf("healthz must stay open: %d", code)
+	}
+}
+
 var promLine = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*(\{([a-zA-Z_][a-zA-Z0-9_]*="([^"\\]|\\.)*",?)*\})? [-+0-9.eEInf]+$`)
 
 func TestMetricsAndStats(t *testing.T) {
 	e := setup(t)
 	e.browse("/")
 	e.browse("/.env")
+	e.browse("/%ff%fe.env") // invalid UTF-8 once decoded; must not break the scrape
 
 	resp, err := http.Get(e.admin.URL + "/metrics")
 	if err != nil {
@@ -205,16 +223,19 @@ func TestMetricsAndStats(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	if !utf8.Valid(body) {
+		t.Error("metrics are not valid UTF-8; Prometheus rejects the whole scrape")
+	}
 	for _, l := range strings.Split(strings.TrimSpace(string(body)), "\n") {
 		if !strings.HasPrefix(l, "#") && !promLine.MatchString(l) {
 			t.Errorf("invalid exposition line: %q", l)
 		}
 	}
 	for _, want := range []string{
-		`tempeh_requests_total{action="allow",category="browser"} 1`,
+		`tempeh_requests_total{action="allow",category="browser"} 2`,
 		`tempeh_requests_total{action="block",category="browser"} 1`,
 		`tempeh_rule_hits_total{rule="sensitive-files"`,
-		`tempeh_evaluation_seconds_count 2`,
+		`tempeh_evaluation_seconds_count 3`,
 		`tempeh_top_requests{dimension="blocked_paths",key="/.env"} 1`,
 	} {
 		if !strings.Contains(string(body), want) {
@@ -224,7 +245,7 @@ func TestMetricsAndStats(t *testing.T) {
 
 	var rep stats.Report
 	e.call("GET", "/v1/stats?window=3600", "reader", nil, &rep)
-	if rep.Totals["requests"] != 2 || rep.Top[stats.BlockedPaths][0].Key != "/.env" {
+	if rep.Totals["requests"] != 3 || rep.Top[stats.BlockedPaths][0].Key != "/.env" {
 		t.Errorf("stats %+v", rep)
 	}
 }

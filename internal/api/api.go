@@ -27,17 +27,19 @@ type API struct {
 	Config    func() *config.Config // the configuration currently in effect
 	Modes     *state.RuleModes
 	Started   time.Time
+	// MetricsAuth requires the read or admin token on /metrics.
+	MetricsAuth bool
 }
 
 func tokenMatches(got, want string) bool {
 	return want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
-// Handler returns the HTTP handler. /healthz and /metrics need no token.
+// Handler returns the HTTP handler. /healthz needs no token; /metrics needs
+// one when MetricsAuth is set.
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
-	mux.HandleFunc("GET /metrics", a.metrics)
 
 	auth := func(readOnly bool, h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +54,11 @@ func (a *API) Handler() http.Handler {
 	read := func(h http.HandlerFunc) http.HandlerFunc { return auth(true, h) }
 	write := func(h http.HandlerFunc) http.HandlerFunc { return auth(false, h) }
 
+	if a.MetricsAuth {
+		mux.HandleFunc("GET /metrics", read(a.metrics))
+	} else {
+		mux.HandleFunc("GET /metrics", a.metrics)
+	}
 	mux.HandleFunc("GET /v1/status", read(a.status))
 	mux.HandleFunc("GET /v1/stats", read(a.stats))
 	mux.HandleFunc("GET /v1/rules", read(a.rules))
@@ -104,6 +111,7 @@ func (a *API) counters() map[string]uint64 {
 		"shadow_blocks": c.ShadowBlocks.Load(),
 		"engine_errors": c.EngineErrors.Load(),
 		"upstream_errs": c.UpstreamErrs.Load(),
+		"limited":       c.Limited.Load(),
 	}
 }
 

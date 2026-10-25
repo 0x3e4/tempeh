@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,14 +27,23 @@ type harness struct {
 	front    *httptest.Server
 	upstream *httptest.Server
 	lastHdr  http.Header
+	lastBody []byte
+	hits     atomic.Int64  // requests that reached the upstream
+	hold     chan struct{} // /slow requests wait until this is closed
 }
 
 // newHarness runs the repository's default policies and local Sigma rules
 // in front of a fake upstream.
 func newHarness(t *testing.T, extraYAML string) *harness {
 	t.Helper()
-	h := &harness{t: t}
+	h := &harness{t: t, hold: make(chan struct{})}
 	h.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.hits.Add(1)
+		if strings.HasPrefix(r.URL.Path, "/slow") {
+			<-h.hold
+			return // concurrent: don't touch lastHdr/lastBody
+		}
+		h.lastBody, _ = io.ReadAll(r.Body)
 		h.lastHdr = r.Header.Clone()
 		if strings.HasPrefix(r.URL.Path, "/missing") {
 			http.NotFound(w, r)

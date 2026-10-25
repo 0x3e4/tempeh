@@ -15,13 +15,24 @@ import (
 
 // Domains lists the reverse-DNS suffixes per crawler name (as reported by
 // the classify package). Crawlers not listed cannot be verified this way.
+//
+// Every suffix must be a zone only the crawler operator can create hosts
+// in. Hosting zones such as googleusercontent.com (where every Compute
+// Engine VM gets a forward-confirmed reverse record) or amazonaws.com would
+// let anyone with a cloud VM pass as the crawler.
 var Domains = map[string][]string{
-	"Googlebot":   {".googlebot.com", ".google.com", ".googleusercontent.com"},
+	"Googlebot":   {".googlebot.com", ".google.com"},
 	"Bingbot":     {".search.msn.com"},
 	"Applebot":    {".applebot.apple.com"},
 	"YandexBot":   {".yandex.ru", ".yandex.net", ".yandex.com"},
 	"Baiduspider": {".baidu.com", ".baidu.jp"},
 	"PetalBot":    {".petalsearch.com"},
+}
+
+// resolver is the subset of *net.Resolver used here (replaceable in tests).
+type resolver interface {
+	LookupAddr(ctx context.Context, addr string) ([]string, error)
+	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
 
 type entry struct {
@@ -34,7 +45,7 @@ type entry struct {
 // is treated as unverified rather than queued, so claiming to be a crawler
 // from many addresses cannot pile up DNS work.
 type Verifier struct {
-	resolver *net.Resolver
+	resolver resolver
 	timeout  time.Duration
 	sem      chan struct{}
 

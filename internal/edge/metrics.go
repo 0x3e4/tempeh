@@ -74,6 +74,7 @@ func (s *Server) WriteMetrics(w io.Writer) {
 
 	counter("tempeh_shadow_blocks_total", "Requests that shadow-mode rules would have blocked.", c.ShadowBlocks.Load())
 	counter("tempeh_ban_hits_total", "Requests rejected by a ban.", c.BannedHits.Load())
+	counter("tempeh_concurrency_limited_total", "Requests rejected by the per-client concurrency cap.", c.Limited.Load())
 	counter("tempeh_engine_errors_total", "Requests where rule evaluation reported an error.", c.EngineErrors.Load())
 	counter("tempeh_upstream_errors_total", "Requests the upstream failed to answer.", c.UpstreamErrs.Load())
 	counter("tempeh_events_dropped_total", "Events not written to disk because the queue was full.", s.Events.Dropped.Load())
@@ -148,10 +149,13 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	gauge("tempeh_score_threshold_tarpit", "Score at which requests are tarpitted.", float64(rs.Thresholds.Tarpit))
 }
 
-// label quotes a Prometheus label value (only \\, \" and \n are escapes in
-// the text format, so Go's %q is not suitable).
+// label quotes a Prometheus label value. Only \\, \" and \n are escapes in
+// the text format (so Go's %q is not suitable), and values must be valid
+// UTF-8: request paths decode to arbitrary bytes, and a single invalid
+// value makes Prometheus reject the entire scrape. Every label goes through
+// here.
 func label(v string) string {
-	return `"` + labelEscaper.Replace(v) + `"`
+	return `"` + labelEscaper.Replace(strings.ToValidUTF8(v, "\uFFFD")) + `"`
 }
 
 var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", "")

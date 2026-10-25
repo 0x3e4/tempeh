@@ -98,8 +98,10 @@ func cmdRun(args []string) error {
 		Token:     token,
 		ReadToken: readToken,
 		Modes:     modes,
-		Config:    current.Load,
-		Started:   time.Now(),
+		// Read once at startup: changing who may scrape needs a restart.
+		MetricsAuth: cfg.Admin.MetricsAuth,
+		Config:      current.Load,
+		Started:     time.Now(),
 		Reload: func() (*config.Diagnostics, error) {
 			reloadMu.Lock()
 			defer reloadMu.Unlock()

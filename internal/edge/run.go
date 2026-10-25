@@ -21,15 +21,7 @@ import (
 // gracefully.
 func (s *Server) Run(ctx context.Context) error {
 	g, ctx := errgroup.WithContext(ctx)
-	newServer := func() *http.Server {
-		return &http.Server{
-			Handler:           s,
-			ReadHeaderTimeout: 10 * time.Second, // slowloris protection
-			IdleTimeout:       120 * time.Second,
-			MaxHeaderBytes:    64 << 10,
-			ConnContext:       connContext,
-		}
-	}
+	newServer := s.httpServer
 	var servers []*http.Server
 
 	if addr := s.cfg.Listen.HTTP; addr != "" {
@@ -72,6 +64,19 @@ func (s *Server) Run(ctx context.Context) error {
 		return nil
 	})
 	return g.Wait()
+}
+
+// httpServer returns a server for the edge listeners with timeouts that
+// bound how long a client can hold a connection.
+func (s *Server) httpServer() *http.Server {
+	return &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: 10 * time.Second, // slowloris protection
+		ReadTimeout:       s.cfg.Limits.ReadTimeout,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		ConnContext:       connContext,
+	}
 }
 
 func ignoreClosed(err error) error {

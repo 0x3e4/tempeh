@@ -1,0 +1,35 @@
+package events
+
+import (
+	"testing"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+)
+
+// Regression: secrets in query strings must not be stored, because events
+// are readable with the dashboard (read-only) token and end up in log files.
+func TestRedaction(t *testing.T) {
+	l, err := Open(Options{Ring: 10, Redact: []string{"authorization"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Record(Event{Request: engine.Request{ID: "1", Path: "/reset",
+		Query:   "lang=en&token=s3cr3t&Reset_Token=abc&oauth%5Fcode=xyz&%2574oken=hidden&q=union+select&flag",
+		Headers: map[string]string{"authorization": "Bearer abc", "cookie": "sid=xyz; theme=dark", "user-agent": "x"}}})
+	ev, _ := l.Get("1")
+	if want := "lang=en&token=[redacted]&Reset_Token=[redacted]&oauth%5Fcode=[redacted]&%2574oken=[redacted]&q=union+select&flag"; ev.Request.Query != want {
+		t.Errorf("query = %q\nwant    %q", ev.Request.Query, want)
+	}
+	h := ev.Request.Headers
+	if h["authorization"] != "[redacted]" || h["cookie"] != "sid=*; theme=*" || h["user-agent"] != "x" {
+		t.Errorf("headers = %v", h)
+	}
+}
+
+func TestRedactionCanBeDisabled(t *testing.T) {
+	l, _ := Open(Options{Ring: 10, RedactQuery: []string{}})
+	l.Record(Event{Request: engine.Request{ID: "1", Query: "token=x", Headers: map[string]string{}}})
+	if ev, _ := l.Get("1"); ev.Request.Query != "token=x" {
+		t.Errorf("explicit empty list should disable redaction, got %q", ev.Request.Query)
+	}
+}
