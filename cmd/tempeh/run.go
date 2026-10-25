@@ -206,18 +206,19 @@ func attackSummary(srv *edge.Server) []string {
 	}
 	rep := srv.Stats.Query(2*time.Minute, 2*time.Minute, 3)
 	var lines []string
-	add := func(label string, kvs []stats.KV) {
+	add := func(label string, kvs []stats.KV, render func(string) string) {
 		parts := make([]string, len(kvs))
 		for i, kv := range kvs {
-			parts[i] = fmt.Sprintf("%s (%d)", notify.Untrusted(kv.Key, 60), kv.Count)
+			parts[i] = fmt.Sprintf("%s (%d)", render(kv.Key), kv.Count)
 		}
 		if len(parts) > 0 {
 			lines = append(lines, label+": "+strings.Join(parts, ", "))
 		}
 	}
-	add("top blocked clients", rep.Top[stats.BlockedClients])
-	add("top rules", rep.Top[stats.Rules])
-	add("top blocked paths", rep.Top[stats.BlockedPaths])
+	text := func(s string) string { return notify.Untrusted(s, 60) }
+	add("top blocked clients", rep.Top[stats.BlockedClients], text)
+	add("top rules", rep.Top[stats.Rules], text)
+	add("top blocked paths", rep.Top[stats.BlockedPaths], func(s string) string { return notify.Path(s, 60) })
 	return lines
 }
 

@@ -194,6 +194,87 @@ func (o *Options) Script(entries []Entry, now time.Time, full bool) (string, []s
 	return b.String(), skipped
 }
 
+// Applied is what the enforcer last put into the kernel: each range and
+// when its kernel timeout ends.
+type Applied map[netip.Prefix]time.Time
+
+func appliedOf(v4, v6 []element, now time.Time) Applied {
+	a := make(Applied, len(v4)+len(v6))
+	for _, e := range append(v4, v6...) {
+		a[e.prefix] = now.Add(e.timeout)
+	}
+	return a
+}
+
+// FullScript is Script(full=true) plus the resulting kernel state.
+func (o *Options) FullScript(entries []Entry, now time.Time) (string, Applied, []string) {
+	v4, v6, _ := o.Plan(entries, now)
+	script, skipped := o.Script(entries, now, true)
+	return script, appliedOf(v4, v6, now), skipped
+}
+
+// Update returns a script that turns prev into the desired state with as
+// few element changes as possible, instead of rewriting whole sets: a
+// change to a 100k-entry list costs one element, not 100k. It is empty when
+// nothing needs to change. Entries are refreshed (delete and re-add, which
+// works on every kernel) when their expiry moved by more than five minutes
+// or their kernel timeout is running out; deleting an element that already
+// timed out would fail the transaction, so near-expired ones are left alone.
+func (o *Options) Update(prev Applied, entries []Entry, now time.Time) (string, Applied, []string) {
+	v4, v6, skipped := o.Plan(entries, now)
+	want := appliedOf(v4, v6, now)
+	next := make(Applied, len(want))
+	t := "inet " + o.Table
+	var del, add [2][]element // index 0: v4, 1: v6
+	idx := func(p netip.Prefix) int {
+		if p.Addr().Is4() {
+			return 0
+		}
+		return 1
+	}
+	alive := func(exp time.Time) bool { return exp.After(now.Add(2 * time.Second)) }
+	for p, exp := range prev {
+		if _, ok := want[p]; !ok && alive(exp) {
+			del[idx(p)] = append(del[idx(p)], element{prefix: p})
+		}
+	}
+	for _, e := range append(v4, v6...) {
+		wantExp := want[e.prefix]
+		prevExp, had := prev[e.prefix]
+		switch {
+		case !had || !alive(prevExp):
+			add[idx(e.prefix)] = append(add[idx(e.prefix)], e)
+			next[e.prefix] = wantExp
+		case wantExp.Sub(prevExp) > 5*time.Minute || prevExp.Sub(now) < o.MaxTTL/4 && wantExp.After(prevExp.Add(time.Minute)):
+			del[idx(e.prefix)] = append(del[idx(e.prefix)], element{prefix: e.prefix})
+			add[idx(e.prefix)] = append(add[idx(e.prefix)], e)
+			next[e.prefix] = wantExp
+		default:
+			next[e.prefix] = prevExp // unchanged in the kernel
+		}
+	}
+	var b strings.Builder
+	for i, set := range []string{"v4", "v6"} {
+		writeDeletes(&b, t, set, del[i])
+	}
+	for i, set := range []string{"v4", "v6"} {
+		writeElements(&b, t, set, add[i])
+	}
+	return b.String(), next, skipped
+}
+
+func writeDeletes(b *strings.Builder, table, set string, els []element) {
+	const chunk = 5000
+	for i := 0; i < len(els); i += chunk {
+		part := els[i:min(i+chunk, len(els))]
+		items := make([]string, len(part))
+		for j, e := range part {
+			items[j] = e.prefix.String()
+		}
+		fmt.Fprintf(b, "delete element %s %s { %s }\n", table, set, strings.Join(items, ", "))
+	}
+}
+
 func writeElements(b *strings.Builder, table, set string, els []element) {
 	const chunk = 5000 // keep individual commands a reasonable size
 	for i := 0; i < len(els); i += chunk {

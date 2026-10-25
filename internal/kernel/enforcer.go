@@ -24,13 +24,28 @@ type Enforcer struct {
 	Keep   bool   // leave the table in place on shutdown
 	Log    *slog.Logger
 
-	// MinInterval coalesces bursts of changes; Resync re-applies even
-	// without changes so timeouts of long-lived entries are refreshed.
+	// MinInterval coalesces bursts of changes; Resync re-checks even
+	// without changes so timeouts of long-lived entries are refreshed;
+	// FullEvery rebuilds the table from scratch to heal any drift.
 	MinInterval time.Duration
 	Resync      time.Duration
+	FullEvery   time.Duration
 
-	apply  func(ctx context.Context, script string) error
-	client *http.Client
+	apply    func(ctx context.Context, script string) error
+	client   *http.Client
+	applied  Applied
+	lastFull time.Time
+	lastCost time.Duration // how long the last nft apply took
+}
+
+// pace is the minimum time between applies: MinInterval, or three times
+// what the last apply cost. nft reads the whole set on every command, so
+// with a large list even a one-element change takes a noticeable fraction
+// of a second; pacing keeps nft at no more than about a third of one core
+// however fast the list churns (all changes since the last apply go into
+// the next transaction).
+func (e *Enforcer) pace() time.Duration {
+	return max(e.MinInterval, 3*e.lastCost)
 }
 
 type blocklist struct {
@@ -50,6 +65,9 @@ func (e *Enforcer) init() {
 	}
 	if e.Resync == 0 {
 		e.Resync = time.Minute
+	}
+	if e.FullEvery == 0 {
+		e.FullEvery = 30 * time.Minute
 	}
 	if e.apply == nil {
 		e.apply = e.runNFT
@@ -96,20 +114,40 @@ func (e *Enforcer) fetch(ctx context.Context, since uint64, wait time.Duration) 
 	return &bl, nil
 }
 
-// Sync applies one blocklist; full recreates the table.
+// sync applies one blocklist: either rebuilding the table (full) or only
+// the element changes since the last apply.
 func (e *Enforcer) sync(ctx context.Context, bl *blocklist, full bool) error {
 	entries := make([]Entry, len(bl.Entries))
 	for i, x := range bl.Entries {
 		entries[i] = Entry{x.Prefix, x.Expires}
 	}
-	script, skipped := e.Opt.Script(entries, time.Now(), full)
+	now := time.Now()
+	full = full || e.applied == nil || now.Sub(e.lastFull) > e.FullEvery
+	var script string
+	var next Applied
+	var skipped []string
+	if full {
+		script, next, skipped = e.Opt.FullScript(entries, now)
+	} else {
+		script, next, skipped = e.Opt.Update(e.applied, entries, now)
+	}
 	for _, s := range skipped {
 		e.Log.Warn("not blocking", "entry", s)
 	}
-	if err := e.apply(ctx, script); err != nil {
-		return err
+	if script != "" {
+		start := time.Now()
+		err := e.apply(ctx, script)
+		e.lastCost = time.Since(start)
+		if err != nil {
+			return err
+		}
 	}
-	e.Log.Info("blocklist applied", "version", bl.Version, "entries", len(entries)-len(skipped), "skipped", len(skipped), "full", full)
+	e.applied = next
+	if full {
+		e.lastFull = now
+	}
+	e.Log.Info("blocklist applied", "version", bl.Version, "entries", len(next), "skipped", len(skipped),
+		"full", full, "changed", strings.Count(script, "\n"))
 	return nil
 }
 
@@ -152,7 +190,7 @@ func (e *Enforcer) Run(ctx context.Context) error {
 		if !needFull && bl.Version == version && time.Since(last) < e.Resync {
 			continue
 		}
-		if d := e.MinInterval - time.Since(last); applied && d > 0 {
+		if d := e.pace() - time.Since(last); applied && d > 0 {
 			// Coalesce bursts, then apply the newest list.
 			sleep(ctx, d)
 			if fresh, err := e.fetch(ctx, 0, 0); err == nil {

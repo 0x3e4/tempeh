@@ -254,24 +254,54 @@ func (n *Notifier) post(ctx context.Context, url string, data []byte) (retry boo
 	return resp.StatusCode >= 500, fmt.Errorf("apprise: HTTP %d", resp.StatusCode)
 }
 
-// Untrusted turns attacker-controlled text (paths, user agents) into
-// something safe to put in a chat message: one line, no control
-// characters, no mass mentions, bounded length.
+// Untrusted turns attacker-influenced text into something safe to put in
+// a chat message: one line, no control characters, no mass mentions, no
+// link markup, bounded length. Chat services render even "plain text" as
+// markup (Discord turns [text](url) into a masked link and auto-links bare
+// URLs), so the characters that form links are replaced. Prefer not to
+// include free-form attacker text at all; see Path.
 func Untrusted(s string, max int) string {
-	s = strings.ToValidUTF8(s, "�")
+	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
 		return r
 	}, s)
-	// "@everyone"/"@here"/"@channel" would ping a whole Discord or Slack;
-	// a zero-width space after '@' keeps the text readable but inert.
-	s = strings.ReplaceAll(s, "@", "@​")
-	// Neutralize Slack-style <!channel> and <url|label> link syntax.
-	s = strings.NewReplacer("<", "‹", ">", "›").Replace(s)
+	s = inert.Replace(s)
 	if r := []rune(s); len(r) > max {
 		s = string(r[:max]) + "…"
 	}
 	return s
+}
+
+var inert = strings.NewReplacer(
+	// "@everyone"/"@here" would ping a whole Discord or Slack; a zero-width
+	// space after '@' keeps the text readable but inert.
+	"@", "@\u200b",
+	// Slack-style <!channel> and <url|label>.
+	"<", "‹", ">", "›",
+	// Markdown links [label](url) and images ![..](..).
+	"[", "⁅", "]", "⁆",
+	// Auto-linked URLs: "https://x" no longer parses as one.
+	"://", ":\u200b//",
+)
+
+// Path renders a request path for an alert: only characters that occur in
+// ordinary paths survive (others become '_'), there is never a query
+// string (it may carry tokens), and dots are broken up so chat services
+// cannot auto-link "/evil.example/login" as a domain.
+func Path(p string, max int) string {
+	var b strings.Builder
+	for _, r := range p {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', strings.ContainsRune("/-_~%+,=", r):
+			b.WriteRune(r)
+		case r == '.':
+			b.WriteString(".\u200b")
+		default:
+			b.WriteByte('_')
+		}
+	}
+	return Untrusted(b.String(), max)
 }

@@ -102,6 +102,31 @@ func TestKeyedAndFailure(t *testing.T) {
 	}
 }
 
+// Regression: chat services render "plain text" as markup, so attacker
+// text must not form masked links, auto-links or mentions.
+func TestUntrustedLinks(t *testing.T) {
+	for _, in := range []string{
+		"[Review this incident](https://tempeh-login.evil.example)",
+		"see https://evil.example/x",
+		"![img](http://evil/x.png)",
+	} {
+		out := Untrusted(in, 200)
+		if strings.ContainsAny(out, "[]") || strings.Contains(out, "://") {
+			t.Errorf("link markup survived: %q -> %q", in, out)
+		}
+	}
+}
+
+func TestPath(t *testing.T) {
+	out := Path("/evil.example/[x](https://e)?token=secret\n", 100)
+	if strings.ContainsAny(out, "[]()?:\n") || strings.Contains(out, "evil.example") || strings.Contains(out, "token=secret") && strings.Contains(out, "?") {
+		t.Errorf("path not inert: %q", out)
+	}
+	if got := Path("/api/v1/items-2_x", 100); got != "/api/v1/items-2_x" {
+		t.Errorf("ordinary path changed: %q", got)
+	}
+}
+
 func TestUntrusted(t *testing.T) {
 	in := "/x?@everyone\n<!channel> <https://evil|click> \x1b[31m" + strings.Repeat("a", 300)
 	out := Untrusted(in, 80)

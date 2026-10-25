@@ -251,6 +251,13 @@ any of that.
     They stay blocked for `kernel.escalate_ttl` (10 min). Each blocked request
     adds 25, so a client gets there after about a dozen blocked attempts in a
     short time.
+- **Private ranges are never escalated by default**
+  (`kernel.never_escalate`: 10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7).
+  That is where load balancers live, and one missing from `trusted_proxies`
+  would otherwise get dropped, taking every client behind it along. tempeh
+  also logs a warning (once per peer) and counts
+  `tempeh_untrusted_forwarded_total` when an untrusted peer sends
+  `X-Forwarded-For`, which is the typical sign of that misconfiguration.
 - **Only direct peers are escalated.** Their address is proven by the TCP
   handshake, so this can't be used to block someone else's address with
   spoofed packets. Addresses learned from `X-Forwarded-For` are never
@@ -312,8 +319,9 @@ What a message looks like:
 tempeh: 1× escalation, 1× ban
 • kernel block 10.98.0.2/32
   reputation 75 (threshold 60), blocked for 10m0s
-  last request: GET /.env
-  client: unknown, evil-bot @​everyone
+  last request: GET /.​env
+  client: unknown, other
+  details: tempeh ctl why 6c1f0a9e2b7d4410
   decision: block (sensitive-files)
 • ban cidr 198.51.100.0/24
   for 1h0m0s, reason: abuse report #42
@@ -321,10 +329,13 @@ tempeh: 1× escalation, 1× ban
 
 - **Batching.** Events within `notify.batch` (30 s) are sent as one message,
   so a large attack produces a few alerts, not thousands.
-- **Safe with attacker-controlled text.** Request lines and User-Agents are
-  attacker-controlled. They are reduced to one line and shortened, and
-  mentions are defused, so `@everyone` can't ping your whole server.
-  Messages are sent as plain text.
+- **Safe with attacker-controlled text.** Alerts contain only what tempeh
+  derived itself: client category and family, rule ids, reputation and the
+  request id (`tempeh ctl why <id>` shows the rest). The only exception is
+  the request path, reduced to ordinary path characters. User-Agents and
+  query strings are never included; they may be chosen to phish you or may
+  carry secrets. Link markup, auto-linkable URLs and domains, and `@`
+  mentions are defused, because chat services render even plain text.
 - **Delivery.** It never blocks request handling. A failed delivery is
   retried once on network errors and 5xx. It is not retried on 424 (partial
   delivery), so you don't get duplicates. Counts appear in

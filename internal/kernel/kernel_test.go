@@ -227,3 +227,118 @@ func TestRealNFT(t *testing.T) {
 		}
 	}
 }
+
+// Regression: an update touches only the elements that changed.
+func TestUpdateIsIncremental(t *testing.T) {
+	o := opts(t)
+	o.MaxEntries = 100
+	now := time.Unix(1_700_000_000, 0)
+	keep, gone, grow := pfx("198.51.100.1/32"), pfx("198.51.100.2/32"), pfx("2001:db8::/64")
+	prev := Applied{keep: now.Add(10 * time.Minute), gone: now.Add(10 * time.Minute), grow: now.Add(10 * time.Minute)}
+	entries := []Entry{
+		{keep, now.Add(10 * time.Minute)},
+		{grow, now.Add(40 * time.Minute)},           // extended: refresh
+		{pfx("203.0.113.7/32"), now.Add(time.Hour)}, // new
+	}
+	script, next, _ := o.Update(prev, entries, now)
+	want := "delete element inet tempeh_test v4 { 198.51.100.2/32 }\n" +
+		"delete element inet tempeh_test v6 { 2001:db8::/64 }\n" +
+		"add element inet tempeh_test v4 { 203.0.113.7/32 timeout 3600s }\n" +
+		"add element inet tempeh_test v6 { 2001:db8::/64 timeout 2400s }\n"
+	if script != want {
+		t.Errorf("script:\n%s\nwant:\n%s", script, want)
+	}
+	if len(next) != 3 || next[keep] != prev[keep] {
+		t.Errorf("next state %v", next)
+	}
+	if s, _, _ := o.Update(next, entries, now.Add(time.Second)); s != "" {
+		t.Errorf("no change should produce an empty script, got:\n%s", s)
+	}
+	// Already expired in the kernel: re-add, never delete (that would fail).
+	s, _, _ := o.Update(Applied{keep: now.Add(time.Second)}, entries[:1], now)
+	if strings.Contains(s, "delete") || !strings.Contains(s, "add element") {
+		t.Errorf("near-expired entry handled wrong:\n%s", s)
+	}
+}
+
+// With the real nft: a single change to a large set is cheap, and a failed
+// incremental update (state changed behind our back) is healed by a full
+// rebuild.
+func TestRealNFTIncremental(t *testing.T) {
+	if _, err := exec.LookPath("nft"); err != nil {
+		t.Skip("nft not installed")
+	}
+	if err := exec.Command("nft", "list", "tables").Run(); err != nil {
+		t.Skip("nft not usable here (needs CAP_NET_ADMIN)")
+	}
+	o := Options{Table: "tempeh_incr_test", Ports: []uint16{80}, MaxEntries: 100_000}
+	if err := o.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	var es []Entry
+	for i := 0; i < 50_000; i++ {
+		a := netip.AddrFrom16([16]byte{0x20, 0x01, 0x0d, 0xb8, byte(i >> 16), byte(i >> 8), byte(i)})
+		es = append(es, Entry{netip.PrefixFrom(a, 64), now.Add(10 * time.Minute)})
+	}
+	var applied []string
+	e := &Enforcer{Opt: o, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	e.init()
+	real := e.apply
+	e.apply = func(ctx context.Context, s string) error { applied = append(applied, s); return real(ctx, s) }
+	ctx := context.Background()
+	defer e.runNFT(ctx, o.DeleteScript())
+
+	bl := func(es []Entry) *blocklist {
+		b := &blocklist{}
+		for _, x := range es {
+			b.Entries = append(b.Entries, struct {
+				Prefix  netip.Prefix `json:"prefix"`
+				Expires time.Time    `json:"expires"`
+			}{x.Prefix, x.Expires})
+		}
+		return b
+	}
+	if err := e.sync(ctx, bl(es), true); err != nil {
+		t.Fatal(err)
+	}
+	es = append(es, Entry{pfx("203.0.113.9/32"), now.Add(time.Hour)})
+	fullCost := e.lastCost
+	if err := e.sync(ctx, bl(es), false); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("50k entries: full apply %v, one-element update %v, pace %v", fullCost, e.lastCost, e.pace())
+	if e.pace() < 3*e.lastCost {
+		t.Error("pacing does not follow the apply cost")
+	}
+	if last := applied[len(applied)-1]; strings.Count(last, "\n") != 1 || !strings.Contains(last, "203.0.113.9") {
+		t.Errorf("incremental script:\n%.300s", last)
+	}
+
+	// Someone deletes our element; removing it from the list then fails
+	// (element does not exist), and the next sync rebuilds everything.
+	exec.Command("nft", "delete", "element", "inet", o.Table, "v4", "{ 203.0.113.9 }").Run()
+	if err := e.sync(ctx, bl(es[:len(es)-1]), false); err == nil {
+		t.Fatal("expected the incremental update to fail")
+	}
+	if err := e.sync(ctx, bl(es[:len(es)-1]), true); err != nil {
+		t.Fatalf("full rebuild after failure: %v", err)
+	}
+	out, _ := exec.Command("nft", "list", "set", "inet", o.Table, "v4").CombinedOutput()
+	if strings.Contains(string(out), "203.0.113.9") {
+		t.Error("removed entry still present")
+	}
+}
+
+// The enforcer paces itself by what nft costs, so churn cannot monopolize
+// a core.
+func TestPacing(t *testing.T) {
+	e := &Enforcer{MinInterval: time.Second}
+	if e.pace() != time.Second {
+		t.Fatal("cheap applies: MinInterval")
+	}
+	e.lastCost = 800 * time.Millisecond
+	if e.pace() != 2400*time.Millisecond {
+		t.Fatalf("pace = %v, want 2.4s", e.pace())
+	}
+}

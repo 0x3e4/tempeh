@@ -115,6 +115,12 @@ type Config struct {
 		MaxEntries      int           `yaml:"max_entries"`
 		// IncludeBans also publishes ip and cidr bans to the kernel.
 		IncludeBans bool `yaml:"include_bans"`
+		// NeverEscalate: addresses that are never escalated, whatever their
+		// reputation. Defaults to private, CGNAT and unique-local ranges,
+		// where load balancers and proxies live: if one were missing from
+		// trusted_proxies, every client would share its address and one
+		// attacker could get it dropped in the kernel. Bans still apply.
+		NeverEscalate []string `yaml:"never_escalate"`
 	} `yaml:"kernel"`
 
 	// Notify sends alerts through Apprise (apprise-api).
@@ -134,7 +140,8 @@ type Config struct {
 	// panic). Blocking everything on an internal error is usually worse.
 	FailOpen bool `yaml:"fail_open"`
 
-	trusted []netip.Prefix
+	trusted       []netip.Prefix
+	neverEscalate []netip.Prefix
 }
 
 // Default returns the built-in defaults; a config file overrides them.
@@ -162,6 +169,7 @@ func Default() *Config {
 	c.Kernel.EscalateTTL = 10 * time.Minute
 	c.Kernel.MaxEntries = 100_000
 	c.Kernel.IncludeBans = true
+	c.Kernel.NeverEscalate = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"}
 	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.ReloadError}
 	c.Notify.Batch = 30 * time.Second
 	c.Notify.Timeout = 10 * time.Second
@@ -212,16 +220,12 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, ban, reload_error)", e)
 		}
 	}
-	for _, s := range c.TrustedProxies {
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			a, aerr := netip.ParseAddr(s)
-			if aerr != nil {
-				return nil, fmt.Errorf("trusted_proxies: %q: %w", s, err)
-			}
-			p = netip.PrefixFrom(a, a.BitLen())
-		}
-		c.trusted = append(c.trusted, p.Masked())
+	var err error
+	if c.trusted, err = parsePrefixes("trusted_proxies", c.TrustedProxies); err != nil {
+		return nil, err
+	}
+	if c.neverEscalate, err = parsePrefixes("kernel.never_escalate", c.Kernel.NeverEscalate); err != nil {
+		return nil, err
 	}
 	if c.Tarpit.Then != "" && c.Tarpit.Then != "forward" && c.Tarpit.Then != "block" {
 		return nil, fmt.Errorf("tarpit.then must be forward or block, got %q", c.Tarpit.Then)
@@ -230,6 +234,35 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("thresholds.block must be > 0")
 	}
 	return c, nil
+}
+
+// parsePrefixes accepts CIDRs and single addresses.
+func parsePrefixes(field string, list []string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range list {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			a, aerr := netip.ParseAddr(s)
+			if aerr != nil {
+				return nil, fmt.Errorf("%s: %q: %w", field, s, err)
+			}
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
+
+// MayEscalate reports whether a client address may be escalated to the
+// kernel blocklist.
+func (c *Config) MayEscalate(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range c.neverEscalate {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
 }
 
 // Trusted reports whether a direct peer may set forwarding headers.

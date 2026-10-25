@@ -134,6 +134,11 @@ func TestEscalation(t *testing.T) {
 	h.srv.escalate(attacker, false, 99, req, d)
 	h.srv.escalate(netip.MustParseAddr("198.51.100.1"), true, 500, req, d) // via a trusted proxy
 	h.srv.escalate(netip.MustParseAddr("127.0.0.1"), false, 500, req, d)
+	// Private, CGNAT and ULA addresses are where undeclared load balancers
+	// live: never escalated by default.
+	for _, a := range []string{"10.0.0.5", "172.18.0.1", "192.168.1.10", "100.64.3.4", "fd00::1"} {
+		h.srv.escalate(netip.MustParseAddr(a), false, 500, req, d)
+	}
 	if n := h.srv.Blocklist.Len(); n != 0 {
 		t.Fatalf("escalated %d entries that must not be", n)
 	}
@@ -161,14 +166,23 @@ func TestEscalationNotification(t *testing.T) {
 	defer cancel()
 	go h.srv.Notifier.Run(ctx)
 
-	req := &engine.Request{Method: "GET", Path: "/.env", Headers: map[string]string{"user-agent": "x @everyone\nfake line"}}
+	// Attacker-chosen User-Agent and path try to plant a phishing link and
+	// leak a query secret into the alert.
+	req := &engine.Request{ID: "abc123", Method: "GET", Path: "/evil.example/[Verify](https://evil.example/login)", Query: "token=s3cr3t",
+		Headers: map[string]string{"user-agent": "[Review this incident](https://evil.example) @everyone\nfake line"}}
+	req.Client.Category, req.Client.UAFamily = "tool", "other"
 	h.srv.escalate(netip.MustParseAddr("203.0.113.66"), false, 150, req, &engine.Decision{Action: engine.ActionBlock, Reason: "sensitive-files"})
 	h.srv.escalate(netip.MustParseAddr("203.0.113.66"), false, 160, req, &engine.Decision{}) // already blocked: no second alert
 	select {
 	case p := <-got:
 		body := p["body"].(string)
-		if p["title"] != "tempeh: kernel block 203.0.113.66/32" || !strings.Contains(body, "GET /.env") || strings.Contains(body, "@everyone") || strings.Contains(body, "\nfake line") {
+		if p["title"] != "tempeh: kernel block 203.0.113.66/32" || !strings.Contains(body, "tempeh ctl why abc123") || !strings.Contains(body, "client: tool, other") {
 			t.Errorf("notification %v", p)
+		}
+		for _, bad := range []string{"://", "[", "]", "@everyone", "fake line", "s3cr3t", "Review this incident", "evil.example"} {
+			if strings.Contains(body, bad) {
+				t.Errorf("alert contains %q:\n%s", bad, body)
+			}
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no notification")
@@ -177,5 +191,24 @@ func TestEscalationNotification(t *testing.T) {
 	case p := <-got:
 		t.Errorf("duplicate notification: %v", p)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// A peer outside trusted_proxies that sends forwarding headers is counted
+// (and logged once): usually a proxy missing from the configuration.
+func TestUntrustedForwardingIsReported(t *testing.T) {
+	h := newHarness(t, "")
+	hdr := map[string]string{"X-Forwarded-For": "198.51.100.7"}
+	for k, v := range browserHeaders {
+		hdr[k] = v
+	}
+	h.get("/", hdr)
+	h.get("/", hdr)
+	h.get("/", browserHeaders)
+	if n := h.srv.Counters.UntrustedForwarded.Load(); n != 2 {
+		t.Errorf("untrusted forwarded = %d, want 2", n)
+	}
+	if n := h.srv.warned.Load(); n != 1 {
+		t.Errorf("warned %d times for one peer, want 1", n)
 	}
 }

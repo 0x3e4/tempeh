@@ -99,6 +99,10 @@ kernel:
   escalate_ttl: 10m
   max_entries: 100000
   include_bans: true      # also drop ip/cidr bans in the kernel
+  # Never escalated (bans still apply): private, CGNAT and unique-local ranges,
+  # where proxies and load balancers live. If one of them were missing from
+  # trusted_proxies, a single attacker could otherwise get it dropped.
+  never_escalate: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, "fc00::/7"]
 
 # Alerts through Apprise (https://github.com/caronc/apprise-api): escalations
 # to the kernel, attacks starting/ending, rule reload failures, bans.

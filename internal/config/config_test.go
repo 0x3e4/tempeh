@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,5 +40,26 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 	os.WriteFile(f, []byte("thresholds: {blok: 10}\n"), 0o644)
 	if _, err := Load(f); err == nil {
 		t.Fatal("typo in config key accepted")
+	}
+}
+
+func TestMayEscalate(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for addr, want := range map[string]bool{
+		"203.0.113.9": true, "2001:db8::1": true,
+		"10.1.2.3": false, "172.20.0.1": false, "192.168.0.9": false, "100.100.1.1": false, "fd12::1": false,
+		"::ffff:10.0.0.1": false, // IPv4-mapped private address
+	} {
+		if got := c.MayEscalate(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("MayEscalate(%s) = %v, want %v", addr, got, want)
+		}
+	}
+	f := filepath.Join(t.TempDir(), "c.yaml")
+	os.WriteFile(f, []byte("kernel: {never_escalate: [nope]}\n"), 0o644)
+	if _, err := Load(f); err == nil {
+		t.Error("invalid never_escalate accepted")
 	}
 }

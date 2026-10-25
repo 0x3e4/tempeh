@@ -13,8 +13,10 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,6 +42,9 @@ type Counters struct {
 	EngineErrors atomic.Uint64
 	UpstreamErrs atomic.Uint64
 	Limited      atomic.Uint64 // requests rejected by the per-client concurrency cap
+	// UntrustedForwarded counts requests carrying forwarding headers from
+	// peers outside trusted_proxies (a misconfiguration hint).
+	UntrustedForwarded atomic.Uint64
 }
 
 // Server is the inline proxy.
@@ -61,7 +66,10 @@ type Server struct {
 	tarpit   chan struct{}
 	inflight *inflight
 	verifier classify.Verifier
-	log      *slog.Logger
+
+	warnedPeers sync.Map // peers already reported by noteUntrustedForwarding
+	warned      atomic.Int64
+	log         *slog.Logger
 }
 
 // New builds a server. The engine, tracker, bans and event log are shared
@@ -233,7 +241,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // address from X-Forwarded-For cannot be dropped in the kernel at all.
 func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, req *engine.Request, d *engine.Decision) {
 	th := s.cfg.Kernel.EscalatePenalty
-	if s.Blocklist == nil || th <= 0 || reputation < th || viaProxy || !client.IsValid() || client.IsLoopback() {
+	if s.Blocklist == nil || th <= 0 || reputation < th || viaProxy || !client.IsValid() || client.IsLoopback() ||
+		!s.cfg.MayEscalate(client) {
 		return
 	}
 	p := state.KernelPrefix(client)
@@ -243,21 +252,31 @@ func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, 
 	}
 	s.log.Info("client escalated to the kernel blocklist", "prefix", p.String(), "reputation", reputation)
 	if s.Notifier.Enabled(notify.Escalation) {
+		// Only facts tempeh derived itself, plus a sanitized path: the
+		// User-Agent and query string are attacker-chosen free text (and
+		// the query may carry secrets), so they stay in the event log.
+		client := req.Client.Category + ", " + req.Client.UAFamily
+		if req.Client.Bot != "" {
+			client += " (" + req.Client.Bot + ")"
+		}
 		lines := []string{
 			fmt.Sprintf("reputation %.0f (threshold %.0f), blocked for %s", reputation, th, ttl),
-			"last request: " + notify.Untrusted(req.Method+" "+req.URI(), 120),
-			fmt.Sprintf("client: %s, %s", req.Client.Category, notify.Untrusted(req.Header("user-agent"), 80)),
+			"last request: " + notify.Path(req.Method, 10) + " " + notify.Path(engine.NormalizePath(req.Path), 100),
+			"client: " + notify.Untrusted(client, 80),
+			"details: tempeh ctl why " + req.ID,
 		}
 		if d.Reason != "" {
 			lines = append(lines, "decision: "+string(d.Action)+" ("+notify.Untrusted(d.Reason, 80)+")")
 		}
-		if req.TLS.JA4 != "" {
+		if ja4Format.MatchString(req.TLS.JA4) { // from a trusted proxy header it could be anything
 			lines = append(lines, "ja4: "+req.TLS.JA4)
 		}
 		s.Notifier.Notify(notify.Event{Kind: notify.Escalation, Severity: notify.Warning,
 			Title: "kernel block " + p.String(), Lines: lines})
 	}
 }
+
+var ja4Format = regexp.MustCompile(`^[tqd][0-9a-z]{9}_[0-9a-f]{12}_[0-9a-f]{12}$`)
 
 // evaluate runs the engine, converting a panic into the configured
 // fail-open or fail-closed decision.
@@ -353,6 +372,9 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 	req.Headers["host"] = r.Host
 
 	req.ClientIP = peer.String()
+	if !trustedPeer {
+		s.noteUntrustedForwarding(r, peer)
+	}
 	if trustedPeer {
 		if ip := clientFromXFF(r.Header.Values("X-Forwarded-For"), s.cfg); ip.IsValid() {
 			req.ClientIP = ip.String()
@@ -381,6 +403,26 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 		}
 	}
 	return req
+}
+
+// noteUntrustedForwarding logs (once per peer, for a bounded number of
+// peers) when a peer that is not in trusted_proxies sends forwarding
+// headers. Clients sometimes do that, but a proxy or load balancer missing
+// from trusted_proxies does it on every request, and then all its clients
+// share one address and one reputation.
+func (s *Server) noteUntrustedForwarding(r *http.Request, peer netip.Addr) {
+	if r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("Forwarded") == "" {
+		return
+	}
+	s.Counters.UntrustedForwarded.Add(1)
+	if s.warned.Load() >= 100 {
+		return
+	}
+	if _, seen := s.warnedPeers.LoadOrStore(peer, struct{}{}); !seen {
+		s.warned.Add(1)
+		s.log.Warn("peer sends X-Forwarded-For but is not in trusted_proxies; if it is your proxy or load balancer, add it, otherwise all its clients share one address",
+			"peer", peer.String())
+	}
 }
 
 // clientFromXFF walks X-Forwarded-For from the right, skipping trusted

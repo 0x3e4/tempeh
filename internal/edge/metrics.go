@@ -74,6 +74,7 @@ func (s *Server) WriteMetrics(w io.Writer) {
 
 	counter("tempeh_shadow_blocks_total", "Requests that shadow-mode rules would have blocked.", c.ShadowBlocks.Load())
 	counter("tempeh_ban_hits_total", "Requests rejected by a ban.", c.BannedHits.Load())
+	counter("tempeh_untrusted_forwarded_total", "Requests with X-Forwarded-For/Forwarded from peers not in trusted_proxies.", c.UntrustedForwarded.Load())
 	counter("tempeh_concurrency_limited_total", "Requests rejected by the per-client concurrency cap.", c.Limited.Load())
 	counter("tempeh_engine_errors_total", "Requests where rule evaluation reported an error.", c.EngineErrors.Load())
 	counter("tempeh_upstream_errors_total", "Requests the upstream failed to answer.", c.UpstreamErrs.Load())
