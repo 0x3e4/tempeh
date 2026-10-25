@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"strings"
@@ -47,9 +48,18 @@ type Log struct {
 	full bool
 
 	queue   chan []byte
+	queued  atomic.Int64 // bytes waiting in queue
 	done    chan struct{}
 	Dropped atomic.Uint64
 }
+
+// Limits on what one event stores, so a client sending huge URLs or headers
+// cannot make the ring buffer and the disk queue grow without bound.
+const (
+	maxFieldBytes  = 2048
+	maxHeaderBytes = 8192
+	maxQueueBytes  = 64 << 20
+)
 
 // Open creates the log and starts its writer.
 func Open(opt Options) (*Log, error) {
@@ -88,6 +98,7 @@ func (l *Log) writer(w io.Writer, f *os.File, size int64) {
 	bw := bufio.NewWriterSize(w, 64<<10)
 	max := int64(l.opt.MaxSizeMB) << 20
 	for line := range l.queue {
+		l.queued.Add(-int64(len(line)))
 		n, _ := bw.Write(line)
 		size += int64(n)
 		if len(l.queue) == 0 {
@@ -95,10 +106,15 @@ func (l *Log) writer(w io.Writer, f *os.File, size int64) {
 		}
 		if f != nil && max > 0 && size > max {
 			bw.Flush()
-			if nf, err := rotate(f, l.opt.Path); err == nil {
-				f, size = nf, 0
-				bw.Reset(f)
+			nf, err := rotate(f, l.opt.Path)
+			if err != nil {
+				slog.Error("cannot reopen event log; events are no longer written to disk", "path", l.opt.Path, "err", err)
+				f, w = nil, io.Discard
+				bw.Reset(w)
+				continue
 			}
+			f, size = nf, 0
+			bw.Reset(f)
 		}
 	}
 	bw.Flush()
@@ -110,7 +126,8 @@ func (l *Log) writer(w io.Writer, f *os.File, size int64) {
 func rotate(f *os.File, path string) (*os.File, error) {
 	f.Close()
 	if err := os.Rename(path, path+".1"); err != nil {
-		return nil, err
+		// Keep appending to the same file rather than losing events.
+		slog.Warn("event log rotation failed, continuing in the same file", "path", path, "err", err)
 	}
 	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
 }
@@ -127,6 +144,8 @@ func (l *Log) Close() {
 // cookies keep only their names.
 func (l *Log) Record(ev Event) {
 	ev.Request.Headers = l.redacted(ev.Request.Headers)
+	ev.Request.Path = truncate(ev.Request.Path, maxFieldBytes)
+	ev.Request.Query = truncate(ev.Request.Query, maxFieldBytes)
 
 	l.mu.Lock()
 	l.ring[l.next] = ev
@@ -148,24 +167,40 @@ func (l *Log) Record(ev Event) {
 	if err != nil {
 		return
 	}
+	if l.queued.Load() > maxQueueBytes {
+		l.Dropped.Add(1)
+		return
+	}
+	line = append(line, '\n')
 	select {
-	case l.queue <- append(line, '\n'):
+	case l.queue <- line:
+		l.queued.Add(int64(len(line)))
 	default:
 		l.Dropped.Add(1)
 	}
 }
 
+// truncate shortens s to at most n bytes, marking the cut.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…[truncated]"
+}
+
 func (l *Log) redacted(h map[string]string) map[string]string {
 	out := make(map[string]string, len(h))
+	budget := maxHeaderBytes
 	for k, v := range h {
 		switch {
 		case k == "cookie":
-			out[k] = cookieNames(v)
+			v = cookieNames(v)
 		case l.redact[k]:
-			out[k] = "[redacted]"
-		default:
-			out[k] = v
+			v = "[redacted]"
 		}
+		v = truncate(v, min(maxFieldBytes, max(budget, 0)))
+		budget -= len(k) + len(v)
+		out[k] = v
 	}
 	return out
 }

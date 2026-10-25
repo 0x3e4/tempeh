@@ -20,6 +20,7 @@ type valueMatcher interface {
 // fieldCond is one "field|modifiers: value(s)" entry of a selection.
 type fieldCond struct {
 	get      getter
+	presence getter // for null and |exists
 	matchers []valueMatcher
 	all      bool // |all: every value must match (default: any)
 	isNull   bool // value null: field must be empty
@@ -27,7 +28,11 @@ type fieldCond struct {
 }
 
 func (c *fieldCond) eval(r *engine.Request) engine.Tri {
-	vals, known := c.get(r)
+	get := c.get
+	if c.exists != nil || c.isNull {
+		get = c.presence
+	}
+	vals, known := get(r)
 	if !known {
 		return engine.Unknown
 	}
@@ -160,11 +165,11 @@ func (m *numMatcher) match(s, _ string) bool {
 // and its value (scalar, list or null).
 func compileField(key string, value any, fieldMap map[string]string) (*fieldCond, error) {
 	parts := strings.Split(key, "|")
-	get, err := resolveField(parts[0], fieldMap)
+	get, presence, err := resolveField(parts[0], fieldMap)
 	if err != nil {
 		return nil, err
 	}
-	c := &fieldCond{get: get}
+	c := &fieldCond{get: get, presence: presence}
 
 	var kind, encoding string
 	var cased bool

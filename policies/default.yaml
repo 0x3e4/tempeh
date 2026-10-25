@@ -12,20 +12,23 @@
 # `tempeh simulate`, then switch to enforce.
 #
 # Variables: req.*, client.*, tls.*, resp.* (see README "Policy reference").
+# Match paths on req.path_normalized (decoded, "//" and "/./" resolved) so
+# that "/%6cogin" or "//login" cannot slip past a check for "/login".
 
 rules:
   # --- trusted traffic -------------------------------------------------------
   - id: allow-internal-health
     title: Health checks from the internal network
-    when: req.path == "/healthz" && cidr("10.0.0.0/8").containsIP(req.ip)
+    when: req.path_normalized == "/healthz" && cidr("10.0.0.0/8").containsIP(req.ip)
     action: allow
 
   # --- obvious attacks -------------------------------------------------------
   - id: sensitive-files
     title: Probing for secrets, backups and VCS metadata
     when: >
-      req.path_decoded.matches('(?i)/(\\.env|\\.git/|\\.svn/|\\.hg/|\\.ds_store|\\.htpasswd|wp-config\\.php|id_rsa|\\.aws/|\\.ssh/)')
-      || req.path_decoded.matches('(?i)\\.(bak|old|sql|swp)$')
+      [req.path_normalized, req.path_decoded].exists(p,
+        p.matches('(?i)/(\\.env|\\.git/|\\.svn/|\\.hg/|\\.ds_store|\\.htpasswd|wp-config\\.php|id_rsa|\\.aws/|\\.ssh/)')
+        || p.matches('(?i)\\.(bak|old|sql|swp)$'))
     action: block
 
   - id: known-scanner
@@ -79,13 +82,13 @@ rules:
   - id: scripted-login
     title: Login attempts from scripts
     when: >
-      req.method == "POST" && req.path.startsWith("/login")
+      req.method == "POST" && req.path_normalized.lowerAscii().startsWith("/login")
       && (client.category == "tool" || client.ua_tls_mismatch)
     action: tarpit
 
   - id: wordpress-probe
     title: WordPress endpoints (remove this rule if you run WordPress)
-    when: req.path.matches('^/(wp-admin|wp-login\\.php|xmlrpc\\.php|wp-includes)')
+    when: req.path_normalized.matches('(?i)^/(wp-admin|wp-login\\.php|xmlrpc\\.php|wp-includes)')
     score: 40
 
   # --- after the response ----------------------------------------------------
@@ -95,5 +98,5 @@ rules:
   - id: admin-auth-failures
     title: Rejected requests to admin areas (credential guessing)
     phase: response
-    when: resp.status in [401, 403] && req.path.startsWith("/admin")
+    when: resp.status in [401, 403] && req.path_normalized.lowerAscii().startsWith("/admin")
     score: 10

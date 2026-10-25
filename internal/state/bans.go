@@ -36,10 +36,11 @@ func (b *Ban) expired(now time.Time) bool {
 // Bans is a set of bans, optionally persisted to a JSON file so they survive
 // restarts.
 type Bans struct {
-	mu   sync.RWMutex
-	byID map[string]*Ban
-	file string
-	now  func() time.Time
+	saveMu sync.Mutex // orders snapshot+rename so an older snapshot never wins
+	mu     sync.RWMutex
+	byID   map[string]*Ban
+	file   string
+	now    func() time.Time
 }
 
 // NewBans loads bans from file (if it exists). An empty file name keeps bans
@@ -180,6 +181,8 @@ func (b *Bans) save() error {
 	if b.file == "" {
 		return nil
 	}
+	b.saveMu.Lock()
+	defer b.saveMu.Unlock()
 	b.mu.RLock()
 	list := make([]*Ban, 0, len(b.byID))
 	for _, ban := range b.byID {

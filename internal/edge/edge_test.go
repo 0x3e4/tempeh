@@ -227,7 +227,7 @@ func TestTLSFingerprint(t *testing.T) {
 	req.Header.Set("Accept-Language", "en")
 	resp, ev := h.do(ts.Client(), req)
 	tl := ev.Request.TLS
-	if !tl.Present || !strings.HasPrefix(tl.JA4, "t13i") || tl.ALPN != "h2" || tl.GREASE {
+	if !tl.Present || tl.Source != "edge" || !strings.HasPrefix(tl.JA4, "t13i") || tl.ALPN != "h2" || tl.GREASE {
 		t.Fatalf("tls info: %+v", tl)
 	}
 	if ev.Request.Proto != "HTTP/2.0" || ev.Request.Scheme != "https" {
@@ -251,5 +251,50 @@ func TestTarpitCap(t *testing.T) {
 	resp, ev := h.do(h.front.Client(), req)
 	if ev.Decision.Action != engine.ActionTarpit || resp.StatusCode != 403 || time.Since(start) < 10*time.Millisecond {
 		t.Fatalf("status %d after %v, %+v", resp.StatusCode, time.Since(start), ev.Decision)
+	}
+}
+
+// Regression: path tricks must not get around path-based policies.
+func TestNormalizedPathPolicies(t *testing.T) {
+	h := newHarness(t, "tarpit: {delay: 1ms, then: block}\n")
+	for _, p := range []string{"/login", "/%6cogin", "//login", "/./login", "/x/../login", "/LOGIN"} {
+		req, _ := http.NewRequest("POST", h.front.URL+p, strings.NewReader("u=a"))
+		req.Header.Set("User-Agent", "python-requests/2.32.3")
+		_, ev := h.do(h.front.Client(), req)
+		if ev.Decision.Action != engine.ActionTarpit {
+			t.Errorf("%s: %s, want tarpit", p, ev.Decision.Action)
+		}
+	}
+}
+
+// Regression: every X-Forwarded-For line from a trusted proxy is forwarded.
+func TestForwardedForMultipleLines(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, 10.0.0.0/8]\n")
+	req, _ := http.NewRequest("GET", h.front.URL+"/", nil)
+	for k, v := range browserHeaders {
+		req.Header.Set(k, v)
+	}
+	req.Header.Add("X-Forwarded-For", "198.51.100.7")
+	req.Header.Add("X-Forwarded-For", "10.9.9.9")
+	_, ev := h.do(h.front.Client(), req)
+	if ev.Request.ClientIP != "198.51.100.7" { // 10.9.9.9 is a trusted hop
+		t.Fatalf("client ip %s", ev.Request.ClientIP)
+	}
+	if got := h.lastHdr.Get("X-Forwarded-For"); got != "198.51.100.7, 10.9.9.9, 127.0.0.1" {
+		t.Errorf("upstream X-Forwarded-For = %q", got)
+	}
+}
+
+// Regression: a JA4 from a trusted proxy header says nothing about GREASE,
+// so real browsers behind it must not be flagged.
+func TestJA4HeaderNoFalseMismatch(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\nja4_header: X-JA4\n")
+	hdr := map[string]string{"X-JA4": "t13d1516h2_8daaf6152771_e5627efa2ab1"}
+	for k, v := range browserHeaders {
+		hdr[k] = v
+	}
+	_, ev := h.get("/", hdr)
+	if !ev.Request.TLS.Present || ev.Request.TLS.Source != "header" || ev.Request.Client.UATLSMismatch {
+		t.Fatalf("tls %+v mismatch %v", ev.Request.TLS, ev.Request.Client.UATLSMismatch)
 	}
 }

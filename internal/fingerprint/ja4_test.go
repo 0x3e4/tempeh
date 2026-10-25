@@ -74,6 +74,16 @@ func TestJA4SpecExample(t *testing.T) {
 	}
 }
 
+func TestCaptureSkipsLeadingAlerts(t *testing.T) {
+	var c Capture
+	c.Feed([]byte{21, 3, 1, 0, 2, 1, 0x5a}) // warning alert, as a decoy
+	c.Feed([]byte{21, 3, 1, 0, 2, 1, 0x5a})
+	c.Feed(specHello())
+	if c.Hello == nil || JA4(c.Hello) != "t13d1516h2_8daaf6152771_e5627efa2ab1" {
+		t.Fatal("hello after alerts was not captured")
+	}
+}
+
 func TestCaptureNonTLS(t *testing.T) {
 	var c Capture
 	c.Feed([]byte("GET / HTTP/1.1\r\n"))

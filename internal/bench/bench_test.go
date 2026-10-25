@@ -26,7 +26,7 @@ func BenchmarkEvaluate(b *testing.B) {
 			Proto: "HTTP/2.0", Host: "shop.example", ClientIP: "203.0.113.9",
 			Headers: map[string]string{"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
 				"accept": "text/html", "accept-language": "en-US", "host": "shop.example", "referer": "https://shop.example/"}}
-		classify.Apply(r)
+		classify.Apply(r, nil)
 		rs.Evaluate(r)
 	}
 }

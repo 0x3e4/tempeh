@@ -24,6 +24,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/state"
+	"github.com/0x3e4/tempeh/internal/verify"
 )
 
 // Counters are exported through the admin API and /metrics.
@@ -47,9 +48,10 @@ type Server struct {
 	Events   *events.Log
 	Counters Counters
 
-	proxy  *httputil.ReverseProxy
-	tarpit chan struct{}
-	log    *slog.Logger
+	proxy    *httputil.ReverseProxy
+	tarpit   chan struct{}
+	verifier classify.Verifier
+	log      *slog.Logger
 }
 
 // New builds a server. The engine, tracker, bans and event log are shared
@@ -61,6 +63,9 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	}
 	s := &Server{cfg: cfg, Engine: eng, Tracker: tr, Bans: bans, Events: ev, log: log,
 		tarpit: make(chan struct{}, max(cfg.Tarpit.MaxConcurrent, 1))}
+	if cfg.VerifyCrawlers {
+		s.verifier = verify.New(50_000)
+	}
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 512
@@ -73,8 +78,10 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			pr.SetURL(target)
 			pr.Out.Host = pr.In.Host // upstream virtual hosts keep working
 			rc := pr.In.Context().Value(reqKey{}).(*reqCtx)
-			if xff := pr.In.Header.Get("X-Forwarded-For"); xff != "" && rc.trustedPeer {
-				pr.Out.Header.Set("X-Forwarded-For", xff)
+			// Keep the chain from trusted proxies (all header lines: some
+			// proxies add a line instead of appending), then add the peer.
+			if xff := pr.In.Header.Values("X-Forwarded-For"); len(xff) > 0 && rc.trustedPeer {
+				pr.Out.Header.Set("X-Forwarded-For", strings.Join(xff, ", "))
 			}
 			pr.SetXForwarded()
 			h := pr.Out.Header
@@ -121,7 +128,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	st := s.Tracker.ObserveRequest(client, req.Path)
 	req.Client.Rate1m, req.Client.Errors1m, req.Client.NotFound1m = st.Rate1m, st.Errors1m, st.NotFound1m
 	req.Client.DistinctPaths1m, req.Client.Penalty = st.DistinctPaths1m, st.Penalty
-	classify.Apply(req)
+	classify.Apply(req, s.verifier)
 
 	rs := s.Engine.Rules()
 	ev := events.Event{}
@@ -169,7 +176,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Tracker.ObserveResponse(client, upstreamStatus, penalty)
 
-	ev.Request = *req
+	ev.Request = req.Snapshot()
 	ev.Decision = *d
 	ev.DurationMS = float64(time.Since(start).Microseconds()) / 1000
 	s.Events.Record(ev)
@@ -274,6 +281,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 
 	if h := helloFrom(r.Context()); h != nil {
 		req.TLS = engine.TLSInfo{
+			Source:      "edge",
 			Present:     true,
 			JA4:         fingerprint.JA4(h),
 			Version:     tlsVersionName(r.TLS),
@@ -284,9 +292,12 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 		if len(h.ALPN) > 0 {
 			req.TLS.ALPN = h.ALPN[0]
 		}
+	} else if r.TLS != nil {
+		// TLS terminated here, but the ClientHello could not be parsed.
+		req.TLS = engine.TLSInfo{Source: "edge", Present: true, Version: tlsVersionName(r.TLS)}
 	} else if trustedPeer && s.cfg.JA4Header != "" {
 		if ja4 := r.Header.Get(s.cfg.JA4Header); ja4 != "" {
-			req.TLS = engine.TLSInfo{Present: true, JA4: ja4, ALPN: alpnFromJA4(ja4)}
+			req.TLS = engine.TLSInfo{Source: "header", Present: true, JA4: ja4, ALPN: alpnFromJA4(ja4)}
 		}
 	}
 	return req

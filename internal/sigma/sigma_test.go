@@ -175,3 +175,42 @@ func TestSigmaHQCorpus(t *testing.T) {
 		r.Eval(req("GET", "/index.php?id=1%27%20OR%201=1--", "Mozilla/5.0"), engine.PhaseRequest)
 	}
 }
+
+// Regression: cs-uri-query rules written for a path still match when a
+// query string is appended, and null checks look at the query alone.
+func TestURIQuerySemantics(t *testing.T) {
+	r := mustCompile(t, `
+title: f5 bash
+logsource: {category: webserver}
+detection:
+  sel:
+    cs-uri-query|endswith: '/mgmt/tm/util/bash'
+  eq:
+    cs-uri-query: '/upload.ova'
+  noquery:
+    cs-uri-query: null
+  condition: sel or (eq and noquery)
+`)
+	cases := map[string]engine.Tri{
+		"/mgmt/tm/util/bash":       engine.True,
+		"/mgmt/tm/util/bash?x=1":   engine.True,
+		"//mgmt/tm/./util/bash":    engine.True, // normalized path
+		"/upload.ova":              engine.True,
+		"/upload.ova?a=b":          engine.False, // has a query: null filter fails
+		"/mgmt/tm/util/bash/other": engine.False,
+	}
+	for uri, want := range cases {
+		if got, _ := r.Eval(req("POST", uri, "x"), engine.PhaseRequest); got != want {
+			t.Errorf("%s: got %v, want %v", uri, got, want)
+		}
+	}
+}
+
+func TestOverrideValidation(t *testing.T) {
+	opt := DefaultOptions()
+	opt.Overrides = map[string]Override{"x": {Mode: "enforced"}}
+	_, err := Compile([]byte("id: x\nlogsource: {category: webserver}\ndetection:\n  s:\n    cs-method: GET\n  condition: s"), opt)
+	if err == nil {
+		t.Fatal("typo in override mode accepted")
+	}
+}

@@ -68,3 +68,24 @@ func TestVariants(t *testing.T) {
 		t.Fatalf("Decode malformed = %q", got)
 	}
 }
+
+func TestNormalizePath(t *testing.T) {
+	cases := map[string]string{
+		"/%6cogin": "/login", "//login": "/login", "/./login": "/login", "/a/../login": "/login",
+		"/dir/": "/dir/", "/": "/", "": "/", "/a+b": "/a+b", "/../../etc/passwd": "/etc/passwd",
+	}
+	for in, want := range cases {
+		if got := NormalizePath(in); got != want {
+			t.Errorf("NormalizePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSnapshotDropsMemo(t *testing.T) {
+	r := &Request{Path: "/x", Headers: map[string]string{}}
+	r.Activation()
+	r.Memo("k", func(*Request) []string { return []string{"v"} })
+	if s := r.Snapshot(); s.memo != nil || r.memo == nil {
+		t.Fatal("snapshot should drop the memo and leave the original intact")
+	}
+}

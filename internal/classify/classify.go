@@ -121,46 +121,81 @@ func Family(ua string) string {
 	return ""
 }
 
-// Apply fills r.Client with the static classification of the request.
-func Apply(r *engine.Request) {
+// Verifier confirms that a request claiming to come from a crawler really
+// does (see the verify package). It may be nil.
+type Verifier interface {
+	Verify(bot, ip string) bool
+}
+
+// priority decides between several bot names in one User-Agent. A scanner
+// or HTTP-library token is stronger evidence than a crawler name, which is
+// trivially appended ("python-requests/2.32 Googlebot").
+func priority(category string) int {
+	switch category {
+	case Scanner:
+		return 2
+	case Tool:
+		return 1
+	}
+	return 0
+}
+
+// Apply fills r.Client with the classification of the request.
+func Apply(r *engine.Request, v Verifier) {
 	ua := r.Header("user-agent")
 	l := strings.ToLower(ua)
 	c := &r.Client
 	c.HeaderHash = HeaderHash(r.Headers)
 	c.Category = Unknown
 
-	for _, b := range bots {
-		if strings.Contains(l, b.token) {
-			c.Bot, c.Category, c.UAFamily = b.name, b.category, strings.ToLower(b.name)
-			break
+	var bot *botSig
+	for i := range bots {
+		b := &bots[i]
+		if strings.Contains(l, b.token) && (bot == nil || priority(b.category) > priority(bot.category)) {
+			bot = b
 		}
 	}
-	if c.Bot == "" {
-		if fam := Family(ua); fam != "" {
-			c.UAFamily = fam
-			c.Category = Browser
-			c.ClaimsBrowser = true
-		} else if ua == "" {
-			c.UAFamily = "none"
-		} else {
-			c.UAFamily = "other"
+	fam := Family(ua)
+	switch {
+	case bot != nil:
+		c.Bot, c.Category, c.UAFamily = bot.name, bot.category, strings.ToLower(bot.name)
+		if v != nil && priority(bot.category) == 0 {
+			c.BotVerified = v.Verify(bot.name, r.ClientIP)
 		}
+	case fam != "":
+		c.UAFamily, c.Category = fam, Browser
+	case ua == "":
+		c.UAFamily = "none"
+	default:
+		c.UAFamily = "other"
 	}
-	c.UATLSMismatch = mismatch(r)
+	// A browser-style User-Agent is held to browser standards unless the
+	// crawler it names was verified: naming a crawler must not be a way
+	// around the consistency checks.
+	c.ClaimsBrowser = fam != "" && !c.BotVerified
+	c.UATLSMismatch = mismatch(r, fam)
 }
 
 // mismatch flags a User-Agent claiming a mainstream browser over a TLS
 // handshake no such browser would produce. Current Chromium-based browsers
 // and Safari send GREASE values; all mainstream browsers offer HTTP/2 via
 // ALPN. A Python or Go client copying a Chrome User-Agent fails both.
-func mismatch(r *engine.Request) bool {
-	if !r.Client.ClaimsBrowser || !r.TLS.Present || r.TLS.JA4 == "" {
+func mismatch(r *engine.Request, fam string) bool {
+	if !r.Client.ClaimsBrowser || !r.TLS.Present {
 		return false
+	}
+	if r.TLS.JA4 == "" {
+		// TLS was terminated here but no ClientHello could be parsed:
+		// browsers never produce that.
+		return r.TLS.Source == "edge"
 	}
 	if r.TLS.ALPN != "h2" {
 		return true
 	}
-	switch r.Client.UAFamily {
+	if r.TLS.Source != "edge" {
+		return false // GREASE is unknown for fingerprints from a proxy header
+	}
+	switch fam {
 	case "chrome", "edge", "opera", "safari":
 		return !r.TLS.GREASE
 	}

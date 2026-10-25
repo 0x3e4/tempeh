@@ -235,11 +235,19 @@ func compile(d *doc, file string, opt Options) (engine.Rule, string, error) {
 		m.Mode = engine.ModeEnforce
 	}
 	if ov, ok := opt.Overrides[id]; ok {
-		if ov.Mode != "" {
+		switch engine.Mode(ov.Mode) {
+		case "":
+		case engine.ModeEnforce, engine.ModeShadow, engine.ModeOff:
 			m.Mode = engine.Mode(ov.Mode)
+		default:
+			return nil, "", fmt.Errorf("override: unknown mode %q", ov.Mode)
 		}
-		if ov.Action != "" {
+		switch engine.Action(ov.Action) {
+		case "":
+		case engine.ActionAllow, engine.ActionBlock, engine.ActionTarpit, engine.ActionScore:
 			m.Action = engine.Action(ov.Action)
+		default:
+			return nil, "", fmt.Errorf("override: unknown action %q", ov.Action)
 		}
 		if ov.Score != nil {
 			m.Score = *ov.Score

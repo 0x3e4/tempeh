@@ -4,6 +4,7 @@ package engine
 
 import (
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,12 @@ type Request struct {
 	Status int `json:"status,omitempty"`
 
 	memo *memo // values derived once per request and shared by all rules
+}
+
+// Snapshot returns a copy without the per-request caches, for storing.
+func (r Request) Snapshot() Request {
+	r.memo = nil
+	return r
 }
 
 type memo struct {
@@ -81,6 +88,10 @@ type TLSInfo struct {
 	ALPN        string `json:"alpn,omitempty"` // first ALPN value offered
 	GREASE      bool   `json:"grease,omitempty"`
 	CipherCount int    `json:"cipher_count,omitempty"`
+	// Source is "edge" when tempeh parsed the ClientHello itself and
+	// "header" when the JA4 came from a trusted proxy (GREASE and the
+	// cipher count are then unknown).
+	Source string `json:"source,omitempty"`
 }
 
 // ClientInfo is derived knowledge about the client: classification of its
@@ -89,6 +100,7 @@ type ClientInfo struct {
 	UAFamily      string `json:"ua_family"`
 	Category      string `json:"category"`
 	Bot           string `json:"bot,omitempty"`
+	BotVerified   bool   `json:"bot_verified,omitempty"` // crawler identity confirmed by reverse DNS
 	ClaimsBrowser bool   `json:"claims_browser"`
 	UATLSMismatch bool   `json:"ua_tls_mismatch"`
 	HeaderHash    string `json:"header_hash"`
@@ -113,17 +125,23 @@ func (r *Request) URI() string {
 
 // Decode percent-decodes s, tolerating malformed escapes (left as is) and
 // treating '+' as a space like form encoding does.
-func Decode(s string) string {
-	if !strings.ContainsAny(s, "%+") {
+func Decode(s string) string { return decode(s, true) }
+
+func decode(s string, plus bool) string {
+	if !strings.Contains(s, "%") && !(plus && strings.Contains(s, "+")) {
 		return s
 	}
-	if d, err := url.QueryUnescape(s); err == nil {
+	if plus {
+		if d, err := url.QueryUnescape(s); err == nil {
+			return d
+		}
+	} else if d, err := url.PathUnescape(s); err == nil {
 		return d
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		switch {
-		case s[i] == '+':
+		case plus && s[i] == '+':
 			b.WriteByte(' ')
 		case s[i] == '%' && i+2 < len(s):
 			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
@@ -154,6 +172,53 @@ func Variants(s string) []string {
 	return []string{s, d1, d2}
 }
 
+// NormalizePath returns the path the way a web server resolves it: decoded
+// once, duplicate slashes merged and "." / ".." segments resolved. Rules on
+// paths should use this form, or "/%6cogin", "//login" and "/./login" all
+// slip past a check for "/login".
+func NormalizePath(p string) string {
+	d := decode(p, false)
+	n := path.Clean("/" + d)
+	if strings.HasSuffix(d, "/") && n != "/" {
+		n += "/"
+	}
+	return n
+}
+
+// PathVariants is Variants for a path, plus its normalized form.
+func PathVariants(p string) []string {
+	out := []string{p}
+	add := func(v string) {
+		for _, o := range out {
+			if o == v {
+				return
+			}
+		}
+		out = append(out, v)
+	}
+	d1 := decode(p, false)
+	add(d1)
+	add(decode(d1, false))
+	add(NormalizePath(p))
+	return out
+}
+
+// URIVariants is Variants for path and query, plus the normalized path with
+// the raw query.
+func (r *Request) URIVariants() []string {
+	out := Variants(r.URI())
+	n := NormalizePath(r.Path)
+	if r.Query != "" {
+		n += "?" + r.Query
+	}
+	for _, o := range out {
+		if o == n {
+			return out
+		}
+	}
+	return append(out, n)
+}
+
 // Activation renders the request as the variables visible to CEL policies.
 // It is built once per request; only resp.status is refreshed.
 func (r *Request) Activation() map[string]any {
@@ -174,20 +239,21 @@ func (r *Request) activation() map[string]any {
 	}
 	return map[string]any{
 		"req": map[string]any{
-			"id":            r.ID,
-			"ip":            r.ClientIP,
-			"method":        r.Method,
-			"scheme":        r.Scheme,
-			"host":          r.Host,
-			"path":          r.Path,
-			"path_decoded":  Decode(Decode(r.Path)),
-			"query":         r.Query,
-			"query_decoded": Decode(Decode(r.Query)),
-			"uri":           r.URI(),
-			"proto":         r.Proto,
-			"ua":            r.Header("user-agent"),
-			"headers":       r.Headers,
-			"header_names":  names,
+			"id":              r.ID,
+			"ip":              r.ClientIP,
+			"method":          r.Method,
+			"scheme":          r.Scheme,
+			"host":            r.Host,
+			"path":            r.Path,
+			"path_decoded":    decode(decode(r.Path, false), false),
+			"path_normalized": NormalizePath(r.Path),
+			"query":           r.Query,
+			"query_decoded":   Decode(Decode(r.Query)),
+			"uri":             r.URI(),
+			"proto":           r.Proto,
+			"ua":              r.Header("user-agent"),
+			"headers":         r.Headers,
+			"header_names":    names,
 		},
 		"tls": map[string]any{
 			"present":      r.TLS.Present,
@@ -203,6 +269,7 @@ func (r *Request) activation() map[string]any {
 			"ua_family":         r.Client.UAFamily,
 			"category":          r.Client.Category,
 			"bot":               r.Client.Bot,
+			"bot_verified":      r.Client.BotVerified,
 			"claims_browser":    r.Client.ClaimsBrowser,
 			"ua_tls_mismatch":   r.Client.UATLSMismatch,
 			"header_hash":       r.Client.HeaderHash,

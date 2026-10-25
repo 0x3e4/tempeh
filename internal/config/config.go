@@ -42,6 +42,9 @@ type Config struct {
 	TrustedProxies []string `yaml:"trusted_proxies"`
 	JA4Header      string   `yaml:"ja4_header"`
 
+	// VerifyCrawlers checks search-engine claims with reverse DNS.
+	VerifyCrawlers bool `yaml:"verify_crawlers"`
+
 	Policies []string `yaml:"policies"`
 	Sigma    struct {
 		Paths         []string `yaml:"paths"`
@@ -88,6 +91,7 @@ func Default() *Config {
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
 		Redact: []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token"}}
 	c.FailOpen = true
+	c.VerifyCrawlers = true
 	return c
 }
 

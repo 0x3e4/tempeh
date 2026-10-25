@@ -55,6 +55,12 @@ That escalation is intended.
    parses the TLS ClientHello (JA4, ALPN, GREASE, SNI) and classifies the
    User-Agent: `browser`, `search_engine`, `ai_crawler`, `ai_assistant`,
    `seo`, `monitoring`, `scanner`, `tool` or `unknown`.
+   - Search-engine claims (Googlebot, Bingbot, Applebot, YandexBot,
+     Baiduspider, PetalBot) are checked with forward-confirmed reverse DNS
+     (`client.bot_verified`).
+   - Naming a crawler does not exempt a browser-style User-Agent from the
+     consistency checks unless the claim was verified.
+   - A tool or scanner token always outranks a crawler name.
 2. **Behaviour.** Per-client counters cover the last minute: requests, 4xx/5xx,
    404s, distinct paths, plus a *penalty* (reputation) with a half-life.
    IPv6 clients are tracked per /64. Memory is bounded (`state.max_clients`).
@@ -108,8 +114,8 @@ rules:
 
 | Variable | Fields |
 |---|---|
-| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path`, `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names` |
-| `client` | `ip`, `category`, `ua_family`, `bot`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
+| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names` |
+| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count` |
 | `resp` | `status` (response phase only, otherwise 0) |
 
@@ -235,7 +241,9 @@ block   4         6
   traffic.
 - **Shared addresses.** Behaviour and reputation are tracked per IP (per /64
   for IPv6). Many users behind one NAT share a reputation, so keep
-  `block_penalty` moderate if that applies to you.
+  `block_penalty` moderate if that applies to you. Someone holding a large
+  IPv6 allocation (a /48) can still rotate through many /64s; per-fingerprint
+  counters are on the roadmap.
 - **Fail-open.** With `fail_open: true` (the default), an internal error lets
   the request through rather than taking your site down.
 
@@ -280,15 +288,17 @@ Package overview:
 | `internal/api` | admin API |
 
 **Performance.** With the default policies plus all 88 SigmaHQ webserver
-rules, evaluation takes about 95 µs per request on one core. The next step
+rules, evaluation takes about 100 µs per request on one core. The next step
 is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
 
 ## Roadmap
 
 - **Challenges:** proof-of-work and Privacy Pass, with signed clearance
   cookies tied to the fingerprint.
-- **Verified bots:** reverse DNS and published IP ranges for search engines,
+- **Verified bots:** published IP ranges (for crawlers without reverse DNS)
   and Web Bot Auth (HTTP message signatures) for AI agents.
+- **Per-fingerprint counters:** rate and reputation per JA4 / header hash, not
+  only per address.
 - **Better fingerprints:** HTTP/2 fingerprints (SETTINGS, priorities) and
   header-order fingerprints (needs raw header capture).
 - **Detection:** Sigma correlation rules on the per-client counters, and an

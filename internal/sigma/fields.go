@@ -25,10 +25,16 @@ func one(s string) []string { return []string{s} }
 
 // targets are the request properties a Sigma field can be mapped to.
 var targets = map[string]getter{
-	"method":          memoized("method", func(r *engine.Request) []string { return one(r.Method) }),
-	"path":            memoized("path", func(r *engine.Request) []string { return engine.Variants(r.Path) }),
-	"query":           memoized("query", func(r *engine.Request) []string { return engine.Variants(r.Query) }),
-	"uri":             memoized("uri", func(r *engine.Request) []string { return engine.Variants(r.URI()) }),
+	"method": memoized("method", func(r *engine.Request) []string { return one(r.Method) }),
+	"path":   memoized("path", func(r *engine.Request) []string { return engine.PathVariants(r.Path) }),
+	"query":  memoized("query", func(r *engine.Request) []string { return engine.Variants(r.Query) }),
+	"uri":    memoized("uri", (*engine.Request).URIVariants),
+	// uriq serves cs-uri-query: path+query, and the path alone so that
+	// endswith/equality rules written for a path still match when the
+	// attacker appends a query string.
+	"uriq": memoized("uriq", func(r *engine.Request) []string {
+		return append(r.URIVariants(), engine.PathVariants(r.Path)...)
+	}),
 	"url":             memoized("url", func(r *engine.Request) []string { return engine.Variants(fullURL(r)) }),
 	"host":            memoized("host", func(r *engine.Request) []string { return one(r.Host) }),
 	"ua":              memoized("ua", func(r *engine.Request) []string { return one(r.Header("user-agent")) }),
@@ -37,7 +43,7 @@ var targets = map[string]getter{
 	"ctype":           memoized("ctype", func(r *engine.Request) []string { return one(r.Header("content-type")) }),
 	"proto":           memoized("proto", func(r *engine.Request) []string { return one(r.Proto) }),
 	"ip":              memoized("ip", func(r *engine.Request) []string { return one(r.ClientIP) }),
-	"ext":             memoized("ext", func(r *engine.Request) []string { return one(extension(r.Path)) }),
+	"ext":             memoized("ext", func(r *engine.Request) []string { return one(extension(engine.NormalizePath(r.Path))) }),
 	"username":        memoized("username", func(r *engine.Request) []string { return one(basicUser(r.Header("authorization"))) }),
 	"ja4":             memoized("ja4", func(r *engine.Request) []string { return one(r.TLS.JA4) }),
 	"sni":             memoized("sni", func(r *engine.Request) []string { return one(r.TLS.SNI) }),
@@ -62,7 +68,7 @@ var DefaultFieldMap = map[string]string{
 	// logsource category: webserver
 	"cs-method":       "method",
 	"cs-uri-stem":     "path",
-	"cs-uri-query":    "uri",
+	"cs-uri-query":    "uriq",
 	"cs-uri":          "uri",
 	"cs-host":         "host",
 	"c-useragent":     "ua",
@@ -93,25 +99,34 @@ var DefaultFieldMap = map[string]string{
 	"client.bot":      "client.bot",
 }
 
-// resolveField finds the getter for a Sigma field name. A target of the form
+// presence overrides the getter used for null and |exists checks where the
+// matching getter returns more than the field itself.
+var presence = map[string]string{"uriq": "query"}
+
+// resolveField finds the getters for a Sigma field name: one for matching
+// values and one for null / |exists checks. A target of the form
 // "header:<name>" reads an arbitrary request header.
-func resolveField(field string, fieldMap map[string]string) (getter, error) {
+func resolveField(field string, fieldMap map[string]string) (match, exists getter, err error) {
 	if field == "" { // "'|all': [...]": keywords with modifiers
-		return keywords, nil
+		return keywords, keywords, nil
 	}
 	target, ok := fieldMap[strings.ToLower(field)]
 	if !ok {
-		return nil, fmt.Errorf("unsupported field %q", field)
+		return nil, nil, fmt.Errorf("unsupported field %q", field)
 	}
 	if h, ok := strings.CutPrefix(target, "header:"); ok {
 		h = strings.ToLower(h)
-		return memoized("header:"+h, func(r *engine.Request) []string { return engine.Variants(r.Header(h)) }), nil
+		g := memoized("header:"+h, func(r *engine.Request) []string { return engine.Variants(r.Header(h)) })
+		return g, g, nil
 	}
 	g, ok := targets[target]
 	if !ok {
-		return nil, fmt.Errorf("field %q maps to unknown target %q", field, target)
+		return nil, nil, fmt.Errorf("field %q maps to unknown target %q", field, target)
 	}
-	return g, nil
+	if p, ok := presence[target]; ok {
+		return g, targets[p], nil
+	}
+	return g, g, nil
 }
 
 // keywords is the haystack for Sigma keyword searches (detection items that
@@ -121,7 +136,7 @@ var keywords = memoized("_keywords", keywordHaystack)
 func keywordHaystack(r *engine.Request) []string {
 	rest := " " + r.Proto + " " + r.Header("user-agent") + " " + r.Header("referer") + " " + r.Host
 	out := make([]string, 0, 3)
-	for _, u := range engine.Variants(r.URI()) {
+	for _, u := range r.URIVariants() {
 		out = append(out, r.Method+" "+u+rest)
 	}
 	return out

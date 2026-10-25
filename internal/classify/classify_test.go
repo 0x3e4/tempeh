@@ -24,7 +24,7 @@ func TestApply(t *testing.T) {
 	}
 	for _, c := range cases {
 		r := &engine.Request{Headers: map[string]string{"user-agent": c.ua}}
-		Apply(r)
+		Apply(r, nil)
 		if r.Client.Category != c.category || r.Client.UAFamily != c.family {
 			t.Errorf("%q: got %s/%s, want %s/%s", c.ua, r.Client.Category, r.Client.UAFamily, c.category, c.family)
 		}
@@ -38,16 +38,48 @@ func TestMismatch(t *testing.T) {
 		tls  engine.TLSInfo
 		want bool
 	}{
-		{"real chrome", engine.TLSInfo{Present: true, JA4: "t13d1516h2_x_y", ALPN: "h2", GREASE: true}, false},
-		{"no grease", engine.TLSInfo{Present: true, JA4: "t13d1516h2_x_y", ALPN: "h2"}, true},
-		{"no h2", engine.TLSInfo{Present: true, JA4: "t13d1516h1_x_y", ALPN: "http/1.1", GREASE: true}, true},
+		{"real chrome", engine.TLSInfo{Source: "edge", Present: true, JA4: "t13d1516h2_x_y", ALPN: "h2", GREASE: true}, false},
+		{"no grease", engine.TLSInfo{Source: "edge", Present: true, JA4: "t13d1516h2_x_y", ALPN: "h2"}, true},
+		{"no h2", engine.TLSInfo{Source: "edge", Present: true, JA4: "t13d1516h1_x_y", ALPN: "http/1.1", GREASE: true}, true},
+		{"hello not parsed", engine.TLSInfo{Source: "edge", Present: true}, true},
+		{"from proxy header", engine.TLSInfo{Source: "header", Present: true, JA4: "t13d1516h2_x_y", ALPN: "h2"}, false},
 		{"plain http", engine.TLSInfo{}, false},
 	}
 	for _, c := range cases {
 		r := &engine.Request{Headers: map[string]string{"user-agent": chrome}, TLS: c.tls}
-		Apply(r)
+		Apply(r, nil)
 		if r.Client.UATLSMismatch != c.want {
 			t.Errorf("%s: mismatch = %v, want %v", c.name, r.Client.UATLSMismatch, c.want)
 		}
+	}
+}
+
+type fakeVerifier map[string]bool
+
+func (f fakeVerifier) Verify(bot, ip string) bool { return f[bot+"|"+ip] }
+
+// Naming a crawler must not switch off the browser checks unless the claim
+// is verified, and must not outrank a tool token.
+func TestCrawlerClaims(t *testing.T) {
+	goTLS := engine.TLSInfo{Source: "edge", Present: true, JA4: "t13i1310h2_x_y", ALPN: "h2"}
+	spoof := "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Googlebot/2.1"
+	v := fakeVerifier{"Googlebot|66.249.66.1": true}
+
+	r := &engine.Request{ClientIP: "203.0.113.5", Headers: map[string]string{"user-agent": spoof}, TLS: goTLS}
+	Apply(r, v)
+	if r.Client.BotVerified || !r.Client.ClaimsBrowser || !r.Client.UATLSMismatch {
+		t.Errorf("unverified Googlebot claim: %+v", r.Client)
+	}
+
+	r = &engine.Request{ClientIP: "66.249.66.1", Headers: map[string]string{"user-agent": spoof}, TLS: goTLS}
+	Apply(r, v)
+	if !r.Client.BotVerified || r.Client.ClaimsBrowser || r.Client.UATLSMismatch || r.Client.Category != SearchEngine {
+		t.Errorf("verified Googlebot: %+v", r.Client)
+	}
+
+	r = &engine.Request{Headers: map[string]string{"user-agent": "python-requests/2.32.3 (compatible; Googlebot/2.1)"}}
+	Apply(r, v)
+	if r.Client.Category != Tool {
+		t.Errorf("tool token should win over crawler name: %s", r.Client.Category)
 	}
 }

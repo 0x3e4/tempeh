@@ -21,6 +21,10 @@ admin:
 trusted_proxies: []
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
+# Verify search-engine crawler claims (Googlebot, Bingbot, ...) with
+# forward-confirmed reverse DNS; results are cached.
+verify_crawlers: true
+
 policies:
   - /etc/tempeh/policies
 
