@@ -43,6 +43,7 @@ func (a *API) setRuleMode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	note(r, "rule", id, "mode", req.Mode)
 	if _, ok := a.findRule(id); !ok && req.Mode != "" {
 		writeErr(w, http.StatusNotFound, "no loaded rule with id "+id)
 		return
@@ -150,6 +151,7 @@ func (a *API) addSigma(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := rule.Meta().ID
+	note(r, "rule", id, "mode", mode, "title", rule.Meta().Title)
 	if !ruleID.MatchString(id) {
 		writeErr(w, http.StatusUnprocessableEntity, "the rule needs an id of letters, digits, '.', '_' or '-' (a UUID is customary)")
 		return
@@ -189,6 +191,7 @@ func (a *API) removeSigma(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	note(r, "rule", id)
 	if !ruleID.MatchString(id) {
 		writeErr(w, http.StatusBadRequest, "invalid rule id")
 		return

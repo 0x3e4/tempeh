@@ -123,4 +123,36 @@ stats:
   prometheus_top: 10         # export top-10 clients/rules/paths/JA4 on /metrics (0: off)
   prometheus_top_window: 15m
 
+# tempeh's own log goes to stderr. Outputs additionally ship logs to
+# external systems; each picks the streams it wants:
+#   events  request decisions (events: notable | blocked | all)
+#   audit   admin API changes (bans, rule modes, uploads, reloads) and kernel escalations
+#   app     startup, reloads, warnings, errors (from `level` up)
+# Outputs are read at startup; changing them needs a restart.
+logging:
+  level: info                # stderr: debug | info | warn | error
+  format: json               # stderr: json | text
+  outputs: []
+  # - name: rsyslog
+  #   type: syslog             # RFC 5424 (default) or format: rfc3164
+  #   url: tcp://syslog.internal:514   # udp://, tcp://, tls://host:6514, unix:///dev/log
+  #   facility: local0
+  # - name: graylog
+  #   type: gelf
+  #   url: udp://graylog:12201 # udp:// (chunked, gzip), tcp://, tls://, http(s)://host:12201/gelf
+  #   streams: [events, audit]
+  #   events: blocked
+  #   include_headers: true    # redacted request headers in event records
+  # - name: vector
+  #   type: json               # JSON lines: udp://, tcp://, tls://, or http(s):// (NDJSON batches)
+  #   url: https://vector.internal:8686/
+  #   headers: {Authorization: "env:VECTOR_TOKEN"}   # or "file:/run/secrets/vector"
+  # - name: loki
+  #   type: loki
+  #   url: http://loki:3100    # /loki/api/v1/push is added
+  #   labels: {env: prod}
+  #   tenant: ""               # X-Scope-OrgID for multi-tenant Loki
+  # Common options: queue (10000 records), timeout (10s), batch_size (500) and
+  # batch_wait (1s) for HTTP, tls: {ca, cert, key, server_name} for tls:// and https://.
+
 fail_open: true

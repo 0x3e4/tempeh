@@ -25,6 +25,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/fingerprint"
+	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -260,7 +261,8 @@ func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, 
 	if !s.Blocklist.Add(p, ttl, fmt.Sprintf("reputation %.0f >= %.0f", reputation, th)) {
 		return
 	}
-	s.log.Info("client escalated to the kernel blocklist", "prefix", p.String(), "reputation", reputation)
+	s.log.Info("client escalated to the kernel blocklist", logship.StreamKey, logship.StreamAudit,
+		"prefix", p.String(), "reputation", reputation, "ttl", ttl, "request_id", req.ID)
 	if s.Notifier.Enabled(notify.Escalation) {
 		// Only facts tempeh derived itself, plus a sanitized path: the
 		// User-Agent and query string are attacker-chosen free text (and

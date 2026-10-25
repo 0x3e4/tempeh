@@ -37,6 +37,7 @@ For every request tempeh decides whether to **allow**, **slow down (tarpit)** or
 - [Sigma rules](#sigma-rules)
 - [Kernel blocking](#kernel-blocking)
 - [Alerts (Apprise)](#alerts-apprise)
+- [Log shipping (syslog, GELF, Loki)](#log-shipping-syslog-gelf-loki)
 - [Reporting and Grafana](#reporting-and-grafana)
 - [CLI](#cli)
 - [Configuration](#configuration)
@@ -110,7 +111,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 identity, behaviour and reputation, CEL + Sigma scoring, shadow mode and replay, runtime rule uploads, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting. |
+| **Today** | JA4 identity, behaviour and reputation, CEL + Sigma scoring, shadow mode and replay, runtime rule uploads, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: prove you're human, cheaply** | Challenges instead of hard blocks for the grey zone: proof-of-work and Privacy Pass, with signed clearance cookies tied to the fingerprint, so a cookie can't be copied into a script. |
 | **Next: identity beyond the address** | Rate and reputation per JA4 and header hash, not only per IP, so rotating through a residential proxy pool or a /48 of IPv6 no longer resets a client. HTTP/2 fingerprints (SETTINGS, priorities) and header-order fingerprints. |
 | **Next: good bots that can prove it** | Verification by published IP ranges for crawlers without reverse DNS, and Web Bot Auth (HTTP message signatures) for AI agents that identify themselves. |
@@ -133,6 +134,7 @@ does their story add up?"** Its design follows from that:
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
 | **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
 | **Reporting** | Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
+| **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
 | **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, and a tarpit that holds connections instead of the upstream. |
 | **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. |
 | **Footprint** | A ~27 MB distroless image that runs as non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
@@ -161,12 +163,14 @@ flowchart LR
     Events[("events.jsonl<br/>SIEM · simulate")]
     Monitoring["Prometheus + Grafana"]
     Apprise["apprise-api<br/>Discord · ntfy · Matrix · …"]
+    Logs["Log systems<br/>syslog · Graylog · Loki · Vector"]
     CLI(["tempeh ctl"])
 
     Client --> NFT --> Edge --> Engine
     Engine -->|allow / tarpit| Proxy --> Services
     Engine --> Events
     Engine -->|alerts| Apprise
+    Engine -->|decisions · audit · logs| Logs
     CLI --> Admin
     Monitoring -->|/metrics · /v1/stats| Admin
     Enforcer -->|long-poll /v1/blocklist| Admin
@@ -557,6 +561,88 @@ tempeh: 1× escalation, 1× ban
 
 ---
 
+## Log shipping (syslog, GELF, Loki)
+
+tempeh can send what it does straight to your logging system, with no
+collector in between. Each output picks the streams it wants:
+
+| Stream | What | Typical use |
+| --- | --- | --- |
+| `events` | one record per request decision: client, request, action, score, matched rules, JA4 | SIEM correlation, dashboards, hunting |
+| `audit` | every admin-token API call (bans, unbans, rule modes, Sigma uploads, reloads) with peer address and result, plus kernel escalations | who changed what, and when |
+| `app` | tempeh's own log: startup, rule loading, reload failures, upstream errors | operations |
+
+```yaml
+logging:
+  outputs:
+    - name: rsyslog
+      type: syslog                 # RFC 5424 (format: rfc3164 for older daemons)
+      url: tls://syslog.internal:6514
+      tls: {ca: /etc/tempeh/syslog-ca.pem}
+    - name: graylog
+      type: gelf
+      url: udp://graylog:12201
+      streams: [events, audit]
+      events: blocked              # notable (default) | blocked | all
+    - name: loki
+      type: loki
+      url: http://loki:3100
+      labels: {env: prod}
+```
+
+| Type | Transports | Format |
+| --- | --- | --- |
+| `syslog` | `udp://`, `tcp://`, `tls://`, `unix:///dev/log` | RFC 5424 with the stream as MSGID (or RFC 3164); octet-counting framing on TCP/TLS (`framing: newline` for older receivers); facility configurable; the message is the record as JSON (`cee: true` adds rsyslog's `@cee:` cookie) |
+| `gelf` | `udp://` (gzip, chunked), `tcp://`, `tls://`, `http(s)://` | GELF 1.1: syslog severity as `level`, every field as `_field` (Graylog, Logstash, Fluent Bit, Vector) |
+| `json` | `udp://`, `tcp://`, `tls://` (one object per line), `http(s)://` (NDJSON batches) | Vector, Fluent Bit, Logstash, OpenObserve, anything that reads JSON lines |
+| `loki` | `http(s)://` | Loki push API; labels `app`, `stream`, `level`, `action` (events) and your static labels, the record as a JSON line (`\| json` in LogQL) |
+
+An event record, as a JSON line:
+
+```json
+{"time":"2026-10-25T20:08:00.447Z","stream":"events","level":"warning",
+ "msg":"block GET example.com/.env 403 score=90 rules=sensitive-files",
+ "request_id":"e550382be8b62c88","client_ip":"198.51.100.7","method":"GET","scheme":"https",
+ "http_host":"example.com","path":"/.env","proto":"HTTP/2.0","status":403,"action":"block",
+ "score":90,"reason":"sensitive-files","rules":["sensitive-files"],"category":"tool",
+ "ua_family":"curl","user_agent":"curl/8.5","ja4":"t13d1516h2_8daaf6152771_e5627efa2ab1",
+ "tls_version":"1.3","reputation":25,"rate_1m":3,"duration_ms":0.22}
+```
+
+- **Levels.** Blocked and tarpitted requests are `warning`; requests that
+  matched a rule but passed, or would be blocked by a shadow rule, are
+  `notice`; plain allows are `info`. App records ship from the output's
+  `level` up (default `info`).
+- **Never in the way.** Every output has its own queue (`queue`, 10 000
+  records) and goroutine. A slow or unreachable destination costs dropped
+  records, never request latency. tempeh reconnects with backoff and logs
+  only when an output starts failing and when it recovers. Delivery is at
+  most once. Counters: `tempeh_log_records_total{output,result="sent|failed|dropped"}`
+  and `tempeh_log_output_up`.
+- **Same privacy rules as the event log.** Records are built after
+  redaction, so credentials in headers, cookie values and secret query
+  parameters never leave tempeh. Request headers are only included with
+  `include_headers: true`. JSON encoding keeps client-controlled values
+  from forging extra syslog lines or GELF messages.
+- **Secrets.** HTTP header values can be `env:NAME` or `file:/path`
+  (`headers: {Authorization: "env:LOKI_TOKEN"}`), so tokens stay out of the
+  config file. Credentials in the URL are hidden in tempeh's own log, and
+  redirects are never followed.
+- **Large records over UDP.** Syslog and JSON over UDP shorten records that
+  exceed `max_size` (8 KiB) to stay one valid JSON datagram. GELF over UDP is
+  chunked instead (`chunk_size`, 1420 bytes). Prefer TCP or TLS when
+  completeness matters.
+
+All options, with defaults, are in the `logging` section of
+[`deploy/tempeh.yaml`](deploy/tempeh.yaml). Outputs are read at startup.
+
+> [!TIP]
+> Docker's own `gelf` and `syslog` logging drivers can ship tempeh's stderr
+> too. The built-in outputs add the decision and audit streams, the
+> per-output filters, and structured fields instead of one text line.
+
+---
+
 ## Reporting and Grafana
 
 ```sh
@@ -605,8 +691,9 @@ scrapes with `authorization: {credentials_file: …}` containing the read token.
 `GET` endpoint but cannot ban, upload or change rules.
 
 **Logs.** `events.jsonl` has one JSON object per request with the full
-decision trace. You can ship it to Loki, Elasticsearch or a SIEM with the
-usual collectors (Promtail, Vector, Filebeat).
+decision trace. To get decisions into Loki, Graylog or a SIEM, use
+[log shipping](#log-shipping-syslog-gelf-loki), or point a collector
+(Alloy, Vector, Filebeat) at the file.
 
 ### Admin API reference
 
@@ -689,6 +776,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`limits`** | read timeout, body buffering, per-client concurrency cap |
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
 | **`notify`** | apprise-api URL or key, events, batching, attack threshold |
+| **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus |
 | **`fail_open`** | let requests through on internal errors (default `true`) |
 
@@ -818,6 +906,7 @@ is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
 | Fingerprinting | [JA4](https://github.com/FoxIO-LLC/ja4) from the raw ClientHello; forward-confirmed reverse DNS |
 | Kernel | nftables (`nft -f`, interval sets with timeouts, prerouting at priority raw) |
 | Alerts | [apprise-api](https://github.com/caronc/apprise-api) |
+| Log shipping | syslog (RFC 5424, RFC 3164, RFC 5425 TLS, RFC 6587 framing), GELF 1.1, Loki push API, JSON lines |
 | Reporting | Prometheus text exposition, Space-Saving top-N, Grafana 12 dashboard |
 | Container | distroless static (non-root, read-only); Alpine with nftables for the enforcer |
 | Deployment | Docker Compose |

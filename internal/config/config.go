@@ -18,6 +18,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
@@ -136,6 +137,15 @@ type Config struct {
 		PrometheusTopWindow time.Duration `yaml:"prometheus_top_window"`
 	} `yaml:"stats"`
 
+	// Logging configures tempeh's own log on stderr and ships logs and
+	// decisions to external systems (syslog, GELF, JSON lines, Loki).
+	// Outputs are read at startup; changing them needs a restart.
+	Logging struct {
+		Level   string           `yaml:"level"`  // stderr: debug, info, warn, error
+		Format  string           `yaml:"format"` // stderr: json or text
+		Outputs []logship.Output `yaml:"outputs"`
+	} `yaml:"logging"`
+
 	// FailOpen lets requests through if evaluation itself fails (a bug or
 	// panic). Blocking everything on an internal error is usually worse.
 	FailOpen bool `yaml:"fail_open"`
@@ -219,6 +229,15 @@ func Load(path string) (*Config, error) {
 		default:
 			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, ban, reload_error)", e)
 		}
+	}
+	if _, err := logship.ParseLevel(c.Logging.Level); err != nil {
+		return nil, fmt.Errorf("logging.level: %w", err)
+	}
+	if c.Logging.Format != "" && c.Logging.Format != "json" && c.Logging.Format != "text" {
+		return nil, fmt.Errorf("logging.format must be json or text, got %q", c.Logging.Format)
+	}
+	if err := logship.Prepare(c.Logging.Outputs); err != nil {
+		return nil, err
 	}
 	var err error
 	if c.trusted, err = parsePrefixes("trusted_proxies", c.TrustedProxies); err != nil {

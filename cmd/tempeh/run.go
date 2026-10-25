@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -35,10 +37,35 @@ func cmdRun(args []string) error {
 	cfgPath := fs.String("config", defaultConfigPath(), "config file")
 	fs.Parse(args)
 
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		return err
+	}
+	level, _ := logship.ParseLevel(cfg.Logging.Level)
+	var console slog.Handler = slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})
+	if cfg.Logging.Format == "text" {
+		console = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})
+	}
+	shipper, err := logship.New(cfg.Logging.Outputs, console)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		// Deliver what is still queued, but don't hang the shutdown on an
+		// unreachable log server.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shipper.Close(ctx)
+	}()
+	log := slog.New(shipper.Handler(console))
+	slog.SetDefault(log)
+	// SetDefault also routes the standard log package (net/http's TLS
+	// handshake and proxy errors) through the shipper. Those lines are
+	// triggered by clients at will: keep them on the console only.
+	stdlog.SetFlags(0)
+	stdlog.SetOutput(slog.NewLogLogger(console, slog.LevelWarn).Writer())
+	for _, o := range cfg.Logging.Outputs {
+		log.Info("shipping logs", "output", o.Name, "type", o.Type, "url", redactURL(o.URL), "streams", o.Streams, "events", o.Events)
 	}
 
 	for _, p := range []string{cfg.Events.Path, cfg.State.BansFile, cfg.State.RuleModesFile, cfg.Admin.TokenFile, cfg.Admin.ReadTokenFile} {
@@ -71,6 +98,9 @@ func cmdRun(args []string) error {
 		return err
 	}
 	defer evlog.Close()
+	if shipper != nil {
+		evlog.Tap = shipper.Event
+	}
 	tracker := state.NewTracker(cfg.State.MaxClients, cfg.State.PenaltyHalfLife)
 
 	srv, err := edge.New(cfg, eng, tracker, bans, evlog, log)
@@ -111,6 +141,8 @@ func cmdRun(args []string) error {
 		Modes:     modes,
 		// Read once at startup: changing who may scrape needs a restart.
 		MetricsAuth: cfg.Admin.MetricsAuth,
+		Log:         log,
+		LogShipper:  shipper,
 		Config:      current.Load,
 		Started:     time.Now(),
 		Reload: func() (*config.Diagnostics, error) {

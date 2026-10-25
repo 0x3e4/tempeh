@@ -52,6 +52,10 @@ type Log struct {
 	next int
 	full bool
 
+	// Tap, if set before the first Record, receives every event after
+	// redaction (log shipping). It must not block or keep the pointer.
+	Tap func(*Event)
+
 	queue   chan []byte
 	queued  atomic.Int64 // bytes waiting in queue
 	done    chan struct{}
@@ -169,6 +173,9 @@ func (l *Log) Record(ev Event) {
 	}
 	ev.Ban = truncate(ev.Ban, maxShortBytes)
 	ev.Decision.Reason = truncate(ev.Decision.Reason, maxFieldBytes)
+	if l.Tap != nil {
+		l.Tap(&ev)
+	}
 
 	l.mu.Lock()
 	l.ring[l.next] = ev

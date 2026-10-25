@@ -63,3 +63,28 @@ func TestMayEscalate(t *testing.T) {
 		t.Error("invalid never_escalate accepted")
 	}
 }
+
+func TestLoggingConfig(t *testing.T) {
+	dir := t.TempDir()
+	load := func(body string) error {
+		p := filepath.Join(dir, "c.yaml")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(p)
+		return err
+	}
+	if err := load("logging:\n  level: debug\n  format: text\n  outputs:\n    - {type: syslog, url: \"udp://syslog:514\"}\n    - {type: gelf, url: \"tcp://graylog:12201\", streams: [events], events: blocked}\n"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		"logging: {level: loud}",
+		"logging: {format: xml}",
+		"logging: {outputs: [{type: syslog, url: \"http://x\"}]}",
+		"logging: {outputs: [{type: json, url: \"tcp://x:1\", typo: 1}]}",
+	} {
+		if err := load(bad); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

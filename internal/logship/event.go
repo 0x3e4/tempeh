@@ -1,0 +1,112 @@
+package logship
+
+import (
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+)
+
+// Event filters: which decisions an output ships.
+const (
+	EventsNotable = "notable" // anything a rule matched, or not a plain allow (default)
+	EventsBlocked = "blocked" // blocked or tarpitted
+	EventsAll     = "all"     // every request
+)
+
+func eventWanted(filter string, ev *events.Event) bool {
+	d := &ev.Decision
+	switch filter {
+	case EventsAll:
+		return true
+	case EventsBlocked:
+		return d.Action == engine.ActionBlock || d.Action == engine.ActionTarpit
+	default:
+		return d.Action != engine.ActionAllow || d.ShadowAction != engine.ActionAllow ||
+			len(d.Matches) > 0 || len(ev.ResponseMatches) > 0 || ev.Ban != ""
+	}
+}
+
+// eventRecord flattens an event into the fields log systems index well.
+// The event has already been redacted and bounded by the event log.
+func eventRecord(ev *events.Event, headers bool) *Record {
+	r, d, c := &ev.Request, &ev.Decision, &ev.Request.Client
+	level := slog.LevelInfo
+	switch {
+	case d.Action == engine.ActionBlock || d.Action == engine.ActionTarpit:
+		level = slog.LevelWarn
+	case eventWanted(EventsNotable, ev):
+		level = LevelNotice
+	}
+	var rules []string
+	for _, m := range d.Matches {
+		rules = append(rules, m.Rule)
+	}
+	for _, m := range ev.ResponseMatches {
+		rules = append(rules, m.Rule)
+	}
+	msg := fmt.Sprintf("%s %s %s%s", d.Action, r.Method, r.Host, cut(r.Path, 200))
+	if r.Status > 0 {
+		msg += fmt.Sprintf(" %d", r.Status)
+	}
+	if len(rules) > 0 {
+		msg += fmt.Sprintf(" score=%d rules=%s", d.Score, strings.Join(rules, ","))
+	}
+
+	fs := []Field{
+		{"request_id", r.ID},
+		{"client_ip", r.ClientIP},
+		{"method", r.Method},
+		{"scheme", r.Scheme},
+		{"http_host", r.Host},
+		{"path", r.Path},
+	}
+	add := func(k string, v any) { fs = append(fs, Field{k, v}) }
+	if r.Query != "" {
+		add("query", r.Query)
+	}
+	add("proto", r.Proto)
+	if r.Status > 0 {
+		add("status", r.Status)
+	}
+	add("action", string(d.Action))
+	add("score", d.Score)
+	if d.Reason != "" {
+		add("reason", d.Reason)
+	}
+	if d.ShadowAction != d.Action {
+		add("shadow_action", string(d.ShadowAction))
+		add("shadow_score", d.ShadowScore)
+	}
+	if len(rules) > 0 {
+		add("rules", rules)
+	}
+	if ev.Ban != "" {
+		add("ban", ev.Ban)
+	}
+	add("category", c.Category)
+	add("ua_family", c.UAFamily)
+	if c.Bot != "" {
+		add("bot", c.Bot)
+		add("bot_verified", c.BotVerified)
+	}
+	if ua := r.Headers["user-agent"]; ua != "" {
+		add("user_agent", ua)
+	}
+	if r.TLS.Present {
+		add("ja4", r.TLS.JA4)
+		add("tls_version", r.TLS.Version)
+		if r.TLS.SNI != "" {
+			add("sni", r.TLS.SNI)
+		}
+	}
+	add("reputation", c.Penalty)
+	add("rate_1m", c.Rate1m)
+	add("duration_ms", ev.DurationMS)
+	if headers && len(r.Headers) > 0 {
+		add("headers", r.Headers)
+	}
+	return &Record{Time: r.Time, Stream: StreamEvents, Level: level, Message: msg, Fields: fs}
+}

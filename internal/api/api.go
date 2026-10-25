@@ -3,8 +3,11 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -15,6 +18,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 )
@@ -30,6 +34,11 @@ type API struct {
 	Started   time.Time
 	// MetricsAuth requires the read or admin token on /metrics.
 	MetricsAuth bool
+	// Log receives one audit record per admin-token request (default:
+	// slog.Default()).
+	Log *slog.Logger
+	// LogShipper adds the log output counters to /metrics (optional).
+	LogShipper interface{ WriteMetrics(io.Writer) }
 }
 
 func tokenMatches(got, want string) bool {
@@ -53,7 +62,7 @@ func (a *API) Handler() http.Handler {
 		}
 	}
 	read := func(h http.HandlerFunc) http.HandlerFunc { return auth(true, h) }
-	write := func(h http.HandlerFunc) http.HandlerFunc { return auth(false, h) }
+	write := func(h http.HandlerFunc) http.HandlerFunc { return auth(false, a.audited(h)) }
 
 	if a.MetricsAuth {
 		mux.HandleFunc("GET /metrics", read(a.metrics))
@@ -78,6 +87,48 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/blocklist", read(a.getBlocklist))
 	mux.HandleFunc("DELETE /v1/blocklist", write(a.removeBlock))
 	return mux
+}
+
+type auditKey struct{}
+
+type auditNote struct{ attrs []any }
+
+// note adds details to the audit record of the current admin request.
+func note(r *http.Request, kv ...any) {
+	if n, ok := r.Context().Value(auditKey{}).(*auditNote); ok {
+		n.attrs = append(n.attrs, kv...)
+	}
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.code = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// audited logs every request made with the admin token to the audit
+// stream: what was changed, by which peer, and whether it worked.
+func (a *API) audited(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n := &auditNote{}
+		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+		h(sw, r.WithContext(context.WithValue(r.Context(), auditKey{}, n)))
+		log := a.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		level := slog.LevelInfo
+		if sw.code >= 400 {
+			level = slog.LevelWarn
+		}
+		attrs := append([]any{logship.StreamKey, logship.StreamAudit, "action", r.Pattern, "status", sw.code,
+			"remote", r.RemoteAddr}, n.attrs...)
+		log.Log(r.Context(), level, "admin api: "+r.Pattern, attrs...)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -139,6 +190,9 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 func (a *API) metrics(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	a.Edge.WriteMetrics(w)
+	if a.LogShipper != nil {
+		a.LogShipper.WriteMetrics(w)
+	}
 }
 
 func (a *API) rules(w http.ResponseWriter, r *http.Request) {
@@ -166,13 +220,14 @@ type sigmaIssue struct {
 	Reason string `json:"reason"`
 }
 
-func (a *API) reload(w http.ResponseWriter, _ *http.Request) {
+func (a *API) reload(w http.ResponseWriter, r *http.Request) {
 	d, err := a.Reload()
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	res := ReloadResult{Policies: d.Policies, Sigma: len(d.Sigma.Loaded), SigmaSkipped: len(d.Sigma.Skipped)}
+	note(r, "policies", res.Policies, "sigma", res.Sigma, "failed", len(d.PolicyErrors)+len(d.Sigma.Failed))
 	for _, e := range d.PolicyErrors {
 		res.Errors = append(res.Errors, e.Error())
 	}
@@ -209,6 +264,7 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ban, err := a.Edge.Bans.Add(req.Kind, req.Value, req.Reason, ttl)
+	note(r, "kind", req.Kind, "value", req.Value, "ttl", req.TTL, "reason", req.Reason)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -222,10 +278,12 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 			Title: "ban " + ban.Kind + " " + notify.Untrusted(ban.Value, 80),
 			Lines: []string{exp + ", reason: " + notify.Untrusted(ban.Reason, 120)}})
 	}
+	note(r, "ban_id", ban.ID)
 	writeJSON(w, http.StatusCreated, ban)
 }
 
 func (a *API) removeBan(w http.ResponseWriter, r *http.Request) {
+	note(r, "ban_id", r.PathValue("id"))
 	ok, err := a.Edge.Bans.Remove(r.PathValue("id"))
 	switch {
 	case err != nil:

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -316,5 +317,54 @@ func TestUnblockForgives(t *testing.T) {
 	}
 	if e.a.Edge.Blocklist.Len() != 0 {
 		t.Error("entry not removed")
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) lines() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(s.b.String()), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(l), &m) == nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// Every admin-token request leaves an audit record; read-only calls do not.
+func TestAuditLog(t *testing.T) {
+	e := setup(t)
+	var buf syncBuffer
+	e.a.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	var ban state.Ban
+	e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"ip","value":"203.0.113.9","ttl":"1h","reason":"abuse #42"}`), &ban)
+	e.call("GET", "/v1/bans", "reader", nil, nil)
+	e.call("DELETE", "/v1/bans/nope", "admin", nil, nil)
+	e.call("POST", "/v1/bans", "reader", []byte(`{"kind":"ip","value":"203.0.113.10"}`), nil) // refused: not audited as a change
+
+	recs := buf.lines()
+	if len(recs) != 2 {
+		t.Fatalf("want 2 audit records, got %d: %v", len(recs), recs)
+	}
+	add, del := recs[0], recs[1]
+	if add["stream"] != "audit" || add["action"] != "POST /v1/bans" || add["status"] != 201.0 ||
+		add["value"] != "203.0.113.9" || add["reason"] != "abuse #42" || add["ban_id"] != ban.ID || add["remote"] == "" {
+		t.Errorf("ban record: %v", add)
+	}
+	if del["action"] != "DELETE /v1/bans/{id}" || del["status"] != 404.0 || del["ban_id"] != "nope" || del["level"] != "WARN" {
+		t.Errorf("unban record: %v", del)
 	}
 }

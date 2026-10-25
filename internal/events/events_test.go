@@ -51,3 +51,22 @@ func TestRecordBoundsFields(t *testing.T) {
 		t.Fatalf("stored event is %d bytes", len(b))
 	}
 }
+
+// The tap (log shipping) must only ever see redacted events.
+func TestTapSeesRedactedEvent(t *testing.T) {
+	l, err := Open(Options{Ring: 10, Redact: []string{"authorization"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *Event
+	l.Tap = func(ev *Event) { c := *ev; got = &c }
+	l.Record(Event{Request: engine.Request{ID: "1", Query: "token=s3cr3t",
+		Headers: map[string]string{"authorization": "Bearer abc", "cookie": "sid=xyz"}}})
+	if got == nil {
+		t.Fatal("tap not called")
+	}
+	if got.Request.Query != "token=[redacted]" || got.Request.Headers["authorization"] != "[redacted]" ||
+		got.Request.Headers["cookie"] != "sid=*" {
+		t.Errorf("tap saw unredacted data: %+v", got.Request)
+	}
+}
