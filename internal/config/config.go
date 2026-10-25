@@ -11,12 +11,14 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
 )
@@ -115,6 +117,9 @@ type Config struct {
 		IncludeBans bool `yaml:"include_bans"`
 	} `yaml:"kernel"`
 
+	// Notify sends alerts through Apprise (apprise-api).
+	Notify notify.Options `yaml:"notify"`
+
 	Stats struct {
 		Retention time.Duration `yaml:"retention"` // per-minute aggregates kept for /v1/stats
 		TopK      int           `yaml:"top_k"`     // keys tracked per minute and top-N table
@@ -157,6 +162,10 @@ func Default() *Config {
 	c.Kernel.EscalateTTL = 10 * time.Minute
 	c.Kernel.MaxEntries = 100_000
 	c.Kernel.IncludeBans = true
+	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.ReloadError}
+	c.Notify.Batch = 30 * time.Second
+	c.Notify.Timeout = 10 * time.Second
+	c.Notify.AttackBlocksPerMin = 300
 	c.VerifyCrawlers = true
 	c.Stats.Retention = 24 * time.Hour
 	c.Stats.TopK = 32
@@ -187,6 +196,21 @@ func Load(path string) (*Config, error) {
 	}
 	if v := os.Getenv("TEMPEH_READ_TOKEN"); v != "" {
 		c.Admin.ReadToken = v
+	}
+	// Notification settings from the environment keep service credentials
+	// (Apprise URLs contain tokens) out of the config file.
+	if v := os.Getenv("TEMPEH_APPRISE_URL"); v != "" {
+		c.Notify.AppriseURL = v
+	}
+	if v := os.Getenv("TEMPEH_APPRISE_URLS"); v != "" {
+		c.Notify.URLs = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })
+	}
+	for _, e := range c.Notify.Events {
+		switch e {
+		case notify.Escalation, notify.AttackStart, notify.Ban, notify.ReloadError:
+		default:
+			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, ban, reload_error)", e)
+		}
 	}
 	for _, s := range c.TrustedProxies {
 		p, err := netip.ParsePrefix(s)

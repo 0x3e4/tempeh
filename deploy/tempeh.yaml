@@ -100,6 +100,19 @@ kernel:
   max_entries: 100000
   include_bans: true      # also drop ip/cidr bans in the kernel
 
+# Alerts through Apprise (https://github.com/caronc/apprise-api): escalations
+# to the kernel, attacks starting/ending, rule reload failures, bans.
+# Destinations are configured on apprise-api (APPRISE_STATELESS_URLS or a
+# saved config key), so no service credentials live in this file.
+notify:
+  apprise_url: ""            # e.g. http://apprise:8000, or TEMPEH_APPRISE_URL; empty disables
+  key: ""                    # use a saved apprise-api configuration (POST /notify/<key>)
+  tag: ""                    # with a key: only destinations with this tag
+  urls: []                   # stateless alternative: Apprise URLs, or TEMPEH_APPRISE_URLS
+  events: [escalation, attack, reload_error]   # also: ban
+  batch: 30s                 # one message per window, however many events
+  attack_blocks_per_min: 300 # "attack started" above this; "ended" after 5 quiet minutes
+
 stats:
   retention: 24h             # per-minute aggregates for /v1/stats
   top_k: 32                  # keys tracked per minute and dimension

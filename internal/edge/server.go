@@ -23,6 +23,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/fingerprint"
+	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/verify"
@@ -51,8 +52,10 @@ type Server struct {
 	Stats   *stats.Aggregator // optional
 	// Blocklist receives clients escalated to the kernel (optional).
 	Blocklist *state.Blocklist
-	Counters  Counters
-	metrics   metrics
+	// Notifier sends alerts (optional; nil disables).
+	Notifier *notify.Notifier
+	Counters Counters
+	metrics  metrics
 
 	proxy    *httputil.ReverseProxy
 	tarpit   chan struct{}
@@ -198,7 +201,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		penalty = s.cfg.State.BlockPenalty
 	}
 	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty)
-	s.escalate(client, rc.trustedPeer, reputation)
+	s.escalate(client, rc.trustedPeer, reputation, req, d)
 
 	ev.Request = req.Snapshot()
 	ev.Decision = *d
@@ -228,12 +231,32 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // escalate adds persistent offenders to the kernel blocklist. Only direct
 // TCP peers qualify: their address is proven by the handshake, whereas an
 // address from X-Forwarded-For cannot be dropped in the kernel at all.
-func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64) {
+func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, req *engine.Request, d *engine.Decision) {
 	th := s.cfg.Kernel.EscalatePenalty
 	if s.Blocklist == nil || th <= 0 || reputation < th || viaProxy || !client.IsValid() || client.IsLoopback() {
 		return
 	}
-	s.Blocklist.Add(state.KernelPrefix(client), s.cfg.Kernel.EscalateTTL, fmt.Sprintf("reputation %.0f >= %.0f", reputation, th))
+	p := state.KernelPrefix(client)
+	ttl := s.cfg.Kernel.EscalateTTL
+	if !s.Blocklist.Add(p, ttl, fmt.Sprintf("reputation %.0f >= %.0f", reputation, th)) {
+		return
+	}
+	s.log.Info("client escalated to the kernel blocklist", "prefix", p.String(), "reputation", reputation)
+	if s.Notifier.Enabled(notify.Escalation) {
+		lines := []string{
+			fmt.Sprintf("reputation %.0f (threshold %.0f), blocked for %s", reputation, th, ttl),
+			"last request: " + notify.Untrusted(req.Method+" "+req.URI(), 120),
+			fmt.Sprintf("client: %s, %s", req.Client.Category, notify.Untrusted(req.Header("user-agent"), 80)),
+		}
+		if d.Reason != "" {
+			lines = append(lines, "decision: "+string(d.Action)+" ("+notify.Untrusted(d.Reason, 80)+")")
+		}
+		if req.TLS.JA4 != "" {
+			lines = append(lines, "ja4: "+req.TLS.JA4)
+		}
+		s.Notifier.Notify(notify.Event{Kind: notify.Escalation, Severity: notify.Warning,
+			Title: "kernel block " + p.String(), Lines: lines})
+	}
 }
 
 // evaluate runs the engine, converting a panic into the configured

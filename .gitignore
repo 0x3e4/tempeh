@@ -3,3 +3,5 @@
 /data/
 # Synced with `tempeh sigma sync` (or at image build time); not vendored.
 /rules/sigma/sigmahq/
+# Local compose settings (Apprise URLs contain credentials).
+.env

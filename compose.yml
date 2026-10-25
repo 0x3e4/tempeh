@@ -11,6 +11,14 @@
 # With kernel blocking (Linux hosts; adds an nftables table on the host):
 #
 #   docker compose --profile kernel up --build
+#
+# With alerts through Apprise (Discord, Slack, Telegram, ntfy, email, ...),
+# put this in a .env file next to compose.yml:
+#
+#   TEMPEH_APPRISE_URL=http://apprise:8000
+#   APPRISE_URLS=discord://webhook_id/webhook_token ntfy://ntfy.sh/my-topic
+#
+#   docker compose --profile notify up --build
 services:
   tempeh:
     build: .
@@ -21,6 +29,7 @@ services:
       - "127.0.0.1:9000:9000" # admin API: localhost only
     environment:
       TEMPEH_UPSTREAM: http://nginx:80
+      TEMPEH_APPRISE_URL: ${TEMPEH_APPRISE_URL:-} # empty: no notifications
     volumes:
       - ./policies:/etc/tempeh/policies:ro # edit, then `tempeh ctl reload`
       - ./rules/sigma/local:/etc/tempeh/rules/sigma/local:ro
@@ -54,6 +63,18 @@ services:
     command: ["-url", "http://127.0.0.1:9000", "-token-file", "/data/read.token", "-ports", "8080,8443"]
     restart: unless-stopped
     depends_on: [tempeh]
+
+  # apprise-api turns tempeh's alerts into messages for ~100 services. The
+  # destinations (and their credentials) live only here, not in tempeh.
+  apprise:
+    image: caronc/apprise:latest # pin a release tag for production
+    profiles: [notify]
+    environment:
+      APPRISE_STATELESS_URLS: ${APPRISE_URLS:-}
+      APPRISE_STATEFUL_MODE: disabled # tempeh sends everything per request
+      IPV4_ONLY: "yes" # compose networks are IPv4; also works on hosts without IPv6
+    # Not published: only tempeh talks to it.
+    restart: unless-stopped
 
   prometheus:
     image: prom/prometheus:v3.6.0

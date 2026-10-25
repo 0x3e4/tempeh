@@ -3,6 +3,8 @@ package edge
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -125,15 +129,53 @@ func TestEscalation(t *testing.T) {
 	h.srv.Blocklist = state.NewBlocklist(10)
 	attacker := netip.MustParseAddr("203.0.113.66")
 
-	h.srv.escalate(attacker, false, 99)
-	h.srv.escalate(netip.MustParseAddr("198.51.100.1"), true, 500) // via a trusted proxy
-	h.srv.escalate(netip.MustParseAddr("127.0.0.1"), false, 500)
+	req := &engine.Request{Method: "GET", Path: "/.env", Headers: map[string]string{}}
+	d := &engine.Decision{Action: engine.ActionBlock, Reason: "sensitive-files"}
+	h.srv.escalate(attacker, false, 99, req, d)
+	h.srv.escalate(netip.MustParseAddr("198.51.100.1"), true, 500, req, d) // via a trusted proxy
+	h.srv.escalate(netip.MustParseAddr("127.0.0.1"), false, 500, req, d)
 	if n := h.srv.Blocklist.Len(); n != 0 {
 		t.Fatalf("escalated %d entries that must not be", n)
 	}
-	h.srv.escalate(attacker, false, 100)
+	h.srv.escalate(attacker, false, 100, req, d)
 	_, entries, _ := h.srv.Blocklist.Snapshot()
 	if len(entries) != 1 || entries[0].Prefix.String() != "203.0.113.66/32" || time.Until(entries[0].Expires) > 5*time.Minute {
 		t.Fatalf("entries %+v", entries)
+	}
+}
+
+// Escalations are announced through Apprise, with attacker-controlled text
+// neutralized (no mass mentions, no line breaks).
+func TestEscalationNotification(t *testing.T) {
+	got := make(chan map[string]any, 1)
+	apprise := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p map[string]any
+		json.NewDecoder(r.Body).Decode(&p)
+		got <- p
+	}))
+	defer apprise.Close()
+	h := newHarness(t, "kernel: {escalate_penalty: 100}\n")
+	h.srv.Blocklist = state.NewBlocklist(10)
+	h.srv.Notifier = notify.New(notify.Options{AppriseURL: apprise.URL, Events: []string{notify.Escalation}, Batch: 10 * time.Millisecond}, h.srv.log)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go h.srv.Notifier.Run(ctx)
+
+	req := &engine.Request{Method: "GET", Path: "/.env", Headers: map[string]string{"user-agent": "x @everyone\nfake line"}}
+	h.srv.escalate(netip.MustParseAddr("203.0.113.66"), false, 150, req, &engine.Decision{Action: engine.ActionBlock, Reason: "sensitive-files"})
+	h.srv.escalate(netip.MustParseAddr("203.0.113.66"), false, 160, req, &engine.Decision{}) // already blocked: no second alert
+	select {
+	case p := <-got:
+		body := p["body"].(string)
+		if p["title"] != "tempeh: kernel block 203.0.113.66/32" || !strings.Contains(body, "GET /.env") || strings.Contains(body, "@everyone") || strings.Contains(body, "\nfake line") {
+			t.Errorf("notification %v", p)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no notification")
+	}
+	select {
+	case p := <-got:
+		t.Errorf("duplicate notification: %v", p)
+	case <-time.After(100 * time.Millisecond):
 	}
 }

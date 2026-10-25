@@ -15,6 +15,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -211,6 +212,15 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if a.Edge.Notifier.Enabled(notify.Ban) {
+		exp := "permanent"
+		if !ban.Expires.IsZero() {
+			exp = "for " + time.Until(ban.Expires).Round(time.Second).String()
+		}
+		a.Edge.Notifier.Notify(notify.Event{Kind: notify.Ban, Severity: notify.Info,
+			Title: "ban " + ban.Kind + " " + notify.Untrusted(ban.Value, 80),
+			Lines: []string{exp + ", reason: " + notify.Untrusted(ban.Reason, 120)}})
 	}
 	writeJSON(w, http.StatusCreated, ban)
 }

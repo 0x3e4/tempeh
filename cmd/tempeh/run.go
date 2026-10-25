@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
@@ -78,6 +81,10 @@ func cmdRun(args []string) error {
 		srv.Stats = stats.New(cfg.Stats.Retention, cfg.Stats.TopK)
 	}
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
+	srv.Notifier = notify.New(cfg.Notify, log)
+	if srv.Notifier != nil {
+		log.Info("notifications via apprise", "url", redactURL(cfg.Notify.AppriseURL), "events", cfg.Notify.Events)
+	}
 	bans.OnChange = srv.Blocklist.Bump // bans are part of the kernel blocklist
 
 	token, err := loadToken(cfg.Admin.Token, cfg.Admin.TokenFile, 0o600, log)
@@ -113,12 +120,15 @@ func cmdRun(args []string) error {
 			// listeners and upstream need a restart to change.
 			fresh, err := config.Load(*cfgPath)
 			if err != nil {
+				srv.Notifier.Notify(notify.Event{Kind: notify.ReloadError, Severity: notify.Failure,
+					Title: "config reload failed", Lines: []string{err.Error(), "the previous configuration stays active"}})
 				return nil, err
 			}
 			rs, diag := fresh.BuildRules(modes.All())
 			eng.Swap(rs)
 			current.Store(fresh)
 			logDiagnostics(log, diag)
+			notifyDiagnostics(srv.Notifier, diag)
 			return diag, nil
 		},
 	}
@@ -136,6 +146,9 @@ func cmdRun(args []string) error {
 			}
 		}
 	}()
+
+	go srv.Notifier.Run(ctx)
+	go srv.Notifier.WatchAttacks(ctx, srv.Counters.Blocked.Load, func() []string { return attackSummary(srv) })
 
 	if cfg.WatchRules > 0 {
 		go watchRules(ctx, cfg.WatchRules, *cfgPath, current.Load, admin.Reload, log)
@@ -167,6 +180,55 @@ func logDiagnostics(log *slog.Logger, d *config.Diagnostics) {
 	}
 	log.Info("rules loaded", "policies", d.Policies, "sigma", len(d.Sigma.Loaded),
 		"sigma_skipped", len(d.Sigma.Skipped), "sigma_failed", len(d.Sigma.Failed))
+}
+
+// notifyDiagnostics reports rules that failed to load after a reload.
+func notifyDiagnostics(n *notify.Notifier, d *config.Diagnostics) {
+	if d.OK() {
+		return
+	}
+	var lines []string
+	for _, err := range d.PolicyErrors {
+		lines = append(lines, "policy: "+err.Error())
+	}
+	for _, f := range d.Sigma.Failed {
+		lines = append(lines, "sigma: "+f.File+": "+f.Reason)
+	}
+	n.Notify(notify.Event{Kind: notify.ReloadError, Severity: notify.Failure,
+		Title: fmt.Sprintf("%d rules failed to load", len(lines)), Lines: lines})
+}
+
+// attackSummary lists the top offenders of the last minutes for the
+// "attack started" message.
+func attackSummary(srv *edge.Server) []string {
+	if srv.Stats == nil {
+		return nil
+	}
+	rep := srv.Stats.Query(2*time.Minute, 2*time.Minute, 3)
+	var lines []string
+	add := func(label string, kvs []stats.KV) {
+		parts := make([]string, len(kvs))
+		for i, kv := range kvs {
+			parts[i] = fmt.Sprintf("%s (%d)", notify.Untrusted(kv.Key, 60), kv.Count)
+		}
+		if len(parts) > 0 {
+			lines = append(lines, label+": "+strings.Join(parts, ", "))
+		}
+	}
+	add("top blocked clients", rep.Top[stats.BlockedClients])
+	add("top rules", rep.Top[stats.Rules])
+	add("top blocked paths", rep.Top[stats.BlockedPaths])
+	return lines
+}
+
+// redactURL hides credentials in a URL for logging.
+func redactURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.User == nil {
+		return s
+	}
+	u.User = url.User("***")
+	return u.String()
 }
 
 // loadToken returns value if set, else the content of file, creating the

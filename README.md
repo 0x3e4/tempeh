@@ -284,6 +284,54 @@ any of that.
 Without Docker, run `sudo tempeh enforce -ports 80,443 -token-file /path/read.token`.
 `-dry-run` prints the nftables script instead of applying it.
 
+## Alerts (Apprise)
+
+tempeh sends alerts through [Apprise](https://github.com/caronc/apprise-api),
+so any of its ~100 services works: Discord, Slack, Telegram, ntfy, Matrix,
+Gotify, Pushover, email and more. tempeh only talks to apprise-api over HTTP.
+The destinations and their credentials are configured there, never in tempeh.
+
+```sh
+# .env next to compose.yml
+TEMPEH_APPRISE_URL=http://apprise:8000
+APPRISE_URLS=discord://webhook_id/webhook_token ntfy://ntfy.sh/my-topic
+
+docker compose --profile notify up -d --build
+```
+
+| Event | When |
+|---|---|
+| `escalation` | a client was added to the kernel blocklist (with its last request, client type, JA4) |
+| `attack` | blocked requests per minute exceeded `notify.attack_blocks_per_min` (with top clients, rules and paths), and again when it ended (after 5 quiet minutes) |
+| `reload_error` | a config or rule reload failed; the previous rules stay active |
+| `ban` | a ban was added through the API or `tempeh ctl ban` (off by default) |
+
+What a message looks like:
+
+```
+tempeh: 1× escalation, 1× ban
+• kernel block 10.98.0.2/32
+  reputation 75 (threshold 60), blocked for 10m0s
+  last request: GET /.env
+  client: unknown, evil-bot @​everyone
+  decision: block (sensitive-files)
+• ban cidr 198.51.100.0/24
+  for 1h0m0s, reason: abuse report #42
+```
+
+- **Batching.** Events within `notify.batch` (30 s) are sent as one message,
+  so a large attack produces a few alerts, not thousands.
+- **Safe with attacker-controlled text.** Request lines and User-Agents are
+  attacker-controlled. They are reduced to one line and shortened, and
+  mentions are defused, so `@everyone` can't ping your whole server.
+  Messages are sent as plain text.
+- **Delivery.** It never blocks request handling. A failed delivery is
+  retried once on network errors and 5xx. It is not retried on 424 (partial
+  delivery), so you don't get duplicates. Counts appear in
+  `tempeh_notifications_{sent,failed,dropped}_total`.
+- **Saved configurations.** With a saved apprise-api configuration, set
+  `notify.key` (and optionally `notify.tag`) instead of stateless URLs.
+
 ## Reporting and Grafana
 
 ![tempeh overview dashboard](docs/grafana-dashboard.png)
@@ -461,6 +509,7 @@ Package overview:
 | `internal/stats` | per-minute aggregates and top-N tables for reporting |
 | `internal/verify` | reverse-DNS verification of crawler claims |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |
+| `internal/notify` | alerts through Apprise (batching, attack detection) |
 | `internal/api` | admin API |
 
 **Performance.** With the default policies plus all 88 SigmaHQ webserver
@@ -481,8 +530,7 @@ is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
   asynchronous analyzer that clusters fingerprints into campaigns and pushes
   expiring decisions back to the edge.
 - **Scale:** shared state for multi-node deployments.
-- **Kernel blocking:** an XDP backend for very large floods, and alerts
-  (Discord, Slack, webhooks) when clients are escalated.
+- **Kernel blocking:** an XDP backend for very large floods.
 
 ## Licenses
 

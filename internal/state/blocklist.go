@@ -48,24 +48,28 @@ func (b *Blocklist) Bump() {
 	b.mu.Unlock()
 }
 
-// Add blocks p for ttl. Re-adding an entry extends it; small extensions
-// don't count as a change, so a client that keeps arriving (while no
-// enforcer runs) doesn't wake consumers on every request.
-func (b *Blocklist) Add(p netip.Prefix, ttl time.Duration, reason string) {
+// Add blocks p for ttl and reports whether p was newly added. Re-adding an
+// entry extends it; small extensions don't count as a change, so a client
+// that keeps arriving (while no enforcer runs) doesn't wake consumers on
+// every request.
+func (b *Blocklist) Add(p netip.Prefix, ttl time.Duration, reason string) (added bool) {
 	now := b.now()
 	exp := now.Add(ttl)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if old, ok := b.m[p]; ok && !old.Expires.IsZero() {
-		if exp.Sub(old.Expires) < ttl/4 {
-			return
-		}
+	old, exists := b.m[p]
+	if exists && now.After(old.Expires) {
+		exists = false // expired but not yet pruned: this is a new block
 	}
-	if _, ok := b.m[p]; !ok && len(b.m) >= b.max {
+	if exists && exp.Sub(old.Expires) < ttl/4 {
+		return false
+	}
+	if !exists && len(b.m) >= b.max {
 		b.evict(now)
 	}
 	b.m[p] = BlockEntry{Prefix: p, Expires: exp, Reason: reason, Source: "reputation"}
 	b.bump()
+	return !exists
 }
 
 // evict drops expired entries, or else the one expiring soonest.
