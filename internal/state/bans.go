@@ -194,7 +194,13 @@ func (b *Bans) save() error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(b.file), ".bans-*.json")
+	return WriteFileAtomic(b.file, data, 0o640)
+}
+
+// WriteFileAtomic writes data to a temporary file next to path and renames
+// it into place, so readers never see a half-written file.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}
@@ -203,9 +209,14 @@ func (b *Bans) save() error {
 		os.Remove(tmp.Name())
 		return err
 	}
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), b.file)
+	return os.Rename(tmp.Name(), path)
 }

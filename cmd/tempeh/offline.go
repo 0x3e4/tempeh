@@ -20,7 +20,19 @@ import (
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
+	"github.com/0x3e4/tempeh/internal/state"
 )
+
+// loadModes reads the rule mode overrides set through the API, so offline
+// commands see the same modes as the running instance.
+func loadModes(cfg *config.Config) map[string]engine.Mode {
+	m, err := state.NewRuleModes(cfg.State.RuleModesFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "warning:", err)
+		return nil
+	}
+	return m.All()
+}
 
 // pathList is a repeatable string flag.
 type pathList []string
@@ -38,7 +50,7 @@ func cmdCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, d := cfg.BuildRules()
+	_, d := cfg.BuildRules(loadModes(cfg))
 	fmt.Printf("config ok, upstream %s\n", cfg.Upstream)
 	fmt.Printf("policies: %d rules loaded from %s\n", d.Policies, strings.Join(cfg.Policies, ", "))
 	for _, e := range d.PolicyErrors {
@@ -200,7 +212,7 @@ func cmdSimulate(args []string) error {
 		cfg.Policies = policies
 	}
 	if len(sigmaPaths) > 0 {
-		cfg.Sigma.Paths = sigmaPaths
+		cfg.Sigma.Paths, cfg.Sigma.CustomDir = sigmaPaths, ""
 	}
 	if *evPath == "" {
 		*evPath = cfg.Events.Path
@@ -208,7 +220,7 @@ func cmdSimulate(args []string) error {
 	if *evPath == "" || *evPath == "-" {
 		return errors.New("no event file: pass -events")
 	}
-	rs, d := cfg.BuildRules()
+	rs, d := cfg.BuildRules(loadModes(cfg))
 	for _, e := range d.PolicyErrors {
 		fmt.Println("policy error:", e)
 	}

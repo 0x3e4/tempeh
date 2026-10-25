@@ -15,6 +15,8 @@ upstream: "http://nginx:80"   # or TEMPEH_UPSTREAM
 admin:
   listen: ":9000"         # never publish this port to the internet
   token_file: /data/admin.token   # created on first start; or TEMPEH_ADMIN_TOKEN
+  # Read-only token for dashboards (GET endpoints only), or TEMPEH_READ_TOKEN.
+  read_token_file: /data/read.token
 
 # Peers allowed to set X-Forwarded-For (and ja4_header). Leave empty when
 # tempeh is the first hop, otherwise clients could spoof their address.
@@ -28,9 +30,15 @@ verify_crawlers: true
 policies:
   - /etc/tempeh/policies
 
+# Reload automatically when policy, Sigma or config files change (0: off).
+# Rules can also be reloaded with `tempeh ctl reload` or SIGHUP.
+watch_rules: 10s
+
 sigma:
   paths:
     - /etc/tempeh/rules/sigma
+  # Rules uploaded at runtime (`tempeh ctl sigma add`) are stored here.
+  custom_dir: /data/sigma-custom
   categories: [webserver]          # add "proxy" for the SigmaHQ proxy rules
   enforce_statuses: [stable, test] # other statuses (experimental) run in shadow mode
   level_scores:
@@ -59,6 +67,7 @@ state:
   penalty_half_life: 10m
   block_penalty: 25       # reputation added per blocked request
   bans_file: /data/bans.json
+  rule_modes_file: /data/rule-modes.json   # `tempeh ctl rule <id> -mode ...`
 
 events:
   path: /data/events.jsonl   # "-" for stdout, "" to disable
@@ -66,5 +75,11 @@ events:
   ring: 10000
   sample_allowed: 1.0        # fraction of clean allowed requests written to disk
   redact_headers: [authorization, proxy-authorization, x-api-key, x-auth-token]
+
+stats:
+  retention: 24h             # per-minute aggregates for /v1/stats
+  top_k: 32                  # keys tracked per minute and dimension
+  prometheus_top: 10         # export top-10 clients/rules/paths/JA4 on /metrics (0: off)
+  prometheus_top_window: 15m
 
 fail_open: true

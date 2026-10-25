@@ -198,6 +198,110 @@ on logs, so tempeh adapts it:
 
 `tempeh sigma lint` reports every rule that hits one of these.
 
+### Adding rules at runtime
+
+There are two ways to add rules without a restart.
+
+**1. Upload through the API.** This works without access to the
+container's filesystem:
+
+```sh
+tempeh ctl sigma test my-rule.yml     # what would it match in recent traffic? (nothing is loaded)
+tempeh ctl sigma add  my-rule.yml     # validate, store, activate - in shadow mode
+tempeh ctl events -rule <rule-id>     # watch what it would do
+tempeh ctl rule <rule-id> -mode enforce
+tempeh ctl sigma ls                   # uploaded rules, their mode and hits
+tempeh ctl sigma rm <rule-id>
+```
+
+- **Validation:** an upload is compiled first. Unsupported fields or
+  modifiers are rejected with the reason (HTTP 422), and an id already used
+  by another rule is refused (409).
+- **Storage:** uploads are stored in `sigma.custom_dir` (`/data/sigma-custom`
+  in Docker), so they survive restarts. The rule needs an `id`; a UUID is
+  customary.
+- **Mode:** uploads start in shadow mode whatever their `status` says. Pass
+  `-mode enforce`, or `-mode rule` to use the mode the rule's status implies.
+
+**2. Drop files into a rules directory.** With `watch_rules: 10s`, tempeh
+polls the policy, Sigma and config files and reloads when one changes.
+`tempeh ctl reload` and `SIGHUP` reload immediately.
+
+**Changing any rule's mode.** `tempeh ctl rule <id> -mode enforce|shadow|off`
+works for every rule, CEL policies and SigmaHQ rules included, without
+editing files. `-mode default` removes the override. Overrides are kept in
+`state.rule_modes_file`, and `check` and `simulate` read the same file.
+
+## Reporting and Grafana
+
+![tempeh overview dashboard](docs/grafana-dashboard.png)
+
+```sh
+docker compose --profile monitoring up -d --build   # + Prometheus and Grafana on http://localhost:3000 (admin/admin)
+```
+
+The **tempeh overview** dashboard is provisioned automatically. It shows
+requests by decision and by client category, blocked share, shadow-mode
+blocks, the top rules, top blocked clients and paths, top JA4 fingerprints,
+rule evaluation latency, response classes and errors. The screenshot comes
+from the demo, where every request arrives from one address; that is why
+nearly everything ends up blocked.
+
+**Prometheus (`GET /metrics`, no token).**
+
+| Metric | Labels / meaning |
+|---|---|
+| `tempeh_requests_total` | `action` (allow, tarpit, block), `category` (browser, ai_crawler, scanner, …) |
+| `tempeh_rule_hits_total` | `rule`, `title`, `source`, `mode` |
+| `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total` | counters |
+| `tempeh_responses_total` | `class` (2xx … 5xx) |
+| `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |
+| `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
+| `tempeh_tracked_clients`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_rules_loaded{source,mode}` | gauges |
+| `tempeh_top_requests` | `dimension` (clients, blocked_clients, rules, paths, blocked_paths, ja4), `key`: top N over the last 15 min |
+
+`tempeh_top_requests` exists because "which clients, paths and fingerprints"
+would be unbounded as normal Prometheus labels. tempeh keeps approximate
+top-N tables in fixed memory (the Space-Saving algorithm) and exports only
+the current top `stats.prometheus_top` entries. Set it to 0 if client
+addresses must not end up in your metrics store.
+
+**JSON (`GET /v1/stats?window=1h&step=5m&top=10`).**
+- **What it returns:** per-minute aggregates for the last
+  `stats.retention` (24 h): totals, a time series by action, categories,
+  status classes and every top-N table.
+- **Grafana:** use it with the
+  [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/)
+  plugin. `window` accepts Grafana's `${__range_s}`.
+- **Other uses:** cron reports, or `tempeh ctl stats -window 6h`.
+
+**Tokens.** Dashboards should use the read-only token
+(`admin.read_token_file`, or `TEMPEH_READ_TOKEN`). It is accepted on every
+`GET` endpoint but cannot ban, upload or change rules.
+
+**Logs.** `events.jsonl` has one JSON object per request with the full
+decision trace. You can ship it to Loki, Elasticsearch or a SIEM with the
+usual collectors (Promtail, Vector, Filebeat).
+
+### Admin API reference
+
+| Endpoint | Token | Purpose |
+|---|---|---|
+| `GET /healthz`, `GET /metrics` | none | health, Prometheus |
+| `GET /v1/status` | read | counters, loaded rules |
+| `GET /v1/stats` | read | aggregates and top-N tables |
+| `GET /v1/rules?source=` | read | rules with hit counters |
+| `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | admin | change a rule's mode (persisted) |
+| `POST /v1/reload` | admin | reload rules from disk |
+| `GET /v1/sigma` | read | uploaded rules |
+| `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule |
+| `POST /v1/sigma/test` (YAML body) | admin | dry-run a rule against recent traffic |
+| `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
+| `GET /v1/events?action=&ip=&rule=&limit=` | read | recent decisions |
+| `GET /v1/events/{id}` | read | one decision with its trace |
+| `GET /v1/clients/{ip}` | read | a client's behaviour counters |
+| `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans |
+
 ## CLI
 
 ```
@@ -205,15 +309,15 @@ tempeh run       -config tempeh.yaml          start proxy + admin API
 tempeh check     -config tempeh.yaml          validate config, policies, Sigma
 tempeh simulate  -events data/events.jsonl [-policies new.yaml] [-sigma dir]
 tempeh sigma     sync | lint <paths>
-tempeh ctl       status | rules [-hits] | reload | events [-action block|tarpit|shadow] [-ip] [-rule]
+tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
+                 reload | sigma ls|test|add|rm | events [-action block|tarpit|shadow] [-ip] [-rule]
                  why <request-id> | client <ip> | bans | ban <ip|cidr|ja4> [-ttl 1h] [-reason] | unban <id>
 ```
 
 The `ctl` commands talk to the admin API. They use `TEMPEH_ADMIN_URL`
 (default `http://127.0.0.1:9000`) and `TEMPEH_ADMIN_TOKEN`; inside the
 container the token file `/data/admin.token` is used automatically. Add
-`-json` to get raw output. Prometheus metrics are at `/metrics` on the admin
-port.
+`-json` to get raw output.
 
 Example `simulate` output after making a rule stricter:
 
@@ -285,6 +389,8 @@ Package overview:
 | `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping) |
 | `internal/state` | per-client counters (bounded), bans |
 | `internal/events` | ring buffer and JSONL event log |
+| `internal/stats` | per-minute aggregates and top-N tables for reporting |
+| `internal/verify` | reverse-DNS verification of crawler claims |
 | `internal/api` | admin API |
 
 **Performance.** With the default policies plus all 88 SigmaHQ webserver

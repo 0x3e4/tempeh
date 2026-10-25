@@ -18,7 +18,7 @@ func BenchmarkEvaluate(b *testing.B) {
 	if _, err := os.Stat("../../rules/sigma/sigmahq"); err != nil {
 		b.Log("SigmaHQ rules not synced; local rules only")
 	}
-	rs, d := cfg.BuildRules()
+	rs, d := cfg.BuildRules(nil)
 	b.Logf("%d policies, %d sigma rules", d.Policies, len(d.Sigma.Loaded))
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {

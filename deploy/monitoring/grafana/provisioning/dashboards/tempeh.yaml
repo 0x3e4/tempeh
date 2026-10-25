@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: tempeh
+    folder: tempeh
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

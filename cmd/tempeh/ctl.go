@@ -27,7 +27,16 @@ Commands:
   status                          counters and loaded rules
   rules [-source policy|sigma] [-hits]
                                   rules with hit counters
+  rule <id> -mode enforce|shadow|off|default
+                                  change a rule's mode at runtime (persisted)
   reload                          reload policies and Sigma rules from disk
+  sigma ls                        rules uploaded at runtime
+  sigma test <rule.yml> [-samples 20]
+                                  what a rule would match in recent traffic
+  sigma add <rule.yml> [-mode shadow|enforce|off|rule]
+                                  upload and activate a rule (default: shadow)
+  sigma rm <rule-id>              delete an uploaded rule
+  stats [-window 1h] [-top 10]    traffic summary and top-N tables
   bans                            list active bans
   ban <ip|cidr|ja4> [-ttl 1h] [-reason text]
                                   ban a client identity
@@ -89,6 +98,12 @@ func cmdCtl(args []string) error {
 			return fmt.Errorf("usage: tempeh ctl why <request-id>")
 		}
 		return c.why(rest[0])
+	case "rule":
+		return c.ruleMode(rest)
+	case "sigma":
+		return c.sigma(rest)
+	case "stats":
+		return c.stats(rest)
 	case "client":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl client <ip>")
@@ -126,16 +141,21 @@ func envOr(k, def string) string {
 // do performs an API call and decodes the JSON response into out.
 func (c *ctl) do(method, path string, body, out any) error {
 	var rd io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		rd = bytes.NewReader(b)
+	ctype := "application/json"
+	switch b := body.(type) {
+	case nil:
+	case []byte: // sent as is (Sigma YAML)
+		rd, ctype = bytes.NewReader(b), "application/yaml"
+	default:
+		data, _ := json.Marshal(body)
+		rd = bytes.NewReader(data)
 	}
 	req, err := http.NewRequest(method, c.base+path, rd)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", ctype)
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return err

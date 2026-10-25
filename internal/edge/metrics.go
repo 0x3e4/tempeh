@@ -1,0 +1,164 @@
+package edge
+
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// metrics are the labelled Prometheus series. Label values are bounded
+// sets (actions, client categories, status classes), never client data.
+type metrics struct {
+	decisions sync.Map // "action\x00category" -> *atomic.Uint64
+	statuses  [6]atomic.Uint64
+	evalTime  histogram
+}
+
+func (m *metrics) decision(action, category string) {
+	key := action + "\x00" + category
+	c, ok := m.decisions.Load(key)
+	if !ok {
+		c, _ = m.decisions.LoadOrStore(key, new(atomic.Uint64))
+	}
+	c.(*atomic.Uint64).Add(1)
+}
+
+func (m *metrics) status(code int) {
+	if i := code / 100; i >= 1 && i <= 5 {
+		m.statuses[i].Add(1)
+	}
+}
+
+// histogram is a fixed-bucket Prometheus histogram of durations.
+type histogram struct {
+	counts [len(evalBuckets) + 1]atomic.Uint64
+	sumNs  atomic.Uint64
+}
+
+// evalBuckets (seconds) cover rule evaluation, typically 20µs-1ms.
+var evalBuckets = [...]float64{0.00001, 0.000025, 0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.01, 0.1}
+
+func (h *histogram) observe(d time.Duration) {
+	s := d.Seconds()
+	i := sort.SearchFloat64s(evalBuckets[:], s)
+	h.counts[i].Add(1)
+	h.sumNs.Add(uint64(d.Nanoseconds()))
+}
+
+// WriteMetrics renders all metrics in the Prometheus text format.
+func (s *Server) WriteMetrics(w io.Writer) {
+	c := &s.Counters
+	counter := func(name, help string, v uint64) {
+		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s counter\n%s %d\n", name, help, name, name, v)
+	}
+	gauge := func(name, help string, v float64) {
+		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n%s %g\n", name, help, name, name, v)
+	}
+
+	fmt.Fprintln(w, "# HELP tempeh_requests_total Requests by decision and client category.")
+	fmt.Fprintln(w, "# TYPE tempeh_requests_total counter")
+	var lines []string
+	s.metrics.decisions.Range(func(k, v any) bool {
+		action, category, _ := strings.Cut(k.(string), "\x00")
+		lines = append(lines, fmt.Sprintf("tempeh_requests_total{action=%s,category=%s} %d", label(action), label(category), v.(*atomic.Uint64).Load()))
+		return true
+	})
+	sort.Strings(lines)
+	for _, l := range lines {
+		fmt.Fprintln(w, l)
+	}
+
+	counter("tempeh_shadow_blocks_total", "Requests that shadow-mode rules would have blocked.", c.ShadowBlocks.Load())
+	counter("tempeh_ban_hits_total", "Requests rejected by a ban.", c.BannedHits.Load())
+	counter("tempeh_engine_errors_total", "Requests where rule evaluation reported an error.", c.EngineErrors.Load())
+	counter("tempeh_upstream_errors_total", "Requests the upstream failed to answer.", c.UpstreamErrs.Load())
+	counter("tempeh_events_dropped_total", "Events not written to disk because the queue was full.", s.Events.Dropped.Load())
+
+	fmt.Fprintln(w, "# HELP tempeh_responses_total Responses sent to clients by status class.")
+	fmt.Fprintln(w, "# TYPE tempeh_responses_total counter")
+	for i := 1; i <= 5; i++ {
+		fmt.Fprintf(w, "tempeh_responses_total{class=\"%dxx\"} %d\n", i, s.metrics.statuses[i].Load())
+	}
+
+	h := &s.metrics.evalTime
+	fmt.Fprintln(w, "# HELP tempeh_evaluation_seconds Time spent evaluating rules per request.")
+	fmt.Fprintln(w, "# TYPE tempeh_evaluation_seconds histogram")
+	var cum uint64
+	for i, b := range evalBuckets {
+		cum += h.counts[i].Load()
+		fmt.Fprintf(w, "tempeh_evaluation_seconds_bucket{le=\"%g\"} %d\n", b, cum)
+	}
+	cum += h.counts[len(evalBuckets)].Load()
+	fmt.Fprintf(w, "tempeh_evaluation_seconds_bucket{le=\"+Inf\"} %d\n", cum)
+	fmt.Fprintf(w, "tempeh_evaluation_seconds_sum %g\n", float64(h.sumNs.Load())/1e9)
+	fmt.Fprintf(w, "tempeh_evaluation_seconds_count %d\n", cum)
+
+	gauge("tempeh_tracked_clients", "Clients with behaviour counters in memory.", float64(s.Tracker.Len()))
+	gauge("tempeh_bans_active", "Active bans.", float64(len(s.Bans.List())))
+	gauge("tempeh_tarpit_in_flight", "Requests currently held in the tarpit.", float64(len(s.tarpit)))
+
+	rs := s.Engine.Rules()
+	loaded := map[string]int{}
+	for _, r := range rs.Rules {
+		m := r.Meta()
+		loaded[fmt.Sprintf("source=%s,mode=%s", label(m.Source), label(string(m.Mode)))]++
+	}
+	fmt.Fprintln(w, "# HELP tempeh_rules_loaded Loaded rules by source and mode.")
+	fmt.Fprintln(w, "# TYPE tempeh_rules_loaded gauge")
+	keys := make([]string, 0, len(loaded))
+	for k := range loaded {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(w, "tempeh_rules_loaded{%s} %d\n", k, loaded[k])
+	}
+
+	// Rule hits reset when rules are reloaded; Prometheus' rate() treats
+	// that like a counter reset.
+	fmt.Fprintln(w, "# HELP tempeh_rule_hits_total Matches per rule since the rules were loaded.")
+	fmt.Fprintln(w, "# TYPE tempeh_rule_hits_total counter")
+	for _, st := range rs.Stats() {
+		if st.Hits > 0 {
+			fmt.Fprintf(w, "tempeh_rule_hits_total{rule=%s,title=%s,source=%s,mode=%s} %d\n",
+				label(st.ID), label(truncateLabel(st.Title)), label(st.Source), label(string(st.Mode)), st.Hits)
+		}
+	}
+	if n := s.cfg.Stats.PrometheusTop; n > 0 && s.Stats != nil {
+		win := s.cfg.Stats.PrometheusTopWindow
+		rep := s.Stats.Query(win, win, n)
+		fmt.Fprintf(w, "# HELP tempeh_top_requests Top-%d keys per dimension over the last %s (approximate).\n", n, win)
+		fmt.Fprintln(w, "# TYPE tempeh_top_requests gauge")
+		dims := make([]string, 0, len(rep.Top))
+		for d := range rep.Top {
+			dims = append(dims, d)
+		}
+		sort.Strings(dims)
+		for _, d := range dims {
+			for _, kv := range rep.Top[d] {
+				fmt.Fprintf(w, "tempeh_top_requests{dimension=%s,key=%s} %d\n", label(d), label(truncateLabel(kv.Key)), kv.Count)
+			}
+		}
+	}
+	gauge("tempeh_score_threshold_block", "Score at which requests are blocked.", float64(rs.Thresholds.Block))
+	gauge("tempeh_score_threshold_tarpit", "Score at which requests are tarpitted.", float64(rs.Thresholds.Tarpit))
+}
+
+// label quotes a Prometheus label value (only \\, \" and \n are escapes in
+// the text format, so Go's %q is not suitable).
+func label(v string) string {
+	return `"` + labelEscaper.Replace(v) + `"`
+}
+
+var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", "")
+
+func truncateLabel(s string) string {
+	if r := []rune(s); len(r) > 100 {
+		return string(r[:100])
+	}
+	return s
+}

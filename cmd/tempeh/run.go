@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/state"
+	"github.com/0x3e4/tempeh/internal/stats"
 )
 
 func cmdRun(args []string) error {
@@ -36,15 +38,24 @@ func cmdRun(args []string) error {
 		return err
 	}
 
-	for _, p := range []string{cfg.Events.Path, cfg.State.BansFile, cfg.Admin.TokenFile} {
+	for _, p := range []string{cfg.Events.Path, cfg.State.BansFile, cfg.State.RuleModesFile, cfg.Admin.TokenFile, cfg.Admin.ReadTokenFile} {
 		if p != "" && p != "-" {
 			if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 				return err
 			}
 		}
 	}
+	if d := cfg.Sigma.CustomDir; d != "" {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			return err
+		}
+	}
 
-	rs, diag := cfg.BuildRules()
+	modes, err := state.NewRuleModes(cfg.State.RuleModesFile)
+	if err != nil {
+		return err
+	}
+	rs, diag := cfg.BuildRules(modes.All())
 	logDiagnostics(log, diag)
 	eng := engine.New(rs)
 
@@ -63,16 +74,32 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Stats.Retention > 0 {
+		srv.Stats = stats.New(cfg.Stats.Retention, cfg.Stats.TopK)
+	}
 
-	token, err := adminToken(cfg, log)
+	token, err := loadToken(cfg.Admin.Token, cfg.Admin.TokenFile, log)
 	if err != nil {
 		return err
 	}
+	if token == "" {
+		return errors.New("admin API needs a token: set TEMPEH_ADMIN_TOKEN or admin.token_file")
+	}
+	readToken, err := loadToken(cfg.Admin.ReadToken, cfg.Admin.ReadTokenFile, log)
+	if err != nil {
+		return err
+	}
+
+	var current atomic.Pointer[config.Config]
+	current.Store(cfg)
 	var reloadMu sync.Mutex
 	admin := &api.API{
-		Edge:    srv,
-		Token:   token,
-		Started: time.Now(),
+		Edge:      srv,
+		Token:     token,
+		ReadToken: readToken,
+		Modes:     modes,
+		Config:    current.Load,
+		Started:   time.Now(),
 		Reload: func() (*config.Diagnostics, error) {
 			reloadMu.Lock()
 			defer reloadMu.Unlock()
@@ -82,8 +109,9 @@ func cmdRun(args []string) error {
 			if err != nil {
 				return nil, err
 			}
-			rs, diag := fresh.BuildRules()
+			rs, diag := fresh.BuildRules(modes.All())
 			eng.Swap(rs)
+			current.Store(fresh)
 			logDiagnostics(log, diag)
 			return diag, nil
 		},
@@ -102,6 +130,10 @@ func cmdRun(args []string) error {
 			}
 		}
 	}()
+
+	if cfg.WatchRules > 0 {
+		go watchRules(ctx, cfg.WatchRules, *cfgPath, current.Load, admin.Reload, log)
+	}
 
 	if cfg.Admin.Listen != "" {
 		ln, err := net.Listen("tcp", cfg.Admin.Listen)
@@ -131,15 +163,13 @@ func logDiagnostics(log *slog.Logger, d *config.Diagnostics) {
 		"sigma_skipped", len(d.Sigma.Skipped), "sigma_failed", len(d.Sigma.Failed))
 }
 
-// adminToken returns the configured token, or reads/creates token_file.
-func adminToken(cfg *config.Config, log *slog.Logger) (string, error) {
-	if cfg.Admin.Token != "" {
-		return cfg.Admin.Token, nil
+// loadToken returns value if set, else the content of file, creating the
+// file with a random token on first start. Both empty: no token.
+func loadToken(value, file string, log *slog.Logger) (string, error) {
+	if value != "" || file == "" {
+		return value, nil
 	}
-	if cfg.Admin.TokenFile == "" {
-		return "", errors.New("admin API needs a token: set TEMPEH_ADMIN_TOKEN or admin.token_file")
-	}
-	if data, err := os.ReadFile(cfg.Admin.TokenFile); err == nil {
+	if data, err := os.ReadFile(file); err == nil {
 		if t := strings.TrimSpace(string(data)); t != "" {
 			return t, nil
 		}
@@ -147,9 +177,37 @@ func adminToken(cfg *config.Config, log *slog.Logger) (string, error) {
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)
 	token := hex.EncodeToString(b)
-	if err := os.WriteFile(cfg.Admin.TokenFile, []byte(token+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(token+"\n"), 0o600); err != nil {
 		return "", err
 	}
-	log.Info("generated admin token", "file", cfg.Admin.TokenFile)
+	log.Info("generated token", "file", file)
 	return token, nil
+}
+
+// watchRules reloads when a policy, Sigma or config file changes. Polling
+// keeps it dependency-free and works on bind mounts and network
+// filesystems where inotify events are unreliable.
+func watchRules(ctx context.Context, every time.Duration, cfgPath string, cfg func() *config.Config,
+	reload func() (*config.Diagnostics, error), log *slog.Logger) {
+	last := config.Signature(cfg().WatchedFiles(cfgPath))
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		sig := config.Signature(cfg().WatchedFiles(cfgPath))
+		if sig == last {
+			continue
+		}
+		log.Info("rule files changed, reloading")
+		if _, err := reload(); err != nil {
+			log.Error("reload failed", "err", err)
+			continue
+		}
+		// Recompute after the reload: the file list may have changed.
+		last = config.Signature(cfg().WatchedFiles(cfgPath))
+	}
 }

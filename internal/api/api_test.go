@@ -1,0 +1,230 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/edge"
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/state"
+	"github.com/0x3e4/tempeh/internal/stats"
+)
+
+type env struct {
+	t        *testing.T
+	admin    *httptest.Server
+	front    *httptest.Server
+	dir      string
+	modeFile string
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	e := &env{t: t, dir: t.TempDir()}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
+	t.Cleanup(upstream.Close)
+
+	e.modeFile = filepath.Join(e.dir, "modes.json")
+	cfgFile := filepath.Join(e.dir, "tempeh.yaml")
+	yaml := "upstream: " + upstream.URL + "\npolicies: [../../policies]\n" +
+		"sigma: {paths: [../../rules/sigma/local], custom_dir: " + filepath.Join(e.dir, "custom") + "}\n" +
+		"state: {rule_modes_file: " + e.modeFile + "}\nevents: {path: \"\"}\nstats: {prometheus_top: 5}\n"
+	if err := os.WriteFile(cfgFile, []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes, _ := state.NewRuleModes(e.modeFile)
+	rs, _ := cfg.BuildRules(modes.All())
+	eng := engine.New(rs)
+	bans, _ := state.NewBans("")
+	evlog, _ := events.Open(cfg.Events)
+	srv, err := edge.New(cfg, eng, state.NewTracker(1000, time.Hour), bans, evlog, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Stats = stats.New(time.Hour, 16)
+	a := &API{Edge: srv, Token: "admin", ReadToken: "reader", Modes: modes, Started: time.Now(),
+		Config: func() *config.Config { return cfg },
+		Reload: func() (*config.Diagnostics, error) {
+			rs, d := cfg.BuildRules(modes.All())
+			eng.Swap(rs)
+			return d, nil
+		}}
+	e.admin = httptest.NewServer(a.Handler())
+	e.front = httptest.NewServer(srv)
+	t.Cleanup(e.admin.Close)
+	t.Cleanup(e.front.Close)
+	return e
+}
+
+func (e *env) call(method, path, token string, body []byte, out any) int {
+	e.t.Helper()
+	req, _ := http.NewRequest(method, e.admin.URL+path, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if out != nil && resp.StatusCode < 300 {
+		if err := json.Unmarshal(data, out); err != nil {
+			e.t.Fatalf("%s %s: %v: %s", method, path, err, data)
+		}
+	}
+	return resp.StatusCode
+}
+
+func (e *env) browse(path string) {
+	req, _ := http.NewRequest("GET", e.front.URL+path, nil)
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36")
+	req.Header.Set("Accept-Language", "en")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	resp.Body.Close()
+}
+
+const customRule = `title: Internal debug endpoint
+id: 7e1f3b2a-0c4d-4e5f-8a9b-1c2d3e4f5a6b
+status: stable
+logsource: {category: webserver}
+detection:
+  selection:
+    cs-uri-stem|startswith: '/debug/'
+  condition: selection
+level: critical
+`
+
+func TestTokens(t *testing.T) {
+	e := setup(t)
+	if code := e.call("GET", "/v1/stats", "reader", nil, nil); code != 200 {
+		t.Errorf("read token on GET: %d", code)
+	}
+	if code := e.call("POST", "/v1/sigma", "reader", []byte(customRule), nil); code != 401 {
+		t.Errorf("read token on POST: %d", code)
+	}
+	if code := e.call("GET", "/v1/stats", "nope", nil, nil); code != 401 {
+		t.Errorf("bad token: %d", code)
+	}
+}
+
+func TestUploadTestEnforceRemove(t *testing.T) {
+	e := setup(t)
+	e.browse("/debug/vars")
+	e.browse("/")
+
+	// Dry run against recorded traffic.
+	var tr TestResult
+	if code := e.call("POST", "/v1/sigma/test", "admin", []byte(customRule), &tr); code != 200 {
+		t.Fatalf("test: %d", code)
+	}
+	if tr.Checked != 2 || tr.Matched != 1 || tr.Samples[0].URI != "/debug/vars" {
+		t.Fatalf("test result %+v", tr)
+	}
+
+	// Upload: shadow by default even though the rule is stable.
+	var st engine.RuleStat
+	if code := e.call("POST", "/v1/sigma", "admin", []byte(customRule), &st); code != 201 || st.Mode != engine.ModeShadow {
+		t.Fatalf("upload: %d %+v", code, st)
+	}
+	var custom []CustomRule
+	e.call("GET", "/v1/sigma", "reader", nil, &custom)
+	if len(custom) != 1 || !custom[0].Loaded {
+		t.Fatalf("list: %+v", custom)
+	}
+
+	// Promote to enforce; the override is persisted.
+	if code := e.call("PATCH", "/v1/rules/"+st.ID, "admin", []byte(`{"mode":"enforce"}`), &st); code != 200 || st.Mode != engine.ModeEnforce {
+		t.Fatalf("enforce: %d %+v", code, st)
+	}
+	if data, _ := os.ReadFile(e.modeFile); !strings.Contains(string(data), `"enforce"`) {
+		t.Errorf("mode not persisted: %s", data)
+	}
+	req, _ := http.NewRequest("GET", e.front.URL+"/debug/pprof", nil)
+	req.Header.Set("Accept-Language", "en")
+	resp, _ := http.DefaultClient.Do(req)
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Errorf("enforced critical rule should block, got %d", resp.StatusCode)
+	}
+
+	if code := e.call("DELETE", "/v1/sigma/"+st.ID, "admin", nil, nil); code != 204 {
+		t.Fatalf("delete: %d", code)
+	}
+	if code := e.call("PATCH", "/v1/rules/"+st.ID, "admin", []byte(`{"mode":"enforce"}`), nil); code != 404 {
+		t.Errorf("rule should be gone, got %d", code)
+	}
+}
+
+func TestUploadRejects(t *testing.T) {
+	e := setup(t)
+	cases := map[string]struct {
+		body string
+		code int
+	}{
+		"invalid":  {"title: x\ndetection: {condition: nope}\nlogsource: {category: webserver}", 422},
+		"field":    {"id: a1\nlogsource: {category: webserver}\ndetection:\n  s: {Image: x}\n  condition: s", 422},
+		"multi":    {customRule + "---\n" + customRule, 422},
+		"bad id":   {strings.Replace(customRule, "id: 7e1f3b2a-0c4d-4e5f-8a9b-1c2d3e4f5a6b", "id: ../../etc/x", 1), 422},
+		"conflict": {strings.Replace(customRule, "7e1f3b2a-0c4d-4e5f-8a9b-1c2d3e4f5a6b", "6f1e2a0c-7d43-4c55-9a1b-0d7b6c3e9a01", 1), 409},
+	}
+	for name, c := range cases {
+		if code := e.call("POST", "/v1/sigma", "admin", []byte(c.body), nil); code != c.code {
+			t.Errorf("%s: got %d, want %d", name, code, c.code)
+		}
+	}
+}
+
+var promLine = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*(\{([a-zA-Z_][a-zA-Z0-9_]*="([^"\\]|\\.)*",?)*\})? [-+0-9.eEInf]+$`)
+
+func TestMetricsAndStats(t *testing.T) {
+	e := setup(t)
+	e.browse("/")
+	e.browse("/.env")
+
+	resp, err := http.Get(e.admin.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, l := range strings.Split(strings.TrimSpace(string(body)), "\n") {
+		if !strings.HasPrefix(l, "#") && !promLine.MatchString(l) {
+			t.Errorf("invalid exposition line: %q", l)
+		}
+	}
+	for _, want := range []string{
+		`tempeh_requests_total{action="allow",category="browser"} 1`,
+		`tempeh_requests_total{action="block",category="browser"} 1`,
+		`tempeh_rule_hits_total{rule="sensitive-files"`,
+		`tempeh_evaluation_seconds_count 2`,
+		`tempeh_top_requests{dimension="blocked_paths",key="/.env"} 1`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("metrics missing %q", want)
+		}
+	}
+
+	var rep stats.Report
+	e.call("GET", "/v1/stats?window=3600", "reader", nil, &rep)
+	if rep.Totals["requests"] != 2 || rep.Top[stats.BlockedPaths][0].Key != "/.env" {
+		t.Errorf("stats %+v", rep)
+	}
+}

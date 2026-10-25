@@ -24,6 +24,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/state"
+	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/verify"
 )
 
@@ -46,7 +47,9 @@ type Server struct {
 	Tracker  *state.Tracker
 	Bans     *state.Bans
 	Events   *events.Log
+	Stats    *stats.Aggregator // optional
 	Counters Counters
+	metrics  metrics
 
 	proxy    *httputil.ReverseProxy
 	tarpit   chan struct{}
@@ -138,7 +141,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: "ban " + ban.ID + " (" + ban.Kind + " " + ban.Value + ")"}
 	} else {
+		t0 := time.Now()
 		rc.decision = s.evaluate(rs, req)
+		s.metrics.evalTime.observe(time.Since(t0))
 	}
 	d := &rc.decision
 	if d.ShadowAction == engine.ActionBlock && d.Action != engine.ActionBlock {
@@ -180,6 +185,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ev.Decision = *d
 	ev.DurationMS = float64(time.Since(start).Microseconds()) / 1000
 	s.Events.Record(ev)
+
+	s.metrics.decision(string(d.Action), req.Client.Category)
+	s.metrics.status(req.Status)
+	if s.Stats != nil {
+		rules := make([]string, 0, len(d.Matches)+len(ev.ResponseMatches))
+		for _, m := range d.Matches {
+			if m.Source != "state" {
+				rules = append(rules, m.Rule)
+			}
+		}
+		for _, m := range ev.ResponseMatches {
+			rules = append(rules, m.Rule)
+		}
+		s.Stats.Add(stats.Observation{
+			Time: req.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
+			Category: req.Client.Category, Client: req.ClientIP, Path: engine.NormalizePath(req.Path),
+			JA4: req.TLS.JA4, Rules: rules, Status: req.Status,
+		})
+	}
 }
 
 // evaluate runs the engine, converting a panic into the configured

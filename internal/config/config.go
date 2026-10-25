@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/netip"
 	"os"
+	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -35,6 +37,9 @@ type Config struct {
 		Listen    string `yaml:"listen"`
 		TokenFile string `yaml:"token_file"`
 		Token     string `yaml:"-"` // from TEMPEH_ADMIN_TOKEN or token_file
+		// A read-only token (GET endpoints only), e.g. for Grafana.
+		ReadTokenFile string `yaml:"read_token_file"`
+		ReadToken     string `yaml:"-"` // from TEMPEH_READ_TOKEN or read_token_file
 	} `yaml:"admin"`
 
 	// TrustedProxies may set X-Forwarded-For and the JA4 header. Leave
@@ -47,9 +52,16 @@ type Config struct {
 
 	Policies []string `yaml:"policies"`
 	Sigma    struct {
-		Paths         []string `yaml:"paths"`
+		Paths []string `yaml:"paths"`
+		// CustomDir holds rules uploaded through the admin API. It must be
+		// writable (in Docker: inside the /data volume).
+		CustomDir     string `yaml:"custom_dir"`
 		sigma.Options `yaml:",inline"`
 	} `yaml:"sigma"`
+
+	// WatchRules polls policy and Sigma files (and this config file) at
+	// this interval and reloads when they change. 0 disables watching.
+	WatchRules time.Duration `yaml:"watch_rules"`
 
 	Thresholds engine.Thresholds `yaml:"thresholds"`
 	Tarpit     struct {
@@ -61,11 +73,22 @@ type Config struct {
 		MaxClients      int           `yaml:"max_clients"`
 		PenaltyHalfLife time.Duration `yaml:"penalty_half_life"`
 		BansFile        string        `yaml:"bans_file"`
+		// RuleModesFile persists rule mode overrides set through the API.
+		RuleModesFile string `yaml:"rule_modes_file"`
 		// BlockPenalty is added to a client's reputation each time one of
 		// its requests is blocked, so persistent attackers escalate.
 		BlockPenalty float64 `yaml:"block_penalty"`
 	} `yaml:"state"`
 	Events events.Options `yaml:"events"`
+	Stats  struct {
+		Retention time.Duration `yaml:"retention"` // per-minute aggregates kept for /v1/stats
+		TopK      int           `yaml:"top_k"`     // keys tracked per minute and top-N table
+		// PrometheusTop exports the top N clients, rules, paths and JA4
+		// fingerprints of the last PrometheusTopWindow as gauges on
+		// /metrics (0: off). The values include client IP addresses.
+		PrometheusTop       int           `yaml:"prometheus_top"`
+		PrometheusTopWindow time.Duration `yaml:"prometheus_top_window"`
+	} `yaml:"stats"`
 
 	// FailOpen lets requests through if evaluation itself fails (a bug or
 	// panic). Blocking everything on an internal error is usually worse.
@@ -92,6 +115,9 @@ func Default() *Config {
 		Redact: []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token"}}
 	c.FailOpen = true
 	c.VerifyCrawlers = true
+	c.Stats.Retention = 24 * time.Hour
+	c.Stats.TopK = 32
+	c.Stats.PrometheusTopWindow = 15 * time.Minute
 	return c
 }
 
@@ -115,6 +141,9 @@ func Load(path string) (*Config, error) {
 	}
 	if v := os.Getenv("TEMPEH_ADMIN_TOKEN"); v != "" {
 		c.Admin.Token = v
+	}
+	if v := os.Getenv("TEMPEH_READ_TOKEN"); v != "" {
+		c.Admin.ReadToken = v
 	}
 	for _, s := range c.TrustedProxies {
 		p, err := netip.ParsePrefix(s)
@@ -159,18 +188,60 @@ func (d *Diagnostics) OK() bool {
 	return len(d.PolicyErrors) == 0 && len(d.Sigma.Failed) == 0
 }
 
-// BuildRules compiles policies and Sigma rules into a rule set.
-func (c *Config) BuildRules() (*engine.RuleSet, *Diagnostics) {
+// SigmaPaths returns the configured Sigma paths plus the custom rule
+// directory, if it exists.
+func (c *Config) SigmaPaths() []string {
+	paths := c.Sigma.Paths
+	if c.Sigma.CustomDir != "" {
+		if _, err := os.Stat(c.Sigma.CustomDir); err == nil {
+			paths = append(slices.Clip(paths), c.Sigma.CustomDir)
+		}
+	}
+	return paths
+}
+
+// BuildRules compiles policies and Sigma rules into a rule set. modes
+// overrides the mode of individual rules by id (nil for none).
+func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Diagnostics) {
 	d := &Diagnostics{}
 	rules, errs := policy.LoadPaths(c.Policies)
 	d.PolicyErrors = errs
 	d.Policies = len(rules)
 
-	files, ferrs := policy.Expand(c.Sigma.Paths)
+	files, ferrs := policy.Expand(c.SigmaPaths())
 	d.Sigma = sigma.Load(files, c.Sigma.Options)
 	for _, e := range ferrs {
 		d.Sigma.Failed = append(d.Sigma.Failed, sigma.Issue{Reason: e.Error()})
 	}
 	rules = append(rules, d.Sigma.Loaded...)
+	for _, r := range rules {
+		if m, ok := modes[r.Meta().ID]; ok {
+			r.Meta().Mode = m
+		}
+	}
 	return engine.NewRuleSet(rules, c.Thresholds), d
+}
+
+// WatchedFiles lists every file whose change should trigger a reload.
+func (c *Config) WatchedFiles(configPath string) []string {
+	files, _ := policy.Expand(append(slices.Clone(c.Policies), c.SigmaPaths()...))
+	if configPath != "" {
+		files = append(files, configPath)
+	}
+	return files
+}
+
+// Signature summarizes names, sizes and modification times of files, so a
+// poller can detect changes cheaply.
+func Signature(files []string) string {
+	h := fnv.New64a()
+	for _, f := range files {
+		st, err := os.Stat(f)
+		if err != nil {
+			fmt.Fprintf(h, "%s|missing\n", f)
+			continue
+		}
+		fmt.Fprintf(h, "%s|%d|%d\n", f, st.Size(), st.ModTime().UnixNano())
+	}
+	return fmt.Sprintf("%x", h.Sum64())
 }

@@ -13,7 +13,10 @@ admin:
 policies: [policies]
 sigma:
   paths: [rules/sigma]
+  custom_dir: data/sigma-custom
+watch_rules: 5s
 state:
   bans_file: data/bans.json
+  rule_modes_file: data/rule-modes.json
 events:
   path: data/events.jsonl

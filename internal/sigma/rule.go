@@ -135,11 +135,17 @@ func Load(files []string, opt Options) *Report {
 	return rep
 }
 
-// Compile parses a single Sigma rule from YAML.
+// Compile parses a single Sigma rule from YAML. Files with several YAML
+// documents are rejected.
 func Compile(data []byte, opt Options) (engine.Rule, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var d doc
-	if err := yaml.Unmarshal(data, &d); err != nil {
+	if err := dec.Decode(&d); err != nil {
 		return nil, err
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("expected a single Sigma rule, found several YAML documents")
 	}
 	r, skip, err := compile(&d, "", opt)
 	if err != nil {

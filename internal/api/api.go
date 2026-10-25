@@ -5,7 +5,6 @@ package api
 import (
 	"crypto/subtle"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -16,14 +15,22 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // API serves the admin endpoints.
 type API struct {
-	Edge    *edge.Server
-	Token   string
-	Reload  func() (*config.Diagnostics, error)
-	Started time.Time
+	Edge      *edge.Server
+	Token     string // full access
+	ReadToken string // GET endpoints only (dashboards); optional
+	Reload    func() (*config.Diagnostics, error)
+	Config    func() *config.Config // the configuration currently in effect
+	Modes     *state.RuleModes
+	Started   time.Time
+}
+
+func tokenMatches(got, want string) bool {
+	return want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 // Handler returns the HTTP handler. /healthz and /metrics need no token.
@@ -32,25 +39,34 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /metrics", a.metrics)
 
-	auth := func(h http.HandlerFunc) http.HandlerFunc {
+	auth := func(readOnly bool, h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if a.Token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(a.Token)) != 1 {
+			if !tokenMatches(got, a.Token) && !(readOnly && tokenMatches(got, a.ReadToken)) {
 				writeErr(w, http.StatusUnauthorized, "missing or invalid token")
 				return
 			}
 			h(w, r)
 		}
 	}
-	mux.HandleFunc("GET /v1/status", auth(a.status))
-	mux.HandleFunc("GET /v1/rules", auth(a.rules))
-	mux.HandleFunc("POST /v1/reload", auth(a.reload))
-	mux.HandleFunc("GET /v1/bans", auth(a.listBans))
-	mux.HandleFunc("POST /v1/bans", auth(a.addBan))
-	mux.HandleFunc("DELETE /v1/bans/{id}", auth(a.removeBan))
-	mux.HandleFunc("GET /v1/events", auth(a.listEvents))
-	mux.HandleFunc("GET /v1/events/{id}", auth(a.getEvent))
-	mux.HandleFunc("GET /v1/clients/{ip}", auth(a.client))
+	read := func(h http.HandlerFunc) http.HandlerFunc { return auth(true, h) }
+	write := func(h http.HandlerFunc) http.HandlerFunc { return auth(false, h) }
+
+	mux.HandleFunc("GET /v1/status", read(a.status))
+	mux.HandleFunc("GET /v1/stats", read(a.stats))
+	mux.HandleFunc("GET /v1/rules", read(a.rules))
+	mux.HandleFunc("PATCH /v1/rules/{id}", write(a.setRuleMode))
+	mux.HandleFunc("POST /v1/reload", write(a.reload))
+	mux.HandleFunc("GET /v1/sigma", read(a.listSigma))
+	mux.HandleFunc("POST /v1/sigma", write(a.addSigma))
+	mux.HandleFunc("POST /v1/sigma/test", write(a.testSigma))
+	mux.HandleFunc("DELETE /v1/sigma/{id}", write(a.removeSigma))
+	mux.HandleFunc("GET /v1/bans", read(a.listBans))
+	mux.HandleFunc("POST /v1/bans", write(a.addBan))
+	mux.HandleFunc("DELETE /v1/bans/{id}", write(a.removeBan))
+	mux.HandleFunc("GET /v1/events", read(a.listEvents))
+	mux.HandleFunc("GET /v1/events/{id}", read(a.getEvent))
+	mux.HandleFunc("GET /v1/clients/{ip}", read(a.client))
 	return mux
 }
 
@@ -111,15 +127,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 
 func (a *API) metrics(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	for k, v := range a.counters() {
-		fmt.Fprintf(w, "# TYPE tempeh_%s_total counter\ntempeh_%s_total %d\n", k, k, v)
-	}
-	fmt.Fprintf(w, "# TYPE tempeh_tracked_clients gauge\ntempeh_tracked_clients %d\n", a.Edge.Tracker.Len())
-	for _, st := range a.Edge.Engine.Rules().Stats() {
-		if st.Hits > 0 {
-			fmt.Fprintf(w, "tempeh_rule_hits_total{rule=%q,source=%q,mode=%q} %d\n", st.ID, st.Source, st.Mode, st.Hits)
-		}
-	}
+	a.Edge.WriteMetrics(w)
 }
 
 func (a *API) rules(w http.ResponseWriter, r *http.Request) {
