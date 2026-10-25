@@ -6,6 +6,7 @@
 //	tempeh check     validate configuration, policies and Sigma rules
 //	tempeh simulate  replay recorded traffic against (new) rules
 //	tempeh sigma     sync and lint Sigma rules
+//	tempeh enforce   apply the kernel blocklist with nftables
 package main
 
 import (
@@ -23,6 +24,7 @@ Usage:
   tempeh check    [-config file]                 validate config and rules
   tempeh simulate -events file [-config file] [-policies path] [-sigma path]
   tempeh sigma    sync [-dest dir] | lint <paths...>
+  tempeh enforce  -ports 80,443 [-url URL] [-token-file F]   apply the kernel blocklist (needs CAP_NET_ADMIN)
   tempeh health                                  exit 0 if the admin API answers (for HEALTHCHECK)
   tempeh version
 
@@ -47,6 +49,8 @@ func main() {
 		err = cmdSimulate(args)
 	case "sigma":
 		err = cmdSigma(args)
+	case "enforce":
+		err = cmdEnforce(args)
 	case "health":
 		err = cmdHealth()
 	case "version":

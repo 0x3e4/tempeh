@@ -37,6 +37,8 @@ Commands:
                                   upload and activate a rule (default: shadow)
   sigma rm <rule-id>              delete an uploaded rule
   stats [-window 1h] [-top 10]    traffic summary and top-N tables
+  blocklist                       what "tempeh enforce" drops in the kernel
+  unblock <prefix>                remove an escalated client from the kernel blocklist
   bans                            list active bans
   ban <ip|cidr|ja4> [-ttl 1h] [-reason text]
                                   ban a client identity
@@ -104,6 +106,23 @@ func cmdCtl(args []string) error {
 		return c.sigma(rest)
 	case "stats":
 		return c.stats(rest)
+	case "blocklist":
+		return c.blocklist()
+	case "unblock":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: tempeh ctl unblock <prefix>")
+		}
+		p := rest[0]
+		if !strings.Contains(p, "/") { // a bare address: its kernel prefix
+			if a, err := netip.ParseAddr(p); err == nil {
+				p = state.KernelPrefix(a).String()
+			}
+		}
+		if err := c.do("DELETE", "/v1/blocklist?prefix="+url.QueryEscape(p), nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("unblocked", p, "and reset its reputation")
+		return nil
 	case "client":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl client <ip>")

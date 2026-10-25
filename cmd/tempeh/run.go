@@ -77,15 +77,19 @@ func cmdRun(args []string) error {
 	if cfg.Stats.Retention > 0 {
 		srv.Stats = stats.New(cfg.Stats.Retention, cfg.Stats.TopK)
 	}
+	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
+	bans.OnChange = srv.Blocklist.Bump // bans are part of the kernel blocklist
 
-	token, err := loadToken(cfg.Admin.Token, cfg.Admin.TokenFile, log)
+	token, err := loadToken(cfg.Admin.Token, cfg.Admin.TokenFile, 0o600, log)
 	if err != nil {
 		return err
 	}
 	if token == "" {
 		return errors.New("admin API needs a token: set TEMPEH_ADMIN_TOKEN or admin.token_file")
 	}
-	readToken, err := loadToken(cfg.Admin.ReadToken, cfg.Admin.ReadTokenFile, log)
+	// Group-readable, so a companion such as `tempeh enforce` running in
+	// tempeh's group can use it; the admin token stays owner-only.
+	readToken, err := loadToken(cfg.Admin.ReadToken, cfg.Admin.ReadTokenFile, 0o640, log)
 	if err != nil {
 		return err
 	}
@@ -167,7 +171,7 @@ func logDiagnostics(log *slog.Logger, d *config.Diagnostics) {
 
 // loadToken returns value if set, else the content of file, creating the
 // file with a random token on first start. Both empty: no token.
-func loadToken(value, file string, log *slog.Logger) (string, error) {
+func loadToken(value, file string, perm os.FileMode, log *slog.Logger) (string, error) {
 	if value != "" || file == "" {
 		return value, nil
 	}
@@ -179,7 +183,7 @@ func loadToken(value, file string, log *slog.Logger) (string, error) {
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)
 	token := hex.EncodeToString(b)
-	if err := os.WriteFile(file, []byte(token+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(token+"\n"), perm); err != nil {
 		return "", err
 	}
 	log.Info("generated token", "file", file)

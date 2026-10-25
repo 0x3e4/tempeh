@@ -1,0 +1,134 @@
+package state
+
+import (
+	"net/netip"
+	"sort"
+	"sync"
+	"time"
+)
+
+// BlockEntry is an address range that should be dropped in the kernel,
+// before TCP and TLS handshakes cost anything.
+type BlockEntry struct {
+	Prefix  netip.Prefix `json:"prefix"`
+	Expires time.Time    `json:"expires,omitzero"` // zero: until removed
+	Reason  string       `json:"reason,omitempty"`
+	Source  string       `json:"source"` // "reputation" or "ban:<id>"
+}
+
+// Blocklist holds the entries tempeh escalated to the kernel. Consumers
+// (the enforcer) wait for changes with Snapshot's channel, which is closed
+// whenever the list changes.
+type Blocklist struct {
+	mu      sync.Mutex
+	m       map[netip.Prefix]BlockEntry
+	max     int
+	version uint64
+	changed chan struct{}
+	now     func() time.Time
+}
+
+// NewBlocklist keeps up to max entries.
+func NewBlocklist(max int) *Blocklist {
+	return &Blocklist{m: map[netip.Prefix]BlockEntry{}, max: max, version: 1,
+		changed: make(chan struct{}), now: time.Now}
+}
+
+// bump marks a change and wakes waiters. Caller holds mu.
+func (b *Blocklist) bump() {
+	b.version++
+	close(b.changed)
+	b.changed = make(chan struct{})
+}
+
+// Bump signals a change in another source of entries (bans).
+func (b *Blocklist) Bump() {
+	b.mu.Lock()
+	b.bump()
+	b.mu.Unlock()
+}
+
+// Add blocks p for ttl. Re-adding an entry extends it; small extensions
+// don't count as a change, so a client that keeps arriving (while no
+// enforcer runs) doesn't wake consumers on every request.
+func (b *Blocklist) Add(p netip.Prefix, ttl time.Duration, reason string) {
+	now := b.now()
+	exp := now.Add(ttl)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if old, ok := b.m[p]; ok && !old.Expires.IsZero() {
+		if exp.Sub(old.Expires) < ttl/4 {
+			return
+		}
+	}
+	if _, ok := b.m[p]; !ok && len(b.m) >= b.max {
+		b.evict(now)
+	}
+	b.m[p] = BlockEntry{Prefix: p, Expires: exp, Reason: reason, Source: "reputation"}
+	b.bump()
+}
+
+// evict drops expired entries, or else the one expiring soonest.
+func (b *Blocklist) evict(now time.Time) {
+	var victim netip.Prefix
+	var soonest time.Time
+	for p, e := range b.m {
+		if now.After(e.Expires) {
+			delete(b.m, p)
+			continue
+		}
+		if soonest.IsZero() || e.Expires.Before(soonest) {
+			victim, soonest = p, e.Expires
+		}
+	}
+	if len(b.m) >= b.max {
+		delete(b.m, victim)
+	}
+}
+
+// Remove deletes an entry.
+func (b *Blocklist) Remove(p netip.Prefix) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.m[p]; !ok {
+		return false
+	}
+	delete(b.m, p)
+	b.bump()
+	return true
+}
+
+// Snapshot returns the current version, the live entries (sorted) and a
+// channel that is closed on the next change.
+func (b *Blocklist) Snapshot() (uint64, []BlockEntry, <-chan struct{}) {
+	now := b.now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]BlockEntry, 0, len(b.m))
+	for p, e := range b.m {
+		if now.After(e.Expires) {
+			delete(b.m, p) // expiry needs no bump: kernel entries time out themselves
+			continue
+		}
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Prefix.String() < out[j].Prefix.String() })
+	return b.version, out, b.changed
+}
+
+// Len returns the number of entries, including not yet pruned expired ones.
+func (b *Blocklist) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.m)
+}
+
+// KernelPrefix is the range that blocks a client in the kernel: the
+// address itself for IPv4, the /64 for IPv6 (the unit tempeh tracks).
+func KernelPrefix(a netip.Addr) netip.Prefix {
+	k := Key(a)
+	if k.Is6() {
+		return netip.PrefixFrom(k, 64)
+	}
+	return netip.PrefixFrom(k, 32)
+}

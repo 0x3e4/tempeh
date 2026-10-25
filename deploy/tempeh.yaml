@@ -90,6 +90,16 @@ limits:
   buffer_body: 65536            # bodies up to this size are fully received before going upstream
   max_inflight_per_client: 256  # concurrent requests per IP (/64 for IPv6); 0 disables
 
+# Kernel blocklist, applied by `tempeh enforce` (compose profile "kernel").
+# Clients whose reputation reaches escalate_penalty are dropped in the kernel
+# for escalate_ttl, before any TCP/TLS handshake. Without an enforcer running
+# this has no effect.
+kernel:
+  escalate_penalty: 300   # 0 disables escalation; block_penalty is 25 per blocked request
+  escalate_ttl: 10m
+  max_entries: 100000
+  include_bans: true      # also drop ip/cidr bans in the kernel
+
 stats:
   retention: 24h             # per-minute aggregates for /v1/stats
   top_k: 32                  # keys tracked per minute and dimension

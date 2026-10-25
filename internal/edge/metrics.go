@@ -101,6 +101,9 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	gauge("tempeh_tracked_clients", "Clients with behaviour counters in memory.", float64(s.Tracker.Len()))
 	gauge("tempeh_bans_active", "Active bans.", float64(len(s.Bans.List())))
 	gauge("tempeh_tarpit_in_flight", "Requests currently held in the tarpit.", float64(len(s.tarpit)))
+	if s.Blocklist != nil {
+		gauge("tempeh_kernel_blocklist_entries", "Clients escalated to the kernel blocklist.", float64(s.Blocklist.Len()))
+	}
 
 	rs := s.Engine.Rules()
 	loaded := map[string]int{}

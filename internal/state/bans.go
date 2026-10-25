@@ -41,6 +41,9 @@ type Bans struct {
 	byID   map[string]*Ban
 	file   string
 	now    func() time.Time
+
+	// OnChange, if set, is called after a ban is added or removed.
+	OnChange func()
 }
 
 // NewBans loads bans from file (if it exists). An empty file name keeps bans
@@ -69,6 +72,23 @@ func NewBans(file string) (*Bans, error) {
 		b.byID[ban.ID] = ban
 	}
 	return b, nil
+}
+
+// Prefix returns the address range of an ip or cidr ban.
+func (ban *Ban) Prefix() (netip.Prefix, bool) {
+	switch ban.Kind {
+	case "ip":
+		a, err := netip.ParseAddr(ban.Value)
+		if err != nil {
+			return netip.Prefix{}, false
+		}
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()), true
+	case "cidr":
+		p, err := netip.ParsePrefix(ban.Value)
+		return p.Masked(), err == nil
+	}
+	return netip.Prefix{}, false
 }
 
 func (ban *Ban) init() error {
@@ -112,7 +132,9 @@ func (b *Bans) Add(kind, value, reason string, ttl time.Duration) (*Ban, error) 
 	b.mu.Lock()
 	b.byID[ban.ID] = ban
 	b.mu.Unlock()
-	return ban, b.save()
+	err := b.save()
+	b.changed()
+	return ban, err
 }
 
 // Remove deletes a ban by id.
@@ -124,7 +146,15 @@ func (b *Bans) Remove(id string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	return true, b.save()
+	err := b.save()
+	b.changed()
+	return true, err
+}
+
+func (b *Bans) changed() {
+	if b.OnChange != nil {
+		b.OnChange()
+	}
 }
 
 // Match returns the first active ban covering the client, if any.

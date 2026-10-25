@@ -7,6 +7,10 @@
 # With Prometheus and Grafana (http://localhost:3000, admin / admin):
 #
 #   docker compose --profile monitoring up --build
+#
+# With kernel blocking (Linux hosts; adds an nftables table on the host):
+#
+#   docker compose --profile kernel up --build
 services:
   tempeh:
     build: .
@@ -32,6 +36,24 @@ services:
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     # Not published: only reachable through tempeh.
+
+  # Applies tempeh's kernel blocklist with nftables on the host, so escalated
+  # clients and IP/CIDR bans are dropped before any handshake. Only the
+  # listed ports are affected; blocks time out on their own if this stops.
+  enforcer:
+    build: {context: ., target: enforcer}
+    image: tempeh-enforcer:dev
+    profiles: [kernel]
+    network_mode: host # the rules must live in the host's network namespace
+    user: "0:65532"    # tempeh's group: may read the read-only token, nothing else
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    read_only: true
+    volumes:
+      - tempeh-data:/data:ro # read token
+    command: ["-url", "http://127.0.0.1:9000", "-token-file", "/data/read.token", "-ports", "8080,8443"]
+    restart: unless-stopped
+    depends_on: [tempeh]
 
   prometheus:
     image: prom/prometheus:v3.6.0

@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ import (
 
 type env struct {
 	t        *testing.T
+	a        *API
 	admin    *httptest.Server
 	front    *httptest.Server
 	dir      string
@@ -59,6 +62,8 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	srv.Stats = stats.New(time.Hour, 16)
+	srv.Blocklist = state.NewBlocklist(100)
+	bans.OnChange = srv.Blocklist.Bump
 	a := &API{Edge: srv, Token: "admin", ReadToken: "reader", Modes: modes, Started: time.Now(),
 		Config: func() *config.Config { return cfg },
 		Reload: func() (*config.Diagnostics, error) {
@@ -66,6 +71,7 @@ func setup(t *testing.T) *env {
 			eng.Swap(rs)
 			return d, nil
 		}}
+	e.a = a
 	e.admin = httptest.NewServer(a.Handler())
 	e.front = httptest.NewServer(srv)
 	t.Cleanup(e.admin.Close)
@@ -247,5 +253,68 @@ func TestMetricsAndStats(t *testing.T) {
 	e.call("GET", "/v1/stats?window=3600", "reader", nil, &rep)
 	if rep.Totals["requests"] != 3 || rep.Top[stats.BlockedPaths][0].Key != "/.env" {
 		t.Errorf("stats %+v", rep)
+	}
+}
+
+func TestBlocklistLongPoll(t *testing.T) {
+	e := setup(t)
+	var bl Blocklist
+	e.call("GET", "/v1/blocklist", "reader", nil, &bl)
+	if len(bl.Entries) != 0 {
+		t.Fatalf("initial %+v", bl)
+	}
+
+	// A waiting request returns as soon as a ban is added.
+	got := make(chan Blocklist, 1)
+	go func() {
+		var b Blocklist
+		e.call("GET", "/v1/blocklist?since="+jsonNum(bl.Version)+"&wait=10s", "reader", nil, &b)
+		got <- b
+	}()
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	if code := e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"cidr","value":"198.51.100.0/24","ttl":"1h"}`), nil); code != 201 {
+		t.Fatalf("ban: %d", code)
+	}
+	select {
+	case b := <-got:
+		if b.Version == bl.Version || len(b.Entries) != 1 || b.Entries[0].Prefix.String() != "198.51.100.0/24" {
+			t.Errorf("long poll result %+v", b)
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Error("long poll did not return promptly")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("long poll did not wake up on the new ban")
+	}
+	// JA4 bans can't be enforced in the kernel and are not listed.
+	e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"ja4","value":"t13d1516h2_aaa_bbb"}`), nil)
+	e.call("GET", "/v1/blocklist", "reader", nil, &bl)
+	if len(bl.Entries) != 1 {
+		t.Errorf("ja4 ban leaked into the kernel list: %+v", bl.Entries)
+	}
+	if code := e.call("DELETE", "/v1/blocklist?prefix=198.51.100.0/24", "reader", nil, nil); code != 401 {
+		t.Errorf("read token may not unblock: %d", code)
+	}
+}
+
+func jsonNum(v uint64) string { return strconv.FormatUint(v, 10) }
+
+// Regression: unblocking also clears the client's reputation, otherwise the
+// next request is judged by the old penalty and escalated again.
+func TestUnblockForgives(t *testing.T) {
+	e := setup(t)
+	ip := netip.MustParseAddr("203.0.113.66")
+	e.a.Edge.Tracker.ObserveRequest(ip, "/")
+	e.a.Edge.Tracker.ObserveResponse(ip, 403, 500)
+	e.a.Edge.Blocklist.Add(state.KernelPrefix(ip), time.Minute, "test")
+	if code := e.call("DELETE", "/v1/blocklist?prefix=203.0.113.66/32", "admin", nil, nil); code != 204 {
+		t.Fatalf("unblock: %d", code)
+	}
+	if st, _ := e.a.Edge.Tracker.Lookup(ip); st.Penalty != 0 {
+		t.Errorf("penalty after unblock = %v", st.Penalty)
+	}
+	if e.a.Edge.Blocklist.Len() != 0 {
+		t.Error("entry not removed")
 	}
 }

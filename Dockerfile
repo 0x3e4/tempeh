@@ -20,7 +20,16 @@ RUN mkdir -p /out/rules/sigma /out/data \
       || echo "WARNING: Sigma sync failed, image contains local rules only"; \
     fi
 
-# --- runtime -----------------------------------------------------------------
+# --- kernel enforcer (optional) ---------------------------------------------
+# docker build --target enforcer -t tempeh-enforcer .
+# Runs `tempeh enforce`: needs nft, host networking and CAP_NET_ADMIN, so it
+# is a separate image and container; tempeh itself stays unprivileged.
+FROM alpine:3.22 AS enforcer
+RUN apk add --no-cache nftables
+COPY --from=build /out/tempeh /usr/local/bin/tempeh
+ENTRYPOINT ["tempeh", "enforce"]
+
+# --- runtime (default target) -----------------------------------------------
 # distroless/static: no shell, no package manager, runs as uid 65532.
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/tempeh /usr/local/bin/tempeh

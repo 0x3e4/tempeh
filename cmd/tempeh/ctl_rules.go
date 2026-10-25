@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -153,5 +154,22 @@ func (c *ctl) stats(args []string) error {
 		section("Top rules", rep.Top[stats.Rules])
 		section("Top blocked paths", rep.Top[stats.BlockedPaths])
 		section("Top JA4 fingerprints", rep.Top[stats.JA4])
+	})
+}
+
+func (c *ctl) blocklist() error {
+	var bl api.Blocklist
+	return c.get("/v1/blocklist", &bl, func() {
+		w := table()
+		fmt.Fprintln(w, "PREFIX\tEXPIRES\tSOURCE\tREASON")
+		for _, e := range bl.Entries {
+			exp := "never"
+			if !e.Expires.IsZero() {
+				exp = time.Until(e.Expires).Round(time.Second).String()
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Prefix, exp, e.Source, e.Reason)
+		}
+		w.Flush()
+		fmt.Printf("\n%d entries (version %d)\n", len(bl.Entries), bl.Version)
 	})
 }

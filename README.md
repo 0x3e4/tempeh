@@ -232,6 +232,58 @@ works for every rule, CEL policies and SigmaHQ rules included, without
 editing files. `-mode default` removes the override. Overrides are kept in
 `state.rule_modes_file`, and `check` and `simulate` read the same file.
 
+## Kernel blocking
+
+```sh
+docker compose --profile kernel up -d --build   # Linux host: adds the enforcer container
+docker compose exec tempeh tempeh ctl blocklist # what is being dropped in the kernel
+sudo nft list table inet tempeh                 # the rules, with drop counters
+```
+
+Without an enforcer, a blocked client still costs a TCP handshake, a TLS
+handshake and an HTTP parse on every attempt. With **`tempeh enforce`**
+running, repeat offenders are dropped by the Linux kernel (nftables) before
+any of that.
+
+- **What goes to the kernel:**
+  - IP and CIDR bans (JA4 bans can't be enforced at packet level);
+  - clients whose reputation reaches `kernel.escalate_penalty` (default 300).
+    They stay blocked for `kernel.escalate_ttl` (10 min). Each blocked request
+    adds 25, so a client gets there after about a dozen blocked attempts in a
+    short time.
+- **Only direct peers are escalated.** Their address is proven by the TCP
+  handshake, so this can't be used to block someone else's address with
+  spoofed packets. Addresses learned from `X-Forwarded-For` are never
+  escalated: behind a CDN or load balancer the packets come from the proxy,
+  and a kernel block would hit everyone.
+- **Privileges stay separate.** tempeh stays unprivileged. The enforcer is
+  the same binary in its own container:
+  - it has only `CAP_NET_ADMIN` and host networking;
+  - it reads the blocklist with the read-only token;
+  - it long-polls `GET /v1/blocklist`, so a new block is in the kernel
+    within milliseconds.
+- **Fail-safe:**
+  - Every kernel entry has a timeout; permanent bans are refreshed every
+    minute, with an `-max-ttl` of 1 h. If tempeh or the enforcer stops,
+    blocks expire on their own instead of locking people out forever.
+  - The enforcer removes its table on shutdown (`-keep` to retain it).
+- **Scoped:**
+  - Only the given TCP ports are dropped (`-ports 8080,8443`), so SSH and
+    other services keep working.
+  - Loopback and link-local can never be blocked. `-never` protects more
+    ranges, such as your office or monitoring.
+  - Ranges broader than /16 (IPv4) or /32 (IPv6) are refused.
+- **How it works:** one table `inet tempeh` holds two interval sets with
+  per-element timeouts and a `prerouting` chain at priority `raw` (-300).
+  That is ahead of connection tracking and Docker's port mapping, so it also
+  works for published container ports. Updates are atomic `nft -f`
+  transactions.
+- **Unblocking:** `tempeh ctl unblock <ip>` removes an escalated client and
+  resets its reputation. Bans are removed with `tempeh ctl unban <id>`.
+
+Without Docker, run `sudo tempeh enforce -ports 80,443 -token-file /path/read.token`.
+`-dry-run` prints the nftables script instead of applying it.
+
 ## Reporting and Grafana
 
 ![tempeh overview dashboard](docs/grafana-dashboard.png)
@@ -257,7 +309,7 @@ nearly everything ends up blocked.
 | `tempeh_responses_total` | `class` (2xx … 5xx) |
 | `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
-| `tempeh_tracked_clients`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_rules_loaded{source,mode}` | gauges |
+| `tempeh_tracked_clients`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
 | `tempeh_top_requests` | `dimension` (clients, blocked_clients, rules, paths, blocked_paths, ja4), `key`: top N over the last 15 min |
 
 `tempeh_top_requests` exists because "which clients, paths and fingerprints"
@@ -304,6 +356,8 @@ usual collectors (Promtail, Vector, Filebeat).
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans |
+| `GET /v1/blocklist?since=&wait=30s` | read | kernel blocklist (long poll), used by `tempeh enforce` |
+| `DELETE /v1/blocklist?prefix=` | admin | unblock an escalated client and reset its reputation |
 
 ## CLI
 
@@ -312,9 +366,11 @@ tempeh run       -config tempeh.yaml          start proxy + admin API
 tempeh check     -config tempeh.yaml          validate config, policies, Sigma
 tempeh simulate  -events data/events.jsonl [-policies new.yaml] [-sigma dir]
 tempeh sigma     sync | lint <paths>
+tempeh enforce   -ports 80,443 [-url] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
                  reload | sigma ls|test|add|rm | events [-action block|tarpit|shadow] [-ip] [-rule]
                  why <request-id> | client <ip> | bans | ban <ip|cidr|ja4> [-ttl 1h] [-reason] | unban <id>
+                 blocklist | unblock <ip|prefix>
 ```
 
 The `ctl` commands talk to the admin API. They use `TEMPEH_ADMIN_URL`
@@ -404,6 +460,7 @@ Package overview:
 | `internal/events` | ring buffer and JSONL event log |
 | `internal/stats` | per-minute aggregates and top-N tables for reporting |
 | `internal/verify` | reverse-DNS verification of crawler claims |
+| `internal/kernel` | nftables enforcer (`tempeh enforce`) |
 | `internal/api` | admin API |
 
 **Performance.** With the default policies plus all 88 SigmaHQ webserver
@@ -424,6 +481,8 @@ is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
   asynchronous analyzer that clusters fingerprints into campaigns and pushes
   expiring decisions back to the edge.
 - **Scale:** shared state for multi-node deployments.
+- **Kernel blocking:** an XDP backend for very large floods, and alerts
+  (Discord, Slack, webhooks) when clients are escalated.
 
 ## Licenses
 

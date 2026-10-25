@@ -97,3 +97,46 @@ func TestBans(t *testing.T) {
 		t.Fatalf("expired ban not pruned: %d", got)
 	}
 }
+
+func TestBlocklist(t *testing.T) {
+	b := NewBlocklist(2)
+	now := time.Unix(1_700_000_000, 0)
+	b.now = func() time.Time { return now }
+	p1 := KernelPrefix(netip.MustParseAddr("198.51.100.7"))
+	p6 := KernelPrefix(netip.MustParseAddr("2001:db8:1:2::99"))
+	if p1.String() != "198.51.100.7/32" || p6.String() != "2001:db8:1:2::/64" {
+		t.Fatalf("kernel prefixes %s %s", p1, p6)
+	}
+
+	v0, _, ch := b.Snapshot()
+	b.Add(p1, 10*time.Minute, "x")
+	select {
+	case <-ch:
+	default:
+		t.Fatal("Add did not signal a change")
+	}
+	v1, entries, _ := b.Snapshot()
+	if v1 == v0 || len(entries) != 1 {
+		t.Fatalf("version %d->%d, entries %v", v0, v1, entries)
+	}
+
+	// Re-adding with almost the same expiry is not a change (no churn).
+	now = now.Add(time.Second)
+	b.Add(p1, 10*time.Minute, "x")
+	if v, _, _ := b.Snapshot(); v != v1 {
+		t.Error("tiny extension bumped the version")
+	}
+
+	// Capacity: the entry expiring soonest makes room.
+	b.Add(p6, time.Hour, "y")
+	b.Add(KernelPrefix(netip.MustParseAddr("203.0.113.1")), 2*time.Hour, "z")
+	if _, entries, _ := b.Snapshot(); len(entries) != 2 || entries[0].Prefix == p1 || entries[1].Prefix == p1 {
+		t.Errorf("eviction kept the wrong entries: %v", entries)
+	}
+
+	// Expired entries disappear.
+	now = now.Add(3 * time.Hour)
+	if _, entries, _ := b.Snapshot(); len(entries) != 0 {
+		t.Errorf("expired entries returned: %v", entries)
+	}
+}

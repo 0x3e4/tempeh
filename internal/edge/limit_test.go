@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // startEdge serves the harness through the same http.Server settings Run
@@ -113,5 +115,25 @@ func TestPerClientConcurrencyCap(t *testing.T) {
 	}
 	if s, _ := h.srv.Tracker.Lookup(netip.MustParseAddr("127.0.0.1")); s.Penalty != 0 {
 		t.Errorf("concurrency rejections must not add reputation penalty, got %v", s.Penalty)
+	}
+}
+
+// Escalation to the kernel only for direct peers whose reputation crossed
+// the threshold, never for addresses learned via a proxy or for loopback.
+func TestEscalation(t *testing.T) {
+	h := newHarness(t, "kernel: {escalate_penalty: 100, escalate_ttl: 5m}\n")
+	h.srv.Blocklist = state.NewBlocklist(10)
+	attacker := netip.MustParseAddr("203.0.113.66")
+
+	h.srv.escalate(attacker, false, 99)
+	h.srv.escalate(netip.MustParseAddr("198.51.100.1"), true, 500) // via a trusted proxy
+	h.srv.escalate(netip.MustParseAddr("127.0.0.1"), false, 500)
+	if n := h.srv.Blocklist.Len(); n != 0 {
+		t.Fatalf("escalated %d entries that must not be", n)
+	}
+	h.srv.escalate(attacker, false, 100)
+	_, entries, _ := h.srv.Blocklist.Snapshot()
+	if len(entries) != 1 || entries[0].Prefix.String() != "203.0.113.66/32" || time.Until(entries[0].Expires) > 5*time.Minute {
+		t.Fatalf("entries %+v", entries)
 	}
 }

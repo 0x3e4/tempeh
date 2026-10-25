@@ -122,8 +122,8 @@ func (t *Tracker) ObserveRequest(addr netip.Addr, path string) Stats {
 }
 
 // ObserveResponse records the response status and adds penalty points to
-// the client's reputation.
-func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64) {
+// the client's reputation. It returns the client's penalty afterwards.
+func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64) float64 {
 	k := Key(addr)
 	now := t.now()
 	s := t.shard(k)
@@ -132,7 +132,7 @@ func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64) 
 
 	c, ok := s.m[k]
 	if !ok {
-		return // evicted in between; nothing to attach to
+		return 0 // evicted in between; nothing to attach to
 	}
 	rotate(&c, now.Unix()/60)
 	if status >= 400 {
@@ -146,6 +146,20 @@ func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64) 
 		c.penaltyAt = now.UnixNano()
 	}
 	s.m[k] = c
+	return t.decayed(&c, now)
+}
+
+// Forgive clears a client's reputation penalty (e.g. when an operator
+// unblocks it), so it is not immediately escalated again.
+func (t *Tracker) Forgive(addr netip.Addr) {
+	k := Key(addr)
+	s := t.shard(k)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.m[k]; ok {
+		c.penalty, c.penaltyAt = 0, 0
+		s.m[k] = c
+	}
 }
 
 // Lookup returns the stats of a client without recording anything.

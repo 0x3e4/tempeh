@@ -100,6 +100,21 @@ type Config struct {
 		MaxInflightPerClient int `yaml:"max_inflight_per_client"`
 	} `yaml:"limits"`
 
+	// Kernel configures the blocklist that `tempeh enforce` applies with
+	// nftables, so repeat offenders are dropped before any handshake.
+	Kernel struct {
+		// EscalatePenalty: a client whose reputation penalty reaches this is
+		// added to the kernel blocklist for EscalateTTL (0 disables). Only
+		// direct peers are escalated: an address learned from
+		// X-Forwarded-For cannot be blocked in the kernel (the packets come
+		// from the proxy).
+		EscalatePenalty float64       `yaml:"escalate_penalty"`
+		EscalateTTL     time.Duration `yaml:"escalate_ttl"`
+		MaxEntries      int           `yaml:"max_entries"`
+		// IncludeBans also publishes ip and cidr bans to the kernel.
+		IncludeBans bool `yaml:"include_bans"`
+	} `yaml:"kernel"`
+
 	Stats struct {
 		Retention time.Duration `yaml:"retention"` // per-minute aggregates kept for /v1/stats
 		TopK      int           `yaml:"top_k"`     // keys tracked per minute and top-N table
@@ -138,6 +153,10 @@ func Default() *Config {
 	c.Limits.ReadTimeout = 60 * time.Second
 	c.Limits.BufferBody = 64 << 10
 	c.Limits.MaxInflightPerClient = 256
+	c.Kernel.EscalatePenalty = 300
+	c.Kernel.EscalateTTL = 10 * time.Minute
+	c.Kernel.MaxEntries = 100_000
+	c.Kernel.IncludeBans = true
 	c.VerifyCrawlers = true
 	c.Stats.Retention = 24 * time.Hour
 	c.Stats.TopK = 32

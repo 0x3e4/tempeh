@@ -43,14 +43,16 @@ type Counters struct {
 
 // Server is the inline proxy.
 type Server struct {
-	cfg      *config.Config
-	Engine   *engine.Engine
-	Tracker  *state.Tracker
-	Bans     *state.Bans
-	Events   *events.Log
-	Stats    *stats.Aggregator // optional
-	Counters Counters
-	metrics  metrics
+	cfg     *config.Config
+	Engine  *engine.Engine
+	Tracker *state.Tracker
+	Bans    *state.Bans
+	Events  *events.Log
+	Stats   *stats.Aggregator // optional
+	// Blocklist receives clients escalated to the kernel (optional).
+	Blocklist *state.Blocklist
+	Counters  Counters
+	metrics   metrics
 
 	proxy    *httputil.ReverseProxy
 	tarpit   chan struct{}
@@ -195,7 +197,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not abuse.
 		penalty = s.cfg.State.BlockPenalty
 	}
-	s.Tracker.ObserveResponse(client, upstreamStatus, penalty)
+	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty)
+	s.escalate(client, rc.trustedPeer, reputation)
 
 	ev.Request = req.Snapshot()
 	ev.Decision = *d
@@ -220,6 +223,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			JA4: req.TLS.JA4, Rules: rules, Status: req.Status,
 		})
 	}
+}
+
+// escalate adds persistent offenders to the kernel blocklist. Only direct
+// TCP peers qualify: their address is proven by the handshake, whereas an
+// address from X-Forwarded-For cannot be dropped in the kernel at all.
+func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64) {
+	th := s.cfg.Kernel.EscalatePenalty
+	if s.Blocklist == nil || th <= 0 || reputation < th || viaProxy || !client.IsValid() || client.IsLoopback() {
+		return
+	}
+	s.Blocklist.Add(state.KernelPrefix(client), s.cfg.Kernel.EscalateTTL, fmt.Sprintf("reputation %.0f >= %.0f", reputation, th))
 }
 
 // evaluate runs the engine, converting a panic into the configured
