@@ -1,6 +1,8 @@
 package events
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -31,5 +33,21 @@ func TestRedactionCanBeDisabled(t *testing.T) {
 	l.Record(Event{Request: engine.Request{ID: "1", Query: "token=x", Headers: map[string]string{}}})
 	if ev, _ := l.Get("1"); ev.Request.Query != "token=x" {
 		t.Errorf("explicit empty list should disable redaction, got %q", ev.Request.Query)
+	}
+}
+
+// Regression: no client-controlled field is kept at full size.
+func TestRecordBoundsFields(t *testing.T) {
+	l, _ := Open(Options{Ring: 10})
+	big := strings.Repeat("A", 30_000)
+	ev := Event{Request: engine.Request{ID: "1", Method: big, Host: big, Path: big, Query: big, Proto: big,
+		Headers: map[string]string{"x": big}}}
+	ev.Request.TLS.SNI, ev.Request.TLS.ALPN, ev.Request.TLS.JA4 = big, big, big
+	ev.Decision.Reason = big
+	l.Record(ev)
+	got, _ := l.Get("1")
+	b, _ := json.Marshal(got)
+	if len(b) > 16_000 {
+		t.Fatalf("stored event is %d bytes", len(b))
 	}
 }

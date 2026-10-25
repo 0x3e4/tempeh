@@ -84,6 +84,25 @@ func TestCaptureSkipsLeadingAlerts(t *testing.T) {
 	}
 }
 
+// Regression: a warning alert between two fragments of the ClientHello
+// (which crypto/tls accepts) must not hide the fingerprint.
+func TestCaptureAlertBetweenFragments(t *testing.T) {
+	raw := specHello()
+	hs := raw[5:] // handshake message without the record header
+	record := func(b []byte) []byte {
+		return append([]byte{22, 3, 1, byte(len(b) >> 8), byte(len(b))}, b...)
+	}
+	var stream []byte
+	stream = append(stream, record(hs[:40])...)
+	stream = append(stream, 21, 3, 1, 0, 2, 1, 0x70) // warning: unrecognized_name
+	stream = append(stream, record(hs[40:])...)
+	var c Capture
+	c.Feed(stream)
+	if c.Hello == nil || JA4(c.Hello) != "t13d1516h2_8daaf6152771_e5627efa2ab1" {
+		t.Fatal("hello split around an alert was not captured")
+	}
+}
+
 func TestCaptureNonTLS(t *testing.T) {
 	var c Capture
 	c.Feed([]byte("GET / HTTP/1.1\r\n"))

@@ -250,9 +250,10 @@ func (c *Capture) Feed(p []byte) {
 	// Consume complete TLS records; a ClientHello may span several.
 	for len(c.buf) >= 5 {
 		n := int(binary.BigEndian.Uint16(c.buf[3:5]))
-		if c.buf[0] == 21 && n == 2 && len(c.hs) == 0 {
-			// crypto/tls ignores warning alerts before the handshake;
-			// skip them too, or a client could send one to hide its hello.
+		if c.buf[0] == 21 && n == 2 {
+			// crypto/tls ignores warning alerts until the handshake is
+			// done, including between fragments of the ClientHello; skip
+			// them too, or a client could send one to hide its hello.
 			if len(c.buf) < 7 {
 				return
 			}

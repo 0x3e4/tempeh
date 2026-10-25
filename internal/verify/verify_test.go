@@ -3,9 +3,12 @@ package verify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // fakeDNS maps PTR and A records; forward records are what the owner of
@@ -78,5 +81,61 @@ func TestNoCustomerControlledZones(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// slowDNS stalls reverse lookups for the attacker's network until the
+// caller's timeout, as an attacker-controlled reverse zone can.
+type slowDNS struct{ fakeDNS }
+
+func (s slowDNS) LookupAddr(ctx context.Context, ip string) ([]string, error) {
+	if strings.HasPrefix(ip, "2001:db8:a:") {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.fakeDNS.LookupAddr(ctx, ip)
+}
+
+// Regression: an attacker rotating through addresses of one network must
+// not starve verification of the real crawler.
+func TestVerifyNotStarved(t *testing.T) {
+	ip := netip.MustParseAddr
+	v := New(100_000)
+	v.timeout = 200 * time.Millisecond
+	v.resolver = slowDNS{fakeDNS{
+		ptr: map[string][]string{"66.249.66.1": {"crawl-66-249-66-1.googlebot.com."}},
+		a:   map[string][]netip.Addr{"crawl-66-249-66-1.googlebot.com": {ip("66.249.66.1")}},
+	}}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for g := 0; g < 64; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				// a fresh /64 inside the attacker's /48 every time
+				v.Verify("Googlebot", fmt.Sprintf("2001:db8:a:%x::%x", (g*1000+i)%0xffff, i+1))
+			}
+		}(g)
+	}
+	time.Sleep(100 * time.Millisecond)
+	verified := 0
+	for i := 0; i < 20; i++ {
+		v.mu.Lock()
+		delete(v.cache, "Googlebot|66.249.66.1") // force a real lookup each time
+		v.mu.Unlock()
+		if v.Verify("Googlebot", "66.249.66.1") {
+			verified++
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if verified != 20 {
+		t.Errorf("real Googlebot verified %d/20 times during the attack", verified)
 	}
 }

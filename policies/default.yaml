@@ -48,6 +48,14 @@ rules:
     when: client.ua_tls_mismatch
     score: 40
 
+  - id: tls-without-fingerprint
+    title: TLS connection whose ClientHello could not be fingerprinted
+    # Every normal client produces a JA4; an empty one over TLS terminated by
+    # tempeh means a malformed or deliberately obfuscated handshake. (A JA4
+    # from a trusted proxy header is never empty when tls.present is set.)
+    when: tls.present && tls.ja4 == ""
+    score: 40
+
   - id: scripted-client
     title: HTTP library or command-line tool
     when: client.category == "tool"

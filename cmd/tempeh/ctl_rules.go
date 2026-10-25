@@ -62,7 +62,7 @@ func (c *ctl) sigma(args []string) error {
 				if !r.Loaded {
 					mode = "not loaded"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\n", r.ID, mode, r.Hits, r.Level, short(r.Title, 50), r.Error)
+				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\n", clean(r.ID), mode, r.Hits, clean(r.Level), short(r.Title, 50), clean(r.Error))
 			}
 			w.Flush()
 		})
@@ -118,7 +118,7 @@ func (c *ctl) sigmaTest(data []byte, samples int) error {
 		w := table()
 		fmt.Fprintln(w, "\nTIME\tID\tCLIENT\tSTATUS\tRECORDED\tREQUEST")
 		for _, m := range res.Samples {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s %s\n", m.Time.Local().Format("15:04:05"), m.ID, m.ClientIP, m.Status, m.Action, m.Method, short(m.URI, 60))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s %s\n", m.Time.Local().Format("15:04:05"), m.ID, m.ClientIP, m.Status, m.Action, short(m.Method, 16), short(m.URI, 60))
 		}
 		w.Flush()
 	}
@@ -167,7 +167,7 @@ func (c *ctl) blocklist() error {
 			if !e.Expires.IsZero() {
 				exp = time.Until(e.Expires).Round(time.Second).String()
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Prefix, exp, e.Source, e.Reason)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Prefix, exp, clean(e.Source), clean(e.Reason))
 		}
 		w.Flush()
 		fmt.Printf("\n%d entries (version %d)\n", len(bl.Entries), bl.Version)

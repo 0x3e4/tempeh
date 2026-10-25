@@ -212,3 +212,23 @@ func TestUntrustedForwardingIsReported(t *testing.T) {
 		t.Errorf("warned %d times for one peer, want 1", n)
 	}
 }
+
+// Regression: oversized method tokens are rejected before any work.
+func TestLongMethodRejected(t *testing.T) {
+	h := newHarness(t, "")
+	addr := startEdge(t, h)
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "%s / HTTP/1.1\r\nHost: x\r\n\r\n", strings.Repeat("A", 30_000))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || h.hits.Load() != 0 || len(h.srv.Events.Recent(10, nil)) != 0 {
+		t.Errorf("status %d, upstream hits %d, events %d", resp.StatusCode, h.hits.Load(), len(h.srv.Events.Recent(10, nil)))
+	}
+}

@@ -122,6 +122,10 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	return s, nil
 }
 
+// maxMethodLen bounds the request method (the longest registered HTTP
+// method, UPDATEREDIRECTREF, has 17 characters).
+const maxMethodLen = 32
+
 type reqKey struct{}
 
 // reqCtx travels with the request through the reverse proxy.
@@ -136,6 +140,12 @@ type reqCtx struct {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	s.Counters.Requests.Add(1)
+	if len(r.Method) > maxMethodLen {
+		// Real methods are short words; a huge token only costs memory.
+		w.Header().Set("Connection", "close")
+		http.Error(w, "invalid method", http.StatusBadRequest)
+		return
+	}
 
 	peer := peerAddr(r.RemoteAddr)
 	rc := &reqCtx{trustedPeer: s.cfg.Trusted(peer)}

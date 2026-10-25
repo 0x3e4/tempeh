@@ -62,6 +62,7 @@ type Log struct {
 // cannot make the ring buffer and the disk queue grow without bound.
 const (
 	maxFieldBytes  = 2048
+	maxShortBytes  = 256 // host, method, SNI, ...
 	maxHeaderBytes = 8192
 	maxQueueBytes  = 64 << 20
 )
@@ -155,9 +156,19 @@ func (l *Log) Close() {
 // Record stores an event. Header values listed in Redact are replaced and
 // cookies keep only their names.
 func (l *Log) Record(ev Event) {
-	ev.Request.Headers = l.redacted(ev.Request.Headers)
-	ev.Request.Path = truncate(ev.Request.Path, maxFieldBytes)
-	ev.Request.Query = truncate(redactQuery(ev.Request.Query, l.redactQuery), maxFieldBytes)
+	// Every string that comes from the client is bounded before it is
+	// kept: the ring holds thousands of events, so one oversized field per
+	// request would add up to gigabytes.
+	r := &ev.Request
+	r.Headers = l.redacted(r.Headers)
+	r.Path = truncate(r.Path, maxFieldBytes)
+	r.Query = truncate(redactQuery(r.Query, l.redactQuery), maxFieldBytes)
+	for _, f := range []*string{&r.Method, &r.Host, &r.Proto, &r.Scheme, &r.ClientIP,
+		&r.TLS.SNI, &r.TLS.ALPN, &r.TLS.JA4, &r.TLS.Version, &r.Client.Bot, &r.Client.UAFamily} {
+		*f = truncate(*f, maxShortBytes)
+	}
+	ev.Ban = truncate(ev.Ban, maxShortBytes)
+	ev.Decision.Reason = truncate(ev.Decision.Reason, maxFieldBytes)
 
 	l.mu.Lock()
 	l.ring[l.next] = ev

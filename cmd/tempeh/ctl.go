@@ -280,7 +280,7 @@ func (c *ctl) bans() error {
 			if !b.Expires.IsZero() {
 				exp = time.Until(b.Expires).Round(time.Second).String()
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", b.ID, b.Kind, b.Value, exp, b.Hits, b.Reason)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", b.ID, b.Kind, clean(b.Value), exp, b.Hits, clean(b.Reason))
 		}
 		w.Flush()
 	})
@@ -335,7 +335,7 @@ func (c *ctl) events(args []string) error {
 				act += " (shadow: " + string(e.Decision.ShadowAction) + ")"
 			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s %s\t%s\n", r.Time.Local().Format("15:04:05"), r.ID, act,
-				e.Decision.Score, r.Status, r.ClientIP, r.Client.Category, r.Method, short(r.URI(), 50), short(e.Decision.Reason, 40))
+				e.Decision.Score, r.Status, r.ClientIP, clean(r.Client.Category), short(r.Method, 16), short(r.URI(), 50), short(e.Decision.Reason, 40))
 		}
 		w.Flush()
 	})
@@ -350,14 +350,14 @@ func (c *ctl) why(id string) error {
 func explain(w io.Writer, e *events.Event) {
 	r, d := &e.Request, &e.Decision
 	fmt.Fprintf(w, "Request %s at %s\n", r.ID, r.Time.Format(time.RFC3339))
-	fmt.Fprintf(w, "  %s %s://%s%s  %s\n", r.Method, r.Scheme, r.Host, r.URI(), r.Proto)
-	fmt.Fprintf(w, "  client %s  category=%s family=%s", r.ClientIP, r.Client.Category, r.Client.UAFamily)
+	fmt.Fprintf(w, "  %s %s://%s%s  %s\n", clean(r.Method), clean(r.Scheme), clean(r.Host), clean(r.URI()), clean(r.Proto))
+	fmt.Fprintf(w, "  client %s  category=%s family=%s", r.ClientIP, clean(r.Client.Category), clean(r.Client.UAFamily))
 	if r.Client.Bot != "" {
-		fmt.Fprintf(w, " bot=%s", r.Client.Bot)
+		fmt.Fprintf(w, " bot=%s", clean(r.Client.Bot))
 	}
 	fmt.Fprintf(w, "\n  user-agent: %q\n", r.Headers["user-agent"])
 	if r.TLS.Present {
-		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s\n", r.TLS.JA4, r.TLS.ALPN, r.TLS.GREASE, r.TLS.SNI)
+		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s\n", clean(r.TLS.JA4), clean(r.TLS.ALPN), r.TLS.GREASE, clean(r.TLS.SNI))
 	}
 	if r.Client.UATLSMismatch {
 		fmt.Fprintln(w, "  ! user-agent claims a browser the TLS handshake does not match")
@@ -367,7 +367,7 @@ func explain(w io.Writer, e *events.Event) {
 
 	fmt.Fprintf(w, "\nDecision: %s  (score %d", strings.ToUpper(string(d.Action)), d.Score)
 	if d.Reason != "" {
-		fmt.Fprintf(w, ", reason: %s", d.Reason)
+		fmt.Fprintf(w, ", reason: %s", clean(d.Reason))
 	}
 	fmt.Fprintln(w, ")")
 	if d.ShadowAction != d.Action || d.ShadowScore != d.Score {
@@ -384,19 +384,44 @@ func explain(w io.Writer, e *events.Event) {
 			if m.Action == engine.ActionScore {
 				effect = fmt.Sprintf("+%d", m.Score)
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", effect, m.Mode, m.Source, short(m.Rule, 36), m.Title)
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", effect, m.Mode, m.Source, short(m.Rule, 36), clean(m.Title))
 		}
 		tw.Flush()
 	}
 	printMatches("Matched rules", d.Matches)
 	printMatches("Matched after the response (added to the client's reputation)", e.ResponseMatches)
 	for _, err := range d.Errors {
-		fmt.Fprintln(w, "  rule error:", err)
+		fmt.Fprintln(w, "  rule error:", clean(err))
 	}
 	fmt.Fprintf(w, "\nResponse status %d, handled in %.2f ms\n", r.Status, e.DurationMS)
 }
 
+// clean makes a value from an event safe to print on a terminal: control
+// characters (escape sequences, line breaks, tabs that would shift table
+// columns) are shown as \xNN instead of being interpreted. Events contain
+// what clients sent (host, path, SNI, ...), so everything printed from
+// them goes through here or through short.
+func clean(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if strings.IndexFunc(s, isCtl) < 0 {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if isCtl(r) {
+			fmt.Fprintf(&b, "\\x%02x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func isCtl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) }
+
+// short shortens s to n runes for table cells, after cleaning it.
 func short(s string, n int) string {
+	s = clean(s)
 	r := []rune(s)
 	if len(r) <= n {
 		return s

@@ -49,9 +49,10 @@ type Verifier struct {
 	timeout  time.Duration
 	sem      chan struct{}
 
-	mu    sync.Mutex
-	cache map[string]entry
-	max   int
+	mu       sync.Mutex
+	cache    map[string]entry
+	inflight map[netip.Prefix]int // lookups in progress per network
+	max      int
 }
 
 // New returns a verifier with a cache of up to maxEntries results.
@@ -61,6 +62,7 @@ func New(maxEntries int) *Verifier {
 		timeout:  500 * time.Millisecond,
 		sem:      make(chan struct{}, 32),
 		cache:    make(map[string]entry),
+		inflight: make(map[netip.Prefix]int),
 		max:      maxEntries,
 	}
 }
@@ -71,14 +73,40 @@ func (v *Verifier) Verify(bot, ip string) bool {
 	if !ok {
 		return false
 	}
-	key := bot + "|" + ip
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	key := bot + "|" + addr.String()
+	// Failures are also remembered for the whole /64 (IPv6) so an attacker
+	// cannot make every request a fresh, slow lookup by rotating addresses.
+	failKey := bot + "|fail|" + prefix(addr, 64, 32).String()
 	now := time.Now()
 	v.mu.Lock()
-	if e, ok := v.cache[key]; ok && now.Before(e.expires) {
-		v.mu.Unlock()
-		return e.ok
+	for _, k := range []string{key, failKey} {
+		if e, ok := v.cache[k]; ok && now.Before(e.expires) {
+			v.mu.Unlock()
+			return e.ok
+		}
 	}
+	// At most perNetwork lookups at a time per /48 (IPv6) or /24 (IPv4):
+	// one attacker network cannot occupy the shared lookup slots and starve
+	// verification of the real crawler's addresses.
+	net := prefix(addr, 48, 24)
+	if v.inflight[net] >= perNetwork {
+		v.mu.Unlock()
+		return false
+	}
+	v.inflight[net]++
 	v.mu.Unlock()
+	defer func() {
+		v.mu.Lock()
+		if v.inflight[net]--; v.inflight[net] <= 0 {
+			delete(v.inflight, net)
+		}
+		v.mu.Unlock()
+	}()
 
 	select {
 	case v.sem <- struct{}{}:
@@ -86,12 +114,34 @@ func (v *Verifier) Verify(bot, ip string) bool {
 	default:
 		return false
 	}
-	ok = v.lookup(ip, suffixes)
+	ok = v.lookup(addr.String(), suffixes)
+	v.mu.Lock()
+	v.store(key, ok, now)
+	if !ok {
+		v.store(failKey, false, now)
+	}
+	v.mu.Unlock()
+	return ok
+}
+
+// perNetwork bounds concurrent lookups per /48 or /24.
+const perNetwork = 2
+
+func prefix(a netip.Addr, bits6, bits4 int) netip.Prefix {
+	bits := bits6
+	if a.Is4() {
+		bits = bits4
+	}
+	p, _ := a.Prefix(bits)
+	return p
+}
+
+// store caches a result; caller holds mu.
+func (v *Verifier) store(key string, ok bool, now time.Time) {
 	ttl := time.Hour
 	if ok {
 		ttl = 6 * time.Hour
 	}
-	v.mu.Lock()
 	if len(v.cache) >= v.max {
 		for k := range v.cache { // random eviction
 			delete(v.cache, k)
@@ -99,8 +149,6 @@ func (v *Verifier) Verify(bot, ip string) bool {
 		}
 	}
 	v.cache[key] = entry{ok, now.Add(ttl)}
-	v.mu.Unlock()
-	return ok
 }
 
 func (v *Verifier) lookup(ip string, suffixes []string) bool {
