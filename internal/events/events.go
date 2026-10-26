@@ -295,6 +295,38 @@ func (l *Log) Recent(n int, filter func(*Event) bool) []Event {
 	return out
 }
 
+// Page returns up to n events matching filter, newest first, starting after
+// the event with request id before (from the newest when before is empty).
+// total is the number of matching events in memory and offset the number
+// of matching events newer than the page. A cursor that has left the ring
+// buffer yields an empty page.
+func (l *Log) Page(n int, before string, filter func(*Event) bool) (out []Event, offset, total int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	size := l.next
+	if l.full {
+		size = len(l.ring)
+	}
+	started := before == ""
+	for i := 0; i < size; i++ {
+		e := &l.ring[(l.next-1-i+len(l.ring))%len(l.ring)]
+		match := filter == nil || filter(e)
+		if match {
+			total++
+		}
+		switch {
+		case !started:
+			if match {
+				offset++
+			}
+			started = e.Request.ID == before
+		case match && len(out) < n:
+			out = append(out, *e)
+		}
+	}
+	return out, offset, total
+}
+
 // Get finds an event by request id in the ring buffer.
 func (l *Log) Get(id string) (Event, bool) {
 	evs := l.Recent(len(l.ring), func(e *Event) bool { return e.Request.ID == id })

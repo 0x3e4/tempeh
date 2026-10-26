@@ -295,6 +295,19 @@ func TestForwardedForMultipleLines(t *testing.T) {
 	}
 }
 
+func TestGeoIPHeader(t *testing.T) {
+	trusted := newHarness(t, "trusted_proxies: [127.0.0.1]\ngeoip: {header: CF-IPCountry}\n")
+	for in, want := range map[string]string{"de": "DE", "XX": "", "T1": "T1", "<script>": ""} {
+		if _, ev := trusted.get("/", map[string]string{"CF-IPCountry": in}); ev.Request.Client.Country != want {
+			t.Errorf("trusted %q: country %q, want %q", in, ev.Request.Client.Country, want)
+		}
+	}
+	untrusted := newHarness(t, "geoip: {header: CF-IPCountry}\n")
+	if _, ev := untrusted.get("/", map[string]string{"CF-IPCountry": "DE"}); ev.Request.Client.Country != "" {
+		t.Errorf("untrusted peer set the country: %q", ev.Request.Client.Country)
+	}
+}
+
 // Regression: a JA4 from a trusted proxy header says nothing about GREASE,
 // so real browsers behind it must not be flagged.
 func TestJA4HeaderNoFalseMismatch(t *testing.T) {

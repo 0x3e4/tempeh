@@ -104,6 +104,7 @@ type ClientInfo struct {
 	ClaimsBrowser bool   `json:"claims_browser"`
 	UATLSMismatch bool   `json:"ua_tls_mismatch"`
 	HeaderHash    string `json:"header_hash"`
+	Country       string `json:"country,omitempty"` // ISO 3166-1 alpha-2, from geoip
 
 	Rate1m          int     `json:"rate_1m"`
 	Errors1m        int     `json:"errors_1m"`
@@ -273,6 +274,7 @@ func (r *Request) activation() map[string]any {
 			"claims_browser":    r.Client.ClaimsBrowser,
 			"ua_tls_mismatch":   r.Client.UATLSMismatch,
 			"header_hash":       r.Client.HeaderHash,
+			"country":           r.Client.Country,
 			"rate_1m":           r.Client.Rate1m,
 			"errors_1m":         r.Client.Errors1m,
 			"not_found_1m":      r.Client.NotFound1m,

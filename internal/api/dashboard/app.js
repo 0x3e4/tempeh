@@ -8,6 +8,8 @@
   const WINDOWS = ["1h", "6h", "24h"];
   const ACTIONS = ["block", "tarpit", "shadow", "all"];
   const REFRESH_MS = 15000;
+  const PAGE = 25;
+  const BAN_PAGE = 20;
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   const q = new URLSearchParams(location.search);
@@ -16,12 +18,18 @@
     action: ACTIONS.includes(q.get("action")) ? q.get("action") : "block",
     ip: q.get("ip") || "",
     rule: q.get("rule") || "",
+    country: /^[A-Z0-9]{2}$/.test(q.get("country") || "") ? q.get("country") : "",
     event: q.get("event") || "",
+    before: q.get("before") || "", // cursor: the page starts after this request id
+    cursors: [], // the cursors of the newer pages, to go back
+    offset: 0,
+    total: 0,
+    banPage: 0,
+    bans: [],
     live: true,
     timer: 0,
     events: [],
     rules: new Map(), // id -> title
-    stats: null,
   };
 
   // ---- helpers -------------------------------------------------------------
@@ -51,12 +59,17 @@
   }
 
   // Shows control, zero-width and bidi characters as escapes instead of
-  // letting them reorder or hide text (like clean() in tempeh ctl).
-  const unsafe = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+  // letting them reorder or hide text (like clean() in tempeh ctl). The
+  // class is built from code points so no raw control character can end up
+  // in this file.
+  const BS = String.fromCharCode(92);
+  const hex4 = (n) => BS + "u" + n.toString(16).padStart(4, "0");
+  const unsafe = new RegExp("[" + [[0x0, 0x1f], [0x7f, 0x9f], [0xad], [0x61c], [0x200b, 0x200f], [0x2028, 0x202e],
+    [0x2060, 0x2064], [0x2066, 0x2069], [0xfeff]].map(([a, b]) => hex4(a) + (b ? "-" + hex4(b) : "")).join("") + "]", "g");
   function clean(s) {
     return String(s ?? "").replace(unsafe, (c) => {
-      const h = c.charCodeAt(0).toString(16);
-      return c.charCodeAt(0) < 0x100 ? "\\x" + h.padStart(2, "0") : "\\u" + h.padStart(4, "0");
+      const n = c.charCodeAt(0);
+      return n < 0x100 ? BS + "x" + n.toString(16).padStart(2, "0") : hex4(n);
     });
   }
 
@@ -86,13 +99,38 @@
 
   const uri = (r) => (r.path || "/") + (r.query ? "?" + r.query : "");
 
-  async function api(path) {
+  // ---- countries -------------------------------------------------------------
+
+  let regions = null;
+  try { regions = new Intl.DisplayNames(["en"], { type: "region" }); } catch { /* old browser */ }
+  function countryName(code) {
+    if (code === "T1") return "Tor";
+    try { return (regions && regions.of(code)) || code; } catch { return code; }
+  }
+
+  // A flag image for an ISO code; codes without a flag file (T1, new codes)
+  // remove the image instead of showing a broken one.
+  function flag(code) {
+    if (!/^[A-Z]{2}$/.test(code || "")) return null;
+    const img = el("img", { class: "flag", src: "flags/" + code + ".svg", width: "18", height: "12", alt: "", loading: "lazy", decoding: "async" });
+    img.addEventListener("error", () => img.remove());
+    return img;
+  }
+
+  function country(code, withName) {
+    if (!code) return null;
+    return el("span", { class: "country", title: countryName(code) }, flag(code), withName ? countryName(code) + " " : null,
+      el("span", { class: withName ? "meta" : "" }, code));
+  }
+
+  async function fetchJSON(path) {
     const r = await fetch(path, { headers: { Accept: "application/json" }, cache: "no-store" });
     let body = null;
     try { body = await r.json(); } catch { /* not JSON */ }
     if (!r.ok) throw new Error((body && body.error) || r.status + " " + r.statusText);
-    return body;
+    return { body, headers: r.headers };
   }
+  const api = async (path) => (await fetchJSON(path)).body;
 
   // ---- URL state -------------------------------------------------------------
 
@@ -102,6 +140,8 @@
     if (state.action !== "block") p.set("action", state.action);
     if (state.ip) p.set("ip", state.ip);
     if (state.rule) p.set("rule", state.rule);
+    if (state.country) p.set("country", state.country);
+    if (state.before) p.set("before", state.before);
     if (state.event) p.set("event", state.event);
     const s = p.toString();
     history.replaceState(null, "", s ? "?" + s : location.pathname);
@@ -122,15 +162,24 @@
       el("p", { class: "meta" }, state.live ? "Trying again with the next refresh." : "Resume live updates to try again.")));
   }
 
-  function empty(node, title, hint) {
+  function empty(node, title, hint, action) {
     node.removeAttribute("aria-busy");
     node.replaceChildren(el("div", { class: "state state--empty" },
-      el("p", { class: "state__title" }, title), hint ? el("p", { class: "meta" }, hint) : null));
+      el("p", { class: "state__title" }, title), hint ? el("p", { class: "meta" }, hint) : null, action || null));
   }
 
   function full(node, ...content) {
     node.removeAttribute("aria-busy");
     node.replaceChildren(...content.flat(Infinity).filter(Boolean));
+  }
+
+  // A pager: where the page sits and buttons to the newer and older pages.
+  function pager(label, from, to, total, newer, older) {
+    return el("nav", { class: "pager", "aria-label": label },
+      el("p", { class: "meta num" }, total ? fmt(from) + " to " + fmt(to) + " of " + fmt(total) : ""),
+      el("div", { class: "pager__buttons" },
+        el("button", { type: "button", class: "btn", disabled: !newer, onclick: newer || null }, "newer"),
+        el("button", { type: "button", class: "btn", disabled: !older, onclick: older || null }, "older")));
   }
 
   // ---- totals ----------------------------------------------------------------
@@ -154,6 +203,8 @@
     for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return m * mag;
     return 10 * mag;
   }
+
+  let chartObservers = [];
 
   function lineChart(series, points, label) {
     const box = el("div", { class: "chart__plot" });
@@ -190,8 +241,6 @@
     return box;
   }
 
-  let chartObservers = [];
-
   function renderCharts(stats) {
     for (const ro of chartObservers) ro.disconnect();
     chartObservers = [];
@@ -224,55 +273,89 @@
     all: ["No decisions recorded yet.", "Every request tempeh handles shows up here, newest first."],
   };
 
+  const filtered = () => state.ip || state.rule || state.country;
+
   function eventsPath() {
-    const p = new URLSearchParams({ limit: "100" });
+    const p = new URLSearchParams({ limit: String(PAGE) });
     if (state.action !== "all") p.set("action", state.action);
     if (state.ip) p.set("ip", state.ip);
     if (state.rule) p.set("rule", state.rule);
+    if (state.country) p.set("country", state.country);
+    if (state.before) p.set("before", state.before);
     return "api/events?" + p;
+  }
+
+  function resetPaging() {
+    state.before = "";
+    state.cursors = [];
   }
 
   function renderScope() {
     const scope = $("scope");
     const parts = [];
-    if (state.ip) parts.push(["client", state.ip, () => { state.ip = ""; }]);
-    if (state.rule) parts.push(["rule", state.rules.get(state.rule) || state.rule, () => { state.rule = ""; }]);
+    if (state.ip) parts.push(["client", clean(state.ip), () => { state.ip = ""; }]);
+    if (state.rule) parts.push(["rule", clean(state.rules.get(state.rule) || state.rule), () => { state.rule = ""; }]);
+    if (state.country) parts.push(["country", country(state.country, true), () => { state.country = ""; }]);
     scope.hidden = parts.length === 0;
-    scope.replaceChildren(...parts.map(([kind, value, clear]) => el("span", {},
-      kind + " ", el("code", {}, clean(value)), " ",
-      el("button", { type: "button", class: "link", onclick: () => { clear(); syncURL(); renderScope(); loadEvents(); } }, "clear"))));
+    scope.replaceChildren(...parts.map(([kind, value, clear]) => el("span", { class: "scope__item" },
+      kind + " ", el("code", {}, value), " ",
+      el("button", {
+        type: "button", class: "link",
+        onclick: () => { clear(); resetPaging(); state.event = ""; syncURL(); renderScope(); loadEvents(); },
+      }, "clear"))));
   }
 
   function renderLedger() {
     const list = state.events;
     if (!list.length) {
+      if (state.before) {
+        empty($("ledger"), "This page is no longer in memory.", "Newer decisions pushed it out of the ring buffer.",
+          el("button", { type: "button", class: "btn", onclick: () => { resetPaging(); syncURL(); loadEvents(); } }, "back to the newest"));
+        return;
+      }
       const [title, hint] = ACTION_EMPTY[state.action];
-      empty($("ledger"), state.ip || state.rule ? "No matching decisions." : title,
-        state.ip || state.rule ? "The filter only searches the decisions still in memory." : hint);
+      empty($("ledger"), filtered() ? "No matching decisions." : title,
+        filtered() ? "The filter only searches the decisions still in memory." : hint);
       return;
     }
     const rows = list.map((e) => {
       const r = e.request, d = e.decision;
       const select = () => selectEvent(e.request.id);
       return el("tr", { "aria-current": r.id === state.event ? "true" : null, onclick: select },
-        el("td", { class: "nowrap num" }, clock(r.time)),
+        el("td", { class: "nowrap num opt" }, clock(r.time)),
         el("td", { class: "act-" + d.action }, d.action, d.shadow_action !== d.action ? el("span", { class: "meta" }, " / " + d.shadow_action) : null),
         el("td", { class: "num opt" }, String(d.score)),
-        el("td", {}, el("span", { class: "clip clip--client", title: clean(r.client_ip) }, clean(r.client_ip))),
+        el("td", {}, el("span", { class: "client" }, flag((r.client || {}).country),
+          el("span", { class: "clip clip--client", title: clean(r.client_ip) }, clean(r.client_ip)))),
         el("td", { class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
           onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + uri(r)))),
         el("td", { class: "opt opt--wide" }, el("span", { class: "clip clip--short", title: clean(d.reason) }, clean(d.reason))));
     });
-    full($("ledger"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "time"), el("th", { scope: "col" }, "action"), el("th", { scope: "col", class: "num opt" }, "score"),
-        el("th", { scope: "col" }, "client"), el("th", { scope: "col" }, "request"), el("th", { scope: "col", class: "opt opt--wide" }, "reason"))),
-      el("tbody", {}, rows))));
+    const from = state.offset + 1, to = state.offset + list.length;
+    full($("ledger"),
+      el("div", { class: "table-wrap" }, el("table", {},
+        el("thead", {}, el("tr", {},
+          el("th", { scope: "col", class: "opt" }, "time"), el("th", { scope: "col" }, "action"), el("th", { scope: "col", class: "num opt" }, "score"),
+          el("th", { scope: "col" }, "client"), el("th", { scope: "col" }, "request"), el("th", { scope: "col", class: "opt opt--wide" }, "reason"))),
+        el("tbody", {}, rows))),
+      pager("Decision pages", from, to, state.total,
+        state.before ? () => { state.before = state.cursors.pop() || ""; afterPage(); } : null,
+        to < state.total ? () => { state.cursors.push(state.before); state.before = list[list.length - 1].request.id; afterPage(); } : null));
+  }
+
+  function afterPage() {
+    state.event = "";
+    syncURL();
+    skeleton($("ledger"), 8);
+    loadEvents().then(() => $("h-decisions").scrollIntoView({ block: "start" }));
   }
 
   async function loadEvents() {
     try {
-      state.events = await api(eventsPath()) || [];
+      const { body, headers } = await fetchJSON(eventsPath());
+      state.events = body || [];
+      state.total = +headers.get("X-Total-Count") || state.events.length;
+      state.offset = +headers.get("X-Offset") || 0;
       renderLedger();
       if (!state.event && state.events.length) state.event = state.events[0].request.id;
       renderWhy();
@@ -316,12 +399,12 @@
     return [
       el("h3", { class: "trace-head" }, title),
       el("div", { class: "table-wrap" }, el("table", {},
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "effect"), el("th", { scope: "col" }, "mode"),
-          el("th", { scope: "col" }, "source"), el("th", { scope: "col" }, "rule"))),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "effect"), el("th", { scope: "col", class: "opt" }, "mode"),
+          el("th", { scope: "col", class: "opt" }, "source"), el("th", { scope: "col" }, "rule"))),
         el("tbody", {}, ms.map((m) => el("tr", {},
           el("td", { class: "effect" }, m.action === "score" ? "+" + m.score : m.action),
-          el("td", { class: "nowrap" }, m.mode),
-          el("td", { class: "nowrap" }, m.source),
+          el("td", { class: "nowrap opt" }, m.mode),
+          el("td", { class: "nowrap opt" }, m.source),
           el("td", {}, clean(m.title || m.rule), m.title ? el("span", { class: "meta" }, " " + clean(m.rule)) : null)))))),
     ];
   }
@@ -332,9 +415,11 @@
       ["request", clean(r.method + " " + (r.scheme || "http") + "://" + r.host + uri(r) + "  " + r.proto)],
       ["time", stamp(r.time)],
       ["client", clean(r.client_ip)],
-      ["category", clean(c.category + (c.ua_family ? ", " + c.ua_family : "") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : " (unverified)") : ""))],
-      ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))],
     ];
+    if (c.country) facts.push(["country", country(c.country, true)]);
+    facts.push(
+      ["category", clean(c.category + (c.ua_family ? ", " + c.ua_family : "") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : " (unverified)") : ""))],
+      ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))]);
     if (r.tls && r.tls.present) {
       facts.push(["tls", clean("ja4 " + (r.tls.ja4 || "none") + ", alpn " + (r.tls.alpn || "none") + (r.tls.sni ? ", sni " + r.tls.sni : ""))]);
     }
@@ -350,7 +435,7 @@
     return el("div", { class: "well" },
       el("p", { class: "prompt" }, el("span", { class: "prompt__sign", "aria-hidden": "true" }, "$ "), "tempeh ctl why ", el("span", { class: "prompt__arg" }, clean(r.id))),
       el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
-      c.ua_tls_mismatch ? el("p", { class: "flag" }, "The user-agent claims a browser the TLS handshake does not match.") : null,
+      c.ua_tls_mismatch ? el("p", { class: "flag-note" }, "The user-agent claims a browser the TLS handshake does not match.") : null,
       verdict, shadow,
       matchTable("Matched rules", d.matches),
       matchTable("Matched after the response, added to the client's reputation", e.response_matches),
@@ -366,16 +451,19 @@
     ["blocked_clients", "Blocked clients", "ip"],
     ["blocked_paths", "Blocked paths", null],
     ["rules", "Rules that matched", "rule"],
+    ["countries", "Countries", "country"],
     ["clients", "Busiest clients", "ip"],
     ["paths", "Busiest paths", null],
     ["ja4", "JA4 fingerprints", null],
   ];
 
   function filterBy(kind, value) {
-    if (kind === "ip") { state.ip = value; state.rule = ""; }
-    if (kind === "rule") { state.rule = value; state.ip = ""; }
+    state.ip = kind === "ip" ? value : "";
+    state.rule = kind === "rule" ? value : "";
+    state.country = kind === "country" ? value : "";
     state.action = "all";
     state.event = "";
+    resetPaging();
     syncURL();
     renderTabs();
     renderScope();
@@ -383,20 +471,32 @@
     $("h-decisions").scrollIntoView({ block: "start" });
   }
 
+  function topLabel(dim, key) {
+    if (dim === "rules") return clean(state.rules.get(key) || key);
+    if (dim === "countries") return country(key, true);
+    return clean(key);
+  }
+
   function topList(dim, title, kind, rows) {
     const max = Math.max(1, ...rows.map((r) => r.count));
-    return el("div", { class: "top" },
-      el("h3", {}, title),
-      rows.length ? el("table", {}, el("tbody", {}, rows.map((r) => {
-        const label = dim === "rules" ? state.rules.get(r.key) || r.key : r.key;
+    let body;
+    if (rows.length) {
+      body = el("table", {}, el("tbody", {}, rows.map((r) => {
         const meter = el("span", { class: "meter", "aria-hidden": "true" });
         meter.style.transform = "scaleX(" + (r.count / max).toFixed(3) + ")";
+        const label = topLabel(dim, r.key);
         return el("tr", {},
           el("td", {}, kind
-            ? el("button", { type: "button", class: "link clip", title: clean(r.key), onclick: () => filterBy(kind, r.key) }, clean(label))
-            : el("span", { class: "clip", title: clean(r.key) }, clean(label)), meter),
+            ? el("button", { type: "button", class: "link clip", title: clean(r.key), onclick: () => filterBy(kind, r.key) }, label)
+            : el("span", { class: "clip", title: clean(r.key) }, label), meter),
           el("td", { class: "num" }, fmt(r.count)));
-      }))) : el("p", { class: "meta" }, "Nothing in this window."));
+      })));
+    } else if (dim === "countries") {
+      body = el("p", { class: "meta" }, "No countries yet. Set geoip.header (CF-IPCountry behind Cloudflare) or geoip.database in tempeh.yaml.");
+    } else {
+      body = el("p", { class: "meta" }, "Nothing in this window.");
+    }
+    return el("div", { class: "top" }, el("h3", {}, title), body);
   }
 
   function mix(title, rows, total, name) {
@@ -422,12 +522,12 @@
     $("top-window").textContent = "last " + state.window;
     const top = stats.top || {};
     const total = (stats.totals || {}).requests || 0;
-    const lists = TOPS.filter(([dim]) => dim !== "ja4" || (top.ja4 || []).length)
-      .map(([dim, title, kind]) => topList(dim, title, kind, top[dim] || []));
     if (!total) {
       empty($("tops"), "No requests in the last " + state.window + ".", "Top clients, paths and rules fill in as traffic arrives.");
       return;
     }
+    const lists = TOPS.filter(([dim]) => dim !== "ja4" || (top.ja4 || []).length)
+      .map(([dim, title, kind]) => topList(dim, title, kind, top[dim] || []));
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     full($("tops"), lists,
       mix("Clients by category", stats.categories || [], sum(stats.categories), (k) => k || "unknown"),
@@ -436,22 +536,32 @@
 
   // ---- bans and status -------------------------------------------------------
 
-  function renderBans(bans) {
+  function renderBans() {
+    const bans = state.bans;
     if (!bans.length) {
       empty($("bans"), "No active bans.", "tempeh ctl ban <ip|cidr|ja4> -ttl 1h -reason \"...\" adds one.");
       return;
     }
-    full($("bans"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "kind"), el("th", { scope: "col" }, "value"),
-        el("th", { scope: "col", class: "opt" }, "reason"), el("th", { scope: "col", class: "num" }, "hits"),
-        el("th", { scope: "col", class: "opt" }, "created"), el("th", { scope: "col" }, "expires"))),
-      el("tbody", {}, bans.map((b) => el("tr", {},
-        el("td", {}, b.kind),
-        el("td", {}, b.kind === "ja4" ? clean(b.value) : el("button", { type: "button", class: "link", onclick: () => filterBy("ip", b.value) }, clean(b.value))),
-        el("td", { class: "opt" }, clean(b.reason || "")),
-        el("td", { class: "num" }, fmt(b.hits)),
-        el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
-        el("td", { class: "nowrap" }, b.expires ? el("time", { datetime: b.expires, title: stamp(b.expires) }, relative(b.expires)) : "never")))))));
+    const pages = Math.ceil(bans.length / BAN_PAGE);
+    state.banPage = Math.min(state.banPage, pages - 1);
+    const start = state.banPage * BAN_PAGE;
+    const shown = bans.slice(start, start + BAN_PAGE);
+    const go = (n) => () => { state.banPage = n; renderBans(); };
+    full($("bans"),
+      el("div", { class: "table-wrap" }, el("table", {},
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "kind"), el("th", { scope: "col" }, "value"),
+          el("th", { scope: "col", class: "opt" }, "reason"), el("th", { scope: "col", class: "num" }, "hits"),
+          el("th", { scope: "col", class: "opt" }, "created"), el("th", { scope: "col" }, "expires"))),
+        el("tbody", {}, shown.map((b) => el("tr", {},
+          el("td", {}, b.kind),
+          el("td", {}, b.kind === "ip" ? el("button", { type: "button", class: "link", onclick: () => filterBy("ip", b.value) }, clean(b.value)) : clean(b.value)),
+          el("td", { class: "opt" }, clean(b.reason || "")),
+          el("td", { class: "num" }, fmt(b.hits)),
+          el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
+          el("td", { class: "nowrap" }, b.expires ? el("time", { datetime: b.expires, title: stamp(b.expires) }, relative(b.expires)) : "never")))))),
+      pages > 1 ? pager("Ban pages", start + 1, start + shown.length, bans.length,
+        state.banPage > 0 ? go(state.banPage - 1) : null,
+        state.banPage < pages - 1 ? go(state.banPage + 1) : null) : null);
   }
 
   function renderStatus(s) {
@@ -480,15 +590,18 @@
     if (rules.status === "fulfilled") state.rules = new Map((rules.value || []).map((r) => [r.id, r.title || r.id]));
     if (status.status === "fulfilled") renderStatus(status.value);
     if (stats.status === "fulfilled") {
-      state.stats = stats.value;
       renderTotals(stats.value);
       renderCharts(stats.value);
       renderTops(stats.value);
     } else {
       for (const id of ["totals", "charts", "tops"]) failed($(id), "api/stats", stats.reason);
     }
-    if (bans.status === "fulfilled") renderBans(bans.value || []);
-    else failed($("bans"), "api/bans", bans.reason);
+    if (bans.status === "fulfilled") {
+      state.bans = bans.value || [];
+      renderBans();
+    } else {
+      failed($("bans"), "api/bans", bans.reason);
+    }
     renderScope();
     await loadEvents();
     $("updated").textContent = "updated " + clock(Date.now());
@@ -543,6 +656,7 @@
       if (state.action === b.dataset.action) return;
       state.action = b.dataset.action;
       state.event = "";
+      resetPaging();
       syncURL();
       renderTabs();
       skeleton($("ledger"), 8);

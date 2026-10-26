@@ -25,6 +25,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/fingerprint"
+	"github.com/0x3e4/tempeh/internal/geo"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -60,6 +61,8 @@ type Server struct {
 	Blocklist *state.Blocklist
 	// Notifier sends alerts (optional; nil disables).
 	Notifier *notify.Notifier
+	// Geo looks up client.country when no trusted header set it (optional).
+	Geo      *geo.DB
 	Counters Counters
 	metrics  metrics
 
@@ -242,7 +245,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Stats.Add(stats.Observation{
 			Time: req.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
 			Category: req.Client.Category, Client: req.ClientIP, Path: engine.NormalizePath(req.Path),
-			JA4: req.TLS.JA4, Rules: rules, Status: req.Status,
+			JA4: req.TLS.JA4, Country: req.Client.Country, Rules: rules, Status: req.Status,
 		})
 	}
 }
@@ -390,6 +393,14 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 	if trustedPeer {
 		if ip := clientFromXFF(r.Header.Values("X-Forwarded-For"), s.cfg); ip.IsValid() {
 			req.ClientIP = ip.String()
+		}
+	}
+	if trustedPeer && s.cfg.GeoIP.Header != "" {
+		req.Client.Country = geo.Normalize(r.Header.Get(s.cfg.GeoIP.Header))
+	}
+	if req.Client.Country == "" && s.Geo != nil {
+		if ip, err := netip.ParseAddr(req.ClientIP); err == nil {
+			req.Client.Country = s.Geo.Country(ip)
 		}
 	}
 

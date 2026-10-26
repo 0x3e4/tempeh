@@ -62,6 +62,14 @@ type Config struct {
 	TrustedProxies []string `yaml:"trusted_proxies"`
 	JA4Header      string   `yaml:"ja4_header"`
 
+	// GeoIP sets client.country. Header (e.g. CF-IPCountry) is read only
+	// from trusted proxies; Database, a MaxMind-format country file, is
+	// used when the header is absent. Both are read at startup.
+	GeoIP struct {
+		Header   string `yaml:"header"`
+		Database string `yaml:"database"`
+	} `yaml:"geoip"`
+
 	// VerifyCrawlers checks search-engine claims with reverse DNS.
 	VerifyCrawlers bool `yaml:"verify_crawlers"`
 

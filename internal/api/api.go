@@ -295,15 +295,16 @@ func (a *API) removeBan(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// listEvents supports ?limit=, ?action= (allow|block|tarpit|shadow),
-// ?ip= and ?rule=.
+// listEvents supports ?limit=, ?action= (allow|block|tarpit|shadow), ?ip=,
+// ?rule= and ?country=, and pages with ?before=<request id>. X-Total-Count
+// and X-Offset report the matching events in memory and the page's position.
 func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > 1000 {
 		limit = 50
 	}
-	action, ip, rule := q.Get("action"), q.Get("ip"), q.Get("rule")
+	action, ip, rule, country := q.Get("action"), q.Get("ip"), q.Get("rule"), strings.ToUpper(q.Get("country"))
 	filter := func(e *events.Event) bool {
 		switch {
 		case action == "shadow":
@@ -319,9 +320,18 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 		if rule != "" && !matched(e, rule) {
 			return false
 		}
+		if country != "" && e.Request.Client.Country != country {
+			return false
+		}
 		return true
 	}
-	writeJSON(w, http.StatusOK, a.Edge.Events.Recent(limit, filter))
+	evs, offset, total := a.Edge.Events.Page(limit, q.Get("before"), filter)
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
+	w.Header().Set("X-Offset", strconv.Itoa(offset))
+	if evs == nil {
+		evs = []events.Event{}
+	}
+	writeJSON(w, http.StatusOK, evs)
 }
 
 func matched(e *events.Event, rule string) bool {

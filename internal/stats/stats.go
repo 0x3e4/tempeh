@@ -22,6 +22,7 @@ type Observation struct {
 	Client       string
 	Path         string
 	JA4          string
+	Country      string
 	Rules        []string // ids of matched rules (enforced and shadow)
 	Status       int
 }
@@ -34,9 +35,10 @@ const (
 	Paths          = "paths"
 	BlockedPaths   = "blocked_paths"
 	JA4            = "ja4"
+	Countries      = "countries"
 )
 
-var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4}
+var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries}
 
 // topK approximates the most frequent keys with the Space-Saving
 // algorithm: a fixed number of counters; a new key replaces the smallest
@@ -129,6 +131,7 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[Clients].add(o.Client)
 	b.top[Paths].add(path)
 	b.top[JA4].add(o.JA4)
+	b.top[Countries].add(o.Country)
 	if blocked {
 		b.top[BlockedClients].add(o.Client)
 		b.top[BlockedPaths].add(path)

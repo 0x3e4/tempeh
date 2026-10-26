@@ -216,6 +216,47 @@ func TestMetricsAuth(t *testing.T) {
 	}
 }
 
+func TestEventsPaging(t *testing.T) {
+	e := setup(t)
+	for range 5 {
+		e.browse("/")
+	}
+	page := func(query string) ([]events.Event, string, string) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", e.admin.URL+"/v1/events?"+query, nil)
+		req.Header.Set("Authorization", "Bearer reader")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var evs []events.Event
+		if err := json.NewDecoder(resp.Body).Decode(&evs); err != nil {
+			t.Fatal(err)
+		}
+		return evs, resp.Header.Get("X-Offset"), resp.Header.Get("X-Total-Count")
+	}
+	first, off, total := page("limit=2")
+	if len(first) != 2 || off != "0" || total != "5" {
+		t.Fatalf("first page: %d events, offset %s, total %s", len(first), off, total)
+	}
+	second, off, _ := page("limit=2&before=" + first[1].Request.ID)
+	if len(second) != 2 || off != "2" || second[0].Request.ID == first[1].Request.ID ||
+		!second[0].Request.Time.Before(first[1].Request.Time) && second[0].Request.Time != first[1].Request.Time {
+		t.Fatalf("second page: %d events, offset %s", len(second), off)
+	}
+	last, off, _ := page("limit=2&before=" + second[1].Request.ID)
+	if len(last) != 1 || off != "4" {
+		t.Fatalf("last page: %d events, offset %s", len(last), off)
+	}
+	if gone, _, _ := page("limit=2&before=nope"); len(gone) != 0 {
+		t.Errorf("unknown cursor: %d events", len(gone))
+	}
+	if none, _, total := page("country=DE"); len(none) != 0 || total != "0" {
+		t.Errorf("country filter: %d events, total %s", len(none), total)
+	}
+}
+
 func TestDashboard(t *testing.T) {
 	e := setup(t)
 	e.browse("/")

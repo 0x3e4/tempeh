@@ -26,6 +26,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/geo"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -116,6 +117,21 @@ func cmdRun(args []string) error {
 		log.Info("notifications via apprise", "url", redactURL(cfg.Notify.AppriseURL), "events", cfg.Notify.Events)
 	}
 	bans.OnChange = srv.Blocklist.Bump // bans are part of the kernel blocklist
+	if cfg.GeoIP.Database != "" {
+		db, err := geo.Open(cfg.GeoIP.Database)
+		if err != nil {
+			return fmt.Errorf("geoip.database: %w", err)
+		}
+		srv.Geo = db
+		if db.Loaded() {
+			log.Info("geoip database loaded", "path", db.Path(), "database", db.Info())
+		} else {
+			log.Warn("geoip database not found yet; `tempeh geoip sync` downloads it, and it is picked up within a minute", "path", db.Path())
+		}
+	}
+	if cfg.GeoIP.Header != "" && len(cfg.TrustedProxies) == 0 {
+		log.Warn("geoip.header is only read from trusted_proxies, and none are set", "header", cfg.GeoIP.Header)
+	}
 
 	token, err := loadToken(cfg.Admin.Token, cfg.Admin.TokenFile, 0o600, log)
 	if err != nil {
@@ -161,6 +177,7 @@ func cmdRun(args []string) error {
 			current.Store(fresh)
 			logDiagnostics(log, diag)
 			notifyDiagnostics(srv.Notifier, diag)
+			reloadGeo(srv.Geo, log)
 			return diag, nil
 		},
 	}
@@ -184,6 +201,9 @@ func cmdRun(args []string) error {
 
 	if cfg.WatchRules > 0 {
 		go watchRules(ctx, cfg.WatchRules, *cfgPath, current.Load, admin.Reload, log)
+	}
+	if srv.Geo != nil {
+		go watchGeo(ctx, srv.Geo, log)
 	}
 
 	if cfg.Admin.Listen != "" {
@@ -302,6 +322,36 @@ func loadToken(value, file string, perm os.FileMode, log *slog.Logger) (string, 
 // watchRules reloads when a policy, Sigma or config file changes. Polling
 // keeps it dependency-free and works on bind mounts and network
 // filesystems where inotify events are unreliable.
+// watchGeo loads a new GeoIP database file within a minute of it appearing
+// or changing (after `tempeh geoip sync`), without a restart.
+func watchGeo(ctx context.Context, db *geo.DB, log *slog.Logger) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			reloadGeo(db, log)
+		}
+	}
+}
+
+func reloadGeo(db *geo.DB, log *slog.Logger) {
+	if db == nil {
+		return
+	}
+	changed, err := db.Reload()
+	switch {
+	case os.IsNotExist(err):
+		// not downloaded yet; Open already said so
+	case err != nil:
+		log.Error("geoip database not reloaded, keeping the previous one", "path", db.Path(), "err", err)
+	case changed:
+		log.Info("geoip database loaded", "path", db.Path(), "database", db.Info())
+	}
+}
+
 func watchRules(ctx context.Context, every time.Duration, cfgPath string, cfg func() *config.Config,
 	reload func() (*config.Diagnostics, error), log *slog.Logger) {
 	last := config.Signature(cfg().WatchedFiles(cfgPath))

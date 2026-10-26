@@ -36,6 +36,7 @@ For every request tempeh decides whether to **allow**, **slow down (tarpit)** or
 - [How a decision is made](#how-a-decision-is-made)
 - [Policies (CEL)](#policies-cel)
 - [Sigma rules](#sigma-rules)
+- [Countries (GeoIP)](#countries-geoip)
 - [Kernel blocking](#kernel-blocking)
 - [Alerts (Apprise)](#alerts-apprise)
 - [Log shipping (syslog, GELF, Loki)](#log-shipping-syslog-gelf-loki)
@@ -531,7 +532,7 @@ rules:
 | Variable | Fields |
 |---|---|
 | `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names` |
-| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
+| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count` |
 | `resp` | `status` (response phase only, otherwise 0) |
 
@@ -649,6 +650,99 @@ polls the policy, Sigma and config files and reloads when one changes.
 works for every rule, CEL policies and SigmaHQ rules included, without
 editing files. `-mode default` removes the override. Overrides are kept in
 `state.rule_modes_file`, and `check` and `simulate` read the same file.
+
+---
+
+## Countries (GeoIP)
+
+tempeh can tag every request with the client's country, as an ISO 3166-1
+alpha-2 code in `client.country`. It is used in four places:
+
+- **Policies:** see the examples below.
+- **Events:** the `?country=` filter of the events API.
+- **Stats:** a `countries` top-N table, also on `/metrics` as
+  `tempeh_top_requests{dimension="countries"}`.
+- **[Dashboard](#built-in-dashboard):** flags, and a list of countries you
+  can filter by.
+
+There are two sources. Set either or both: when a trusted proxy sent the
+header, it wins, and the database covers the rest.
+
+### Behind Cloudflare or another CDN: the header
+
+```yaml
+trusted_proxies: ["172.30.0.10"]   # the proxy that passes the header on
+geoip:
+  header: CF-IPCountry             # CloudFront: CloudFront-Viewer-Country
+```
+
+- **Trusted proxies only.** The header is read only from `trusted_proxies`.
+  A client that talks to tempeh directly can't choose its country this way.
+- **Special values.** Cloudflare's `XX` (unknown) is ignored. `T1` (Tor) is
+  kept.
+- **Lock the origin to the CDN.** The value is only as trustworthy as that:
+  if anyone can reach your server directly, past the CDN, they can send the
+  header themselves.
+
+### Everyone else: a country database
+
+```yaml
+geoip:
+  database: /data/dbip-country-lite.mmdb
+```
+
+```sh
+docker compose exec tempeh tempeh geoip sync
+```
+
+`tempeh geoip sync`:
+
+- **Downloads** DB-IP's free *IP to Country Lite* database for the current
+  month, about 8 MB, IPv4 and IPv6. Early in a month, before the new file is
+  out, it falls back to the previous month's.
+- **Checks** that the download is a valid database, then replaces the file
+  in one step.
+
+The running instance picks it up within a minute, or at once on
+`tempeh ctl reload` or `SIGHUP`, without a restart. A broken file is
+rejected and the previous one stays in use. A file that doesn't exist yet
+only logs a warning, so you can set the path first and sync afterwards.
+
+DB-IP publishes a new file at the start of each month. A cron job on the
+host keeps it current:
+
+```cron
+# /etc/cron.d/tempeh-geoip
+0 4 3 * * root docker compose -f /opt/tempeh/compose.yml exec -T tempeh tempeh geoip sync
+```
+
+- **Other databases.** `-url` takes any `.mmdb` or `.mmdb.gz` URL, such as
+  a mirror. Country and city databases both work.
+- **MaxMind GeoLite2.** It needs a free account and a license key. Fetch it
+  with MaxMind's `geoipupdate` and point `geoip.database` at the file;
+  tempeh picks up updates the same way.
+- **Without Docker:**
+  `tempeh geoip sync -dest /var/lib/tempeh/dbip-country-lite.mmdb`.
+- **Attribution.** DB-IP's Lite data is CC BY 4.0. If you show it publicly,
+  credit "IP Geolocation by DB-IP".
+
+### Using countries in policies
+
+```yaml
+rules:
+  - id: unexpected-country-on-admin
+    title: Admin area from outside the usual countries
+    when: req.path_normalized.startsWith("/admin") && client.country != "" && !(client.country in ["DE", "AT", "CH"])
+    score: 40
+  - id: tor-exit
+    when: client.country == "T1"
+    score: 20
+```
+
+A country is a weak signal. VPNs, mobile carriers and anycast addresses land
+in surprising places: DB-IP puts 1.1.1.1 in Australia. Prefer `score` to an
+outright `block`, and leave `client.country == ""` alone, because a missing
+country is not evidence of anything.
 
 ---
 
@@ -858,13 +952,18 @@ extra container:
 
 - figures for the window (1 h, 6 h or 24 h);
 - traffic and blocks over time;
-- the latest decisions. Click one to see its trace, the same one
-  `tempeh ctl why` prints;
-- top clients, paths, rules and JA4 fingerprints, and clients by category;
+- the latest decisions, 25 per page with each client's country flag. Click
+  one to see its trace, the same one `tempeh ctl why` prints;
+- top clients, paths, rules, countries and JA4 fingerprints, and clients by
+  category;
 - response classes and active bans.
 
-Clicking a client or a rule filters the decisions. The page refreshes every
-15 seconds.
+Clicking a client, a rule or a country filters the decisions. The page
+refreshes every 15 seconds. A page further back stays where it is while new
+decisions arrive.
+
+Flags and the countries list need [`geoip`](#countries-geoip): Cloudflare's
+header, or a country database that `tempeh geoip sync` downloads.
 
 ```yaml
 # tempeh.yaml
@@ -975,7 +1074,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule |
 | `POST /v1/sigma/test` (YAML body) | admin | dry-run a rule against recent traffic |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
-| `GET /v1/events?action=&ip=&rule=&limit=` | read | recent decisions |
+| `GET /v1/events?action=&ip=&rule=&country=&limit=&before=` | read | recent decisions, newest first. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans |
@@ -991,9 +1090,10 @@ tempeh run       -config tempeh.yaml          start proxy + admin API
 tempeh check     -config tempeh.yaml          validate config, policies, Sigma
 tempeh simulate  -events data/events.jsonl [-policies new.yaml] [-sigma dir]
 tempeh sigma     sync | lint <paths>
+tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
-                 reload | sigma ls|test|add|rm | events [-action block|tarpit|shadow] [-ip] [-rule]
+                 reload (also the GeoIP database) | sigma ls|test|add|rm | events [-action block|tarpit|shadow] [-ip] [-rule]
                  why <request-id> | client <ip> | bans | ban <ip|cidr|ja4> [-ttl 1h] [-reason] | unban <id>
                  blocklist | unblock <ip|prefix>
 ```
@@ -1029,6 +1129,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, certificates, where allowed requests go |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
+| **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`verify_crawlers`** | reverse-DNS verification of crawler claims |
 | **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, automatic reload |
 | **`thresholds`, `tarpit`** | score thresholds (tarpit 50, block 80), tarpit delay and capacity |
@@ -1187,6 +1288,13 @@ is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
   [Evil Martians](https://github.com/evilmartians/mono), under the SIL Open
   Font License 1.1
   ([`internal/api/dashboard/fonts/OFL.txt`](internal/api/dashboard/fonts/OFL.txt)).
+- **Flags:** the dashboard's country flags are from
+  [country-flag-icons](https://github.com/catamphetamine/country-flag-icons)
+  (MIT, [`internal/api/dashboard/flags/LICENSE.txt`](internal/api/dashboard/flags/LICENSE.txt)).
+- **GeoIP:** country lookups use
+  [maxminddb-golang](https://github.com/oschwald/maxminddb-golang) (ISC). No
+  database ships with tempeh; DB-IP's Lite databases require attribution
+  (CC BY 4.0).
 
 ---
 

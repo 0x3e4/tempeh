@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="tempeh logo">
+  <title>tempeh</title>
+  <!-- a block of tempeh: beans held together, standing in the way -->
+  <rect x="10" y="22" width="100" height="76" rx="14" fill="#c99a5b"/>
+  <rect x="10" y="22" width="100" height="76" rx="14" fill="none" stroke="#8a6236" stroke-width="4"/>
+  <g fill="#e9cf9f" stroke="#a87a45" stroke-width="2">
+    <ellipse cx="32" cy="42" rx="9" ry="6.5" transform="rotate(-18 32 42)"/>
+    <ellipse cx="58" cy="38" rx="9" ry="6.5" transform="rotate(12 58 38)"/>
+    <ellipse cx="86" cy="44" rx="9" ry="6.5" transform="rotate(-8 86 44)"/>
+    <ellipse cx="44" cy="62" rx="9" ry="6.5" transform="rotate(20 44 62)"/>
+    <ellipse cx="72" cy="63" rx="9" ry="6.5" transform="rotate(-14 72 63)"/>
+    <ellipse cx="28" cy="80" rx="9" ry="6.5" transform="rotate(8 28 80)"/>
+    <ellipse cx="57" cy="83" rx="9" ry="6.5" transform="rotate(-22 57 83)"/>
+    <ellipse cx="88" cy="79" rx="9" ry="6.5" transform="rotate(16 88 79)"/>
+  </g>
+</svg>

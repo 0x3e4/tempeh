@@ -6,13 +6,31 @@
 <title>tempeh dashboard</title>
 <meta name="description" content="What tempeh decided, for whom and why: traffic, blocks, top clients and rules, and active bans.">
 <meta name="robots" content="noindex">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 </head>
 <body>
 <header class="bar">
   <div class="container bar__inner">
-    <h1 class="wordmark"><a href="./" aria-label="tempeh dashboard, reload">tempeh</a></h1>
+    <h1 class="wordmark">
+      <a href="./" aria-label="tempeh dashboard, reload">
+        <svg class="logo" viewBox="0 0 120 120" width="28" height="28" aria-hidden="true" focusable="false">
+          <rect class="logo__block" x="10" y="22" width="100" height="76" rx="14"/>
+          <g class="logo__beans">
+            <ellipse cx="32" cy="42" rx="9" ry="6.5" transform="rotate(-18 32 42)"/>
+            <ellipse cx="58" cy="38" rx="9" ry="6.5" transform="rotate(12 58 38)"/>
+            <ellipse cx="86" cy="44" rx="9" ry="6.5" transform="rotate(-8 86 44)"/>
+            <ellipse cx="44" cy="62" rx="9" ry="6.5" transform="rotate(20 44 62)"/>
+            <ellipse cx="72" cy="63" rx="9" ry="6.5" transform="rotate(-14 72 63)"/>
+            <ellipse cx="28" cy="80" rx="9" ry="6.5" transform="rotate(8 28 80)"/>
+            <ellipse cx="57" cy="83" rx="9" ry="6.5" transform="rotate(-22 57 83)"/>
+            <ellipse cx="88" cy="79" rx="9" ry="6.5" transform="rotate(16 88 79)"/>
+          </g>
+        </svg>
+        <span>tempeh</span>
+      </a>
+    </h1>
     <nav class="windows" aria-label="Time window">
       <a class="tab" href="?window=1h" data-window="1h">1h</a>
       <a class="tab" href="?window=6h" data-window="6h">6h</a>
