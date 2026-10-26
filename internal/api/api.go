@@ -21,6 +21,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
+	"github.com/0x3e4/tempeh/internal/stats"
 )
 
 // API serves the admin endpoints.
@@ -296,8 +297,9 @@ func (a *API) removeBan(w http.ResponseWriter, r *http.Request) {
 }
 
 // listEvents supports ?limit=, ?action= (allow|block|tarpit|shadow), ?ip=,
-// ?rule= and ?country=, and pages with ?before=<request id>. X-Total-Count
-// and X-Offset report the matching events in memory and the page's position.
+// ?rule=, ?country=, ?host= and ?q= (text search), and pages with
+// ?before=<request id>. X-Total-Count and X-Offset report the matching
+// events in memory and the page's position.
 func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -305,6 +307,11 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 		limit = 50
 	}
 	action, ip, rule, country := q.Get("action"), q.Get("ip"), q.Get("rule"), strings.ToUpper(q.Get("country"))
+	host := stats.Host(q.Get("host"))
+	search := strings.ToLower(q.Get("q"))
+	if len(search) > 200 {
+		search = search[:200]
+	}
 	filter := func(e *events.Event) bool {
 		switch {
 		case action == "shadow":
@@ -323,6 +330,12 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 		if country != "" && e.Request.Client.Country != country {
 			return false
 		}
+		if host != "" && stats.Host(e.Request.Host) != host {
+			return false
+		}
+		if search != "" && !contains(e, search) {
+			return false
+		}
 		return true
 	}
 	evs, offset, total := a.Edge.Events.Page(limit, q.Get("before"), filter)
@@ -332,6 +345,26 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 		evs = []events.Event{}
 	}
 	writeJSON(w, http.StatusOK, evs)
+}
+
+// contains reports whether the lowercase text occurs in what a person
+// would search a decision for: client, host, path and query, user agent,
+// reason, and the ids and titles of matched rules.
+func contains(e *events.Event, text string) bool {
+	r := &e.Request
+	for _, s := range []string{r.ClientIP, r.Host, r.Path, r.Query, r.Headers["user-agent"], e.Decision.Reason, r.Client.Country} {
+		if strings.Contains(strings.ToLower(s), text) {
+			return true
+		}
+	}
+	for _, ms := range [][]engine.Match{e.Decision.Matches, e.ResponseMatches} {
+		for _, m := range ms {
+			if strings.Contains(strings.ToLower(m.Rule), text) || strings.Contains(strings.ToLower(m.Title), text) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func matched(e *events.Event, rule string) bool {

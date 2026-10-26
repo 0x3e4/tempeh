@@ -150,6 +150,11 @@ type Config struct {
 		// /metrics (0: off). The values include client IP addresses.
 		PrometheusTop       int           `yaml:"prometheus_top"`
 		PrometheusTopWindow time.Duration `yaml:"prometheus_top_window"`
+		// Hosts with stats of their own (/v1/stats?host=): the listed ones,
+		// or without a list the first MaxHosts seen (0 disables). Read at
+		// startup.
+		Hosts    []string `yaml:"hosts"`
+		MaxHosts int      `yaml:"max_hosts"`
 	} `yaml:"stats"`
 
 	// Logging configures tempeh's own log on stderr and ships logs and
@@ -203,6 +208,7 @@ func Default() *Config {
 	c.Stats.Retention = 24 * time.Hour
 	c.Stats.TopK = 32
 	c.Stats.PrometheusTopWindow = 15 * time.Minute
+	c.Stats.MaxHosts = 16
 	return c
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/state"
+	"github.com/0x3e4/tempeh/internal/stats"
 )
 
 // ModeRequest is the body of PATCH /v1/rules/{id}. An empty mode removes
@@ -296,7 +297,20 @@ func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 	if top <= 0 || top > 100 {
 		top = 10
 	}
-	writeJSON(w, http.StatusOK, a.Edge.Stats.Query(window, step, top))
+	if host := q.Get("host"); host != "" {
+		rep, ok := a.Edge.Stats.QueryHost(host, window, step, top)
+		if !ok {
+			writeErr(w, http.StatusNotFound, "no stats for this host: hosts get their own stats when listed in stats.hosts, "+
+				"or as one of the first stats.max_hosts hosts seen")
+			return
+		}
+		rep.Host = stats.Host(host)
+		writeJSON(w, http.StatusOK, rep)
+		return
+	}
+	rep := a.Edge.Stats.Query(window, step, top)
+	rep.Hosts = a.Edge.Stats.TrackedHosts()
+	writeJSON(w, http.StatusOK, rep)
 }
 
 // parseDuration accepts Go durations ("90m"), plain seconds ("3600", as

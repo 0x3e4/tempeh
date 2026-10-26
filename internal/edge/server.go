@@ -233,20 +233,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.metrics.decision(string(d.Action), req.Client.Category)
 	s.metrics.status(req.Status)
 	if s.Stats != nil {
-		rules := make([]string, 0, len(d.Matches)+len(ev.ResponseMatches))
-		for _, m := range d.Matches {
-			if m.Source != "state" {
-				rules = append(rules, m.Rule)
-			}
-		}
-		for _, m := range ev.ResponseMatches {
+		s.Stats.Add(Observation(&ev))
+	}
+}
+
+// Observation is what an event contributes to the stats, for live requests
+// and for events restored from the log after a restart.
+func Observation(ev *events.Event) stats.Observation {
+	r, d := &ev.Request, &ev.Decision
+	rules := make([]string, 0, len(d.Matches)+len(ev.ResponseMatches))
+	for _, m := range d.Matches {
+		if m.Source != "state" {
 			rules = append(rules, m.Rule)
 		}
-		s.Stats.Add(stats.Observation{
-			Time: req.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
-			Category: req.Client.Category, Client: req.ClientIP, Path: engine.NormalizePath(req.Path),
-			JA4: req.TLS.JA4, Country: req.Client.Country, Rules: rules, Status: req.Status,
-		})
+	}
+	for _, m := range ev.ResponseMatches {
+		rules = append(rules, m.Rule)
+	}
+	return stats.Observation{
+		Time: r.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
+		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
+		JA4: r.TLS.JA4, Country: r.Client.Country, Host: stats.Host(r.Host), Rules: rules, Status: r.Status,
 	}
 }
 

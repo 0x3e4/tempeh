@@ -7,7 +7,10 @@
 package stats
 
 import (
+	"net"
+	"net/netip"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,6 +26,7 @@ type Observation struct {
 	Path         string
 	JA4          string
 	Country      string
+	Host         string   // as returned by Host
 	Rules        []string // ids of matched rules (enforced and shadow)
 	Status       int
 }
@@ -36,9 +40,34 @@ const (
 	BlockedPaths   = "blocked_paths"
 	JA4            = "ja4"
 	Countries      = "countries"
+	Hosts          = "hosts"
 )
 
-var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries}
+var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts}
+
+// Host normalizes a Host header for stats and filters: lowercase, without
+// the port and a trailing dot. Anything that is not a plausible host name
+// or IP address becomes "", so junk headers never get stats of their own.
+func Host(h string) string {
+	h = strings.ToLower(h)
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	h = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(h, "["), "]"), ".")
+	if h == "" || len(h) > 253 {
+		return ""
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
+		return h
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+			return ""
+		}
+	}
+	return h
+}
 
 // topK approximates the most frequent keys with the Space-Saving
 // algorithm: a fixed number of counters; a new key replaces the smallest
@@ -80,12 +109,100 @@ type bucket struct {
 	top        map[string]*topK
 }
 
-// Aggregator holds one bucket per minute for the retention period.
+// Aggregator holds one bucket per minute for the retention period, and
+// optionally the same per host (see TrackHosts).
 type Aggregator struct {
 	mu      sync.Mutex
 	buckets []bucket
 	k       int
 	now     func() time.Time
+
+	hostsMu  sync.Mutex
+	hosts    map[string]*hostSlot
+	pinned   bool // only the configured hosts have slots
+	maxHosts int
+}
+
+// hostSlot is a host with aggregates of its own.
+type hostSlot struct {
+	agg  *Aggregator
+	last int64 // minute of the last observation
+}
+
+// hostTopK keeps per-host top-N tables smaller than the global ones: their
+// memory is multiplied by the number of hosts.
+const hostTopK = 10
+
+// TrackHosts gives hosts aggregates of their own: the listed ones, or
+// without a list the first limit hosts seen. Host headers come from clients,
+// so the number of slots is bounded; a slot is freed once its host has had
+// no traffic for the whole retention period.
+func (a *Aggregator) TrackHosts(hosts []string, limit int) {
+	a.hostsMu.Lock()
+	defer a.hostsMu.Unlock()
+	a.hosts, a.pinned, a.maxHosts = map[string]*hostSlot{}, len(hosts) > 0, limit
+	for _, h := range hosts {
+		if h = Host(h); h != "" {
+			a.hosts[h] = a.newSlot()
+		}
+	}
+}
+
+func (a *Aggregator) newSlot() *hostSlot {
+	return &hostSlot{agg: &Aggregator{buckets: make([]bucket, len(a.buckets)), k: min(a.k, hostTopK), now: a.now}}
+}
+
+// slot returns the aggregates for host, claiming a free slot if allowed.
+func (a *Aggregator) slot(host string, minute int64) *hostSlot {
+	a.hostsMu.Lock()
+	defer a.hostsMu.Unlock()
+	if a.hosts == nil || host == "" {
+		return nil
+	}
+	s := a.hosts[host]
+	if s == nil {
+		if a.pinned || (len(a.hosts) >= a.maxHosts && !a.evictIdle(minute)) {
+			return nil
+		}
+		s = a.newSlot()
+		a.hosts[host] = s
+	}
+	s.last = max(s.last, minute)
+	return s
+}
+
+func (a *Aggregator) evictIdle(minute int64) bool {
+	for h, s := range a.hosts {
+		if minute-s.last >= int64(len(a.buckets)) {
+			delete(a.hosts, h)
+			return true
+		}
+	}
+	return false
+}
+
+// TrackedHosts lists the hosts with aggregates of their own.
+func (a *Aggregator) TrackedHosts() []string {
+	a.hostsMu.Lock()
+	defer a.hostsMu.Unlock()
+	out := make([]string, 0, len(a.hosts))
+	for h := range a.hosts {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// QueryHost is Query for one host. ok is false when the host has no
+// aggregates of its own.
+func (a *Aggregator) QueryHost(host string, window, step time.Duration, n int) (rep Report, ok bool) {
+	a.hostsMu.Lock()
+	s := a.hosts[Host(host)]
+	a.hostsMu.Unlock()
+	if s == nil {
+		return Report{}, false
+	}
+	return s.agg.Query(window, step, n), true
 }
 
 // New keeps retention worth of minute buckets, each tracking up to k keys
@@ -105,6 +222,9 @@ func (a *Aggregator) Add(o Observation) {
 		path = path[:maxPathLen]
 	}
 	blocked := o.Action == "block"
+	if s := a.slot(o.Host, minute); s != nil {
+		s.agg.Add(o)
+	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -132,6 +252,7 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[Paths].add(path)
 	b.top[JA4].add(o.JA4)
 	b.top[Countries].add(o.Country)
+	b.top[Hosts].add(o.Host)
 	if blocked {
 		b.top[BlockedClients].add(o.Client)
 		b.top[BlockedPaths].add(path)
@@ -181,6 +302,10 @@ type Report struct {
 	Statuses   []KV              `json:"statuses"`
 	Series     []Point           `json:"series"`
 	Top        map[string][]KV   `json:"top"`
+	// Host is set on a per-host report; Hosts lists the hosts that have
+	// one (on the overall report).
+	Host  string   `json:"host,omitempty"`
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // Query aggregates the last window, with series points every step and n

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tempeh dashboard</title>
+<title>Tempeh dashboard</title>
 <meta name="description" content="What tempeh decided, for whom and why: traffic, blocks, top clients and rules, and active bans.">
 <meta name="robots" content="noindex">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
@@ -13,9 +13,9 @@
 <body>
 <header class="bar">
   <div class="container bar__inner">
-    <h1 class="wordmark">
-      <a href="./" aria-label="tempeh dashboard, reload">
-        <svg class="logo" viewBox="0 0 120 120" width="28" height="28" aria-hidden="true" focusable="false">
+    <h1 class="brand">
+      <a href="./" aria-label="Tempeh dashboard, reload">
+        <svg class="logo" viewBox="0 0 120 120" width="40" height="40" aria-hidden="true" focusable="false">
           <rect class="logo__block" x="10" y="22" width="100" height="76" rx="14"/>
           <g class="logo__beans">
             <ellipse cx="32" cy="42" rx="9" ry="6.5" transform="rotate(-18 32 42)"/>
@@ -28,7 +28,10 @@
             <ellipse cx="88" cy="79" rx="9" ry="6.5" transform="rotate(16 88 79)"/>
           </g>
         </svg>
-        <span>tempeh</span>
+        <span class="brand__text">
+          <span class="brand__name">Tempeh</span>
+          <span class="brand__tag">Identity-aware request firewall</span>
+        </span>
       </a>
     </h1>
     <nav class="windows" aria-label="Time window">
@@ -36,6 +39,10 @@
       <a class="tab" href="?window=6h" data-window="6h">6h</a>
       <a class="tab" href="?window=24h" data-window="24h">24h</a>
     </nav>
+    <div class="host-pick" id="host-pick" hidden>
+      <label for="host" class="visually-hidden">Show one host</label>
+      <select id="host" class="select"></select>
+    </div>
     <div class="bar__status">
       <p class="meta" id="uptime"></p>
       <p class="meta" id="updated" role="status" aria-live="polite"></p>
@@ -70,7 +77,13 @@
           <button type="button" class="tab" data-action="all">all</button>
         </div>
       </div>
-      <div class="scope" id="scope" hidden></div>
+      <div class="toolbar">
+        <div class="search">
+          <label for="q" class="search__label">search</label>
+          <input id="q" class="input" type="search" name="q" autocomplete="off" spellcheck="false" placeholder="203.0.113.7, /wp-login.php, sqlmap">
+        </div>
+        <div class="scope" id="scope" hidden></div>
+      </div>
       <div class="region" id="ledger"></div>
     </div>
     <aside class="why" aria-labelledby="h-why">

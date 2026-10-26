@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -63,6 +64,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	srv.Stats = stats.New(time.Hour, 16)
+	srv.Stats.TrackHosts(nil, 4)
 	srv.Blocklist = state.NewBlocklist(100)
 	bans.OnChange = srv.Blocklist.Bump
 	a := &API{Edge: srv, Token: "admin", ReadToken: "reader", Modes: modes, Started: time.Now(),
@@ -464,5 +466,40 @@ func TestAuditLog(t *testing.T) {
 	}
 	if del["action"] != "DELETE /v1/bans/{id}" || del["status"] != 404.0 || del["ban_id"] != "nope" || del["level"] != "WARN" {
 		t.Errorf("unban record: %v", del)
+	}
+}
+
+func TestHostFilter(t *testing.T) {
+	e := setup(t)
+	for range 3 {
+		e.browse("/")
+	}
+	var all stats.Report
+	if code := e.call("GET", "/v1/stats", "reader", nil, &all); code != 200 || len(all.Hosts) != 1 || all.Hosts[0] != "127.0.0.1" {
+		t.Fatalf("overall: %d hosts %v", code, all.Hosts)
+	}
+	var one stats.Report
+	if code := e.call("GET", "/v1/stats?host=127.0.0.1", "reader", nil, &one); code != 200 || one.Host != "127.0.0.1" || one.Totals["requests"] != 3 {
+		t.Fatalf("host: %d %q %v", code, one.Host, one.Totals)
+	}
+	if code := e.call("GET", "/v1/stats?host=other.example", "reader", nil, nil); code != 404 {
+		t.Errorf("untracked host: %d", code)
+	}
+	var evs []events.Event
+	e.call("GET", "/v1/events?host=127.0.0.1", "reader", nil, &evs)
+	if len(evs) != 3 {
+		t.Errorf("events for the host: %d", len(evs))
+	}
+	e.call("GET", "/v1/events?host=other.example", "reader", nil, &evs)
+	if len(evs) != 0 {
+		t.Errorf("events for another host: %d", len(evs))
+	}
+
+	// Text search covers the user agent, path and client, case-insensitively.
+	for q, want := range map[string]int{"CHROME": 3, "127.0.0": 3, "%2Fadmin": 0, "nothing-like-this": 0} {
+		e.call("GET", "/v1/events?q="+url.QueryEscape(q), "reader", nil, &evs)
+		if len(evs) != want {
+			t.Errorf("q=%q: %d events, want %d", q, len(evs), want)
+		}
 	}
 }

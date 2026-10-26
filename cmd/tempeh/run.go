@@ -110,6 +110,20 @@ func cmdRun(args []string) error {
 	}
 	if cfg.Stats.Retention > 0 {
 		srv.Stats = stats.New(cfg.Stats.Retention, cfg.Stats.TopK)
+		srv.Stats.TrackHosts(cfg.Stats.Hosts, cfg.Stats.MaxHosts)
+	}
+	// Decisions and stats live in memory; bring back the last retention
+	// period from the event log so a restart or an image update keeps them.
+	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour))
+	restored, err := evlog.Restore(since, func(ev *events.Event) {
+		if srv.Stats != nil {
+			srv.Stats.Add(edge.Observation(ev))
+		}
+	})
+	if err != nil {
+		log.Warn("event log only partly restored", "events", restored, "err", err)
+	} else if restored > 0 {
+		log.Info("restored decisions and stats from the event log", "events", restored, "since", since.UTC().Format(time.RFC3339))
 	}
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
 	srv.Notifier = notify.New(cfg.Notify, log)

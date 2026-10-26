@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
 )
@@ -177,13 +178,7 @@ func (l *Log) Record(ev Event) {
 		l.Tap(&ev)
 	}
 
-	l.mu.Lock()
-	l.ring[l.next] = ev
-	l.next = (l.next + 1) % len(l.ring)
-	if l.next == 0 {
-		l.full = true
-	}
-	l.mu.Unlock()
+	l.keep(ev)
 
 	if l.queue == nil {
 		return
@@ -334,6 +329,56 @@ func (l *Log) Get(id string) (Event, bool) {
 		return Event{}, false
 	}
 	return evs[0], true
+}
+
+// keep puts an event into the ring buffer.
+func (l *Log) keep(ev Event) {
+	l.mu.Lock()
+	l.ring[l.next] = ev
+	l.next = (l.next + 1) % len(l.ring)
+	if l.next == 0 {
+		l.full = true
+	}
+	l.mu.Unlock()
+}
+
+// Restore refills the ring buffer after a restart from the event log file
+// and its rotated predecessor, oldest first, keeping events from since on.
+// fn sees each restored event, to rebuild stats. Lines that do not parse,
+// such as one cut off by a crash, are skipped.
+func (l *Log) Restore(since time.Time, fn func(*Event)) (int, error) {
+	if l.opt.Path == "" || l.opt.Path == "-" {
+		return 0, nil
+	}
+	n := 0
+	for _, path := range []string{l.opt.Path + ".1", l.opt.Path} {
+		f, err := os.Open(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return n, err
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 1<<20), 16<<20)
+		for sc.Scan() {
+			var ev Event
+			if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Request.Time.Before(since) {
+				continue
+			}
+			l.keep(ev)
+			if fn != nil {
+				fn(&ev)
+			}
+			n++
+		}
+		err = sc.Err()
+		f.Close()
+		if err != nil {
+			return n, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return n, nil
 }
 
 // ReadFile streams events from a JSONL file.

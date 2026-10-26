@@ -2,6 +2,7 @@ package stats
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -61,5 +62,70 @@ func TestTopKBounded(t *testing.T) {
 	rep := a.Query(time.Minute, time.Minute, 3)
 	if rep.Top[BlockedClients][0].Key != "192.0.2.66" {
 		t.Errorf("frequent client lost: %+v", rep.Top[BlockedClients])
+	}
+}
+
+func TestHost(t *testing.T) {
+	for in, want := range map[string]string{
+		"Example.COM": "example.com", "example.com:8443": "example.com", "example.com.": "example.com",
+		"[2001:db8::1]:443": "2001:db8::1", "198.51.100.7": "198.51.100.7", "": "", "bad host": "",
+		"<script>": "", "a/b": "", strings.Repeat("a", 254): "",
+	} {
+		if got := Host(in); got != want {
+			t.Errorf("Host(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestHosts(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	obs := func(host, action string) Observation {
+		return Observation{Time: now, Action: action, ShadowAction: action, Host: host, Client: "198.51.100.1", Path: "/"}
+	}
+
+	a := New(time.Hour, 8)
+	a.now = func() time.Time { return now }
+	a.TrackHosts(nil, 2)
+	a.Add(obs("app.example", "allow"))
+	a.Add(obs("app.example", "block"))
+	a.Add(obs("shop.example", "allow"))
+	a.Add(obs("third.example", "allow")) // no slot left: only in the overall stats
+	if got := a.TrackedHosts(); len(got) != 2 || got[0] != "app.example" || got[1] != "shop.example" {
+		t.Fatalf("tracked %v", got)
+	}
+	rep, ok := a.QueryHost("APP.example:443", time.Hour, time.Minute, 5)
+	if !ok || rep.Totals["requests"] != 2 || rep.Totals["block"] != 1 {
+		t.Fatalf("app: %v %v", ok, rep.Totals)
+	}
+	if _, ok := a.QueryHost("third.example", time.Hour, time.Minute, 5); ok {
+		t.Error("third host got a slot")
+	}
+	if all := a.Query(time.Hour, time.Minute, 5); all.Totals["requests"] != 4 || len(all.Top[Hosts]) != 3 {
+		t.Errorf("overall: %v %v", all.Totals, all.Top[Hosts])
+	}
+
+	// A slot idle for the whole retention period goes to a new host.
+	later := now.Add(2 * time.Hour)
+	a.now = func() time.Time { return later }
+	a.Add(Observation{Time: later, Action: "allow", Host: "third.example"})
+	if _, ok := a.QueryHost("third.example", time.Hour, time.Minute, 5); !ok {
+		t.Error("idle slot not reused")
+	}
+
+	// Pinned hosts: only those, however many others show up.
+	p := New(time.Hour, 8)
+	p.now = func() time.Time { return now }
+	p.TrackHosts([]string{"App.Example"}, 16)
+	p.Add(obs("other.example", "allow"))
+	p.Add(obs("app.example", "allow"))
+	if got := p.TrackedHosts(); len(got) != 1 || got[0] != "app.example" {
+		t.Errorf("pinned: %v", got)
+	}
+
+	// Without TrackHosts nothing is tracked per host.
+	n := New(time.Hour, 8)
+	n.Add(obs("app.example", "allow"))
+	if len(n.TrackedHosts()) != 0 {
+		t.Error("untracked aggregator has hosts")
 	}
 }

@@ -958,12 +958,37 @@ extra container:
   category;
 - response classes and active bans.
 
-Clicking a client, a rule or a country filters the decisions. The page
-refreshes every 15 seconds. A page further back stays where it is while new
+Clicking a client, a rule or a country filters the decisions, on the top lists
+as well as in a decision's trace. The search field finds decisions by client,
+host, path, user agent, reason or rule, across everything in memory and not
+just the page shown. The page refreshes every 15 seconds. A page further back stays where it is while new
 decisions arrive.
 
 Flags and the countries list need [`geoip`](#countries-geoip): Cloudflare's
 header, or a country database that `tempeh geoip sync` downloads.
+
+**One app at a time.** When tempeh protects several sites, the host picker
+in the top bar switches the whole page to one of them: figures, charts,
+decisions and top lists. The "Hosts" list on the overview does the same.
+
+- **Which hosts get their own stats:** the first `stats.max_hosts` (16)
+  seen. A slot is freed after a retention period without traffic.
+- **Pinning:** `stats.hosts` pins the list instead. Do that when tempeh is
+  the first hop: the `Host` header comes from clients, and a scanner sending
+  made-up names would otherwise take the free slots. Behind a reverse proxy
+  that only forwards its own `server_name`s, the automatic slots are enough.
+
+```yaml
+stats:
+  hosts: [app.example.com, shop.example.com]   # optional; default: the first 16 seen
+```
+
+**After a restart or an image update** tempeh replays `events.jsonl` (and
+the rotated `events.jsonl.1`) from the `/data` volume. Decisions, charts and
+top lists come back for the last `stats.retention` (24 h). This needs the
+volume to be kept: `docker compose down -v` deletes it. With
+`events.sample_allowed` below 1, the restored counts of clean allowed
+requests are low by that factor.
 
 ```yaml
 # tempeh.yaml
@@ -1066,7 +1091,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /healthz` | none | health |
 | `GET /metrics` | none, or read with `admin.metrics_auth` | Prometheus |
 | `GET /v1/status` | read | counters, loaded rules |
-| `GET /v1/stats` | read | aggregates and top-N tables |
+| `GET /v1/stats?window=&step=&top=&host=` | read | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
 | `GET /v1/rules?source=` | read | rules with hit counters |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | admin | change a rule's mode (persisted) |
 | `POST /v1/reload` | admin | reload rules from disk |
@@ -1074,7 +1099,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule |
 | `POST /v1/sigma/test` (YAML body) | admin | dry-run a rule against recent traffic |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
-| `GET /v1/events?action=&ip=&rule=&country=&limit=&before=` | read | recent decisions, newest first. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events?action=&ip=&rule=&country=&host=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches client, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans |
@@ -1139,7 +1164,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
 | **`notify`** | apprise-api URL or key, events, batching, attack threshold |
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
-| **`stats`** | retention, top-N size, which top-N tables go to Prometheus |
+| **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |
 | **`dashboard`** | listener for the built-in read-only web dashboard (off by default) |
 | **`fail_open`** | let requests through on internal errors (default `true`) |
 

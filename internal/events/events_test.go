@@ -2,8 +2,11 @@ package events
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
 )
@@ -68,5 +71,36 @@ func TestTapSeesRedactedEvent(t *testing.T) {
 	if got.Request.Query != "token=[redacted]" || got.Request.Headers["authorization"] != "[redacted]" ||
 		got.Request.Headers["cookie"] != "sid=*" {
 		t.Errorf("tap saw unredacted data: %+v", got.Request)
+	}
+}
+
+func TestRestore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	now := time.Now().UTC()
+	line := func(id string, age time.Duration) string {
+		b, _ := json.Marshal(Event{Request: engine.Request{ID: id, Time: now.Add(-age)}})
+		return string(b) + "\n"
+	}
+	// The rotated file holds the older events; a crash cut the last line short.
+	os.WriteFile(path+".1", []byte(line("old", 48*time.Hour)+line("a", 3*time.Hour)), 0o640)
+	os.WriteFile(path, []byte(line("b", 2*time.Hour)+"not json\n"+line("c", time.Hour)+`{"request":{"id":"cut`), 0o640)
+
+	l, err := Open(Options{Path: path, Ring: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var seen []string
+	n, err := l.Restore(now.Add(-24*time.Hour), func(e *Event) { seen = append(seen, e.Request.ID) })
+	if err != nil || n != 3 || strings.Join(seen, ",") != "a,b,c" {
+		t.Fatalf("restored %d %v: %v", n, seen, err)
+	}
+	// The ring keeps the newest, newest first; nothing is written back.
+	if got := l.Recent(10, nil); len(got) != 2 || got[0].Request.ID != "c" || got[1].Request.ID != "b" {
+		t.Errorf("ring %v", got)
+	}
+
+	if n, err := (&Log{}).Restore(now, nil); n != 0 || err != nil {
+		t.Errorf("no file: %d %v", n, err)
 	}
 }

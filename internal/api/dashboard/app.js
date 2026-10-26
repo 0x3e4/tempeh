@@ -19,6 +19,8 @@
     ip: q.get("ip") || "",
     rule: q.get("rule") || "",
     country: /^[A-Z0-9]{2}$/.test(q.get("country") || "") ? q.get("country") : "",
+    host: q.get("host") || "", // one host: stats, charts and decisions for it only
+    q: (q.get("q") || "").slice(0, 200), // text search over decisions
     event: q.get("event") || "",
     before: q.get("before") || "", // cursor: the page starts after this request id
     cursors: [], // the cursors of the newer pages, to go back
@@ -137,10 +139,12 @@
   function syncURL() {
     const p = new URLSearchParams();
     if (state.window !== "1h") p.set("window", state.window);
+    if (state.host) p.set("host", state.host);
     if (state.action !== "block") p.set("action", state.action);
     if (state.ip) p.set("ip", state.ip);
     if (state.rule) p.set("rule", state.rule);
     if (state.country) p.set("country", state.country);
+    if (state.q) p.set("q", state.q);
     if (state.before) p.set("before", state.before);
     if (state.event) p.set("event", state.event);
     const s = p.toString();
@@ -189,7 +193,7 @@
     const req = t.requests || 0;
     const cell = (value, note) => el("div", {}, el("p", { class: "figure num" }, value), el("p", { class: "figure__note" }, note));
     full($("totals"),
-      cell(fmt(req), "# requests in the last " + state.window),
+      cell(fmt(req), "# requests" + (state.host ? " to " + state.host : "") + " in the last " + state.window),
       cell(fmt(t.block), "# blocked, " + pct(t.block, req)),
       cell(fmt(t.tarpit), "# tarpitted, " + pct(t.tarpit, req)),
       cell(fmt(t.shadow_block), "# shadow rules would have blocked"));
@@ -273,7 +277,7 @@
     all: ["No decisions recorded yet.", "Every request tempeh handles shows up here, newest first."],
   };
 
-  const filtered = () => state.ip || state.rule || state.country;
+  const filtered = () => state.ip || state.rule || state.country || state.q;
 
   function eventsPath() {
     const p = new URLSearchParams({ limit: String(PAGE) });
@@ -281,6 +285,8 @@
     if (state.ip) p.set("ip", state.ip);
     if (state.rule) p.set("rule", state.rule);
     if (state.country) p.set("country", state.country);
+    if (state.host) p.set("host", state.host);
+    if (state.q) p.set("q", state.q);
     if (state.before) p.set("before", state.before);
     return "api/events?" + p;
   }
@@ -314,7 +320,7 @@
         return;
       }
       const [title, hint] = ACTION_EMPTY[state.action];
-      empty($("ledger"), filtered() ? "No matching decisions." : title,
+      empty($("ledger"), state.q ? "No decisions match “" + clean(state.q) + "”." : filtered() ? "No matching decisions." : title,
         filtered() ? "The filter only searches the decisions still in memory." : hint);
       return;
     }
@@ -328,7 +334,7 @@
         el("td", {}, el("span", { class: "client" }, flag((r.client || {}).country),
           el("span", { class: "clip clip--client", title: clean(r.client_ip) }, clean(r.client_ip)))),
         el("td", { class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
-          onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + uri(r)))),
+          onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + (state.host ? "" : r.host) + uri(r)))),
         el("td", { class: "opt opt--wide" }, el("span", { class: "clip clip--short", title: clean(d.reason) }, clean(d.reason))));
     });
     const from = state.offset + 1, to = state.offset + list.length;
@@ -405,7 +411,8 @@
           el("td", { class: "effect" }, m.action === "score" ? "+" + m.score : m.action),
           el("td", { class: "nowrap opt" }, m.mode),
           el("td", { class: "nowrap opt" }, m.source),
-          el("td", {}, clean(m.title || m.rule), m.title ? el("span", { class: "meta" }, " " + clean(m.rule)) : null)))))),
+          el("td", { class: "rule-cell" }, el("button", { type: "button", class: "link clip", title: clean(m.title || m.rule), onclick: () => filterBy("rule", m.rule) }, clean(m.title || m.rule)),
+            m.title ? el("span", { class: "meta clip" }, clean(m.rule)) : null)))))),
     ];
   }
 
@@ -414,9 +421,11 @@
     const facts = [
       ["request", clean(r.method + " " + (r.scheme || "http") + "://" + r.host + uri(r) + "  " + r.proto)],
       ["time", stamp(r.time)],
-      ["client", clean(r.client_ip)],
+      ["client", el("button", { type: "button", class: "link", title: "Show this client's decisions", onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip))],
     ];
-    if (c.country) facts.push(["country", country(c.country, true)]);
+    if (c.country) {
+      facts.push(["country", el("button", { type: "button", class: "link", title: "Show decisions from this country", onclick: () => filterBy("country", c.country) }, country(c.country, true))]);
+    }
     facts.push(
       ["category", clean(c.category + (c.ua_family ? ", " + c.ua_family : "") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : " (unverified)") : ""))],
       ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))]);
@@ -433,7 +442,9 @@
       : null;
 
     return el("div", { class: "well" },
-      el("p", { class: "prompt" }, el("span", { class: "prompt__sign", "aria-hidden": "true" }, "$ "), "tempeh ctl why ", el("span", { class: "prompt__arg" }, clean(r.id))),
+      el("div", { class: "prompt" },
+        el("p", {}, el("span", { class: "prompt__sign", "aria-hidden": "true" }, "$ "), "tempeh ctl why ", el("span", { class: "prompt__arg" }, clean(r.id))),
+        copyButton(r.id)),
       el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       c.ua_tls_mismatch ? el("p", { class: "flag-note" }, "The user-agent claims a browser the TLS handshake does not match.") : null,
       verdict, shadow,
@@ -445,6 +456,22 @@
         el("dt", {}, "handled in"), el("dd", {}, (e.duration_ms || 0).toFixed(2) + " ms")));
   }
 
+  // Copies a value; the label says what happened for a moment.
+  function copyButton(value) {
+    if (!navigator.clipboard) return null;
+    const b = el("button", { type: "button", class: "link", "aria-live": "polite" }, "copy");
+    b.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(value);
+        b.textContent = "copied";
+      } catch {
+        b.textContent = "copy failed";
+      }
+      setTimeout(() => { b.textContent = "copy"; }, 1400);
+    });
+    return b;
+  }
+
   // ---- tops ------------------------------------------------------------------
 
   const TOPS = [
@@ -452,15 +479,22 @@
     ["blocked_paths", "Blocked paths", null],
     ["rules", "Rules that matched", "rule"],
     ["countries", "Countries", "country"],
+    ["hosts", "Hosts", "host"],
     ["clients", "Busiest clients", "ip"],
     ["paths", "Busiest paths", null],
     ["ja4", "JA4 fingerprints", null],
   ];
 
   function filterBy(kind, value) {
+    if (kind === "host") {
+      pickHost(value);
+      return;
+    }
     state.ip = kind === "ip" ? value : "";
     state.rule = kind === "rule" ? value : "";
     state.country = kind === "country" ? value : "";
+    state.q = "";
+    $("q").value = "";
     state.action = "all";
     state.event = "";
     resetPaging();
@@ -526,12 +560,36 @@
       empty($("tops"), "No requests in the last " + state.window + ".", "Top clients, paths and rules fill in as traffic arrives.");
       return;
     }
-    const lists = TOPS.filter(([dim]) => dim !== "ja4" || (top.ja4 || []).length)
+    const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)))
       .map(([dim, title, kind]) => topList(dim, title, kind, top[dim] || []));
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     full($("tops"), lists,
       mix("Clients by category", stats.categories || [], sum(stats.categories), (k) => k || "unknown"),
       mix("Responses", stats.statuses || [], sum(stats.statuses), (k) => k));
+  }
+
+  // ---- hosts -----------------------------------------------------------------
+
+  // The picker lists the hosts that have stats of their own, busiest first.
+  function renderHosts(rep) {
+    const counts = new Map((rep.top && rep.top.hosts || []).map((r) => [r.key, r.count]));
+    const hosts = [...new Set([...(rep.hosts || []), ...(state.host ? [state.host] : [])])]
+      .sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || a.localeCompare(b));
+    $("host-pick").hidden = hosts.length === 0;
+    $("host").replaceChildren(
+      el("option", { value: "" }, "all hosts"),
+      ...hosts.map((h) => el("option", { value: h, selected: h === state.host }, clean(h) + (counts.has(h) ? " (" + fmt(counts.get(h)) + ")" : ""))));
+  }
+
+  function pickHost(host) {
+    if (state.host === host) return;
+    state.host = host;
+    state.event = "";
+    resetPaging();
+    syncURL();
+    loadingAll();
+    refresh();
+    window.scrollTo({ top: 0 });
   }
 
   // ---- bans and status -------------------------------------------------------
@@ -581,12 +639,16 @@
 
   async function refresh() {
     clearTimeout(state.timer);
-    const [status, stats, rules, bans] = await Promise.allSettled([
+    const statsPath = "api/stats?window=" + state.window + "&top=10";
+    const [status, stats, rules, bans, overall] = await Promise.allSettled([
       api("api/status"),
-      api("api/stats?window=" + state.window + "&top=10"),
+      api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
       api("api/bans"),
+      state.host ? api(statsPath) : null, // for the host picker
     ]);
+    const all = state.host ? overall : stats;
+    if (all.status === "fulfilled" && all.value) renderHosts(all.value);
     if (rules.status === "fulfilled") state.rules = new Map((rules.value || []).map((r) => [r.id, r.title || r.id]));
     if (status.status === "fulfilled") renderStatus(status.value);
     if (stats.status === "fulfilled") {
@@ -663,6 +725,23 @@
       loadEvents();
     });
   }
+  $("host").addEventListener("change", (ev) => pickHost(ev.target.value));
+  const search = $("q");
+  search.value = state.q;
+  let typing = 0;
+  search.addEventListener("input", () => {
+    clearTimeout(typing);
+    typing = setTimeout(() => {
+      const v = search.value.trim().slice(0, 200);
+      if (v === state.q) return;
+      state.q = v;
+      state.event = "";
+      resetPaging();
+      syncURL();
+      skeleton($("ledger"), 8);
+      loadEvents();
+    }, 300);
+  });
   const live = $("live");
   live.hidden = false;
   live.addEventListener("click", () => {

@@ -138,6 +138,12 @@ stats:
   top_k: 32                  # keys tracked per minute and dimension
   prometheus_top: 10         # export top-10 clients/rules/paths/JA4 on /metrics (0: off)
   prometheus_top_window: 15m
+  # Hosts with stats of their own (/v1/stats?host=, the dashboard's host
+  # picker). Without a list, the first max_hosts hosts seen get them, and a
+  # slot is freed after a retention period without traffic. Host headers
+  # come from clients, so list your sites when tempeh is the first hop.
+  hosts: []               # e.g. [app.example.com, shop.example.com]
+  max_hosts: 16           # 0: no per-host stats
 
 # tempeh's own log goes to stderr. Outputs additionally ship logs to
 # external systems; each picks the streams it wants:
