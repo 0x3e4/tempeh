@@ -200,6 +200,20 @@ func cmdRun(args []string) error {
 		}()
 		defer adminSrv.Close()
 	}
+	if cfg.Dashboard.Listen != "" {
+		ln, err := net.Listen("tcp", cfg.Dashboard.Listen)
+		if err != nil {
+			return err
+		}
+		log.Warn("dashboard listening without authentication; keep it behind an authenticating proxy", "addr", ln.Addr().String())
+		dashSrv := &http.Server{Handler: admin.DashboardHandler(), ReadHeaderTimeout: 10 * time.Second}
+		go func() {
+			if err := dashSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("dashboard", "err", err)
+			}
+		}()
+		defer dashSrv.Close()
+	}
 	return srv.Run(ctx)
 }
 

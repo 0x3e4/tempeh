@@ -39,7 +39,7 @@ COPY deploy/tempeh.yaml /etc/tempeh/tempeh.yaml
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 
 ENV TEMPEH_CONFIG=/etc/tempeh/tempeh.yaml
-EXPOSE 8080 8443 9000
+EXPOSE 8080 8443 9000 9100
 VOLUME /data
 HEALTHCHECK --interval=15s --timeout=3s CMD ["tempeh", "health"]
 ENTRYPOINT ["tempeh"]

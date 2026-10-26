@@ -32,6 +32,7 @@ For every request tempeh decides whether to **allow**, **slow down (tarpit)** or
 - [Highlights](#highlights)
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
+- [Behind your reverse proxy](#behind-your-reverse-proxy)
 - [How a decision is made](#how-a-decision-is-made)
 - [Policies (CEL)](#policies-cel)
 - [Sigma rules](#sigma-rules)
@@ -133,7 +134,7 @@ does their story add up?"** Its design follows from that:
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
 | **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
-| **Reporting** | Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
+| **Reporting** | A built-in read-only dashboard, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
 | **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
 | **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, and a tarpit that holds connections instead of the upstream. |
 | **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. |
@@ -243,6 +244,211 @@ route on. Trust the header from tempeh only (see [`deploy/nginx.conf`](deploy/ng
 set_real_ip_from 127.0.0.1;   # the address tempeh connects from
 real_ip_header   X-Forwarded-For;
 ```
+
+To keep your reverse proxy as the entry point and send only some sites
+through tempeh, see [Behind your reverse proxy](#behind-your-reverse-proxy).
+
+---
+
+## Behind your reverse proxy
+
+tempeh doesn't have to be the first hop. Your reverse proxy can stay the
+entry point and send selected sites through tempeh and back. That fits when:
+
+- a CDN such as Cloudflare terminates TLS anyway;
+- you want to try tempeh on one or two sites before it handles everything;
+- you don't want to hand TLS and certificates to tempeh yet.
+
+```
+client ─▶ nginx :443        TLS, security headers, error pages
+            │  site.example.com
+            ▼
+          tempeh :8080      decision: allow / tarpit / block
+            │  Host is kept
+            ▼
+          nginx :8081       internal listener, routes by Host
+            │
+            ▼
+          your service
+```
+
+Sites without the include keep working exactly as before. To roll a site
+back, put its locations back into the public block.
+
+**What you give up.** tempeh never sees the client's TLS handshake, so there
+is no JA4 (unless the proxy computes it and sends `ja4_header`). Kernel
+blocking has no effect either, because every packet comes from the proxy.
+Scoring, Sigma, policies, reputation, bans, alerts and stats all work, and
+client addresses come from the proxy.
+
+The examples use nginx and tempeh as containers on a shared Docker network
+with fixed addresses, because `trusted_proxies` and `set_real_ip_from` take
+addresses:
+
+| Container | Address |
+| --- | --- |
+| nginx | `172.30.0.10` |
+| tempeh | `172.30.0.11` |
+
+### 1. tempeh
+
+```yaml
+# tempeh.yaml (start from the one in the image: docker cp <container>:/etc/tempeh/tempeh.yaml .)
+listen:
+  http: ":8080"
+  https: ""                           # the proxy terminates TLS
+upstream: "http://172.30.0.10:8081"   # nginx's internal listener
+trusted_proxies: ["172.30.0.10"]      # nginx may set X-Forwarded-For
+admin:
+  listen: "127.0.0.1:9000"            # tempeh ctl runs inside the container
+```
+
+```yaml
+# compose.yml next to it
+services:
+  tempeh:
+    image: tempeh:dev
+    restart: unless-stopped
+    volumes:
+      - ./tempeh.yaml:/etc/tempeh/tempeh.yaml:ro
+      - tempeh-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      proxy:
+        ipv4_address: 172.30.0.11   # no ports: only nginx talks to tempeh
+
+networks:
+  proxy:
+    name: proxy
+    external: true   # the network nginx is already on
+
+volumes:
+  tempeh-data:
+```
+
+Start tempeh before you reload nginx. Otherwise the switched sites answer
+with 502 until it's up.
+
+### 2. nginx
+
+Once, at `http` level in `nginx.conf` (WebSocket upgrades):
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+```
+
+A shared snippet for every site that goes through tempeh,
+`/etc/nginx/snippets/tempeh.conf`:
+
+```nginx
+proxy_pass http://172.30.0.11:8080;
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-For $remote_addr;   # the client, as nginx resolved it
+proxy_set_header X-Request-ID $request_id;       # one id from the access log to the backend
+proxy_http_version 1.1;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection $connection_upgrade;
+```
+
+Each site gets two `server` blocks with the same `server_name`:
+
+```nginx
+# public: TLS, headers and error pages stay here
+server {
+    listen 443 ssl;
+    server_name site.example.com;
+    ssl_certificate     /etc/letsencrypt/live/site.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/site.example.com/privkey.pem;
+
+    # add_header ...;                          # security headers: here, not on 8081
+    # error_page ...; proxy_intercept_errors on;   # also covers tempeh's 403
+
+    location / {
+        include /etc/nginx/snippets/tempeh.conf;
+    }
+
+    # server-sent events: no buffering, long timeout
+    # location /api/events {
+    #     include /etc/nginx/snippets/tempeh.conf;
+    #     proxy_buffering off;
+    #     proxy_read_timeout 1d;
+    # }
+}
+
+# internal: tempeh comes back here; your previous locations, almost unchanged
+server {
+    listen 8081;
+    server_name site.example.com;
+    access_log off;                   # already logged on 443
+
+    set_real_ip_from 172.30.0.11;     # trust tempeh only
+    real_ip_header   X-Real-IP;       # set by tempeh to the resolved client
+
+    location / {
+        proxy_pass http://app:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;               # not $scheme
+        proxy_set_header X-Request-ID      $http_x_request_id;  # not $request_id
+    }
+}
+```
+
+Don't add `listen 8081` to the public block. That sends requests in a loop
+between nginx and tempeh. Port 8081 isn't published, so only containers on
+the network can reach it.
+
+Then:
+
+```sh
+nginx -t && nginx -s reload
+docker compose exec tempeh tempeh ctl events -n 20   # your real address should show up here
+```
+
+### Things that differ from a direct setup
+
+- **`X-Forwarded-Proto`.** nginx talks plain HTTP to tempeh, and tempeh sets
+  `X-Forwarded-Proto: http`. On 8081, `$scheme` is `http` as well. Set
+  `https` explicitly in the internal block, or apps and SSO proxies (OAuth
+  redirects, `X-Original-URL`) build `http://` links.
+- **Client address.**
+  - **Public block:** nginx sends `$remote_addr`, which is the address it
+    resolved itself, from the TCP peer or a CDN header. tempeh reads
+    `X-Forwarded-For` from the right and only trusts `trusted_proxies`.
+  - **Internal block:** `X-Real-IP` gives your services the resolved client.
+  - **Why `set_real_ip_from` sits in the server block:** there it replaces
+    any list inherited from `http` level, for example Cloudflare's ranges
+    with `real_ip_header CF-Connecting-IP`. nginx allows only one
+    `real_ip_header` per level, so the internal block gets its own.
+- **Request ids.** Pass the public block's `$request_id` along and read it
+  back as `$http_x_request_id`. Your backend then logs the same id as the
+  access log. tempeh's own id is in `X-Tempeh-Request-Id`, for
+  `tempeh ctl why`.
+- **Streaming.** WebSockets and server-sent events pass through tempeh.
+  Disable buffering for SSE in the public block, as before.
+- **Timeouts.**
+  - **Request:** tempeh expects each request, including its body, within
+    `limits.read_timeout` (60 s). Raise it if you accept large uploads.
+  - **Response:** tempeh waits up to 60 s for the response headers from the
+    upstream. Endpoints that take longer get a 502, whatever
+    `proxy_read_timeout` says.
+- **Error pages.** Keep `error_page` and `proxy_intercept_errors` on the
+  public block. They then also cover tempeh's 403 and a 502 when tempeh is
+  down. The internal block passes status codes through unchanged.
+- **Logs.** The public block logs every request. Use `tempeh ctl events`,
+  or [log shipping](#log-shipping-syslog-gelf-loki), for tempeh's view
+  (score, rules, category).
+
+**Moving to tempeh as the entry point later:**
+1. Publish tempeh's ports (`"80:8080"`, `"443:8443"`) and give it the
+   certificates (see [Running it for real](#running-it-for-real)).
+2. Remove `ports:` from nginx.
+3. Set `trusted_proxies` back to `[]`.
+
+The internal `8081` blocks can stay as they are. Sites behind a CDN keep the
+layout above.
 
 ---
 
@@ -645,6 +851,61 @@ All options, with defaults, are in the `logging` section of
 
 ## Reporting and Grafana
 
+### Built-in dashboard
+
+tempeh can serve a read-only web page itself, with no Prometheus, Grafana or
+extra container:
+
+- figures for the window (1 h, 6 h or 24 h);
+- traffic and blocks over time;
+- the latest decisions. Click one to see its trace, the same one
+  `tempeh ctl why` prints;
+- top clients, paths, rules and JA4 fingerprints, and clients by category;
+- response classes and active bans.
+
+Clicking a client or a rule filters the decisions. The page refreshes every
+15 seconds.
+
+```yaml
+# tempeh.yaml
+dashboard:
+  listen: ":9100"   # its own listener; empty (the default) disables it
+```
+
+> [!WARNING]
+> The dashboard has **no login**, and it shows client addresses and request
+> paths. Serve it only through an authenticating proxy (Authentik,
+> oauth2-proxy, nginx basic auth) and never publish the port.
+
+What it serves:
+
+- **Read-only.** Only `GET` is served: the page and the `status`, `stats`,
+  `rules`, `bans` and `events` endpoints under `/api/`. Bans, rule modes and
+  reloads still go through `tempeh ctl`.
+- **Separate from the admin API.** It needs no token, and the token-protected
+  admin API can stay on `127.0.0.1`.
+- **Self-contained.** The page, its script and its font are compiled into the
+  binary. It makes no requests to other hosts, and a strict
+  Content-Security-Policy is set.
+
+Behind nginx with Authentik's outpost, or any `auth_request` setup, it is one
+more vhost:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name tempeh.example.com;
+    # ssl_certificate ...; auth_request /outpost.goauthentik.io/auth/nginx; ...
+
+    location / {
+        proxy_pass http://172.30.0.11:9100;   # tempeh on the shared network
+        proxy_set_header Host $host;
+    }
+}
+```
+
+### Prometheus and Grafana
+
 ```sh
 docker compose --profile monitoring up -d --build   # + Prometheus and Grafana on http://localhost:3000 (admin/admin)
 ```
@@ -778,6 +1039,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`notify`** | apprise-api URL or key, events, batching, attack threshold |
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus |
+| **`dashboard`** | listener for the built-in read-only web dashboard (off by default) |
 | **`fail_open`** | let requests through on internal errors (default `true`) |
 
 Environment variables override the file where secrets or per-deployment values belong:
@@ -921,6 +1183,10 @@ is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
   commercial use, and are not implemented here.
 - **SigmaHQ rules:** these are under the Detection Rule License (DRL) 1.1.
   `tempeh sigma sync` keeps the license file next to the downloaded rules.
+- **Martian Mono:** the dashboard's font is by
+  [Evil Martians](https://github.com/evilmartians/mono), under the SIL Open
+  Font License 1.1
+  ([`internal/api/dashboard/fonts/OFL.txt`](internal/api/dashboard/fonts/OFL.txt)).
 
 ---
 

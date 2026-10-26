@@ -216,6 +216,63 @@ func TestMetricsAuth(t *testing.T) {
 	}
 }
 
+func TestDashboard(t *testing.T) {
+	e := setup(t)
+	e.browse("/")
+	srv := httptest.NewServer(e.a.DashboardHandler())
+	defer srv.Close()
+	do := func(method, path string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp, string(body)
+	}
+
+	resp, body := do("GET", "/")
+	if resp.StatusCode != 200 || !strings.Contains(body, `src="app.js"`) {
+		t.Fatalf("page: %d %.80q", resp.StatusCode, body)
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe") {
+		t.Errorf("csp: %q", csp)
+	}
+	for _, p := range []string{"/app.js", "/app.css", "/tokens.css", "/base.css", "/fonts/martian-mono-latin.woff2"} {
+		if resp, _ := do("GET", p); resp.StatusCode != 200 {
+			t.Errorf("%s: %d", p, resp.StatusCode)
+		}
+	}
+
+	// The read endpoints work without a token.
+	for _, p := range []string{"/api/status", "/api/stats?window=1h", "/api/rules", "/api/bans", "/api/events?limit=5"} {
+		if resp, body := do("GET", p); resp.StatusCode != 200 || !json.Valid([]byte(body)) {
+			t.Errorf("%s: %d", p, resp.StatusCode)
+		}
+	}
+	var evs []events.Event
+	_, body = do("GET", "/api/events?limit=1")
+	if err := json.Unmarshal([]byte(body), &evs); err != nil || len(evs) != 1 {
+		t.Fatalf("events: %v %d", err, len(evs))
+	}
+	if resp, _ := do("GET", "/api/events/"+evs[0].Request.ID); resp.StatusCode != 200 {
+		t.Errorf("event by id: %d", resp.StatusCode)
+	}
+
+	// Nothing writes, and nothing else of the admin API is reachable.
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/api/bans"}, {"DELETE", "/api/bans/x"}, {"POST", "/api/reload"}, {"PATCH", "/api/rules/x"},
+		{"GET", "/api/blocklist"}, {"GET", "/api/clients/127.0.0.1"}, {"GET", "/v1/status"}, {"GET", "/metrics"},
+		{"GET", "/fonts/"},
+	} {
+		if resp, _ := do(c.method, c.path); resp.StatusCode < 400 {
+			t.Errorf("%s %s: %d", c.method, c.path, resp.StatusCode)
+		}
+	}
+}
+
 var promLine = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*(\{([a-zA-Z_][a-zA-Z0-9_]*="([^"\\]|\\.)*",?)*\})? [-+0-9.eEInf]+$`)
 
 func TestMetricsAndStats(t *testing.T) {

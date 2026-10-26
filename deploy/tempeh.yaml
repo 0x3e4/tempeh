@@ -22,6 +22,14 @@ admin:
   # contain client IPs and paths). Prometheus: authorization.credentials_file.
   metrics_auth: false
 
+# Read-only web dashboard: traffic, decisions with their "why", top clients,
+# paths and rules, and bans. It has NO login and shows client addresses and
+# request paths: serve it only through an authenticating proxy (Authentik,
+# oauth2-proxy, basic auth) and never publish the port. Changes still go
+# through `tempeh ctl`. Read at startup.
+dashboard:
+  listen: ""              # e.g. ":9100"; empty: disabled
+
 # Peers allowed to set X-Forwarded-For (and ja4_header). Leave empty when
 # tempeh is the first hop, otherwise clients could spoof their address.
 trusted_proxies: []

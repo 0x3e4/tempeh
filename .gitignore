@@ -5,3 +5,4 @@
 /rules/sigma/sigmahq/
 # Local compose settings (Apprise URLs contain credentials).
 .env
+.hallmark/

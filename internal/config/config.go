@@ -50,6 +50,13 @@ type Config struct {
 		MetricsAuth bool `yaml:"metrics_auth"`
 	} `yaml:"admin"`
 
+	// Dashboard serves a read-only web page (stats, decisions, bans) on its
+	// own listener. It has no login: put it behind an authenticating proxy
+	// and never publish it. Empty disables it.
+	Dashboard struct {
+		Listen string `yaml:"listen"`
+	} `yaml:"dashboard"`
+
 	// TrustedProxies may set X-Forwarded-For and the JA4 header. Leave
 	// empty when tempeh is the first hop.
 	TrustedProxies []string `yaml:"trusted_proxies"`

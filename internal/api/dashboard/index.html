@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tempeh dashboard</title>
+<meta name="description" content="What tempeh decided, for whom and why: traffic, blocks, top clients and rules, and active bans.">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="container bar__inner">
+    <h1 class="wordmark"><a href="./" aria-label="tempeh dashboard, reload">tempeh</a></h1>
+    <nav class="windows" aria-label="Time window">
+      <a class="tab" href="?window=1h" data-window="1h">1h</a>
+      <a class="tab" href="?window=6h" data-window="6h">6h</a>
+      <a class="tab" href="?window=24h" data-window="24h">24h</a>
+    </nav>
+    <div class="bar__status">
+      <p class="meta" id="uptime"></p>
+      <p class="meta" id="updated" role="status" aria-live="polite"></p>
+      <button type="button" class="btn" id="live" aria-pressed="true" hidden>pause</button>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <noscript>
+    <p class="notice">This page reads tempeh’s API with JavaScript. Without it, <code>tempeh ctl status</code>, <code>stats</code> and <code>events</code> show the same data.</p>
+  </noscript>
+
+  <section class="figures" id="totals" aria-label="Totals"></section>
+
+  <section class="block" aria-labelledby="h-traffic">
+    <div class="head">
+      <h2 id="h-traffic">Traffic</h2>
+      <p class="meta" id="step"></p>
+    </div>
+    <div class="charts" id="charts"></div>
+  </section>
+
+  <section class="block work" aria-labelledby="h-decisions">
+    <div class="ledger">
+      <div class="head">
+        <h2 id="h-decisions">Decisions</h2>
+        <div class="filters" role="group" aria-label="Show decisions">
+          <button type="button" class="tab" data-action="block">blocked</button>
+          <button type="button" class="tab" data-action="tarpit">tarpitted</button>
+          <button type="button" class="tab" data-action="shadow">shadow</button>
+          <button type="button" class="tab" data-action="all">all</button>
+        </div>
+      </div>
+      <div class="scope" id="scope" hidden></div>
+      <div class="region" id="ledger"></div>
+    </div>
+    <aside class="why" aria-labelledby="h-why">
+      <h2 id="h-why" class="visually-hidden">Why this decision</h2>
+      <div class="region" id="why"></div>
+    </aside>
+  </section>
+
+  <section class="block" aria-labelledby="h-top">
+    <div class="head">
+      <h2 id="h-top">Top</h2>
+      <p class="meta" id="top-window"></p>
+    </div>
+    <div class="tops" id="tops"></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-bans">
+    <div class="head">
+      <h2 id="h-bans">Bans</h2>
+    </div>
+    <div class="region" id="bans"></div>
+  </section>
+</main>
+
+<footer class="container foot">
+  <dl class="facts" id="status"></dl>
+  <p class="meta">Read-only. Bans and rule modes change through <code>tempeh ctl</code>.</p>
+</footer>
+</body>
+</html>
