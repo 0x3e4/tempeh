@@ -217,9 +217,11 @@ func (a *API) removeSigma(w http.ResponseWriter, r *http.Request) {
 // TestResult is the response of POST /v1/sigma/test.
 type TestResult struct {
 	Rule    engine.Meta `json:"rule"`
+	Source  string      `json:"source"` // "memory" or "history <window>"
 	Checked int         `json:"checked"`
 	Matched int         `json:"matched"`
-	Samples []TestMatch `json:"samples"`
+	Partial bool        `json:"partial,omitempty"` // the logs could not all be read in time
+	Samples []TestMatch `json:"samples"`           // newest first
 	Note    string      `json:"note"`
 }
 
@@ -229,15 +231,23 @@ type TestMatch struct {
 	Time     time.Time `json:"time"`
 	ClientIP string    `json:"client_ip"`
 	Method   string    `json:"method"`
+	Host     string    `json:"host"`
 	URI      string    `json:"uri"`
 	Status   int       `json:"status"`
 	Action   string    `json:"recorded_action"`
+	Node     string    `json:"node,omitempty"`
 }
 
-// testSigma evaluates a rule against the requests in memory without
-// loading it, to see what it would match before enabling it.
+// testSigma evaluates a rule without loading it, to see what it would
+// match before enabling it: against the requests in memory, or with
+// ?since=24h the event logs of every worker.
 func (a *API) testSigma(w http.ResponseWriter, r *http.Request) {
 	cfg := a.Config()
+	since, err := parseSince(r.URL.Query().Get("since"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	_, rule, ok := readRule(w, r, cfg.Sigma.Options)
 	if !ok {
 		return
@@ -246,20 +256,12 @@ func (a *API) testSigma(w http.ResponseWriter, r *http.Request) {
 	if n <= 0 || n > 200 {
 		n = 20
 	}
-	res := TestResult{Rule: *rule.Meta(), Samples: []TestMatch{},
-		Note: "evaluated against the in-memory event ring; stored events have redacted credentials and truncated long values"}
-	for _, ev := range a.Edge.Events.Recent(1<<30, nil) {
-		res.Checked++
-		if !matches(rule, ev) {
-			continue
-		}
-		res.Matched++
-		if len(res.Samples) < n {
-			q := ev.Request
-			res.Samples = append(res.Samples, TestMatch{q.ID, q.Time, q.ClientIP, q.Method, q.URI(), q.Status, string(ev.Decision.Action)})
-		}
+	if !a.testing.CompareAndSwap(false, true) {
+		writeErr(w, http.StatusTooManyRequests, "another rule test is running; try again in a moment")
+		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	defer a.testing.Store(false)
+	writeJSON(w, http.StatusOK, a.testRule(r.Context(), rule, since, n))
 }
 
 // matches evaluates a rule like the edge does: request phase first, then

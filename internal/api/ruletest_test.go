@@ -1,0 +1,109 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func (e *env) ruleTest(srv *httptest.Server, t RuleTest, hdr map[string]string) (int, RuleTestResult, string) {
+	e.t.Helper()
+	data, _ := json.Marshal(t)
+	req, _ := http.NewRequest("POST", srv.URL+"/api/rules/test", bytes.NewReader(data))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var res RuleTestResult
+	json.Unmarshal(body, &res)
+	return resp.StatusCode, res, string(body)
+}
+
+func TestRuleTester(t *testing.T) {
+	e := setup(t)
+	for _, p := range []string{"/", "/debug/vars", "/debug/pprof/", "/shop"} {
+		e.browse(p)
+	}
+	srv := httptest.NewServer(e.a.DashboardHandler())
+	defer srv.Close()
+
+	// Against the requests in memory: Sigma, and CEL with and without "rules:".
+	for name, rt := range map[string]RuleTest{
+		"sigma":        {Rule: customRule},
+		"policy":       {Kind: "policy", Rule: "id: dbg\nwhen: req.path_normalized.startsWith('/debug/')\naction: block\n"},
+		"policy rules": {Kind: "policy", Rule: "rules:\n  - id: dbg\n    when: req.path.startsWith('/debug/')\n"},
+	} {
+		code, res, body := e.ruleTest(srv, rt, nil)
+		if code != 200 || res.TestResult == nil || res.Checked != 4 || res.Matched != 2 || len(res.Samples) != 2 ||
+			res.Source != "memory" || !strings.HasPrefix(res.Samples[0].URI, "/debug/pprof") {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+	}
+
+	for name, c := range map[string]struct {
+		rt   RuleTest
+		hdr  map[string]string
+		want int
+	}{
+		"does not compile": {RuleTest{Rule: "title: x\nlogsource: {category: webserver}\ndetection: {condition: nope}\n"}, nil, 422},
+		"typo in policy":   {RuleTest{Kind: "policy", Rule: "id: x\nwhen: 'true'\nacton: block\n"}, nil, 422},
+		"two policies":     {RuleTest{Kind: "policy", Rule: "rules: [{id: a, when: 'true'}, {id: b, when: 'true'}]\n"}, nil, 422},
+		"nothing":          {RuleTest{}, nil, 400},
+		"bad window":       {RuleTest{Rule: customRule, Since: "30d"}, nil, 400},
+		"cross-site":       {RuleTest{Rule: customRule}, map[string]string{"Sec-Fetch-Site": "cross-site"}, 403},
+		"form post":        {RuleTest{Rule: customRule}, map[string]string{"Content-Type": "text/plain"}, 403},
+	} {
+		if code, _, body := e.ruleTest(srv, c.rt, c.hdr); code != c.want {
+			t.Errorf("%s: %d, want %d: %s", name, code, c.want, body)
+		}
+	}
+
+	// A pasted request: LF line endings, no Content-Length, PHP2Shell's field.
+	poc := "POST /upload.php HTTP/1.1\nHost: shop.example.com\nUser-Agent: python-requests/2.32\n" +
+		"Content-Type: multipart/form-data; boundary=x\n\n" +
+		"--x\nContent-Disposition: form-data; name=\"PHP_SESSION_UPLOAD_PROGRESS\"\n\n1\n--x\n" +
+		"Content-Disposition: form-data; name=\"f\"; filename=\"a\"\n\ndata\n--x--\n"
+	fieldRule := "title: progress field\nid: progress\nstatus: test\nlevel: high\nlogsource: {product: tempeh}\n" +
+		"detection:\n  sel:\n    body.field: PHP_SESSION_UPLOAD_PROGRESS\n  condition: sel\n"
+	code, res, body := e.ruleTest(srv, RuleTest{Rule: fieldRule, Request: poc}, nil)
+	p := res.Probe
+	if code != 200 || p == nil || p.Matched == nil || !*p.Matched || p.Decision.Action != "block" ||
+		!strings.Contains(p.BodyLimit, "PHP_SESSION_UPLOAD_PROGRESS") || p.Request.Body.FieldCount != 1 ||
+		p.Request.Host != "shop.example.com" || p.Request.Client.Category != "tool" {
+		t.Fatalf("probe: %d %s", code, body)
+	}
+
+	// Absolute form, chunked body, and a rule that needs the response status.
+	chunked := "POST https://api.example.com/v1/x?a=1 HTTP/1.1\r\nContent-Type: application/json\r\n" +
+		"Transfer-Encoding: chunked\r\n\r\n7\r\n{\"a\":1}\r\n0\r\n\r\n"
+	statusRule := "title: errors\nid: errs\nstatus: test\nlevel: low\nlogsource: {category: webserver}\n" +
+		"detection:\n  sel:\n    sc-status: 500\n  condition: sel\n"
+	_, res, body = e.ruleTest(srv, RuleTest{Rule: statusRule, Request: chunked}, nil)
+	if p := res.Probe; p == nil || !p.NeedsStatus || p.Request.Path != "/v1/x" || p.Request.Query != "a=1" ||
+		p.Request.Scheme != "https" || p.Request.Body.Type != "json" || p.Request.Body.Length != -1 || !p.Request.Body.Complete {
+		t.Fatalf("chunked probe: %s", body)
+	}
+	_, res, _ = e.ruleTest(srv, RuleTest{Rule: statusRule, Request: chunked, Status: 500}, nil)
+	if p := res.Probe; p == nil || p.Matched == nil || !*p.Matched {
+		t.Fatalf("with status 500: %+v", p)
+	}
+	if code, _, _ := e.ruleTest(srv, RuleTest{Request: "hello"}, nil); code != 422 {
+		t.Errorf("not a request: %d", code)
+	}
+
+	// The admin API's test takes a window too.
+	var tr TestResult
+	if code := e.call("POST", "/v1/sigma/test?since=24h", "admin", []byte(customRule), &tr); code != 200 || tr.Source != "history 24h0m0s" {
+		t.Errorf("history via the admin API: %d %+v", code, tr)
+	}
+}

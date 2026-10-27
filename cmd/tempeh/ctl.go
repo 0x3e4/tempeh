@@ -31,8 +31,9 @@ Commands:
                                   change a rule's mode at runtime (persisted)
   reload                          reload policies and Sigma rules from disk
   sigma ls                        rules uploaded at runtime
-  sigma test <rule.yml> [-samples 20]
-                                  what a rule would match in recent traffic
+  sigma test <rule.yml> [-samples 20] [-since 24h]
+                                  what a rule would match in recent traffic,
+                                  or in the event logs of the last -since
   sigma add <rule.yml> [-mode shadow|enforce|off|rule]
                                   upload and activate a rule (default: shadow);
                                   "-" reads the rule from stdin

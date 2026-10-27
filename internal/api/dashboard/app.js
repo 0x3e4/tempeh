@@ -640,16 +640,18 @@
       s.events_dropped ? item("events dropped", fmt(s.events_dropped)) : null);
   }
 
+  const plural = (n, one, many) => fmt(n) + " " + (n === 1 ? one : many);
+
   // The request body as tempeh inspected it, in one line.
   function bodySummary(b) {
-    const parts = [b.type, b.length === -1 ? "no Content-Length" : (b.length || 0) + " bytes"];
+    const parts = [b.type, b.length === -1 ? "no Content-Length" : plural(b.length || 0, "byte", "bytes")];
     if (b.field_count) {
       const names = (b.fields || []).slice(0, 8);
-      parts.push(b.field_count + " fields" + (names.length ? " (" + names.join(", ") + (b.field_count > names.length ? ", ..." : "") + ")" : ""));
+      parts.push(plural(b.field_count, "field", "fields") + (names.length ? " (" + names.join(", ") + (b.field_count > names.length ? ", ..." : "") + ")" : ""));
     }
-    if (b.files) parts.push(b.files + " files");
+    if (b.files) parts.push(plural(b.files, "file", "files"));
     if (b.depth) parts.push("nesting " + b.depth);
-    if (b.part_headers) parts.push(b.part_headers + " headers in a part");
+    if (b.part_headers) parts.push(plural(b.part_headers, "header line", "header lines") + " in a part");
     if (!b.complete) parts.push("not inspected to the end");
     return parts.join(", ");
   }
@@ -661,6 +663,184 @@
     if (n.up === true) return name + " (running)";
     if (n.up === false) return name + " (stopped, last decision " + relative(n.last_event) + ")";
     return name;
+  }
+
+  // ---- rule tester -----------------------------------------------------------
+
+  // Evaluates a rule that is not loaded, or a pasted request, through the
+  // one POST endpoint; nothing changes on the server. The texts stay in
+  // this browser (localStorage) so a reload does not lose a draft.
+  const STORE = "tempeh.tester";
+  const RULE_HINT = {
+    sigma: ["title: Probing for a backup of the config", "id: my-config-backup", "status: test", "level: high",
+      "logsource:", "  category: webserver", "detection:", "  selection:", "    cs-uri-stem|endswith:",
+      "      - /config.php.bak", "      - /config.php~", "  condition: selection"].join("\n"),
+    policy: ["id: signup-admin-flag", "title: Sign-up that sets the admin flag", "when: >",
+      "  req.method == \"POST\" && req.path_normalized == \"/api/register\"",
+      "  && body.fields.exists(f, f in [\"is_admin\", \"role\"])", "action: block"].join("\n"),
+  };
+  const REQUEST_HINT = ["POST /upload.php HTTP/1.1", "Host: shop.example.com", "User-Agent: python-requests/2.32",
+    "Content-Type: multipart/form-data; boundary=x", "", "--x", "Content-Disposition: form-data; name=\"PHP_SESSION_UPLOAD_PROGRESS\"",
+    "", "1", "--x--"].join("\n");
+  const tester = { kind: "sigma", against: "traffic", busy: false, drafts: { sigma: "", policy: "" }, request: "" };
+
+  function loadDrafts() {
+    try {
+      const d = JSON.parse(localStorage.getItem(STORE) || "{}");
+      if (d.kind === "policy") tester.kind = "policy";
+      for (const k of ["sigma", "policy"]) if (typeof (d.drafts || {})[k] === "string") tester.drafts[k] = d.drafts[k];
+      if (typeof d.request === "string") tester.request = d.request;
+    } catch { /* no storage: start empty */ }
+  }
+
+  function saveDrafts() {
+    tester.drafts[tester.kind] = $("test-rule").value;
+    tester.request = $("test-request").value;
+    try {
+      localStorage.setItem(STORE, JSON.stringify({ kind: tester.kind, drafts: tester.drafts, request: tester.request }));
+    } catch { /* private window or full: drafts just don't survive a reload */ }
+  }
+
+  function renderTester() {
+    for (const b of document.querySelectorAll("[data-kind]")) b.setAttribute("aria-pressed", String(b.dataset.kind === tester.kind));
+    for (const b of document.querySelectorAll("[data-against]")) b.setAttribute("aria-pressed", String(b.dataset.against === tester.against));
+    $("test-rule").value = tester.drafts[tester.kind];
+    $("test-rule").placeholder = RULE_HINT[tester.kind];
+    $("against-traffic").hidden = tester.against !== "traffic";
+    $("against-request").hidden = tester.against !== "request";
+    $("test-hint").textContent = tester.against === "request" ? "the rule is optional: without one, see what the loaded rules do" : "";
+  }
+
+  async function runTest(ev) {
+    ev.preventDefault();
+    if (tester.busy) return;
+    saveDrafts();
+    const payload = { kind: tester.kind, rule: $("test-rule").value };
+    if (tester.against === "request") {
+      payload.request = $("test-request").value;
+      const status = parseInt($("test-status").value, 10);
+      if (status >= 100 && status <= 599) payload.status = status;
+      if (!payload.request.trim()) {
+        empty($("test-result"), "Paste a request to test.", "Request line, headers, a blank line, then the body, for example from an advisory's proof of concept.");
+        return;
+      }
+    } else {
+      payload.since = $("test-since").value;
+      if (!payload.rule.trim()) {
+        empty($("test-result"), "Paste a rule to test.", "A Sigma rule or a CEL policy rule, the way you would upload or add it.");
+        return;
+      }
+    }
+    tester.busy = true;
+    $("test-run").disabled = true;
+    skeleton($("test-result"), 6);
+    try {
+      const r = await fetch("api/rules/test", {
+        method: "POST", cache: "no-store",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload),
+      });
+      let body = null;
+      try { body = await r.json(); } catch { /* not JSON */ }
+      if (!r.ok) throw new Error((body && body.error) || r.status + " " + r.statusText);
+      full($("test-result"), body.probe ? probeResult(body.probe, !!payload.rule.trim()) : trafficResult(body));
+    } catch (err) {
+      $("test-result").removeAttribute("aria-busy");
+      $("test-result").replaceChildren(el("div", { class: "state state--error" },
+        el("p", { class: "state__title" }, clean(err.message))));
+    } finally {
+      tester.busy = false;
+      $("test-run").disabled = false;
+    }
+  }
+
+  function ruleLine(m) {
+    return el("p", { class: "meta" }, clean([m.id, m.title, m.level, m.action === "score" ? "+" + m.score : m.action,
+      m.phase === "response" ? "after the response" : null].filter(Boolean).join(" · ")));
+  }
+
+  function trafficResult(res) {
+    const inMemory = res.source === "memory";
+    const workers = (res.samples || []).some((m) => m.node);
+    const when = (t) => inMemory ? clock(t) : new Date(t).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+    const rows = (res.samples || []).map((m) => el("tr", inMemory ? { class: "pick", onclick: () => { selectEvent(m.id); $("h-decisions").scrollIntoView({ block: "start" }); } } : {},
+      el("td", { class: "nowrap num", title: stamp(m.time) }, when(m.time)),
+      workers ? el("td", { class: "opt" }, clean(m.node || "")) : null,
+      el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
+      el("td", { class: "req" }, el("span", { class: "clip", title: clean(m.method + " " + m.host + m.uri) }, clean(m.method + " " + m.uri))),
+      el("td", { class: "num opt" }, m.status ? String(m.status) : ""),
+      el("td", { class: "nowrap act-" + m.recorded_action }, m.recorded_action)));
+    return el("div", { class: "well" },
+      el("p", { class: "verdict" }, fmt(res.matched) + " of " + fmt(res.checked) + " requests match"),
+      ruleLine(res.rule),
+      el("p", { class: "meta" }, inMemory ? "From the requests in memory."
+        : "From the event logs of every worker, " + $("test-since").selectedOptions[0].textContent.replace("logs: ", "") + "."),
+      res.partial ? el("p", { class: "flag-note" }, "Only part of the logs could be read; the counts are a lower bound.") : null,
+      rows.length ? [
+        el("h3", { class: "trace-head" }, rows.length < res.matched ? "The newest " + rows.length : "Matching requests"),
+        el("div", { class: "table-wrap tester__matches" }, el("table", {},
+          el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "time"), workers ? el("th", { scope: "col", class: "opt" }, "worker") : null,
+            el("th", { scope: "col", class: "opt" }, "client"), el("th", { scope: "col" }, "request"), el("th", { scope: "col", class: "num opt" }, "status"),
+            el("th", { scope: "col" }, "was"))),
+          el("tbody", {}, rows))),
+        inMemory ? el("p", { class: "meta" }, "Pick one to see its trace beside the decisions.") : null,
+      ] : null,
+      el("p", { class: "meta tester__note" }, clean(res.note)));
+  }
+
+  function probeResult(p, withRule) {
+    const r = p.request, d = p.decision;
+    let verdict = null;
+    if (withRule) {
+      verdict = p.needs_status
+        ? el("p", { class: "verdict" }, "The rule depends on the response status; enter one.")
+        : el("p", { class: "verdict" }, "The rule ", el("span", { class: p.matched ? "act-block" : "act-allow" }, p.matched ? "matches" : "does not match"), ".");
+    }
+    const facts = [
+      ["request", clean(r.method + " " + (r.scheme || "http") + "://" + (r.host || "") + uri(r) + "  " + r.proto)],
+      ["client", clean((r.client || {}).category + ((r.client || {}).ua_family ? ", " + r.client.ua_family : ""))],
+    ];
+    if (r.body && r.body.type) facts.push(["body", clean(bodySummary(r.body))]);
+    const would = ["With the loaded rules, tempeh would ", el("span", { class: "act-" + d.action }, d.action), " it, score " + d.score + "."];
+    return el("div", { class: "well" },
+      verdict,
+      el("p", { class: withRule ? "" : "verdict" }, would),
+      d.reason ? el("p", { class: "meta" }, "Reason: " + clean(d.reason)) : null,
+      el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
+      matchTable("Loaded rules and limits that match", d.matches),
+      el("p", { class: "meta tester__note" }, clean(p.note)));
+  }
+
+  function initTester() {
+    loadDrafts();
+    $("test-request").value = tester.request;
+    $("test-request").placeholder = REQUEST_HINT;
+    for (const b of document.querySelectorAll("[data-kind]")) {
+      b.addEventListener("click", () => {
+        if (tester.kind === b.dataset.kind) return;
+        saveDrafts();
+        tester.kind = b.dataset.kind;
+        renderTester();
+        saveDrafts();
+      });
+    }
+    for (const b of document.querySelectorAll("[data-against]")) {
+      b.addEventListener("click", () => {
+        tester.against = b.dataset.against;
+        renderTester();
+      });
+    }
+    let typing = 0;
+    for (const id of ["test-rule", "test-request"]) {
+      $(id).addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(saveDrafts, 500); });
+    }
+    $("test-form").addEventListener("submit", runTest);
+    renderTester();
+    empty($("test-result"), "Test a rule before you load it.",
+      "Against the requests in memory, the event logs of up to a week, or one request you paste, such as an advisory's proof of concept. Ctrl+Enter runs it.");
+    $("test-form").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) runTest(ev);
+    });
   }
 
   // ---- refresh loop ----------------------------------------------------------
@@ -785,6 +965,7 @@
   });
 
   renderTabs();
+  initTester();
   loadingAll();
   refresh();
 })();

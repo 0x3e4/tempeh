@@ -113,14 +113,20 @@ func (b BodyInfo) Summary() string {
 	if b.Type == "" {
 		return ""
 	}
+	n := func(v int64, one, many string) string {
+		if v == 1 {
+			return "1 " + one
+		}
+		return strconv.FormatInt(v, 10) + " " + many
+	}
 	parts := []string{b.Type}
 	if b.Length >= 0 {
-		parts = append(parts, strconv.FormatInt(b.Length, 10)+" bytes")
+		parts = append(parts, n(b.Length, "byte", "bytes"))
 	} else {
 		parts = append(parts, "no Content-Length")
 	}
 	if b.FieldCount > 0 {
-		f := strconv.Itoa(b.FieldCount) + " fields"
+		f := n(int64(b.FieldCount), "field", "fields")
 		if len(b.Fields) > 0 {
 			f += " (" + strings.Join(b.Fields[:min(len(b.Fields), 8)], ", ")
 			if len(b.Fields) > 8 || b.FieldCount > len(b.Fields) {
@@ -131,13 +137,13 @@ func (b BodyInfo) Summary() string {
 		parts = append(parts, f)
 	}
 	if b.Files > 0 {
-		parts = append(parts, strconv.Itoa(b.Files)+" files")
+		parts = append(parts, n(int64(b.Files), "file", "files"))
 	}
 	if b.Depth > 0 {
 		parts = append(parts, "nesting "+strconv.Itoa(b.Depth))
 	}
 	if b.PartHeaders > 0 {
-		parts = append(parts, strconv.Itoa(b.PartHeaders)+" headers in a part")
+		parts = append(parts, n(int64(b.PartHeaders), "header line", "header lines")+" in a part")
 	}
 	if !b.Complete {
 		parts = append(parts, "not inspected to the end")

@@ -793,6 +793,8 @@ container's filesystem:
 
 ```sh
 tempeh ctl sigma test my-rule.yml     # what would it match in recent traffic? (nothing is loaded)
+tempeh ctl sigma test my-rule.yml -since 7d   # ... in the event logs of every worker, up to a week
+cat my-rule.yml | tempeh ctl sigma add -      # "-" reads the rule from stdin (docker exec -T)
 tempeh ctl sigma add  my-rule.yml     # validate, store, activate - in shadow mode
 tempeh ctl events -rule <rule-id>     # watch what it would do
 tempeh ctl rule <rule-id> -mode enforce
@@ -808,6 +810,10 @@ tempeh ctl sigma rm <rule-id>
   customary.
 - **Mode:** uploads start in shadow mode whatever their `status` says. Pass
   `-mode enforce`, or `-mode rule` to use the mode the rule's status implies.
+- **Testing first:** the dashboard's *Test a rule* does the same as
+  `sigma test`, for Sigma and CEL rules, and also takes a raw request
+  pasted in, such as an advisory's proof of concept. See
+  [Built-in dashboard](#built-in-dashboard).
 
 **2. Drop files into a rules directory.** With `watch_rules: 10s`, tempeh
 polls the policy, Sigma and config files and reloads when one changes.
@@ -1288,6 +1294,20 @@ requests are low by that factor.
 the trace names the worker that made one. The footer lists the workers and
 whether they are running; the tracked clients there are this worker's.
 
+**Test a rule** evaluates a Sigma or CEL rule without loading it:
+
+- **Against recorded traffic:** the requests in memory, or the event logs
+  of every worker for the last hour up to 7 days. It shows how many match
+  and the newest of them; one in memory opens its trace.
+- **Against a request:** paste one as raw HTTP (request line, headers, a
+  blank line, the body; LF or CRLF, chunked or not). It shows whether the
+  rule matches, and what tempeh would do with it under the loaded rules and
+  `limits.body`, with every rule and limit that matched. The rule is
+  optional, so this also answers "would we block this proof of concept?".
+- **Nothing changes.** Activating a rule stays with `tempeh ctl sigma add`.
+  One test runs at a time, a scan of the logs stops after 30 s, and the
+  drafts stay in your browser.
+
 ```yaml
 # tempeh.yaml
 dashboard:
@@ -1301,9 +1321,10 @@ dashboard:
 
 What it serves:
 
-- **Read-only.** Only `GET` is served: the page and the `status`, `stats`,
-  `rules`, `bans` and `events` endpoints under `/api/`. Bans, rule modes and
-  reloads still go through `tempeh ctl`.
+- **Read-only.** The page and the `status`, `stats`, `rules`, `bans` and
+  `events` endpoints under `/api/`, all `GET`. The one `POST`,
+  `/api/rules/test`, only evaluates; it accepts same-origin JSON only. Bans,
+  rule modes, rules and reloads still go through `tempeh ctl`.
 - **Separate from the admin API.** It needs no token, and the token-protected
   admin API can stay on `127.0.0.1`.
 - **Self-contained.** The page, its script and its font are compiled into the
@@ -1395,7 +1416,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `POST /v1/reload` | admin | reload rules from disk |
 | `GET /v1/sigma` | read | uploaded rules |
 | `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule |
-| `POST /v1/sigma/test` (YAML body) | admin | dry-run a rule against recent traffic |
+| `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
 | `GET /v1/events?action=&ip=&rule=&country=&host=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches client, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
@@ -1417,7 +1438,7 @@ tempeh sigma     sync | lint <paths>
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
-                 reload (also the GeoIP database) | sigma ls|test|add|rm|sync | events [-action block|tarpit|shadow] [-ip] [-rule]
+                 reload (also the GeoIP database) | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|shadow] [-ip] [-rule]
                  why <request-id> | client <ip> | bans | ban <ip|cidr|ja4> [-ttl 1h] [-reason] | unban <id>
                  blocklist | unblock <ip|prefix>
 ```

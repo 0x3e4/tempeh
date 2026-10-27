@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
@@ -42,6 +43,8 @@ type API struct {
 	LogShipper interface{ WriteMetrics(io.Writer) }
 	// SigmaSync keeps the SigmaHQ rules current (optional).
 	SigmaSync SigmaSyncer
+
+	testing atomic.Bool // a rule test is running
 }
 
 func tokenMatches(got, want string) bool {

@@ -102,6 +102,7 @@ func (c *ctl) sigma(args []string) error {
 		fs := flag.NewFlagSet("sigma "+sub, flag.ExitOnError)
 		mode := fs.String("mode", "shadow", "initial mode: shadow, enforce, off, or rule (from the rule's status)")
 		samples := fs.Int("samples", 20, "matching requests to show (test)")
+		since := fs.String("since", "", "test against the event logs of every worker for this long, e.g. 24h (test; default: the requests in memory)")
 		fs.Parse(args)
 		if file == "" {
 			file = fs.Arg(0)
@@ -120,7 +121,7 @@ func (c *ctl) sigma(args []string) error {
 			return err
 		}
 		if sub == "test" {
-			return c.sigmaTest(data, *samples)
+			return c.sigmaTest(data, *samples, *since)
 		}
 		var st engine.RuleStat
 		if err := c.do("POST", "/v1/sigma?mode="+url.QueryEscape(*mode), data, &st); err != nil || c.json {
@@ -135,18 +136,24 @@ func (c *ctl) sigma(args []string) error {
 	return fmt.Errorf("unknown sigma command %q", sub)
 }
 
-func (c *ctl) sigmaTest(data []byte, samples int) error {
+func (c *ctl) sigmaTest(data []byte, samples int, since string) error {
 	var res api.TestResult
-	if err := c.do("POST", fmt.Sprintf("/v1/sigma/test?samples=%d", samples), data, &res); err != nil || c.json {
+	c.timeout = time.Minute // the event logs of a week take a while
+	path := fmt.Sprintf("/v1/sigma/test?samples=%d&since=%s", samples, url.QueryEscape(since))
+	if err := c.do("POST", path, data, &res); err != nil || c.json {
 		return err
 	}
 	fmt.Printf("%s %q (%s, score %d)\n", res.Rule.ID, res.Rule.Title, res.Rule.Level, res.Rule.Score)
-	fmt.Printf("matches %d of %d recent requests\n", res.Matched, res.Checked)
+	fmt.Printf("matches %d of %d requests (%s)\n", res.Matched, res.Checked, res.Source)
+	if res.Partial {
+		fmt.Println("only part of the logs could be read")
+	}
 	if len(res.Samples) > 0 {
 		w := table()
-		fmt.Fprintln(w, "\nTIME\tID\tCLIENT\tSTATUS\tRECORDED\tREQUEST")
+		fmt.Fprintln(w, "\nTIME\tWORKER\tID\tCLIENT\tSTATUS\tRECORDED\tREQUEST")
 		for _, m := range res.Samples {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s %s\n", m.Time.Local().Format("15:04:05"), m.ID, m.ClientIP, m.Status, m.Action, short(m.Method, 16), short(m.URI, 60))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s %s\n", m.Time.Local().Format("01-02 15:04:05"), clean(m.Node), m.ID, m.ClientIP,
+				m.Status, m.Action, short(m.Method, 16), short(m.Host+m.URI, 70))
 		}
 		w.Flush()
 	}

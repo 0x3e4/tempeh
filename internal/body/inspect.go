@@ -244,9 +244,19 @@ func (in *Inspector) checkFormSize() {
 	}
 }
 
-// field counts a form field or file part and checks its name.
+// field counts a form field or file part and checks its name. The name is
+// kept first, so a trace shows the one that broke a limit.
 func (in *Inspector) field(name string, file bool) {
 	l := in.lim
+	if len(in.info.Fields) < maxNames {
+		kept := name
+		if len(kept) > maxKeptName {
+			kept = kept[:maxKeptName]
+		}
+		if !slices.Contains(in.info.Fields, kept) {
+			in.info.Fields = append(in.info.Fields, kept)
+		}
+	}
 	in.info.FieldCount++
 	if l.MaxFields > 0 && in.info.FieldCount > l.MaxFields && (in.kind == form || in.kind == multipart) {
 		in.fail("max_fields", "more than %d form fields (limits.body.max_fields)", l.MaxFields)
@@ -269,16 +279,6 @@ func (in *Inspector) field(name string, file bool) {
 	}
 	if l.denied(name) {
 		in.fail("deny_fields", "field %q is not accepted (limits.body.deny_fields)", short(name))
-		return
-	}
-	if len(in.info.Fields) < maxNames {
-		kept := name
-		if len(kept) > maxKeptName {
-			kept = kept[:maxKeptName]
-		}
-		if !slices.Contains(in.info.Fields, kept) {
-			in.info.Fields = append(in.info.Fields, kept)
-		}
 	}
 }
 
