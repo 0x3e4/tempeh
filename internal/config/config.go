@@ -228,6 +228,15 @@ type Config struct {
 		NeverEscalate []string `yaml:"never_escalate"`
 	} `yaml:"kernel"`
 
+	// Robots holds bots to the site's robots.txt: tempeh reads each host's
+	// file from the upstream when a bot first asks for the host, keeps it
+	// for TTL, and sets req.robots. Read at startup.
+	Robots struct {
+		Enabled  bool          `yaml:"enabled"`
+		TTL      time.Duration `yaml:"ttl"`
+		MaxHosts int           `yaml:"max_hosts"`
+	} `yaml:"robots"`
+
 	// MCP lists Model Context Protocol servers behind tempeh. Their clients
 	// are programs, so browser checks and challenges don't apply there;
 	// MCP's own checks do. Applied on reload.
@@ -323,6 +332,9 @@ func Default() *Config {
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
 	c.VerifyCrawlers = true
+	c.Robots.Enabled = true
+	c.Robots.TTL = 10 * time.Minute
+	c.Robots.MaxHosts = 1000
 	c.Bots.Ranges.Sources = append([]verify.Source(nil), verify.DefaultSources...)
 	c.Bots.Ranges.Refresh = 12 * time.Hour
 	c.Bots.WebBotAuth.MaxAge = 24 * time.Hour
@@ -434,6 +446,9 @@ func Load(path string) (*Config, error) {
 	}
 	if n := c.Sigma.Sync.NewRules; n != "shadow" && n != "rule" {
 		return nil, fmt.Errorf("sigma.sync.new_rules must be shadow or rule, got %q", n)
+	}
+	if c.Robots.TTL < time.Minute || c.Robots.MaxHosts < 1 {
+		return nil, errors.New("robots.ttl must be at least 1m and robots.max_hosts at least 1")
 	}
 	if c.Bots.Ranges.Refresh < time.Hour {
 		return nil, errors.New("bots.ranges.refresh must be at least 1h")

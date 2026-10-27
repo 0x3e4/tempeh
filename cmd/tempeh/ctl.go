@@ -424,6 +424,9 @@ func explain(w io.Writer, e *events.Event) {
 	if b := r.Body.Summary(); b != "" {
 		fmt.Fprintf(w, "  body: %s\n", clean(b))
 	}
+	if r.Robots != "" {
+		fmt.Fprintf(w, "  robots.txt: %s for %s\n", r.Robots, clean(r.Client.Bot))
+	}
 	if m := &r.MCP; m.Endpoint != "" {
 		fmt.Fprintf(w, "  mcp: %s, %s", clean(m.Endpoint), clean(m.Kind))
 		if len(m.Methods) > 0 {

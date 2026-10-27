@@ -30,6 +30,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/verify"
@@ -83,6 +84,8 @@ type Server struct {
 	operators *state.Rates
 	// mcpRates counts messages per MCP session (or client).
 	mcpRates *state.Rates
+	// robots holds each host's robots.txt (nil: robots.enabled is off).
+	robots *robots.Cache
 
 	// challengeKey signs challenges and clearances (SetChallengeKey).
 	challengeKey atomic.Pointer[[]byte]
@@ -120,6 +123,14 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	transport.MaxIdleConns = 512
 	transport.MaxIdleConnsPerHost = 256
 	transport.ResponseHeaderTimeout = 60 * time.Second
+
+	if cfg.Robots.Enabled {
+		// Straight from the upstream, as a crawler would see the file. A
+		// redirect is not followed: it leaves the host unknown.
+		client := &http.Client{Transport: transport, Timeout: 15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		s.robots = robots.NewCache(cfg.Robots.TTL, cfg.Robots.MaxHosts, robots.Fetcher(client, target.Scheme+"://"+target.Host))
+	}
 
 	s.proxy = &httputil.ReverseProxy{
 		Transport: transport,
@@ -215,6 +226,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
 	}
 	s.matchMCP(r, rc)
+	s.checkRobots(req)
 
 	rec := &statusRecorder{ResponseWriter: w}
 	rs := s.Engine.Rules()
@@ -346,6 +358,24 @@ func Observation(ev *events.Event) stats.Observation {
 		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
 		JA4: r.TLS.JA4, Country: r.Client.Country, Host: stats.Host(r.Host), Rules: rules, Status: r.Status,
 		AIClient: aiClient(&r.Client), MCPCall: mcpCall(&r.MCP),
+	}
+}
+
+// checkRobots sets req.Robots for clients that claim to be crawlers or AI
+// fetchers: they say they honour robots.txt, so the site's own file says
+// what they may fetch.
+func (s *Server) checkRobots(req *engine.Request) {
+	c := &req.Client
+	if s.robots == nil || c.Bot == "" {
+		return
+	}
+	switch c.Category {
+	case classify.AICrawler, classify.AIAssistant, classify.SearchEngine, classify.SEO:
+	default:
+		return
+	}
+	if host := stats.Host(req.Host); host != "" {
+		req.Robots = s.robots.Check(host, c.Bot, req.URI())
 	}
 }
 

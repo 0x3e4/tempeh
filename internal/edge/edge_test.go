@@ -40,6 +40,10 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 	t.Helper()
 	h := &harness{t: t, hold: make(chan struct{})}
 	h.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" && r.UserAgent() == "tempeh robots.txt check" {
+			io.WriteString(w, "User-agent: CCBot\nDisallow: /private\n")
+			return // tempeh's own fetch: not a request that went through
+		}
 		h.hits.Add(1)
 		if strings.HasPrefix(r.URL.Path, "/slow") {
 			<-h.hold

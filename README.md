@@ -135,7 +135,7 @@ does their story add up?"** Its design follows from that:
 |     |     |
 | --- | --- |
 | **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack. |
-| **Verified bots and AI agents** | Crawler and AI fetcher claims are checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, with reverse DNS, and with Web Bot Auth signatures (ChatGPT agent). Training, search, user fetches and agents are told apart, and a borrowed bot name gets a challenge. |
+| **Verified bots and AI agents** | Crawler and AI fetcher claims are checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, with reverse DNS, and with Web Bot Auth signatures (ChatGPT agent). Training, search, user fetches and agents are told apart, a borrowed bot name gets a challenge, and crawlers are held to each site's robots.txt. |
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
@@ -704,7 +704,7 @@ rules:
 
 | Variable | Fields |
 |---|---|
-| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names` |
+| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)) |
 | `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count` |
 | `resp` | `status` (response phase only, otherwise 0) |
@@ -1013,6 +1013,25 @@ The default policies:
 A verified AI fetcher still goes through every attack rule. ChatGPT-User and
 agents fetch URLs that people (or prompt injections) chose, so being
 verified is no reason to skip them.
+
+**robots.txt, enforced.** Crawlers say they honour robots.txt; tempeh
+checks. When a client claiming to be a crawler or AI fetcher first asks for
+a host, tempeh reads that host's `/robots.txt` from the upstream and keeps it
+for `robots.ttl` (10 minutes), then sets `req.robots` to `allow` or `disallow` for
+the bot it claims to be (RFC 9309: its own group, else `*`; `*` and `$`
+patterns; the longest rule wins, allow on a tie). Browsers are never
+checked. A 4xx means no rules; a 5xx, a redirect or an error leaves it
+unknown, so tempeh never blocks because it couldn't read the file. Two
+default rules use it:
+
+| Rule | What | Mode |
+| --- | --- | --- |
+| `robots-txt-ignored` | block training and search crawlers where robots.txt says no | enforce |
+| `robots-txt-ignored-other` | the same for search engines, SEO tools and fetches for a person | shadow |
+
+Search engines keep robots.txt for up to a day, and OpenAI says ChatGPT-User
+may not follow it because a person asked: watch the second rule before you
+enforce it.
 
 **On the dashboard** *AI bots and agents* lists them with their verification;
 a row shows their decisions. The trace has an *operator* line.
@@ -1712,6 +1731,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge difficulty, clearance lifetime and key, tarpit delay and capacity |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
+| **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
 | **`mcp`** | MCP endpoints: auth, origins, clients, methods, tools, message size and rate |
 | **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |

@@ -28,6 +28,10 @@ type Request struct {
 	Client   ClientInfo        `json:"client"`
 	Body     BodyInfo          `json:"body,omitzero"`
 	MCP      MCPInfo           `json:"mcp,omitzero"`
+	// Robots is what the host's robots.txt says about this request for the
+	// bot the client claims to be: "allow", "disallow", or "" (not a bot,
+	// or not known yet).
+	Robots string `json:"robots,omitempty"`
 
 	// Status is the upstream response status. It is 0 while the request
 	// phase is evaluated and set before the response phase.
@@ -348,6 +352,7 @@ func (r *Request) activation() map[string]any {
 			"ua":              r.Header("user-agent"),
 			"headers":         r.Headers,
 			"header_names":    names,
+			"robots":          r.Robots,
 		},
 		"tls": map[string]any{
 			"present":      r.TLS.Present,

@@ -62,6 +62,23 @@ rules:
     when: client.category.startsWith("ai_") && client.verifiable && !client.bot_verified && !mcp.endpoint
     action: challenge
 
+  - id: robots-txt-ignored
+    title: AI crawler fetches what robots.txt disallows for it
+    # Training and search crawlers say they honour robots.txt; this request
+    # doesn't. tempeh reads each host's robots.txt from the upstream and
+    # sets req.robots for clients that claim to be crawlers.
+    when: req.robots == "disallow" && client.ai_purpose in ["training", "search"] && !mcp.endpoint
+    action: block
+
+  - id: robots-txt-ignored-other
+    title: Search engine, SEO tool or user fetch where robots.txt says no
+    # Search engines cache robots.txt for up to a day, and AI fetches for a
+    # person (ChatGPT-User, Claude-User) may not follow it by design: watch
+    # first, then decide.
+    when: req.robots == "disallow" && !(client.ai_purpose in ["training", "search"]) && !mcp.endpoint
+    action: block
+    mode: shadow
+
   - id: ai-operator-rate
     title: A verified AI operator sends more than 120 requests a minute to one host
     # Counted across all of the operator's addresses. Tune the number to your

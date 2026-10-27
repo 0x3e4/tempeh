@@ -446,6 +446,9 @@
     if (r.body && r.body.type) {
       facts.push(["body", clean(bodySummary(r.body))]);
     }
+    if (r.robots) {
+      facts.push(["robots.txt", r.robots === "disallow" ? "disallows this for " + clean(c.bot) : "allows this for " + clean(c.bot)]);
+    }
     if (r.mcp && r.mcp.endpoint) {
       const m = r.mcp;
       facts.push(["mcp", clean(m.endpoint + ", " + m.kind +
