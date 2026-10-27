@@ -54,6 +54,22 @@ rules:
     action: block
     mode: shadow # decide whether you want to be in training sets, then enforce
 
+  - id: ai-bot-unverified
+    title: AI bot that its operator does not vouch for
+    # The operator publishes its addresses (or signs its requests) and this
+    # request matches neither: a scraper borrowing a well-known name. A
+    # browser can still prove itself with the challenge; scripts get 403.
+    when: client.category.startsWith("ai_") && client.verifiable && !client.bot_verified
+    action: challenge
+
+  - id: ai-operator-rate
+    title: A verified AI operator sends more than 120 requests a minute to one host
+    # Counted across all of the operator's addresses. Tune the number to your
+    # site, then enforce.
+    when: client.bot_verified && client.ai_purpose != "" && client.operator_rate_1m > 120
+    action: tarpit
+    mode: shadow
+
   - id: ua-tls-mismatch
     title: User-Agent claims a browser, TLS handshake disagrees
     when: client.ua_tls_mismatch

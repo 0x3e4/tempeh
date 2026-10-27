@@ -56,7 +56,48 @@ func TestMismatch(t *testing.T) {
 
 type fakeVerifier map[string]bool
 
-func (f fakeVerifier) Verify(bot, ip string) bool { return f[bot+"|"+ip] }
+func (f fakeVerifier) Bot(bot, ip string) (string, bool) {
+	if f[bot+"|"+ip] {
+		return "dns", true
+	}
+	return "", true
+}
+
+// Signature accepts any request whose Signature-Agent is the ChatGPT one.
+func (f fakeVerifier) Signature(r *engine.Request) (Agent, bool) {
+	if r.Headers["signature-agent"] == `"https://chatgpt.com"` {
+		return Agent{Origin: "https://chatgpt.com", Name: "ChatGPT agent", Operator: "openai", Purpose: "agent"}, true
+	}
+	return Agent{}, false
+}
+
+func TestAIClients(t *testing.T) {
+	chrome := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+	v := fakeVerifier{"ChatGPT-User|20.0.0.1": true}
+
+	r := &engine.Request{ClientIP: "20.0.0.1", Headers: map[string]string{
+		"user-agent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ChatGPT-User/1.0; +https://openai.com/bot)"}}
+	Apply(r, v)
+	c := r.Client
+	if c.Category != AIAssistant || c.Operator != "openai" || c.AIPurpose != "user" || !c.BotVerified || c.VerifiedBy != "dns" || !c.Verifiable {
+		t.Errorf("verified ChatGPT-User: %+v", c)
+	}
+
+	r = &engine.Request{ClientIP: "198.51.100.9", Headers: map[string]string{"user-agent": "Mozilla/5.0 (compatible; GPTBot/1.2)"}}
+	Apply(r, v)
+	if c := r.Client; c.BotVerified || !c.Verifiable || c.Operator != "openai" || c.AIPurpose != "training" {
+		t.Errorf("GPTBot from elsewhere: %+v", c)
+	}
+
+	// ChatGPT agent: a Chrome User-Agent, identified by its signature.
+	r = &engine.Request{ClientIP: "198.51.100.9", Headers: map[string]string{"user-agent": chrome, "signature-agent": `"https://chatgpt.com"`},
+		TLS: engine.TLSInfo{Source: "edge", Present: true, JA4: "t13d1516h2_x_y", ALPN: "h2"}}
+	Apply(r, v)
+	if c := r.Client; c.Category != AIAgent || c.SignatureAgent != "https://chatgpt.com" || c.VerifiedBy != "signature" ||
+		c.Bot != "ChatGPT agent" || c.UAFamily != "chrome" || c.ClaimsBrowser || c.UATLSMismatch {
+		t.Errorf("signed agent: %+v", c)
+	}
+}
 
 // Naming a crawler must not switch off the browser checks unless the claim
 // is verified, and must not outrank a tool token.

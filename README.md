@@ -38,6 +38,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Policies (CEL)](#policies-cel)
 - [Sigma rules](#sigma-rules)
 - [Request bodies](#request-bodies)
+- [AI bots and agents](#ai-bots-and-agents)
 - [Challenges](#challenges)
 - [Countries (GeoIP)](#countries-geoip)
 - [Kernel blocking](#kernel-blocking)
@@ -119,10 +120,9 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 identity, behaviour and reputation, CEL + Sigma scoring, proof-of-work challenges, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation, CEL + Sigma scoring, proof-of-work challenges, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
 | **Next: identity beyond the address** | Rate and reputation per JA4 and header hash, not only per IP, so rotating through a residential proxy pool or a /48 of IPv6 no longer resets a client. HTTP/2 fingerprints (SETTINGS, priorities) and header-order fingerprints. |
-| **Next: good bots that can prove it** | Verification by published IP ranges for crawlers without reverse DNS, and Web Bot Auth (HTTP message signatures) for AI agents that identify themselves. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | Shared state for multi-node deployments, a multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
@@ -134,7 +134,7 @@ does their story add up?"** Its design follows from that:
 |     |     |
 | --- | --- |
 | **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack. |
-| **Verified crawlers** | Googlebot, Bingbot, Applebot, YandexBot, Baiduspider and PetalBot claims are checked with forward-confirmed reverse DNS. |
+| **Verified bots and AI agents** | Crawler and AI fetcher claims are checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, with reverse DNS, and with Web Bot Auth signatures (ChatGPT agent). Training, search, user fetches and agents are told apart, and a borrowed bot name gets a challenge. |
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **Challenges** | For the grey zone, a proof of work in the browser instead of a block. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. |
@@ -637,10 +637,10 @@ client ──TLS/HTTP──►│ JA4 capture → identity & classification → 
    honoured from `trusted_proxies`, walking the header from the right. It
    parses the TLS ClientHello (JA4, ALPN, GREASE, SNI) and classifies the
    User-Agent: `browser`, `search_engine`, `ai_crawler`, `ai_assistant`,
-   `seo`, `monitoring`, `scanner`, `tool` or `unknown`.
-   - Search-engine claims (Googlebot, Bingbot, Applebot, YandexBot,
-     Baiduspider, PetalBot) are checked with forward-confirmed reverse DNS
-     (`client.bot_verified`).
+   `ai_agent`, `seo`, `monitoring`, `scanner`, `tool` or `unknown`.
+   - Bot claims are checked against the operators' published address
+     lists, with forward-confirmed reverse DNS, and Web Bot Auth signatures
+     (`client.bot_verified`; see [AI bots and agents](#ai-bots-and-agents)).
    - Naming a crawler does not exempt a browser-style User-Agent from the
      consistency checks unless the claim was verified.
    - A tool or scanner token always outranks a crawler name.
@@ -703,7 +703,7 @@ rules:
 | Variable | Fields |
 |---|---|
 | `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names` |
-| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
+| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count` |
 | `resp` | `status` (response phase only, otherwise 0) |
 | `body` | `type` (`form`, `multipart`, `json`, `xml`, `text`, `other`; `""` without a body), `length` (-1 without Content-Length), `fields` (form field names, JSON keys or XML elements, the first 32), `field_count`, `files`, `depth`, `part_headers`, `complete`. Rules see the first `limits.buffer_body` bytes (64 KiB); see [Request bodies](#request-bodies) |
@@ -771,7 +771,7 @@ on logs, so tempeh adapts it:
 | `cs-username` | Basic auth user |
 | `sc-status` | response status |
 | `c-ip`, `src_ip` | client IP |
-| `ja4`, `tls.sni`, `client.category`, `client.family`, `client.bot` | tempeh's own fields |
+| `ja4`, `tls.sni`, `client.category`, `client.family`, `client.bot`, `client.operator`, `client.ai_purpose`, `client.verified_by` | tempeh's own fields |
 | `body.type`, `body.field`, `body.field_count`, `body.files`, `body.depth` | the request body (see [Request bodies](#request-bodies)) |
 | keywords (plain lists) | the request line, User-Agent, Referer and Host |
 
@@ -948,6 +948,71 @@ into `PHPSESSID`, which is what makes its code execution reliable.
 tempeh also removes `Alt-Svc` from upstream responses: the application
 does not know the public endpoint, and an alternative service it announces
 (HTTP/3 on another port, say) would take clients past tempeh.
+
+---
+
+## AI bots and agents
+
+AI traffic comes in four kinds, and a site usually wants to treat them
+differently:
+
+| Kind | Category, `client.ai_purpose` | Examples |
+| --- | --- | --- |
+| Training crawlers | `ai_crawler`, `training` | GPTBot, ClaudeBot, CCBot, Bytespider, Meta-ExternalAgent |
+| AI search indexers | `ai_assistant`, `search` | OAI-SearchBot, Claude-SearchBot, PerplexityBot, DuckAssistBot |
+| Fetches a person asked for | `ai_assistant`, `user` | ChatGPT-User, Claude-User, Perplexity-User, MistralAI-User |
+| Agents driving a browser | `ai_agent`, `agent` | ChatGPT agent (signs its requests) |
+
+A name in the User-Agent is only a claim. tempeh checks it with what the
+operator documents, and sets `client.bot_verified` and `client.verified_by`:
+
+- **`ip_ranges`**: the address is in the list the operator publishes (OpenAI,
+  Anthropic, Perplexity, Common Crawl, Google, Bing, Apple and DuckDuckGo).
+  tempeh downloads the lists every 12 hours and keeps the last good copy in
+  `bots.ranges.cache`, so a restart verifies before the next download and a
+  failed download changes nothing. Prefixes wider than /16 (IPv4) or /32
+  (IPv6) are dropped, so a broken list can't vouch for half the internet.
+- **`dns`**: forward-confirmed reverse DNS, for the search engines that
+  document it.
+- **`signature`**: Web Bot Auth, HTTP message signatures (RFC 9421) with a
+  `Signature-Agent` header. This is how ChatGPT agent identifies itself; its
+  User-Agent is plain Chrome. tempeh fetches the keys from
+  `/.well-known/http-message-signatures-directory` of the agents listed in
+  `bots.web_bot_auth.agents` and of no one else: the agent a request names is
+  attacker input, and fetching it would let anyone make tempeh send
+  requests. Signatures must be current (`created`, `expires`, at most
+  `max_age` apart), must cover the host and the agent, and a nonce is accepted
+  once.
+
+`client.verifiable` says the claim could have been checked. A verifiable claim
+that fails is someone borrowing the name. `client.operator` names the company,
+and `client.operator_rate_1m` counts a verified operator's requests to the host
+across all its addresses: AI fetchers share addresses between many users, so
+per-address counters say little about them.
+
+The default policies:
+
+| Rule | What | Mode |
+| --- | --- | --- |
+| `ai-bot-unverified` | a verifiable AI claim that fails gets a challenge; scripts get 403 | enforce |
+| `ai-training-crawlers` | block training crawlers | shadow: decide, then enforce |
+| `ai-operator-rate` | tarpit a verified operator above 120 requests a minute per host | shadow: tune, then enforce |
+
+```yaml
+  # Allow AI search and fetches for users on the docs site only
+  - id: ai-only-on-docs
+    when: >
+      client.ai_purpose in ["search", "user", "agent"] && client.bot_verified
+      && req.host != "docs.example.com"
+    action: block
+```
+
+A verified AI fetcher still goes through every attack rule. ChatGPT-User and
+agents fetch URLs that people (or prompt injections) chose, so being
+verified is no reason to skip them.
+
+**On the dashboard** *AI bots and agents* lists them with their verification;
+a row shows their decisions. The trace has an *operator* line.
 
 ---
 
@@ -1551,7 +1616,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
-| **`verify_crawlers`** | reverse-DNS verification of crawler claims |
+| **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge difficulty, clearance lifetime and key, tarpit delay and capacity |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |

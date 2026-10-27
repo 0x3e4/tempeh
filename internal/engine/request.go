@@ -157,11 +157,27 @@ type ClientInfo struct {
 	UAFamily      string `json:"ua_family"`
 	Category      string `json:"category"`
 	Bot           string `json:"bot,omitempty"`
-	BotVerified   bool   `json:"bot_verified,omitempty"` // crawler identity confirmed by reverse DNS
+	BotVerified   bool   `json:"bot_verified,omitempty"` // the claimed identity was confirmed (VerifiedBy says how)
 	ClaimsBrowser bool   `json:"claims_browser"`
-	UATLSMismatch bool   `json:"ua_tls_mismatch"`
-	HeaderHash    string `json:"header_hash"`
-	Country       string `json:"country,omitempty"` // ISO 3166-1 alpha-2, from geoip
+	// Operator runs the bot or agent ("openai", "anthropic", ...); AIPurpose
+	// is what an AI client fetches for: training, search, user (a fetch a
+	// person asked for) or agent (acting for a person in a browser).
+	Operator  string `json:"operator,omitempty"`
+	AIPurpose string `json:"ai_purpose,omitempty"`
+	// VerifiedBy is how the claim was confirmed: dns, ip_ranges or
+	// signature. Verifiable says the claim could have been checked (the
+	// operator publishes how, and tempeh has what it needs), so an
+	// unverified claim is a false one.
+	VerifiedBy string `json:"verified_by,omitempty"`
+	Verifiable bool   `json:"verifiable,omitempty"`
+	// SignatureAgent is the origin of a valid Web Bot Auth signature.
+	SignatureAgent string `json:"signature_agent,omitempty"`
+	// OperatorRate1m counts the requests of this verified operator to this
+	// host in the last minute, across all its addresses.
+	OperatorRate1m int    `json:"operator_rate_1m,omitempty"`
+	UATLSMismatch  bool   `json:"ua_tls_mismatch"`
+	HeaderHash     string `json:"header_hash"`
+	Country        string `json:"country,omitempty"` // ISO 3166-1 alpha-2, from geoip
 
 	Rate1m          int     `json:"rate_1m"`
 	Errors1m        int     `json:"errors_1m"`
@@ -328,6 +344,12 @@ func (r *Request) activation() map[string]any {
 			"category":          r.Client.Category,
 			"bot":               r.Client.Bot,
 			"bot_verified":      r.Client.BotVerified,
+			"verified_by":       r.Client.VerifiedBy,
+			"verifiable":        r.Client.Verifiable,
+			"operator":          r.Client.Operator,
+			"ai_purpose":        r.Client.AIPurpose,
+			"signature_agent":   r.Client.SignatureAgent,
+			"operator_rate_1m":  r.Client.OperatorRate1m,
 			"claims_browser":    r.Client.ClaimsBrowser,
 			"ua_tls_mismatch":   r.Client.UATLSMismatch,
 			"header_hash":       r.Client.HeaderHash,

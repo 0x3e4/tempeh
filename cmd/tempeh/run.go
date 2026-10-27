@@ -33,6 +33,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
+	"github.com/0x3e4/tempeh/internal/verify"
 )
 
 func cmdRun(args []string) error {
@@ -74,7 +75,7 @@ func cmdRun(args []string) error {
 		log.Info("shipping logs", "output", o.Name, "type", o.Type, "url", redactURL(o.URL), "streams", o.Streams, "events", o.Events)
 	}
 
-	for _, p := range []string{cfg.Events.Path, cfg.State.BansFile, cfg.State.RuleModesFile, cfg.Admin.TokenFile, cfg.Admin.ReadTokenFile, cfg.Challenge.KeyFile} {
+	for _, p := range []string{cfg.Events.Path, cfg.State.BansFile, cfg.State.RuleModesFile, cfg.Admin.TokenFile, cfg.Admin.ReadTokenFile, cfg.Challenge.KeyFile, cfg.Bots.Ranges.Cache} {
 		if p != "" && p != "-" {
 			if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 				return err
@@ -225,6 +226,15 @@ func cmdRun(args []string) error {
 		notify: srv.Notifier, log: log, client: &http.Client{Timeout: 5 * time.Minute}}
 	admin.SigmaSync = syncer
 	go syncer.run(ctx)
+	if id := srv.Identity; id != nil {
+		// The last good address lists verify until the first download.
+		if err := id.Ranges.Load(); err != nil {
+			log.Warn("cached bot address lists unreadable", "err", err)
+		}
+		go id.Ranges.Run(ctx, cfg.Bots.Ranges.Refresh, log)
+		go refreshAgentKeys(ctx, id.Signatures)
+		log.Info("verifying bots", "address_lists", len(cfg.Bots.Ranges.Sources), "signature_agents", id.Signatures.Agents())
+	}
 	if d := cfg.Sigma.Sync.Dir; d != "" {
 		st := syncer.Status()
 		log.Info("sigma sync", "dir", d, "every", cfg.Sigma.Sync.Every.String(), "version", st.Version, "rules", st.Rules)
@@ -382,6 +392,21 @@ func loadToken(value, file string, perm os.FileMode, log *slog.Logger) (string, 
 	}
 	log.Info("generated token", "file", file)
 	return token, nil
+}
+
+// refreshAgentKeys fetches the signature agents' keys now and every hour,
+// so the first signed request already finds them.
+func refreshAgentKeys(ctx context.Context, s *verify.Signatures) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		s.Refresh(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // watchGeo loads a new GeoIP database file within a minute of it appearing

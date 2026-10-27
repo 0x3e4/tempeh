@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"io"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,12 +20,14 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/0x3e4/tempeh/internal/body"
+	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
+	"github.com/0x3e4/tempeh/internal/verify"
 )
 
 // Config is the whole configuration file.
@@ -94,8 +97,27 @@ type Config struct {
 		Database string `yaml:"database"`
 	} `yaml:"geoip"`
 
-	// VerifyCrawlers checks search-engine claims with reverse DNS.
+	// VerifyCrawlers checks what bots claim to be: with the address lists
+	// their operators publish, reverse DNS, and Web Bot Auth signatures
+	// (see Bots).
 	VerifyCrawlers bool `yaml:"verify_crawlers"`
+	Bots           struct {
+		// Ranges are the published address lists, downloaded every
+		// Refresh. Cache keeps the last good copies across restarts.
+		Ranges struct {
+			Sources []verify.Source `yaml:"sources"`
+			Refresh time.Duration   `yaml:"refresh"`
+			Cache   string          `yaml:"cache"`
+		} `yaml:"ranges"`
+		// WebBotAuth verifies signed requests (HTTP message signatures) of
+		// the listed agents, by origin. Keys are fetched only from these.
+		WebBotAuth struct {
+			Agents map[string]BotAgent `yaml:"agents"`
+			// MaxAge is the longest signature lifetime (expires - created)
+			// accepted; a signature can be replayed until it expires.
+			MaxAge time.Duration `yaml:"max_age"`
+		} `yaml:"web_bot_auth"`
+	} `yaml:"bots"`
 
 	Policies []string `yaml:"policies"`
 	Sigma    struct {
@@ -240,6 +262,22 @@ type Config struct {
 	neverEscalate []netip.Prefix
 }
 
+// BotAgent describes a signature agent.
+type BotAgent struct {
+	Name     string `yaml:"name"`
+	Operator string `yaml:"operator"`
+	Purpose  string `yaml:"purpose"` // agent, user, search or training (AI clients); "" otherwise
+}
+
+// Agents returns the configured signature agents.
+func (c *Config) Agents() []classify.Agent {
+	out := make([]classify.Agent, 0, len(c.Bots.WebBotAuth.Agents))
+	for origin, a := range c.Bots.WebBotAuth.Agents {
+		out = append(out, classify.Agent{Origin: origin, Name: a.Name, Operator: a.Operator, Purpose: a.Purpose})
+	}
+	return out
+}
+
 // Default returns the built-in defaults; a config file overrides them.
 func Default() *Config {
 	c := &Config{}
@@ -277,6 +315,12 @@ func Default() *Config {
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
 	c.VerifyCrawlers = true
+	c.Bots.Ranges.Sources = append([]verify.Source(nil), verify.DefaultSources...)
+	c.Bots.Ranges.Refresh = 12 * time.Hour
+	c.Bots.WebBotAuth.MaxAge = 24 * time.Hour
+	c.Bots.WebBotAuth.Agents = map[string]BotAgent{
+		"https://chatgpt.com": {Name: "ChatGPT agent", Operator: "openai", Purpose: "agent"},
+	}
 	c.Stats.Retention = 24 * time.Hour
 	c.Stats.TopK = 32
 	c.Stats.PrometheusTopWindow = 15 * time.Minute
@@ -382,6 +426,31 @@ func Load(path string) (*Config, error) {
 	}
 	if n := c.Sigma.Sync.NewRules; n != "shadow" && n != "rule" {
 		return nil, fmt.Errorf("sigma.sync.new_rules must be shadow or rule, got %q", n)
+	}
+	if c.Bots.Ranges.Refresh < time.Hour {
+		return nil, errors.New("bots.ranges.refresh must be at least 1h")
+	}
+	if a := c.Bots.WebBotAuth.MaxAge; a < time.Minute || a > 7*24*time.Hour {
+		return nil, errors.New("bots.web_bot_auth.max_age must be between 1m and 168h")
+	}
+	agents := make(map[string]BotAgent, len(c.Bots.WebBotAuth.Agents))
+	for origin, a := range c.Bots.WebBotAuth.Agents {
+		u, err := url.Parse(origin)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+			return nil, fmt.Errorf("bots.web_bot_auth.agents: %q must be an https origin, like https://chatgpt.com", origin)
+		}
+		switch a.Purpose {
+		case "", "agent", "user", "search", "training":
+		default:
+			return nil, fmt.Errorf("bots.web_bot_auth.agents: %s: purpose must be agent, user, search or training", origin)
+		}
+		agents["https://"+strings.ToLower(u.Host)] = a
+	}
+	c.Bots.WebBotAuth.Agents = agents
+	for _, s := range c.Bots.Ranges.Sources {
+		if u, err := url.Parse(s.URL); err != nil || u.Scheme != "https" || len(s.Bots) == 0 {
+			return nil, fmt.Errorf("bots.ranges.sources: %q needs an https url and the bots it lists", s.URL)
+		}
 	}
 	if err := c.Limits.Body.Prepare(); err != nil {
 		return nil, fmt.Errorf("limits.body: %w", err)

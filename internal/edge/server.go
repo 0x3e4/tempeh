@@ -66,7 +66,10 @@ type Server struct {
 	// Notifier sends alerts (optional; nil disables).
 	Notifier *notify.Notifier
 	// Geo looks up client.country when no trusted header set it (optional).
-	Geo      *geo.DB
+	Geo *geo.DB
+	// Identity verifies bots and agents (with verify_crawlers); run.go
+	// keeps its address lists and keys current.
+	Identity *verify.Identity
 	Counters Counters
 	metrics  metrics
 
@@ -75,6 +78,8 @@ type Server struct {
 	tarpit   chan struct{}
 	inflight *inflight
 	verifier classify.Verifier
+	// operators counts requests per verified operator and host.
+	operators *state.Rates
 
 	// challengeKey signs challenges and clearances (SetChallengeKey).
 	challengeKey atomic.Pointer[[]byte]
@@ -94,8 +99,14 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	s := &Server{cfg: cfg, Engine: eng, Tracker: tr, Bans: bans, Events: ev, log: log,
 		tarpit: make(chan struct{}, max(cfg.Tarpit.MaxConcurrent, 1)), inflight: newInflight(cfg.Limits.MaxInflightPerClient)}
 	if cfg.VerifyCrawlers {
-		s.verifier = verify.New(50_000)
+		s.Identity = &verify.Identity{
+			DNS:        verify.New(50_000),
+			Ranges:     verify.NewRanges(cfg.Bots.Ranges.Sources, cfg.Bots.Ranges.Cache),
+			Signatures: verify.NewSignatures(cfg.Agents(), cfg.Bots.WebBotAuth.MaxAge, log),
+		}
+		s.verifier = s.Identity
 	}
+	s.operators = state.NewRates(10_000)
 	s.SetLimits(cfg)
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
@@ -193,6 +204,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req.Client.Rate1m, req.Client.Errors1m, req.Client.NotFound1m = st.Rate1m, st.Errors1m, st.NotFound1m
 	req.Client.DistinctPaths1m, req.Client.Penalty = st.DistinctPaths1m, st.Penalty
 	classify.Apply(req, s.verifier)
+	if c := &req.Client; c.BotVerified && c.Operator != "" {
+		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
+	}
 
 	rec := &statusRecorder{ResponseWriter: w}
 	rs := s.Engine.Rules()
@@ -316,7 +330,20 @@ func Observation(ev *events.Event) stats.Observation {
 		Time: r.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
 		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
 		JA4: r.TLS.JA4, Country: r.Client.Country, Host: stats.Host(r.Host), Rules: rules, Status: r.Status,
+		AIClient: aiClient(&r.Client),
 	}
+}
+
+// aiClient names an AI bot or agent for the stats, with whether its claim
+// was verified.
+func aiClient(c *engine.ClientInfo) string {
+	if c.Bot == "" || !strings.HasPrefix(c.Category, "ai_") {
+		return ""
+	}
+	if c.BotVerified {
+		return c.Bot + " (verified)"
+	}
+	return c.Bot + " (unverified)"
 }
 
 // escalate adds persistent offenders to the kernel blocklist. Only direct

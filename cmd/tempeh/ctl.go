@@ -400,6 +400,24 @@ func explain(w io.Writer, e *events.Event) {
 		fmt.Fprintf(w, " bot=%s", clean(r.Client.Bot))
 	}
 	fmt.Fprintf(w, "\n  user-agent: %q\n", r.Headers["user-agent"])
+	if c := &r.Client; c.Operator != "" {
+		fmt.Fprintf(w, "  operator: %s", clean(c.Operator))
+		if c.AIPurpose != "" {
+			fmt.Fprintf(w, " (%s)", clean(c.AIPurpose))
+		}
+		switch {
+		case c.VerifiedBy != "":
+			fmt.Fprintf(w, ", verified by %s", strings.ReplaceAll(c.VerifiedBy, "_", " "))
+			if c.SignatureAgent != "" {
+				fmt.Fprintf(w, " from %s", clean(c.SignatureAgent))
+			}
+		case c.Verifiable:
+			fmt.Fprint(w, ", NOT verified although the operator documents how")
+		default:
+			fmt.Fprint(w, ", not verifiable")
+		}
+		fmt.Fprintln(w)
+	}
 	if r.TLS.Present {
 		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s\n", clean(r.TLS.JA4), clean(r.TLS.ALPN), r.TLS.GREASE, clean(r.TLS.SNI))
 	}

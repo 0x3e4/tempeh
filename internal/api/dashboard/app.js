@@ -435,6 +435,11 @@
     facts.push(
       ["category", clean(c.category + (c.ua_family ? ", " + c.ua_family : "") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : " (unverified)") : ""))],
       ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))]);
+    if (c.operator) {
+      facts.push(["operator", clean(c.operator + (c.ai_purpose ? ", " + c.ai_purpose : "") +
+        (c.verified_by ? ", verified by " + c.verified_by.replace("_", " ") + (c.signature_agent ? " from " + c.signature_agent : "") : "") +
+        (c.operator_rate_1m ? ", " + c.operator_rate_1m + " requests to this host in the last minute" : ""))]);
+    }
     if (r.tls && r.tls.present) {
       facts.push(["tls", clean("ja4 " + (r.tls.ja4 || "none") + ", alpn " + (r.tls.alpn || "none") + (r.tls.sni ? ", sni " + r.tls.sni : ""))]);
     }
@@ -493,6 +498,7 @@
     ["clients", "Busiest clients", "ip"],
     ["paths", "Busiest paths", null],
     ["ja4", "JA4 fingerprints", null],
+    ["ai_clients", "AI bots and agents", "q"],
   ];
 
   function filterBy(kind, value) {
@@ -503,8 +509,9 @@
     state.ip = kind === "ip" ? value : "";
     state.rule = kind === "rule" ? value : "";
     state.country = kind === "country" ? value : "";
-    state.q = "";
-    $("q").value = "";
+    // An AI client is found by its name: "GPTBot (verified)" searches "GPTBot".
+    state.q = kind === "q" ? value.replace(/ \((un)?verified\)$/, "").toLowerCase() : "";
+    $("q").value = state.q;
     state.action = "all";
     state.event = "";
     resetPaging();
@@ -570,7 +577,8 @@
       empty($("tops"), "No requests in the last " + state.window + ".", "Top clients, paths and rules fill in as traffic arrives.");
       return;
     }
-    const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)))
+    const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)) &&
+      (dim !== "ai_clients" || (top.ai_clients || []).length))
       .map(([dim, title, kind]) => topList(dim, title, kind, top[dim] || []));
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     full($("tops"), lists,

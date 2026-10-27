@@ -133,7 +133,15 @@ func TestChallengeFlow(t *testing.T) {
 		t.Fatalf("clearance worked for another User-Agent: %d", resp.StatusCode)
 	}
 	forged := *clearance
-	forged.Value = forged.Value[:len(forged.Value)-2] + "AA"
+	// Change a character in the middle: the last one partly holds padding
+	// bits, so changing it does not always change the bytes.
+	b := []byte(forged.Value)
+	if b[10] == 'A' {
+		b[10] = 'B'
+	} else {
+		b[10] = 'A'
+	}
+	forged.Value = string(b)
 	if resp, _, _ := h.page("/guarded/a", browserHeaders, &forged); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("forged clearance accepted: %d", resp.StatusCode)
 	}

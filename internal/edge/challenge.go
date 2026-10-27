@@ -51,7 +51,7 @@ func (s *Server) sign(label string, data []byte) []byte {
 
 // open checks the MAC of a token made by seal and returns its data.
 func (s *Server) open(label, token string, size int) ([]byte, bool) {
-	raw, err := base64.RawURLEncoding.DecodeString(token)
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
 	if err != nil || len(raw) != size+macLen {
 		return nil, false
 	}

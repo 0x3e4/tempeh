@@ -240,3 +240,25 @@ func TestRuleModesShared(t *testing.T) {
 		t.Error("an identical file reported a change")
 	}
 }
+
+func TestRates(t *testing.T) {
+	now := time.Unix(6000, 0) // the start of a minute
+	r := NewRates(2)
+	r.now = func() time.Time { return now }
+	for i := 0; i < 10; i++ {
+		r.Add("a")
+	}
+	now = now.Add(90 * time.Second) // half way through the next minute
+	if got := r.Add("a"); got != 1+5 {
+		t.Fatalf("got %d, want 6", got)
+	}
+	now = now.Add(3 * time.Minute)
+	if got := r.Add("a"); got != 1 {
+		t.Fatalf("after a pause: %d", got)
+	}
+	r.Add("b")
+	r.Add("c") // over the cap: one key goes
+	if len(r.keys) > 2 {
+		t.Fatalf("%d keys", len(r.keys))
+	}
+}

@@ -27,6 +27,7 @@ type Observation struct {
 	JA4          string
 	Country      string
 	Host         string   // as returned by Host
+	AIClient     string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (unverified)"
 	Rules        []string // ids of matched rules (enforced and shadow)
 	Status       int
 }
@@ -41,9 +42,10 @@ const (
 	JA4            = "ja4"
 	Countries      = "countries"
 	Hosts          = "hosts"
+	AIClients      = "ai_clients"
 )
 
-var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts}
+var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients}
 
 // Host normalizes a Host header for stats and filters: lowercase, without
 // the port and a trailing dot. Anything that is not a plausible host name
@@ -258,6 +260,7 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[JA4].add(o.JA4)
 	b.top[Countries].add(o.Country)
 	b.top[Hosts].add(o.Host)
+	b.top[AIClients].add(o.AIClient)
 	if blocked {
 		b.top[BlockedClients].add(o.Client)
 		b.top[BlockedPaths].add(path)

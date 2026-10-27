@@ -56,9 +56,23 @@ geoip:
   header: ""              # e.g. CF-IPCountry behind Cloudflare
   database: ""            # e.g. /data/dbip-country-lite.mmdb
 
-# Verify search-engine crawler claims (Googlebot, Bingbot, ...) with
-# forward-confirmed reverse DNS; results are cached.
+# Verify what bots and AI agents claim to be: with the address lists their
+# operators publish, forward-confirmed reverse DNS (search engines), and Web
+# Bot Auth signatures. Results set client.bot_verified and verified_by.
 verify_crawlers: true
+
+# How (with verify_crawlers). Read at startup.
+bots:
+  ranges:
+    refresh: 12h
+    cache: /data/bot-ranges.json   # the last good lists, used until the first download
+    # sources: replaces the built-in lists (OpenAI, Anthropic, Perplexity,
+    # Common Crawl, Google, Bing, Apple, DuckDuckGo)
+    #   - {url: https://openai.com/gptbot.json, bots: [GPTBot]}
+  web_bot_auth:
+    max_age: 24h                   # longest signature lifetime accepted (a signature can be replayed until it expires)
+    agents:                        # keys are fetched from these origins only
+      "https://chatgpt.com": {name: ChatGPT agent, operator: openai, purpose: agent}
 
 policies:
   - /etc/tempeh/policies

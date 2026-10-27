@@ -50,8 +50,15 @@ var targets = map[string]getter{
 	"client.category": memoized("client.category", func(r *engine.Request) []string { return one(r.Client.Category) }),
 	"client.family":   memoized("client.family", func(r *engine.Request) []string { return one(r.Client.UAFamily) }),
 	"client.bot":      memoized("client.bot", func(r *engine.Request) []string { return one(r.Client.Bot) }),
-	"body.type":       memoized("body.type", func(r *engine.Request) []string { return one(r.Body.Type) }),
-	"body.field":      memoized("body.field", func(r *engine.Request) []string { return r.Body.Fields }),
+	"client.operator": memoized("client.operator", func(r *engine.Request) []string { return one(r.Client.Operator) }),
+	"client.ai_purpose": memoized("client.ai_purpose", func(r *engine.Request) []string {
+		return one(r.Client.AIPurpose)
+	}),
+	"client.verified_by": memoized("client.verified_by", func(r *engine.Request) []string {
+		return one(r.Client.VerifiedBy)
+	}),
+	"body.type":  memoized("body.type", func(r *engine.Request) []string { return one(r.Body.Type) }),
+	"body.field": memoized("body.field", func(r *engine.Request) []string { return r.Body.Fields }),
 	"body.field_count": memoized("body.field_count", func(r *engine.Request) []string {
 		return one(strconv.Itoa(r.Body.FieldCount))
 	}),
@@ -99,11 +106,14 @@ var DefaultFieldMap = map[string]string{
 	"c-uri-extension": "ext",
 	"r-dns":           "host",
 	// logsource product: tempeh (fields only tempeh knows)
-	"ja4":             "ja4",
-	"tls.sni":         "sni",
-	"client.category": "client.category",
-	"client.family":   "client.family",
-	"client.bot":      "client.bot",
+	"ja4":                "ja4",
+	"tls.sni":            "sni",
+	"client.category":    "client.category",
+	"client.family":      "client.family",
+	"client.bot":         "client.bot",
+	"client.operator":    "client.operator",
+	"client.ai_purpose":  "client.ai_purpose",
+	"client.verified_by": "client.verified_by",
 	// what tempeh read of the body before the rules ran
 	"body.type":        "body.type",
 	"body.field":       "body.field",
