@@ -118,10 +118,11 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 identity, behaviour and reputation, CEL + Sigma scoring, shadow mode and replay, runtime rule uploads, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 identity, behaviour and reputation, CEL + Sigma scoring, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: prove you're human, cheaply** | Challenges instead of hard blocks for the grey zone: proof-of-work and Privacy Pass, with signed clearance cookies tied to the fingerprint, so a cookie can't be copied into a script. |
 | **Next: identity beyond the address** | Rate and reputation per JA4 and header hash, not only per IP, so rotating through a residential proxy pool or a /48 of IPv6 no longer resets a client. HTTP/2 fingerprints (SETTINGS, priorities) and header-order fingerprints. |
 | **Next: good bots that can prove it** | Verification by published IP ranges for crawlers without reverse DNS, and Web Bot Auth (HTTP message signatures) for AI agents that identify themselves. |
+| **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | Shared state for multi-node deployments, a multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
 
@@ -1536,7 +1537,8 @@ Environment variables override the file where secrets or per-deployment values b
   front of tempeh (Cloudflare, nginx with `listen 443 quic`) forwards
   plain HTTP to it, so QUIC and QPACK never reach tempeh. Don't let
   anything on the host answer UDP 443 *past* tempeh. Kernel blocks cover UDP
-  as well.
+  as well. HTTP/3 in tempeh itself, for setups without a CDN, is on the
+  [roadmap](#where-its-going).
 - **What gets stored.** Events redact credentials in headers, cookie values,
   and query parameters whose names look secret (`events.redact_query_params`).
   Secrets inside the path itself (`/reset/<token>`) are stored as they are.
