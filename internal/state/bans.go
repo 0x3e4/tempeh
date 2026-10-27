@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/flock"
 )
 
 // Ban blocks a client identity outright, before any rule runs.
@@ -23,10 +25,10 @@ type Ban struct {
 	Reason  string    `json:"reason,omitempty"`
 	Created time.Time `json:"created"`
 	Expires time.Time `json:"expires,omitzero"` // zero: never
-	Hits    uint64    `json:"hits"`
+	Hits    uint64    `json:"hits"`             // in the file: hits of every worker
 
 	prefix netip.Prefix
-	hits   *atomic.Uint64 // pointer so Ban values can be copied
+	hits   *atomic.Uint64 // hits here not yet in the file; pointer so Ban values can be copied
 }
 
 func (b *Ban) expired(now time.Time) bool {
@@ -34,15 +36,19 @@ func (b *Ban) expired(now time.Time) bool {
 }
 
 // Bans is a set of bans, optionally persisted to a JSON file so they survive
-// restarts.
+// restarts. Workers that share the file share the bans: every change is
+// made under a lock on top of what the file holds, and Refresh picks up
+// the changes of the others.
 type Bans struct {
-	saveMu sync.Mutex // orders snapshot+rename so an older snapshot never wins
+	saveMu sync.Mutex // one change at a time in this process
 	mu     sync.RWMutex
 	byID   map[string]*Ban
 	file   string
+	seen   os.FileInfo // the file as last read or written
 	now    func() time.Time
 
-	// OnChange, if set, is called after a ban is added or removed.
+	// OnChange, if set, is called after a ban is added or removed, here or
+	// by another worker.
 	OnChange func()
 }
 
@@ -53,25 +59,166 @@ func NewBans(file string) (*Bans, error) {
 	if file == "" {
 		return b, nil
 	}
-	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return b, nil
-	}
+	list, info, err := readBans(file)
 	if err != nil {
 		return nil, err
 	}
+	b.replace(list)
+	b.seen = info
+	return b, nil
+}
+
+// readBans reads the ban file; a missing file is an empty list.
+func readBans(file string) ([]*Ban, os.FileInfo, error) {
+	f, err := os.Open(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
 	var list []*Ban
-	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+	if err := json.NewDecoder(f).Decode(&list); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", file, err)
 	}
 	for _, ban := range list {
 		if err := ban.init(); err != nil {
-			return nil, err
+			return nil, nil, fmt.Errorf("%s: ban %s: %w", file, ban.ID, err)
 		}
-		ban.hits.Store(ban.Hits)
-		b.byID[ban.ID] = ban
 	}
-	return b, nil
+	return list, info, nil
+}
+
+// replace makes list the current bans, keeping the hits counted here for
+// bans that stay. Caller holds mu or has the only reference. It reports
+// whether the set of bans changed.
+func (b *Bans) replace(list []*Ban) bool {
+	m := make(map[string]*Ban, len(list))
+	changed := len(list) != len(b.byID)
+	for _, ban := range list {
+		if old, ok := b.byID[ban.ID]; ok {
+			ban.hits = old.hits
+		} else {
+			changed = true
+		}
+		m[ban.ID] = ban
+	}
+	b.byID = m
+	return changed
+}
+
+// sameFile reports whether the file is still the version described by
+// seen (atomic writes replace it, so a change is a different file).
+func sameFile(seen, now os.FileInfo) bool {
+	if seen == nil || now == nil {
+		return seen == now
+	}
+	return os.SameFile(seen, now) && seen.Size() == now.Size() && seen.ModTime().Equal(now.ModTime())
+}
+
+// Refresh reloads the file if another worker changed it.
+func (b *Bans) Refresh() error {
+	if b.file == "" {
+		return nil
+	}
+	b.saveMu.Lock()
+	defer b.saveMu.Unlock()
+	info, err := os.Stat(b.file)
+	if errors.Is(err, os.ErrNotExist) {
+		info, err = nil, nil
+	}
+	if err != nil || sameFile(b.seen, info) {
+		return err
+	}
+	list, info, err := readBans(b.file)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	changed := b.replace(list)
+	b.mu.Unlock()
+	b.seen = info
+	if changed {
+		b.changed()
+	}
+	return nil
+}
+
+// update changes the bans with fn, which reports whether the set changed.
+// With a file, fn sees the bans as the file holds them (other workers'
+// changes included) and the result is written back under the file's lock,
+// together with the hits counted here.
+func (b *Bans) update(fn func(m map[string]*Ban) bool) error {
+	b.saveMu.Lock()
+	defer b.saveMu.Unlock()
+	if b.file == "" {
+		b.mu.Lock()
+		changed := fn(b.byID)
+		b.mu.Unlock()
+		if changed {
+			b.changed()
+		}
+		return nil
+	}
+	unlock, err := flock.Lock(b.file + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	list, _, err := readBans(b.file)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	changed := b.replace(list)
+	if fn(b.byID) {
+		changed = true
+	}
+	out := make([]*Ban, 0, len(b.byID))
+	for _, ban := range b.byID {
+		ban.Hits += ban.hits.Swap(0)
+		out = append(out, &Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason,
+			Created: ban.Created, Expires: ban.Expires, Hits: ban.Hits})
+	}
+	b.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err == nil {
+		err = WriteFileAtomic(b.file, data, 0o640)
+	}
+	if info, serr := os.Stat(b.file); serr == nil {
+		b.seen = info
+	}
+	if changed {
+		b.changed()
+	}
+	return err
+}
+
+// FlushHits writes the hits counted here to the file, so the other
+// workers (and a restart) see them.
+func (b *Bans) FlushHits() error {
+	if b.file == "" {
+		return nil
+	}
+	b.mu.RLock()
+	pending := false
+	for _, ban := range b.byID {
+		if ban.hits.Load() > 0 {
+			pending = true
+			break
+		}
+	}
+	b.mu.RUnlock()
+	if !pending {
+		return nil
+	}
+	return b.update(func(map[string]*Ban) bool { return false })
 }
 
 // Prefix returns the address range of an ip or cidr ban.
@@ -129,26 +276,22 @@ func (b *Bans) Add(kind, value, reason string, ttl time.Duration) (*Ban, error) 
 	if err := ban.init(); err != nil {
 		return nil, err
 	}
-	b.mu.Lock()
-	b.byID[ban.ID] = ban
-	b.mu.Unlock()
-	err := b.save()
-	b.changed()
+	err := b.update(func(m map[string]*Ban) bool {
+		m[ban.ID] = ban
+		return true
+	})
 	return ban, err
 }
 
 // Remove deletes a ban by id.
 func (b *Bans) Remove(id string) (bool, error) {
-	b.mu.Lock()
-	_, ok := b.byID[id]
-	delete(b.byID, id)
-	b.mu.Unlock()
-	if !ok {
-		return false, nil
-	}
-	err := b.save()
-	b.changed()
-	return true, err
+	found := false
+	err := b.update(func(m map[string]*Ban) bool {
+		_, found = m[id]
+		delete(m, id)
+		return found
+	})
+	return found, err
 }
 
 func (b *Bans) changed() {
@@ -185,46 +328,32 @@ func (b *Bans) Match(addr netip.Addr, ja4 string) *Ban {
 // List returns active bans, newest first, and drops expired ones.
 func (b *Bans) List() []Ban {
 	now := b.now()
-	b.mu.Lock()
+	b.mu.RLock()
 	var out []Ban
-	pruned := false
-	for id, ban := range b.byID {
+	expired := false
+	for _, ban := range b.byID {
 		if ban.expired(now) {
-			delete(b.byID, id)
-			pruned = true
+			expired = true
 			continue
 		}
-		c := Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason,
-			Created: ban.Created, Expires: ban.Expires, Hits: ban.hits.Load()}
-		out = append(out, c)
+		out = append(out, Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason,
+			Created: ban.Created, Expires: ban.Expires, Hits: ban.Hits + ban.hits.Load()})
 	}
-	b.mu.Unlock()
-	if pruned {
-		_ = b.save()
+	b.mu.RUnlock()
+	if expired {
+		_ = b.update(func(m map[string]*Ban) bool {
+			pruned := false
+			for id, ban := range m {
+				if ban.expired(now) {
+					delete(m, id)
+					pruned = true
+				}
+			}
+			return pruned
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
 	return out
-}
-
-// save writes bans atomically (temp file + rename).
-func (b *Bans) save() error {
-	if b.file == "" {
-		return nil
-	}
-	b.saveMu.Lock()
-	defer b.saveMu.Unlock()
-	b.mu.RLock()
-	list := make([]*Ban, 0, len(b.byID))
-	for _, ban := range b.byID {
-		list = append(list, &Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason,
-			Created: ban.Created, Expires: ban.Expires, Hits: ban.hits.Load()})
-	}
-	b.mu.RUnlock()
-	data, err := json.MarshalIndent(list, "", "  ")
-	if err != nil {
-		return err
-	}
-	return WriteFileAtomic(b.file, data, 0o640)
 }
 
 // WriteFileAtomic writes data to a temporary file next to path and renames

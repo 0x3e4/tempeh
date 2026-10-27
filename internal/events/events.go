@@ -5,17 +5,20 @@ package events
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/flock"
 )
 
 // Event is one request and what tempeh did with it.
@@ -25,6 +28,7 @@ type Event struct {
 	ResponseMatches []engine.Match  `json:"response_matches,omitempty"`
 	Ban             string          `json:"ban,omitempty"`
 	DurationMS      float64         `json:"duration_ms"`
+	Node            string          `json:"node,omitempty"` // the worker that decided
 }
 
 // Options configure the event log.
@@ -38,6 +42,21 @@ type Options struct {
 	// stored (reset tokens, OAuth codes, API keys in URLs). A name matches
 	// if it contains one of these words; nil means DefaultRedactQuery.
 	RedactQuery []string `yaml:"redact_query_params"`
+
+	// Node names this worker when several share a data directory. Each
+	// writes its own log, <name>.<node>.jsonl next to Path, and reads the
+	// others' (see Follow).
+	Node string `yaml:"-"`
+}
+
+// File is the log this worker writes: Path, or with a node name
+// events.<node>.jsonl for a Path of events.jsonl.
+func (o Options) File() string {
+	if o.Node == "" || o.Path == "" || o.Path == "-" {
+		return o.Path
+	}
+	ext := filepath.Ext(o.Path)
+	return strings.TrimSuffix(o.Path, ext) + "." + o.Node + ext
 }
 
 // Log is safe for concurrent use. Disk writes happen on a background
@@ -45,6 +64,8 @@ type Options struct {
 // full, events are dropped (and counted) rather than blocking.
 type Log struct {
 	opt         Options
+	file        string // opt.File()
+	unlock      func() // releases the claim on file
 	redact      map[string]bool
 	redactQuery []string
 
@@ -61,7 +82,14 @@ type Log struct {
 	queued  atomic.Int64 // bytes waiting in queue
 	done    chan struct{}
 	Dropped atomic.Uint64
+
+	peerMu sync.Mutex
+	peers  map[string]*tail // the other workers' logs, by path
 }
+
+// claimWait is how long Open waits for another process to release the
+// log (a worker being replaced finishing its last requests).
+var claimWait = 30 * time.Second
 
 // Limits on what one event stores, so a client sending huge URLs or headers
 // cannot make the ring buffer and the disk queue grow without bound.
@@ -77,7 +105,8 @@ func Open(opt Options) (*Log, error) {
 	if opt.Ring <= 0 {
 		opt.Ring = 10000
 	}
-	l := &Log{opt: opt, redact: map[string]bool{}, ring: make([]Event, opt.Ring), done: make(chan struct{})}
+	l := &Log{opt: opt, file: opt.File(), redact: map[string]bool{}, ring: make([]Event, opt.Ring),
+		done: make(chan struct{}), peers: map[string]*tail{}}
 	for _, h := range opt.Redact {
 		l.redact[strings.ToLower(h)] = true
 	}
@@ -96,11 +125,22 @@ func Open(opt Options) (*Log, error) {
 	var f *os.File
 	var size int64
 	if opt.Path != "-" {
-		var err error
-		f, err = os.OpenFile(opt.Path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+		// Two processes appending to and rotating the same file would lose
+		// events. A worker being replaced may still be finishing its last
+		// requests, so wait for it a little.
+		unlock, err := flock.TryLock(lockPath(l.file), claimWait)
+		if errors.Is(err, flock.ErrLocked) {
+			return nil, fmt.Errorf("%s is written by another running tempeh; give each worker its own cluster.node", l.file)
+		}
 		if err != nil {
 			return nil, err
 		}
+		f, err = os.OpenFile(l.file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+		if err != nil {
+			unlock()
+			return nil, err
+		}
+		l.unlock = unlock
 		if st, err := f.Stat(); err == nil {
 			size = st.Size()
 		}
@@ -124,9 +164,9 @@ func (l *Log) writer(w io.Writer, f *os.File, size int64) {
 		}
 		if f != nil && max > 0 && size > max {
 			bw.Flush()
-			nf, err := rotate(f, l.opt.Path)
+			nf, err := rotate(f, l.file)
 			if err != nil {
-				slog.Error("cannot reopen event log; events are no longer written to disk", "path", l.opt.Path, "err", err)
+				slog.Error("cannot reopen event log; events are no longer written to disk", "path", l.file, "err", err)
 				f, w = nil, io.Discard
 				bw.Reset(w)
 				continue
@@ -156,6 +196,15 @@ func (l *Log) Close() {
 		close(l.queue)
 	}
 	<-l.done
+	if l.unlock != nil {
+		l.unlock()
+	}
+	l.peerMu.Lock()
+	for path, t := range l.peers {
+		t.close()
+		delete(l.peers, path)
+	}
+	l.peerMu.Unlock()
 }
 
 // Record stores an event. Header values listed in Redact are replaced and
@@ -174,6 +223,7 @@ func (l *Log) Record(ev Event) {
 	}
 	ev.Ban = truncate(ev.Ban, maxShortBytes)
 	ev.Decision.Reason = truncate(ev.Decision.Reason, maxFieldBytes)
+	ev.Node = l.opt.Node
 	if l.Tap != nil {
 		l.Tap(&ev)
 	}
@@ -340,45 +390,6 @@ func (l *Log) keep(ev Event) {
 		l.full = true
 	}
 	l.mu.Unlock()
-}
-
-// Restore refills the ring buffer after a restart from the event log file
-// and its rotated predecessor, oldest first, keeping events from since on.
-// fn sees each restored event, to rebuild stats. Lines that do not parse,
-// such as one cut off by a crash, are skipped.
-func (l *Log) Restore(since time.Time, fn func(*Event)) (int, error) {
-	if l.opt.Path == "" || l.opt.Path == "-" {
-		return 0, nil
-	}
-	n := 0
-	for _, path := range []string{l.opt.Path + ".1", l.opt.Path} {
-		f, err := os.Open(path)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return n, err
-		}
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 1<<20), 16<<20)
-		for sc.Scan() {
-			var ev Event
-			if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Request.Time.Before(since) {
-				continue
-			}
-			l.keep(ev)
-			if fn != nil {
-				fn(&ev)
-			}
-			n++
-		}
-		err = sc.Err()
-		f.Close()
-		if err != nil {
-			return n, fmt.Errorf("%s: %w", path, err)
-		}
-	}
-	return n, nil
 }
 
 // ReadFile streams events from a JSONL file.

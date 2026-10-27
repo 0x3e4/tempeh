@@ -33,6 +33,7 @@ For every request tempeh decides whether to **allow**, **slow down (tarpit)** or
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
 - [Behind your reverse proxy](#behind-your-reverse-proxy)
+- [Several workers, updates without downtime](#several-workers-updates-without-downtime)
 - [How a decision is made](#how-a-decision-is-made)
 - [Policies (CEL)](#policies-cel)
 - [Sigma rules](#sigma-rules)
@@ -138,6 +139,7 @@ does their story add up?"** Its design follows from that:
 | **Reporting** | A built-in read-only dashboard, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
 | **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
 | **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, and a tarpit that holds connections instead of the upstream. |
+| **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume. A load balancer keeps each client on one worker, and `scripts/rollout.sh` updates them one at a time. |
 | **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. |
 | **Footprint** | A ~27 MB distroless image that runs as non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
 
@@ -189,15 +191,17 @@ tempeh and the enforcer are the same binary. tempeh itself stays unprivileged; o
 > Requires Docker and Docker Compose. Kernel blocking needs a Linux host.
 
 ```sh
-docker compose up -d --build     # tempeh on :8080 (HTTP) and :8443 (HTTPS) in front of nginx
+docker compose up -d --build     # :8080 (HTTP) and :8443 (HTTPS): a load balancer, two tempeh workers, nginx
 scripts/demo.sh                  # send normal and malicious requests
-docker compose exec tempeh tempeh ctl events
-docker compose exec tempeh tempeh ctl why <request-id>
+docker compose exec tempeh-a tempeh ctl events
+docker compose exec tempeh-a tempeh ctl why <request-id>
+scripts/rollout.sh               # later: update the workers one at a time, without downtime
 ```
 
 The image build downloads the SigmaHQ web rules (`--build-arg SIGMA_SYNC=false`
 for an offline build). State (events, bans, the admin token) lives in the
-`/data` volume.
+`/data` volume, which both workers share. Either worker shows every decision;
+see [Several workers](#several-workers-updates-without-downtime).
 
 The demo sends every request from the same address, so reputation builds up
 and the later requests get blocked even when they would pass on their own.
@@ -215,9 +219,9 @@ That escalation is intended.
 
 | Service | URL |
 | --- | --- |
-| tempeh (HTTP) | <http://localhost:8080> |
+| tempeh (HTTP, through `lb`) | <http://localhost:8080> |
 | tempeh (HTTPS, self-signed in the demo) | <https://localhost:8443> |
-| Admin API (localhost only) | <http://127.0.0.1:9000> |
+| Admin API of `tempeh-a` / `tempeh-b` (localhost only) | <http://127.0.0.1:9000>, <http://127.0.0.1:9001> |
 | Health check | <http://127.0.0.1:9000/healthz> |
 | Grafana (`monitoring`, admin/admin) | <http://127.0.0.1:3000> |
 | Prometheus (`monitoring`) | <http://127.0.0.1:9090> |
@@ -442,6 +446,9 @@ docker compose exec tempeh tempeh ctl events -n 20   # your real address should 
   or [log shipping](#log-shipping-syslog-gelf-loki), for tempeh's view
   (score, rules, category).
 
+To run two workers in this layout, so updates don't interrupt the sites, see
+[Behind your reverse proxy, with two workers](#behind-your-reverse-proxy-with-two-workers).
+
 **Moving to tempeh as the entry point later:**
 1. Publish tempeh's ports (`"80:8080"`, `"443:8443"`) and give it the
    certificates (see [Running it for real](#running-it-for-real)).
@@ -450,6 +457,159 @@ docker compose exec tempeh tempeh ctl events -n 20   # your real address should 
 
 The internal `8081` blocks can stay as they are. Sites behind a CDN keep the
 layout above.
+
+---
+
+## Several workers, updates without downtime
+
+A single tempeh container is gone for a few seconds whenever it restarts,
+for example for an image update. With two or more workers behind a load
+balancer, you update them one at a time, and the balancer moves the clients
+of the worker that restarts to the others. `compose.yml` runs that layout:
+`lb` spreads connections over `tempeh-a` and `tempeh-b`, which share the
+`/data` volume.
+
+```sh
+scripts/rollout.sh    # pull or build the image, recreate tempeh-a, wait until healthy, then tempeh-b
+```
+
+If a worker doesn't become healthy, the script stops there and the others
+keep serving the old version.
+
+**Shared** through files in `/data`, changed under a lock:
+
+| | |
+| --- | --- |
+| **Bans** | `ctl ban` on any worker applies on all of them within `cluster.sync` (1 s). Hits add up. |
+| **Rule modes, uploaded Sigma rules** | `ctl rule` and `ctl sigma add/rm` on any worker; the others reload. Policy and Sigma files are mounted into every worker anyway. |
+| **Decisions and stats** | Each worker writes its own event log (`events.<node>.jsonl`) and reads the others'. The dashboard, `ctl events`, `ctl why` and `/v1/stats` show every decision on every worker, with the worker that made it. After a restart they come back from all the logs. |
+| **Tokens** | The first worker creates them; the others use them. |
+
+**Per worker:**
+
+- **Reputation and the per-minute counters** of each client
+  (`ctl client`). That is why the balancer has to keep a client on the same
+  worker. While a worker restarts, its clients start from zero on another
+  one, and again when they move back.
+- **Counters on `/metrics` and in `ctl status`.** Scrape every worker and
+  `sum()` them. The `tempeh_top_requests` gauges come from the shared stats,
+  so every worker exports the same values: take `max()`.
+- **Escalated clients** in the kernel blocklist. `tempeh enforce -url`
+  takes the admin URLs of all workers and blocks what any of them blocks.
+  `ctl blocklist` and `ctl unblock` act on one worker, the one that
+  escalated the client (`ctl why` names it).
+- **Alerts.** Each worker sends its own; the attack threshold counts its own
+  blocks.
+- **`events.sample_allowed`.** Below 1, the other workers only see the
+  sampled share of a worker's clean requests.
+
+**The load balancer** has to:
+
+1. keep a client on one worker: a consistent hash on the client address;
+2. try the next worker when one refuses a connection (a worker that stops
+   closes its listeners first and finishes the requests it has);
+3. pass on the client address: the PROXY protocol from a TCP balancer, or
+   `X-Forwarded-For` from an HTTP one.
+
+The workers have to run on one host and share one volume: the locks are
+`flock(2)` locks.
+
+### TCP load balancer in front (compose.yml)
+
+[`deploy/lb.conf`](deploy/lb.conf) is nginx in stream mode: it hashes on the
+client address and passes connections through untouched, with a PROXY
+protocol header in front. tempeh still terminates TLS, so JA4 keeps working.
+Kernel blocking keeps working too, because the balancer runs on the same host
+and the packets still come from the client's address. The workers are set up
+through the environment:
+
+| Variable | Value |
+| --- | --- |
+| `TEMPEH_NODE` | `a`, `b`: the worker's name (`cluster.node`) |
+| `TEMPEH_PROXY_PROTOCOL` | `true` (`listen.proxy_protocol`) |
+| `TEMPEH_TRUSTED_PROXIES` | the balancer's address, and only that (`trusted_proxies`) |
+
+With `listen.proxy_protocol`, peers in `trusted_proxies` must start every
+connection with the header (v1 or v2). Everyone else connects as usual.
+
+### Behind your reverse proxy, with two workers
+
+For the [layout above](#behind-your-reverse-proxy), run two tempeh
+containers with fixed addresses and let nginx balance between them. The same
+`tempeh.yaml` serves both; only the name differs.
+
+```yaml
+# compose.yml
+x-tempeh: &tempeh
+  image: tempeh:dev
+  restart: unless-stopped
+  stop_grace_period: 30s          # finish the requests in flight
+  volumes:
+    - ./tempeh.yaml:/etc/tempeh/tempeh.yaml:ro
+    - tempeh-data:/data           # shared by both
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  healthcheck:
+    test: ["CMD", "tempeh", "health"]
+    interval: 15s
+    timeout: 3s
+    start_period: 2m
+    start_interval: 1s            # Docker 25+
+
+services:
+  tempeh-a:
+    <<: *tempeh
+    environment: {TEMPEH_NODE: a}
+    networks: {proxy: {ipv4_address: 172.30.0.11}}
+  tempeh-b:
+    <<: *tempeh
+    environment: {TEMPEH_NODE: b}
+    networks: {proxy: {ipv4_address: 172.30.0.12}}
+
+networks:
+  proxy:
+    name: proxy
+    external: true
+
+volumes:
+  tempeh-data:
+```
+
+At `http` level in nginx, next to the `map`:
+
+```nginx
+upstream tempeh {
+    hash $remote_addr consistent;                         # a client stays on one worker
+    server 172.30.0.11:8080 max_fails=1 fail_timeout=5s;
+    server 172.30.0.12:8080 max_fails=1 fail_timeout=5s;
+}
+```
+
+In `snippets/tempeh.conf`, replace the `proxy_pass` line:
+
+```nginx
+proxy_pass http://tempeh;
+proxy_connect_timeout 2s;   # a worker that is restarting: on to the next one
+```
+
+And trust both workers in every internal block:
+
+```nginx
+set_real_ip_from 172.30.0.11;
+set_real_ip_from 172.30.0.12;
+real_ip_header   X-Real-IP;
+```
+
+`proxy_next_upstream` retries on the other worker when a connection is
+refused, also for `POST`, because nothing was sent yet. Copy
+[`scripts/rollout.sh`](scripts/rollout.sh) next to your `compose.yml` for
+updates.
+
+**Coming from one worker:** stop the old `tempeh` service and start the two
+new ones on the same volume. Bans, rule modes and tokens carry over. The old
+`events.jsonl` is read by both workers, so its decisions stay in the
+dashboard, listed as an unnamed worker for a day.
 
 ---
 
@@ -692,7 +852,7 @@ geoip:
 ```
 
 ```sh
-docker compose exec tempeh tempeh geoip sync
+docker compose exec tempeh-a tempeh geoip sync   # one worker is enough: they share /data
 ```
 
 `tempeh geoip sync`:
@@ -703,7 +863,7 @@ docker compose exec tempeh tempeh geoip sync
 - **Checks** that the download is a valid database, then replaces the file
   in one step.
 
-The running instance picks it up within a minute, or at once on
+Every running worker picks it up within a minute, or at once on
 `tempeh ctl reload` or `SIGHUP`, without a restart. A broken file is
 rejected and the previous one stays in use. A file that doesn't exist yet
 only logs a warning, so you can set the path first and sync afterwards.
@@ -713,7 +873,7 @@ host keeps it current:
 
 ```cron
 # /etc/cron.d/tempeh-geoip
-0 4 3 * * root docker compose -f /opt/tempeh/compose.yml exec -T tempeh tempeh geoip sync
+0 4 3 * * root docker compose -f /opt/tempeh/compose.yml exec -T tempeh-a tempeh geoip sync
 ```
 
 - **Other databases.** `-url` takes any `.mmdb` or `.mmdb.gz` URL, such as
@@ -749,9 +909,9 @@ country is not evidence of anything.
 ## Kernel blocking
 
 ```sh
-docker compose --profile kernel up -d --build   # Linux host: adds the enforcer container
-docker compose exec tempeh tempeh ctl blocklist # what is being dropped in the kernel
-sudo nft list table inet tempeh                 # the rules, with drop counters
+docker compose --profile kernel up -d --build     # Linux host: adds the enforcer container
+docker compose exec tempeh-a tempeh ctl blocklist # what tempeh-a has dropped in the kernel
+sudo nft list table inet tempeh                   # the rules, with drop counters
 ```
 
 Without an enforcer, a blocked client still costs a TCP handshake, a TLS
@@ -776,7 +936,13 @@ any of that.
   handshake, so this can't be used to block someone else's address with
   spoofed packets. Addresses learned from `X-Forwarded-For` are never
   escalated: behind a CDN or load balancer the packets come from the proxy,
-  and a kernel block would hit everyone.
+  and a kernel block would hit everyone. An address from the PROXY protocol
+  counts as a direct peer: the balancer saw the handshake, and when it runs
+  on the same host the packets come from that address.
+- **Several workers.** The enforcer follows every worker's blocklist
+  (`-url http://127.0.0.1:9000,http://127.0.0.1:9001` in `compose.yml`) and
+  drops what any of them blocks. A worker that can't be reached keeps its
+  entries for two minutes, long enough for a restart.
 - **Privileges stay separate.** tempeh stays unprivileged. The enforcer is
   the same binary in its own container:
   - it has only `CAP_NET_ADMIN` and host networking;
@@ -990,6 +1156,10 @@ volume to be kept: `docker compose down -v` deletes it. With
 `events.sample_allowed` below 1, the restored counts of clean allowed
 requests are low by that factor.
 
+**With several workers** every worker's dashboard shows all decisions, and
+the trace names the worker that made one. The footer lists the workers and
+whether they are running; the tracked clients there are this worker's.
+
 ```yaml
 # tempeh.yaml
 dashboard:
@@ -1116,7 +1286,7 @@ tempeh check     -config tempeh.yaml          validate config, policies, Sigma
 tempeh simulate  -events data/events.jsonl [-policies new.yaml] [-sigma dir]
 tempeh sigma     sync | lint <paths>
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
-tempeh enforce   -ports 80,443 [-url] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
+tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
                  reload (also the GeoIP database) | sigma ls|test|add|rm | events [-action block|tarpit|shadow] [-ip] [-rule]
                  why <request-id> | client <ip> | bans | ban <ip|cidr|ja4> [-ttl 1h] [-reason] | unban <id>
@@ -1151,7 +1321,8 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 
 | Section | What it controls |
 | --- | --- |
-| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, certificates, where allowed requests go |
+| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, the PROXY protocol, certificates, where allowed requests go |
+| **`cluster`** | this worker's name when several share `/data`, and how often they sync |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
@@ -1174,6 +1345,8 @@ Environment variables override the file where secrets or per-deployment values b
 | --- | --- |
 | `TEMPEH_CONFIG` | config file path |
 | `TEMPEH_UPSTREAM` | upstream URL |
+| `TEMPEH_NODE` | this worker's name (`cluster.node`) |
+| `TEMPEH_TRUSTED_PROXIES`, `TEMPEH_PROXY_PROTOCOL` | `trusted_proxies` (comma-separated) and `listen.proxy_protocol` (`true`/`false`) |
 | `TEMPEH_ADMIN_TOKEN` | admin token (otherwise generated in `/data/admin.token`) |
 | `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
 | `TEMPEH_APPRISE_URL`, `TEMPEH_APPRISE_URLS` | apprise-api address and stateless Apprise URLs |
@@ -1222,11 +1395,12 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 ├── internal/             the packages below (importable only from this module)
 ├── policies/             default CEL policies
 ├── rules/sigma/          local Sigma rules; SigmaHQ rules are synced into sigmahq/
-├── deploy/               tempeh.yaml, nginx.conf, Prometheus and Grafana provisioning
+├── deploy/               tempeh.yaml, nginx.conf, lb.conf, Prometheus and Grafana provisioning
 ├── docs/                 logo and screenshots
 ├── scripts/demo.sh       sends normal and malicious requests
+├── scripts/rollout.sh    updates the workers one at a time
 ├── Dockerfile            build → distroless runtime, plus the enforcer target
-└── compose.yml           tempeh + nginx; profiles monitoring · kernel · notify
+└── compose.yml           lb + two tempeh workers + nginx; profiles monitoring · kernel · notify
 ```
 
 <details>
@@ -1244,7 +1418,8 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/policy` | CEL policies |
 | `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping) |
 | `internal/state` | per-client counters (bounded), bans |
-| `internal/events` | ring buffer and JSONL event log |
+| `internal/events` | ring buffer and JSONL event log; reading the other workers' logs |
+| `internal/flock` | file locks between workers that share `/data` |
 | `internal/stats` | per-minute aggregates and top-N tables for reporting |
 | `internal/verify` | reverse-DNS verification of crawler claims |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |

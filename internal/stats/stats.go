@@ -229,6 +229,11 @@ func (a *Aggregator) Add(o Observation) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	b := &a.buckets[minute%int64(len(a.buckets))]
+	if b.minute > minute {
+		// Older than the retention period: the bucket already holds a
+		// newer minute. Events from other workers can arrive late.
+		return
+	}
 	if b.minute != minute {
 		*b = bucket{minute: minute, actions: map[string]uint64{}, categories: map[string]uint64{},
 			statuses: map[string]uint64{}, top: map[string]*topK{}}

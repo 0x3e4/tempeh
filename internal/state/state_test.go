@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
 )
 
 func TestTrackerCounts(t *testing.T) {
@@ -138,5 +140,103 @@ func TestBlocklist(t *testing.T) {
 	now = now.Add(3 * time.Hour)
 	if _, entries, _ := b.Snapshot(); len(entries) != 0 {
 		t.Errorf("expired entries returned: %v", entries)
+	}
+}
+
+// Two workers sharing a ban file: each sees the other's changes, nothing
+// written by one is lost by the other, and hits add up.
+func TestBansShared(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "bans.json")
+	a, err := NewBans(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewBans(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := 0
+	b.OnChange = func() { changes++ }
+
+	ban1, err := a.Add("ip", "198.51.100.7", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// b has not refreshed yet, but adds on top of the file, not its memory.
+	if _, err := b.Add("cidr", "203.0.113.0/24", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if b.Match(netip.MustParseAddr("198.51.100.7"), "") == nil {
+		t.Error("b's change did not include a's ban")
+	}
+	if err := a.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.List()) != 2 {
+		t.Fatalf("a sees %d bans after refresh", len(a.List()))
+	}
+
+	// Hits counted on both workers end up in the file (b matched once above).
+	a.Match(netip.MustParseAddr("198.51.100.7"), "")
+	b.Match(netip.MustParseAddr("198.51.100.7"), "")
+	b.Match(netip.MustParseAddr("198.51.100.7"), "")
+	if err := a.FlushHits(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.FlushHits(); err != nil {
+		t.Fatal(err)
+	}
+	a.Refresh()
+	for _, ban := range a.List() {
+		if ban.ID == ban1.ID && ban.Hits != 4 {
+			t.Errorf("hits %d, want 4", ban.Hits)
+		}
+	}
+
+	// A removal on one worker reaches the other.
+	before := changes
+	if ok, err := a.Remove(ban1.ID); !ok || err != nil {
+		t.Fatalf("remove: %v %v", ok, err)
+	}
+	if err := b.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if b.Match(netip.MustParseAddr("198.51.100.7"), "") != nil || changes == before {
+		t.Error("b still bans the removed address, or did not signal the change")
+	}
+	// Nothing changed: a refresh is a no-op.
+	before = changes
+	b.Refresh()
+	if changes != before {
+		t.Error("refresh without a change signalled one")
+	}
+}
+
+func TestRuleModesShared(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "modes.json")
+	a, _ := NewRuleModes(file)
+	b, _ := NewRuleModes(file)
+	if err := a.Set("r1", engine.ModeEnforce); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Set("r2", engine.ModeOff); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.All(); got["r1"] != engine.ModeEnforce || got["r2"] != engine.ModeOff {
+		t.Fatalf("b lost a's override: %v", got)
+	}
+	changed, err := a.Refresh()
+	if err != nil || !changed || a.All()["r2"] != engine.ModeOff {
+		t.Fatalf("a refresh: %v %v %v", changed, err, a.All())
+	}
+	if changed, _ := a.Refresh(); changed {
+		t.Error("second refresh reported a change")
+	}
+	// Writing the same content again is no change for the rules.
+	if err := b.Set("r2", engine.ModeOff); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _ := a.Refresh(); changed {
+		t.Error("an identical file reported a change")
 	}
 }

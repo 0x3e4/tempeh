@@ -153,6 +153,11 @@ type Status struct {
 	Bans      int               `json:"bans"`
 	Dropped   uint64            `json:"events_dropped"`
 	Threshold engine.Thresholds `json:"thresholds"`
+	// Node is this worker's name and Nodes every worker sharing its data
+	// directory, this one first (only with cluster.node). Counters,
+	// tracked clients and uptime are this worker's own.
+	Node  string        `json:"node,omitempty"`
+	Nodes []events.Node `json:"nodes,omitempty"`
 }
 
 func (a *API) counters() map[string]uint64 {
@@ -177,7 +182,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		m := r.Meta()
 		rules[m.Source+"/"+string(m.Mode)]++
 	}
-	writeJSON(w, http.StatusOK, Status{
+	st := Status{
 		Uptime:    time.Since(a.Started).Round(time.Second).String(),
 		Rules:     rules,
 		Counters:  a.counters(),
@@ -185,7 +190,11 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		Bans:      len(a.Edge.Bans.List()),
 		Dropped:   a.Edge.Events.Dropped.Load(),
 		Threshold: rs.Thresholds,
-	})
+	}
+	if nodes := a.Edge.Events.Nodes(); nodes[0].Name != "" {
+		st.Node, st.Nodes = nodes[0].Name, nodes
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (a *API) metrics(w http.ResponseWriter, _ *http.Request) {

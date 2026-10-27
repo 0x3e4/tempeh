@@ -23,15 +23,24 @@ func (s *Server) Run(ctx context.Context) error {
 	g, ctx := errgroup.WithContext(ctx)
 	newServer := s.httpServer
 	var servers []*http.Server
+	// listen opens a TCP listener, reading the PROXY protocol from
+	// trusted load balancers if configured.
+	listen := func(addr string) (net.Listener, error) {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil || !s.cfg.Listen.ProxyProtocol {
+			return ln, err
+		}
+		return proxyListener{Listener: ln, trusted: s.cfg.Trusted}, nil
+	}
 
 	if addr := s.cfg.Listen.HTTP; addr != "" {
 		srv := newServer()
-		ln, err := net.Listen("tcp", addr)
+		ln, err := listen(addr)
 		if err != nil {
 			return err
 		}
 		servers = append(servers, srv)
-		s.log.Info("listening", "proto", "http", "addr", ln.Addr().String())
+		s.log.Info("listening", "proto", "http", "addr", ln.Addr().String(), "proxy_protocol", s.cfg.Listen.ProxyProtocol)
 		g.Go(func() error { return ignoreClosed(srv.Serve(ln)) })
 	}
 	if addr := s.cfg.Listen.HTTPS; addr != "" {
@@ -41,12 +50,12 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		srv := newServer()
 		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
-		ln, err := net.Listen("tcp", addr)
+		ln, err := listen(addr)
 		if err != nil {
 			return err
 		}
 		servers = append(servers, srv)
-		s.log.Info("listening", "proto", "https", "addr", ln.Addr().String())
+		s.log.Info("listening", "proto", "https", "addr", ln.Addr().String(), "proxy_protocol", s.cfg.Listen.ProxyProtocol)
 		// ServeTLS enables HTTP/2 and wraps our capturing listener in TLS.
 		g.Go(func() error { return ignoreClosed(srv.ServeTLS(captureListener{ln}, "", "")) })
 	}

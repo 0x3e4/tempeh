@@ -289,22 +289,12 @@ func TestRealNFTIncremental(t *testing.T) {
 	ctx := context.Background()
 	defer e.runNFT(ctx, o.DeleteScript())
 
-	bl := func(es []Entry) *blocklist {
-		b := &blocklist{}
-		for _, x := range es {
-			b.Entries = append(b.Entries, struct {
-				Prefix  netip.Prefix `json:"prefix"`
-				Expires time.Time    `json:"expires"`
-			}{x.Prefix, x.Expires})
-		}
-		return b
-	}
-	if err := e.sync(ctx, bl(es), true); err != nil {
+	if err := e.sync(ctx, es, 1, true); err != nil {
 		t.Fatal(err)
 	}
 	es = append(es, Entry{pfx("203.0.113.9/32"), now.Add(time.Hour)})
 	fullCost := e.lastCost
-	if err := e.sync(ctx, bl(es), false); err != nil {
+	if err := e.sync(ctx, es, 1, false); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("50k entries: full apply %v, one-element update %v, pace %v", fullCost, e.lastCost, e.pace())
@@ -318,10 +308,10 @@ func TestRealNFTIncremental(t *testing.T) {
 	// Someone deletes our element; removing it from the list then fails
 	// (element does not exist), and the next sync rebuilds everything.
 	exec.Command("nft", "delete", "element", "inet", o.Table, "v4", "{ 203.0.113.9 }").Run()
-	if err := e.sync(ctx, bl(es[:len(es)-1]), false); err == nil {
+	if err := e.sync(ctx, es[:len(es)-1], 1, false); err == nil {
 		t.Fatal("expected the incremental update to fail")
 	}
-	if err := e.sync(ctx, bl(es[:len(es)-1]), true); err != nil {
+	if err := e.sync(ctx, es[:len(es)-1], 1, true); err != nil {
 		t.Fatalf("full rebuild after failure: %v", err)
 	}
 	out, _ := exec.Command("nft", "list", "set", "inet", o.Table, "v4").CombinedOutput()
@@ -340,5 +330,56 @@ func TestPacing(t *testing.T) {
 	e.lastCost = 800 * time.Millisecond
 	if e.pace() != 2400*time.Millisecond {
 		t.Fatalf("pace = %v, want 2.4s", e.pace())
+	}
+}
+
+// With several workers, a range is blocked while any of them blocks it.
+func TestEnforcerWorkers(t *testing.T) {
+	a, b := newFakeAPI(), newFakeAPI()
+	sa, sb := httptest.NewServer(a), httptest.NewServer(b)
+	defer sa.Close()
+	defer sb.Close()
+	soon, later := time.Now().Add(time.Hour), time.Now().Add(2*time.Hour)
+	a.set(map[string]any{"prefix": "198.51.100.7/32", "expires": soon})
+	b.set(map[string]any{"prefix": "198.51.100.7/32", "expires": later}, map[string]any{"prefix": "203.0.113.0/24", "expires": soon})
+
+	rec := &recorder{}
+	e := &Enforcer{Opt: opts(t), URL: sa.URL + ", " + sb.URL, Token: "tok", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		MinInterval: 50 * time.Millisecond, apply: rec.apply}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	all := func() string { return strings.Join(rec.all(), "") }
+	waitFor(t, func() bool {
+		return strings.Contains(all(), "198.51.100.7") && strings.Contains(all(), "203.0.113.0/24")
+	})
+	n := len(rec.all())
+	b.set()
+	waitFor(t, func() bool { return len(rec.all()) > n })
+	if s := strings.Join(rec.all()[n:], ""); !strings.Contains(s, "delete element") || !strings.Contains(s, "203.0.113.0/24") ||
+		strings.Contains(s, "198.51.100.7") {
+		t.Errorf("only b's range should go, a still blocks 198.51.100.7:\n%s", s)
+	}
+}
+
+func TestMerge(t *testing.T) {
+	now := time.Now()
+	p := netip.MustParsePrefix("198.51.100.7/32")
+	q := netip.MustParsePrefix("203.0.113.0/24")
+	var mu sync.Mutex
+	sources := []*source{
+		{at: now, entries: []Entry{{p, now.Add(time.Hour)}, {q, now.Add(time.Hour)}}},
+		// permanent wins
+		{at: now, entries: []Entry{{p, time.Time{}}}},
+		// not heard from for too long
+		{at: now.Add(-time.Hour), entries: []Entry{{netip.MustParsePrefix("192.0.2.1/32"), now.Add(time.Hour)}}},
+		// never reached
+		{},
+	}
+	entries, live := merge(sources, &mu, now)
+	if live != 2 || len(entries) != 2 || entries[0].Prefix != p || !entries[0].Expires.IsZero() || entries[1].Prefix != q {
+		t.Fatalf("live %d, entries %v", live, entries)
 	}
 }

@@ -21,7 +21,7 @@ import (
 // itself never needs privileges.
 func cmdEnforce(args []string) error {
 	fs := flag.NewFlagSet("enforce", flag.ExitOnError)
-	base := fs.String("url", envOr("TEMPEH_ADMIN_URL", "http://127.0.0.1:9000"), "tempeh admin API URL")
+	base := fs.String("url", envOr("TEMPEH_ADMIN_URL", "http://127.0.0.1:9000"), "tempeh admin API URL; for several workers, their URLs separated by commas")
 	token := fs.String("token", os.Getenv("TEMPEH_READ_TOKEN"), "read (or admin) token")
 	tokenFile := fs.String("token-file", "/data/read.token", "file with the token")
 	ports := fs.String("ports", "", `TCP ports to protect, e.g. "80,443" (required; "all" blocks every port, including SSH)`)

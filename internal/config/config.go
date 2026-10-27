@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,12 @@ type Config struct {
 	Listen struct {
 		HTTP  string `yaml:"http"`
 		HTTPS string `yaml:"https"`
+		// ProxyProtocol accepts the PROXY protocol (v1 and v2) from
+		// trusted_proxies: a TCP load balancer in front passes on the
+		// client address that way and leaves TLS to tempeh, so JA4 and
+		// kernel blocking keep working. Connections from those peers must
+		// then start with the header; other peers connect as usual.
+		ProxyProtocol bool `yaml:"proxy_protocol"`
 	} `yaml:"listen"`
 	TLS struct {
 		Cert       string `yaml:"cert"`
@@ -56,6 +63,21 @@ type Config struct {
 	Dashboard struct {
 		Listen string `yaml:"listen"`
 	} `yaml:"dashboard"`
+
+	// Cluster runs several workers that share one data directory, for
+	// updates without downtime: a load balancer in front keeps each client
+	// on one worker and moves it when that worker restarts.
+	Cluster struct {
+		// Node names this worker (or TEMPEH_NODE): lowercase letters,
+		// digits, - and _, starting with a letter. Each worker writes its
+		// own event log next to events.path and reads the others', so
+		// every worker shows all decisions; bans, rule modes and uploaded
+		// Sigma rules are shared through their files. Empty: one worker.
+		Node string `yaml:"node"`
+		// Sync is how often a worker picks up the others' changes and
+		// decisions.
+		Sync time.Duration `yaml:"sync"`
+	} `yaml:"cluster"`
 
 	// TrustedProxies may set X-Forwarded-For and the JA4 header. Leave
 	// empty when tempeh is the first hop.
@@ -209,6 +231,7 @@ func Default() *Config {
 	c.Stats.TopK = 32
 	c.Stats.PrometheusTopWindow = 15 * time.Minute
 	c.Stats.MaxHosts = 16
+	c.Cluster.Sync = time.Second
 	return c
 }
 
@@ -230,6 +253,27 @@ func Load(path string) (*Config, error) {
 	if v := os.Getenv("TEMPEH_UPSTREAM"); v != "" {
 		c.Upstream = v
 	}
+	// For compose files that run the image's config unchanged.
+	if v := os.Getenv("TEMPEH_TRUSTED_PROXIES"); v != "" {
+		c.TrustedProxies = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' })
+	}
+	if v := os.Getenv("TEMPEH_PROXY_PROTOCOL"); v != "" {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("TEMPEH_PROXY_PROTOCOL: %w", err)
+		}
+		c.Listen.ProxyProtocol = on
+	}
+	if v := os.Getenv("TEMPEH_NODE"); v != "" {
+		c.Cluster.Node = v
+	}
+	if c.Cluster.Node != "" && !events.NodeName.MatchString(c.Cluster.Node) {
+		return nil, fmt.Errorf("cluster.node %q: use up to 32 lowercase letters, digits, - and _, starting with a letter", c.Cluster.Node)
+	}
+	if c.Cluster.Sync <= 0 {
+		return nil, errors.New("cluster.sync must be > 0")
+	}
+	c.Events.Node = c.Cluster.Node
 	if v := os.Getenv("TEMPEH_ADMIN_TOKEN"); v != "" {
 		c.Admin.Token = v
 	}

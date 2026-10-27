@@ -213,8 +213,28 @@ func table() *tabwriter.Writer { return tabwriter.NewWriter(os.Stdout, 0, 4, 2, 
 func (c *ctl) status() error {
 	var st api.Status
 	return c.get("/v1/status", &st, func() {
-		fmt.Printf("uptime %s, %d tracked clients, %d bans, thresholds tarpit=%d block=%d\n\n",
+		fmt.Printf("uptime %s, %d tracked clients, %d bans, thresholds tarpit=%d block=%d\n",
 			st.Uptime, st.Clients, st.Bans, st.Threshold.Tarpit, st.Threshold.Block)
+		if len(st.Nodes) > 0 {
+			var ws []string
+			for _, n := range st.Nodes {
+				name, state := n.Name, "unknown"
+				if name == "" {
+					name = "(unnamed)"
+				}
+				switch {
+				case n.Self:
+					state = "this one"
+				case n.Up != nil && *n.Up:
+					state = "running"
+				case n.Up != nil:
+					state = "stopped"
+				}
+				ws = append(ws, name+" ("+state+")")
+			}
+			fmt.Printf("workers: %s; the counters below are this worker's\n", strings.Join(ws, ", "))
+		}
+		fmt.Println()
 		w := table()
 		for _, k := range []string{"requests", "allowed", "tarpitted", "blocked", "ban_hits", "shadow_blocks", "engine_errors", "upstream_errs"} {
 			fmt.Fprintf(w, "%s\t%d\n", k, st.Counters[k])
@@ -393,7 +413,11 @@ func explain(w io.Writer, e *events.Event) {
 	for _, err := range d.Errors {
 		fmt.Fprintln(w, "  rule error:", clean(err))
 	}
-	fmt.Fprintf(w, "\nResponse status %d, handled in %.2f ms\n", r.Status, e.DurationMS)
+	fmt.Fprintf(w, "\nResponse status %d, handled in %.2f ms", r.Status, e.DurationMS)
+	if e.Node != "" {
+		fmt.Fprintf(w, " by worker %s", clean(e.Node))
+	}
+	fmt.Fprintln(w)
 }
 
 // clean makes a value from an event safe to print on a terminal: control

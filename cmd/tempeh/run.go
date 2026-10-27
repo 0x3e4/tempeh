@@ -26,9 +26,11 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/flock"
 	"github.com/0x3e4/tempeh/internal/geo"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
@@ -59,6 +61,9 @@ func cmdRun(args []string) error {
 		shipper.Close(ctx)
 	}()
 	log := slog.New(shipper.Handler(console))
+	if cfg.Cluster.Node != "" {
+		log = log.With("node", cfg.Cluster.Node)
+	}
 	slog.SetDefault(log)
 	// SetDefault also routes the standard log package (net/http's TLS
 	// handshake and proxy errors) through the shipper. Those lines are
@@ -113,13 +118,15 @@ func cmdRun(args []string) error {
 		srv.Stats.TrackHosts(cfg.Stats.Hosts, cfg.Stats.MaxHosts)
 	}
 	// Decisions and stats live in memory; bring back the last retention
-	// period from the event log so a restart or an image update keeps them.
-	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour))
-	restored, err := evlog.Restore(since, func(ev *events.Event) {
+	// period from the event logs (this worker's and the others') so a
+	// restart or an image update keeps them.
+	observe := func(ev *events.Event) {
 		if srv.Stats != nil {
 			srv.Stats.Add(edge.Observation(ev))
 		}
-	})
+	}
+	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour))
+	restored, err := evlog.Restore(since, observe)
 	if err != nil {
 		log.Warn("event log only partly restored", "events", restored, "err", err)
 	} else if restored > 0 {
@@ -164,6 +171,10 @@ func cmdRun(args []string) error {
 	var current atomic.Pointer[config.Config]
 	current.Store(cfg)
 	var reloadMu sync.Mutex
+	// What the uploaded Sigma rules looked like at the last reload; another
+	// worker uploading or removing one changes it.
+	var uploaded atomic.Value
+	uploaded.Store(uploadedSigma(cfg))
 	admin := &api.API{
 		Edge:      srv,
 		Token:     token,
@@ -189,6 +200,7 @@ func cmdRun(args []string) error {
 			rs, diag := fresh.BuildRules(modes.All())
 			eng.Swap(rs)
 			current.Store(fresh)
+			uploaded.Store(uploadedSigma(fresh))
 			logDiagnostics(log, diag)
 			notifyDiagnostics(srv.Notifier, diag)
 			reloadGeo(srv.Geo, log)
@@ -218,6 +230,19 @@ func cmdRun(args []string) error {
 	}
 	if srv.Geo != nil {
 		go watchGeo(ctx, srv.Geo, log)
+	}
+	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() bool { return uploadedSigma(current.Load()) != uploaded.Load() },
+		admin.Reload, log)
+	go evlog.Follow(ctx, cfg.Cluster.Sync, observe)
+	defer bans.FlushHits()
+	if cfg.Cluster.Node != "" {
+		var others []string
+		for _, n := range evlog.Nodes()[1:] {
+			if n.Up != nil && *n.Up {
+				others = append(others, n.Name)
+			}
+		}
+		log.Info("cluster worker", "events", cfg.Events.File(), "running", others)
 	}
 
 	if cfg.Admin.Listen != "" {
@@ -313,11 +338,18 @@ func redactURL(s string) string {
 }
 
 // loadToken returns value if set, else the content of file, creating the
-// file with a random token on first start. Both empty: no token.
+// file with a random token on first start. Both empty: no token. Workers
+// starting together agree on one token: the first creates it under a lock.
 func loadToken(value, file string, perm os.FileMode, log *slog.Logger) (string, error) {
 	if value != "" || file == "" {
 		return value, nil
 	}
+	dir, base := filepath.Split(file)
+	unlock, err := flock.Lock(filepath.Join(dir, "."+base+".lock"))
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	if data, err := os.ReadFile(file); err == nil {
 		if t := strings.TrimSpace(string(data)); t != "" {
 			return t, nil
@@ -333,9 +365,6 @@ func loadToken(value, file string, perm os.FileMode, log *slog.Logger) (string, 
 	return token, nil
 }
 
-// watchRules reloads when a policy, Sigma or config file changes. Polling
-// keeps it dependency-free and works on bind mounts and network
-// filesystems where inotify events are unreliable.
 // watchGeo loads a new GeoIP database file within a minute of it appearing
 // or changing (after `tempeh geoip sync`), without a restart.
 func watchGeo(ctx context.Context, db *geo.DB, log *slog.Logger) {
@@ -347,6 +376,56 @@ func watchGeo(ctx context.Context, db *geo.DB, log *slog.Logger) {
 			return
 		case <-t.C:
 			reloadGeo(db, log)
+		}
+	}
+}
+
+// uploadedSigma summarizes the rules uploaded through the admin API.
+func uploadedSigma(cfg *config.Config) string {
+	if cfg.Sigma.CustomDir == "" {
+		return ""
+	}
+	files, _ := policy.Expand([]string{cfg.Sigma.CustomDir})
+	return config.Signature(files)
+}
+
+// syncShared picks up what other workers sharing the data directory
+// changed through their admin API: bans, rule modes and uploaded Sigma
+// rules. It also writes the ban hits counted here every half minute. With
+// a single worker it finds nothing to do.
+func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, modes *state.RuleModes,
+	sigmaChanged func() bool, reload func() (*config.Diagnostics, error), log *slog.Logger) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	flush := time.NewTicker(30 * time.Second)
+	defer flush.Stop()
+	// Report a failure once, not every second until it is fixed.
+	lastErr := map[string]string{}
+	report := func(what string, err error) {
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		}
+		if msg != lastErr[what] && msg != "" {
+			log.Error(what, "err", err)
+		}
+		lastErr[what] = msg
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-flush.C:
+			report("ban hits not written", bans.FlushHits())
+		case <-t.C:
+			report("bans not reloaded", bans.Refresh())
+			changed, err := modes.Refresh()
+			report("rule modes not reloaded", err)
+			if changed || sigmaChanged() {
+				log.Info("rule modes or uploaded Sigma rules changed on disk, reloading")
+				_, err := reload()
+				report("reload failed", err)
+			}
 		}
 	}
 }
@@ -366,6 +445,9 @@ func reloadGeo(db *geo.DB, log *slog.Logger) {
 	}
 }
 
+// watchRules reloads when a policy, Sigma or config file changes. Polling
+// keeps it dependency-free and works on bind mounts and network
+// filesystems where inotify events are unreliable.
 func watchRules(ctx context.Context, every time.Duration, cfgPath string, cfg func() *config.Config,
 	reload func() (*config.Diagnostics, error), log *slog.Logger) {
 	last := config.Signature(cfg().WatchedFiles(cfgPath))

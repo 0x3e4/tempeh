@@ -453,7 +453,8 @@
       (d.errors || []).map((x) => el("p", { class: "meta" }, "Rule error: " + clean(x))),
       el("dl", { class: "trace" },
         el("dt", {}, "response"), el("dd", {}, r.status ? String(r.status) : "none"),
-        el("dt", {}, "handled in"), el("dd", {}, (e.duration_ms || 0).toFixed(2) + " ms")));
+        el("dt", {}, "handled in"), el("dd", {}, (e.duration_ms || 0).toFixed(2) + " ms"),
+        e.node ? [el("dt", {}, "worker"), el("dd", {}, clean(e.node))] : null));
   }
 
   // Copies a value; the label says what happened for a moment.
@@ -623,16 +624,26 @@
   }
 
   function renderStatus(s) {
-    $("uptime").textContent = "up " + s.uptime;
+    $("uptime").textContent = "up " + s.uptime + (s.node ? " on worker " + clean(s.node) : "");
     const rules = Object.entries(s.rules || {}).sort();
     const total = rules.reduce((a, [, n]) => a + n, 0);
     const item = (k, v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
     full($("status"),
       item("rules loaded", fmt(total) + (rules.length ? " (" + rules.map(([k, n]) => k + " " + n).join(", ") + ")" : "")),
       item("thresholds", "tarpit at " + s.thresholds.tarpit + ", block at " + s.thresholds.block),
-      item("tracked clients", fmt(s.tracked_clients)),
+      s.nodes ? item("workers", s.nodes.map(worker).join(", ")) : null,
+      item(s.node ? "tracked clients on " + clean(s.node) : "tracked clients", fmt(s.tracked_clients)),
       item("active bans", fmt(s.bans)),
       s.events_dropped ? item("events dropped", fmt(s.events_dropped)) : null);
+  }
+
+  // One worker for the status list: its name and whether it runs.
+  function worker(n) {
+    const name = n.name ? clean(n.name) : "unnamed";
+    if (n.self) return name + " (this page)";
+    if (n.up === true) return name + " (running)";
+    if (n.up === false) return name + " (stopped, last decision " + relative(n.last_event) + ")";
+    return name;
   }
 
   // ---- refresh loop ----------------------------------------------------------

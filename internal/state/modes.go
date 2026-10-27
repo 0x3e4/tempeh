@@ -4,19 +4,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sync"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/flock"
 )
 
 // RuleModes are per-rule mode overrides set at runtime (for example
 // promoting a shadow rule to enforce). They take precedence over what the
-// rule files say and are persisted so they survive restarts.
+// rule files say and are persisted so they survive restarts. Workers that
+// share the file share the overrides, like Bans.
 type RuleModes struct {
 	mu   sync.Mutex
 	m    map[string]engine.Mode
 	file string
+	seen os.FileInfo
 }
 
 // NewRuleModes loads overrides from file if it exists. An empty file name
@@ -26,22 +30,37 @@ func NewRuleModes(file string) (*RuleModes, error) {
 	if file == "" {
 		return r, nil
 	}
-	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return r, nil
-	}
+	m, info, err := readModes(file)
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(data, &r.m); err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+	r.m, r.seen = m, info
+	return r, nil
+}
+
+func readModes(file string) (map[string]engine.Mode, os.FileInfo, error) {
+	m := map[string]engine.Mode{}
+	f, err := os.Open(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil, nil
 	}
-	for id, m := range r.m {
-		if !validMode(m) {
-			return nil, fmt.Errorf("%s: rule %s: invalid mode %q", file, id, m)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := json.NewDecoder(f).Decode(&m); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", file, err)
+	}
+	for id, mode := range m {
+		if !validMode(mode) {
+			return nil, nil, fmt.Errorf("%s: rule %s: invalid mode %q", file, id, mode)
 		}
 	}
-	return r, nil
+	return m, info, nil
 }
 
 func validMode(m engine.Mode) bool {
@@ -55,28 +74,72 @@ func (r *RuleModes) Set(id string, mode engine.Mode) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if mode == "" {
-		delete(r.m, id)
-	} else {
-		r.m[id] = mode
-	}
 	if r.file == "" {
+		setMode(r.m, id, mode)
 		return nil
 	}
-	data, err := json.MarshalIndent(r.m, "", "  ")
+	unlock, err := flock.Lock(r.file + ".lock")
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(r.file, data, 0o640)
+	defer unlock()
+	m, _, err := readModes(r.file) // with the other workers' changes
+	if err != nil {
+		return err
+	}
+	setMode(m, id, mode)
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := WriteFileAtomic(r.file, data, 0o640); err != nil {
+		return err
+	}
+	r.m = m
+	if info, err := os.Stat(r.file); err == nil {
+		r.seen = info
+	}
+	return nil
+}
+
+func setMode(m map[string]engine.Mode, id string, mode engine.Mode) {
+	if mode == "" {
+		delete(m, id)
+	} else {
+		m[id] = mode
+	}
+}
+
+// Refresh reloads the file if another worker changed it, and reports
+// whether the overrides changed (the rules then need a rebuild).
+func (r *RuleModes) Refresh() (bool, error) {
+	if r.file == "" {
+		return false, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	info, err := os.Stat(r.file)
+	if errors.Is(err, os.ErrNotExist) {
+		info, err = nil, nil
+	}
+	if err != nil || sameFile(r.seen, info) {
+		return false, err
+	}
+	m, info, err := readModes(r.file)
+	if err != nil {
+		return false, err
+	}
+	r.seen = info
+	if maps.Equal(m, r.m) {
+		return false, nil
+	}
+	r.m = m
+	return true, nil
 }
 
 // All returns a copy of the overrides.
 func (r *RuleModes) All() map[string]engine.Mode {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make(map[string]engine.Mode, len(r.m))
-	for k, v := range r.m {
-		out[k] = v
-	}
-	return out
+	return maps.Clone(r.m)
 }

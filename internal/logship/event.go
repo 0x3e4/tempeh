@@ -105,6 +105,9 @@ func eventRecord(ev *events.Event, headers bool) *Record {
 	add("reputation", c.Penalty)
 	add("rate_1m", c.Rate1m)
 	add("duration_ms", ev.DurationMS)
+	if ev.Node != "" {
+		add("node", ev.Node)
+	}
 	if headers && len(r.Headers) > 0 {
 		add("headers", r.Headers)
 	}

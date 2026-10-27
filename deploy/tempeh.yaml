@@ -4,6 +4,10 @@
 listen:
   http: ":8080"
   https: ":8443"          # default: disabled
+  # Read the PROXY protocol (v1/v2) from trusted_proxies, for a TCP load
+  # balancer in front (several workers, TLS and JA4 stay here). Those peers
+  # must then send it. Or TEMPEH_PROXY_PROTOCOL=true.
+  proxy_protocol: false
 
 tls:
   cert: ""                # PEM files; mount them into the container
@@ -30,9 +34,18 @@ admin:
 dashboard:
   listen: ""              # e.g. ":9100"; empty: disabled
 
+# Several workers sharing /data, for updates without downtime (compose.yml
+# runs two). Give each its own name; they share bans, rule modes and
+# uploaded Sigma rules, and each reads the others' event logs, so any
+# worker's dashboard and `ctl events` show every decision. The load balancer
+# in front must keep each client on one worker (hash on the client address).
+cluster:
+  node: ""                # or TEMPEH_NODE; e.g. "a", "b"; empty: one worker
+  sync: 1s                # how quickly a worker sees the others' changes
+
 # Peers allowed to set X-Forwarded-For (and ja4_header). Leave empty when
 # tempeh is the first hop, otherwise clients could spoof their address.
-trusted_proxies: []
+trusted_proxies: []       # or TEMPEH_TRUSTED_PROXIES, comma-separated
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
 # client.country (ISO 3166-1 alpha-2) for policies, events, stats and the
