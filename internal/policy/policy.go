@@ -27,7 +27,7 @@ type Spec struct {
 	Title       string   `yaml:"title"`
 	Description string   `yaml:"description"`
 	When        string   `yaml:"when"`
-	Action      string   `yaml:"action"` // allow | block | tarpit | score (default)
+	Action      string   `yaml:"action"` // allow | block | tarpit | challenge | score (default)
 	Score       int      `yaml:"score"`
 	Mode        string   `yaml:"mode"`  // enforce (default) | shadow | off
 	Phase       string   `yaml:"phase"` // request (default) | response
@@ -102,7 +102,7 @@ func Compile(s Spec, file string) (engine.Rule, error) {
 	switch s.Action {
 	case "", "score":
 		m.Action = engine.ActionScore
-	case "allow", "block", "tarpit":
+	case "allow", "block", "tarpit", "challenge":
 		m.Action = engine.Action(s.Action)
 	default:
 		return nil, fmt.Errorf("%s: unknown action %q", s.ID, s.Action)

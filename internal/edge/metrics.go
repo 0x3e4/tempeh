@@ -74,6 +74,8 @@ func (s *Server) WriteMetrics(w io.Writer) {
 
 	counter("tempeh_shadow_blocks_total", "Requests that shadow-mode rules would have blocked.", c.ShadowBlocks.Load())
 	counter("tempeh_ban_hits_total", "Requests rejected by a ban.", c.BannedHits.Load())
+	counter("tempeh_challenges_solved_total", "Challenges answered correctly; the client got a clearance.", c.ChallengesSolved.Load())
+	counter("tempeh_challenges_failed_total", "Challenge answers that were forged, wrong or for another client.", c.ChallengesFailed.Load())
 	counter("tempeh_untrusted_forwarded_total", "Requests with X-Forwarded-For/Forwarded from peers not in trusted_proxies.", c.UntrustedForwarded.Load())
 	counter("tempeh_concurrency_limited_total", "Requests rejected by the per-client concurrency cap.", c.Limited.Load())
 	counter("tempeh_engine_errors_total", "Requests where rule evaluation reported an error.", c.EngineErrors.Load())
@@ -156,6 +158,7 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	}
 	gauge("tempeh_score_threshold_block", "Score at which requests are blocked.", float64(rs.Thresholds.Block))
 	gauge("tempeh_score_threshold_tarpit", "Score at which requests are tarpitted.", float64(rs.Thresholds.Tarpit))
+	gauge("tempeh_score_threshold_challenge", "Score at which requests are challenged (0: never by score).", float64(rs.Thresholds.Challenge))
 }
 
 // label quotes a Prometheus label value. Only \\, \" and \n are escapes in

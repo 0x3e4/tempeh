@@ -6,7 +6,7 @@
 
 (() => {
   const WINDOWS = ["1h", "6h", "24h"];
-  const ACTIONS = ["block", "tarpit", "shadow", "all"];
+  const ACTIONS = ["block", "tarpit", "challenge", "shadow", "all"];
   const REFRESH_MS = 15000;
   const PAGE = 25;
   const BAN_PAGE = 20;
@@ -192,10 +192,14 @@
     const t = stats.totals || {};
     const req = t.requests || 0;
     const cell = (value, note) => el("div", {}, el("p", { class: "figure num" }, value), el("p", { class: "figure__note" }, note));
+    // Challenges get a figure once they are in use.
+    const challenges = state.challenges || t.challenge > 0;
+    $("totals").dataset.n = challenges ? "5" : "4";
     full($("totals"),
       cell(fmt(req), "# requests" + (state.host ? " to " + state.host : "") + " in the last " + state.window),
       cell(fmt(t.block), "# blocked, " + pct(t.block, req)),
       cell(fmt(t.tarpit), "# tarpitted, " + pct(t.tarpit, req)),
+      challenges ? cell(fmt(t.challenge), "# challenged, " + pct(t.challenge, req)) : null,
       cell(fmt(t.shadow_block), "# shadow rules would have blocked"));
   }
 
@@ -261,11 +265,12 @@
       lineChart(series, points, title));
     full($("charts"),
       chart("Requests", [{ key: "requests", name: "requests" }]),
-      chart("Blocked, tarpitted and shadow blocks", [
+      chart("Blocked, tarpitted, challenged and shadow blocks", [
         { key: "block", name: "blocked" },
         { key: "tarpit", name: "tarpitted" },
+        state.challenges || points.some((p) => p.challenge) ? { key: "challenge", name: "challenged" } : null,
         { key: "shadow_block", name: "shadow blocks" },
-      ]));
+      ].filter(Boolean)));
   }
 
   // ---- ledger ----------------------------------------------------------------
@@ -273,6 +278,7 @@
   const ACTION_EMPTY = {
     block: ["Nothing blocked recently.", "Blocked requests show up here with the rule that blocked them."],
     tarpit: ["Nothing tarpitted recently.", "Requests scoring between the tarpit and block thresholds show up here."],
+    challenge: ["Nobody challenged recently.", "Requests from clients without a solved challenge show up here, when they score at least thresholds.challenge or match a rule with action: challenge."],
     shadow: ["No shadow decisions recently.", "Requests that shadow-mode rules would have handled differently show up here."],
     all: ["No decisions recorded yet.", "Every request tempeh handles shows up here, newest first."],
   };
@@ -628,12 +634,14 @@
 
   function renderStatus(s) {
     $("uptime").textContent = "up " + s.uptime + (s.node ? " on worker " + clean(s.node) : "");
+    state.challenges = s.thresholds.challenge > 0 || (s.counters && s.counters.challenged > 0);
     const rules = Object.entries(s.rules || {}).sort();
     const total = rules.reduce((a, [, n]) => a + n, 0);
     const item = (k, v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
     full($("status"),
       item("rules loaded", fmt(total) + (rules.length ? " (" + rules.map(([k, n]) => k + " " + n).join(", ") + ")" : "")),
-      item("thresholds", "tarpit at " + s.thresholds.tarpit + ", block at " + s.thresholds.block),
+      item("thresholds", (s.thresholds.challenge ? "challenge at " + s.thresholds.challenge + ", " : "") +
+        "tarpit at " + s.thresholds.tarpit + ", block at " + s.thresholds.block),
       s.nodes ? item("workers", s.nodes.map(worker).join(", ")) : null,
       item(s.node ? "tracked clients on " + clean(s.node) : "tracked clients", fmt(s.tracked_clients)),
       item("active bans", fmt(s.bans)),

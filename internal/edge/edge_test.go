@@ -64,10 +64,12 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 	cfgFile := filepath.Join(dir, "tempeh.yaml")
 	yaml := `
 upstream: ` + h.upstream.URL + `
-policies: [../../policies]
 sigma: {paths: [../../rules/sigma/local]}
 events: {path: ""}
 ` + extraYAML
+	if !strings.Contains(extraYAML, "policies:") {
+		yaml += "policies: [../../policies]\n"
+	}
 	if !strings.Contains(extraYAML, "tarpit:") {
 		yaml += "tarpit: {delay: 10ms}\n"
 	}

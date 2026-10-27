@@ -207,7 +207,7 @@ func cmdSimulate(args []string) error {
 	fmt.Printf("replayed %d events from %s (%d banned requests excluded)\n\n", total, *evPath, banned)
 	w := table()
 	fmt.Fprintln(w, "ACTION\tRECORDED\tSIMULATED")
-	for _, a := range []engine.Action{engine.ActionAllow, engine.ActionTarpit, engine.ActionBlock} {
+	for _, a := range []engine.Action{engine.ActionAllow, engine.ActionChallenge, engine.ActionTarpit, engine.ActionBlock} {
 		fmt.Fprintf(w, "%s\t%d\t%d\n", a, recorded[a], simulated[a])
 	}
 	w.Flush()

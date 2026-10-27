@@ -74,7 +74,7 @@ func cmdRun(args []string) error {
 		log.Info("shipping logs", "output", o.Name, "type", o.Type, "url", redactURL(o.URL), "streams", o.Streams, "events", o.Events)
 	}
 
-	for _, p := range []string{cfg.Events.Path, cfg.State.BansFile, cfg.State.RuleModesFile, cfg.Admin.TokenFile, cfg.Admin.ReadTokenFile} {
+	for _, p := range []string{cfg.Events.Path, cfg.State.BansFile, cfg.State.RuleModesFile, cfg.Admin.TokenFile, cfg.Admin.ReadTokenFile, cfg.Challenge.KeyFile} {
 		if p != "" && p != "-" {
 			if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 				return err
@@ -166,6 +166,15 @@ func cmdRun(args []string) error {
 	readToken, err := loadToken(cfg.Admin.ReadToken, cfg.Admin.ReadTokenFile, 0o640, log)
 	if err != nil {
 		return err
+	}
+	challengeKey, err := loadToken("", cfg.Challenge.KeyFile, 0o600, log)
+	if err != nil {
+		return fmt.Errorf("challenge.key_file: %w", err)
+	}
+	if challengeKey != "" {
+		srv.SetChallengeKey([]byte(challengeKey))
+	} else if cfg.Cluster.Node != "" {
+		log.Warn("challenge.key_file is not set: every worker signs clearances with a key of its own, so a client that moves to another worker is challenged again")
 	}
 
 	var current atomic.Pointer[config.Config]

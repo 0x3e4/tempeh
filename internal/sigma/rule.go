@@ -250,7 +250,7 @@ func compile(d *doc, file string, opt Options) (engine.Rule, string, error) {
 		}
 		switch engine.Action(ov.Action) {
 		case "":
-		case engine.ActionAllow, engine.ActionBlock, engine.ActionTarpit, engine.ActionScore:
+		case engine.ActionAllow, engine.ActionBlock, engine.ActionTarpit, engine.ActionChallenge, engine.ActionScore:
 			m.Action = engine.Action(ov.Action)
 		default:
 			return nil, "", fmt.Errorf("override: unknown action %q", ov.Action)

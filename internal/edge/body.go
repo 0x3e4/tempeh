@@ -17,16 +17,18 @@ import (
 type hotLimits struct {
 	body           *body.Limits
 	sessionCookies map[string]bool
+	challenge      challengeOpts
 }
 
-// SetLimits applies the body and response limits of a (reloaded)
-// configuration.
+// SetLimits applies the body and response limits and the challenge
+// settings of a (reloaded) configuration.
 func (s *Server) SetLimits(cfg *config.Config) {
 	cookies := make(map[string]bool, len(cfg.Limits.SessionCookies))
 	for _, c := range cfg.Limits.SessionCookies {
 		cookies[c] = true
 	}
-	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies})
+	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
+		challenge: challengeOpts{difficulty: cfg.Challenge.Difficulty, ttl: cfg.Challenge.TTL}})
 }
 
 // readBody reads the first limits.buffer_body bytes of the body before the

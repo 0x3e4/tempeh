@@ -39,7 +39,10 @@ const (
 	ActionAllow  Action = "allow"  // trusted: skip everything else
 	ActionBlock  Action = "block"  // reject with 403
 	ActionTarpit Action = "tarpit" // hold the connection, then reject
-	ActionScore  Action = "score"  // add the rule's score to the risk score
+	// ActionChallenge asks the client to solve a proof of work in a browser;
+	// a solved one counts for a while (see the edge's clearance cookie).
+	ActionChallenge Action = "challenge"
+	ActionScore     Action = "score" // add the rule's score to the risk score
 )
 
 // Mode controls whether a rule's action is applied.
@@ -73,8 +76,9 @@ type Rule interface {
 
 // Thresholds turn the accumulated risk score into an action.
 type Thresholds struct {
-	Tarpit int `yaml:"tarpit" json:"tarpit"`
-	Block  int `yaml:"block" json:"block"`
+	Challenge int `yaml:"challenge" json:"challenge"` // 0: no challenges by score
+	Tarpit    int `yaml:"tarpit" json:"tarpit"`
+	Block     int `yaml:"block" json:"block"`
 }
 
 // RuleSet is an immutable, compiled set of rules. Reloading builds a new set
@@ -124,8 +128,8 @@ type Decision struct {
 
 // tally accumulates the effect of matches for one view (enforced or shadow).
 type tally struct {
-	score                int
-	allow, block, tarpit string // id of the first rule asking for it
+	score                           int
+	allow, block, tarpit, challenge string // id of the first rule asking for it
 }
 
 func (t *tally) add(m *Meta) {
@@ -141,6 +145,10 @@ func (t *tally) add(m *Meta) {
 	case ActionTarpit:
 		if t.tarpit == "" {
 			t.tarpit = m.ID
+		}
+	case ActionChallenge:
+		if t.challenge == "" {
+			t.challenge = m.ID
 		}
 	default:
 		t.score += m.Score
@@ -159,6 +167,10 @@ func (t *tally) decide(th Thresholds) (Action, string) {
 		return ActionTarpit, t.tarpit
 	case th.Tarpit > 0 && t.score >= th.Tarpit:
 		return ActionTarpit, fmt.Sprintf("score %d >= %d", t.score, th.Tarpit)
+	case t.challenge != "":
+		return ActionChallenge, t.challenge
+	case th.Challenge > 0 && t.score >= th.Challenge:
+		return ActionChallenge, fmt.Sprintf("score %d >= %d", t.score, th.Challenge)
 	}
 	return ActionAllow, ""
 }
@@ -243,6 +255,8 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 			penalty += float64(s.Thresholds.Block)
 		case ActionTarpit:
 			penalty += float64(s.Thresholds.Tarpit)
+		case ActionChallenge:
+			penalty += float64(s.Thresholds.Challenge)
 		case ActionScore:
 			penalty += float64(m.Score)
 		}

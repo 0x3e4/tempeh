@@ -95,8 +95,18 @@ sigma:
   #   19aa4f58-94ca-45ff-bc34-92e533c0994a: {mode: shadow}
 
 thresholds:
+  challenge: 0            # e.g. 30: from this score a browser must solve a proof of work first; 0: never by score
   tarpit: 50
   block: 80
+
+# What a "challenge" decision asks (thresholds.challenge, or a rule with
+# action: challenge). A browser tab gets a page that solves a proof of work
+# and then a cookie, bound to its network, JA4 and User-Agent; other
+# requests without one get 403. Difficulty and ttl apply on reload.
+challenge:
+  difficulty: 16          # leading zero bits of SHA-256, 2^16 hashes on average
+  ttl: 1h                 # how long a solved challenge counts
+  key_file: /data/challenge.key   # signs challenges and cookies; workers share it
 
 tarpit:
   delay: 10s

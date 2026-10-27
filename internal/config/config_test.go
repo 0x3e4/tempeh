@@ -43,6 +43,26 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestChallengeConfig(t *testing.T) {
+	cases := map[string]bool{
+		"thresholds: {challenge: 30}":                       true,
+		"thresholds: {challenge: 60}":                       false, // not below tarpit
+		"thresholds: {challenge: 60, tarpit: 0}":            true,
+		"thresholds: {challenge: 90, tarpit: 0}":            false, // not below block
+		"challenge: {difficulty: 0}":                        false,
+		"challenge: {difficulty: 29}":                       false,
+		"challenge: {ttl: 30s}":                             false,
+		"challenge: {difficulty: 20, ttl: 2h, key_file: k}": true,
+	}
+	for yaml, ok := range cases {
+		f := filepath.Join(t.TempDir(), "c.yaml")
+		os.WriteFile(f, []byte(yaml), 0o644)
+		if _, err := Load(f); (err == nil) != ok {
+			t.Errorf("%q: err = %v", yaml, err)
+		}
+	}
+}
+
 func TestMayEscalate(t *testing.T) {
 	c, err := Load("")
 	if err != nil {

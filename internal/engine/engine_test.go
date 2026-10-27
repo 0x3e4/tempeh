@@ -40,6 +40,32 @@ func TestDecisions(t *testing.T) {
 	}
 }
 
+func TestChallenge(t *testing.T) {
+	th := Thresholds{Challenge: 20, Tarpit: 50, Block: 80}
+	cases := []struct {
+		name         string
+		rules        []Rule
+		want, shadow Action
+	}{
+		{"below", []Rule{rule("a", ActionScore, 10, ModeEnforce, True)}, ActionAllow, ActionAllow},
+		{"by score", []Rule{rule("a", ActionScore, 30, ModeEnforce, True)}, ActionChallenge, ActionChallenge},
+		{"tarpit wins", []Rule{rule("a", ActionScore, 60, ModeEnforce, True)}, ActionTarpit, ActionTarpit},
+		{"explicit", []Rule{rule("c", ActionChallenge, 0, ModeEnforce, True)}, ActionChallenge, ActionChallenge},
+		{"explicit tarpit wins", []Rule{rule("c", ActionChallenge, 0, ModeEnforce, True), rule("t", ActionTarpit, 0, ModeEnforce, True)}, ActionTarpit, ActionTarpit},
+		{"shadow", []Rule{rule("c", ActionChallenge, 0, ModeShadow, True)}, ActionAllow, ActionChallenge},
+	}
+	for _, c := range cases {
+		d := NewRuleSet(c.rules, th).Evaluate(&Request{})
+		if d.Action != c.want || d.ShadowAction != c.shadow {
+			t.Errorf("%s: got %s/%s, want %s/%s", c.name, d.Action, d.ShadowAction, c.want, c.shadow)
+		}
+	}
+	// Without a challenge threshold, a score never challenges.
+	if d := NewRuleSet([]Rule{rule("a", ActionScore, 30, ModeEnforce, True)}, Thresholds{Tarpit: 50, Block: 80}).Evaluate(&Request{}); d.Action != ActionAllow {
+		t.Errorf("no threshold: got %s", d.Action)
+	}
+}
+
 func TestReputationAndResponsePhase(t *testing.T) {
 	th := Thresholds{Tarpit: 50, Block: 80}
 	deferred := rule("webshell", ActionScore, 90, ModeEnforce, Unknown)

@@ -125,7 +125,23 @@ type Config struct {
 	WatchRules time.Duration `yaml:"watch_rules"`
 
 	Thresholds engine.Thresholds `yaml:"thresholds"`
-	Tarpit     struct {
+	// Challenge is what a "challenge" decision asks of the client: a
+	// browser gets a page that solves a proof of work and then gets a
+	// clearance cookie, bound to its address, TLS fingerprint and
+	// User-Agent; other requests without one get 403. Taken on reload,
+	// except the key.
+	Challenge struct {
+		// Difficulty: leading zero bits of the SHA-256 the client must find,
+		// 2^difficulty hashes on average (16: well under a second).
+		Difficulty int `yaml:"difficulty"`
+		// TTL is how long a solved challenge counts.
+		TTL time.Duration `yaml:"ttl"`
+		// KeyFile holds the key that signs challenges and clearances, created
+		// on first start. Workers must share it; without one every start
+		// makes a new key and earlier clearances end.
+		KeyFile string `yaml:"key_file"`
+	} `yaml:"challenge"`
+	Tarpit struct {
 		Delay         time.Duration `yaml:"delay"`
 		MaxConcurrent int           `yaml:"max_concurrent"`
 		Then          string        `yaml:"then"` // forward (default) or block
@@ -235,6 +251,8 @@ func Default() *Config {
 	c.Sigma.Sync.URL = sigma.DefaultArchive
 	c.Sigma.Sync.NewRules = "shadow"
 	c.Thresholds = engine.Thresholds{Tarpit: 50, Block: 80}
+	c.Challenge.Difficulty = 16
+	c.Challenge.TTL = time.Hour
 	c.Tarpit.Delay = 10 * time.Second
 	c.Tarpit.MaxConcurrent = 256
 	c.State.MaxClients = 200_000
@@ -348,6 +366,16 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Thresholds.Block <= 0 {
 		return nil, errors.New("thresholds.block must be > 0")
+	}
+	if th := c.Thresholds; th.Challenge < 0 || th.Challenge > 0 &&
+		(th.Challenge >= th.Block || th.Tarpit > 0 && th.Challenge >= th.Tarpit) {
+		return nil, errors.New("thresholds.challenge must be below thresholds.tarpit (unless that is 0) and thresholds.block")
+	}
+	if d := c.Challenge.Difficulty; d < 1 || d > 28 {
+		return nil, fmt.Errorf("challenge.difficulty must be 1 to 28 (leading zero bits), got %d", d)
+	}
+	if c.Challenge.TTL < time.Minute {
+		return nil, errors.New("challenge.ttl must be at least 1m")
 	}
 	if s := c.Sigma.Sync; s.Every != 0 && (s.Every < 10*time.Minute || s.Dir == "") {
 		return nil, errors.New("sigma.sync.every must be at least 10m, with sigma.sync.dir set")

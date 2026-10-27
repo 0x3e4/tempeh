@@ -29,6 +29,7 @@ code { font-family: var(--font-body); color: var(--color-ink-2); }
 .logo__block { fill: var(--glyph-0); stroke: var(--glyph-3); stroke-width: 4; }
 .logo__beans { fill: var(--glyph-5); stroke: var(--glyph-2); stroke-width: 2; }
 .windows, .filters { display: flex; gap: var(--space-3xs); }
+.filters { flex-wrap: wrap; }
 .bar__controls { display: flex; align-items: center; gap: var(--space-xs) var(--space-lg); }
 .bar__status { display: flex; align-items: center; gap: var(--space-md); margin-left: auto; }
 .bar__meta { display: flex; gap: var(--space-md); }
@@ -79,6 +80,7 @@ main { padding-bottom: var(--space-2xl); }
 .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: var(--space-lg); border-block: var(--rule-hair) solid var(--color-rule); }
 .figures > * { padding: var(--space-lg) var(--space-lg) var(--space-md); border-left: var(--rule-hair) solid var(--color-rule); min-width: 0; }
 .figures > :first-child { border-left: 0; padding-left: 0; }
+.figures[data-n="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .figure { font-weight: 400; font-stretch: var(--stretch-display); font-size: var(--text-3xl); line-height: 1; overflow-wrap: break-word; }
 .figure__note { margin-top: var(--space-xs); color: var(--color-muted); font-size: var(--text-xs); }
 
@@ -92,9 +94,11 @@ main { padding-bottom: var(--space-2xl); }
 .axis { fill: var(--color-muted); font-size: 11px; font-family: var(--font-body); font-stretch: var(--stretch-body); }
 .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .s-requests { stroke: var(--glyph-5); } .s-block { stroke: var(--color-accent); } .s-tarpit { stroke: var(--glyph-3); } .s-shadow { stroke: var(--color-muted); }
+.s-challenge { stroke: var(--color-ink-2); stroke-dasharray: 4 3; }
 .key { display: inline-flex; align-items: center; gap: var(--space-2xs); }
 .swatch { display: inline-block; width: 12px; height: 2px; }
 .w-requests { background: var(--glyph-5); } .w-block { background: var(--color-accent); } .w-tarpit { background: var(--glyph-3); } .w-shadow { background: var(--color-muted); }
+.w-challenge { background: repeating-linear-gradient(90deg, var(--color-ink-2) 0 4px, transparent 4px 7px); }
 .w-0 { background: var(--glyph-6); } .w-1 { background: var(--glyph-4); } .w-2 { background: var(--glyph-2); } .w-3 { background: var(--glyph-1); } .w-4 { background: var(--color-rule-2); } .w-5 { background: var(--color-rule); }
 
 /* the ledger and its why */
@@ -127,6 +131,7 @@ td { overflow-wrap: anywhere; }
 .clip--short { max-width: 16ch; }
 .clip--client { max-width: 18ch; }
 .ledger td.req { width: 100%; max-width: 0; }
+.ledger td[class^="act-"] { white-space: nowrap; }
 .ledger td.req .clip { max-width: 100%; }
 td.nowrap, .well td.nowrap { overflow-wrap: normal; }
 .figures > .state { grid-column: 1 / -1; border-left: 0; padding-left: 0; }
@@ -136,6 +141,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .ledger tbody tr { cursor: pointer; }
 .act-block { color: var(--color-accent); }
 .act-tarpit { color: var(--color-ink); }
+.act-challenge { color: var(--color-ink-2); }
 .act-allow { color: var(--color-muted); }
 
 .well { background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); padding: var(--space-lg); min-width: 0; }
@@ -228,6 +234,12 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
   .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .figures > :nth-child(3) { border-left: 0; padding-left: 0; }
   .figures > :nth-child(n + 3) { border-top: var(--rule-hair) solid var(--color-rule); }
+  /* five figures: requests across the top, the rest two by two */
+  .figures[data-n="5"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .figures[data-n="5"] > :first-child { grid-column: 1 / -1; }
+  .figures[data-n="5"] > :nth-child(2) { border-top: var(--rule-hair) solid var(--color-rule); }
+  .figures[data-n="5"] > :nth-child(2), .figures[data-n="5"] > :nth-child(4) { border-left: 0; padding-left: 0; }
+  .figures[data-n="5"] > :nth-child(3) { border-left: var(--rule-hair) solid var(--color-rule); padding-left: var(--space-lg); }
   .charts { grid-template-columns: minmax(0, 1fr); }
   .tab, .btn { font-size: var(--text-sm); }
 }

@@ -4,8 +4,10 @@
 #   allow   trusted traffic, skips everything else
 #   block   reject with 403
 #   tarpit  hold the request for tarpit.delay, then forward (or block)
+#   challenge  a browser must solve a proof of work first (README "Challenges")
 #   score   add `score` to the request's risk score (default)
-# The summed score is compared against thresholds.tarpit / thresholds.block.
+# The summed score is compared against thresholds.challenge (if set),
+# thresholds.tarpit and thresholds.block.
 #
 # mode: shadow records what a rule *would* do without applying it. Use it for
 # every new rule, check `tempeh ctl events -action shadow` or

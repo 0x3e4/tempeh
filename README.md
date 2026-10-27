@@ -4,7 +4,7 @@
 
 > A self-hosted request firewall that knows who it is talking to. tempeh sits in front of your reverse proxy, recognises clients by their TLS fingerprint, behaviour and reputation, scores every request with CEL policies and Sigma rules, and drops repeat offenders in the Linux kernel.
 
-For every request tempeh decides whether to **allow**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
+For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
 ![Status](https://img.shields.io/badge/status-beta-orange)
@@ -38,6 +38,7 @@ For every request tempeh decides whether to **allow**, **slow down (tarpit)** or
 - [Policies (CEL)](#policies-cel)
 - [Sigma rules](#sigma-rules)
 - [Request bodies](#request-bodies)
+- [Challenges](#challenges)
 - [Countries (GeoIP)](#countries-geoip)
 - [Kernel blocking](#kernel-blocking)
 - [Alerts (Apprise)](#alerts-apprise)
@@ -118,8 +119,8 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 identity, behaviour and reputation, CEL + Sigma scoring, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
-| **Next: prove you're human, cheaply** | Challenges instead of hard blocks for the grey zone: proof-of-work and Privacy Pass, with signed clearance cookies tied to the fingerprint, so a cookie can't be copied into a script. |
+| **Today** | JA4 identity, behaviour and reputation, CEL + Sigma scoring, proof-of-work challenges, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
 | **Next: identity beyond the address** | Rate and reputation per JA4 and header hash, not only per IP, so rotating through a residential proxy pool or a /48 of IPv6 no longer resets a client. HTTP/2 fingerprints (SETTINGS, priorities) and header-order fingerprints. |
 | **Next: good bots that can prove it** | Verification by published IP ranges for crawlers without reverse DNS, and Web Bot Auth (HTTP message signatures) for AI agents that identify themselves. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
@@ -135,7 +136,8 @@ does their story add up?"** Its design follows from that:
 | **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack. |
 | **Verified crawlers** | Googlebot, Bingbot, Applebot, YandexBot, Baiduspider and PetalBot claims are checked with forward-confirmed reverse DNS. |
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. |
-| **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block` and `tarpit` rules can still decide outright. |
+| **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
+| **Challenges** | For the grey zone, a proof of work in the browser instead of a block. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 15 default policies included. |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
 | **Request bodies** | Form, multipart, JSON and XML bodies are checked while they stream, also chunked and gzip-compressed: field count, nesting, multipart part headers, denied names (`__proto__`, PHP's upload progress), XML DTDs. A violation cuts the body off before the upstream has the rest. |
@@ -652,8 +654,11 @@ client ──TLS/HTTP──►│ JA4 capture → identity & classification → 
    - `block` → 403.
    - `tarpit` → the request is held for `tarpit.delay`, then forwarded (or
      blocked with `tarpit.then: block`).
+   - `challenge` → a browser has to solve a proof of work first; a client
+     that solved one recently passes. See [Challenges](#challenges).
    - `score` → adds points. The total plus the client's reputation is
-     compared with `thresholds.tarpit` (50) and `thresholds.block` (80).
+     compared with `thresholds.challenge` (off by default),
+     `thresholds.tarpit` (50) and `thresholds.block` (80).
 5. **Response phase.** Rules that need the upstream status (e.g. "a
    webshell URL answered 200") run after the response. They cannot stop that
    request, but they add their score to the client's reputation, so its next
@@ -943,6 +948,75 @@ into `PHPSESSID`, which is what makes its code execution reliable.
 tempeh also removes `Alt-Svc` from upstream responses: the application
 does not know the public endpoint, and an alternative service it announces
 (HTTP/3 on another port, say) would take clients past tempeh.
+
+---
+
+## Challenges
+
+Between a clean visitor and a clear attacker lies a grey zone: a headless
+browser, a script that claims to be Chrome, a score that is suspicious but
+not damning. Blocking it hits people; letting it through lets the scrapers
+in. A challenge asks the client to prove that it runs a browser. That costs a
+person a moment, once an hour, and a scraper a real browser per address.
+
+```yaml
+thresholds:
+  challenge: 30    # 0 (the default): never challenge by score
+  tarpit: 50
+  block: 80
+
+challenge:
+  difficulty: 16   # leading zero bits: ~65,000 SHA-256 hashes, well under a second
+  ttl: 1h          # how long a solved challenge counts
+  key_file: /data/challenge.key   # created on first start; workers share it
+```
+
+Rules can ask for one too, with `action: challenge` (also in a Sigma
+`overrides` entry):
+
+```yaml
+  - id: search-from-mismatched-clients
+    when: req.path_normalized.startsWith("/search") && client.ua_tls_mismatch
+    action: challenge
+```
+
+- **What the client sees.** A browser tab (a GET or HEAD navigation) gets a
+  small page served by tempeh itself, with no external resources and a
+  strict CSP. It finds the proof of work, posts it to `/.tempeh/challenge`,
+  gets the `tempeh_clearance` cookie and reloads. Until the cookie expires,
+  the client's challenge decisions become allows. Other requests without a
+  clearance (fetches, API calls, form posts) get a plain 403, since they
+  can't run the page; a browser that loaded a page first has the cookie for
+  them too. In the tested setup, Chromium solved difficulty 16 and had the
+  page in under half a second.
+- **The cookie can't be passed around.** Challenges and clearances are
+  signed (HMAC-SHA256) and bound to the client's network (/24 for IPv4, /64
+  for IPv6), its JA4, its User-Agent and the host. Copied into a script
+  with another TLS stack or onto another machine, the cookie is worthless,
+  and one solved challenge doesn't clear a botnet. It is `HttpOnly`,
+  `SameSite=Lax`, and `Secure` over HTTPS (also behind a trusted proxy that
+  sends `X-Forwarded-Proto: https`). The upstream never sees it.
+- **Order.** allow, block, block by score, tarpit, tarpit by score, then
+  challenge. A clearance only answers a challenge: a client scoring above the
+  tarpit threshold is still tarpitted.
+- **Wrong answers.** A forged token, one issued to another client, or a wrong
+  proof is blocked and adds `state.block_penalty` like any block. An expired one
+  gets a fresh challenge.
+- **No JavaScript, no cookies.** The page says what it needs. It also notices
+  a clearance that didn't come back (cookies blocked, or an address that
+  changes between requests) instead of reloading forever.
+- **Several workers** must share `key_file`. Otherwise a client that moves
+  to another worker is challenged again; tempeh warns about it at startup.
+- **What it doesn't stop.** A real browser solves it. It raises the price of
+  scraping and stops simple scripts, not an attacker who runs headless Chrome
+  on every address. Keep block and tarpit rules for what is clearly
+  malicious. APIs that scripts use need an allow rule, or to stay out of
+  challenge rules: a challenge by score applies everywhere.
+- **Watching it.** The dashboard shows a *challenged* figure and filter
+  once challenges are on. Also available: `tempeh ctl events -action challenge`,
+  the `challenged` and `solved` counters in `ctl status`, and on `/metrics`
+  `tempeh_requests_total{action="challenge"}`, `tempeh_challenges_solved_total` and
+  `tempeh_challenges_failed_total`.
 
 ---
 
@@ -1365,9 +1439,9 @@ nearly everything ends up blocked.
 
 | Metric | Labels / meaning |
 |---|---|
-| `tempeh_requests_total` | `action` (allow, tarpit, block), `category` (browser, ai_crawler, scanner, …) |
+| `tempeh_requests_total` | `action` (allow, challenge, tarpit, block), `category` (browser, ai_crawler, scanner, …) |
 | `tempeh_rule_hits_total` | `rule`, `title`, `source`, `mode` |
-| `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total`, `tempeh_concurrency_limited_total` | counters |
+| `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total`, `tempeh_concurrency_limited_total`, `tempeh_challenges_solved_total`, `tempeh_challenges_failed_total` | counters |
 | `tempeh_responses_total` | `class` (2xx … 5xx) |
 | `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
@@ -1439,7 +1513,7 @@ tempeh sigma     sync | lint <paths>
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
-                 reload (also the GeoIP database) | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|shadow] [-ip] [-rule]
+                 reload (also the GeoIP database) | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule]
                  why <request-id> | client <ip> | bans | ban <ip|cidr|ja4> [-ttl 1h] [-reason] | unban <id>
                  blocklist | unblock <ip|prefix>
 ```
@@ -1479,7 +1553,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`verify_crawlers`** | reverse-DNS verification of crawler claims |
 | **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
-| **`thresholds`, `tarpit`** | score thresholds (tarpit 50, block 80), tarpit delay and capacity |
+| **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge difficulty, clearance lifetime and key, tarpit delay and capacity |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
 | **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |

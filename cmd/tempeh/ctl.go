@@ -46,7 +46,7 @@ Commands:
   ban <ip|cidr|ja4> [-ttl 1h] [-reason text]
                                   ban a client identity
   unban <ban-id>                  remove a ban
-  events [-n 20] [-action allow|block|tarpit|shadow] [-ip IP] [-rule ID]
+  events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP] [-rule ID]
                                   recent decisions, newest first
   why <request-id>                explain one decision
   client <ip>                     behaviour counters of a client
@@ -221,8 +221,8 @@ func table() *tabwriter.Writer { return tabwriter.NewWriter(os.Stdout, 0, 4, 2, 
 func (c *ctl) status() error {
 	var st api.Status
 	return c.get("/v1/status", &st, func() {
-		fmt.Printf("uptime %s, %d tracked clients, %d bans, thresholds tarpit=%d block=%d\n",
-			st.Uptime, st.Clients, st.Bans, st.Threshold.Tarpit, st.Threshold.Block)
+		fmt.Printf("uptime %s, %d tracked clients, %d bans, thresholds challenge=%d tarpit=%d block=%d\n",
+			st.Uptime, st.Clients, st.Bans, st.Threshold.Challenge, st.Threshold.Tarpit, st.Threshold.Block)
 		if len(st.Nodes) > 0 {
 			var ws []string
 			for _, n := range st.Nodes {
@@ -260,7 +260,7 @@ func (c *ctl) status() error {
 		}
 		fmt.Println()
 		w := table()
-		for _, k := range []string{"requests", "allowed", "tarpitted", "blocked", "ban_hits", "shadow_blocks", "engine_errors", "upstream_errs"} {
+		for _, k := range []string{"requests", "allowed", "challenged", "solved", "tarpitted", "blocked", "ban_hits", "shadow_blocks", "engine_errors", "upstream_errs"} {
 			fmt.Fprintf(w, "%s\t%d\n", k, st.Counters[k])
 		}
 		w.Flush()
@@ -363,7 +363,7 @@ func (c *ctl) ban(args []string) error {
 func (c *ctl) events(args []string) error {
 	fs := flag.NewFlagSet("events", flag.ExitOnError)
 	n := fs.Int("n", 20, "number of events")
-	action := fs.String("action", "", "allow, block, tarpit or shadow (shadow differs from enforced)")
+	action := fs.String("action", "", "allow, challenge, tarpit, block or shadow (shadow differs from enforced)")
 	ip := fs.String("ip", "", "client ip")
 	rule := fs.String("rule", "", "rule id")
 	fs.Parse(args)

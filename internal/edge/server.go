@@ -40,6 +40,7 @@ type Counters struct {
 	Allowed      atomic.Uint64
 	Blocked      atomic.Uint64
 	Tarpitted    atomic.Uint64
+	Challenged   atomic.Uint64 // challenge pages (or 403s) served
 	BannedHits   atomic.Uint64
 	ShadowBlocks atomic.Uint64 // requests shadow rules would have blocked
 	EngineErrors atomic.Uint64
@@ -48,6 +49,8 @@ type Counters struct {
 	// UntrustedForwarded counts requests carrying forwarding headers from
 	// peers outside trusted_proxies (a misconfiguration hint).
 	UntrustedForwarded atomic.Uint64
+	ChallengesSolved   atomic.Uint64
+	ChallengesFailed   atomic.Uint64 // answers that were not ours or wrong; expired ones are not counted
 }
 
 // Server is the inline proxy.
@@ -73,6 +76,9 @@ type Server struct {
 	inflight *inflight
 	verifier classify.Verifier
 
+	// challengeKey signs challenges and clearances (SetChallengeKey).
+	challengeKey atomic.Pointer[[]byte]
+
 	warnedPeers sync.Map // peers already reported by noteUntrustedForwarding
 	warned      atomic.Int64
 	log         *slog.Logger
@@ -91,6 +97,9 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		s.verifier = verify.New(50_000)
 	}
 	s.SetLimits(cfg)
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	s.SetChallengeKey(key)
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 512
@@ -206,6 +215,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rc.decision = s.evaluate(rs, req)
 		s.metrics.evalTime.observe(time.Since(t0))
 		s.noteBody(rc, 0)
+		s.clear(r, rc)
 	}
 	d := &rc.decision
 	if d.ShadowAction == engine.ActionBlock && d.Action != engine.ActionBlock {
@@ -216,6 +226,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !received: // readBody answered
 		s.Counters.Allowed.Add(1)
+	case r.URL.Path == ChallengePath && d.Action != engine.ActionBlock:
+		// Never forwarded; blocked clients get no clearance either.
+		s.answerChallenge(rec, r, rc)
+		if d.Action == engine.ActionBlock {
+			s.Counters.Blocked.Add(1)
+		} else {
+			s.Counters.Allowed.Add(1)
+		}
 	case d.Action == engine.ActionBlock:
 		s.Counters.Blocked.Add(1)
 		if limited {
@@ -230,6 +248,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.forward(rec, r, rc)
 			proxied = !s.noteBody(rc, rec.code())
 		}
+	case d.Action == engine.ActionChallenge:
+		s.Counters.Challenged.Add(1)
+		s.challenge(rec, r, req)
 	default:
 		s.forward(rec, r, rc)
 		if proxied = !s.noteBody(rc, rec.code()); proxied {
@@ -365,6 +386,13 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	for k := range r.Header {
 		if strings.HasPrefix(k, "X-Tempeh-") { // never trust these from clients
 			r.Header.Del(k)
+		}
+	}
+	if c := r.Header.Values("Cookie"); len(c) > 0 {
+		if c = withoutClearance(c); len(c) > 0 {
+			r.Header["Cookie"] = c
+		} else {
+			r.Header.Del("Cookie")
 		}
 	}
 	s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))

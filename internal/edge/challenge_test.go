@@ -1,0 +1,226 @@
+package edge
+
+import (
+	"crypto/sha256"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+)
+
+// challengeHarness challenges every request under /guarded.
+func challengeHarness(t *testing.T) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	rule := `rules:
+  - id: test-challenge
+    title: Guarded area
+    when: req.path_normalized.startsWith("/guarded")
+    action: challenge
+`
+	if err := os.WriteFile(filepath.Join(dir, "challenge.yaml"), []byte(rule), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return newHarness(t, "policies: [../../policies, "+dir+"]\nchallenge: {difficulty: 8}\n")
+}
+
+var tokenAttr = regexp.MustCompile(`data-token="([A-Za-z0-9_-]+)"`)
+
+// page fetches a challenge page and returns its token.
+func (h *harness) page(path string, hdr map[string]string, cookies ...*http.Cookie) (*http.Response, events.Event, string) {
+	h.t.Helper()
+	req, _ := http.NewRequest("GET", h.front.URL+path, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	resp, err := h.front.Client().Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	token := ""
+	if m := tokenAttr.FindSubmatch(b); m != nil {
+		token = string(m[1])
+	}
+	return resp, h.srv.Events.Recent(1, nil)[0], token
+}
+
+func (h *harness) answer(hdr map[string]string, token, nonce string) (*http.Response, events.Event) {
+	h.t.Helper()
+	form := url.Values{"token": {token}, "nonce": {nonce}}
+	req, _ := http.NewRequest("POST", h.front.URL+ChallengePath, strings.NewReader(form.Encode()))
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return h.do(h.front.Client(), req)
+}
+
+// proof finds a nonce whose hash has (good) or lacks (!good) the zero bits.
+func proof(token string, difficulty int, good bool) string {
+	for n := 0; ; n++ {
+		s := strconv.Itoa(n)
+		if (leadingZeros(sha256.Sum256([]byte(token+s))) >= difficulty) == good {
+			return s
+		}
+	}
+}
+
+func TestChallengeFlow(t *testing.T) {
+	h := challengeHarness(t)
+
+	resp, ev, token := h.page("/guarded/a?x=1", browserHeaders)
+	if resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
+		!strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'nonce-") || token == "" {
+		t.Fatalf("challenge page: %d %v token %q", resp.StatusCode, resp.Header, token)
+	}
+	if ev.Decision.Action != engine.ActionChallenge || ev.Decision.Reason != "test-challenge" {
+		t.Fatalf("event: %+v", ev.Decision)
+	}
+	if h.hits.Load() != 0 {
+		t.Fatal("a challenged request reached the upstream")
+	}
+
+	// Not a navigation: no page, a plain 403.
+	api := map[string]string{"User-Agent": browserUA, "Accept": "application/json", "Sec-Fetch-Mode": "cors"}
+	if resp, _, tok := h.page("/guarded/api", api); resp.StatusCode != http.StatusForbidden || tok != "" ||
+		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("api request: %d %v", resp.StatusCode, resp.Header)
+	}
+
+	resp, ev = h.answer(browserHeaders, token, proof(token, 8, true))
+	var clearance *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == clearanceCookie {
+			clearance = c
+		}
+	}
+	if resp.StatusCode != http.StatusNoContent || clearance == nil || !clearance.HttpOnly ||
+		clearance.SameSite != http.SameSiteLaxMode || clearance.MaxAge != 3600 || ev.Decision.Action != engine.ActionAllow {
+		t.Fatalf("solved: %d %v %+v", resp.StatusCode, resp.Header, ev.Decision)
+	}
+	if h.hits.Load() != 0 {
+		t.Fatal("the answer reached the upstream")
+	}
+
+	// With the clearance the request goes through, and the upstream does
+	// not see the cookie.
+	resp, ev, _ = h.page("/guarded/a", browserHeaders, clearance, &http.Cookie{Name: "app", Value: "1"})
+	if resp.StatusCode != http.StatusOK || ev.Decision.Action != engine.ActionAllow ||
+		!strings.HasPrefix(ev.Decision.Reason, "cleared by an earlier challenge") {
+		t.Fatalf("cleared: %d %+v", resp.StatusCode, ev.Decision)
+	}
+	if got := h.lastHdr.Get("Cookie"); got != "app=1" {
+		t.Fatalf("upstream got Cookie %q", got)
+	}
+
+	// The clearance is bound to the client and signed.
+	other := map[string]string{"User-Agent": browserUA + " Edg/141.0", "Accept": "text/html"}
+	if resp, _, _ := h.page("/guarded/a", other, clearance); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("clearance worked for another User-Agent: %d", resp.StatusCode)
+	}
+	forged := *clearance
+	forged.Value = forged.Value[:len(forged.Value)-2] + "AA"
+	if resp, _, _ := h.page("/guarded/a", browserHeaders, &forged); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("forged clearance accepted: %d", resp.StatusCode)
+	}
+	if got := h.srv.Counters.Challenged.Load(); got != 4 {
+		t.Fatalf("challenged = %d, want 4", got)
+	}
+
+	// A wrong proof is refused and counts against the client.
+	resp, ev = h.answer(browserHeaders, token, proof(token, 8, false))
+	if resp.StatusCode != http.StatusForbidden || ev.Decision.Action != engine.ActionBlock ||
+		ev.Decision.Reason != "challenge answer: wrong proof of work" || h.srv.Counters.ChallengesFailed.Load() != 1 {
+		t.Fatalf("wrong proof: %d %+v", resp.StatusCode, ev.Decision)
+	}
+	// So is a token issued to another client (another User-Agent).
+	if resp, ev = h.answer(other, token, proof(token, 8, true)); ev.Decision.Reason != "challenge answer: issued to another client" {
+		t.Fatalf("other client: %d %+v", resp.StatusCode, ev.Decision)
+	}
+}
+
+func TestChallengeExpiredAndKey(t *testing.T) {
+	h := challengeHarness(t)
+	req := &engine.Request{ClientIP: "127.0.0.1", Host: strings.TrimPrefix(h.front.URL, "http://"),
+		Headers: map[string]string{"user-agent": browserUA}}
+	old := h.srv.newChallenge(req, 8, time.Now().Add(-challengeTTL-time.Minute))
+	resp, ev := h.answer(browserHeaders, old, proof(old, 8, true))
+	if resp.StatusCode != http.StatusConflict || ev.Decision.Action != engine.ActionChallenge {
+		t.Fatalf("expired: %d %+v", resp.StatusCode, ev.Decision)
+	}
+
+	// Another key (another worker without the shared key file) does not
+	// accept this one's challenges.
+	_, _, token := h.page("/guarded", browserHeaders)
+	h.srv.SetChallengeKey([]byte("another key"))
+	if _, ev := h.answer(browserHeaders, token, proof(token, 8, true)); ev.Decision.Reason != "challenge answer: not a challenge of ours" {
+		t.Fatalf("other key: %+v", ev.Decision)
+	}
+	cross := map[string]string{"User-Agent": browserUA, "Sec-Fetch-Site": "cross-site"}
+	if resp, ev := h.answer(cross, token, "1"); resp.StatusCode != http.StatusForbidden ||
+		ev.Decision.Action != engine.ActionChallenge || ev.Decision.Reason != "challenge answer: sent from another site" {
+		t.Fatalf("cross-site: %d %+v", resp.StatusCode, ev.Decision)
+	}
+	if _, ev := h.answer(browserHeaders, "x", "1"); ev.Decision.Reason != "challenge answer: not a challenge of ours" {
+		t.Fatalf("garbage: %+v", ev.Decision)
+	}
+	if resp, ev := h.get(ChallengePath, browserHeaders); resp.StatusCode != http.StatusMethodNotAllowed || h.hits.Load() != 0 {
+		t.Fatalf("GET answer path: %d %+v", resp.StatusCode, ev.Decision)
+	}
+}
+
+func TestChallengeHead(t *testing.T) {
+	h := challengeHarness(t)
+	req, _ := http.NewRequest("HEAD", h.front.URL+"/guarded", nil)
+	for k, v := range browserHeaders {
+		req.Header.Set(k, v)
+	}
+	resp, ev := h.do(h.front.Client(), req)
+	if resp.StatusCode != http.StatusForbidden || ev.Decision.Action != engine.ActionChallenge {
+		t.Fatalf("HEAD: %d %+v", resp.StatusCode, ev.Decision)
+	}
+}
+
+func TestWithoutClearance(t *testing.T) {
+	got := withoutClearance([]string{"a=1; tempeh_clearance=x; b=2", "tempeh_clearance=y", "c=3"})
+	if strings.Join(got, "|") != "a=1; b=2|c=3" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestWantsPage(t *testing.T) {
+	cases := []struct {
+		method string
+		hdr    map[string]string
+		want   bool
+	}{
+		{"GET", map[string]string{"Accept": "text/html,application/xhtml+xml"}, true},
+		{"GET", map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "cors"}, false},
+		{"GET", map[string]string{"Sec-Fetch-Mode": "navigate", "Accept": "*/*"}, true},
+		{"GET", map[string]string{"Accept": "*/*"}, false},
+		{"POST", map[string]string{"Sec-Fetch-Mode": "navigate", "Accept": "text/html"}, false},
+	}
+	for _, c := range cases {
+		r, _ := http.NewRequest(c.method, "/", nil)
+		for k, v := range c.hdr {
+			r.Header.Set(k, v)
+		}
+		if got := wantsPage(r); got != c.want {
+			t.Errorf("%s %v: got %v", c.method, c.hdr, got)
+		}
+	}
+}

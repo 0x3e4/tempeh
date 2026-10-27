@@ -175,6 +175,8 @@ func (a *API) counters() map[string]uint64 {
 		"allowed":       c.Allowed.Load(),
 		"blocked":       c.Blocked.Load(),
 		"tarpitted":     c.Tarpitted.Load(),
+		"challenged":    c.Challenged.Load(),
+		"solved":        c.ChallengesSolved.Load(),
 		"ban_hits":      c.BannedHits.Load(),
 		"shadow_blocks": c.ShadowBlocks.Load(),
 		"engine_errors": c.EngineErrors.Load(),
@@ -316,7 +318,7 @@ func (a *API) removeBan(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// listEvents supports ?limit=, ?action= (allow|block|tarpit|shadow), ?ip=,
+// listEvents supports ?limit=, ?action= (allow|challenge|tarpit|block|shadow), ?ip=,
 // ?rule=, ?country=, ?host= and ?q= (text search), and pages with
 // ?before=<request id>. X-Total-Count and X-Offset report the matching
 // events in memory and the page's position.
