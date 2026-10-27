@@ -424,6 +424,19 @@ func explain(w io.Writer, e *events.Event) {
 	if b := r.Body.Summary(); b != "" {
 		fmt.Fprintf(w, "  body: %s\n", clean(b))
 	}
+	if m := &r.MCP; m.Endpoint != "" {
+		fmt.Fprintf(w, "  mcp: %s, %s", clean(m.Endpoint), clean(m.Kind))
+		if len(m.Methods) > 0 {
+			fmt.Fprintf(w, ", methods %s", clean(strings.Join(m.Methods, " ")))
+		}
+		if len(m.Tools) > 0 {
+			fmt.Fprintf(w, ", tools %s", clean(strings.Join(m.Tools, " ")))
+		}
+		if m.Kind == "message" && !m.Valid {
+			fmt.Fprint(w, ", not JSON-RPC")
+		}
+		fmt.Fprintln(w)
+	}
 	if r.Client.UATLSMismatch {
 		fmt.Fprintln(w, "  ! user-agent claims a browser the TLS handshake does not match")
 	}

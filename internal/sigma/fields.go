@@ -64,6 +64,11 @@ var targets = map[string]getter{
 	}),
 	"body.files": memoized("body.files", func(r *engine.Request) []string { return one(strconv.Itoa(r.Body.Files)) }),
 	"body.depth": memoized("body.depth", func(r *engine.Request) []string { return one(strconv.Itoa(r.Body.Depth)) }),
+	"mcp.method": memoized("mcp.method", func(r *engine.Request) []string { return r.MCP.Methods }),
+	"mcp.tool":   memoized("mcp.tool", func(r *engine.Request) []string { return r.MCP.Tools }),
+	"mcp.resource": memoized("mcp.resource", func(r *engine.Request) []string {
+		return r.MCP.Resources
+	}),
 	"status": func(r *engine.Request) (engine.Values, bool) {
 		if r.Status == 0 {
 			return engine.Values{}, false
@@ -120,6 +125,10 @@ var DefaultFieldMap = map[string]string{
 	"body.field_count": "body.field_count",
 	"body.files":       "body.files",
 	"body.depth":       "body.depth",
+	// MCP endpoints
+	"mcp.method":   "mcp.method",
+	"mcp.tool":     "mcp.tool",
+	"mcp.resource": "mcp.resource",
 }
 
 // presence overrides the getter used for null and |exists checks where the

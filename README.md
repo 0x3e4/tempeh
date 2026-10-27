@@ -39,6 +39,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Sigma rules](#sigma-rules)
 - [Request bodies](#request-bodies)
 - [AI bots and agents](#ai-bots-and-agents)
+- [MCP servers](#mcp-servers)
 - [Challenges](#challenges)
 - [Countries (GeoIP)](#countries-geoip)
 - [Kernel blocking](#kernel-blocking)
@@ -137,6 +138,7 @@ does their story add up?"** Its design follows from that:
 | **Verified bots and AI agents** | Crawler and AI fetcher claims are checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, with reverse DNS, and with Web Bot Auth signatures (ChatGPT agent). Training, search, user fetches and agents are told apart, and a borrowed bot name gets a challenge. |
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
+| **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **Challenges** | For the grey zone, a proof of work in the browser instead of a block. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 15 default policies included. |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
@@ -706,6 +708,7 @@ rules:
 | `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count` |
 | `resp` | `status` (response phase only, otherwise 0) |
+| `mcp` | `endpoint`, `name`, `kind`, `method`, `methods`, `tools`, `resources`, `prompts`, `batch`, `valid`, `session`, `protocol_version`, `rate_1m` (see [MCP servers](#mcp-servers)) |
 | `body` | `type` (`form`, `multipart`, `json`, `xml`, `text`, `other`; `""` without a body), `length` (-1 without Content-Length), `fields` (form field names, JSON keys or XML elements, the first 32), `field_count`, `files`, `depth`, `part_headers`, `complete`. Rules see the first `limits.buffer_body` bytes (64 KiB); see [Request bodies](#request-bodies) |
 
 Available extensions:
@@ -1013,6 +1016,94 @@ verified is no reason to skip them.
 
 **On the dashboard** *AI bots and agents* lists them with their verification;
 a row shows their decisions. The trace has an *operator* line.
+
+---
+
+## MCP servers
+
+MCP servers (Model Context Protocol, Streamable HTTP) are called by
+programs: Claude and ChatGPT connectors, IDEs, agents, SDK scripts. To
+tempeh's browser checks they look like scripts. A challenge would lock them
+out, and a fetcher from Claude's or ChatGPT's network that fails a bot check
+would be turned away. So an MCP endpoint gets checks of its own, and the
+browser checks stay out of the way.
+
+Endpoints are configured by host and path, never recognised by what a
+request says about itself: anyone can send an `Mcp-Session-Id`.
+
+```yaml
+mcp:
+  endpoints:
+    # Public, for Claude, ChatGPT and IDE clients, with OAuth
+    - name: docs
+      host: mcp.example.com
+      path: /mcp
+      origins: ["https://claude.ai"]   # browser-based clients you allow
+      tools: {deny: ["delete_*", "admin_*"]}
+      rate: 120                        # messages per minute per session
+    # Internal, for known clients only; the server has no OAuth
+    - name: ops
+      host: ops.example.com
+      path: /mcp
+      auth: upstream
+      clients: [10.0.0.0/8]
+      methods: [initialize, ping, "notifications/*", "tools/*"]
+```
+
+On an endpoint (the path and everything below it):
+
+- **Browser checks are off.** The default policies that judge browsers
+  (`scripted-client`, `no-user-agent`, `browser-without-accept-language`,
+  `ua-tls-mismatch`, `ai-bot-unverified`, `ai-operator-rate`) carry
+  `!mcp.endpoint`. Add it to your own rules of that kind. A challenge,
+  from a rule or `thresholds.challenge`, is skipped and recorded as
+  `mcp.no_challenge`. Attack rules, Sigma, bans, body limits and the
+  kernel blocklist still apply.
+- **The OAuth metadata is part of it.** On the endpoint's host,
+  `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`
+  and `/.well-known/openid-configuration` (and what is below them) get the
+  same treatment, without a token: clients read them before they have one.
+  Add `/token` or `/register` to `oauth_paths` if your authorization server lives
+  on the same host.
+- **A token, or the way to get one.** With `auth: bearer` (the default) a
+  request without a bearer token gets 401 and
+  `WWW-Authenticate: Bearer resource_metadata="https://<host>/.well-known/oauth-protected-resource<path>"`,
+  which is how an MCP client starts OAuth (`resource_metadata` overrides the
+  address). tempeh doesn't validate the token; the server does. With
+  `auth: upstream` tempeh leaves it to the server entirely.
+- **Origin.** A browser's `Origin` must be the endpoint's own or in `origins`.
+  MCP servers must check it against DNS rebinding, and tempeh does it for
+  them.
+- **The protocol.** Messages are POSTed JSON-RPC 2.0 (`application/json`),
+  read whole up to `max_body` (1M) before the rules run, so every method in a
+  batch is seen; streams are GETs that accept `text/event-stream`; DELETE ends
+  a session. `MCP-Protocol-Version` must look like a version.
+- **What may be called.** `methods` allows JSON-RPC methods; `tools.allow` and
+  `tools.deny` filter `tools/call` by tool name (globs; deny wins).
+- **Who and how often.** `clients` restricts the endpoint to addresses;
+  `rate` caps messages per minute per session (per client before it has
+  one) with 429 and `Retry-After`.
+- **Refusals cost no reputation.** One AI platform's address carries many
+  people's MCP clients; a refused call must not get the platform blocked for
+  everyone.
+- **`mode: shadow`** records what would be refused (`mcp.tool`, `mcp.auth`, ...)
+  without refusing it.
+
+Rules see `mcp.endpoint`, `mcp.name`, `mcp.kind` (`message`, `stream`, `end`,
+`preflight`, `discovery`), `mcp.method`, `mcp.methods`, `mcp.tools`, `mcp.resources`,
+`mcp.prompts`, `mcp.batch`, `mcp.valid`, `mcp.session`, `mcp.protocol_version` and
+`mcp.rate_1m`; Sigma rules `mcp.method`, `mcp.tool` and `mcp.resource`:
+
+```yaml
+  - id: mcp-file-resources
+    title: MCP clients reading local files through a resource
+    when: mcp.resources.exists(u, u.startsWith("file://"))
+    action: block
+```
+
+The session id is redacted in the event log (`mcp-session-id` is in the
+default `events.redact_headers`). The dashboard lists **MCP calls** (endpoint
+and tool or method), and the trace has an *mcp* line.
 
 ---
 
@@ -1621,6 +1712,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge difficulty, clearance lifetime and key, tarpit delay and capacity |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
+| **`mcp`** | MCP endpoints: auth, origins, clients, methods, tools, message size and rate |
 | **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
 | **`notify`** | apprise-api URL or key, events, batching, attack threshold |

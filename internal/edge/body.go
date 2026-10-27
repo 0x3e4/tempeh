@@ -11,6 +11,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/mcp"
 )
 
 // hotLimits are the limits a reload changes without a restart.
@@ -18,6 +19,7 @@ type hotLimits struct {
 	body           *body.Limits
 	sessionCookies map[string]bool
 	challenge      challengeOpts
+	mcp            []mcp.Endpoint
 }
 
 // SetLimits applies the body and response limits and the challenge
@@ -28,7 +30,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		cookies[c] = true
 	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
-		challenge: challengeOpts{difficulty: cfg.Challenge.Difficulty, ttl: cfg.Challenge.TTL}})
+		challenge: challengeOpts{difficulty: cfg.Challenge.Difficulty, ttl: cfg.Challenge.TTL}, mcp: cfg.MCP.Endpoints})
 }
 
 // readBody reads the first limits.buffer_body bytes of the body before the
@@ -44,6 +46,9 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 	in := body.NewInspector(r.Header, r.ContentLength, lim)
 	rc.body, rc.enforceBody = in, lim.Mode == body.Enforce
 	max := s.cfg.Limits.BufferBody
+	if rc.mcp != nil {
+		max = int64(rc.mcp.MaxBody) // a message is read whole, so every method in it is checked
+	}
 	var data []byte
 	if max > 0 {
 		var err error
@@ -56,6 +61,7 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 		in.Write(data)
 	}
 	if max > 0 && int64(len(data)) <= max {
+		rc.raw = data
 		in.Close()
 		r.Body = io.NopCloser(bytes.NewReader(data))
 		r.ContentLength = int64(len(data))

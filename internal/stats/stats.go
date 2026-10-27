@@ -28,6 +28,7 @@ type Observation struct {
 	Country      string
 	Host         string   // as returned by Host
 	AIClient     string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (unverified)"
+	MCPCall      string   // "docs: tools/call search": an MCP endpoint and what was asked of it
 	Rules        []string // ids of matched rules (enforced and shadow)
 	Status       int
 }
@@ -43,9 +44,10 @@ const (
 	Countries      = "countries"
 	Hosts          = "hosts"
 	AIClients      = "ai_clients"
+	MCPCalls       = "mcp_calls"
 )
 
-var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients}
+var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls}
 
 // Host normalizes a Host header for stats and filters: lowercase, without
 // the port and a trailing dot. Anything that is not a plausible host name
@@ -261,6 +263,7 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[Countries].add(o.Country)
 	b.top[Hosts].add(o.Host)
 	b.top[AIClients].add(o.AIClient)
+	b.top[MCPCalls].add(o.MCPCall)
 	if blocked {
 		b.top[BlockedClients].add(o.Client)
 		b.top[BlockedPaths].add(path)

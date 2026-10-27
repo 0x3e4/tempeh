@@ -122,6 +122,24 @@ challenge:
   ttl: 1h                 # how long a solved challenge counts
   key_file: /data/challenge.key   # signs challenges and cookies; workers share it
 
+# MCP servers behind tempeh (Streamable HTTP). Their clients are programs:
+# on these endpoints, and on the OAuth metadata of their host, challenges
+# and the default browser rules don't apply; MCP's own checks do. Applied
+# on reload.
+mcp:
+  endpoints: []
+  # - name: docs                   # in decisions and stats; default host+path
+  #   host: mcp.example.com        # or *.example.com
+  #   path: /mcp                   # and everything below it
+  #   mode: enforce                # shadow: record what would be refused
+  #   auth: bearer                 # 401 + OAuth resource metadata without a token; upstream: the server checks
+  #   origins: []                  # browser origins allowed besides the endpoint's own (DNS rebinding)
+  #   clients: []                  # only these addresses, e.g. [10.0.0.0/8] for an internal server
+  #   methods: []                  # allowed JSON-RPC methods, e.g. [initialize, "notifications/*", "tools/*"]
+  #   tools: {allow: [], deny: ["delete_*"]}
+  #   max_body: 1M                 # one message, read whole before the rules run
+  #   rate: 120                    # messages per minute per session; more get 429
+
 tarpit:
   delay: 10s
   max_concurrent: 256     # beyond this, tarpit decisions become blocks
@@ -139,7 +157,7 @@ events:
   max_size_mb: 100
   ring: 10000
   sample_allowed: 1.0        # fraction of clean allowed requests written to disk
-  redact_headers: [authorization, proxy-authorization, x-api-key, x-auth-token]
+  redact_headers: [authorization, proxy-authorization, x-api-key, x-auth-token, mcp-session-id]
   # Query parameters whose name contains one of these words are stored as
   # "[redacted]" (reset tokens, OAuth codes, keys in URLs). [] disables.
   redact_query_params: [token, secret, password, passwd, pwd, signature, sig, apikey, api_key,

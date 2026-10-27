@@ -446,6 +446,13 @@
     if (r.body && r.body.type) {
       facts.push(["body", clean(bodySummary(r.body))]);
     }
+    if (r.mcp && r.mcp.endpoint) {
+      const m = r.mcp;
+      facts.push(["mcp", clean(m.endpoint + ", " + m.kind +
+        (m.tools && m.tools.length ? ", tools " + m.tools.join(" ") : m.methods && m.methods.length ? ", " + m.methods.join(" ") : "") +
+        (m.kind === "message" && !m.valid ? ", not JSON-RPC" : "") + (m.session ? ", in a session" : "") +
+        (m.rate_1m ? ", " + m.rate_1m + " messages in the last minute" : ""))]);
+    }
     facts.push(["behaviour", c.rate_1m + " requests, " + c.not_found_1m + " not found, " + c.errors_1m + " errors, " +
       c.distinct_paths_1m + " paths in the last minute; penalty " + (c.penalty || 0).toFixed(1)]);
 
@@ -499,6 +506,7 @@
     ["paths", "Busiest paths", null],
     ["ja4", "JA4 fingerprints", null],
     ["ai_clients", "AI bots and agents", "q"],
+    ["mcp_calls", "MCP calls", null],
   ];
 
   function filterBy(kind, value) {
@@ -578,7 +586,7 @@
       return;
     }
     const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)) &&
-      (dim !== "ai_clients" || (top.ai_clients || []).length))
+      (dim !== "ai_clients" || (top.ai_clients || []).length) && (dim !== "mcp_calls" || (top.mcp_calls || []).length))
       .map(([dim, title, kind]) => topList(dim, title, kind, top[dim] || []));
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     full($("tops"), lists,

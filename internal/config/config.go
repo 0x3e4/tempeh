@@ -24,6 +24,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/logship"
+	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
@@ -227,6 +228,13 @@ type Config struct {
 		NeverEscalate []string `yaml:"never_escalate"`
 	} `yaml:"kernel"`
 
+	// MCP lists Model Context Protocol servers behind tempeh. Their clients
+	// are programs, so browser checks and challenges don't apply there;
+	// MCP's own checks do. Applied on reload.
+	MCP struct {
+		Endpoints []mcp.Endpoint `yaml:"endpoints"`
+	} `yaml:"mcp"`
+
 	// Notify sends alerts through Apprise (apprise-api).
 	Notify notify.Options `yaml:"notify"`
 
@@ -297,7 +305,7 @@ func Default() *Config {
 	c.State.PenaltyHalfLife = 10 * time.Minute
 	c.State.BlockPenalty = 25
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
-		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token"},
+		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token", "mcp-session-id"},
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
 	c.FailOpen = true
 	c.Limits.ReadTimeout = 60 * time.Second
@@ -451,6 +459,9 @@ func Load(path string) (*Config, error) {
 		if u, err := url.Parse(s.URL); err != nil || u.Scheme != "https" || len(s.Bots) == 0 {
 			return nil, fmt.Errorf("bots.ranges.sources: %q needs an https url and the bots it lists", s.URL)
 		}
+	}
+	if err := mcp.Prepare(c.MCP.Endpoints); err != nil {
+		return nil, err
 	}
 	if err := c.Limits.Body.Prepare(); err != nil {
 		return nil, fmt.Errorf("limits.body: %w", err)

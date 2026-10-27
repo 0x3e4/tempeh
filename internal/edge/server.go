@@ -28,6 +28,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/geo"
 	"github.com/0x3e4/tempeh/internal/logship"
+	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -80,6 +81,8 @@ type Server struct {
 	verifier classify.Verifier
 	// operators counts requests per verified operator and host.
 	operators *state.Rates
+	// mcpRates counts messages per MCP session (or client).
+	mcpRates *state.Rates
 
 	// challengeKey signs challenges and clearances (SetChallengeKey).
 	challengeKey atomic.Pointer[[]byte]
@@ -107,6 +110,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		s.verifier = s.Identity
 	}
 	s.operators = state.NewRates(10_000)
+	s.mcpRates = state.NewRates(100_000)
 	s.SetLimits(cfg)
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
@@ -176,6 +180,9 @@ type reqCtx struct {
 	bodyNoted   bool   // a body violation is in the decision
 	bodyDenied  bool   // the client got 403 for it (not an early upstream answer)
 	withheld    string // the session cookie that got the response withheld
+	raw         []byte // the whole body, when it was buffered completely
+	mcp         *mcp.Endpoint
+	mcpRefused  *mcp.Violation // answered with the violation's status
 }
 
 // ServeHTTP is called by net/http for every request, each on its own
@@ -207,6 +214,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if c := &req.Client; c.BotVerified && c.Operator != "" {
 		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
 	}
+	s.matchMCP(r, rc)
 
 	rec := &statusRecorder{ResponseWriter: w}
 	rs := s.Engine.Rules()
@@ -225,11 +233,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rc.decision = engine.Decision{Action: engine.ActionAllow, ShadowAction: engine.ActionAllow,
 			Reason: "request body not received in time"}
 	} else {
+		s.parseMCP(rc)
 		t0 := time.Now()
 		rc.decision = s.evaluate(rs, req)
 		s.metrics.evalTime.observe(time.Since(t0))
 		s.noteBody(rc, 0)
 		s.clear(r, rc)
+		s.checkMCP(r, rc)
 	}
 	d := &rc.decision
 	if d.ShadowAction == engine.ActionBlock && d.Action != engine.ActionBlock {
@@ -250,10 +260,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case d.Action == engine.ActionBlock:
 		s.Counters.Blocked.Add(1)
-		if limited {
+		switch {
+		case limited:
 			rec.Header().Set("Retry-After", "1")
 			http.Error(rec, "too many concurrent requests", http.StatusTooManyRequests)
-		} else {
+		case rc.mcpRefused != nil:
+			s.refuseMCP(rec, req, rc)
+		default:
 			s.deny(rec, req)
 		}
 	case d.Action == engine.ActionTarpit:
@@ -290,8 +303,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
 				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", req.ClientIP, "request_id", req.ID)
 		}
-	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited {
-		// No penalty for the concurrency cap: it is usually a busy NAT, not abuse.
+	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && rc.mcpRefused == nil {
+		// No penalty for the concurrency cap: it is usually a busy NAT, not
+		// abuse. Nor for MCP refusals: one AI platform's address serves
+		// many people's MCP clients.
 		penalty = s.cfg.State.BlockPenalty
 	}
 	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty)
@@ -330,8 +345,22 @@ func Observation(ev *events.Event) stats.Observation {
 		Time: r.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
 		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
 		JA4: r.TLS.JA4, Country: r.Client.Country, Host: stats.Host(r.Host), Rules: rules, Status: r.Status,
-		AIClient: aiClient(&r.Client),
+		AIClient: aiClient(&r.Client), MCPCall: mcpCall(&r.MCP),
 	}
+}
+
+// mcpCall names what a message asked of an MCP endpoint: the tool it
+// called, or its first method.
+func mcpCall(m *engine.MCPInfo) string {
+	switch {
+	case m.Endpoint == "" || m.Kind != "message":
+		return ""
+	case len(m.Tools) > 0:
+		return m.Endpoint + ": tools/call " + m.Tools[0]
+	case len(m.Methods) > 0:
+		return m.Endpoint + ": " + m.Methods[0]
+	}
+	return ""
 }
 
 // aiClient names an AI bot or agent for the stats, with whether its claim

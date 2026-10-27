@@ -59,20 +59,24 @@ rules:
     # The operator publishes its addresses (or signs its requests) and this
     # request matches neither: a scraper borrowing a well-known name. A
     # browser can still prove itself with the challenge; scripts get 403.
-    when: client.category.startsWith("ai_") && client.verifiable && !client.bot_verified
+    when: client.category.startsWith("ai_") && client.verifiable && !client.bot_verified && !mcp.endpoint
     action: challenge
 
   - id: ai-operator-rate
     title: A verified AI operator sends more than 120 requests a minute to one host
     # Counted across all of the operator's addresses. Tune the number to your
     # site, then enforce.
-    when: client.bot_verified && client.ai_purpose != "" && client.operator_rate_1m > 120
+    when: client.bot_verified && client.ai_purpose != "" && client.operator_rate_1m > 120 && !mcp.endpoint
     action: tarpit
     mode: shadow
 
+  # The rules marked "!mcp.endpoint" judge browsers. MCP clients are
+  # programs, so on the MCP endpoints in tempeh.yaml (mcp.endpoints) these
+  # rules stay out of the way, and MCP's own checks apply instead.
+
   - id: ua-tls-mismatch
     title: User-Agent claims a browser, TLS handshake disagrees
-    when: client.ua_tls_mismatch
+    when: client.ua_tls_mismatch && !mcp.endpoint
     score: 40
 
   - id: tls-without-fingerprint
@@ -85,17 +89,17 @@ rules:
 
   - id: scripted-client
     title: HTTP library or command-line tool
-    when: client.category == "tool"
+    when: client.category == "tool" && !mcp.endpoint
     score: 15
 
   - id: no-user-agent
     title: No User-Agent header
-    when: req.ua == ""
+    when: req.ua == "" && !mcp.endpoint
     score: 20
 
   - id: browser-without-accept-language
     title: Claims to be a browser but sends no Accept-Language
-    when: client.claims_browser && !("accept-language" in req.headers)
+    when: client.claims_browser && !("accept-language" in req.headers) && !mcp.endpoint
     score: 20
 
   # --- behaviour -------------------------------------------------------------

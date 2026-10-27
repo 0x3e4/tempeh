@@ -27,6 +27,7 @@ type Request struct {
 	TLS      TLSInfo           `json:"tls"`
 	Client   ClientInfo        `json:"client"`
 	Body     BodyInfo          `json:"body,omitzero"`
+	MCP      MCPInfo           `json:"mcp,omitzero"`
 
 	// Status is the upstream response status. It is 0 while the request
 	// phase is evaluated and set before the response phase.
@@ -93,6 +94,25 @@ type TLSInfo struct {
 	// "header" when the JA4 came from a trusted proxy (GREASE and the
 	// cipher count are then unknown).
 	Source string `json:"source,omitempty"`
+}
+
+// MCPInfo describes a request to a configured MCP endpoint (Streamable
+// HTTP) or to the OAuth metadata on its host.
+type MCPInfo struct {
+	Endpoint string `json:"endpoint,omitempty"` // its name
+	// Kind: message (POST), stream (GET), end (DELETE), preflight
+	// (OPTIONS) or discovery (OAuth metadata).
+	Kind      string   `json:"kind,omitempty"`
+	Methods   []string `json:"methods,omitempty"`   // JSON-RPC methods in a message
+	Tools     []string `json:"tools,omitempty"`     // tools/call names
+	Resources []string `json:"resources,omitempty"` // resources/read URIs
+	Prompts   []string `json:"prompts,omitempty"`   // prompts/get names
+	Batch     bool     `json:"batch,omitempty"`
+	// Valid: the message is well-formed JSON-RPC 2.0 (messages only).
+	Valid           bool   `json:"valid,omitempty"`
+	Session         bool   `json:"session,omitempty"` // has an Mcp-Session-Id (its value is never recorded)
+	ProtocolVersion string `json:"protocol_version,omitempty"`
+	Rate1m          int    `json:"rate_1m,omitempty"` // messages of this session (or client) in the last minute
 }
 
 // BodyInfo describes the request body. Rules see what tempeh read before
@@ -360,6 +380,21 @@ func (r *Request) activation() map[string]any {
 			"distinct_paths_1m": r.Client.DistinctPaths1m,
 			"penalty":           r.Client.Penalty,
 		},
+		"mcp": map[string]any{
+			"endpoint":         r.MCP.Endpoint != "",
+			"name":             r.MCP.Endpoint,
+			"kind":             r.MCP.Kind,
+			"method":           first(r.MCP.Methods),
+			"methods":          append([]string{}, r.MCP.Methods...),
+			"tools":            append([]string{}, r.MCP.Tools...),
+			"resources":        append([]string{}, r.MCP.Resources...),
+			"prompts":          append([]string{}, r.MCP.Prompts...),
+			"batch":            r.MCP.Batch,
+			"valid":            r.MCP.Valid,
+			"session":          r.MCP.Session,
+			"protocol_version": r.MCP.ProtocolVersion,
+			"rate_1m":          r.MCP.Rate1m,
+		},
 		"body": map[string]any{
 			"type":         r.Body.Type,
 			"length":       r.Body.Length,
@@ -374,4 +409,11 @@ func (r *Request) activation() map[string]any {
 			"status": r.Status,
 		},
 	}
+}
+
+func first(s []string) string {
+	if len(s) == 0 {
+		return ""
+	}
+	return s[0]
 }

@@ -371,12 +371,13 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 
 // contains reports whether the lowercase text occurs in what a person
 // would search a decision for: client, host, path and query, user agent,
-// bot or agent and its operator, reason, and the ids and titles of matched
-// rules.
+// bot or agent and its operator, MCP endpoint, tools and methods, reason,
+// and the ids and titles of matched rules.
 func contains(e *events.Event, text string) bool {
 	r := &e.Request
 	for _, s := range []string{r.ClientIP, r.Host, r.Path, r.Query, r.Headers["user-agent"], e.Decision.Reason, r.Client.Country,
-		r.Client.Bot, r.Client.Operator, r.Client.SignatureAgent} {
+		r.Client.Bot, r.Client.Operator, r.Client.SignatureAgent, r.MCP.Endpoint, strings.Join(r.MCP.Tools, " "),
+		strings.Join(r.MCP.Methods, " ")} {
 		if strings.Contains(strings.ToLower(s), text) {
 			return true
 		}
