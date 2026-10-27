@@ -61,3 +61,18 @@ func TestRepositoryPolicies(t *testing.T) {
 		t.Fatal("no rules")
 	}
 }
+
+func TestBodyVariables(t *testing.T) {
+	r, err := Compile(Spec{ID: "t", When: `body.type == "multipart" && "PHP_SESSION_UPLOAD_PROGRESS" in body.fields && body.files > 0`, Action: "block"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &engine.Request{Headers: map[string]string{}, Body: engine.BodyInfo{Type: "multipart",
+		Fields: []string{"PHP_SESSION_UPLOAD_PROGRESS", "f"}, Files: 1}}
+	if got, err := r.Eval(req, engine.PhaseRequest); err != nil || got != engine.True {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if got, err := r.Eval(&engine.Request{Headers: map[string]string{}}, engine.PhaseRequest); err != nil || got != engine.False {
+		t.Fatalf("without a body: %v, %v", got, err)
+	}
+}

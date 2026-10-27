@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
@@ -48,7 +49,7 @@ func (c *ctl) ruleMode(args []string) error {
 
 func (c *ctl) sigma(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: tempeh ctl sigma ls | test <file> | add <file> [-mode m] | rm <id>")
+		return errors.New("usage: tempeh ctl sigma ls | test <file> | add <file> [-mode m] | rm <id> | sync")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
@@ -66,6 +67,27 @@ func (c *ctl) sigma(args []string) error {
 			}
 			w.Flush()
 		})
+	case "sync":
+		var res api.SigmaSync
+		c.timeout = 6 * time.Minute // a download, or waiting for another worker's
+		if err := c.do("POST", "/v1/sigma/sync", nil, &res); err != nil || c.json {
+			return err
+		}
+		if !res.Changed {
+			fmt.Printf("no new Sigma rules (set %s, %d rules)\n", clean(res.Version), res.Rules)
+			return nil
+		}
+		fmt.Printf("synced Sigma rules: set %s, %d rules, %d new, %d removed\n", clean(res.Version), res.Rules, len(res.New), len(res.Removed))
+		for _, id := range res.New {
+			fmt.Println("  new:", clean(id))
+		}
+		for _, id := range res.Removed {
+			fmt.Println("  removed:", clean(id))
+		}
+		if res.NewMode != "" && len(res.New) > 0 {
+			fmt.Println("new rules start in shadow mode: watch with `tempeh ctl events -rule <id>`, enforce with `tempeh ctl rule <id> -mode enforce`")
+		}
+		return nil
 	case "rm":
 		if len(args) != 1 {
 			return errors.New("usage: tempeh ctl sigma rm <rule-id>")
@@ -85,9 +107,15 @@ func (c *ctl) sigma(args []string) error {
 			file = fs.Arg(0)
 		}
 		if file == "" {
-			return fmt.Errorf("usage: tempeh ctl sigma %s <rule.yml>", sub)
+			return fmt.Errorf("usage: tempeh ctl sigma %s <rule.yml | ->", sub)
 		}
-		data, err := os.ReadFile(file)
+		var data []byte
+		var err error
+		if file == "-" {
+			data, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+		} else {
+			data, err = os.ReadFile(file)
+		}
 		if err != nil {
 			return err
 		}

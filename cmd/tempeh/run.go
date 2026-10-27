@@ -171,10 +171,10 @@ func cmdRun(args []string) error {
 	var current atomic.Pointer[config.Config]
 	current.Store(cfg)
 	var reloadMu sync.Mutex
-	// What the uploaded Sigma rules looked like at the last reload; another
-	// worker uploading or removing one changes it.
-	var uploaded atomic.Value
-	uploaded.Store(uploadedSigma(cfg))
+	// What the uploaded and synced Sigma rules looked like at the last
+	// reload; another worker uploading, removing or syncing changes it.
+	var shared atomic.Value
+	shared.Store(sharedSigma(cfg))
 	admin := &api.API{
 		Edge:      srv,
 		Token:     token,
@@ -199,8 +199,9 @@ func cmdRun(args []string) error {
 			}
 			rs, diag := fresh.BuildRules(modes.All())
 			eng.Swap(rs)
+			srv.SetLimits(fresh)
 			current.Store(fresh)
-			uploaded.Store(uploadedSigma(fresh))
+			shared.Store(sharedSigma(fresh))
 			logDiagnostics(log, diag)
 			notifyDiagnostics(srv.Notifier, diag)
 			reloadGeo(srv.Geo, log)
@@ -210,6 +211,15 @@ func cmdRun(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
+		notify: srv.Notifier, log: log, client: &http.Client{Timeout: 5 * time.Minute}}
+	admin.SigmaSync = syncer
+	go syncer.run(ctx)
+	if d := cfg.Sigma.Sync.Dir; d != "" {
+		st := syncer.Status()
+		log.Info("sigma sync", "dir", d, "every", cfg.Sigma.Sync.Every.String(), "version", st.Version, "rules", st.Rules)
+	}
 
 	go func() {
 		// SIGHUP reloads rules, like nginx -s reload.
@@ -231,7 +241,7 @@ func cmdRun(args []string) error {
 	if srv.Geo != nil {
 		go watchGeo(ctx, srv.Geo, log)
 	}
-	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() bool { return uploadedSigma(current.Load()) != uploaded.Load() },
+	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() bool { return sharedSigma(current.Load()) != shared.Load() },
 		admin.Reload, log)
 	go evlog.Follow(ctx, cfg.Cluster.Sync, observe)
 	defer bans.FlushHits()
@@ -380,17 +390,21 @@ func watchGeo(ctx context.Context, db *geo.DB, log *slog.Logger) {
 	}
 }
 
-// uploadedSigma summarizes the rules uploaded through the admin API.
-func uploadedSigma(cfg *config.Config) string {
-	if cfg.Sigma.CustomDir == "" {
-		return ""
+// sharedSigma summarizes the Sigma rules workers change for each other:
+// the ones uploaded through the admin API and the synced SigmaHQ set.
+func sharedSigma(cfg *config.Config) string {
+	var files []string
+	if cfg.Sigma.CustomDir != "" {
+		files, _ = policy.Expand([]string{cfg.Sigma.CustomDir})
 	}
-	files, _ := policy.Expand([]string{cfg.Sigma.CustomDir})
+	if cfg.Sigma.Sync.Dir != "" {
+		files = append(files, filepath.Join(cfg.Sigma.Sync.Dir, config.SyncedSigmaPointer))
+	}
 	return config.Signature(files)
 }
 
 // syncShared picks up what other workers sharing the data directory
-// changed through their admin API: bans, rule modes and uploaded Sigma
+// changed through their admin API: bans, rule modes, uploaded and synced Sigma
 // rules. It also writes the ban hits counted here every half minute. With
 // a single worker it finds nothing to do.
 func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, modes *state.RuleModes,
@@ -422,7 +436,7 @@ func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, mode
 			changed, err := modes.Refresh()
 			report("rule modes not reloaded", err)
 			if changed || sigmaChanged() {
-				log.Info("rule modes or uploaded Sigma rules changed on disk, reloading")
+				log.Info("rule modes or shared Sigma rules changed on disk, reloading")
 				_, err := reload()
 				report("reload failed", err)
 			}

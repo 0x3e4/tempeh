@@ -1,0 +1,171 @@
+package edge
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/0x3e4/tempeh/internal/body"
+	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/engine"
+)
+
+// hotLimits are the limits a reload changes without a restart.
+type hotLimits struct {
+	body           *body.Limits
+	sessionCookies map[string]bool
+}
+
+// SetLimits applies the body and response limits of a (reloaded)
+// configuration.
+func (s *Server) SetLimits(cfg *config.Config) {
+	cookies := make(map[string]bool, len(cfg.Limits.SessionCookies))
+	for _, c := range cfg.Limits.SessionCookies {
+		cookies[c] = true
+	}
+	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies})
+}
+
+// readBody reads the first limits.buffer_body bytes of the body before the
+// rules run, so they see its form fields and a slow sender never ties up an
+// upstream connection, and inspects the rest as it streams upstream. It
+// reports false after answering the client itself, when the body did not
+// arrive in time.
+func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		return true
+	}
+	lim := s.limits.Load().body.For(r.Host)
+	in := body.NewInspector(r.Header, r.ContentLength, lim)
+	rc.body, rc.enforceBody = in, lim.Mode == body.Enforce
+	max := s.cfg.Limits.BufferBody
+	var data []byte
+	if max > 0 {
+		var err error
+		if data, err = io.ReadAll(io.LimitReader(r.Body, max+1)); err != nil {
+			// Read deadline (ReadTimeout) or client went away.
+			w.Header().Set("Connection", "close")
+			http.Error(w, "request body not received in time", http.StatusRequestTimeout)
+			return false
+		}
+		in.Write(data)
+	}
+	if max > 0 && int64(len(data)) <= max {
+		in.Close()
+		r.Body = io.NopCloser(bytes.NewReader(data))
+		r.ContentLength = int64(len(data))
+		r.TransferEncoding = nil
+	} else {
+		// Larger than the buffer: send what we have, inspect the rest.
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(data), &inspected{r.Body, in, rc.enforceBody}), r.Body}
+	}
+	rc.req.Body = in.Info()
+	return true
+}
+
+// inspected feeds the streamed part of a body to its inspector. In enforce
+// mode a violation ends the body with an error, so the upstream never
+// receives the rest: the reverse proxy aborts the upstream request.
+type inspected struct {
+	r       io.Reader
+	in      *body.Inspector
+	enforce bool
+}
+
+func (b *inspected) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	verr := b.in.Write(p[:n])
+	if errors.Is(err, io.EOF) {
+		if e := b.in.Close(); e != nil {
+			verr = e
+		}
+	}
+	if verr != nil && b.enforce {
+		return 0, verr
+	}
+	return n, err
+}
+
+// noteBody adds a body limit violation to the decision, once: right after
+// the rules ran (found in the buffered part, status 0) or after forwarding
+// (found in the streamed rest; status is what the client got). It reports
+// whether it turned the decision into a block.
+func (s *Server) noteBody(rc *reqCtx, status int) bool {
+	streamed := status != 0
+	if rc.body == nil || rc.bodyNoted {
+		return false
+	}
+	v := rc.body.Err()
+	if v == nil {
+		return false
+	}
+	rc.bodyNoted = true
+	d := &rc.decision
+	m := engine.Match{Rule: "limits.body." + v.Limit, Title: v.Detail, Source: "limit",
+		Mode: engine.ModeShadow, Action: engine.ActionBlock, Phase: engine.PhaseRequest.String()}
+	if !rc.enforceBody {
+		if streamed && d.ShadowAction != engine.ActionBlock && d.Action != engine.ActionBlock {
+			s.Counters.ShadowBlocks.Add(1)
+		}
+		d.Matches = append(d.Matches, m)
+		d.ShadowAction = engine.ActionBlock
+		return false
+	}
+	m.Mode = engine.ModeEnforce
+	d.Matches = append(d.Matches, m)
+	d.Action, d.ShadowAction, d.Reason = engine.ActionBlock, engine.ActionBlock, v.Error()
+	if streamed && !rc.bodyDenied {
+		// The upstream answered before reading the whole body, and that
+		// answer reached the client; the rest of the body never got there.
+		d.Reason += fmt.Sprintf("; cut off after the upstream had answered %d", status)
+	}
+	return true
+}
+
+var errWithheld = errors.New("response withheld")
+
+// checkResponse withholds responses that set a session cookie to something
+// other than a session id: with PHP2Shell, PHP returns process memory in
+// PHPSESSID, which is what makes the code execution reliable.
+//
+// It also drops Alt-Svc: the upstream does not know the public endpoint, and
+// an alternative service it announces (HTTP/3 on UDP, say) would take
+// clients past tempeh.
+func (s *Server) checkResponse(resp *http.Response) error {
+	resp.Header.Del("Alt-Svc")
+	cookies := s.limits.Load().sessionCookies
+	if len(cookies) == 0 {
+		return nil
+	}
+	for _, sc := range resp.Header["Set-Cookie"] {
+		nv, _, _ := strings.Cut(sc, ";")
+		name, value, _ := strings.Cut(nv, "=")
+		name = strings.TrimSpace(name)
+		if cookies[name] && !sessionID(strings.TrimSpace(value)) {
+			resp.Request.Context().Value(reqKey{}).(*reqCtx).withheld = name
+			return errWithheld
+		}
+	}
+	return nil
+}
+
+// sessionID reports whether v could be a PHP session id: at most 256
+// letters, digits, ',' and '-' (PHP refuses anything else itself).
+func sessionID(v string) bool {
+	if len(v) > 256 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == ',' || c == '-') {
+			return false
+		}
+	}
+	return true
+}

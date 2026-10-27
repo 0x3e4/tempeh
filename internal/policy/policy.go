@@ -48,6 +48,7 @@ func mustEnv() *cel.Env {
 		cel.Variable("tls", dyn),
 		cel.Variable("client", dyn),
 		cel.Variable("resp", dyn),
+		cel.Variable("body", dyn),
 		ext.Strings(),
 		ext.Network(),
 		ext.Sets(),

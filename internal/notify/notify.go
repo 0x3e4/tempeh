@@ -30,6 +30,7 @@ const (
 	AttackEnd   = "attack_end"   // sent with "attack": the attack subsided
 	Ban         = "ban"          // a ban was added through the admin API
 	ReloadError = "reload_error" // rules failed to (re)load
+	SigmaSync   = "sigma_sync"   // sigma.sync brought new rules
 )
 
 // Severities, as Apprise names them.

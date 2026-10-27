@@ -40,6 +40,8 @@ type API struct {
 	Log *slog.Logger
 	// LogShipper adds the log output counters to /metrics (optional).
 	LogShipper interface{ WriteMetrics(io.Writer) }
+	// SigmaSync keeps the SigmaHQ rules current (optional).
+	SigmaSync SigmaSyncer
 }
 
 func tokenMatches(got, want string) bool {
@@ -78,6 +80,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sigma", read(a.listSigma))
 	mux.HandleFunc("POST /v1/sigma", write(a.addSigma))
 	mux.HandleFunc("POST /v1/sigma/test", write(a.testSigma))
+	mux.HandleFunc("POST /v1/sigma/sync", write(a.syncSigma))
 	mux.HandleFunc("DELETE /v1/sigma/{id}", write(a.removeSigma))
 	mux.HandleFunc("GET /v1/bans", read(a.listBans))
 	mux.HandleFunc("POST /v1/bans", write(a.addBan))
@@ -158,6 +161,8 @@ type Status struct {
 	// tracked clients and uptime are this worker's own.
 	Node  string        `json:"node,omitempty"`
 	Nodes []events.Node `json:"nodes,omitempty"`
+	// SigmaSync is set with sigma.sync.dir.
+	SigmaSync *SigmaSync `json:"sigma_sync,omitempty"`
 }
 
 func (a *API) counters() map[string]uint64 {
@@ -193,6 +198,9 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	}
 	if nodes := a.Edge.Events.Nodes(); nodes[0].Name != "" {
 		st.Node, st.Nodes = nodes[0].Name, nodes
+	}
+	if a.SigmaSync != nil {
+		st.SigmaSync = a.SigmaSync.Status()
 	}
 	writeJSON(w, http.StatusOK, st)
 }

@@ -82,8 +82,8 @@ func TestScript(t *testing.T) {
 	for _, want := range []string{
 		"table inet tempeh_test {}\ndelete table inet tempeh_test\n",
 		"type filter hook prerouting priority -300; policy accept;",
-		`ip saddr @v4 tcp dport { 80, 443 } counter drop`,
-		`ip6 saddr @v6 tcp dport { 80, 443 } counter drop`,
+		`ip saddr @v4 meta l4proto { tcp, udp } th dport { 80, 443 } counter drop`,
+		`ip6 saddr @v6 meta l4proto { tcp, udp } th dport { 80, 443 } counter drop`,
 		"add element inet tempeh_test v4 { 198.51.100.7/32 timeout 90s }",
 		"add element inet tempeh_test v6 { 2001:db8::/64 timeout 3600s }",
 	} {
@@ -221,7 +221,7 @@ func TestRealNFT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"198.51.100.7", "203.0.113.0/24", "2001:db8::/64", "priority raw", "tcp dport { 80, 443 }"} {
+	for _, want := range []string{"198.51.100.7", "203.0.113.0/24", "2001:db8::/64", "priority raw", "th dport { 80, 443 }"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("table lacks %q:\n%s", want, out)
 		}

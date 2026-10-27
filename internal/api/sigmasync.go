@@ -1,0 +1,44 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"time"
+)
+
+// SigmaSync is the state of sigma.sync (in GET /v1/status) and the result
+// of POST /v1/sigma/sync.
+type SigmaSync struct {
+	Version string    `json:"version,omitempty"` // the current rule set; "" before the first sync
+	Rules   int       `json:"rules"`             // rules of it that load
+	Checked time.Time `json:"checked,omitzero"`  // last check, by any worker
+	Next    time.Time `json:"next,omitzero"`     // next automatic check
+	Error   string    `json:"error,omitempty"`   // of the last check
+
+	// Set by a sync.
+	Changed bool     `json:"changed,omitempty"`
+	New     []string `json:"new,omitempty"`      // ids of rules that were not loaded before
+	Removed []string `json:"removed,omitempty"`  // ids no longer in SigmaHQ
+	NewMode string   `json:"new_mode,omitempty"` // "shadow": the new rules start in shadow mode
+}
+
+// SigmaSyncer keeps the SigmaHQ rules current (sigma.sync).
+type SigmaSyncer interface {
+	// Status returns nil when sigma.sync.dir is not set.
+	Status() *SigmaSync
+	// Sync checks for new rules now.
+	Sync(ctx context.Context) (*SigmaSync, error)
+}
+
+func (a *API) syncSigma(w http.ResponseWriter, r *http.Request) {
+	if a.SigmaSync == nil || a.SigmaSync.Status() == nil {
+		writeErr(w, http.StatusConflict, "set sigma.sync.dir to a writable directory (in Docker: inside /data)")
+		return
+	}
+	res, err := a.SigmaSync.Sync(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "sync failed, the current rules stay: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}

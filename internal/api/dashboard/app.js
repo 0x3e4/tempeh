@@ -432,6 +432,9 @@
     if (r.tls && r.tls.present) {
       facts.push(["tls", clean("ja4 " + (r.tls.ja4 || "none") + ", alpn " + (r.tls.alpn || "none") + (r.tls.sni ? ", sni " + r.tls.sni : ""))]);
     }
+    if (r.body && r.body.type) {
+      facts.push(["body", clean(bodySummary(r.body))]);
+    }
     facts.push(["behaviour", c.rate_1m + " requests, " + c.not_found_1m + " not found, " + c.errors_1m + " errors, " +
       c.distinct_paths_1m + " paths in the last minute; penalty " + (c.penalty || 0).toFixed(1)]);
 
@@ -635,6 +638,20 @@
       item(s.node ? "tracked clients on " + clean(s.node) : "tracked clients", fmt(s.tracked_clients)),
       item("active bans", fmt(s.bans)),
       s.events_dropped ? item("events dropped", fmt(s.events_dropped)) : null);
+  }
+
+  // The request body as tempeh inspected it, in one line.
+  function bodySummary(b) {
+    const parts = [b.type, b.length === -1 ? "no Content-Length" : (b.length || 0) + " bytes"];
+    if (b.field_count) {
+      const names = (b.fields || []).slice(0, 8);
+      parts.push(b.field_count + " fields" + (names.length ? " (" + names.join(", ") + (b.field_count > names.length ? ", ..." : "") + ")" : ""));
+    }
+    if (b.files) parts.push(b.files + " files");
+    if (b.depth) parts.push("nesting " + b.depth);
+    if (b.part_headers) parts.push(b.part_headers + " headers in a part");
+    if (!b.complete) parts.push("not inspected to the end");
+    return parts.join(", ");
   }
 
   // One worker for the status list: its name and whether it runs.

@@ -1,16 +1,12 @@
 package main
 
 import (
-	"archive/tar"
-	"compress/gzip"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
-	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -113,83 +109,27 @@ func cmdSigma(args []string) error {
 	return fmt.Errorf("unknown sigma command %q", args[0])
 }
 
-// webRule recognises Sigma rules for HTTP traffic without parsing YAML.
-var webRule = regexp.MustCompile(`(?m)^\s+category:\s*(webserver|proxy)\s*$`)
-
 // sigmaSync downloads the SigmaHQ repository archive and keeps the rules for
 // the webserver and proxy logsources.
 func sigmaSync(args []string) error {
 	fs := flag.NewFlagSet("sigma sync", flag.ExitOnError)
 	dest := fs.String("dest", "rules/sigma/sigmahq", "destination directory (replaced)")
-	src := fs.String("url", "https://github.com/SigmaHQ/sigma/archive/refs/heads/master.tar.gz", "archive URL")
+	src := fs.String("url", sigma.DefaultArchive, "archive URL")
 	fs.Parse(args)
-
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Get(*src)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %d", *src, resp.StatusCode)
-	}
-	gz, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		return err
-	}
 
 	tmp := *dest + ".tmp"
 	os.RemoveAll(tmp)
-	n := 0
-	tr := tar.NewReader(gz)
-	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if h.Typeflag != tar.TypeReg {
-			continue
-		}
-		// Strip the "sigma-master/" prefix.
-		_, rel, ok := strings.Cut(h.Name, "/")
-		if !ok || strings.Contains(rel, "..") {
-			continue
-		}
-		keep := rel == "LICENSE" ||
-			(strings.HasPrefix(rel, "rules") && strings.HasSuffix(rel, ".yml"))
-		if !keep || h.Size > 1<<20 {
-			continue
-		}
-		data, err := io.ReadAll(tr)
-		if err != nil {
-			return err
-		}
-		if rel != "LICENSE" && !webRule.Match(data) {
-			continue
-		}
-		out := filepath.Join(tmp, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(out, data, 0o644); err != nil {
-			return err
-		}
-		if rel != "LICENSE" {
-			n++
-		}
-	}
-	if n == 0 {
+	f, err := sigma.Download(context.Background(), &http.Client{Timeout: 5 * time.Minute}, *src, "", tmp)
+	if err != nil {
 		os.RemoveAll(tmp)
-		return errors.New("archive contained no webserver/proxy rules")
+		return err
 	}
 	os.RemoveAll(*dest)
 	if err := os.Rename(tmp, *dest); err != nil {
 		return err
 	}
 	fmt.Printf("synced %d Sigma rules into %s (licensed under the Detection Rule License, see %s/LICENSE)\n",
-		n, *dest, *dest)
+		f.Rules, *dest, *dest)
 	fmt.Println("run `tempeh sigma lint` to check them, and `tempeh ctl reload` to activate")
 	return nil
 }

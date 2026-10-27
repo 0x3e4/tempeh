@@ -34,8 +34,10 @@ Commands:
   sigma test <rule.yml> [-samples 20]
                                   what a rule would match in recent traffic
   sigma add <rule.yml> [-mode shadow|enforce|off|rule]
-                                  upload and activate a rule (default: shadow)
+                                  upload and activate a rule (default: shadow);
+                                  "-" reads the rule from stdin
   sigma rm <rule-id>              delete an uploaded rule
+  sigma sync                      fetch the newest SigmaHQ rules now (sigma.sync)
   stats [-window 1h] [-top 10]    traffic summary and top-N tables
   blocklist                       what "tempeh enforce" drops in the kernel
   unblock <prefix>                remove an escalated client from the kernel blocklist
@@ -53,9 +55,10 @@ TEMPEH_ADMIN_TOKEN or TEMPEH_ADMIN_TOKEN_FILE.
 `
 
 type ctl struct {
-	base  string
-	token string
-	json  bool
+	base    string
+	token   string
+	json    bool
+	timeout time.Duration // per request; default 30s
 }
 
 func cmdCtl(args []string) error {
@@ -175,7 +178,11 @@ func (c *ctl) do(method, path string, body, out any) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", ctype)
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	timeout := c.timeout
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	resp, err := (&http.Client{Timeout: timeout}).Do(req)
 	if err != nil {
 		return err
 	}
@@ -233,6 +240,22 @@ func (c *ctl) status() error {
 				ws = append(ws, name+" ("+state+")")
 			}
 			fmt.Printf("workers: %s; the counters below are this worker's\n", strings.Join(ws, ", "))
+		}
+		if s := st.SigmaSync; s != nil {
+			line := "sigma sync: never ran"
+			if s.Version != "" {
+				line = fmt.Sprintf("sigma sync: set %s, %d rules", clean(s.Version), s.Rules)
+			}
+			if !s.Checked.IsZero() {
+				line += ", checked " + s.Checked.Local().Format("2006-01-02 15:04")
+			}
+			if !s.Next.IsZero() {
+				line += ", next " + s.Next.Local().Format("15:04")
+			}
+			if s.Error != "" {
+				line += "; last check failed: " + clean(s.Error)
+			}
+			fmt.Println(line)
 		}
 		fmt.Println()
 		w := table()
@@ -378,6 +401,9 @@ func explain(w io.Writer, e *events.Event) {
 	fmt.Fprintf(w, "\n  user-agent: %q\n", r.Headers["user-agent"])
 	if r.TLS.Present {
 		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s\n", clean(r.TLS.JA4), clean(r.TLS.ALPN), r.TLS.GREASE, clean(r.TLS.SNI))
+	}
+	if b := r.Body.Summary(); b != "" {
+		fmt.Fprintf(w, "  body: %s\n", clean(b))
 	}
 	if r.Client.UATLSMismatch {
 		fmt.Fprintln(w, "  ! user-agent claims a browser the TLS handshake does not match")

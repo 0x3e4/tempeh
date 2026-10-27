@@ -1,0 +1,317 @@
+package body
+
+import (
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+func limits(t *testing.T, mod func(*Limits)) *Limits {
+	t.Helper()
+	l := DefaultLimits()
+	l.MaxDepth, l.MaxPartHeaders, l.MaxFields, l.MaxFiles = 4, 4, 10, 3
+	if mod != nil {
+		mod(&l)
+	}
+	if err := l.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	return &l
+}
+
+// inspect runs a body through an inspector, in one piece and byte by
+// byte: both must agree.
+func inspect(t *testing.T, ctype, body string, l *Limits) (*Inspector, *Violation) {
+	t.Helper()
+	h := http.Header{"Content-Type": {ctype}}
+	whole := NewInspector(h, int64(len(body)), l)
+	whole.Write([]byte(body))
+	whole.Close()
+	bytewise := NewInspector(h, int64(len(body)), l)
+	for i := 0; i < len(body); i++ {
+		bytewise.Write([]byte{body[i]})
+	}
+	bytewise.Close()
+	a, b := whole.Info(), bytewise.Info()
+	if (whole.Err() == nil) != (bytewise.Err() == nil) || whole.Err() == nil && (!slices.Equal(a.Fields, b.Fields) || a.FieldCount != b.FieldCount || a.Files != b.Files || a.Depth != b.Depth ||
+		a.PartHeaders != b.PartHeaders) {
+		t.Fatalf("byte by byte differs:\n whole %+v %v\n bytes %+v %v", a, whole.Err(), b, bytewise.Err())
+	}
+	if whole.Err() != nil && whole.Err().Limit != bytewise.Err().Limit {
+		t.Fatalf("byte by byte: %v, whole: %v", bytewise.Err(), whole.Err())
+	}
+	return whole, whole.Err()
+}
+
+func mp(parts ...string) string {
+	return "preamble\r\n--XyZ\r\n" + strings.Join(parts, "\r\n--XyZ\r\n") + "\r\n--XyZ--\r\n"
+}
+
+const mpType = "multipart/form-data; boundary=XyZ"
+
+func TestForm(t *testing.T) {
+	in, v := inspect(t, "application/x-www-form-urlencoded", "a=1&b[c][d]=2&&=x&%61%5B%5D=3&a=4&flag", limits(t, nil))
+	if v != nil {
+		t.Fatal(v)
+	}
+	info := in.Info()
+	if !slices.Equal(info.Fields, []string{"a", "b[c][d]", "a[]", "flag"}) || info.FieldCount != 5 || info.Depth != 2 || !info.Complete {
+		t.Fatalf("%+v", info)
+	}
+
+	for _, c := range []struct{ body, limit string }{
+		{"a[b][c][d][e][f]=1", "max_depth"},
+		{"a%5Bb%5D%5Bc%5D%5Bd%5D%5Be%5D%5Bf%5D=1", "max_depth"},
+		{"x=1&php_session_upload_progress=1", "deny_fields"},
+		{strings.Repeat("a=1&", 11), "max_fields"},
+		{strings.Repeat("n", 5000) + "=1", "field_name"},
+	} {
+		if _, v := inspect(t, "Application/X-WWW-Form-Urlencoded; charset=UTF-8", c.body, limits(t, nil)); v == nil || v.Limit != c.limit {
+			t.Errorf("%.40q: got %v, want %s", c.body, v, c.limit)
+		}
+	}
+	_, v = inspect(t, "application/x-www-form-urlencoded", "a="+strings.Repeat("x", 100), limits(t, func(l *Limits) { l.MaxFormSize = 64 }))
+	if v == nil || v.Limit != "max_form_size" {
+		t.Fatal(v)
+	}
+}
+
+func TestMultipart(t *testing.T) {
+	body := mp(
+		"Content-Disposition: form-data; name=\"title\"\r\n\r\nhello\r\nworld",
+		"Content-Disposition: form-data; name=\"doc[a][b]\"; filename=\"x;y.txt\"\r\nContent-Type: text/plain\r\n\r\nfile\r\n--XyZnot-a-boundary? it is, for PHP",
+		"Content-Disposition: form-data; name=\"empty\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n",
+	)
+	in, v := inspect(t, mpType, body, limits(t, nil))
+	if v != nil {
+		t.Fatal(v)
+	}
+	info := in.Info()
+	if !slices.Equal(info.Fields, []string{"title", "doc[a][b]", "empty"}) || info.Files != 2 || info.Depth != 2 || info.PartHeaders != 3 {
+		t.Fatalf("%+v", info)
+	}
+
+	// LF line endings, a quoted boundary in an upper-case Content-Type.
+	lf := "--a b\nContent-Disposition: form-data; name=one\n\n1\n--a b\nContent-Disposition: form-data; name=two\n\n2\n--a b--\n"
+	in, v = inspect(t, `MULTIPART/FORM-DATA; BOUNDARY="a b"`, lf, limits(t, nil))
+	if v != nil || !slices.Equal(in.Info().Fields, []string{"one", "two"}) {
+		t.Fatalf("%v %+v", v, in.Info())
+	}
+
+	deny := limits(t, nil)
+	for name, part := range map[string]string{
+		"plain":        `Content-Disposition: form-data; name="PHP_SESSION_UPLOAD_PROGRESS"`,
+		"single quote": `content-disposition: form-data; NAME='PHP_SESSION_UPLOAD_PROGRESS'`,
+		"unquoted":     `Content-Disposition:form-data;name=PHP_SESSION_UPLOAD_PROGRESS extra`,
+		"last wins":    `Content-Disposition: form-data; name="a"; name="PHP_SESSION_UPLOAD_PROGRESS"`,
+		"quoted ;":     `Content-Disposition: form-data; name="PHP_SESSION_UPLOAD_PROGRESS"; x="a\";name=y"`,
+		"folded":       "Content-Disposition: form-data;\r\n name=\"PHP_SESSION_UPLOAD_PROGRESS\"",
+		"no colon":     "Content-Disposition: form-data;\r\nname=\"PHP_SESSION_UPLOAD_PROGRESS\"",
+	} {
+		if _, v := inspect(t, mpType, mp(part+"\r\n\r\nkey"), deny); v == nil || v.Limit != "deny_fields" {
+			t.Errorf("%s: got %v", name, v)
+		}
+	}
+	// Only the first Content-Disposition counts, as in PHP.
+	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=a\r\nContent-Disposition: form-data; name=PHP_SESSION_UPLOAD_PROGRESS\r\n\r\nx"), deny); v != nil {
+		t.Errorf("second Content-Disposition: %v", v)
+	}
+
+	headers := "Content-Disposition: form-data; name=a\r\n" + strings.Repeat("X-Pad: 1\r\n", 4)
+	big := "Content-Disposition: form-data; name=a\r\nX-Pad: " + strings.Repeat("p", 20<<10)
+	files := ""
+	for i := range 4 {
+		files += "Content-Disposition: form-data; name=\"f[]\"; filename=\"\"\r\n\r\n"
+		if i < 3 {
+			files += "\r\n--XyZ\r\n"
+		}
+	}
+	for _, c := range []struct{ name, body, limit string }{
+		{"part headers", mp(headers + "\r\nv"), "max_part_headers"},
+		{"header bytes", mp(big + "\r\n\r\nv"), "max_part_headers"},
+		{"boundary line", "--XyZ" + strings.Repeat(" ", 20<<10) + "\r\n", "max_part_headers"},
+		{"depth", mp("Content-Disposition: form-data; name=\"a[1][2][3][4][5]\"\r\n\r\nv"), "max_depth"},
+		{"empty files", mp(files), "max_files"},
+		{"after the last boundary", mp("Content-Disposition: form-data; name=a\r\n\r\nv") +
+			"Content-Disposition: form-data; name=PHP_SESSION_UPLOAD_PROGRESS\r\n\r\nv", "deny_fields"},
+	} {
+		if _, v := inspect(t, mpType, c.body, limits(t, nil)); v == nil || v.Limit != c.limit {
+			t.Errorf("%s: got %v, want %s", c.name, v, c.limit)
+		}
+	}
+
+	small := limits(t, func(l *Limits) { l.MaxFormSize = 100 })
+	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=f; filename=a\r\n\r\n"+strings.Repeat("x", 1000)), small); v != nil {
+		t.Errorf("file contents count as form data: %v", v)
+	}
+	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=f\r\n\r\n"+strings.Repeat("x", 1000)), small); v == nil || v.Limit != "max_form_size" {
+		t.Errorf("form value: %v", v)
+	}
+}
+
+func TestJSON(t *testing.T) {
+	in, v := inspect(t, "application/json; charset=utf-8",
+		`{"user":{"name":"a\"b","tags":["x",{"k":1}]},"list":[[1,2],[3]],"s":"{[not structure]}","e":"\\"}`, limits(t, nil))
+	if v != nil {
+		t.Fatal(v)
+	}
+	info := in.Info()
+	if !slices.Equal(info.Fields, []string{"user", "name", "tags", "k", "list", "s", "e"}) || info.Depth != 4 || !info.Complete {
+		t.Fatalf("%+v", info)
+	}
+	for _, c := range []struct{ name, body, limit string }{
+		{"proto", `{"a":{"__proto__":{"admin":true}}}`, "deny_fields"},
+		{"escaped proto", `[{"__proto__":{}}]`, "deny_fields"},
+		{"utf-16 proto", "{\x00\"\x00_\x00_\x00p\x00r\x00o\x00t\x00o\x00_\x00_\x00\"\x00:\x001\x00}\x00", "deny_fields"},
+		{"nesting", strings.Repeat("[", 200) + strings.Repeat("]", 200), "max_nesting"},
+		{"long key", `{"` + strings.Repeat("k", 5000) + `":1}`, "field_name"},
+	} {
+		if _, v := inspect(t, "application/vnd.api+json", c.body, limits(t, nil)); v == nil || v.Limit != c.limit {
+			t.Errorf("%s: got %v, want %s", c.name, v, c.limit)
+		}
+	}
+	// A value is not a key, and many keys are fine.
+	if _, v := inspect(t, "application/json", `{"a":"__proto__","b":[`+strings.Repeat(`{"x":1},`, 20000)+`{}]}`, limits(t, nil)); v != nil {
+		t.Errorf("%v", v)
+	}
+}
+
+func TestXML(t *testing.T) {
+	doc := `<?xml version="1.0"?><soap:Envelope xmlns:soap="x"><!-- <evil> --><soap:Body a="/>" b='>'>` +
+		`<m><![CDATA[<not><an><element>]]></m><br/><x /></soap:Body></soap:Envelope>`
+	in, v := inspect(t, "application/soap+xml", doc, limits(t, nil))
+	if v != nil {
+		t.Fatal(v)
+	}
+	if info := in.Info(); info.Depth != 3 || !slices.Equal(info.Fields, []string{"soap:Envelope", "soap:Body", "m", "br", "x"}) {
+		t.Fatalf("%+v", info)
+	}
+	xxe := `<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]><r>&x;</r>`
+	for _, c := range []struct{ name, body, limit string }{
+		{"xxe", xxe, "xml_dtd"},
+		{"lowercase", `<!doctype r><r/>`, "xml_dtd"},
+		{"nesting", strings.Repeat("<a>", 200), "max_nesting"},
+		{"utf-16", "\xff\xfe<\x00r\x00/\x00>\x00", "xml_encoding"},
+	} {
+		if _, v := inspect(t, "text/xml", c.body, limits(t, nil)); v == nil || v.Limit != c.limit {
+			t.Errorf("%s: got %v, want %s", c.name, v, c.limit)
+		}
+	}
+	allow := limits(t, func(l *Limits) { l.AllowXMLDTD = true })
+	if in, v := inspect(t, "application/xml", xxe+`<!-- ]> -->`, allow); v != nil || in.Info().Depth != 1 {
+		t.Errorf("allowed DTD: %v %+v", v, in.Info())
+	}
+	if _, v := inspect(t, "image/svg+xml", `<!DOCTYPE svg><svg/>`, limits(t, nil)); v != nil {
+		t.Errorf("svg upload: %v", v)
+	}
+}
+
+func TestCompressed(t *testing.T) {
+	gz := func(s string) []byte {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		w.Write([]byte(s))
+		w.Close()
+		return b.Bytes()
+	}
+	run := func(ctype, enc string, body []byte, l *Limits) *Inspector {
+		in := NewInspector(http.Header{"Content-Type": {ctype}, "Content-Encoding": {enc}}, int64(len(body)), l)
+		for i := 0; i < len(body); i += 7 {
+			in.Write(body[i:min(i+7, len(body))])
+		}
+		in.Close()
+		return in
+	}
+	if in := run("application/json", "gzip", gz(`{"a":{"__proto__":1}}`), limits(t, nil)); in.Err() == nil || in.Err().Limit != "deny_fields" {
+		t.Errorf("gzip JSON: %v", in.Err())
+	}
+	if in := run("application/x-www-form-urlencoded", "gzip", gz("a=1&b=2"), limits(t, nil)); in.Err() != nil || in.Info().FieldCount != 2 || !in.Info().Complete {
+		t.Errorf("gzip form: %v %+v", in.Err(), in.Info())
+	}
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write([]byte(`<!DOCTYPE x><x/>`))
+	zw.Close()
+	if in := run("application/xml", "deflate", z.Bytes(), limits(t, nil)); in.Err() == nil || in.Err().Limit != "xml_dtd" {
+		t.Errorf("deflate XML: %v", in.Err())
+	}
+	bomb := gz(`{"a":"` + strings.Repeat("0", 70<<20) + `"}`)
+	if in := run("application/json", "gzip", bomb, limits(t, nil)); in.Err() == nil || in.Err().Limit != "max_size" {
+		t.Errorf("decompression bomb (%d bytes): %v", len(bomb), in.Err())
+	}
+	if in := run("application/json", "gzip", gz(`{"a":1}`)[:10], limits(t, nil)); in.Err() != nil || in.Info().Complete {
+		t.Errorf("truncated: %v %+v", in.Err(), in.Info())
+	}
+	if v := NewInspector(http.Header{"Content-Type": {"application/json"}, "Content-Encoding": {"br"}}, -1, limits(t, nil)).Err(); v == nil || v.Limit != "encoding" {
+		t.Errorf("brotli: %v", v)
+	}
+	// A request that ends early still stops the goroutine.
+	in := NewInspector(http.Header{"Content-Type": {"application/json"}, "Content-Encoding": {"gzip"}}, -1, limits(t, nil))
+	in.Write(gz(`{"a":1}`)[:5])
+	in.Release()
+}
+
+func TestInspectorModes(t *testing.T) {
+	in := NewInspector(http.Header{"Content-Type": {"application/json"}}, -1, limits(t, func(l *Limits) { l.MaxSize = 10 }))
+	if err := in.Write([]byte(`{"a":"0123456789"}`)); err == nil || in.Err().Limit != "max_size" || in.Info().Type != "json" {
+		t.Fatalf("max_size: %v %+v", err, in.Info())
+	}
+	off := NewInspector(http.Header{"Content-Type": {mpType}}, -1, limits(t, func(l *Limits) { l.Mode = Off }))
+	if off.Write([]byte(mp(strings.Repeat("A: b\r\n", 50)))) != nil || off.Info().Type != "multipart" {
+		t.Fatal("mode off still inspects")
+	}
+}
+
+func TestLimitsConfig(t *testing.T) {
+	l := DefaultLimits()
+	err := yaml.Unmarshal([]byte(`
+max_size: 8M
+hosts:
+  files.example.com: {max_size: 1G, deny_fields: []}
+  "*.example.com": {mode: shadow}
+`), &l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if l.MaxSize != 8<<20 || l.For("www.example.org").MaxSize != 8<<20 {
+		t.Fatal("base")
+	}
+	f := l.For("Files.Example.com:443")
+	if f.MaxSize != 1<<30 || f.Mode != Enforce || len(f.deny) != 0 || f.MaxFields != 5000 {
+		t.Fatalf("files: %+v", f)
+	}
+	if s := l.For("a.b.example.com"); s.Mode != Shadow || s.MaxSize != 8<<20 || !s.deny["php_session_upload_progress"] {
+		t.Fatalf("wildcard: %+v", s)
+	}
+	if l.For("example.com").Mode != Enforce {
+		t.Fatal("*.example.com matched example.com")
+	}
+
+	bad := DefaultLimits()
+	if err := yaml.Unmarshal([]byte("hosts: {a.example.com: {max_sise: 1}}"), &bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := bad.Prepare(); err == nil || !strings.Contains(err.Error(), "max_sise") {
+		t.Fatalf("typo in a host override: %v", err)
+	}
+
+	for in, want := range map[string]Size{"65536": 65536, "512k": 512 << 10, "16 MiB": 16 << 20, "1G": 1 << 30, "2kb": 2048} {
+		if got, err := ParseSize(in); err != nil || got != want {
+			t.Errorf("ParseSize(%q) = %d, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", "M", "-1", "1T", "1.5M"} {
+		if _, err := ParseSize(in); err == nil {
+			t.Errorf("ParseSize(%q) accepted", in)
+		}
+	}
+}

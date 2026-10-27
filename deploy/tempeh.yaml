@@ -72,6 +72,14 @@ sigma:
     - /etc/tempeh/rules/sigma
   # Rules uploaded at runtime (`tempeh ctl sigma add`) are stored here.
   custom_dir: /data/sigma-custom
+  # Keep the SigmaHQ rules current between image updates: every 6 hours one
+  # worker downloads them into dir, checks that they load and switches over
+  # (`tempeh ctl sigma sync` checks right away). Rules that were not loaded
+  # before start in shadow mode and are announced through notify.
+  sync:
+    every: 6h                      # 0: only on `tempeh ctl sigma sync`
+    dir: /data/sigmahq             # unset: only the image's rules
+    new_rules: shadow              # shadow | rule (mode from the rule's status)
   categories: [webserver]          # add "proxy" for the SigmaHQ proxy rules
   enforce_statuses: [stable, test] # other statuses (experimental) run in shadow mode
   level_scores:
@@ -113,11 +121,33 @@ events:
   redact_query_params: [token, secret, password, passwd, pwd, signature, sig, apikey, api_key,
                         key, code, session, jwt, auth, otp, ticket, credential]
 
-# Protect the upstream from clients that hold connections open.
+# Protect the upstream from clients that hold connections open, and from
+# bodies and responses no application should see.
 limits:
   read_timeout: 60s             # whole request incl. body; raise for slow large uploads
-  buffer_body: 65536            # bodies up to this size are fully received before going upstream
+  buffer_body: 65536            # read before the rules run (they see the form fields) and before going upstream
   max_inflight_per_client: 256  # concurrent requests per IP (/64 for IPv6); 0 disables
+  # The shape of request bodies, checked while they stream, with or without
+  # Content-Length, gzip and deflate decompressed. A violation cuts the body
+  # off before the upstream receives the rest; 0 disables a limit. Applied
+  # on reload.
+  body:
+    mode: enforce               # enforce | shadow (record only) | off
+    max_size: 0                 # whole body, e.g. 100M
+    max_form_size: 16M          # form data kept in memory: urlencoded bodies, multipart values (not files)
+    max_fields: 5000            # form fields and multipart parts
+    max_files: 100              # multipart file parts, empty ones included
+    max_depth: 16               # [ ] nesting of a form field name
+    max_part_headers: 8         # header lines per multipart part
+    max_nesting: 128            # JSON and XML nesting
+    allow_xml_dtd: false        # <!DOCTYPE / <!ENTITY in XML bodies: XXE, entity expansion
+    # Form fields (and their [ ] / . segments), JSON keys and XML elements
+    # never accepted: PHP2Shell's upload progress trigger, prototype pollution.
+    deny_fields: [PHP_SESSION_UPLOAD_PROGRESS, __proto__]
+    hosts: {}                   # per host or *.domain, e.g. {files.example.com: {max_files: 1000}}
+  # Responses that set one of these cookies to anything but a session id
+  # are withheld (502): PHP2Shell leaks process memory through PHPSESSID.
+  session_cookies: [PHPSESSID]
 
 # Kernel blocklist, applied by `tempeh enforce` (compose profile "kernel").
 # Clients whose reputation reaches escalate_penalty are dropped in the kernel
@@ -142,7 +172,7 @@ notify:
   key: ""                    # use a saved apprise-api configuration (POST /notify/<key>)
   tag: ""                    # with a key: only destinations with this tag
   urls: []                   # stateless alternative: Apprise URLs, or TEMPEH_APPRISE_URLS
-  events: [escalation, attack, reload_error]   # also: ban
+  events: [escalation, attack, reload_error, sigma_sync]   # also: ban
   batch: 30s                 # one message per window, however many events
   attack_blocks_per_min: 300 # "attack started" above this; "ended" after 5 quiet minutes
 

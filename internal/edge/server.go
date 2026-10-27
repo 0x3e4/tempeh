@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -67,6 +68,7 @@ type Server struct {
 	metrics  metrics
 
 	proxy    *httputil.ReverseProxy
+	limits   atomic.Pointer[hotLimits]
 	tarpit   chan struct{}
 	inflight *inflight
 	verifier classify.Verifier
@@ -88,6 +90,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	if cfg.VerifyCrawlers {
 		s.verifier = verify.New(50_000)
 	}
+	s.SetLimits(cfg)
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 512
@@ -115,7 +118,18 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 				h.Set("X-Tempeh-JA4", rc.req.TLS.JA4)
 			}
 		},
+		ModifyResponse: s.checkResponse,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			rc := r.Context().Value(reqKey{}).(*reqCtx)
+			switch {
+			case rc.withheld != "":
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			case rc.enforceBody && rc.body.Err() != nil:
+				rc.bodyDenied = true
+				s.deny(w, rc.req) // the body was cut off: the upstream never saw the rest
+				return
+			}
 			s.Counters.UpstreamErrs.Add(1)
 			if !errors.Is(err, context.Canceled) {
 				s.log.Warn("upstream error", "err", err)
@@ -137,6 +151,11 @@ type reqCtx struct {
 	req         *engine.Request
 	decision    engine.Decision
 	trustedPeer bool
+	body        *body.Inspector // nil without a body
+	enforceBody bool
+	bodyNoted   bool   // a body violation is in the decision
+	bodyDenied  bool   // the client got 403 for it (not an early upstream answer)
+	withheld    string // the session cookie that got the response withheld
 }
 
 // ServeHTTP is called by net/http for every request, each on its own
@@ -166,8 +185,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req.Client.DistinctPaths1m, req.Client.Penalty = st.DistinctPaths1m, st.Penalty
 	classify.Apply(req, s.verifier)
 
+	rec := &statusRecorder{ResponseWriter: w}
 	rs := s.Engine.Rules()
 	ev := events.Event{}
+	received := true
 	if limited {
 		s.Counters.Limited.Add(1)
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
@@ -177,20 +198,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ev.Ban = ban.ID
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: "ban " + ban.ID + " (" + ban.Kind + " " + ban.Value + ")"}
+	} else if received = s.readBody(rec, r, rc); !received {
+		rc.decision = engine.Decision{Action: engine.ActionAllow, ShadowAction: engine.ActionAllow,
+			Reason: "request body not received in time"}
 	} else {
 		t0 := time.Now()
 		rc.decision = s.evaluate(rs, req)
 		s.metrics.evalTime.observe(time.Since(t0))
+		s.noteBody(rc, 0)
 	}
 	d := &rc.decision
 	if d.ShadowAction == engine.ActionBlock && d.Action != engine.ActionBlock {
 		s.Counters.ShadowBlocks.Add(1)
 	}
 
-	rec := &statusRecorder{ResponseWriter: w}
 	proxied := false
-	switch d.Action {
-	case engine.ActionBlock:
+	switch {
+	case !received: // readBody answered
+		s.Counters.Allowed.Add(1)
+	case d.Action == engine.ActionBlock:
 		s.Counters.Blocked.Add(1)
 		if limited {
 			rec.Header().Set("Retry-After", "1")
@@ -198,16 +224,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.deny(rec, req)
 		}
-	case engine.ActionTarpit:
+	case d.Action == engine.ActionTarpit:
 		s.Counters.Tarpitted.Add(1)
-		proxied = s.doTarpit(rec, r, req)
-		if proxied {
+		if proxied = s.doTarpit(rec, r, req); proxied {
 			s.forward(rec, r, rc)
+			proxied = !s.noteBody(rc, rec.code())
 		}
 	default:
-		s.Counters.Allowed.Add(1)
-		proxied = true
 		s.forward(rec, r, rc)
+		if proxied = !s.noteBody(rc, rec.code()); proxied {
+			s.Counters.Allowed.Add(1)
+		} else {
+			s.Counters.Blocked.Add(1) // cut off while the body streamed
+		}
 	}
 
 	// Response phase: rules that needed the status, and reputation. Only
@@ -218,6 +247,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if proxied {
 		upstreamStatus = req.Status
 		ev.ResponseMatches, penalty = rs.EvaluateResponse(req, d)
+		if rc.withheld != "" {
+			ev.ResponseMatches = append(ev.ResponseMatches, engine.Match{Rule: "limits.session_cookies",
+				Title:  "set cookie " + rc.withheld + " to something other than a session id; response withheld",
+				Source: "limit", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: engine.PhaseResponse.String()})
+			penalty += float64(rs.Thresholds.Block)
+			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
+				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", req.ClientIP, "request_id", req.ID)
+		}
 	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not abuse.
 		penalty = s.cfg.State.BlockPenalty
@@ -225,6 +262,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty)
 	s.escalate(client, rc.trustedPeer, reputation, req, d)
 
+	if rc.body != nil {
+		rc.body.Release()
+		req.Body = rc.body.Info() // the whole body now, not just what the rules saw
+	}
 	ev.Request = req.Snapshot()
 	ev.Decision = *d
 	ev.DurationMS = float64(time.Since(start).Microseconds()) / 1000
@@ -325,9 +366,6 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		if strings.HasPrefix(k, "X-Tempeh-") { // never trust these from clients
 			r.Header.Del(k)
 		}
-	}
-	if !bufferBody(w, r, s.cfg.Limits.BufferBody) {
-		return
 	}
 	s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
 }

@@ -1,10 +1,7 @@
 package edge
 
 import (
-	"bytes"
 	"hash/maphash"
-	"io"
-	"net/http"
 	"net/netip"
 	"sync"
 
@@ -68,34 +65,4 @@ func (l *inflight) release(a netip.Addr) {
 	} else {
 		s.m[k]--
 	}
-}
-
-// bufferBody reads request bodies up to max bytes completely before the
-// request is forwarded, so a client trickling its body only costs a
-// goroutine here, never an upstream connection. Larger bodies are streamed
-// (bounded by the server's ReadTimeout). It reports false after answering
-// the client itself, when the body could not be read.
-func bufferBody(w http.ResponseWriter, r *http.Request, max int64) bool {
-	if max <= 0 || r.Body == nil || r.Body == http.NoBody || r.ContentLength > max {
-		return true
-	}
-	data, err := io.ReadAll(io.LimitReader(r.Body, max+1))
-	if err != nil {
-		// Read deadline (ReadTimeout) or client went away.
-		w.Header().Set("Connection", "close")
-		http.Error(w, "request body not received in time", http.StatusRequestTimeout)
-		return false
-	}
-	if int64(len(data)) > max {
-		// Chunked body larger than the buffer: send what we have, stream the rest.
-		r.Body = struct {
-			io.Reader
-			io.Closer
-		}{io.MultiReader(bytes.NewReader(data), r.Body), r.Body}
-		return true
-	}
-	r.Body = io.NopCloser(bytes.NewReader(data))
-	r.ContentLength = int64(len(data))
-	r.TransferEncoding = nil
-	return true
 }

@@ -37,6 +37,7 @@ For every request tempeh decides whether to **allow**, **slow down (tarpit)** or
 - [How a decision is made](#how-a-decision-is-made)
 - [Policies (CEL)](#policies-cel)
 - [Sigma rules](#sigma-rules)
+- [Request bodies](#request-bodies)
 - [Countries (GeoIP)](#countries-geoip)
 - [Kernel blocking](#kernel-blocking)
 - [Alerts (Apprise)](#alerts-apprise)
@@ -107,8 +108,11 @@ does their story add up?"** Its design follows from that:
   traffic that saturates your uplink has to be stopped upstream.
 - **Not a substitute for patching.** Sigma rules catch known exploitation
   patterns. They buy time; they don't fix the vulnerable service.
-- **Not a body-inspecting WAF.** Rules see the request line, the headers,
-  the client and the TLS handshake, but not request bodies.
+- **Not a payload-matching WAF for bodies.** tempeh checks the shape of
+  form, multipart, JSON and XML bodies (size, field names, nesting, part
+  headers, DTDs) as they stream, and rules see the field names. It does not
+  search body values for attack strings; SQL injection inside a JSON value
+  is the application's to handle.
 
 ### Where it's going
 
@@ -132,13 +136,14 @@ does their story add up?"** Its design follows from that:
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block` and `tarpit` rules can still decide outright. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 15 default policies included. |
-| **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile. Upload your own through the API, test them against recent traffic, and reload without a restart. |
+| **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
+| **Request bodies** | Form, multipart, JSON and XML bodies are checked while they stream, also chunked and gzip-compressed: field count, nesting, multipart part headers, denied names (`__proto__`, PHP's upload progress), XML DTDs. A violation cuts the body off before the upstream has the rest. |
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
 | **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
 | **Reporting** | A built-in read-only dashboard, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
 | **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
-| **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, and a tarpit that holds connections instead of the upstream. |
+| **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
 | **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume. A load balancer keeps each client on one worker, and `scripts/rollout.sh` updates them one at a time. |
 | **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. |
 | **Footprint** | A ~27 MB distroless image that runs as non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
@@ -481,7 +486,7 @@ keep serving the old version.
 | | |
 | --- | --- |
 | **Bans** | `ctl ban` on any worker applies on all of them within `cluster.sync` (1 s). Hits add up. |
-| **Rule modes, uploaded Sigma rules** | `ctl rule` and `ctl sigma add/rm` on any worker; the others reload. Policy and Sigma files are mounted into every worker anyway. |
+| **Rule modes, uploaded and synced Sigma rules** | `ctl rule`, `ctl sigma add/rm` and `ctl sigma sync` on any worker; the others reload. One worker downloads the SigmaHQ rules for all. Policy and Sigma files are mounted into every worker anyway. |
 | **Decisions and stats** | Each worker writes its own event log (`events.<node>.jsonl`) and reads the others'. The dashboard, `ctl events`, `ctl why` and `/v1/stats` show every decision on every worker, with the worker that made it. After a restart they come back from all the logs. |
 | **Tokens** | The first worker creates them; the others use them. |
 
@@ -695,6 +700,7 @@ rules:
 | `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count` |
 | `resp` | `status` (response phase only, otherwise 0) |
+| `body` | `type` (`form`, `multipart`, `json`, `xml`, `text`, `other`; `""` without a body), `length` (-1 without Content-Length), `fields` (form field names, JSON keys or XML elements, the first 32), `field_count`, `files`, `depth`, `part_headers`, `complete`. Rules see the first `limits.buffer_body` bytes (64 KiB); see [Request bodies](#request-bodies) |
 
 Available extensions:
 - strings (`lowerAscii`, `split`, …);
@@ -760,6 +766,7 @@ on logs, so tempeh adapts it:
 | `sc-status` | response status |
 | `c-ip`, `src_ip` | client IP |
 | `ja4`, `tls.sni`, `client.category`, `client.family`, `client.bot` | tempeh's own fields |
+| `body.type`, `body.field`, `body.field_count`, `body.files`, `body.depth` | the request body (see [Request bodies](#request-bodies)) |
 | keywords (plain lists) | the request line, User-Agent, Referer and Host |
 
 **Supported:**
@@ -806,10 +813,129 @@ tempeh ctl sigma rm <rule-id>
 polls the policy, Sigma and config files and reloads when one changes.
 `tempeh ctl reload` and `SIGHUP` reload immediately.
 
+### Keeping the SigmaHQ rules current
+
+The image contains the SigmaHQ rules of the day it was built. With
+`sigma.sync`, tempeh fetches new ones itself:
+
+```yaml
+sigma:
+  sync:
+    every: 6h            # 0: only on `tempeh ctl sigma sync`
+    dir: /data/sigmahq   # shared by the workers
+    new_rules: shadow    # or "rule": mode from the rule's status
+```
+
+```sh
+tempeh ctl sigma sync    # check now, e.g. right after a new rule for a CVE was merged
+tempeh ctl status        # "sigma sync: set 20261027T101500Z, 143 rules, checked ..., next ..."
+```
+
+- **One download for all workers.** Whichever worker is due first takes a
+  lock in `dir`, downloads the archive, and checks that the rules load. If
+  none do, or fewer than half as many as before, the current set stays.
+  Otherwise it is stored as a new set, and the file `dir/current` is
+  switched over. The other workers reload when that file changes.
+- **New rules start in shadow mode.** A rule that was not loaded before gets
+  a shadow override (`tempeh ctl rule <id> -mode enforce` enforces it), and a
+  `sigma_sync` alert lists the new rules. Changed rules keep their mode.
+- **Precedence.** A synced rule replaces the image's copy of the same id.
+  Uploaded rules (`ctl sigma add`) win over both. A rule SigmaHQ removed
+  falls back to the image's copy, if there is one.
+- **Unchanged is cheap.** A download with the same rules does not create a
+  new set. The set before stays on disk; older ones are removed.
+
+For a new vulnerability, SigmaHQ is often days behind. A rule of your own
+through `tempeh ctl sigma add` is active on every worker within a second.
+
 **Changing any rule's mode.** `tempeh ctl rule <id> -mode enforce|shadow|off`
 works for every rule, CEL policies and SigmaHQ rules included, without
 editing files. `-mode default` removes the override. Overrides are kept in
 `state.rule_modes_file`, and `check` and `simulate` read the same file.
+
+---
+
+## Request bodies
+
+tempeh reads the first `limits.buffer_body` bytes (64 KiB) of a body before
+the rules run, and inspects the rest while it streams to the upstream.
+Form (`application/x-www-form-urlencoded`), multipart, JSON and XML bodies
+are parsed as they go. What is checked does not depend on the application
+behind tempeh, the HTTP version (1.1 or 2), or whether the client sent a
+Content-Length.
+
+| Limit (`limits.body`) | Default | Against |
+|---|---|---|
+| `max_size` | off | bodies larger than you accept, also chunked ones |
+| `max_form_size` | 16 MiB | form data a backend keeps in memory: the whole urlencoded body, multipart values (not file contents) |
+| `max_fields` | 5000 | forms with absurd numbers of fields (hash flooding, parser memory) |
+| `max_files` | 100 | multipart file parts, empty ones included |
+| `max_depth` | 16 | `a[b][c]...` nesting in form field names |
+| `max_part_headers` | 8 | header lines per multipart part, and 16 KiB per header block |
+| `max_nesting` | 128 | deeply nested JSON and XML (parser recursion, stack exhaustion) |
+| `allow_xml_dtd` | false | `<!DOCTYPE` and `<!ENTITY` in XML: XXE and entity expansion |
+| `deny_fields` | `PHP_SESSION_UPLOAD_PROGRESS`, `__proto__` | names never accepted: form fields and their `[ ]` or `.` segments, JSON keys at any level, XML elements |
+
+How it behaves:
+
+- **Cut off, not just logged.** A violation in the first 64 KiB blocks the
+  request before it is forwarded. Later in the stream, tempeh ends the body
+  with an error: the upstream request is aborted, and the client gets 403.
+  The upstream never receives the offending part. Behind a proxy that
+  buffers request bodies (nginx does by default), the application never
+  sees the request at all.
+- **Parsed as leniently as the backend.** Multipart bodies are read the way
+  PHP reads them: a boundary with or without CR, quoted parameters with
+  backslash escapes, folded headers, parts after the closing boundary.
+  JSON keys are matched decoded (`\u005f_proto__`) and without NUL bytes
+  (UTF-16). XML with NUL bytes (UTF-16, UTF-32) is refused, because it
+  could not be inspected.
+- **Compressed bodies.** gzip and deflate bodies are decompressed for
+  inspection (up to `max_size`, at least 64 MiB). Other encodings of form,
+  JSON or XML bodies are refused. Express, for one, decompresses request
+  bodies by default.
+- **Per host.** `limits.body.hosts` overrides any limit for a host or
+  `*.domain`, for example more files for a file-sharing app. `mode: shadow`
+  records violations (`tempeh ctl events -action shadow`) without blocking.
+  Limits take effect on reload.
+- **In the trace.** A violation shows up as the rule `limits.body.<limit>`
+  (`tempeh ctl why`, the dashboard, stats), and the request's body summary
+  shows type, fields, nesting and whether it was inspected to the end.
+
+Rules see the body too: `body.*` in CEL, `body.field` and others in Sigma.
+For example:
+
+```yaml
+# a rule of your own, uploaded with `tempeh ctl sigma add`
+title: Sign-up that sets the admin flag (mass assignment)
+id: signup-admin-flag
+status: test
+level: high
+logsource: {product: tempeh}
+detection:
+  sel:
+    cs-method: POST
+    cs-uri-stem|endswith: /api/register
+    body.field: [is_admin, isAdmin, role]
+  condition: sel
+```
+
+Rules match field names, not values, and see the names in the first 64 KiB.
+The limits above cover the whole body.
+
+### Responses that leak a session
+
+`limits.session_cookies` (default `[PHPSESSID]`) lists cookies that must hold
+a session id. A response that sets one of them to anything else (other
+characters than letters, digits, `,` and `-`, or more than 256) is
+withheld: the client gets 502, the client's reputation reaches the block
+threshold, and the audit log records it. PHP2Shell
+(CVE-2026-109618/109619) leaks process memory exactly that way, URL-encoded
+into `PHPSESSID`, which is what makes its code execution reliable.
+
+tempeh also removes `Alt-Svc` from upstream responses: the application
+does not know the public endpoint, and an alternative service it announces
+(HTTP/3 on another port, say) would take clients past tempeh.
 
 ---
 
@@ -955,8 +1081,9 @@ any of that.
     blocks expire on their own instead of locking people out forever.
   - The enforcer removes its table on shutdown (`-keep` to retain it).
 - **Scoped:**
-  - Only the given TCP ports are dropped (`-ports 8080,8443`), so SSH and
-    other services keep working.
+  - Only the given ports are dropped (`-ports 8080,8443`), TCP and UDP,
+    so HTTP/3 (QUIC) on the same port is covered and SSH and other services
+    keep working.
   - Loopback and link-local can never be blocked. `-never` protects more
     ranges, such as your office or monitoring.
   - Ranges broader than /16 (IPv4) or /32 (IPv6) are refused.
@@ -993,6 +1120,7 @@ docker compose --profile notify up -d --build
 | `escalation` | a client was added to the kernel blocklist (with its last request, client type, JA4) |
 | `attack` | blocked requests per minute exceeded `notify.attack_blocks_per_min` (with top clients, rules and paths), and again when it ended (after 5 quiet minutes) |
 | `reload_error` | a config or rule reload failed; the previous rules stay active |
+| `sigma_sync` | `sigma.sync` brought rules that were not loaded before (ids and titles, and how to enforce them) |
 | `ban` | a ban was added through the API or `tempeh ctl ban` (off by default) |
 
 What a message looks like:
@@ -1269,6 +1397,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule |
 | `POST /v1/sigma/test` (YAML body) | admin | dry-run a rule against recent traffic |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
+| `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
 | `GET /v1/events?action=&ip=&rule=&country=&host=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches client, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
@@ -1288,7 +1417,7 @@ tempeh sigma     sync | lint <paths>
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
-                 reload (also the GeoIP database) | sigma ls|test|add|rm | events [-action block|tarpit|shadow] [-ip] [-rule]
+                 reload (also the GeoIP database) | sigma ls|test|add|rm|sync | events [-action block|tarpit|shadow] [-ip] [-rule]
                  why <request-id> | client <ip> | bans | ban <ip|cidr|ja4> [-ttl 1h] [-reason] | unban <id>
                  blocklist | unblock <ip|prefix>
 ```
@@ -1327,11 +1456,11 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`verify_crawlers`** | reverse-DNS verification of crawler claims |
-| **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, automatic reload |
+| **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`thresholds`, `tarpit`** | score thresholds (tarpit 50, block 80), tarpit delay and capacity |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
-| **`limits`** | read timeout, body buffering, per-client concurrency cap |
+| **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
 | **`notify`** | apprise-api URL or key, events, batching, attack threshold |
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
@@ -1373,12 +1502,20 @@ Environment variables override the file where secrets or per-deployment values b
 - **Fail-open.** With `fail_open: true` (the default), an internal error lets
   the request through rather than taking your site down.
 - **Slow clients.** Request bodies up to `limits.buffer_body` (64 KiB) are
-  received completely before anything goes upstream. Every request must
+  received completely before anything goes upstream; of larger ones that
+  much is read first. Every request must
   arrive within `limits.read_timeout` (60 s), and one client can have at most
   `limits.max_inflight_per_client` (256) requests in flight; beyond that it
   gets 429. Raise the timeout if you accept large uploads over slow links.
   Raise the cap if many users share one address and you can't set
   `trusted_proxies`.
+- **HTTP/3.** tempeh serves HTTP/1.1 and HTTP/2. Clients that offer HTTP/3
+  use it only where the endpoint announces it (`Alt-Svc` or a DNS HTTPS
+  record) and fall back to TCP otherwise. Whatever terminates HTTP/3 in
+  front of tempeh (Cloudflare, nginx with `listen 443 quic`) forwards
+  plain HTTP to it, so QUIC and QPACK never reach tempeh. Don't let
+  anything on the host answer UDP 443 *past* tempeh. Kernel blocks cover UDP
+  as well.
 - **What gets stored.** Events redact credentials in headers, cookie values,
   and query parameters whose names look secret (`events.redact_query_params`).
   Secrets inside the path itself (`/reset/<token>`) are stored as they are.
@@ -1415,6 +1552,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark) |
 | `internal/classify` | User-Agent categories, UA/TLS consistency, header hash |
 | `internal/engine` | request model, scoring, decision traces |
+| `internal/body` | request body inspection while streaming (form, multipart, JSON, XML) |
 | `internal/policy` | CEL policies |
 | `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping) |
 | `internal/state` | per-client counters (bounded), bans |

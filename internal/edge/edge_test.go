@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ type harness struct {
 	upstream *httptest.Server
 	lastHdr  http.Header
 	lastBody []byte
+	mu       sync.Mutex    // lastBody, for upstream requests still running after the response
 	hits     atomic.Int64  // requests that reached the upstream
 	hold     chan struct{} // /slow requests wait until this is closed
 }
@@ -43,8 +45,13 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 			<-h.hold
 			return // concurrent: don't touch lastHdr/lastBody
 		}
-		h.lastBody, _ = io.ReadAll(r.Body)
+		b, _ := io.ReadAll(r.Body)
+		h.setBody(b)
 		h.lastHdr = r.Header.Clone()
+		if strings.HasPrefix(r.URL.Path, "/cookie") {
+			w.Header().Add("Set-Cookie", r.URL.Query().Get("set"))
+			w.Header().Set("Alt-Svc", `h3=":443"; ma=86400`)
+		}
 		if strings.HasPrefix(r.URL.Path, "/missing") {
 			http.NotFound(w, r)
 			return
@@ -85,6 +92,18 @@ events: {path: ""}
 	h.front = httptest.NewServer(h.srv)
 	t.Cleanup(h.front.Close)
 	return h
+}
+
+func (h *harness) setBody(b []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lastBody = b
+}
+
+func (h *harness) body() []byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lastBody
 }
 
 func (h *harness) get(path string, hdr map[string]string) (*http.Response, events.Event) {

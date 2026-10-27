@@ -50,6 +50,13 @@ var targets = map[string]getter{
 	"client.category": memoized("client.category", func(r *engine.Request) []string { return one(r.Client.Category) }),
 	"client.family":   memoized("client.family", func(r *engine.Request) []string { return one(r.Client.UAFamily) }),
 	"client.bot":      memoized("client.bot", func(r *engine.Request) []string { return one(r.Client.Bot) }),
+	"body.type":       memoized("body.type", func(r *engine.Request) []string { return one(r.Body.Type) }),
+	"body.field":      memoized("body.field", func(r *engine.Request) []string { return r.Body.Fields }),
+	"body.field_count": memoized("body.field_count", func(r *engine.Request) []string {
+		return one(strconv.Itoa(r.Body.FieldCount))
+	}),
+	"body.files": memoized("body.files", func(r *engine.Request) []string { return one(strconv.Itoa(r.Body.Files)) }),
+	"body.depth": memoized("body.depth", func(r *engine.Request) []string { return one(strconv.Itoa(r.Body.Depth)) }),
 	"status": func(r *engine.Request) (engine.Values, bool) {
 		if r.Status == 0 {
 			return engine.Values{}, false
@@ -97,6 +104,12 @@ var DefaultFieldMap = map[string]string{
 	"client.category": "client.category",
 	"client.family":   "client.family",
 	"client.bot":      "client.bot",
+	// what tempeh read of the body before the rules ran
+	"body.type":        "body.type",
+	"body.field":       "body.field",
+	"body.field_count": "body.field_count",
+	"body.files":       "body.files",
+	"body.depth":       "body.depth",
 }
 
 // presence overrides the getter used for null and |exists checks where the

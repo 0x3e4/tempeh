@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -100,7 +102,21 @@ type Config struct {
 		Paths []string `yaml:"paths"`
 		// CustomDir holds rules uploaded through the admin API. It must be
 		// writable (in Docker: inside the /data volume).
-		CustomDir     string `yaml:"custom_dir"`
+		CustomDir string `yaml:"custom_dir"`
+		// Sync keeps the SigmaHQ rules current between image updates: one
+		// worker downloads them into Dir (shared by the workers), checks
+		// that they load and switches over; the others follow. A synced
+		// rule replaces the image's copy of it.
+		Sync struct {
+			// Every: how often (at least 10m); 0 syncs only on
+			// `tempeh ctl sigma sync`. Dir must be set either way.
+			Every time.Duration `yaml:"every"`
+			Dir   string        `yaml:"dir"`
+			URL   string        `yaml:"url"`
+			// NewRules: "shadow" (default) starts rules that were not
+			// loaded before in shadow mode, "rule" uses their status.
+			NewRules string `yaml:"new_rules"`
+		} `yaml:"sync"`
 		sigma.Options `yaml:",inline"`
 	} `yaml:"sigma"`
 
@@ -126,15 +142,27 @@ type Config struct {
 	} `yaml:"state"`
 	Events events.Options `yaml:"events"`
 
-	// Limits protect the upstream from clients that hold connections open.
+	// Limits protect the upstream from clients that hold connections open
+	// and from bodies and responses no application should see. Body and
+	// SessionCookies take effect on reload.
 	Limits struct {
 		// ReadTimeout bounds reading a whole request, body included. Large
 		// uploads over slow links need it raised.
 		ReadTimeout time.Duration `yaml:"read_timeout"`
 		// BufferBody: request bodies up to this size are read completely
-		// before anything is sent upstream, so a slow sender never ties up
-		// an upstream connection. Larger bodies are streamed.
+		// before the rules run (they see the form fields) and before
+		// anything is sent upstream, so a slow sender never ties up an
+		// upstream connection. Of larger bodies this much is read first,
+		// the rest is streamed.
 		BufferBody int64 `yaml:"buffer_body"`
+		// Body bounds the shape of request bodies: size, form fields, their
+		// nesting, multipart part headers. The whole body is checked as it
+		// streams, also without a Content-Length.
+		Body body.Limits `yaml:"body"`
+		// SessionCookies: a response that sets one of these cookies to
+		// anything but a session id (letters, digits, ',' and '-') is
+		// withheld. PHP2Shell leaks process memory through PHPSESSID.
+		SessionCookies []string `yaml:"session_cookies"`
 		// MaxInflightPerClient caps concurrent requests per client (per IP,
 		// per /64 for IPv6); excess requests get 429. 0 disables the cap.
 		MaxInflightPerClient int `yaml:"max_inflight_per_client"`
@@ -204,6 +232,8 @@ func Default() *Config {
 	c.Admin.Listen = "127.0.0.1:9000"
 	c.Policies = []string{"policies"}
 	c.Sigma.Options = sigma.DefaultOptions()
+	c.Sigma.Sync.URL = sigma.DefaultArchive
+	c.Sigma.Sync.NewRules = "shadow"
 	c.Thresholds = engine.Thresholds{Tarpit: 50, Block: 80}
 	c.Tarpit.Delay = 10 * time.Second
 	c.Tarpit.MaxConcurrent = 256
@@ -217,12 +247,14 @@ func Default() *Config {
 	c.Limits.ReadTimeout = 60 * time.Second
 	c.Limits.BufferBody = 64 << 10
 	c.Limits.MaxInflightPerClient = 256
+	c.Limits.Body = body.DefaultLimits()
+	c.Limits.SessionCookies = []string{"PHPSESSID"}
 	c.Kernel.EscalatePenalty = 300
 	c.Kernel.EscalateTTL = 10 * time.Minute
 	c.Kernel.MaxEntries = 100_000
 	c.Kernel.IncludeBans = true
 	c.Kernel.NeverEscalate = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"}
-	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.ReloadError}
+	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.ReloadError, notify.SigmaSync}
 	c.Notify.Batch = 30 * time.Second
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
@@ -290,9 +322,9 @@ func Load(path string) (*Config, error) {
 	}
 	for _, e := range c.Notify.Events {
 		switch e {
-		case notify.Escalation, notify.AttackStart, notify.Ban, notify.ReloadError:
+		case notify.Escalation, notify.AttackStart, notify.Ban, notify.ReloadError, notify.SigmaSync:
 		default:
-			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, ban, reload_error)", e)
+			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, ban, reload_error, sigma_sync)", e)
 		}
 	}
 	if _, err := logship.ParseLevel(c.Logging.Level); err != nil {
@@ -316,6 +348,15 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Thresholds.Block <= 0 {
 		return nil, errors.New("thresholds.block must be > 0")
+	}
+	if s := c.Sigma.Sync; s.Every != 0 && (s.Every < 10*time.Minute || s.Dir == "") {
+		return nil, errors.New("sigma.sync.every must be at least 10m, with sigma.sync.dir set")
+	}
+	if n := c.Sigma.Sync.NewRules; n != "shadow" && n != "rule" {
+		return nil, fmt.Errorf("sigma.sync.new_rules must be shadow or rule, got %q", n)
+	}
+	if err := c.Limits.Body.Prepare(); err != nil {
+		return nil, fmt.Errorf("limits.body: %w", err)
 	}
 	return c, nil
 }
@@ -372,16 +413,54 @@ func (d *Diagnostics) OK() bool {
 	return len(d.PolicyErrors) == 0 && len(d.Sigma.Failed) == 0
 }
 
-// SigmaPaths returns the configured Sigma paths plus the custom rule
-// directory, if it exists.
+// SigmaPaths returns every Sigma rule path: the custom rule directory and
+// the synced SigmaHQ rules, if they exist, and the configured paths.
 func (c *Config) SigmaPaths() []string {
-	paths := c.Sigma.Paths
-	if c.Sigma.CustomDir != "" {
-		if _, err := os.Stat(c.Sigma.CustomDir); err == nil {
-			paths = append(slices.Clip(paths), c.Sigma.CustomDir)
-		}
+	var paths []string
+	for _, l := range c.sigmaLayers() {
+		paths = append(paths, l...)
 	}
 	return paths
+}
+
+// sigmaLayers groups the Sigma paths by priority: a rule in an earlier
+// group replaces the rule with the same id in a later one.
+func (c *Config) sigmaLayers() [][]string {
+	var layers [][]string
+	if c.Sigma.CustomDir != "" {
+		if _, err := os.Stat(c.Sigma.CustomDir); err == nil {
+			layers = append(layers, []string{c.Sigma.CustomDir})
+		}
+	}
+	if d := c.SyncedSigma(); d != "" {
+		layers = append(layers, []string{d})
+	}
+	return append(layers, c.Sigma.Paths)
+}
+
+// SyncedSigmaPointer is the file in sigma.sync.dir that names the current
+// rule set.
+const SyncedSigmaPointer = "current"
+
+// SyncedSigma returns the directory of the current synced SigmaHQ rule set,
+// or "" before the first sync.
+func (c *Config) SyncedSigma() string {
+	dir := c.Sigma.Sync.Dir
+	if dir == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(dir, SyncedSigmaPointer))
+	if err != nil {
+		return ""
+	}
+	v := strings.TrimSpace(string(data))
+	if v == "" || v != filepath.Base(v) || strings.HasPrefix(v, ".") {
+		return ""
+	}
+	if st, err := os.Stat(filepath.Join(dir, v)); err != nil || !st.IsDir() {
+		return ""
+	}
+	return filepath.Join(dir, v)
 }
 
 // BuildRules compiles policies and Sigma rules into a rule set. modes
@@ -392,10 +471,14 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 	d.PolicyErrors = errs
 	d.Policies = len(rules)
 
-	files, ferrs := policy.Expand(c.SigmaPaths())
-	d.Sigma = sigma.Load(files, c.Sigma.Options)
-	for _, e := range ferrs {
-		d.Sigma.Failed = append(d.Sigma.Failed, sigma.Issue{Reason: e.Error()})
+	d.Sigma = &sigma.Report{}
+	for _, layer := range c.sigmaLayers() {
+		files, ferrs := policy.Expand(layer)
+		rep := sigma.Load(files, c.Sigma.Options)
+		for _, e := range ferrs {
+			rep.Failed = append(rep.Failed, sigma.Issue{Reason: e.Error()})
+		}
+		d.Sigma.Merge(rep)
 	}
 	rules = append(rules, d.Sigma.Loaded...)
 	for _, r := range rules {
@@ -411,6 +494,9 @@ func (c *Config) WatchedFiles(configPath string) []string {
 	files, _ := policy.Expand(append(slices.Clone(c.Policies), c.SigmaPaths()...))
 	if configPath != "" {
 		files = append(files, configPath)
+	}
+	if c.Sigma.Sync.Dir != "" {
+		files = append(files, filepath.Join(c.Sigma.Sync.Dir, SyncedSigmaPointer))
 	}
 	return files
 }

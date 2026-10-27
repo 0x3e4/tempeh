@@ -214,3 +214,33 @@ func TestOverrideValidation(t *testing.T) {
 		t.Fatal("typo in override mode accepted")
 	}
 }
+
+func TestBodyFields(t *testing.T) {
+	r := mustCompile(t, `
+title: Upload progress field
+id: body-test
+status: test
+logsource: {product: tempeh}
+detection:
+  selection:
+    body.type: multipart
+    body.field: PHP_SESSION_UPLOAD_PROGRESS
+  deep:
+    body.depth|gte: 8
+  condition: selection or deep
+level: high
+`)
+	q := req("POST", "/upload.php", "curl/8")
+	q.Body = engine.BodyInfo{Type: "multipart", Fields: []string{"title", "php_session_upload_progress"}}
+	if got, _ := r.Eval(q, engine.PhaseRequest); got != engine.True {
+		t.Fatal("field name")
+	}
+	q = req("POST", "/", "curl/8")
+	q.Body = engine.BodyInfo{Type: "form", Depth: 9}
+	if got, _ := r.Eval(q, engine.PhaseRequest); got != engine.True {
+		t.Fatal("depth")
+	}
+	if got, _ := r.Eval(req("GET", "/", "curl/8"), engine.PhaseRequest); got != engine.False {
+		t.Fatal("no body")
+	}
+}

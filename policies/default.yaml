@@ -36,6 +36,15 @@ rules:
     when: client.category == "scanner"
     action: block
 
+  - id: multipart-without-length
+    title: Multipart form without Content-Length
+    # Browsers always declare the length of a form upload. Without one, PHP
+    # skips its post_max_size check, which PHP2Shell uses. Behind a proxy
+    # that buffers request bodies (nginx does by default) it never fires.
+    when: body.type == "multipart" && body.length == -1
+    score: 40
+    mode: shadow
+
   # --- bots and automation ---------------------------------------------------
   - id: ai-training-crawlers
     title: AI training crawlers (GPTBot, ClaudeBot, CCBot, ...)

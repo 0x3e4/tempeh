@@ -5,8 +5,8 @@
 // Everything lives in one table owned by tempeh (default "inet tempeh"):
 // two interval sets with per-element timeouts and a prerouting chain at
 // priority -300, ahead of connection tracking and Docker's port mapping.
-// Only the configured TCP ports are affected, so SSH and other services
-// stay reachable. Every element has a timeout: if tempeh or the enforcer
+// Only the configured ports are affected, TCP and UDP (HTTP/3 runs over
+// QUIC on UDP), so SSH and other services stay reachable. Every element has a timeout: if tempeh or the enforcer
 // stops, blocks expire on their own.
 package kernel
 
@@ -173,7 +173,7 @@ func (o *Options) Script(entries []Entry, now time.Time, full bool) (string, []s
 			for i, p := range o.Ports {
 				ports[i] = fmt.Sprint(p)
 			}
-			match = " tcp dport { " + strings.Join(ports, ", ") + " }"
+			match = " meta l4proto { tcp, udp } th dport { " + strings.Join(ports, ", ") + " }"
 		}
 		// "table {}" then "delete table" makes the delete safe when the
 		// table does not exist yet; all of it is one atomic transaction.

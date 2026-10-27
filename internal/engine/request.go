@@ -26,6 +26,7 @@ type Request struct {
 	Headers  map[string]string `json:"headers"` // lowercase name -> values joined with ", "
 	TLS      TLSInfo           `json:"tls"`
 	Client   ClientInfo        `json:"client"`
+	Body     BodyInfo          `json:"body,omitzero"`
 
 	// Status is the upstream response status. It is 0 while the request
 	// phase is evaluated and set before the response phase.
@@ -92,6 +93,56 @@ type TLSInfo struct {
 	// "header" when the JA4 came from a trusted proxy (GREASE and the
 	// cipher count are then unknown).
 	Source string `json:"source,omitempty"`
+}
+
+// BodyInfo describes the request body. Rules see what tempeh read before
+// they ran (limits.buffer_body); the event log keeps the whole body's.
+type BodyInfo struct {
+	Type        string   `json:"type,omitempty"`   // form, multipart, json, xml, text or other; "" without a body
+	Length      int64    `json:"length,omitempty"` // Content-Length; -1 if not declared (chunked)
+	Fields      []string `json:"fields,omitempty"` // form field names, the first few
+	FieldCount  int      `json:"field_count,omitempty"`
+	Files       int      `json:"files,omitempty"`        // file parts, empty ones included
+	Depth       int      `json:"depth,omitempty"`        // deepest [ ] nesting of a field name
+	PartHeaders int      `json:"part_headers,omitempty"` // most header lines in one multipart part
+	Complete    bool     `json:"complete,omitempty"`     // the whole body was inspected
+}
+
+// Summary describes the body in one line, for people.
+func (b BodyInfo) Summary() string {
+	if b.Type == "" {
+		return ""
+	}
+	parts := []string{b.Type}
+	if b.Length >= 0 {
+		parts = append(parts, strconv.FormatInt(b.Length, 10)+" bytes")
+	} else {
+		parts = append(parts, "no Content-Length")
+	}
+	if b.FieldCount > 0 {
+		f := strconv.Itoa(b.FieldCount) + " fields"
+		if len(b.Fields) > 0 {
+			f += " (" + strings.Join(b.Fields[:min(len(b.Fields), 8)], ", ")
+			if len(b.Fields) > 8 || b.FieldCount > len(b.Fields) {
+				f += ", ..."
+			}
+			f += ")"
+		}
+		parts = append(parts, f)
+	}
+	if b.Files > 0 {
+		parts = append(parts, strconv.Itoa(b.Files)+" files")
+	}
+	if b.Depth > 0 {
+		parts = append(parts, "nesting "+strconv.Itoa(b.Depth))
+	}
+	if b.PartHeaders > 0 {
+		parts = append(parts, strconv.Itoa(b.PartHeaders)+" headers in a part")
+	}
+	if !b.Complete {
+		parts = append(parts, "not inspected to the end")
+	}
+	return strings.Join(parts, ", ")
 }
 
 // ClientInfo is derived knowledge about the client: classification of its
@@ -280,6 +331,16 @@ func (r *Request) activation() map[string]any {
 			"not_found_1m":      r.Client.NotFound1m,
 			"distinct_paths_1m": r.Client.DistinctPaths1m,
 			"penalty":           r.Client.Penalty,
+		},
+		"body": map[string]any{
+			"type":         r.Body.Type,
+			"length":       r.Body.Length,
+			"fields":       append([]string{}, r.Body.Fields...),
+			"field_count":  r.Body.FieldCount,
+			"files":        r.Body.Files,
+			"depth":        r.Body.Depth,
+			"part_headers": r.Body.PartHeaders,
+			"complete":     r.Body.Complete,
 		},
 		"resp": map[string]any{
 			"status": r.Status,
