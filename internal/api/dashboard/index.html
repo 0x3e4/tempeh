@@ -34,18 +34,22 @@
         </span>
       </a>
     </h1>
-    <nav class="windows" aria-label="Time window">
-      <a class="tab" href="?window=1h" data-window="1h">1h</a>
-      <a class="tab" href="?window=6h" data-window="6h">6h</a>
-      <a class="tab" href="?window=24h" data-window="24h">24h</a>
-    </nav>
-    <div class="host-pick" id="host-pick" hidden>
-      <label for="host" class="visually-hidden">Show one host</label>
-      <select id="host" class="select"></select>
+    <div class="bar__controls">
+      <nav class="windows" aria-label="Time window">
+        <a class="tab" href="?window=1h" data-window="1h">1h</a>
+        <a class="tab" href="?window=6h" data-window="6h">6h</a>
+        <a class="tab" href="?window=24h" data-window="24h">24h</a>
+      </nav>
+      <div class="host-pick" id="host-pick" hidden>
+        <label for="host" class="visually-hidden">Show one host</label>
+        <select id="host" class="select"></select>
+      </div>
     </div>
     <div class="bar__status">
-      <p class="meta" id="uptime"></p>
-      <p class="meta" id="updated" role="status" aria-live="polite"></p>
+      <div class="bar__meta">
+        <p class="meta" id="uptime"></p>
+        <p class="meta" id="updated" role="status" aria-live="polite"></p>
+      </div>
       <button type="button" class="btn" id="live" aria-pressed="true" hidden>pause</button>
     </div>
   </div>

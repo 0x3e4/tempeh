@@ -29,8 +29,10 @@ code { font-family: var(--font-body); color: var(--color-ink-2); }
 .logo__block { fill: var(--glyph-0); stroke: var(--glyph-3); stroke-width: 4; }
 .logo__beans { fill: var(--glyph-5); stroke: var(--glyph-2); stroke-width: 2; }
 .windows, .filters { display: flex; gap: var(--space-3xs); }
+.bar__controls { display: flex; align-items: center; gap: var(--space-xs) var(--space-lg); }
 .bar__status { display: flex; align-items: center; gap: var(--space-md); margin-left: auto; }
-.bar__status .meta { white-space: nowrap; }
+.bar__meta { display: flex; gap: var(--space-md); }
+.bar__meta .meta { white-space: nowrap; }
 
 /* controls: tabs and the one button, square, stepped */
 .tab, .btn {
@@ -231,7 +233,19 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 }
 @media (max-width: 40rem) {
   .tops { grid-template-columns: minmax(0, 1fr); }
-  .bar__status { margin-left: 0; width: 100%; justify-content: space-between; }
+  /* phone: brand and pause on one row, then the window and host, then the status line */
+  .bar__inner {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    grid-template-areas: "brand live" "controls controls" "meta meta"; gap: var(--space-sm) var(--space-sm);
+  }
+  .brand { grid-area: brand; min-width: 0; }
+  .brand__tag { display: none; }
+  .bar__controls { grid-area: controls; gap: var(--space-sm); min-width: 0; }
+  .host-pick { flex: 1 1 auto; min-width: 0; }
+  .host-pick .select { width: 100%; max-width: none; }
+  .bar__status { display: contents; }
+  .bar__meta { grid-area: meta; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-md); }
+  #live { grid-area: live; }
   .input { font-size: var(--text-md); }
   .opt { display: none; }
   .clip { max-width: 22ch; }
