@@ -68,6 +68,11 @@ type Config struct {
 	// and never publish it. Empty disables it.
 	Dashboard struct {
 		Listen string `yaml:"listen"`
+		// Hosts, if set, are the only Host headers it answers to (the
+		// name the authenticating proxy forwards). A page whose name was
+		// pointed at the dashboard (DNS rebinding) gets 421. Applied on
+		// reload.
+		Hosts []string `yaml:"hosts"`
 	} `yaml:"dashboard"`
 
 	// Cluster runs several workers that share one data directory, for
@@ -337,7 +342,7 @@ func Default() *Config {
 	c.Robots.MaxHosts = 1000
 	c.Bots.Ranges.Sources = append([]verify.Source(nil), verify.DefaultSources...)
 	c.Bots.Ranges.Refresh = 12 * time.Hour
-	c.Bots.WebBotAuth.MaxAge = 24 * time.Hour
+	c.Bots.WebBotAuth.MaxAge = time.Hour
 	c.Bots.WebBotAuth.Agents = map[string]BotAgent{
 		"https://chatgpt.com": {Name: "ChatGPT agent", Operator: "openai", Purpose: "agent"},
 	}

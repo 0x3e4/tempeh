@@ -164,6 +164,18 @@ func TestWebBotAuth(t *testing.T) {
 		t.Fatal("foreign key accepted")
 	}
 
+	// A signature that doesn't cover the host would be good for any site:
+	// whoever saw it once could replay it anywhere.
+	r = req()
+	loose := fmt.Sprintf(`("signature-agent");created=%d;keyid="%s";expires=%d;tag="web-bot-auth"`, now, sg.keyid, now+60)
+	r.Headers["signature-agent"] = `"` + origin + `"`
+	r.Headers["signature-input"] = "sig1=" + loose
+	r.Headers["signature"] = "sig1=:" + base64.StdEncoding.EncodeToString(ed25519.Sign(sg.priv,
+		[]byte("\"signature-agent\": \""+origin+"\"\n\"@signature-params\": "+loose))) + ":"
+	if _, ok := s.Verify(r); ok {
+		t.Fatal("signature without @authority accepted")
+	}
+
 	// The dictionary form of Signature-Agent.
 	r = req()
 	params := fmt.Sprintf(`("@authority" "signature-agent";key="a1");created=%d;keyid="%s";expires=%d;tag="web-bot-auth"`, now, sg.keyid, now+60)

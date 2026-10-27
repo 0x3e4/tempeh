@@ -52,6 +52,9 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 		b, _ := io.ReadAll(r.Body)
 		h.setBody(b)
 		h.lastHdr = r.Header.Clone()
+		if strings.HasPrefix(r.URL.Path, "/mcp") && r.Header.Get("Mcp-Session-Id") == "" {
+			w.Header().Set("Mcp-Session-Id", "srv-session-1") // an MCP server starting a session
+		}
 		if strings.HasPrefix(r.URL.Path, "/cookie") {
 			w.Header().Add("Set-Cookie", r.URL.Query().Get("set"))
 			w.Header().Set("Alt-Svc", `h3=":443"; ma=86400`)

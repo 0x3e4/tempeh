@@ -147,6 +147,7 @@ var errWithheld = errors.New("response withheld")
 // clients past tempeh.
 func (s *Server) checkResponse(resp *http.Response) error {
 	resp.Header.Del("Alt-Svc")
+	s.noteMCPSession(resp)
 	cookies := s.limits.Load().sessionCookies
 	if len(cookies) == 0 {
 		return nil

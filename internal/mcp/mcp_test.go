@@ -32,6 +32,27 @@ func TestParse(t *testing.T) {
 			t.Errorf("%s: %+v", c.body, info)
 		}
 	}
+	// Keys a server could read differently: JSON.parse and json.loads are
+	// case-sensitive, Go's encoding/json folds case (and "ſ" to "s", "K" to
+	// "k"). Such a message is refused, not read one way here and another
+	// way there.
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_repo","NAME":"search"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"NAME":"search"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","Method":"ping"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"ping","method":"tools/call"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search"},"paramſ":{"name":"delete_repo"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"https://ok","URI":"file:///etc/passwd"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search"}} {"x":1}`,
+		`{"jsonrpc":"2.0","id":1,"method":["tools/call"]}`,
+	} {
+		var info engine.MCPInfo
+		Parse([]byte(body), &info)
+		if info.Valid || slices.Contains(info.Tools, "search") || slices.Contains(info.Methods, "ping") {
+			t.Errorf("ambiguous message read as %+v: %s", info, body)
+		}
+	}
+
 	var info engine.MCPInfo
 	Parse([]byte(`{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"file:///etc/passwd"}}`), &info)
 	if !slices.Equal(info.Resources, []string{"file:///etc/passwd"}) {
@@ -71,7 +92,7 @@ func TestMatch(t *testing.T) {
 			t.Errorf("%s%s: endpoint %d discovery %v", c.host, c.path, got, disc)
 		}
 	}
-	if eps[0].Name != "mcp.example.com/mcp" || eps[0].Auth != "bearer" || eps[0].MaxBody != 1<<20 {
+	if eps[0].Name != "mcp.example.com/mcp" || eps[0].Auth != "bearer" || eps[0].MaxBody != 256<<10 {
 		t.Errorf("defaults: %+v", eps[0])
 	}
 	for _, bad := range []Endpoint{{Host: "", Path: "/mcp"}, {Host: "a", Path: "mcp"}, {Host: "a", Path: "/mcp/../x"},

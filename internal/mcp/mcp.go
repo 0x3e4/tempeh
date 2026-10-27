@@ -6,13 +6,16 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"path"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -50,7 +53,7 @@ type Endpoint struct {
 		Allow []string `yaml:"allow"`
 		Deny  []string `yaml:"deny"`
 	} `yaml:"tools"`
-	// MaxBody bounds one POSTed message (default 1M); it is read whole
+	// MaxBody bounds one POSTed message (default 256K); it is read whole
 	// before the rules run, so they see every method and tool in it.
 	MaxBody body.Size `yaml:"max_body"`
 	// Rate: messages per minute per session (or per client before it has
@@ -101,7 +104,7 @@ func Prepare(eps []Endpoint) error {
 			return fmt.Errorf("mcp %s: auth must be bearer or upstream", e.Name)
 		}
 		if e.MaxBody == 0 {
-			e.MaxBody = 1 << 20
+			e.MaxBody = 256 << 10
 		}
 		if e.OAuthPaths == nil {
 			e.OAuthPaths = DefaultOAuthPaths
@@ -190,7 +193,8 @@ func Kind(method string, discovery bool) string {
 	return method
 }
 
-// Parse fills in what a JSON-RPC message (or batch) contains.
+// Parse fills in what a JSON-RPC message (or batch) contains. A message
+// the server could read differently from tempeh is not valid: see object.
 func Parse(data []byte, info *engine.MCPInfo) {
 	var msgs []json.RawMessage
 	trimmed := strings.TrimLeft(string(data), " \t\r\n")
@@ -204,44 +208,116 @@ func Parse(data []byte, info *engine.MCPInfo) {
 	}
 	valid := true
 	for _, raw := range msgs {
-		var m struct {
-			JSONRPC string           `json:"jsonrpc"`
-			Method  *string          `json:"method"`
-			ID      json.RawMessage  `json:"id"`
-			Result  json.RawMessage  `json:"result"`
-			Error   json.RawMessage  `json:"error"`
-			Params  *json.RawMessage `json:"params"`
-		}
-		if json.Unmarshal(raw, &m) != nil || m.JSONRPC != "2.0" {
+		m, ok := object(raw, "jsonrpc", "id", "method", "params", "result", "error")
+		if !ok || !isString(m["jsonrpc"], "2.0") {
 			valid = false
 			continue
 		}
-		if m.Method == nil {
+		rawMethod, isRequest := m["method"]
+		if !isRequest {
 			// A response from the client (sampling, elicitation, roots).
-			if m.ID == nil || m.Result == nil && m.Error == nil {
+			if _, id := m["id"]; !id || m["result"] == nil && m["error"] == nil {
 				valid = false
 			}
 			continue
 		}
-		info.Methods = append(info.Methods, *m.Method)
-		if m.Params == nil {
+		var method string
+		if json.Unmarshal(rawMethod, &method) != nil {
+			valid = false
 			continue
 		}
-		var p struct {
-			Name string `json:"name"`
-			URI  string `json:"uri"`
+		info.Methods = append(info.Methods, method)
+		rawParams, ok := m["params"]
+		if !ok || string(rawParams) == "null" {
+			continue
 		}
-		_ = json.Unmarshal(*m.Params, &p)
-		switch *m.Method {
+		p, ok := object(rawParams, "name", "uri")
+		if !ok {
+			valid = false
+			continue
+		}
+		var name, uri string
+		if v, ok := p["name"]; ok && json.Unmarshal(v, &name) != nil ||
+			p["uri"] != nil && json.Unmarshal(p["uri"], &uri) != nil {
+			valid = false
+			continue
+		}
+		switch method {
 		case "tools/call":
-			info.Tools = append(info.Tools, p.Name)
+			info.Tools = append(info.Tools, name)
 		case "resources/read", "resources/subscribe":
-			info.Resources = append(info.Resources, p.URI)
+			info.Resources = append(info.Resources, uri)
 		case "prompts/get":
-			info.Prompts = append(info.Prompts, p.Name)
+			info.Prompts = append(info.Prompts, name)
 		}
 	}
 	info.Valid = valid
+}
+
+// object decodes a JSON object with exact keys, and refuses one that a
+// server could read differently: MCP servers in JavaScript or Python match
+// keys exactly, Go's encoding/json folds them ("NAME", even "nAMe" with a
+// long s or a Kelvin sign, is "name" to it), and duplicates are resolved
+// differently by different parsers. So an object is refused when two of
+// its keys are equal under Unicode case folding, or when a key folds to
+// one of the names that matter without being it.
+func object(data []byte, names ...string) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	obj := map[string]json.RawMessage{}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		k := t.(string)
+		f := fold(k)
+		if seen[f] {
+			return nil, false
+		}
+		seen[f] = true
+		for _, n := range names {
+			if f == fold(n) && k != n {
+				return nil, false
+			}
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, false
+		}
+		obj[k] = v
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false // something after the object
+	}
+	return obj, true
+}
+
+// fold maps s to a canonical form under Unicode simple case folding (each
+// rune becomes the smallest rune of its folding orbit), so keys that
+// strings.EqualFold and encoding/json consider equal fold to the same
+// string.
+func fold(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		m := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			m = min(m, f)
+		}
+		b.WriteRune(m)
+	}
+	return b.String()
+}
+
+func isString(raw json.RawMessage, want string) bool {
+	var s string
+	return raw != nil && json.Unmarshal(raw, &s) == nil && s == want
 }
 
 // Violation is a request the endpoint refuses.
@@ -271,6 +347,38 @@ type Request struct {
 
 // Check returns the first rule of the endpoint the request breaks.
 func (e *Endpoint) Check(r Request) *Violation {
+	if v := e.CheckRequest(r); v != nil {
+		return v
+	}
+	if r.Info.Kind == "message" {
+		if !r.Complete {
+			return &Violation{"size", fmt.Sprintf("message larger than max_body (%d bytes)", e.MaxBody), 413}
+		}
+		if !r.Info.Valid {
+			return &Violation{"protocol", "not a JSON-RPC 2.0 message", 400}
+		}
+		for _, m := range r.Info.Methods {
+			if len(e.Methods) > 0 && !globAny(e.Methods, m) {
+				return &Violation{"method", "method " + clip(m) + " not allowed", 403}
+			}
+		}
+		for _, t := range r.Info.Tools {
+			if globAny(e.Tools.Deny, t) || len(e.Tools.Allow) > 0 && !globAny(e.Tools.Allow, t) {
+				return &Violation{"tool", "tool " + clip(t) + " not allowed", 403}
+			}
+		}
+	}
+	if e.Rate > 0 && r.Info.Rate1m > e.Rate {
+		return &Violation{"rate", fmt.Sprintf("%d messages in the last minute, more than %d", r.Info.Rate1m, e.Rate), 429}
+	}
+	return nil
+}
+
+// CheckRequest checks what is known before the body is read: who, from
+// which origin, which HTTP method, with a token, in the right format. The
+// edge runs it first, so a request without a token never gets max_body
+// buffered.
+func (e *Endpoint) CheckRequest(r Request) *Violation {
 	if len(e.clients) > 0 && !containsAddr(e.clients, r.Client) {
 		return &Violation{"client", "not one of this MCP endpoint's clients", 403}
 	}
@@ -305,25 +413,6 @@ func (e *Endpoint) Check(r Request) *Violation {
 		if mt, _, _ := strings.Cut(r.ContentType, ";"); !strings.EqualFold(strings.TrimSpace(mt), "application/json") {
 			return &Violation{"protocol", "message is not application/json", 415}
 		}
-		if !r.Complete {
-			return &Violation{"size", fmt.Sprintf("message larger than max_body (%d bytes)", e.MaxBody), 413}
-		}
-		if !r.Info.Valid {
-			return &Violation{"protocol", "not a JSON-RPC 2.0 message", 400}
-		}
-		for _, m := range r.Info.Methods {
-			if len(e.Methods) > 0 && !globAny(e.Methods, m) {
-				return &Violation{"method", "method " + clip(m) + " not allowed", 403}
-			}
-		}
-		for _, t := range r.Info.Tools {
-			if globAny(e.Tools.Deny, t) || len(e.Tools.Allow) > 0 && !globAny(e.Tools.Allow, t) {
-				return &Violation{"tool", "tool " + clip(t) + " not allowed", 403}
-			}
-		}
-	}
-	if e.Rate > 0 && r.Info.Rate1m > e.Rate {
-		return &Violation{"rate", fmt.Sprintf("%d messages in the last minute, more than %d", r.Info.Rate1m, e.Rate), 429}
 	}
 	return nil
 }

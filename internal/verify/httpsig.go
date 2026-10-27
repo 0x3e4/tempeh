@@ -120,9 +120,13 @@ func (s *Signatures) verify(r *engine.Request) (classify.Agent, error) {
 
 func (s *Signatures) check(r *engine.Request, in sfMember, sig []byte) (classify.Agent, error) {
 	// Which agent: the Signature-Agent member (or legacy value) the
-	// signature covers.
-	origin := ""
+	// signature covers. It must also cover the host it was made for, or it
+	// would be good for any site (draft-ietf-webbotauth-httpsig-protocol).
+	origin, host := "", false
 	for _, c := range in.list {
+		if c.val == "@authority" || c.val == "@target-uri" {
+			host = true
+		}
 		if c.val != "signature-agent" {
 			continue
 		}
@@ -133,7 +137,7 @@ func (s *Signatures) check(r *engine.Request, in sfMember, sig []byte) (classify
 		origin = o
 	}
 	agent, ok := s.agents[origin]
-	if !ok {
+	if !ok || !host {
 		return classify.Agent{}, errUnverified
 	}
 	created, _ := in.param("created")

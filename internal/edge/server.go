@@ -84,6 +84,11 @@ type Server struct {
 	operators *state.Rates
 	// mcpRates counts messages per MCP session (or client).
 	mcpRates *state.Rates
+	// mcpBuffered is how many bytes MCP messages being read may take
+	// (reserved at max_body each), against mcpBufferBudget.
+	mcpBuffered atomic.Int64
+	// mcpSessions are the session ids MCP servers started.
+	mcpSessions *sessions
 	// robots holds each host's robots.txt (nil: robots.enabled is off).
 	robots *robots.Cache
 
@@ -114,6 +119,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	}
 	s.operators = state.NewRates(10_000)
 	s.mcpRates = state.NewRates(100_000)
+	s.mcpSessions = newSessions(100_000)
 	s.SetLimits(cfg)
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
@@ -194,6 +200,7 @@ type reqCtx struct {
 	raw         []byte // the whole body, when it was buffered completely
 	mcp         *mcp.Endpoint
 	mcpRefused  *mcp.Violation // answered with the violation's status
+	mcpReserved int64          // bytes of mcpBufferBudget this message holds
 }
 
 // ServeHTTP is called by net/http for every request, each on its own
@@ -210,6 +217,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	peer := peerAddr(r.RemoteAddr)
 	rc := &reqCtx{trustedPeer: s.cfg.Trusted(peer)}
+	defer func() { s.mcpBuffered.Add(-rc.mcpReserved) }() // the message is held until the request is done
 	req := s.buildRequest(r, peer, rc.trustedPeer)
 	rc.req = req
 	client, _ := netip.ParseAddr(req.ClientIP)
@@ -241,6 +249,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ev.Ban = ban.ID
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: "ban " + ban.ID + " (" + ban.Kind + " " + ban.Value + ")"}
+	} else if s.refuseMCPEarly(r, rc) {
+		// Refused on its headers: the body is never read.
+	} else if !s.reserveMCP(rc) {
+		// Too many MCP messages being read at once.
 	} else if received = s.readBody(rec, r, rc); !received {
 		rc.decision = engine.Decision{Action: engine.ActionAllow, ShadowAction: engine.ActionAllow,
 			Reason: "request body not received in time"}

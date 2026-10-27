@@ -3,7 +3,9 @@ package api
 import (
 	"embed"
 	"io/fs"
+	"net"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -42,6 +44,10 @@ func (a *API) DashboardHandler() http.Handler {
 	// anything; the only POST.
 	mux.HandleFunc("POST /api/rules/test", a.rulesTest)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hosts := a.Config().Dashboard.Hosts; len(hosts) > 0 && !hostAllowed(r.Host, hosts) {
+			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
+			return
+		}
 		h := w.Header()
 		h.Set("Content-Security-Policy", dashboardCSP)
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -49,4 +55,14 @@ func (a *API) DashboardHandler() http.Handler {
 		h.Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// hostAllowed reports whether the Host header names one of the hosts,
+// ignoring case and port.
+func hostAllowed(host string, hosts []string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(host, ".")
+	return slices.ContainsFunc(hosts, func(h string) bool { return strings.EqualFold(h, host) })
 }

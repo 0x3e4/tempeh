@@ -1,11 +1,15 @@
 package edge
 
 import (
+	"bufio"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
@@ -48,7 +52,7 @@ func rules(ev events.Event) string {
 }
 
 func TestMCPEndpoint(t *testing.T) {
-	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp, origins: ["https://claude.ai"], rate: 5, tools: {deny: ["delete_*"]}}`)
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp, origins: ["https://claude.ai"], rate: 4, tools: {deny: ["delete_*"]}}`)
 	call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"q":"tempeh"}}}`
 
 	// Without a token: 401 and where to find the OAuth metadata, no penalty.
@@ -57,8 +61,9 @@ func TestMCPEndpoint(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != want || h.hits.Load() != 0 {
 		t.Fatalf("no token: %d %v %+v", resp.StatusCode, resp.Header, ev.Decision)
 	}
-	if ev.Request.MCP.Kind != "message" || ev.Request.MCP.Methods[0] != "initialize" || ev.Request.Client.Penalty != 0 {
-		t.Fatalf("no token event: %+v", ev.Request.MCP)
+	// Refused on its headers: the body was never read, and costs no reputation.
+	if ev.Request.MCP.Kind != "message" || len(ev.Request.MCP.Methods) != 0 || ev.Request.Body.Type != "" || ev.Request.Client.Penalty != 0 {
+		t.Fatalf("no token event: %+v %+v", ev.Request.MCP, ev.Request.Body)
 	}
 
 	// The OAuth metadata: no token needed, no browser rules, no challenge.
@@ -104,7 +109,8 @@ func TestMCPEndpoint(t *testing.T) {
 		t.Errorf("allowed origin: %d", resp.StatusCode)
 	}
 
-	// The session has sent 5 messages; the 6th is over the rate.
+	// The session has sent 4 messages (the one refused for its Origin was
+	// never read); the 5th is over the rate.
 	refused("rate", "/mcp", call, sdk, 429, "mcp.rate")
 
 	// Outside the endpoint, the browser rules and the challenge apply.
@@ -125,5 +131,90 @@ func TestMCPShadowAndClients(t *testing.T) {
 	resp, ev = h.mcp("/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`, sdk, "Authorization")
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(rules(ev), "mcp.client") {
 		t.Fatalf("clients: %d %+v", resp.StatusCode, ev.Decision)
+	}
+}
+
+// A message the server could read differently (here: a tool name in two
+// cases) is refused before it reaches the server.
+func TestMCPAmbiguousMessage(t *testing.T) {
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp, tools: {deny: ["delete_*"]}}`)
+	resp, ev := h.mcp("/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_repo","NAME":"search"}}`, sdk)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(rules(ev), "mcp.protocol") || h.hits.Load() != 0 {
+		t.Fatalf("ambiguous: %d %s %+v", resp.StatusCode, rules(ev), ev.Request.MCP)
+	}
+}
+
+// A request the endpoint refuses on its headers alone (no token here) is
+// answered before its body is read: an attacker can't make tempeh buffer
+// max_body per request without a token.
+func TestMCPRefusesBeforeReadingTheBody(t *testing.T) {
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp}`)
+	conn, err := net.Dial("tcp", strings.TrimPrefix(h.front.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// A megabyte announced, a few bytes sent, and then nothing.
+	fmt.Fprint(conn, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: python-httpx/0.28.1\r\n"+
+		"Content-Type: application/json\r\nContent-Length: 1000000\r\n\r\n"+`{"jsonrpc":"2.0",`)
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no answer before the body ended: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("got %d", resp.StatusCode)
+	}
+	ev := h.srv.Events.Recent(1, nil)[0]
+	if ev.Request.Body.Type != "" || !strings.Contains(rules(ev), "mcp.auth") {
+		t.Fatalf("body was read, or wrong refusal: %+v %s", ev.Request.Body, rules(ev))
+	}
+}
+
+// Messages being read share one memory budget: with it used up (here by
+// pretending), a message gets 503 instead of more memory, token or not.
+func TestMCPBufferBudget(t *testing.T) {
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp}`)
+	h.srv.mcpBuffered.Store(mcpBufferBudget)
+	resp, ev := h.mcp("/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`, sdk)
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" ||
+		!strings.Contains(rules(ev), "mcp.busy") || ev.Request.Body.Type != "" || h.hits.Load() != 0 {
+		t.Fatalf("over budget: %d %s %+v", resp.StatusCode, rules(ev), ev.Request.Body)
+	}
+	h.srv.mcpBuffered.Store(0)
+	if resp, _ := h.mcp("/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`, sdk); resp.StatusCode != http.StatusOK {
+		t.Fatalf("within budget: %d", resp.StatusCode)
+	}
+	if got := h.srv.mcpBuffered.Load(); got != 0 {
+		t.Fatalf("budget not given back: %d", got)
+	}
+}
+
+// The rate counts per session only for sessions the server started: a
+// client inventing a new Mcp-Session-Id for every message is counted by
+// its address instead.
+func TestMCPRateInventedSessions(t *testing.T) {
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp, rate: 2}`)
+	hdr := func(session string) map[string]string {
+		m := map[string]string{}
+		for k, v := range sdk {
+			m[k] = v
+		}
+		m["Mcp-Session-Id"] = session
+		return m
+	}
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	// initialize: no session yet; the server answers with srv-session-1.
+	if resp, _ := h.mcp("/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`, sdk, "Mcp-Session-Id"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("initialize: %d", resp.StatusCode)
+	}
+	h.mcp("/mcp", call, hdr("made-up-1")) // the address's 2nd message
+	if resp, ev := h.mcp("/mcp", call, hdr("made-up-2")); resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("invented sessions not counted together: %d %s", resp.StatusCode, rules(ev))
+	}
+	// The real session has its own count.
+	if resp, ev := h.mcp("/mcp", call, hdr("srv-session-1")); resp.StatusCode != http.StatusOK || ev.Request.MCP.Rate1m != 1 {
+		t.Fatalf("server's session: %d %+v", resp.StatusCode, ev.Request.MCP)
 	}
 }

@@ -984,8 +984,8 @@ operator documents, and sets `client.bot_verified` and `client.verified_by`:
   `bots.web_bot_auth.agents` and of no one else: the agent a request names is
   attacker input, and fetching it would let anyone make tempeh send
   requests. Signatures must be current (`created`, `expires`, at most
-  `max_age` apart), must cover the host and the agent, and a nonce is accepted
-  once.
+  `max_age` apart, 1 hour by default), must cover the host (`@authority` or
+  `@target-uri`) and the agent, and a nonce is accepted once per worker.
 
 `client.verifiable` says the claim could have been checked. A verifiable claim
 that fails is someone borrowing the name. `client.operator` names the company,
@@ -1094,14 +1094,25 @@ On an endpoint (the path and everything below it):
   MCP servers must check it against DNS rebinding, and tempeh does it for
   them.
 - **The protocol.** Messages are POSTed JSON-RPC 2.0 (`application/json`),
-  read whole up to `max_body` (1M) before the rules run, so every method in a
+  read whole up to `max_body` (256K) before the rules run, so every method in a
   batch is seen; streams are GETs that accept `text/event-stream`; DELETE ends
-  a session. `MCP-Protocol-Version` must look like a version.
+  a session. `MCP-Protocol-Version` must look like a version. What can be
+  checked on the headers (client, Origin, token, content type) is checked
+  before the body is read, and all messages being read share 64 MiB; beyond
+  that a message gets 503 and `Retry-After`.
+- **One meaning only.** A message whose keys a server could read
+  differently is refused: `"name"` next to `"NAME"`, a key twice, or a key
+  that only matches `method`, `params`, `name` or `uri` when folded (Go's
+  JSON decoder folds case, even `ſ` to `s`; JavaScript and Python don't).
+  Otherwise tempeh could check one tool while the server runs another.
 - **What may be called.** `methods` allows JSON-RPC methods; `tools.allow` and
   `tools.deny` filter `tools/call` by tool name (globs; deny wins).
 - **Who and how often.** `clients` restricts the endpoint to addresses;
-  `rate` caps messages per minute per session (per client before it has
-  one) with 429 and `Retry-After`.
+  `rate` caps messages per minute per session with 429 and `Retry-After`.
+  Only sessions the server started count as sessions; an `Mcp-Session-Id`
+  tempeh hasn't seen the server hand out counts towards the client's
+  address (its /64 for IPv6), so making up a new one per message doesn't
+  escape the limit.
 - **Refusals cost no reputation.** One AI platform's address carries many
   people's MCP clients; a refused call must not get the platform blocked for
   everyone.
@@ -1567,7 +1578,9 @@ dashboard:
 > [!WARNING]
 > The dashboard has **no login**, and it shows client addresses and request
 > paths. Serve it only through an authenticating proxy (Authentik,
-> oauth2-proxy, nginx basic auth) and never publish the port.
+> oauth2-proxy, nginx basic auth) and never publish the port. Set
+> `dashboard.hosts` to the name the proxy forwards: requests naming any
+> other host (a page using DNS rebinding to reach the port) get 421.
 
 What it serves:
 

@@ -33,6 +33,7 @@ admin:
 # through `tempeh ctl`. Read at startup.
 dashboard:
   listen: ""              # e.g. ":9100"; empty: disabled
+  hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding)
 
 # Several workers sharing /data, for updates without downtime (compose.yml
 # runs two). Give each its own name; they share bans, rule modes and
@@ -70,7 +71,7 @@ bots:
     # Common Crawl, Google, Bing, Apple, DuckDuckGo)
     #   - {url: https://openai.com/gptbot.json, bots: [GPTBot]}
   web_bot_auth:
-    max_age: 24h                   # longest signature lifetime accepted (a signature can be replayed until it expires)
+    max_age: 1h                    # longest signature lifetime accepted (a signature can be replayed until it expires)
     agents:                        # keys are fetched from these origins only
       "https://chatgpt.com": {name: ChatGPT agent, operator: openai, purpose: agent}
 
@@ -146,7 +147,7 @@ mcp:
   #   clients: []                  # only these addresses, e.g. [10.0.0.0/8] for an internal server
   #   methods: []                  # allowed JSON-RPC methods, e.g. [initialize, "notifications/*", "tools/*"]
   #   tools: {allow: [], deny: ["delete_*"]}
-  #   max_body: 1M                 # one message, read whole before the rules run
+  #   max_body: 256K               # one message, read whole before the rules run; all messages being read share 64 MiB
   #   rate: 120                    # messages per minute per session; more get 429
 
 tarpit:

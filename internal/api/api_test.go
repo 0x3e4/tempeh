@@ -503,3 +503,25 @@ func TestHostFilter(t *testing.T) {
 		}
 	}
 }
+
+// With dashboard.hosts, a request naming another host (DNS rebinding: a
+// page on attacker.example whose name now points at the dashboard) is
+// refused.
+func TestDashboardHosts(t *testing.T) {
+	e := setup(t)
+	e.a.Config().Dashboard.Hosts = []string{"tempeh.example.com"}
+	srv := httptest.NewServer(e.a.DashboardHandler())
+	defer srv.Close()
+	for host, want := range map[string]int{"tempeh.example.com": 200, "TEMPEH.example.com:443": 200, "attacker.example": 421} {
+		req, _ := http.NewRequest("GET", srv.URL+"/api/status", nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s: %d, want %d", host, resp.StatusCode, want)
+		}
+	}
+}
