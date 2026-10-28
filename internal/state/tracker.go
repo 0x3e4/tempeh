@@ -22,6 +22,7 @@ type counts struct {
 	requests uint32
 	errors   uint32
 	notFound uint32
+	cost     uint32 // what the requests cost the upstream (package cost)
 	paths    [4]uint64
 }
 
@@ -53,6 +54,7 @@ type Stats struct {
 	Errors1m        int
 	NotFound1m      int
 	DistinctPaths1m int
+	Cost1m          int
 	Penalty         float64
 }
 
@@ -99,9 +101,9 @@ func rotate(c *client, minute int64) {
 	c.minute = minute
 }
 
-// ObserveRequest records a request and returns the client's stats
-// including it.
-func (t *Tracker) ObserveRequest(addr netip.Addr, path string) Stats {
+// ObserveRequest records a request and what it is expected to cost, and
+// returns the client's stats including it.
+func (t *Tracker) ObserveRequest(addr netip.Addr, path string, cost int) Stats {
 	k := Key(addr)
 	now := t.now()
 	s := t.shard(k)
@@ -114,6 +116,7 @@ func (t *Tracker) ObserveRequest(addr netip.Addr, path string) Stats {
 	}
 	rotate(&c, now.Unix()/60)
 	c.cur.requests++
+	c.cur.cost += uint32(max(cost, 0))
 	h := maphash.String(t.seed, path) & 0xff
 	c.cur.paths[h>>6] |= 1 << (h & 63)
 	c.lastSeen = now.UnixNano()
@@ -121,9 +124,10 @@ func (t *Tracker) ObserveRequest(addr netip.Addr, path string) Stats {
 	return t.stats(&c, now)
 }
 
-// ObserveResponse records the response status and adds penalty points to
-// the client's reputation. It returns the client's penalty afterwards.
-func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64) float64 {
+// ObserveResponse records the response status, adds penalty points to the
+// client's reputation, and adds extraCost when the request cost more than
+// expected. It returns the client's penalty afterwards.
+func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64, extraCost int) float64 {
 	k := Key(addr)
 	now := t.now()
 	s := t.shard(k)
@@ -141,6 +145,7 @@ func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64) 
 	if status == 404 {
 		c.cur.notFound++
 	}
+	c.cur.cost += uint32(max(extraCost, 0))
 	if penalty > 0 {
 		c.penalty = t.decayed(&c, now) + penalty
 		c.penaltyAt = now.UnixNano()
@@ -215,6 +220,7 @@ func (t *Tracker) stats(c *client, now time.Time) Stats {
 		Errors1m:        est(c.cur.errors, c.prev.errors),
 		NotFound1m:      est(c.cur.notFound, c.prev.notFound),
 		DistinctPaths1m: linearCount(union),
+		Cost1m:          est(c.cur.cost, c.prev.cost),
 		Penalty:         math.Round(t.decayed(c, now)*10) / 10,
 	}
 }

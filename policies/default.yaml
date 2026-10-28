@@ -146,6 +146,28 @@ rules:
     action: challenge
     mode: shadow
 
+  - id: expensive-client
+    title: A client costs the upstream more than 600 typical requests a minute
+    # Cost 1 is a typical request of the host; costs.routes and the learned
+    # response times make expensive pages count more (README "Costs"). The
+    # second condition leaves fast cheap requests to the rate rules.
+    when: >
+      client.cost_1m > 600 && client.cost_1m > 2 * client.rate_1m
+      && !client.bot_verified && !mcp.endpoint
+    action: tarpit
+    mode: shadow
+
+  - id: expensive-swarm
+    title: A swarm crawls expensive pages without cookies or referers
+    # Like residential-swarm, for smaller swarms that make up in cost what
+    # they lack in addresses.
+    when: >
+      swarm.cost_1m > 3000 && swarm.cost_1m > 2 * swarm.rate_1m && swarm.ips_1m >= 20
+      && swarm.spread > 0.5 && swarm.cookieless > 0.9 && swarm.refererless > 0.8
+      && !client.bot_verified && !mcp.endpoint
+    action: challenge
+    mode: shadow
+
   - id: content-discovery
     title: Many distinct paths and many 404s (directory brute-forcing)
     when: client.not_found_1m >= 15 && client.distinct_paths_1m >= 20

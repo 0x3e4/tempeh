@@ -21,6 +21,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/classify"
+	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -250,6 +251,18 @@ type Config struct {
 		MaxTracked int  `yaml:"max_tracked"` // about 1 KB each
 	} `yaml:"swarms"`
 
+	// Costs estimates what each request costs the upstream, in typical
+	// requests of its host (README "Costs"), and sets req.cost,
+	// client.cost_1m and swarm.cost_1m: a fixed cost for the routes listed,
+	// otherwise learned from the upstream's response times. Default and
+	// routes apply on reload; learn and max_routes are read at startup.
+	Costs struct {
+		Default   int          `yaml:"default"`
+		Routes    []cost.Route `yaml:"routes"`
+		Learn     bool         `yaml:"learn"`
+		MaxRoutes int          `yaml:"max_routes"`
+	} `yaml:"costs"`
+
 	// MCP lists Model Context Protocol servers behind tempeh. Their clients
 	// are programs, so browser checks and challenges don't apply there;
 	// MCP's own checks do. Applied on reload.
@@ -350,6 +363,9 @@ func Default() *Config {
 	c.Robots.MaxHosts = 1000
 	c.Swarms.Enabled = true
 	c.Swarms.MaxTracked = 10_000
+	c.Costs.Default = 1
+	c.Costs.Learn = true
+	c.Costs.MaxRoutes = 5000
 	c.Bots.Ranges.Sources = append([]verify.Source(nil), verify.DefaultSources...)
 	c.Bots.Ranges.Refresh = 12 * time.Hour
 	c.Bots.WebBotAuth.MaxAge = time.Hour
@@ -467,6 +483,12 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Swarms.MaxTracked < 100 {
 		return nil, errors.New("swarms.max_tracked must be at least 100")
+	}
+	if _, err := cost.NewTable(c.Costs.Default, c.Costs.Routes); err != nil {
+		return nil, err
+	}
+	if c.Costs.MaxRoutes < 100 {
+		return nil, errors.New("costs.max_routes must be at least 100")
 	}
 	if c.Bots.Ranges.Refresh < time.Hour {
 		return nil, errors.New("bots.ranges.refresh must be at least 1h")

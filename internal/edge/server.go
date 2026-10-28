@@ -23,6 +23,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/fingerprint"
@@ -73,6 +74,9 @@ type Server struct {
 	// Swarms counts requests by fingerprint and host (nil: swarms.enabled
 	// is off).
 	Swarms *swarm.Tracker
+	// Costs learns what routes cost the upstream (nil: costs.learn is
+	// off).
+	Costs *cost.Learner
 	// Identity verifies bots and agents (with verify_crawlers); run.go
 	// keeps its address lists and keys current.
 	Identity *verify.Identity
@@ -124,6 +128,9 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	s.operators = state.NewRates(10_000)
 	s.mcpRates = state.NewRates(100_000)
 	s.mcpSessions = newSessions(100_000)
+	if cfg.Costs.Learn {
+		s.Costs = cost.NewLearner(1000, cfg.Costs.MaxRoutes)
+	}
 	if cfg.Swarms.Enabled {
 		s.Swarms = swarm.NewTracker(cfg.Swarms.MaxTracked)
 	}
@@ -208,6 +215,11 @@ type reqCtx struct {
 	mcp         *mcp.Endpoint
 	mcpRefused  *mcp.Violation // answered with the violation's status
 	mcpReserved int64          // bytes of mcpBufferBudget this message holds
+	fixedCost   bool           // req.Cost comes from costs.routes
+	// upstreamStart is when the request went upstream; ttfb how long the
+	// upstream took to send the response headers.
+	upstreamStart time.Time
+	ttfb          time.Duration
 }
 
 // ServeHTTP is called by net/http for every request, each on its own
@@ -233,9 +245,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer s.inflight.release(client)
 	}
 
-	st := s.Tracker.ObserveRequest(client, req.Path)
+	s.priceRequest(req, rc)
+	st := s.Tracker.ObserveRequest(client, req.Path, req.Cost)
 	req.Client.Rate1m, req.Client.Errors1m, req.Client.NotFound1m = st.Rate1m, st.Errors1m, st.NotFound1m
-	req.Client.DistinctPaths1m, req.Client.Penalty = st.DistinctPaths1m, st.Penalty
+	req.Client.DistinctPaths1m, req.Client.Cost1m, req.Client.Penalty = st.DistinctPaths1m, st.Cost1m, st.Penalty
 	classify.Apply(req, s.verifier)
 	if c := &req.Client; c.BotVerified && c.Operator != "" {
 		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
@@ -341,7 +354,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// many people's MCP clients.
 		penalty = s.cfg.State.BlockPenalty
 	}
-	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty)
+	extra := 0
+	if proxied {
+		extra = s.spend(req, rc)
+	}
+	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty, extra)
 	s.escalate(client, rc.trustedPeer, reputation, req, d)
 
 	if rc.body != nil {
@@ -501,6 +518,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 			r.Header.Del("Cookie")
 		}
 	}
+	rc.upstreamStart = time.Now()
 	s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
 }
 

@@ -460,7 +460,12 @@
       const s = r.swarm;
       facts.push(["swarm", el("span", {}, el("button", { type: "button", class: "link", title: "Show this swarm's decisions", onclick: () => filterBy("q", s.id) }, s.id),
         ", " + fmt(s.rate_1m) + " requests from " + fmt(s.ips_1m) + " clients in the last minute; spread " + share(s.spread) +
-        ", " + share(s.cookieless) + " without cookie, " + share(s.refererless) + " without referer")]);
+        ", " + share(s.cookieless) + " without cookie, " + share(s.refererless) + " without referer" +
+        (s.cost_1m ? ", cost " + fmt(s.cost_1m) : ""))]);
+    }
+    if (r.cost) {
+      facts.push(["cost", clean(r.cost + " expected" + (r.cost_spent ? ", " + r.cost_spent + " spent" : "") +
+        (r.route ? " (route " + r.route + ")" : "") + "; " + fmt(c.cost_1m) + " for this client in the last minute")]);
     }
     facts.push(["behaviour", c.rate_1m + " requests, " + c.not_found_1m + " not found, " + c.errors_1m + " errors, " +
       c.distinct_paths_1m + " paths in the last minute; penalty " + (c.penalty || 0).toFixed(1)]);
@@ -664,6 +669,35 @@
         el("td", { class: "num opt" }, share(s.cookieless)),
         el("td", { class: "num opt" }, share(s.refererless)),
         el("td", { class: "num opt" }, share(s.cleared))))))));
+  }
+
+  // What the worker serving this page learned about its upstream: the routes
+  // that take it longest compared with the host's typical request.
+  const ms = (v) => (v < 10 ? v.toFixed(1) : Math.round(v)) + " ms";
+  function renderRoutes(rep) {
+    $("routes-meta").textContent = "learned on " + (rep.node ? "worker " + clean(rep.node) : "this worker") + ", cost 1 is a typical request";
+    const learned = rep.routes || [];
+    const rows = learned.filter((r) => r.cost >= 2);
+    if (!rows.length) {
+      empty($("routes"), learned.length ? "No route costs twice a typical request or more." : "Nothing learned yet.",
+        "A host needs 50 answers and a route 20 before tempeh says what they cost. costs.routes in tempeh.yaml sets fixed costs.");
+      return;
+    }
+    full($("routes"), el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "route"),
+        state.host ? null : el("th", { scope: "col", class: "opt" }, "host"),
+        el("th", { scope: "col", class: "num" }, "cost"),
+        el("th", { scope: "col", class: "num" }, "typical"),
+        el("th", { scope: "col", class: "num opt" }, "host typical"),
+        el("th", { scope: "col", class: "num opt" }, "answers"))),
+      el("tbody", {}, rows.map((r) => el("tr", {},
+        el("td", {}, el("button", { type: "button", class: "link clip", title: "Show this route's decisions", onclick: () => filterBy("q", r.route) }, clean(r.route))),
+        state.host ? null : el("td", { class: "opt" }, el("span", { class: "clip" }, clean(r.host))),
+        el("td", { class: "num" }, fmt(r.cost)),
+        el("td", { class: "num nowrap" }, ms(r.ms)),
+        el("td", { class: "num nowrap opt" }, ms(r.host_ms)),
+        el("td", { class: "num opt" }, fmt(r.requests))))))));
   }
 
   // ---- bans and status -------------------------------------------------------
@@ -920,13 +954,14 @@
   async function refresh() {
     clearTimeout(state.timer);
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
       api("api/bans"),
       state.host ? api(statsPath) : null, // for the host picker
       api("api/swarms?top=50" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
+      api("api/costs?top=15" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
     ]);
     const all = state.host ? overall : stats;
     if (all.status === "fulfilled" && all.value) renderHosts(all.value);
@@ -946,6 +981,14 @@
       empty($("swarms"), "Swarms are off.", "swarms.enabled in tempeh.yaml groups clients that look alike.");
     } else {
       failed($("swarms"), "api/swarms", swarms.reason);
+    }
+    if (costs.status === "fulfilled") {
+      renderRoutes(costs.value);
+    } else if (/off/.test(costs.reason.message)) {
+      $("routes-meta").textContent = "";
+      empty($("routes"), "Cost learning is off.", "costs.learn in tempeh.yaml measures what each route costs the upstream.");
+    } else {
+      failed($("routes"), "api/costs", costs.reason);
     }
     if (bans.status === "fulfilled") {
       state.bans = bans.value || [];
@@ -986,6 +1029,7 @@
     skeleton($("why"), 6);
     skeleton($("tops"), 6);
     skeleton($("swarms"), 3);
+    skeleton($("routes"), 3);
     skeleton($("bans"), 2);
   }
 

@@ -140,6 +140,21 @@ swarms:
   enabled: true
   max_tracked: 10000      # about 1 KB each; idle and smallest swarms go first
 
+# What each request costs the upstream, in typical requests of its host
+# (README "Costs"): fixed for the routes listed, otherwise learned from how
+# long the upstream takes to answer. Sets req.cost, client.cost_1m and
+# swarm.cost_1m. Default and routes apply on reload.
+costs:
+  default: 1              # a request nothing is known about yet
+  routes: []
+  # - path: /search                # * is one segment, a final ** any number
+  #   cost: 10
+  # - host: git.example.com        # optional; *.example.com for subdomains
+  #   path: /*/*/blame/**
+  #   cost: 25
+  learn: true
+  max_routes: 5000        # learned routes kept; idle ones go after an hour
+
 # MCP servers behind tempeh (Streamable HTTP). Their clients are programs:
 # on these endpoints, and on the OAuth metadata of their host, challenges
 # and the default browser rules don't apply; MCP's own checks do. Applied

@@ -18,7 +18,7 @@ func TestTrackerCounts(t *testing.T) {
 
 	var s Stats
 	for i := 0; i < 50; i++ {
-		s = tr.ObserveRequest(ip, fmt.Sprintf("/p%d", i))
+		s = tr.ObserveRequest(ip, fmt.Sprintf("/p%d", i), 1)
 	}
 	if s.Rate1m != 50 {
 		t.Errorf("rate = %d", s.Rate1m)
@@ -26,7 +26,7 @@ func TestTrackerCounts(t *testing.T) {
 	if s.DistinctPaths1m < 40 || s.DistinctPaths1m > 60 {
 		t.Errorf("distinct paths estimate = %d, want ~50", s.DistinctPaths1m)
 	}
-	tr.ObserveResponse(ip, 404, 40)
+	tr.ObserveResponse(ip, 404, 40, 0)
 	s, _ = tr.Lookup(ip)
 	if s.NotFound1m != 1 || s.Errors1m != 1 || s.Penalty != 40 {
 		t.Errorf("after 404: %+v", s)
@@ -44,8 +44,8 @@ func TestTrackerCounts(t *testing.T) {
 
 func TestTrackerIPv6Prefix(t *testing.T) {
 	tr := NewTracker(1000, time.Minute)
-	tr.ObserveRequest(netip.MustParseAddr("2001:db8::1"), "/")
-	s := tr.ObserveRequest(netip.MustParseAddr("2001:db8::ffff"), "/")
+	tr.ObserveRequest(netip.MustParseAddr("2001:db8::1"), "/", 1)
+	s := tr.ObserveRequest(netip.MustParseAddr("2001:db8::ffff"), "/", 1)
 	if s.Rate1m != 2 {
 		t.Errorf("same /64 should share counters, rate = %d", s.Rate1m)
 	}
@@ -54,7 +54,7 @@ func TestTrackerIPv6Prefix(t *testing.T) {
 func TestTrackerBounded(t *testing.T) {
 	tr := NewTracker(numShards*10, time.Minute)
 	for i := 0; i < 100_000; i++ {
-		tr.ObserveRequest(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), "/")
+		tr.ObserveRequest(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), "/", 1)
 	}
 	if n := tr.Len(); n > numShards*10 {
 		t.Fatalf("tracker grew to %d clients", n)

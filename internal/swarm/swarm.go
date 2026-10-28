@@ -48,6 +48,7 @@ type Sample struct {
 	Cookie  bool   // sent a Cookie header
 	Referer bool   // sent a Referer header
 	Cleared bool   // carried a valid challenge clearance
+	Cost    int    // what it is expected to cost the upstream (package cost)
 
 	// Shown to people, from the request that created the entry.
 	Family, JA4, UA string
@@ -62,6 +63,7 @@ type Stats struct {
 	Cookieless  float64 `json:"cookieless"`
 	Refererless float64 `json:"refererless"`
 	Cleared     float64 `json:"cleared"`
+	Cost1m      int     `json:"cost_1m"`
 }
 
 // PerIP is the average number of requests per client.
@@ -99,8 +101,8 @@ const numShards = 16
 type key struct{ host, id string }
 
 type bucket struct {
-	requests, cookies, referers, cleared uint32
-	ips, uris                            hll
+	requests, cookies, referers, cleared, cost uint32
+	ips, uris                                  hll
 }
 
 type entry struct {
@@ -163,6 +165,7 @@ func (t *Tracker) Observe(host, id string, s Sample) Stats {
 	if s.Cleared {
 		b.cleared++
 	}
+	b.cost += uint32(max(s.Cost, 0))
 	a := s.Client.Unmap()
 	if a.Is6() {
 		p, _ := a.Prefix(64)
@@ -172,6 +175,22 @@ func (t *Tracker) Observe(host, id string, s Sample) Stats {
 	b.ips.add(maphash.Bytes(t.seed, ab[:]))
 	b.uris.add(maphash.String(t.seed, s.URI))
 	return e.stats(now)
+}
+
+// AddCost adds what a request of swarm id on host cost beyond what was
+// expected when it was observed.
+func (t *Tracker) AddCost(host, id string, n int) {
+	if n <= 0 {
+		return
+	}
+	minute := t.now().Unix() / 60
+	sh := &t.shards[maphash.String(t.seed, id)%numShards]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if e := sh.m[key{host, id}]; e != nil {
+		rotate(e, minute)
+		e.cur.cost += uint32(n)
+	}
 }
 
 // evict makes room for a new entry: idle swarms go first, otherwise the
@@ -241,6 +260,7 @@ func (e *entry) stats(now time.Time) Stats {
 		Cookieless:  1 - share(sum(e.cur.cookies, e.prev.cookies)),
 		Refererless: 1 - share(sum(e.cur.referers, e.prev.referers)),
 		Cleared:     share(sum(e.cur.cleared, e.prev.cleared)),
+		Cost1m:      int(math.Round(sum(e.cur.cost, e.prev.cost))),
 	}
 }
 

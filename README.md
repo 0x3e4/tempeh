@@ -42,6 +42,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [MCP servers](#mcp-servers)
 - [Challenges](#challenges)
 - [Swarms](#swarms)
+- [Costs](#costs)
 - [Countries (GeoIP)](#countries-geoip)
 - [Kernel blocking](#kernel-blocking)
 - [Alerts (Apprise)](#alerts-apprise)
@@ -705,11 +706,11 @@ rules:
 
 | Variable | Fields |
 |---|---|
-| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)) |
-| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
+| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `route`, `cost` (see [Costs](#costs)) |
+| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `penalty` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count` |
 | `resp` | `status` (response phase only, otherwise 0) |
-| `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared` (see [Swarms](#swarms)) |
+| `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared`, `cost_1m` (see [Swarms](#swarms)) |
 | `mcp` | `endpoint`, `name`, `kind`, `method`, `methods`, `tools`, `resources`, `prompts`, `batch`, `valid`, `session`, `protocol_version`, `rate_1m` (see [MCP servers](#mcp-servers)) |
 | `body` | `type` (`form`, `multipart`, `json`, `xml`, `text`, `other`; `""` without a body), `length` (-1 without Content-Length), `fields` (form field names, JSON keys or XML elements, the first 32), `field_count`, `files`, `depth`, `part_headers`, `complete`. Rules see the first `limits.buffer_body` bytes (64 KiB); see [Request bodies](#request-bodies) |
 
@@ -1277,6 +1278,87 @@ swarms:
 
 ---
 
+## Costs
+
+Two hundred requests a minute to a static page cost an upstream nothing;
+two hundred blame views on a forge, searches through every filter
+combination or report exports can take it down. tempeh puts a price on each
+request, in **typical requests of its host**: 1 is what the host usually
+takes, 20 a request that kept the upstream twenty times as long.
+
+- **Fixed costs** for the routes you know are expensive, in `costs.routes`.
+  The first match wins. In the path, `*` stands for one segment (or part of
+  one, as in `*.php`) and a final `**` for any number of them.
+- **Learned costs** for everything else. tempeh measures how long the
+  upstream takes to send the response headers and compares that with the
+  host's typical time: the median of the per-minute medians over the last
+  hour. A crawl of expensive pages can't make itself typical unless it is
+  most of the traffic for half an hour; a host that stays slow for good
+  becomes typical within the hour. The comparison is relative, so a slow
+  forge and a fast static site use the same scale. Learned costs are capped
+  at 50; 5xx answers teach nothing. Right after a start, until the first
+  minute is complete, the current minute's median stands in: a flood that
+  is already running then counts as typical for a while.
+- **Routes** are the path with its ids collapsed: numbers, commit hashes,
+  UUIDs and tokens become `:id`, so `/alice/shop/blame/74b95be/go.mod` is
+  the route `/alice/shop/blame/:id/go.mod`. Once a route has 20 answers (and
+  its host 50), its learned cost is known before the request goes upstream.
+
+```yaml
+costs:
+  default: 1            # a request nothing is known about yet
+  routes:
+    - path: /search
+      cost: 10
+    - host: git.example.com
+      path: /*/*/blame/**
+      cost: 25
+  learn: true
+  max_routes: 5000      # learned routes kept; idle ones go after an hour
+```
+
+What the rules see:
+
+| Field | Meaning |
+|---|---|
+| `req.route` | the request's route |
+| `req.cost` | what it is expected to cost: fixed, else learned for its route, else `costs.default` |
+| `client.cost_1m` | what the client's requests cost in the last minute |
+| `swarm.cost_1m` | the same for its [swarm](#swarms) |
+
+A request counts its expected cost when it arrives, forwarded or not, and
+whatever it cost beyond that once the upstream has answered. The default
+rules, both in shadow mode:
+
+```yaml
+  - id: expensive-client          # tarpit
+    when: >
+      client.cost_1m > 600 && client.cost_1m > 2 * client.rate_1m
+      && !client.bot_verified && !mcp.endpoint
+
+  - id: expensive-swarm           # challenge
+    when: >
+      swarm.cost_1m > 3000 && swarm.cost_1m > 2 * swarm.rate_1m && swarm.ips_1m >= 20
+      && swarm.spread > 0.5 && swarm.cookieless > 0.9 && swarm.refererless > 0.8
+      && !client.bot_verified && !mcp.endpoint
+```
+
+The `2 * rate_1m` condition leaves many cheap requests to the rate rules:
+these two are about clients whose requests are expensive.
+
+- **Watching it.** The dashboard's *Expensive routes* table lists the
+  learned routes that take longest compared with their host, with the
+  typical times; a click shows a route's decisions. The trace and `tempeh
+  ctl why` show what a request was expected to cost and what it spent.
+  `GET /v1/costs` returns the same list.
+- **Several workers** learn on their own and come to the same costs; budgets
+  count per worker, like [swarms](#swarms).
+- **Bounded.** At most 1,000 hosts and `costs.max_routes` routes are learned;
+  made-up paths fill the table only until it is full, and routes nobody asked
+  for in an hour make room.
+
+---
+
 ## Countries (GeoIP)
 
 tempeh can tag every request with the client's country, as an ISO 3166-1
@@ -1625,7 +1707,7 @@ requests are low by that factor.
 **With several workers** every worker's dashboard shows all decisions, and
 the trace names the worker that made one. The footer lists the workers and
 whether they are running; the tracked clients there are this worker's, and
-so is the *Swarms* table.
+so are the *Swarms* and *Expensive routes* tables.
 
 **Test a rule** evaluates a Sigma or CEL rule without loading it:
 
@@ -1758,6 +1840,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them |
+| `GET /v1/costs?host=&top=` | read | the most expensive routes this worker learned |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans |
 | `GET /v1/blocklist?since=&wait=30s` | read | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | admin | unblock an escalated client and reset its reputation |

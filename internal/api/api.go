@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
@@ -93,6 +94,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events/{id}", read(a.getEvent))
 	mux.HandleFunc("GET /v1/clients/{ip}", read(a.client))
 	mux.HandleFunc("GET /v1/swarms", read(a.swarms))
+	mux.HandleFunc("GET /v1/costs", read(a.costs))
 	mux.HandleFunc("GET /v1/blocklist", read(a.getBlocklist))
 	mux.HandleFunc("DELETE /v1/blocklist", write(a.removeBlock))
 	return mux
@@ -373,12 +375,12 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 
 // contains reports whether the lowercase text occurs in what a person
 // would search a decision for: client, host, path and query, user agent,
-// bot or agent and its operator, swarm id, MCP endpoint, tools and methods, reason,
+// bot or agent and its operator, swarm id, route, MCP endpoint, tools and methods, reason,
 // and the ids and titles of matched rules.
 func contains(e *events.Event, text string) bool {
 	r := &e.Request
 	for _, s := range []string{r.ClientIP, r.Host, r.Path, r.Query, r.Headers["user-agent"], e.Decision.Reason, r.Client.Country,
-		r.Client.Bot, r.Client.Operator, r.Client.SignatureAgent, r.Swarm.ID, r.MCP.Endpoint, strings.Join(r.MCP.Tools, " "),
+		r.Client.Bot, r.Client.Operator, r.Client.SignatureAgent, r.Swarm.ID, r.Route, r.MCP.Endpoint, strings.Join(r.MCP.Tools, " "),
 		strings.Join(r.MCP.Methods, " ")} {
 		if strings.Contains(strings.ToLower(s), text) {
 			return true
@@ -452,6 +454,29 @@ func (a *API) swarms(w http.ResponseWriter, r *http.Request) {
 		Swarms: a.Edge.Swarms.Top(stats.Host(r.URL.Query().Get("host")), top)}
 	if out.Swarms == nil {
 		out.Swarms = []swarm.Summary{}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// Costs is the answer of /v1/costs: the most expensive routes this worker
+// learned, compared with their host's typical request.
+type Costs struct {
+	Node   string           `json:"node,omitempty"`
+	Routes []cost.RouteCost `json:"routes"`
+}
+
+func (a *API) costs(w http.ResponseWriter, r *http.Request) {
+	if a.Edge.Costs == nil {
+		writeErr(w, http.StatusNotFound, "cost learning is off")
+		return
+	}
+	top, _ := strconv.Atoi(r.URL.Query().Get("top"))
+	if top <= 0 || top > 200 {
+		top = 20
+	}
+	out := Costs{Node: a.Edge.Events.Nodes()[0].Name, Routes: a.Edge.Costs.Top(stats.Host(r.URL.Query().Get("host")), top)}
+	if out.Routes == nil {
+		out.Routes = []cost.RouteCost{}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

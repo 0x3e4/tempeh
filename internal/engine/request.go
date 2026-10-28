@@ -33,6 +33,13 @@ type Request struct {
 	// bot the client claims to be: "allow", "disallow", or "" (not a bot,
 	// or not known yet).
 	Robots string `json:"robots,omitempty"`
+	// Route is the path with its ids collapsed ("/repo/:id/blame"), and
+	// Cost what the request is expected to cost the upstream, in typical
+	// requests of the host (package cost). CostSpent is what it did cost,
+	// once the upstream answered; the rules don't see it.
+	Route     string `json:"route,omitempty"`
+	Cost      int    `json:"cost,omitempty"`
+	CostSpent int    `json:"cost_spent,omitempty"`
 
 	// Status is the upstream response status. It is 0 while the request
 	// phase is evaluated and set before the response phase.
@@ -133,6 +140,7 @@ type SwarmInfo struct {
 	Cookieless  float64 `json:"cookieless,omitempty"`
 	Refererless float64 `json:"refererless,omitempty"`
 	Cleared     float64 `json:"cleared,omitempty"` // carried a challenge clearance
+	Cost1m      int     `json:"cost_1m,omitempty"`
 }
 
 // BodyInfo describes the request body. Rules see what tempeh read before
@@ -223,6 +231,7 @@ type ClientInfo struct {
 	Errors1m        int     `json:"errors_1m"`
 	NotFound1m      int     `json:"not_found_1m"`
 	DistinctPaths1m int     `json:"distinct_paths_1m"`
+	Cost1m          int     `json:"cost_1m,omitempty"`
 	Penalty         float64 `json:"penalty"`
 }
 
@@ -369,6 +378,8 @@ func (r *Request) activation() map[string]any {
 			"headers":         r.Headers,
 			"header_names":    names,
 			"robots":          r.Robots,
+			"route":           r.Route,
+			"cost":            r.Cost,
 		},
 		"tls": map[string]any{
 			"present":      r.TLS.Present,
@@ -399,6 +410,7 @@ func (r *Request) activation() map[string]any {
 			"errors_1m":         r.Client.Errors1m,
 			"not_found_1m":      r.Client.NotFound1m,
 			"distinct_paths_1m": r.Client.DistinctPaths1m,
+			"cost_1m":           r.Client.Cost1m,
 			"penalty":           r.Client.Penalty,
 		},
 		"mcp": map[string]any{
@@ -426,6 +438,7 @@ func (r *Request) activation() map[string]any {
 			"cookieless":  r.Swarm.Cookieless,
 			"refererless": r.Swarm.Refererless,
 			"cleared":     r.Swarm.Cleared,
+			"cost_1m":     r.Swarm.Cost1m,
 		},
 		"body": map[string]any{
 			"type":         r.Body.Type,

@@ -1,0 +1,50 @@
+package edge
+
+import (
+	"github.com/0x3e4/tempeh/internal/cost"
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/stats"
+)
+
+// priceRequest sets req.Route and req.Cost, what the request is expected
+// to cost the upstream: its route's fixed cost, else what tempeh learned
+// about the route, else costs.default. Every request counts it towards its
+// client and swarm when it arrives, whether it is forwarded or not.
+func (s *Server) priceRequest(req *engine.Request, rc *reqCtx) {
+	p := engine.NormalizePath(req.Path)
+	host := stats.Host(req.Host)
+	req.Route = cost.Template(p)
+	t := s.limits.Load().costs
+	if c, ok := t.Fixed(host, p); ok {
+		req.Cost, rc.fixedCost = c, true
+		return
+	}
+	if s.Costs != nil {
+		if c, ok := s.Costs.Expected(host, req.Route); ok {
+			req.Cost = c
+			return
+		}
+	}
+	req.Cost = t.Default()
+}
+
+// spend learns from how long the upstream took to answer a forwarded
+// request, sets req.CostSpent, and returns how much more it cost than
+// expected, which is added to its client and swarm. A request that cost
+// less is not refunded: it was asked for at the expected price.
+func (s *Server) spend(req *engine.Request, rc *reqCtx) int {
+	req.CostSpent = req.Cost
+	if s.Costs == nil || rc.ttfb <= 0 || req.Status >= 500 {
+		return 0 // nothing measured, or the upstream failing: no measure of the work
+	}
+	measured := s.Costs.Observe(stats.Host(req.Host), req.Route, rc.ttfb)
+	if rc.fixedCost || measured == 0 {
+		return 0
+	}
+	req.CostSpent = measured
+	extra := measured - req.Cost
+	if extra > 0 && s.Swarms != nil && req.Swarm.ID != "" {
+		s.Swarms.AddCost(stats.Host(req.Host), req.Swarm.ID, extra)
+	}
+	return max(extra, 0)
+}

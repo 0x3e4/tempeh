@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/mcp"
 )
@@ -20,17 +22,23 @@ type hotLimits struct {
 	sessionCookies map[string]bool
 	challenge      challengeOpts
 	mcp            []mcp.Endpoint
+	costs          *cost.Table
 }
 
-// SetLimits applies the body and response limits and the challenge
-// settings of a (reloaded) configuration.
+// SetLimits applies the body and response limits, the challenge settings
+// and the fixed costs of a (reloaded) configuration.
 func (s *Server) SetLimits(cfg *config.Config) {
 	cookies := make(map[string]bool, len(cfg.Limits.SessionCookies))
 	for _, c := range cfg.Limits.SessionCookies {
 		cookies[c] = true
 	}
+	costs, err := cost.NewTable(cfg.Costs.Default, cfg.Costs.Routes)
+	if err != nil { // config.Load checked it; a hand-made config may not have
+		costs, _ = cost.NewTable(1, nil)
+	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
-		challenge: challengeOpts{difficulty: cfg.Challenge.Difficulty, ttl: cfg.Challenge.TTL}, mcp: cfg.MCP.Endpoints})
+		challenge: challengeOpts{difficulty: cfg.Challenge.Difficulty, ttl: cfg.Challenge.TTL}, mcp: cfg.MCP.Endpoints,
+		costs: costs})
 }
 
 // readBody reads the first limits.buffer_body bytes of the body before the
@@ -146,6 +154,9 @@ var errWithheld = errors.New("response withheld")
 // an alternative service it announces (HTTP/3 on UDP, say) would take
 // clients past tempeh.
 func (s *Server) checkResponse(resp *http.Response) error {
+	if rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx); rc != nil && !rc.upstreamStart.IsZero() {
+		rc.ttfb = time.Since(rc.upstreamStart)
+	}
 	resp.Header.Del("Alt-Svc")
 	s.noteMCPSession(resp)
 	cookies := s.limits.Load().sessionCookies

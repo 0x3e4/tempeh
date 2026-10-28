@@ -45,6 +45,9 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 			return // tempeh's own fetch: not a request that went through
 		}
 		h.hits.Add(1)
+		if strings.HasPrefix(r.URL.Path, "/heavy") {
+			time.Sleep(30 * time.Millisecond) // a page that makes the upstream work
+		}
 		if strings.HasPrefix(r.URL.Path, "/slow") {
 			<-h.hold
 			return // concurrent: don't touch lastHdr/lastBody
