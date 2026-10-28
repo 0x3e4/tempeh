@@ -1,6 +1,6 @@
-<p align="center"><img width="120" src="./docs/logo.svg" alt="tempeh logo" /></p>
+<p align="center"><img width="120" src="./docs/logo.svg" alt="Tempeh logo" /></p>
 
-# tempeh
+# Tempeh
 
 > A self-hosted request firewall that knows who it is talking to. tempeh sits in front of your reverse proxy, recognises clients by their TLS fingerprint, behaviour and reputation, scores every request with CEL policies and Sigma rules, and drops repeat offenders in the Linux kernel.
 
@@ -21,7 +21,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 ---
 
 <p align="center">
-  <img src="./docs/grafana-dashboard.png" alt="tempeh overview dashboard in Grafana: decisions, client categories, top rules, clients, paths and JA4 fingerprints" width="100%" />
+  <img src="./docs/dashboard.png" alt="Tempeh's built-in dashboard: requests, blocks and tarpits of the last six hours over four hosts, traffic charts, the latest blocked requests and the trace of one of them" width="100%" />
 </p>
 
 ---
@@ -1269,6 +1269,10 @@ YAML it writes. It only previews: the drafts go through the same checks as
 the configuration, and nothing changes until the YAML is in `tempeh.yaml`
 and tempeh reloads.
 
+<p align="center">
+  <img src="./docs/dashboard-pages.png" alt="The page editor in the dashboard: fields for name, language, font, colors and texts, a preview of the challenge page, and the YAML it writes" width="100%" />
+</p>
+
 ---
 
 ## Swarms
@@ -1312,6 +1316,10 @@ through.
     action: challenge
     mode: shadow
 ```
+
+<p align="center">
+  <img src="./docs/dashboard-swarms.png" alt="The Swarms table in the dashboard: a banned residential crawl of 95 clients on the shop, a crawler of blame views, search engines and groups of people" width="100%" />
+</p>
 
 - **Watching them.** The dashboard's *Swarms* table lists the swarms of the
   last minute with the most clients; a click on one shows its decisions.
@@ -1743,6 +1751,10 @@ extra container:
 - response classes and active bans.
 - an editor for the challenge and blocked [pages](#pages), with a preview.
 
+<p align="center">
+  <img src="./docs/dashboard-top.png" alt="Top lists in the dashboard: blocked clients and paths, matched rules, countries, hosts, busiest clients and paths, AI bots and agents, clients by category and responses" width="100%" />
+</p>
+
 Clicking a client, a rule or a country filters the decisions, on the top lists
 as well as in a decision's trace. The search field finds decisions by client,
 host, path, user agent, reason or rule, across everything in memory and not
@@ -1844,9 +1856,13 @@ docker compose --profile monitoring up -d --build   # + Prometheus and Grafana o
 The **tempeh overview** dashboard is provisioned automatically. It shows
 requests by decision and by client category, blocked share, shadow-mode
 blocks, the top rules, top blocked clients and paths, top JA4 fingerprints,
-rule evaluation latency, response classes and errors. The screenshot at the top
-comes from the demo, where every request arrives from one address; that is why
-nearly everything ends up blocked.
+rule evaluation latency, response classes and errors. The screenshot comes from
+the demo, where every request arrives from one address; that is why nearly
+everything ends up blocked.
+
+<p align="center">
+  <img src="./docs/grafana-dashboard.png" alt="Tempeh overview dashboard in Grafana: decisions, client categories, top rules, clients, paths and JA4 fingerprints" width="100%" />
+</p>
 
 **Prometheus (`GET /metrics`; no token unless `admin.metrics_auth: true`).**
 
