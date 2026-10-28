@@ -151,7 +151,8 @@ robots:
 # Group each host's requests by how their clients look (handshake, headers,
 # browser), so a scraper spread over thousands of residential addresses
 # shows up as one swarm, and set swarm.* for the rules (README "Swarms").
-# Each worker counts what it sees. Read at startup.
+# Each worker counts what it sees. Read at startup. tempeh ctl swarms lists
+# them; tempeh ctl ban <id>[@host] -ttl 1h blocks one.
 swarms:
   enabled: true
   max_tracked: 10000      # about 1 KB each; idle and smallest swarms go first

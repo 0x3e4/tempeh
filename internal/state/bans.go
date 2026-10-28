@@ -9,18 +9,21 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/flock"
+	"github.com/0x3e4/tempeh/internal/stats"
 )
 
 // Ban blocks a client identity outright, before any rule runs.
 type Ban struct {
 	ID      string    `json:"id"`
-	Kind    string    `json:"kind"` // ip | cidr | ja4
+	Kind    string    `json:"kind"` // ip | cidr | ja4 | swarm
 	Value   string    `json:"value"`
 	Reason  string    `json:"reason,omitempty"`
 	Created time.Time `json:"created"`
@@ -28,6 +31,8 @@ type Ban struct {
 	Hits    uint64    `json:"hits"`             // in the file: hits of every worker
 
 	prefix netip.Prefix
+	swarm  string         // swarm id of a swarm ban
+	host   string         // the host a swarm ban holds on; "": every host
 	hits   *atomic.Uint64 // hits here not yet in the file; pointer so Ban values can be copied
 }
 
@@ -259,11 +264,28 @@ func (ban *Ban) init() error {
 		if ban.Value == "" {
 			return errors.New("empty ja4")
 		}
+	case "swarm":
+		id, host, scoped := strings.Cut(ban.Value, "@")
+		id = strings.ToLower(id)
+		if !swarmID.MatchString(id) {
+			return errors.New("a swarm ban is a swarm id (12 hex digits), optionally with @host")
+		}
+		if scoped {
+			if host = stats.Host(host); host == "" {
+				return errors.New("invalid host in swarm ban")
+			}
+			ban.Value = id + "@" + host
+		} else {
+			ban.Value = id
+		}
+		ban.swarm, ban.host = id, host
 	default:
-		return fmt.Errorf("unknown ban kind %q (want ip, cidr or ja4)", ban.Kind)
+		return fmt.Errorf("unknown ban kind %q (want ip, cidr, ja4 or swarm)", ban.Kind)
 	}
 	return nil
 }
+
+var swarmID = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // Add creates a ban. ttl 0 means permanent.
 func (b *Bans) Add(kind, value, reason string, ttl time.Duration) (*Ban, error) {
@@ -300,10 +322,28 @@ func (b *Bans) changed() {
 	}
 }
 
-// Match returns the first active ban covering the client, if any.
-func (b *Bans) Match(addr netip.Addr, ja4 string) *Ban {
+// Identity is what a ban can name about a request.
+type Identity struct {
+	Addr  netip.Addr
+	JA4   string
+	Swarm string // swarm id; "" with swarms off
+	Host  string // as stats.Host
+}
+
+// Match returns the first active ban covering the request, if any, and
+// counts the hit.
+func (b *Bans) Match(who Identity) *Ban {
+	ban := b.Find(who)
+	if ban != nil {
+		ban.hits.Add(1)
+	}
+	return ban
+}
+
+// Find is Match without counting the hit.
+func (b *Bans) Find(who Identity) *Ban {
 	now := b.now()
-	addr = addr.Unmap()
+	addr := who.Addr.Unmap()
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	for _, ban := range b.byID {
@@ -315,10 +355,11 @@ func (b *Bans) Match(addr netip.Addr, ja4 string) *Ban {
 		case "ip", "cidr":
 			hit = addr.IsValid() && ban.prefix.Contains(addr)
 		case "ja4":
-			hit = ja4 != "" && ban.Value == ja4
+			hit = who.JA4 != "" && ban.Value == who.JA4
+		case "swarm":
+			hit = who.Swarm != "" && ban.swarm == who.Swarm && (ban.host == "" || ban.host == who.Host)
 		}
 		if hit {
-			ban.hits.Add(1)
 			return ban
 		}
 	}

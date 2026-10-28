@@ -652,8 +652,8 @@ client ──TLS/HTTP──►│ JA4 capture → identity & classification → 
 2. **Behaviour.** Per-client counters cover the last minute: requests, 4xx/5xx,
    404s, distinct paths, plus a *penalty* (reputation) with a half-life.
    IPv6 clients are tracked per /64. Memory is bounded (`state.max_clients`).
-3. **Bans.** These are explicit bans by IP, CIDR or JA4, with an optional
-   expiry time. A banned client is blocked before any rule runs.
+3. **Bans.** These are explicit bans by IP, CIDR, JA4 or swarm, with an
+   optional expiry time. A banned client is blocked before any rule runs.
 4. **Rules.** Every policy and Sigma rule is evaluated.
    - `allow` → trusted. It wins over everything else.
    - `block` → 403.
@@ -1318,6 +1318,14 @@ through.
   Every decision records its swarm (`swarm` in the trace and in `tempeh ctl
   why`), and the decisions search finds a swarm id. `GET /v1/swarms` returns
   the same list.
+- **Banning one.** `tempeh ctl swarms` lists them in the terminal, and
+  `tempeh ctl ban 3fa9c1e07b2d@shop.example.com -ttl 1h` blocks a swarm on
+  that host before any rule runs; without `@host` the ban holds on every
+  host. A ban blocks everyone with the fingerprint, people included, so
+  give it a TTL and prefer the challenge rule for swarms that browsers could
+  share. Swarm bans apply on every worker, like the others, and the
+  *Swarms* table marks a banned swarm. They never reach the kernel
+  blocklist: a swarm is not a set of addresses.
 - **Several workers.** Each worker counts what it sees. Behind a load
   balancer over n workers a swarm shows about 1/n of its clients on each,
   so lower `ips_1m` thresholds to match.
@@ -1528,7 +1536,7 @@ running, repeat offenders are dropped by the Linux kernel (nftables) before
 any of that.
 
 - **What goes to the kernel:**
-  - IP and CIDR bans (JA4 bans can't be enforced at packet level);
+  - IP and CIDR bans (JA4 and swarm bans can't be enforced at packet level);
   - clients whose reputation reaches `kernel.escalate_penalty` (default 300).
     They stay blocked for `kernel.escalate_ttl` (10 min). Each blocked request
     adds 25, so a client gets there after about a dozen blocked attempts in a
@@ -1902,9 +1910,9 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /v1/events?action=&ip=&rule=&country=&host=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches client, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
-| `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them |
+| `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | read | the most expensive routes this worker learned |
-| `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans |
+| `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host` |
 | `GET /v1/blocklist?since=&wait=30s` | read | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | admin | unblock an escalated client and reset its reputation |
 
@@ -1921,7 +1929,7 @@ tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country 
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
                  reload (also the GeoIP database) | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule]
-                 why <request-id> | client <ip> | bans | ban <ip|cidr|ja4> [-ttl 1h] [-reason] | unban <id>
+                 why <request-id> | client <ip> | swarms [-host] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
                  blocklist | unblock <ip|prefix>
 ```
 

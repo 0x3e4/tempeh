@@ -94,6 +94,7 @@ type Summary struct {
 	Stats
 	PerIP  float64 `json:"per_ip"`
 	Spread float64 `json:"spread"`
+	Ban    string  `json:"ban,omitempty"` // the ban that blocks it (set by the admin API)
 }
 
 const numShards = 16

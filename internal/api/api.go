@@ -290,6 +290,10 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.Kind == "swarm" && a.Edge.Swarms == nil {
+		writeErr(w, http.StatusBadRequest, "swarms are disabled (swarms.enabled in tempeh.yaml)")
+		return
+	}
 	ban, err := a.Edge.Bans.Add(req.Kind, req.Value, req.Reason, ttl)
 	note(r, "kind", req.Kind, "value", req.Value, "ttl", req.TTL, "reason", req.Reason)
 	if err != nil {
@@ -454,6 +458,12 @@ func (a *API) swarms(w http.ResponseWriter, r *http.Request) {
 		Swarms: a.Edge.Swarms.Top(stats.Host(r.URL.Query().Get("host")), top)}
 	if out.Swarms == nil {
 		out.Swarms = []swarm.Summary{}
+	}
+	for i := range out.Swarms {
+		s := &out.Swarms[i]
+		if ban := a.Edge.Bans.Find(state.Identity{Swarm: s.ID, Host: s.Host}); ban != nil {
+			s.Ban = ban.ID
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

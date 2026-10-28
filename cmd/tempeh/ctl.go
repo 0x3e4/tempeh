@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -43,8 +44,12 @@ Commands:
   blocklist                       what "tempeh enforce" drops in the kernel
   unblock <prefix>                remove an escalated client from the kernel blocklist
   bans                            list active bans
-  ban <ip|cidr|ja4> [-ttl 1h] [-reason text]
-                                  ban a client identity
+  swarms [-host h] [-top 20] [-all]
+                                  the swarms of the last minute with the most
+                                  clients, as the worker answering counts them
+  ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason text]
+                                  ban a client identity, or a swarm on one
+                                  host or on all of them
   unban <ban-id>                  remove a ban
   events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP] [-rule ID]
                                   recent decisions, newest first
@@ -92,6 +97,8 @@ func cmdCtl(args []string) error {
 		return c.bans()
 	case "ban":
 		return c.ban(rest)
+	case "swarms":
+		return c.swarms(rest)
 	case "unban":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl unban <ban-id>")
@@ -330,6 +337,10 @@ func (c *ctl) bans() error {
 	})
 }
 
+// swarmBan is a swarm id, optionally with @host. JA4 fingerprints have
+// underscores, so they never look like one.
+var swarmBan = regexp.MustCompile(`^[0-9a-fA-F]{12}(@|$)`)
+
 func (c *ctl) ban(args []string) error {
 	// Allow flags before or after the value: "ban 1.2.3.4 -ttl 1h".
 	var value string
@@ -344,13 +355,15 @@ func (c *ctl) ban(args []string) error {
 		value = fs.Arg(0)
 	}
 	if value == "" {
-		return fmt.Errorf("usage: tempeh ctl ban <ip|cidr|ja4> [-ttl 1h] [-reason text]")
+		return fmt.Errorf("usage: tempeh ctl ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason text]")
 	}
 	kind := "ja4"
 	if _, err := netip.ParseAddr(value); err == nil {
 		kind = "ip"
 	} else if _, err := netip.ParsePrefix(value); err == nil {
 		kind = "cidr"
+	} else if swarmBan.MatchString(value) {
+		kind = "swarm"
 	}
 	var ban state.Ban
 	if err := c.do("POST", "/v1/bans", api.BanRequest{Kind: kind, Value: value, Reason: *reason, TTL: *ttl}, &ban); err != nil || c.json {
@@ -358,6 +371,42 @@ func (c *ctl) ban(args []string) error {
 	}
 	fmt.Printf("banned %s %s (id %s)\n", ban.Kind, ban.Value, ban.ID)
 	return nil
+}
+
+func (c *ctl) swarms(args []string) error {
+	fs := flag.NewFlagSet("swarms", flag.ExitOnError)
+	host := fs.String("host", "", "only this host")
+	top := fs.Int("top", 20, "rows")
+	all := fs.Bool("all", false, "include swarms of a single client")
+	fs.Parse(args)
+	q := url.Values{"top": {fmt.Sprint(*top)}}
+	if *host != "" {
+		q.Set("host", *host)
+	}
+	var rep api.Swarms
+	return c.get("/v1/swarms?"+q.Encode(), &rep, func() {
+		node := "this worker"
+		if rep.Node != "" {
+			node = "worker " + clean(rep.Node)
+		}
+		fmt.Printf("last minute on %s, %d tracked\n", node, rep.Tracked)
+		pct := func(x float64) string { return fmt.Sprintf("%.0f%%", x*100) }
+		w := table()
+		fmt.Fprintln(w, "SWARM\tHOST\tCLIENTS\tREQ/MIN\tPER CLIENT\tSPREAD\tNO COOKIE\tNO REFERER\tCLEARED\tCOST\tBAN\tFAMILY")
+		for _, s := range rep.Swarms {
+			if s.IPs1m < 2 && !*all {
+				continue
+			}
+			ban := "-"
+			if s.Ban != "" {
+				ban = s.Ban
+			}
+			fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%.1f\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n", s.ID, clean(s.Host), s.IPs1m, s.Rate1m, s.PerIP,
+				pct(s.Spread), pct(s.Cookieless), pct(s.Refererless), pct(s.Cleared), s.Cost1m, ban, clean(s.Family))
+		}
+		w.Flush()
+		fmt.Println("\ntempeh ctl ban <swarm>@<host> -ttl 1h bans one on its host; without @<host>, on every host.")
+	})
 }
 
 func (c *ctl) events(args []string) error {

@@ -589,3 +589,25 @@ func TestDashboardPages(t *testing.T) {
 		}
 	}
 }
+
+func TestSwarmBanListed(t *testing.T) {
+	e := setup(t)
+	e.browse("/")
+	var sw Swarms
+	if code := e.call("GET", "/v1/swarms", "reader", nil, &sw); code != 200 || len(sw.Swarms) != 1 || sw.Swarms[0].Ban != "" {
+		t.Fatalf("swarms: %d %+v", code, sw)
+	}
+	s := sw.Swarms[0]
+	var ban state.Ban
+	body, _ := json.Marshal(BanRequest{Kind: "swarm", Value: s.ID + "@" + s.Host, TTL: "1h"})
+	if code := e.call("POST", "/v1/bans", "admin", body, &ban); code != 201 {
+		t.Fatalf("ban: %d", code)
+	}
+	if code := e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"swarm","value":"not-a-swarm"}`), nil); code != 400 {
+		t.Errorf("invalid swarm ban: %d", code)
+	}
+	e.call("GET", "/v1/swarms", "reader", nil, &sw)
+	if len(sw.Swarms) != 1 || sw.Swarms[0].Ban != ban.ID {
+		t.Fatalf("banned swarm not marked: %+v", sw.Swarms)
+	}
+}

@@ -266,7 +266,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Counters.Limited.Add(1)
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: fmt.Sprintf("more than %d concurrent requests from this client", s.cfg.Limits.MaxInflightPerClient)}
-	} else if ban := s.Bans.Match(client, req.TLS.JA4); ban != nil {
+	} else if ban := s.Bans.Match(state.Identity{Addr: client, JA4: req.TLS.JA4, Swarm: req.Swarm.ID, Host: stats.Host(req.Host)}); ban != nil {
 		s.Counters.BannedHits.Add(1)
 		ev.Ban = ban.ID
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,

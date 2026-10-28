@@ -3,6 +3,7 @@ package edge
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
@@ -54,5 +55,36 @@ func TestResidentialSwarm(t *testing.T) {
 	}
 	if ev.Request.Swarm.ID == sw.ID || ev.Request.Swarm.Spread > 0.05 || matchedRule(ev, "residential-swarm") {
 		t.Fatalf("crowd: %+v %+v", ev.Request.Swarm, ev.Decision)
+	}
+}
+
+// A swarm ban blocks every client of the swarm, on its host or on all of
+// them, and leaves other swarms alone.
+func TestSwarmBan(t *testing.T) {
+	h := newHarness(t, "")
+	_, ev := h.get("/", browserHeaders)
+	id := ev.Request.Swarm.ID
+	_, err := h.srv.Bans.Add("swarm", id+"@shop.example.com", "", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, ev := h.get("/", browserHeaders); resp.StatusCode == 403 || ev.Ban != "" {
+		t.Fatalf("a ban on another host blocked: %d %q", resp.StatusCode, ev.Ban)
+	}
+	ban, err := h.srv.Bans.Add("swarm", id+"@127.0.0.1", "", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, ev := h.get("/", browserHeaders); resp.StatusCode != 403 || ev.Ban != ban.ID {
+		t.Fatalf("status %d, ban %q", resp.StatusCode, ev.Ban)
+	}
+	hdr := map[string]string{"Accept-Language": "de-DE,de;q=0.9"}
+	for k, v := range browserHeaders {
+		if k != "Accept-Language" {
+			hdr[k] = v
+		}
+	}
+	if resp, ev := h.get("/", hdr); resp.StatusCode == 403 || ev.Request.Swarm.ID == id {
+		t.Fatalf("another swarm: %d %+v", resp.StatusCode, ev.Request.Swarm)
 	}
 }

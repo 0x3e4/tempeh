@@ -76,13 +76,13 @@ func TestBans(t *testing.T) {
 	if _, err := b.Add("ip", "nope", "", 0); err == nil {
 		t.Fatal("invalid ip accepted")
 	}
-	if b.Match(netip.MustParseAddr("198.51.100.7"), "") == nil {
+	if b.Match(Identity{Addr: netip.MustParseAddr("198.51.100.7")}) == nil {
 		t.Error("cidr ban did not match")
 	}
-	if b.Match(netip.MustParseAddr("203.0.113.1"), "t13d1516h2_aaa_bbb") == nil {
+	if b.Match(Identity{Addr: netip.MustParseAddr("203.0.113.1"), JA4: "t13d1516h2_aaa_bbb"}) == nil {
 		t.Error("ja4 ban did not match")
 	}
-	if b.Match(netip.MustParseAddr("203.0.113.1"), "other") != nil {
+	if b.Match(Identity{Addr: netip.MustParseAddr("203.0.113.1"), JA4: "other"}) != nil {
 		t.Error("unexpected match")
 	}
 
@@ -166,7 +166,7 @@ func TestBansShared(t *testing.T) {
 	if _, err := b.Add("cidr", "203.0.113.0/24", "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if b.Match(netip.MustParseAddr("198.51.100.7"), "") == nil {
+	if b.Match(Identity{Addr: netip.MustParseAddr("198.51.100.7")}) == nil {
 		t.Error("b's change did not include a's ban")
 	}
 	if err := a.Refresh(); err != nil {
@@ -177,9 +177,9 @@ func TestBansShared(t *testing.T) {
 	}
 
 	// Hits counted on both workers end up in the file (b matched once above).
-	a.Match(netip.MustParseAddr("198.51.100.7"), "")
-	b.Match(netip.MustParseAddr("198.51.100.7"), "")
-	b.Match(netip.MustParseAddr("198.51.100.7"), "")
+	a.Match(Identity{Addr: netip.MustParseAddr("198.51.100.7")})
+	b.Match(Identity{Addr: netip.MustParseAddr("198.51.100.7")})
+	b.Match(Identity{Addr: netip.MustParseAddr("198.51.100.7")})
 	if err := a.FlushHits(); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestBansShared(t *testing.T) {
 	if err := b.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	if b.Match(netip.MustParseAddr("198.51.100.7"), "") != nil || changes == before {
+	if b.Match(Identity{Addr: netip.MustParseAddr("198.51.100.7")}) != nil || changes == before {
 		t.Error("b still bans the removed address, or did not signal the change")
 	}
 	// Nothing changed: a refresh is a no-op.
@@ -260,5 +260,44 @@ func TestRates(t *testing.T) {
 	r.Add("c") // over the cap: one key goes
 	if len(r.keys) > 2 {
 		t.Fatalf("%d keys", len(r.keys))
+	}
+}
+
+func TestSwarmBans(t *testing.T) {
+	b, _ := NewBans("")
+	all, err := b.Add("swarm", "3FA9C1E07B2D", "", 0)
+	if err != nil || all.Value != "3fa9c1e07b2d" {
+		t.Fatalf("swarm ban: %v, %+v", err, all)
+	}
+	one, err := b.Add("swarm", "0123456789ab@Shop.Example.COM.", "", 0)
+	if err != nil || one.Value != "0123456789ab@shop.example.com" {
+		t.Fatalf("swarm ban on a host: %v, %+v", err, one)
+	}
+	for _, v := range []string{"", "3fa9c1e07b2", "3fa9c1e07b2dd", "3fa9c1e07b2g", "3fa9c1e07b2d@", "3fa9c1e07b2d@bad host"} {
+		if _, err := b.Add("swarm", v, "", 0); err == nil {
+			t.Errorf("swarm ban %q accepted", v)
+		}
+	}
+	addr := netip.MustParseAddr("203.0.113.1")
+	for _, c := range []struct {
+		who  Identity
+		want *Ban
+	}{
+		{Identity{Addr: addr, Swarm: "3fa9c1e07b2d", Host: "blog.example.com"}, all},
+		{Identity{Addr: addr, Swarm: "0123456789ab", Host: "shop.example.com"}, one},
+		{Identity{Addr: addr, Swarm: "0123456789ab", Host: "blog.example.com"}, nil},
+		{Identity{Addr: addr, Host: "shop.example.com"}, nil}, // swarms off
+	} {
+		got := b.Find(c.who)
+		if got == nil && c.want != nil || got != nil && (c.want == nil || got.ID != c.want.ID) {
+			t.Errorf("Find(%+v) = %v, want %v", c.who, got, c.want)
+		}
+	}
+	b.Match(Identity{Swarm: "3fa9c1e07b2d"})
+	b.Find(Identity{Swarm: "3fa9c1e07b2d"})
+	for _, ban := range b.List() {
+		if want := map[string]uint64{all.ID: 1}[ban.ID]; ban.Hits != want {
+			t.Errorf("ban %s: %d hits, want %d (Find counts none)", ban.Value, ban.Hits, want)
+		}
 	}
 }

@@ -662,7 +662,8 @@
         el("th", { scope: "col", class: "num opt" }, "cleared"))),
       el("tbody", {}, rows.map((s) => el("tr", {},
         el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: clean(s.ua || ""), onclick: () => filterBy("q", s.id) }, s.id),
-          el("span", { class: "meta clip" }, clean(s.family || "unknown"))),
+          el("span", { class: "meta clip" }, clean(s.family || "unknown")),
+          s.ban ? el("span", { class: "meta act-block", title: "ban " + s.ban }, "banned") : null),
         state.host ? null : el("td", { class: "opt" }, el("span", { class: "clip" }, clean(s.host))),
         el("td", { class: "num" }, fmt(s.ips_1m)),
         el("td", { class: "num opt" }, fmt(s.rate_1m)),
@@ -670,7 +671,8 @@
         el("td", { class: "num" }, share(s.spread)),
         el("td", { class: "num opt" }, share(s.cookieless)),
         el("td", { class: "num opt" }, share(s.refererless)),
-        el("td", { class: "num opt" }, share(s.cleared))))))));
+        el("td", { class: "num opt" }, share(s.cleared))))))),
+      el("p", { class: "meta" }, el("code", {}, "tempeh ctl ban <swarm>@<host> -ttl 1h"), " blocks a swarm on its host, without ", el("code", {}, "@<host>"), " on every host. People who share its fingerprint are blocked too."));
   }
 
   // What the worker serving this page learned about its upstream: the routes
@@ -707,7 +709,7 @@
   function renderBans() {
     const bans = state.bans;
     if (!bans.length) {
-      empty($("bans"), "No active bans.", "tempeh ctl ban <ip|cidr|ja4> -ttl 1h -reason \"...\" adds one.");
+      empty($("bans"), "No active bans.", "tempeh ctl ban <ip|cidr|ja4|swarm> -ttl 1h -reason \"...\" adds one.");
       return;
     }
     const pages = Math.ceil(bans.length / BAN_PAGE);
@@ -722,7 +724,8 @@
           el("th", { scope: "col", class: "opt" }, "created"), el("th", { scope: "col" }, "expires"))),
         el("tbody", {}, shown.map((b) => el("tr", {},
           el("td", {}, b.kind),
-          el("td", {}, b.kind === "ip" ? el("button", { type: "button", class: "link", onclick: () => filterBy("ip", b.value) }, clean(b.value)) : clean(b.value)),
+          el("td", {}, b.kind === "ip" ? el("button", { type: "button", class: "link", onclick: () => filterBy("ip", b.value) }, clean(b.value))
+            : b.kind === "swarm" ? el("button", { type: "button", class: "link", title: "Show this swarm's decisions", onclick: () => filterBy("q", b.value.split("@")[0]) }, clean(b.value)) : clean(b.value)),
           el("td", { class: "opt" }, clean(b.reason || "")),
           el("td", { class: "num" }, fmt(b.hits)),
           el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
