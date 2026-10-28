@@ -1,0 +1,409 @@
+// Package page renders the pages tempeh shows visitors itself: the browser
+// challenge and the notice that a request was blocked. How they look and
+// what they say is a Theme of settings, never markup: every text is
+// escaped, colors are hex values, links go to http, https or mailto
+// addresses, and the logo is an image file embedded in the page. A theme
+// cannot put a script, a style or a request to another site on a page
+// that every visitor of every host may see.
+package page
+
+import (
+	"bytes"
+	"crypto/rand"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Theme is how the pages look and what they say.
+type Theme struct {
+	// SiteName is shown above the heading, beside the logo.
+	SiteName string `yaml:"site_name" json:"site_name"`
+	// Logo is an image file (PNG, JPEG, GIF, WebP or SVG, up to 64 KB),
+	// read on load and reload and embedded in the pages.
+	Logo string `yaml:"logo" json:"-"`
+	// Lang is the language of the texts, for the html lang attribute.
+	Lang string `yaml:"lang" json:"lang"`
+	// Font: sans (default), serif or mono, each the system's own.
+	Font  string `yaml:"font" json:"font"`
+	Light Colors `yaml:"light" json:"light"`
+	Dark  Colors `yaml:"dark" json:"dark"`
+	Texts Texts  `yaml:"texts" json:"texts"`
+	// Links are shown at the foot of both pages: contact, imprint,
+	// privacy policy.
+	Links []Link `yaml:"links" json:"links"`
+	// Hosts override any of the above for a host ("shop.example.com") or
+	// a domain's subdomains ("*.example.com"). An override starts from
+	// the settings above, not from another override.
+	Hosts map[string]yaml.Node `yaml:"hosts" json:"-"`
+
+	logo  template.URL // the logo as a data: URI
+	hosts map[string]*Theme
+}
+
+// Colors are hex colors (#rgb or #rrggbb).
+type Colors struct {
+	Background string `yaml:"background" json:"background"`
+	Text       string `yaml:"text" json:"text"`
+	Muted      string `yaml:"muted" json:"muted"` // secondary text
+	Line       string `yaml:"line" json:"line"`   // the progress bar's track
+	Accent     string `yaml:"accent" json:"accent"`
+	Error      string `yaml:"error" json:"error"`
+}
+
+// Texts are plain text. A blank line starts a new paragraph.
+type Texts struct {
+	Title       string `yaml:"title" json:"title"` // the challenge's heading and tab title
+	Message     string `yaml:"message" json:"message"`
+	NoScript    string `yaml:"noscript" json:"noscript"`       // JavaScript is off
+	NoCookies   string `yaml:"no_cookies" json:"no_cookies"`   // the clearance cookie did not stick
+	Failed      string `yaml:"failed" json:"failed"`           // the answer was refused
+	Unreachable string `yaml:"unreachable" json:"unreachable"` // the answer could not be sent
+
+	BlockedTitle   string `yaml:"blocked_title" json:"blocked_title"`
+	BlockedMessage string `yaml:"blocked_message" json:"blocked_message"`
+
+	Reference string `yaml:"reference" json:"reference"` // the label of the request id on both pages
+}
+
+// Link is a link at the foot of the pages.
+type Link struct {
+	Text string `yaml:"text" json:"text"`
+	URL  string `yaml:"url" json:"url"`
+}
+
+// Defaults is the theme tempeh ships with.
+func Defaults() Theme {
+	return Theme{
+		Lang: "en",
+		Font: "sans",
+		Light: Colors{Background: "#f6f5f1", Text: "#1d1d1b", Muted: "#5c5b56", Line: "#d9d7cf",
+			Accent: "#2f6f3e", Error: "#a8261d"},
+		Dark: Colors{Background: "#111311", Text: "#e7e9e4", Muted: "#a0a49c", Line: "#2c302b",
+			Accent: "#7cc48a", Error: "#f08a80"},
+		Texts: Texts{
+			Title:          "Checking your browser",
+			Message:        "This site makes sure a browser is visiting. It takes a moment, then the page loads by itself.",
+			NoScript:       "This check needs JavaScript. Turn it on and reload the page.",
+			NoCookies:      "Your browser did not keep the cookie this check sets. Allow cookies for this site, then reload the page.",
+			Failed:         "This browser could not be verified. Reload the page to try again.",
+			Unreachable:    "The check could not reach the site. Reload the page to try again.",
+			BlockedTitle:   "Request blocked",
+			BlockedMessage: "This site did not accept the request. If you think that is a mistake, contact the site and give the reference below.",
+			Reference:      "Reference",
+		},
+	}
+}
+
+const (
+	maxLogo  = 64 << 10
+	maxLinks = 8
+)
+
+var (
+	hexColor = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
+	langTag  = regexp.MustCompile(`^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$`)
+	fonts    = map[string]template.CSS{
+		"sans":  `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`,
+		"serif": `ui-serif, Georgia, Cambria, "Times New Roman", serif`,
+		"mono":  `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`,
+	}
+)
+
+// Prepare checks the theme and its host overrides and reads the logos.
+func (t *Theme) Prepare() error {
+	if err := t.check(); err != nil {
+		return err
+	}
+	if err := t.readLogo(); err != nil {
+		return err
+	}
+	t.hosts = map[string]*Theme{}
+	for host, node := range t.Hosts {
+		key := strings.ToLower(strings.TrimSpace(host))
+		if key == "" || strings.Contains(key[1:], "*") || (strings.HasPrefix(key, "*") && !strings.HasPrefix(key, "*.")) {
+			return fmt.Errorf("hosts: %q: use a host name or *.domain", host)
+		}
+		o := t.clone()
+		// Re-encode the node so unknown keys are errors, like in the rest
+		// of the configuration.
+		data, err := yaml.Marshal(&node)
+		if err != nil {
+			return err
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(o); err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("hosts: %s: %w", host, err)
+		}
+		if len(o.Hosts) > 0 {
+			return fmt.Errorf("hosts: %s: hosts cannot nest", host)
+		}
+		if err := o.check(); err != nil {
+			return fmt.Errorf("hosts: %s: %w", host, err)
+		}
+		if o.Logo != t.Logo {
+			if err := o.readLogo(); err != nil {
+				return fmt.Errorf("hosts: %s: %w", host, err)
+			}
+		}
+		t.hosts[key] = o
+	}
+	return nil
+}
+
+// clone copies the theme without its host overrides.
+func (t *Theme) clone() *Theme {
+	c := *t
+	c.Links = slices.Clone(t.Links)
+	c.Hosts, c.hosts = nil, nil
+	return &c
+}
+
+func (t *Theme) check() error {
+	if t.Lang == "" {
+		t.Lang = "en"
+	}
+	if !langTag.MatchString(t.Lang) || len(t.Lang) > 35 {
+		return fmt.Errorf("lang: %q is not a language tag such as en or de-AT", t.Lang)
+	}
+	if t.Font == "" {
+		t.Font = "sans"
+	}
+	if fonts[t.Font] == "" {
+		return fmt.Errorf("font must be sans, serif or mono, got %q", t.Font)
+	}
+	if err := text("site_name", t.SiteName, 100, false); err != nil {
+		return err
+	}
+	for scheme, c := range map[string]Colors{"light": t.Light, "dark": t.Dark} {
+		for name, v := range map[string]string{"background": c.Background, "text": c.Text, "muted": c.Muted,
+			"line": c.Line, "accent": c.Accent, "error": c.Error} {
+			if !hexColor.MatchString(v) {
+				return fmt.Errorf("%s.%s: %q is not a hex color like #2f6f3e", scheme, name, v)
+			}
+		}
+	}
+	x := t.Texts
+	for _, f := range []struct {
+		name string
+		v    string
+		max  int
+	}{{"title", x.Title, 200}, {"message", x.Message, 2000}, {"noscript", x.NoScript, 500},
+		{"no_cookies", x.NoCookies, 500}, {"failed", x.Failed, 500}, {"unreachable", x.Unreachable, 500},
+		{"blocked_title", x.BlockedTitle, 200}, {"blocked_message", x.BlockedMessage, 2000}, {"reference", x.Reference, 50}} {
+		if err := text("texts."+f.name, f.v, f.max, true); err != nil {
+			return err
+		}
+	}
+	if len(t.Links) > maxLinks {
+		return fmt.Errorf("links: at most %d", maxLinks)
+	}
+	for _, l := range t.Links {
+		if err := text("links: text", l.Text, 100, true); err != nil {
+			return err
+		}
+		u, err := url.Parse(l.URL)
+		web := err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+		mail := err == nil && u.Scheme == "mailto" && u.Opaque != ""
+		if len(l.URL) > 2000 || !web && !mail {
+			return fmt.Errorf("links: %q: use an http, https or mailto address", l.URL)
+		}
+	}
+	return nil
+}
+
+func text(name, v string, max int, required bool) error {
+	switch {
+	case !utf8.ValidString(v):
+		return fmt.Errorf("%s: not valid UTF-8", name)
+	case required && strings.TrimSpace(v) == "":
+		return fmt.Errorf("%s: empty", name)
+	case utf8.RuneCountInString(v) > max:
+		return fmt.Errorf("%s: longer than %d characters", name, max)
+	}
+	return nil
+}
+
+// readLogo reads the logo file into a data: URI. SVG is shown as an image,
+// so scripts in it never run.
+func (t *Theme) readLogo() error {
+	t.logo = ""
+	if t.Logo == "" {
+		return nil
+	}
+	f, err := os.Open(t.Logo)
+	if err != nil {
+		return fmt.Errorf("logo: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxLogo+1))
+	if err != nil {
+		return fmt.Errorf("logo: %w", err)
+	}
+	if len(data) > maxLogo {
+		return fmt.Errorf("logo: %s is larger than 64 KB", t.Logo)
+	}
+	typ := http.DetectContentType(data)
+	switch {
+	case typ == "image/png" || typ == "image/jpeg" || typ == "image/gif" || typ == "image/webp":
+	case strings.EqualFold(filepath.Ext(t.Logo), ".svg") && bytes.Contains(data, []byte("<svg")):
+		typ = "image/svg+xml"
+	default:
+		return fmt.Errorf("logo: %s is not a PNG, JPEG, GIF, WebP or SVG image", t.Logo)
+	}
+	t.logo = template.URL("data:" + typ + ";base64," + base64.StdEncoding.EncodeToString(data))
+	return nil
+}
+
+// For returns the theme for a request's Host: an exact match, else the
+// closest *.domain, else t itself.
+func (t *Theme) For(host string) *Theme {
+	if len(t.hosts) == 0 {
+		return t
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if o, ok := t.hosts[host]; ok {
+		return o
+	}
+	for d := host; ; {
+		_, rest, ok := strings.Cut(d, ".")
+		if !ok {
+			return t
+		}
+		if o, ok := t.hosts["*."+rest]; ok {
+			return o
+		}
+		d = rest
+	}
+}
+
+// HostNames lists the hosts with an override of their own.
+func (t *Theme) HostNames() []string {
+	names := make([]string, 0, len(t.hosts))
+	for h := range t.hosts {
+		names = append(names, h)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// HasLogo reports whether the theme shows a logo.
+func (t *Theme) HasLogo() bool { return t.logo != "" }
+
+// Draft applies a theme edited elsewhere (the dashboard's editor), as
+// JSON, on top of t and checks it. It cannot name a logo file: the draft
+// keeps t's logo.
+func (t *Theme) Draft(data []byte) (*Theme, error) {
+	d := t.clone()
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(d); err != nil {
+		return nil, err
+	}
+	if err := d.check(); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// Nonce returns a fresh nonce for a page's Content-Security-Policy.
+func Nonce() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return base64.RawStdEncoding.EncodeToString(b)
+}
+
+// CSP is the Content-Security-Policy of a page: its own inline style and,
+// for the challenge, script; images only from data: URIs (the logo); no
+// framing except by the dashboard's preview.
+func CSP(nonce string, script, preview bool) string {
+	s := "default-src 'none'; style-src 'nonce-" + nonce + "'; img-src data:; base-uri 'none'; form-action 'none'; "
+	if script {
+		s += "script-src 'nonce-" + nonce + "'; connect-src 'self'; "
+	}
+	if preview {
+		return s + "frame-ancestors 'self'"
+	}
+	return s + "frame-ancestors 'none'"
+}
+
+//go:embed page.html
+var files embed.FS
+
+var pages = template.Must(template.New("").Funcs(template.FuncMap{
+	"paras": paragraphs,
+}).ParseFS(files, "page.html"))
+
+var blankLine = regexp.MustCompile(`\n\s*\n`)
+
+// paragraphs splits a text at blank lines.
+func paragraphs(s string) []string {
+	var out []string
+	for _, p := range blankLine.Split(strings.ReplaceAll(s, "\r\n", "\n"), -1) {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// palette turns checked colors into CSS custom properties.
+func palette(c Colors) template.CSS {
+	return template.CSS(fmt.Sprintf("--bg: %s; --ink: %s; --muted: %s; --rule: %s; --accent: %s; --error: %s;",
+		c.Background, c.Text, c.Muted, c.Line, c.Accent, c.Error))
+}
+
+// Challenge is what the challenge page needs besides the theme.
+type Challenge struct {
+	Token      string
+	Difficulty int
+	Path       string // where the answer goes
+}
+
+// Page is one page to render.
+type Page struct {
+	Nonce     string
+	Reference string     // the request id
+	Challenge *Challenge // nil: the blocked page
+	// Preview renders the page for the dashboard: without its script, as
+	// it looks while the check runs, in one color scheme ("light", "dark")
+	// or as the visitor's browser prefers ("").
+	Preview bool
+	Scheme  string
+}
+
+// Render writes the page in the theme.
+func (t *Theme) Render(w io.Writer, p Page) error {
+	scheme := template.CSS("light dark")
+	light, dark := palette(t.Light), palette(t.Dark)
+	switch p.Scheme {
+	case "light":
+		scheme, dark = "light", ""
+	case "dark":
+		scheme, light, dark = "dark", palette(t.Dark), ""
+	}
+	return pages.ExecuteTemplate(w, "page", map[string]any{
+		"T": t, "P": p, "Logo": t.logo, "Font": fonts[t.Font],
+		"Scheme": scheme, "Light": light, "Dark": dark,
+	})
+}

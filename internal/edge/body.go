@@ -14,6 +14,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/mcp"
+	"github.com/0x3e4/tempeh/internal/page"
 )
 
 // hotLimits are the limits a reload changes without a restart.
@@ -23,14 +24,20 @@ type hotLimits struct {
 	challenge      challengeOpts
 	mcp            []mcp.Endpoint
 	costs          *cost.Table
+	pages          *page.Theme
 }
 
-// SetLimits applies the body and response limits, the challenge settings
-// and the fixed costs of a (reloaded) configuration.
+// SetLimits applies the body and response limits, the challenge settings,
+// the theme of the pages and the fixed costs of a (reloaded) configuration.
 func (s *Server) SetLimits(cfg *config.Config) {
 	cookies := make(map[string]bool, len(cfg.Limits.SessionCookies))
 	for _, c := range cfg.Limits.SessionCookies {
 		cookies[c] = true
+	}
+	pages := &cfg.Pages
+	if pages.Texts.Title == "" { // a hand-made config without a theme
+		d := page.Defaults()
+		pages = &d
 	}
 	costs, err := cost.NewTable(cfg.Costs.Default, cfg.Costs.Routes)
 	if err != nil { // config.Load checked it; a hand-made config may not have
@@ -38,7 +45,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: challengeOpts{difficulty: cfg.Challenge.Difficulty, ttl: cfg.Challenge.TTL}, mcp: cfg.MCP.Endpoints,
-		costs: costs})
+		costs: costs, pages: pages})
 }
 
 // readBody reads the first limits.buffer_body bytes of the body before the

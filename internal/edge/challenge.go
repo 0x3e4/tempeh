@@ -6,16 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"html/template"
 	"math/bits"
 	"net/http"
 	"net/netip"
 	"strings"
 	"time"
 
-	_ "embed"
-
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/page"
 )
 
 // ChallengePath receives the answers to challenges. It is never forwarded.
@@ -175,11 +173,6 @@ func wantsPage(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
-//go:embed challenge.html
-var challengeHTML string
-
-var challengePage = template.Must(template.New("challenge").Parse(challengeHTML))
-
 // challenge answers a request that has to prove it runs in a browser.
 func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.Request) {
 	h := w.Header()
@@ -191,22 +184,17 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.R
 		_, _ = w.Write([]byte("Open this address in a browser to continue.\nReference: " + req.ID + "\n"))
 		return
 	}
-	opts := s.limits.Load().challenge
-	nonce := make([]byte, 16)
-	_, _ = rand.Read(nonce)
-	n := base64.RawStdEncoding.EncodeToString(nonce)
+	lim := s.limits.Load()
+	nonce := page.Nonce()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+n+"'; style-src 'nonce-"+n+"'; "+
-		"connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", page.CSP(nonce, true, false))
 	h.Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(http.StatusForbidden)
 	if r.Method == http.MethodHead {
 		return
 	}
-	_ = challengePage.Execute(w, map[string]any{
-		"Nonce": n, "Token": s.newChallenge(req, opts.difficulty, time.Now()),
-		"Difficulty": opts.difficulty, "Path": ChallengePath, "Reference": req.ID,
-	})
+	_ = lim.pages.For(r.Host).Render(w, page.Page{Nonce: nonce, Reference: req.ID, Challenge: &page.Challenge{
+		Token: s.newChallenge(req, lim.challenge.difficulty, time.Now()), Difficulty: lim.challenge.difficulty, Path: ChallengePath}})
 }
 
 // answerChallenge takes the answer to a challenge and, if it is right,

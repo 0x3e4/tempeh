@@ -25,6 +25,8 @@ import (
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
+
+	"gopkg.in/yaml.v3"
 )
 
 type env struct {
@@ -522,6 +524,68 @@ func TestDashboardHosts(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode != want {
 			t.Errorf("%s: %d, want %d", host, resp.StatusCode, want)
+		}
+	}
+}
+
+// The page editor reads the theme of a host and previews drafts, which go
+// through the configuration's checks, in a frame only the dashboard may
+// embed.
+func TestDashboardPages(t *testing.T) {
+	e := setup(t)
+	th := &e.a.Config().Pages
+	if err := yaml.Unmarshal([]byte("site_name: Example\nhosts: {\"*.example.com\": {site_name: Shop}}"), th); err != nil {
+		t.Fatal(err)
+	}
+	if err := th.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(e.a.DashboardHandler())
+	defer srv.Close()
+
+	var rep Pages
+	resp, err := http.Get(srv.URL + "/api/pages?host=shop.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&rep); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if rep.Override != "*.example.com" || rep.Theme.SiteName != "Shop" || rep.Base.SiteName != "Example" || len(rep.Hosts) != 1 {
+		t.Errorf("pages: %+v", rep)
+	}
+
+	preview := func(method, query string, form url.Values) (*http.Response, string) {
+		t.Helper()
+		var resp *http.Response
+		var err error
+		if method == "POST" {
+			resp, err = http.PostForm(srv.URL+"/api/pages/preview?"+query, form)
+		} else {
+			resp, err = http.Get(srv.URL + "/api/pages/preview?" + query)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	resp, body := preview("GET", "host=shop.example.com&page=blocked&scheme=dark", nil)
+	if csp := resp.Header.Get("Content-Security-Policy"); resp.StatusCode != 200 || !strings.Contains(csp, "frame-ancestors 'self'") ||
+		strings.Contains(csp, "script-src") || !strings.Contains(body, "<span>Shop</span>") || !strings.Contains(body, "<h1>Request blocked</h1>") {
+		t.Errorf("preview: %d %q\n%s", resp.StatusCode, csp, body)
+	}
+	draft := `{"site_name": "<b>Draft</b>", "texts": {"title": "Hold on"}}`
+	if resp, body := preview("POST", "", url.Values{"draft": {draft}}); resp.StatusCode != 200 ||
+		!strings.Contains(body, "&lt;b&gt;Draft&lt;/b&gt;") || !strings.Contains(body, "<h1>Hold on</h1>") || strings.Contains(body, "<script") {
+		t.Errorf("draft preview: %d\n%s", resp.StatusCode, body)
+	}
+	for _, bad := range []string{`{"logo": "/etc/passwd"}`, `{"light": {"accent": "red"}}`, `{"links": [{"text": "x", "url": "javascript:alert(1)"}]}`} {
+		if resp, body := preview("POST", "", url.Values{"draft": {bad}}); resp.StatusCode != http.StatusUnprocessableEntity ||
+			!strings.Contains(resp.Header.Get("Content-Security-Policy"), "frame-ancestors 'self'") {
+			t.Errorf("draft %s: %d %s", bad, resp.StatusCode, body)
 		}
 	}
 }

@@ -170,6 +170,45 @@
     </div>
   </section>
 
+  <section class="block" aria-labelledby="h-pages">
+    <div class="head">
+      <h2 id="h-pages">Pages</h2>
+      <p class="meta">What visitors see when challenged or blocked. Nothing changes here: copy the YAML into <code>tempeh.yaml</code> and reload.</p>
+    </div>
+    <div class="tester">
+      <form class="tester__form" id="pages-form" novalidate>
+        <div class="field-row">
+          <label for="pages-host" class="field__label">for</label>
+          <select id="pages-host" class="select"></select>
+        </div>
+        <div class="pages__fields" id="pages-fields"></div>
+      </form>
+      <div class="pages__out">
+        <div class="field-row">
+          <div class="filters" role="group" aria-label="Page">
+            <button type="button" class="tab" data-page="challenge" aria-pressed="true">challenge</button>
+            <button type="button" class="tab" data-page="blocked" aria-pressed="false">blocked</button>
+          </div>
+          <div class="filters" role="group" aria-label="Color scheme">
+            <button type="button" class="tab" data-scheme="light" aria-pressed="true">light</button>
+            <button type="button" class="tab" data-scheme="dark" aria-pressed="false">dark</button>
+          </div>
+        </div>
+        <iframe name="page-preview" class="pages__frame" title="Preview of the page" sandbox></iframe>
+        <div class="field">
+          <label for="pages-yaml" class="field__label">tempeh.yaml</label>
+          <textarea id="pages-yaml" class="textarea" rows="10" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="field-row">
+          <button type="button" class="btn" id="pages-copy">copy</button>
+          <button type="button" class="btn" id="pages-reset">reset</button>
+          <span class="meta" id="pages-hint" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+    </div>
+    <form id="pages-preview" method="post" target="page-preview" hidden><input type="hidden" name="draft" id="pages-draft"></form>
+  </section>
+
   <section class="block" aria-labelledby="h-bans">
     <div class="head">
       <h2 id="h-bans">Bans</h2>

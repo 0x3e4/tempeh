@@ -1,25 +1,27 @@
-<!doctype html>
-<html lang="en">
+{{define "page"}}<!doctype html>
+<html lang="{{.T.Lang}}"{{if .P.Preview}} class="js"{{end}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Checking your browser</title>
-<style nonce="{{.Nonce}}">
-:root { color-scheme: light dark; --bg: #f6f5f1; --ink: #1d1d1b; --muted: #5c5b56; --rule: #d9d7cf; --accent: #2f6f3e; --error: #a8261d; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #111311; --ink: #e7e9e4; --muted: #a0a49c; --rule: #2c302b; --accent: #7cc48a; --error: #f08a80; }
-}
-* { box-sizing: border-box; }
+<title>{{if .P.Challenge}}{{.T.Texts.Title}}{{else}}{{.T.Texts.BlockedTitle}}{{end}}{{with .T.SiteName}} · {{.}}{{end}}</title>
+<style nonce="{{.P.Nonce}}">
+:root { color-scheme: {{.Scheme}}; {{.Light}} }
+{{if .Dark}}@media (prefers-color-scheme: dark) { :root { {{.Dark}} } }
+{{end}}* { box-sizing: border-box; }
 body {
   margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px;
-  background: var(--bg); color: var(--ink); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg); color: var(--ink); font: 16px/1.55 {{.Font}};
 }
 main { width: 100%; max-width: 30rem; }
-h1 { margin: 0 0 0.5rem; font-size: 1.375rem; font-weight: 600; line-height: 1.25; }
-p { margin: 0 0 1rem; color: var(--muted); }
+.site { display: flex; align-items: center; gap: 0.75rem; margin: 0 0 1.5rem; font-weight: 600; }
+.site img { display: block; max-width: 200px; max-height: 48px; }
+h1 { margin: 0 0 0.5rem; font-size: 1.375rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+p { margin: 0 0 1rem; color: var(--muted); overflow-wrap: anywhere; }
 small { color: var(--muted); font-size: 0.8125rem; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.links { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 1.25rem 0 0; padding: 0; list-style: none; font-size: 0.875rem; }
+.links a { color: var(--accent); }
 .bar { display: none; height: 3px; margin: 1.5rem 0; overflow: hidden; background: var(--rule); }
 .js .bar { display: block; }
 .bar::after { content: ""; display: block; width: 30%; height: 100%; background: var(--accent); animation: slide 1.2s ease-in-out infinite; }
@@ -30,14 +32,27 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 </style>
 </head>
 <body>
-<main id="challenge" data-token="{{.Token}}" data-difficulty="{{.Difficulty}}" data-path="{{.Path}}">
-  <h1>Checking your browser</h1>
-  <p id="status" role="status" aria-live="polite">This site makes sure a browser is visiting. It takes a moment, then the page loads by itself.</p>
+{{if .P.Challenge}}<main id="challenge" data-token="{{.P.Challenge.Token}}" data-difficulty="{{.P.Challenge.Difficulty}}" data-path="{{.P.Challenge.Path}}"
+  data-no-cookies="{{.T.Texts.NoCookies}}" data-failed="{{.T.Texts.Failed}}" data-unreachable="{{.T.Texts.Unreachable}}">
+{{template "site" .}}  <h1>{{.T.Texts.Title}}</h1>
+  <div id="status" role="status" aria-live="polite">{{range paras .T.Texts.Message}}<p>{{.}}</p>{{end}}</div>
   <div class="bar" aria-hidden="true"></div>
-  <noscript><p>This check needs JavaScript. Turn it on and reload the page.</p></noscript>
-  <small>Reference <code>{{.Reference}}</code></small>
-</main>
-<script nonce="{{.Nonce}}">
+{{if not .P.Preview}}  <noscript>{{range paras .T.Texts.NoScript}}<p>{{.}}</p>{{end}}</noscript>
+{{end}}{{else}}<main>
+{{template "site" .}}  <h1>{{.T.Texts.BlockedTitle}}</h1>
+  {{range paras .T.Texts.BlockedMessage}}<p>{{.}}</p>{{end}}
+{{end}}  <small>{{.T.Texts.Reference}} <code>{{.P.Reference}}</code></small>
+{{with .T.Links}}  <ul class="links">{{range .}}<li><a href="{{.URL}}">{{.Text}}</a></li>{{end}}</ul>
+{{end}}</main>
+{{if and .P.Challenge (not .P.Preview)}}{{template "script" .}}{{end}}</body>
+</html>
+{{end}}
+
+{{define "site"}}{{if or .Logo .T.SiteName}}  <div class="site">{{with .Logo}}<img src="{{.}}" alt="">{{end}}{{with .T.SiteName}}<span>{{.}}</span>{{end}}</div>
+{{end}}{{end}}
+
+{{define "script"}}
+<script nonce="{{.P.Nonce}}">
 (function () {
   "use strict";
   var root = document.documentElement, main = document.getElementById("challenge");
@@ -48,7 +63,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
   function fail(text) {
     root.className = "js failed";
-    status.textContent = text;
+    var p = document.createElement("p");
+    p.textContent = text;
+    status.replaceChildren(p);
   }
 
   // A clearance that does not come back (cookies blocked, or the address
@@ -56,7 +73,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   var key = "tempeh-challenge", solvedAt = 0;
   try { solvedAt = +sessionStorage.getItem(key) || 0; } catch (e) {}
   if (!navigator.cookieEnabled || Date.now() - solvedAt < 15000) {
-    fail("Your browser did not keep the cookie this check sets. Allow cookies for this site, then reload the page.");
+    fail(main.getAttribute("data-no-cookies"));
     return;
   }
 
@@ -130,14 +147,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
         } else if (r.status === 409) {
           location.reload(); // expired: a fresh challenge
         } else {
-          fail("This browser could not be verified. Reload the page to try again.");
+          fail(main.getAttribute("data-failed"));
         }
       }, function () {
-        fail("The check could not reach the site. Reload the page to try again.");
+        fail(main.getAttribute("data-unreachable"));
       });
   }
   setTimeout(work, 0);
 })();
 </script>
-</body>
-</html>
+{{end}}

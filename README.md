@@ -41,6 +41,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [AI bots and agents](#ai-bots-and-agents)
 - [MCP servers](#mcp-servers)
 - [Challenges](#challenges)
+- [Pages](#pages)
 - [Swarms](#swarms)
 - [Costs](#costs)
 - [Countries (GeoIP)](#countries-geoip)
@@ -1177,7 +1178,8 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   clearance (fetches, API calls, form posts) get a plain 403, since they
   can't run the page; a browser that loaded a page first has the cookie for
   them too. In the tested setup, Chromium solved difficulty 16 and had the
-  page in under half a second.
+  page in under half a second. Its look and words are yours: see
+  [Pages](#pages).
 - **The cookie can't be passed around.** Challenges and clearances are
   signed (HMAC-SHA256) and bound to the client's network (/24 for IPv4, /64
   for IPv6), its JA4, its User-Agent and the host. Copied into a script
@@ -1206,6 +1208,66 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   the `challenged` and `solved` counters in `ctl status`, and on `/metrics`
   `tempeh_requests_total{action="challenge"}`, `tempeh_challenges_solved_total` and
   `tempeh_challenges_failed_total`.
+
+---
+
+## Pages
+
+tempeh answers some requests itself: the challenge, and a block for a
+browser that navigates (scripts and API calls get a line of text). Both
+pages can wear your site's look and speak your visitors' language, for all
+hosts and per host:
+
+```yaml
+pages:
+  site_name: Example Shop
+  logo: /etc/tempeh/logo.svg       # PNG, JPEG, GIF, WebP or SVG, up to 64 KB
+  lang: en                         # the html lang attribute
+  font: sans                       # sans, serif or mono, the system's own
+  light: {background: "#f6f5f1", text: "#1d1d1b", muted: "#5c5b56", line: "#d9d7cf", accent: "#2f6f3e", error: "#a8261d"}
+  dark:  {accent: "#7cc48a"}       # each color can be set alone
+  texts:
+    title: Checking your browser
+    message: This site makes sure a browser is visiting. It takes a moment, then the page loads by itself.
+    blocked_title: Request blocked
+    blocked_message: |
+      This site did not accept the request.
+
+      If you think that is a mistake, contact us and give the reference below.
+    # also: noscript, no_cookies, failed, unreachable, reference
+  links:                           # at the foot of both pages, up to 8
+    - {text: Contact, url: "mailto:help@example.com"}
+    - {text: Privacy, url: "https://example.com/privacy"}
+  hosts:
+    shop.example.com:              # or *.example.com for every subdomain
+      lang: de
+      texts:
+        title: Einen Moment bitte
+        message: Wir prüfen kurz, ob ein Browser die Seite besucht. Danach lädt sie von selbst.
+```
+
+- **Settings, not markup.** Every page is seen by visitors of every host
+  behind tempeh, so a theme can't add HTML, CSS or scripts. Texts are
+  escaped (a blank line starts a paragraph), colors are hex values, fonts
+  one of three, links `http`, `https` or `mailto`. The logo is read from a
+  file and embedded in the page, so the pages still load nothing from
+  elsewhere and keep their strict CSP. An SVG logo is shown as an image:
+  scripts in it don't run.
+- **Overrides** under `hosts` start from the settings for all hosts, not
+  from each other. An exact host wins over `*.domain`, the closest domain
+  over a farther one.
+- **Checked like the rest of the configuration.** A wrong color, an
+  unknown key, a missing logo file or a `javascript:` link stops the start
+  or the reload, with the field named. A reload applies the theme and
+  re-reads the logos.
+- **Every visitor reads the reference**, the request id, so they can quote
+  it when they write to you: `tempeh ctl why <id>` shows what happened.
+
+**The dashboard** has an editor with a preview: pick a host, change the
+fields, see the challenge or the blocked page in light and dark, and copy the
+YAML it writes. It only previews: the drafts go through the same checks as
+the configuration, and nothing changes until the YAML is in `tempeh.yaml`
+and tempeh reloads.
 
 ---
 
@@ -1671,6 +1733,7 @@ extra container:
 - top clients, paths, rules, countries and JA4 fingerprints, and clients by
   category;
 - response classes and active bans.
+- an editor for the challenge and blocked [pages](#pages), with a preview.
 
 Clicking a client, a rule or a country filters the decisions, on the top lists
 as well as in a decision's trace. The search field finds decisions by client,

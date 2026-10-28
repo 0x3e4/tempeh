@@ -232,3 +232,65 @@ func TestWantsPage(t *testing.T) {
 		}
 	}
 }
+
+// The pages wear the theme of the request's host, and a browser that is
+// blocked gets a page too.
+func TestPages(t *testing.T) {
+	dir := t.TempDir()
+	rule := `rules:
+  - id: test-challenge
+    title: Guarded area
+    when: req.path_normalized.startsWith("/guarded")
+    action: challenge
+  - id: test-block
+    title: Closed area
+    when: req.path_normalized.startsWith("/closed")
+    action: block
+`
+	if err := os.WriteFile(filepath.Join(dir, "rules.yaml"), []byte(rule), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, "policies: [../../policies, "+dir+"]\nchallenge: {difficulty: 8}\n"+
+		"pages:\n  site_name: Example\n  texts: {blocked_title: Not here}\n"+
+		"  links: [{text: Contact, url: \"mailto:help@example.com\"}]\n"+
+		"  hosts: {shop.example.com: {site_name: Shop, texts: {title: Just a moment}}}\n")
+	get := func(host, path string, hdr map[string]string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+path, nil)
+		req.Host = host
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := h.front.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(b)
+	}
+
+	resp, body := get("shop.example.com", "/guarded", browserHeaders)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "<h1>Just a moment</h1>") ||
+		!strings.Contains(body, "<span>Shop</span>") || !strings.Contains(body, `href="mailto:help@example.com"`) {
+		t.Fatalf("shop challenge: %d\n%s", resp.StatusCode, body)
+	}
+	if _, body := get("www.example.com", "/guarded", browserHeaders); !strings.Contains(body, "<h1>Checking your browser</h1>") ||
+		!strings.Contains(body, "<span>Example</span>") {
+		t.Fatalf("default challenge:\n%s", body)
+	}
+
+	resp, body = get("www.example.com", "/closed", browserHeaders)
+	csp := resp.Header.Get("Content-Security-Policy")
+	if resp.StatusCode != http.StatusForbidden || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
+		!strings.Contains(body, "<h1>Not here</h1>") || strings.Contains(body, "<script") ||
+		strings.Contains(csp, "script-src") || !strings.Contains(csp, "frame-ancestors 'none'") ||
+		!strings.Contains(body, resp.Header.Get("X-Tempeh-Request-Id")) {
+		t.Fatalf("blocked page: %d %v\n%s", resp.StatusCode, resp.Header, body)
+	}
+	api := map[string]string{"User-Agent": browserUA, "Accept": "application/json", "Sec-Fetch-Mode": "cors"}
+	if resp, body := get("www.example.com", "/closed", api); resp.StatusCode != http.StatusForbidden ||
+		!strings.HasPrefix(body, "Request blocked.\nReference: ") {
+		t.Fatalf("blocked api request: %d %q", resp.StatusCode, body)
+	}
+}

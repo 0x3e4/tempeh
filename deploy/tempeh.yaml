@@ -123,6 +123,22 @@ challenge:
   ttl: 1h                 # how long a solved challenge counts
   key_file: /data/challenge.key   # signs challenges and cookies; workers share it
 
+# How the challenge and the blocked page look and what they say, for all
+# hosts and per host (README "Pages"). Settings, not markup: texts are
+# escaped, colors hex, links http(s) or mailto. The dashboard previews
+# changes and writes this block. Applied on reload, logos included.
+pages:
+  site_name: ""           # shown beside the logo
+  logo: ""                # an image file (PNG, JPEG, GIF, WebP, SVG; up to 64 KB)
+  lang: en
+  font: sans              # sans, serif or mono
+  # light: {background: "#f6f5f1", text: "#1d1d1b", muted: "#5c5b56", line: "#d9d7cf", accent: "#2f6f3e", error: "#a8261d"}
+  # dark:  {background: "#111311", text: "#e7e9e4", muted: "#a0a49c", line: "#2c302b", accent: "#7cc48a", error: "#f08a80"}
+  # texts: {title, message, noscript, no_cookies, failed, unreachable, blocked_title, blocked_message, reference}
+  links: []               # e.g. [{text: Contact, url: "mailto:help@example.com"}]
+  # hosts:
+  #   shop.example.com: {lang: de, texts: {title: Einen Moment bitte}}
+
 # Hold crawlers and AI fetchers to each site's robots.txt: tempeh reads the
 # file from the upstream when a bot first asks for a host and sets
 # req.robots ("allow"/"disallow") for clients that claim to be bots. Read at

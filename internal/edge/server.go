@@ -31,6 +31,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -182,7 +183,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 				return
 			case rc.enforceBody && rc.body.Err() != nil:
 				rc.bodyDenied = true
-				s.deny(w, rc.req) // the body was cut off: the upstream never saw the rest
+				s.deny(w, r, rc.req) // the body was cut off: the upstream never saw the rest
 				return
 			}
 			s.Counters.UpstreamErrs.Add(1)
@@ -312,7 +313,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case rc.mcpRefused != nil:
 			s.refuseMCP(rec, req, rc)
 		default:
-			s.deny(rec, req)
+			s.deny(rec, r, req)
 		}
 	case d.Action == engine.ActionTarpit:
 		s.Counters.Tarpitted.Add(1)
@@ -522,13 +523,26 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
 }
 
-func (s *Server) deny(w http.ResponseWriter, req *engine.Request) {
+// deny answers 403: a browser navigating gets the blocked page, everything
+// else a line of text.
+func (s *Server) deny(w http.ResponseWriter, r *http.Request, req *engine.Request) {
 	h := w.Header()
-	h.Set("Content-Type", "text/plain; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Tempeh-Request-Id", req.ID)
+	if !wantsPage(r) {
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprintf(w, "Request blocked.\nReference: %s\n", req.ID)
+		return
+	}
+	nonce := page.Nonce()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", page.CSP(nonce, false, false))
+	h.Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(http.StatusForbidden)
-	fmt.Fprintf(w, "Request blocked.\nReference: %s\n", req.ID)
+	if r.Method != http.MethodHead {
+		_ = s.limits.Load().pages.For(r.Host).Render(w, page.Page{Nonce: nonce, Reference: req.ID})
+	}
 }
 
 // doTarpit holds the request for the configured delay. It reports whether
@@ -541,7 +555,7 @@ func (s *Server) doTarpit(w *statusRecorder, r *http.Request, req *engine.Reques
 	case s.tarpit <- struct{}{}:
 		defer func() { <-s.tarpit }()
 	default:
-		s.deny(w, req)
+		s.deny(w, r, req)
 		return false
 	}
 	t := time.NewTimer(s.cfg.Tarpit.Delay)
@@ -553,7 +567,7 @@ func (s *Server) doTarpit(w *statusRecorder, r *http.Request, req *engine.Reques
 		return false
 	}
 	if s.cfg.Tarpit.Then == "block" {
-		s.deny(w, req)
+		s.deny(w, r, req)
 		return false
 	}
 	return true

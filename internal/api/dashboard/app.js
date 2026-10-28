@@ -615,6 +615,8 @@
     const counts = new Map((rep.top && rep.top.hosts || []).map((r) => [r.key, r.count]));
     const hosts = [...new Set([...(rep.hosts || []), ...(state.host ? [state.host] : [])])]
       .sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || a.localeCompare(b));
+    state.knownHosts = hosts;
+    renderPageHosts();
     $("host-pick").hidden = hosts.length === 0;
     $("host").replaceChildren(
       el("option", { value: "" }, "all hosts"),
@@ -949,6 +951,180 @@
     });
   }
 
+  // ---- pages -----------------------------------------------------------------
+
+  // The editor changes nothing: it renders drafts in the preview frame
+  // (tempeh checks them like the configuration) and writes the YAML for
+  // tempeh.yaml.
+  const PAGE_COLORS = [["background", "background"], ["text", "text"], ["muted", "secondary text"],
+    ["line", "progress track"], ["accent", "accent and links"], ["error", "error"]];
+  const PAGE_TEXTS = [
+    ["title", "challenge: heading", 1, 200],
+    ["message", "challenge: message (a blank line starts a paragraph)", 3, 2000],
+    ["blocked_title", "blocked: heading", 1, 200],
+    ["blocked_message", "blocked: message", 3, 2000],
+    ["reference", "label of the request id", 1, 50],
+    ["noscript", "challenge: JavaScript is off", 2, 500],
+    ["no_cookies", "challenge: the cookie did not stick", 2, 500],
+    ["failed", "challenge: the browser could not be verified", 2, 500],
+    ["unreachable", "challenge: the answer could not be sent", 2, 500],
+  ];
+  const MAX_LINKS = 8;
+  const pages = { host: "", rep: null, draft: null, page: "challenge", scheme: "light", timer: 0 };
+
+  // #abc and #AABBCC are #aabbcc, the only form a color input takes.
+  const hex6 = (c) => /^#[0-9a-f]{3}$/i.test(c) ? ("#" + c.slice(1).split("").map((x) => x + x).join("")).toLowerCase() : String(c || "").toLowerCase();
+
+  function draftOf(theme) {
+    return {
+      site_name: theme.site_name || "", lang: theme.lang, font: theme.font,
+      light: Object.fromEntries(PAGE_COLORS.map(([k]) => [k, hex6(theme.light[k])])),
+      dark: Object.fromEntries(PAGE_COLORS.map(([k]) => [k, hex6(theme.dark[k])])),
+      texts: { ...theme.texts },
+      links: (theme.links || []).map((l) => ({ text: l.text, url: l.url })),
+    };
+  }
+
+  // Links left empty are not links yet.
+  const sent = () => ({ ...pages.draft, links: pages.draft.links.filter((l) => l.text.trim() || l.url.trim()) });
+
+  // The YAML for what the draft changes against what it starts from: the
+  // defaults for all hosts, the settings for all hosts for one host.
+  function pagesYAML() {
+    const d = sent(), base = draftOf(pages.rep.base), q = JSON.stringify, out = [];
+    for (const k of ["site_name", "lang", "font"]) if (d[k] !== base[k]) out.push(k + ": " + q(d[k]));
+    for (const scheme of ["light", "dark"]) {
+      const changed = PAGE_COLORS.filter(([k]) => d[scheme][k] !== base[scheme][k]);
+      if (changed.length) out.push(scheme + ":", ...changed.map(([k]) => "  " + k + ": " + q(d[scheme][k])));
+    }
+    const texts = PAGE_TEXTS.filter(([k]) => d.texts[k] !== base.texts[k]);
+    if (texts.length) out.push("texts:", ...texts.map(([k]) => "  " + k + ": " + q(d.texts[k])));
+    if (q(d.links) !== q(base.links)) {
+      if (!d.links.length) out.push("links: []");
+      else out.push("links:", ...d.links.flatMap((l) => ["  - text: " + q(l.text), "    url: " + q(l.url)]));
+    }
+    if (!pages.host) return out.length ? "pages:\n" + out.map((l) => "  " + l).join("\n") : "# Nothing differs from the defaults.";
+    return "pages:\n  hosts:\n    " + q(pages.host) + ":" + (out.length ? "\n" + out.map((l) => "      " + l).join("\n") : " {}");
+  }
+
+  function pagesHint() {
+    const r = pages.rep;
+    if (!pages.host) return r.hosts.length ? "Hosts with an entry of their own keep it." : "";
+    if (r.override === pages.host) return "Replaces the entry for " + clean(pages.host) + " in pages.hosts.";
+    if (r.override) return clean(r.override) + " applies to this host now; an entry of its own takes its place here.";
+    return "Starts from the settings for all hosts.";
+  }
+
+  function previewPages() {
+    clearTimeout(pages.timer);
+    pages.timer = setTimeout(() => {
+      const p = new URLSearchParams({ page: pages.page, scheme: pages.scheme });
+      if (pages.host) p.set("host", pages.host);
+      $("pages-preview").action = "api/pages/preview?" + p;
+      $("pages-draft").value = JSON.stringify(sent());
+      $("pages-preview").submit();
+    }, 250);
+    $("pages-yaml").value = pagesYAML();
+    $("pages-hint").textContent = pagesHint();
+  }
+
+  function pageField(label, input) {
+    return el("div", { class: "field" }, el("label", { class: "field__label", for: input.id }, label), input);
+  }
+
+  function renderPageFields() {
+    const d = pages.draft, r = pages.rep;
+    const bind = (n, get, set) => {
+      n.value = get();
+      n.addEventListener("input", () => { set(n.value); previewPages(); });
+      return n;
+    };
+    const text = (id, get, set, max, rows) => bind(rows > 1
+      ? el("textarea", { id, class: "textarea", rows, maxlength: max, spellcheck: "true" })
+      : el("input", { id, class: "input", type: "text", maxlength: max, autocomplete: "off" }), get, set);
+    const font = bind(el("select", { id: "pf-font", class: "select" }, ["sans", "serif", "mono"].map((f) => el("option", { value: f }, f))),
+      () => d.font, (v) => { d.font = v; });
+    const colors = el("table", { class: "pages__colors" },
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "color"), el("th", { scope: "col" }, "light"), el("th", { scope: "col" }, "dark"))),
+      el("tbody", {}, PAGE_COLORS.map(([k, label]) => el("tr", {}, el("th", { scope: "row" }, label),
+        ["light", "dark"].map((s) => el("td", {}, bind(el("input", { type: "color", class: "pages__color", "aria-label": label + ", " + s }),
+          () => d[s][k], (v) => { d[s][k] = v; })))))));
+    const links = el("div", { class: "pages__links" });
+    const renderLinks = () => {
+      links.replaceChildren(...d.links.map((l, i) => el("div", { class: "field-row" },
+        bind(el("input", { class: "input", type: "text", maxlength: 100, placeholder: "Contact", "aria-label": "link " + (i + 1) + " text" }),
+          () => l.text, (v) => { l.text = v; }),
+        bind(el("input", { class: "input", type: "url", maxlength: 2000, placeholder: "mailto:help@example.com", "aria-label": "link " + (i + 1) + " address" }),
+          () => l.url, (v) => { l.url = v; }),
+        el("button", { type: "button", class: "link", onclick: () => { d.links.splice(i, 1); renderLinks(); previewPages(); } }, "remove"))),
+      d.links.length < MAX_LINKS ? el("button", { type: "button", class: "btn", onclick: () => { d.links.push({ text: "", url: "" }); renderLinks(); } }, "add a link") : null);
+    };
+    renderLinks();
+    $("pages-fields").replaceChildren(
+      el("div", { class: "field-row" },
+        pageField("site name", text("pf-site", () => d.site_name, (v) => { d.site_name = v; }, 100, 1)),
+        pageField("language", text("pf-lang", () => d.lang, (v) => { d.lang = v; }, 35, 1)),
+        pageField("font", font)),
+      el("p", { class: "meta" }, r.logo ? ["Logo: ", el("code", {}, clean(r.logo)), ". Logos are files: set pages.logo in tempeh.yaml."]
+        : "No logo. Logos are files: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB)."),
+      colors,
+      ...PAGE_TEXTS.map(([k, label, rows, max]) => pageField(label, text("pf-" + k, () => d.texts[k], (v) => { d.texts[k] = v; }, max, rows))),
+      el("div", { class: "field" }, el("span", { class: "field__label" }, "links at the foot (http, https or mailto)"), links));
+  }
+
+  function renderPageHosts() {
+    if (!pages.rep) return;
+    const hosts = [...new Set([...pages.rep.hosts, ...(state.knownHosts || []), ...(pages.host ? [pages.host] : [])])];
+    $("pages-host").replaceChildren(el("option", { value: "" }, "all hosts"),
+      ...hosts.map((h) => el("option", { value: h, selected: h === pages.host }, clean(h) + (pages.rep.hosts.includes(h) ? " (own entry)" : ""))));
+  }
+
+  async function loadPages(host) {
+    try {
+      const rep = await api("api/pages" + (host ? "?host=" + encodeURIComponent(host) : ""));
+      pages.host = host;
+      pages.rep = rep;
+      pages.draft = draftOf(rep.theme);
+      renderPageHosts();
+      renderPageFields();
+      previewPages();
+    } catch (err) {
+      failed($("pages-fields"), "api/pages", err);
+    }
+  }
+
+  function initPages() {
+    $("pages-host").addEventListener("change", (ev) => loadPages(ev.target.value));
+    for (const b of document.querySelectorAll("[data-page]")) {
+      b.addEventListener("click", () => {
+        pages.page = b.dataset.page;
+        for (const x of document.querySelectorAll("[data-page]")) x.setAttribute("aria-pressed", String(x === b));
+        previewPages();
+      });
+    }
+    for (const b of document.querySelectorAll("[data-scheme]")) {
+      b.addEventListener("click", () => {
+        pages.scheme = b.dataset.scheme;
+        for (const x of document.querySelectorAll("[data-scheme]")) x.setAttribute("aria-pressed", String(x === b));
+        previewPages();
+      });
+    }
+    $("pages-reset").addEventListener("click", () => loadPages(pages.host));
+    const copy = $("pages-copy");
+    copy.hidden = !navigator.clipboard;
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText($("pages-yaml").value);
+        copy.textContent = "copied";
+      } catch {
+        copy.textContent = "copy failed";
+      }
+      setTimeout(() => { copy.textContent = "copy"; }, 1400);
+    });
+    skeleton($("pages-fields"), 6);
+    loadPages("");
+  }
+
   // ---- refresh loop ----------------------------------------------------------
 
   async function refresh() {
@@ -1092,6 +1268,7 @@
 
   renderTabs();
   initTester();
+  initPages();
   loadingAll();
   refresh();
 })();

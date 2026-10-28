@@ -27,6 +27,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/verify"
@@ -170,6 +171,10 @@ type Config struct {
 		// makes a new key and earlier clearances end.
 		KeyFile string `yaml:"key_file"`
 	} `yaml:"challenge"`
+	// Pages is how the pages tempeh shows visitors look and what they say:
+	// the challenge and the notice that a request was blocked (README
+	// "Pages"). Settings, not markup. Applied on reload, logos included.
+	Pages  page.Theme `yaml:"pages"`
 	Tarpit struct {
 		Delay         time.Duration `yaml:"delay"`
 		MaxConcurrent int           `yaml:"max_concurrent"`
@@ -332,6 +337,7 @@ func Default() *Config {
 	c.Sigma.Sync.URL = sigma.DefaultArchive
 	c.Sigma.Sync.NewRules = "shadow"
 	c.Thresholds = engine.Thresholds{Tarpit: 50, Block: 80}
+	c.Pages = page.Defaults()
 	c.Challenge.Difficulty = 16
 	c.Challenge.TTL = time.Hour
 	c.Tarpit.Delay = 10 * time.Second
@@ -520,6 +526,9 @@ func Load(path string) (*Config, error) {
 	}
 	if err := c.Limits.Body.Prepare(); err != nil {
 		return nil, fmt.Errorf("limits.body: %w", err)
+	}
+	if err := c.Pages.Prepare(); err != nil {
+		return nil, fmt.Errorf("pages: %w", err)
 	}
 	return c, nil
 }

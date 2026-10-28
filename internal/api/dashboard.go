@@ -13,7 +13,7 @@ import (
 var dashboardFiles embed.FS
 
 const dashboardCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; " +
-	"connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	"connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // DashboardHandler serves the read-only web dashboard: the embedded page
 // and the endpoints it reads, under /api/ and without a token. Nothing it
@@ -42,9 +42,12 @@ func (a *API) DashboardHandler() http.Handler {
 	mux.HandleFunc("GET /api/events/{id}", a.getEvent)
 	mux.HandleFunc("GET /api/swarms", a.swarms)
 	mux.HandleFunc("GET /api/costs", a.costs)
-	// Evaluates a rule or a pasted request without loading or changing
-	// anything; the only POST.
+	mux.HandleFunc("GET /api/pages", a.pages)
+	mux.HandleFunc("GET /api/pages/preview", a.pagePreview)
+	// The POSTs change nothing: one evaluates a rule or a pasted request
+	// without loading anything, the other renders a draft of the pages.
 	mux.HandleFunc("POST /api/rules/test", a.rulesTest)
+	mux.HandleFunc("POST /api/pages/preview", a.pagePreview)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hosts := a.Config().Dashboard.Hosts; len(hosts) > 0 && !hostAllowed(r.Host, hosts) {
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
