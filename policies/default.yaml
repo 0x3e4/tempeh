@@ -130,6 +130,22 @@ rules:
     when: client.rate_1m > 1200
     action: block
 
+  - id: residential-swarm
+    title: Many addresses that look alike, crawling without cookies or referers
+    # A scraper behind a residential proxy pool sends a request or two from
+    # each of thousands of addresses, so per-client limits never fire. Its
+    # clients look alike (one swarm.id), ask for another page with almost
+    # every request, keep no cookie and follow no link. A crowd reading the
+    # same page doesn't spread like that, and people browsing a site send
+    # referers. The clearance holds for a /24 (/64), so the swarm solves the
+    # proof of work once per network. Each worker counts what it sees:
+    # behind a load balancer over n workers, use about 200/n.
+    when: >
+      swarm.ips_1m >= 200 && swarm.spread > 0.5 && swarm.cookieless > 0.9
+      && swarm.refererless > 0.8 && !client.bot_verified && !mcp.endpoint
+    action: challenge
+    mode: shadow
+
   - id: content-discovery
     title: Many distinct paths and many 404s (directory brute-forcing)
     when: client.not_found_1m >= 15 && client.distinct_paths_1m >= 20

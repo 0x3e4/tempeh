@@ -102,6 +102,9 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	fmt.Fprintf(w, "tempeh_evaluation_seconds_count %d\n", cum)
 
 	gauge("tempeh_tracked_clients", "Clients with behaviour counters in memory.", float64(s.Tracker.Len()))
+	if s.Swarms != nil {
+		gauge("tempeh_tracked_swarms", "Swarms (fingerprint and host) with counters in memory.", float64(s.Swarms.Len()))
+	}
 	gauge("tempeh_bans_active", "Active bans.", float64(len(s.Bans.List())))
 	gauge("tempeh_tarpit_in_flight", "Requests currently held in the tarpit.", float64(len(s.tarpit)))
 	if n := s.Notifier; n != nil {

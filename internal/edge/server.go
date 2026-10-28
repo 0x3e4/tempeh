@@ -33,6 +33,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
+	"github.com/0x3e4/tempeh/internal/swarm"
 	"github.com/0x3e4/tempeh/internal/verify"
 )
 
@@ -69,6 +70,9 @@ type Server struct {
 	Notifier *notify.Notifier
 	// Geo looks up client.country when no trusted header set it (optional).
 	Geo *geo.DB
+	// Swarms counts requests by fingerprint and host (nil: swarms.enabled
+	// is off).
+	Swarms *swarm.Tracker
 	// Identity verifies bots and agents (with verify_crawlers); run.go
 	// keeps its address lists and keys current.
 	Identity *verify.Identity
@@ -120,6 +124,9 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	s.operators = state.NewRates(10_000)
 	s.mcpRates = state.NewRates(100_000)
 	s.mcpSessions = newSessions(100_000)
+	if cfg.Swarms.Enabled {
+		s.Swarms = swarm.NewTracker(cfg.Swarms.MaxTracked)
+	}
 	s.SetLimits(cfg)
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
@@ -233,6 +240,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if c := &req.Client; c.BotVerified && c.Operator != "" {
 		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
 	}
+	s.observeSwarm(r, req, client)
 	s.matchMCP(r, rc)
 	s.checkRobots(req)
 

@@ -28,6 +28,7 @@ type Request struct {
 	Client   ClientInfo        `json:"client"`
 	Body     BodyInfo          `json:"body,omitzero"`
 	MCP      MCPInfo           `json:"mcp,omitzero"`
+	Swarm    SwarmInfo         `json:"swarm,omitzero"`
 	// Robots is what the host's robots.txt says about this request for the
 	// bot the client claims to be: "allow", "disallow", or "" (not a bot,
 	// or not known yet).
@@ -117,6 +118,21 @@ type MCPInfo struct {
 	Session         bool   `json:"session,omitempty"` // has an Mcp-Session-Id (its value is never recorded)
 	ProtocolVersion string `json:"protocol_version,omitempty"`
 	Rate1m          int    `json:"rate_1m,omitempty"` // messages of this session (or client) in the last minute
+}
+
+// SwarmInfo describes the swarm a request belongs to: the requests to the
+// same host in the last minute from clients that look the same (package
+// swarm). Shares are fractions of the swarm's requests.
+type SwarmInfo struct {
+	ID          string  `json:"id,omitempty"`
+	Rate1m      int     `json:"rate_1m,omitempty"`
+	IPs1m       int     `json:"ips_1m,omitempty"`  // distinct clients (IPv6 per /64)
+	URIs1m      int     `json:"uris_1m,omitempty"` // distinct paths with their query
+	PerIP       float64 `json:"per_ip,omitempty"`
+	Spread      float64 `json:"spread,omitempty"` // distinct URIs per request, 0..1
+	Cookieless  float64 `json:"cookieless,omitempty"`
+	Refererless float64 `json:"refererless,omitempty"`
+	Cleared     float64 `json:"cleared,omitempty"` // carried a challenge clearance
 }
 
 // BodyInfo describes the request body. Rules see what tempeh read before
@@ -399,6 +415,17 @@ func (r *Request) activation() map[string]any {
 			"session":          r.MCP.Session,
 			"protocol_version": r.MCP.ProtocolVersion,
 			"rate_1m":          r.MCP.Rate1m,
+		},
+		"swarm": map[string]any{
+			"id":          r.Swarm.ID,
+			"rate_1m":     r.Swarm.Rate1m,
+			"ips_1m":      r.Swarm.IPs1m,
+			"uris_1m":     r.Swarm.URIs1m,
+			"per_ip":      r.Swarm.PerIP,
+			"spread":      r.Swarm.Spread,
+			"cookieless":  r.Swarm.Cookieless,
+			"refererless": r.Swarm.Refererless,
+			"cleared":     r.Swarm.Cleared,
 		},
 		"body": map[string]any{
 			"type":         r.Body.Type,

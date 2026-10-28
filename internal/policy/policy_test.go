@@ -76,3 +76,19 @@ func TestBodyVariables(t *testing.T) {
 		t.Fatalf("without a body: %v, %v", got, err)
 	}
 }
+
+// Shares and averages are doubles; comparing them with an int literal
+// works as people write it.
+func TestSwarmVariables(t *testing.T) {
+	r, err := Compile(Spec{ID: "t", When: `swarm.ips_1m >= 200 && swarm.per_ip < 5 && swarm.cookieless > 0.9 && swarm.spread >= 1`, Action: "challenge"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &engine.Request{Headers: map[string]string{}, Swarm: engine.SwarmInfo{IPs1m: 250, PerIP: 1.2, Cookieless: 1, Spread: 1}}
+	if got, err := r.Eval(req, engine.PhaseRequest); err != nil || got != engine.True {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if got, err := r.Eval(&engine.Request{Headers: map[string]string{}}, engine.PhaseRequest); err != nil || got != engine.False {
+		t.Fatalf("without a swarm: %v, %v", got, err)
+	}
+}

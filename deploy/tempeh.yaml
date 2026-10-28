@@ -132,6 +132,14 @@ robots:
   ttl: 10m                # how long a host's robots.txt is kept
   max_hosts: 1000
 
+# Group each host's requests by how their clients look (handshake, headers,
+# browser), so a scraper spread over thousands of residential addresses
+# shows up as one swarm, and set swarm.* for the rules (README "Swarms").
+# Each worker counts what it sees. Read at startup.
+swarms:
+  enabled: true
+  max_tracked: 10000      # about 1 KB each; idle and smallest swarms go first
+
 # MCP servers behind tempeh (Streamable HTTP). Their clients are programs:
 # on these endpoints, and on the OAuth metadata of their host, challenges
 # and the default browser rules don't apply; MCP's own checks do. Applied

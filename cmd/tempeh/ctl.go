@@ -440,6 +440,10 @@ func explain(w io.Writer, e *events.Event) {
 		}
 		fmt.Fprintln(w)
 	}
+	if sw := &r.Swarm; sw.ID != "" {
+		fmt.Fprintf(w, "  swarm %s: %d requests from %d clients in the last minute, spread %.2f, %.0f%% without cookie, %.0f%% without referer\n",
+			sw.ID, sw.Rate1m, sw.IPs1m, sw.Spread, sw.Cookieless*100, sw.Refererless*100)
+	}
 	if r.Client.UATLSMismatch {
 		fmt.Fprintln(w, "  ! user-agent claims a browser the TLS handshake does not match")
 	}

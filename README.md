@@ -41,6 +41,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [AI bots and agents](#ai-bots-and-agents)
 - [MCP servers](#mcp-servers)
 - [Challenges](#challenges)
+- [Swarms](#swarms)
 - [Countries (GeoIP)](#countries-geoip)
 - [Kernel blocking](#kernel-blocking)
 - [Alerts (Apprise)](#alerts-apprise)
@@ -708,6 +709,7 @@ rules:
 | `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `penalty` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count` |
 | `resp` | `status` (response phase only, otherwise 0) |
+| `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared` (see [Swarms](#swarms)) |
 | `mcp` | `endpoint`, `name`, `kind`, `method`, `methods`, `tools`, `resources`, `prompts`, `batch`, `valid`, `session`, `protocol_version`, `rate_1m` (see [MCP servers](#mcp-servers)) |
 | `body` | `type` (`form`, `multipart`, `json`, `xml`, `text`, `other`; `""` without a body), `length` (-1 without Content-Length), `fields` (form field names, JSON keys or XML elements, the first 32), `field_count`, `files`, `depth`, `part_headers`, `complete`. Rules see the first `limits.buffer_body` bytes (64 KiB); see [Request bodies](#request-bodies) |
 
@@ -1206,6 +1208,75 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
 
 ---
 
+## Swarms
+
+A scraper behind a residential proxy pool sends a request or two from each
+of thousands of addresses. No address ever crosses a per-client limit, and
+blocking addresses or networks only moves it to the next ones. What gives it
+away is that its clients look alike and behave alike, together.
+
+tempeh groups each host's requests into swarms: clients with the same TLS
+handshake (JA4), the same set of headers, the same browser family and the
+same `Accept`, `Accept-Language` and `Accept-Encoding` values. Browsers keep
+those stable, and scraping frameworks hard-code them. Thousands of people on
+the same Chrome share a swarm too; what tells a crawl apart from a crowd is
+how its requests behave:
+
+| `swarm.` | Meaning | A crawl | People |
+|---|---|---|---|
+| `id` | the fingerprint (12 hex digits), the same on every worker | | |
+| `rate_1m` | the swarm's requests to this host in the last minute | | |
+| `ips_1m` | distinct clients (IPv6 per /64), estimated (about 6.5% off) | hundreds or more | |
+| `uris_1m` | distinct paths with their query, estimated | | |
+| `per_ip` | `rate_1m / ips_1m` | 1 to 3 | |
+| `spread` | `uris_1m / rate_1m`: how many requests ask for something no other request asked for | close to 1 | low: a crowd reads the same pages |
+| `cookieless` | share of requests without any cookie | close to 1 | lower once a site sets one |
+| `refererless` | share of requests without a referer | close to 1 | low: people follow links |
+| `cleared` | share of requests with a challenge clearance | 0 | |
+
+The default rule `residential-swarm` challenges a swarm of at least 200
+clients in a minute that spreads over the site without cookies or referers
+(shadow mode until you enforce it). The clearance holds for one /24 (/64),
+so the swarm solves the proof of work once per network: the more addresses
+it rents, the more it pays. People in a matching swarm solve it once and are
+through.
+
+```yaml
+  - id: residential-swarm
+    when: >
+      swarm.ips_1m >= 200 && swarm.spread > 0.5 && swarm.cookieless > 0.9
+      && swarm.refererless > 0.8 && !client.bot_verified && !mcp.endpoint
+    action: challenge
+    mode: shadow
+```
+
+- **Watching them.** The dashboard's *Swarms* table lists the swarms of the
+  last minute with the most clients; a click on one shows its decisions.
+  Every decision records its swarm (`swarm` in the trace and in `tempeh ctl
+  why`), and the decisions search finds a swarm id. `GET /v1/swarms` returns
+  the same list.
+- **Several workers.** Each worker counts what it sees. Behind a load
+  balancer over n workers a swarm shows about 1/n of its clients on each,
+  so lower `ips_1m` thresholds to match.
+- **Behind a CDN** that terminates TLS, the JA4 is the CDN's (or missing)
+  unless it forwards the client's (`ja4_header`). Swarms then rest on the
+  headers alone and are coarser.
+- **Bounded.** `swarms.max_tracked` (10,000, about 1 KB each) caps the
+  memory. When it is full, idle swarms go first, then the smallest: made-up
+  fingerprints push out each other, not the swarm that matters.
+- **What it doesn't stop.** A scraper that varies its headers request by
+  request splits into many small swarms, and a headless browser that keeps
+  cookies and sends referers looks like people. Swarms raise the bar for the
+  common case: rented addresses and a fixed HTTP stack.
+
+```yaml
+swarms:
+  enabled: true
+  max_tracked: 10000
+```
+
+---
+
 ## Countries (GeoIP)
 
 tempeh can tag every request with the client's country, as an ISO 3166-1
@@ -1553,7 +1624,8 @@ requests are low by that factor.
 
 **With several workers** every worker's dashboard shows all decisions, and
 the trace names the worker that made one. The footer lists the workers and
-whether they are running; the tracked clients there are this worker's.
+whether they are running; the tracked clients there are this worker's, and
+so is the *Swarms* table.
 
 **Test a rule** evaluates a Sigma or CEL rule without loading it:
 
@@ -1633,7 +1705,7 @@ nearly everything ends up blocked.
 | `tempeh_responses_total` | `class` (2xx … 5xx) |
 | `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
-| `tempeh_tracked_clients`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
+| `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
 | `tempeh_top_requests` | `dimension` (clients, blocked_clients, rules, paths, blocked_paths, ja4), `key`: top N over the last 15 min |
 
 `tempeh_top_requests` exists because "which clients, paths and fingerprints"
@@ -1685,6 +1757,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /v1/events?action=&ip=&rule=&country=&host=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches client, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
+| `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans |
 | `GET /v1/blocklist?since=&wait=30s` | read | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | admin | unblock an escalated client and reset its reputation |

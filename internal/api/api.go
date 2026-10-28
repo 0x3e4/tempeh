@@ -23,6 +23,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
+	"github.com/0x3e4/tempeh/internal/swarm"
 )
 
 // API serves the admin endpoints.
@@ -91,6 +92,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events", read(a.listEvents))
 	mux.HandleFunc("GET /v1/events/{id}", read(a.getEvent))
 	mux.HandleFunc("GET /v1/clients/{ip}", read(a.client))
+	mux.HandleFunc("GET /v1/swarms", read(a.swarms))
 	mux.HandleFunc("GET /v1/blocklist", read(a.getBlocklist))
 	mux.HandleFunc("DELETE /v1/blocklist", write(a.removeBlock))
 	return mux
@@ -371,12 +373,12 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 
 // contains reports whether the lowercase text occurs in what a person
 // would search a decision for: client, host, path and query, user agent,
-// bot or agent and its operator, MCP endpoint, tools and methods, reason,
+// bot or agent and its operator, swarm id, MCP endpoint, tools and methods, reason,
 // and the ids and titles of matched rules.
 func contains(e *events.Event, text string) bool {
 	r := &e.Request
 	for _, s := range []string{r.ClientIP, r.Host, r.Path, r.Query, r.Headers["user-agent"], e.Decision.Reason, r.Client.Country,
-		r.Client.Bot, r.Client.Operator, r.Client.SignatureAgent, r.MCP.Endpoint, strings.Join(r.MCP.Tools, " "),
+		r.Client.Bot, r.Client.Operator, r.Client.SignatureAgent, r.Swarm.ID, r.MCP.Endpoint, strings.Join(r.MCP.Tools, " "),
 		strings.Join(r.MCP.Methods, " ")} {
 		if strings.Contains(strings.ToLower(s), text) {
 			return true
@@ -427,4 +429,29 @@ func (a *API) client(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// Swarms is the answer of /v1/swarms: the swarms of the last minute with
+// the most clients, as this worker counts them.
+type Swarms struct {
+	Node    string          `json:"node,omitempty"`
+	Tracked int             `json:"tracked"`
+	Swarms  []swarm.Summary `json:"swarms"`
+}
+
+func (a *API) swarms(w http.ResponseWriter, r *http.Request) {
+	if a.Edge.Swarms == nil {
+		writeErr(w, http.StatusNotFound, "swarms are disabled")
+		return
+	}
+	top, _ := strconv.Atoi(r.URL.Query().Get("top"))
+	if top <= 0 || top > 200 {
+		top = 20
+	}
+	out := Swarms{Node: a.Edge.Events.Nodes()[0].Name, Tracked: a.Edge.Swarms.Len(),
+		Swarms: a.Edge.Swarms.Top(stats.Host(r.URL.Query().Get("host")), top)}
+	if out.Swarms == nil {
+		out.Swarms = []swarm.Summary{}
+	}
+	writeJSON(w, http.StatusOK, out)
 }

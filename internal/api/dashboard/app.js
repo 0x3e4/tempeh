@@ -456,6 +456,12 @@
         (m.kind === "message" && !m.valid ? ", not JSON-RPC" : "") + (m.session ? ", in a session" : "") +
         (m.rate_1m ? ", " + m.rate_1m + " messages in the last minute" : ""))]);
     }
+    if (r.swarm && r.swarm.id) {
+      const s = r.swarm;
+      facts.push(["swarm", el("span", {}, el("button", { type: "button", class: "link", title: "Show this swarm's decisions", onclick: () => filterBy("q", s.id) }, s.id),
+        ", " + fmt(s.rate_1m) + " requests from " + fmt(s.ips_1m) + " clients in the last minute; spread " + share(s.spread) +
+        ", " + share(s.cookieless) + " without cookie, " + share(s.refererless) + " without referer")]);
+    }
     facts.push(["behaviour", c.rate_1m + " requests, " + c.not_found_1m + " not found, " + c.errors_1m + " errors, " +
       c.distinct_paths_1m + " paths in the last minute; penalty " + (c.penalty || 0).toFixed(1)]);
 
@@ -619,6 +625,45 @@
     loadingAll();
     refresh();
     window.scrollTo({ top: 0 });
+  }
+
+  // ---- swarms ----------------------------------------------------------------
+
+  const share = (x) => Math.round((x || 0) * 100) + "%";
+
+  // Live counters of the worker serving this page: the swarms of the last
+  // minute with the most clients. A single client is not a swarm.
+  function renderSwarms(rep) {
+    $("swarms-meta").textContent = "last minute on " + (rep.node ? "worker " + clean(rep.node) : "this worker") +
+      ", " + fmt(rep.tracked) + " tracked";
+    const rows = (rep.swarms || []).filter((s) => s.ips_1m > 1).slice(0, 15);
+    if (!rows.length) {
+      empty($("swarms"), "No swarm with more than one client in the last minute.",
+        "Requests whose clients look alike (same handshake, headers and browser) are grouped per host. Rules see swarm.ips_1m, swarm.spread, swarm.cookieless and swarm.refererless.");
+      return;
+    }
+    full($("swarms"), el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "swarm"),
+        state.host ? null : el("th", { scope: "col", class: "opt" }, "host"),
+        el("th", { scope: "col", class: "num" }, "clients"),
+        el("th", { scope: "col", class: "num opt" }, "requests"),
+        el("th", { scope: "col", class: "num opt" }, "per client"),
+        el("th", { scope: "col", class: "num", title: "Distinct paths per request: near 100% for a crawl" }, "spread"),
+        el("th", { scope: "col", class: "num opt" }, "no cookie"),
+        el("th", { scope: "col", class: "num opt" }, "no referer"),
+        el("th", { scope: "col", class: "num opt" }, "cleared"))),
+      el("tbody", {}, rows.map((s) => el("tr", {},
+        el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: clean(s.ua || ""), onclick: () => filterBy("q", s.id) }, s.id),
+          el("span", { class: "meta clip" }, clean(s.family || "unknown"))),
+        state.host ? null : el("td", { class: "opt" }, el("span", { class: "clip" }, clean(s.host))),
+        el("td", { class: "num" }, fmt(s.ips_1m)),
+        el("td", { class: "num opt" }, fmt(s.rate_1m)),
+        el("td", { class: "num opt" }, (s.per_ip || 0).toFixed(1)),
+        el("td", { class: "num" }, share(s.spread)),
+        el("td", { class: "num opt" }, share(s.cookieless)),
+        el("td", { class: "num opt" }, share(s.refererless)),
+        el("td", { class: "num opt" }, share(s.cleared))))))));
   }
 
   // ---- bans and status -------------------------------------------------------
@@ -875,12 +920,13 @@
   async function refresh() {
     clearTimeout(state.timer);
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
       api("api/bans"),
       state.host ? api(statsPath) : null, // for the host picker
+      api("api/swarms?top=50" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
     ]);
     const all = state.host ? overall : stats;
     if (all.status === "fulfilled" && all.value) renderHosts(all.value);
@@ -892,6 +938,14 @@
       renderTops(stats.value);
     } else {
       for (const id of ["totals", "charts", "tops"]) failed($(id), "api/stats", stats.reason);
+    }
+    if (swarms.status === "fulfilled") {
+      renderSwarms(swarms.value);
+    } else if (/disabled/.test(swarms.reason.message)) {
+      $("swarms-meta").textContent = "";
+      empty($("swarms"), "Swarms are off.", "swarms.enabled in tempeh.yaml groups clients that look alike.");
+    } else {
+      failed($("swarms"), "api/swarms", swarms.reason);
     }
     if (bans.status === "fulfilled") {
       state.bans = bans.value || [];
@@ -931,6 +985,7 @@
     skeleton($("ledger"), 8);
     skeleton($("why"), 6);
     skeleton($("tops"), 6);
+    skeleton($("swarms"), 3);
     skeleton($("bans"), 2);
   }
 

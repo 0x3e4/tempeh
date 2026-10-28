@@ -40,6 +40,7 @@ func (a *API) DashboardHandler() http.Handler {
 	mux.HandleFunc("GET /api/bans", a.listBans)
 	mux.HandleFunc("GET /api/events", a.listEvents)
 	mux.HandleFunc("GET /api/events/{id}", a.getEvent)
+	mux.HandleFunc("GET /api/swarms", a.swarms)
 	// Evaluates a rule or a pasted request without loading or changing
 	// anything; the only POST.
 	mux.HandleFunc("POST /api/rules/test", a.rulesTest)
