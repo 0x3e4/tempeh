@@ -170,7 +170,21 @@ type Config struct {
 		// on first start. Workers must share it; without one every start
 		// makes a new key and earlier clearances end.
 		KeyFile string `yaml:"key_file"`
+		// Method is how a browser proves itself: work (a proof of work in
+		// JavaScript), wait (no JavaScript: the page reloads itself after
+		// Wait, which simple scripts do not do) or either (the proof of
+		// work, and the wait for browsers without JavaScript).
+		Method string `yaml:"method"`
+		// Wait is how long the wait holds the page (1s to 30s).
+		Wait time.Duration `yaml:"wait"`
 	} `yaml:"challenge"`
+	// Auth answers subrequests from a reverse proxy that forwards requests
+	// itself (nginx auth_request, Traefik forwardAuth, Caddy forward_auth)
+	// at /.tempeh/auth, and renders its pages at /.tempeh/page (README
+	// "Auth requests"). Only trusted_proxies may ask.
+	Auth struct {
+		Enabled bool `yaml:"enabled"`
+	} `yaml:"auth"`
 	// Pages is how the pages tempeh shows visitors look and what they say:
 	// the challenge and the notice that a request was blocked (README
 	// "Pages"). Settings, not markup. Applied on reload, logos included.
@@ -340,6 +354,8 @@ func Default() *Config {
 	c.Pages = page.Defaults()
 	c.Challenge.Difficulty = 16
 	c.Challenge.TTL = time.Hour
+	c.Challenge.Method = "work"
+	c.Challenge.Wait = 5 * time.Second
 	c.Tarpit.Delay = 10 * time.Second
 	c.Tarpit.MaxConcurrent = 256
 	c.State.MaxClients = 200_000
@@ -477,6 +493,15 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Challenge.TTL < time.Minute {
 		return nil, errors.New("challenge.ttl must be at least 1m")
+	}
+	if m := c.Challenge.Method; m != "work" && m != "wait" && m != "either" {
+		return nil, fmt.Errorf("challenge.method must be work, wait or either, got %q", m)
+	}
+	if w := c.Challenge.Wait; w < time.Second || w > 30*time.Second || w%time.Second != 0 {
+		return nil, errors.New("challenge.wait must be whole seconds from 1s to 30s")
+	}
+	if c.Auth.Enabled && len(c.trusted) == 0 {
+		return nil, errors.New("auth.enabled needs trusted_proxies: the proxies that ask, and only they may")
 	}
 	if s := c.Sigma.Sync; s.Every != 0 && (s.Every < 10*time.Minute || s.Dir == "") {
 		return nil, errors.New("sigma.sync.every must be at least 10m, with sigma.sync.dir set")

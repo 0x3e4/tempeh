@@ -973,14 +973,14 @@
     ["unreachable", "challenge: the answer could not be sent", 2, 500],
   ];
   const MAX_LINKS = 8;
-  const pages = { host: "", rep: null, draft: null, page: "challenge", scheme: "light", timer: 0 };
+  const pages = { host: "", rep: null, draft: null, page: "challenge", scheme: "light", lang: "", timer: 0 };
 
   // #abc and #AABBCC are #aabbcc, the only form a color input takes.
   const hex6 = (c) => /^#[0-9a-f]{3}$/i.test(c) ? ("#" + c.slice(1).split("").map((x) => x + x).join("")).toLowerCase() : String(c || "").toLowerCase();
 
   function draftOf(theme) {
     return {
-      site_name: theme.site_name || "", lang: theme.lang, font: theme.font,
+      site_name: theme.site_name || "", lang: theme.lang, font: theme.font, translate: theme.translate !== false,
       light: Object.fromEntries(PAGE_COLORS.map(([k]) => [k, hex6(theme.light[k])])),
       dark: Object.fromEntries(PAGE_COLORS.map(([k]) => [k, hex6(theme.dark[k])])),
       texts: { ...theme.texts },
@@ -995,7 +995,7 @@
   // defaults for all hosts, the settings for all hosts for one host.
   function pagesYAML() {
     const d = sent(), base = draftOf(pages.rep.base), q = JSON.stringify, out = [];
-    for (const k of ["site_name", "lang", "font"]) if (d[k] !== base[k]) out.push(k + ": " + q(d[k]));
+    for (const k of ["site_name", "lang", "font", "translate"]) if (d[k] !== base[k]) out.push(k + ": " + q(d[k]));
     for (const scheme of ["light", "dark"]) {
       const changed = PAGE_COLORS.filter(([k]) => d[scheme][k] !== base[scheme][k]);
       if (changed.length) out.push(scheme + ":", ...changed.map(([k]) => "  " + k + ": " + q(d[scheme][k])));
@@ -1023,6 +1023,7 @@
     pages.timer = setTimeout(() => {
       const p = new URLSearchParams({ page: pages.page, scheme: pages.scheme });
       if (pages.host) p.set("host", pages.host);
+      if (pages.lang) p.set("lang", pages.lang);
       $("pages-preview").action = "api/pages/preview?" + p;
       $("pages-draft").value = JSON.stringify(sent());
       $("pages-preview").submit();
@@ -1047,6 +1048,9 @@
       : el("input", { id, class: "input", type: "text", maxlength: max, autocomplete: "off" }), get, set);
     const font = bind(el("select", { id: "pf-font", class: "select" }, ["sans", "serif", "mono"].map((f) => el("option", { value: f }, f))),
       () => d.font, (v) => { d.font = v; });
+    const translate = bind(el("select", { id: "pf-translate", class: "select" },
+      el("option", { value: "true" }, "to the visitor's language"), el("option", { value: "false" }, "no, always the language above")),
+      () => String(d.translate), (v) => { d.translate = v === "true"; });
     const colors = el("table", { class: "pages__colors" },
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "color"), el("th", { scope: "col" }, "light"), el("th", { scope: "col" }, "dark"))),
       el("tbody", {}, PAGE_COLORS.map(([k, label]) => el("tr", {}, el("th", { scope: "row" }, label),
@@ -1068,6 +1072,8 @@
         pageField("site name", text("pf-site", () => d.site_name, (v) => { d.site_name = v; }, 100, 1)),
         pageField("language", text("pf-lang", () => d.lang, (v) => { d.lang = v; }, 35, 1)),
         pageField("font", font)),
+      pageField("translate", translate),
+      el("p", { class: "meta" }, "Texts left as they are come in tempeh's translations; texts you change stay as written. Your own translations: pages.translations in tempeh.yaml."),
       el("p", { class: "meta" }, r.logo ? ["Logo: ", el("code", {}, clean(r.logo)), ". Logos are files: set pages.logo in tempeh.yaml."]
         : "No logo. Logos are files: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB)."),
       colors,
@@ -1088,6 +1094,9 @@
       pages.host = host;
       pages.rep = rep;
       pages.draft = draftOf(rep.theme);
+      if (!rep.languages.includes(pages.lang)) pages.lang = "";
+      $("pages-lang").replaceChildren(el("option", { value: "" }, "in the language above"),
+        ...rep.languages.map((l) => el("option", { value: l, selected: l === pages.lang }, "a visitor asking for " + clean(l))));
       renderPageHosts();
       renderPageFields();
       previewPages();
@@ -1098,6 +1107,7 @@
 
   function initPages() {
     $("pages-host").addEventListener("change", (ev) => loadPages(ev.target.value));
+    $("pages-lang").addEventListener("change", (ev) => { pages.lang = ev.target.value; previewPages(); });
     for (const b of document.querySelectorAll("[data-page]")) {
       b.addEventListener("click", () => {
         pages.page = b.dataset.page;

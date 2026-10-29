@@ -9,9 +9,11 @@ import (
 	"math/bits"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/page"
 )
@@ -30,6 +32,18 @@ const (
 type challengeOpts struct {
 	difficulty int
 	ttl        time.Duration
+	work, wait bool // the proof of work, the wait without JavaScript
+	waitFor    time.Duration
+}
+
+func newChallengeOpts(cfg *config.Config) challengeOpts {
+	c := cfg.Challenge
+	o := challengeOpts{difficulty: c.Difficulty, ttl: c.TTL, work: c.Method != "wait",
+		wait: c.Method == "wait" || c.Method == "either", waitFor: c.Wait}
+	if o.waitFor < time.Second {
+		o.waitFor = 5 * time.Second
+	}
+	return o
 }
 
 // SetChallengeKey sets the key that signs challenges and clearances. Workers
@@ -83,9 +97,11 @@ func binding(req *engine.Request) []byte {
 }
 
 // A challenge token is: expiry (8), difficulty (1), random (12), binding
+// (16), MAC. A wait token is: the earliest answer (8), expiry (8), binding
 // (16), MAC. A clearance is: expiry (8), binding (16), MAC.
 const (
 	challengeSize = 8 + 1 + 12 + 16
+	waitSize      = 8 + 8 + 16
 	clearanceSize = 8 + 16
 )
 
@@ -96,6 +112,16 @@ func (s *Server) newChallenge(req *engine.Request, difficulty int, now time.Time
 	_, _ = rand.Read(data[9:21])
 	copy(data[21:], binding(req))
 	return s.seal("challenge", data)
+}
+
+// newWait makes the token of a wait: the page moves on with it after wait,
+// and an answer before that is refused.
+func (s *Server) newWait(req *engine.Request, wait time.Duration, now time.Time) string {
+	data := make([]byte, waitSize)
+	binary.BigEndian.PutUint64(data, uint64(now.Add(wait).Unix()))
+	binary.BigEndian.PutUint64(data[8:], uint64(now.Add(challengeTTL).Unix()))
+	copy(data[16:], binding(req))
+	return s.seal("wait", data)
 }
 
 // cleared reports whether the request carries a valid clearance.
@@ -148,6 +174,37 @@ func (s *Server) solved(req *engine.Request, token, nonce string, now time.Time)
 	return ""
 }
 
+// waited checks the answer to a wait: the token is ours, still valid,
+// issued to this client, and the client waited. It returns why not, or "".
+func (s *Server) waited(req *engine.Request, token string, now time.Time) (why string) {
+	data, ok := s.open("wait", token, waitSize)
+	switch {
+	case !ok:
+		return "not a challenge of ours"
+	case now.Unix() > int64(binary.BigEndian.Uint64(data[8:])):
+		return "expired"
+	case !hmac.Equal(data[16:], binding(req)):
+		return "issued to another client"
+	case now.Unix() < int64(binary.BigEndian.Uint64(data)):
+		return "came back before the wait was over"
+	}
+	return ""
+}
+
+// localPath returns to if it is a path on this site, else "/": the answer
+// to a wait redirects there and must not lead anywhere else. Browsers read
+// a backslash as a slash and drop tabs and newlines, so neither may appear.
+func localPath(to string) string {
+	if len(to) > 4096 || !strings.HasPrefix(to, "/") || strings.HasPrefix(to, "//") ||
+		strings.ContainsFunc(to, func(r rune) bool { return r < 0x20 || r == 0x7f || r == '\\' }) {
+		return "/"
+	}
+	if u, err := url.Parse(to); err != nil || u.Scheme != "" || u.Host != "" {
+		return "/"
+	}
+	return to
+}
+
 func leadingZeros(h [32]byte) int {
 	n := 0
 	for i := 0; i < len(h); i += 8 {
@@ -185,21 +242,34 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.R
 		return
 	}
 	lim := s.limits.Load()
+	opts := lim.challenge
 	nonce := page.Nonce()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", page.CSP(nonce, true, false))
+	h.Set("Content-Security-Policy", page.CSP(nonce, opts.work, false))
 	h.Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(http.StatusForbidden)
 	if r.Method == http.MethodHead {
 		return
 	}
-	_ = lim.pages.For(r.Host).Render(w, page.Page{Nonce: nonce, Reference: req.ID, Challenge: &page.Challenge{
-		Token: s.newChallenge(req, lim.challenge.difficulty, time.Now()), Difficulty: lim.challenge.difficulty, Path: ChallengePath}})
+	now := time.Now()
+	ch := &page.Challenge{Path: ChallengePath}
+	if opts.work {
+		ch.Token, ch.Difficulty = s.newChallenge(req, opts.difficulty, now), opts.difficulty
+	}
+	if opts.wait {
+		ch.Wait = int(opts.waitFor / time.Second)
+		ch.Refresh = ChallengePath + "?wait=" + s.newWait(req, opts.waitFor, now) + "&to=" + url.QueryEscape(localPath(r.URL.RequestURI()))
+	}
+	_ = lim.pages.For(r.Host).In(r.Header.Get("Accept-Language")).Render(w, page.Page{Nonce: nonce, Reference: req.ID, Challenge: ch})
 }
 
 // answerChallenge takes the answer to a challenge and, if it is right,
 // sets the clearance cookie. The page then reloads itself.
 func (s *Server) answerChallenge(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Query().Has("wait") {
+		s.answerWait(w, r, rc)
+		return
+	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Type", "text/plain; charset=utf-8")
@@ -238,15 +308,60 @@ func (s *Server) answerChallenge(w http.ResponseWriter, r *http.Request, rc *req
 		d.Action, d.Reason = engine.ActionBlock, "challenge answer: "+why
 		return
 	}
+	s.setClearance(w, r, rc, now)
+	w.WriteHeader(http.StatusNoContent)
+	s.Counters.ChallengesSolved.Add(1)
+	d.Action, d.Reason = engine.ActionAllow, "challenge solved"
+}
+
+// answerWait takes the answer to a wait, the page's own reload: right, it
+// sets the clearance cookie and sends the browser back where it was going.
+func (s *Server) answerWait(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	d := &rc.decision
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		// A link from another site: no clearance, and no penalty either.
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		d.Action, d.Reason = engine.ActionChallenge, "challenge answer: sent from another site"
+		return
+	}
+	q := r.URL.Query()
+	to := localPath(q.Get("to"))
+	now := time.Now()
+	why := s.waited(rc.req, q.Get("wait"), now)
+	switch {
+	case why == "" && s.limits.Load().challenge.wait:
+	case why == "" || why == "expired":
+		// A tab left open, or the wait turned off since: back to the page,
+		// which shows a fresh challenge.
+		h.Set("Location", to)
+		w.WriteHeader(http.StatusSeeOther)
+		d.Action, d.Reason = engine.ActionChallenge, "challenge answer: expired"
+		return
+	default:
+		s.Counters.ChallengesFailed.Add(1)
+		d.Action, d.Reason = engine.ActionBlock, "challenge answer: "+why
+		s.deny(w, r, rc.req)
+		return
+	}
+	s.setClearance(w, r, rc, now)
+	h.Set("Location", to)
+	w.WriteHeader(http.StatusSeeOther)
+	s.Counters.ChallengesSolved.Add(1)
+	d.Action, d.Reason = engine.ActionAllow, "challenge solved (wait)"
+}
+
+// setClearance sets the cookie that turns the client's challenges into
+// allows until it expires.
+func (s *Server) setClearance(w http.ResponseWriter, r *http.Request, rc *reqCtx, now time.Time) {
 	ttl := s.limits.Load().challenge.ttl
 	data := make([]byte, clearanceSize)
 	binary.BigEndian.PutUint64(data, uint64(now.Add(ttl).Unix()))
 	copy(data[8:], binding(rc.req))
 	http.SetCookie(w, &http.Cookie{Name: clearanceCookie, Value: s.seal("clearance", data), Path: "/",
 		MaxAge: int(ttl / time.Second), HttpOnly: true, Secure: s.https(r, rc), SameSite: http.SameSiteLaxMode})
-	w.WriteHeader(http.StatusNoContent)
-	s.Counters.ChallengesSolved.Add(1)
-	d.Action, d.Reason = engine.ActionAllow, "challenge solved"
 }
 
 // https reports whether the client reached us over HTTPS, here or at a

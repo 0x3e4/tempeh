@@ -20,6 +20,12 @@ import (
 // challengeHarness challenges every request under /guarded.
 func challengeHarness(t *testing.T) *harness {
 	t.Helper()
+	return guardedHarness(t, "challenge: {difficulty: 8}\n")
+}
+
+// guardedHarness is challengeHarness with other settings.
+func guardedHarness(t *testing.T, extraYAML string) *harness {
+	t.Helper()
 	dir := t.TempDir()
 	rule := `rules:
   - id: test-challenge
@@ -30,7 +36,7 @@ func challengeHarness(t *testing.T) *harness {
 	if err := os.WriteFile(filepath.Join(dir, "challenge.yaml"), []byte(rule), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return newHarness(t, "policies: [../../policies, "+dir+"]\nchallenge: {difficulty: 8}\n")
+	return newHarness(t, "policies: [../../policies, "+dir+"]\n"+extraYAML)
 }
 
 var tokenAttr = regexp.MustCompile(`data-token="([A-Za-z0-9_-]+)"`)
@@ -292,5 +298,118 @@ func TestPages(t *testing.T) {
 	if resp, body := get("www.example.com", "/closed", api); resp.StatusCode != http.StatusForbidden ||
 		!strings.HasPrefix(body, "Request blocked.\nReference: ") {
 		t.Fatalf("blocked api request: %d %q", resp.StatusCode, body)
+	}
+}
+
+var refreshAttr = regexp.MustCompile(`content="(\d+); url=([^"]+)"`)
+
+func TestWaitChallenge(t *testing.T) {
+	h := guardedHarness(t, "challenge: {method: wait, wait: 1s}\n")
+	noFollow := *h.front.Client()
+	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	get := func(path string, hdr map[string]string, cookies ...*http.Cookie) (*http.Response, events.Event, string) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+path, nil)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		resp, err := noFollow.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, h.srv.Events.Recent(1, nil)[0], string(b)
+	}
+	refresh := func(body string) string {
+		t.Helper()
+		m := refreshAttr.FindStringSubmatch(body)
+		if m == nil || m[1] != "1" {
+			t.Fatalf("no refresh in the page:\n%s", body)
+		}
+		return strings.ReplaceAll(m[2], "&amp;", "&")
+	}
+
+	resp, _, body := get("/guarded/a?x=1", browserHeaders)
+	if resp.StatusCode != http.StatusForbidden || strings.Contains(body, "<script") ||
+		strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src") {
+		t.Fatalf("wait page: %d %v\n%s", resp.StatusCode, resp.Header, body)
+	}
+	next := refresh(body)
+	if !strings.HasPrefix(next, ChallengePath+"?wait=") || !strings.HasSuffix(next, "&to=%2Fguarded%2Fa%3Fx%3D1") {
+		t.Fatalf("refresh to %q", next)
+	}
+
+	time.Sleep(1100 * time.Millisecond)
+	resp, ev, _ := get(next, browserHeaders)
+	var clearance *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == clearanceCookie {
+			clearance = c
+		}
+	}
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/guarded/a?x=1" || clearance == nil ||
+		ev.Decision.Action != engine.ActionAllow || h.srv.Counters.ChallengesSolved.Load() != 1 {
+		t.Fatalf("waited: %d %v %+v", resp.StatusCode, resp.Header, ev.Decision)
+	}
+	if resp, ev, _ := get("/guarded/a?x=1", browserHeaders, clearance); resp.StatusCode != http.StatusOK || ev.Decision.Action != engine.ActionAllow {
+		t.Fatalf("cleared: %d %+v", resp.StatusCode, ev.Decision)
+	}
+
+	// From another site: refused, without a block.
+	cross := map[string]string{"User-Agent": browserUA, "Accept": "text/html", "Sec-Fetch-Site": "cross-site"}
+	if resp, ev, _ := get(next, cross); resp.StatusCode != http.StatusForbidden || ev.Decision.Action != engine.ActionChallenge {
+		t.Fatalf("cross-site answer: %d %+v", resp.StatusCode, ev.Decision)
+	}
+
+	// Another client, and one that did not wait, get no clearance.
+	other := map[string]string{"User-Agent": browserUA + " Edg/141.0", "Accept": "text/html"}
+	if resp, ev, _ := get(next, other); resp.StatusCode != http.StatusForbidden || ev.Decision.Reason != "challenge answer: issued to another client" {
+		t.Fatalf("other client: %d %+v", resp.StatusCode, ev.Decision)
+	}
+	_, _, body = get("/guarded/b", browserHeaders)
+	if resp, ev, _ := get(refresh(body), browserHeaders); resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 ||
+		ev.Decision.Reason != "challenge answer: came back before the wait was over" {
+		t.Fatalf("too early: %d %+v", resp.StatusCode, ev.Decision)
+	}
+}
+
+func TestLocalPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/a/b?c=1":          "/a/b?c=1",
+		"":                  "/",
+		"https://evil.test": "/",
+		"//evil.test/x":     "/",
+		`/\evil.test`:       "/",
+		"/\t/evil.test":     "/",
+		`/a\b`:              "/",
+		"a/b":               "/",
+	} {
+		if got := localPath(in); got != want {
+			t.Errorf("localPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestEitherChallenge(t *testing.T) {
+	h := guardedHarness(t, "challenge: {difficulty: 8, method: either}\n")
+	req, _ := http.NewRequest("GET", h.front.URL+"/guarded", nil)
+	req.Header.Set("User-Agent", browserUA)
+	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept-Language", "de-DE,de;q=0.9")
+	resp, err := h.front.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	body := string(b)
+	if resp.StatusCode != http.StatusForbidden || !tokenAttr.MatchString(body) || !strings.Contains(body, `<noscript><meta http-equiv="refresh"`) ||
+		!strings.Contains(body, `<html lang="de">`) || !strings.Contains(body, "<h1>Browser wird geprüft</h1>") ||
+		!strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src") {
+		t.Fatalf("either page: %d %v\n%s", resp.StatusCode, resp.Header, body)
 	}
 }

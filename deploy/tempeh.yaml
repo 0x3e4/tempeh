@@ -116,12 +116,25 @@ thresholds:
 
 # What a "challenge" decision asks (thresholds.challenge, or a rule with
 # action: challenge). A browser tab gets a page that solves a proof of work
-# and then a cookie, bound to its network, JA4 and User-Agent; other
-# requests without one get 403. Difficulty and ttl apply on reload.
+# (or waits) and then a cookie, bound to its network, JA4 and User-Agent;
+# other requests without one get 403. All but key_file apply on reload.
 challenge:
   difficulty: 16          # leading zero bits of SHA-256, 2^16 hashes on average
   ttl: 1h                 # how long a solved challenge counts
+  # work: a proof of work in JavaScript. wait: no JavaScript, the page
+  # reloads itself after `wait` (proves less). either: the proof of work,
+  # and the wait for browsers without JavaScript.
+  method: work
+  wait: 5s                # 1s to 30s, whole seconds
   key_file: /data/challenge.key   # signs challenges and cookies; workers share it
+
+# Answer auth requests from a reverse proxy that forwards requests itself:
+# nginx auth_request, Traefik forwardAuth, Caddy forward_auth (README "Auth
+# requests"). It asks at /.tempeh/auth and gets 200, or 403 with the page;
+# nginx fetches the page from /.tempeh/page. Only trusted_proxies may ask.
+# Read at startup.
+auth:
+  enabled: false
 
 # How the challenge and the blocked page look and what they say, for all
 # hosts and per host (README "Pages"). Settings, not markup: texts are
@@ -130,14 +143,19 @@ challenge:
 pages:
   site_name: ""           # shown beside the logo
   logo: ""                # an image file (PNG, JPEG, GIF, WebP, SVG; up to 64 KB)
-  lang: en
+  lang: en                # the language of texts
   font: sans              # sans, serif or mono
   # light: {background: "#f6f5f1", text: "#1d1d1b", muted: "#5c5b56", line: "#d9d7cf", accent: "#2f6f3e", error: "#a8261d"}
   # dark:  {background: "#111311", text: "#e7e9e4", muted: "#a0a49c", line: "#2c302b", accent: "#7cc48a", error: "#f08a80"}
   # texts: {title, message, noscript, no_cookies, failed, unreachable, blocked_title, blocked_message, reference}
+  # In the visitor's language (Accept-Language): tempeh has texts in en, de,
+  # es, fr, it, ja, nl, pl, pt, sv and zh-Hans. Texts you changed stay as
+  # written unless translations has them in that language.
+  translate: true
+  translations: {}        # e.g. {de: {blocked_message: "Schreiben Sie uns."}, pt-BR: {title: ...}}
   links: []               # e.g. [{text: Contact, url: "mailto:help@example.com"}]
   # hosts:
-  #   shop.example.com: {lang: de, texts: {title: Einen Moment bitte}}
+  #   shop.example.com: {site_name: Example Outlet, light: {accent: "#8a3b12"}}
 
 # Hold crawlers and AI fetchers to each site's robots.txt: tempeh reads the
 # file from the upstream when a bot first asks for a host and sets

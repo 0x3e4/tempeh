@@ -59,6 +59,9 @@ func (s *Server) Run(ctx context.Context) error {
 		// ServeTLS enables HTTP/2 and wraps our capturing listener in TLS.
 		g.Go(func() error { return ignoreClosed(srv.ServeTLS(captureListener{ln}, "", "")) })
 	}
+	if s.cfg.Auth.Enabled {
+		s.log.Info("answering auth requests", "auth", AuthPath, "page", PagePath, "trusted_proxies", s.cfg.TrustedProxies)
+	}
 	if len(servers) == 0 {
 		return errors.New("no listener configured (listen.http / listen.https)")
 	}

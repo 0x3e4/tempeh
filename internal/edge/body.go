@@ -37,6 +37,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	pages := &cfg.Pages
 	if pages.Texts.Title == "" { // a hand-made config without a theme
 		d := page.Defaults()
+		_ = d.Prepare()
 		pages = &d
 	}
 	costs, err := cost.NewTable(cfg.Costs.Default, cfg.Costs.Routes)
@@ -44,7 +45,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		costs, _ = cost.NewTable(1, nil)
 	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
-		challenge: challengeOpts{difficulty: cfg.Challenge.Difficulty, ttl: cfg.Challenge.TTL}, mcp: cfg.MCP.Endpoints,
+		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages})
 }
 

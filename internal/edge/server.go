@@ -216,6 +216,7 @@ type reqCtx struct {
 	mcp         *mcp.Endpoint
 	mcpRefused  *mcp.Violation // answered with the violation's status
 	mcpReserved int64          // bytes of mcpBufferBudget this message holds
+	auth        bool           // asked about by a reverse proxy (auth.enabled): answered, never forwarded
 	fixedCost   bool           // req.Cost comes from costs.routes
 	// upstreamStart is when the request went upstream; ttfb how long the
 	// upstream took to send the response headers.
@@ -227,6 +228,12 @@ type reqCtx struct {
 // goroutine.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	auth := s.cfg.Auth.Enabled && (r.URL.Path == AuthPath || r.URL.Path == PagePath)
+	if auth {
+		if r = s.askedByProxy(w, r); r == nil {
+			return
+		}
+	}
 	s.Counters.Requests.Add(1)
 	if len(r.Method) > maxMethodLen {
 		// Real methods are short words; a huge token only costs memory.
@@ -236,10 +243,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	peer := peerAddr(r.RemoteAddr)
-	rc := &reqCtx{trustedPeer: s.cfg.Trusted(peer)}
+	rc := &reqCtx{trustedPeer: s.cfg.Trusted(peer), auth: auth}
 	defer func() { s.mcpBuffered.Add(-rc.mcpReserved) }() // the message is held until the request is done
 	req := s.buildRequest(r, peer, rc.trustedPeer)
 	rc.req = req
+	if auth && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		req.Scheme = "https"
+	}
 	client, _ := netip.ParseAddr(req.ClientIP)
 	limited := !s.inflight.acquire(client)
 	if !limited {
@@ -255,7 +265,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
 	}
 	s.observeSwarm(r, req, client)
-	s.matchMCP(r, rc)
+	if !auth { // MCP checks need the body, which a proxy's question lacks
+		s.matchMCP(r, rc)
+	}
 	s.checkRobots(req)
 
 	rec := &statusRecorder{ResponseWriter: w}
@@ -292,6 +304,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Counters.ShadowBlocks.Add(1)
 	}
 
+	if auth && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit) {
+		rec.Header().Set(pageTicketHeader, s.pageTicket(req, d.Action == engine.ActionChallenge))
+	}
 	proxied := false
 	switch {
 	case !received: // readBody answered
@@ -307,7 +322,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case d.Action == engine.ActionBlock:
 		s.Counters.Blocked.Add(1)
 		switch {
-		case limited:
+		case limited && !auth: // a proxy takes nothing but 2xx, 401 and 403 for an answer
 			rec.Header().Set("Retry-After", "1")
 			http.Error(rec, "too many concurrent requests", http.StatusTooManyRequests)
 		case rc.mcpRefused != nil:
@@ -317,13 +332,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case d.Action == engine.ActionTarpit:
 		s.Counters.Tarpitted.Add(1)
-		if proxied = s.doTarpit(rec, r, req); proxied {
+		if proxied = s.doTarpit(rec, r, req); proxied && auth {
+			rec.Header().Del(pageTicketHeader)
+			s.authAllow(rec, rc)
+			proxied = false
+		} else if proxied {
 			s.forward(rec, r, rc)
 			proxied = !s.noteBody(rc, rec.code())
 		}
 	case d.Action == engine.ActionChallenge:
 		s.Counters.Challenged.Add(1)
 		s.challenge(rec, r, req)
+	case auth:
+		s.authAllow(rec, rc)
+		s.Counters.Allowed.Add(1)
 	default:
 		s.forward(rec, r, rc)
 		if proxied = !s.noteBody(rc, rec.code()); proxied {
@@ -541,7 +563,7 @@ func (s *Server) deny(w http.ResponseWriter, r *http.Request, req *engine.Reques
 	h.Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(http.StatusForbidden)
 	if r.Method != http.MethodHead {
-		_ = s.limits.Load().pages.For(r.Host).Render(w, page.Page{Nonce: nonce, Reference: req.ID})
+		_ = s.limits.Load().pages.For(r.Host).In(r.Header.Get("Accept-Language")).Render(w, page.Page{Nonce: nonce, Reference: req.ID})
 	}
 }
 

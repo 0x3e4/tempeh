@@ -33,6 +33,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
 - [Behind your reverse proxy](#behind-your-reverse-proxy)
+- [Auth requests (nginx, Traefik, Caddy)](#auth-requests-nginx-traefik-caddy)
 - [Several workers, updates without downtime](#several-workers-updates-without-downtime)
 - [How a decision is made](#how-a-decision-is-made)
 - [Policies (CEL)](#policies-cel)
@@ -124,7 +125,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation, CEL + Sigma scoring, proof-of-work challenges, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
 | **Next: identity beyond the address** | Rate and reputation per JA4 and header hash, not only per IP, so rotating through a residential proxy pool or a /48 of IPv6 no longer resets a client. HTTP/2 fingerprints (SETTINGS, priorities) and header-order fingerprints. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
@@ -142,7 +143,8 @@ does their story add up?"** Its design follows from that:
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
-| **Challenges** | For the grey zone, a proof of work in the browser instead of a block. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. |
+| **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in). |
+| **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 15 default policies included. |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
 | **Request bodies** | Form, multipart, JSON and XML bodies are checked while they stream, also chunked and gzip-compressed: field count, nesting, multipart part headers, denied names (`__proto__`, PHP's upload progress), XML DTDs. A violation cuts the body off before the upstream has the rest. |
@@ -470,6 +472,181 @@ To run two workers in this layout, so updates don't interrupt the sites, see
 
 The internal `8081` blocks can stay as they are. Sites behind a CDN keep the
 layout above.
+
+---
+
+## Auth requests (nginx, Traefik, Caddy)
+
+Your reverse proxy can also keep forwarding requests itself and only ask
+tempeh about each one: nginx with `auth_request`, Traefik with `forwardAuth`,
+Caddy with `forward_auth`. tempeh answers `200` to let the request through,
+or `403` with the page to show, the challenge or the blocked page. The path
+to your services stays as it is, and removing a few lines takes tempeh out
+again.
+
+```
+client ─▶ proxy ──── 200 ───▶ your service
+            │  ▲
+     asks   │  │ 200, or 403 with the page
+            ▼  │
+          tempeh :8080 /.tempeh/auth
+```
+
+```yaml
+# tempeh.yaml
+listen:
+  http: ":8080"
+  https: ""
+trusted_proxies: ["172.30.0.10"]   # the proxy that asks; only it may
+auth:
+  enabled: true                    # answer at /.tempeh/auth and /.tempeh/page
+```
+
+The proxy names the request it asks about in `X-Forwarded-Method`,
+`X-Forwarded-Uri`, `X-Forwarded-Host` and `X-Forwarded-For`. Traefik and
+Caddy send them on their own. All other headers are the request's own, so
+the clearance cookie, the User-Agent and `Accept-Language` arrive with the
+question. Paths under `/.tempeh/` carry the answers to challenges and must
+reach tempeh directly. A question about one of them gets `200` without a
+decision.
+
+### nginx
+
+nginx drops the body of an `auth_request` answer. tempeh therefore adds a
+ticket (`X-Tempeh-Page`) to every refusal, and nginx fetches the page with
+it. The headers for both, `/etc/nginx/snippets/tempeh-ask.conf`:
+
+```nginx
+proxy_set_header X-Forwarded-Method $request_method;
+proxy_set_header X-Forwarded-Uri    $request_uri;
+proxy_set_header X-Forwarded-Host   $host;
+proxy_set_header X-Forwarded-Proto  $scheme;
+proxy_set_header X-Forwarded-For    $remote_addr;
+proxy_pass_request_body off;        # tempeh judges the request, not its body
+proxy_set_header Content-Length "";
+```
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name site.example.com;
+    # ssl_certificate ...;
+
+    location / {
+        auth_request /.tempeh/auth;
+        auth_request_set $tempeh_page  $upstream_http_x_tempeh_page;
+        auth_request_set $tempeh_score $upstream_http_x_tempeh_score;
+        error_page 401 403 = @tempeh_page;
+
+        proxy_pass http://app:3000;                    # as before
+        proxy_set_header Host $host;
+        proxy_set_header X-Tempeh-Score $tempeh_score;  # optional, for the app
+    }
+
+    location = /.tempeh/auth {          # the question; internal: not reachable from outside
+        internal;
+        proxy_pass http://172.30.0.11:8080;
+        include /etc/nginx/snippets/tempeh-ask.conf;
+    }
+
+    location @tempeh_page {             # the page for a refusal
+        rewrite ^ /.tempeh/page break;
+        proxy_pass http://172.30.0.11:8080;
+        proxy_set_header X-Tempeh-Page $tempeh_page;
+        include /etc/nginx/snippets/tempeh-ask.conf;
+    }
+
+    location /.tempeh/ {                # the answers to challenges
+        proxy_pass http://172.30.0.11:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+`error_page` also catches a `403` from your app if the location sets
+`proxy_intercept_errors on`. Such a request has no ticket, and the visitor
+gets tempeh's "no valid page ticket". Keep that setting off in locations
+with `auth_request`, or give the app's errors their own `error_page` per
+status.
+
+### Traefik
+
+A `forwardAuth` middleware on the site's router. A second router, longer and
+so preferred, sends `/.tempeh/` to tempeh:
+
+```yaml
+# dynamic configuration (file provider)
+http:
+  middlewares:
+    tempeh:
+      forwardAuth:
+        address: "http://172.30.0.11:8080/.tempeh/auth"
+        authResponseHeaders: [X-Tempeh-Score, X-Tempeh-Category, X-Tempeh-Request-Id]
+  routers:
+    site:
+      rule: "Host(`site.example.com`)"
+      middlewares: [tempeh]
+      service: app
+    site-tempeh:
+      rule: "Host(`site.example.com`) && PathPrefix(`/.tempeh/`)"
+      service: tempeh
+  services:
+    app:
+      loadBalancer:
+        servers: [{url: "http://app:3000"}]
+    tempeh:
+      loadBalancer:
+        servers: [{url: "http://172.30.0.11:8080"}]
+```
+
+With Docker labels it is the same: the middleware on the app's router, and
+a router for ``PathPrefix(`/.tempeh/`)`` to tempeh.
+
+### Caddy
+
+```
+site.example.com {
+	handle /.tempeh/* {
+		reverse_proxy 172.30.0.11:8080
+	}
+	handle {
+		forward_auth 172.30.0.11:8080 {
+			uri /.tempeh/auth
+			copy_headers X-Tempeh-Score X-Tempeh-Category X-Tempeh-Request-Id
+		}
+		reverse_proxy app:3000
+	}
+}
+```
+
+Traefik and Caddy show the visitor tempeh's `403` as it is, page included.
+
+### What differs
+
+- **Like [behind your reverse proxy](#behind-your-reverse-proxy):** there
+  is no JA4 (unless the proxy sends `ja4_header`) and no kernel blocking.
+  `trusted_proxies` has to list the proxy.
+- **No bodies.** The proxy sends none, so the
+  [body checks](#request-bodies), form fields in rules and the
+  [MCP checks](#mcp-servers) don't apply.
+- **No responses.** tempeh never sees your app's answer. Rules on the
+  status, the error and 404 counters, [learned costs](#costs) and the
+  check of session cookies don't apply. Fixed costs from `costs.routes` do.
+- **The cookie reaches your app.** tempeh can't take `tempeh_clearance` out
+  of a request it doesn't forward. It is signed and bound to the client,
+  so it is no use to the app or to anyone who reads it there.
+- **Tarpit** holds the answer to the question, so the proxy waits with it.
+  With `tarpit.then: forward` the answer is then `200`.
+- **What the upstream would have been told** comes with every `200`:
+  `X-Tempeh-Request-Id`, `-Score`, `-Category` and, with a JA4, `-JA4`.
+  `auth_request_set`, `authResponseHeaders` or `copy_headers` pass them on.
+- **Restart, not reload.** `auth.enabled` and `trusted_proxies` take effect
+  when tempeh starts.
+
+The examples above were run against nginx 1.27, Traefik 3.1 and Caddy 2.8,
+with a browser with and without JavaScript.
 
 ---
 
@@ -1158,6 +1335,8 @@ thresholds:
 challenge:
   difficulty: 16   # leading zero bits: ~65,000 SHA-256 hashes, well under a second
   ttl: 1h          # how long a solved challenge counts
+  method: work     # work: proof of work in JavaScript; wait: no JavaScript; either: both
+  wait: 5s         # how long the wait holds the page
   key_file: /data/challenge.key   # created on first start; workers share it
 ```
 
@@ -1196,6 +1375,17 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
 - **No JavaScript, no cookies.** The page says what it needs. It also notices
   a clearance that didn't come back (cookies blocked, or an address that
   changes between requests) instead of reloading forever.
+- **Without JavaScript: the wait.** With `method: wait` the page has no
+  script. After `wait` it reloads itself (a meta refresh) to
+  `/.tempeh/challenge`, which sets the cookie and sends the browser back
+  where it was going. Coming back early is a wrong answer. The wait proves
+  less than the proof of work: only that the client reads HTML and takes
+  its time. The cookie is bound the same way. It stops scripts that only
+  fetch, not crawlers that render pages. `method: either` gives browsers
+  with JavaScript the proof of work and those without it the wait. A
+  scraper can take the wait as well, so choose it where visitors without
+  JavaScript matter more: Tor Browser at its safest level, text browsers,
+  people who turn scripts off.
 - **Several workers** must share `key_file`. Otherwise a client that moves
   to another worker is challenged again; tempeh warns about it at startup.
 - **What it doesn't stop.** A real browser solves it. It raises the price of
@@ -1222,7 +1412,7 @@ hosts and per host:
 pages:
   site_name: Example Shop
   logo: /etc/tempeh/logo.svg       # PNG, JPEG, GIF, WebP or SVG, up to 64 KB
-  lang: en                         # the html lang attribute
+  lang: en                         # the language of texts
   font: sans                       # sans, serif or mono, the system's own
   light: {background: "#f6f5f1", text: "#1d1d1b", muted: "#5c5b56", line: "#d9d7cf", accent: "#2f6f3e", error: "#a8261d"}
   dark:  {accent: "#7cc48a"}       # each color can be set alone
@@ -1235,15 +1425,20 @@ pages:
 
       If you think that is a mistake, contact us and give the reference below.
     # also: noscript, no_cookies, failed, unreachable, reference
+  translate: true                  # in the visitor's language (Accept-Language), where there are texts
+  translations:                    # your own texts in other languages, text by text
+    de:
+      blocked_message: |
+        Diese Seite hat die Anfrage nicht angenommen.
+
+        Wenn Sie das für einen Fehler halten, schreiben Sie uns und nennen Sie die Referenz unten.
   links:                           # at the foot of both pages, up to 8
     - {text: Contact, url: "mailto:help@example.com"}
     - {text: Privacy, url: "https://example.com/privacy"}
   hosts:
     shop.example.com:              # or *.example.com for every subdomain
-      lang: de
-      texts:
-        title: Einen Moment bitte
-        message: Wir prüfen kurz, ob ein Browser die Seite besucht. Danach lädt sie von selbst.
+      site_name: Example Outlet
+      light: {accent: "#8a3b12"}
 ```
 
 - **Settings, not markup.** Every page is seen by visitors of every host
@@ -1253,9 +1448,21 @@ pages:
   file and embedded in the page, so the pages still load nothing from
   elsewhere and keep their strict CSP. An SVG logo is shown as an image:
   scripts in it don't run.
+- **In the visitor's language.** With `translate`, on by default, the pages
+  follow the browser's `Accept-Language`. tempeh brings texts in English,
+  German, Spanish, French, Italian, Japanese, Dutch, Polish, Portuguese,
+  Swedish and simplified Chinese. `translations` adds languages
+  (`pt-BR`, `cs`, …) or changes single texts in one.
+  - A text left at its default is translated.
+  - A text you changed stays as you wrote it, in every language, until
+    `translations` has it in that language.
+  - `lang` is the language of `texts`. Browsers that ask for none of the
+    languages get it.
+  - The plain-text answers to scripts and API calls stay in English.
 - **Overrides** under `hosts` start from the settings for all hosts, not
   from each other. An exact host wins over `*.domain`, the closest domain
-  over a farther one.
+  over a farther one. A language under `translations` in an override
+  replaces that language's entry for all hosts.
 - **Checked like the rest of the configuration.** A wrong color, an
   unknown key, a missing logo file or a `javascript:` link stops the start
   or the reload, with the field named. A reload applies the theme and
@@ -1264,8 +1471,8 @@ pages:
   it when they write to you: `tempeh ctl why <id>` shows what happened.
 
 **The dashboard** has an editor with a preview: pick a host, change the
-fields, see the challenge or the blocked page in light and dark, and copy the
-YAML it writes. It only previews: the drafts go through the same checks as
+fields, see the challenge or the blocked page in light and dark and as a
+visitor asking for a language sees it, and copy the YAML it writes. It only previews: the drafts go through the same checks as
 the configuration, and nothing changes until the YAML is in `tempeh.yaml`
 and tempeh reloads.
 
@@ -1984,7 +2191,9 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
-| **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge difficulty, clearance lifetime and key, tarpit delay and capacity |
+| **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty and wait, clearance lifetime and key, tarpit delay and capacity |
+| **`pages`** | the look and texts of the challenge and blocked pages, their languages, overrides per host |
+| **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |

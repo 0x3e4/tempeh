@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -576,6 +577,15 @@ func TestDashboardPages(t *testing.T) {
 	if csp := resp.Header.Get("Content-Security-Policy"); resp.StatusCode != 200 || !strings.Contains(csp, "frame-ancestors 'self'") ||
 		strings.Contains(csp, "script-src") || !strings.Contains(body, "<span>Shop</span>") || !strings.Contains(body, "<h1>Request blocked</h1>") {
 		t.Errorf("preview: %d %q\n%s", resp.StatusCode, csp, body)
+	}
+	if !slices.Contains(rep.Languages, "de") || !slices.Contains(rep.Languages, "en") {
+		t.Errorf("languages: %v", rep.Languages)
+	}
+	if _, body := preview("GET", "page=blocked&lang=de", nil); !strings.Contains(body, `<html lang="de"`) || !strings.Contains(body, "<h1>Anfrage blockiert</h1>") {
+		t.Errorf("German preview:\n%s", body)
+	}
+	if _, body := preview("POST", "lang=de", url.Values{"draft": {`{"translate": false}`}}); !strings.Contains(body, "<h1>Checking your browser</h1>") {
+		t.Errorf("draft without translations:\n%s", body)
 	}
 	draft := `{"site_name": "<b>Draft</b>", "texts": {"title": "Hold on"}}`
 	if resp, body := preview("POST", "", url.Values{"draft": {draft}}); resp.StatusCode != 200 ||

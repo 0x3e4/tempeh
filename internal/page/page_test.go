@@ -162,3 +162,85 @@ func TestPreview(t *testing.T) {
 		t.Errorf("preview CSP: %s", csp)
 	}
 }
+
+func TestWaitChallenge(t *testing.T) {
+	th, err := load(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := "/.tempeh/challenge?wait=tok&to=%2Fa%3Fb%3D1%26c%3D%22"
+	out := render(t, th, Page{Nonce: "n0nce", Reference: "r-1", Challenge: &Challenge{Path: "/.tempeh/challenge", Refresh: refresh, Wait: 5}})
+	for _, want := range []string{`<html lang="en" class="wait">`, `<meta http-equiv="refresh" content="5; url=/.tempeh/challenge?wait=tok&amp;to=%2Fa%3Fb%3D1%26c%3D%22">`,
+		"animation: fill 5s linear both"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("wait page lacks %q:\n%s", want, out)
+		}
+	}
+	for _, not := range []string{"<script", "<noscript>", "data-token"} {
+		if strings.Contains(out, not) {
+			t.Errorf("wait page has %q", not)
+		}
+	}
+
+	// Either: the proof of work, and the wait inside noscript.
+	out = render(t, th, Page{Nonce: "n0nce", Reference: "r-1", Challenge: &Challenge{Token: "tok", Difficulty: 8, Path: "/.tempeh/challenge", Refresh: refresh, Wait: 5}})
+	for _, want := range []string{`<html lang="en">`, `<noscript><meta http-equiv="refresh" content="5; url=`, `<script nonce="n0nce">`, `data-token="tok"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("either page lacks %q", want)
+		}
+	}
+	if strings.Contains(out, "This check needs JavaScript") {
+		t.Error("either page says it needs JavaScript")
+	}
+}
+
+func TestTranslations(t *testing.T) {
+	th, err := load(t, `
+texts:
+  blocked_message: Write to help@example.com.
+translations:
+  de: {blocked_message: Schreiben Sie an help@example.com.}
+  pt-BR: {title: Verificando seu navegador}
+hosts:
+  shop.example.com:
+    translate: false
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ accept, lang, title, blocked string }{
+		{"", "en", "Checking your browser", "Write to help@example.com."},
+		{"de-AT,de;q=0.9,en;q=0.8", "de", "Browser wird geprüft", "Schreiben Sie an help@example.com."},
+		{"fr-CH, fr;q=0.9", "fr", "Vérification de votre navigateur", "Write to help@example.com."}, // changed, not translated
+		{"pt-BR", "pt-BR", "Verificando seu navegador", "Write to help@example.com."},
+		{"pt-PT", "pt", "Verificação do navegador", "Write to help@example.com."},
+		{"zh-TW, ja;q=0.5", "ja", "ブラウザを確認しています", ""},
+		{"zh-CN", "zh-Hans", "正在检查您的浏览器", ""},
+		{"xx, de;q=0", "en", "Checking your browser", ""},
+		{"de;q=0.1, sv", "sv", "Din webbläsare kontrolleras", ""},
+		{"it", "it", "Verifica del browser", "Write to help@example.com."},
+	} {
+		l := th.In(c.accept)
+		if l.Lang != c.lang || l.Texts.Title != c.title || c.blocked != "" && l.Texts.BlockedMessage != c.blocked {
+			t.Errorf("%q: got %s %q %q", c.accept, l.Lang, l.Texts.Title, l.Texts.BlockedMessage)
+		}
+	}
+	out := render(t, th.In("de"), Page{Nonce: "n", Reference: "r"})
+	if !strings.Contains(out, `<html lang="de">`) || !strings.Contains(out, "<h1>Anfrage blockiert</h1>") || !strings.Contains(out, "Referenz <code>r</code>") {
+		t.Errorf("German blocked page:\n%s", out)
+	}
+	if l := th.For("shop.example.com").In("de"); l.Lang != "en" {
+		t.Errorf("translate: false still translates to %s", l.Lang)
+	}
+	for _, bad := range []string{"translations: {\"d e\": {title: x}}", "translations: {de: {title: \"\"}}\ntexts: {title: \"\"}"} {
+		if _, err := load(t, bad); err == nil {
+			t.Errorf("%s: no error", bad)
+		}
+	}
+	// Every language of tempeh's own has every text.
+	for tag, x := range builtin {
+		if err := x.check(tag, true); err != nil {
+			t.Error(err)
+		}
+	}
+}

@@ -1,0 +1,129 @@
+package edge
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+)
+
+// With auth.enabled, a reverse proxy that forwards requests itself asks
+// tempeh about each one at AuthPath (nginx auth_request, Traefik
+// forwardAuth, Caddy forward_auth) and gets 200 to let it through or 403
+// with the page to show. nginx drops the body of that answer, so the answer
+// carries a ticket, and the proxy fetches the page with it from PagePath.
+const (
+	AuthPath = "/.tempeh/auth"
+	PagePath = "/.tempeh/page"
+
+	pageTicketHeader = "X-Tempeh-Page"
+	// A page ticket is: expiry (8), page (1: 'c' challenge, 'b' blocked),
+	// request id (8), MAC. It lives as long as the proxy needs to ask.
+	pageTicketSize = 8 + 1 + 8
+	pageTicketTTL  = time.Minute
+)
+
+var methodToken = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+
+// fromProxy rebuilds the request a reverse proxy asks about from its
+// X-Forwarded-Method, X-Forwarded-Uri and X-Forwarded-Host headers. The
+// other headers are the request's own; its body is not sent.
+func fromProxy(r *http.Request) (*http.Request, error) {
+	method, uri := r.Header.Get("X-Forwarded-Method"), r.Header.Get("X-Forwarded-Uri")
+	if method == "" || uri == "" {
+		return nil, errors.New("X-Forwarded-Method and X-Forwarded-Uri must name the request")
+	}
+	if len(method) > maxMethodLen || !methodToken.MatchString(method) {
+		return nil, errors.New("X-Forwarded-Method is not a method")
+	}
+	u, err := url.ParseRequestURI(uri)
+	if err != nil || !strings.HasPrefix(uri, "/") {
+		return nil, errors.New("X-Forwarded-Uri is not a path")
+	}
+	out := r.Clone(r.Context())
+	out.Method, out.URL, out.RequestURI = method, u, uri
+	if host := r.Header.Get("X-Forwarded-Host"); host != "" {
+		out.Host = host
+	}
+	out.Body, out.ContentLength = http.NoBody, 0
+	for _, k := range []string{"X-Forwarded-Method", "X-Forwarded-Uri", "X-Forwarded-Host", "Content-Length", pageTicketHeader} {
+		out.Header.Del(k)
+	}
+	return out, nil
+}
+
+// askedByProxy answers what a reverse proxy sends to AuthPath and PagePath
+// itself, or returns the request it asks about, to judge like any other.
+func (s *Server) askedByProxy(w http.ResponseWriter, r *http.Request) *http.Request {
+	w.Header().Set("Cache-Control", "no-store")
+	if !s.cfg.Trusted(peerAddr(r.RemoteAddr)) {
+		http.Error(w, "only trusted_proxies may ask", http.StatusForbidden)
+		return nil
+	}
+	orig, err := fromProxy(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return nil
+	}
+	switch {
+	case r.URL.Path == PagePath:
+		s.servePage(w, orig, r.Header.Get(pageTicketHeader))
+		return nil
+	case strings.HasPrefix(orig.URL.Path, "/.tempeh/"):
+		// The challenge's answers, routed through the check as well: they
+		// are judged when they get here themselves.
+		w.WriteHeader(http.StatusOK)
+		return nil
+	}
+	return orig
+}
+
+// pageTicket is the ticket for the page a refused request gets.
+func (s *Server) pageTicket(req *engine.Request, challenge bool) string {
+	data := make([]byte, pageTicketSize)
+	binary.BigEndian.PutUint64(data, uint64(time.Now().Add(pageTicketTTL).Unix()))
+	data[8] = 'b'
+	if challenge {
+		data[8] = 'c'
+	}
+	_, _ = hex.Decode(data[9:], []byte(req.ID))
+	return s.seal("page", data)
+}
+
+// servePage renders the page a ticket names, for the request the proxy
+// sends along: the challenge is issued to that client, the blocked page
+// shows the reference of the refused request.
+func (s *Server) servePage(w http.ResponseWriter, r *http.Request, ticket string) {
+	data, ok := s.open("page", ticket, pageTicketSize)
+	if !ok || time.Now().Unix() > int64(binary.BigEndian.Uint64(data)) {
+		http.Error(w, "no valid page ticket", http.StatusForbidden)
+		return
+	}
+	req := s.buildRequest(r, peerAddr(r.RemoteAddr), true)
+	req.ID = hex.EncodeToString(data[9:])
+	if data[8] == 'c' {
+		s.challenge(w, r, req)
+	} else {
+		s.deny(w, r, req)
+	}
+}
+
+// authAllow answers the proxy that the request may go on, with what tempeh
+// would have told the upstream.
+func (s *Server) authAllow(w http.ResponseWriter, rc *reqCtx) {
+	h := w.Header()
+	h.Set("X-Tempeh-Request-Id", rc.req.ID)
+	h.Set("X-Tempeh-Score", strconv.Itoa(rc.decision.Score))
+	h.Set("X-Tempeh-Category", rc.req.Client.Category)
+	if rc.req.TLS.JA4 != "" {
+		h.Set("X-Tempeh-JA4", rc.req.TLS.JA4)
+	}
+	w.WriteHeader(http.StatusOK)
+}

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/0x3e4/tempeh/internal/page"
 )
@@ -17,6 +19,9 @@ type Pages struct {
 	Base  *page.Theme `json:"base"`
 	Logo  string      `json:"logo,omitempty"` // the logo file
 	Hosts []string    `json:"hosts"`          // the hosts with an override
+	// Languages the preview can show: tempeh's own and the theme's
+	// translations.
+	Languages []string `json:"languages"`
 }
 
 func (a *API) pages(w http.ResponseWriter, r *http.Request) {
@@ -33,13 +38,21 @@ func (a *API) pages(w http.ResponseWriter, r *http.Request) {
 			rep.Override = h
 		}
 	}
+	langs := map[string]bool{}
+	for _, l := range page.Languages() {
+		langs[l] = true
+	}
+	for l := range th.Translations {
+		langs[l] = true
+	}
+	rep.Languages = slices.Sorted(maps.Keys(langs))
 	writeJSON(w, http.StatusOK, rep)
 }
 
 // pagePreview renders a page for the dashboard's preview frame: as
 // configured (GET), or with the editor's draft (POST, form field draft).
 // The draft goes through the same checks as the configuration, and the
-// page is rendered without its script.
+// page is rendered without its script, in the language lang asks for.
 func (a *API) pagePreview(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	th := a.Config().Pages.For(q.Get("host"))
@@ -56,6 +69,9 @@ func (a *API) pagePreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		th = d
+	}
+	if l := q.Get("lang"); l != "" {
+		th = th.In(l) // as a visitor whose browser asks for it sees it
 	}
 	p := page.Page{Nonce: nonce, Reference: "0123456789abcdef", Preview: true}
 	switch q.Get("scheme") {

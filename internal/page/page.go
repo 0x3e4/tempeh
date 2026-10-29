@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -45,6 +46,13 @@ type Theme struct {
 	Light Colors `yaml:"light" json:"light"`
 	Dark  Colors `yaml:"dark" json:"dark"`
 	Texts Texts  `yaml:"texts" json:"texts"`
+	// Translate shows the texts in the visitor's language (Accept-Language)
+	// when tempeh or Translations has them; otherwise in Lang.
+	Translate bool `yaml:"translate" json:"translate"`
+	// Translations are texts in further languages, by language tag ("de",
+	// "pt-BR"). Fields left out come from tempeh's own translation if
+	// the text above is still the default, else from the text above.
+	Translations map[string]Texts `yaml:"translations" json:"translations"`
 	// Links are shown at the foot of both pages: contact, imprint,
 	// privacy policy.
 	Links []Link `yaml:"links" json:"links"`
@@ -55,6 +63,7 @@ type Theme struct {
 
 	logo  template.URL // the logo as a data: URI
 	hosts map[string]*Theme
+	langs map[string]*Theme // by lowercased language tag, with Translate
 }
 
 // Colors are hex colors (#rgb or #rrggbb).
@@ -91,8 +100,9 @@ type Link struct {
 // Defaults is the theme tempeh ships with.
 func Defaults() Theme {
 	return Theme{
-		Lang: "en",
-		Font: "sans",
+		Lang:      "en",
+		Font:      "sans",
+		Translate: true,
 		Light: Colors{Background: "#f6f5f1", Text: "#1d1d1b", Muted: "#5c5b56", Line: "#d9d7cf",
 			Accent: "#2f6f3e", Error: "#a8261d"},
 		Dark: Colors{Background: "#111311", Text: "#e7e9e4", Muted: "#a0a49c", Line: "#2c302b",
@@ -112,8 +122,9 @@ func Defaults() Theme {
 }
 
 const (
-	maxLogo  = 64 << 10
-	maxLinks = 8
+	maxLogo         = 64 << 10
+	maxLinks        = 8
+	maxTranslations = 50
 )
 
 var (
@@ -134,6 +145,7 @@ func (t *Theme) Prepare() error {
 	if err := t.readLogo(); err != nil {
 		return err
 	}
+	t.localize()
 	t.hosts = map[string]*Theme{}
 	for host, node := range t.Hosts {
 		key := strings.ToLower(strings.TrimSpace(host))
@@ -163,6 +175,7 @@ func (t *Theme) Prepare() error {
 				return fmt.Errorf("hosts: %s: %w", host, err)
 			}
 		}
+		o.localize()
 		t.hosts[key] = o
 	}
 	return nil
@@ -172,7 +185,8 @@ func (t *Theme) Prepare() error {
 func (t *Theme) clone() *Theme {
 	c := *t
 	c.Links = slices.Clone(t.Links)
-	c.Hosts, c.hosts = nil, nil
+	c.Translations = maps.Clone(t.Translations)
+	c.Hosts, c.hosts, c.langs = nil, nil, nil
 	return &c
 }
 
@@ -200,15 +214,17 @@ func (t *Theme) check() error {
 			}
 		}
 	}
-	x := t.Texts
-	for _, f := range []struct {
-		name string
-		v    string
-		max  int
-	}{{"title", x.Title, 200}, {"message", x.Message, 2000}, {"noscript", x.NoScript, 500},
-		{"no_cookies", x.NoCookies, 500}, {"failed", x.Failed, 500}, {"unreachable", x.Unreachable, 500},
-		{"blocked_title", x.BlockedTitle, 200}, {"blocked_message", x.BlockedMessage, 2000}, {"reference", x.Reference, 50}} {
-		if err := text("texts."+f.name, f.v, f.max, true); err != nil {
+	if err := t.Texts.check("texts", true); err != nil {
+		return err
+	}
+	if len(t.Translations) > maxTranslations {
+		return fmt.Errorf("translations: at most %d languages", maxTranslations)
+	}
+	for tag, x := range t.Translations {
+		if !langTag.MatchString(tag) || len(tag) > 35 {
+			return fmt.Errorf("translations: %q is not a language tag such as de or pt-BR", tag)
+		}
+		if err := x.check("translations."+tag, false); err != nil {
 			return err
 		}
 	}
@@ -224,6 +240,25 @@ func (t *Theme) check() error {
 		mail := err == nil && u.Scheme == "mailto" && u.Opaque != ""
 		if len(l.URL) > 2000 || !web && !mail {
 			return fmt.Errorf("links: %q: use an http, https or mailto address", l.URL)
+		}
+	}
+	return nil
+}
+
+// check checks the texts; translations may leave any of them out.
+func (x Texts) check(prefix string, required bool) error {
+	for _, f := range []struct {
+		name string
+		v    string
+		max  int
+	}{{"title", x.Title, 200}, {"message", x.Message, 2000}, {"noscript", x.NoScript, 500},
+		{"no_cookies", x.NoCookies, 500}, {"failed", x.Failed, 500}, {"unreachable", x.Unreachable, 500},
+		{"blocked_title", x.BlockedTitle, 200}, {"blocked_message", x.BlockedMessage, 2000}, {"reference", x.Reference, 50}} {
+		if !required && f.v == "" {
+			continue
+		}
+		if err := text(prefix+"."+f.name, f.v, f.max, true); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -323,6 +358,7 @@ func (t *Theme) Draft(data []byte) (*Theme, error) {
 	if err := d.check(); err != nil {
 		return nil, err
 	}
+	d.localize()
 	return d, nil
 }
 
@@ -373,11 +409,17 @@ func palette(c Colors) template.CSS {
 		c.Background, c.Text, c.Muted, c.Line, c.Accent, c.Error))
 }
 
-// Challenge is what the challenge page needs besides the theme.
+// Challenge is what the challenge page needs besides the theme: a proof
+// of work (Token), a wait (Refresh) or both, the wait then only for
+// browsers without JavaScript.
 type Challenge struct {
-	Token      string
+	Token      string // the proof of work's; "" without one
 	Difficulty int
 	Path       string // where the answer goes
+	// Refresh is where the page moves on to after Wait seconds, without
+	// JavaScript; "" without the wait.
+	Refresh string
+	Wait    int
 }
 
 // Page is one page to render.
