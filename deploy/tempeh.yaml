@@ -9,9 +9,16 @@ listen:
   # must then send it. Or TEMPEH_PROXY_PROTOCOL=true.
   proxy_protocol: false
 
+# Certificates for listen.https. A client gets the one for the name it asks
+# for (SNI), else one whose wildcard covers it, else cert, else the first.
+# The files are checked every reload and on config reload: renewals need no
+# restart (README "Several sites, one certificate each").
 tls:
   cert: ""                # PEM files; mount them into the container
   key: ""
+  certificates: []        # e.g. [{cert: /certs/shop/fullchain.pem, key: /certs/shop/privkey.pem}]
+  dir: ""                 # e.g. /etc/letsencrypt/live: every subdirectory with fullchain.pem and privkey.pem
+  reload: 1m              # 0: only on config reload
   self_signed: true       # demo only: generate a certificate when cert is empty
 
 upstream: "http://nginx:80"   # or TEMPEH_UPSTREAM

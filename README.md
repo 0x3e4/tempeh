@@ -268,6 +268,70 @@ real_ip_header   X-Forwarded-For;
 To keep your reverse proxy as the entry point and send only some sites
 through tempeh, see [Behind your reverse proxy](#behind-your-reverse-proxy).
 
+### Several sites, one certificate each
+
+tempeh doesn't route by site. It keeps `Host` and sends every request to
+`upstream`, and your reverse proxy routes by name as before. What tempeh
+needs per site is the certificate. A client gets:
+
+1. the certificate for the name it asks for (SNI);
+2. else one whose wildcard covers that name;
+3. else `tls.cert`;
+4. else the first certificate loaded.
+
+```yaml
+# tempeh.yaml
+tls:
+  cert: /certs/default/fullchain.pem   # optional: for clients that ask for no name, or an unknown one
+  key:  /certs/default/privkey.pem
+  certificates:                        # a pair per site...
+    - {cert: /certs/shop/fullchain.pem, key: /certs/shop/privkey.pem}
+  dir: /etc/letsencrypt/live           # ...or every subdirectory with fullchain.pem and privkey.pem
+  reload: 1m                           # how often the files are checked; 0: only on config reload
+```
+
+With certbot, mount all of `/etc/letsencrypt` read-only. The files in
+`live/` are links into `archive/`.
+
+```yaml
+# compose.yml
+services:
+  tempeh:
+    volumes:
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+```
+
+The image runs as uid 65532, and certbot leaves the keys readable by root
+only. Give that group read access with a deploy hook:
+
+```sh
+#!/bin/sh
+# /etc/letsencrypt/renewal-hooks/deploy/tempeh.sh (chmod +x)
+chgrp -R 65532 /etc/letsencrypt/live /etc/letsencrypt/archive
+chmod -R g+rX /etc/letsencrypt/live /etc/letsencrypt/archive
+```
+
+certbot runs it after each renewal. Run it yourself once, and again after
+adding a site. Without it, tempeh doesn't start (`permission denied`), and
+a renewal it can't read keeps the previous certificate.
+
+- **Renewals need no restart.** tempeh checks the files every `tls.reload`
+  and on every config reload (`tempeh ctl reload`, SIGHUP). A new site in
+  `tls.dir` is picked up the same way.
+- **A half-written renewal** (the new chain is in, its key isn't yet) keeps
+  the previous certificate until both match.
+- **On a config reload**, a certificate that doesn't load fails the reload,
+  and the certificates served so far stay. At startup it stops tempeh.
+- **Several certificates for one name**, for example RSA and ECDSA, or an
+  old one and its renewal: the client gets the newest one it supports.
+- **Issuing** stays outside tempeh. Use certbot or acme.sh with the DNS
+  challenge, or the HTTP challenge. Its requests reach your proxy through
+  tempeh's HTTP listener like any other. If validation fails, look for
+  `/.well-known/acme-challenge/` in `tempeh ctl events`.
+- **Expiry** is in `/metrics` as `tempeh_tls_certificate_expiry_seconds`.
+  An alert on `tempeh_tls_certificate_expiry_seconds - time() < 14 * 86400`
+  catches a renewal that stopped working.
+
 ---
 
 ## Behind your reverse proxy
@@ -2082,6 +2146,7 @@ everything ends up blocked.
 | `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
 | `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
+| `tempeh_tls_certificate_expiry_seconds` | `name`, `path`: when each certificate served expires (Unix time) |
 | `tempeh_top_requests` | `dimension` (clients, blocked_clients, rules, paths, blocked_paths, ja4), `key`: top N over the last 15 min |
 
 `tempeh_top_requests` exists because "which clients, paths and fingerprints"
@@ -2184,7 +2249,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 
 | Section | What it controls |
 | --- | --- |
-| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, the PROXY protocol, certificates, where allowed requests go |
+| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, the PROXY protocol, certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go |
 | **`cluster`** | this worker's name when several share `/data`, and how often they sync |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
@@ -2223,7 +2288,8 @@ Environment variables override the file where secrets or per-deployment values b
 
 ## Running it for real
 
-- **TLS.** Point `tls.cert`/`tls.key` at real certificates. tempeh must
+- **TLS.** Point `tls.cert`/`tls.key` at real certificates, or one per
+  site (see [Several sites](#several-sites-one-certificate-each)). tempeh must
   terminate TLS itself to compute JA4. If something else terminates TLS
   (a CDN or load balancer), set `trusted_proxies` and, if that component can
   compute JA4 (e.g. the nginx/HAProxy JA4 modules), set `ja4_header`.
@@ -2288,6 +2354,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 |---|---|
 | `cmd/tempeh` | CLI entry point |
 | `internal/edge` | listeners, TLS + ClientHello capture, proxying, tarpit |
+| `internal/certs` | certificates by SNI, reloaded when the files change |
 | `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark) |
 | `internal/classify` | User-Agent categories, UA/TLS consistency, header hash |
 | `internal/engine` | request model, scoring, decision traces |

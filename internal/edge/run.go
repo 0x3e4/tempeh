@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+
+	"github.com/0x3e4/tempeh/internal/certs"
+	"github.com/0x3e4/tempeh/internal/config"
 )
 
 // Run serves HTTP and/or HTTPS until ctx is cancelled, then shuts down
@@ -44,12 +47,11 @@ func (s *Server) Run(ctx context.Context) error {
 		g.Go(func() error { return ignoreClosed(srv.Serve(ln)) })
 	}
 	if addr := s.cfg.Listen.HTTPS; addr != "" {
-		cert, err := s.certificate()
-		if err != nil {
-			return err
+		if s.Certs == nil {
+			return errors.New("listen.https: no certificates loaded")
 		}
 		srv := newServer()
-		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		srv.TLSConfig = &tls.Config{GetCertificate: s.Certs.GetCertificate, MinVersion: tls.VersionTLS12}
 		ln, err := listen(addr)
 		if err != nil {
 			return err
@@ -58,6 +60,12 @@ func (s *Server) Run(ctx context.Context) error {
 		s.log.Info("listening", "proto", "https", "addr", ln.Addr().String(), "proxy_protocol", s.cfg.Listen.ProxyProtocol)
 		// ServeTLS enables HTTP/2 and wraps our capturing listener in TLS.
 		g.Go(func() error { return ignoreClosed(srv.ServeTLS(captureListener{ln}, "", "")) })
+		for _, c := range s.Certs.Certs() {
+			s.log.Info("certificate", "name", c.Name, "path", c.Path, "not_after", c.NotAfter.Format(time.DateOnly))
+		}
+		if every := s.cfg.TLS.Reload; every > 0 {
+			go s.Certs.Run(ctx, every)
+		}
 	}
 	if s.cfg.Auth.Enabled {
 		s.log.Info("answering auth requests", "auth", AuthPath, "page", PagePath, "trusted_proxies", s.cfg.TrustedProxies)
@@ -98,15 +106,33 @@ func ignoreClosed(err error) error {
 	return err
 }
 
-func (s *Server) certificate() (tls.Certificate, error) {
-	if s.cfg.TLS.Cert != "" {
-		return tls.LoadX509KeyPair(s.cfg.TLS.Cert, s.cfg.TLS.Key)
+// certificates loads the certificates for listen.https, or generates one
+// with tls.self_signed when none is configured.
+func (s *Server) certificates() (*certs.Store, error) {
+	t := s.cfg.TLS
+	if t.Cert != "" || len(t.Certificates) > 0 || t.Dir != "" {
+		return certs.New(certs.Pair{Cert: t.Cert, Key: t.Key}, t.Certificates, t.Dir, s.log)
 	}
-	if !s.cfg.TLS.SelfSigned {
-		return tls.Certificate{}, errors.New("listen.https needs tls.cert and tls.key (or tls.self_signed for testing)")
+	if !t.SelfSigned {
+		return nil, errors.New("listen.https needs tls.cert and tls.key, tls.certificates or tls.dir (or tls.self_signed for testing)")
 	}
 	s.log.Warn("using a generated self-signed certificate; do not use in production")
-	return SelfSigned()
+	c, err := SelfSigned()
+	if err != nil {
+		return nil, err
+	}
+	return certs.Static(c, s.log), nil
+}
+
+// ReloadCertificates applies the certificate lists of a reloaded config
+// and reads the files again. On an error, or with none configured, the
+// certificates served so far stay.
+func (s *Server) ReloadCertificates(cfg *config.Config) error {
+	t := cfg.TLS
+	if s.Certs == nil || t.Cert == "" && len(t.Certificates) == 0 && t.Dir == "" {
+		return nil
+	}
+	return s.Certs.Configure(certs.Pair{Cert: t.Cert, Key: t.Key}, t.Certificates, t.Dir)
 }
 
 // SelfSigned generates a throwaway certificate for localhost.

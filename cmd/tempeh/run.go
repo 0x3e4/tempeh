@@ -202,6 +202,9 @@ func cmdRun(args []string) error {
 			// Re-read the config file for rule paths and Sigma options;
 			// listeners and upstream need a restart to change.
 			fresh, err := config.Load(*cfgPath)
+			if err == nil {
+				err = srv.ReloadCertificates(fresh)
+			}
 			if err != nil {
 				srv.Notifier.Notify(notify.Event{Kind: notify.ReloadError, Severity: notify.Failure,
 					Title: "config reload failed", Lines: []string{err.Error(), "the previous configuration stays active"}})

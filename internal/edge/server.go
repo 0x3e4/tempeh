@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/body"
+	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/cost"
@@ -78,6 +79,8 @@ type Server struct {
 	// Costs learns what routes cost the upstream (nil: costs.learn is
 	// off).
 	Costs *cost.Learner
+	// Certs serves the certificates for listen.https (nil without it).
+	Certs *certs.Store
 	// Identity verifies bots and agents (with verify_crawlers); run.go
 	// keeps its address lists and keys current.
 	Identity *verify.Identity
@@ -136,6 +139,11 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		s.Swarms = swarm.NewTracker(cfg.Swarms.MaxTracked)
 	}
 	s.SetLimits(cfg)
+	if cfg.Listen.HTTPS != "" {
+		if s.Certs, err = s.certificates(); err != nil {
+			return nil, err
+		}
+	}
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	s.SetChallengeKey(key)

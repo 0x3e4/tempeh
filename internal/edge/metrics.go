@@ -101,6 +101,13 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	fmt.Fprintf(w, "tempeh_evaluation_seconds_sum %g\n", float64(h.sumNs.Load())/1e9)
 	fmt.Fprintf(w, "tempeh_evaluation_seconds_count %d\n", cum)
 
+	if s.Certs != nil {
+		fmt.Fprintln(w, "# HELP tempeh_tls_certificate_expiry_seconds When each certificate served expires (Unix time).")
+		fmt.Fprintln(w, "# TYPE tempeh_tls_certificate_expiry_seconds gauge")
+		for _, c := range s.Certs.Certs() {
+			fmt.Fprintf(w, "tempeh_tls_certificate_expiry_seconds{name=%s,path=%s} %d\n", label(c.Name), label(c.Path), c.NotAfter.Unix())
+		}
+	}
 	gauge("tempeh_tracked_clients", "Clients with behaviour counters in memory.", float64(s.Tracker.Len()))
 	if s.Swarms != nil {
 		gauge("tempeh_tracked_swarms", "Swarms (fingerprint and host) with counters in memory.", float64(s.Swarms.Len()))

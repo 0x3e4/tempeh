@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestChallengeMethodAndAuthConfig(t *testing.T) {
+func TestChallengeAuthAndTLSConfig(t *testing.T) {
 	cases := map[string]bool{
 		"challenge: {method: wait}":                             true,
 		"challenge: {method: either, wait: 10s}":                true,
@@ -19,6 +19,12 @@ func TestChallengeMethodAndAuthConfig(t *testing.T) {
 		"pages: {translate: false}":                             true,
 		"pages: {translations: {de: {title: Moment}}}":          true,
 		"pages: {translations: {\"not a tag\": {title: x}}}":    false,
+		"tls: {cert: a.pem}":                                    false, // no key
+		"tls: {certificates: [{cert: a.pem, key: a.key}]}":      true,
+		"tls: {certificates: [{cert: a.pem}]}":                  false,
+		"tls: {dir: /etc/letsencrypt/live, reload: 30s}":        true,
+		"tls: {reload: 0s}":                                     true,
+		"tls: {reload: 5s}":                                     false,
 	}
 	for yaml, ok := range cases {
 		f := filepath.Join(t.TempDir(), "c.yaml")

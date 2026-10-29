@@ -20,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/0x3e4/tempeh/internal/body"
+	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -45,10 +46,20 @@ type Config struct {
 		// then start with the header; other peers connect as usual.
 		ProxyProtocol bool `yaml:"proxy_protocol"`
 	} `yaml:"listen"`
+	// TLS holds the certificates for listen.https. A client gets the one
+	// for the name it asks for (SNI), else one whose wildcard covers it,
+	// else Cert, else the first. The files are checked every Reload and on
+	// every config reload, so a renewed certificate needs no restart; so
+	// are the lists.
 	TLS struct {
-		Cert       string `yaml:"cert"`
-		Key        string `yaml:"key"`
-		SelfSigned bool   `yaml:"self_signed"` // generate a certificate if none is configured (testing only)
+		Cert         string       `yaml:"cert"`
+		Key          string       `yaml:"key"`
+		Certificates []certs.Pair `yaml:"certificates"`
+		// Dir holds a subdirectory per certificate with fullchain.pem and
+		// privkey.pem, as certbot's live directory does.
+		Dir        string        `yaml:"dir"`
+		Reload     time.Duration `yaml:"reload"`      // 0: only on config reload
+		SelfSigned bool          `yaml:"self_signed"` // generate a certificate if none is configured (testing only)
 	} `yaml:"tls"`
 	Upstream string `yaml:"upstream"`
 	Admin    struct {
@@ -344,6 +355,7 @@ func (c *Config) Agents() []classify.Agent {
 func Default() *Config {
 	c := &Config{}
 	c.Listen.HTTP = ":8080"
+	c.TLS.Reload = time.Minute
 	c.Upstream = "http://127.0.0.1:80"
 	c.Admin.Listen = "127.0.0.1:9000"
 	c.Policies = []string{"policies"}
@@ -499,6 +511,17 @@ func Load(path string) (*Config, error) {
 	}
 	if w := c.Challenge.Wait; w < time.Second || w > 30*time.Second || w%time.Second != 0 {
 		return nil, errors.New("challenge.wait must be whole seconds from 1s to 30s")
+	}
+	if (c.TLS.Cert == "") != (c.TLS.Key == "") {
+		return nil, errors.New("tls.cert and tls.key go together")
+	}
+	for i, p := range c.TLS.Certificates {
+		if p.Cert == "" || p.Key == "" {
+			return nil, fmt.Errorf("tls.certificates[%d] needs cert and key", i)
+		}
+	}
+	if r := c.TLS.Reload; r != 0 && r < 10*time.Second {
+		return nil, errors.New("tls.reload must be 0 or at least 10s")
 	}
 	if c.Auth.Enabled && len(c.trusted) == 0 {
 		return nil, errors.New("auth.enabled needs trusted_proxies: the proxies that ask, and only they may")
