@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // json follows a JSON document: nesting depth and object keys. Keys are
@@ -233,6 +234,9 @@ type inflater struct {
 	done chan struct{}
 	once sync.Once
 	ok   bool // the stream ended cleanly
+	// released: the rest of the body will not come (Release), so a stream
+	// that ends early is no fault of the client's.
+	released atomic.Bool
 }
 
 func (in *Inspector) startInflate(enc string) {
@@ -252,6 +256,11 @@ func (in *Inspector) startInflate(enc string) {
 			zr, err = gzip.NewReader(pr)
 		}
 		if err != nil {
+			// Not what Content-Encoding says. Whatever the upstream makes of
+			// it (raw deflate, say), tempeh hasn't seen it: refuse it.
+			in.mu.Lock()
+			in.fail("encoding", "body is not valid %s", enc)
+			in.mu.Unlock()
 			return
 		}
 		buf := make([]byte, 32<<10)
@@ -272,6 +281,11 @@ func (in *Inspector) startInflate(enc string) {
 			}
 			if rerr != nil {
 				f.ok = rerr == io.EOF
+				if !f.ok && !f.released.Load() {
+					in.mu.Lock()
+					in.fail("encoding", "body is not valid %s: %v", enc, rerr)
+					in.mu.Unlock()
+				}
 				return
 			}
 		}

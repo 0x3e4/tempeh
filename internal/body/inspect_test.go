@@ -2,6 +2,7 @@ package body
 
 import (
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
 	"net/http"
@@ -245,16 +246,37 @@ func TestCompressed(t *testing.T) {
 	if in := run("application/json", "gzip", bomb, limits(t, nil)); in.Err() == nil || in.Err().Limit != "max_size" {
 		t.Errorf("decompression bomb (%d bytes): %v", len(bomb), in.Err())
 	}
-	if in := run("application/json", "gzip", gz(`{"a":1}`)[:10], limits(t, nil)); in.Err() != nil || in.Info().Complete {
+	// What tempeh cannot decompress, it has not inspected: refused, not
+	// waved through to an upstream that may read it anyway.
+	if in := run("application/json", "gzip", gz(`{"a":1}`)[:10], limits(t, nil)); in.Err() == nil || in.Err().Limit != "encoding" || in.Info().Complete {
 		t.Errorf("truncated: %v %+v", in.Err(), in.Info())
+	}
+	var raw bytes.Buffer // deflate without the zlib header, as ASP.NET Core reads it
+	fw, _ := flate.NewWriter(&raw, flate.DefaultCompression)
+	fw.Write([]byte(`{"a":{"__proto__":1}}`))
+	fw.Close()
+	if in := run("application/json", "deflate", raw.Bytes(), limits(t, nil)); in.Err() == nil || in.Err().Limit != "encoding" {
+		t.Errorf("raw deflate: %v", in.Err())
+	}
+	corrupt := gz(`{"a":"` + strings.Repeat("x", 5000) + `"}`)
+	corrupt[len(corrupt)/2] ^= 0xff
+	if in := run("application/json", "gzip", corrupt, limits(t, nil)); in.Err() == nil || in.Err().Limit != "encoding" {
+		t.Errorf("corrupt gzip: %v", in.Err())
+	}
+	if in := run("application/json", "gzip", []byte("not gzip at all"), limits(t, nil)); in.Err() == nil || in.Err().Limit != "encoding" {
+		t.Errorf("not gzip: %v", in.Err())
 	}
 	if v := NewInspector(http.Header{"Content-Type": {"application/json"}, "Content-Encoding": {"br"}}, -1, limits(t, nil)).Err(); v == nil || v.Limit != "encoding" {
 		t.Errorf("brotli: %v", v)
 	}
-	// A request that ends early still stops the goroutine.
+	// A request that ends early still stops the goroutine, and the stream
+	// it cut short is not the client's fault.
 	in := NewInspector(http.Header{"Content-Type": {"application/json"}, "Content-Encoding": {"gzip"}}, -1, limits(t, nil))
-	in.Write(gz(`{"a":1}`)[:5])
+	in.Write(gz(`{"a":1}`)[:15])
 	in.Release()
+	if v := in.Err(); v != nil {
+		t.Errorf("released early: %v", v)
+	}
 }
 
 func TestInspectorModes(t *testing.T) {

@@ -204,6 +204,7 @@ func (in *Inspector) Close() error {
 // not be read (the request was blocked, or the upstream answered early).
 func (in *Inspector) Release() {
 	if f := in.inflate; f != nil {
+		f.released.Store(true)
 		f.close()
 	}
 }
