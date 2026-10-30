@@ -125,6 +125,28 @@ func TestAuthRequests(t *testing.T) {
 	}
 }
 
+// Only the challenge's own path passes unjudged. A proxy resolves dot
+// segments before it routes, so "/.tempeh/../admin" reaches the app as
+// /admin and must be judged like it.
+func TestAuthOwnPathsExact(t *testing.T) {
+	h := newHarness(t, "auth: {enabled: true}\ntrusted_proxies: [127.0.0.1]\n")
+	if _, err := h.srv.Bans.Add("ip", "203.0.113.7", "test", 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, uri := range []string{"/.tempeh/../admin", "/.tempeh/%2e%2e/admin", "/.tempeh/%2E%2E/admin?x=1",
+		"/.tempeh/./../admin", "/.tempeh%2f..%2fadmin", "/.tempeh/challenge/../../admin", "/.tempeh/%63hallenge",
+		"//.tempeh/challenge", "/.tempeh/auth", "/.tempeh/page"} {
+		if resp, _ := h.ask(AuthPath, "GET", uri, browserHeaders); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: %d, want 403 for a banned client", uri, resp.StatusCode)
+		}
+	}
+	for _, uri := range []string{ChallengePath, ChallengePath + "?wait=x&to=%2F"} {
+		if resp, _ := h.ask(AuthPath, "GET", uri, browserHeaders); resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: %d, want 200 (judged when it gets to tempeh)", uri, resp.StatusCode)
+		}
+	}
+}
+
 func TestAuthOnlyForTrustedProxies(t *testing.T) {
 	h := newHarness(t, "auth: {enabled: true}\ntrusted_proxies: [10.9.9.9]\n")
 	if resp, body := h.ask(AuthPath, "GET", "/", browserHeaders); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "trusted_proxies") {

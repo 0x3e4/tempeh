@@ -76,13 +76,23 @@ func (s *Server) askedByProxy(w http.ResponseWriter, r *http.Request) *http.Requ
 	case r.URL.Path == PagePath:
 		s.servePage(w, orig, r.Header.Get(pageTicketHeader))
 		return nil
-	case strings.HasPrefix(orig.URL.Path, "/.tempeh/"):
+	case challengeAnswer(orig.RequestURI):
 		// The challenge's answers, routed through the check as well: they
 		// are judged when they get here themselves.
 		w.WriteHeader(http.StatusOK)
 		return nil
 	}
 	return orig
+}
+
+// challengeAnswer reports whether uri, as the client sent it, is the
+// challenge's own path. Only that exact spelling passes unjudged: the
+// proxy and the app behind it resolve "/.tempeh/../admin" or
+// "/.tempeh/%2e%2e/admin" to /admin, so anything else is judged like the
+// request it is.
+func challengeAnswer(uri string) bool {
+	p, _, _ := strings.Cut(uri, "?")
+	return p == ChallengePath
 }
 
 // pageTicket is the ticket for the page a refused request gets.
