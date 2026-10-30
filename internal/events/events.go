@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -261,31 +262,82 @@ var DefaultRedactQuery = []string{"token", "secret", "password", "passwd", "pwd"
 
 // redactQuery replaces the values of sensitive parameters, keeping the raw
 // form of everything else so rules replayed by `simulate` still see it.
+// A value that is itself a URL with a query (to=, next=, redirect_uri=)
+// has that query redacted too.
 func redactQuery(q string, words []string) string {
+	return redactQueryDepth(q, words, 0)
+}
+
+// maxURLNesting bounds how deep redactQuery looks into URLs in values.
+const maxURLNesting = 3
+
+func redactQueryDepth(q string, words []string, depth int) string {
 	if q == "" || len(words) == 0 {
 		return q
 	}
 	parts := strings.Split(q, "&")
 	changed := false
 	for i, p := range parts {
-		name, _, hasValue := strings.Cut(p, "=")
+		name, value, hasValue := strings.Cut(p, "=")
 		if !hasValue {
 			continue
 		}
 		// Decode twice so %2574oken style names are caught too.
-		n := strings.ToLower(engine.Decode(engine.Decode(name)))
-		for _, w := range words {
-			if strings.Contains(n, w) {
-				parts[i] = name + "=[redacted]"
-				changed = true
-				break
-			}
+		if containsAny(strings.ToLower(engine.Decode(engine.Decode(name))), words) {
+			parts[i] = name + "=[redacted]"
+			changed = true
+			continue
+		}
+		if depth >= maxURLNesting {
+			continue
+		}
+		v := engine.Decode(value)
+		if !strings.Contains(v, "?") {
+			continue
+		}
+		if r := redactURL(v, words, depth+1); r != v {
+			parts[i] = name + "=" + url.QueryEscape(r)
+			changed = true
 		}
 	}
 	if !changed {
 		return q
 	}
 	return strings.Join(parts, "&")
+}
+
+// redactURL redacts the query of a URL or path.
+func redactURL(u string, words []string, depth int) string {
+	base, q, ok := strings.Cut(u, "?")
+	if !ok {
+		return u
+	}
+	q, frag, hasFrag := strings.Cut(q, "#")
+	out := base + "?" + redactQueryDepth(q, words, depth)
+	if hasFrag {
+		out += "#" + frag
+	}
+	return out
+}
+
+func containsAny(s string, words []string) bool {
+	for _, w := range words {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// SecretHeaderWords: a header whose name contains one of these carries a
+// secret, whatever events.redact_headers lists.
+var SecretHeaderWords = []string{"token", "secret", "password", "passwd", "apikey", "api-key", "api_key",
+	"auth", "session", "credential", "signature"}
+
+// urlHeader reports whether a header value is a URL or path, such as a
+// Referer, whose query may carry what redactQuery hides.
+func urlHeader(v string) bool {
+	return strings.HasPrefix(v, "/") || strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://")
 }
 
 // truncate shortens s to at most n bytes, marking the cut.
@@ -303,8 +355,10 @@ func (l *Log) redacted(h map[string]string) map[string]string {
 		switch {
 		case k == "cookie":
 			v = cookieNames(v)
-		case l.redact[k]:
+		case l.redact[k], containsAny(k, SecretHeaderWords):
 			v = "[redacted]"
+		case urlHeader(v) && strings.Contains(v, "?"):
+			v = redactURL(v, l.redactQuery, 0)
 		}
 		v = truncate(v, min(maxFieldBytes, max(budget, 0)))
 		budget -= len(k) + len(v)

@@ -31,6 +31,37 @@ func TestRedaction(t *testing.T) {
 	}
 }
 
+// Regression: a secret also hides in a URL inside a parameter (the wait
+// challenge's to=, a login's next=), in the Referer the page's own
+// requests send, and in headers the list doesn't name.
+func TestRedactionInURLs(t *testing.T) {
+	l, err := Open(Options{Ring: 10, Redact: []string{"authorization"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Record(Event{Request: engine.Request{ID: "1", Path: "/.tempeh/challenge",
+		Query: "wait=abc&to=%2Freset%3Ftoken%3DSECRET1%26lang%3Den&next=%2Fa%3Fnext%3D%252Fb%253Fcode%253DSECRET2&plain=%2Fx",
+		Headers: map[string]string{
+			"referer":        "https://shop.example.com/reset?token=SECRET3&lang=en#top",
+			"x-access-token": "SECRET4", "x-goog-api-key": "SECRET5", "x-csrf-token": "SECRET6",
+			"signature": "sig1=:SECRET7:", "origin": "https://shop.example.com", "user-agent": "Mozilla/5.0 (x?y)"}}})
+	ev, _ := l.Get("1")
+	data, _ := json.Marshal(ev)
+	for _, secret := range []string{"SECRET1", "SECRET2", "SECRET3", "SECRET4", "SECRET5", "SECRET6", "SECRET7"} {
+		if strings.Contains(string(data), secret) {
+			t.Errorf("%s stored: %s", secret, data)
+		}
+	}
+	r := ev.Request
+	if !strings.HasPrefix(r.Query, "wait=abc&to=%2Freset%3Ftoken%3D%5Bredacted%5D%26lang%3Den&") || !strings.HasSuffix(r.Query, "&plain=%2Fx") {
+		t.Errorf("query = %q", r.Query)
+	}
+	if h := r.Headers; h["referer"] != "https://shop.example.com/reset?token=[redacted]&lang=en#top" ||
+		h["origin"] != "https://shop.example.com" || h["user-agent"] != "Mozilla/5.0 (x?y)" {
+		t.Errorf("headers = %v", h)
+	}
+}
+
 func TestRedactionCanBeDisabled(t *testing.T) {
 	l, _ := Open(Options{Ring: 10, RedactQuery: []string{}})
 	l.Record(Event{Request: engine.Request{ID: "1", Query: "token=x", Headers: map[string]string{}}})

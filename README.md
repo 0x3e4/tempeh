@@ -2469,9 +2469,13 @@ Environment variables override the file where secrets or per-deployment values b
   anything on the host answer UDP 443 *past* tempeh. Kernel blocks cover UDP
   as well. HTTP/3 in tempeh itself, for setups without a CDN, is on the
   [roadmap](#where-its-going).
-- **What gets stored.** Events redact credentials in headers, cookie values,
-  and query parameters whose names look secret (`events.redact_query_params`).
-  Secrets inside the path itself (`/reset/<token>`) are stored as they are.
+- **What gets stored.** Events redact credentials in headers (those in
+  `events.redact_headers`, and any whose name contains token, secret,
+  password, apikey, auth, session, credential or signature), cookie values,
+  and query parameters whose names look secret (`events.redact_query_params`),
+  also inside URLs: a parameter that holds a URL (`to=`, `next=`), and the
+  `Referer`. Secrets inside the path itself (`/reset/<token>`) are stored
+  as they are.
 
 All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 
