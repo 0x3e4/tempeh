@@ -26,12 +26,20 @@ type Blocklist struct {
 	version uint64
 	changed chan struct{}
 	now     func() time.Time
+
+	// With Share: the store, its version as last read, what changed here
+	// since the last Exchange, and the entries the store had.
+	store  Store
+	ver    int64
+	puts   map[netip.Prefix]BlockEntry
+	dels   map[netip.Prefix]bool
+	synced map[netip.Prefix]bool
 }
 
 // NewBlocklist keeps up to max entries.
 func NewBlocklist(max int) *Blocklist {
 	return &Blocklist{m: map[netip.Prefix]BlockEntry{}, max: max, version: 1,
-		changed: make(chan struct{}), now: time.Now}
+		changed: make(chan struct{}), now: time.Now, synced: map[netip.Prefix]bool{}}
 }
 
 // bump marks a change and wakes waiters. Caller holds mu.
@@ -68,6 +76,10 @@ func (b *Blocklist) Add(p netip.Prefix, ttl time.Duration, reason string) (added
 		b.evict(now)
 	}
 	b.m[p] = BlockEntry{Prefix: p, Expires: exp, Reason: reason, Source: "reputation"}
+	if b.puts != nil {
+		b.puts[p] = b.m[p]
+		delete(b.dels, p)
+	}
 	b.bump()
 	return !exists
 }
@@ -98,6 +110,10 @@ func (b *Blocklist) Remove(p netip.Prefix) bool {
 		return false
 	}
 	delete(b.m, p)
+	if b.dels != nil {
+		b.dels[p] = true
+		delete(b.puts, p)
+	}
 	b.bump()
 	return true
 }

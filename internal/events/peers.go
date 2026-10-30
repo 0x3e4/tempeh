@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/flock"
 )
 
@@ -161,11 +162,21 @@ type source struct {
 	files []string
 	t     *tail
 	head  *Event
+	// stream: the other workers' decisions come from the cluster's
+	// stream, not from files.
+	stream *streamPager
 }
 
 // advance moves head to the next event, moving on to the next file at the
 // end of one. The last file stays open, for Follow.
 func (s *source) advance(since time.Time) error {
+	if s.stream != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		ev, err := s.stream.next(ctx)
+		s.head = ev
+		return err
+	}
 	for {
 		if s.t != nil {
 			ev, err := s.t.event(since)
@@ -221,12 +232,19 @@ func (h *byTime) Pop() any {
 // parse are skipped. Follow then continues where Restore stopped in the
 // other workers' logs.
 func (l *Log) Restore(since time.Time, fn func(*Event)) (int, error) {
-	if l.opt.Path == "" || l.opt.Path == "-" {
-		return 0, nil
+	var sources []*source
+	if l.ownFile() {
+		sources = append(sources, &source{cur: l.file, files: []string{l.file + ".1", l.file}})
 	}
-	sources := []*source{{cur: l.file, files: []string{l.file + ".1", l.file}}}
-	for _, p := range l.peerFiles() {
-		sources = append(sources, &source{cur: p, files: []string{p + ".1", p}})
+	var pager *streamPager
+	if l.stream != nil {
+		pager = &streamPager{l: l, start: cluster.From(since)}
+		sources = append(sources, &source{stream: pager})
+		defer func() { l.streamPos = pager.position() }()
+	} else {
+		for _, p := range l.peerFiles() {
+			sources = append(sources, &source{cur: p, files: []string{p + ".1", p}})
+		}
 	}
 	var errs []error
 	h := byTime{}
@@ -278,7 +296,19 @@ func (l *Log) Restore(since time.Time, fn func(*Event)) (int, error) {
 // (stats), so every worker shows all decisions. Logs that appear later,
 // from a worker that starts after this one, are read from the beginning.
 func (l *Log) Follow(ctx context.Context, every time.Duration, fn func(*Event)) {
-	if l.opt.Path == "" || l.opt.Path == "-" {
+	if l.stream != nil {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			l.followStream(fn)
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}
+	if !l.ownFile() {
 		return
 	}
 	t := time.NewTicker(every)
@@ -346,6 +376,9 @@ type Node struct {
 // Nodes lists this worker and the others whose log was written within the
 // last day or that are running now.
 func (l *Log) Nodes() []Node {
+	if l.cluster != nil {
+		return l.streamNodes()
+	}
 	up := true
 	out := []Node{{Name: l.opt.Node, Self: true, Up: &up}}
 	if l.opt.Path == "" || l.opt.Path == "-" {

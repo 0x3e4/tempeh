@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/api"
+	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/flock"
@@ -27,7 +28,9 @@ import (
 // sigmaSyncer keeps the SigmaHQ rules in sigma.sync.dir current for every
 // worker sharing the directory. Whichever worker is due first downloads
 // them under a lock, checks that they load and points "current" at the new
-// set; the others reload when that file changes.
+// set; the others reload when that file changes. With cluster.redis the
+// lock and the state are in Redis, and the worker that downloaded
+// publishes the set there for the others (sigmaFollower).
 //
 //	dir/current           name of the rule set in use
 //	dir/state.json        last check, by any worker
@@ -40,7 +43,8 @@ type sigmaSyncer struct {
 	notify *notify.Notifier
 	log    *slog.Logger
 	client *http.Client
-	mu     sync.Mutex // one sync at a time in this process
+	cl     *cluster.Cluster // nil: the workers share the directory
+	mu     sync.Mutex       // one sync at a time in this process
 }
 
 type syncState struct {
@@ -73,7 +77,51 @@ func (s *sigmaSyncer) Status() *api.SigmaSync {
 	if dir == "" {
 		return nil
 	}
-	return readSyncState(dir).api()
+	return s.readState(dir).api()
+}
+
+// readState is the last check by any worker.
+func (s *sigmaSyncer) readState(dir string) syncState {
+	if s.cl == nil {
+		return readSyncState(dir)
+	}
+	var st syncState
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if data, err := s.cl.Get(ctx, sigmaStateKey); err == nil && data != "" {
+		_ = json.Unmarshal([]byte(data), &st)
+	}
+	return st
+}
+
+func (s *sigmaSyncer) writeState(dir string, data []byte) error {
+	if s.cl == nil {
+		return state.WriteFileAtomic(filepath.Join(dir, syncStateFile), data, 0o640)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return s.cl.Put(ctx, sigmaStateKey, string(data))
+}
+
+// lock keeps the other workers from syncing at the same time, waiting up
+// to wait for one that is.
+func (s *sigmaSyncer) lock(dir string, wait time.Duration) (func(), error) {
+	if s.cl == nil {
+		return flock.TryLock(filepath.Join(dir, ".lock"), wait)
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		unlock, err := s.cl.Lock(ctx, "sigma-sync", 15*time.Minute)
+		cancel()
+		if !errors.Is(err, cluster.ErrLocked) {
+			return unlock, err
+		}
+		if time.Now().After(deadline) {
+			return nil, flock.ErrLocked
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 // Sync implements api.SigmaSyncer: a check now, whenever the last was.
@@ -121,14 +169,14 @@ func (s *sigmaSyncer) sync(ctx context.Context, force bool) (*api.SigmaSync, err
 		return nil, err
 	}
 	start := time.Now()
-	if !force && start.Before(readSyncState(sc.Dir).Next) {
+	if !force && start.Before(s.readState(sc.Dir).Next) {
 		return nil, nil
 	}
 	wait := time.Duration(0)
 	if force {
 		wait = 5 * time.Minute // another worker's download
 	}
-	unlock, err := flock.TryLock(filepath.Join(sc.Dir, ".lock"), wait)
+	unlock, err := s.lock(sc.Dir, wait)
 	if errors.Is(err, flock.ErrLocked) && !force {
 		return nil, nil // another worker is at it
 	}
@@ -136,7 +184,7 @@ func (s *sigmaSyncer) sync(ctx context.Context, force bool) (*api.SigmaSync, err
 		return nil, err
 	}
 	defer unlock()
-	st := readSyncState(sc.Dir)
+	st := s.readState(sc.Dir)
 	if st.Checked.After(start) || (!force && time.Now().Before(st.Next)) {
 		return st.api(), nil // another worker just checked
 	}
@@ -154,7 +202,7 @@ func (s *sigmaSyncer) sync(ctx context.Context, force bool) (*api.SigmaSync, err
 		}
 	}
 	data, _ := json.MarshalIndent(st, "", "  ")
-	if werr := state.WriteFileAtomic(filepath.Join(sc.Dir, syncStateFile), data, 0o640); werr != nil && err == nil {
+	if werr := s.writeState(sc.Dir, data); werr != nil && err == nil {
 		err = werr
 	}
 	if err != nil {
@@ -253,6 +301,11 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 	st.Version, st.Rules, st.Digest, st.ETag = version, loaded, f.Digest, f.ETag
 	res.Changed = true
 	pruneSigmaSets(sc.Dir, version, filepath.Base(prev), s.log)
+	if s.cl != nil {
+		if err := publishSigmaSet(s.cl, sc.Dir, version); err != nil {
+			s.log.Error("sigma rules not published to the other workers", "version", version, "err", err)
+		}
+	}
 
 	s.log.Info("sigma rules synced", "version", version, "rules", loaded, "new", len(res.New),
 		"removed", len(res.Removed), "new_mode", res.NewMode)

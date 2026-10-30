@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/api"
+	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -31,6 +32,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
+	"github.com/0x3e4/tempeh/internal/redis"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/verify"
@@ -88,18 +90,54 @@ func cmdRun(args []string) error {
 		}
 	}
 
+	var cl *cluster.Cluster
+	if r := cfg.Cluster.Redis; r.URL != "" {
+		cl, err = cluster.New(cluster.Options{Redis: redis.Options{URL: r.URL, CAFile: r.CAFile}, Prefix: r.Prefix,
+			Node: cfg.Cluster.Node, Sync: cfg.Cluster.Sync, Events: r.Events}, log)
+		if err != nil {
+			return fmt.Errorf("cluster.redis: %w", err)
+		}
+		log.Info("cluster via redis", "addr", cl.Addr(), "prefix", r.Prefix, "connected", cl.Up())
+		if u, err := url.Parse(r.URL); err == nil && u.Scheme == "redis" && !loopback(u.Hostname()) {
+			log.Warn("cluster.redis.url is redis://, not rediss://: the password, the tokens and the challenge key cross the network unencrypted")
+		}
+	}
+
 	modes, err := state.NewRuleModes(cfg.State.RuleModesFile)
 	if err != nil {
 		return err
+	}
+	bans, err := state.NewBans(cfg.State.BansFile)
+	if err != nil {
+		return err
+	}
+	// With Redis, bans and rule modes live there. Until it answers, the
+	// files serve and syncShared tries again.
+	shareState := func() error { return nil }
+	stateShared := true
+	if cl != nil {
+		pending := []func() error{
+			func() error { return modes.Share(cl.Set("rule_modes")) },
+			func() error { return bans.Share(cl.Set("bans")) },
+		}
+		shareState = func() error {
+			for len(pending) > 0 {
+				if err := pending[0](); err != nil {
+					return err
+				}
+				pending = pending[1:]
+			}
+			return nil
+		}
+		if err := shareState(); err != nil {
+			stateShared = false
+			log.Warn("bans and rule modes not shared yet, using this worker's files", "err", err)
+		}
 	}
 	rs, diag := cfg.BuildRules(modes.All())
 	logDiagnostics(log, diag)
 	eng := engine.New(rs)
 
-	bans, err := state.NewBans(cfg.State.BansFile)
-	if err != nil {
-		return err
-	}
 	evlog, err := events.Open(cfg.Events)
 	if err != nil {
 		return err
@@ -107,6 +145,9 @@ func cmdRun(args []string) error {
 	defer evlog.Close()
 	if shipper != nil {
 		evlog.Tap = shipper.Event
+	}
+	if cl != nil {
+		evlog.ShareVia(cl)
 	}
 	tracker := state.NewTracker(cfg.State.MaxClients, cfg.State.PenaltyHalfLife)
 
@@ -139,6 +180,17 @@ func cmdRun(args []string) error {
 		log.Info("notifications via apprise", "url", redactURL(cfg.Notify.AppriseURL), "events", cfg.Notify.Events)
 	}
 	bans.OnChange = srv.Blocklist.Bump // bans are part of the kernel blocklist
+	if cl != nil {
+		// The distinct counts of clients and swarms are merged across
+		// workers: they hash with the same key.
+		key, err := sharedToken(cl, "hash-key", "", "", 0, true, log)
+		if err != nil {
+			return err
+		}
+		cluster.SetHashKey([]byte(key))
+		cl.Watch("hash-key", func(k string) { cluster.SetHashKey([]byte(k)) })
+		srv.ShareVia(cl)
+	}
 	if cfg.GeoIP.Database != "" {
 		db, err := geo.Open(cfg.GeoIP.Database)
 		if err != nil {
@@ -155,7 +207,7 @@ func cmdRun(args []string) error {
 		log.Warn("geoip.header is only read from trusted_proxies, and none are set", "header", cfg.GeoIP.Header)
 	}
 
-	token, err := loadToken(cfg.Admin.Token, cfg.Admin.TokenFile, 0o600, log)
+	token, err := sharedToken(cl, "admin-token", cfg.Admin.Token, cfg.Admin.TokenFile, 0o600, false, log)
 	if err != nil {
 		return err
 	}
@@ -164,17 +216,28 @@ func cmdRun(args []string) error {
 	}
 	// Group-readable, so a companion such as `tempeh enforce` running in
 	// tempeh's group can use it; the admin token stays owner-only.
-	readToken, err := loadToken(cfg.Admin.ReadToken, cfg.Admin.ReadTokenFile, 0o640, log)
+	readToken, err := sharedToken(cl, "read-token", cfg.Admin.ReadToken, cfg.Admin.ReadTokenFile, 0o640, false, log)
 	if err != nil {
 		return err
 	}
-	challengeKey, err := loadToken("", cfg.Challenge.KeyFile, 0o600, log)
+	challengeKey, err := sharedToken(cl, "challenge-key", "", cfg.Challenge.KeyFile, 0o600, true, log)
 	if err != nil {
 		return fmt.Errorf("challenge.key_file: %w", err)
 	}
+	if cl != nil {
+		// A worker that started without Redis made up its own key and
+		// tokens; once Redis answers it signs with the cluster's key. The
+		// tokens are fixed until a restart.
+		cl.Watch("challenge-key", func(k string) { srv.SetChallengeKey([]byte(k)) })
+		for _, name := range []string{"admin-token", "read-token"} {
+			cl.Watch(name, func(string) {
+				log.Warn("this worker's token differs from the cluster's: restart it to use the cluster's", "token", name)
+			})
+		}
+	}
 	if challengeKey != "" {
 		srv.SetChallengeKey([]byte(challengeKey))
-	} else if cfg.Cluster.Node != "" {
+	} else if cfg.Cluster.Node != "" && cl == nil {
 		log.Warn("challenge.key_file is not set: every worker signs clearances with a key of its own, so a client that moves to another worker is challenged again")
 	}
 
@@ -228,6 +291,10 @@ func cmdRun(args []string) error {
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
 		notify: srv.Notifier, log: log, client: &http.Client{Timeout: 5 * time.Minute}}
 	admin.SigmaSync = syncer
+	if cl != nil {
+		syncer.cl = cl
+		admin.SigmaStore = cl.Set("sigma:custom")
+	}
 	go syncer.run(ctx)
 	if id := srv.Identity; id != nil {
 		// The last good address lists verify until the first download.
@@ -263,8 +330,31 @@ func cmdRun(args []string) error {
 	if srv.Geo != nil {
 		go watchGeo(ctx, srv.Geo, log)
 	}
+	// What the workers share through Redis beyond the counters: the
+	// uploaded and synced Sigma rules, the kernel blocklist, and bans and
+	// rule modes if Redis was down at the start.
+	var more func(report func(string, error)) bool
+	if cl != nil {
+		mirror := &sigmaMirror{set: cl.Set("sigma:custom")}
+		follower := &sigmaFollower{set: cl.Set(sigmaSetName).Within(sigmaSetTimeout)}
+		more = func(report func(string, error)) bool {
+			reload := false
+			if !stateShared {
+				err := shareState()
+				report("bans and rule modes not shared", err)
+				stateShared = err == nil
+				reload = stateShared // the store's rule modes
+			}
+			report("kernel blocklist not exchanged", srv.Blocklist.Exchange())
+			_, err := mirror.sync(current.Load().Sigma.CustomDir)
+			report("uploaded sigma rules not mirrored", err)
+			report("synced sigma rules not mirrored", follower.sync(current.Load(), log))
+			return reload
+		}
+		go cl.Run(ctx)
+	}
 	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() bool { return sharedSigma(current.Load()) != shared.Load() },
-		admin.Reload, log)
+		more, admin.Reload, log)
 	go evlog.Follow(ctx, cfg.Cluster.Sync, observe)
 	defer bans.FlushHits()
 	if cfg.Cluster.Node != "" {
@@ -445,7 +535,7 @@ func sharedSigma(cfg *config.Config) string {
 // rules. It also writes the ban hits counted here every half minute. With
 // a single worker it finds nothing to do.
 func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, modes *state.RuleModes,
-	sigmaChanged func() bool, reload func() (*config.Diagnostics, error), log *slog.Logger) {
+	sigmaChanged func() bool, more func(report func(string, error)) bool, reload func() (*config.Diagnostics, error), log *slog.Logger) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	flush := time.NewTicker(30 * time.Second)
@@ -472,6 +562,9 @@ func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, mode
 			report("bans not reloaded", bans.Refresh())
 			changed, err := modes.Refresh()
 			report("rule modes not reloaded", err)
+			if more != nil && more(report) {
+				changed = true
+			}
 			if changed || sigmaChanged() {
 				log.Info("rule modes or shared Sigma rules changed on disk, reloading")
 				_, err := reload()

@@ -122,11 +122,16 @@ type entry struct {
 	penaltyAt int64 // unix nanos of the last penalty
 	family    string
 	ja4, ua   string
+	// others is what the other workers counted (cluster.redis), as of the
+	// last exchange.
+	others *entry
 }
 
 type shard struct {
 	mu sync.Mutex
 	m  map[key]*entry
+	// dirty, with Share: the swarms changed since the last Export.
+	dirty map[key]bool
 }
 
 // Tracker counts swarms per host, for a bounded number of them.
@@ -136,6 +141,7 @@ type Tracker struct {
 	halfLife    time.Duration
 	seed        maphash.Seed
 	now         func() time.Time
+	shared      bool
 }
 
 // NewTracker tracks up to limit swarms. Each takes about 1 KB. Penalties
@@ -189,8 +195,10 @@ func (t *Tracker) Observe(host, id string, s Sample) Stats {
 		a = p.Addr()
 	}
 	ab := a.As16()
-	b.ips.add(maphash.Bytes(t.seed, ab[:]))
-	b.uris.add(maphash.String(t.seed, s.URI))
+	// Hashed without the seed: the other workers merge these.
+	b.ips.add(hash(ab[:]))
+	b.uris.add(hash([]byte(s.URI)))
+	sh.touch(k)
 	return e.stats(now, t.halfLife)
 }
 
@@ -216,6 +224,7 @@ func (t *Tracker) Judge(host, id string, refused bool, penalty float64) {
 		e.penalty = decayed(e.penalty, e.penaltyAt, now, t.halfLife) + penalty
 		e.penaltyAt = now.UnixNano()
 	}
+	sh.touch(key{host, id})
 }
 
 // decayed is a penalty from at, halved every halfLife since.
@@ -243,6 +252,7 @@ func (t *Tracker) AddCost(host, id string, n int) {
 	if e := sh.m[key{host, id}]; e != nil {
 		rotate(e, minute)
 		e.cur.cost += uint32(n)
+		sh.touch(key{host, id})
 	}
 }
 
@@ -256,8 +266,9 @@ func (t *Tracker) evict(sh *shard, now time.Time) {
 	}
 	minute := now.Unix() / 60
 	for k, e := range sh.m {
-		if e.minute < minute-1 && decayed(e.penalty, e.penaltyAt, now, t.halfLife) == 0 {
+		if e.idle(minute, now, t.halfLife) {
 			delete(sh.m, k)
+			delete(sh.dirty, k)
 		}
 	}
 	for len(sh.m) >= t.maxPerShard {
@@ -272,6 +283,7 @@ func (t *Tracker) evict(sh *shard, now time.Time) {
 			}
 		}
 		delete(sh.m, victim)
+		delete(sh.dirty, victim)
 	}
 }
 
@@ -290,6 +302,17 @@ func rotate(e *entry, minute int64) {
 // window, like state.Rates. Distinct counts take from the previous minute
 // only what the current one hasn't seen.
 func (e *entry) stats(now time.Time, halfLife time.Duration) Stats {
+	penalty := decayed(e.penalty, e.penaltyAt, now, halfLife)
+	if o := e.others; o != nil {
+		m := *e
+		m.others = nil
+		ob := *o
+		rotate(&ob, e.minute)
+		m.cur.merge(&ob.cur)
+		m.prev.merge(&ob.prev)
+		e = &m
+		penalty += decayed(o.penalty, o.penaltyAt, now, halfLife)
+	}
 	w := 1 - float64(now.Unix()%60)/60
 	sum := func(cur, prev uint32) float64 { return float64(cur) + float64(prev)*w }
 	distinct := func(cur, prev *hll) int {
@@ -318,7 +341,7 @@ func (e *entry) stats(now time.Time, halfLife time.Duration) Stats {
 		Returning:   share(sum(e.cur.returning, e.prev.returning)),
 		Cost1m:      int(math.Round(sum(e.cur.cost, e.prev.cost))),
 		Blocked:     share(sum(e.cur.blocked, e.prev.blocked)),
-		Penalty:     math.Round(decayed(e.penalty, e.penaltyAt, now, halfLife)),
+		Penalty:     math.Round(penalty),
 	}
 }
 
@@ -332,7 +355,7 @@ func (t *Tracker) Top(host string, n int) []Summary {
 		sh := &t.shards[i]
 		sh.mu.Lock()
 		for k, e := range sh.m {
-			if host != "" && k.host != host || e.minute < minute-1 && decayed(e.penalty, e.penaltyAt, now, t.halfLife) == 0 {
+			if host != "" && k.host != host || e.idle(minute, now, t.halfLife) {
 				continue
 			}
 			rotate(e, minute)

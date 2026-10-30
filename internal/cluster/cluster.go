@@ -1,0 +1,499 @@
+// Package cluster shares a worker's state with the other workers through
+// Redis (or Valkey), so they can run on different hosts: counters, sets
+// such as the bans, secrets, a list of the workers and a stream of
+// decisions.
+//
+// Every worker keeps working from its own memory. Counters are exchanged
+// once per sync interval, in one round trip; when Redis cannot be reached
+// a worker goes on with what it has and catches up when it can.
+package cluster
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/redis"
+)
+
+// Options configure a Cluster.
+type Options struct {
+	Redis  redis.Options
+	Prefix string // in front of every key, so clusters can share a server
+	Node   string // this worker's name
+	Sync   time.Duration
+	// Events is how many decisions the stream keeps (about).
+	Events int
+}
+
+// Cluster is this worker's connection to the others.
+type Cluster struct {
+	rdb      *redis.Client
+	prefix   string
+	node     string
+	instance string // node and a random suffix: one per process
+	every    time.Duration
+	started  time.Time
+	log      *slog.Logger
+
+	mu      sync.Mutex
+	tables  []*table
+	stale   [][]any            // HDELs of values that no longer count, sent next round
+	secrets map[string]*secret // by key; put back if Redis loses them
+
+	up     atomic.Bool
+	events *Stream
+}
+
+// New connects to Redis. It does not fail when Redis is down: the worker
+// starts on its own and Run keeps trying.
+func New(opt Options, log *slog.Logger) (*Cluster, error) {
+	if opt.Node == "" {
+		return nil, errors.New("cluster.redis needs cluster.node")
+	}
+	rdb, err := redis.New(opt.Redis)
+	if err != nil {
+		return nil, err
+	}
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	prefix := opt.Prefix
+	if prefix == "" {
+		prefix = "tempeh"
+	}
+	c := &Cluster{rdb: rdb, prefix: prefix + ":", node: opt.Node, instance: opt.Node + "/" + hex.EncodeToString(b),
+		every: opt.Sync, started: time.Now(), log: log, secrets: map[string]*secret{}}
+	c.events = newStream(c, c.key("events"), opt.Events)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.ping(ctx); err != nil {
+		if log != nil {
+			log.Error("redis unreachable: this worker starts with its own state", "addr", rdb.Addr(), "err", err)
+		}
+	} else {
+		c.up.Store(true)
+	}
+	return c, nil
+}
+
+// Node is this worker's name.
+func (c *Cluster) Node() string { return c.node }
+
+// Instance names this process: the node and a random suffix.
+func (c *Cluster) Instance() string { return c.instance }
+
+// Addr is the Redis server, for logs.
+func (c *Cluster) Addr() string { return c.rdb.Addr() }
+
+// Up reports whether the last exchange with Redis worked.
+func (c *Cluster) Up() bool { return c.up.Load() }
+
+// Events is the stream of decisions.
+func (c *Cluster) Events() *Stream { return c.events }
+
+func (c *Cluster) key(name string) string { return c.prefix + name }
+
+func (c *Cluster) ping(ctx context.Context) error {
+	_, err := c.rdb.Do(ctx, "PING")
+	return err
+}
+
+// check records whether Redis answered, and logs when that changes.
+func (c *Cluster) check(err error) {
+	if c.up.Swap(err == nil) == (err == nil) || c.log == nil {
+		return
+	}
+	if err != nil {
+		c.log.Error("redis unreachable: this worker goes on with its own state", "addr", c.rdb.Addr(), "err", err)
+	} else {
+		c.log.Info("redis connected", "addr", c.rdb.Addr())
+	}
+}
+
+func (c *Cluster) ctx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), max(c.every, time.Second))
+}
+
+// Run exchanges counters and announces this worker every sync interval,
+// and writes queued decisions to the stream, until ctx ends.
+func (c *Cluster) Run(ctx context.Context) {
+	written := make(chan struct{})
+	go func() {
+		c.events.run(ctx)
+		close(written)
+	}()
+	t := time.NewTicker(c.every)
+	defer t.Stop()
+	for {
+		c.round(ctx)
+		select {
+		case <-ctx.Done():
+			c.leave()
+			<-written
+			c.rdb.Close()
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (c *Cluster) round(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, max(c.every, time.Second))
+	defer cancel()
+	err := c.beat(ctx)
+	if err == nil {
+		err = c.exchange(ctx, time.Now())
+	}
+	if parent.Err() == nil {
+		c.check(err)
+	}
+}
+
+// Worker is a worker as the others see it.
+type Worker struct {
+	Node     string    `json:"node"`
+	Instance string    `json:"instance"`
+	Started  time.Time `json:"started"`
+	Beat     time.Time `json:"beat"`
+}
+
+func (c *Cluster) beat(ctx context.Context) error {
+	w, _ := json.Marshal(Worker{Node: c.node, Instance: c.instance, Started: c.started, Beat: time.Now()})
+	cmds := [][]any{{"HSET", c.key("workers"), c.node, w}}
+	// A Redis that restarted without its data gets the secrets back
+	// before a new worker makes up others; a worker that made up its own
+	// while Redis was away takes the cluster's.
+	c.mu.Lock()
+	keys := make([]string, 0, len(c.secrets))
+	for k, sc := range c.secrets {
+		keys = append(keys, k)
+		cmds = append(cmds, []any{"SET", k, sc.value, "NX"}, []any{"GET", k})
+	}
+	c.mu.Unlock()
+	vs, err := c.rdb.Pipeline(ctx, cmds)
+	if err != nil {
+		return err
+	}
+	for i, k := range keys {
+		if got := vs[2+2*i].String(); got != "" {
+			c.adopt(k, got)
+		}
+	}
+	return nil
+}
+
+// secret is a value every worker shares, and who to tell when it changes.
+type secret struct {
+	value string
+	watch func(string)
+}
+
+// adopt makes value the secret key holds, telling its watcher.
+func (c *Cluster) adopt(key, value string) {
+	c.mu.Lock()
+	sc := c.secrets[key]
+	if sc == nil || sc.value == value {
+		c.mu.Unlock()
+		return
+	}
+	sc.value = value
+	watch := sc.watch
+	c.mu.Unlock()
+	if c.log != nil {
+		c.log.Info("secret taken from the cluster", "secret", strings.TrimPrefix(key, c.prefix+"secret:"))
+	}
+	if watch != nil {
+		watch(value)
+	}
+}
+
+// Watch calls fn when the secret name changes to the cluster's: when this
+// worker started without Redis and made up its own.
+func (c *Cluster) Watch(name string, fn func(string)) {
+	key := c.key("secret:" + name)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if sc := c.secrets[key]; sc != nil {
+		sc.watch = fn
+	}
+}
+
+// leave tells the others this worker stopped, so they don't wait for its
+// heartbeat to age.
+func (c *Cluster) leave() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	w, _ := json.Marshal(Worker{Node: c.node, Instance: c.instance, Started: c.started})
+	_, _ = c.rdb.Do(ctx, "HSET", c.key("workers"), c.node, w)
+}
+
+// Alive is how long after its last heartbeat a worker counts as running.
+func (c *Cluster) Alive() time.Duration { return 3*c.every + 2*time.Second }
+
+// Workers lists the workers that announced themselves within the last day,
+// this one first, and forgets older ones.
+func (c *Cluster) Workers(ctx context.Context) ([]Worker, error) {
+	v, err := c.rdb.Do(ctx, "HGETALL", c.key("workers"))
+	if err != nil {
+		return nil, err
+	}
+	var out []Worker
+	var gone []any
+	for node, data := range v.Map() {
+		var w Worker
+		if json.Unmarshal([]byte(data), &w) != nil || time.Since(w.Beat) > 24*time.Hour && time.Since(w.Started) > 24*time.Hour {
+			gone = append(gone, node)
+			continue
+		}
+		out = append(out, w)
+	}
+	if len(gone) > 0 {
+		_, _ = c.rdb.Do(ctx, append([]any{"HDEL", c.key("workers")}, gone...)...)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if (out[i].Node == c.node) != (out[j].Node == c.node) {
+			return out[i].Node == c.node
+		}
+		return out[i].Node < out[j].Node
+	})
+	return out, nil
+}
+
+// Secret returns the value every worker uses for name: the one in Redis,
+// or else local's (a file on disk, or a new random one), stored for the
+// others. Without Redis it is local's.
+func (c *Cluster) Secret(name string, local func() (string, error)) (string, error) {
+	ctx, cancel := c.ctx()
+	defer cancel()
+	key := c.key("secret:" + name)
+	keep := func(s string) (string, error) {
+		if s != "" {
+			c.mu.Lock()
+			c.secrets[key] = &secret{value: s}
+			c.mu.Unlock()
+		}
+		return s, nil
+	}
+	v, err := c.rdb.Do(ctx, "GET", key)
+	if err == nil && !v.IsNil() && v.String() != "" {
+		return keep(v.String())
+	}
+	if err != nil {
+		if c.log != nil {
+			c.log.Warn("redis unreachable: using this worker's own copy until it answers", "secret", name, "err", err)
+		}
+		s, err := local()
+		if err != nil {
+			return s, err
+		}
+		return keep(s) // offered to Redis, or swapped for its, once it answers
+	}
+	s, err := local()
+	if err != nil || s == "" {
+		return s, err
+	}
+	vs, err := c.rdb.Pipeline(ctx, [][]any{{"SET", key, s, "NX"}, {"GET", key}})
+	if err != nil {
+		return keep(s)
+	}
+	if got := vs[1].String(); got != "" {
+		return keep(got)
+	}
+	return keep(s)
+}
+
+// Lock takes the lock name for ttl unless another worker holds it. unlock
+// releases it.
+func (c *Cluster) Lock(ctx context.Context, name string, ttl time.Duration) (unlock func(), err error) {
+	key := c.key("lock:" + name)
+	v, err := c.rdb.Do(ctx, "SET", key, c.instance, "NX", "PX", ttl.Milliseconds())
+	if err != nil {
+		return nil, err
+	}
+	if v.IsNil() {
+		return nil, ErrLocked
+	}
+	return func() {
+		ctx, cancel := c.ctx()
+		defer cancel()
+		// Only if still ours, in one step: it may have expired and been
+		// taken by another worker since.
+		_, _ = c.rdb.Do(ctx, "EVAL", unlockScript, 1, key, c.instance)
+	}, nil
+}
+
+const unlockScript = `if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0`
+
+// ErrLocked is Lock's error when another worker holds the lock.
+var ErrLocked = errors.New("held by another worker")
+
+// Get returns the value of key name ("" if unset).
+func (c *Cluster) Get(ctx context.Context, name string) (string, error) {
+	v, err := c.rdb.Do(ctx, "GET", c.key(name))
+	return v.String(), err
+}
+
+// Put sets key name to value.
+func (c *Cluster) Put(ctx context.Context, name, value string) error {
+	_, err := c.rdb.Do(ctx, "SET", c.key(name), value)
+	return err
+}
+
+// Delete removes key name.
+func (c *Cluster) Delete(ctx context.Context, name string) error {
+	_, err := c.rdb.Do(ctx, "DEL", c.key(name))
+	return err
+}
+
+// Set is a hash every worker reads and writes, with a version that
+// changes whenever a field is set or removed, so the others notice
+// without reading it all.
+type Set struct {
+	c        *Cluster
+	key, ver string
+	timeout  time.Duration
+}
+
+// Set returns the set name.
+func (c *Cluster) Set(name string) *Set {
+	return &Set{c: c, key: c.key(name), ver: c.key(name + ":version"), timeout: max(c.every, time.Second)}
+}
+
+// Within returns s with a longer timeout, for a large set.
+func (s *Set) Within(d time.Duration) *Set {
+	t := *s
+	t.timeout = d
+	return &t
+}
+
+func (s *Set) ctx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), s.timeout)
+}
+
+// Load returns the fields and the version they are at (or later).
+func (s *Set) Load() (map[string]string, int64, error) {
+	ctx, cancel := s.ctx()
+	defer cancel()
+	// The version first: a change between the two is picked up next time.
+	vs, err := s.c.rdb.Pipeline(ctx, [][]any{{"GET", s.ver}, {"HGETALL", s.key}})
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, v := range vs {
+		if err := v.Err(); err != nil {
+			return nil, 0, err
+		}
+	}
+	ver, _ := vs[0].Int()
+	return vs[1].Map(), ver, nil
+}
+
+// Version is the set's version: 0 for a set never written.
+func (s *Set) Version() (int64, error) {
+	ctx, cancel := s.ctx()
+	defer cancel()
+	v, err := s.c.rdb.Do(ctx, "GET", s.ver)
+	if err != nil || v.IsNil() {
+		return 0, err
+	}
+	return v.Int()
+}
+
+// Put sets fields (field, value, field, value, ...).
+func (s *Set) Put(pairs ...string) error {
+	if len(pairs) == 0 {
+		return nil
+	}
+	args := []any{"HSET", s.key}
+	for _, p := range pairs {
+		args = append(args, p)
+	}
+	return s.write(args)
+}
+
+// Delete removes fields.
+func (s *Set) Delete(fields ...string) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	args := []any{"HDEL", s.key}
+	for _, f := range fields {
+		args = append(args, f)
+	}
+	return s.write(args)
+}
+
+func (s *Set) write(cmd []any) error {
+	ctx, cancel := s.ctx()
+	defer cancel()
+	vs, err := s.c.rdb.Pipeline(ctx, [][]any{cmd, {"INCR", s.ver}})
+	if err != nil {
+		return err
+	}
+	return errors.Join(vs[0].Err(), vs[1].Err())
+}
+
+// IncrBy adds n to an integer field without changing the version
+// (counters such as ban hits).
+func (s *Set) IncrBy(field string, n int64) error {
+	ctx, cancel := s.ctx()
+	defer cancel()
+	_, err := s.c.rdb.Do(ctx, "HINCRBY", s.key, field, n)
+	return err
+}
+
+// Replace makes fields the whole set, in one step for the readers.
+func (s *Set) Replace(fields map[string]string) error {
+	ctx, cancel := s.ctx()
+	defer cancel()
+	tmp := s.key + ":new:" + s.c.instance
+	cmds := [][]any{{"DEL", tmp}}
+	args := []any{"HSET", tmp}
+	n := 0
+	for k, v := range fields {
+		args = append(args, k, v)
+		if n++; n == 512 {
+			cmds = append(cmds, args)
+			args, n = []any{"HSET", tmp}, 0
+		}
+	}
+	if n > 0 {
+		cmds = append(cmds, args)
+	}
+	if len(fields) > 0 {
+		cmds = append(cmds, []any{"RENAME", tmp, s.key})
+	} else {
+		cmds = append(cmds, []any{"DEL", s.key})
+	}
+	cmds = append(cmds, []any{"INCR", s.ver})
+	vs, err := s.c.rdb.Pipeline(ctx, cmds)
+	if err != nil {
+		return err
+	}
+	for _, v := range vs {
+		if err := v.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Stats are numbers for /metrics.
+type Stats struct {
+	Up            bool
+	EventsQueued  int
+	EventsDropped uint64
+}
+
+// Stats reports the connection and the stream's queue.
+func (c *Cluster) Stats() Stats {
+	return Stats{Up: c.up.Load(), EventsQueued: len(c.events.queue), EventsDropped: c.events.dropped.Load()}
+}

@@ -122,6 +122,16 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	if s.Blocklist != nil {
 		gauge("tempeh_kernel_blocklist_entries", "Clients escalated to the kernel blocklist.", float64(s.Blocklist.Len()))
 	}
+	if c := s.cluster; c != nil {
+		st := c.Stats()
+		up := 0.0
+		if st.Up {
+			up = 1
+		}
+		gauge("tempeh_cluster_redis_up", "Whether the last exchange with Redis worked.", up)
+		gauge("tempeh_cluster_events_queued", "Decisions waiting to go into the shared stream.", float64(st.EventsQueued))
+		counter("tempeh_cluster_events_dropped_total", "Decisions that did not reach the shared stream.", st.EventsDropped)
+	}
 
 	rs := s.Engine.Rules()
 	loaded := map[string]int{}

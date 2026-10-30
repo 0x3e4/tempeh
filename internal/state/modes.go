@@ -21,6 +21,10 @@ type RuleModes struct {
 	m    map[string]engine.Mode
 	file string
 	seen os.FileInfo
+	// store, with Share, holds the overrides instead of the file, at
+	// version ver as last read.
+	store Store
+	ver   int64
 }
 
 // NewRuleModes loads overrides from file if it exists. An empty file name
@@ -74,6 +78,19 @@ func (r *RuleModes) Set(id string, mode engine.Mode) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.store != nil {
+		var err error
+		if mode == "" {
+			err = r.store.Delete(id)
+		} else {
+			err = r.store.Put(id, string(mode))
+		}
+		if err != nil {
+			return err
+		}
+		_, err = r.reloadShared(true)
+		return err
+	}
 	if r.file == "" {
 		setMode(r.m, id, mode)
 		return nil
@@ -113,11 +130,14 @@ func setMode(m map[string]engine.Mode, id string, mode engine.Mode) {
 // Refresh reloads the file if another worker changed it, and reports
 // whether the overrides changed (the rules then need a rebuild).
 func (r *RuleModes) Refresh() (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.store != nil {
+		return r.reloadShared(false)
+	}
 	if r.file == "" {
 		return false, nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	info, err := os.Stat(r.file)
 	if errors.Is(err, os.ErrNotExist) {
 		info, err = nil, nil

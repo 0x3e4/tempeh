@@ -6,12 +6,15 @@
 package state
 
 import (
+	"encoding/binary"
 	"hash/maphash"
 	"math"
 	"math/bits"
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/cluster"
 )
 
 const numShards = 64
@@ -27,18 +30,53 @@ type counts struct {
 	paths    [4]uint64
 }
 
-type client struct {
+func (c *counts) add(o *counts) {
+	c.requests += o.requests
+	c.errors += o.errors
+	c.notFound += o.notFound
+	c.cost += o.cost
+	c.early += o.early
+	for i := range c.paths {
+		c.paths[i] |= o.paths[i]
+	}
+}
+
+// buckets are the counts of the current and the previous minute.
+type buckets struct {
 	minute    int64 // unix minute the "cur" bucket belongs to
 	cur, prev counts
+}
+
+// rotate moves the buckets forward to minute.
+func (b *buckets) rotate(minute int64) {
+	switch d := minute - b.minute; {
+	case d == 0:
+	case d == 1:
+		b.prev, b.cur = b.cur, counts{}
+	default:
+		b.prev, b.cur = counts{}, counts{}
+	}
+	b.minute = minute
+}
+
+type client struct {
+	buckets
 	penalty   float64
 	penaltyAt int64 // unix nanos of last penalty update
 	lastSeen  int64
 	retryAt   int64 // unix nanos a 429 or 503 asked the client to wait until
+	// others is what the other workers counted (cluster.redis), as of
+	// the last exchange.
+	others *client
 }
 
 type shard struct {
 	mu sync.Mutex
 	m  map[netip.Addr]client
+	// With Share: the clients changed since the last Export, and the
+	// resets (Forgive) to pass on.
+	dirty  map[netip.Addr]bool
+	resets map[netip.Addr]int64
 }
 
 // Tracker counts what each client has been doing recently.
@@ -48,6 +86,11 @@ type Tracker struct {
 	halfLife    time.Duration
 	seed        maphash.Seed
 	now         func() time.Time
+	shared      bool
+
+	// Fetch, if set, gets the other workers' counters of a client before
+	// Lookup reports them (cluster.redis).
+	Fetch func(key string)
 }
 
 // Stats is a snapshot of a client's recent behaviour.
@@ -76,6 +119,16 @@ func NewTracker(maxClients int, halfLife time.Duration) *Tracker {
 	return t
 }
 
+// Share starts recording what changed, for Export. Call it before the
+// first request.
+func (t *Tracker) Share() {
+	t.shared = true
+	for i := range t.shards {
+		t.shards[i].dirty = map[netip.Addr]bool{}
+		t.shards[i].resets = map[netip.Addr]int64{}
+	}
+}
+
 // Key normalises an address into the unit we track. IPv6 clients usually
 // control a whole /64, so they are tracked per /64 rather than per address.
 func Key(a netip.Addr) netip.Addr {
@@ -92,16 +145,10 @@ func (t *Tracker) shard(k netip.Addr) *shard {
 	return &t.shards[maphash.Bytes(t.seed, b[:])%numShards]
 }
 
-// rotate moves c's buckets forward to the current minute.
-func rotate(c *client, minute int64) {
-	switch d := minute - c.minute; {
-	case d == 0:
-	case d == 1:
-		c.prev, c.cur = c.cur, counts{}
-	default:
-		c.prev, c.cur = counts{}, counts{}
+func (s *shard) touch(k netip.Addr) {
+	if s.dirty != nil {
+		s.dirty[k] = true
 	}
-	c.minute = minute
 }
 
 // ObserveRequest records a request and what it is expected to cost, and
@@ -117,16 +164,23 @@ func (t *Tracker) ObserveRequest(addr netip.Addr, path string, cost int) Stats {
 	if !ok {
 		t.evict(s)
 	}
-	rotate(&c, now.Unix()/60)
+	c.rotate(now.Unix() / 60)
 	c.cur.requests++
 	c.cur.cost += uint32(max(cost, 0))
-	if now.UnixNano() < c.retryAt {
+	retryAt := c.retryAt
+	if c.others != nil {
+		retryAt = max(retryAt, c.others.retryAt)
+	}
+	if now.UnixNano() < retryAt {
 		c.cur.early++
 	}
-	h := maphash.String(t.seed, path) & 0xff
+	// The same path sets the same bit on every worker: the bitmaps of a
+	// cluster are merged.
+	h := cluster.Hash(path) & 0xff
 	c.cur.paths[h>>6] |= 1 << (h & 63)
 	c.lastSeen = now.UnixNano()
 	s.m[k] = c
+	s.touch(k)
 	return t.stats(&c, now)
 }
 
@@ -149,7 +203,7 @@ func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64, 
 	if !ok {
 		return 0 // evicted in between; nothing to attach to
 	}
-	rotate(&c, now.Unix()/60)
+	c.rotate(now.Unix() / 60)
 	if status >= 400 {
 		c.cur.errors++
 	}
@@ -165,11 +219,17 @@ func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64, 
 		c.penaltyAt = now.UnixNano()
 	}
 	s.m[k] = c
-	return t.decayed(&c, now)
+	s.touch(k)
+	p := t.decayed(&c, now)
+	if c.others != nil {
+		p += t.decayed(c.others, now)
+	}
+	return p
 }
 
 // Forgive clears a client's reputation penalty (e.g. when an operator
-// unblocks it), so it is not immediately escalated again.
+// unblocks it), so it is not immediately escalated again. With Share, every
+// worker forgets it.
 func (t *Tracker) Forgive(addr netip.Addr) {
 	k := Key(addr)
 	s := t.shard(k)
@@ -177,13 +237,22 @@ func (t *Tracker) Forgive(addr netip.Addr) {
 	defer s.mu.Unlock()
 	if c, ok := s.m[k]; ok {
 		c.penalty, c.penaltyAt = 0, 0
+		if c.others != nil {
+			c.others.penalty = 0
+		}
 		s.m[k] = c
+	}
+	if s.resets != nil {
+		s.resets[k] = t.now().UnixNano()
 	}
 }
 
 // Lookup returns the stats of a client without recording anything.
 func (t *Tracker) Lookup(addr netip.Addr) (Stats, bool) {
 	k := Key(addr)
+	if t.Fetch != nil {
+		t.Fetch(k.String())
+	}
 	now := t.now()
 	s := t.shard(k)
 	s.mu.Lock()
@@ -192,7 +261,7 @@ func (t *Tracker) Lookup(addr netip.Addr) (Stats, bool) {
 	if !ok {
 		return Stats{}, false
 	}
-	rotate(&c, now.Unix()/60)
+	c.rotate(now.Unix() / 60)
 	return t.stats(&c, now), true
 }
 
@@ -209,11 +278,14 @@ func (t *Tracker) Len() int {
 }
 
 func (t *Tracker) decayed(c *client, now time.Time) float64 {
-	if c.penalty == 0 || t.halfLife <= 0 {
-		return c.penalty
+	return decay(c.penalty, c.penaltyAt, now, t.halfLife)
+}
+
+func decay(p float64, at int64, now time.Time, halfLife time.Duration) float64 {
+	if p == 0 || halfLife <= 0 {
+		return p
 	}
-	dt := float64(now.UnixNano()-c.penaltyAt) / float64(t.halfLife)
-	p := c.penalty * math.Exp2(-dt)
+	p *= math.Exp2(-float64(now.UnixNano()-at) / float64(halfLife))
 	if p < 0.5 {
 		return 0
 	}
@@ -223,20 +295,29 @@ func (t *Tracker) decayed(c *client, now time.Time) float64 {
 // stats estimates sliding one-minute values by weighting the previous
 // minute's bucket by how much of it still falls into the window.
 func (t *Tracker) stats(c *client, now time.Time) Stats {
+	b := c.buckets
+	penalty := t.decayed(c, now)
+	if o := c.others; o != nil {
+		ob := o.buckets
+		ob.rotate(b.minute)
+		b.cur.add(&ob.cur)
+		b.prev.add(&ob.prev)
+		penalty += t.decayed(o, now)
+	}
 	frac := 1 - float64(now.Unix()%60)/60
 	est := func(cur, prev uint32) int { return int(float64(cur) + float64(prev)*frac + 0.5) }
 	var union [4]uint64
 	for i := range union {
-		union[i] = c.cur.paths[i] | c.prev.paths[i]
+		union[i] = b.cur.paths[i] | b.prev.paths[i]
 	}
 	return Stats{
-		Rate1m:          est(c.cur.requests, c.prev.requests),
-		Errors1m:        est(c.cur.errors, c.prev.errors),
-		NotFound1m:      est(c.cur.notFound, c.prev.notFound),
+		Rate1m:          est(b.cur.requests, b.prev.requests),
+		Errors1m:        est(b.cur.errors, b.prev.errors),
+		NotFound1m:      est(b.cur.notFound, b.prev.notFound),
 		DistinctPaths1m: linearCount(union),
-		Cost1m:          est(c.cur.cost, c.prev.cost),
-		EarlyRetries1m:  est(c.cur.early, c.prev.early),
-		Penalty:         math.Round(t.decayed(c, now)*10) / 10,
+		Cost1m:          est(b.cur.cost, b.prev.cost),
+		EarlyRetries1m:  est(b.cur.early, b.prev.early),
+		Penalty:         math.Round(penalty*10) / 10,
 	}
 }
 
@@ -272,4 +353,136 @@ func (t *Tracker) evict(s *shard) {
 		}
 	}
 	delete(s.m, victim)
+	delete(s.dirty, victim)
+}
+
+// Export implements cluster.Table: this worker's counters of the clients
+// changed since the last call.
+func (t *Tracker) Export(now time.Time) []cluster.Entry {
+	var out []cluster.Entry
+	for i := range t.shards {
+		s := &t.shards[i]
+		s.mu.Lock()
+		for k := range s.dirty {
+			c, ok := s.m[k]
+			if !ok {
+				continue
+			}
+			c.rotate(now.Unix() / 60)
+			until := time.Unix(0, max(c.lastSeen+int64(2*time.Minute), c.retryAt))
+			if p := t.decayed(&c, now); p > 0 {
+				// When it has decayed below what counts.
+				until = maxTime(until, now.Add(time.Duration(float64(t.halfLife)*math.Log2(p/0.5))))
+			}
+			e := cluster.Entry{Key: k.String(), Value: encodeClient(&c), Until: until, Reset: s.resets[k]}
+			delete(s.resets, k)
+			out = append(out, e)
+		}
+		for k, at := range s.resets {
+			out = append(out, cluster.Entry{Key: k.String(), Reset: at, Until: now})
+		}
+		clear(s.dirty)
+		clear(s.resets)
+		s.mu.Unlock()
+	}
+	return out
+}
+
+// Import implements cluster.Table: the other workers' counters of a
+// client.
+func (t *Tracker) Import(key string, vals [][]byte, reset int64, now time.Time) {
+	k, err := netip.ParseAddr(key)
+	if err != nil {
+		return
+	}
+	var o client
+	o.minute = now.Unix() / 60
+	for _, v := range vals {
+		var w client
+		if !decodeClient(v, &w) {
+			continue
+		}
+		w.rotate(o.minute)
+		o.cur.add(&w.cur)
+		o.prev.add(&w.prev)
+		// A penalty from the future (a clock ahead) would grow, not decay.
+		w.penaltyAt = min(w.penaltyAt, now.UnixNano())
+		if w.penaltyAt > reset { // not forgiven since
+			o.penalty += t.decayed(&w, now)
+		}
+		o.retryAt = max(o.retryAt, w.retryAt)
+	}
+	o.penaltyAt = now.UnixNano()
+	s := t.shard(k)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.m[k]
+	if !ok {
+		if len(vals) == 0 {
+			return
+		}
+		t.evict(s)
+	}
+	if reset >= c.penaltyAt && c.penalty > 0 {
+		c.penalty, c.penaltyAt = 0, 0 // forgiven on another worker
+	}
+	c.others = &o
+	s.m[k] = c
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+const clientSize = 8 + 2*countsSize + 3*8
+
+const countsSize = 5*4 + 4*8
+
+func encodeClient(c *client) []byte {
+	b := make([]byte, 0, clientSize)
+	b = binary.BigEndian.AppendUint64(b, uint64(c.minute))
+	b = appendCounts(b, &c.cur)
+	b = appendCounts(b, &c.prev)
+	b = binary.BigEndian.AppendUint64(b, math.Float64bits(c.penalty))
+	b = binary.BigEndian.AppendUint64(b, uint64(c.penaltyAt))
+	b = binary.BigEndian.AppendUint64(b, uint64(c.retryAt))
+	return b
+}
+
+func decodeClient(b []byte, c *client) bool {
+	if len(b) != clientSize {
+		return false
+	}
+	c.minute = int64(binary.BigEndian.Uint64(b))
+	b = readCounts(b[8:], &c.cur)
+	b = readCounts(b, &c.prev)
+	c.penalty = math.Float64frombits(binary.BigEndian.Uint64(b))
+	c.penaltyAt = int64(binary.BigEndian.Uint64(b[8:]))
+	c.retryAt = int64(binary.BigEndian.Uint64(b[16:]))
+	return !math.IsNaN(c.penalty) && !math.IsInf(c.penalty, 0) && c.penalty >= 0
+}
+
+func appendCounts(b []byte, c *counts) []byte {
+	for _, n := range []uint32{c.requests, c.errors, c.notFound, c.cost, c.early} {
+		b = binary.BigEndian.AppendUint32(b, n)
+	}
+	for _, w := range c.paths {
+		b = binary.BigEndian.AppendUint64(b, w)
+	}
+	return b
+}
+
+func readCounts(b []byte, c *counts) []byte {
+	for _, n := range []*uint32{&c.requests, &c.errors, &c.notFound, &c.cost, &c.early} {
+		*n = binary.BigEndian.Uint32(b)
+		b = b[4:]
+	}
+	for i := range c.paths {
+		c.paths[i] = binary.BigEndian.Uint64(b)
+		b = b[8:]
+	}
+	return b
 }

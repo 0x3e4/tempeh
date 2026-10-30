@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/cluster"
 )
 
 // Scan reads the events logged since since, by this worker and the others
@@ -15,14 +17,33 @@ import (
 // ctx ends. Lines it cannot read (a worker writing one right now) are
 // skipped. It returns the number of events passed to fn.
 func (l *Log) Scan(ctx context.Context, since time.Time, fn func(*Event) bool) (int, error) {
-	if l.opt.Path == "" || l.opt.Path == "-" {
-		return 0, nil
-	}
-	var files []string
-	for _, f := range append([]string{l.file}, l.peerFiles()...) {
-		files = append(files, f+".1", f)
-	}
 	n := 0
+	if l.stream != nil {
+		// The others' decisions, as far back as the stream reaches.
+		p := &streamPager{l: l, start: cluster.From(since)}
+		for {
+			ev, err := p.next(ctx)
+			if err != nil {
+				return n, err
+			}
+			if ev == nil {
+				break
+			}
+			n++
+			if !fn(ev) {
+				return n, nil
+			}
+		}
+	}
+	if !l.ownFile() {
+		return n, nil
+	}
+	files := []string{l.file + ".1", l.file}
+	if l.stream == nil {
+		for _, f := range l.peerFiles() {
+			files = append(files, f+".1", f)
+		}
+	}
 	for _, path := range files {
 		f, err := os.Open(path)
 		if errors.Is(err, os.ErrNotExist) {

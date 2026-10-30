@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/flock"
 )
@@ -86,6 +87,15 @@ type Log struct {
 
 	peerMu sync.Mutex
 	peers  map[string]*tail // the other workers' logs, by path
+
+	// With ShareVia: the cluster, its stream of decisions, and where
+	// Follow reads on in it.
+	cluster   *cluster.Cluster
+	stream    *cluster.Stream
+	streamPos string
+	// fresh: this worker's log was empty when it opened (a new disk), so
+	// its earlier decisions are only in the stream.
+	fresh bool
 }
 
 // claimWait is how long Open waits for another process to release the
@@ -145,6 +155,8 @@ func Open(opt Options) (*Log, error) {
 		if st, err := f.Stat(); err == nil {
 			size = st.Size()
 		}
+		_, rotated := os.Stat(l.file + ".1")
+		l.fresh = size == 0 && rotated != nil
 		w = f
 	}
 	l.queue = make(chan []byte, 8192)
@@ -231,7 +243,7 @@ func (l *Log) Record(ev Event) {
 
 	l.keep(ev)
 
-	if l.queue == nil {
+	if l.queue == nil && l.stream == nil {
 		return
 	}
 	clean := ev.Decision.Action == engine.ActionAllow && ev.Decision.ShadowAction == engine.ActionAllow &&
@@ -241,6 +253,12 @@ func (l *Log) Record(ev Event) {
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {
+		return
+	}
+	if l.stream != nil {
+		l.stream.Add(line)
+	}
+	if l.queue == nil {
 		return
 	}
 	if l.queued.Load() > maxQueueBytes {

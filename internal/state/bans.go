@@ -51,6 +51,10 @@ type Bans struct {
 	file   string
 	seen   os.FileInfo // the file as last read or written
 	now    func() time.Time
+	// store, with Share, holds the bans instead of the file, at version
+	// ver as last read.
+	store Store
+	ver   int64
 
 	// OnChange, if set, is called after a ban is added or removed, here or
 	// by another worker.
@@ -128,6 +132,9 @@ func sameFile(seen, now os.FileInfo) bool {
 
 // Refresh reloads the file if another worker changed it.
 func (b *Bans) Refresh() error {
+	if b.store != nil {
+		return b.refreshShared(false)
+	}
 	if b.file == "" {
 		return nil
 	}
@@ -161,6 +168,9 @@ func (b *Bans) Refresh() error {
 func (b *Bans) update(fn func(m map[string]*Ban) bool) error {
 	b.saveMu.Lock()
 	defer b.saveMu.Unlock()
+	if b.store != nil {
+		return b.updateShared(fn)
+	}
 	if b.file == "" {
 		b.mu.Lock()
 		changed := fn(b.byID)
@@ -208,6 +218,9 @@ func (b *Bans) update(fn func(m map[string]*Ban) bool) error {
 // FlushHits writes the hits counted here to the file, so the other
 // workers (and a restart) see them.
 func (b *Bans) FlushHits() error {
+	if b.store != nil {
+		return b.flushShared()
+	}
 	if b.file == "" {
 		return nil
 	}
@@ -368,6 +381,9 @@ func (b *Bans) Find(who Identity) *Ban {
 
 // List returns active bans, newest first, and drops expired ones.
 func (b *Bans) List() []Ban {
+	if b.store != nil {
+		_ = b.refreshShared(true) // the other workers' hits
+	}
 	now := b.now()
 	b.mu.RLock()
 	var out []Ban

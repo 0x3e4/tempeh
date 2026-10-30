@@ -35,6 +35,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Behind your reverse proxy](#behind-your-reverse-proxy)
 - [Auth requests (nginx, Traefik, Caddy)](#auth-requests-nginx-traefik-caddy)
 - [Several workers, updates without downtime](#several-workers-updates-without-downtime)
+- [Several hosts (Redis)](#several-hosts-redis)
 - [How a decision is made](#how-a-decision-is-made)
 - [Policies (CEL)](#policies-cel)
 - [Sigma rules](#sigma-rules)
@@ -126,12 +127,12 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
 | **Next: identity beyond the address** | HTTP/2 fingerprints (SETTINGS, priorities) and header-order fingerprints, for clients that copy a browser's TLS handshake but not the rest. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
-| **Later: scale** | Shared state for multi-node deployments, a multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
+| **Later: scale** | A multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
 
 ---
 
@@ -155,7 +156,7 @@ does their story add up?"** Its design follows from that:
 | **Reporting** | A built-in read-only dashboard, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
 | **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
 | **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
-| **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume. A load balancer keeps each client on one worker, and `scripts/rollout.sh` updates them one at a time. |
+| **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume, or through Redis when they run on different hosts, together with every client's counters and reputation. `scripts/rollout.sh` updates them one at a time. |
 | **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. |
 | **Footprint** | A ~27 MB distroless image that runs as non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
 
@@ -772,7 +773,8 @@ keep serving the old version.
    `X-Forwarded-For` from an HTTP one.
 
 The workers have to run on one host and share one volume: the locks are
-`flock(2)` locks.
+`flock(2)` locks. For workers on several hosts, or to share the
+per-worker state above too, see [Several hosts (Redis)](#several-hosts-redis).
 
 ### TCP load balancer in front (compose.yml)
 
@@ -870,6 +872,75 @@ updates.
 new ones on the same volume. Bans, rule modes and tokens carry over. The old
 `events.jsonl` is read by both workers, so its decisions stay in the
 dashboard, listed as an unnamed worker for a day.
+
+---
+
+## Several hosts (Redis)
+
+With `cluster.redis`, the workers share their state through Redis or
+Valkey (7 or later) instead of a data volume, so they can run on different
+hosts. They also share what each worker otherwise keeps to itself, so the
+load balancer no longer has to keep a client on one worker:
+
+| | Shared through Redis |
+| --- | --- |
+| **Per client** | requests, errors, 404s, distinct paths and cost per minute, early retries after a `Retry-After`, and reputation. A worker sees the others' numbers within `cluster.sync` (1 s). A worker that is replaced, even on an empty disk, finds its predecessor's numbers. |
+| **Per swarm** | every count and share, the distinct clients and URIs (merged, so a client seen by two workers counts once), and the swarm's reputation. `ctl swarms` on any worker lists every swarm. |
+| **Verified operators and MCP sessions** | the per-minute rates in `client.operator_rate_1m` and `mcp.rate_1m` |
+| **Kernel blocklist** | a client one worker escalates is on every worker's list, so `tempeh enforce` on each host blocks it. `ctl unblock` on any worker removes it everywhere. |
+| **Bans, rule modes** | as with a shared volume, without the files. Hits add up. |
+| **Uploaded Sigma rules** | written to every worker's `sigma.custom_dir` |
+| **SigmaHQ sync** | one worker downloads the rules, checks them and publishes the set. The others write it to their `sigma.sync.dir` and reload. |
+| **Tokens and keys** | the admin and read tokens, the challenge key (a clearance from one worker counts on all) and the key behind the distinct counts of clients and swarms. A worker that has none takes them from Redis and writes them to its token files, so `tempeh ctl` on every host works with the same token. One that started while Redis was down takes the cluster's keys once it answers; its tokens, after a restart. |
+| **Decisions** | a stream of the last `cluster.redis.events` decisions (100 000). The dashboard, `ctl events`, `ctl why`, `sigma test -since` and the stats on every worker show every worker's decisions. Each worker still writes its own `events.<node>.jsonl` for your SIEM and for `simulate`. |
+| **Workers** | each announces itself every `cluster.sync`; `ctl status` lists who is running |
+
+```yaml
+cluster:
+  node: a                 # or TEMPEH_NODE; one name per worker
+  redis:
+    url: redis://tempeh@redis.internal.example.com:6379/0   # or TEMPEH_REDIS_URL
+    password_file: /run/secrets/redis_password
+```
+
+Whoever can read tempeh's keys can act as its admin (the token is there)
+and sign clearances, so keep Redis on a private network. Use `rediss://`
+for TLS (`ca_file` for a private CA) and an ACL user that may only touch
+tempeh's keys:
+
+```text
+ACL SETUSER tempeh on >secret ~tempeh:* resetchannels +@all -@admin -@dangerous
+```
+
+**How it works.** A request never waits for Redis. Each worker counts in
+memory as before and, every `cluster.sync`, sends what changed and gets
+back the others' numbers for the same clients and swarms, in one round
+trip. Each worker writes only its own field of a key, so nothing is
+counted twice. Keys expire when nothing in them counts any more: a few
+minutes after a client's last request, later if it still has a reputation
+or a `Retry-After` running. Bans, modes and the blocklist carry a version,
+so the others only read them when it changes.
+
+**When Redis is down,** every worker goes on with what it has. Requests
+are not slowed down, `tempeh_cluster_redis_up` drops to 0, and the log
+says so once. Bans and rule changes need Redis. When Redis comes back
+without its data (no persistence), the workers give it their bans, rule
+modes, blocklist and keys again. Persistence (RDB or AOF) is still worth
+turning on: the decision stream and the counters are not restored.
+
+**What stays per worker:** the concurrency cap per client
+(`limits.max_inflight_per_client`), the tarpit, the learned route costs,
+robots.txt, alerts and the counters on `/metrics` (`sum()` them).
+
+**Coming from a shared volume:** add `cluster.redis` to every worker and
+restart them one at a time. The first one to reach Redis brings the bans,
+rule modes, uploaded Sigma rules and tokens from its files. The shared
+volume is no longer needed after that, but nothing breaks if it stays.
+
+| Metric | |
+| --- | --- |
+| `tempeh_cluster_redis_up` | 1 if the last exchange with Redis worked |
+| `tempeh_cluster_events_queued`, `tempeh_cluster_events_dropped_total` | decisions waiting for the stream, and the ones that never got there |
 
 ---
 
@@ -2294,6 +2365,7 @@ everything ends up blocked.
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
 | `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
 | `tempeh_tls_certificate_expiry_seconds` | `name`, `path`: when each certificate served expires (Unix time) |
+| `tempeh_cluster_redis_up`, `tempeh_cluster_events_queued`, `tempeh_cluster_events_dropped_total` | with `cluster.redis`: the connection, and decisions waiting for or lost on the way to the shared stream |
 | `tempeh_top_requests` | `dimension` (clients, blocked_clients, rules, paths, blocked_paths, ja4), `key`: top N over the last 15 min |
 
 `tempeh_top_requests` exists because "which clients, paths and fingerprints"
@@ -2397,7 +2469,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | Section | What it controls |
 | --- | --- |
 | **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, the PROXY protocol, certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go |
-| **`cluster`** | this worker's name when several share `/data`, and how often they sync |
+| **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
@@ -2426,6 +2498,7 @@ Environment variables override the file where secrets or per-deployment values b
 | `TEMPEH_CONFIG` | config file path |
 | `TEMPEH_UPSTREAM` | upstream URL |
 | `TEMPEH_NODE` | this worker's name (`cluster.node`) |
+| `TEMPEH_REDIS_URL` | `cluster.redis.url`, password included |
 | `TEMPEH_TRUSTED_PROXIES`, `TEMPEH_PROXY_PROTOCOL` | `trusted_proxies` (comma-separated) and `listen.proxy_protocol` (`true`/`false`) |
 | `TEMPEH_ADMIN_TOKEN` | admin token (otherwise generated in `/data/admin.token`) |
 | `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
@@ -2516,6 +2589,8 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/state` | per-client counters (bounded), bans |
 | `internal/events` | ring buffer and JSONL event log; reading the other workers' logs |
 | `internal/flock` | file locks between workers that share `/data` |
+| `internal/cluster` | state shared with workers on other hosts: counters, sets, secrets, the decision stream |
+| `internal/redis` | a small Redis/Valkey client (RESP2, TLS, ACL users, pipelining) |
 | `internal/stats` | per-minute aggregates and top-N tables for reporting |
 | `internal/verify` | reverse-DNS verification of crawler claims |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |
@@ -2530,6 +2605,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 
 ```sh
 go test -race ./...                           # unit and integration tests
+TEMPEH_TEST_REDIS=redis://localhost:6379 go test ./internal/cluster/   # against Redis or Valkey
 go run ./cmd/tempeh run -config deploy/tempeh.local.yaml
 make sigma-sync && make bench                 # evaluation cost with all rules
 ```

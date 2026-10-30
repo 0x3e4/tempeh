@@ -50,6 +50,16 @@ dashboard:
 cluster:
   node: ""                # or TEMPEH_NODE; e.g. "a", "b"; empty: one worker
   sync: 1s                # how quickly a worker sees the others' changes
+  # Workers on different hosts, without a shared /data: they share all of
+  # the above through Redis or Valkey (7 or later) instead, and also the
+  # counters each worker otherwise keeps to itself, so the load balancer may
+  # send a client to any worker. See README "Several hosts".
+  redis:
+    url: ""               # or TEMPEH_REDIS_URL; e.g. redis://tempeh:secret@redis.example.com:6379/0, rediss:// for TLS
+    password_file: ""     # instead of a password in the url
+    ca_file: ""           # rediss://: the CA of the server's certificate (default: the system's)
+    prefix: tempeh        # in front of every key, so clusters can share a server
+    events: 100000        # decisions kept in the shared stream
 
 # Peers allowed to set X-Forwarded-For (and ja4_header). Leave empty when
 # tempeh is the first hop, otherwise clients could spoof their address.

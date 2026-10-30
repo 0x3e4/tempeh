@@ -170,6 +170,12 @@ func (a *API) addSigma(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if a.SigmaStore != nil {
+		if err := a.SigmaStore.Put(id, string(data)); err != nil {
+			writeErr(w, http.StatusInternalServerError, "rule saved here, not passed on to the other workers: "+err.Error())
+			return
+		}
+	}
 	if err := a.Modes.Set(id, engine.Mode(mode)); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -205,6 +211,12 @@ func (a *API) removeSigma(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if a.SigmaStore != nil {
+		if err := a.SigmaStore.Delete(id); err != nil {
+			writeErr(w, http.StatusInternalServerError, "rule removed here, not on the other workers: "+err.Error())
+			return
+		}
 	}
 	_ = a.Modes.Set(id, "")
 	if _, err := a.Reload(); err != nil {

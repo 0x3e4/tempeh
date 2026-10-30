@@ -45,6 +45,9 @@ type API struct {
 	LogShipper interface{ WriteMetrics(io.Writer) }
 	// SigmaSync keeps the SigmaHQ rules current (optional).
 	SigmaSync SigmaSyncer
+	// SigmaStore passes uploaded Sigma rules on to workers on other hosts
+	// (cluster.redis; optional): rule id, YAML.
+	SigmaStore state.Store
 
 	testing atomic.Bool // a rule test is running
 }

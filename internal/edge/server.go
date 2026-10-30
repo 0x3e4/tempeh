@@ -23,6 +23,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/classify"
+	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -106,6 +107,8 @@ type Server struct {
 
 	// challengeKey signs challenges and clearances (SetChallengeKey).
 	challengeKey atomic.Pointer[[]byte]
+	// cluster shares the counters with workers on other hosts (ShareVia).
+	cluster *cluster.Cluster
 
 	warnedPeers sync.Map // peers already reported by noteUntrustedForwarding
 	warned      atomic.Int64

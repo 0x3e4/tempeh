@@ -101,6 +101,25 @@ type Config struct {
 		// Sync is how often a worker picks up the others' changes and
 		// decisions.
 		Sync time.Duration `yaml:"sync"`
+		// Redis lets workers on different hosts share everything a data
+		// directory shares, and also the counters each worker otherwise
+		// keeps to itself: reputation, per-minute counts, swarms, the
+		// kernel blocklist (README "Several hosts"). Needs cluster.node.
+		Redis struct {
+			// URL is redis://[user:password@]host[:port][/db], or rediss://
+			// for TLS (or TEMPEH_REDIS_URL).
+			URL string `yaml:"url"`
+			// PasswordFile holds the password, if the URL has none.
+			PasswordFile string `yaml:"password_file"`
+			// CAFile verifies the server's certificate (rediss://).
+			CAFile string `yaml:"ca_file"`
+			// Prefix starts every key, so several clusters can share a
+			// server.
+			Prefix string `yaml:"prefix"`
+			// Events is how many decisions the shared stream keeps, for
+			// the dashboard, ctl why and rule tests on every worker.
+			Events int `yaml:"events"`
+		} `yaml:"redis"`
 	} `yaml:"cluster"`
 
 	// TrustedProxies may set X-Forwarded-For and the JA4 header. Leave
@@ -423,6 +442,8 @@ func Default() *Config {
 	c.Stats.PrometheusTopWindow = 15 * time.Minute
 	c.Stats.MaxHosts = 16
 	c.Cluster.Sync = time.Second
+	c.Cluster.Redis.Prefix = "tempeh"
+	c.Cluster.Redis.Events = 100_000
 	return c
 }
 
@@ -463,6 +484,12 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Cluster.Sync <= 0 {
 		return nil, errors.New("cluster.sync must be > 0")
+	}
+	if v := os.Getenv("TEMPEH_REDIS_URL"); v != "" {
+		c.Cluster.Redis.URL = v
+	}
+	if err := c.redisURL(); err != nil {
+		return nil, err
 	}
 	c.Events.Node = c.Cluster.Node
 	if v := os.Getenv("TEMPEH_ADMIN_TOKEN"); v != "" {
