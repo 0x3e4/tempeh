@@ -5,6 +5,7 @@ package certs
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -72,6 +73,9 @@ func New(def Pair, pairs []Pair, dir string, log *slog.Logger) (*Store, error) {
 // Static serves one certificate that no Refresh changes, such as a
 // generated self-signed one, until Configure names files.
 func Static(c tls.Certificate, log *slog.Logger) *Store {
+	if c.Leaf == nil && len(c.Certificate) > 0 {
+		c.Leaf, _ = x509.ParseCertificate(c.Certificate[0])
+	}
 	s := &Store{log: log}
 	s.current.Store(build([]*tls.Certificate{&c}, []string{""}, nil))
 	return s
@@ -285,6 +289,10 @@ func build(certs []*tls.Certificate, paths []string, log *slog.Logger) *set {
 	st := &set{names: map[string][]*tls.Certificate{}, fallback: certs[0]}
 	for i, c := range certs {
 		leaf := c.Leaf
+		if leaf == nil { // not parsed: the fallback, by no name
+			st.certs = append(st.certs, Cert{Path: paths[i]})
+			continue
+		}
 		// SNI carries no addresses: a client that connects by address gets
 		// the fallback.
 		var names []string

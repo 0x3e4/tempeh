@@ -2,6 +2,7 @@ package edge
 
 import (
 	"bytes"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/config"
 )
 
@@ -64,5 +66,32 @@ func TestCertificates(t *testing.T) {
 	}
 	if !strings.Contains(metrics(), want) {
 		t.Error("the certificate is gone after a failed reload")
+	}
+}
+
+// The demo setup: HTTPS with a generated certificate and nothing else.
+func TestSelfSignedStarts(t *testing.T) {
+	h := newHarness(t, "listen: {https: \":0\"}\ntls: {self_signed: true}\n")
+	c, err := h.srv.Certs.GetCertificate(&tls.ClientHelloInfo{ServerName: "localhost"})
+	if err != nil || c == nil || c.Leaf == nil || c.Leaf.DNSNames[0] != "localhost" {
+		t.Fatalf("self-signed certificate: %v %+v", err, c)
+	}
+	var b bytes.Buffer
+	h.srv.WriteMetrics(&b)
+	if !strings.Contains(b.String(), `tempeh_tls_certificate_expiry_seconds{name="localhost"`) {
+		t.Error("the generated certificate is not in the metrics")
+	}
+}
+
+// A certificate whose leaf was never parsed is served as the fallback.
+func TestStaticWithoutLeaf(t *testing.T) {
+	c, err := SelfSigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Leaf = nil
+	s := certs.Static(c, nil)
+	if got, err := s.GetCertificate(&tls.ClientHelloInfo{ServerName: "localhost"}); err != nil || got == nil || got.Leaf == nil {
+		t.Fatalf("got %+v, %v", got, err)
 	}
 }
