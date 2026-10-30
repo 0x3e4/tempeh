@@ -3,11 +3,11 @@ package edge
 import (
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -263,7 +263,7 @@ func TestForwardedForTrust(t *testing.T) {
 func TestTLSFingerprint(t *testing.T) {
 	h := newHarness(t, "")
 	ts := httptest.NewUnstartedServer(h.srv)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := listenTCP("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,6 +276,11 @@ func TestTLSFingerprint(t *testing.T) {
 	req, _ := http.NewRequest("GET", ts.URL+"/", nil)
 	req.Header.Set("User-Agent", browserUA)
 	req.Header.Set("Accept-Language", "en")
+	// The headers Chrome sends, so only the handshake gives it away.
+	req.Header.Set("Sec-Fetch-Site", "none")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("Sec-Ch-Ua", `"Chromium";v="141"`)
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 	resp, ev := h.do(ts.Client(), req)
 	tl := ev.Request.TLS
 	if !tl.Present || tl.Source != "edge" || !strings.HasPrefix(tl.JA4, "t13i") || tl.ALPN != "h2" || tl.GREASE {
@@ -291,6 +296,15 @@ func TestTLSFingerprint(t *testing.T) {
 		t.Errorf("status %d", resp.StatusCode)
 	}
 	t.Logf("Go client JA4: %s", tl.JA4)
+
+	// On Linux the SYN of this Linux client was kept: its stack, and a
+	// Linux User-Agent that agrees.
+	if tc := ev.Request.TCP; runtime.GOOS == "linux" {
+		if !tc.Present || tc.OS != "linux" || !strings.HasPrefix(tc.Fingerprint, "64_") || tc.Hops != 0 || ev.Request.Client.UAOSMismatch {
+			t.Errorf("tcp info: %+v, ua_os_mismatch %v", tc, ev.Request.Client.UAOSMismatch)
+		}
+		t.Logf("loopback SYN: %s, rtt tcp %v ms tls %v ms", tc.Fingerprint, tc.RTTms, tl.RTTms)
+	}
 }
 
 func TestTarpitCap(t *testing.T) {

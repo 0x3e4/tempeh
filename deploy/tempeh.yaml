@@ -188,6 +188,16 @@ swarms:
   enabled: true
   max_tracked: 10000      # about 1 KB each; idle and smallest swarms go first
 
+# A cookie tempeh gives browsers that load a page, to see who comes back
+# (client.returning, swarm.returning; README "Swarms"). It holds no id:
+# when it was issued, sealed and bound to the client's network, TLS
+# fingerprint, User-Agent and host. The upstream never sees it, and
+# responses a shared cache may store (public, s-maxage) don't get it.
+# Applied on reload.
+visitor_cookie:
+  enabled: true
+  max_age: 720h           # 30 days
+
 # What each request costs the upstream, in typical requests of its host
 # (README "Costs"): fixed for the routes listed, otherwise learned from how
 # long the upstream takes to answer. Sets req.cost, client.cost_1m and

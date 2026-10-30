@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fetch sends a request as a browser loading a page (navigate) or as a
@@ -90,5 +91,45 @@ func TestErrorPageWhenUpstreamIsDown(t *testing.T) {
 	id := resp.Header.Get("X-Tempeh-Request-Id")
 	if resp.StatusCode != 502 || body != "Bad Gateway.\nReference: "+id+"\n" {
 		t.Errorf("script with the upstream down: %d %q", resp.StatusCode, body)
+	}
+}
+
+func TestRetryAfter(t *testing.T) {
+	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		status int
+		v      string
+		want   time.Duration
+	}{
+		{429, "120", 2 * time.Minute},
+		{503, " 5 ", 5 * time.Second},
+		{503, now.Add(time.Minute).Format(http.TimeFormat), time.Minute},
+		{503, now.Add(-time.Minute).Format(http.TimeFormat), 0},
+		{429, "-3", 0},
+		{429, "soon", 0},
+		{200, "120", 0},
+		{301, "120", 0},
+		{429, "", 0},
+	} {
+		if got := retryAfter(c.status, c.v, now); got != c.want {
+			t.Errorf("%d %q: %v, want %v", c.status, c.v, got, c.want)
+		}
+	}
+}
+
+// A client that keeps asking while a 429 told it to wait scores for it.
+func TestIgnoresRetryAfter(t *testing.T) {
+	h := newHarness(t, "")
+	hdr := map[string]string{"User-Agent": "ExampleCrawler/1.0 (+https://example.com/bot)"}
+	var matched bool
+	for i := 0; i < 14; i++ {
+		_, ev := h.get("/status/429", hdr)
+		for _, m := range ev.Decision.Matches {
+			matched = matched || m.Rule == "ignores-retry-after"
+		}
+		if i == 13 && (ev.Request.Client.EarlyRetries1m < 11 || !matched) {
+			t.Errorf("after %d requests inside Retry-After: early_retries_1m %d, rule matched %v",
+				i+1, ev.Request.Client.EarlyRetries1m, matched)
+		}
 	}
 }

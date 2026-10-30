@@ -8,9 +8,17 @@ import (
 	"crypto/tls"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 )
+
+// listenTCP opens a TCP listener that keeps each client's SYN where the
+// kernel can (listenControl).
+func listenTCP(addr string) (net.Listener, error) {
+	lc := net.ListenConfig{Control: listenControl}
+	return lc.Listen(context.Background(), "tcp", addr)
+}
 
 // captureListener wraps accepted connections so the bytes of the TLS
 // ClientHello can be observed on their way into crypto/tls, which does not
@@ -24,13 +32,30 @@ func (l captureListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &captureConn{Conn: c}, nil
+	cc := &captureConn{Conn: c}
+	// Only a client's own TCP connection: behind the PROXY protocol, the
+	// SYN and the round trips are the load balancer's.
+	if tc, ok := c.(*net.TCPConn); ok {
+		cc.tcp = tc
+		cc.syn = fingerprint.ParseSYN(savedSYN(tc))
+	}
+	return cc, nil
 }
 
 type captureConn struct {
 	net.Conn
 	mu  sync.Mutex
 	cap fingerprint.Capture
+
+	tcp *net.TCPConn     // nil behind the PROXY protocol
+	syn *fingerprint.SYN // nil: unknown
+	// wrote is when tempeh sent its first handshake flight; tlsRTT how long
+	// the client took to answer it: one round trip to the far end of the
+	// TLS session, wherever TCP ends.
+	wrote  time.Time
+	tlsRTT time.Duration
+	rtt    sync.Once
+	tcpRTT time.Duration
 }
 
 func (c *captureConn) Read(p []byte) (int, error) {
@@ -40,9 +65,21 @@ func (c *captureConn) Read(p []byte) (int, error) {
 		if !c.cap.Done() {
 			c.cap.Feed(p[:n])
 		}
+		if !c.wrote.IsZero() && c.tlsRTT == 0 {
+			c.tlsRTT = time.Since(c.wrote)
+		}
 		c.mu.Unlock()
 	}
 	return n, err
+}
+
+func (c *captureConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	if c.wrote.IsZero() {
+		c.wrote = time.Now()
+	}
+	c.mu.Unlock()
+	return c.Conn.Write(p)
 }
 
 // hello returns the parsed ClientHello, or nil.
@@ -50,6 +87,17 @@ func (c *captureConn) hello() *fingerprint.ClientHello {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.cap.Hello
+}
+
+// rtts returns the kernel's round-trip time to the TCP peer, read once at
+// the first request, and the TLS round trip; 0 when unknown.
+func (c *captureConn) rtts() (tcp, tls time.Duration) {
+	if c.tcp != nil {
+		c.rtt.Do(func() { c.tcpRTT = kernelRTT(c.tcp) })
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tcpRTT, c.tlsRTT
 }
 
 type connKey struct{}
@@ -66,8 +114,13 @@ func connContext(ctx context.Context, c net.Conn) context.Context {
 	return ctx
 }
 
+func connFrom(ctx context.Context) *captureConn {
+	cc, _ := ctx.Value(connKey{}).(*captureConn)
+	return cc
+}
+
 func helloFrom(ctx context.Context) *fingerprint.ClientHello {
-	if cc, ok := ctx.Value(connKey{}).(*captureConn); ok {
+	if cc := connFrom(ctx); cc != nil {
 		return cc.hello()
 	}
 	return nil

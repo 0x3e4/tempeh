@@ -29,7 +29,7 @@ func (s *Server) Run(ctx context.Context) error {
 	// listen opens a TCP listener, reading the PROXY protocol from
 	// trusted load balancers if configured.
 	listen := func(addr string) (net.Listener, error) {
-		ln, err := net.Listen("tcp", addr)
+		ln, err := listenTCP(addr)
 		if err != nil || !s.cfg.Listen.ProxyProtocol {
 			return ln, err
 		}

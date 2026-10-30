@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -122,5 +123,85 @@ func TestCrawlerClaims(t *testing.T) {
 	Apply(r, v)
 	if r.Client.Category != Tool {
 		t.Errorf("tool token should win over crawler name: %s", r.Client.Category)
+	}
+}
+
+func TestBrowserGaps(t *testing.T) {
+	const (
+		chrome    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+		oldChrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.88 Safari/537.36"
+		iosChrome = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/141.0.0.0 Mobile/15E148 Safari/604.1"
+		firefox   = "Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0"
+		safari    = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+		oldSafari = "Mozilla/5.0 (iPhone; CPU iPhone OS 15_8 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6 Mobile/15E148 Safari/604.1"
+	)
+	full := map[string]string{"sec-fetch-site": "none", "sec-fetch-mode": "navigate", "accept-encoding": "gzip, deflate, br, zstd", "sec-ch-ua": `"Chromium";v="141"`}
+	without := func(names ...string) map[string]string {
+		h := map[string]string{}
+		for k, v := range full {
+			h[k] = v
+		}
+		for _, n := range names {
+			delete(h, n)
+		}
+		return h
+	}
+	cases := []struct {
+		name, ua, scheme string
+		headers          map[string]string
+		want             string
+	}{
+		{"chrome with everything", chrome, "https", full, ""},
+		{"chrome, a script", chrome, "https", map[string]string{"accept-encoding": "gzip, deflate"}, "sec-fetch br client-hints"},
+		{"chrome without client hints", chrome, "https", without("sec-ch-ua"), "client-hints"},
+		{"br with a q value", chrome, "https", map[string]string{"sec-fetch-site": "none", "sec-fetch-mode": "navigate",
+			"accept-encoding": "gzip;q=1.0, BR;q=0.9"}, "client-hints"},
+		{"plain http", chrome, "http", map[string]string{}, ""},
+		{"chrome 79", oldChrome, "https", map[string]string{}, ""},
+		{"chrome on ios sends no client hints", iosChrome, "https", without("sec-ch-ua"), ""},
+		{"firefox needs no client hints", firefox, "https", without("sec-ch-ua"), ""},
+		{"firefox without sec-fetch", firefox, "https", without("sec-fetch-mode"), "sec-fetch"},
+		{"safari 18 without br", safari, "https", map[string]string{"sec-fetch-site": "none", "sec-fetch-mode": "navigate", "accept-encoding": "gzip"}, "br"},
+		{"safari 15", oldSafari, "https", map[string]string{}, ""},
+		{"curl", "curl/8.10.1", "https", map[string]string{}, ""},
+	}
+	for _, c := range cases {
+		h := map[string]string{"user-agent": c.ua}
+		for k, v := range c.headers {
+			h[k] = v
+		}
+		r := &engine.Request{Scheme: c.scheme, Headers: h}
+		Apply(r, nil)
+		if got := strings.Join(r.Client.BrowserGaps, " "); got != c.want {
+			t.Errorf("%s: gaps %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestUAOSMismatch(t *testing.T) {
+	const (
+		win     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+		iphone  = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+		android = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36"
+		cros    = "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+	)
+	for _, c := range []struct {
+		ua, tcpOS string
+		want      bool
+	}{
+		{win, "windows", false}, {win, "linux", true}, {win, "", false},
+		{iphone, "darwin", false}, {iphone, "linux", true},
+		{android, "linux", false}, {cros, "linux", false}, {android, "windows", true},
+		{"curl/8.10.1", "linux", false}, // not a browser
+	} {
+		r := &engine.Request{Headers: map[string]string{"user-agent": c.ua}, TCP: engine.TCPInfo{Present: c.tcpOS != "", OS: c.tcpOS}}
+		Apply(r, nil)
+		if r.Client.UAOSMismatch != c.want {
+			t.Errorf("%.40s over %q: mismatch %v", c.ua, c.tcpOS, r.Client.UAOSMismatch)
+		}
+	}
+	r := &engine.Request{Headers: map[string]string{"user-agent": win}, TCP: engine.TCPInfo{Present: true, RTTms: 12.5}, TLS: engine.TLSInfo{RTTms: 190}}
+	if Apply(r, nil); r.Client.RTTGapms != 177.5 {
+		t.Errorf("rtt gap %v", r.Client.RTTGapms)
 	}
 }

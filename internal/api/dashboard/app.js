@@ -441,7 +441,12 @@
         (c.operator_rate_1m ? ", " + c.operator_rate_1m + " requests to this host in the last minute" : ""))]);
     }
     if (r.tls && r.tls.present) {
-      facts.push(["tls", clean("ja4 " + (r.tls.ja4 || "none") + ", alpn " + (r.tls.alpn || "none") + (r.tls.sni ? ", sni " + r.tls.sni : ""))]);
+      facts.push(["tls", clean("ja4 " + (r.tls.ja4 || "none") + ", alpn " + (r.tls.alpn || "none") + (r.tls.sni ? ", sni " + r.tls.sni : "") +
+        (r.tls.rtt_ms ? ", round trip " + r.tls.rtt_ms + " ms" : ""))]);
+    }
+    if (r.tcp && r.tcp.present) {
+      facts.push(["tcp", clean(r.tcp.fingerprint + ", " + (r.tcp.os || "unknown stack") + ", ttl " + r.tcp.ttl + " (" + r.tcp.hops + " hops)" +
+        (r.tcp.rtt_ms ? ", round trip " + r.tcp.rtt_ms + " ms" : "") + (c.rtt_gap_ms ? ", " + c.rtt_gap_ms + " ms more to the TLS end" : ""))]);
     }
     if (r.body && r.body.type) {
       facts.push(["body", clean(bodySummary(r.body))]);
@@ -460,7 +465,7 @@
       const s = r.swarm;
       facts.push(["swarm", el("span", {}, el("button", { type: "button", class: "link", title: "Show this swarm's decisions", onclick: () => filterBy("q", s.id) }, s.id),
         ", " + fmt(s.rate_1m) + " requests from " + fmt(s.ips_1m) + " clients in the last minute; spread " + share(s.spread) +
-        ", " + share(s.cookieless) + " without cookie, " + share(s.refererless) + " without referer" +
+        ", " + share(s.cookieless) + " without cookie, " + share(s.returning) + " returning, " + share(s.refererless) + " without referer, " + share(s.blocked) + " refused" +
         (s.cost_1m ? ", cost " + fmt(s.cost_1m) : ""))]);
     }
     if (r.cost) {
@@ -482,6 +487,9 @@
         copyButton(r.id)),
       el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       c.ua_tls_mismatch ? el("p", { class: "flag-note" }, "The user-agent claims a browser the TLS handshake does not match.") : null,
+      c.browser_gaps && c.browser_gaps.length ? el("p", { class: "flag-note" }, "The user-agent claims a browser, but the request lacks what it always sends: " + clean(c.browser_gaps.join(", ")) + ".") : null,
+      c.ua_os_mismatch ? el("p", { class: "flag-note" }, "The user-agent names another operating system than the TCP stack the connection came from.") : null,
+      c.early_retries_1m ? el("p", { class: "flag-note" }, c.early_retries_1m + " requests in the last minute came before Retry-After had passed.") : null,
       verdict, shadow,
       matchTable("Matched rules", d.matches),
       matchTable("Matched after the response, added to the client's reputation", e.response_matches),
@@ -646,7 +654,7 @@
     const rows = (rep.swarms || []).filter((s) => s.ips_1m > 1).slice(0, 15);
     if (!rows.length) {
       empty($("swarms"), "No swarm with more than one client in the last minute.",
-        "Requests whose clients look alike (same handshake, headers and browser) are grouped per host. Rules see swarm.ips_1m, swarm.spread, swarm.cookieless and swarm.refererless.");
+        "Requests whose clients look alike (same handshake, headers and browser) are grouped per host. Rules see swarm.ips_1m, swarm.spread, swarm.cookieless, swarm.returning and swarm.refererless.");
       return;
     }
     full($("swarms"), el("div", { class: "table-wrap" }, el("table", {},
@@ -658,8 +666,11 @@
         el("th", { scope: "col", class: "num opt" }, "per client"),
         el("th", { scope: "col", class: "num", title: "Distinct paths per request: near 100% for a crawl" }, "spread"),
         el("th", { scope: "col", class: "num opt" }, "no cookie"),
+        el("th", { scope: "col", class: "num opt", title: "Requests with the visitor cookie tempeh gave that client" }, "returning"),
         el("th", { scope: "col", class: "num opt" }, "no referer"),
-        el("th", { scope: "col", class: "num opt" }, "cleared"))),
+        el("th", { scope: "col", class: "num opt" }, "cleared"),
+        el("th", { scope: "col", class: "num opt", title: "Requests tempeh blocked or challenged in the last minute" }, "refused"),
+        el("th", { scope: "col", class: "num opt", title: "What its clients earned, decaying like a client's penalty" }, "penalty"))),
       el("tbody", {}, rows.map((s) => el("tr", {},
         el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: clean(s.ua || ""), onclick: () => filterBy("q", s.id) }, s.id),
           el("span", { class: "meta clip" }, clean(s.family || "unknown")),
@@ -670,8 +681,11 @@
         el("td", { class: "num opt" }, (s.per_ip || 0).toFixed(1)),
         el("td", { class: "num" }, share(s.spread)),
         el("td", { class: "num opt" }, share(s.cookieless)),
+        el("td", { class: "num opt" }, share(s.returning)),
         el("td", { class: "num opt" }, share(s.refererless)),
-        el("td", { class: "num opt" }, share(s.cleared))))))),
+        el("td", { class: "num opt" }, share(s.cleared)),
+        el("td", { class: "num opt" }, share(s.blocked)),
+        el("td", { class: "num opt" }, fmt(Math.round(s.penalty || 0)))))))),
       el("p", { class: "meta" }, el("code", {}, "tempeh ctl ban <swarm>@<host> -ttl 1h"), " blocks a swarm on its host, without ", el("code", {}, "@<host>"), " on every host. People who share its fingerprint are blocked too."));
   }
 

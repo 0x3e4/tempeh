@@ -25,6 +25,7 @@ type Request struct {
 	Proto    string            `json:"proto"`
 	Headers  map[string]string `json:"headers"` // lowercase name -> values joined with ", "
 	TLS      TLSInfo           `json:"tls"`
+	TCP      TCPInfo           `json:"tcp,omitzero"`
 	Client   ClientInfo        `json:"client"`
 	Body     BodyInfo          `json:"body,omitzero"`
 	MCP      MCPInfo           `json:"mcp,omitzero"`
@@ -102,10 +103,27 @@ type TLSInfo struct {
 	ALPN        string `json:"alpn,omitempty"` // first ALPN value offered
 	GREASE      bool   `json:"grease,omitempty"`
 	CipherCount int    `json:"cipher_count,omitempty"`
+	// RTTms is how long the client took to answer tempeh's handshake: one
+	// round trip to the far end of the TLS session, which a proxy that only
+	// relays TCP makes longer than tcp.rtt_ms. 0 when unknown.
+	RTTms float64 `json:"rtt_ms,omitempty"`
 	// Source is "edge" when tempeh parsed the ClientHello itself and
 	// "header" when the JA4 came from a trusted proxy (GREASE and the
 	// cipher count are then unknown).
 	Source string `json:"source,omitempty"`
+}
+
+// TCPInfo describes the client's TCP connection, when tempeh accepted it
+// itself on Linux: its SYN and the kernel's round-trip time.
+type TCPInfo struct {
+	Present     bool   `json:"present,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"` // initial TTL, window, options, MSS, window scale
+	// OS is what the SYN looks like: linux, windows, darwin or "".
+	OS    string  `json:"os,omitempty"`
+	TTL   int     `json:"ttl,omitempty"`  // as it arrived
+	Hops  int     `json:"hops,omitempty"` // from the likely initial TTL
+	MSS   int     `json:"mss,omitempty"`
+	RTTms float64 `json:"rtt_ms,omitempty"` // to the TCP peer, from the kernel
 }
 
 // MCPInfo describes a request to a configured MCP endpoint (Streamable
@@ -140,7 +158,15 @@ type SwarmInfo struct {
 	Cookieless  float64 `json:"cookieless,omitempty"`
 	Refererless float64 `json:"refererless,omitempty"`
 	Cleared     float64 `json:"cleared,omitempty"` // carried a challenge clearance
-	Cost1m      int     `json:"cost_1m,omitempty"`
+	// Returning carried a visitor cookie tempeh gave that client; 1 when the
+	// visitor cookie is off.
+	Returning float64 `json:"returning,omitempty"`
+	Cost1m    int     `json:"cost_1m,omitempty"`
+	// Blocked is the share of its requests tempeh blocked or challenged in
+	// the last minute; Penalty the reputation its requests earned, decaying
+	// like a client's.
+	Blocked float64 `json:"blocked,omitempty"`
+	Penalty float64 `json:"penalty,omitempty"`
 }
 
 // BodyInfo describes the request body. Rules see what tempeh read before
@@ -222,17 +248,33 @@ type ClientInfo struct {
 	SignatureAgent string `json:"signature_agent,omitempty"`
 	// OperatorRate1m counts the requests of this verified operator to this
 	// host in the last minute, across all its addresses.
-	OperatorRate1m int    `json:"operator_rate_1m,omitempty"`
-	UATLSMismatch  bool   `json:"ua_tls_mismatch"`
-	HeaderHash     string `json:"header_hash"`
-	Country        string `json:"country,omitempty"` // ISO 3166-1 alpha-2, from geoip
+	OperatorRate1m int  `json:"operator_rate_1m,omitempty"`
+	UATLSMismatch  bool `json:"ua_tls_mismatch"`
+	// UAOSMismatch: the User-Agent names an operating system whose TCP
+	// stack would send another SYN than tcp.os.
+	UAOSMismatch bool `json:"ua_os_mismatch,omitempty"`
+	// RTTGapms is tls.rtt_ms minus tcp.rtt_ms: near 0 when the client's own
+	// TCP stack answers, the leg behind a relay (a residential proxy) when
+	// TCP ends there. 0 when unknown.
+	RTTGapms float64 `json:"rtt_gap_ms,omitempty"`
+	// BrowserGaps lists what the browser the User-Agent names always sends
+	// over HTTPS and the request lacks: sec-fetch, br, client-hints.
+	BrowserGaps []string `json:"browser_gaps,omitempty"`
+	HeaderHash  string   `json:"header_hash"`
+	// Returning: the request carries a visitor cookie tempeh gave this
+	// client (visitor_cookie).
+	Returning bool   `json:"returning,omitempty"`
+	Country   string `json:"country,omitempty"` // ISO 3166-1 alpha-2, from geoip
 
-	Rate1m          int     `json:"rate_1m"`
-	Errors1m        int     `json:"errors_1m"`
-	NotFound1m      int     `json:"not_found_1m"`
-	DistinctPaths1m int     `json:"distinct_paths_1m"`
-	Cost1m          int     `json:"cost_1m,omitempty"`
-	Penalty         float64 `json:"penalty"`
+	Rate1m          int `json:"rate_1m"`
+	Errors1m        int `json:"errors_1m"`
+	NotFound1m      int `json:"not_found_1m"`
+	DistinctPaths1m int `json:"distinct_paths_1m"`
+	Cost1m          int `json:"cost_1m,omitempty"`
+	// EarlyRetries1m counts requests that came while a 429 or 503 had asked
+	// the client to wait (Retry-After).
+	EarlyRetries1m int     `json:"early_retries_1m,omitempty"`
+	Penalty        float64 `json:"penalty"`
 }
 
 // Header returns a request header by lowercase name.
@@ -389,6 +431,16 @@ func (r *Request) activation() map[string]any {
 			"alpn":         r.TLS.ALPN,
 			"grease":       r.TLS.GREASE,
 			"cipher_count": r.TLS.CipherCount,
+			"rtt_ms":       r.TLS.RTTms,
+		},
+		"tcp": map[string]any{
+			"present":     r.TCP.Present,
+			"fingerprint": r.TCP.Fingerprint,
+			"os":          r.TCP.OS,
+			"ttl":         r.TCP.TTL,
+			"hops":        r.TCP.Hops,
+			"mss":         r.TCP.MSS,
+			"rtt_ms":      r.TCP.RTTms,
 		},
 		"client": map[string]any{
 			"ip":                r.ClientIP,
@@ -404,13 +456,18 @@ func (r *Request) activation() map[string]any {
 			"operator_rate_1m":  r.Client.OperatorRate1m,
 			"claims_browser":    r.Client.ClaimsBrowser,
 			"ua_tls_mismatch":   r.Client.UATLSMismatch,
+			"browser_gaps":      append([]string{}, r.Client.BrowserGaps...),
+			"ua_os_mismatch":    r.Client.UAOSMismatch,
+			"rtt_gap_ms":        r.Client.RTTGapms,
 			"header_hash":       r.Client.HeaderHash,
+			"returning":         r.Client.Returning,
 			"country":           r.Client.Country,
 			"rate_1m":           r.Client.Rate1m,
 			"errors_1m":         r.Client.Errors1m,
 			"not_found_1m":      r.Client.NotFound1m,
 			"distinct_paths_1m": r.Client.DistinctPaths1m,
 			"cost_1m":           r.Client.Cost1m,
+			"early_retries_1m":  r.Client.EarlyRetries1m,
 			"penalty":           r.Client.Penalty,
 		},
 		"mcp": map[string]any{
@@ -438,6 +495,9 @@ func (r *Request) activation() map[string]any {
 			"cookieless":  r.Swarm.Cookieless,
 			"refererless": r.Swarm.Refererless,
 			"cleared":     r.Swarm.Cleared,
+			"returning":   r.Swarm.Returning,
+			"blocked":     r.Swarm.Blocked,
+			"penalty":     r.Swarm.Penalty,
 			"cost_1m":     r.Swarm.Cost1m,
 		},
 		"body": map[string]any{

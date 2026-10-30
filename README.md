@@ -43,6 +43,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [MCP servers](#mcp-servers)
 - [Challenges](#challenges)
 - [Pages](#pages)
+- [Client signals](#client-signals)
 - [Swarms](#swarms)
 - [Costs](#costs)
 - [Countries (GeoIP)](#countries-geoip)
@@ -125,9 +126,9 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
-| **Next: identity beyond the address** | Rate and reputation per JA4 and header hash, not only per IP, so rotating through a residential proxy pool or a /48 of IPv6 no longer resets a client. HTTP/2 fingerprints (SETTINGS, priorities) and header-order fingerprints. |
+| **Next: identity beyond the address** | HTTP/2 fingerprints (SETTINGS, priorities) and header-order fingerprints, for clients that copy a browser's TLS handshake but not the rest. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | Shared state for multi-node deployments, a multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
@@ -138,9 +139,9 @@ does their story add up?"** Its design follows from that:
 
 |     |     |
 | --- | --- |
-| **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack. |
+| **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack, the TCP stack (SYN fingerprint) or the headers their browser always sends. Comparing the TCP and TLS round trips gives away proxies that relay TCP. |
 | **Verified bots and AI agents** | Crawler and AI fetcher claims are checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, with reverse DNS, and with Web Bot Auth signatures (ChatGPT agent). Training, search, user fetches and agents are told apart, a borrowed bot name gets a challenge, and crawlers are held to each site's robots.txt. |
-| **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. |
+| **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. Reputation per swarm too, so a scraper that rotates addresses doesn't start clean, and a visitor cookie without an id that tells people who come back from scrapers who never do. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
@@ -431,6 +432,7 @@ proxy_pass http://172.30.0.11:8080;
 proxy_set_header Host $host;
 proxy_set_header X-Forwarded-For $remote_addr;   # the client, as nginx resolved it
 proxy_set_header X-Request-ID $request_id;       # one id from the access log to the backend
+proxy_set_header X-Forwarded-Proto $scheme;      # https: tempeh holds browsers to what they send over it
 proxy_http_version 1.1;
 proxy_set_header Upgrade $http_upgrade;
 proxy_set_header Connection $connection_upgrade;
@@ -493,10 +495,11 @@ docker compose exec tempeh tempeh ctl events -n 20   # your real address should 
 
 ### Things that differ from a direct setup
 
-- **`X-Forwarded-Proto`.** nginx talks plain HTTP to tempeh, and tempeh sets
-  `X-Forwarded-Proto: http`. On 8081, `$scheme` is `http` as well. Set
-  `https` explicitly in the internal block, or apps and SSO proxies (OAuth
-  redirects, `X-Original-URL`) build `http://` links.
+- **`X-Forwarded-Proto`.** nginx talks plain HTTP to tempeh. With
+  `X-Forwarded-Proto $scheme` in the snippet, tempeh knows the client came
+  over HTTPS and passes `https` on. On 8081, `$scheme` is `http`, though.
+  Set `https` explicitly in the internal block, or apps and SSO proxies
+  (OAuth redirects, `X-Original-URL`) build `http://` links.
 - **Client address.**
   - **Public block:** nginx sends `$remote_addr`, which is the address it
     resolved itself, from the TCP peer or a CDN header. tempeh reads
@@ -952,10 +955,11 @@ rules:
 | Variable | Fields |
 |---|---|
 | `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `route`, `cost` (see [Costs](#costs)) |
-| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `ua_tls_mismatch`, `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `penalty` |
-| `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count` |
+| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty` |
+| `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
+| `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](#client-signals)) |
 | `resp` | `status` (response phase only, otherwise 0) |
-| `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared`, `cost_1m` (see [Swarms](#swarms)) |
+| `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared`, `returning`, `blocked`, `penalty`, `cost_1m` (see [Swarms](#swarms)) |
 | `mcp` | `endpoint`, `name`, `kind`, `method`, `methods`, `tools`, `resources`, `prompts`, `batch`, `valid`, `session`, `protocol_version`, `rate_1m` (see [MCP servers](#mcp-servers)) |
 | `body` | `type` (`form`, `multipart`, `json`, `xml`, `text`, `other`; `""` without a body), `length` (-1 without Content-Length), `fields` (form field names, JSON keys or XML elements, the first 32), `field_count`, `files`, `depth`, `part_headers`, `complete`. Rules see the first `limits.buffer_body` bytes (64 KiB); see [Request bodies](#request-bodies) |
 
@@ -1580,6 +1584,69 @@ and tempeh reloads.
 
 ---
 
+## Client signals
+
+Rotating through residential addresses makes every address look new, and
+copying a browser's User-Agent costs a scraper one line. Some things it
+doesn't change as easily: the headers a browser always sends, its own
+operating system's TCP stack, the round trip to where it really is, and
+whether it waits when asked to. tempeh measures them and leaves the
+verdict to rules.
+
+**What a current browser always sends.** Over HTTPS, Chrome, Edge,
+Firefox and Safari send `Sec-Fetch-Site` and `Sec-Fetch-Mode` and accept
+`br`; Chromium browsers also send `Sec-CH-UA`. `client.browser_gaps` lists
+what a request that claims such a browser lacks: `sec-fetch`, `br`,
+`client-hints`.
+- **Older versions are left out:** Chrome below 90, Firefox below 90 and
+  Safari below 17 (an iPhone stuck on iOS 15) never get gaps. Chrome on
+  iOS is Safari underneath and sends no client hints.
+- **Only over HTTPS**, where browsers send them. Behind a reverse proxy
+  that terminates TLS, tempeh knows the scheme from `X-Forwarded-Proto`
+  of a trusted proxy (`proxy_set_header X-Forwarded-Proto $scheme;`).
+- **Default rules:** `browser-headers-missing` scores 20 for one gap,
+  `browser-headers-missing-several` another 20 for two or more. Together
+  with `ua-tls-mismatch` (40), a Python client with a Chrome User-Agent
+  reaches the block threshold.
+
+**Waiting when asked.** A 429 or 503 with `Retry-After`, from the upstream
+or from tempeh, asks the client to wait. `client.early_retries_1m` counts
+its requests in the last minute that came before the wait was over (up to
+an hour). `ignores-retry-after` scores 30 from more than 10, for verified
+crawlers too: some of them ignore 429. People reloading a page now and
+then stay far below that.
+
+**The TCP stack and the round trips** (Linux, tempeh accepting TCP itself
+on its HTTPS listener).
+- **The SYN.** tempeh keeps each client's SYN (`TCP_SAVE_SYN`) and reads
+  its initial TTL, window, TCP options and their order, MSS and window
+  scale: `tcp.fingerprint`, for example `64_64240_2-4-8-1-3_1460_7`.
+  `tcp.os` names the stack it looks like: `linux` (Android and ChromeOS
+  too), `windows` or `darwin` (macOS and iOS), or `""`.
+  `client.ua_os_mismatch` is set when a browser User-Agent names another:
+  a Windows Chrome from a Linux server's stack.
+- **The round trips.** `tcp.rtt_ms` is the kernel's round-trip time to the
+  TCP peer, `tls.rtt_ms` how long the client took to answer tempeh's
+  handshake. For a client's own stack they are about equal. A residential
+  proxy ends TCP on the device it borrows and relays the bytes to the
+  scraper: the kernel measures the short trip to the device, the handshake
+  the long one on to the scraper. `client.rtt_gap_ms` is the difference.
+- **Default rules,** both in shadow mode: `ua-os-mismatch` and
+  `relayed-connection` (a gap over 150 ms, and the TLS round trip more
+  than three times the TCP one) score 20 each. Some mobile carriers relay
+  TCP through their own proxies, and a VPN that ends TCP (rather than
+  tunnelling packets) looks relayed too: watch `tempeh ctl events -action
+  shadow` before you enforce them.
+- **Where there is none:** behind a reverse proxy or a CDN (TCP ends
+  there), behind a load balancer with the PROXY protocol (the SYN is the
+  balancer's), on plain HTTP, and on other systems than Linux. `tcp.present`
+  is false then, and the rules don't fire.
+
+The fingerprint's format is tempeh's own. It records what p0f and JA4T
+look at, without their exact formats.
+
+---
+
 ## Swarms
 
 A scraper behind a residential proxy pool sends a request or two from each
@@ -1605,6 +1672,9 @@ how its requests behave:
 | `cookieless` | share of requests without any cookie | close to 1 | lower once a site sets one |
 | `refererless` | share of requests without a referer | close to 1 | low: people follow links |
 | `cleared` | share of requests with a challenge clearance | 0 | |
+| `returning` | share of requests with the visitor cookie tempeh gave that client (1 with `visitor_cookie` off) | close to 0 | high: people come back |
+| `blocked` | share of requests tempeh blocked or challenged in the last minute | high once rules catch it | low |
+| `penalty` | the reputation its clients earned, all together, decaying like a client's (`state.penalty_half_life`) | grows | 0 |
 
 The default rule `residential-swarm` challenges a swarm of at least 200
 clients in a minute that spreads over the site without cookies or referers
@@ -1618,6 +1688,44 @@ through.
     when: >
       swarm.ips_1m >= 200 && swarm.spread > 0.5 && swarm.cookieless > 0.9
       && swarm.refererless > 0.8 && !client.bot_verified && !mcp.endpoint
+    action: challenge
+    mode: shadow
+```
+
+**Coming back: the visitor cookie.** Scrapers keep no state across
+addresses, people do. tempeh gives every browser that loads a page a
+visitor cookie (`tempeh_visit`) and sees who sends it back:
+`client.returning` for the request, `swarm.returning` for the swarm. A
+scraper that takes every request through another address never shows a
+valid one, even if it keeps a cookie jar.
+- **No id in it:** only when it was issued, sealed with tempeh's key and
+  bound to the client's network (/24, /64), TLS fingerprint, User-Agent
+  and host, like the challenge's clearance. Two people in one network with
+  the same browser get the same binding. The upstream never sees it.
+- **Only page loads** get it (navigations, as for the error pages), and
+  only responses a shared cache can't store (`Cache-Control` without
+  `public` or `s-maxage`): a CDN in front keeps caching your pages.
+- **Not in auth-request mode,** where the proxy answers the client.
+- **The rule `swarm-never-returns`** challenges a swarm of 100 or more
+  clients in a minute that spreads over the site and almost never comes
+  back (`swarm.returning < 0.05`). A client that does come back is left
+  alone (shadow mode until you enforce it).
+
+**A swarm's reputation.** Each new address of a rotating scraper starts
+with a clean reputation; its swarm doesn't. `swarm.blocked` is the share
+of the swarm's requests tempeh blocked or challenged in the last minute,
+`swarm.penalty` what its clients earned, decaying like their own. A swarm
+with a penalty stays in memory while it is idle, so a scraper that pauses
+doesn't come back clean either. The rule `swarm-reputation` challenges
+new members of a swarm that got more than half its requests refused
+(shadow mode until you enforce it). People of that swarm who came back
+before (`client.returning`) are left alone.
+
+```yaml
+  - id: swarm-reputation
+    when: >
+      swarm.blocked > 0.5 && swarm.rate_1m >= 30 && swarm.ips_1m >= 10
+      && !client.returning && !client.bot_verified && !mcp.endpoint
     action: challenge
     mode: shadow
 ```
@@ -1646,17 +1754,22 @@ through.
   unless it forwards the client's (`ja4_header`). Swarms then rest on the
   headers alone and are coarser.
 - **Bounded.** `swarms.max_tracked` (10,000, about 1 KB each) caps the
-  memory. When it is full, idle swarms go first, then the smallest: made-up
-  fingerprints push out each other, not the swarm that matters.
+  memory. When it is full, idle swarms without a penalty go first, then
+  the smallest: made-up fingerprints push out each other, not the swarm
+  that matters.
 - **What it doesn't stop.** A scraper that varies its headers request by
   request splits into many small swarms, and a headless browser that keeps
-  cookies and sends referers looks like people. Swarms raise the bar for the
-  common case: rented addresses and a fixed HTTP stack.
+  cookies, sends referers and stays on one address for a while looks like
+  people. Swarms raise the bar for the common case: rented addresses and a
+  fixed HTTP stack.
 
 ```yaml
 swarms:
   enabled: true
   max_tracked: 10000
+visitor_cookie:
+  enabled: true
+  max_age: 720h             # 30 days
 ```
 
 ---
@@ -2296,6 +2409,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
+| **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, and the visitor cookie that shows who comes back |
 | **`mcp`** | MCP endpoints: auth, origins, clients, methods, tools, message size and rate |
 | **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |

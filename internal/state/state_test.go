@@ -26,7 +26,7 @@ func TestTrackerCounts(t *testing.T) {
 	if s.DistinctPaths1m < 40 || s.DistinctPaths1m > 60 {
 		t.Errorf("distinct paths estimate = %d, want ~50", s.DistinctPaths1m)
 	}
-	tr.ObserveResponse(ip, 404, 40, 0)
+	tr.ObserveResponse(ip, 404, 40, 0, 0)
 	s, _ = tr.Lookup(ip)
 	if s.NotFound1m != 1 || s.Errors1m != 1 || s.Penalty != 40 {
 		t.Errorf("after 404: %+v", s)
@@ -299,5 +299,32 @@ func TestSwarmBans(t *testing.T) {
 		if want := map[string]uint64{all.ID: 1}[ban.ID]; ban.Hits != want {
 			t.Errorf("ban %s: %d hits, want %d (Find counts none)", ban.Value, ban.Hits, want)
 		}
+	}
+}
+
+func TestEarlyRetries(t *testing.T) {
+	tr := NewTracker(1000, time.Minute)
+	now := time.Unix(1_700_000_000, 0)
+	tr.now = func() time.Time { return now }
+	ip := netip.MustParseAddr("192.0.2.1")
+
+	tr.ObserveRequest(ip, "/", 1)
+	tr.ObserveResponse(ip, 429, 0, 0, 30*time.Second)
+	var s Stats
+	for i := 0; i < 5; i++ {
+		now = now.Add(time.Second)
+		s = tr.ObserveRequest(ip, "/", 1)
+	}
+	if s.EarlyRetries1m != 5 {
+		t.Errorf("early retries within the wait = %d, want 5", s.EarlyRetries1m)
+	}
+	now = now.Add(30 * time.Second) // the wait is over
+	if s = tr.ObserveRequest(ip, "/", 1); s.EarlyRetries1m != 5 {
+		t.Errorf("a request after the wait counted: %d", s.EarlyRetries1m)
+	}
+	tr.ObserveResponse(ip, 503, 0, 0, 48*time.Hour) // capped at an hour
+	now = now.Add(MaxRetryAfter + time.Second)
+	if s = tr.ObserveRequest(ip, "/", 1); s.EarlyRetries1m != 0 {
+		t.Errorf("a request after the cap counted: %d", s.EarlyRetries1m)
 	}
 }

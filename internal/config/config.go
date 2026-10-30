@@ -281,6 +281,16 @@ type Config struct {
 		MaxTracked int  `yaml:"max_tracked"` // about 1 KB each
 	} `yaml:"swarms"`
 
+	// VisitorCookie is a cookie tempeh gives browsers that load a page, to
+	// see who comes back: client.returning and swarm.returning (README
+	// "Swarms"). It holds no id, only when it was issued, sealed and bound
+	// to the client's network, TLS fingerprint, User-Agent and host, and
+	// the upstream never sees it. Applied on reload.
+	VisitorCookie struct {
+		Enabled bool          `yaml:"enabled"`
+		MaxAge  time.Duration `yaml:"max_age"`
+	} `yaml:"visitor_cookie"`
+
 	// Costs estimates what each request costs the upstream, in typical
 	// requests of its host (README "Costs"), and sets req.cost,
 	// client.cost_1m and swarm.cost_1m: a fixed cost for the routes listed,
@@ -396,6 +406,8 @@ func Default() *Config {
 	c.Robots.TTL = 10 * time.Minute
 	c.Robots.MaxHosts = 1000
 	c.Swarms.Enabled = true
+	c.VisitorCookie.Enabled = true
+	c.VisitorCookie.MaxAge = 30 * 24 * time.Hour
 	c.Swarms.MaxTracked = 10_000
 	c.Costs.Default = 1
 	c.Costs.Learn = true
@@ -534,6 +546,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Robots.TTL < time.Minute || c.Robots.MaxHosts < 1 {
 		return nil, errors.New("robots.ttl must be at least 1m and robots.max_hosts at least 1")
+	}
+	if a := c.VisitorCookie.MaxAge; a < time.Hour || a > 400*24*time.Hour {
+		return nil, errors.New("visitor_cookie.max_age must be 1h to 9600h (400 days)")
 	}
 	if c.Swarms.MaxTracked < 100 {
 		return nil, errors.New("swarms.max_tracked must be at least 100")

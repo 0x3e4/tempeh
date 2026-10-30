@@ -136,7 +136,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		s.Costs = cost.NewLearner(1000, cfg.Costs.MaxRoutes)
 	}
 	if cfg.Swarms.Enabled {
-		s.Swarms = swarm.NewTracker(cfg.Swarms.MaxTracked)
+		s.Swarms = swarm.NewTracker(cfg.Swarms.MaxTracked, cfg.State.PenaltyHalfLife)
 	}
 	s.SetLimits(cfg)
 	if cfg.Listen.HTTPS != "" {
@@ -174,6 +174,9 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			}
 			pr.SetXForwarded()
 			h := pr.Out.Header
+			if rc.req.Scheme == "https" { // a trusted proxy in front terminated TLS
+				h.Set("X-Forwarded-Proto", "https")
+			}
 			h.Set("X-Real-IP", rc.req.ClientIP)
 			h.Set("X-Tempeh-Request-Id", rc.req.ID)
 			h.Set("X-Tempeh-Score", strconv.Itoa(rc.decision.Score))
@@ -262,9 +265,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.mcpBuffered.Add(-rc.mcpReserved) }() // the message is held until the request is done
 	req := s.buildRequest(r, peer, rc.trustedPeer)
 	rc.req = req
-	if auth && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		req.Scheme = "https"
-	}
 	client, _ := netip.ParseAddr(req.ClientIP)
 	limited := !s.inflight.acquire(client)
 	if !limited {
@@ -275,7 +275,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	st := s.Tracker.ObserveRequest(client, req.Path, req.Cost)
 	req.Client.Rate1m, req.Client.Errors1m, req.Client.NotFound1m = st.Rate1m, st.Errors1m, st.NotFound1m
 	req.Client.DistinctPaths1m, req.Client.Cost1m, req.Client.Penalty = st.DistinctPaths1m, st.Cost1m, st.Penalty
+	req.Client.EarlyRetries1m = st.EarlyRetries1m
 	classify.Apply(req, s.verifier)
+	req.Client.Returning = s.returning(r, req, time.Now())
 	if c := &req.Client; c.BotVerified && c.Operator != "" {
 		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
 	}
@@ -396,7 +398,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if proxied {
 		extra = s.spend(req, rc)
 	}
-	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty, extra)
+	if s.Swarms != nil && req.Swarm.ID != "" {
+		// The swarm remembers what its clients earned: the next address it
+		// takes starts clean, the swarm does not. The concurrency cap is
+		// usually a busy NAT and counts for nothing.
+		refused := !limited && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
+		s.Swarms.Judge(stats.Host(req.Host), req.Swarm.ID, refused, penalty)
+	}
+	wait := retryAfter(req.Status, rec.Header().Get("Retry-After"), time.Now())
+	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty, extra, wait)
 	s.escalate(client, rc.trustedPeer, reputation, req, d)
 
 	if rc.body != nil {
@@ -550,7 +560,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		}
 	}
 	if c := r.Header.Values("Cookie"); len(c) > 0 {
-		if c = withoutClearance(c); len(c) > 0 {
+		if c = withoutOwnCookies(c); len(c) > 0 {
 			r.Header["Cookie"] = c
 		} else {
 			r.Header.Del("Cookie")
@@ -635,7 +645,9 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 		Scheme:  "http",
 		Headers: make(map[string]string, len(r.Header)+1),
 	}
-	if r.TLS != nil {
+	// The scheme the client used: a trusted proxy that terminated TLS says
+	// so in X-Forwarded-Proto (auth requests always do).
+	if r.TLS != nil || trustedPeer && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		req.Scheme = "https"
 	}
 	if strings.HasPrefix(r.RequestURI, "/") {
@@ -687,7 +699,20 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 			req.TLS = engine.TLSInfo{Source: "header", Present: true, JA4: ja4, ALPN: alpnFromJA4(ja4)}
 		}
 	}
+	if cc := connFrom(r.Context()); cc != nil {
+		if syn := cc.syn; syn != nil {
+			req.TCP = engine.TCPInfo{Present: true, Fingerprint: syn.Fingerprint(), OS: syn.OS(), TTL: syn.TTL,
+				Hops: syn.InitialTTL - syn.TTL, MSS: max(syn.MSS, 0)}
+		}
+		tcpRTT, tlsRTT := cc.rtts()
+		req.TCP.RTTms, req.TLS.RTTms = millis(tcpRTT), millis(tlsRTT)
+	}
 	return req
+}
+
+// millis is a duration in milliseconds, to the microsecond.
+func millis(d time.Duration) float64 {
+	return float64(d.Microseconds()) / 1000
 }
 
 // noteUntrustedForwarding logs (once per peer, for a bounded number of

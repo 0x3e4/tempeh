@@ -370,19 +370,19 @@ func (s *Server) https(r *http.Request, rc *reqCtx) bool {
 	return r.TLS != nil || rc.trustedPeer && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-// withoutClearance removes the clearance cookie from Cookie header lines,
-// so the upstream never sees it.
-func withoutClearance(lines []string) []string {
+// withoutOwnCookies removes tempeh's cookies (the clearance, the visitor
+// cookie) from Cookie header lines, so the upstream never sees them.
+func withoutOwnCookies(lines []string) []string {
 	var out []string
 	for _, line := range lines {
-		if !strings.Contains(line, clearanceCookie) {
+		if !strings.Contains(line, "tempeh_") {
 			out = append(out, line)
 			continue
 		}
 		var keep []string
 		for _, c := range strings.Split(line, ";") {
 			name, _, _ := strings.Cut(strings.TrimSpace(c), "=")
-			if name != clearanceCookie {
+			if name != clearanceCookie && name != visitorCookie {
 				keep = append(keep, strings.TrimSpace(c))
 			}
 		}

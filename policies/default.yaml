@@ -119,6 +119,45 @@ rules:
     when: client.claims_browser && !("accept-language" in req.headers) && !mcp.endpoint
     score: 20
 
+  - id: browser-headers-missing
+    title: Claims a current browser but lacks headers it always sends
+    # Over HTTPS, Chrome, Edge, Firefox and Safari send Sec-Fetch-Site and
+    # Sec-Fetch-Mode and accept br; Chromium also sends Sec-CH-UA. HTTP
+    # libraries that copy a browser's User-Agent rarely copy those.
+    # client.browser_gaps lists what is missing (sec-fetch, br,
+    # client-hints); older browser versions are left out. Behind a proxy,
+    # tempeh needs X-Forwarded-Proto from it to know the scheme.
+    when: client.browser_gaps.size() > 0 && !mcp.endpoint
+    score: 20
+
+  - id: browser-headers-missing-several
+    title: Lacks several headers a current browser always sends
+    when: client.browser_gaps.size() >= 2 && !mcp.endpoint
+    score: 20
+
+  - id: ua-os-mismatch
+    title: User-Agent names another operating system than its TCP stack
+    # tempeh reads each client's SYN (Linux, tempeh accepting TCP itself):
+    # Windows, Linux and Apple stacks send their TCP options in their own
+    # order and start from their own TTL. A Windows Chrome User-Agent from a
+    # Linux server's stack is a script. Some mobile carriers relay TCP
+    # through their own proxies, so watch first.
+    when: client.ua_os_mismatch && !mcp.endpoint
+    score: 20
+    mode: shadow
+
+  - id: relayed-connection
+    title: TCP ends close by, TLS far away (a proxy that relays TCP)
+    # A residential proxy ends TCP on the device it borrows, while TLS runs
+    # through to the scraper: the kernel measures the short round trip to
+    # the device, the handshake the long one to the scraper. A client's own
+    # stack shows both about equal.
+    when: >
+      client.rtt_gap_ms > 150.0 && tls.rtt_ms > 3.0 * tcp.rtt_ms
+      && !client.bot_verified && !mcp.endpoint
+    score: 20
+    mode: shadow
+
   # --- behaviour -------------------------------------------------------------
   - id: high-request-rate
     title: More than 300 requests per minute
@@ -146,6 +185,35 @@ rules:
     action: challenge
     mode: shadow
 
+  - id: swarm-never-returns
+    title: Many addresses that look alike, crawling, and none of them comes back
+    # tempeh gives browsers that load a page a visitor cookie, bound to their
+    # network and browser (visitor_cookie). People send it with their next
+    # requests; a scraper that takes each request through another address,
+    # or keeps no cookies, never shows a valid one, even if it sends cookies.
+    # A client that does return is left alone, whatever its swarm does. With
+    # visitor_cookie off, swarm.returning is 1 and this never fires.
+    when: >
+      swarm.ips_1m >= 100 && swarm.spread > 0.5 && swarm.returning < 0.05
+      && !client.returning && !client.bot_verified && !mcp.endpoint
+    action: challenge
+    mode: shadow
+
+  - id: swarm-reputation
+    title: Most of this swarm's requests get refused, and this client is new
+    # Reputation per fingerprint: a scraper rotating through a pool of
+    # addresses starts each one clean, but its swarm (the same handshake,
+    # headers and browser on this host) remembers: swarm.blocked is the
+    # share of its requests tempeh blocked or challenged in the last
+    # minute, swarm.penalty what its clients earned, decaying like their
+    # own penalty. New addresses must show they run a browser; people of
+    # the swarm who came back before (client.returning) are left alone.
+    when: >
+      swarm.blocked > 0.5 && swarm.rate_1m >= 30 && swarm.ips_1m >= 10
+      && !client.returning && !client.bot_verified && !mcp.endpoint
+    action: challenge
+    mode: shadow
+
   - id: expensive-client
     title: A client costs the upstream more than 600 typical requests a minute
     # Cost 1 is a typical request of the host; costs.routes and the learned
@@ -167,6 +235,15 @@ rules:
       && !client.bot_verified && !mcp.endpoint
     action: challenge
     mode: shadow
+
+  - id: ignores-retry-after
+    title: Keeps coming back while a 429 or 503 asked it to wait
+    # Retry-After on a 429 or 503 (from the upstream, or tempeh's own) says
+    # how long to wait. Crawlers that hammer on regardless count here,
+    # verified ones too; a person reloading a page now and then stays far
+    # below ten a minute.
+    when: client.early_retries_1m > 10 && !mcp.endpoint
+    score: 30
 
   - id: content-discovery
     title: Many distinct paths and many 404s (directory brute-forcing)

@@ -410,7 +410,7 @@ func TestUnblockForgives(t *testing.T) {
 	e := setup(t)
 	ip := netip.MustParseAddr("203.0.113.66")
 	e.a.Edge.Tracker.ObserveRequest(ip, "/", 1)
-	e.a.Edge.Tracker.ObserveResponse(ip, 403, 500, 0)
+	e.a.Edge.Tracker.ObserveResponse(ip, 403, 500, 0, 0)
 	e.a.Edge.Blocklist.Add(state.KernelPrefix(ip), time.Minute, "test")
 	if code := e.call("DELETE", "/v1/blocklist?prefix=203.0.113.66/32", "admin", nil, nil); code != 204 {
 		t.Fatalf("unblock: %d", code)

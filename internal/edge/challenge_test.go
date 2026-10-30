@@ -209,9 +209,9 @@ func TestChallengeHead(t *testing.T) {
 	}
 }
 
-func TestWithoutClearance(t *testing.T) {
-	got := withoutClearance([]string{"a=1; tempeh_clearance=x; b=2", "tempeh_clearance=y", "c=3"})
-	if strings.Join(got, "|") != "a=1; b=2|c=3" {
+func TestWithoutOwnCookies(t *testing.T) {
+	got := withoutOwnCookies([]string{"a=1; tempeh_clearance=x; b=2", "tempeh_clearance=y; tempeh_visit=z", "c=3", "tempeh_other=4"})
+	if strings.Join(got, "|") != "a=1; b=2|c=3|tempeh_other=4" {
 		t.Fatalf("got %q", got)
 	}
 }

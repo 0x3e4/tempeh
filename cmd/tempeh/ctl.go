@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -392,7 +393,7 @@ func (c *ctl) swarms(args []string) error {
 		fmt.Printf("last minute on %s, %d tracked\n", node, rep.Tracked)
 		pct := func(x float64) string { return fmt.Sprintf("%.0f%%", x*100) }
 		w := table()
-		fmt.Fprintln(w, "SWARM\tHOST\tCLIENTS\tREQ/MIN\tPER CLIENT\tSPREAD\tNO COOKIE\tNO REFERER\tCLEARED\tCOST\tBAN\tFAMILY")
+		fmt.Fprintln(w, "SWARM\tHOST\tCLIENTS\tREQ/MIN\tPER CLIENT\tSPREAD\tNO COOKIE\tRETURNING\tNO REFERER\tCLEARED\tREFUSED\tPENALTY\tCOST\tBAN\tFAMILY")
 		for _, s := range rep.Swarms {
 			if s.IPs1m < 2 && !*all {
 				continue
@@ -401,8 +402,9 @@ func (c *ctl) swarms(args []string) error {
 			if s.Ban != "" {
 				ban = s.Ban
 			}
-			fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%.1f\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n", s.ID, clean(s.Host), s.IPs1m, s.Rate1m, s.PerIP,
-				pct(s.Spread), pct(s.Cookieless), pct(s.Refererless), pct(s.Cleared), s.Cost1m, ban, clean(s.Family))
+			fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%.1f\t%s\t%s\t%s\t%s\t%s\t%s\t%.0f\t%d\t%s\t%s\n", s.ID, clean(s.Host), s.IPs1m, s.Rate1m, s.PerIP,
+				pct(s.Spread), pct(s.Cookieless), pct(s.Returning), pct(s.Refererless), pct(s.Cleared), pct(s.Blocked), s.Penalty,
+				s.Cost1m, ban, clean(s.Family))
 		}
 		w.Flush()
 		fmt.Println("\ntempeh ctl ban <swarm>@<host> -ttl 1h bans one on its host; without @<host>, on every host.")
@@ -468,7 +470,34 @@ func explain(w io.Writer, e *events.Event) {
 		fmt.Fprintln(w)
 	}
 	if r.TLS.Present {
-		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s\n", clean(r.TLS.JA4), clean(r.TLS.ALPN), r.TLS.GREASE, clean(r.TLS.SNI))
+		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s", clean(r.TLS.JA4), clean(r.TLS.ALPN), r.TLS.GREASE, clean(r.TLS.SNI))
+		if r.TLS.RTTms > 0 {
+			fmt.Fprintf(w, " rtt=%.1fms", r.TLS.RTTms)
+		}
+		fmt.Fprintln(w)
+	}
+	if t := &r.TCP; t.Present {
+		fmt.Fprintf(w, "  tcp: %s os=%s ttl=%d hops=%d rtt=%.1fms", clean(t.Fingerprint), cmp.Or(t.OS, "unknown"), t.TTL, t.Hops, t.RTTms)
+		if c := &r.Client; c.RTTGapms > 0 {
+			fmt.Fprintf(w, " gap=%.1fms", c.RTTGapms)
+		}
+		fmt.Fprintln(w)
+	}
+	if c := &r.Client; len(c.BrowserGaps) > 0 || c.UAOSMismatch || c.EarlyRetries1m > 0 || c.Returning {
+		var notes []string
+		if len(c.BrowserGaps) > 0 {
+			notes = append(notes, "lacks what its browser sends: "+strings.Join(c.BrowserGaps, ", "))
+		}
+		if c.UAOSMismatch {
+			notes = append(notes, "user-agent names another OS than its TCP stack")
+		}
+		if c.EarlyRetries1m > 0 {
+			notes = append(notes, fmt.Sprintf("%d requests in the last minute before Retry-After had passed", c.EarlyRetries1m))
+		}
+		if c.Returning {
+			notes = append(notes, "came back with its visitor cookie")
+		}
+		fmt.Fprintf(w, "  signals: %s\n", clean(strings.Join(notes, "; ")))
 	}
 	if b := r.Body.Summary(); b != "" {
 		fmt.Fprintf(w, "  body: %s\n", clean(b))
@@ -490,8 +519,8 @@ func explain(w io.Writer, e *events.Event) {
 		fmt.Fprintln(w)
 	}
 	if sw := &r.Swarm; sw.ID != "" {
-		fmt.Fprintf(w, "  swarm %s: %d requests from %d clients in the last minute, spread %.2f, %.0f%% without cookie, %.0f%% without referer, cost %d\n",
-			sw.ID, sw.Rate1m, sw.IPs1m, sw.Spread, sw.Cookieless*100, sw.Refererless*100, sw.Cost1m)
+		fmt.Fprintf(w, "  swarm %s: %d requests from %d clients in the last minute, spread %.2f, %.0f%% without cookie, %.0f%% returning, %.0f%% without referer, %.0f%% refused, penalty %.0f, cost %d\n",
+			sw.ID, sw.Rate1m, sw.IPs1m, sw.Spread, sw.Cookieless*100, sw.Returning*100, sw.Refererless*100, sw.Blocked*100, sw.Penalty, sw.Cost1m)
 	}
 	if r.Cost > 0 {
 		fmt.Fprintf(w, "  cost: %d expected", r.Cost)

@@ -48,7 +48,9 @@ type Sample struct {
 	Cookie  bool   // sent a Cookie header
 	Referer bool   // sent a Referer header
 	Cleared bool   // carried a valid challenge clearance
-	Cost    int    // what it is expected to cost the upstream (package cost)
+	// Returning carried a visitor cookie tempeh gave that client.
+	Returning bool
+	Cost      int // what it is expected to cost the upstream (package cost)
 
 	// Shown to people, from the request that created the entry.
 	Family, JA4, UA string
@@ -63,7 +65,14 @@ type Stats struct {
 	Cookieless  float64 `json:"cookieless"`
 	Refererless float64 `json:"refererless"`
 	Cleared     float64 `json:"cleared"`
+	Returning   float64 `json:"returning"`
 	Cost1m      int     `json:"cost_1m"`
+	// Blocked is the share of requests tempeh blocked or challenged.
+	Blocked float64 `json:"blocked"`
+	// Penalty is the reputation the swarm's requests earned, all clients
+	// together, decaying like a client's: the memory of a swarm that
+	// rotates addresses, which each start clean.
+	Penalty float64 `json:"penalty"`
 }
 
 // PerIP is the average number of requests per client.
@@ -102,13 +111,15 @@ const numShards = 16
 type key struct{ host, id string }
 
 type bucket struct {
-	requests, cookies, referers, cleared, cost uint32
-	ips, uris                                  hll
+	requests, cookies, referers, cleared, returning, blocked, cost uint32
+	ips, uris                                                      hll
 }
 
 type entry struct {
 	minute    int64 // unix minute of cur
 	cur, prev bucket
+	penalty   float64
+	penaltyAt int64 // unix nanos of the last penalty
 	family    string
 	ja4, ua   string
 }
@@ -122,13 +133,15 @@ type shard struct {
 type Tracker struct {
 	shards      [numShards]shard
 	maxPerShard int
+	halfLife    time.Duration
 	seed        maphash.Seed
 	now         func() time.Time
 }
 
-// NewTracker tracks up to limit swarms. Each takes about 1 KB.
-func NewTracker(limit int) *Tracker {
-	t := &Tracker{maxPerShard: max(limit/numShards, 1), seed: maphash.MakeSeed(), now: time.Now}
+// NewTracker tracks up to limit swarms. Each takes about 1 KB. Penalties
+// halve every halfLife.
+func NewTracker(limit int, halfLife time.Duration) *Tracker {
+	t := &Tracker{maxPerShard: max(limit/numShards, 1), halfLife: halfLife, seed: maphash.MakeSeed(), now: time.Now}
 	for i := range t.shards {
 		t.shards[i].m = map[key]*entry{}
 	}
@@ -146,7 +159,7 @@ func (t *Tracker) Observe(host, id string, s Sample) Stats {
 	defer sh.mu.Unlock()
 	e := sh.m[k]
 	if e == nil {
-		t.evict(sh, minute)
+		t.evict(sh, now)
 		ua := s.UA
 		if len(ua) > 200 {
 			ua = ua[:200]
@@ -166,6 +179,9 @@ func (t *Tracker) Observe(host, id string, s Sample) Stats {
 	if s.Cleared {
 		b.cleared++
 	}
+	if s.Returning {
+		b.returning++
+	}
 	b.cost += uint32(max(s.Cost, 0))
 	a := s.Client.Unmap()
 	if a.Is6() {
@@ -175,7 +191,43 @@ func (t *Tracker) Observe(host, id string, s Sample) Stats {
 	ab := a.As16()
 	b.ips.add(maphash.Bytes(t.seed, ab[:]))
 	b.uris.add(maphash.String(t.seed, s.URI))
-	return e.stats(now)
+	return e.stats(now, t.halfLife)
+}
+
+// Judge records what became of a request of swarm id on host: whether
+// tempeh blocked or challenged it, and the penalty its client earned.
+func (t *Tracker) Judge(host, id string, refused bool, penalty float64) {
+	if !refused && penalty <= 0 {
+		return
+	}
+	now := t.now()
+	sh := &t.shards[maphash.String(t.seed, id)%numShards]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	e := sh.m[key{host, id}]
+	if e == nil {
+		return
+	}
+	rotate(e, now.Unix()/60)
+	if refused {
+		e.cur.blocked++
+	}
+	if penalty > 0 {
+		e.penalty = decayed(e.penalty, e.penaltyAt, now, t.halfLife) + penalty
+		e.penaltyAt = now.UnixNano()
+	}
+}
+
+// decayed is a penalty from at, halved every halfLife since.
+func decayed(p float64, at int64, now time.Time, halfLife time.Duration) float64 {
+	if p == 0 || halfLife <= 0 {
+		return p
+	}
+	p *= math.Exp2(-float64(now.UnixNano()-at) / float64(halfLife))
+	if p < 0.5 {
+		return 0
+	}
+	return p
 }
 
 // AddCost adds what a request of swarm id on host cost beyond what was
@@ -194,15 +246,17 @@ func (t *Tracker) AddCost(host, id string, n int) {
 	}
 }
 
-// evict makes room for a new entry: idle swarms go first, otherwise the
-// smallest of a few, so whoever floods the table with made-up fingerprints
-// pushes out other small ones and not the swarm that matters.
-func (t *Tracker) evict(sh *shard, minute int64) {
+// evict makes room for a new entry: idle swarms go first, unless they
+// still carry a penalty, otherwise the smallest of a few, so whoever
+// floods the table with made-up fingerprints pushes out other small ones
+// and not the swarm that matters.
+func (t *Tracker) evict(sh *shard, now time.Time) {
 	if len(sh.m) < t.maxPerShard {
 		return
 	}
+	minute := now.Unix() / 60
 	for k, e := range sh.m {
-		if e.minute < minute-1 {
+		if e.minute < minute-1 && decayed(e.penalty, e.penaltyAt, now, t.halfLife) == 0 {
 			delete(sh.m, k)
 		}
 	}
@@ -235,7 +289,7 @@ func rotate(e *entry, minute int64) {
 // stats weighs the previous minute by how much of it is still inside the
 // window, like state.Rates. Distinct counts take from the previous minute
 // only what the current one hasn't seen.
-func (e *entry) stats(now time.Time) Stats {
+func (e *entry) stats(now time.Time, halfLife time.Duration) Stats {
 	w := 1 - float64(now.Unix()%60)/60
 	sum := func(cur, prev uint32) float64 { return float64(cur) + float64(prev)*w }
 	distinct := func(cur, prev *hll) int {
@@ -261,7 +315,10 @@ func (e *entry) stats(now time.Time) Stats {
 		Cookieless:  1 - share(sum(e.cur.cookies, e.prev.cookies)),
 		Refererless: 1 - share(sum(e.cur.referers, e.prev.referers)),
 		Cleared:     share(sum(e.cur.cleared, e.prev.cleared)),
+		Returning:   share(sum(e.cur.returning, e.prev.returning)),
 		Cost1m:      int(math.Round(sum(e.cur.cost, e.prev.cost))),
+		Blocked:     share(sum(e.cur.blocked, e.prev.blocked)),
+		Penalty:     math.Round(decayed(e.penalty, e.penaltyAt, now, halfLife)),
 	}
 }
 
@@ -275,12 +332,12 @@ func (t *Tracker) Top(host string, n int) []Summary {
 		sh := &t.shards[i]
 		sh.mu.Lock()
 		for k, e := range sh.m {
-			if host != "" && k.host != host || e.minute < minute-1 {
+			if host != "" && k.host != host || e.minute < minute-1 && decayed(e.penalty, e.penaltyAt, now, t.halfLife) == 0 {
 				continue
 			}
 			rotate(e, minute)
-			st := e.stats(now)
-			if st.Rate1m == 0 {
+			st := e.stats(now, t.halfLife)
+			if st.Rate1m == 0 && st.Penalty == 0 {
 				continue
 			}
 			out = append(out, Summary{Host: k.host, ID: k.id, Family: e.family, JA4: e.ja4, UA: e.ua,

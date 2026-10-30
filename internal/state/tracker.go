@@ -23,6 +23,7 @@ type counts struct {
 	errors   uint32
 	notFound uint32
 	cost     uint32 // what the requests cost the upstream (package cost)
+	early    uint32 // requests before a Retry-After had passed
 	paths    [4]uint64
 }
 
@@ -32,6 +33,7 @@ type client struct {
 	penalty   float64
 	penaltyAt int64 // unix nanos of last penalty update
 	lastSeen  int64
+	retryAt   int64 // unix nanos a 429 or 503 asked the client to wait until
 }
 
 type shard struct {
@@ -55,6 +57,7 @@ type Stats struct {
 	NotFound1m      int
 	DistinctPaths1m int
 	Cost1m          int
+	EarlyRetries1m  int
 	Penalty         float64
 }
 
@@ -117,6 +120,9 @@ func (t *Tracker) ObserveRequest(addr netip.Addr, path string, cost int) Stats {
 	rotate(&c, now.Unix()/60)
 	c.cur.requests++
 	c.cur.cost += uint32(max(cost, 0))
+	if now.UnixNano() < c.retryAt {
+		c.cur.early++
+	}
 	h := maphash.String(t.seed, path) & 0xff
 	c.cur.paths[h>>6] |= 1 << (h & 63)
 	c.lastSeen = now.UnixNano()
@@ -124,10 +130,15 @@ func (t *Tracker) ObserveRequest(addr netip.Addr, path string, cost int) Stats {
 	return t.stats(&c, now)
 }
 
+// MaxRetryAfter caps how long a Retry-After keeps counting early requests.
+const MaxRetryAfter = time.Hour
+
 // ObserveResponse records the response status, adds penalty points to the
 // client's reputation, and adds extraCost when the request cost more than
-// expected. It returns the client's penalty afterwards.
-func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64, extraCost int) float64 {
+// expected. retryAfter is how long a 429 or 503 asked the client to wait
+// (0: it didn't); requests before then count as early retries. It returns
+// the client's penalty afterwards.
+func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64, extraCost int, retryAfter time.Duration) float64 {
 	k := Key(addr)
 	now := t.now()
 	s := t.shard(k)
@@ -146,6 +157,9 @@ func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64, 
 		c.cur.notFound++
 	}
 	c.cur.cost += uint32(max(extraCost, 0))
+	if retryAfter > 0 {
+		c.retryAt = now.Add(min(retryAfter, MaxRetryAfter)).UnixNano()
+	}
 	if penalty > 0 {
 		c.penalty = t.decayed(&c, now) + penalty
 		c.penaltyAt = now.UnixNano()
@@ -221,6 +235,7 @@ func (t *Tracker) stats(c *client, now time.Time) Stats {
 		NotFound1m:      est(c.cur.notFound, c.prev.notFound),
 		DistinctPaths1m: linearCount(union),
 		Cost1m:          est(c.cur.cost, c.prev.cost),
+		EarlyRetries1m:  est(c.cur.early, c.prev.early),
 		Penalty:         math.Round(t.decayed(c, now)*10) / 10,
 	}
 }

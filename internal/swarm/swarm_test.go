@@ -38,7 +38,7 @@ func TestHLL(t *testing.T) {
 // A residential swarm and a crowd from the same browser: the shares tell
 // them apart, the size doesn't.
 func TestSwarmAndCrowd(t *testing.T) {
-	tr := NewTracker(1000)
+	tr := NewTracker(1000, 10*time.Minute)
 	now := time.Unix(1_800_000_000, 0) // on a minute
 	tr.now = func() time.Time { return now }
 
@@ -78,7 +78,7 @@ func TestSwarmAndCrowd(t *testing.T) {
 // The previous minute counts by how much of it is still in the window, and
 // distinct clients it shares with the current minute count once.
 func TestWindow(t *testing.T) {
-	tr := NewTracker(1000)
+	tr := NewTracker(1000, 10*time.Minute)
 	now := time.Unix(1_800_000_000, 0)
 	tr.now = func() time.Time { return now }
 	for i := range 100 {
@@ -103,7 +103,7 @@ func TestWindow(t *testing.T) {
 
 // Made-up fingerprints evict each other, not the big swarm.
 func TestEviction(t *testing.T) {
-	tr := NewTracker(160) // 10 per shard
+	tr := NewTracker(160, 10*time.Minute) // 10 per shard
 	for i := range 500 {
 		tr.Observe("h", "big", Sample{Client: addr(i), URI: "/"})
 	}
@@ -140,5 +140,37 @@ func TestID(t *testing.T) {
 	}
 	if len(ID(a)) != 12 {
 		t.Error(ID(a))
+	}
+}
+
+// A swarm remembers what its clients earned: the share it got refused in
+// the last minute, and a penalty that decays and keeps it in the table
+// while it is idle.
+func TestReputation(t *testing.T) {
+	tr := NewTracker(160, 10*time.Minute) // 10 per shard
+	now := time.Unix(1_800_000_000, 0)
+	tr.now = func() time.Time { return now }
+	for i := range 10 {
+		tr.Observe("h", "bad", Sample{Client: addr(i), URI: "/"})
+		tr.Judge("h", "bad", i < 8, 25)
+	}
+	tr.Judge("h", "unknown", true, 25) // never observed: nothing to attach to
+	st := tr.Observe("h", "bad", Sample{Client: addr(99), URI: "/"})
+	if st.Blocked < 0.7 || st.Blocked > 0.75 || st.Penalty != 250 {
+		t.Fatalf("after 8 of 10 refused: %+v", st)
+	}
+
+	now = now.Add(10 * time.Minute) // one half-life, idle
+	for i := range 2000 {           // made-up fingerprints try to push it out
+		tr.Observe("h", fmt.Sprintf("fake%d", i), Sample{Client: addr(i), URI: "/"})
+	}
+	var kept *Summary
+	for _, s := range tr.Top("h", 500) {
+		if s.ID == "bad" {
+			kept = &s
+		}
+	}
+	if kept == nil || kept.Penalty != 125 || kept.Blocked != 0 {
+		t.Fatalf("idle swarm with a penalty: %+v", kept)
 	}
 }

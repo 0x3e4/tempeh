@@ -26,6 +26,7 @@ type hotLimits struct {
 	mcp            []mcp.Endpoint
 	costs          *cost.Table
 	pages          *page.Theme
+	visitor        time.Duration // the visitor cookie's lifetime; 0: off
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -47,7 +48,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
-		costs: costs, pages: pages})
+		costs: costs, pages: pages, visitor: visitorAge(cfg)})
 }
 
 // readBody reads the first limits.buffer_body bytes of the body before the
@@ -182,6 +183,9 @@ func (s *Server) checkResponse(resp *http.Response) error {
 				return errWithheld
 			}
 		}
+	}
+	if rc != nil && lim.visitor > 0 && !rc.req.Client.Returning && wantsPage(resp.Request) && !sharedCacheable(resp.Header) {
+		setVisitor(resp.Header, s.visitorToken(rc.req, time.Now()), rc.req.Scheme == "https", lim.visitor)
 	}
 	if rc != nil && resp.StatusCode >= 400 && wantsPage(resp.Request) {
 		if th := lim.pages.For(rc.req.Host); th.Replaces(resp.StatusCode) {

@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"sort"
 	"strings"
 
@@ -211,6 +212,103 @@ func Apply(r *engine.Request, v Verifier) {
 	// around the consistency checks.
 	c.ClaimsBrowser = fam != "" && !c.BotVerified
 	c.UATLSMismatch = mismatch(r, fam)
+	c.BrowserGaps = gaps(r, fam, l)
+	c.UAOSMismatch = c.ClaimsBrowser && r.TCP.OS != "" && uaOS(l) != "" && uaOS(l) != r.TCP.OS
+	if r.TCP.Present && r.TLS.RTTms > 0 { // a round trip on a LAN can be well below a millisecond
+		c.RTTGapms = max(math.Round((r.TLS.RTTms-r.TCP.RTTms)*10)/10, 0)
+	}
+}
+
+// uaOS is the TCP stack family of the operating system a lowercased
+// User-Agent names, as fingerprint.SYN.OS reports them: Android and
+// ChromeOS are linux, macOS and iOS darwin.
+func uaOS(lua string) string {
+	switch {
+	case strings.Contains(lua, "windows nt"):
+		return "windows"
+	case strings.Contains(lua, "iphone") || strings.Contains(lua, "ipad") || strings.Contains(lua, "ipod") ||
+		strings.Contains(lua, "macintosh") || strings.Contains(lua, "mac os x"):
+		return "darwin"
+	case strings.Contains(lua, "android") || strings.Contains(lua, " cros ") || strings.Contains(lua, "linux"):
+		return "linux"
+	}
+	return ""
+}
+
+// Gaps a request can show (ClientInfo.BrowserGaps).
+const (
+	GapSecFetch    = "sec-fetch"    // no Sec-Fetch-Site and Sec-Fetch-Mode
+	GapBrotli      = "br"           // Accept-Encoding without br
+	GapClientHints = "client-hints" // a Chromium browser without Sec-CH-UA
+)
+
+// gaps lists what every current version of the browser a User-Agent names
+// sends over HTTPS and this request lacks. HTTP clients that copy a
+// browser's User-Agent rarely copy these too. Versions older than the ones
+// that send them (an iPhone stuck on iOS 15, say) are left alone, and so is
+// plain HTTP, where browsers send none of them.
+func gaps(r *engine.Request, fam, lua string) []string {
+	if !r.Client.ClaimsBrowser || r.Scheme != "https" {
+		return nil
+	}
+	chromium := fam == "chrome" || fam == "edge" || fam == "opera"
+	var v int
+	switch {
+	case chromium:
+		v = version(lua, "chrome/", "crios/")
+	case fam == "firefox":
+		v = version(lua, "firefox/")
+	case fam == "safari":
+		v = version(lua, "version/")
+	}
+	// Sec-Fetch: Chrome 76, Firefox 90, Safari 16.4; Sec-CH-UA: Chrome 89.
+	if chromium && v < 90 || fam == "firefox" && v < 90 || fam == "safari" && v < 17 {
+		return nil
+	}
+	var out []string
+	if r.Header("sec-fetch-site") == "" || r.Header("sec-fetch-mode") == "" {
+		out = append(out, GapSecFetch)
+	}
+	if !hasToken(r.Header("accept-encoding"), "br") {
+		out = append(out, GapBrotli)
+	}
+	// Chrome on iOS is Safari underneath and sends no client hints.
+	if chromium && !strings.Contains(lua, "crios/") && r.Header("sec-ch-ua") == "" {
+		out = append(out, GapClientHints)
+	}
+	return out
+}
+
+// version is the major version after the first of the markers found in a
+// lowercased User-Agent, or 0.
+func version(lua string, markers ...string) int {
+	for _, m := range markers {
+		i := strings.Index(lua, m)
+		if i < 0 {
+			continue
+		}
+		v := 0
+		for _, c := range lua[i+len(m):] {
+			if c < '0' || c > '9' || v > 10000 {
+				break
+			}
+			v = v*10 + int(c-'0')
+		}
+		return v
+	}
+	return 0
+}
+
+// hasToken reports whether a comma-separated header value lists token,
+// ignoring parameters such as ;q=.
+func hasToken(v, token string) bool {
+	for _, part := range strings.Split(v, ",") {
+		name, _, _ := strings.Cut(part, ";")
+		if strings.EqualFold(strings.TrimSpace(name), token) {
+			return true
+		}
+	}
+	return false
 }
 
 // agentCategory is the category of a signed agent.

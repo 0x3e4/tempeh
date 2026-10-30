@@ -2,8 +2,12 @@ package edge
 
 import (
 	"hash/maphash"
+	"net/http"
 	"net/netip"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/state"
 )
@@ -65,4 +69,19 @@ func (l *inflight) release(a netip.Addr) {
 	} else {
 		s.m[k]--
 	}
+}
+
+// retryAfter is how long a 429 or 503 asks the client to wait, from its
+// Retry-After: seconds or an HTTP date. Other statuses ask nothing.
+func retryAfter(status int, v string, now time.Time) time.Duration {
+	if status != http.StatusTooManyRequests && status != http.StatusServiceUnavailable || v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+		return time.Duration(max(n, 0)) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(t.Sub(now), 0)
+	}
+	return 0
 }
