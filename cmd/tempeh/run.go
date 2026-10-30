@@ -190,6 +190,14 @@ func cmdRun(args []string) error {
 		cluster.SetHashKey([]byte(key))
 		cl.Watch("hash-key", func(k string) { cluster.SetHashKey([]byte(k)) })
 		srv.ShareVia(cl)
+		if id := srv.Identity; id != nil {
+			// A signed request whose nonce any worker has seen is a replay.
+			id.Signatures.Claim = func(nonce string, until time.Time) (bool, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+				defer cancel()
+				return cl.Claim(ctx, "nonce:"+nonce, until)
+			}
+		}
 	}
 	if cfg.GeoIP.Database != "" {
 		db, err := geo.Open(cfg.GeoIP.Database)

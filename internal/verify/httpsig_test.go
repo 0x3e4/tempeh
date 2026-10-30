@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -132,6 +133,23 @@ func TestWebBotAuth(t *testing.T) {
 		t.Fatal("signature for another authority accepted")
 	}
 
+	// Regression: a signature the agent made for attacker.example, replayed
+	// here with that host in Host. The client connected to shop.example.com
+	// (SNI), so the covered authority is not this site.
+	r = req()
+	r.Host = "attacker.example"
+	sg.sign(r, origin, now, now+60, "n2b")
+	r.TLS.SNI = "shop.example.com"
+	if _, ok := s.Verify(r); ok {
+		t.Fatal("signature made for another site accepted with that site in Host")
+	}
+	r = req()
+	sg.sign(r, origin, now, now+60, "n2c")
+	r.Host, r.TLS.SNI = "shop.example.com:443", "Shop.Example.com."
+	if _, ok := s.Verify(r); !ok {
+		t.Fatal("signature for the site the client connected to refused")
+	}
+
 	r = req()
 	sg.sign(r, origin, now-7200, now-3600, "n3")
 	if _, ok := s.Verify(r); ok {
@@ -185,6 +203,48 @@ func TestWebBotAuth(t *testing.T) {
 	r.Headers["signature"] = "a1=:" + base64.StdEncoding.EncodeToString(ed25519.Sign(sg.priv, []byte(base))) + ":"
 	if _, ok := s.Verify(r); !ok {
 		t.Fatal("dictionary Signature-Agent not verified")
+	}
+
+	// With a cluster, a nonce another worker saw is a replay here too; when
+	// the cluster can't be asked, this worker's own memory decides.
+	claimed := map[string]bool{}
+	down := false
+	s.Claim = func(nonce string, _ time.Time) (bool, error) {
+		if down {
+			return false, errors.New("redis down")
+		}
+		isNew := !claimed[nonce]
+		claimed[nonce] = true
+		return isNew, nil
+	}
+	r = req()
+	sg.sign(r, origin, now, now+60, "n7")
+	if _, ok := s.Verify(r); !ok {
+		t.Fatal("first use of a nonce refused")
+	}
+	if len(claimed) != 1 {
+		t.Fatalf("claimed %v", claimed)
+	}
+	for k := range claimed {
+		if strings.Contains(k, "n7") {
+			t.Errorf("the nonce went to the cluster as it is: %q", k)
+		}
+	}
+	other2 := NewSignatures([]classify.Agent{{Origin: origin, Name: "Test agent"}}, time.Hour, nil)
+	other2.client.Transport = dir.Client().Transport
+	other2.Refresh(t.Context())
+	other2.Claim = s.Claim // another worker of the same cluster
+	if _, ok := other2.Verify(r); ok {
+		t.Fatal("a nonce used on another worker accepted")
+	}
+	down = true
+	r = req()
+	sg.sign(r, origin, now, now+60, "n8")
+	if _, ok := s.Verify(r); !ok {
+		t.Fatal("refused while the cluster is down")
+	}
+	if _, ok := s.Verify(r); ok {
+		t.Fatal("replay accepted while the cluster is down")
 	}
 }
 

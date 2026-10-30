@@ -332,6 +332,17 @@ func (c *Cluster) Lock(ctx context.Context, name string, ttl time.Duration) (unl
 
 const unlockScript = `if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0`
 
+// Claim records name until then, unless a worker did already: it reports
+// whether this worker was first. For things that may happen once in the
+// cluster, such as a signature's nonce.
+func (c *Cluster) Claim(ctx context.Context, name string, until time.Time) (bool, error) {
+	v, err := c.rdb.Do(ctx, "SET", c.key("claim:"+name), 1, "NX", "PXAT", until.UnixMilli())
+	if err != nil {
+		return false, err
+	}
+	return !v.IsNil(), nil
+}
+
 // ErrLocked is Lock's error when another worker holds the lock.
 var ErrLocked = errors.New("held by another worker")
 

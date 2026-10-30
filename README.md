@@ -1308,7 +1308,12 @@ operator documents, and sets `client.bot_verified` and `client.verified_by`:
   attacker input, and fetching it would let anyone make tempeh send
   requests. Signatures must be current (`created`, `expires`, at most
   `max_age` apart, 1 hour by default), must cover the host (`@authority` or
-  `@target-uri`) and the agent, and a nonce is accepted once per worker.
+  `@target-uri`) and the agent, and a nonce is accepted once per worker, or
+  once in the cluster with `cluster.redis`. The covered host must be the
+  name the client asked for in the TLS handshake, so a signature the agent
+  made for another site can't be replayed here with that site in `Host`.
+  Behind a proxy that terminates TLS itself, tempeh sees no such name: let
+  that proxy pass on only your own host names (no catch-all `server`).
 
 `client.verifiable` says the claim could have been checked. A verifiable claim
 that fails is someone borrowing the name. `client.operator` names the company,

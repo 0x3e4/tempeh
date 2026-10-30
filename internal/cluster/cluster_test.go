@@ -434,3 +434,15 @@ func TestSecretAdopted(t *testing.T) {
 		t.Error("the cluster's secret was not taken")
 	}
 }
+
+func TestClaim(t *testing.T) {
+	ws, _ := workers(t, 2)
+	ctx := context.Background()
+	until := time.Now().Add(time.Minute)
+	if ok, err := ws[0].Claim(ctx, "nonce:x", until); !ok || err != nil {
+		t.Fatalf("first claim: %v %v", ok, err)
+	}
+	if ok, err := ws[1].Claim(ctx, "nonce:x", until); ok || err != nil {
+		t.Errorf("second claim on another worker: %v %v", ok, err)
+	}
+}

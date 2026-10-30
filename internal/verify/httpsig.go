@@ -5,11 +5,13 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -42,6 +44,12 @@ type Signatures struct {
 	mu     sync.Mutex
 	keys   map[string]*keySet // by origin
 	nonces map[string]time.Time
+
+	// Claim, if set, records a nonce where every worker sees it
+	// (cluster.redis), so a captured request is good once in the cluster,
+	// not once per worker. It reports whether the nonce is new; on an
+	// error the nonce is checked here only.
+	Claim func(nonce string, until time.Time) (bool, error)
 }
 
 type keySet struct {
@@ -138,6 +146,14 @@ func (s *Signatures) check(r *engine.Request, in sfMember, sig []byte) (classify
 	}
 	agent, ok := s.agents[origin]
 	if !ok || !host {
+		return classify.Agent{}, errUnverified
+	}
+	// The covered authority binds the signature to a site only if it is
+	// the site the client reached. The Host header is the client's word;
+	// the name it asked for in the TLS handshake is where it connected. A
+	// signature made for another site, replayed here with that site in
+	// Host, fails here.
+	if sni := strings.TrimSuffix(strings.ToLower(r.TLS.SNI), "."); sni != "" && hostname(authority(r.Host)) != sni {
 		return classify.Agent{}, errUnverified
 	}
 	created, _ := in.param("created")
@@ -297,8 +313,22 @@ func authority(host string) string {
 	return h
 }
 
+// hostname is an authority without its port and trailing dot.
+func hostname(a string) string {
+	if h, _, err := net.SplitHostPort(a); err == nil {
+		a = h
+	}
+	return strings.TrimSuffix(strings.Trim(a, "[]"), ".")
+}
+
 // fresh remembers a nonce until it expires and reports whether it is new.
 func (s *Signatures) fresh(nonce string, until time.Time) bool {
+	if s.Claim != nil {
+		sum := sha256.Sum256([]byte(nonce))
+		if isNew, err := s.Claim(hex.EncodeToString(sum[:16]), until); err == nil {
+			return isNew
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
