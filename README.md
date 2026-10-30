@@ -143,7 +143,7 @@ does their story add up?"** Its design follows from that:
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
-| **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in). |
+| **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 15 default policies included. |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
@@ -447,7 +447,7 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/site.example.com/privkey.pem;
 
     # add_header ...;                          # security headers: here, not on 8081
-    # error_page ...; proxy_intercept_errors on;   # also covers tempeh's 403
+    # error_page 502 504 /tempeh-down.html;   # tempeh itself down; tempeh has pages for the rest
 
     location / {
         include /etc/nginx/snippets/tempeh.conf;
@@ -518,8 +518,11 @@ docker compose exec tempeh tempeh ctl events -n 20   # your real address should 
   - **Response:** tempeh waits up to 60 s for the response headers from the
     upstream. Endpoints that take longer get a 502, whatever
     `proxy_read_timeout` says.
-- **Error pages.** Keep `error_page` and `proxy_intercept_errors` on the
-  public block. They then also cover tempeh's 403 and a 502 when tempeh is
+- **Error pages.** tempeh shows its own pages for its 403 and for an
+  upstream that doesn't answer, and with `pages.errors` for your services'
+  errors too (see [Pages](#pages)). `proxy_intercept_errors` on the public
+  block would replace them with nginx's. To keep tempeh's, give the public
+  block an `error_page` only for 502 and 504, for when tempeh itself is
   down. The internal block passes status codes through unchanged.
 - **Logs.** The public block logs every request. Use `tempeh ctl events`,
   or [log shipping](#log-shipping-syslog-gelf-loki), for tempeh's view
@@ -1467,10 +1470,11 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
 
 ## Pages
 
-tempeh answers some requests itself: the challenge, and a block for a
-browser that navigates (scripts and API calls get a line of text). Both
-pages can wear your site's look and speak your visitors' language, for all
-hosts and per host:
+tempeh answers some requests itself: the challenge, a block, and an error
+when the upstream doesn't answer. A browser that navigates gets a page;
+scripts and API calls get a line of text. tempeh can also show its error
+page in place of the upstream's errors. Every page can wear your site's
+look and speak your visitors' language, for all hosts and per host:
 
 ```yaml
 pages:
@@ -1488,7 +1492,10 @@ pages:
       This site did not accept the request.
 
       If you think that is a mistake, contact us and give the reference below.
-    # also: noscript, no_cookies, failed, unreachable, reference
+    # also: noscript, no_cookies, failed, unreachable, reference, and the
+    # error pages' not_found_*, denied_*, unavailable_*, server_error_*,
+    # error_* (_title, _message) and home
+  errors: [502, 503, 504]          # the upstream's errors a page load gets tempeh's page for; default: none
   translate: true                  # in the visitor's language (Accept-Language), where there are texts
   translations:                    # your own texts in other languages, text by text
     de:
@@ -1496,7 +1503,7 @@ pages:
         Diese Seite hat die Anfrage nicht angenommen.
 
         Wenn Sie das für einen Fehler halten, schreiben Sie uns und nennen Sie die Referenz unten.
-  links:                           # at the foot of both pages, up to 8
+  links:                           # at the foot of every page, up to 8
     - {text: Contact, url: "mailto:help@example.com"}
     - {text: Privacy, url: "https://example.com/privacy"}
   hosts:
@@ -1533,9 +1540,36 @@ pages:
   re-reads the logos.
 - **Every visitor reads the reference**, the request id, so they can quote
   it when they write to you: `tempeh ctl why <id>` shows what happened.
+- **Error pages.** When tempeh can't reach the upstream, a page load gets
+  the "unavailable" page with 502, or 504 when the upstream took too long
+  to answer. `errors` lists the upstream's statuses that a page load gets
+  tempeh's page for as well:
+
+  | Status | Page | Link to the start page |
+  |---|---|---|
+  | 404, 410 | not found | yes |
+  | 403 | denied | yes |
+  | 502, 503, 504 | unavailable | no |
+  | other 5xx | server error | no |
+  | other 4xx | error | yes |
+
+  - **Only page loads.** A request counts as one if it is a `GET` or
+    `HEAD` with `Sec-Fetch-Mode: navigate`, or, from a browser that
+    doesn't send that header, `Accept: text/html`. `fetch()`, API clients
+    and images keep the app's answer, so an app that reads its own 404 or
+    422 keeps working.
+  - **Status and headers stay**, such as `Retry-After`, `Set-Cookie` and
+    `Strict-Transport-Security`. Only what describes the body goes with it
+    (`Content-Type`, `Content-Length`, `ETag`, `Cache-Control`, `Link`,
+    the app's CSP).
+  - **Not 401 and 407**: they ask the browser for a login.
+  - **Per host**: an app with error pages of its own keeps them with
+    `hosts: {app.example.com: {errors: []}}`.
+  - **In auth-request mode**, tempeh never sees the responses: the proxy's
+    `error_page` stays in charge.
 
 **The dashboard** has an editor with a preview: pick a host, change the
-fields, see the challenge or the blocked page in light and dark and as a
+fields, see the challenge, the blocked page or an error page in light and dark and as a
 visitor asking for a language sees it, and copy the YAML it writes. It only previews: the drafts go through the same checks as
 the configuration, and nothing changes until the YAML is in `tempeh.yaml`
 and tempeh reloads.
@@ -2257,7 +2291,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty and wait, clearance lifetime and key, tarpit delay and capacity |
-| **`pages`** | the look and texts of the challenge and blocked pages, their languages, overrides per host |
+| **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |

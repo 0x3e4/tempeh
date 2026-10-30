@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -241,6 +242,40 @@ hosts:
 	for tag, x := range builtin {
 		if err := x.check(tag, true); err != nil {
 			t.Error(err)
+		}
+	}
+}
+
+func TestErrorPages(t *testing.T) {
+	th, err := load(t, "errors: [404, 500, 503]\nhosts: {api.example.com: {errors: []}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for status, want := range map[int]string{
+		404: "<h1>Page not found</h1>", 410: "<h1>Page not found</h1>", 403: "<h1>Access denied</h1>",
+		502: "<h1>Site not available</h1>", 504: "<h1>Site not available</h1>",
+		500: "<h1>Something went wrong</h1>", 507: "<h1>Something went wrong</h1>",
+		400: "<h1>Request not possible</h1>", 429: "<h1>Request not possible</h1>",
+	} {
+		out := render(t, th, Page{Nonce: "n0nce", Reference: "r-1", Error: status})
+		home := strings.Contains(out, `<a href="/">Go to the start page</a>`)
+		if !strings.Contains(out, want) || !strings.Contains(out, `<p class="status">`+strconv.Itoa(status)+`</p>`) ||
+			!strings.Contains(out, "<code>r-1</code>") || strings.Contains(out, "<script") || home != (status < 500) {
+			t.Errorf("%d: page lacks %q, or the start page link is wrong (%v):\n%s", status, want, home, out)
+		}
+	}
+	if !th.Replaces(404) || th.Replaces(502) || th.For("api.example.com").Replaces(404) {
+		t.Error("Replaces does not follow errors and its host override")
+	}
+	out := render(t, th.In("de"), Page{Nonce: "n0nce", Reference: "r-1", Error: 503})
+	if !strings.Contains(out, "<h1>Seite nicht erreichbar</h1>") || !strings.Contains(out, "<title>Seite nicht erreichbar</title>") {
+		t.Errorf("German 503:\n%s", out)
+	}
+
+	for _, src := range []string{"errors: [401]", "errors: [407]", "errors: [302]", "errors: [600]",
+		"texts: {home: \"\"}", "translations: {de: {not_found_title: \"   \"}}"} {
+		if _, err := load(t, src); err == nil {
+			t.Errorf("%q: accepted", src)
 		}
 	}
 }

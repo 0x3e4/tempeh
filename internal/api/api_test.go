@@ -584,6 +584,13 @@ func TestDashboardPages(t *testing.T) {
 	if _, body := preview("GET", "page=blocked&lang=de", nil); !strings.Contains(body, `<html lang="de"`) || !strings.Contains(body, "<h1>Anfrage blockiert</h1>") {
 		t.Errorf("German preview:\n%s", body)
 	}
+	if _, body := preview("GET", "page=error&status=503&lang=de", nil); !strings.Contains(body, "<h1>Seite nicht erreichbar</h1>") ||
+		!strings.Contains(body, `<p class="status">503</p>`) {
+		t.Errorf("error page preview:\n%s", body)
+	}
+	if _, body := preview("GET", "page=error&status=999", nil); !strings.Contains(body, "<h1>Page not found</h1>") {
+		t.Errorf("error page preview with a bad status:\n%s", body)
+	}
 	if _, body := preview("POST", "lang=de", url.Values{"draft": {`{"translate": false}`}}); !strings.Contains(body, "<h1>Checking your browser</h1>") {
 		t.Errorf("draft without translations:\n%s", body)
 	}

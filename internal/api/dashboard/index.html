@@ -188,7 +188,15 @@
           <div class="filters" role="group" aria-label="Page">
             <button type="button" class="tab" data-page="challenge" aria-pressed="true">challenge</button>
             <button type="button" class="tab" data-page="blocked" aria-pressed="false">blocked</button>
+            <button type="button" class="tab" data-page="error" aria-pressed="false">error</button>
           </div>
+          <select id="pages-status" class="select" aria-label="Error page" hidden>
+            <option value="404">404 not found</option>
+            <option value="403">403 denied</option>
+            <option value="400">400 and other 4xx</option>
+            <option value="500">500 and other 5xx</option>
+            <option value="503">502, 503, 504 unavailable</option>
+          </select>
           <div class="filters" role="group" aria-label="Color scheme">
             <button type="button" class="tab" data-scheme="light" aria-pressed="true">light</button>
             <button type="button" class="tab" data-scheme="dark" aria-pressed="false">dark</button>

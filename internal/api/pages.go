@@ -4,6 +4,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/0x3e4/tempeh/internal/page"
 )
@@ -53,6 +54,7 @@ func (a *API) pages(w http.ResponseWriter, r *http.Request) {
 // configured (GET), or with the editor's draft (POST, form field draft).
 // The draft goes through the same checks as the configuration, and the
 // page is rendered without its script, in the language lang asks for.
+// page picks it: the challenge (default), blocked, or error with status.
 func (a *API) pagePreview(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	th := a.Config().Pages.For(q.Get("host"))
@@ -78,7 +80,14 @@ func (a *API) pagePreview(w http.ResponseWriter, r *http.Request) {
 	case "light", "dark":
 		p.Scheme = q.Get("scheme")
 	}
-	if q.Get("page") != "blocked" {
+	switch q.Get("page") {
+	case "blocked":
+	case "error": // status: which error page; 404 by default
+		p.Error = http.StatusNotFound
+		if n, err := strconv.Atoi(q.Get("status")); err == nil && n >= 400 && n <= 599 {
+			p.Error = n
+		}
+	default:
 		p.Challenge = &page.Challenge{}
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")

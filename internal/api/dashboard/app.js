@@ -971,9 +971,20 @@
     ["no_cookies", "challenge: the cookie did not stick", 2, 500],
     ["failed", "challenge: the browser could not be verified", 2, 500],
     ["unreachable", "challenge: the answer could not be sent", 2, 500],
+    ["not_found_title", "error 404, 410: heading", 1, 200],
+    ["not_found_message", "error 404, 410: message", 3, 2000],
+    ["denied_title", "error 403: heading", 1, 200],
+    ["denied_message", "error 403: message", 3, 2000],
+    ["unavailable_title", "error 502, 503, 504: heading", 1, 200],
+    ["unavailable_message", "error 502, 503, 504: message", 3, 2000],
+    ["server_error_title", "other 5xx errors: heading", 1, 200],
+    ["server_error_message", "other 5xx errors: message", 3, 2000],
+    ["error_title", "other 4xx errors: heading", 1, 200],
+    ["error_message", "other 4xx errors: message", 3, 2000],
+    ["home", "4xx errors: link to the start page", 1, 100],
   ];
   const MAX_LINKS = 8;
-  const pages = { host: "", rep: null, draft: null, page: "challenge", scheme: "light", lang: "", timer: 0 };
+  const pages = { host: "", rep: null, draft: null, page: "challenge", status: "404", scheme: "light", lang: "", timer: 0 };
 
   // #abc and #AABBCC are #aabbcc, the only form a color input takes.
   const hex6 = (c) => /^#[0-9a-f]{3}$/i.test(c) ? ("#" + c.slice(1).split("").map((x) => x + x).join("")).toLowerCase() : String(c || "").toLowerCase();
@@ -1022,6 +1033,7 @@
     clearTimeout(pages.timer);
     pages.timer = setTimeout(() => {
       const p = new URLSearchParams({ page: pages.page, scheme: pages.scheme });
+      if (pages.page === "error") p.set("status", pages.status);
       if (pages.host) p.set("host", pages.host);
       if (pages.lang) p.set("lang", pages.lang);
       $("pages-preview").action = "api/pages/preview?" + p;
@@ -1108,10 +1120,12 @@
   function initPages() {
     $("pages-host").addEventListener("change", (ev) => loadPages(ev.target.value));
     $("pages-lang").addEventListener("change", (ev) => { pages.lang = ev.target.value; previewPages(); });
+    $("pages-status").addEventListener("change", (ev) => { pages.status = ev.target.value; previewPages(); });
     for (const b of document.querySelectorAll("[data-page]")) {
       b.addEventListener("click", () => {
         pages.page = b.dataset.page;
         for (const x of document.querySelectorAll("[data-page]")) x.setAttribute("aria-pressed", String(x === b));
+        $("pages-status").hidden = pages.page !== "error";
         previewPages();
       });
     }

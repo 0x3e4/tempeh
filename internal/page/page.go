@@ -1,5 +1,5 @@
 // Package page renders the pages tempeh shows visitors itself: the browser
-// challenge and the notice that a request was blocked. How they look and
+// challenge, the notice that a request was blocked, and the error pages. How they look and
 // what they say is a Theme of settings, never markup: every text is
 // escaped, colors are hex values, links go to http, https or mailto
 // addresses, and the logo is an image file embedded in the page. A theme
@@ -53,9 +53,14 @@ type Theme struct {
 	// "pt-BR"). Fields left out come from tempeh's own translation if
 	// the text above is still the default, else from the text above.
 	Translations map[string]Texts `yaml:"translations" json:"translations"`
-	// Links are shown at the foot of both pages: contact, imprint,
+	// Links are shown at the foot of every page: contact, imprint,
 	// privacy policy.
 	Links []Link `yaml:"links" json:"links"`
+	// Errors are the statuses (4xx and 5xx, but not 401 and 407) whose
+	// responses from the upstream a browser loading a page gets as an
+	// error page in this theme instead. tempeh's own error, the upstream
+	// not answering, always gets one.
+	Errors []int `yaml:"errors" json:"errors"`
 	// Hosts override any of the above for a host ("shop.example.com") or
 	// a domain's subdomains ("*.example.com"). An override starts from
 	// the settings above, not from another override.
@@ -88,7 +93,38 @@ type Texts struct {
 	BlockedTitle   string `yaml:"blocked_title" json:"blocked_title"`
 	BlockedMessage string `yaml:"blocked_message" json:"blocked_message"`
 
-	Reference string `yaml:"reference" json:"reference"` // the label of the request id on both pages
+	Reference string `yaml:"reference" json:"reference"` // the label of the request id on every page
+
+	// The error pages, by status: 404 and 410 (not found), 403 (denied),
+	// 502, 503 and 504 (unavailable), other 5xx (server error) and other
+	// 4xx (error). Home links to the start page on the 4xx ones.
+	NotFoundTitle      string `yaml:"not_found_title" json:"not_found_title"`
+	NotFoundMessage    string `yaml:"not_found_message" json:"not_found_message"`
+	DeniedTitle        string `yaml:"denied_title" json:"denied_title"`
+	DeniedMessage      string `yaml:"denied_message" json:"denied_message"`
+	UnavailableTitle   string `yaml:"unavailable_title" json:"unavailable_title"`
+	UnavailableMessage string `yaml:"unavailable_message" json:"unavailable_message"`
+	ServerErrorTitle   string `yaml:"server_error_title" json:"server_error_title"`
+	ServerErrorMessage string `yaml:"server_error_message" json:"server_error_message"`
+	ErrorTitle         string `yaml:"error_title" json:"error_title"`
+	ErrorMessage       string `yaml:"error_message" json:"error_message"`
+	Home               string `yaml:"home" json:"home"`
+}
+
+// errorText is the heading and message of the error page for status, and
+// whether it links to the start page.
+func (x Texts) errorText(status int) (title, message string, home bool) {
+	switch {
+	case status == http.StatusNotFound || status == http.StatusGone:
+		return x.NotFoundTitle, x.NotFoundMessage, true
+	case status == http.StatusForbidden:
+		return x.DeniedTitle, x.DeniedMessage, true
+	case status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout:
+		return x.UnavailableTitle, x.UnavailableMessage, false
+	case status >= 500:
+		return x.ServerErrorTitle, x.ServerErrorMessage, false
+	}
+	return x.ErrorTitle, x.ErrorMessage, true
 }
 
 // Link is a link at the foot of the pages.
@@ -117,6 +153,18 @@ func Defaults() Theme {
 			BlockedTitle:   "Request blocked",
 			BlockedMessage: "This site did not accept the request. If you think that is a mistake, contact the site and give the reference below.",
 			Reference:      "Reference",
+
+			NotFoundTitle:      "Page not found",
+			NotFoundMessage:    "There is no page at this address. Check it for typos, or start again from the start page.",
+			DeniedTitle:        "Access denied",
+			DeniedMessage:      "You don't have access to this page. If you think you should, contact the site and give the reference below.",
+			UnavailableTitle:   "Site not available",
+			UnavailableMessage: "The site can't be reached right now. Try again in a few minutes.",
+			ServerErrorTitle:   "Something went wrong",
+			ServerErrorMessage: "The site ran into an error and couldn't show this page. Try again in a moment. If it keeps happening, contact the site and give the reference below.",
+			ErrorTitle:         "Request not possible",
+			ErrorMessage:       "The site couldn't handle this request. Go back and try again, or start again from the start page.",
+			Home:               "Go to the start page",
 		},
 	}
 }
@@ -125,6 +173,7 @@ const (
 	maxLogo         = 64 << 10
 	maxLinks        = 8
 	maxTranslations = 50
+	maxErrors       = 200
 )
 
 var (
@@ -228,6 +277,14 @@ func (t *Theme) check() error {
 			return err
 		}
 	}
+	if len(t.Errors) > maxErrors {
+		return fmt.Errorf("errors: at most %d statuses", maxErrors)
+	}
+	for _, code := range t.Errors {
+		if code < 400 || code > 599 || code == http.StatusUnauthorized || code == http.StatusProxyAuthRequired {
+			return fmt.Errorf("errors: %d is not a status to replace (4xx and 5xx, but not 401 and 407: those ask for a login)", code)
+		}
+	}
 	if len(t.Links) > maxLinks {
 		return fmt.Errorf("links: at most %d", maxLinks)
 	}
@@ -253,7 +310,12 @@ func (x Texts) check(prefix string, required bool) error {
 		max  int
 	}{{"title", x.Title, 200}, {"message", x.Message, 2000}, {"noscript", x.NoScript, 500},
 		{"no_cookies", x.NoCookies, 500}, {"failed", x.Failed, 500}, {"unreachable", x.Unreachable, 500},
-		{"blocked_title", x.BlockedTitle, 200}, {"blocked_message", x.BlockedMessage, 2000}, {"reference", x.Reference, 50}} {
+		{"blocked_title", x.BlockedTitle, 200}, {"blocked_message", x.BlockedMessage, 2000}, {"reference", x.Reference, 50},
+		{"not_found_title", x.NotFoundTitle, 200}, {"not_found_message", x.NotFoundMessage, 2000},
+		{"denied_title", x.DeniedTitle, 200}, {"denied_message", x.DeniedMessage, 2000},
+		{"unavailable_title", x.UnavailableTitle, 200}, {"unavailable_message", x.UnavailableMessage, 2000},
+		{"server_error_title", x.ServerErrorTitle, 200}, {"server_error_message", x.ServerErrorMessage, 2000},
+		{"error_title", x.ErrorTitle, 200}, {"error_message", x.ErrorMessage, 2000}, {"home", x.Home, 100}} {
 		if !required && f.v == "" {
 			continue
 		}
@@ -422,11 +484,18 @@ type Challenge struct {
 	Wait    int
 }
 
+// Replaces reports whether a browser loading a page gets the error page
+// instead of the upstream's response with status.
+func (t *Theme) Replaces(status int) bool {
+	return slices.Contains(t.Errors, status)
+}
+
 // Page is one page to render.
 type Page struct {
 	Nonce     string
 	Reference string     // the request id
-	Challenge *Challenge // nil: the blocked page
+	Challenge *Challenge // nil: the blocked page or an error page
+	Error     int        // the status of an error page; 0: the blocked page
 	// Preview renders the page for the dashboard: without its script, as
 	// it looks while the check runs, in one color scheme ("light", "dark")
 	// or as the visitor's browser prefers ("").
@@ -444,8 +513,13 @@ func (t *Theme) Render(w io.Writer, p Page) error {
 	case "dark":
 		scheme, light, dark = "dark", palette(t.Dark), ""
 	}
-	return pages.ExecuteTemplate(w, "page", map[string]any{
+	data := map[string]any{
 		"T": t, "P": p, "Logo": t.logo, "Font": fonts[t.Font],
 		"Scheme": scheme, "Light": light, "Dark": dark,
-	})
+	}
+	if p.Error != 0 && p.Challenge == nil {
+		title, message, home := t.Texts.errorText(p.Error)
+		data["Err"] = map[string]any{"Title": title, "Message": message, "Home": home}
+	}
+	return pages.ExecuteTemplate(w, "page", data)
 }

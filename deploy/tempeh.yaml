@@ -154,13 +154,19 @@ pages:
   font: sans              # sans, serif or mono
   # light: {background: "#f6f5f1", text: "#1d1d1b", muted: "#5c5b56", line: "#d9d7cf", accent: "#2f6f3e", error: "#a8261d"}
   # dark:  {background: "#111311", text: "#e7e9e4", muted: "#a0a49c", line: "#2c302b", accent: "#7cc48a", error: "#f08a80"}
-  # texts: {title, message, noscript, no_cookies, failed, unreachable, blocked_title, blocked_message, reference}
+  # texts: {title, message, noscript, no_cookies, failed, unreachable, blocked_title, blocked_message, reference,
+  #   not_found_*, denied_*, unavailable_*, server_error_*, error_* (_title, _message), home}
   # In the visitor's language (Accept-Language): tempeh has texts in en, de,
   # es, fr, it, ja, nl, pl, pt, sv and zh-Hans. Texts you changed stay as
   # written unless translations has them in that language.
   translate: true
   translations: {}        # e.g. {de: {blocked_message: "Schreiben Sie uns."}, pt-BR: {title: ...}}
   links: []               # e.g. [{text: Contact, url: "mailto:help@example.com"}]
+  # The upstream's errors (4xx and 5xx, not 401 and 407) that a browser
+  # loading a page gets tempeh's error page for, with the same status and
+  # headers. Scripts and API calls keep the app's answer. The upstream not
+  # answering at all always gets the page (502, or 504 on a timeout).
+  errors: []              # e.g. [404, 500, 502, 503, 504]
   # hosts:
   #   shop.example.com: {site_name: Example Outlet, light: {accent: "#8a3b12"}}
 

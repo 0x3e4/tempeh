@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,6 +65,15 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 		}
 		if strings.HasPrefix(r.URL.Path, "/missing") {
 			http.NotFound(w, r)
+			return
+		}
+		if code, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/status/")); err == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "120")
+			w.Header().Set("Set-Cookie", "seen=1")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'")
+			w.WriteHeader(code)
+			io.WriteString(w, `{"error":"from the app"}`)
 			return
 		}
 		io.WriteString(w, "hello")

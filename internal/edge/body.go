@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,26 +162,66 @@ var errWithheld = errors.New("response withheld")
 // It also drops Alt-Svc: the upstream does not know the public endpoint, and
 // an alternative service it announces (HTTP/3 on UDP, say) would take
 // clients past tempeh.
+//
+// And it replaces the errors pages.errors lists with the error page.
 func (s *Server) checkResponse(resp *http.Response) error {
-	if rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx); rc != nil && !rc.upstreamStart.IsZero() {
+	rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx)
+	if rc != nil && !rc.upstreamStart.IsZero() {
 		rc.ttfb = time.Since(rc.upstreamStart)
 	}
 	resp.Header.Del("Alt-Svc")
 	s.noteMCPSession(resp)
-	cookies := s.limits.Load().sessionCookies
-	if len(cookies) == 0 {
-		return nil
+	lim := s.limits.Load()
+	if cookies := lim.sessionCookies; len(cookies) > 0 {
+		for _, sc := range resp.Header["Set-Cookie"] {
+			nv, _, _ := strings.Cut(sc, ";")
+			name, value, _ := strings.Cut(nv, "=")
+			name = strings.TrimSpace(name)
+			if cookies[name] && !sessionID(strings.TrimSpace(value)) {
+				rc.withheld = name
+				return errWithheld
+			}
+		}
 	}
-	for _, sc := range resp.Header["Set-Cookie"] {
-		nv, _, _ := strings.Cut(sc, ";")
-		name, value, _ := strings.Cut(nv, "=")
-		name = strings.TrimSpace(name)
-		if cookies[name] && !sessionID(strings.TrimSpace(value)) {
-			resp.Request.Context().Value(reqKey{}).(*reqCtx).withheld = name
-			return errWithheld
+	if rc != nil && resp.StatusCode >= 400 && wantsPage(resp.Request) {
+		if th := lim.pages.For(rc.req.Host); th.Replaces(resp.StatusCode) {
+			replaceError(resp, th.In(resp.Request.Header.Get("Accept-Language")), rc.req.ID)
 		}
 	}
 	return nil
+}
+
+// bodyHeaders describe the upstream's body, and go with it when the error
+// page replaces it. The status and the rest stay: Retry-After, Set-Cookie,
+// Strict-Transport-Security.
+var bodyHeaders = []string{"Content-Type", "Content-Length", "Content-Encoding", "Content-Language",
+	"Content-Disposition", "Content-Location", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified",
+	"Expires", "Cache-Control", "Content-Security-Policy", "Content-Security-Policy-Report-Only",
+	"Content-Digest", "Repr-Digest", "Digest", "Link", "Refresh"}
+
+// replaceError puts the error page in th in place of the upstream's body.
+func replaceError(resp *http.Response, th *page.Theme, id string) {
+	var buf bytes.Buffer
+	nonce := page.Nonce()
+	if th.Render(&buf, page.Page{Nonce: nonce, Reference: id, Error: resp.StatusCode}) != nil {
+		return
+	}
+	// Read what is left of a small page, so the connection is reused.
+	_, _ = io.CopyN(io.Discard, resp.Body, 64<<10)
+	resp.Body.Close()
+	h := resp.Header
+	for _, k := range bodyHeaders {
+		h.Del(k)
+	}
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", page.CSP(nonce, false, false))
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Tempeh-Request-Id", id)
+	h.Set("Content-Length", strconv.Itoa(buf.Len()))
+	resp.ContentLength = int64(buf.Len())
+	resp.TransferEncoding = nil
+	resp.Body = io.NopCloser(&buf)
 }
 
 // sessionID reports whether v could be a PHP session id: at most 256

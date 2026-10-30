@@ -187,7 +187,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			rc := r.Context().Value(reqKey{}).(*reqCtx)
 			switch {
 			case rc.withheld != "":
-				w.WriteHeader(http.StatusBadGateway)
+				s.errorPage(w, r, rc.req, http.StatusBadGateway)
 				return
 			case rc.enforceBody && rc.body.Err() != nil:
 				rc.bodyDenied = true
@@ -195,10 +195,17 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 				return
 			}
 			s.Counters.UpstreamErrs.Add(1)
-			if !errors.Is(err, context.Canceled) {
-				s.log.Warn("upstream error", "err", err)
+			if errors.Is(err, context.Canceled) {
+				w.WriteHeader(http.StatusBadGateway) // the client is gone
+				return
 			}
-			w.WriteHeader(http.StatusBadGateway)
+			s.log.Warn("upstream error", "err", err)
+			status := http.StatusBadGateway
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				status = http.StatusGatewayTimeout
+			}
+			s.errorPage(w, r, rc.req, status)
 		},
 	}
 	return s, nil
@@ -556,22 +563,36 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 // deny answers 403: a browser navigating gets the blocked page, everything
 // else a line of text.
 func (s *Server) deny(w http.ResponseWriter, r *http.Request, req *engine.Request) {
+	s.showPage(w, r, req, http.StatusForbidden, 0, "Request blocked.")
+}
+
+// errorPage answers with an error of tempeh's own, such as the upstream
+// not answering: a browser navigating gets the error page, everything else
+// a line of text.
+func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, req *engine.Request, status int) {
+	s.showPage(w, r, req, status, status, http.StatusText(status)+".")
+}
+
+// showPage answers with status. A browser navigating gets the error page
+// for errStatus, or the blocked page without one; everything else line.
+func (s *Server) showPage(w http.ResponseWriter, r *http.Request, req *engine.Request, status, errStatus int, line string) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Tempeh-Request-Id", req.ID)
 	if !wantsPage(r) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprintf(w, "Request blocked.\nReference: %s\n", req.ID)
+		w.WriteHeader(status)
+		fmt.Fprintf(w, "%s\nReference: %s\n", line, req.ID)
 		return
 	}
 	nonce := page.Nonce()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", page.CSP(nonce, false, false))
 	h.Set("Referrer-Policy", "no-referrer")
-	w.WriteHeader(http.StatusForbidden)
+	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
-		_ = s.limits.Load().pages.For(r.Host).In(r.Header.Get("Accept-Language")).Render(w, page.Page{Nonce: nonce, Reference: req.ID})
+		_ = s.limits.Load().pages.For(r.Host).In(r.Header.Get("Accept-Language")).Render(w,
+			page.Page{Nonce: nonce, Reference: req.ID, Error: errStatus})
 	}
 }
 
