@@ -334,6 +334,38 @@ a renewal it can't read keeps the previous certificate.
   An alert on `tempeh_tls_certificate_expiry_seconds - time() < 14 * 86400`
   catches a renewal that stopped working.
 
+### Leaving your proxy's sites as they are
+
+Moving tempeh in front of a proxy that already serves many sites over TLS
+usually means giving every site a second, plain listener. Instead, tempeh
+can talk TLS to the proxy's existing `listen 443 ssl` blocks:
+
+```yaml
+# tempeh.yaml
+upstream: "https://172.30.0.10:443"   # the proxy, no longer published
+upstream_sni_from_host: true
+tls:
+  dir: /etc/letsencrypt/live          # the same certificates the proxy uses
+```
+
+tempeh connects to the proxy's address, asks for the request's host name in
+the handshake, and checks the certificate against that name, so the proxy
+picks the site as it does for a browser. A `Host` the proxy has no
+certificate for fails there with a 502. Connections are kept open per site.
+
+On the proxy, nothing changes per site. Unpublish port 443 and trust the
+client address from tempeh only, at `http` level:
+
+```nginx
+set_real_ip_from 172.30.0.11;   # tempeh
+real_ip_header   X-Real-IP;
+```
+
+`$scheme` stays `https`, and so do redirects, `X-Forwarded-Proto $scheme`
+and `fastcgi_param HTTPS`. Plain HTTP on port 80 can stay with the proxy
+(redirects, ACME challenges). A CDN in front goes into `trusted_proxies`
+in tempeh, not the proxy.
+
 ---
 
 ## Behind your reverse proxy
@@ -2473,7 +2505,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 
 | Section | What it controls |
 | --- | --- |
-| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, the PROXY protocol, certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go |
+| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, the PROXY protocol, certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go, and `upstream_sni_from_host` for a proxy that keeps its own certificates |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |

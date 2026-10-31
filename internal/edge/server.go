@@ -151,10 +151,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	_, _ = rand.Read(key)
 	s.SetChallengeKey(key)
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxIdleConns = 512
-	transport.MaxIdleConnsPerHost = 256
-	transport.ResponseHeaderTimeout = 60 * time.Second
+	transport := upstreamTransport(target, cfg.UpstreamSNIFromHost, nil)
 
 	if cfg.Robots.Enabled {
 		// Straight from the upstream, as a crawler would see the file. A

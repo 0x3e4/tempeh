@@ -62,7 +62,12 @@ type Config struct {
 		SelfSigned bool          `yaml:"self_signed"` // generate a certificate if none is configured (testing only)
 	} `yaml:"tls"`
 	Upstream string `yaml:"upstream"`
-	Admin    struct {
+	// UpstreamSNIFromHost: with an https:// upstream, connect to its
+	// address but ask for the request's host name in the TLS handshake and
+	// check the certificate against that name. For a reverse proxy behind
+	// tempeh that keeps a certificate per site.
+	UpstreamSNIFromHost bool `yaml:"upstream_sni_from_host"`
+	Admin               struct {
 		Listen    string `yaml:"listen"`
 		TokenFile string `yaml:"token_file"`
 		Token     string `yaml:"-"` // from TEMPEH_ADMIN_TOKEN or token_file
@@ -464,6 +469,9 @@ func Load(path string) (*Config, error) {
 	}
 	if v := os.Getenv("TEMPEH_UPSTREAM"); v != "" {
 		c.Upstream = v
+	}
+	if c.UpstreamSNIFromHost && !strings.HasPrefix(strings.ToLower(c.Upstream), "https://") {
+		return nil, fmt.Errorf("upstream_sni_from_host needs an https:// upstream, not %q", c.Upstream)
 	}
 	// For compose files that run the image's config unchanged.
 	if v := os.Getenv("TEMPEH_TRUSTED_PROXIES"); v != "" {

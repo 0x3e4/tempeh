@@ -22,6 +22,11 @@ tls:
   self_signed: true       # demo only: generate a certificate when cert is empty
 
 upstream: "http://nginx:80"   # or TEMPEH_UPSTREAM
+# With an https:// upstream that keeps a certificate per site (nginx with its
+# listen 443 ssl blocks unchanged, behind tempeh): connect to the upstream's
+# address, ask for the request's host name in the handshake, and check the
+# certificate against it. README "Leaving your proxy's sites as they are".
+upstream_sni_from_host: false
 
 admin:
   listen: ":9000"         # never publish this port to the internet
