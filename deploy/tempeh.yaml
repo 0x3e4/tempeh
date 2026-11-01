@@ -27,6 +27,19 @@ upstream: "http://nginx:80"   # or TEMPEH_UPSTREAM
 # address, ask for the request's host name in the handshake, and check the
 # certificate against it. README "Leaving your proxy's sites as they are".
 upstream_sni_from_host: false
+# How much of an https upstream's certificate is checked, or
+# TEMPEH_UPSTREAM_TLS_VERIFY: full, ignore_expiry (the chain and the name still
+# count, an expired certificate passes) or off (nothing: self-signed, any name).
+upstream_tls_verify: full
+# Hosts with an upstream of their own, such as a service hosted elsewhere. Keys
+# are host names or *.domain (the subdomains); read at startup.
+# routes:
+#   status.example.com:
+#     upstream: "https://example.statuspage.example"
+#     host: upstream          # the Host it gets: "upstream" sends its own name, a
+#                             # name is sent as it is, empty keeps the visitor's
+#     sni_from_host: false    # upstream_sni_from_host for this route
+#     tls_verify: full        # upstream_tls_verify for this route; empty inherits it
 
 admin:
   listen: ":9000"         # never publish this port to the internet
@@ -256,6 +269,10 @@ state:
   penalty_half_life: 10m
   block_penalty: 25       # reputation added per blocked request
   bans_file: /data/bans.json
+  # What this worker kept from the upstream, across restarts. Default:
+  # saved.json next to bans_file, or saved.<node>.json with cluster.node. The
+  # dashboard adds up the files next to it, and with cluster.redis all workers.
+  # saved_file: /data/saved.json
   rule_modes_file: /data/rule-modes.json   # `tempeh ctl rule <id> -mode ...`
 
 events:

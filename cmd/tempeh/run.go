@@ -155,16 +155,28 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	shareSaved := func() error { return nil }
 	if cfg.Stats.Retention > 0 {
 		srv.Stats = stats.New(cfg.Stats.Retention, cfg.Stats.TopK)
 		srv.Stats.TrackHosts(cfg.Stats.Hosts, cfg.Stats.MaxHosts)
+		// Before the restore below: what it holds isn't counted twice.
+		if err := srv.Stats.OpenLifetime(savedFile(cfg)); err != nil {
+			log.Warn("the total of what was saved starts over", "err", err)
+		}
+		shareSaved = func() error { return srv.Stats.ShareLifetime(cfg.Cluster.Node, savedStore(cl)) }
+		if err := shareSaved(); err != nil {
+			log.Warn("the total of what was saved is only partly there", "err", err)
+		}
+		defer shareSaved()
 	}
 	// Decisions and stats live in memory; bring back the last retention
 	// period from the event logs (this worker's and the others') so a
 	// restart or an image update keeps them.
 	observe := func(ev *events.Event) {
 		if srv.Stats != nil {
-			srv.Stats.Add(edge.Observation(ev))
+			o := edge.Observation(ev)
+			o.Own = ev.Node == cfg.Cluster.Node
+			srv.Stats.Add(o)
 		}
 	}
 	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour))
@@ -403,6 +415,18 @@ func cmdRun(args []string) error {
 		}()
 		defer dashSrv.Close()
 	}
+	if srv.Stats != nil {
+		go func() {
+			failing := false
+			for range tickUntil(ctx, savedEvery) {
+				err := shareSaved()
+				if err != nil && !failing {
+					log.Warn("could not share the total of what was saved", "err", err)
+				}
+				failing = err != nil
+			}
+		}()
+	}
 	return srv.Run(ctx)
 }
 
@@ -623,4 +647,52 @@ func watchRules(ctx context.Context, every time.Duration, cfgPath string, cfg fu
 		// Recompute after the reload: the file list may have changed.
 		last = config.Signature(cfg().WatchedFiles(cfgPath))
 	}
+}
+
+// savedEvery is how often workers exchange their totals of what was saved.
+const savedEvery = 15 * time.Second
+
+// savedStore is where workers on different hosts keep those totals.
+func savedStore(cl *cluster.Cluster) stats.LifetimeStore {
+	if cl == nil {
+		return nil
+	}
+	return cl.Set("saved")
+}
+
+// savedFile is where this worker keeps its total of what was saved. Workers
+// on one data directory have a file each and add them up.
+func savedFile(cfg *config.Config) string {
+	p := cfg.State.SavedFile
+	if p == "" && cfg.State.BansFile != "" {
+		p = filepath.Join(filepath.Dir(cfg.State.BansFile), "saved.json")
+	}
+	if p == "" || cfg.Cluster.Node == "" {
+		return p
+	}
+	ext := filepath.Ext(p)
+	return strings.TrimSuffix(p, ext) + "." + cfg.Cluster.Node + ext
+}
+
+// tickUntil yields every d until ctx ends.
+func tickUntil(ctx context.Context, d time.Duration) <-chan time.Time {
+	out := make(chan time.Time)
+	go func() {
+		defer close(out)
+		t := time.NewTicker(d)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				select {
+				case out <- now:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return out
 }

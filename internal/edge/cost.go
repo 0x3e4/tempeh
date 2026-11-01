@@ -1,6 +1,8 @@
 package edge
 
 import (
+	"net/http"
+
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -47,4 +49,30 @@ func (s *Server) spend(req *engine.Request, rc *reqCtx) int {
 		s.Swarms.AddCost(stats.Host(req.Host), req.Swarm.ID, extra)
 	}
 	return max(extra, 0)
+}
+
+// noteSize learns what the upstream answered. HEAD and 304 say nothing
+// about what the route's answer weighs.
+func (s *Server) noteSize(req *engine.Request, n int64) {
+	if s.Costs != nil && req.Method != http.MethodHead && req.Status != http.StatusNotModified && req.Status < 500 {
+		s.Costs.ObserveSize(stats.Host(req.Host), req.Route, req.Status, n)
+	}
+}
+
+// expectedSize estimates what the upstream would have sent for a request
+// tempeh refused.
+func (s *Server) expectedSize(req *engine.Request) int64 {
+	if s.Costs == nil {
+		return 0
+	}
+	return s.Costs.Size(stats.Host(req.Host), req.Route)
+}
+
+// keptFromUpstream says whether tempeh answered in the upstream's place:
+// blocked or held and refused, and never forwarded. A challenge doesn't
+// count: the visitor who solves it comes back and is forwarded after all.
+func (s *Server) keptFromUpstream(r *http.Request, rc *reqCtx, auth bool) bool {
+	d := &rc.decision
+	return rc.upstreamStart.IsZero() && r.URL.Path != ChallengePath &&
+		(d.Action == engine.ActionBlock || d.Action == engine.ActionTarpit && !auth)
 }

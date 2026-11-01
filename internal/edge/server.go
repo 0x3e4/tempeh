@@ -10,11 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/netip"
-	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,7 +85,8 @@ type Server struct {
 	Counters Counters
 	metrics  metrics
 
-	proxy    *httputil.ReverseProxy
+	upstream *upstream
+	routes   map[string]*upstream // hosts with an upstream of their own
 	limits   atomic.Pointer[hotLimits]
 	tarpit   chan struct{}
 	inflight *inflight
@@ -118,10 +116,7 @@ type Server struct {
 // New builds a server. The engine, tracker, bans and event log are shared
 // with the admin API.
 func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.Bans, ev *events.Log, log *slog.Logger) (*Server, error) {
-	target, err := url.Parse(cfg.Upstream)
-	if err != nil || target.Scheme == "" || target.Host == "" {
-		return nil, fmt.Errorf("invalid upstream %q", cfg.Upstream)
-	}
+	var err error
 	s := &Server{cfg: cfg, Engine: eng, Tracker: tr, Bans: bans, Events: ev, log: log,
 		tarpit: make(chan struct{}, max(cfg.Tarpit.MaxConcurrent, 1)), inflight: newInflight(cfg.Limits.MaxInflightPerClient)}
 	if cfg.VerifyCrawlers {
@@ -151,67 +146,48 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	_, _ = rand.Read(key)
 	s.SetChallengeKey(key)
 
-	transport := upstreamTransport(target, cfg.UpstreamSNIFromHost, nil)
-
-	if cfg.Robots.Enabled {
-		// Straight from the upstream, as a crawler would see the file. A
-		// redirect is not followed: it leaves the host unknown.
-		client := &http.Client{Transport: transport, Timeout: 15 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		s.robots = robots.NewCache(cfg.Robots.TTL, cfg.Robots.MaxHosts, robots.Fetcher(client, target.Scheme+"://"+target.Host))
+	if s.upstream, err = s.newUpstream(cfg.Upstream, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify); err != nil {
+		return nil, err
 	}
-
-	s.proxy = &httputil.ReverseProxy{
-		Transport: transport,
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(target)
-			pr.Out.Host = pr.In.Host // upstream virtual hosts keep working
-			rc := pr.In.Context().Value(reqKey{}).(*reqCtx)
-			// Keep the chain from trusted proxies (all header lines: some
-			// proxies add a line instead of appending), then add the peer.
-			if xff := pr.In.Header.Values("X-Forwarded-For"); len(xff) > 0 && rc.trustedPeer {
-				pr.Out.Header.Set("X-Forwarded-For", strings.Join(xff, ", "))
-			}
-			pr.SetXForwarded()
-			h := pr.Out.Header
-			if rc.req.Scheme == "https" { // a trusted proxy in front terminated TLS
-				h.Set("X-Forwarded-Proto", "https")
-			}
-			h.Set("X-Real-IP", rc.req.ClientIP)
-			h.Set("X-Tempeh-Request-Id", rc.req.ID)
-			h.Set("X-Tempeh-Score", strconv.Itoa(rc.decision.Score))
-			h.Set("X-Tempeh-Category", rc.req.Client.Category)
-			if rc.req.TLS.JA4 != "" {
-				h.Set("X-Tempeh-JA4", rc.req.TLS.JA4)
-			}
-		},
-		ModifyResponse: s.checkResponse,
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			rc := r.Context().Value(reqKey{}).(*reqCtx)
-			switch {
-			case rc.withheld != "":
-				s.errorPage(w, r, rc.req, http.StatusBadGateway)
-				return
-			case rc.enforceBody && rc.body.Err() != nil:
-				rc.bodyDenied = true
-				s.deny(w, r, rc.req) // the body was cut off: the upstream never saw the rest
-				return
-			}
-			s.Counters.UpstreamErrs.Add(1)
-			if errors.Is(err, context.Canceled) {
-				w.WriteHeader(http.StatusBadGateway) // the client is gone
-				return
-			}
-			s.log.Warn("upstream error", "err", err)
-			status := http.StatusBadGateway
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				status = http.StatusGatewayTimeout
-			}
-			s.errorPage(w, r, rc.req, status)
-		},
+	s.routes = make(map[string]*upstream, len(cfg.Routes))
+	for host, r := range cfg.Routes {
+		if s.routes[host], err = s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify); err != nil {
+			return nil, fmt.Errorf("routes: %s: %w", host, err)
+		}
+	}
+	if cfg.Robots.Enabled {
+		s.robots = robots.NewCache(cfg.Robots.TTL, cfg.Robots.MaxHosts, func(ctx context.Context, host string) (*robots.File, error) {
+			u := s.upstreamFor(host)
+			return u.robots(ctx, u.sendHost(host))
+		})
 	}
 	return s, nil
+}
+
+// upstreamError answers for an upstream that failed.
+func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error) {
+	rc := r.Context().Value(reqKey{}).(*reqCtx)
+	switch {
+	case rc.withheld != "":
+		s.errorPage(w, r, rc.req, http.StatusBadGateway)
+		return
+	case rc.enforceBody && rc.body.Err() != nil:
+		rc.bodyDenied = true
+		s.deny(w, r, rc.req) // the body was cut off: the upstream never saw the rest
+		return
+	}
+	s.Counters.UpstreamErrs.Add(1)
+	if errors.Is(err, context.Canceled) {
+		w.WriteHeader(http.StatusBadGateway) // the client is gone
+		return
+	}
+	s.log.Warn("upstream error", "err", err)
+	status := http.StatusBadGateway
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		status = http.StatusGatewayTimeout
+	}
+	s.errorPage(w, r, rc.req, status)
 }
 
 // maxMethodLen bounds the request method (the longest registered HTTP
@@ -397,6 +373,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	extra := 0
 	if proxied {
 		extra = s.spend(req, rc)
+		ev.ResponseBytes = rec.bytes
+		s.noteSize(req, rec.bytes)
+	} else if s.keptFromUpstream(r, rc, auth) {
+		ev.Saved = true
+		ev.SavedBytes = s.expectedSize(req)
 	}
 	if s.Swarms != nil && req.Swarm.ID != "" {
 		// The swarm remembers what its clients earned: the next address it
@@ -421,7 +402,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.metrics.decision(string(d.Action), req.Client.Category)
 	s.metrics.status(req.Status)
 	if s.Stats != nil {
-		s.Stats.Add(Observation(&ev))
+		o := Observation(&ev)
+		o.Own = true
+		s.Stats.Add(o)
 	}
 }
 
@@ -443,6 +426,7 @@ func Observation(ev *events.Event) stats.Observation {
 		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
 		JA4: r.TLS.JA4, Country: r.Client.Country, Host: stats.Host(r.Host), Rules: rules, Status: r.Status,
 		AIClient: aiClient(&r.Client), MCPCall: mcpCall(&r.MCP),
+		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
 	}
 }
 
@@ -567,7 +551,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		}
 	}
 	rc.upstreamStart = time.Now()
-	s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
+	s.upstreamFor(stats.Host(r.Host)).proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
 }
 
 // deny answers 403: a browser navigating gets the blocked page, everything
@@ -796,6 +780,7 @@ func newID() string {
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	bytes  int64 // of the body
 }
 
 func (s *statusRecorder) WriteHeader(code int) {
@@ -809,7 +794,9 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	if s.status == 0 {
 		s.status = http.StatusOK
 	}
-	return s.ResponseWriter.Write(b)
+	n, err := s.ResponseWriter.Write(b)
+	s.bytes += int64(n)
+	return n, err
 }
 
 func (s *statusRecorder) code() int {

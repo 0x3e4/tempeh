@@ -5,42 +5,212 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
 
-// upstreamTransport is how requests reach the upstream. With sniFromHost
-// (an https upstream that keeps a certificate per site, such as nginx with
+// upstream is one place requests go: the main upstream, or a route's.
+type upstream struct {
+	target *url.URL
+	host   string // the Host it is sent; empty keeps the client's
+	proxy  *httputil.ReverseProxy
+	robots func(ctx context.Context, host string) (*robots.File, error)
+}
+
+// sendHost is the Host the upstream gets for a request naming host.
+func (u *upstream) sendHost(host string) string {
+	if u.host != "" {
+		return u.host
+	}
+	return host
+}
+
+// newUpstream builds the way to one upstream. host is config.Route.Host.
+func (s *Server) newUpstream(raw, host string, sniFromHost bool, verify string) (*upstream, error) {
+	target, err := url.Parse(raw)
+	if err != nil || target.Scheme == "" || target.Host == "" {
+		return nil, fmt.Errorf("invalid upstream %q", raw)
+	}
+	if verify != config.TLSVerifyFull && target.Scheme == "https" {
+		s.log.Warn("upstream certificates are not fully checked", "upstream", target.Host, "tls_verify", verify)
+	}
+	u := &upstream{target: target, host: host}
+	if host == "upstream" {
+		u.host = target.Host
+	}
+	transport := upstreamTransport(target, sniFromHost, verify, nil)
+	if s.cfg.Robots.Enabled {
+		// Straight from the upstream, as a crawler would see the file. A
+		// redirect is not followed: it leaves the host unknown.
+		client := &http.Client{Transport: transport, Timeout: 15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		u.robots = robots.Fetcher(client, target.Scheme+"://"+target.Host)
+	}
+	u.proxy = &httputil.ReverseProxy{
+		Transport: transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = u.sendHost(pr.In.Host) // upstream virtual hosts keep working
+			rc := pr.In.Context().Value(reqKey{}).(*reqCtx)
+			// Keep the chain from trusted proxies (all header lines: some
+			// proxies add a line instead of appending), then add the peer.
+			if xff := pr.In.Header.Values("X-Forwarded-For"); len(xff) > 0 && rc.trustedPeer {
+				pr.Out.Header.Set("X-Forwarded-For", strings.Join(xff, ", "))
+			}
+			pr.SetXForwarded()
+			h := pr.Out.Header
+			if rc.req.Scheme == "https" { // a trusted proxy in front terminated TLS
+				h.Set("X-Forwarded-Proto", "https")
+			}
+			h.Set("X-Real-IP", rc.req.ClientIP)
+			h.Set("X-Tempeh-Request-Id", rc.req.ID)
+			h.Set("X-Tempeh-Score", strconv.Itoa(rc.decision.Score))
+			h.Set("X-Tempeh-Category", rc.req.Client.Category)
+			if rc.req.TLS.JA4 != "" {
+				h.Set("X-Tempeh-JA4", rc.req.TLS.JA4)
+			}
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			u.keepRedirect(resp)
+			return s.checkResponse(resp)
+		},
+		ErrorHandler: s.upstreamError,
+	}
+	return u, nil
+}
+
+// keepRedirect turns a redirect to the name the upstream was sent into one
+// to the name the client asked for, so a visitor stays behind tempeh.
+func (u *upstream) keepRedirect(resp *http.Response) {
+	if u.host == "" {
+		return
+	}
+	rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx)
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if rc == nil || err != nil || !strings.EqualFold(loc.Host, u.host) {
+		return
+	}
+	loc.Host = rc.req.Host
+	if rc.req.Scheme != "" && loc.Scheme != "" {
+		loc.Scheme = rc.req.Scheme
+	}
+	resp.Header.Set("Location", loc.String())
+}
+
+// upstreamFor picks where a request for host (normalized, as stats.Host
+// makes it) goes: its own route, else the route of the closest *.domain,
+// else the main upstream.
+func (s *Server) upstreamFor(host string) *upstream {
+	if len(s.routes) == 0 || host == "" {
+		return s.upstream
+	}
+	if u, ok := s.routes[host]; ok {
+		return u
+	}
+	for d := host; ; {
+		_, rest, ok := strings.Cut(d, ".")
+		if !ok {
+			return s.upstream
+		}
+		if u, ok := s.routes["*."+rest]; ok {
+			return u
+		}
+		d = rest
+	}
+}
+
+// upstreamTransport is how requests reach an upstream. With sniFromHost (an
+// https upstream that keeps a certificate per site, such as nginx with
 // listen 443 ssl behind tempeh), every connection goes to the upstream's
 // address but asks for the request's host name in the TLS handshake, and
 // the certificate is checked against that name. Connections are pooled per
-// site. roots is nil outside tests: the system's.
-func upstreamTransport(target *url.URL, sniFromHost bool, roots *x509.CertPool) http.RoundTripper {
+// site. verify says how much of the certificate is checked. roots is nil
+// outside tests: the system's.
+func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *x509.CertPool) http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConns = 512
 	t.MaxIdleConnsPerHost = 256
 	t.ResponseHeaderTimeout = 60 * time.Second
-	if !sniFromHost {
-		return t
-	}
 	port := target.Port()
 	if port == "" {
 		port = "443"
 	}
 	addr := net.JoinHostPort(target.Hostname(), port)
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	t.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return dialer.DialContext(ctx, network, addr)
+	switch verify {
+	case config.TLSVerifyIgnoreExpiry:
+		// The check needs the name the connection is for, which a dial
+		// knows and a shared tls.Config doesn't.
+		t.DialTLSContext = func(ctx context.Context, network, to string) (net.Conn, error) {
+			name, _, err := net.SplitHostPort(to)
+			if err != nil {
+				return nil, err
+			}
+			raw, err := dialer.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			conn := tls.Client(raw, &tls.Config{ServerName: name, InsecureSkipVerify: true, // VerifyConnection checks instead
+				VerifyConnection: ignoreExpiry(name, roots), MinVersion: tls.VersionTLS12})
+			if err := conn.HandshakeContext(ctx); err != nil {
+				raw.Close()
+				return nil, err
+			}
+			return conn, nil
+		}
+		t.ForceAttemptHTTP2 = false
+	case config.TLSVerifyOff:
+		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // the operator's choice
+	default:
+		// Not the clone's: it offers HTTP/2, which sniFromHost turns off.
+		if roots != nil || sniFromHost {
+			t.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+		}
 	}
-	t.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	if !sniFromHost {
+		return t
+	}
+	if t.DialTLSContext == nil {
+		t.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		}
+	}
 	// HTTP/1.1, as to a plain upstream.
 	t.ForceAttemptHTTP2 = false
 	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
 	return siteNames{next: t, port: port}
+}
+
+// ignoreExpiry checks a certificate like a TLS client does, as of a moment
+// when none of it had expired: the chain and the name still have to be
+// right, and only dates in the past are forgiven.
+func ignoreExpiry(name string, roots *x509.CertPool) func(tls.ConnectionState) error {
+	return func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 {
+			return errors.New("the upstream sent no certificate")
+		}
+		opts := x509.VerifyOptions{Roots: roots, DNSName: name, Intermediates: x509.NewCertPool(), CurrentTime: time.Now()}
+		for i, c := range cs.PeerCertificates {
+			if i > 0 {
+				opts.Intermediates.AddCert(c)
+			}
+			if opts.CurrentTime.After(c.NotAfter) {
+				opts.CurrentTime = c.NotAfter
+			}
+		}
+		_, err := cs.PeerCertificates[0].Verify(opts)
+		return err
+	}
 }
 
 // siteNames sends each request to the site it names: the URL carries the

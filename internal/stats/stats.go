@@ -7,6 +7,7 @@
 package stats
 
 import (
+	"maps"
 	"net"
 	"net/netip"
 	"sort"
@@ -17,20 +18,24 @@ import (
 
 // Observation is what the edge reports for every request.
 type Observation struct {
-	Time         time.Time
-	Action       string // allow | challenge | tarpit | block
-	ShadowAction string
-	Banned       bool
-	Category     string
-	Client       string
-	Path         string
-	JA4          string
-	Country      string
-	Host         string   // as returned by Host
-	AIClient     string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (unverified)"
-	MCPCall      string   // "docs: tools/call search": an MCP endpoint and what was asked of it
-	Rules        []string // ids of matched rules (enforced and shadow)
-	Status       int
+	Time          time.Time
+	Action        string // allow | challenge | tarpit | block
+	ShadowAction  string
+	Banned        bool
+	Category      string
+	Client        string
+	Path          string
+	JA4           string
+	Country       string
+	Host          string   // as returned by Host
+	ResponseBytes int64    // the body of a forwarded response
+	Saved         bool     // tempeh answered in the upstream's place
+	SavedBytes    int64    // what the upstream would have sent, estimated
+	Own           bool     // this worker decided, so it counts towards its total
+	AIClient      string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (unverified)"
+	MCPCall       string   // "docs: tools/call search": an MCP endpoint and what was asked of it
+	Rules         []string // ids of matched rules (enforced and shadow)
+	Status        int
 }
 
 // Dimensions of the top-N tables.
@@ -107,6 +112,9 @@ func (t *topK) add(key string) {
 type bucket struct {
 	minute     int64
 	requests   uint64
+	response   uint64 // bytes of forwarded responses
+	saved      uint64 // requests kept from the upstream
+	savedBytes uint64 // what they would have cost, estimated
 	actions    map[string]uint64
 	categories map[string]uint64
 	statuses   map[string]uint64
@@ -120,6 +128,12 @@ type Aggregator struct {
 	buckets []bucket
 	k       int
 	now     func() time.Time
+
+	lifetime *Lifetime           // this worker's; nil on a host's aggregates
+	floor    time.Time           // events up to here are in the lifetime already
+	file     string              // where it is kept
+	written  uint64              // the requests in the file
+	others   map[string]Lifetime // the other workers', as last read
 
 	hostsMu  sync.Mutex
 	hosts    map[string]*hostSlot
@@ -209,6 +223,39 @@ func (a *Aggregator) QueryHost(host string, window, step time.Duration, n int) (
 	return s.agg.Query(window, step, n), true
 }
 
+// HostRequests counts the requests of every host with aggregates of its own
+// in the last window. Unlike the hosts table, which keeps the busiest, it is
+// exact and has a row for each of them, quiet hosts included.
+func (a *Aggregator) HostRequests(window time.Duration) map[string]uint64 {
+	a.hostsMu.Lock()
+	slots := maps.Clone(a.hosts)
+	a.hostsMu.Unlock()
+	out := make(map[string]uint64, len(slots))
+	for h, s := range slots {
+		out[h] = s.agg.requests(window)
+	}
+	return out
+}
+
+func (a *Aggregator) requests(window time.Duration) (n uint64) {
+	first, last := a.span(window)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for m := first; m <= last; m++ {
+		if b := &a.buckets[m%int64(len(a.buckets))]; b.minute == m {
+			n += b.requests
+		}
+	}
+	return n
+}
+
+// span is the first and last minute of the last window, within the retention.
+func (a *Aggregator) span(window time.Duration) (first, last int64) {
+	window = min(max(window, time.Minute), time.Duration(len(a.buckets))*time.Minute)
+	last = a.now().Unix() / 60
+	return last - int64(window/time.Minute) + 1, last
+}
+
 // New keeps retention worth of minute buckets, each tracking up to k keys
 // per top-N dimension.
 func New(retention time.Duration, k int) *Aggregator {
@@ -232,6 +279,10 @@ func (a *Aggregator) Add(o Observation) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if o.Saved && o.Own && a.lifetime != nil && o.Time.After(a.floor) {
+		a.lifetime.Requests++
+		a.lifetime.Bytes += uint64(max(o.SavedBytes, 0))
+	}
 	b := &a.buckets[minute%int64(len(a.buckets))]
 	if b.minute > minute {
 		// Older than the retention period: the bucket already holds a
@@ -246,6 +297,11 @@ func (a *Aggregator) Add(o Observation) {
 		}
 	}
 	b.requests++
+	b.response += uint64(max(o.ResponseBytes, 0))
+	if o.Saved {
+		b.saved++
+		b.savedBytes += uint64(max(o.SavedBytes, 0))
+	}
 	b.actions[o.Action]++
 	if o.Banned {
 		b.actions["banned"]++
@@ -302,6 +358,11 @@ type Point struct {
 	Tarpit      uint64    `json:"tarpit"`
 	Block       uint64    `json:"block"`
 	ShadowBlock uint64    `json:"shadow_block"`
+	// What went through and what was kept from the upstream, the bytes of
+	// the latter estimated.
+	ResponseBytes uint64 `json:"response_bytes"`
+	SavedRequests uint64 `json:"saved_requests"`
+	SavedBytes    uint64 `json:"saved_bytes"`
 }
 
 // Report is the JSON served at /v1/stats.
@@ -315,24 +376,23 @@ type Report struct {
 	Series     []Point           `json:"series"`
 	Top        map[string][]KV   `json:"top"`
 	// Host is set on a per-host report; Hosts lists the hosts that have
-	// one (on the overall report).
-	Host  string   `json:"host,omitempty"`
-	Hosts []string `json:"hosts,omitempty"`
+	// one and HostRequests counts their requests (on the overall report).
+	Host         string            `json:"host,omitempty"`
+	Hosts        []string          `json:"hosts,omitempty"`
+	HostRequests map[string]uint64 `json:"host_requests,omitempty"`
+	// Lifetime is on the overall report.
+	Lifetime *Lifetime `json:"lifetime,omitempty"`
 }
 
 // Query aggregates the last window, with series points every step and n
 // rows per top-N table. Top-N counts are approximate (see topK).
 func (a *Aggregator) Query(window, step time.Duration, n int) Report {
-	now := a.now()
-	maxWindow := time.Duration(len(a.buckets)) * time.Minute
-	window = min(max(window, time.Minute), maxWindow)
+	first, last := a.span(window)
 	step = max(step.Truncate(time.Minute), time.Minute)
-	last := now.Unix() / 60
-	first := last - int64(window/time.Minute) + 1
 	stepMin := int64(step / time.Minute)
 
 	rep := Report{
-		From: time.Unix(first*60, 0).UTC(), To: now.UTC(), Step: step.String(),
+		From: time.Unix(first*60, 0).UTC(), To: a.now().UTC(), Step: step.String(),
 		Totals: map[string]uint64{}, Top: map[string][]KV{},
 	}
 	cats, statuses := map[string]uint64{}, map[string]uint64{}
@@ -357,10 +417,16 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			p.Tarpit += b.actions["tarpit"]
 			p.Block += b.actions["block"]
 			p.ShadowBlock += b.actions["shadow_block"]
+			p.ResponseBytes += b.response
+			p.SavedRequests += b.saved
+			p.SavedBytes += b.savedBytes
 			for k, v := range b.actions {
 				rep.Totals[k] += v
 			}
 			rep.Totals["requests"] += b.requests
+			rep.Totals["response_bytes"] += b.response
+			rep.Totals["saved_requests"] += b.saved
+			rep.Totals["saved_bytes"] += b.savedBytes
 			for k, v := range b.categories {
 				cats[k] += v
 			}

@@ -75,7 +75,13 @@ func TestUpstreamSNIFromHost(t *testing.T) {
 	defer up.Close()
 
 	target, _ := url.Parse(up.URL) // https://127.0.0.1:port
-	client := &http.Client{Transport: upstreamTransport(target, true, roots)}
+	client := &http.Client{Transport: upstreamTransport(target, true, "full", roots)}
+	// The system's roots, as in production: the same transport without the
+	// test's pool must still speak HTTP/1.1 to an upstream offering HTTP/2.
+	plain := upstreamTransport(target, true, "full", nil).(siteNames).next.(*http.Transport)
+	if p := plain.TLSClientConfig.NextProtos; len(p) != 0 {
+		t.Errorf("offers %v", p)
+	}
 	get := func(host string) (string, error) {
 		req, _ := http.NewRequest("GET", up.URL+"/", nil)
 		req.Host = host

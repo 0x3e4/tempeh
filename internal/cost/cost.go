@@ -197,11 +197,23 @@ type route struct {
 	log  float64
 	n    int64
 	seen time.Time
+	size mean // of its answers, in bytes
 }
 
 func (r *route) add(x float64) {
 	r.n++
 	r.log += max(1/float64(r.n), 0.02) * (x - r.log)
+}
+
+// mean is a running mean with the same weights.
+type mean struct {
+	v float64
+	n int64
+}
+
+func (m *mean) add(x float64) {
+	m.n++
+	m.v += max(1/float64(m.n), 0.02) * (x - m.v)
 }
 
 // host keeps what a typical request of the host takes: the median of the
@@ -217,11 +229,13 @@ type host struct {
 	medians []float64 // of the last 60 minutes with traffic, oldest first
 	base    float64   // the typical log response time
 	warm    bool      // base can be trusted
+	miss    mean      // the size of its 4xx answers, what an unknown path gets
 }
 
 const (
 	hostWarm   = 50  // answers in the first minute before a host has a typical time
 	routeWarm  = 20  // answers of a route before it has an expected cost
+	sizeWarm   = 3   // answers before their size says anything
 	minuteKeep = 255 // response times kept per minute and host
 	hourKeep   = 60  // minute medians kept per host
 )
@@ -329,6 +343,36 @@ func (l *Learner) Expected(hostname, rt string) (int, bool) {
 		return 0, false
 	}
 	return relative(r.log, h.base), true
+}
+
+// ObserveSize records how many bytes the upstream answered a request to
+// route on host with. Hosts and routes are the ones Observe has seen.
+func (l *Learner) ObserveSize(hostname, rt string, status int, n int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if h := l.hosts[hostname]; h != nil && status >= 400 {
+		h.miss.add(float64(n))
+	}
+	if r := l.routes[routeKey{hostname, rt}]; r != nil {
+		r.size.add(float64(n))
+	}
+}
+
+// Size estimates the bytes of the upstream's answer to a request: what the
+// route usually answers, else what the host answers paths it doesn't know,
+// since most of what gets refused are probes for such paths. 0 until there
+// is something to go by. The host's mean over all routes would be much too
+// high: one page's images say nothing about a scanner's next guess.
+func (l *Learner) Size(hostname, rt string) int64 {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if r := l.routes[routeKey{hostname, rt}]; r != nil && r.size.n >= sizeWarm {
+		return int64(r.size.v)
+	}
+	if h := l.hosts[hostname]; h != nil && h.miss.n >= sizeWarm {
+		return int64(h.miss.v)
+	}
+	return 0
 }
 
 // RouteCost is a learned route, for people.

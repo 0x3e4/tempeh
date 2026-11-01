@@ -31,6 +31,12 @@ type Event struct {
 	Ban             string          `json:"ban,omitempty"`
 	DurationMS      float64         `json:"duration_ms"`
 	Node            string          `json:"node,omitempty"` // the worker that decided
+	// ResponseBytes is the body of a forwarded response, as sent.
+	ResponseBytes int64 `json:"response_bytes,omitempty"`
+	// Saved: tempeh answered and the upstream never saw the request.
+	// SavedBytes estimates what it would have sent (cost.Learner.Size).
+	Saved      bool  `json:"saved,omitempty"`
+	SavedBytes int64 `json:"saved_bytes,omitempty"`
 }
 
 // Options configure the event log.

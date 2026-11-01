@@ -21,7 +21,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 ---
 
 <p align="center">
-  <img src="./docs/dashboard.png" alt="Tempeh's built-in dashboard: requests, blocks and tarpits of the last six hours over four hosts, traffic charts, the latest blocked requests and the trace of one of them" width="100%" />
+  <img src="./docs/dashboard.png" alt="Tempeh's built-in dashboard: requests, blocks and tarpits of the last six hours beside their traffic chart, the latest blocked requests and the trace of one of them" width="100%" />
 </p>
 
 ---
@@ -333,6 +333,67 @@ a renewal it can't read keeps the previous certificate.
 - **Expiry** is in `/metrics` as `tempeh_tls_certificate_expiry_seconds`.
   An alert on `tempeh_tls_certificate_expiry_seconds - time() < 14 * 86400`
   catches a renewal that stopped working.
+
+### Services hosted elsewhere
+
+`upstream` is where requests go by default. `routes` send a host somewhere
+else, such as a service another company runs for you, and tempeh's rules,
+bans, challenges and stats apply to it like to any other site:
+
+```yaml
+# tempeh.yaml
+routes:
+  status.example.com:
+    upstream: "https://example.statuspage.example"
+    host: upstream                 # it knows itself by its own name
+  docs.example.com:
+    upstream: "https://docs-host.example"   # it has docs.example.com as a custom domain
+    sni_from_host: true
+  "*.preview.example.com":
+    upstream: "http://10.0.0.5:8080"
+```
+
+Point the host's DNS at tempeh. Keys are host names or `*.domain`, which
+stands for the subdomains and not for the domain itself; a name of its own
+wins over `*.domain`, and the closest `*.domain` over a wider one. Hosts
+without a route go to `upstream`. Routes are read at startup.
+
+| Option | What it does |
+|---|---|
+| `upstream` | Where the host's requests go: `http://` or `https://`, with an optional path. |
+| `host` | The `Host` the upstream gets. Empty keeps the visitor's, `upstream` sends the upstream's own name, and anything else is sent as it is. |
+| `sni_from_host` | Asks for the `Host` above in the handshake and checks the certificate against it, instead of the name in `upstream`. |
+| `tls_verify` | `upstream_tls_verify` for this route. |
+
+Things to know about a service you don't run yourself:
+
+- **`host` changes what the service sees.** tempeh turns a redirect to that
+  name back into one to the visitor's, so visitors stay behind tempeh. It
+  doesn't change cookies with a `Domain`, or links in pages.
+- **It gets what your own upstream gets:** the visitor's address in
+  `X-Forwarded-For` and `X-Real-IP`, and the `X-Tempeh-*` headers. tempeh's
+  own cookies are not forwarded.
+- **The way around tempeh stays open.** Anyone who knows the service's own
+  address can skip tempeh, unless the service only accepts your traffic.
+
+### When an upstream's certificate is expired
+
+By default tempeh checks an `https://` upstream's certificate like a browser
+does. `upstream_tls_verify`, or `TEMPEH_UPSTREAM_TLS_VERIFY` in `.env`, loosens
+that, and `tls_verify` does the same per route:
+
+| Value | Chain | Name | Dates |
+|---|---|---|---|
+| `full` (default) | checked | checked | checked |
+| `ignore_expiry` | checked | checked | an expired certificate passes |
+| `off` | not checked | not checked | not checked |
+
+Use `ignore_expiry` for a certificate that ran out: anyone in between still
+needs a certificate that is valid for the name, even if an old one. A
+self-signed certificate needs `off`, which trusts whatever answers, so keep it
+to a network you control and never to a route over the internet. tempeh
+warns about both at startup. This is only about the way to the upstream:
+visitors still get tempeh's own certificates.
 
 ### Leaving your proxy's sites as they are
 
@@ -924,6 +985,7 @@ load balancer no longer has to keep a client on one worker:
 | **Uploaded Sigma rules** | written to every worker's `sigma.custom_dir` |
 | **SigmaHQ sync** | one worker downloads the rules, checks them and publishes the set. The others write it to their `sigma.sync.dir` and reload. |
 | **Tokens and keys** | the admin and read tokens, the challenge key (a clearance from one worker counts on all) and the key behind the distinct counts of clients and swarms. A worker that has none takes them from Redis and writes them to its token files, so `tempeh ctl` on every host works with the same token. One that started while Redis was down takes the cluster's keys once it answers; its tokens, after a restart. |
+| **What was saved** | each worker's total in the `saved` hash, added up on every worker ([What tempeh saved](#what-tempeh-saved)). |
 | **Decisions** | a stream of the last `cluster.redis.events` decisions (100 000). The dashboard, `ctl events`, `ctl why`, `sigma test -since` and the stats on every worker show every worker's decisions. Each worker still writes its own `events.<node>.jsonl` for your SIEM and for `simulate`. |
 | **Workers** | each announces itself every `cluster.sync`; `ctl status` lists who is running |
 
@@ -2269,12 +2331,14 @@ tempeh can serve a read-only web page itself, with no Prometheus, Grafana or
 extra container:
 
 - figures for the window (1 h, 6 h or 24 h);
-- traffic and blocks over time;
+- traffic and blocks over time. Point at the chart, or focus it and use the
+  arrow keys, and the figures show that step; click a figure to hide its line;
 - the latest decisions, 25 per page with each client's country flag. Click
   one to see its trace, the same one `tempeh ctl why` prints;
 - top clients, paths, rules, countries and JA4 fingerprints, and clients by
   category;
-- response classes and active bans.
+- response classes and active bans;
+- what tempeh kept from the upstream ([below](#what-tempeh-saved));
 - an editor for the challenge and blocked [pages](#pages), with a preview.
 
 <p align="center">
@@ -2284,18 +2348,52 @@ extra container:
 Clicking a client, a rule or a country filters the decisions, on the top lists
 as well as in a decision's trace. The search field finds decisions by client,
 host, path, user agent, reason or rule, across everything in memory and not
-just the page shown. The page refreshes every 15 seconds. A page further back stays where it is while new
-decisions arrive.
+just the page shown. The page refreshes every 15 seconds, in place: lines and
+figures move to the new values, and new decisions slide in. While the pointer
+is on the list they wait behind a button, so a row does not move under it. A
+page further back stays where it is while new decisions arrive.
 
 Flags and the countries list need [`geoip`](#countries-geoip): Cloudflare's
 header, or a country database that `tempeh geoip sync` downloads.
+
+#### What tempeh saved
+
+*Saved* adds up what tempeh answered in the upstream's place: requests that
+were blocked or tarpitted and never forwarded. Challenges don't count,
+because a visitor who solves one comes back and is forwarded after all.
+
+- **The requests are counted.** The bytes are an **estimate**, since a response
+  the upstream never sent has no size. tempeh learns what each route usually
+  answers. A refused request costs what its route costs, or, for a route
+  nobody got through to, what the host answers paths it doesn't know, which
+  is what a scanner's guess would get. Until tempeh has seen three such
+  answers, also after a restart, the request counts and its bytes don't. With
+  `costs.learn: false` only requests are counted.
+- **The figures** show the window, the share of what the upstream would have
+  sent, and a total since tempeh started counting, over all hosts.
+- **The total** stays across restarts in `saved.json` next to
+  `state.bans_file`, or in `state.saved_file`. Each worker counts its own
+  decisions in a file of its own (`saved.<node>.json`) and shows the sum of
+  the files next to it, so every worker shows the same number, also one that
+  joins later. The other workers' part can lag up to 30 seconds behind.
+  Without a volume the total starts over, unless Redis has it.
+- **With `cluster.redis`** the workers also keep their totals in the `saved`
+  hash, each in its own field. They add up across hosts, a worker that lost
+  its file gets its total back, and one that can't reach Redis goes on
+  counting and catches up.
+- **What it doesn't say:** the bytes are the upstream's, not your server's.
+  tempeh still sends its own short answer, and the request still arrived.
+- `/v1/stats` has them per step and in `totals` (`saved_requests`,
+  `saved_bytes`, `response_bytes`), and the total in `lifetime`.
 
 **One app at a time.** When tempeh protects several sites, the host picker
 in the top bar switches the whole page to one of them: figures, charts,
 decisions and top lists. The "Hosts" list on the overview does the same.
 
 - **Which hosts get their own stats:** the first `stats.max_hosts` (16)
-  seen. A slot is freed after a retention period without traffic.
+  seen. A slot is freed after a retention period without traffic. The picker
+  counts the requests of each one in the window, and shows what went to
+  other hosts in one line.
 - **Pinning:** `stats.hosts` pins the list instead. Do that when tempeh is
   the first hop: the `Host` header comes from clients, and a scanner sending
   made-up names would otherwise take the free slots. Behind a reverse proxy
@@ -2416,7 +2514,9 @@ scrapes with `authorization: {credentials_file: …}` containing the read token.
 **JSON (`GET /v1/stats?window=1h&step=5m&top=10`).**
 - **What it returns:** per-minute aggregates for the last
   `stats.retention` (24 h): totals, a time series by action, categories,
-  status classes and every top-N table.
+  status classes and every top-N table. Without `host=` it also lists the
+  hosts with stats of their own (`hosts`) and their requests in the window
+  (`host_requests`).
 - **Grafana:** use it with the
   [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/)
   plugin. `window` accepts Grafana's `${__range_s}`.
@@ -2534,6 +2634,7 @@ Environment variables override the file where secrets or per-deployment values b
 | --- | --- |
 | `TEMPEH_CONFIG` | config file path |
 | `TEMPEH_UPSTREAM` | upstream URL |
+| `TEMPEH_UPSTREAM_TLS_VERIFY` | `upstream_tls_verify`: `full`, `ignore_expiry` or `off` |
 | `TEMPEH_NODE` | this worker's name (`cluster.node`) |
 | `TEMPEH_REDIS_URL` | `cluster.redis.url`, password included |
 | `TEMPEH_TRUSTED_PROXIES`, `TEMPEH_PROXY_PROTOCOL` | `trusted_proxies` (comma-separated) and `listen.proxy_protocol` (`true`/`false`) |

@@ -324,6 +324,8 @@ func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	rep := a.Edge.Stats.Query(window, step, top)
 	rep.Hosts = a.Edge.Stats.TrackedHosts()
+	rep.HostRequests = a.Edge.Stats.HostRequests(window)
+	rep.Lifetime = a.Edge.Stats.Saved()
 	writeJSON(w, http.StatusOK, rep)
 }
 

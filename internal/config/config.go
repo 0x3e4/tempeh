@@ -67,7 +67,15 @@ type Config struct {
 	// check the certificate against that name. For a reverse proxy behind
 	// tempeh that keeps a certificate per site.
 	UpstreamSNIFromHost bool `yaml:"upstream_sni_from_host"`
-	Admin               struct {
+	// UpstreamTLSVerify says how much of an https upstream's certificate
+	// is checked: TLSVerifyFull, TLSVerifyIgnoreExpiry or TLSVerifyOff (or
+	// TEMPEH_UPSTREAM_TLS_VERIFY).
+	UpstreamTLSVerify string `yaml:"upstream_tls_verify"`
+	// Routes send the requests for a host to an upstream of its own, such
+	// as a service hosted elsewhere. Keys are host names or *.domain, which
+	// stands for the subdomains. Read at startup.
+	Routes map[string]Route `yaml:"routes"`
+	Admin  struct {
 		Listen    string `yaml:"listen"`
 		TokenFile string `yaml:"token_file"`
 		Token     string `yaml:"-"` // from TEMPEH_ADMIN_TOKEN or token_file
@@ -233,6 +241,9 @@ type Config struct {
 		MaxClients      int           `yaml:"max_clients"`
 		PenaltyHalfLife time.Duration `yaml:"penalty_half_life"`
 		BansFile        string        `yaml:"bans_file"`
+		// SavedFile keeps the running total of what tempeh kept from the
+		// upstream across restarts. Default: saved.json next to BansFile.
+		SavedFile string `yaml:"saved_file"`
 		// RuleModesFile persists rule mode overrides set through the API.
 		RuleModesFile string `yaml:"rule_modes_file"`
 		// BlockPenalty is added to a client's reputation each time one of
@@ -391,6 +402,7 @@ func Default() *Config {
 	c.Listen.HTTP = ":8080"
 	c.TLS.Reload = time.Minute
 	c.Upstream = "http://127.0.0.1:80"
+	c.UpstreamTLSVerify = TLSVerifyFull
 	c.Admin.Listen = "127.0.0.1:9000"
 	c.Policies = []string{"policies"}
 	c.Sigma.Options = sigma.DefaultOptions()
@@ -452,6 +464,68 @@ func Default() *Config {
 	return c
 }
 
+// How much of an https upstream's certificate is checked.
+const (
+	TLSVerifyFull         = "full"          // the chain, the name and the dates
+	TLSVerifyIgnoreExpiry = "ignore_expiry" // the chain and the name: an expired certificate passes
+	TLSVerifyOff          = "off"           // nothing: self-signed certificates, any name
+)
+
+// Route is a host's own upstream.
+type Route struct {
+	Upstream string `yaml:"upstream"`
+	// Host is the Host header the upstream gets: empty keeps the visitor's,
+	// "upstream" sends the upstream's own name, and anything else is sent
+	// as it is. A hosted service usually wants "upstream".
+	Host string `yaml:"host"`
+	// SNIFromHost is upstream_sni_from_host for this route.
+	SNIFromHost bool `yaml:"sni_from_host"`
+	// TLSVerify is upstream_tls_verify for this route; empty inherits it.
+	TLSVerify string `yaml:"tls_verify"`
+}
+
+func checkTLSVerify(key, v string) error {
+	switch v {
+	case TLSVerifyFull, TLSVerifyIgnoreExpiry, TLSVerifyOff:
+		return nil
+	}
+	return fmt.Errorf("%s must be %s, %s or %s, not %q", key, TLSVerifyFull, TLSVerifyIgnoreExpiry, TLSVerifyOff, v)
+}
+
+// checkUpstreams validates the routes and normalizes their keys and
+// defaults.
+func (c *Config) checkUpstreams() error {
+	if err := checkTLSVerify("upstream_tls_verify", c.UpstreamTLSVerify); err != nil {
+		return err
+	}
+	routes := make(map[string]Route, len(c.Routes))
+	for host, r := range c.Routes {
+		key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+		if key == "" || strings.ContainsAny(key, ":/ ") || strings.Contains(key[1:], "*") || (strings.HasPrefix(key, "*") && !strings.HasPrefix(key, "*.")) {
+			return fmt.Errorf("routes: %q: use a host name or *.domain", host)
+		}
+		if _, dup := routes[key]; dup {
+			return fmt.Errorf("routes: %q is listed twice", key)
+		}
+		u, err := url.Parse(r.Upstream)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return fmt.Errorf("routes: %s: upstream must be an http:// or https:// URL, not %q", key, r.Upstream)
+		}
+		if r.SNIFromHost && u.Scheme != "https" {
+			return fmt.Errorf("routes: %s: sni_from_host needs an https:// upstream", key)
+		}
+		if r.TLSVerify == "" {
+			r.TLSVerify = c.UpstreamTLSVerify
+		}
+		if err := checkTLSVerify("routes: "+key+": tls_verify", r.TLSVerify); err != nil {
+			return err
+		}
+		routes[key] = r
+	}
+	c.Routes = routes
+	return nil
+}
+
 // Load reads a config file (if path is non-empty) on top of the defaults
 // and applies environment overrides.
 func Load(path string) (*Config, error) {
@@ -470,8 +544,14 @@ func Load(path string) (*Config, error) {
 	if v := os.Getenv("TEMPEH_UPSTREAM"); v != "" {
 		c.Upstream = v
 	}
+	if v := os.Getenv("TEMPEH_UPSTREAM_TLS_VERIFY"); v != "" {
+		c.UpstreamTLSVerify = v
+	}
 	if c.UpstreamSNIFromHost && !strings.HasPrefix(strings.ToLower(c.Upstream), "https://") {
 		return nil, fmt.Errorf("upstream_sni_from_host needs an https:// upstream, not %q", c.Upstream)
+	}
+	if err := c.checkUpstreams(); err != nil {
+		return nil, err
 	}
 	// For compose files that run the image's config unchanged.
 	if v := os.Getenv("TEMPEH_TRUSTED_PROXIES"); v != "" {

@@ -481,6 +481,9 @@ func TestHostFilter(t *testing.T) {
 	if code := e.call("GET", "/v1/stats", "reader", nil, &all); code != 200 || len(all.Hosts) != 1 || all.Hosts[0] != "127.0.0.1" {
 		t.Fatalf("overall: %d hosts %v", code, all.Hosts)
 	}
+	if all.HostRequests["127.0.0.1"] != 3 {
+		t.Errorf("host requests: %v", all.HostRequests)
+	}
 	var one stats.Report
 	if code := e.call("GET", "/v1/stats?host=127.0.0.1", "reader", nil, &one); code != 200 || one.Host != "127.0.0.1" || one.Totals["requests"] != 3 {
 		t.Fatalf("host: %d %q %v", code, one.Host, one.Totals)

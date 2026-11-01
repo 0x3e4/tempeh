@@ -151,3 +151,32 @@ func TestBaselineUnderFlood(t *testing.T) {
 		t.Fatalf("after an hour: %d", c)
 	}
 }
+
+func TestSize(t *testing.T) {
+	l := NewLearner(10, 100)
+	if got := l.Size("a.example", "/x"); got != 0 {
+		t.Errorf("nothing known: %d", got)
+	}
+	for range 3 {
+		l.Observe("a.example", "/page", 10*time.Millisecond)
+		l.ObserveSize("a.example", "/page", 200, 90_000)
+		l.Observe("a.example", "/nope", 10*time.Millisecond)
+		l.ObserveSize("a.example", "/nope", 404, 500)
+	}
+	if got := l.Size("a.example", "/page"); got != 90_000 {
+		t.Errorf("a known route: %d", got)
+	}
+	// A path nobody asked for yet costs what unknown paths cost, not the
+	// mean of everything: a scanner's guess gets the 404 page.
+	if got := l.Size("a.example", "/wp-login.php"); got != 500 {
+		t.Errorf("an unknown route: %d", got)
+	}
+	if got := l.Size("b.example", "/page"); got != 0 {
+		t.Errorf("another host: %d", got)
+	}
+	// Hosts and routes Observe hasn't seen take no memory.
+	l.ObserveSize("c.example", "/x", 404, 1)
+	if len(l.hosts) != 1 || len(l.routes) != 2 {
+		t.Errorf("%d hosts, %d routes", len(l.hosts), len(l.routes))
+	}
+}

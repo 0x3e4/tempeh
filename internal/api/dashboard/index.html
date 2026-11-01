@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tempeh dashboard</title>
+<title>Tempeh - Dashboard</title>
 <meta name="description" content="What tempeh decided, for whom and why: traffic, blocks, top clients and rules, and active bans.">
 <meta name="robots" content="noindex">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
@@ -48,7 +48,7 @@
     <div class="bar__status">
       <div class="bar__meta">
         <p class="meta" id="uptime"></p>
-        <p class="meta" id="updated" role="status" aria-live="polite"></p>
+        <p class="meta" id="updated"></p>
       </div>
       <button type="button" class="btn" id="live" aria-pressed="true" hidden>pause</button>
     </div>
@@ -60,14 +60,15 @@
     <p class="notice">This page reads tempeh’s API with JavaScript. Without it, <code>tempeh ctl status</code>, <code>stats</code> and <code>events</code> show the same data.</p>
   </noscript>
 
-  <section class="figures" id="totals" aria-label="Totals"></section>
-
-  <section class="block" aria-labelledby="h-traffic">
+  <section class="block traffic" aria-labelledby="h-traffic">
     <div class="head">
       <h2 id="h-traffic">Traffic</h2>
       <p class="meta" id="step"></p>
     </div>
-    <div class="charts" id="charts"></div>
+    <div class="traffic__body">
+      <div class="figures region" id="totals" role="group" aria-label="Totals"></div>
+      <div class="charts region" id="charts"></div>
+    </div>
   </section>
 
   <section class="block work" aria-labelledby="h-decisions">
@@ -88,6 +89,7 @@
           <input id="q" class="input" type="search" name="q" autocomplete="off" spellcheck="false" placeholder="203.0.113.7, /wp-login.php, sqlmap">
         </div>
         <div class="scope" id="scope" hidden></div>
+        <button type="button" class="btn" id="ledger-new" hidden></button>
       </div>
       <div class="region" id="ledger"></div>
     </div>
@@ -97,12 +99,23 @@
     </aside>
   </section>
 
+  <section class="block" aria-labelledby="h-saved">
+    <div class="head">
+      <h2 id="h-saved">Saved</h2>
+      <p class="meta" id="saved-meta"></p>
+    </div>
+    <div class="traffic__body">
+      <div class="figures region" id="saved-figures" role="group" aria-label="What tempeh kept from the upstream"></div>
+      <div class="charts region" id="saved-chart"></div>
+    </div>
+  </section>
+
   <section class="block" aria-labelledby="h-top">
     <div class="head">
       <h2 id="h-top">Top</h2>
       <p class="meta" id="top-window"></p>
     </div>
-    <div class="tops" id="tops"></div>
+    <div class="tops region" id="tops"></div>
   </section>
 
   <section class="block" aria-labelledby="h-swarms">
@@ -119,6 +132,13 @@
       <p class="meta" id="routes-meta"></p>
     </div>
     <div class="region" id="routes"></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-bans">
+    <div class="head">
+      <h2 id="h-bans">Bans</h2>
+    </div>
+    <div class="region" id="bans"></div>
   </section>
 
   <section class="block" aria-labelledby="h-test">
@@ -216,13 +236,6 @@
       </div>
     </div>
     <form id="pages-preview" method="post" target="page-preview" hidden><input type="hidden" name="draft" id="pages-draft"></form>
-  </section>
-
-  <section class="block" aria-labelledby="h-bans">
-    <div class="head">
-      <h2 id="h-bans">Bans</h2>
-    </div>
-    <div class="region" id="bans"></div>
   </section>
 </main>
 

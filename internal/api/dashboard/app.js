@@ -10,6 +10,8 @@
   const REFRESH_MS = 15000;
   const PAGE = 25;
   const BAN_PAGE = 20;
+  const TWEEN_MS = 220; // --dur-short
+  const LINES = ["block", "tarpit", "challenge", "shadow_block"]; // can be switched off
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   const q = new URLSearchParams(location.search);
@@ -21,6 +23,7 @@
     country: /^[A-Z0-9]{2}$/.test(q.get("country") || "") ? q.get("country") : "",
     host: q.get("host") || "", // one host: stats, charts and decisions for it only
     q: (q.get("q") || "").slice(0, 200), // text search over decisions
+    off: new Set((q.get("off") || "").split(",").filter((k) => LINES.includes(k))), // lines hidden on the chart
     event: q.get("event") || "",
     before: q.get("before") || "", // cursor: the page starts after this request id
     cursors: [], // the cursors of the newer pages, to go back
@@ -30,7 +33,13 @@
     bans: [],
     live: true,
     timer: 0,
+    gen: 0, // the newest refresh; an older one still in flight is dropped
+    ledgerGen: 0, // the same for the decisions, which also load on their own
+    stale: "", // what failed in this refresh
+    fresh: 0, // when a refresh last worked
+    held: null, // decisions waiting for the pointer to leave the list
     events: [],
+    traced: null, // the decision in the why panel
     rules: new Map(), // id -> title
   };
 
@@ -43,7 +52,8 @@
     for (const [k, v] of Object.entries(attrs || {})) {
       if (v == null || v === false) continue;
       if (k === "class") n.className = v;
-      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else if (k === "key") n.dataset.key = v;
+      else if (k.startsWith("on")) n[k] = v;
       else n.setAttribute(k, v === true ? "" : v);
     }
     for (const kid of kids.flat(Infinity)) {
@@ -140,6 +150,7 @@
     const p = new URLSearchParams();
     if (state.window !== "1h") p.set("window", state.window);
     if (state.host) p.set("host", state.host);
+    if (state.off.size) p.set("off", [...state.off].join(","));
     if (state.action !== "block") p.set("action", state.action);
     if (state.ip) p.set("ip", state.ip);
     if (state.rule) p.set("rule", state.rule);
@@ -159,22 +170,89 @@
     node.setAttribute("aria-busy", "true");
   }
 
+  // Makes node's children look like kids, changing only what differs, so an
+  // update leaves hover, focus, selected text and scroll positions alone.
+  // Children with a key are matched by it, the others by position.
+  function morph(node, kids) {
+    const keyed = new Map();
+    for (const c of node.children) if (c.dataset.key) keyed.set(c.dataset.key, c);
+    let cur = node.firstChild;
+    for (const kid of kids) {
+      const old = kid.dataset && kid.dataset.key ? keyed.get(kid.dataset.key) : cur;
+      if (old && old.nodeName === kid.nodeName && (old.dataset && old.dataset.key) === (kid.dataset && kid.dataset.key)) {
+        if (old === cur) cur = cur.nextSibling;
+        else node.insertBefore(old, cur);
+        update(old, kid);
+      } else {
+        node.insertBefore(kid, cur);
+      }
+    }
+    while (cur) {
+      const next = cur.nextSibling;
+      cur.remove();
+      cur = next;
+    }
+  }
+
+  function update(old, kid) {
+    if (old.nodeType !== Node.ELEMENT_NODE) {
+      if (old.nodeValue !== kid.nodeValue) old.nodeValue = kid.nodeValue;
+      return;
+    }
+    for (const a of [...old.attributes]) if (a.name !== "style" && !kid.hasAttribute(a.name)) old.removeAttribute(a.name);
+    for (const a of kid.attributes) if (a.name !== "style" && old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+    old.onclick = kid.onclick;
+    if (old.style.cssText !== kid.style.cssText) old.style.cssText = kid.style.cssText;
+    morph(old, [...kid.childNodes]);
+  }
+
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const still = () => calm.matches || document.hidden;
+  const ease = (t) => 1 - Math.pow(1 - t, 3);
+
+  // Runs render, then lets the rows that moved glide to their new place.
+  function glide(node, render) {
+    const was = new Map([...node.querySelectorAll("tr[data-key]")].map((r) => [r.dataset.key, r.getBoundingClientRect().top]));
+    render();
+    if (still()) return;
+    for (const r of node.querySelectorAll("tr[data-key]")) {
+      const moved = was.get(r.dataset.key) - r.getBoundingClientRect().top;
+      if (moved) r.animate({ transform: ["translateY(" + moved + "px)", "none"] }, { duration: TWEEN_MS, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+    }
+  }
+
+  // A region about to change: what it shows stays, dimmed, until the new data
+  // replaces it; one with nothing to show yet gets a skeleton.
+  function pending(node, rows, kind) {
+    delete node.dataset.shown;
+    if (node.firstElementChild) node.setAttribute("aria-busy", "true");
+    else skeleton(node, rows, kind);
+  }
+
   function failed(node, what, err) {
-    node.removeAttribute("aria-busy");
-    node.replaceChildren(el("div", { class: "state state--error" },
+    full(node, el("div", { class: "state state--error" },
       el("p", { class: "state__title" }, "Could not load ", el("code", {}, what), ": ", clean(err.message)),
       el("p", { class: "meta" }, state.live ? "Trying again with the next refresh." : "Resume live updates to try again.")));
+    delete node.dataset.shown;
+  }
+
+  // A refresh that fails leaves what is on screen and says so in the bar.
+  // Only a region with nothing to show takes the error in its place.
+  function stale(node, what, err) {
+    state.stale = what + ": " + err.message;
+    if (node.dataset.shown) node.removeAttribute("aria-busy");
+    else failed(node, what, err);
   }
 
   function empty(node, title, hint, action) {
-    node.removeAttribute("aria-busy");
-    node.replaceChildren(el("div", { class: "state state--empty" },
+    full(node, el("div", { class: "state state--empty" },
       el("p", { class: "state__title" }, title), hint ? el("p", { class: "meta" }, hint) : null, action || null));
   }
 
   function full(node, ...content) {
     node.removeAttribute("aria-busy");
-    node.replaceChildren(...content.flat(Infinity).filter(Boolean));
+    node.dataset.shown = "1";
+    morph(node, content.flat(Infinity).filter(Boolean));
   }
 
   // A pager: where the page sits and buttons to the newer and older pages.
@@ -186,24 +264,26 @@
         el("button", { type: "button", class: "btn", disabled: !older, onclick: older || null }, "older")));
   }
 
-  // ---- totals ----------------------------------------------------------------
+  // ---- charts ----------------------------------------------------------------
 
-  function renderTotals(stats) {
-    const t = stats.totals || {};
-    const req = t.requests || 0;
-    const cell = (value, note) => el("div", {}, el("p", { class: "figure num" }, value), el("p", { class: "figure__note" }, note));
-    // Challenges get a figure once they are in use.
-    const challenges = state.challenges || t.challenge > 0;
-    $("totals").dataset.n = challenges ? "5" : "4";
-    full($("totals"),
-      cell(fmt(req), "# requests" + (state.host ? " to " + state.host : "") + " in the last " + state.window),
-      cell(fmt(t.block), "# blocked, " + pct(t.block, req)),
-      cell(fmt(t.tarpit), "# tarpitted, " + pct(t.tarpit, req)),
-      challenges ? cell(fmt(t.challenge), "# challenged, " + pct(t.challenge, req)) : null,
-      cell(fmt(t.shadow_block), "# shadow rules would have blocked"));
+  // A chart keeps its SVG between refreshes and eases from what it shows to
+  // the new data; points are matched by their time, so a new step slides the
+  // line to the left. Its options say what it plots: series, each on one of
+  // the rows (their shares of the height) with a formatter in axes, values()
+  // for the points of a report, shows() for the lines in use, open if the last
+  // step is still filling up, and read() and spoken() for the figures beside
+  // it and for a screen reader.
+  function newChart(options) {
+    return { ...options, report: null, box: null, parts: null, observer: null, frame: null, target: null, from: null, shown: null,
+      scale: null, cursor: null, raf: 0 };
   }
 
-  // ---- charts ----------------------------------------------------------------
+  const point = (c) => c.cursor == null ? null : (c.report.series || []).find((p) => Date.parse(p.time) === c.cursor) || null;
+
+  function stepLabel(c, time) {
+    const per = minutes(c.report.step), from = clock(time).slice(0, 5);
+    return per === 1 ? from : from + " to " + clock(time + per * 60000).slice(0, 5);
+  }
 
   function niceStep(max, lines) {
     const raw = max / lines;
@@ -212,65 +292,366 @@
     return 10 * mag;
   }
 
-  let chartObservers = [];
+  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 
-  function lineChart(series, points, label) {
-    const box = el("div", { class: "chart__plot" });
-    const draw = () => {
-      const w = Math.max(box.clientWidth, 240), h = box.clientHeight || 168;
-      const padL = 44, padR = 4, padT = 6, padB = 22;
-      const peak = Math.max(1, ...points.flatMap((p) => series.map((s) => p[s.key] || 0)));
-      const step = niceStep(peak, 3);
-      const top = Math.max(step * Math.ceil(peak / step), step);
-      const x = (i) => padL + (points.length < 2 ? 0 : (i / (points.length - 1)) * (w - padL - padR));
-      const y = (v) => padT + (1 - v / top) * (h - padT - padB);
-      const parts = [];
-      for (let v = 0; v <= top + step / 2; v += step) {
-        parts.push(svg("line", { class: "grid-line", x1: padL, x2: w - padR, y1: y(v), y2: y(v) }));
-        parts.push(svg("text", { class: "axis", x: padL - 8, y: y(v) + 4, "text-anchor": "end" }, fmt(v)));
-      }
-      if (points.length) {
-        const ticks = points.length > 2 ? [0, Math.floor((points.length - 1) / 2), points.length - 1] : [0];
-        ticks.forEach((i, n) => parts.push(svg("text", {
-          class: "axis", x: x(i), y: h - 4, "text-anchor": n === 0 ? "start" : n === ticks.length - 1 ? "end" : "middle",
-        }, clock(points[i].time).slice(0, 5))));
-      }
-      for (const s of series) {
-        const d = points.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p[s.key] || 0).toFixed(1)).join(" ");
-        parts.push(svg("path", { class: "series s-" + s.key.replace("_block", ""), d }));
-      }
-      const totals = series.map((s) => s.name + " " + fmt(points.reduce((a, p) => a + (p[s.key] || 0), 0))).join(", ");
-      box.replaceChildren(svg("svg", { role: "img", "aria-label": label + ": " + totals + ", peak " + fmt(peak) + " per step" }, parts));
+  function buildChart(c) {
+    const shape = (tag, cls) => svg(tag, { class: cls });
+    const clipId = "clip-" + c.region;
+    const parts = { clip: svg("rect", {}), grid: shape("g", "grid"), area: shape("path", "area"), lines: {}, cursor: shape("g", "cursor"),
+      rule: shape("line", "cursor__rule"), tag: shape("rect", "cursor__tag"), time: shape("text", "cursor__time") };
+    const plot = svg("g", { "clip-path": "url(#" + clipId + ")" }, parts.area);
+    parts.cursor.append(parts.rule);
+    for (const s of c.series) {
+      const name = s.key.replace("_block", "");
+      const line = { done: shape("path", "series s-" + name), open: svg("circle", { class: "open-dot s-" + name, r: "3" }), dot: svg("circle", { class: "dot d-" + name, r: "3.5" }) };
+      parts.lines[s.key] = line;
+      plot.append(line.done, line.open);
+      parts.cursor.append(line.dot);
+    }
+    parts.cursor.append(parts.tag, parts.time);
+    c.parts = parts;
+    c.shown = null;
+    const box = el("div", { class: "chart__plot", role: "slider", tabindex: "0", "aria-label": c.label, "aria-valuemin": "0" },
+      svg("svg", { "aria-hidden": "true" }, svg("defs", {}, svg("clipPath", { id: clipId }, parts.clip)), parts.grid, plot, parts.cursor));
+    const scrub = (ev) => {
+      const { times } = c.target, L = c.frame;
+      const f = (ev.clientX - box.getBoundingClientRect().left - L.x0) / (L.x1 - L.x0);
+      moveCursor(c, clamp(Math.round(f * (times.length - 1)), 0, times.length - 1));
     };
-    requestAnimationFrame(draw);
-    const ro = new ResizeObserver(() => draw());
-    ro.observe(box);
-    chartObservers.push(ro);
+    box.addEventListener("pointermove", scrub);
+    box.addEventListener("pointerdown", scrub);
+    box.addEventListener("pointerleave", (ev) => { if (ev.pointerType !== "touch") moveCursor(c, null); });
+    box.addEventListener("blur", () => moveCursor(c, null));
+    box.addEventListener("keydown", (ev) => {
+      const { times } = c.target, last = times.length - 1;
+      const at = c.cursor == null ? times.length : times.indexOf(c.cursor);
+      const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: last, Escape: null }[ev.key];
+      if (to === undefined) return;
+      ev.preventDefault();
+      moveCursor(c, to === null ? null : clamp(to, 0, last));
+    });
     return box;
   }
 
+  function moveCursor(c, i) {
+    const time = i == null ? null : c.target.times[i];
+    if (time === c.cursor) return;
+    c.cursor = time;
+    drawCursor(c);
+    c.read();
+    describe(c);
+  }
+
+  function describe(c) {
+    const box = c.box, last = c.target.times.length - 1, i = c.cursor == null ? -1 : c.target.times.indexOf(c.cursor);
+    box.setAttribute("aria-valuemax", String(last));
+    box.setAttribute("aria-valuenow", String(i < 0 ? last : i));
+    box.setAttribute("aria-valuetext", c.spoken());
+  }
+
+  function chartTarget(c) {
+    const points = c.report.series || [];
+    const times = points.map((p) => Date.parse(p.time));
+    const values = c.values(points);
+    const tops = c.rows.map((_, plot) => {
+      const peak = Math.max(1, ...c.series.filter((s) => s.plot === plot && c.shows(s.key)).flatMap((s) => values[s.key]));
+      const step = niceStep(peak, 3);
+      return { top: Math.max(step * Math.ceil(peak / step), step), step };
+    });
+    // The last step is still filling up: a line to it would look like a drop.
+    const open = c.open && times.length > 1 && times[times.length - 1] + minutes(c.report.step) * 60000 > Date.parse(c.report.to);
+    return { times, values, tops, open };
+  }
+
+  function chartFrame(c) {
+    const box = c.box, w = Math.max(box.clientWidth, 240), h = box.clientHeight || 300;
+    const top = 8, axis = 22, gap = 24, inner = h - top - axis - gap * (c.rows.length - 1);
+    let y = top;
+    const rows = c.rows.map((share) => {
+      const row = { y0: y, h: Math.round(inner * share) };
+      y += row.h + gap;
+      return row;
+    });
+    return { w, h, x0: c.gutter, x1: w - 6, base: h - axis, rows };
+  }
+
+  function drawGrid(c) {
+    const { tops, times } = c.target, L = c.frame, items = [];
+    const span = (times[times.length - 1] - times[0]) || 1;
+    tops.forEach(({ top, step }, i) => {
+      const row = L.rows[i];
+      for (let v = 0; v <= top + step / 2; v += step) {
+        const y = row.y0 + (1 - v / top) * row.h;
+        items.push(svg("line", { class: "grid-line", x1: L.x0, x2: L.x1, y1: y, y2: y }));
+        items.push(svg("text", { class: "axis", x: L.x0 - 8, y: y + 4, "text-anchor": "end" }, c.axes[i](v)));
+      }
+    });
+    const ticks = L.w > 720 ? 7 : 3;
+    for (let n = 0; n < ticks && times.length; n++) {
+      const time = times[Math.round((n / (ticks - 1)) * (times.length - 1))];
+      items.push(svg("text", { class: "axis", x: L.x0 + ((time - times[0]) / span) * (L.x1 - L.x0), y: L.h - 4,
+        "text-anchor": n === 0 ? "start" : n === ticks - 1 ? "end" : "middle" }, clock(time).slice(0, 5)));
+    }
+    c.parts.grid.replaceChildren(...items);
+    const { clip } = c.parts;
+    clip.setAttribute("x", L.x0 - 2);
+    clip.setAttribute("y", 0);
+    clip.setAttribute("width", L.x1 - L.x0 + 8);
+    clip.setAttribute("height", L.h);
+  }
+
+  const pathOf = (pts) => pts.length ? "M" + (pts.length === 1 ? [pts[0], pts[0]] : pts).join("L") : "";
+
+  // One frame of the move from c.from to the target; p runs from 0 to 1.
+  function drawFrame(c, p) {
+    const T = c.target, S = c.from, L = c.frame, { times } = T, n = times.length;
+    const mix = (a, b) => (S ? a + (b - a) * p : b);
+    const first = mix(S && S.first, times[0]), last = mix(S && S.last, times[n - 1]);
+    const tops = T.tops.map((t, i) => mix(S && S.tops[i], t.top));
+    const x = (time) => L.x0 + (last > first ? (time - first) / (last - first) : 0) * (L.x1 - L.x0);
+    const y = (plot, v) => L.rows[plot].y0 + (1 - v / tops[plot]) * L.rows[plot].h;
+    const shown = { first, last, tops, values: {} };
+    c.series.forEach((s, index) => {
+      const old = S && S.values[s.key];
+      const vs = T.values[s.key].map((v, i) => (old && old.has(times[i]) ? mix(old.get(times[i]), v) : v));
+      shown.values[s.key] = new Map(times.map((t, i) => [t, vs[i]]));
+      const pts = vs.map((v, i) => x(times[i]).toFixed(1) + " " + y(s.plot, v).toFixed(1));
+      const cut = T.open ? n - 1 : n, line = c.parts.lines[s.key], off = !c.shows(s.key);
+      line.done.setAttribute("d", pathOf(pts.slice(0, cut)));
+      line.done.classList.toggle("is-off", off);
+      line.open.classList.toggle("is-off", off || !T.open);
+      line.open.setAttribute("cx", x(times[n - 1]));
+      line.open.setAttribute("cy", y(s.plot, vs[n - 1]));
+      if (index === 0) {
+        const base = (L.rows[0].y0 + L.rows[0].h).toFixed(1);
+        c.parts.area.setAttribute("d", pathOf(pts.slice(0, cut)) + "L" + x(times[cut - 1]).toFixed(1) + " " + base + "L" + x(times[0]).toFixed(1) + " " + base + "Z");
+      }
+    });
+    c.shown = shown;
+    c.scale = { x, y };
+    drawCursor(c);
+  }
+
+  function drawCursor(c) {
+    const P = c.parts, L = c.frame, { x, y } = c.scale, S = c.shown;
+    if (c.cursor != null && !c.target.times.includes(c.cursor)) c.cursor = null;
+    const time = c.cursor;
+    P.cursor.classList.toggle("is-on", time != null);
+    if (time == null) return;
+    const at = x(time);
+    for (const [k, v] of [["x1", at], ["x2", at], ["y1", L.rows[0].y0], ["y2", L.base]]) P.rule.setAttribute(k, v);
+    for (const s of c.series) {
+      const { dot } = P.lines[s.key];
+      dot.classList.toggle("is-off", !c.shows(s.key));
+      dot.setAttribute("cx", at);
+      dot.setAttribute("cy", y(s.plot, S.values[s.key].get(time)));
+    }
+    if (P.time.textContent !== stepLabel(c, time)) P.time.textContent = stepLabel(c, time);
+    const width = P.time.getComputedTextLength() + 16, left = clamp(at - width / 2, L.x0, L.x1 - width);
+    for (const [k, v] of [["x", left], ["y", L.base + 3], ["width", width], ["height", 18]]) P.tag.setAttribute(k, v);
+    P.time.setAttribute("x", left + 8);
+    P.time.setAttribute("y", L.h - 5);
+  }
+
+  // Moves the chart to its report, easing from what it shows.
+  function retarget(c) {
+    c.target = chartTarget(c);
+    c.frame = chartFrame(c);
+    drawGrid(c);
+    describe(c);
+    cancelAnimationFrame(c.raf);
+    c.from = still() ? null : c.shown;
+    if (!c.from) {
+      drawFrame(c, 1);
+      return;
+    }
+    const start = performance.now();
+    const run = (now) => {
+      const t = Math.min((now - start) / TWEEN_MS, 1);
+      drawFrame(c, ease(t));
+      if (t < 1) c.raf = requestAnimationFrame(run);
+    };
+    c.raf = requestAnimationFrame(run);
+  }
+
+  function showChart(c) {
+    const region = $(c.region);
+    if (!c.box || !c.box.isConnected) {
+      if (c.observer) c.observer.disconnect();
+      c.box = buildChart(c);
+      full(region, el("figure", { class: "chart" }, c.box));
+      c.observer = new ResizeObserver(() => {
+        if (!c.target) return;
+        c.frame = chartFrame(c);
+        drawGrid(c);
+        c.from = null;
+        drawFrame(c, 1);
+      });
+      c.observer.observe(c.box);
+    }
+    region.removeAttribute("aria-busy");
+    region.dataset.shown = "1";
+    retarget(c);
+  }
+
+  function hideChart(c) {
+    c.target = null;
+    c.cursor = null;
+  }
+
+  // ---- traffic ---------------------------------------------------------------
+
+  // The figures are the chart's legend and its readout: they show the window's
+  // totals, or the step under the cursor, and each one but requests switches
+  // its line on and off.
+  const traffic = newChart({
+    region: "charts", label: "Traffic over time", rows: [0.56, 0.44], gutter: 48, axes: [fmt, fmt], open: true,
+    series: [
+      { key: "requests", plot: 0 },
+      { key: "block", plot: 1 },
+      { key: "tarpit", plot: 1 },
+      { key: "challenge", plot: 1 },
+      { key: "shadow_block", plot: 1 },
+    ],
+    values: (points) => Object.fromEntries(traffic.series.map((s) => [s.key, points.map((p) => p[s.key] || 0)])),
+    shows: (key) => key === "requests" || (!state.off.has(key) && (key !== "challenge" || inUse())),
+    read: () => renderTotals(false),
+    spoken: () => {
+      const at = point(traffic), t = at || traffic.report.totals || {};
+      const values = [["requests", t.requests], ["blocked", t.block], ["tarpitted", t.tarpit]];
+      if (inUse()) values.push(["challenged", t.challenge]);
+      return (at ? stepLabel(traffic, traffic.cursor) : "Last " + state.window) + ": " + values.map(([k, v]) => fmt(v) + " " + k).join(", ");
+    },
+  });
+  let counting = 0;
+
+  const inUse = () => state.challenges || ((traffic.report || {}).totals || {}).challenge > 0;
+
+  function renderTotals(count) {
+    const at = point(traffic), t = at || traffic.report.totals || {}, req = t.requests || 0;
+    const cell = (key, value, note) => {
+      const line = key !== "requests";
+      return el(line ? "button" : "div", {
+        key, class: "stat", type: line ? "button" : null, "aria-pressed": line ? String(!state.off.has(key)) : null,
+        title: line ? (state.off.has(key) ? "Show this line" : "Hide this line") : null, onclick: line ? () => toggleLine(key) : null,
+      },
+        el("span", { class: "figure num", "data-n": t === at ? null : String(value || 0) }, fmt(value)),
+        el("span", { class: "swatch w-" + key.replace("_block", ""), "aria-hidden": "true" }),
+        el("span", { class: "figure__note" }, note));
+    };
+    const was = new Map([...$("totals").querySelectorAll("[data-n]")].map((n) => [n.parentNode.dataset.key, +n.dataset.n]));
+    cancelAnimationFrame(counting);
+    // Challenges get a figure once they are in use.
+    $("totals").dataset.n = inUse() ? "5" : "4";
+    full($("totals"),
+      cell("requests", req, "# requests" + (state.host ? " to " + state.host : "") + (at ? ", " + stepLabel(traffic, traffic.cursor) : " in the last " + state.window)),
+      cell("block", t.block, "# blocked, " + pct(t.block, req)),
+      cell("tarpit", t.tarpit, "# tarpitted, " + pct(t.tarpit, req)),
+      inUse() ? cell("challenge", t.challenge, "# challenged, " + pct(t.challenge, req)) : null,
+      cell("shadow_block", t.shadow_block, "# shadow rules would have blocked"));
+    if (count && !still()) countFigures(was);
+  }
+
+  // Lets the figures run from their last values to the new ones.
+  function countFigures(was) {
+    const figures = [...$("totals").querySelectorAll("[data-n]")].map((n) => ({ n, to: +n.dataset.n, from: was.get(n.parentNode.dataset.key) }))
+      .filter((f) => f.from != null && f.from !== f.to);
+    const start = performance.now();
+    const run = (now) => {
+      const t = Math.min((now - start) / TWEEN_MS, 1);
+      for (const f of figures) f.n.textContent = fmt(Math.round(f.from + (f.to - f.from) * ease(t)));
+      if (t < 1) counting = requestAnimationFrame(run);
+    };
+    if (figures.length) counting = requestAnimationFrame(run);
+  }
+
+  function toggleLine(key) {
+    if (!state.off.delete(key)) state.off.add(key);
+    syncURL();
+    renderTotals(false);
+    if (traffic.target) retarget(traffic);
+  }
+
   function renderCharts(stats) {
-    for (const ro of chartObservers) ro.disconnect();
-    chartObservers = [];
+    traffic.report = stats;
     const points = stats.series || [];
     const per = minutes(stats.step);
     $("step").textContent = per === 1 ? "per minute" : "per " + per + " minutes";
     if (!points.some((p) => p.requests)) {
+      hideChart(traffic);
       empty($("charts"), "No requests in the last " + state.window + ".",
         "Point a site at tempeh, or pick a longer window. Stats cover the last stats.retention (24h by default).");
       return;
     }
-    const chart = (title, series) => el("figure", { class: "chart" },
-      el("figcaption", {}, series.map((s) => el("span", { class: "key" }, el("span", { class: "swatch w-" + s.key.replace("_block", ""), "aria-hidden": "true" }), s.name))),
-      lineChart(series, points, title));
-    full($("charts"),
-      chart("Requests", [{ key: "requests", name: "requests" }]),
-      chart("Blocked, tarpitted, challenged and shadow blocks", [
-        { key: "block", name: "blocked" },
-        { key: "tarpit", name: "tarpitted" },
-        state.challenges || points.some((p) => p.challenge) ? { key: "challenge", name: "challenged" } : null,
-        { key: "shadow_block", name: "shadow blocks" },
-      ].filter(Boolean)));
+    showChart(traffic);
+  }
+
+  // ---- saved -----------------------------------------------------------------
+
+  // What tempeh kept from the upstream, adding up over the window. The
+  // requests are counted; the bytes are an estimate, and the page says so.
+  const running = (points, key) => {
+    let sum = 0;
+    return points.map((p) => (sum += p[key] || 0));
+  };
+
+  const size = (n) => {
+    const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+    let v = n || 0, u = 0;
+    for (; v >= 1000 && u < units.length - 1; u++) v /= 1000;
+    return (v >= 100 || u === 0 ? Math.round(v) : Math.round(v * 10) / 10) + " " + units[u];
+  };
+  const about = (n) => (n ? "~" : "") + size(n);
+
+  const saved = newChart({
+    region: "saved-chart", label: "Saved over time", rows: [0.56, 0.44], gutter: 64, axes: [size, fmt], open: false,
+    series: [{ key: "saved_bytes", plot: 0 }, { key: "saved_requests", plot: 1 }],
+    values: (points) => ({ saved_bytes: running(points, "saved_bytes"), saved_requests: running(points, "saved_requests") }),
+    shows: () => true,
+    read: () => renderSavedFigures(),
+    spoken: () => {
+      const { bytes, kept, when } = savedNow();
+      return size(bytes) + " estimated and " + fmt(kept) + " requests saved " + when;
+    },
+  });
+
+  // The figures for the window, or up to the step under the cursor.
+  function savedNow() {
+    const r = saved.report, t = r.totals || {}, points = r.series || [];
+    const i = saved.cursor == null ? points.length - 1 : saved.target.times.indexOf(saved.cursor);
+    if (saved.cursor == null) return { bytes: t.saved_bytes || 0, kept: t.saved_requests || 0, sent: t.response_bytes || 0, when: "in the last " + state.window };
+    const upTo = points.slice(0, i + 1), sum = (key) => upTo.reduce((a, p) => a + (p[key] || 0), 0);
+    return { bytes: sum("saved_bytes"), kept: sum("saved_requests"), sent: sum("response_bytes"), when: "up to " + stepLabel(saved, saved.cursor).split(" to ").pop() };
+  }
+
+  function renderSavedFigures() {
+    const { bytes, kept, sent, when } = savedNow(), life = saved.lifetime;
+    const cell = (key, value, note) => el("div", { key, class: "stat" },
+      el("span", { class: "figure num" }, value),
+      key === "saved_bytes" || key === "saved_requests" ? el("span", { class: "swatch w-" + key, "aria-hidden": "true" }) : null,
+      el("span", { class: "figure__note" }, note));
+    const shown = [
+      cell("saved_bytes", about(bytes), "# the upstream did not send " + when),
+      cell("saved_requests", fmt(kept), "# requests it never saw"),
+      cell("saved_share", pct(bytes, bytes + sent), "# of what it would have sent"),
+      life ? cell("saved_life", about(life.bytes), "# since " + new Date(life.since).toLocaleDateString([], { dateStyle: "medium" }) + ", " + fmt(life.requests) + " requests, all hosts") : null,
+    ];
+    $("saved-figures").dataset.n = life ? "4" : "3";
+    full($("saved-figures"), shown);
+  }
+
+  function renderSaved(stats, lifetime) {
+    saved.report = stats;
+    saved.lifetime = lifetime;
+    $("saved-meta").textContent = "bytes estimated from what the upstream answers";
+    if (!((stats.totals || {}).saved_requests)) {
+      hideChart(saved);
+      empty($("saved-chart"), "Nothing kept from the upstream in the last " + state.window + ".",
+        "Blocked and tarpitted requests that never reach the upstream add up here. Challenges don't: a visitor who solves one comes back.");
+    } else {
+      showChart(saved);
+    }
+    renderSavedFigures();
   }
 
   // ---- ledger ----------------------------------------------------------------
@@ -282,6 +663,8 @@
     shadow: ["No shadow decisions recently.", "Requests that shadow-mode rules would have handled differently show up here."],
     all: ["No decisions recorded yet.", "Every request tempeh handles shows up here, newest first."],
   };
+
+  const stacked = matchMedia("(max-width: 75rem)"); // the why pane sits under the list
 
   const filtered = () => state.ip || state.rule || state.country || state.q;
 
@@ -309,7 +692,7 @@
     if (state.rule) parts.push(["rule", clean(state.rules.get(state.rule) || state.rule), () => { state.rule = ""; }]);
     if (state.country) parts.push(["country", country(state.country, true), () => { state.country = ""; }]);
     scope.hidden = parts.length === 0;
-    scope.replaceChildren(...parts.map(([kind, value, clear]) => el("span", { class: "scope__item" },
+    morph(scope, parts.map(([kind, value, clear]) => el("span", { class: "scope__item" },
       kind + " ", el("code", {}, value), " ",
       el("button", {
         type: "button", class: "link",
@@ -332,15 +715,18 @@
     }
     const rows = list.map((e) => {
       const r = e.request, d = e.decision;
-      const select = () => selectEvent(e.request.id);
-      return el("tr", { "aria-current": r.id === state.event ? "true" : null, onclick: select },
+      const select = () => {
+        selectEvent(e.request.id);
+        if (stacked.matches) $("why").scrollIntoView({ block: "start" });
+      };
+      return el("tr", { key: r.id, "aria-current": r.id === state.event ? "true" : null, onclick: select },
         el("td", { class: "nowrap num opt" }, clock(r.time)),
         el("td", { class: "act-" + d.action }, d.action, d.shadow_action !== d.action ? el("span", { class: "meta" }, " / " + d.shadow_action) : null),
         el("td", { class: "num opt" }, String(d.score)),
         el("td", {}, el("span", { class: "client" }, flag((r.client || {}).country),
           el("span", { class: "clip clip--client", title: clean(r.client_ip) }, clean(r.client_ip)))),
         el("td", { class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
-          onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + (state.host ? "" : r.host) + uri(r)))),
+          onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + uri(r) + (state.host ? "" : "  " + r.host)))),
         el("td", { class: "opt opt--wide" }, el("span", { class: "clip clip--short", title: clean(d.reason) }, clean(d.reason))));
     });
     const from = state.offset + 1, to = state.offset + list.length;
@@ -358,23 +744,52 @@
   function afterPage() {
     state.event = "";
     syncURL();
-    skeleton($("ledger"), 8);
+    pending($("ledger"), 8);
     loadEvents().then(() => $("h-decisions").scrollIntoView({ block: "start" }));
   }
 
-  async function loadEvents() {
+  // While the pointer is on the list, new decisions wait instead of moving
+  // the row under it.
+  const hovering = matchMedia("(hover: hover)");
+  const holding = () => hovering.matches && $("ledger").matches(":hover");
+
+  async function loadEvents(live) {
+    const gen = ++state.ledgerGen;
     try {
       const { body, headers } = await fetchJSON(eventsPath());
-      state.events = body || [];
-      state.total = +headers.get("X-Total-Count") || state.events.length;
-      state.offset = +headers.get("X-Offset") || 0;
-      renderLedger();
-      if (!state.event && state.events.length) state.event = state.events[0].request.id;
-      renderWhy();
+      if (gen !== state.ledgerGen) return;
+      const next = { events: body || [], total: +headers.get("X-Total-Count") || (body || []).length, offset: +headers.get("X-Offset") || 0 };
+      const known = new Set(state.events.map((e) => e.request.id));
+      const added = next.events.filter((e) => !known.has(e.request.id)).length;
+      if (live && added && state.events.length && holding()) {
+        state.held = next;
+        $("ledger-new").hidden = false;
+        $("ledger-new").textContent = fmt(added) + " new";
+        return;
+      }
+      showEvents(next, live, known);
     } catch (err) {
-      failed($("ledger"), "api/events", err);
+      if (gen !== state.ledgerGen) return;
+      if (live) stale($("ledger"), "api/events", err);
+      else failed($("ledger"), "api/events", err);
       if ($("why").getAttribute("aria-busy")) empty($("why"), "No decision to explain yet.", "The trace appears once decisions load.");
     }
+  }
+
+  function showEvents(next, live, known) {
+    state.held = null;
+    $("ledger-new").hidden = true;
+    state.events = next.events;
+    state.total = next.total;
+    state.offset = next.offset;
+    if (live) {
+      glide($("ledger"), renderLedger);
+      if (known.size) for (const tr of $("ledger").querySelectorAll("tr[data-key]")) if (!known.has(tr.dataset.key)) tr.classList.add("fresh");
+    } else {
+      renderLedger();
+    }
+    if (!state.event && state.events.length) state.event = state.events[0].request.id;
+    renderWhy();
   }
 
   function selectEvent(id) {
@@ -389,20 +804,22 @@
   // ---- why -------------------------------------------------------------------
 
   async function renderWhy() {
-    const node = $("why");
-    if (!state.event) {
+    const node = $("why"), id = state.event;
+    if (!id) {
       empty(node, "Pick a decision to see why.", "Every rule that matched, the points it added and what the client had been doing.");
       return;
     }
-    let e = state.events.find((x) => x.request.id === state.event);
+    let e = state.events.find((x) => x.request.id === id) || (state.traced && state.traced.request.id === id ? state.traced : null);
     if (!e) {
       try {
-        e = await api("api/events/" + encodeURIComponent(state.event));
+        e = await api("api/events/" + encodeURIComponent(id));
       } catch (err) {
-        failed(node, "api/events/" + state.event, err);
+        if (id === state.event) failed(node, "api/events/" + id, err);
         return;
       }
+      if (id !== state.event) return;
     }
+    state.traced = e;
     full(node, trace(e));
   }
 
@@ -427,7 +844,7 @@
     const facts = [
       ["request", clean(r.method + " " + (r.scheme || "http") + "://" + r.host + uri(r) + "  " + r.proto)],
       ["time", stamp(r.time)],
-      ["client", el("button", { type: "button", class: "link", title: "Show this client's decisions", onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip))],
+      ["client", el("button", { type: "button", class: "link clip", title: "Show this client's decisions", onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip))],
     ];
     if (c.country) {
       facts.push(["country", el("button", { type: "button", class: "link", title: "Show decisions from this country", onclick: () => filterBy("country", c.country) }, country(c.country, true))]);
@@ -481,7 +898,7 @@
       ? el("p", { class: "meta" }, "With shadow rules enforced: " + d.shadow_action + ", score " + d.shadow_score + ".")
       : null;
 
-    return el("div", { class: "well" },
+    return el("div", { class: "well", key: r.id },
       el("div", { class: "prompt" },
         el("p", {}, el("span", { class: "prompt__sign", "aria-hidden": "true" }, "$ "), "tempeh ctl why ", el("span", { class: "prompt__arg" }, clean(r.id))),
         copyButton(r.id)),
@@ -566,8 +983,10 @@
         const meter = el("span", { class: "meter", "aria-hidden": "true" });
         meter.style.transform = "scaleX(" + (r.count / max).toFixed(3) + ")";
         const label = topLabel(dim, r.key);
-        return el("tr", {},
-          el("td", {}, kind
+        // A host without stats of its own cannot be picked.
+        const linked = kind && (dim !== "hosts" || (state.knownHosts || []).includes(r.key));
+        return el("tr", { key: dim + ":" + r.key },
+          el("td", {}, linked
             ? el("button", { type: "button", class: "link clip", title: clean(r.key), onclick: () => filterBy(kind, r.key) }, label)
             : el("span", { class: "clip", title: clean(r.key) }, label), meter),
           el("td", { class: "num" }, fmt(r.count)));
@@ -577,7 +996,7 @@
     } else {
       body = el("p", { class: "meta" }, "Nothing in this window.");
     }
-    return el("div", { class: "top" }, el("h3", {}, title), body);
+    return el("div", { class: "top", key: dim }, el("h3", {}, title), body);
   }
 
   function mix(title, rows, total, name) {
@@ -590,7 +1009,7 @@
         seg.style.flexGrow = String(r.count);
         return seg;
       }));
-    return el("div", { class: "top" },
+    return el("div", { class: "top", key: title },
       el("h3", {}, title),
       total ? [bar, el("table", {}, el("tbody", {}, shown.map((r, i) => el("tr", {},
         el("td", {}, el("span", { class: "key" }, el("span", { class: "swatch swatch--block w-" + i, "aria-hidden": "true" }), clean(name(r.key)))),
@@ -611,24 +1030,35 @@
       (dim !== "ai_clients" || (top.ai_clients || []).length) && (dim !== "mcp_calls" || (top.mcp_calls || []).length))
       .map(([dim, title, kind]) => topList(dim, title, kind, top[dim] || []));
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
-    full($("tops"), lists,
+    glide($("tops"), () => full($("tops"), lists,
       mix("Clients by category", stats.categories || [], sum(stats.categories), (k) => k || "unknown"),
-      mix("Responses", stats.statuses || [], sum(stats.statuses), (k) => k));
+      mix("Responses", stats.statuses || [], sum(stats.statuses), (k) => k)));
   }
 
   // ---- hosts -----------------------------------------------------------------
 
-  // The picker lists the hosts that have stats of their own, busiest first.
+  // The picker lists the hosts that have stats of their own, busiest first,
+  // and what went to hosts without. Its options are updated in place: an open
+  // list stays open, and while it has focus its rows keep their order.
   function renderHosts(rep) {
-    const counts = new Map((rep.top && rep.top.hosts || []).map((r) => [r.key, r.count]));
+    const counts = new Map(Object.entries(rep.host_requests || {}));
     const hosts = [...new Set([...(rep.hosts || []), ...(state.host ? [state.host] : [])])]
       .sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || a.localeCompare(b));
+    const pick = $("host");
+    if (document.activeElement === pick) {
+      const was = state.knownHosts || [], rank = (h) => was.includes(h) ? was.indexOf(h) : was.length;
+      hosts.sort((a, b) => rank(a) - rank(b));
+    }
     state.knownHosts = hosts;
     renderPageHosts();
     $("host-pick").hidden = hosts.length === 0;
-    $("host").replaceChildren(
-      el("option", { value: "" }, "all hosts"),
-      ...hosts.map((h) => el("option", { value: h, selected: h === state.host }, clean(h) + (counts.has(h) ? " (" + fmt(counts.get(h)) + ")" : ""))));
+    const other = ((rep.totals || {}).requests || 0) - [...counts.values()].reduce((a, n) => a + n, 0);
+    morph(pick, [
+      el("option", { key: ":all", value: "" }, "all hosts"),
+      ...hosts.map((h) => el("option", { key: h, value: h }, clean(h) + " (" + fmt(counts.get(h)) + ")")),
+      other > 0 ? el("option", { key: ":other", disabled: true, title: "Hosts without stats of their own: see stats.hosts and stats.max_hosts" }, "other hosts (" + fmt(other) + ")") : null,
+    ].filter(Boolean));
+    pick.value = state.host;
   }
 
   function pickHost(host) {
@@ -671,7 +1101,7 @@
         el("th", { scope: "col", class: "num opt" }, "cleared"),
         el("th", { scope: "col", class: "num opt", title: "Requests tempeh blocked or challenged in the last minute" }, "refused"),
         el("th", { scope: "col", class: "num opt", title: "What its clients earned, decaying like a client's penalty" }, "penalty"))),
-      el("tbody", {}, rows.map((s) => el("tr", {},
+      el("tbody", {}, rows.map((s) => el("tr", { key: s.id + "@" + s.host },
         el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: clean(s.ua || ""), onclick: () => filterBy("q", s.id) }, s.id),
           el("span", { class: "meta clip" }, clean(s.family || "unknown")),
           s.ban ? el("span", { class: "meta act-block", title: "ban " + s.ban }, "banned") : null),
@@ -709,7 +1139,7 @@
         el("th", { scope: "col", class: "num" }, "typical"),
         el("th", { scope: "col", class: "num opt" }, "host typical"),
         el("th", { scope: "col", class: "num opt" }, "answers"))),
-      el("tbody", {}, rows.map((r) => el("tr", {},
+      el("tbody", {}, rows.map((r) => el("tr", { key: r.host + r.route },
         el("td", {}, el("button", { type: "button", class: "link clip", title: "Show this route's decisions", onclick: () => filterBy("q", r.route) }, clean(r.route))),
         state.host ? null : el("td", { class: "opt" }, el("span", { class: "clip" }, clean(r.host))),
         el("td", { class: "num" }, fmt(r.cost)),
@@ -736,10 +1166,11 @@
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "kind"), el("th", { scope: "col" }, "value"),
           el("th", { scope: "col", class: "opt" }, "reason"), el("th", { scope: "col", class: "num" }, "hits"),
           el("th", { scope: "col", class: "opt" }, "created"), el("th", { scope: "col" }, "expires"))),
-        el("tbody", {}, shown.map((b) => el("tr", {},
-          el("td", {}, b.kind),
-          el("td", {}, b.kind === "ip" ? el("button", { type: "button", class: "link", onclick: () => filterBy("ip", b.value) }, clean(b.value))
-            : b.kind === "swarm" ? el("button", { type: "button", class: "link", title: "Show this swarm's decisions", onclick: () => filterBy("q", b.value.split("@")[0]) }, clean(b.value)) : clean(b.value)),
+        el("tbody", {}, shown.map((b) => el("tr", { key: b.kind + ":" + b.value },
+          el("td", { class: "nowrap" }, b.kind),
+          el("td", { class: "fill" }, b.kind === "ip" ? el("button", { type: "button", class: "link clip", title: clean(b.value), onclick: () => filterBy("ip", b.value) }, clean(b.value))
+            : b.kind === "swarm" ? el("button", { type: "button", class: "link clip", title: "Show the decisions of " + clean(b.value), onclick: () => filterBy("q", b.value.split("@")[0]) }, clean(b.value))
+            : el("span", { class: "clip", title: clean(b.value) }, clean(b.value))),
           el("td", { class: "opt" }, clean(b.reason || "")),
           el("td", { class: "num" }, fmt(b.hits)),
           el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
@@ -1110,8 +1541,9 @@
   function renderPageHosts() {
     if (!pages.rep) return;
     const hosts = [...new Set([...pages.rep.hosts, ...(state.knownHosts || []), ...(pages.host ? [pages.host] : [])])];
-    $("pages-host").replaceChildren(el("option", { value: "" }, "all hosts"),
-      ...hosts.map((h) => el("option", { value: h, selected: h === pages.host }, clean(h) + (pages.rep.hosts.includes(h) ? " (own entry)" : ""))));
+    morph($("pages-host"), [el("option", { key: ":all", value: "" }, "all hosts"),
+      ...hosts.map((h) => el("option", { key: h, value: h }, clean(h) + (pages.rep.hosts.includes(h) ? " (own entry)" : "")))]);
+    $("pages-host").value = pages.host;
   }
 
   async function loadPages(host) {
@@ -1170,6 +1602,8 @@
 
   async function refresh() {
     clearTimeout(state.timer);
+    const gen = ++state.gen;
+    state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
     const [status, stats, rules, bans, overall, swarms, costs] = await Promise.allSettled([
       api("api/status"),
@@ -1180,16 +1614,18 @@
       api("api/swarms?top=50" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/costs?top=15" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
     ]);
+    if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
     if (all.status === "fulfilled" && all.value) renderHosts(all.value);
     if (rules.status === "fulfilled") state.rules = new Map((rules.value || []).map((r) => [r.id, r.title || r.id]));
     if (status.status === "fulfilled") renderStatus(status.value);
     if (stats.status === "fulfilled") {
-      renderTotals(stats.value);
       renderCharts(stats.value);
+      renderTotals(true);
       renderTops(stats.value);
+      renderSaved(stats.value, all.status === "fulfilled" && all.value ? all.value.lifetime : null);
     } else {
-      for (const id of ["totals", "charts", "tops"]) failed($(id), "api/stats", stats.reason);
+      for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart"]) stale($(id), "api/stats", stats.reason);
     }
     if (swarms.status === "fulfilled") {
       renderSwarms(swarms.value);
@@ -1197,7 +1633,7 @@
       $("swarms-meta").textContent = "";
       empty($("swarms"), "Swarms are off.", "swarms.enabled in tempeh.yaml groups clients that look alike.");
     } else {
-      failed($("swarms"), "api/swarms", swarms.reason);
+      stale($("swarms"), "api/swarms", swarms.reason);
     }
     if (costs.status === "fulfilled") {
       renderRoutes(costs.value);
@@ -1205,17 +1641,21 @@
       $("routes-meta").textContent = "";
       empty($("routes"), "Cost learning is off.", "costs.learn in tempeh.yaml measures what each route costs the upstream.");
     } else {
-      failed($("routes"), "api/costs", costs.reason);
+      stale($("routes"), "api/costs", costs.reason);
     }
     if (bans.status === "fulfilled") {
       state.bans = bans.value || [];
       renderBans();
     } else {
-      failed($("bans"), "api/bans", bans.reason);
+      stale($("bans"), "api/bans", bans.reason);
     }
     renderScope();
-    await loadEvents();
-    $("updated").textContent = "updated " + clock(Date.now());
+    await loadEvents(true);
+    if (gen !== state.gen) return;
+    if (!state.stale) state.fresh = Date.now();
+    $("updated").textContent = state.stale ? (state.fresh ? "not updated since " + clock(state.fresh) : "could not update") : "updated " + clock(state.fresh);
+    $("updated").title = clean(state.stale);
+    $("updated").classList.toggle("is-stale", !!state.stale);
     schedule();
   }
 
@@ -1236,18 +1676,23 @@
   }
 
   function loadingAll() {
-    $("totals").replaceChildren(...Array.from({ length: 4 }, () => {
-      const c = el("div");
-      skeleton(c, 1, "figure");
-      return c;
-    }));
-    skeleton($("charts"), 1, "plot");
-    skeleton($("ledger"), 8);
-    skeleton($("why"), 6);
-    skeleton($("tops"), 6);
-    skeleton($("swarms"), 3);
-    skeleton($("routes"), 3);
-    skeleton($("bans"), 2);
+    if ($("totals").firstElementChild) pending($("totals"));
+    else {
+      $("totals").replaceChildren(...Array.from({ length: 4 }, () => {
+        const c = el("div", { class: "stat" });
+        skeleton(c, 1, "figure");
+        return c;
+      }));
+    }
+    pending($("charts"), 1, "plot");
+    pending($("saved-figures"), 3);
+    pending($("saved-chart"), 1, "plot");
+    pending($("ledger"), 8);
+    pending($("why"), 6);
+    pending($("tops"), 6);
+    pending($("swarms"), 3);
+    pending($("routes"), 3);
+    pending($("bans"), 2);
   }
 
   // ---- wiring ----------------------------------------------------------------
@@ -1259,8 +1704,11 @@
       state.window = a.dataset.window;
       syncURL();
       renderTabs();
-      skeleton($("charts"), 1, "plot");
-      skeleton($("tops"), 6);
+      pending($("totals"));
+      pending($("charts"), 1, "plot");
+      pending($("saved-figures"), 3);
+      pending($("saved-chart"), 1, "plot");
+      pending($("tops"), 6);
       refresh();
     });
   }
@@ -1272,7 +1720,7 @@
       resetPaging();
       syncURL();
       renderTabs();
-      skeleton($("ledger"), 8);
+      pending($("ledger"), 8);
       loadEvents();
     });
   }
@@ -1289,10 +1737,16 @@
       state.event = "";
       resetPaging();
       syncURL();
-      skeleton($("ledger"), 8);
+      pending($("ledger"), 8);
       loadEvents();
     }, 300);
   });
+  document.addEventListener("pointerdown", (ev) => {
+    for (const c of [traffic, saved]) if (c.target && !c.box.contains(ev.target)) moveCursor(c, null);
+  });
+  const release = () => { if (state.held) showEvents(state.held, true, new Set(state.events.map((e) => e.request.id))); };
+  $("ledger-new").addEventListener("click", release);
+  $("ledger").addEventListener("pointerleave", release);
   const live = $("live");
   live.hidden = false;
   live.addEventListener("click", () => {

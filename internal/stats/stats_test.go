@@ -103,6 +103,9 @@ func TestHosts(t *testing.T) {
 	if all := a.Query(time.Hour, time.Minute, 5); all.Totals["requests"] != 4 || len(all.Top[Hosts]) != 3 {
 		t.Errorf("overall: %v %v", all.Totals, all.Top[Hosts])
 	}
+	if got := a.HostRequests(time.Hour); len(got) != 2 || got["app.example"] != 2 || got["shop.example"] != 1 {
+		t.Errorf("host requests: %v", got)
+	}
 
 	// A slot idle for the whole retention period goes to a new host.
 	later := now.Add(2 * time.Hour)
