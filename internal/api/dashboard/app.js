@@ -5,7 +5,7 @@
 "use strict";
 
 (() => {
-  const WINDOWS = ["1h", "6h", "24h"];
+  const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "shadow", "all"];
   const REFRESH_MS = 15000;
   const PAGE = 25;
@@ -111,6 +111,9 @@
 
   const uri = (r) => (r.path || "/") + (r.query ? "?" + r.query : "");
 
+  // What a rule does: an action, or the points it adds or takes away.
+  const effect = (m) => m.action === "score" ? (m.score < 0 ? "" : "+") + m.score : m.action;
+
   // ---- countries -------------------------------------------------------------
 
   let regions = null;
@@ -202,8 +205,10 @@
     for (const a of [...old.attributes]) if (a.name !== "style" && !kid.hasAttribute(a.name)) old.removeAttribute(a.name);
     for (const a of kid.attributes) if (a.name !== "style" && old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
     old.onclick = kid.onclick;
+    old.onchange = kid.onchange;
     if (old.style.cssText !== kid.style.cssText) old.style.cssText = kid.style.cssText;
     morph(old, [...kid.childNodes]);
+    if (old.nodeName === "SELECT") old.value = kid.value;
   }
 
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -280,10 +285,21 @@
 
   const point = (c) => c.cursor == null ? null : (c.report.series || []).find((p) => Date.parse(p.time) === c.cursor) || null;
 
+  // Days are UTC, as the server counts them.
+  const date = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric", timeZone: "UTC" });
+  const DAY = 1440;
+  const tickLabel = (c, time) => minutes(c.report.step) >= DAY ? date(time) : clock(time).slice(0, 5);
+
   function stepLabel(c, time) {
-    const per = minutes(c.report.step), from = clock(time).slice(0, 5);
+    const per = minutes(c.report.step);
+    if (per === DAY) return date(time);
+    if (per > DAY) return date(time) + " to " + date(time + (per - DAY) * 60000);
+    const from = clock(time).slice(0, 5);
     return per === 1 ? from : from + " to " + clock(time + per * 60000).slice(0, 5);
   }
+
+  // The window in words.
+  const inWindow = () => state.window === "all" ? "so far" : "in the last " + state.window;
 
   function niceStep(max, lines) {
     const raw = max / lines;
@@ -386,11 +402,11 @@
         items.push(svg("text", { class: "axis", x: L.x0 - 8, y: y + 4, "text-anchor": "end" }, c.axes[i](v)));
       }
     });
-    const ticks = L.w > 720 ? 7 : 3;
-    for (let n = 0; n < ticks && times.length; n++) {
-      const time = times[Math.round((n / (ticks - 1)) * (times.length - 1))];
+    const ticks = Math.min(L.w > 720 ? 7 : 3, times.length);
+    for (let n = 0; n < ticks; n++) {
+      const time = times[ticks > 1 ? Math.round((n / (ticks - 1)) * (times.length - 1)) : 0];
       items.push(svg("text", { class: "axis", x: L.x0 + ((time - times[0]) / span) * (L.x1 - L.x0), y: L.h - 4,
-        "text-anchor": n === 0 ? "start" : n === ticks - 1 ? "end" : "middle" }, clock(time).slice(0, 5)));
+        "text-anchor": n === 0 ? "start" : n === ticks - 1 ? "end" : "middle" }, tickLabel(c, time)));
     }
     c.parts.grid.replaceChildren(...items);
     const { clip } = c.parts;
@@ -520,7 +536,7 @@
       const at = point(traffic), t = at || traffic.report.totals || {};
       const values = [["requests", t.requests], ["blocked", t.block], ["tarpitted", t.tarpit]];
       if (inUse()) values.push(["challenged", t.challenge]);
-      return (at ? stepLabel(traffic, traffic.cursor) : "Last " + state.window) + ": " + values.map(([k, v]) => fmt(v) + " " + k).join(", ");
+      return (at ? stepLabel(traffic, traffic.cursor) : state.window === "all" ? "All days" : "Last " + state.window) + ": " + values.map(([k, v]) => fmt(v) + " " + k).join(", ");
     },
   });
   let counting = 0;
@@ -544,7 +560,7 @@
     // Challenges get a figure once they are in use.
     $("totals").dataset.n = inUse() ? "5" : "4";
     full($("totals"),
-      cell("requests", req, "# requests" + (state.host ? " to " + state.host : "") + (at ? ", " + stepLabel(traffic, traffic.cursor) : " in the last " + state.window)),
+      cell("requests", req, "# requests" + (state.host ? " to " + state.host : "") + (at ? ", " + stepLabel(traffic, traffic.cursor) : " " + inWindow())),
       cell("block", t.block, "# blocked, " + pct(t.block, req)),
       cell("tarpit", t.tarpit, "# tarpitted, " + pct(t.tarpit, req)),
       inUse() ? cell("challenge", t.challenge, "# challenged, " + pct(t.challenge, req)) : null,
@@ -576,10 +592,10 @@
     traffic.report = stats;
     const points = stats.series || [];
     const per = minutes(stats.step);
-    $("step").textContent = per === 1 ? "per minute" : "per " + per + " minutes";
+    $("step").textContent = per === 1 ? "per minute" : per === DAY ? "per day" : per > DAY ? "per week" : "per " + per + " minutes";
     if (!points.some((p) => p.requests)) {
       hideChart(traffic);
-      empty($("charts"), "No requests in the last " + state.window + ".",
+      empty($("charts"), "No requests " + inWindow() + ".",
         "Point a site at tempeh, or pick a longer window. Stats cover the last stats.retention (24h by default).");
       return;
     }
@@ -619,7 +635,7 @@
   function savedNow() {
     const r = saved.report, t = r.totals || {}, points = r.series || [];
     const i = saved.cursor == null ? points.length - 1 : saved.target.times.indexOf(saved.cursor);
-    if (saved.cursor == null) return { bytes: t.saved_bytes || 0, kept: t.saved_requests || 0, sent: t.response_bytes || 0, when: "in the last " + state.window };
+    if (saved.cursor == null) return { bytes: t.saved_bytes || 0, kept: t.saved_requests || 0, sent: t.response_bytes || 0, when: inWindow() };
     const upTo = points.slice(0, i + 1), sum = (key) => upTo.reduce((a, p) => a + (p[key] || 0), 0);
     return { bytes: sum("saved_bytes"), kept: sum("saved_requests"), sent: sum("response_bytes"), when: "up to " + stepLabel(saved, saved.cursor).split(" to ").pop() };
   }
@@ -634,9 +650,9 @@
       cell("saved_bytes", about(bytes), "# the upstream did not send " + when),
       cell("saved_requests", fmt(kept), "# requests it never saw"),
       cell("saved_share", pct(bytes, bytes + sent), "# of what it would have sent"),
-      life ? cell("saved_life", about(life.bytes), "# since " + new Date(life.since).toLocaleDateString([], { dateStyle: "medium" }) + ", " + fmt(life.requests) + " requests, all hosts") : null,
+      life && (state.window !== "all" || state.host) ? cell("saved_life", about(life.bytes), "# since " + new Date(life.since).toLocaleDateString([], { dateStyle: "medium" }) + ", " + fmt(life.requests) + " requests, all hosts") : null,
     ];
-    $("saved-figures").dataset.n = life ? "4" : "3";
+    $("saved-figures").dataset.n = shown.filter(Boolean).length === 4 ? "4" : "3";
     full($("saved-figures"), shown);
   }
 
@@ -646,7 +662,7 @@
     $("saved-meta").textContent = "bytes estimated from what the upstream answers";
     if (!((stats.totals || {}).saved_requests)) {
       hideChart(saved);
-      empty($("saved-chart"), "Nothing kept from the upstream in the last " + state.window + ".",
+      empty($("saved-chart"), "Nothing kept from the upstream " + inWindow() + ".",
         "Blocked and tarpitted requests that never reach the upstream add up here. Challenges don't: a visitor who solves one comes back.");
     } else {
       showChart(saved);
@@ -782,13 +798,13 @@
     state.events = next.events;
     state.total = next.total;
     state.offset = next.offset;
+    if (!state.event && state.events.length) state.event = state.events[0].request.id;
     if (live) {
       glide($("ledger"), renderLedger);
       if (known.size) for (const tr of $("ledger").querySelectorAll("tr[data-key]")) if (!known.has(tr.dataset.key)) tr.classList.add("fresh");
     } else {
       renderLedger();
     }
-    if (!state.event && state.events.length) state.event = state.events[0].request.id;
     renderWhy();
   }
 
@@ -831,7 +847,7 @@
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "effect"), el("th", { scope: "col", class: "opt" }, "mode"),
           el("th", { scope: "col", class: "opt" }, "source"), el("th", { scope: "col" }, "rule"))),
         el("tbody", {}, ms.map((m) => el("tr", {},
-          el("td", { class: "effect" }, m.action === "score" ? "+" + m.score : m.action),
+          el("td", { class: "effect" }, effect(m)),
           el("td", { class: "nowrap opt" }, m.mode),
           el("td", { class: "nowrap opt" }, m.source),
           el("td", { class: "rule-cell" }, el("button", { type: "button", class: "link clip", title: clean(m.title || m.rule), onclick: () => filterBy("rule", m.rule) }, clean(m.title || m.rule)),
@@ -844,7 +860,9 @@
     const facts = [
       ["request", clean(r.method + " " + (r.scheme || "http") + "://" + r.host + uri(r) + "  " + r.proto)],
       ["time", stamp(r.time)],
-      ["client", el("button", { type: "button", class: "link clip", title: "Show this client's decisions", onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip))],
+      ["client", el("span", { class: "acts" },
+        el("button", { type: "button", class: "link clip", title: "Show this client's decisions", onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip)),
+        allowed.enabled ? sureButton("ban 1h", () => banValue("ip", r.client_ip, "1h", "from the decision " + r.id)) : null)],
     ];
     if (c.country) {
       facts.push(["country", el("button", { type: "button", class: "link", title: "Show decisions from this country", onclick: () => filterBy("country", c.country) }, country(c.country, true))]);
@@ -980,7 +998,7 @@
     let body;
     if (rows.length) {
       body = el("table", {}, el("tbody", {}, rows.map((r) => {
-        const meter = el("span", { class: "meter", "aria-hidden": "true" });
+        const meter = el("span", { class: dim.startsWith("blocked") ? "meter meter--block" : "meter", "aria-hidden": "true" });
         meter.style.transform = "scaleX(" + (r.count / max).toFixed(3) + ")";
         const label = topLabel(dim, r.key);
         // A host without stats of its own cannot be picked.
@@ -1003,27 +1021,32 @@
     const shown = rows.slice(0, 5);
     const rest = total - shown.reduce((a, r) => a + r.count, 0);
     if (rest > 0) shown.push({ key: "other", count: rest });
+    const tone = (r, i) => "w-" + (/^[45]xx$/.test(r.key) ? r.key : i); // errors keep their colour wherever they rank
     const bar = el("div", { class: "mix", role: "img", "aria-label": title + ": " + shown.map((r) => clean(name(r.key)) + " " + pct(r.count, total)).join(", ") },
       shown.map((r, i) => {
-        const seg = el("span", { class: "w-" + i });
+        const seg = el("span", { class: tone(r, i) });
         seg.style.flexGrow = String(r.count);
         return seg;
       }));
     return el("div", { class: "top", key: title },
       el("h3", {}, title),
       total ? [bar, el("table", {}, el("tbody", {}, shown.map((r, i) => el("tr", {},
-        el("td", {}, el("span", { class: "key" }, el("span", { class: "swatch swatch--block w-" + i, "aria-hidden": "true" }), clean(name(r.key)))),
+        el("td", {}, el("span", { class: "key" }, el("span", { class: "swatch swatch--block " + tone(r, i), "aria-hidden": "true" }), clean(name(r.key)))),
         el("td", { class: "num" }, fmt(r.count)),
         el("td", { class: "num meta" }, pct(r.count, total))))))]
         : el("p", { class: "meta" }, "Nothing in this window."));
   }
 
   function renderTops(stats) {
-    $("top-window").textContent = "last " + state.window;
+    $("top-window").textContent = state.window === "all" ? "all days" : "last " + state.window;
     const top = stats.top || {};
     const total = (stats.totals || {}).requests || 0;
     if (!total) {
-      empty($("tops"), "No requests in the last " + state.window + ".", "Top clients, paths and rules fill in as traffic arrives.");
+      empty($("tops"), "No requests " + inWindow() + ".", "Top clients, paths and rules fill in as traffic arrives.");
+      return;
+    }
+    if (state.window === "all" && state.host) {
+      empty($("tops"), "One host's top lists cover the last 24 hours.", "Pick 24h for this host, or all hosts for every day.");
       return;
     }
     const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)) &&
@@ -1148,6 +1171,201 @@
         el("td", { class: "num opt" }, fmt(r.requests))))))));
   }
 
+  // ---- changes ---------------------------------------------------------------
+
+  // What the signed-in user may change; the server decides, this only says
+  // what to offer. A change carries the header the server asks for.
+  const allowed = { enabled: false, user: "" };
+
+  async function write(method, path, body, type) {
+    const headers = { "X-Tempeh-Action": "1", Accept: "application/json" };
+    if (body != null) headers["Content-Type"] = type || "application/json";
+    const r = await fetch(path, { method, headers, cache: "no-store", body });
+    let out = null;
+    try { out = await r.json(); } catch { /* 204, or not JSON */ }
+    if (!r.ok) throw new Error((out && out.error) || r.status + " " + r.statusText);
+    return out;
+  }
+
+  function say(text, failed) {
+    const note = $("note");
+    note.hidden = !text;
+    note.textContent = text || "";
+    note.classList.toggle("note--failed", !!failed);
+  }
+
+  // Runs a change, says how it went and shows its effect.
+  async function doing(run, done) {
+    try {
+      await run();
+      say(done);
+      await refresh();
+    } catch (err) {
+      say(clean(err.message), true);
+    }
+  }
+
+  // A button that asks once more before it does something hard to undo.
+  function sureButton(label, run) {
+    const b = el("button", { type: "button", class: "link" }, label);
+    let armed = 0;
+    b.onclick = () => {
+      if (armed) {
+        clearTimeout(armed);
+        armed = 0;
+        b.textContent = label;
+        run();
+        return;
+      }
+      b.textContent = "sure?";
+      armed = setTimeout(() => { armed = 0; b.textContent = label; }, 4000);
+    };
+    return b;
+  }
+
+  function banValue(kind, value, ttl, reason) {
+    return doing(() => write("POST", "api/bans", JSON.stringify({ kind, value, ttl, reason: reason + (allowed.user ? ", " + allowed.user : "") })), "Banned " + clean(value) + ".");
+  }
+
+  function banKind(v) {
+    if (/\/\d+$/.test(v)) return "cidr";
+    if (/^[\d.]+$/.test(v) || v.includes(":")) return "ip";
+    return "ja4";
+  }
+
+  const hostName = (h) => h === "*" ? "all hosts" : clean(h);
+
+  // A bypass in effect is the loudest thing on the page.
+  function renderBypass(list) {
+    const alarm = $("alarm");
+    alarm.hidden = !list.length;
+    morph(alarm, list.map((b) => el("div", { key: b.host, class: "alarm__row" },
+      el("p", {}, "Not enforcing on " + hostName(b.host) + " until " + clock(b.until).slice(0, 5) + (b.by ? ", set by " + clean(b.by) : "") + (b.reason ? ": " + clean(b.reason) : "") + "."),
+      allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(b.host === "*" ? "all" : b.host)), "Enforcing again on " + hostName(b.host) + ".") }, "enforce again")
+        : el("code", {}, "tempeh ctl bypass off " + (b.host === "*" ? "all" : clean(b.host))))));
+  }
+
+  function renderGuard() {
+    const pick = $("guard-host");
+    morph(pick, [el("option", { key: ":all", value: "all" }, "all hosts"),
+      ...(state.knownHosts || []).map((h) => el("option", { key: h, value: h }, clean(h)))]);
+    if (state.host && !pick.dataset.touched) pick.value = state.host;
+  }
+
+  function startBypass(choice) {
+    let ttl = choice;
+    if (choice === "tomorrow") {
+      const end = new Date();
+      end.setHours(24, 0, 0, 0);
+      ttl = Math.max(Math.round((end - Date.now()) / 60000), 1) + "m0s";
+    }
+    $("guard").open = false;
+    return doing(() => write("POST", "api/bypass", JSON.stringify({ host: $("guard-host").value, ttl })), "");
+  }
+
+  function renderBlocklist(rep) {
+    const rows = (rep && rep.entries || []).filter((e) => e.source === "reputation");
+    if (!rows.length) {
+      full($("blocklist"));
+      return;
+    }
+    full($("blocklist"),
+      el("h3", { class: "trace-head" }, "Dropped in the kernel, for their reputation"),
+      el("div", { class: "table-wrap" }, el("table", {},
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "prefix"), el("th", { scope: "col", class: "opt" }, "reason"), el("th", { scope: "col" }, "expires"),
+          el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
+        el("tbody", {}, rows.map((e) => el("tr", { key: e.prefix },
+          el("td", {}, clean(e.prefix)),
+          el("td", { class: "opt" }, clean(e.reason || "")),
+          el("td", { class: "nowrap" }, e.expires ? relative(e.expires) : "never"),
+          el("td", {}, sureButton("unblock", () => doing(() => write("DELETE", "api/blocklist?prefix=" + encodeURIComponent(e.prefix)), "Unblocked " + clean(e.prefix) + ".")))))))));
+  }
+
+  // ---- rules -----------------------------------------------------------------
+
+  const RULE_PAGE = 15;
+  const ruling = { all: [], added: new Map(), uploaded: new Set(), page: 0, q: "" };
+  const MODES = ["enforce", "shadow", "off"];
+
+  function renderRules() {
+    const q = ruling.q.toLowerCase();
+    const list = ruling.all.filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + r.source).toLowerCase().includes(q))
+      .sort((a, b) => (+ruling.added.has(b.id) - +ruling.added.has(a.id)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
+    $("rules-meta").textContent = fmt(ruling.all.length) + " loaded, " + fmt(ruling.all.filter((r) => r.mode === "shadow").length) + " in shadow";
+    if (!list.length) {
+      empty($("rules"), "No rule matches.", "Rules come from the policy files, the Sigma sources and what was added below.");
+      return;
+    }
+    const pages = Math.ceil(list.length / RULE_PAGE);
+    ruling.page = Math.min(ruling.page, pages - 1);
+    const start = ruling.page * RULE_PAGE, shown = list.slice(start, start + RULE_PAGE);
+    const go = (n) => () => { ruling.page = n; renderRules(); };
+    const mode = (r) => allowed.enabled
+      ? el("select", { class: "select select--row", "aria-label": "Mode of " + clean(r.id),
+        onchange: (ev) => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(r.id), JSON.stringify({ mode: ev.target.value })), clean(r.id) + " is now in " + ev.target.value + ".") },
+      MODES.map((m) => el("option", { value: m, selected: m === r.mode }, m)))
+      : r.mode;
+    const remove = (r) => {
+      if (!allowed.enabled) return null;
+      const kind = ruling.added.has(r.id) ? "policies" : ruling.uploaded.has(r.id) ? "sigma" : "";
+      if (!kind) return null;
+      const path = "api/" + kind + "/" + encodeURIComponent(r.id);
+      return el("span", { class: "acts" },
+        kind === "policies" ? el("button", { type: "button", class: "link", onclick: () => editRule(r.id) }, "edit") : null,
+        sureButton("delete", () => doing(() => write("DELETE", path), "Deleted " + clean(r.id) + ".")));
+    };
+    full($("rules"),
+      el("div", { class: "table-wrap" }, el("table", {},
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "rule"), el("th", { scope: "col", class: "opt" }, "source"), el("th", { scope: "col" }, "does"),
+          el("th", { scope: "col" }, "mode"), el("th", { scope: "col", class: "num" }, "hits"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
+        el("tbody", {}, shown.map((r) => el("tr", { key: r.id },
+          el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(r.title || r.id) }, clean(r.title || r.id)), r.title ? el("span", { class: "meta clip" }, clean(r.id)) : null),
+          el("td", { class: "opt nowrap" }, clean(r.source)),
+          el("td", { class: "nowrap" }, effect(r)),
+          el("td", {}, mode(r)),
+          el("td", { class: "num" }, fmt(r.hits)),
+          el("td", { class: "nowrap" }, remove(r))))))),
+      pages > 1 ? pager("Rule pages", start + 1, start + shown.length, list.length,
+        ruling.page > 0 ? go(ruling.page - 1) : null, ruling.page < pages - 1 ? go(ruling.page + 1) : null) : null);
+  }
+
+  function editRule(id) {
+    const p = ruling.added.get(id);
+    tester.kind = "policy";
+    tester.drafts.policy = p.source;
+    renderTester();
+    $("h-test").scrollIntoView({ block: "start" });
+    $("test-rule").focus();
+  }
+
+  const TEMPLATES = {
+    geo: ["id: only-dach-example", "title: example.com only from Germany, Switzerland and Austria", "when: >",
+      "  (req.host_normalized == \"example.com\" || req.host_normalized.endsWith(\".example.com\"))",
+      "  && !(client.country in [\"DE\", \"CH\", \"AT\"])",
+      "  && !req.path_normalized.startsWith(\"/.well-known/acme-challenge/\")", "action: block"],
+    allow: ["id: allow-my-host", "title: This server's own address", "when: cidr(\"203.0.113.7/32\").containsIP(req.ip)", "action: allow"],
+    path: ["id: block-admin-example", "title: No /admin on example.com", "when: >", "  req.host_normalized == \"example.com\"",
+      "  && req.path_normalized.startsWith(\"/admin\")", "action: block"],
+  };
+
+  function useTemplate(ev) {
+    const t = TEMPLATES[ev.target.value];
+    ev.target.value = "";
+    if (!t) return;
+    tester.kind = "policy";
+    tester.drafts.policy = t.join("\n") + "\n";
+    renderTester();
+    saveDrafts();
+    $("test-rule").focus();
+  }
+
+  async function addRule() {
+    saveDrafts();
+    const kind = tester.kind === "policy" ? "policies" : "sigma";
+    await doing(() => write("POST", "api/" + kind, $("test-rule").value, "text/plain"),
+      "Added in shadow. It shows what it would do; switch it to enforce under Rules.");
+  }
+
   // ---- bans and status -------------------------------------------------------
 
   function renderBans() {
@@ -1165,7 +1383,8 @@
       el("div", { class: "table-wrap" }, el("table", {},
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "kind"), el("th", { scope: "col" }, "value"),
           el("th", { scope: "col", class: "opt" }, "reason"), el("th", { scope: "col", class: "num" }, "hits"),
-          el("th", { scope: "col", class: "opt" }, "created"), el("th", { scope: "col" }, "expires"))),
+          el("th", { scope: "col", class: "opt" }, "created"), el("th", { scope: "col" }, "expires"),
+          allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
         el("tbody", {}, shown.map((b) => el("tr", { key: b.kind + ":" + b.value },
           el("td", { class: "nowrap" }, b.kind),
           el("td", { class: "fill" }, b.kind === "ip" ? el("button", { type: "button", class: "link clip", title: clean(b.value), onclick: () => filterBy("ip", b.value) }, clean(b.value))
@@ -1174,7 +1393,8 @@
           el("td", { class: "opt" }, clean(b.reason || "")),
           el("td", { class: "num" }, fmt(b.hits)),
           el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
-          el("td", { class: "nowrap" }, b.expires ? el("time", { datetime: b.expires, title: stamp(b.expires) }, relative(b.expires)) : "never")))))),
+          el("td", { class: "nowrap" }, b.expires ? el("time", { datetime: b.expires, title: stamp(b.expires) }, relative(b.expires)) : "never"),
+          allowed.enabled ? el("td", {}, sureButton("unban", () => doing(() => write("DELETE", "api/bans/" + encodeURIComponent(b.id)), "Unbanned " + clean(b.value) + "."))) : null))))),
       pages > 1 ? pager("Ban pages", start + 1, start + shown.length, bans.length,
         state.banPage > 0 ? go(state.banPage - 1) : null,
         state.banPage < pages - 1 ? go(state.banPage + 1) : null) : null);
@@ -1311,7 +1531,7 @@
   }
 
   function ruleLine(m) {
-    return el("p", { class: "meta" }, clean([m.id, m.title, m.level, m.action === "score" ? "+" + m.score : m.action,
+    return el("p", { class: "meta" }, clean([m.id, m.title, m.level, effect(m),
       m.phase === "response" ? "after the response" : null].filter(Boolean).join(" · ")));
   }
 
@@ -1391,6 +1611,8 @@
       $(id).addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(saveDrafts, 500); });
     }
     $("test-form").addEventListener("submit", runTest);
+    $("test-template").addEventListener("change", useTemplate);
+    $("test-add").addEventListener("click", addRule);
     renderTester();
     empty($("test-result"), "Test a rule before you load it.",
       "Against the requests in memory, the event logs of up to a week, or one request you paste, such as an advisory's proof of concept. Ctrl+Enter runs it.");
@@ -1605,7 +1827,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -1613,11 +1835,26 @@
       state.host ? api(statsPath) : null, // for the host picker
       api("api/swarms?top=50" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/costs?top=15" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
+      api("api/bypass"),
+      api("api/policies"),
+      allowed.enabled ? api("api/sigma") : [],
+      allowed.enabled ? api("api/blocklist") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
     if (all.status === "fulfilled" && all.value) renderHosts(all.value);
-    if (rules.status === "fulfilled") state.rules = new Map((rules.value || []).map((r) => [r.id, r.title || r.id]));
+    if (rules.status === "fulfilled") {
+      state.rules = new Map((rules.value || []).map((r) => [r.id, r.title || r.id]));
+      ruling.all = rules.value || [];
+      ruling.added = new Map((added.status === "fulfilled" && added.value || []).map((p) => [p.id, p]));
+      ruling.uploaded = new Set((uploaded.status === "fulfilled" && uploaded.value || []).map((s) => s.id));
+      renderRules();
+    }
+    if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
+    if (allowed.enabled) {
+      renderGuard();
+      renderBlocklist(blocked.status === "fulfilled" ? blocked.value : null);
+    }
     if (status.status === "fulfilled") renderStatus(status.value);
     if (stats.status === "fulfilled") {
       renderCharts(stats.value);
@@ -1752,7 +1989,8 @@
   live.addEventListener("click", () => {
     state.live = !state.live;
     live.setAttribute("aria-pressed", String(state.live));
-    live.textContent = state.live ? "pause" : "resume";
+    live.title = state.live ? "Pause live updates" : "Resume live updates";
+    $("live-icon").setAttribute("d", state.live ? "M3 2h4v12H3zM9 2h4v12H9z" : "M4 2l10 6-10 6z");
     if (state.live) refresh();
     else clearTimeout(state.timer);
   });
@@ -1761,9 +1999,31 @@
     else clearTimeout(state.timer);
   });
 
+  for (const b of document.querySelectorAll("[data-bypass]")) b.addEventListener("click", () => startBypass(b.dataset.bypass));
+  $("guard-host").addEventListener("change", (ev) => { ev.target.dataset.touched = "1"; });
+  document.addEventListener("pointerdown", (ev) => { if (!$("guard").contains(ev.target)) $("guard").open = false; });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("guard").open = false; });
+  $("rules-q").addEventListener("input", (ev) => { ruling.q = ev.target.value.trim(); ruling.page = 0; renderRules(); });
+  $("ban-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const value = $("ban-value").value.trim();
+    if (!value) return;
+    banValue(banKind(value), value, $("ban-ttl").value, "from the dashboard").then(() => { $("ban-value").value = ""; });
+  });
+
+  async function start() {
+    try {
+      Object.assign(allowed, await api("api/actions"));
+    } catch { /* an older server: read only */ }
+    $("guard").hidden = !allowed.enabled;
+    $("ban-form").hidden = !allowed.enabled;
+    $("test-add").hidden = !allowed.enabled;
+    refresh();
+  }
+
   renderTabs();
   initTester();
   initPages();
   loadingAll();
-  refresh();
+  start();
 })();

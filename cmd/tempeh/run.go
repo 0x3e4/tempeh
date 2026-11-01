@@ -113,12 +113,17 @@ func cmdRun(args []string) error {
 	}
 	// With Redis, bans and rule modes live there. Until it answers, the
 	// files serve and syncShared tries again.
+	bypass, err := state.NewBypasses(bypassFile(cfg))
+	if err != nil {
+		return err
+	}
 	shareState := func() error { return nil }
 	stateShared := true
 	if cl != nil {
 		pending := []func() error{
 			func() error { return modes.Share(cl.Set("rule_modes")) },
 			func() error { return bans.Share(cl.Set("bans")) },
+			func() error { return bypass.Share(cl.Set("bypass")) },
 		}
 		shareState = func() error {
 			for len(pending) > 0 {
@@ -155,37 +160,37 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
-	shareSaved := func() error { return nil }
+	shareDays := func() error { return nil }
 	if cfg.Stats.Retention > 0 {
 		srv.Stats = stats.New(cfg.Stats.Retention, cfg.Stats.TopK)
 		srv.Stats.TrackHosts(cfg.Stats.Hosts, cfg.Stats.MaxHosts)
-		// Before the restore below: what it holds isn't counted twice.
-		if err := srv.Stats.OpenLifetime(savedFile(cfg)); err != nil {
-			log.Warn("the total of what was saved starts over", "err", err)
+		// Before the restore below: what the days hold isn't counted twice.
+		days := daysStore(cl)
+		if err := srv.Stats.OpenHistory(historyDir(cfg), days); err != nil {
+			log.Warn("the stats of past days are only partly there", "err", err)
 		}
-		shareSaved = func() error { return srv.Stats.ShareLifetime(cfg.Cluster.Node, savedStore(cl)) }
-		if err := shareSaved(); err != nil {
-			log.Warn("the total of what was saved is only partly there", "err", err)
-		}
-		defer shareSaved()
+		shareDays = func() error { return srv.Stats.ShareHistory(days) }
+		defer shareDays()
 	}
 	// Decisions and stats live in memory; bring back the last retention
 	// period from the event logs (this worker's and the others') so a
 	// restart or an image update keeps them.
 	observe := func(ev *events.Event) {
 		if srv.Stats != nil {
-			o := edge.Observation(ev)
-			o.Own = ev.Node == cfg.Cluster.Node
-			srv.Stats.Add(o)
+			srv.Stats.Add(edge.Observation(ev))
 		}
 	}
 	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour))
+	if srv.Stats != nil && srv.Stats.HistoryEmpty() {
+		since = time.Time{} // the first days come from everything still in the logs
+	}
 	restored, err := evlog.Restore(since, observe)
 	if err != nil {
 		log.Warn("event log only partly restored", "events", restored, "err", err)
 	} else if restored > 0 {
 		log.Info("restored decisions and stats from the event log", "events", restored, "since", since.UTC().Format(time.RFC3339))
 	}
+	srv.Bypass = bypass
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
 	srv.Notifier = notify.New(cfg.Notify, log)
 	if srv.Notifier != nil {
@@ -304,6 +309,9 @@ func cmdRun(args []string) error {
 			return diag, nil
 		},
 	}
+	if cl != nil {
+		admin.PolicyStore = cl.Set("policy:custom")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -356,6 +364,7 @@ func cmdRun(args []string) error {
 	var more func(report func(string, error)) bool
 	if cl != nil {
 		mirror := &sigmaMirror{set: cl.Set("sigma:custom")}
+		policies := &sigmaMirror{set: cl.Set("policy:custom")}
 		follower := &sigmaFollower{set: cl.Set(sigmaSetName).Within(sigmaSetTimeout)}
 		more = func(report func(string, error)) bool {
 			reload := false
@@ -368,6 +377,9 @@ func cmdRun(args []string) error {
 			report("kernel blocklist not exchanged", srv.Blocklist.Exchange())
 			_, err := mirror.sync(current.Load().Sigma.CustomDir)
 			report("uploaded sigma rules not mirrored", err)
+			changed, err := policies.sync(current.Load().CustomPolicies())
+			report("added rules not mirrored", err)
+			reload = reload || changed
 			report("synced sigma rules not mirrored", follower.sync(current.Load(), log))
 			return reload
 		}
@@ -375,6 +387,13 @@ func cmdRun(args []string) error {
 	}
 	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() bool { return sharedSigma(current.Load()) != shared.Load() },
 		more, admin.Reload, log)
+	go func() {
+		for range tickUntil(ctx, max(cfg.Cluster.Sync, time.Second)) {
+			if err := bypass.Refresh(); err != nil {
+				log.Warn("bypass not reloaded", "err", err)
+			}
+		}
+	}()
 	go evlog.Follow(ctx, cfg.Cluster.Sync, observe)
 	defer bans.FlushHits()
 	if cfg.Cluster.Node != "" {
@@ -418,10 +437,10 @@ func cmdRun(args []string) error {
 	if srv.Stats != nil {
 		go func() {
 			failing := false
-			for range tickUntil(ctx, savedEvery) {
-				err := shareSaved()
+			for range tickUntil(ctx, time.Minute) {
+				err := shareDays()
 				if err != nil && !failing {
-					log.Warn("could not share the total of what was saved", "err", err)
+					log.Warn("could not keep the stats of past days", "err", err)
 				}
 				failing = err != nil
 			}
@@ -649,29 +668,29 @@ func watchRules(ctx context.Context, every time.Duration, cfgPath string, cfg fu
 	}
 }
 
-// savedEvery is how often workers exchange their totals of what was saved.
-const savedEvery = 15 * time.Second
-
-// savedStore is where workers on different hosts keep those totals.
-func savedStore(cl *cluster.Cluster) stats.LifetimeStore {
+// daysStore is where workers on different hosts leave closed days.
+func daysStore(cl *cluster.Cluster) stats.HistoryStore {
 	if cl == nil {
 		return nil
 	}
-	return cl.Set("saved")
+	return cl.Set("stats-days").Within(10 * time.Second)
 }
 
-// savedFile is where this worker keeps its total of what was saved. Workers
-// on one data directory have a file each and add them up.
-func savedFile(cfg *config.Config) string {
-	p := cfg.State.SavedFile
-	if p == "" && cfg.State.BansFile != "" {
-		p = filepath.Join(filepath.Dir(cfg.State.BansFile), "saved.json")
+// bypassFile keeps the bypasses, in the same place for all workers.
+func bypassFile(cfg *config.Config) string {
+	if cfg.State.BansFile == "" {
+		return ""
 	}
-	if p == "" || cfg.Cluster.Node == "" {
-		return p
+	return filepath.Join(filepath.Dir(cfg.State.BansFile), "bypass.json")
+}
+
+// historyDir is where the days are kept, one directory for all workers on a
+// data directory.
+func historyDir(cfg *config.Config) string {
+	if cfg.Stats.HistoryDir != "" || cfg.State.BansFile == "" {
+		return cfg.Stats.HistoryDir
 	}
-	ext := filepath.Ext(p)
-	return strings.TrimSuffix(p, ext) + "." + cfg.Cluster.Node + ext
+	return filepath.Join(filepath.Dir(cfg.State.BansFile), "stats")
 }
 
 // tickUntil yields every d until ctx ends.

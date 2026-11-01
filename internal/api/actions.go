@@ -1,0 +1,392 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/policy"
+	"github.com/0x3e4/tempeh/internal/state"
+	"github.com/0x3e4/tempeh/internal/stats"
+)
+
+// actionHeader must be on every change from the dashboard. A form on
+// another site can't set it, and fetch there would need a CORS preflight
+// that nothing here answers.
+const actionHeader = "X-Tempeh-Action"
+
+// dashboardAction lets a change through the dashboard, which has no token
+// of its own: the authenticating proxy in front is what stands between the
+// internet and these handlers. So it takes dashboard.actions, and only
+// requests a page of the dashboard itself can have sent: the proxy's cookie
+// goes along with anything a browser sends, from any site.
+func (a *API) dashboardAction(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cfg := &a.Config().Dashboard
+		if cfg.UserHeader != "" {
+			note(r, "user", dashboardUser(r, cfg.UserHeader))
+		}
+		switch {
+		case !cfg.Actions:
+			writeErr(w, http.StatusForbidden, "changes through the dashboard are off: set dashboard.actions")
+		case len(cfg.Hosts) == 0:
+			writeErr(w, http.StatusForbidden, "dashboard.actions needs dashboard.hosts")
+		case r.Header.Get(actionHeader) == "" || !sameOrigin(r):
+			writeErr(w, http.StatusForbidden, "not from a page of this dashboard")
+		default:
+			h(w, r)
+		}
+	}
+}
+
+// sameOrigin says the request comes from a page on the host it asks.
+func sameOrigin(r *http.Request) bool {
+	if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" {
+		return false
+	}
+	origin, err := url.Parse(r.Header.Get("Origin"))
+	return err == nil && origin.Host != "" && strings.EqualFold(origin.Host, r.Host)
+}
+
+func dashboardUser(r *http.Request, header string) string {
+	u := r.Header.Get(header)
+	return u[:min(len(u), 100)]
+}
+
+// withActions keeps a read to itself until the page may act on it.
+func (a *API) withActions(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !a.Config().Dashboard.Actions {
+			http.NotFound(w, r)
+			return
+		}
+		h(w, r)
+	}
+}
+
+// actions tells the page what it may offer.
+func (a *API) actions(w http.ResponseWriter, r *http.Request) {
+	cfg := &a.Config().Dashboard
+	out := map[string]any{"enabled": cfg.Actions && len(cfg.Hosts) > 0}
+	if cfg.UserHeader != "" {
+		out["user"] = dashboardUser(r, cfg.UserHeader)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ---- bypass ------------------------------------------------------------------
+
+// maxBypass bounds a bypass: nobody forgets one for longer than a day.
+const maxBypass = 24 * time.Hour
+
+// BypassRequest is the body of POST /v1/bypass.
+type BypassRequest struct {
+	Host   string `json:"host"` // empty or "*": all hosts
+	TTL    string `json:"ttl"`
+	Reason string `json:"reason"`
+}
+
+func (a *API) listBypass(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, a.Edge.Bypass.List())
+}
+
+// bypassHost normalizes what names a bypass: a host, *.domain or all hosts.
+func bypassHost(s string) (string, bool) {
+	switch s {
+	case "", "all", state.AllHosts:
+		return state.AllHosts, true
+	}
+	if rest, ok := strings.CutPrefix(s, "*."); ok {
+		h := stats.Host(rest)
+		return "*." + h, h != ""
+	}
+	h := stats.Host(s)
+	return h, h != ""
+}
+
+func (a *API) setBypass(w http.ResponseWriter, r *http.Request) {
+	var req BypassRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	host, ok := bypassHost(req.Host)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "host must be a host name, *.domain or all")
+		return
+	}
+	ttl, err := time.ParseDuration(req.TTL)
+	if err != nil || ttl < time.Minute || ttl > maxBypass {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("ttl must be between 1m and %s", maxBypass))
+		return
+	}
+	now := time.Now()
+	by := "admin api"
+	if h := a.Config().Dashboard.UserHeader; h != "" && strings.HasPrefix(r.URL.Path, "/api/") {
+		by = dashboardUser(r, h)
+	}
+	e := state.Bypass{Host: host, Until: now.Add(ttl), Reason: req.Reason, By: by, Created: now}
+	note(r, "host", host, "ttl", req.TTL, "reason", req.Reason)
+	if err := a.Edge.Bypass.Set(e); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if a.Edge.Notifier.Enabled(notify.Bypass) {
+		a.Edge.Notifier.Notify(notify.Event{Kind: notify.Bypass, Severity: notify.Warning,
+			Title: "protection off for " + notify.Untrusted(bypassName(host), 80),
+			Lines: []string{"for " + ttl.String() + ", by " + notify.Untrusted(by, 80), "reason: " + notify.Untrusted(req.Reason, 120)}})
+	}
+	writeJSON(w, http.StatusCreated, e)
+}
+
+func bypassName(host string) string {
+	if host == state.AllHosts {
+		return "all hosts"
+	}
+	return host
+}
+
+func (a *API) removeBypass(w http.ResponseWriter, r *http.Request) {
+	host, ok := bypassHost(r.PathValue("host"))
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "host must be a host name, *.domain or all")
+		return
+	}
+	note(r, "host", host)
+	found, err := a.Edge.Bypass.Remove(host)
+	switch {
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	case !found:
+		writeErr(w, http.StatusNotFound, "no bypass for "+bypassName(host))
+	default:
+		if a.Edge.Notifier.Enabled(notify.Bypass) {
+			a.Edge.Notifier.Notify(notify.Event{Kind: notify.Bypass, Severity: notify.Success,
+				Title: "protection back on for " + notify.Untrusted(bypassName(host), 80)})
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// ---- policy rules --------------------------------------------------------------
+
+// CustomPolicy is a CEL rule added at runtime, with its source for editing.
+type CustomPolicy struct {
+	ID     string `json:"id"`
+	Title  string `json:"title,omitempty"`
+	Source string `json:"source"`
+	Mode   string `json:"mode,omitempty"` // effective, if loaded
+	Hits   uint64 `json:"hits"`
+	Loaded bool   `json:"loaded"`
+	Error  string `json:"error,omitempty"`
+}
+
+func (a *API) policyDir(w http.ResponseWriter) (string, bool) {
+	dir := a.Config().CustomPolicies()
+	if dir == "" {
+		writeErr(w, http.StatusConflict, "rules can't be added: set policies_dir, or state.bans_file, to a writable place")
+		return "", false
+	}
+	return dir, true
+}
+
+// wrapRule and unwrapRule turn one rule's YAML into a rule file and back,
+// keeping it as it was written.
+func wrapRule(src string) string {
+	lines := strings.Split(strings.TrimRight(src, "\n"), "\n")
+	var b strings.Builder
+	b.WriteString("rules:\n")
+	for i, l := range lines {
+		switch {
+		case i == 0:
+			b.WriteString("  - " + l + "\n")
+		case l == "":
+			b.WriteString("\n")
+		default:
+			b.WriteString("    " + l + "\n")
+		}
+	}
+	return b.String()
+}
+
+func unwrapRule(file string) string {
+	lines := strings.Split(strings.TrimPrefix(file, "rules:\n"), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimPrefix(strings.TrimPrefix(l, "  - "), "    ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a *API) listPolicies(w http.ResponseWriter, _ *http.Request) {
+	out := []CustomPolicy{}
+	dir := a.Config().CustomPolicies()
+	if dir == "" {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	files, _ := policy.Expand([]string{dir})
+	for _, f := range files {
+		p := CustomPolicy{ID: strings.TrimSuffix(filepath.Base(f), filepath.Ext(f))}
+		data, err := os.ReadFile(f)
+		if err == nil {
+			p.Source = unwrapRule(string(data))
+			var spec policy.Spec
+			if spec, err = policySpec(p.Source); err == nil {
+				p.ID, p.Title = spec.ID, spec.Title
+				if st, ok := a.findRule(spec.ID); ok {
+					p.Loaded, p.Mode, p.Hits = true, string(st.Mode), st.Hits
+				}
+			}
+		}
+		if err != nil {
+			p.Error = err.Error()
+		}
+		out = append(out, p)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// addPolicy stores a CEL rule, in the YAML of a rule file's entry, and
+// reloads. Its id decides whether it is new or replaces one added earlier.
+// ?mode= sets its mode: shadow (default) shows what it would do first,
+// enforce, off, or "rule" for what the rule itself says.
+func (a *API) addPolicy(w http.ResponseWriter, r *http.Request) {
+	dir, ok := a.policyDir(w)
+	if !ok {
+		return
+	}
+	mode := r.URL.Query().Get("mode")
+	switch mode {
+	case "":
+		mode = string(engine.ModeShadow)
+	case "rule":
+		mode = ""
+	case string(engine.ModeShadow), string(engine.ModeEnforce), string(engine.ModeOff):
+	default:
+		writeErr(w, http.StatusBadRequest, "mode must be shadow, enforce, off or rule")
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRuleBytes))
+	if err != nil {
+		writeErr(w, http.StatusRequestEntityTooLarge, "rule too large")
+		return
+	}
+	src := string(data)
+	spec, err := policySpec(src)
+	if err == nil {
+		_, err = policy.Compile(spec, "")
+	}
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid rule: "+err.Error())
+		return
+	}
+	id := spec.ID
+	note(r, "rule", id, "mode", mode, "title", spec.Title)
+	if !ruleID.MatchString(id) {
+		writeErr(w, http.StatusUnprocessableEntity, "the rule needs an id of letters, digits, '.', '_' or '-'")
+		return
+	}
+	path := filepath.Join(dir, id+".yml")
+	if st, exists := a.findRule(id); exists && filepath.Clean(st.File) != filepath.Clean(path) {
+		writeErr(w, http.StatusConflict, fmt.Sprintf("rule id %s is already used by %s", id, st.File))
+		return
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	file := wrapRule(src)
+	if err := state.WriteFileAtomic(path, []byte(file), 0o640); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if a.PolicyStore != nil {
+		if err := a.PolicyStore.Put(id, file); err != nil {
+			writeErr(w, http.StatusInternalServerError, "rule saved here, not passed on to the other workers: "+err.Error())
+			return
+		}
+	}
+	if err := a.Modes.Set(id, engine.Mode(mode)); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := a.Reload(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "rule saved, reload failed: "+err.Error())
+		return
+	}
+	st, loaded := a.findRule(id)
+	if !loaded {
+		writeErr(w, http.StatusInternalServerError, "rule saved but not loaded; see `tempeh ctl reload`")
+		return
+	}
+	writeJSON(w, http.StatusCreated, st)
+}
+
+func (a *API) removePolicy(w http.ResponseWriter, r *http.Request) {
+	dir, ok := a.policyDir(w)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	note(r, "rule", id)
+	if !ruleID.MatchString(id) {
+		writeErr(w, http.StatusBadRequest, "invalid rule id")
+		return
+	}
+	err := os.Remove(filepath.Join(dir, id+".yml"))
+	if errors.Is(err, os.ErrNotExist) {
+		writeErr(w, http.StatusNotFound, "no added rule with id "+id)
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if a.PolicyStore != nil {
+		if err := a.PolicyStore.Delete(id); err != nil {
+			writeErr(w, http.StatusInternalServerError, "rule removed here, not on the other workers: "+err.Error())
+			return
+		}
+	}
+	_ = a.Modes.Set(id, "")
+	if _, err := a.Reload(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "rule removed, reload failed: "+err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// dashboardActions adds what the dashboard may change to its mux.
+func (a *API) dashboardActions(mux *http.ServeMux) {
+	act := func(h http.HandlerFunc) http.HandlerFunc { return a.audited(a.dashboardAction(h)) }
+	mux.HandleFunc("GET /api/actions", a.actions)
+	mux.HandleFunc("GET /api/bypass", a.listBypass)
+	mux.HandleFunc("GET /api/blocklist", a.withActions(a.getBlocklist))
+	mux.HandleFunc("GET /api/policies", a.listPolicies)
+	mux.HandleFunc("GET /api/sigma", func(w http.ResponseWriter, r *http.Request) {
+		if a.Config().Sigma.CustomDir == "" {
+			writeJSON(w, http.StatusOK, []CustomRule{}) // nothing uploaded, not an error on every refresh
+			return
+		}
+		a.listSigma(w, r)
+	})
+	mux.HandleFunc("POST /api/bypass", act(a.setBypass))
+	mux.HandleFunc("DELETE /api/bypass/{host}", act(a.removeBypass))
+	mux.HandleFunc("POST /api/bans", act(a.addBan))
+	mux.HandleFunc("DELETE /api/bans/{id}", act(a.removeBan))
+	mux.HandleFunc("DELETE /api/blocklist", act(a.removeBlock))
+	mux.HandleFunc("PATCH /api/rules/{id}", act(a.setRuleMode))
+	mux.HandleFunc("POST /api/policies", act(a.addPolicy))
+	mux.HandleFunc("DELETE /api/policies/{id}", act(a.removePolicy))
+	mux.HandleFunc("POST /api/sigma", act(a.addSigma))
+	mux.HandleFunc("DELETE /api/sigma/{id}", act(a.removeSigma))
+}

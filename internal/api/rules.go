@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -296,7 +298,11 @@ func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	window, err := parseDuration(q.Get("window"), time.Hour)
+	all := q.Get("window") == "all"
+	window, err := time.Hour, error(nil)
+	if !all {
+		window, err = parseDuration(q.Get("window"), time.Hour)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "window: "+err.Error())
 		return
@@ -313,6 +319,9 @@ func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	if host := q.Get("host"); host != "" {
 		rep, ok := a.Edge.Stats.QueryHost(host, window, step, top)
+		if all {
+			rep, ok = a.Edge.Stats.QueryAll(stats.Host(host), top)
+		}
 		if !ok {
 			writeErr(w, http.StatusNotFound, "no stats for this host: hosts get their own stats when listed in stats.hosts, "+
 				"or as one of the first stats.max_hosts hosts seen")
@@ -325,6 +334,19 @@ func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 	rep := a.Edge.Stats.Query(window, step, top)
 	rep.Hosts = a.Edge.Stats.TrackedHosts()
 	rep.HostRequests = a.Edge.Stats.HostRequests(window)
+	if all {
+		if days, ok := a.Edge.Stats.QueryAll("", top); ok {
+			rep = days
+			rep.HostRequests = a.Edge.Stats.HostRequestsAll()
+			// A host that went quiet still has its days.
+			rep.Hosts = slices.Compact(slices.Sorted(maps.Keys(rep.HostRequests)))
+			for _, h := range a.Edge.Stats.TrackedHosts() {
+				if _, ok := rep.HostRequests[h]; !ok {
+					rep.Hosts = append(rep.Hosts, h)
+				}
+			}
+		}
+	}
 	rep.Lifetime = a.Edge.Stats.Saved()
 	writeJSON(w, http.StatusOK, rep)
 }

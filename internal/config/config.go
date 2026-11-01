@@ -89,11 +89,18 @@ type Config struct {
 		MetricsAuth bool `yaml:"metrics_auth"`
 	} `yaml:"admin"`
 
-	// Dashboard serves a read-only web page (stats, decisions, bans) on its
-	// own listener. It has no login: put it behind an authenticating proxy
-	// and never publish it. Empty disables it.
+	// Dashboard serves a web page (stats, decisions, bans) on its own
+	// listener. It has no login: put it behind an authenticating proxy and
+	// never publish it. Empty disables it.
 	Dashboard struct {
 		Listen string `yaml:"listen"`
+		// Actions lets the page change things: bypass, bans, rules. Whoever
+		// passes the proxy can then turn tempeh off, so it is off by default
+		// and needs Hosts. Applied on reload.
+		Actions bool `yaml:"actions"`
+		// UserHeader names the header the proxy puts the signed-in user in,
+		// such as X-authentik-username, for the audit log.
+		UserHeader string `yaml:"user_header"`
 		// Hosts, if set, are the only Host headers it answers to (the
 		// name the authenticating proxy forwards). A page whose name was
 		// pointed at the dashboard (DNS rebinding) gets 421. Applied on
@@ -171,7 +178,10 @@ type Config struct {
 	} `yaml:"bots"`
 
 	Policies []string `yaml:"policies"`
-	Sigma    struct {
+	// PoliciesDir holds the CEL rules added at runtime. It must be writable.
+	// Default: policies next to state.bans_file.
+	PoliciesDir string `yaml:"policies_dir"`
+	Sigma       struct {
 		Paths []string `yaml:"paths"`
 		// CustomDir holds rules uploaded through the admin API. It must be
 		// writable (in Docker: inside the /data volume).
@@ -241,9 +251,6 @@ type Config struct {
 		MaxClients      int           `yaml:"max_clients"`
 		PenaltyHalfLife time.Duration `yaml:"penalty_half_life"`
 		BansFile        string        `yaml:"bans_file"`
-		// SavedFile keeps the running total of what tempeh kept from the
-		// upstream across restarts. Default: saved.json next to BansFile.
-		SavedFile string `yaml:"saved_file"`
 		// RuleModesFile persists rule mode overrides set through the API.
 		RuleModesFile string `yaml:"rule_modes_file"`
 		// BlockPenalty is added to a client's reputation each time one of
@@ -356,6 +363,10 @@ type Config struct {
 		// /metrics (0: off). The values include client IP addresses.
 		PrometheusTop       int           `yaml:"prometheus_top"`
 		PrometheusTopWindow time.Duration `yaml:"prometheus_top_window"`
+		// HistoryDir keeps a file per day, which outlives the retention:
+		// window=all, and the total of what was saved. Default: stats next
+		// to state.bans_file.
+		HistoryDir string `yaml:"history_dir"`
 		// Hosts with stats of their own (/v1/stats?host=): the listed ones,
 		// or without a list the first MaxHosts seen (0 disables). Read at
 		// startup.
@@ -552,6 +563,9 @@ func Load(path string) (*Config, error) {
 	}
 	if err := c.checkUpstreams(); err != nil {
 		return nil, err
+	}
+	if c.Dashboard.Actions && len(c.Dashboard.Hosts) == 0 {
+		return nil, errors.New("dashboard.actions needs dashboard.hosts: the name the authenticating proxy forwards")
 	}
 	// For compose files that run the image's config unchanged.
 	if v := os.Getenv("TEMPEH_TRUSTED_PROXIES"); v != "" {
@@ -817,7 +831,7 @@ func (c *Config) SyncedSigma() string {
 // overrides the mode of individual rules by id (nil for none).
 func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Diagnostics) {
 	d := &Diagnostics{}
-	rules, errs := policy.LoadPaths(c.Policies)
+	rules, errs := policy.LoadPaths(c.policyPaths())
 	d.PolicyErrors = errs
 	d.Policies = len(rules)
 
@@ -839,9 +853,27 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 	return engine.NewRuleSet(rules, c.Thresholds), d
 }
 
+// CustomPolicies is the directory of the CEL rules added at runtime.
+func (c *Config) CustomPolicies() string {
+	if c.PoliciesDir != "" || c.State.BansFile == "" {
+		return c.PoliciesDir
+	}
+	return filepath.Join(filepath.Dir(c.State.BansFile), "policies")
+}
+
+func (c *Config) policyPaths() []string {
+	paths := slices.Clone(c.Policies)
+	if d := c.CustomPolicies(); d != "" {
+		if _, err := os.Stat(d); err == nil {
+			paths = append(paths, d)
+		}
+	}
+	return paths
+}
+
 // WatchedFiles lists every file whose change should trigger a reload.
 func (c *Config) WatchedFiles(configPath string) []string {
-	files, _ := policy.Expand(append(slices.Clone(c.Policies), c.SigmaPaths()...))
+	files, _ := policy.Expand(append(c.policyPaths(), c.SigmaPaths()...))
 	if configPath != "" {
 		files = append(files, configPath)
 	}

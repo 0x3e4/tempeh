@@ -1,0 +1,277 @@
+package state
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/flock"
+)
+
+// AllHosts is the Host of a bypass for every host.
+const AllHosts = "*"
+
+// Bypass suspends enforcement on a host, or on all of them, for a while. It
+// always ends: there is no bypass without an Until.
+type Bypass struct {
+	Host    string    `json:"host"` // a host name, *.domain or AllHosts
+	Until   time.Time `json:"until"`
+	Reason  string    `json:"reason,omitempty"`
+	By      string    `json:"by,omitempty"`
+	Created time.Time `json:"created"`
+}
+
+// Bypasses holds the bypasses in effect. They are read on every request, so
+// Active takes no lock. Like Bans and RuleModes they survive a restart, and
+// workers share them through the file or the store.
+type Bypasses struct {
+	mu     sync.Mutex
+	m      map[string]Bypass
+	active atomic.Pointer[map[string]Bypass]
+	file   string
+	seen   os.FileInfo
+	store  Store
+	ver    int64
+	now    func() time.Time
+}
+
+// NewBypasses loads the bypasses from file if it exists. An empty file name
+// keeps them in memory.
+func NewBypasses(file string) (*Bypasses, error) {
+	b := &Bypasses{file: file, now: time.Now, m: map[string]Bypass{}}
+	if file != "" {
+		m, info, err := readBypasses(file)
+		if err != nil {
+			return nil, err
+		}
+		b.m, b.seen = m, info
+	}
+	b.publish()
+	return b, nil
+}
+
+func readBypasses(file string) (map[string]Bypass, os.FileInfo, error) {
+	m := map[string]Bypass{}
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", file, err)
+	}
+	info, err := os.Stat(file)
+	return m, info, err
+}
+
+func (b *Bypasses) publish() {
+	m := maps.Clone(b.m)
+	b.active.Store(&m)
+}
+
+// Active returns the bypass in effect for host (normalized, as stats.Host
+// makes it): its own, the closest *.domain's, or the one for all hosts.
+func (b *Bypasses) Active(host string) (Bypass, bool) {
+	if b == nil {
+		return Bypass{}, false
+	}
+	m := *b.active.Load()
+	if len(m) == 0 {
+		return Bypass{}, false
+	}
+	now := b.now()
+	running := func(key string) (Bypass, bool) {
+		e, ok := m[key]
+		return e, ok && now.Before(e.Until)
+	}
+	if e, ok := running(AllHosts); ok {
+		return e, true
+	}
+	if e, ok := running(host); ok && host != "" {
+		return e, true
+	}
+	for d := host; ; {
+		_, rest, ok := strings.Cut(d, ".")
+		if !ok {
+			return Bypass{}, false
+		}
+		if e, ok := running("*." + rest); ok {
+			return e, true
+		}
+		d = rest
+	}
+}
+
+// List returns the bypasses still in effect.
+func (b *Bypasses) List() []Bypass {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := []Bypass{}
+	now := b.now()
+	for _, e := range b.m {
+		if now.Before(e.Until) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// Set starts a bypass, or replaces the one for the same host.
+func (b *Bypasses) Set(e Bypass) error {
+	return b.change(e.Host, &e)
+}
+
+// Remove ends the bypass for host. It reports whether there was one.
+func (b *Bypasses) Remove(host string) (bool, error) {
+	b.mu.Lock()
+	e, ok := b.m[host]
+	b.mu.Unlock()
+	if !ok || !b.now().Before(e.Until) {
+		return false, b.change(host, nil)
+	}
+	return true, b.change(host, nil)
+}
+
+func (b *Bypasses) change(host string, e *Bypass) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.store != nil {
+		var err error
+		if e == nil {
+			err = b.store.Delete(host)
+		} else {
+			data, jerr := json.Marshal(e)
+			if jerr != nil {
+				return jerr
+			}
+			err = b.store.Put(host, string(data))
+		}
+		if err != nil {
+			return err
+		}
+		return b.reloadShared(true)
+	}
+	apply := func(m map[string]Bypass) {
+		if e == nil {
+			delete(m, host)
+		} else {
+			m[host] = *e
+		}
+		now := b.now()
+		for k, v := range m {
+			if !now.Before(v.Until) {
+				delete(m, k)
+			}
+		}
+	}
+	if b.file == "" {
+		apply(b.m)
+		b.publish()
+		return nil
+	}
+	unlock, err := flock.Lock(b.file + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, _, err := readBypasses(b.file) // with the other workers' changes
+	if err != nil {
+		return err
+	}
+	apply(m)
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := WriteFileAtomic(b.file, data, 0o640); err != nil {
+		return err
+	}
+	b.m = m
+	if info, err := os.Stat(b.file); err == nil {
+		b.seen = info
+	}
+	b.publish()
+	return nil
+}
+
+// Refresh picks up what other workers changed.
+func (b *Bypasses) Refresh() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.store != nil {
+		return b.reloadShared(false)
+	}
+	if b.file == "" {
+		return nil
+	}
+	info, err := os.Stat(b.file)
+	if errors.Is(err, os.ErrNotExist) {
+		info, err = nil, nil
+	}
+	if err != nil || sameFile(b.seen, info) {
+		return err
+	}
+	m, info, err := readBypasses(b.file)
+	if err != nil {
+		return err
+	}
+	b.m, b.seen = m, info
+	b.publish()
+	return nil
+}
+
+// Share moves the bypasses to st, for workers on different hosts.
+func (b *Bypasses) Share(st Store) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ver, err := st.Version()
+	if err != nil {
+		return err
+	}
+	if ver == 0 && len(b.m) > 0 {
+		var pairs []string
+		for host, e := range b.m {
+			data, err := json.Marshal(e)
+			if err != nil {
+				return err
+			}
+			pairs = append(pairs, host, string(data))
+		}
+		if err := st.Put(pairs...); err != nil {
+			return err
+		}
+	}
+	b.store = st
+	return b.reloadShared(true)
+}
+
+func (b *Bypasses) reloadShared(always bool) error {
+	if !always {
+		ver, err := b.store.Version()
+		if err != nil || ver == b.ver {
+			return err
+		}
+	}
+	fields, ver, err := b.store.Load()
+	if err != nil {
+		return err
+	}
+	m := map[string]Bypass{}
+	for host, v := range fields {
+		var e Bypass
+		if json.Unmarshal([]byte(v), &e) == nil {
+			m[host] = e
+		}
+	}
+	b.m, b.ver = m, ver
+	b.publish()
+	return nil
+}

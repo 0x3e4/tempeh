@@ -985,7 +985,7 @@ load balancer no longer has to keep a client on one worker:
 | **Uploaded Sigma rules** | written to every worker's `sigma.custom_dir` |
 | **SigmaHQ sync** | one worker downloads the rules, checks them and publishes the set. The others write it to their `sigma.sync.dir` and reload. |
 | **Tokens and keys** | the admin and read tokens, the challenge key (a clearance from one worker counts on all) and the key behind the distinct counts of clients and swarms. A worker that has none takes them from Redis and writes them to its token files, so `tempeh ctl` on every host works with the same token. One that started while Redis was down takes the cluster's keys once it answers; its tokens, after a restart. |
-| **What was saved** | each worker's total in the `saved` hash, added up on every worker ([What tempeh saved](#what-tempeh-saved)). |
+| **Stats of past days** | closed days in the `stats-days` hash ([All of it](#all-of-it-past-the-retention)). |
 | **Decisions** | a stream of the last `cluster.redis.events` decisions (100 000). The dashboard, `ctl events`, `ctl why`, `sigma test -since` and the stats on every worker show every worker's decisions. Each worker still writes its own `events.<node>.jsonl` for your SIEM and for `simulate`. |
 | **Workers** | each announces itself every `cluster.sync`; `ctl status` lists who is running |
 
@@ -1236,6 +1236,12 @@ tempeh ctl sigma rm <rule-id>
   customary.
 - **Mode:** uploads start in shadow mode whatever their `status` says. Pass
   `-mode enforce`, or `-mode rule` to use the mode the rule's status implies.
+- **A bonus:** `score` can be negative, to make up for points elsewhere, as for
+  `client.country in ["DE", "AT", "CH"]`. It lowers the score only: a rule with
+  `action: block` blocks anyway.
+- **Hosts in rules:** use `req.host_normalized`, not `req.host`. It is the raw
+  header, and a proxy behind tempeh serves `SHOP.example.com:443` like
+  `shop.example.com`, so a rule comparing `req.host` can be walked around.
 - **Testing first:** the dashboard's *Test a rule* does the same as
   `sigma test`, for Sigma and CEL rules, and also takes a raw request
   pasted in, such as an advisory's proof of concept. See
@@ -1901,7 +1907,7 @@ before (`client.returning`) are left alone.
 ```
 
 <p align="center">
-  <img src="./docs/dashboard-swarms.png" alt="The Swarms table in the dashboard: a banned residential crawl of 95 clients on the shop, a crawler of blame views, search engines and groups of people" width="100%" />
+  <img src="./docs/dashboard-swarms.png" alt="The Swarms table in the dashboard: clients that look alike, grouped per host, with how many there are, how widely they crawl, and how much was refused" width="100%" />
 </p>
 
 - **Watching them.** The dashboard's *Swarms* table lists the swarms of the
@@ -2370,21 +2376,68 @@ because a visitor who solves one comes back and is forwarded after all.
   answers, also after a restart, the request counts and its bytes don't. With
   `costs.learn: false` only requests are counted.
 - **The figures** show the window, the share of what the upstream would have
-  sent, and a total since tempeh started counting, over all hosts.
-- **The total** stays across restarts in `saved.json` next to
-  `state.bans_file`, or in `state.saved_file`. Each worker counts its own
-  decisions in a file of its own (`saved.<node>.json`) and shows the sum of
-  the files next to it, so every worker shows the same number, also one that
-  joins later. The other workers' part can lag up to 30 seconds behind.
-  Without a volume the total starts over, unless Redis has it.
-- **With `cluster.redis`** the workers also keep their totals in the `saved`
-  hash, each in its own field. They add up across hosts, a worker that lost
-  its file gets its total back, and one that can't reach Redis goes on
-  counting and catches up.
+  sent, and a total since tempeh started counting, over all hosts. It comes
+  from the [days](#all-of-it-past-the-retention).
 - **What it doesn't say:** the bytes are the upstream's, not your server's.
   tempeh still sends its own short answer, and the request still arrived.
 - `/v1/stats` has them per step and in `totals` (`saved_requests`,
-  `saved_bytes`, `response_bytes`), and the total in `lifetime`.
+  `saved_bytes`, `response_bytes`), and the total over all days in `lifetime`.
+
+#### All of it, past the retention
+
+The minute-by-minute stats last for `stats.retention` (24 h). The window *all*
+and `/v1/stats?window=all` answer from a tally per day that doesn't expire,
+one point per day, or per week past 180 days.
+
+- **Where they are:** a file per day in `stats` next to `state.bans_file`, or
+  in `stats.history_dir`. A day takes about 15 KB, and the open day is written
+  every minute. Without a volume they go with the container, unless Redis has
+  them. Delete the files to start over.
+- **What they hold:** the counts of the day, overall and per host, and the top
+  lists over all hosts. One host's top lists exist for the retention only.
+- **The first days:** on a first start tempeh fills them from everything still
+  in the event logs, so *all* begins where those begin.
+- **Several workers:** every worker sees every decision, so all of them tally
+  the same day. They share the directory, the copy with more requests wins, and
+  a worker that joins later finds the days the others left.
+- **With `cluster.redis`** closed days also go to the `stats-days` hash: workers
+  on other hosts read them, a worker that lost its files gets them back, and
+  one that can't reach Redis goes on and catches up.
+
+#### Changing things from the dashboard
+
+The page only reads unless you turn this on, and it has no login of its own.
+Whoever gets past your authenticating proxy can then turn tempeh off, so
+only do it behind one:
+
+```yaml
+dashboard:
+  hosts: [tempeh.example.com]        # required: the name the proxy forwards
+  actions: true
+  user_header: X-authentik-username  # who it was, in the audit log
+```
+
+The page then offers a bypass, bans and unbans, unblocking from the kernel
+list, a mode per rule, and adding rules. Every change goes to the audit log.
+Only a page of the dashboard itself can make one: a form on another site is
+refused, even with the proxy's cookie. `ctl` and the admin API do the same
+with the admin token.
+
+**Bypass.** `tempeh ctl bypass shop.example.com -for 30m`, `all` for every host,
+or the *bypass* menu. For a while, tempeh forwards everything, to tell whether
+it is what breaks a site.
+
+- It ends by itself, after at most 24 hours.
+- Rules keep running, and each decision shows what they would have done, like
+  a rule in shadow mode. Bans don't apply, and nobody earns a penalty.
+- The concurrency cap per client stays, because it protects tempeh.
+- The page says it is on for as long as it is. Add `bypass` to `notify.events`
+  for an alert.
+
+**Adding rules.** *Test a rule* can add what you tested, Sigma or CEL. A rule
+starts in shadow, and *Rules* switches it to enforce. CEL rules go to
+`policies` next to `state.bans_file`, or `policies_dir`, and can be edited
+there too; the rules in your own files stay read-only.
 
 **One app at a time.** When tempeh protects several sites, the host picker
 in the top bar switches the whole page to one of them: figures, charts,
@@ -2519,7 +2572,7 @@ scrapes with `authorization: {credentials_file: …}` containing the read token.
   (`host_requests`).
 - **Grafana:** use it with the
   [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/)
-  plugin. `window` accepts Grafana's `${__range_s}`.
+  plugin. `window` accepts Grafana's `${__range_s}`, and `all` for every day kept.
 - **Other uses:** cron reports, or `tempeh ctl stats -window 6h`.
 
 **Tokens.** Dashboards should use the read-only token

@@ -3,6 +3,8 @@
 package engine
 
 import (
+	"net"
+	"net/netip"
 	"net/url"
 	"path"
 	"strconv"
@@ -409,6 +411,7 @@ func (r *Request) activation() map[string]any {
 			"method":          r.Method,
 			"scheme":          r.Scheme,
 			"host":            r.Host,
+			"host_normalized": NormalizeHost(r.Host),
 			"path":            r.Path,
 			"path_decoded":    decode(decode(r.Path, false), false),
 			"path_normalized": NormalizePath(r.Path),
@@ -521,4 +524,30 @@ func first(s []string) string {
 		return ""
 	}
 	return s[0]
+}
+
+// NormalizeHost is a Host header as a site's name: lowercase, without the
+// port and a trailing dot. Rules that decide by host want it, because a
+// proxy behind tempeh serves "SHOP.example:443." like "shop.example". Anything
+// that is not a plausible host name or IP address becomes "", so junk headers
+// never get stats of their own.
+func NormalizeHost(h string) string {
+	h = strings.ToLower(h)
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	h = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(h, "["), "]"), ".")
+	if h == "" || len(h) > 253 {
+		return ""
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
+		return h
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+			return ""
+		}
+	}
+	return h
 }

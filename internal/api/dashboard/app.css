@@ -1,11 +1,12 @@
-/* Hallmark · shape: app screen · genre: atmospheric · theme: brand · redesign: full
- * paper: oklch(12.5% 0.012 150) · accent: oklch(87% 0.2 142) · display: Martian Mono · body: Martian Mono
- * nav: kept, the top bar with the wordmark, time-window tabs and the live status · signature: the figures as the chart's legend and readout, above the kept decision ledger beside its why trace · states: loading, empty, error, full, stale
- * axes: dark/mono/chromatic-green · posture: committed · contrast: pass · data: live from the admin API · v2.0.0 */
+/* Hallmark · shape: app screen · genre: atmospheric · theme: brand · redesign: restyle
+ * paper: oklch(15% 0.006 80) · accent: oklch(71.7% 0.098 73), the logo's tan, with one cool hue for tarpit · display: Martian Mono · body: Martian Mono
+ * nav: kept, the top bar with the wordmark, time-window tabs and the live status · signature: kept, the figures as the chart's legend and readout, above the decision ledger beside its why trace · states: loading, empty, error, full, stale
+ * axes: dark/mono/tan · posture: restrained · contrast: pass · data: live from the admin API · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R5 V4 · weakest: P, a stats page argues little; the figures now answer for the moment under the cursor, so the numbers and the lines read as one object */
 /* Hallmark · waive 39b · button.link is inline text inside table rows, its ::before expands the hit area to 46px · a 32px control per ledger cell would double every decision row */
 /* Hallmark · waive 72 · the overflow is rule-title text clipped by overflow:hidden with an ellipsis, the full title in its tooltip · long Sigma rule titles in the why trace must stay on one line as buttons (49a) */
-/* Hallmark · finish-review: subagent · 8 findings · 7 resolved 1 partial · gap: none */
+/* Hallmark · finish-review: subagent · 8 findings · 7 resolved 1 dropped (the logo, which the owner makes) · gap: none */
+/* Hallmark · answered F4 · the bypass menu's items are unfilled tabs in a list, not two filled buttons */
 /* Hallmark · dismissed kept · every figure the record misses is a live count or clock from the mock API that served the capture · the sections and labels are all kept */
 @import url("./tokens.css");
 @import url("./base.css");
@@ -29,8 +30,6 @@ code { font-family: var(--font-body); color: var(--color-ink-2); }
   .bar { position: sticky; top: 0; z-index: var(--z-sticky-nav); }
 }
 .logo { flex: none; }
-.logo__block { fill: var(--glyph-0); stroke: var(--glyph-3); stroke-width: 4; }
-.logo__beans { fill: var(--glyph-5); stroke: var(--glyph-2); stroke-width: 2; }
 .windows, .filters { display: flex; gap: var(--space-3xs); }
 .filters { flex-wrap: wrap; }
 .bar__controls { display: flex; align-items: center; gap: var(--space-xs) var(--space-lg); }
@@ -54,6 +53,31 @@ code { font-family: var(--font-body); color: var(--color-ink-2); }
   .tab:hover, .btn:hover { background: var(--color-paper-3); color: var(--color-ink); }
   .tab[aria-current="page"]:hover, .tab[aria-pressed="true"]:hover { background: var(--color-accent-wash); }
 }
+/* the bypass menu, and what it leaves on the page */
+.menu { position: relative; }
+.menu summary { list-style: none; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu[open] summary { background: var(--color-paper-3); }
+.menu__panel {
+  position: absolute; top: calc(100% + var(--space-2xs)); right: 0; z-index: var(--z-dropdown); display: grid; gap: var(--space-xs);
+  width: 18rem; padding: var(--space-sm); border: var(--rule-hair) solid var(--color-rule-2); background: var(--color-paper-2); color: var(--color-ink);
+}
+.menu__panel .select { max-width: none; width: 100%; }
+.menu__items { display: grid; }
+.alarm { display: grid; gap: var(--space-2xs); margin-top: var(--space-md); }
+.alarm__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-md); padding: var(--space-xs) var(--space-sm); border: var(--rule-hair) solid var(--color-error); color: var(--color-ink); }
+.alarm code { color: var(--color-ink-2); }
+.note { margin-top: var(--space-sm); color: var(--color-ink-2); }
+.note--failed { color: var(--color-error); }
+.ban-form { margin-bottom: var(--space-sm); }
+.ban-form .input { flex: 1 1 18rem; max-width: 34rem; }
+.rules-search { margin-bottom: var(--space-sm); }
+.select--row { height: 32px; }
+td.fill-wide { width: 100%; max-width: 0; }
+td.fill-wide .clip { max-width: 100%; }
+.acts { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-md); }
+.btn--icon { justify-content: center; width: 36px; padding-inline: 0; }
+.icon { display: block; fill: currentColor; }
 .tab:active, .btn:active { transform: translateY(1px); }
 .select {
   height: 36px; max-width: 28ch; padding-inline: var(--space-sm); border: var(--rule-hair) solid var(--color-ink-2); border-radius: 0;
@@ -118,10 +142,10 @@ button.stat .figure__note { text-decoration: underline dotted; text-underline-of
 .chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .grid-line { stroke: var(--color-rule); stroke-width: 1; shape-rendering: crispEdges; }
 .axis { fill: var(--color-muted); font-size: 11px; font-family: var(--font-body); font-stretch: var(--stretch-body); }
-.area { fill: var(--color-accent-wash); opacity: 0.45; stroke: none; }
+.area { fill: var(--color-paper-3); opacity: 0.6; stroke: none; }
 .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; transition: opacity var(--dur-short) var(--ease-out); }
 .series.is-off { opacity: 0; }
-.s-requests { stroke: var(--glyph-5); } .s-block { stroke: var(--color-accent); } .s-tarpit { stroke: var(--glyph-3); } .s-shadow { stroke: var(--color-muted); stroke-dasharray: 1 5; }
+.s-requests { stroke: var(--glyph-5); } .s-block { stroke: var(--color-accent); } .s-tarpit { stroke: var(--color-cool); } .s-shadow { stroke: var(--color-muted); stroke-dasharray: 1 5; }
 .s-challenge { stroke: var(--color-ink-2); stroke-dasharray: 4 3; }
 .s-saved_bytes { stroke: var(--color-accent); } .s-saved_requests { stroke: var(--glyph-3); }
 .open-dot { fill: var(--color-paper); stroke-width: 2; stroke-dasharray: none; }
@@ -133,14 +157,15 @@ button.stat .figure__note { text-decoration: underline dotted; text-underline-of
 .cursor__time { fill: var(--color-ink); font-size: 11px; font-family: var(--font-body); font-stretch: var(--stretch-body); }
 .dot { stroke: var(--color-paper); stroke-width: 2; }
 .dot.is-off { visibility: hidden; }
-.d-requests { fill: var(--glyph-5); } .d-block { fill: var(--color-accent); } .d-tarpit { fill: var(--glyph-3); } .d-challenge { fill: var(--color-ink-2); } .d-shadow { fill: var(--color-muted); }
+.d-requests { fill: var(--glyph-5); } .d-block { fill: var(--color-accent); } .d-tarpit { fill: var(--color-cool); } .d-challenge { fill: var(--color-ink-2); } .d-shadow { fill: var(--color-muted); }
 .d-saved_bytes { fill: var(--color-accent); } .d-saved_requests { fill: var(--glyph-3); }
 .key { display: inline-flex; align-items: center; gap: var(--space-2xs); }
 .swatch { display: inline-block; width: 12px; height: 2px; }
-.w-requests { background: var(--glyph-5); } .w-block { background: var(--color-accent); } .w-tarpit { background: var(--glyph-3); } .w-shadow { background: repeating-linear-gradient(90deg, var(--color-muted) 0 2px, transparent 2px 6px); }
+.w-requests { background: var(--glyph-5); } .w-block { background: var(--color-accent); } .w-tarpit { background: var(--color-cool); } .w-shadow { background: repeating-linear-gradient(90deg, var(--color-muted) 0 2px, transparent 2px 6px); }
 .w-saved_bytes { background: var(--color-accent); } .w-saved_requests { background: var(--glyph-3); }
 .w-challenge { background: repeating-linear-gradient(90deg, var(--color-ink-2) 0 4px, transparent 4px 7px); }
-.w-0 { background: var(--glyph-6); } .w-1 { background: var(--glyph-4); } .w-2 { background: var(--glyph-2); } .w-3 { background: var(--glyph-1); } .w-4 { background: var(--color-rule-2); } .w-5 { background: var(--color-rule); }
+.w-0 { background: var(--glyph-6); } .w-1 { background: var(--glyph-5); } .w-2 { background: var(--glyph-4); } .w-3 { background: var(--glyph-3); } .w-4 { background: var(--glyph-2); } .w-5 { background: var(--glyph-1); }
+.w-4xx { background: var(--color-accent); } .w-5xx { background: var(--color-error); }
 
 /* the ledger and its why */
 .work { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--gap-columns); align-items: start; }
@@ -184,7 +209,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .ledger tbody tr.fresh td { animation: fresh calc(var(--dur-long) * 3) var(--ease-out); }
 @keyframes fresh { from { background: var(--color-accent-wash); } }
 .act-block { color: var(--color-accent); }
-.act-tarpit { color: var(--color-ink); }
+.act-tarpit { color: var(--color-cool); }
 .act-challenge { color: var(--color-ink-2); }
 .act-allow { color: var(--color-muted); }
 
@@ -259,6 +284,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .top td { border-bottom: 0; padding-block: var(--space-2xs) var(--space-xs); }
 .top tr + tr td { border-top: var(--rule-hair) solid var(--color-rule); }
 .meter { display: block; height: 3px; margin-top: var(--space-2xs); background: var(--glyph-3); transform-origin: left center; transition: transform var(--dur-short) var(--ease-out); }
+.meter--block { background: var(--color-accent); }
 .mix { display: flex; height: 16px; margin-block: var(--space-xs) var(--space-sm); gap: var(--space-3xs); }
 .mix > span { display: block; min-width: 2px; }
 

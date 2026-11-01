@@ -65,6 +65,30 @@ type Probe struct {
 	Note      string          `json:"note"`
 }
 
+// policySpec reads one CEL rule, as in a policy file, with or without
+// "rules:" around it.
+func policySpec(src string) (policy.Spec, error) {
+	var top map[string]any
+	if err := yaml.Unmarshal([]byte(src), &top); err != nil {
+		return policy.Spec{}, err
+	}
+	dec := yaml.NewDecoder(strings.NewReader(src))
+	dec.KnownFields(true)
+	if _, ok := top["rules"]; !ok {
+		var s policy.Spec
+		err := dec.Decode(&s)
+		return s, err
+	}
+	var f policy.File
+	if err := dec.Decode(&f); err != nil {
+		return policy.Spec{}, err
+	}
+	if len(f.Rules) != 1 {
+		return policy.Spec{}, errors.New("one rule at a time")
+	}
+	return f.Rules[0], nil
+}
+
 // compileTestRule compiles a Sigma rule or a CEL policy rule (one rule, as
 // in a policy file, with or without "rules:" around it).
 func (a *API) compileTestRule(kind, src string) (engine.Rule, error) {
@@ -72,30 +96,11 @@ func (a *API) compileTestRule(kind, src string) (engine.Rule, error) {
 	case "", "sigma":
 		return sigma.Compile([]byte(src), a.Config().Sigma.Options)
 	case "policy":
-		var top map[string]any
-		if err := yaml.Unmarshal([]byte(src), &top); err != nil {
+		spec, err := policySpec(src)
+		if err != nil {
 			return nil, err
 		}
-		var specs []policy.Spec
-		dec := yaml.NewDecoder(strings.NewReader(src))
-		dec.KnownFields(true)
-		if _, ok := top["rules"]; ok {
-			var f policy.File
-			if err := dec.Decode(&f); err != nil {
-				return nil, err
-			}
-			specs = f.Rules
-		} else {
-			var s policy.Spec
-			if err := dec.Decode(&s); err != nil {
-				return nil, err
-			}
-			specs = []policy.Spec{s}
-		}
-		if len(specs) != 1 {
-			return nil, errors.New("test one rule at a time")
-		}
-		return policy.Compile(specs[0], "")
+		return policy.Compile(spec, "")
 	}
 	return nil, fmt.Errorf("unknown rule kind %q (sigma or policy)", kind)
 }

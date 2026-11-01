@@ -15,19 +15,7 @@
   <div class="container bar__inner">
     <h1 class="brand">
       <a href="./" aria-label="Tempeh dashboard, reload">
-        <svg class="logo" viewBox="0 0 120 120" width="40" height="40" aria-hidden="true" focusable="false">
-          <rect class="logo__block" x="10" y="22" width="100" height="76" rx="14"/>
-          <g class="logo__beans">
-            <ellipse cx="32" cy="42" rx="9" ry="6.5" transform="rotate(-18 32 42)"/>
-            <ellipse cx="58" cy="38" rx="9" ry="6.5" transform="rotate(12 58 38)"/>
-            <ellipse cx="86" cy="44" rx="9" ry="6.5" transform="rotate(-8 86 44)"/>
-            <ellipse cx="44" cy="62" rx="9" ry="6.5" transform="rotate(20 44 62)"/>
-            <ellipse cx="72" cy="63" rx="9" ry="6.5" transform="rotate(-14 72 63)"/>
-            <ellipse cx="28" cy="80" rx="9" ry="6.5" transform="rotate(8 28 80)"/>
-            <ellipse cx="57" cy="83" rx="9" ry="6.5" transform="rotate(-22 57 83)"/>
-            <ellipse cx="88" cy="79" rx="9" ry="6.5" transform="rotate(16 88 79)"/>
-          </g>
-        </svg>
+        <img class="logo" src="logo.svg" width="40" height="40" alt="">
         <span class="brand__text">
           <span class="brand__name">Tempeh</span>
           <span class="brand__tag">Identity-aware request firewall</span>
@@ -39,6 +27,7 @@
         <a class="tab" href="?window=1h" data-window="1h">1h</a>
         <a class="tab" href="?window=6h" data-window="6h">6h</a>
         <a class="tab" href="?window=24h" data-window="24h">24h</a>
+        <a class="tab" href="?window=all" data-window="all">all</a>
       </nav>
       <div class="host-pick" id="host-pick" hidden>
         <label for="host" class="visually-hidden">Show one host</label>
@@ -50,12 +39,30 @@
         <p class="meta" id="uptime"></p>
         <p class="meta" id="updated"></p>
       </div>
-      <button type="button" class="btn" id="live" aria-pressed="true" hidden>pause</button>
+      <details class="menu" id="guard" hidden>
+        <summary class="btn">bypass</summary>
+        <div class="menu__panel">
+          <label for="guard-host" class="field__label">stop enforcing on</label>
+          <select id="guard-host" class="select"></select>
+          <div class="menu__items" role="group" aria-label="For how long">
+            <button type="button" class="tab" data-bypass="5m0s">for 5 minutes</button>
+            <button type="button" class="tab" data-bypass="30m0s">for 30 minutes</button>
+            <button type="button" class="tab" data-bypass="1h0m0s">for 1 hour</button>
+            <button type="button" class="tab" data-bypass="tomorrow">until tomorrow</button>
+          </div>
+          <p class="meta">Rules keep running and show what they would have done.</p>
+        </div>
+      </details>
+      <button type="button" class="btn btn--icon" id="live" aria-label="Live updates" aria-pressed="true" title="Pause live updates" hidden>
+        <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path id="live-icon" d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>
+      </button>
     </div>
   </div>
 </header>
 
 <main class="container">
+  <div class="alarm" id="alarm" role="status" hidden></div>
+  <p class="note" id="note" role="status" hidden></p>
   <noscript>
     <p class="notice">This page reads tempeh’s API with JavaScript. Without it, <code>tempeh ctl status</code>, <code>stats</code> and <code>events</code> show the same data.</p>
   </noscript>
@@ -138,7 +145,32 @@
     <div class="head">
       <h2 id="h-bans">Bans</h2>
     </div>
+    <form class="field-row ban-form" id="ban-form" novalidate hidden>
+      <label for="ban-value" class="field__label">ban</label>
+      <input id="ban-value" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="203.0.113.7, 203.0.113.0/24 or a JA4">
+      <label for="ban-ttl" class="visually-hidden">For how long</label>
+      <select id="ban-ttl" class="select">
+        <option value="1h">for 1 hour</option>
+        <option value="24h">for 24 hours</option>
+        <option value="168h">for 7 days</option>
+        <option value="">for good</option>
+      </select>
+      <button type="submit" class="btn">ban</button>
+    </form>
     <div class="region" id="bans"></div>
+    <div class="region" id="blocklist"></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-rules">
+    <div class="head">
+      <h2 id="h-rules">Rules</h2>
+      <p class="meta" id="rules-meta"></p>
+    </div>
+    <div class="search rules-search">
+      <label for="rules-q" class="search__label">search</label>
+      <input id="rules-q" class="input" type="search" autocomplete="off" spellcheck="false" placeholder="wordpress, sqlmap, shadow">
+    </div>
+    <div class="region" id="rules"></div>
   </section>
 
   <section class="block" aria-labelledby="h-test">
@@ -151,6 +183,15 @@
         <div class="filters" role="group" aria-label="Rule language">
           <button type="button" class="tab" data-kind="sigma" aria-pressed="true">Sigma</button>
           <button type="button" class="tab" data-kind="policy" aria-pressed="false">CEL policy</button>
+        </div>
+        <div class="field-row">
+          <label for="test-template" class="field__label">start from</label>
+          <select id="test-template" class="select">
+            <option value="">nothing</option>
+            <option value="geo">one host, only from some countries</option>
+            <option value="allow">never touch an address</option>
+            <option value="path">block a path on a host</option>
+          </select>
         </div>
         <div class="field">
           <label for="test-rule" class="field__label">rule</label>
@@ -183,6 +224,7 @@
         </div>
         <div class="field-row">
           <button type="submit" class="btn" id="test-run">test</button>
+          <button type="button" class="btn" id="test-add" hidden>add in shadow</button>
           <span class="meta" id="test-hint" role="status" aria-live="polite"></span>
         </div>
       </form>

@@ -74,6 +74,8 @@ type Server struct {
 	// Swarms counts requests by fingerprint and host (nil: swarms.enabled
 	// is off).
 	Swarms *swarm.Tracker
+	// Bypass suspends enforcement for a while (nil: never).
+	Bypass *state.Bypasses
 	// Costs learns what routes cost the upstream (nil: costs.learn is
 	// off).
 	Costs *cost.Learner
@@ -203,6 +205,7 @@ type reqCtx struct {
 	trustedPeer bool
 	body        *body.Inspector // nil without a body
 	enforceBody bool
+	bypassed    bool   // enforcement is suspended for this host
 	bodyNoted   bool   // a body violation is in the decision
 	bodyDenied  bool   // the client got 403 for it (not an early upstream answer)
 	withheld    string // the session cookie that got the response withheld
@@ -263,6 +266,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.checkRobots(req)
 
+	bypass, bypassed := s.Bypass.Active(stats.Host(req.Host))
+	rc.bypassed = bypassed
 	rec := &statusRecorder{ResponseWriter: w}
 	rs := s.Engine.Rules()
 	ev := events.Event{}
@@ -271,7 +276,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Counters.Limited.Add(1)
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: fmt.Sprintf("more than %d concurrent requests from this client", s.cfg.Limits.MaxInflightPerClient)}
-	} else if ban := s.Bans.Match(state.Identity{Addr: client, JA4: req.TLS.JA4, Swarm: req.Swarm.ID, Host: stats.Host(req.Host)}); ban != nil {
+	} else if ban := s.banOf(rc, client); ban != nil {
 		s.Counters.BannedHits.Add(1)
 		ev.Ban = ban.ID
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
@@ -293,6 +298,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.checkMCP(r, rc)
 	}
 	d := &rc.decision
+	if bypassed && !limited { // the concurrency cap protects tempeh itself
+		waive(d, bypass)
+	}
 	if d.ShadowAction == engine.ActionBlock && d.Action != engine.ActionBlock {
 		s.Counters.ShadowBlocks.Add(1)
 	}
@@ -386,6 +394,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refused := !limited && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
 		s.Swarms.Judge(stats.Host(req.Host), req.Swarm.ID, refused, penalty)
 	}
+	if bypassed {
+		penalty, extra = 0, 0 // nothing done during a bypass is held against anyone
+	}
 	wait := retryAfter(req.Status, rec.Header().Get("Retry-After"), time.Now())
 	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty, extra, wait)
 	s.escalate(client, rc.trustedPeer, reputation, req, d)
@@ -402,10 +413,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.metrics.decision(string(d.Action), req.Client.Category)
 	s.metrics.status(req.Status)
 	if s.Stats != nil {
-		o := Observation(&ev)
-		o.Own = true
-		s.Stats.Add(o)
+		s.Stats.Add(Observation(&ev))
 	}
+}
+
+// banOf finds the ban on this request. During a bypass there is none.
+func (s *Server) banOf(rc *reqCtx, client netip.Addr) *state.Ban {
+	if rc.bypassed {
+		return nil
+	}
+	req := rc.req
+	return s.Bans.Match(state.Identity{Addr: client, JA4: req.TLS.JA4, Swarm: req.Swarm.ID, Host: stats.Host(req.Host)})
+}
+
+// waive turns a decision into what it would have been: the rules ran, and
+// the record says what they wanted, as for a rule in shadow mode.
+func waive(d *engine.Decision, by state.Bypass) {
+	if d.Action == engine.ActionAllow {
+		return
+	}
+	d.ShadowAction = d.Action
+	d.Reason = strings.TrimSuffix("bypass: would "+string(d.Action)+", "+d.Reason, ", ")
+	d.Action = engine.ActionAllow
 }
 
 // Observation is what an event contributes to the stats, for live requests

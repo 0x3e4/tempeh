@@ -472,6 +472,32 @@ func TestAuditLog(t *testing.T) {
 	}
 }
 
+func TestStatsAll(t *testing.T) {
+	e := setup(t)
+	e.browse("/")
+	// Without days kept, window=all is what the retention holds.
+	var all stats.Report
+	if code := e.call("GET", "/v1/stats?window=all", "reader", nil, &all); code != 200 || all.Totals["requests"] != 1 {
+		t.Errorf("all: %d %v", code, all.Totals)
+	}
+	if err := e.a.Edge.Stats.OpenHistory("", nil); err != nil {
+		t.Fatal(err)
+	}
+	e.browse("/")
+	var days stats.Report
+	if code := e.call("GET", "/v1/stats?window=all", "reader", nil, &days); code != 200 || days.Step != "24h0m0s" ||
+		days.Totals["requests"] != 1 || days.HostRequests["127.0.0.1"] != 1 || len(days.Hosts) != 1 || days.Lifetime == nil {
+		t.Errorf("all from days: %d %+v", code, days)
+	}
+	var one stats.Report
+	if code := e.call("GET", "/v1/stats?window=all&host=127.0.0.1", "reader", nil, &one); code != 200 || one.Totals["requests"] != 1 {
+		t.Errorf("one host, all days: %d %v", code, one.Totals)
+	}
+	if code := e.call("GET", "/v1/stats?window=all&host=other.example", "reader", nil, nil); code != 404 {
+		t.Errorf("unknown host, all days: %d", code)
+	}
+}
+
 func TestHostFilter(t *testing.T) {
 	e := setup(t)
 	for range 3 {

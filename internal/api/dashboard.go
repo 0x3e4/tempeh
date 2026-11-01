@@ -15,11 +15,11 @@ var dashboardFiles embed.FS
 const dashboardCSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; " +
 	"connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-// DashboardHandler serves the read-only web dashboard: the embedded page
-// and the endpoints it reads, under /api/ and without a token. Nothing it
-// serves can change state (the rule tester only evaluates), but it shows
-// client addresses and request paths, so it must only be reachable through
-// an authenticating proxy.
+// DashboardHandler serves the web dashboard: the embedded page and the
+// endpoints it reads, under /api/ and without a token. It shows client
+// addresses and request paths, so it must only be reachable through an
+// authenticating proxy. Nothing it serves changes state (the rule tester only
+// evaluates) unless dashboard.actions lets it; see dashboardAction.
 func (a *API) DashboardHandler() http.Handler {
 	static, err := fs.Sub(dashboardFiles, "dashboard")
 	if err != nil {
@@ -48,6 +48,7 @@ func (a *API) DashboardHandler() http.Handler {
 	// without loading anything, the other renders a draft of the pages.
 	mux.HandleFunc("POST /api/rules/test", a.rulesTest)
 	mux.HandleFunc("POST /api/pages/preview", a.pagePreview)
+	a.dashboardActions(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hosts := a.Config().Dashboard.Hosts; len(hosts) > 0 && !hostAllowed(r.Host, hosts) {
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)

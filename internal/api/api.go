@@ -48,6 +48,8 @@ type API struct {
 	// SigmaStore passes uploaded Sigma rules on to workers on other hosts
 	// (cluster.redis; optional): rule id, YAML.
 	SigmaStore state.Store
+	// PolicyStore does the same for added CEL rules.
+	PolicyStore state.Store
 
 	testing atomic.Bool // a rule test is running
 }
@@ -100,6 +102,12 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/costs", read(a.costs))
 	mux.HandleFunc("GET /v1/blocklist", read(a.getBlocklist))
 	mux.HandleFunc("DELETE /v1/blocklist", write(a.removeBlock))
+	mux.HandleFunc("GET /v1/bypass", read(a.listBypass))
+	mux.HandleFunc("POST /v1/bypass", write(a.setBypass))
+	mux.HandleFunc("DELETE /v1/bypass/{host}", write(a.removeBypass))
+	mux.HandleFunc("GET /v1/policies", read(a.listPolicies))
+	mux.HandleFunc("POST /v1/policies", write(a.addPolicy))
+	mux.HandleFunc("DELETE /v1/policies/{id}", write(a.removePolicy))
 	return mux
 }
 

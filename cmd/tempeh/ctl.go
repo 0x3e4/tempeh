@@ -41,7 +41,12 @@ Commands:
                                   "-" reads the rule from stdin
   sigma rm <rule-id>              delete an uploaded rule
   sigma sync                      fetch the newest SigmaHQ rules now (sigma.sync)
-  stats [-window 1h] [-top 10]    traffic summary and top-N tables
+  stats [-window 1h|all] [-top 10]
+                                  traffic summary and top-N tables
+  bypass                          list the bypasses in effect
+  bypass all|<host> -for 1h [-reason text]
+                                  stop enforcing for a while, at most 24h
+  bypass off all|<host>           enforce again
   blocklist                       what "tempeh enforce" drops in the kernel
   unblock <prefix>                remove an escalated client from the kernel blocklist
   bans                            list active bans
@@ -98,6 +103,8 @@ func cmdCtl(args []string) error {
 		return c.bans()
 	case "ban":
 		return c.ban(rest)
+	case "bypass":
+		return c.bypass(rest)
 	case "swarms":
 		return c.swarms(rest)
 	case "unban":
@@ -371,6 +378,44 @@ func (c *ctl) ban(args []string) error {
 		return err
 	}
 	fmt.Printf("banned %s %s (id %s)\n", ban.Kind, ban.Value, ban.ID)
+	return nil
+}
+
+// bypass lists, starts and ends bypasses. Decisions go on being recorded as
+// what they would have been.
+func (c *ctl) bypass(args []string) error {
+	if len(args) == 0 {
+		var list []state.Bypass
+		if err := c.do("GET", "/v1/bypass", nil, &list); err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			fmt.Println("no bypass in effect: tempeh is enforcing")
+		}
+		for _, b := range list {
+			fmt.Printf("%s until %s, by %s, %s\n", b.Host, b.Until.Local().Format(time.DateTime), b.By, b.Reason)
+		}
+		return nil
+	}
+	if args[0] == "off" {
+		if len(args) != 2 {
+			return fmt.Errorf("usage: tempeh ctl bypass off all|<host>")
+		}
+		return c.do("DELETE", "/v1/bypass/"+url.PathEscape(args[1]), nil, nil)
+	}
+	host, args := args[0], args[1:]
+	fs := flag.NewFlagSet("bypass", flag.ExitOnError)
+	ttl := fs.String("for", "", "duration, e.g. 30m, at most 24h")
+	reason := fs.String("reason", "", "free text")
+	fs.Parse(args)
+	if *ttl == "" {
+		return fmt.Errorf("usage: tempeh ctl bypass all|<host> -for 1h [-reason text]")
+	}
+	var b state.Bypass
+	if err := c.do("POST", "/v1/bypass", api.BypassRequest{Host: host, TTL: *ttl, Reason: *reason}, &b); err != nil {
+		return err
+	}
+	fmt.Printf("not enforcing on %s until %s\n", b.Host, b.Until.Local().Format(time.DateTime))
 	return nil
 }
 

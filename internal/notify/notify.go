@@ -28,6 +28,7 @@ const (
 	Escalation  = "escalation"   // a client was added to the kernel blocklist
 	AttackStart = "attack"       // blocked requests per minute crossed the threshold
 	AttackEnd   = "attack_end"   // sent with "attack": the attack subsided
+	Bypass      = "bypass"       // protection was turned off, or back on
 	Ban         = "ban"          // a ban was added through the admin API
 	ReloadError = "reload_error" // rules failed to (re)load
 	SigmaSync   = "sigma_sync"   // sigma.sync brought new rules

@@ -8,12 +8,11 @@ package stats
 
 import (
 	"maps"
-	"net"
-	"net/netip"
 	"sort"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
 )
 
 // Observation is what the edge reports for every request.
@@ -31,7 +30,6 @@ type Observation struct {
 	ResponseBytes int64    // the body of a forwarded response
 	Saved         bool     // tempeh answered in the upstream's place
 	SavedBytes    int64    // what the upstream would have sent, estimated
-	Own           bool     // this worker decided, so it counts towards its total
 	AIClient      string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (unverified)"
 	MCPCall       string   // "docs: tools/call search": an MCP endpoint and what was asked of it
 	Rules         []string // ids of matched rules (enforced and shadow)
@@ -54,29 +52,9 @@ const (
 
 var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls}
 
-// Host normalizes a Host header for stats and filters: lowercase, without
-// the port and a trailing dot. Anything that is not a plausible host name
-// or IP address becomes "", so junk headers never get stats of their own.
-func Host(h string) string {
-	h = strings.ToLower(h)
-	if host, _, err := net.SplitHostPort(h); err == nil {
-		h = host
-	}
-	h = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(h, "["), "]"), ".")
-	if h == "" || len(h) > 253 {
-		return ""
-	}
-	if _, err := netip.ParseAddr(h); err == nil {
-		return h
-	}
-	for i := 0; i < len(h); i++ {
-		c := h[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
-			return ""
-		}
-	}
-	return h
-}
+// Host normalizes a Host header for stats and filters; see
+// engine.NormalizeHost.
+func Host(h string) string { return engine.NormalizeHost(h) }
 
 // topK approximates the most frequent keys with the Space-Saving
 // algorithm: a fixed number of counters; a new key replaces the smallest
@@ -129,11 +107,7 @@ type Aggregator struct {
 	k       int
 	now     func() time.Time
 
-	lifetime *Lifetime           // this worker's; nil on a host's aggregates
-	floor    time.Time           // events up to here are in the lifetime already
-	file     string              // where it is kept
-	written  uint64              // the requests in the file
-	others   map[string]Lifetime // the other workers', as last read
+	hist *history // the days; nil on a host's aggregates
 
 	hostsMu  sync.Mutex
 	hosts    map[string]*hostSlot
@@ -273,15 +247,15 @@ func (a *Aggregator) Add(o Observation) {
 		path = path[:maxPathLen]
 	}
 	blocked := o.Action == "block"
-	if s := a.slot(o.Host, minute); s != nil {
+	s := a.slot(o.Host, minute)
+	if s != nil {
 		s.agg.Add(o)
 	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if o.Saved && o.Own && a.lifetime != nil && o.Time.After(a.floor) {
-		a.lifetime.Requests++
-		a.lifetime.Bytes += uint64(max(o.SavedBytes, 0))
+	if a.hist != nil {
+		a.tallyDay(&o, path, s != nil)
 	}
 	b := &a.buckets[minute%int64(len(a.buckets))]
 	if b.minute > minute {
@@ -380,7 +354,7 @@ type Report struct {
 	Host         string            `json:"host,omitempty"`
 	Hosts        []string          `json:"hosts,omitempty"`
 	HostRequests map[string]uint64 `json:"host_requests,omitempty"`
-	// Lifetime is on the overall report.
+	// Lifetime is on the overall report, over all days.
 	Lifetime *Lifetime `json:"lifetime,omitempty"`
 }
 
