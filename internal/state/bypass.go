@@ -17,10 +17,15 @@ import (
 // AllHosts is the Host of a bypass for every host.
 const AllHosts = "*"
 
+// ModeAttack is the opposite of a bypass, for the same places and the same
+// while: everyone has to pass a challenge.
+const ModeAttack = "attack"
+
 // Bypass suspends enforcement on a host, or on all of them, for a while. It
 // always ends: there is no bypass without an Until.
 type Bypass struct {
-	Host    string    `json:"host"` // a host name, *.domain or AllHosts
+	Host    string    `json:"host"`           // a host name, *.domain or AllHosts
+	Mode    string    `json:"mode,omitempty"` // "" (no enforcing) or ModeAttack
 	Until   time.Time `json:"until"`
 	Reason  string    `json:"reason,omitempty"`
 	By      string    `json:"by,omitempty"`
@@ -77,8 +82,9 @@ func (b *Bypasses) publish() {
 	b.active.Store(&m)
 }
 
-// Active returns the bypass in effect for host (normalized, as stats.Host
-// makes it): its own, the closest *.domain's, or the one for all hosts.
+// Active returns what is in effect for host (normalized, as stats.Host
+// makes it): its own, the closest *.domain's, or the one for all hosts. The
+// closest wins, so one host can be under attack during a bypass for all.
 func (b *Bypasses) Active(host string) (Bypass, bool) {
 	if b == nil {
 		return Bypass{}, false
@@ -92,16 +98,13 @@ func (b *Bypasses) Active(host string) (Bypass, bool) {
 		e, ok := m[key]
 		return e, ok && now.Before(e.Until)
 	}
-	if e, ok := running(AllHosts); ok {
-		return e, true
-	}
 	if e, ok := running(host); ok && host != "" {
 		return e, true
 	}
 	for d := host; ; {
 		_, rest, ok := strings.Cut(d, ".")
 		if !ok {
-			return Bypass{}, false
+			return running(AllHosts)
 		}
 		if e, ok := running("*." + rest); ok {
 			return e, true

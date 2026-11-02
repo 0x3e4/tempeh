@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -209,7 +211,7 @@ func (s *sigmaSyncer) sync(ctx context.Context, force bool) (*api.SigmaSync, err
 		return nil, err
 	}
 	out := st.api()
-	out.Changed, out.New, out.Removed, out.NewMode = res.Changed, res.New, res.Removed, res.NewMode
+	out.Changed, out.New, out.Updated, out.Removed, out.NewMode = res.Changed, res.New, res.Updated, res.Removed, res.NewMode
 	return out, nil
 }
 
@@ -254,30 +256,51 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 	for _, r := range rep.Loaded {
 		ids[r.Meta().ID] = true
 	}
-	running := map[string]bool{}
+	running := map[string]string{} // id: its file
 	var res api.SigmaSync
+	custom := cfg.Sigma.CustomDir
 	for _, r := range s.rules().Rules {
 		m := r.Meta()
-		running[m.ID] = true
+		if custom != "" && strings.HasPrefix(m.File, filepath.Clean(custom)+string(filepath.Separator)) {
+			running[m.ID] = "" // an upload outranks the sync: a new copy changes nothing
+		} else {
+			running[m.ID] = m.File
+		}
 		if prev != "" && strings.HasPrefix(m.File, prev+string(filepath.Separator)) && !ids[m.ID] {
 			res.Removed = append(res.Removed, m.ID)
 		}
 	}
 	titles := map[string]string{}
 	for _, r := range rep.Loaded {
-		if m := r.Meta(); !running[m.ID] {
+		m := r.Meta()
+		file, ok := running[m.ID]
+		switch {
+		case !ok:
 			res.New = append(res.New, m.ID)
-			titles[m.ID] = m.Title
+		case file != "" && changedFile(file, m.File):
+			// The same id, other content: as untried as a new rule. A
+			// rule that only scored before could now block everyone.
+			res.Updated = append(res.Updated, m.ID)
+		default:
+			continue
 		}
+		titles[m.ID] = m.Title
 	}
 	sort.Strings(res.New)
+	sort.Strings(res.Updated)
 	sort.Strings(res.Removed)
-	if sc.NewRules == "shadow" && len(res.New) > 0 {
+	if untried := append(slices.Clone(res.New), res.Updated...); sc.NewRules == "shadow" && len(untried) > 0 {
 		// Before the switch, so no worker ever enforces them.
 		res.NewMode = string(engine.ModeShadow)
 		overrides := s.modes.All()
-		for _, id := range res.New {
-			if _, set := overrides[id]; !set {
+		changed := map[string]bool{}
+		for _, id := range res.Updated {
+			changed[id] = true
+		}
+		for _, id := range untried {
+			// An enforce someone chose was for the old content. Off and
+			// shadow stay: they are stricter than trying the new one.
+			if m, set := overrides[id]; !set || changed[id] && m == engine.ModeEnforce {
 				if err := s.modes.Set(id, engine.ModeShadow); err != nil {
 					return nil, err
 				}
@@ -308,29 +331,49 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 	}
 
 	s.log.Info("sigma rules synced", "version", version, "rules", loaded, "new", len(res.New),
-		"removed", len(res.Removed), "new_mode", res.NewMode)
+		"updated", len(res.Updated), "removed", len(res.Removed), "new_mode", res.NewMode)
 	if _, err := s.reload(); err != nil {
 		s.log.Error("reload after the sigma sync failed", "err", err)
 	}
-	if len(res.New) > 0 {
-		title := fmt.Sprintf("%d new Sigma rules", len(res.New))
-		if res.NewMode != "" {
-			title += ", in shadow mode"
+	if len(res.New)+len(res.Updated)+len(res.Removed) > 0 {
+		title := fmt.Sprintf("Sigma rules: %d new, %d changed, %d removed", len(res.New), len(res.Updated), len(res.Removed))
+		if res.NewMode != "" && len(res.New)+len(res.Updated) > 0 {
+			title += "; new and changed ones in shadow mode"
 		}
 		var lines []string
-		for i, id := range res.New {
-			if i == 10 {
-				lines = append(lines, fmt.Sprintf("and %d more: tempeh ctl rules -source sigma", len(res.New)-10))
-				break
+		list := func(what string, ids []string) {
+			for i, id := range ids {
+				if i == 10 {
+					lines = append(lines, fmt.Sprintf("and %d more %s: tempeh ctl rules -source sigma", len(ids)-10, what))
+					return
+				}
+				line := what + " " + notify.Untrusted(id, 64)
+				if t := titles[id]; t != "" {
+					line += ": " + notify.Untrusted(t, 80)
+				}
+				lines = append(lines, line)
 			}
-			lines = append(lines, id+": "+notify.Untrusted(titles[id], 80))
 		}
+		list("new", res.New)
+		list("changed", res.Updated)
+		list("removed", res.Removed)
 		if res.NewMode != "" {
 			lines = append(lines, "watch: tempeh ctl events -rule <id>; enforce: tempeh ctl rule <id> -mode enforce")
 		}
 		s.notify.Notify(notify.Event{Kind: notify.SigmaSync, Severity: notify.Info, Title: title, Lines: lines})
 	}
 	return &res, nil
+}
+
+// changedFile reports whether two rule files differ. One that can't be
+// read counts as changed: that errs on the side of shadow mode.
+func changedFile(old, now string) bool {
+	a, err := os.ReadFile(old)
+	if err != nil {
+		return true
+	}
+	b, err := os.ReadFile(now)
+	return err != nil || !bytes.Equal(a, b)
 }
 
 // pruneSigmaSets removes rule sets other than the current and the

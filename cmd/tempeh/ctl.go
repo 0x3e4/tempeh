@@ -47,6 +47,9 @@ Commands:
   bypass all|<host> -for 1h [-reason text]
                                   stop enforcing for a while, at most 24h
   bypass off all|<host>           enforce again
+  attack all|<host> -for 1h [-reason text]
+                                  challenge everyone for a while, at most 24h
+  attack off all|<host>           stop that
   blocklist                       what "tempeh enforce" drops in the kernel
   unblock <prefix>                remove an escalated client from the kernel blocklist
   bans                            list active bans
@@ -106,7 +109,9 @@ func cmdCtl(args []string) error {
 	case "ban":
 		return c.ban(rest)
 	case "bypass":
-		return c.bypass(rest)
+		return c.bypass(rest, "")
+	case "attack":
+		return c.bypass(rest, state.ModeAttack)
 	case "swarms":
 		return c.swarms(rest)
 	case "forgive", "allow":
@@ -243,8 +248,8 @@ func table() *tabwriter.Writer { return tabwriter.NewWriter(os.Stdout, 0, 4, 2, 
 func (c *ctl) status() error {
 	var st api.Status
 	return c.get("/v1/status", &st, func() {
-		fmt.Printf("uptime %s, %d tracked clients, %d bans, thresholds challenge=%d tarpit=%d block=%d\n",
-			st.Uptime, st.Clients, st.Bans, st.Threshold.Challenge, st.Threshold.Tarpit, st.Threshold.Block)
+		fmt.Printf("version %s, uptime %s, %d tracked clients, %d bans, thresholds challenge=%d tarpit=%d block=%d\n",
+			clean(st.Version), st.Uptime, st.Clients, st.Bans, st.Threshold.Challenge, st.Threshold.Tarpit, st.Threshold.Block)
 		if len(st.Nodes) > 0 {
 			var ws []string
 			for _, n := range st.Nodes {
@@ -260,7 +265,7 @@ func (c *ctl) status() error {
 				case n.Up != nil:
 					state = "stopped"
 				}
-				ws = append(ws, name+" ("+state+")")
+				ws = append(ws, clean(name)+" ("+state+")")
 			}
 			fmt.Printf("workers: %s; the counters below are this worker's\n", strings.Join(ws, ", "))
 		}
@@ -390,7 +395,7 @@ func (c *ctl) ban(args []string) error {
 
 // bypass lists, starts and ends bypasses. Decisions go on being recorded as
 // what they would have been.
-func (c *ctl) bypass(args []string) error {
+func (c *ctl) bypass(args []string, mode string) error {
 	if len(args) == 0 {
 		var list []state.Bypass
 		if err := c.do("GET", "/v1/bypass", nil, &list); err != nil {
@@ -400,13 +405,17 @@ func (c *ctl) bypass(args []string) error {
 			fmt.Println("no bypass in effect: tempeh is enforcing")
 		}
 		for _, b := range list {
-			fmt.Printf("%s until %s, by %s, %s\n", b.Host, b.Until.Local().Format(time.DateTime), b.By, b.Reason)
+			what := "not enforcing on"
+			if b.Mode == state.ModeAttack {
+				what = "challenging everyone on"
+			}
+			fmt.Printf("%s %s until %s, by %s, %s\n", what, clean(b.Host), b.Until.Local().Format(time.DateTime), clean(b.By), clean(b.Reason))
 		}
 		return nil
 	}
 	if args[0] == "off" {
 		if len(args) != 2 {
-			return fmt.Errorf("usage: tempeh ctl bypass off all|<host>")
+			return fmt.Errorf("usage: tempeh ctl bypass|attack off all|<host>")
 		}
 		return c.do("DELETE", "/v1/bypass/"+url.PathEscape(args[1]), nil, nil)
 	}
@@ -416,13 +425,17 @@ func (c *ctl) bypass(args []string) error {
 	reason := fs.String("reason", "", "free text")
 	fs.Parse(args)
 	if *ttl == "" {
-		return fmt.Errorf("usage: tempeh ctl bypass all|<host> -for 1h [-reason text]")
+		return fmt.Errorf("usage: tempeh ctl bypass|attack all|<host> -for 1h [-reason text]")
 	}
 	var b state.Bypass
-	if err := c.do("POST", "/v1/bypass", api.BypassRequest{Host: host, TTL: *ttl, Reason: *reason}, &b); err != nil {
+	if err := c.do("POST", "/v1/bypass", api.BypassRequest{Host: host, Mode: mode, TTL: *ttl, Reason: *reason}, &b); err != nil {
 		return err
 	}
-	fmt.Printf("not enforcing on %s until %s\n", b.Host, b.Until.Local().Format(time.DateTime))
+	what := "not enforcing on"
+	if mode == state.ModeAttack {
+		what = "challenging everyone on"
+	}
+	fmt.Printf("%s %s until %s\n", what, b.Host, b.Until.Local().Format(time.DateTime))
 	return nil
 }
 

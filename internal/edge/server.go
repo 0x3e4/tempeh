@@ -25,8 +25,10 @@ import (
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/geo"
+	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
@@ -76,6 +78,12 @@ type Server struct {
 	Swarms *swarm.Tracker
 	// Bypass suspends enforcement for a while (nil: never).
 	Bypass *state.Bypasses
+	// Networks finds a client's network (nil: geoip.asn_database is off).
+	Networks *geo.DB
+	// Feeds are the address lists rules can ask about (nil: none).
+	Feeds *feed.Set
+	// Logins counts what happens at login endpoints (nil: none).
+	Logins *login.Tracker
 	// Costs learns what routes cost the upstream (nil: costs.learn is
 	// off).
 	Costs *cost.Learner
@@ -127,6 +135,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			Ranges:     verify.NewRanges(cfg.Bots.Ranges.Sources, cfg.Bots.Ranges.Cache),
 			Signatures: verify.NewSignatures(cfg.Agents(), cfg.Bots.WebBotAuth.MaxAge, log),
 		}
+		s.Identity.Signatures.Serves = s.servesName
 		s.verifier = s.Identity
 	}
 	s.operators = state.NewRates(10_000)
@@ -201,15 +210,20 @@ type reqKey struct{}
 // reqCtx travels with the request through the reverse proxy.
 type reqCtx struct {
 	req         *engine.Request
+	aborted     bool // the client went away while the response was copied
 	decision    engine.Decision
 	trustedPeer bool
 	body        *body.Inspector // nil without a body
 	enforceBody bool
-	bypassed    bool   // enforcement is suspended for this host
-	bodyNoted   bool   // a body violation is in the decision
-	bodyDenied  bool   // the client got 403 for it (not an early upstream answer)
-	withheld    string // the session cookie that got the response withheld
-	raw         []byte // the whole body, when it was buffered completely
+	bypassed    bool            // enforcement is suspended for this host
+	misdirected bool            // a host tempeh does not serve (hosts)
+	loginFull   bool            // turned away: the login endpoint had no place
+	attack      bool            // everyone on this host has to pass a challenge
+	login       *login.Endpoint // the login endpoint this request is for
+	bodyNoted   bool            // a body violation is in the decision
+	bodyDenied  bool            // the client got 403 for it (not an early upstream answer)
+	withheld    string          // the session cookie that got the response withheld
+	raw         []byte          // the whole body, when it was buffered completely
 	mcp         *mcp.Endpoint
 	mcpRefused  *mcp.Violation // answered with the violation's status
 	mcpReserved int64          // bytes of mcpBufferBudget this message holds
@@ -249,6 +263,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !limited {
 		defer s.inflight.release(client)
 	}
+	rc.login = s.Logins.Match(stats.Host(req.Host), req.Method, engine.NormalizePath(req.Path))
 
 	s.priceRequest(req, rc)
 	st := s.Tracker.ObserveRequest(client, req.Path, req.Cost)
@@ -267,12 +282,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.checkRobots(req)
 
 	bypass, bypassed := s.Bypass.Active(stats.Host(req.Host))
+	rc.attack = bypassed && bypass.Mode == state.ModeAttack
+	bypassed = bypassed && !rc.attack
 	rc.bypassed = bypassed
 	rec := &statusRecorder{ResponseWriter: w}
 	rs := s.Engine.Rules()
 	ev := events.Event{}
 	received := true
-	if limited {
+	// A Host that normalizes to nothing names no site, so no per-host
+	// control (bypass, attack mode, login and MCP endpoints) could apply.
+	if h := stats.Host(req.Host); h == "" || !s.cfg.Serves(h) {
+		rc.misdirected = true
+		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+			Reason: "a host tempeh does not serve"}
+	} else if limited {
 		s.Counters.Limited.Add(1)
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: fmt.Sprintf("more than %d concurrent requests from this client", s.cfg.Limits.MaxInflightPerClient)}
@@ -281,6 +304,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ev.Ban = ban.ID
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: "ban " + ban.ID + " (" + ban.Kind + " " + ban.Value + ")"}
+	} else if h := doubled(r.Header); h != "" {
+		// The body would be read one way here and another way upstream.
+		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+			Reason: "two " + h + " headers"}
 	} else if s.refuseMCPEarly(r, rc) {
 		// Refused on its headers: the body is never read.
 	} else if !s.reserveMCP(rc) {
@@ -290,15 +317,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Reason: "request body not received in time"}
 	} else {
 		s.parseMCP(rc)
+		s.noteLogin(r, rc)
 		t0 := time.Now()
 		rc.decision = s.evaluate(rs, req)
 		s.metrics.evalTime.observe(time.Since(t0))
 		s.noteBody(rc, 0)
+		underAttack(rc)
 		s.clear(r, rc)
 		s.checkMCP(r, rc)
 	}
 	d := &rc.decision
-	if bypassed && !limited { // the concurrency cap protects tempeh itself
+	if bypassed && !limited && !rc.misdirected { // the concurrency cap protects tempeh itself
 		waive(d, bypass)
 	}
 	if d.ShadowAction == engine.ActionBlock && d.Action != engine.ActionBlock {
@@ -323,6 +352,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case d.Action == engine.ActionBlock:
 		s.Counters.Blocked.Add(1)
 		switch {
+		case rc.misdirected && !auth:
+			http.Error(rec, "this host is not served here", http.StatusMisdirectedRequest)
 		case limited && !auth: // a proxy takes nothing but 2xx, 401 and 403 for an answer
 			rec.Header().Set("Retry-After", "1")
 			http.Error(rec, "too many concurrent requests", http.StatusTooManyRequests)
@@ -338,8 +369,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.authAllow(rec, rc)
 			proxied = false
 		} else if proxied {
-			s.forward(rec, r, rc)
-			proxied = !s.noteBody(rc, rec.code())
+			if proxied = s.forwardLogin(rec, r, rc); proxied {
+				proxied = !s.noteBody(rc, rec.code())
+			}
 		}
 	case d.Action == engine.ActionChallenge:
 		s.Counters.Challenged.Add(1)
@@ -348,8 +380,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.authAllow(rec, rc)
 		s.Counters.Allowed.Add(1)
 	default:
-		s.forward(rec, r, rc)
-		if proxied = !s.noteBody(rc, rec.code()); proxied {
+		if !s.forwardLogin(rec, r, rc) {
+			s.Counters.Blocked.Add(1)
+		} else if proxied = !s.noteBody(rc, rec.code()); proxied {
 			s.Counters.Allowed.Add(1)
 		} else {
 			s.Counters.Blocked.Add(1) // cut off while the body streamed
@@ -372,7 +405,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
 				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", req.ClientIP, "request_id", req.ID)
 		}
-	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && rc.mcpRefused == nil {
+	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && rc.mcpRefused == nil {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not
 		// abuse. Nor for MCP refusals: one AI platform's address serves
 		// many people's MCP clients.
@@ -383,6 +416,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		extra = s.spend(req, rc)
 		ev.ResponseBytes = rec.bytes
 		s.noteSize(req, rec.bytes)
+		s.noteLoginResult(rc)
 	} else if s.keptFromUpstream(r, rc, auth) {
 		ev.Saved = true
 		ev.SavedBytes = s.expectedSize(req)
@@ -391,7 +425,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The swarm remembers what its clients earned: the next address it
 		// takes starts clean, the swarm does not. The concurrency cap is
 		// usually a busy NAT and counts for nothing.
-		refused := !limited && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
+		refused := !limited && !rc.loginFull && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
 		s.Swarms.Judge(stats.Host(req.Host), req.Swarm.ID, refused, penalty)
 	}
 	if bypassed {
@@ -415,6 +449,65 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.Stats != nil {
 		s.Stats.Add(Observation(&ev))
 	}
+	if rc.aborted {
+		panic(http.ErrAbortHandler) // recorded and counted: now drop the connection
+	}
+}
+
+// noteLogin counts a login attempt and gives the rules what is known about
+// it, before they decide and before the upstream hashes a password.
+func (s *Server) noteLogin(r *http.Request, rc *reqCtx) {
+	if rc.login == nil {
+		return
+	}
+	req := rc.req
+	names, ambiguous := login.Accounts(rc.raw, r.Header.Get("Content-Type"), r.Header.Get("Content-Encoding"), r.URL.RawQuery, rc.login.Account)
+	accounts := make([]string, 0, len(names))
+	for _, n := range names {
+		accounts = append(accounts, s.Logins.Account(n))
+	}
+	req.Login = s.Logins.AttemptAll(rc.login, ClientKey(req.ClientIP), accounts, req.Swarm.ID, time.Now())
+	req.Login.AccountAmbiguous = ambiguous
+	// The endpoint names a field and it isn't there: a body too large to
+	// read, a type tempeh doesn't parse, or a client hiding the account.
+	req.Login.AccountMissing = rc.login.Account != "" && len(names) == 0
+}
+
+func (s *Server) noteLoginResult(rc *reqCtx) {
+	req := rc.req
+	if rc.login == nil || !req.Login.Attempt || !rc.login.Failed(req.Status) {
+		return
+	}
+	req.Login.Failed = true
+	s.Logins.Failure(&req.Login, ClientKey(req.ClientIP), req.Swarm.ID, time.Now())
+}
+
+// ClientKey is what a client's login counts are kept under: its address, or
+// for IPv6 its /64.
+func ClientKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	return state.Key(a).String()
+}
+
+// underAttack challenges whoever would have been let through. Those a rule
+// allows stay allowed, as do verified bots and MCP clients, which can't solve
+// a challenge. Solving one clears a client as for any other challenge.
+func underAttack(rc *reqCtx) {
+	d := &rc.decision
+	if !rc.attack || d.Action != engine.ActionAllow || rc.req.Client.BotVerified || rc.mcp != nil {
+		return
+	}
+	for _, m := range d.Matches {
+		if m.Action == engine.ActionAllow && m.Mode == engine.ModeEnforce {
+			return
+		}
+	}
+	d.Action, d.Reason = engine.ActionChallenge, "under attack"
+	d.Matches = append(d.Matches, engine.Match{Rule: "under-attack", Title: "Everyone is challenged for a while", Source: "state",
+		Mode: engine.ModeEnforce, Action: engine.ActionChallenge, Phase: engine.PhaseRequest.String()})
 }
 
 // banOf finds the ban on this request. During a bypass there is none.
@@ -454,7 +547,7 @@ func Observation(ev *events.Event) stats.Observation {
 		Time: r.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
 		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
 		JA4: r.TLS.JA4, Country: r.Client.Country, Host: stats.Host(r.Host), Rules: rules, Status: r.Status,
-		AIClient: aiClient(&r.Client), MCPCall: mcpCall(&r.MCP),
+		AIClient: aiClient(&r.Client), MCPCall: mcpCall(&r.MCP), Network: NetworkName(&r.Client),
 		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
 	}
 }
@@ -491,6 +584,14 @@ func mcpCall(m *engine.MCPInfo) string {
 	return ""
 }
 
+// NetworkName names a client's network for the stats.
+func NetworkName(c *engine.ClientInfo) string {
+	if c.ASN == 0 {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprintf("AS%d %s", c.ASN, c.ASOrg))
+}
+
 // aiClient names an AI bot or agent for the stats, with whether its claim
 // was verified.
 func aiClient(c *engine.ClientInfo) string {
@@ -508,8 +609,10 @@ func aiClient(c *engine.ClientInfo) string {
 // address from X-Forwarded-For cannot be dropped in the kernel at all.
 func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, req *engine.Request, d *engine.Decision) {
 	th := s.cfg.Kernel.EscalatePenalty
+	// Not a verified crawler: anyone can lead it to a blocked URL by
+	// publishing links, and its address serves the whole crawl.
 	if s.Blocklist == nil || th <= 0 || reputation < th || viaProxy || !client.IsValid() || client.IsLoopback() ||
-		!s.cfg.MayEscalate(client) {
+		!s.cfg.MayEscalate(client) || req.Client.BotVerified {
 		return
 	}
 	p := state.KernelPrefix(client)
@@ -580,6 +683,17 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		}
 	}
 	rc.upstreamStart = time.Now()
+	// A client that goes away while the response is copied makes the
+	// proxy panic with http.ErrAbortHandler. Caught here, the request is
+	// still judged, recorded and counted; ServeHTTP raises it again last.
+	defer func() {
+		if p := recover(); p != nil {
+			if p != http.ErrAbortHandler {
+				panic(p)
+			}
+			rc.aborted = true
+		}
+	}()
 	s.upstreamFor(stats.Host(r.Host)).proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
 }
 
@@ -647,6 +761,53 @@ func (s *Server) doTarpit(w *statusRecorder, r *http.Request, req *engine.Reques
 	return true
 }
 
+// servesName reports whether host is a site of this deployment, for Web
+// Bot Auth: listed in hosts, or, without hosts, named by a certificate
+// tempeh serves itself. Behind a proxy that ends TLS with no hosts set,
+// nothing is: a signature for any site would do.
+func (s *Server) servesName(host string) bool {
+	host = engine.NormalizeHost(host)
+	if host == "" {
+		return false
+	}
+	if len(s.cfg.Hosts) > 0 {
+		return s.cfg.Serves(host)
+	}
+	return s.Certs != nil && s.Certs.Covers(host)
+}
+
+// doubled names a header that says how to read the body and comes twice:
+// tempeh reads the first, some apps the last.
+func doubled(h http.Header) string {
+	for _, k := range []string{"Content-Type", "Content-Encoding"} {
+		if len(h.Values(k)) > 1 {
+			return k
+		}
+	}
+	return ""
+}
+
+// forwardLogin forwards a request, unless it is a login and its endpoint
+// has as many at the upstream as login.endpoints[].concurrency allows.
+// The place is taken only now: a client dripping its body, or waiting in
+// the tarpit, holds none of them.
+func (s *Server) forwardLogin(w http.ResponseWriter, r *http.Request, rc *reqCtx) bool {
+	if rc.login != nil {
+		if !rc.login.Acquire() {
+			rc.loginFull = true
+			s.Counters.Limited.Add(1)
+			rc.decision.Action, rc.decision.ShadowAction = engine.ActionBlock, engine.ActionBlock
+			rc.decision.Reason = "too many logins at the upstream at once"
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "too many logins at once", http.StatusTooManyRequests)
+			return false
+		}
+		defer rc.login.Release()
+	}
+	s.forward(w, r, rc)
+	return true
+}
+
 // buildRequest converts an *http.Request into the engine's request model.
 func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool) *engine.Request {
 	req := &engine.Request{
@@ -685,10 +846,13 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 	if trustedPeer && s.cfg.GeoIP.Header != "" {
 		req.Client.Country = geo.Normalize(r.Header.Get(s.cfg.GeoIP.Header))
 	}
-	if req.Client.Country == "" && s.Geo != nil {
-		if ip, err := netip.ParseAddr(req.ClientIP); err == nil {
+	if ip, err := netip.ParseAddr(req.ClientIP); err == nil {
+		if req.Client.Country == "" && s.Geo != nil {
 			req.Client.Country = s.Geo.Country(ip)
 		}
+		req.Client.ASN, req.Client.ASOrg = s.Networks.Network(ip)
+		req.Client.Hosting = geo.Hosting(req.Client.ASN)
+		req.Client.Feeds = s.Feeds.Match(ip)
 	}
 
 	if h := helloFrom(r.Context()); h != nil {
@@ -812,8 +976,12 @@ type statusRecorder struct {
 	bytes  int64 // of the body
 }
 
+// WriteHeader keeps the final status. The proxy passes on the upstream's
+// informational ones too: 100 Continue for a client that sent Expect, 103
+// Early Hints. Kept, they would stand for the 401 that follows, and a
+// login that failed would not count.
 func (s *statusRecorder) WriteHeader(code int) {
-	if s.status == 0 {
+	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code
 	}
 	s.ResponseWriter.WriteHeader(code)

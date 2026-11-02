@@ -228,7 +228,7 @@ func (a *Aggregator) ShareHistory(store HistoryStore) error {
 			continue
 		}
 		if !written && h.dir != "" {
-			if err := writeDay(filepath.Join(h.dir, d.Date+".json"), data); err != nil {
+			if err := writeDay(filepath.Join(h.dir, dayName(n)+".json"), data); err != nil {
 				errs = append(errs, err)
 			} else {
 				h.files[n] = d.Requests
@@ -270,7 +270,7 @@ func (d *Day) trim(k int) {
 			continue
 		}
 		kept := make(map[string]uint64, k)
-		for _, kv := range sorted(m, k) {
+		for _, kv := range Sorted(m, k) {
 			kept[kv.Key] = kv.Count
 		}
 		d.Top[dim] = kept
@@ -319,6 +319,7 @@ func (a *Aggregator) tallyDay(o *Observation, path string, hosted bool) {
 	add(Hosts, o.Host)
 	add(AIClients, o.AIClient)
 	add(MCPCalls, o.MCPCall)
+	add(Networks, o.Network)
 	if o.Action == "block" {
 		add(BlockedClients, o.Client)
 		add(BlockedPaths, path)
@@ -417,9 +418,9 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 		}
 		rep.Series = append(rep.Series, p)
 	}
-	rep.Categories, rep.Statuses = sorted(cats, 0), sorted(statuses, 0)
+	rep.Categories, rep.Statuses = Sorted(cats, 0), Sorted(statuses, 0)
 	for _, dim := range dims {
-		rep.Top[dim] = sorted(top[dim], n)
+		rep.Top[dim] = Sorted(top[dim], n)
 	}
 	return rep, ok || host == ""
 }

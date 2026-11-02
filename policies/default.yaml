@@ -262,6 +262,52 @@ rules:
     when: req.path_normalized.matches('(?i)^/(wp-admin|wp-login\\.php|xmlrpc\\.php|wp-includes)')
     score: 40
 
+  # --- logins ----------------------------------------------------------------
+  # With login.endpoints set. Counts over login.window, this attempt included.
+  # No signal is proof by itself and shared networks are real, so they add up
+  # or ask for a challenge, and start in shadow: watch them, then enforce.
+  - id: login-no-account
+    title: A login without the account field
+    when: login.attempt && login.account_missing
+    mode: shadow
+    score: 20
+
+  - id: login-ambiguous-account
+    title: A login naming its account twice, or only in the query
+    when: login.attempt && login.account_ambiguous
+    mode: shadow
+    score: 30
+
+  - id: login-many-accounts
+    title: One client tries many accounts
+    when: login.attempt && login.client_accounts >= 5
+    mode: shadow
+    score: 40
+
+  - id: login-account-attacked
+    title: Many clients fail on one account
+    when: login.attempt && login.account_clients >= 5 && login.account_failures >= 5
+    mode: shadow
+    score: 30
+
+  - id: login-client-failures
+    title: One client keeps failing
+    when: login.attempt && login.client_failures >= 10
+    mode: shadow
+    score: 30
+
+  - id: login-swarm
+    title: A swarm works through accounts
+    when: login.attempt && login.swarm_accounts >= 10
+    mode: shadow
+    action: challenge
+
+  - id: login-pressure
+    title: Most logins fail, everywhere at once
+    when: login.attempt && login.global_failures >= 50 && login.global_failure_percent >= 80
+    mode: shadow
+    action: challenge
+
   # --- after the response ----------------------------------------------------
   # Response-phase rules cannot block the current request (it already went
   # through) but add their score to the client's reputation, which decays

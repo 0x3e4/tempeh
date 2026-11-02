@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/ext"
@@ -32,6 +33,7 @@ type Spec struct {
 	Mode        string   `yaml:"mode"`  // enforce (default) | shadow | off
 	Phase       string   `yaml:"phase"` // request (default) | response
 	Tags        []string `yaml:"tags"`
+	Rate        *Rate    `yaml:"rate"`
 }
 
 // costLimit caps the work a single expression may do per request, so a
@@ -52,6 +54,7 @@ func mustEnv() *cel.Env {
 		cel.Variable("body", dyn),
 		cel.Variable("mcp", dyn),
 		cel.Variable("swarm", dyn),
+		cel.Variable("login", dyn),
 		ext.Strings(),
 		ext.Network(),
 		ext.Sets(),
@@ -66,6 +69,7 @@ func mustEnv() *cel.Env {
 type rule struct {
 	meta engine.Meta
 	prg  cel.Program
+	rate *rateRule // nil: every match counts
 }
 
 func (r *rule) Meta() *engine.Meta { return &r.meta }
@@ -75,10 +79,15 @@ func (r *rule) Eval(req *engine.Request, _ engine.Phase) (engine.Tri, error) {
 	if err != nil {
 		return engine.False, err
 	}
-	if b, ok := out.Value().(bool); ok && b {
-		return engine.True, nil
+	if b, ok := out.Value().(bool); !ok || !b {
+		return engine.False, nil
 	}
-	return engine.False, nil
+	if r.rate != nil {
+		if over, err := r.rate.over(req); err != nil || !over {
+			return engine.False, err
+		}
+	}
+	return engine.True, nil
 }
 
 // Compile turns one spec into an engine rule.
@@ -132,7 +141,18 @@ func Compile(s Spec, file string) (engine.Rule, error) {
 	if m.Title == "" {
 		m.Title = s.Description
 	}
-	return &rule{meta: m, prg: prg}, nil
+	out := &rule{meta: m, prg: prg}
+	if s.Rate != nil {
+		if out.rate, err = compileRate(&s, file); err != nil {
+			return nil, err
+		}
+		window := s.Rate.Window
+		if window == 0 {
+			window = time.Minute
+		}
+		out.meta.Rate = fmt.Sprintf("%d per %s", s.Rate.Limit, window)
+	}
+	return out, nil
 }
 
 // LoadPaths loads every .yml/.yaml file in the given files or directories.

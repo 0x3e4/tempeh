@@ -234,6 +234,7 @@ func (t *Theme) Prepare() error {
 func (t *Theme) clone() *Theme {
 	c := *t
 	c.Links = slices.Clone(t.Links)
+	c.Errors = slices.Clone(t.Errors) // a draft decodes into these
 	c.Translations = maps.Clone(t.Translations)
 	c.Hosts, c.hosts, c.langs = nil, nil, nil
 	return &c

@@ -1,0 +1,369 @@
+// Package feed loads lists of addresses other people keep, such as
+// Spamhaus DROP or the Tor exits, for rules to ask about: client.feeds names
+// the lists a client is on. A list says nothing by itself; a rule decides
+// what being on it means.
+package feed
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Source is a list: downloaded from URL, or read from File.
+type Source struct {
+	Name string `yaml:"name"`
+	URL  string `yaml:"url"`
+	File string `yaml:"file"`
+}
+
+// maxBytes and maxEntries bound what a list can cost. A list is
+// attacker-shaped if its source is compromised: minBits refuses entries
+// that name a large part of the internet (0.0.0.0/0 would put every client
+// on it), and a list that shrinks below half is refused as broken.
+const (
+	maxBytes   = 64 << 20
+	maxEntries = 2_000_000
+	minBits4   = 8
+	minBits6   = 16
+)
+
+var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// Check validates a source.
+func (s Source) Check() error {
+	if !validName.MatchString(s.Name) {
+		return fmt.Errorf("feeds: name %q: lowercase letters, digits, - and _", s.Name)
+	}
+	if (s.URL == "") == (s.File == "") {
+		return fmt.Errorf("feeds: %s: set url or file", s.Name)
+	}
+	if s.URL != "" && !strings.HasPrefix(s.URL, "https://") {
+		return fmt.Errorf("feeds: %s: url must be https:// (a list decides about clients); use file for others", s.Name)
+	}
+	return nil
+}
+
+// span is a range of addresses, both ends included.
+type span struct{ from, to netip.Addr }
+
+type list struct {
+	spans   []span
+	entries int
+	updated time.Time
+}
+
+func (l *list) has(addr netip.Addr) bool {
+	i := sort.Search(len(l.spans), func(i int) bool { return l.spans[i].from.Compare(addr) > 0 })
+	return i > 0 && l.spans[i-1].to.Compare(addr) >= 0
+}
+
+// lastAddr is the last address of a masked prefix.
+func lastAddr(p netip.Prefix) netip.Addr {
+	b := p.Addr().As16()
+	bits := p.Bits()
+	if p.Addr().Is4() {
+		bits += 96
+	}
+	for i := bits; i < 128; i++ {
+		b[i/8] |= 1 << (7 - i%8)
+	}
+	a := netip.AddrFrom16(b)
+	if p.Addr().Is4() {
+		return a.Unmap()
+	}
+	return a
+}
+
+// build sorts prefixes and joins the ones that touch.
+func build(prefixes []netip.Prefix, updated time.Time) *list {
+	spans := make([]span, 0, len(prefixes))
+	for _, p := range prefixes {
+		p = p.Masked()
+		spans = append(spans, span{p.Addr(), lastAddr(p)})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].from.Compare(spans[j].from) < 0 })
+	out := spans[:0]
+	for _, s := range spans {
+		if n := len(out); n > 0 && s.from.Is4() == out[n-1].from.Is4() && s.from.Compare(out[n-1].to) <= 0 {
+			if s.to.Compare(out[n-1].to) > 0 {
+				out[n-1].to = s.to
+			}
+			continue
+		}
+		out = append(out, s)
+	}
+	return &list{spans: slices.Clip(out), entries: len(prefixes), updated: updated}
+}
+
+var jsonCIDR = regexp.MustCompile(`"cidr"\s*:\s*"([^"]+)"`)
+
+// Parse reads a list: one address or prefix per line, with # or ; comments
+// and anything after the first word ignored, as Spamhaus, FireHOL and the
+// Tor project write them, or lines of JSON with a "cidr" field, as Spamhaus
+// also does. A file without one address is not a list, whatever else it is:
+// an error page, usually.
+func Parse(r io.Reader) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if m := jsonCIDR.FindStringSubmatch(line); m != nil {
+			line = m[1]
+		}
+		if i := strings.IndexAny(line, "#; \t"); i >= 0 {
+			line = line[:i]
+		}
+		if line == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(line)
+		if err != nil {
+			a, aerr := netip.ParseAddr(line)
+			if aerr != nil {
+				continue
+			}
+			a = a.Unmap()
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		if p.Addr().Is4() && p.Bits() < minBits4 || p.Addr().Is6() && p.Bits() < minBits6 {
+			return nil, fmt.Errorf("%s is wider than /%d (IPv4) or /%d (IPv6)", p, minBits4, minBits6)
+		}
+		if len(out) == maxEntries {
+			return nil, fmt.Errorf("more than %d entries", maxEntries)
+		}
+		out = append(out, p)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no addresses in it")
+	}
+	return out, nil
+}
+
+// Status is a list as it stands.
+type Status struct {
+	Name    string    `json:"name"`
+	Entries int       `json:"entries"`
+	Updated time.Time `json:"updated,omitzero"`
+	Error   string    `json:"error,omitempty"` // of the last try; the last good list stays
+}
+
+// Set holds the lists. Match is called for every request.
+type Set struct {
+	sources []Source
+	dir     string // keeps the last good copies across restarts
+	every   time.Duration
+	client  *http.Client
+	log     *slog.Logger
+	lists   atomic.Pointer[map[string]*list]
+	mu      sync.Mutex
+	errs    map[string]string
+}
+
+// New loads the copies kept in dir, so the lists work from the first request.
+func New(sources []Source, every time.Duration, dir string, log *slog.Logger) *Set {
+	s := &Set{sources: sources, dir: dir, every: every, log: log, errs: map[string]string{},
+		client: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: httpsOnly}}
+	m := map[string]*list{}
+	for _, src := range sources {
+		if data, err := os.ReadFile(s.cachePath(src)); err == nil {
+			if p, err := Parse(bytes.NewReader(data)); err == nil {
+				st, _ := os.Stat(s.cachePath(src))
+				m[src.Name] = build(p, st.ModTime())
+			}
+		}
+	}
+	s.lists.Store(&m)
+	return s
+}
+
+func (s *Set) cachePath(src Source) string {
+	if s.dir == "" {
+		return ""
+	}
+	return filepath.Join(s.dir, src.Name+".txt")
+}
+
+// Match names the lists addr is on. A nil Set names none.
+func (s *Set) Match(addr netip.Addr) []string {
+	if s == nil || !addr.IsValid() {
+		return nil
+	}
+	addr = addr.Unmap()
+	var out []string
+	for name, l := range *s.lists.Load() {
+		if l.has(addr) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Status lists the lists, in the order of the configuration.
+func (s *Set) Status() []Status {
+	if s == nil {
+		return nil
+	}
+	m := *s.lists.Load()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Status, 0, len(s.sources))
+	for _, src := range s.sources {
+		st := Status{Name: src.Name, Error: s.errs[src.Name]}
+		if l := m[src.Name]; l != nil {
+			st.Entries, st.Updated = l.entries, l.updated
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func (s *Set) fetch(ctx context.Context, src Source) ([]byte, error) {
+	if src.File != "" {
+		return os.ReadFile(src.File)
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", src.URL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "tempeh feed")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, withoutURL(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err == nil && len(data) > maxBytes {
+		err = fmt.Errorf("larger than %d MB", maxBytes>>20)
+	}
+	return data, err
+}
+
+// refresh updates one list. On any failure the last good one stays.
+func (s *Set) refresh(ctx context.Context, src Source) error {
+	data, err := s.fetch(ctx, src)
+	if err != nil {
+		return err
+	}
+	p, err := Parse(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	before := (*s.lists.Load())[src.Name]
+	if before != nil && src.URL != "" && 2*len(p) < before.entries {
+		return fmt.Errorf("only %d entries, %d before: refused as broken", len(p), before.entries)
+	}
+	m := map[string]*list{}
+	for k, v := range *s.lists.Load() {
+		m[k] = v
+	}
+	m[src.Name] = build(p, time.Now())
+	if s.log != nil && (before == nil || before.entries != len(p)) {
+		was := 0
+		if before != nil {
+			was = before.entries
+		}
+		s.log.Info("feed updated", "feed", src.Name, "entries", len(p), "before", was)
+	}
+	s.lists.Store(&m)
+	if path := s.cachePath(src); path != "" {
+		if err := os.MkdirAll(s.dir, 0o750); err != nil {
+			return err
+		}
+		// Workers share the directory: each writes a file of its own.
+		f, err := os.CreateTemp(s.dir, src.Name+".*.new")
+		if err != nil {
+			return err
+		}
+		_, werr := f.Write(data)
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr == nil {
+			werr = os.Chmod(f.Name(), 0o640)
+		}
+		if werr != nil {
+			os.Remove(f.Name())
+			return werr
+		}
+		return os.Rename(f.Name(), path)
+	}
+	return nil
+}
+
+// httpsOnly refuses a redirect away from https.
+func httpsOnly(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return fmt.Errorf("redirected to %s, not https", req.URL.Scheme)
+	}
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+	return nil
+}
+
+// withoutURL drops the URL from a request error: a list's URL may carry its
+// key, and the error is shown in the status and the dashboard.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
+}
+
+// Refresh updates every list once.
+func (s *Set) Refresh(ctx context.Context) {
+	for _, src := range s.sources {
+		err := s.refresh(ctx, src)
+		s.mu.Lock()
+		if err != nil {
+			s.errs[src.Name] = err.Error()
+		} else {
+			delete(s.errs, src.Name)
+		}
+		s.mu.Unlock()
+		if err != nil && s.log != nil {
+			s.log.Warn("feed not updated, the last good list stays", "feed", src.Name, "err", err)
+		}
+	}
+}
+
+// Run keeps the lists current until ctx ends.
+func (s *Set) Run(ctx context.Context) {
+	s.Refresh(ctx)
+	t := time.NewTicker(s.every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.Refresh(ctx)
+		}
+	}
+}

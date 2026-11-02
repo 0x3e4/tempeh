@@ -119,6 +119,56 @@ func (d *DB) Country(addr netip.Addr) string {
 	return Normalize(rec.Registered.ISOCode)
 }
 
+type networkRecord struct {
+	Number uint32 `maxminddb:"autonomous_system_number"`
+	Org    string `maxminddb:"autonomous_system_organization"`
+}
+
+// Network returns the autonomous system of addr, from an ASN database
+// (DB-IP IP to ASN Lite, GeoLite2-ASN): 0 and "" when there is no database or
+// it doesn't know addr. A nil DB returns those too.
+func (d *DB) Network(addr netip.Addr) (uint32, string) {
+	if d == nil || !addr.IsValid() {
+		return 0, ""
+	}
+	l := d.cur.Load()
+	if l == nil {
+		return 0, ""
+	}
+	var rec networkRecord
+	if err := l.r.Lookup(addr.Unmap()).Decode(&rec); err != nil {
+		return 0, ""
+	}
+	return rec.Number, rec.Org
+}
+
+// hosting are networks that rent out servers, where a visitor is rarely a
+// person: the large clouds and the usual cheap hosts. It is a hint for
+// rules, and neither complete nor a verdict: people run VPNs there too.
+var hosting = map[uint32]bool{
+	16509: true, 14618: true, // Amazon
+	396982: true, 15169: true, // Google
+	8075:   true,              // Microsoft
+	31898:  true,              // Oracle
+	24940:  true,              // Hetzner
+	16276:  true,              // OVH
+	14061:  true,              // DigitalOcean
+	63949:  true,              // Linode, Akamai
+	20473:  true,              // Vultr
+	51167:  true,              // Contabo
+	12876:  true,              // Scaleway
+	197540: true,              // netcup
+	8560:   true,              // IONOS
+	60781:  true, 16265: true, // Leaseweb
+	9009:   true, // M247
+	45102:  true, // Alibaba
+	132203: true, // Tencent
+	136907: true, // Huawei Cloud
+}
+
+// Hosting says asn is a network that rents out servers.
+func Hosting(asn uint32) bool { return hosting[asn] }
+
 // Normalize returns code as two uppercase letters or digits, or "" when it
 // is not a country code. "XX" (Cloudflare's "unknown") becomes ""; "T1"
 // (Cloudflare's Tor) is kept.

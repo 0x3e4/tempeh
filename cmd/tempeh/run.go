@@ -27,8 +27,10 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/flock"
 	"github.com/0x3e4/tempeh/internal/geo"
+	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
@@ -179,6 +181,27 @@ func cmdRun(args []string) error {
 		if srv.Stats != nil {
 			srv.Stats.Add(edge.Observation(ev))
 		}
+		// Restored ones and the other workers': this worker's own were
+		// counted as they happened.
+		srv.Logins.Seen(ev.Request.Login, edge.ClientKey(ev.Request.ClientIP), ev.Request.Swarm.ID, ev.Request.Time)
+	}
+	if len(cfg.Login.Endpoints) > 0 {
+		keyFile := ""
+		if cfg.State.BansFile != "" {
+			keyFile = filepath.Join(filepath.Dir(cfg.State.BansFile), "login.key")
+		}
+		key, err := sharedToken(cl, "login-key", "", keyFile, 0o600, true, log)
+		if err != nil {
+			return fmt.Errorf("login key: %w", err)
+		}
+		if key == "" {
+			// No file to keep it in and no cluster: one per process. An
+			// empty key would make the pseudonyms a hash anyone can invert
+			// with a list of addresses.
+			key = randomToken()
+			log.Warn("login key is this process's own: set state.bans_file to keep account counts across restarts")
+		}
+		srv.Logins = login.New(cfg.Login.Endpoints, cfg.Login.Window, []byte(key))
 	}
 	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour))
 	if srv.Stats != nil && srv.Stats.HistoryEmpty() {
@@ -228,6 +251,23 @@ func cmdRun(args []string) error {
 			log.Warn("geoip database not found yet; `tempeh geoip sync` downloads it, and it is picked up within a minute", "path", db.Path())
 		}
 	}
+	if cfg.GeoIP.ASNDatabase != "" {
+		db, err := geo.Open(cfg.GeoIP.ASNDatabase)
+		if err != nil {
+			return fmt.Errorf("geoip.asn_database: %w", err)
+		}
+		srv.Networks = db
+		if !db.Loaded() {
+			log.Warn("network database not found yet; `tempeh geoip sync` downloads it, and it is picked up within a minute", "path", db.Path())
+		}
+	}
+	if len(cfg.Feeds.Lists) > 0 {
+		dir := cfg.Feeds.Dir
+		if dir == "" && cfg.State.BansFile != "" {
+			dir = filepath.Join(filepath.Dir(cfg.State.BansFile), "feeds")
+		}
+		srv.Feeds = feed.New(cfg.Feeds.Lists, cfg.Feeds.Every, dir, log)
+	}
 	if cfg.GeoIP.Header != "" && len(cfg.TrustedProxies) == 0 {
 		log.Warn("geoip.header is only read from trusted_proxies, and none are set", "header", cfg.GeoIP.Header)
 	}
@@ -274,6 +314,7 @@ func cmdRun(args []string) error {
 	var shared atomic.Value
 	shared.Store(sharedSigma(cfg))
 	admin := &api.API{
+		Version:   version,
 		Edge:      srv,
 		Token:     token,
 		ReadToken: readToken,
@@ -317,7 +358,13 @@ func cmdRun(args []string) error {
 	defer stop()
 
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
-		notify: srv.Notifier, log: log, client: &http.Client{Timeout: 5 * time.Minute}}
+		notify: srv.Notifier, log: log, client: &http.Client{Timeout: 5 * time.Minute,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if req.URL.Scheme != "https" || len(via) >= 5 {
+					return fmt.Errorf("redirect to %s refused", req.URL.Scheme)
+				}
+				return nil
+			}}}
 	admin.SigmaSync = syncer
 	if cl != nil {
 		syncer.cl = cl
@@ -357,6 +404,12 @@ func cmdRun(args []string) error {
 	}
 	if srv.Geo != nil {
 		go watchGeo(ctx, srv.Geo, log)
+	}
+	if srv.Networks != nil {
+		go watchGeo(ctx, srv.Networks, log)
+	}
+	if srv.Feeds != nil {
+		go srv.Feeds.Run(ctx)
 	}
 	// What the workers share through Redis beyond the counters: the
 	// uploaded and synced Sigma rules, the kernel blocklist, and bans and
@@ -467,10 +520,10 @@ func notifyDiagnostics(n *notify.Notifier, d *config.Diagnostics) {
 	}
 	var lines []string
 	for _, err := range d.PolicyErrors {
-		lines = append(lines, "policy: "+err.Error())
+		lines = append(lines, "policy: "+notify.Untrusted(err.Error(), 200))
 	}
 	for _, f := range d.Sigma.Failed {
-		lines = append(lines, "sigma: "+f.File+": "+f.Reason)
+		lines = append(lines, "sigma: "+notify.Untrusted(f.File, 120)+": "+notify.Untrusted(f.Reason, 200))
 	}
 	n.Notify(notify.Event{Kind: notify.ReloadError, Severity: notify.Failure,
 		Title: fmt.Sprintf("%d rules failed to load", len(lines)), Lines: lines})

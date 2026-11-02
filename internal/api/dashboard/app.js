@@ -21,6 +21,8 @@
     ip: q.get("ip") || "",
     rule: q.get("rule") || "",
     country: /^[A-Z0-9]{2}$/.test(q.get("country") || "") ? q.get("country") : "",
+    asn: /^\d+$/.test(q.get("asn") || "") ? q.get("asn") : "",
+    path: q.get("path") || "",
     host: q.get("host") || "", // one host: stats, charts and decisions for it only
     q: (q.get("q") || "").slice(0, 200), // text search over decisions
     off: new Set((q.get("off") || "").split(",").filter((k) => LINES.includes(k))), // lines hidden on the chart
@@ -35,6 +37,7 @@
     timer: 0,
     gen: 0, // the newest refresh; an older one still in flight is dropped
     ledgerGen: 0, // the same for the decisions, which also load on their own
+    focusGen: 0, // and for what they add up to
     stale: "", // what failed in this refresh
     fresh: 0, // when a refresh last worked
     held: null, // decisions waiting for the pointer to leave the list
@@ -112,7 +115,7 @@
   const uri = (r) => (r.path || "/") + (r.query ? "?" + r.query : "");
 
   // What a rule does: an action, or the points it adds or takes away.
-  const effect = (m) => m.action === "score" ? (m.score < 0 ? "" : "+") + m.score : m.action;
+  const effect = (m) => (m.action === "score" ? (m.score < 0 ? "" : "+") + m.score : m.action) + (m.rate ? ", over " + m.rate.replace("m0s", "m").replace("h0m", "h") : "");
 
   // ---- countries -------------------------------------------------------------
 
@@ -149,16 +152,17 @@
 
   // ---- URL state -------------------------------------------------------------
 
+  function filterParams(p) {
+    for (const k of ["ip", "rule", "country", "asn", "path", "q"]) if (state[k]) p.set(k, state[k]);
+  }
+
   function syncURL() {
     const p = new URLSearchParams();
     if (state.window !== "1h") p.set("window", state.window);
     if (state.host) p.set("host", state.host);
     if (state.off.size) p.set("off", [...state.off].join(","));
     if (state.action !== "block") p.set("action", state.action);
-    if (state.ip) p.set("ip", state.ip);
-    if (state.rule) p.set("rule", state.rule);
-    if (state.country) p.set("country", state.country);
-    if (state.q) p.set("q", state.q);
+    filterParams(p);
     if (state.before) p.set("before", state.before);
     if (state.event) p.set("event", state.event);
     const s = p.toString();
@@ -682,16 +686,13 @@
 
   const stacked = matchMedia("(max-width: 75rem)"); // the why pane sits under the list
 
-  const filtered = () => state.ip || state.rule || state.country || state.q;
+  const filtered = () => state.ip || state.rule || state.country || state.asn || state.path || state.q;
 
   function eventsPath() {
     const p = new URLSearchParams({ limit: String(PAGE) });
     if (state.action !== "all") p.set("action", state.action);
-    if (state.ip) p.set("ip", state.ip);
-    if (state.rule) p.set("rule", state.rule);
-    if (state.country) p.set("country", state.country);
+    filterParams(p);
     if (state.host) p.set("host", state.host);
-    if (state.q) p.set("q", state.q);
     if (state.before) p.set("before", state.before);
     return "api/events?" + p;
   }
@@ -707,6 +708,8 @@
     if (state.ip) parts.push(["client", clean(state.ip), () => { state.ip = ""; }]);
     if (state.rule) parts.push(["rule", clean(state.rules.get(state.rule) || state.rule), () => { state.rule = ""; }]);
     if (state.country) parts.push(["country", country(state.country, true), () => { state.country = ""; }]);
+    if (state.asn) parts.push(["network", "AS" + state.asn, () => { state.asn = ""; }]);
+    if (state.path) parts.push(["path", clean(state.path), () => { state.path = ""; }]);
     scope.hidden = parts.length === 0;
     morph(scope, parts.map(([kind, value, clear]) => el("span", { class: "scope__item" },
       kind + " ", el("code", {}, value), " ",
@@ -770,6 +773,10 @@
   const holding = () => hovering.matches && $("ledger").matches(":hover");
 
   async function loadEvents(live) {
+    await Promise.all([loadLedger(live), loadFocus()]);
+  }
+
+  async function loadLedger(live) {
     const gen = ++state.ledgerGen;
     try {
       const { body, headers } = await fetchJSON(eventsPath());
@@ -871,6 +878,13 @@
     if (c.country) {
       facts.push(["country", el("button", { type: "button", class: "link", title: "Show decisions from this country", onclick: () => filterBy("country", c.country) }, country(c.country, true))]);
     }
+    if (c.asn) facts.push(["network", el("button", { type: "button", class: "link", title: "Show decisions from this network", onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "") + (c.hosting ? ", rents out servers" : "")))]);
+    if (c.feeds && c.feeds.length) facts.push(["on the lists", clean(c.feeds.join(", "))]);
+    if (r.login && r.login.attempt) {
+      const l = r.login;
+      facts.push(["login", clean((l.account ? "account " + l.account + ", " : "") + (l.failed ? "failed" : "at " + l.endpoint) + "; this client " + l.client_attempts + " tries, " + (l.client_accounts || 0) + " accounts, " + (l.client_failures || 0) + " failures" +
+        (l.account ? "; this account " + (l.account_clients || 0) + " clients, " + (l.account_failures || 0) + " failures" : ""))]);
+    }
     facts.push(
       ["category", clean(c.category + (c.ua_family ? ", " + c.ua_family : "") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : " (unverified)") : ""))],
       ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))]);
@@ -959,16 +973,20 @@
 
   const TOPS = [
     ["blocked_clients", "Blocked clients", "ip"],
-    ["blocked_paths", "Blocked paths", null],
+    ["blocked_paths", "Blocked paths", "path"],
     ["rules", "Rules that matched", "rule"],
     ["countries", "Countries", "country"],
     ["hosts", "Hosts", "host"],
     ["clients", "Busiest clients", "ip"],
-    ["paths", "Busiest paths", null],
+    ["paths", "Busiest paths", "path"],
     ["ja4", "JA4 fingerprints", null],
+    ["networks", "Networks", "asn"],
     ["ai_clients", "AI bots and agents", "q"],
     ["mcp_calls", "MCP calls", null],
   ];
+
+  // A network comes as 24940 or as its name, "AS24940 Hetzner Online GmbH".
+  const asnOf = (v) => String(v).replace(/^AS/, "").split(" ")[0];
 
   function filterBy(kind, value) {
     if (kind === "host") {
@@ -978,9 +996,25 @@
     state.ip = kind === "ip" ? value : "";
     state.rule = kind === "rule" ? value : "";
     state.country = kind === "country" ? value : "";
+    state.asn = kind === "asn" ? asnOf(value) : "";
+    state.path = kind === "path" ? value : "";
     // An AI client is found by its name: "GPTBot (verified)" searches "GPTBot".
     state.q = kind === "q" ? value.replace(/ \((un)?verified\)$/, "").toLowerCase() : "";
     $("q").value = state.q;
+    showFiltered();
+  }
+
+  // Inside a filter a click adds to it: this client, on that path.
+  function narrow(kind, value) {
+    if (kind === "host") {
+      pickHost(value);
+      return;
+    }
+    state[kind] = kind === "asn" ? asnOf(value) : value;
+    showFiltered();
+  }
+
+  function showFiltered() {
     state.action = "all";
     state.event = "";
     resetPaging();
@@ -997,7 +1031,7 @@
     return clean(key);
   }
 
-  function topList(dim, title, kind, rows) {
+  function topList(dim, title, kind, rows, pick = filterBy) {
     const max = Math.max(1, ...rows.map((r) => r.count));
     let body;
     if (rows.length) {
@@ -1009,7 +1043,7 @@
         const linked = kind && (dim !== "hosts" || (state.knownHosts || []).includes(r.key));
         return el("tr", { key: dim + ":" + r.key },
           el("td", {}, linked
-            ? el("button", { type: "button", class: "link clip", title: clean(r.key), onclick: () => filterBy(kind, r.key) }, label)
+            ? el("button", { type: "button", class: "link clip", title: clean(r.key), onclick: () => pick(kind, r.key) }, label)
             : el("span", { class: "clip", title: clean(r.key) }, label), meter),
           el("td", { class: "num" }, fmt(r.count)));
       })));
@@ -1025,7 +1059,7 @@
     const shown = rows.slice(0, 5);
     const rest = total - shown.reduce((a, r) => a + r.count, 0);
     if (rest > 0) shown.push({ key: "other", count: rest });
-    const tone = (r, i) => "w-" + (/^[45]xx$/.test(r.key) ? r.key : i); // errors keep their colour wherever they rank
+    const tone = (r, i) => "w-" + (r.key === "block" ? "4xx" : /^[45](xx|\d\d)$/.test(r.key) ? r.key[0] + "xx" : i); // errors keep their colour wherever they rank
     const bar = el("div", { class: "mix", role: "img", "aria-label": title + ": " + shown.map((r) => clean(name(r.key)) + " " + pct(r.count, total)).join(", ") },
       shown.map((r, i) => {
         const seg = el("span", { class: tone(r, i) });
@@ -1053,13 +1087,85 @@
       empty($("tops"), "One host's top lists cover the last 24 hours.", "Pick 24h for this host, or all hosts for every day.");
       return;
     }
-    const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)) &&
+    const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "networks" || (top.networks || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)) &&
       (dim !== "ai_clients" || (top.ai_clients || []).length) && (dim !== "mcp_calls" || (top.mcp_calls || []).length))
       .map(([dim, title, kind]) => topList(dim, title, kind, top[dim] || []));
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     glide($("tops"), () => full($("tops"), lists,
       mix("Clients by category", stats.categories || [], sum(stats.categories), (k) => k || "unknown"),
       mix("Responses", stats.statuses || [], sum(stats.statuses), (k) => k)));
+  }
+
+  // ---- what a filter adds up to -----------------------------------------------
+
+  const FOCUS = [
+    ["paths", "Busiest paths", "path"],
+    ["blocked_paths", "Blocked paths", "path"],
+    ["rules", "Rules that matched", "rule"],
+    ["hosts", "Hosts", "host"],
+    ["clients", "Clients", "ip"],
+    ["networks", "Networks", "asn"],
+    ["countries", "Countries", "country"],
+    ["user_agents", "User agents", null],
+    ["ja4", "JA4 fingerprints", null],
+  ];
+  // With a single value these say who it is, not what it did: they go in a
+  // line above the lists, and a click there leaves the filter for that value,
+  // from one client to its whole network.
+  const WHO = new Set(["hosts", "clients", "networks", "countries", "user_agents", "ja4"]);
+
+  const backTo = (t) => {
+    const d = new Date(t);
+    return d.toDateString() === new Date().toDateString() ? clock(t) : d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + clock(t);
+  };
+
+  function whoLink(dim, kind, key) {
+    const label = topLabel(dim, key);
+    return kind && (dim !== "hosts" || (state.knownHosts || []).includes(key))
+      ? el("button", { type: "button", class: "link clip", title: clean(key), onclick: () => filterBy(kind, key) }, label)
+      : el("span", { class: "clip", title: clean(key) }, label);
+  }
+
+  function renderFocus(rep) {
+    $("focus").hidden = !rep.events;
+    if (!rep.events) return;
+    const distinct = rep.distinct || {}, top = rep.top || {};
+    const counted = (n, what) => (n > 1 ? fmt(n) + " " + what : "");
+    $("focus-meta").textContent = [
+      fmt(rep.events) + (rep.events === 1 ? " decision" : " decisions") + " in memory, back to " + backTo(rep.from),
+      counted(distinct.paths, "paths"),
+      counted(distinct.clients, "clients"),
+      rep.response_bytes ? size(rep.response_bytes) + " sent" : "",
+    ].filter(Boolean).join(" · ");
+    const pinned = { clients: state.ip, countries: state.country, paths: state.path, blocked_paths: state.path };
+    const shown = FOCUS.filter(([dim]) => !pinned[dim] && (top[dim] || []).length);
+    const single = ([dim]) => WHO.has(dim) && top[dim].length === 1;
+    morph($("focus-who"), shown.filter(single).map(([dim, , kind]) => el("span", { key: dim }, whoLink(dim, kind, top[dim][0].key))));
+    $("focus-who").hidden = !shown.some(single);
+    const total = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
+    glide($("focus-lists"), () => full($("focus-lists"),
+      shown.filter((f) => !single(f)).map(([dim, title, kind]) => topList(dim, title, kind, top[dim], narrow)),
+      mix("Decisions", rep.actions || [], total(rep.actions), (k) => k),
+      total(rep.statuses) ? mix("Responses", rep.statuses, total(rep.statuses), (k) => k) : null));
+  }
+
+  async function loadFocus() {
+    const gen = ++state.focusGen;
+    if (!filtered()) {
+      $("focus").hidden = true;
+      return;
+    }
+    const p = new URLSearchParams();
+    filterParams(p);
+    if (state.host) p.set("host", state.host);
+    try {
+      const { body } = await fetchJSON("api/events/summary?" + p);
+      if (gen === state.focusGen) renderFocus(body);
+    } catch (err) {
+      if (gen !== state.focusGen) return;
+      $("focus").hidden = false;
+      stale($("focus-lists"), "api/events/summary", err);
+    }
   }
 
   // ---- hosts -----------------------------------------------------------------
@@ -1268,10 +1374,13 @@
   function renderBypass(list) {
     const alarm = $("alarm");
     alarm.hidden = !list.length;
-    morph(alarm, list.map((b) => el("div", { key: b.host, class: "alarm__row" },
-      el("p", {}, "Not enforcing on " + hostName(b.host) + " until " + clock(b.until).slice(0, 5) + (b.by ? ", set by " + clean(b.by) : "") + (b.reason ? ": " + clean(b.reason) : "") + "."),
-      allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(b.host === "*" ? "all" : b.host)), "Enforcing again on " + hostName(b.host) + ".") }, "enforce again")
-        : el("code", {}, "tempeh ctl bypass off " + (b.host === "*" ? "all" : clean(b.host))))));
+    morph(alarm, list.map((b) => {
+      const attack = b.mode === "attack", name = b.host === "*" ? "all" : b.host;
+      return el("div", { key: b.host, class: "alarm__row" + (attack ? " alarm__row--attack" : "") },
+        el("p", {}, (attack ? "Challenging everyone on " : "Not enforcing on ") + hostName(b.host) + " until " + clock(b.until).slice(0, 5) + (b.by ? ", set by " + clean(b.by) : "") + (b.reason ? ": " + clean(b.reason) : "") + "."),
+        allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), "Back to normal on " + hostName(b.host) + ".") }, attack ? "stop challenging" : "enforce again")
+          : el("code", {}, "tempeh ctl " + (attack ? "attack" : "bypass") + " off " + clean(name)));
+    }));
   }
 
   function renderGuard() {
@@ -1279,6 +1388,27 @@
     morph(pick, [el("option", { key: ":all", value: "all" }, "all hosts"),
       ...(state.knownHosts || []).map((h) => el("option", { key: h, value: h }, clean(h)))]);
     if (state.host && !pick.dataset.touched) pick.value = state.host;
+  }
+
+  let guardMode = "";
+
+  function pickGuard(mode) {
+    guardMode = mode;
+    for (const b of document.querySelectorAll("[data-guard]")) b.setAttribute("aria-pressed", String(b.dataset.guard === mode));
+    $("guard-hint").textContent = mode ? "Whoever hasn't passed a challenge gets one. Rules that allow, verified bots and MCP clients are spared." : "Rules keep running and show what they would have done.";
+  }
+
+  function renderLogins(list) {
+    $("logins-block").hidden = !list.length;
+    if (!list.length) return;
+    $("logins-meta").textContent = "last " + list[0].window.replace("m0s", "m").replace("h0m", "h");
+    full($("logins"), el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "endpoint"), el("th", { scope: "col", class: "num" }, "tries"), el("th", { scope: "col", class: "num" }, "failed"),
+        el("th", { scope: "col", class: "num" }, "share"), el("th", { scope: "col", class: "num opt", title: "Counted up to 256" }, "accounts"))),
+      el("tbody", {}, list.map((l) => el("tr", { key: l.endpoint },
+        el("td", {}, el("span", { class: "clip" }, clean(l.endpoint))),
+        el("td", { class: "num" }, fmt(l.attempts)), el("td", { class: "num" }, fmt(l.failures)),
+        el("td", { class: "num" }, pct(l.failures, l.attempts)), el("td", { class: "num opt" }, fmt(l.accounts))))))));
   }
 
   function startBypass(choice) {
@@ -1289,7 +1419,7 @@
       ttl = Math.max(Math.round((end - Date.now()) / 60000), 1) + "m0s";
     }
     $("guard").open = false;
-    return doing(() => write("POST", "api/bypass", JSON.stringify({ host: $("guard-host").value, ttl })), "");
+    return doing(() => write("POST", "api/bypass", JSON.stringify({ host: $("guard-host").value, mode: guardMode, ttl })), "");
   }
 
   function renderBlocklist(rep) {
@@ -1373,6 +1503,9 @@
       "  (req.host_normalized == \"example.com\" || req.host_normalized.endsWith(\".example.com\"))",
       "  && !(client.country in [\"DE\", \"CH\", \"AT\"])",
       "  && !req.path_normalized.startsWith(\"/.well-known/acme-challenge/\")", "action: block"],
+    rate: ["id: limit-login", "title: At most 10 logins a minute per client", "when: req.method == \"POST\" && req.path_normalized == \"/login\"",
+      "rate:", "  limit: 10", "  window: 1m", "action: block"],
+    hosting: ["id: bonus-dach-people", "title: Visitors from Germany, Austria and Switzerland, not from rented servers", "when: client.country in [\"DE\", \"AT\", \"CH\"] && !client.hosting", "score: -20"],
     bonus: ["id: bonus-dach", "title: Visitors from Germany, Austria and Switzerland", "when: client.country in [\"DE\", \"AT\", \"CH\"]", "score: -20"],
     allow: ["id: allow-my-host", "title: This server's own address", "when: cidr(\"203.0.113.7/32\").containsIP(req.ip)", "action: allow"],
     path: ["id: block-admin-example", "title: No /admin on example.com", "when: >", "  req.host_normalized == \"example.com\"",
@@ -1432,6 +1565,7 @@
   }
 
   function renderStatus(s) {
+    $("version").textContent = /^\d/.test(s.version || "") ? "v" + s.version : clean(s.version || "");
     $("uptime").textContent = "up " + s.uptime + (s.node ? " on worker " + clean(s.node) : "");
     state.challenges = s.thresholds.challenge > 0 || (s.counters && s.counters.challenged > 0);
     const rules = Object.entries(s.rules || {}).sort();
@@ -1445,6 +1579,8 @@
       item(s.node ? "tracked clients on " + clean(s.node) : "tracked clients", fmt(s.tracked_clients)),
       item("active bans", fmt(s.bans)),
       s.events_dropped ? item("events dropped", fmt(s.events_dropped)) : null,
+      s.networks ? item("networks", clean(s.networks)) : null,
+      ...(s.feeds || []).map((f) => item("list " + clean(f.name), fmt(f.entries) + " entries" + (f.updated ? ", " + relative(f.updated) : "") + (f.error ? ", " + clean(f.error) : ""))),
       s.sigma_sync ? item("sigma rules", fmt(s.sigma_sync.rules) + (s.sigma_sync.checked ? ", checked " + relative(s.sigma_sync.checked) : "") + (s.sigma_sync.error ? ", " + clean(s.sigma_sync.error) : "")) : null);
     $("do-sync").hidden = !s.sigma_sync;
   }
@@ -1860,7 +1996,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -1872,6 +2008,7 @@
       api("api/policies"),
       allowed.enabled ? api("api/sigma") : [],
       allowed.enabled ? api("api/blocklist") : null,
+      api("api/logins"),
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -1884,6 +2021,7 @@
       renderRules();
     }
     if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
+    if (logins.status === "fulfilled") renderLogins(logins.value || []);
     if (allowed.enabled) {
       renderGuard();
       renderBlocklist(blocked.status === "fulfilled" ? blocked.value : null);
@@ -2033,6 +2171,7 @@
   });
 
   for (const b of document.querySelectorAll("[data-bypass]")) b.addEventListener("click", () => startBypass(b.dataset.bypass));
+  for (const b of document.querySelectorAll("[data-guard]")) b.addEventListener("click", () => pickGuard(b.dataset.guard));
   $("guard-host").addEventListener("change", (ev) => { ev.target.dataset.touched = "1"; });
   document.addEventListener("pointerdown", (ev) => { if (!$("guard").contains(ev.target)) $("guard").open = false; });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("guard").open = false; });

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -43,6 +44,10 @@ func (a *API) dashboardAction(h http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, http.StatusForbidden, "dashboard.actions needs dashboard.hosts")
 		case r.Header.Get(actionHeader) == "" || !sameOrigin(r):
 			writeErr(w, http.StatusForbidden, "not from a page of this dashboard")
+		case cfg.UserHeader != "" && dashboardUser(r, cfg.UserHeader) == "":
+			// The proxy names who acts; a request it didn't name came
+			// around it, or the proxy lost the header.
+			writeErr(w, http.StatusForbidden, "no user in "+cfg.UserHeader+": the proxy in front must set it")
 		default:
 			h(w, r)
 		}
@@ -56,6 +61,19 @@ func sameOrigin(r *http.Request) bool {
 	}
 	origin, err := url.Parse(r.Header.Get("Origin"))
 	return err == nil && origin.Host != "" && strings.EqualFold(origin.Host, r.Host)
+}
+
+// fromThisPage is sameOrigin for the editor's preview: its form posts into
+// a sandboxed frame, so the browser sends "Origin: null" and says where the
+// request came from only in Sec-Fetch-Site.
+func fromThisPage(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin":
+		return true
+	case "":
+		return sameOrigin(r) // a browser without fetch metadata
+	}
+	return false
 }
 
 func dashboardUser(r *http.Request, header string) string {
@@ -92,6 +110,7 @@ const maxBypass = 24 * time.Hour
 // BypassRequest is the body of POST /v1/bypass.
 type BypassRequest struct {
 	Host   string `json:"host"` // empty or "*": all hosts
+	Mode   string `json:"mode"` // empty, or "attack" to challenge everyone
 	TTL    string `json:"ttl"`
 	Reason string `json:"reason"`
 }
@@ -130,23 +149,34 @@ func (a *API) setBypass(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("ttl must be between 1m and %s", maxBypass))
 		return
 	}
+	if req.Mode != "" && req.Mode != state.ModeAttack {
+		writeErr(w, http.StatusBadRequest, "mode must be empty or attack")
+		return
+	}
 	now := time.Now()
 	by := "admin api"
 	if h := a.Config().Dashboard.UserHeader; h != "" && strings.HasPrefix(r.URL.Path, "/api/") {
 		by = dashboardUser(r, h)
 	}
-	e := state.Bypass{Host: host, Until: now.Add(ttl), Reason: req.Reason, By: by, Created: now}
-	note(r, "host", host, "ttl", req.TTL, "reason", req.Reason)
+	e := state.Bypass{Host: host, Mode: req.Mode, Until: now.Add(ttl), Reason: req.Reason, By: by, Created: now}
+	note(r, "host", host, "mode", req.Mode, "ttl", req.TTL, "reason", req.Reason)
 	if err := a.Edge.Bypass.Set(e); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if a.Edge.Notifier.Enabled(notify.Bypass) {
 		a.Edge.Notifier.Notify(notify.Event{Kind: notify.Bypass, Severity: notify.Warning,
-			Title: "protection off for " + notify.Untrusted(bypassName(host), 80),
+			Title: bypassTitle(e) + notify.Untrusted(bypassName(host), 80),
 			Lines: []string{"for " + ttl.String() + ", by " + notify.Untrusted(by, 80), "reason: " + notify.Untrusted(req.Reason, 120)}})
 	}
 	writeJSON(w, http.StatusCreated, e)
+}
+
+func bypassTitle(e state.Bypass) string {
+	if e.Mode == state.ModeAttack {
+		return "challenging everyone on "
+	}
+	return "protection off for "
 }
 
 func bypassName(host string) string {
@@ -368,6 +398,16 @@ func (a *API) removePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- logins -----------------------------------------------------------------
+
+func (a *API) logins(w http.ResponseWriter, _ *http.Request) {
+	st := a.Edge.Logins.Status(time.Now())
+	if st == nil {
+		st = []login.Status{}
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 // ---- clients ----------------------------------------------------------------

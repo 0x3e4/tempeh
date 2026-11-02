@@ -77,15 +77,19 @@ func (c *ctl) sigma(args []string) error {
 			fmt.Printf("no new Sigma rules (set %s, %d rules)\n", clean(res.Version), res.Rules)
 			return nil
 		}
-		fmt.Printf("synced Sigma rules: set %s, %d rules, %d new, %d removed\n", clean(res.Version), res.Rules, len(res.New), len(res.Removed))
+		fmt.Printf("synced Sigma rules: set %s, %d rules, %d new, %d changed, %d removed\n", clean(res.Version), res.Rules,
+			len(res.New), len(res.Updated), len(res.Removed))
 		for _, id := range res.New {
 			fmt.Println("  new:", clean(id))
+		}
+		for _, id := range res.Updated {
+			fmt.Println("  changed:", clean(id))
 		}
 		for _, id := range res.Removed {
 			fmt.Println("  removed:", clean(id))
 		}
-		if res.NewMode != "" && len(res.New) > 0 {
-			fmt.Println("new rules start in shadow mode: watch with `tempeh ctl events -rule <id>`, enforce with `tempeh ctl rule <id> -mode enforce`")
+		if res.NewMode != "" && len(res.New)+len(res.Updated) > 0 {
+			fmt.Println("new and changed rules start in shadow mode: watch with `tempeh ctl events -rule <id>`, enforce with `tempeh ctl rule <id> -mode enforce`")
 		}
 		return nil
 	case "rm":

@@ -50,7 +50,7 @@ type worker struct {
 	syncer *sigmaSyncer
 }
 
-func newWorker(t *testing.T, dir, url string) *worker {
+func newWorker(t *testing.T, dir string, srv *httptest.Server) *worker {
 	t.Helper()
 	bundled := filepath.Join(dir, "image")
 	cfgFile := filepath.Join(dir, "tempeh.yaml")
@@ -58,7 +58,7 @@ func newWorker(t *testing.T, dir, url string) *worker {
 policies: []
 sigma:
   paths: [`+bundled+`]
-  sync: {every: 1h, dir: `+filepath.Join(dir, "sigmahq")+`, url: `+url+`}
+  sync: {every: 1h, dir: `+filepath.Join(dir, "sigmahq")+`, url: `+srv.URL+`}
 state: {rule_modes_file: `+filepath.Join(dir, "modes.json")+`}
 `), 0o644)
 	cfg, err := config.Load(cfgFile)
@@ -77,7 +77,7 @@ state: {rule_modes_file: `+filepath.Join(dir, "modes.json")+`}
 	}
 	reload()
 	w.syncer = &sigmaSyncer{cfg: func() *config.Config { return cfg }, rules: w.rs.Load, modes: w.modes, reload: reload,
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)), client: http.DefaultClient}
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)), client: srv.Client()}
 	return w
 }
 
@@ -94,7 +94,7 @@ func TestSigmaSync(t *testing.T) {
 	var body atomic.Pointer[[]byte]
 	set := func(files map[string]string) { b := archive(t, files); body.Store(&b) }
 	var downloads atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downloads.Add(1)
 		w.Write(*body.Load())
 	}))
@@ -104,7 +104,7 @@ func TestSigmaSync(t *testing.T) {
 	os.MkdirAll(filepath.Join(dir, "image"), 0o755)
 	os.WriteFile(filepath.Join(dir, "image", "old.yml"), []byte(webRuleYAML("old", "In the image")), 0o644)
 	os.WriteFile(filepath.Join(dir, "image", "keep.yml"), []byte(webRuleYAML("keep", "Image copy")), 0o644)
-	a, b := newWorker(t, dir, srv.URL), newWorker(t, dir, srv.URL)
+	a, b := newWorker(t, dir, srv), newWorker(t, dir, srv)
 
 	set(map[string]string{
 		"LICENSE":                   "DRL",
@@ -115,14 +115,20 @@ func TestSigmaSync(t *testing.T) {
 	})
 	ctx := context.Background()
 	res, err := a.syncer.sync(ctx, false)
-	if err != nil || res == nil || !res.Changed || !slices.Equal(res.New, []string{"fresh"}) || res.NewMode != "shadow" {
+	if err != nil || res == nil || !res.Changed || !slices.Equal(res.New, []string{"fresh"}) || res.NewMode != "shadow" ||
+		!slices.Equal(res.Updated, []string{"keep"}) {
 		t.Fatalf("first sync: %+v, %v", res, err)
 	}
 	if m := a.rule("fresh"); m == nil || m.Mode != engine.ModeShadow {
 		t.Fatalf("new rule: %+v", m)
 	}
-	if m := a.rule("keep"); m == nil || m.Title != "SigmaHQ copy" || m.Mode != engine.ModeEnforce {
-		t.Fatalf("a synced rule replaces the image's copy: %+v", m)
+	// Its content changed, so it is as untried as a new one: one changed
+	// line can turn a rule that scored into one that matches everyone.
+	if m := a.rule("keep"); m == nil || m.Title != "SigmaHQ copy" || m.Mode != engine.ModeShadow {
+		t.Fatalf("a synced rule replaces the image's copy, in shadow: %+v", m)
+	}
+	if m := a.rule("old"); m == nil || m.Mode != engine.ModeEnforce {
+		t.Fatalf("an image rule nobody changed: %+v", m)
 	}
 	if a.rule("old") == nil {
 		t.Fatal("image rules not in SigmaHQ stay")
@@ -166,10 +172,16 @@ func TestSigmaSync(t *testing.T) {
 	if m := a.rule("keep"); m == nil || m.Title != "Image copy" {
 		t.Fatalf("removed from SigmaHQ: the image's copy runs again: %+v", m)
 	}
+	// Someone enforced "fresh" after watching it; SigmaHQ then changes it.
+	// The new content is untried: back to shadow.
+	a.modes.Set("fresh", engine.ModeEnforce)
 	set(map[string]string{"rules/web/fresh.yml": webRuleYAML("fresh", "Third")})
 	time.Sleep(1100 * time.Millisecond)
 	if _, err := a.syncer.Sync(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if m := a.modes.All()["fresh"]; m != engine.ModeShadow {
+		t.Errorf("an enforced rule that changed: %q", m)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "sigmahq", first)); !os.IsNotExist(err) {
 		t.Errorf("oldest rule set not removed: %v", err)

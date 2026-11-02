@@ -110,6 +110,8 @@ func TestWebBotAuth(t *testing.T) {
 	origin := dir.URL // https://127.0.0.1:port
 
 	s := NewSignatures([]classify.Agent{{Origin: origin, Name: "Test agent", Operator: "test", Purpose: "agent"}}, time.Hour, nil)
+	served := func(h string) bool { return h == "shop.example.com" || h == "other.example.com" }
+	s.Serves = served
 	s.client.Transport = dir.Client().Transport
 	s.Refresh(t.Context())
 
@@ -148,6 +150,44 @@ func TestWebBotAuth(t *testing.T) {
 	r.Host, r.TLS.SNI = "shop.example.com:443", "Shop.Example.com."
 	if _, ok := s.Verify(r); !ok {
 		t.Fatal("signature for the site the client connected to refused")
+	}
+	// The replay with the foreign site in the handshake as well: SNI and
+	// Host agree, but the site is not one served here.
+	r = req()
+	r.Host = "attacker.example"
+	sg.sign(r, origin, now, now+60, "n2g")
+	r.TLS.Source, r.TLS.SNI = "edge", "attacker.example"
+	if _, ok := s.Verify(r); ok {
+		t.Fatal("a signature for a site not served here was accepted")
+	}
+	// Without knowing what it serves, nothing verifies.
+	r = req()
+	sg.sign(r, origin, now, now+60, "n2h")
+	if _, ok := NewSignatures(nil, time.Hour, nil).Verify(r); ok {
+		t.Fatal("verified without Serves")
+	}
+
+	// The same replay without SNI, over tempeh's own TLS: no name to bind
+	// to is no binding, so no verification.
+	r = req()
+	r.Host = "attacker.example"
+	sg.sign(r, origin, now, now+60, "n2d")
+	r.TLS.Source = "edge"
+	if _, ok := s.Verify(r); ok {
+		t.Fatal("a signature over TLS without SNI was accepted")
+	}
+	// A client's X-Forwarded-Proto doesn't make the scheme it signed:
+	// r.Scheme already holds what a trusted proxy said.
+	plain := &engine.Request{Scheme: "http", Headers: map[string]string{"x-forwarded-proto": "https"}}
+	if v, err := componentValue(plain, "@scheme", sfItem{}); err != nil || v != "http" {
+		t.Fatalf("@scheme %q %v", v, err)
+	}
+	// Oversized signature headers cost nothing: real ones are small.
+	r = req()
+	sg.sign(r, origin, now, now+60, "n2f")
+	r.Headers["signature-agent"] += strings.Repeat(";a", 3000)
+	if _, ok := s.Verify(r); ok {
+		t.Fatal("a 6 KB Signature-Agent was parsed")
 	}
 
 	r = req()
@@ -234,6 +274,7 @@ func TestWebBotAuth(t *testing.T) {
 	other2.client.Transport = dir.Client().Transport
 	other2.Refresh(t.Context())
 	other2.Claim = s.Claim // another worker of the same cluster
+	other2.Serves = served
 	if _, ok := other2.Verify(r); ok {
 		t.Fatal("a nonce used on another worker accepted")
 	}

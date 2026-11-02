@@ -63,6 +63,10 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 			w.Header().Add("Set-Cookie", r.URL.Query().Get("set"))
 			w.Header().Set("Alt-Svc", `h3=":443"; ma=86400`)
 		}
+		if strings.HasPrefix(r.URL.Path, "/big") {
+			io.WriteString(w, strings.Repeat("x", 32<<20))
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/missing") {
 			http.NotFound(w, r)
 			return

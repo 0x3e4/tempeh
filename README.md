@@ -7,7 +7,8 @@
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Status](https://img.shields.io/badge/status-beta-orange)
+![Version](https://img.shields.io/badge/version-0.8.0-informational)
+![License](https://img.shields.io/badge/license-MIT-green)
 ![Go](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
 ![Sigma](https://img.shields.io/badge/detections-Sigma-4B32C3)
@@ -58,6 +59,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Project layout](#project-layout)
 - [Development](#development)
 - [Tech stack](#tech-stack)
+- [Releases and security](#releases-and-security)
 - [Licenses](#licenses)
 - [Support](#support)
 
@@ -145,9 +147,13 @@ does their story add up?"** Its design follows from that:
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. Reputation per swarm too, so a scraper that rotates addresses doesn't start clean, and a visitor cookie without an id that tells people who come back from scrapers who never do. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
+| **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Accounts are pseudonyms, and nobody is locked out for good. |
+| **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
+| **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
+| **Bypass and under attack** | One click, or `tempeh ctl`, for a host or all of them: stop enforcing, or challenge everyone. Both end by themselves. |
 | **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
-| **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 15 default policies included. |
+| **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 37 default policies included. |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
 | **Request bodies** | Form, multipart, JSON and XML bodies are checked while they stream, also chunked and gzip-compressed: field count, nesting, multipart part headers, denied names (`__proto__`, PHP's upload progress), XML DTDs. A violation cuts the body off before the upstream has the rest. |
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
@@ -478,9 +484,17 @@ listen:
   https: ""                           # the proxy terminates TLS
 upstream: "http://172.30.0.10:8081"   # nginx's internal listener
 trusted_proxies: ["172.30.0.10"]      # nginx may set X-Forwarded-For
+hosts: [example.com, "*.example.com"] # other names get 421
 admin:
   listen: "127.0.0.1:9000"            # tempeh ctl runs inside the container
 ```
+
+`hosts` lists the names tempeh serves. A request naming another one gets 421
+and never reaches nginx, whose default `server` would otherwise answer it.
+This matters for MCP and login endpoints: they are set up for a host, and the
+same path under a name tempeh doesn't know would reach the app without their
+checks. Endpoint paths are compared the way lenient routers compare them:
+`/MCP`, `/mcp/` and `/mcp;x=1` are all `/mcp`.
 
 ```yaml
 # compose.yml next to it
@@ -1236,6 +1250,22 @@ tempeh ctl sigma rm <rule-id>
   customary.
 - **Mode:** uploads start in shadow mode whatever their `status` says. Pass
   `-mode enforce`, or `-mode rule` to use the mode the rule's status implies.
+- **Counting:** `rate` makes a rule match only past a limit, so `when` says what
+  to count and the action what to do about too many:
+  ```yaml
+  - id: limit-login
+    when: req.method == "POST" && req.path_normalized == "/login"
+    rate: {limit: 10, window: 1m}   # by: per client, or any CEL, as req.path
+    action: block
+  ```
+  Shadow mode and rule tests work as ever. Counts are per worker, and a load
+  balancer that keeps a client on one worker makes that per client.
+- **Networks and lists:** `client.asn`, `client.as_org` and `client.hosting` come
+  from `geoip.asn_database`, and `client.feeds` names the `feeds` a client is on.
+  A list comes over `https://` (or from a `file`). One that names a range wider
+  than /8 (IPv6 /16), or shrinks below half, is refused and the last good copy
+  stays: a compromised source can't put everyone on it.
+  `client.hosting` is a short list of clouds and hosts: a hint, not a verdict.
 - **A bonus:** `score` can be negative, to make up for points elsewhere, as for
   `client.country in ["DE", "AT", "CH"]`. It lowers the score only: a rule with
   `action: block` blocks anyway.
@@ -1274,9 +1304,15 @@ tempeh ctl status        # "sigma sync: set 20261027T101500Z, 143 rules, checked
   none do, or fewer than half as many as before, the current set stays.
   Otherwise it is stored as a new set, and the file `dir/current` is
   switched over. The other workers reload when that file changes.
-- **New rules start in shadow mode.** A rule that was not loaded before gets
-  a shadow override (`tempeh ctl rule <id> -mode enforce` enforces it), and a
-  `sigma_sync` alert lists the new rules. Changed rules keep their mode.
+- **New and changed rules start in shadow mode.** A rule that was not
+  loaded before, or whose file changed, gets a shadow override (`tempeh ctl
+  rule <id> -mode enforce` enforces it). The archive is not signed, so one
+  changed line upstream could otherwise turn a rule that only scored into one
+  that blocks everyone. A `sigma_sync` alert lists new, changed and removed
+  rules. The first sync after a new image also counts rules that changed
+  since the image was built.
+- **Bounded.** `url` must be `https://`, and an archive that unpacks to more
+  than 1 GiB, or keeps more than 5000 rules or 64 MiB, is refused.
 - **Precedence.** A synced rule replaces the image's copy of the same id.
   Uploaded rules (`ctl sigma add`) win over both. A rule SigmaHQ removed
   falls back to the image's copy, if there is one.
@@ -1412,8 +1448,11 @@ operator documents, and sets `client.bot_verified` and `client.verified_by`:
   once in the cluster with `cluster.redis`. The covered host must be the
   name the client asked for in the TLS handshake, so a signature the agent
   made for another site can't be replayed here with that site in `Host`.
-  Behind a proxy that terminates TLS itself, tempeh sees no such name: let
-  that proxy pass on only your own host names (no catch-all `server`).
+  Over tempeh's own TLS a request without that name is not verified. The
+  host must also be one tempeh serves: listed in `hosts`, or, without it, named
+  by a certificate tempeh serves. **Behind a proxy that terminates TLS, set
+  `hosts`**, or no signature verifies: tempeh can't tell your sites from the
+  one a captured signature was made for.
 
 `client.verifiable` says the claim could have been checked. A verifiable claim
 that fails is someone borrowing the name. `client.operator` names the company,
@@ -2351,10 +2390,21 @@ extra container:
   <img src="./docs/dashboard-top.png" alt="Top lists in the dashboard: blocked clients and paths, matched rules, countries, hosts, busiest clients and paths, AI bots and agents, clients by category and responses" width="100%" />
 </p>
 
-Clicking a client, a rule or a country filters the decisions, on the top lists
-as well as in a decision's trace. The search field finds decisions by client,
-host, path, user agent, reason or rule, across everything in memory and not
-just the page shown. The page refreshes every 15 seconds, in place: lines and
+Clicking a client, a rule, a country, a network or a path filters the decisions,
+on the top lists as well as in a decision's trace. The search field finds
+decisions by client, network, host, path, user agent, reason or rule, across
+everything in memory and not just the page shown.
+
+Any filter opens *This filter* below the list: what those decisions add up to,
+whichever tab the list is on. It shows a client's or a network's busiest and
+blocked paths, its rules, hosts, user agents and responses, or who hits a path.
+A click there narrows the filter, to this client on that path. When it comes
+down to one country or network, that stands above the lists, and a click there
+widens the filter, from a client to its whole network. It covers what is in
+memory, `events.ring` decisions (10 000) over all clients, and says how far back
+that reaches. Counting over a longer time is what the top lists are for.
+
+The page refreshes every 15 seconds, in place: lines and
 figures move to the new values, and new decisions slide in. While the pointer
 is on the list they wait behind a button, so a row does not move under it. A
 page further back stays where it is while new decisions arrive.
@@ -2404,6 +2454,59 @@ one point per day, or per week past 180 days.
   on other hosts read them, a worker that lost its files gets them back, and
   one that can't reach Redis goes on and catches up.
 
+#### Logins
+
+Credential stuffing looks harmless one request at a time: valid forms, different
+addresses, a password that is merely wrong. tempeh watches the login itself:
+
+```yaml
+login:
+  window: 10m
+  endpoints:
+    - path: /api/auth/login
+      host: id.example.com
+      account: email              # the field: "user.email" when nested
+      failure_status: [401, 403]
+      concurrency: 20             # logins at the upstream at once
+```
+
+Rules see the counts as `login.*` before the upstream hashes a password, this
+attempt included:
+
+| Variable | What it counts over the window |
+|---|---|
+| `login.attempt`, `login.endpoint` | this is a login, and where |
+| `login.account_missing` | the endpoint names an account field and this request has none |
+| `login.account_ambiguous` | it names the account twice, or only in the query beside a body: shaped to hide which one the app takes |
+| `login.client_attempts`, `_failures`, `_accounts` | this client's tries, failures and distinct accounts |
+| `login.account_failures`, `_clients` | this account's failures and distinct clients |
+| `login.swarm_failures`, `_accounts` | the same for clients that look alike, however many addresses they rotate through |
+| `login.global_attempts`, `_failures`, `_failure_percent` | everything at this endpoint |
+
+`policies/default.yaml` has rules for these, in shadow. No signal is proof by
+itself, and offices and mobile networks share addresses, so they add up or ask
+for a challenge. Watch them, then enforce them under *Rules*.
+
+- **Accounts are pseudonyms:** an HMAC with `login.key` next to
+  `state.bans_file`. The name is not kept, in memory or in the event log, and
+  the password is never looked at.
+- **Nobody is locked out for good:** counts fade with the window.
+- **`concurrency`** bounds the logins at the upstream, because each costs a
+  password hash. Those over it get 429, so a flood can't take the server down.
+- **Several workers** count each other's logins from the event logs.
+- **The account is read as leniently as apps read it,** or a client could hide
+  it from tempeh and still log in: from form, multipart and JSON bodies up to
+  `limits.buffer_body`, gzip and deflate included, and from the query. Form
+  pairs split at `&` and `;`, field names match without case, and a field
+  given twice counts as each of its values, so a decoy beside the real name
+  doesn't hide it (`login.account_ambiguous`, rule `login-ambiguous-account`). A login where none of that finds the
+  account sets `login.account_missing` (rule `login-no-account`, in shadow).
+- **Paths match like lenient routers:** `/Login`, `/login/` and
+  `/login;jsessionid=1` are `/login`. Set [`hosts`](#behind-your-reverse-proxy)
+  too, so the same path under another name can't reach the app unseen.
+- `failure_status` needs an app that answers a failed login with its own status:
+  one that answers 200 either way counts attempts and accounts, but no failures.
+
 #### Changing things from the dashboard
 
 The page only reads unless you turn this on, and it has no login of its own.
@@ -2416,6 +2519,9 @@ dashboard:
   actions: true
   user_header: X-authentik-username  # who it was, in the audit log
 ```
+
+With `user_header` set, an action without that header is refused: the proxy
+in front must set it on every request, and replace whatever a client sent.
 
 The page then offers a bypass, bans and unbans, of a client or a swarm,
 unblocking from the kernel list, a mode per rule, adding rules, reloading them
@@ -2432,8 +2538,15 @@ it is what breaks a site.
 - Rules keep running, and each decision shows what they would have done, like
   a rule in shadow mode. Bans don't apply, and nobody earns a penalty.
 - The concurrency cap per client stays, because it protects tempeh.
-- The page says it is on for as long as it is. Add `bypass` to `notify.events`
-  for an alert.
+- The page says it is on for as long as it is, and `notify` sends an alert
+  when it starts and ends (`bypass` in `notify.events`, on by default).
+  Challenging everyone counts as `bypass` too.
+
+**Under attack.** `tempeh ctl attack all -for 1h`, or *challenge everyone* in
+the same menu: the opposite of a bypass. Whoever hasn't passed a challenge gets
+one, for at most 24 hours. Rules that `allow`, verified bots and MCP clients are
+spared, and a closer entry wins, so one host can be under attack during a
+bypass for all.
 
 **A client that was misjudged.** In a decision's trace, or with `tempeh ctl`:
 
@@ -2614,7 +2727,8 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
-| `GET /v1/events?action=&ip=&rule=&country=&host=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches client, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches client, network, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events/summary` | read | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
@@ -2726,7 +2840,10 @@ Environment variables override the file where secrets or per-deployment values b
   IPv6 allocation (a /48) can still rotate through many /64s; per-fingerprint
   counters are on the [roadmap](#where-its-going).
 - **Fail-open.** With `fail_open: true` (the default), an internal error lets
-  the request through rather than taking your site down.
+  the request through rather than taking your site down, and a rule that
+  errors (a request too large for its cost limit, a header it reads left out)
+  is skipped. With `false`, such a rule counts as matched if it is enforced
+  and blocks, tarpits or challenges, so a client can't make it fail on purpose.
 - **Slow clients.** Request bodies up to `limits.buffer_body` (64 KiB) are
   received completely before anything goes upstream; of larger ones that
   much is read first. Every request must
@@ -2849,7 +2966,22 @@ is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
 
 ---
 
+## Releases and security
+
+Tempeh follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and
+[CHANGELOG.md](CHANGELOG.md) lists what each release changed. To see what you
+run, look in the dashboard's header, or use `tempeh version`, `tempeh ctl
+status` or `GET /v1/status`.
+
+To report a vulnerability, follow [SECURITY.md](SECURITY.md) and please don't
+open a public issue.
+
+---
+
 ## Licenses
+
+Tempeh is under the [MIT License](LICENSE). What it uses or ships from others
+keeps its own license:
 
 - **JA4:** the TLS client fingerprint is from
   [FoxIO](https://github.com/FoxIO-LLC/ja4) (BSD 3-Clause). The other JA4+

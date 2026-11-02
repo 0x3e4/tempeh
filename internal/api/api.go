@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,6 +22,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -27,8 +30,29 @@ import (
 	"github.com/0x3e4/tempeh/internal/swarm"
 )
 
+// refused records a request the admin API turned away for its token: on
+// the audit stream, at most once a minute with how many there were.
+func (a *API) refused(r *http.Request, hadToken bool) {
+	n := a.refusals.Add(1)
+	now := time.Now().Unix()
+	last := a.refusedAt.Load()
+	if now-last < 60 || !a.refusedAt.CompareAndSwap(last, now) {
+		return
+	}
+	a.refusals.Store(0)
+	log := a.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Warn("admin api: refused", logship.StreamKey, logship.StreamAudit, "action", r.Method+" "+r.URL.Path,
+		"status", http.StatusUnauthorized, "remote", r.RemoteAddr, "had_token", hadToken, "refused_since_last", n)
+}
+
 // API serves the admin endpoints.
 type API struct {
+	refusals  atomic.Int64 // requests refused for their token, since the last log line
+	refusedAt atomic.Int64 // unix seconds of that line
+	Version   string       // of this binary
 	Edge      *edge.Server
 	Token     string // full access
 	ReadToken string // GET endpoints only (dashboards); optional
@@ -68,6 +92,7 @@ func (a *API) Handler() http.Handler {
 		return func(w http.ResponseWriter, r *http.Request) {
 			got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if !tokenMatches(got, a.Token) && !(readOnly && tokenMatches(got, a.ReadToken)) {
+				a.refused(r, got != "")
 				writeErr(w, http.StatusUnauthorized, "missing or invalid token")
 				return
 			}
@@ -96,6 +121,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/bans", write(a.addBan))
 	mux.HandleFunc("DELETE /v1/bans/{id}", write(a.removeBan))
 	mux.HandleFunc("GET /v1/events", read(a.listEvents))
+	mux.HandleFunc("GET /v1/events/summary", read(a.eventSummary))
 	mux.HandleFunc("GET /v1/events/{id}", read(a.getEvent))
 	mux.HandleFunc("GET /v1/clients/{ip}", read(a.client))
 	mux.HandleFunc("POST /v1/clients/{ip}/forgive", write(a.forgiveClient))
@@ -107,6 +133,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/bypass", read(a.listBypass))
 	mux.HandleFunc("POST /v1/bypass", write(a.setBypass))
 	mux.HandleFunc("DELETE /v1/bypass/{host}", write(a.removeBypass))
+	mux.HandleFunc("GET /v1/logins", read(a.logins))
 	mux.HandleFunc("GET /v1/policies", read(a.listPolicies))
 	mux.HandleFunc("POST /v1/policies", write(a.addPolicy))
 	mux.HandleFunc("DELETE /v1/policies/{id}", write(a.removePolicy))
@@ -169,6 +196,7 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 
 // Status is the response of GET /v1/status.
 type Status struct {
+	Version   string            `json:"version"`
 	Uptime    string            `json:"uptime"`
 	Rules     map[string]int    `json:"rules"`
 	Counters  map[string]uint64 `json:"counters"`
@@ -183,6 +211,9 @@ type Status struct {
 	Nodes []events.Node `json:"nodes,omitempty"`
 	// SigmaSync is set with sigma.sync.dir.
 	SigmaSync *SigmaSync `json:"sigma_sync,omitempty"`
+	// Feeds are the address lists, with geoip.asn_database's state in Networks.
+	Feeds    []feed.Status `json:"feeds,omitempty"`
+	Networks string        `json:"networks,omitempty"`
 }
 
 func (a *API) counters() map[string]uint64 {
@@ -210,6 +241,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		rules[m.Source+"/"+string(m.Mode)]++
 	}
 	st := Status{
+		Version:   a.Version,
 		Uptime:    time.Since(a.Started).Round(time.Second).String(),
 		Rules:     rules,
 		Counters:  a.counters(),
@@ -223,6 +255,10 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	}
 	if a.SigmaSync != nil {
 		st.SigmaSync = a.SigmaSync.Status()
+	}
+	st.Feeds = a.Edge.Feeds.Status()
+	if a.Edge.Networks.Loaded() {
+		st.Networks = a.Edge.Networks.Info()
 	}
 	writeJSON(w, http.StatusOK, st)
 }
@@ -339,8 +375,7 @@ func (a *API) removeBan(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// listEvents supports ?limit=, ?action= (allow|challenge|tarpit|block|shadow), ?ip=,
-// ?rule=, ?country=, ?host= and ?q= (text search), and pages with
+// listEvents supports the filters of eventFilter and ?limit=, and pages with
 // ?before=<request id>. X-Total-Count and X-Offset report the matching
 // events in memory and the page's position.
 func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
@@ -349,13 +384,38 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 1000 {
 		limit = 50
 	}
+	filter, err := eventFilter(q)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	evs, offset, total := a.Edge.Events.Page(limit, q.Get("before"), filter)
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
+	w.Header().Set("X-Offset", strconv.Itoa(offset))
+	if evs == nil {
+		evs = []events.Event{}
+	}
+	writeJSON(w, http.StatusOK, evs)
+}
+
+// eventFilter reads ?action= (allow|challenge|tarpit|block|shadow), ?ip=,
+// ?rule=, ?country=, ?asn= (24940 or AS24940), ?host=, ?path= (as the top-N
+// tables list it) and ?q= (text search).
+func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 	action, ip, rule, country := q.Get("action"), q.Get("ip"), q.Get("rule"), strings.ToUpper(q.Get("country"))
-	host := stats.Host(q.Get("host"))
+	host, path := stats.Host(q.Get("host")), q.Get("path")
 	search := strings.ToLower(q.Get("q"))
 	if len(search) > 200 {
 		search = search[:200]
 	}
-	filter := func(e *events.Event) bool {
+	var asn uint64
+	if s := q.Get("asn"); s != "" {
+		var err error
+		if asn, err = strconv.ParseUint(strings.TrimPrefix(strings.ToUpper(s), "AS"), 10, 32); err != nil || asn == 0 {
+			return nil, errors.New("invalid asn")
+		}
+	}
+	return func(e *events.Event) bool {
 		switch {
 		case action == "shadow":
 			if e.Decision.ShadowAction == e.Decision.Action {
@@ -373,30 +433,29 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 		if country != "" && e.Request.Client.Country != country {
 			return false
 		}
+		if asn != 0 && uint64(e.Request.Client.ASN) != asn {
+			return false
+		}
 		if host != "" && stats.Host(e.Request.Host) != host {
+			return false
+		}
+		if path != "" && stats.PathKey(e.Request.Path) != path {
 			return false
 		}
 		if search != "" && !contains(e, search) {
 			return false
 		}
 		return true
-	}
-	evs, offset, total := a.Edge.Events.Page(limit, q.Get("before"), filter)
-	w.Header().Set("X-Total-Count", strconv.Itoa(total))
-	w.Header().Set("X-Offset", strconv.Itoa(offset))
-	if evs == nil {
-		evs = []events.Event{}
-	}
-	writeJSON(w, http.StatusOK, evs)
+	}, nil
 }
 
 // contains reports whether the lowercase text occurs in what a person
-// would search a decision for: client, host, path and query, user agent,
-// bot or agent and its operator, swarm id, route, MCP endpoint, tools and methods, reason,
-// and the ids and titles of matched rules.
+// would search a decision for: client and its network, host, path and query,
+// user agent, bot or agent and its operator, swarm id, route, MCP endpoint,
+// tools and methods, reason, and the ids and titles of matched rules.
 func contains(e *events.Event, text string) bool {
 	r := &e.Request
-	for _, s := range []string{r.ClientIP, r.Host, r.Path, r.Query, r.Headers["user-agent"], e.Decision.Reason, r.Client.Country,
+	for _, s := range []string{r.ClientIP, edge.NetworkName(&r.Client), r.Host, r.Path, r.Query, r.Headers["user-agent"], e.Decision.Reason, r.Client.Country,
 		r.Client.Bot, r.Client.Operator, r.Client.SignatureAgent, r.Swarm.ID, r.Route, r.MCP.Endpoint, strings.Join(r.MCP.Tools, " "),
 		strings.Join(r.MCP.Methods, " ")} {
 		if strings.Contains(strings.ToLower(s), text) {

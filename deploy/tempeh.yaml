@@ -66,6 +66,31 @@ dashboard:
   # user_header: X-authentik-username
   hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding)
 
+# Address lists for rules: client.feeds names the ones a client is on. They
+# only mean something once a rule says so: '"tor" in client.feeds'. Read at
+# startup; the last good copy stays if a download fails, or if a list names
+# a range wider than /8 (IPv6 /16) or shrinks below half. url: https:// only.
+feeds:
+  every: 6h
+  # dir: /data/feeds       # default: feeds next to state.bans_file
+  lists: []
+  # - {name: spamhaus-drop, url: "https://www.spamhaus.org/drop/drop_v4.json"}
+  # - {name: tor, url: "https://check.torproject.org/torbulkexitlist"}
+  # - {name: mine, file: /data/my-list.txt}
+
+# Login endpoints: rules see what happens there as login.*, before the upstream
+# hashes a password. policies/default.yaml has rules for it, in shadow. Read
+# at startup.
+login:
+  window: 10m
+  endpoints: []
+  # - path: /api/auth/login
+  #   host: id.example.com        # optional; *.example.com for the subdomains
+  #   method: POST
+  #   account: email              # the field with the account: "user.email" when nested
+  #   failure_status: [401, 403]
+  #   concurrency: 20             # logins at the upstream at once; those over it get 429
+
 # Several workers sharing /data, for updates without downtime (compose.yml
 # runs two). Give each its own name; they share bans, rule modes and
 # uploaded Sigma rules, and each reads the others' event logs, so any
@@ -88,6 +113,12 @@ cluster:
 # Peers allowed to set X-Forwarded-For (and ja4_header). Leave empty when
 # tempeh is the first hop, otherwise clients could spoof their address.
 trusted_proxies: []       # or TEMPEH_TRUSTED_PROXIES, comma-separated
+
+# The names tempeh serves ("shop.example.com", "*.example.com"). A request
+# for another gets 421 instead of reaching the upstream's default site,
+# where the checks of MCP and login endpoints set up for a host don't apply.
+# Empty: any name. Set it once those endpoints exist.
+hosts: []
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
 # client.country (ISO 3166-1 alpha-2) for policies, events, stats and the
@@ -97,6 +128,9 @@ trusted_proxies: []       # or TEMPEH_TRUSTED_PROXIES, comma-separated
 geoip:
   header: ""              # e.g. CF-IPCountry behind Cloudflare
   database: ""            # e.g. /data/dbip-country-lite.mmdb
+  # The client's network: client.asn, client.as_org, client.hosting. `tempeh geoip
+  # sync` fetches it too.
+  # asn_database: /data/dbip-asn-lite.mmdb
 
 # Verify what bots and AI agents claim to be: with the address lists their
 # operators publish, forward-confirmed reverse DNS (search engines), and Web
@@ -135,7 +169,7 @@ sigma:
   sync:
     every: 6h                      # 0: only on `tempeh ctl sigma sync`
     dir: /data/sigmahq             # unset: only the image's rules
-    new_rules: shadow              # shadow | rule (mode from the rule's status)
+    new_rules: shadow              # new and changed rules: shadow | rule (mode from the rule's status)
   categories: [webserver]          # add "proxy" for the SigmaHQ proxy rules
   enforce_statuses: [stable, test] # other statuses (experimental) run in shadow mode
   level_scores:
@@ -343,7 +377,7 @@ notify:
   key: ""                    # use a saved apprise-api configuration (POST /notify/<key>)
   tag: ""                    # with a key: only destinations with this tag
   urls: []                   # stateless alternative: Apprise URLs, or TEMPEH_APPRISE_URLS
-  events: [escalation, attack, reload_error, sigma_sync]   # also: ban
+  events: [escalation, attack, bypass, reload_error, sigma_sync]   # also: ban
   batch: 30s                 # one message per window, however many events
   attack_blocks_per_min: 300 # "attack started" above this; "ended" after 5 quiet minutes
 
@@ -394,4 +428,4 @@ logging:
   # Common options: queue (10000 records), timeout (10s), batch_size (500) and
   # batch_wait (1s) for HTTP, tls: {ca, cert, key, server_name} for tls:// and https://.
 
-fail_open: true
+fail_open: true            # false: a rule that errors counts as matched (if enforced and deciding)

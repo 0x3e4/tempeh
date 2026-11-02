@@ -64,7 +64,7 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 	in := body.NewInspector(r.Header, r.ContentLength, lim)
 	rc.body, rc.enforceBody = in, lim.Mode == body.Enforce && !rc.bypassed
 	max := s.cfg.Limits.BufferBody
-	if rc.mcp != nil {
+	if rc.mcp != nil && rc.req.MCP.Kind == "message" {
 		max = int64(rc.mcp.MaxBody) // a message is read whole, so every method in it is checked
 	}
 	var data []byte

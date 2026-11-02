@@ -29,6 +29,7 @@ func (c actionClient) do(method, path, body string, edit func(*http.Request)) (i
 	req.Header.Set("Origin", "https://"+dashHost)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set(actionHeader, "1")
+	req.Header.Set("X-authentik-username", "bob") // the proxy names who acts
 	if edit != nil {
 		edit(req)
 	}
@@ -69,6 +70,7 @@ func TestDashboardActionGuards(t *testing.T) {
 		"no origin":          func(r *http.Request) { r.Header.Del("Origin"); r.Header.Del("Sec-Fetch-Site") },
 		"an empty origin":    func(r *http.Request) { r.Header.Set("Origin", "null") },
 		"without the header": func(r *http.Request) { r.Header.Del(actionHeader) },
+		"without a user":     func(r *http.Request) { r.Header.Del("X-authentik-username") },
 	} {
 		if code, body := c.do("POST", "/api/bans", ban, edit); code != 403 || banned() != 0 {
 			t.Errorf("%s: %d %s, %d bans", name, code, body, banned())

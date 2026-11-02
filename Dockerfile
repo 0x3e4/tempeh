@@ -6,8 +6,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/tempeh ./cmd/tempeh
+# Without it the image is the version named in cmd/tempeh/main.go.
+ARG VERSION
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w ${VERSION:+-X main.version=${VERSION}}" -o /out/tempeh ./cmd/tempeh
 
 # Bundle the SigmaHQ webserver/proxy rules. Set SIGMA_SYNC=false for an
 # offline build; the local example rules are always included.

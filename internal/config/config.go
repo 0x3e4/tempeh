@@ -25,6 +25,8 @@ import (
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/feed"
+	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
@@ -147,13 +149,40 @@ type Config struct {
 	TrustedProxies []string `yaml:"trusted_proxies"`
 	JA4Header      string   `yaml:"ja4_header"`
 
+	// Hosts are the names tempeh serves ("shop.example.com",
+	// "*.example.com"). A request naming another gets 421: otherwise an
+	// unknown Host reaches the upstream's default site past the checks of
+	// endpoints configured for a host. Empty: any name.
+	Hosts []string `yaml:"hosts"`
+	hosts []string // normalized
+
 	// GeoIP sets client.country. Header (e.g. CF-IPCountry) is read only
 	// from trusted proxies; Database, a MaxMind-format country file, is
 	// used when the header is absent. Both are read at startup.
 	GeoIP struct {
 		Header   string `yaml:"header"`
 		Database string `yaml:"database"`
+		// ASNDatabase finds each client's network: client.asn, client.as_org
+		// and client.hosting.
+		ASNDatabase string `yaml:"asn_database"`
 	} `yaml:"geoip"`
+
+	// Login watches login endpoints for credential stuffing. Rules see the
+	// counts as login.*. Read at startup.
+	Login struct {
+		Window    time.Duration    `yaml:"window"`
+		Endpoints []login.Endpoint `yaml:"endpoints"`
+	} `yaml:"login"`
+
+	// Feeds are address lists for rules to ask about: client.feeds names
+	// the ones a client is on. Read at startup.
+	Feeds struct {
+		Every time.Duration `yaml:"every"`
+		// Dir keeps the last good copies. Default: feeds next to
+		// state.bans_file.
+		Dir   string        `yaml:"dir"`
+		Lists []feed.Source `yaml:"lists"`
+	} `yaml:"feeds"`
 
 	// VerifyCrawlers checks what bots claim to be: with the address lists
 	// their operators publish, reverse DNS, and Web Bot Auth signatures
@@ -197,7 +226,8 @@ type Config struct {
 			Dir   string        `yaml:"dir"`
 			URL   string        `yaml:"url"`
 			// NewRules: "shadow" (default) starts rules that were not
-			// loaded before in shadow mode, "rule" uses their status.
+			// loaded before, and rules whose file changed, in shadow mode;
+			// "rule" uses their status.
 			NewRules string `yaml:"new_rules"`
 		} `yaml:"sync"`
 		sigma.Options `yaml:",inline"`
@@ -385,6 +415,9 @@ type Config struct {
 
 	// FailOpen lets requests through if evaluation itself fails (a bug or
 	// panic). Blocking everything on an internal error is usually worse.
+	// With false, a rule that errors counts as matched if it is enforced
+	// and blocks, tarpits or challenges, so a client can't make a rule
+	// fail to get past it.
 	FailOpen bool `yaml:"fail_open"`
 
 	trusted       []netip.Prefix
@@ -396,6 +429,24 @@ type BotAgent struct {
 	Name     string `yaml:"name"`
 	Operator string `yaml:"operator"`
 	Purpose  string `yaml:"purpose"` // agent, user, search or training (AI clients); "" otherwise
+}
+
+// Serves reports whether tempeh serves host, normalized as
+// engine.NormalizeHost makes it: hosts lists it, or hosts is empty.
+func (c *Config) Serves(host string) bool {
+	if len(c.hosts) == 0 {
+		return true
+	}
+	for _, h := range c.hosts {
+		if rest, ok := strings.CutPrefix(h, "*."); ok {
+			if strings.HasSuffix(host, "."+rest) {
+				return true
+			}
+		} else if h == host {
+			return true
+		}
+	}
+	return false
 }
 
 // Agents returns the configured signature agents.
@@ -414,6 +465,8 @@ func Default() *Config {
 	c.TLS.Reload = time.Minute
 	c.Upstream = "http://127.0.0.1:80"
 	c.UpstreamTLSVerify = TLSVerifyFull
+	c.Feeds.Every = 6 * time.Hour
+	c.Login.Window = 10 * time.Minute
 	c.Admin.Listen = "127.0.0.1:9000"
 	c.Policies = []string{"policies"}
 	c.Sigma.Options = sigma.DefaultOptions()
@@ -444,7 +497,7 @@ func Default() *Config {
 	c.Kernel.MaxEntries = 100_000
 	c.Kernel.IncludeBans = true
 	c.Kernel.NeverEscalate = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"}
-	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.ReloadError, notify.SigmaSync}
+	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.Bypass, notify.ReloadError, notify.SigmaSync}
 	c.Notify.Batch = 30 * time.Second
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
@@ -564,6 +617,27 @@ func Load(path string) (*Config, error) {
 	if err := c.checkUpstreams(); err != nil {
 		return nil, err
 	}
+	if len(c.Login.Endpoints) > 0 && c.Login.Window < time.Minute {
+		return nil, errors.New("login.window must be at least 1m")
+	}
+	for i := range c.Login.Endpoints {
+		if err := c.Login.Endpoints[i].Check(); err != nil {
+			return nil, err
+		}
+	}
+	names := map[string]bool{}
+	for _, s := range c.Feeds.Lists {
+		if err := s.Check(); err != nil {
+			return nil, err
+		}
+		if names[s.Name] {
+			return nil, fmt.Errorf("feeds: %s is listed twice", s.Name)
+		}
+		names[s.Name] = true
+	}
+	if len(c.Feeds.Lists) > 0 && c.Feeds.Every < time.Minute {
+		return nil, errors.New("feeds.every must be at least 1m")
+	}
 	if c.Dashboard.Actions && len(c.Dashboard.Hosts) == 0 {
 		return nil, errors.New("dashboard.actions needs dashboard.hosts: the name the authenticating proxy forwards")
 	}
@@ -610,9 +684,9 @@ func Load(path string) (*Config, error) {
 	}
 	for _, e := range c.Notify.Events {
 		switch e {
-		case notify.Escalation, notify.AttackStart, notify.Ban, notify.ReloadError, notify.SigmaSync:
+		case notify.Escalation, notify.AttackStart, notify.Bypass, notify.Ban, notify.ReloadError, notify.SigmaSync:
 		default:
-			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, ban, reload_error, sigma_sync)", e)
+			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, bypass, ban, reload_error, sigma_sync)", e)
 		}
 	}
 	if _, err := logship.ParseLevel(c.Logging.Level); err != nil {
@@ -623,6 +697,17 @@ func Load(path string) (*Config, error) {
 	}
 	if err := logship.Prepare(c.Logging.Outputs); err != nil {
 		return nil, err
+	}
+	for _, h := range c.Hosts {
+		name, wild := strings.CutPrefix(strings.TrimSpace(h), "*.")
+		n := engine.NormalizeHost(name)
+		if n == "" {
+			return nil, fmt.Errorf("hosts: %q is not a host name, an address or *.domain", h)
+		}
+		if wild {
+			n = "*." + n
+		}
+		c.hosts = append(c.hosts, n)
 	}
 	var err error
 	if c.trusted, err = parsePrefixes("trusted_proxies", c.TrustedProxies); err != nil {
@@ -669,6 +754,9 @@ func Load(path string) (*Config, error) {
 	}
 	if s := c.Sigma.Sync; s.Every != 0 && (s.Every < 10*time.Minute || s.Dir == "") {
 		return nil, errors.New("sigma.sync.every must be at least 10m, with sigma.sync.dir set")
+	}
+	if u := c.Sigma.Sync.URL; !strings.HasPrefix(u, "https://") {
+		return nil, fmt.Errorf("sigma.sync.url must be https://, got %q", u)
 	}
 	if n := c.Sigma.Sync.NewRules; n != "shadow" && n != "rule" {
 		return nil, fmt.Errorf("sigma.sync.new_rules must be shadow or rule, got %q", n)
@@ -850,7 +938,9 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 			r.Meta().Mode = m
 		}
 	}
-	return engine.NewRuleSet(rules, c.Thresholds), d
+	rs := engine.NewRuleSet(rules, c.Thresholds)
+	rs.FailClosed = !c.FailOpen
+	return rs, d
 }
 
 // CustomPolicies is the directory of the CEL rules added at runtime.

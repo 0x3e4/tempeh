@@ -18,8 +18,9 @@ type SigmaSync struct {
 	// Set by a sync.
 	Changed bool     `json:"changed,omitempty"`
 	New     []string `json:"new,omitempty"`      // ids of rules that were not loaded before
+	Updated []string `json:"updated,omitempty"`  // ids of rules whose file changed
 	Removed []string `json:"removed,omitempty"`  // ids no longer in SigmaHQ
-	NewMode string   `json:"new_mode,omitempty"` // "shadow": the new rules start in shadow mode
+	NewMode string   `json:"new_mode,omitempty"` // "shadow": new and updated rules start in shadow mode
 }
 
 // SigmaSyncer keeps the SigmaHQ rules current (sigma.sync).

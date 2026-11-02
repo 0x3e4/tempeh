@@ -73,6 +73,6 @@ func (s *Server) expectedSize(req *engine.Request) int64 {
 // count: the visitor who solves it comes back and is forwarded after all.
 func (s *Server) keptFromUpstream(r *http.Request, rc *reqCtx, auth bool) bool {
 	d := &rc.decision
-	return rc.upstreamStart.IsZero() && r.URL.Path != ChallengePath &&
+	return rc.upstreamStart.IsZero() && r.URL.Path != ChallengePath && !rc.loginFull &&
 		(d.Action == engine.ActionBlock || d.Action == engine.ActionTarpit && !auth)
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,46 @@ func TestRecordBoundsFields(t *testing.T) {
 	}
 }
 
+// Thousands of empty headers, or an MCP message naming a huge tool, cost
+// the ring next to nothing per event either.
+func TestRecordBoundsCounts(t *testing.T) {
+	l, _ := Open(Options{Ring: 10})
+	h := map[string]string{"host": "shop.example.com", "user-agent": "Mozilla/5.0"}
+	for i := range 10_000 {
+		h["x-"+strings.Repeat("n", 300)+strconv.Itoa(i)] = ""
+	}
+	big := strings.Repeat("A", 250_000)
+	ev := Event{Request: engine.Request{ID: "1", Headers: h, Route: big}}
+	ev.Request.MCP.Tools = []string{big}
+	ev.Request.MCP.Resources = make([]string, 5_000)
+	ev.Request.MCP.Resources[0] = "file:///x?token=hunter2"
+	ev.Request.Body.Fields = []string{big}
+	l.Record(ev)
+	got, _ := l.Get("1")
+	r := got.Request
+	if len(r.Headers) > maxHeaders+3 || r.Headers[omittedHeader] == "" {
+		t.Fatalf("%d headers kept, omitted %q", len(r.Headers), r.Headers[omittedHeader])
+	}
+	if r.Headers["host"] != "shop.example.com" || r.Headers["user-agent"] != "Mozilla/5.0" {
+		t.Fatalf("host or user agent lost: %q %q", r.Headers["host"], r.Headers["user-agent"])
+	}
+	for k := range r.Headers {
+		if len(k) > maxShortBytes+20 {
+			t.Fatalf("a header name of %d bytes", len(k))
+		}
+	}
+	if len(r.MCP.Resources) != maxListItems || strings.Contains(r.MCP.Resources[0], "hunter2") {
+		t.Fatalf("%d resources, first %q", len(r.MCP.Resources), r.MCP.Resources[0])
+	}
+	b, _ := json.Marshal(got)
+	if len(b) > 40_000 {
+		t.Fatalf("stored event is %d bytes", len(b))
+	}
+	if len(ev.Request.MCP.Tools[0]) != len(big) {
+		t.Fatal("the caller's request was changed")
+	}
+}
+
 // The tap (log shipping) must only ever see redacted events.
 func TestTapSeesRedactedEvent(t *testing.T) {
 	l, err := Open(Options{Ring: 10, Redact: []string{"authorization"}})
@@ -133,5 +174,19 @@ func TestRestore(t *testing.T) {
 
 	if n, err := (&Log{}).Restore(now, nil); n != 0 || err != nil {
 		t.Errorf("no file: %d %v", n, err)
+	}
+}
+
+// A rule's error can quote the whole request it failed on.
+func TestRecordBoundsErrors(t *testing.T) {
+	l, _ := Open(Options{Ring: 10})
+	ev := Event{Request: engine.Request{ID: "1"}}
+	for range 100 {
+		ev.Decision.Errors = append(ev.Decision.Errors, "x: "+strings.Repeat("A", 60_000))
+	}
+	l.Record(ev)
+	got, _ := l.Get("1")
+	if b, _ := json.Marshal(got); len(got.Decision.Errors) > maxListItems || len(b) > 20_000 {
+		t.Fatalf("%d errors, %d bytes", len(got.Decision.Errors), len(b))
 	}
 }

@@ -95,6 +95,23 @@ func TestVariants(t *testing.T) {
 	}
 }
 
+func TestEndpointPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/mcp": "/mcp", "/MCP": "/mcp", "/mcp/": "/mcp", "/mcp;x=1": "/mcp", "/a;b/C;d/": "/a/c",
+		"//MCP/./": "/mcp", "/%4dcp": "/mcp", "/": "/", ";x": "/", "": "/",
+		// Tomcat drops the parameter, then resolves the "..".
+		"/x/..;/mcp": "/mcp", "/x/..;a=b/mcp/sse": "/mcp/sse",
+		// IIS: a backslash is a slash. Unicode case: ſ is s, K (Kelvin) is k.
+		"/x\\..\\mcp": "/mcp", "/ſignin": "/signin", "/Key": "/key",
+		// Decoded once only: what the server sees as %2e%2e stays under /mcp.
+		"/mcp/%252e%252e/x": "/mcp/%2e%2e/x",
+	} {
+		if got := EndpointPath(NormalizePath(in)); got != want {
+			t.Errorf("EndpointPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestNormalizePath(t *testing.T) {
 	cases := map[string]string{
 		"/%6cogin": "/login", "//login": "/login", "/./login": "/login", "/a/../login": "/login",
@@ -113,5 +130,59 @@ func TestSnapshotDropsMemo(t *testing.T) {
 	r.Memo("k", func(*Request) []string { return []string{"v"} })
 	if s := r.Snapshot(); s.memo != nil || r.memo == nil {
 		t.Fatal("snapshot should drop the memo and leave the original intact")
+	}
+}
+
+type failing struct{ meta Meta }
+
+func (f *failing) Meta() *Meta { return &f.meta }
+func (f *failing) Eval(*Request, Phase) (Tri, error) {
+	return False, errFailing
+}
+
+var errFailing = errorString("cost limit exceeded")
+
+type errorString string
+
+func (e errorString) Error() string { return string(e) }
+
+// A client can make a rule error on purpose. Failing closed, an enforced
+// rule that decides counts as matched; one that only scores or allows, or
+// runs in shadow, is still skipped.
+func TestRuleErrors(t *testing.T) {
+	th := Thresholds{Tarpit: 50, Block: 80}
+	block := &failing{Meta{ID: "b", Action: ActionBlock, Mode: ModeEnforce, Source: "test"}}
+	score := &failing{Meta{ID: "s", Action: ActionScore, Score: 90, Mode: ModeEnforce, Source: "test"}}
+	shadow := &failing{Meta{ID: "w", Action: ActionBlock, Mode: ModeShadow, Source: "test"}}
+	for _, c := range []struct {
+		closed bool
+		rules  []Rule
+		want   Action
+	}{
+		{false, []Rule{block}, ActionAllow},
+		{true, []Rule{block}, ActionBlock},
+		{true, []Rule{score}, ActionAllow},
+		{true, []Rule{shadow}, ActionAllow},
+	} {
+		rs := NewRuleSet(c.rules, th)
+		rs.FailClosed = c.closed
+		d := rs.Evaluate(&Request{})
+		if d.Action != c.want || len(d.Errors) != 1 {
+			t.Errorf("closed=%v %s: %s, errors %v", c.closed, c.rules[0].Meta().ID, d.Action, d.Errors)
+		}
+	}
+}
+
+// A dry run is judged but not counted.
+func TestDryRunCountsNothing(t *testing.T) {
+	rs := NewRuleSet([]Rule{rule("a", ActionBlock, 0, ModeEnforce, True), &failing{Meta{ID: "f", Action: ActionScore, Mode: ModeEnforce}}},
+		Thresholds{Block: 80})
+	if d := rs.Evaluate(&Request{DryRun: true}); d.Action != ActionBlock {
+		t.Fatalf("not judged: %s", d.Action)
+	}
+	for _, st := range rs.Stats() {
+		if st.Hits != 0 || st.Errors != 0 {
+			t.Fatalf("%s counted: %d hits, %d errors", st.Meta.ID, st.Hits, st.Errors)
+		}
 	}
 }

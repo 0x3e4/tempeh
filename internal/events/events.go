@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,8 +115,13 @@ const (
 	maxFieldBytes  = 2048
 	maxShortBytes  = 256 // host, method, SNI, ...
 	maxHeaderBytes = 8192
+	maxHeaders     = 64 // names: a browser sends about 20
+	maxListItems   = 32 // MCP tools, body fields, ...
 	maxQueueBytes  = 64 << 20
 )
+
+// omittedHeader counts the headers an event leaves out.
+const omittedHeader = "…omitted"
 
 // Open creates the log and starts its writer.
 func Open(opt Options) (*Log, error) {
@@ -174,13 +180,26 @@ func (l *Log) writer(w io.Writer, f *os.File, size int64) {
 	defer close(l.done)
 	bw := bufio.NewWriterSize(w, 64<<10)
 	max := int64(l.opt.MaxSizeMB) << 20
+	failing := false
 	for line := range l.queue {
 		l.queued.Add(-int64(len(line)))
-		n, _ := bw.Write(line)
-		size += int64(n)
-		if len(l.queue) == 0 {
-			bw.Flush()
+		n, err := bw.Write(line)
+		if err == nil && len(l.queue) == 0 {
+			err = bw.Flush()
 		}
+		size += int64(n)
+		if err != nil {
+			// bufio keeps an error for good: start over, so a full disk
+			// costs the events while it lasts, not the rest of the run.
+			l.Dropped.Add(1)
+			if !failing {
+				slog.Error("event log write failed; events are dropped until it works again", "path", l.file, "err", err)
+			}
+			failing = true
+			bw.Reset(w)
+			continue
+		}
+		failing = false
 		if f != nil && max > 0 && size > max {
 			bw.Flush()
 			nf, err := rotate(f, l.file)
@@ -235,13 +254,30 @@ func (l *Log) Record(ev Event) {
 	r := &ev.Request
 	r.Headers = l.redacted(r.Headers)
 	r.Path = truncate(r.Path, maxFieldBytes)
+	r.Route = truncate(r.Route, maxFieldBytes)
 	r.Query = truncate(redactQuery(r.Query, l.redactQuery), maxFieldBytes)
+	m := &r.MCP
+	m.Endpoint, m.ProtocolVersion = truncate(m.Endpoint, maxShortBytes), truncate(m.ProtocolVersion, maxShortBytes)
+	m.Methods, m.Tools, m.Prompts = shortList(m.Methods), shortList(m.Tools), shortList(m.Prompts)
+	m.Resources = shortList(m.Resources)
+	for i, u := range m.Resources {
+		if strings.Contains(u, "?") {
+			m.Resources[i] = redactURL(u, l.redactQuery, 0)
+		}
+	}
+	r.Body.Fields = shortList(r.Body.Fields)
 	for _, f := range []*string{&r.Method, &r.Host, &r.Proto, &r.Scheme, &r.ClientIP,
 		&r.TLS.SNI, &r.TLS.ALPN, &r.TLS.JA4, &r.TLS.Version, &r.Client.Bot, &r.Client.UAFamily} {
 		*f = truncate(*f, maxShortBytes)
 	}
 	ev.Ban = truncate(ev.Ban, maxShortBytes)
 	ev.Decision.Reason = truncate(ev.Decision.Reason, maxFieldBytes)
+	// A rule's error can quote the request it failed on (CEL does).
+	errs := make([]string, 0, min(len(ev.Decision.Errors), maxListItems))
+	for _, e := range ev.Decision.Errors[:min(len(ev.Decision.Errors), maxListItems)] {
+		errs = append(errs, truncate(e, maxShortBytes))
+	}
+	ev.Decision.Errors = errs
 	ev.Node = l.opt.Node
 	if l.Tap != nil {
 		l.Tap(&ev)
@@ -354,7 +390,9 @@ func containsAny(s string, words []string) bool {
 }
 
 // SecretHeaderWords: a header whose name contains one of these carries a
-// secret, whatever events.redact_headers lists.
+// secret, whatever events.redact_headers lists. So does one whose name ends
+// in -key (Ocp-Apim-Subscription-Key, X-Functions-Key), but for the
+// WebSocket handshake's.
 var SecretHeaderWords = []string{"token", "secret", "password", "passwd", "apikey", "api-key", "api_key",
 	"auth", "session", "credential", "signature"}
 
@@ -372,14 +410,39 @@ func truncate(s string, n int) string {
 	return s[:n] + "…[truncated]"
 }
 
+// shortList keeps the first maxListItems entries, each cut to
+// maxShortBytes. It copies: the request may still be in use.
+func shortList(l []string) []string {
+	if len(l) == 0 {
+		return l
+	}
+	out := make([]string, 0, min(len(l), maxListItems))
+	for _, s := range l[:min(len(l), maxListItems)] {
+		out = append(out, truncate(s, maxShortBytes))
+	}
+	return out
+}
+
+// redacted bounds the names as well as the values: a request can carry
+// thousands of empty headers, and the ring holds thousands of events.
 func (l *Log) redacted(h map[string]string) map[string]string {
-	out := make(map[string]string, len(h))
+	out := make(map[string]string, min(len(h), maxHeaders+1))
 	budget := maxHeaderBytes
+	omitted := 0
 	for k, v := range h {
+		if len(out) >= maxHeaders || budget <= 0 {
+			if k == "host" || k == "user-agent" { // what rules and people look at first
+				out[k] = truncate(v, maxShortBytes)
+				continue
+			}
+			omitted++
+			continue
+		}
+		k = truncate(k, maxShortBytes)
 		switch {
 		case k == "cookie":
 			v = cookieNames(v)
-		case l.redact[k], containsAny(k, SecretHeaderWords):
+		case l.redact[k], containsAny(k, SecretHeaderWords), strings.HasSuffix(k, "-key") && k != "sec-websocket-key":
 			v = "[redacted]"
 		case urlHeader(v) && strings.Contains(v, "?"):
 			v = redactURL(v, l.redactQuery, 0)
@@ -387,6 +450,9 @@ func (l *Log) redacted(h map[string]string) map[string]string {
 		v = truncate(v, min(maxFieldBytes, max(budget, 0)))
 		budget -= len(k) + len(v)
 		out[k] = v
+	}
+	if omitted > 0 {
+		out[omittedHeader] = strconv.Itoa(omitted)
 	}
 	return out
 }
@@ -416,6 +482,21 @@ func (l *Log) Recent(n int, filter func(*Event) bool) []Event {
 		}
 	}
 	return out
+}
+
+// Each calls fn for every event in memory, newest first, without copying
+// them. It holds the buffer, and with it every request that wants to record
+// one: fn must be quick and must not keep the event.
+func (l *Log) Each(fn func(*Event)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	size := l.next
+	if l.full {
+		size = len(l.ring)
+	}
+	for i := 0; i < size; i++ {
+		fn(&l.ring[(l.next-1-i+len(l.ring))%len(l.ring)])
+	}
 }
 
 // Page returns up to n events matching filter, newest first, starting after

@@ -279,3 +279,18 @@ func TestErrorPages(t *testing.T) {
 		}
 	}
 }
+
+// A draft is decoded into a copy: the live theme's lists stay as they are,
+// even when the draft is refused.
+func TestDraftLeavesTheThemeAlone(t *testing.T) {
+	th, err := load(t, "errors: [500, 502, 503]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := th.Draft([]byte(`{"errors": [401, 407, 404]}`)); err == nil {
+		t.Fatal("401 and 407 accepted")
+	}
+	if len(th.Errors) != 3 || th.Errors[0] != 500 || th.Errors[2] != 503 {
+		t.Fatalf("the live list changed: %v", th.Errors)
+	}
+}

@@ -115,6 +115,14 @@ func TestPicksByName(t *testing.T) {
 		}
 	}
 
+	// Covers names what the certificates are for, not the fallback's reach.
+	for name, want := range map[string]bool{"a.example.com": true, "WWW.A.example.com.": true, "shop.b.example.com": true,
+		"b.example.com": false, "unknown.example.org": false, "default.example.com": true, "": false} {
+		if s.Covers(name) != want {
+			t.Errorf("Covers(%q) = %v", name, !want)
+		}
+	}
+
 	// Without tls.cert the first certificate is the default.
 	s, err = New(Pair{}, []Pair{a, wild}, "", nil)
 	if err != nil {

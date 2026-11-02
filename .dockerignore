@@ -1,4 +1,7 @@
 .git
+.env
+.env.*
+.hallmark
 bin
 data
 rules/sigma/sigmahq

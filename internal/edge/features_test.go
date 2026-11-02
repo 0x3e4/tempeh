@@ -1,0 +1,398 @@
+package edge
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/feed"
+	"github.com/0x3e4/tempeh/internal/geo"
+	"github.com/0x3e4/tempeh/internal/geo/geotest"
+	"github.com/0x3e4/tempeh/internal/login"
+	"github.com/0x3e4/tempeh/internal/state"
+)
+
+func withRules(t *testing.T, rules, extra string) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "r.yaml"), []byte("rules:\n"+rules), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return newHarness(t, "policies: ["+dir+"]\n"+extra)
+}
+
+var aBrowser = map[string]string{"User-Agent": browserUA, "Accept-Language": "de", "Accept": "text/html", "Sec-Fetch-Mode": "navigate"}
+
+func TestUnderAttack(t *testing.T) {
+	h := withRules(t, `  - id: mine
+    when: req.path == "/mine"
+    action: allow
+  - id: refused
+    when: req.path == "/refused"
+    action: block
+`, "")
+	h.srv.Bypass, _ = state.NewBypasses("")
+	h.srv.Bypass.Set(state.Bypass{Host: state.AllHosts, Mode: state.ModeAttack, Until: time.Now().Add(time.Hour)})
+
+	hits := h.hits.Load()
+	resp, ev := h.get("/page", aBrowser)
+	if resp.StatusCode != 403 || ev.Decision.Action != "challenge" || ev.Decision.Reason != "under attack" || h.hits.Load() != hits {
+		t.Errorf("a visitor: %d %s %q", resp.StatusCode, ev.Decision.Action, ev.Decision.Reason)
+	}
+	if resp, ev := h.get("/refused", aBrowser); resp.StatusCode != 403 || ev.Decision.Action != "block" {
+		t.Errorf("a block stays a block: %d %s", resp.StatusCode, ev.Decision.Action)
+	}
+	if resp, ev := h.get("/mine", aBrowser); resp.StatusCode != 200 || ev.Decision.Action != "allow" {
+		t.Errorf("an allow rule stays an allow rule: %d %s", resp.StatusCode, ev.Decision.Action)
+	}
+	h.srv.Bypass.Remove(state.AllHosts)
+	if resp, ev := h.get("/page", aBrowser); resp.StatusCode != 200 || ev.Decision.Action != "allow" {
+		t.Errorf("afterwards: %d %s", resp.StatusCode, ev.Decision.Action)
+	}
+	// One host under attack during a bypass for all: the closest wins.
+	h.srv.Bypass, _ = state.NewBypasses("")
+	h.srv.Bypass.Set(state.Bypass{Host: state.AllHosts, Until: time.Now().Add(time.Hour)})
+	h.srv.Bypass.Set(state.Bypass{Host: "shop.example", Mode: state.ModeAttack, Until: time.Now().Add(time.Hour)})
+	if code, ev := h.askAs("shop.example", aBrowser); code != 403 || ev.Decision.Action != "challenge" {
+		t.Errorf("the host under attack: %d %s", code, ev.Decision.Action)
+	}
+}
+
+func TestRateRule(t *testing.T) {
+	h := withRules(t, `  - id: login-flood
+    when: req.method == "GET" && req.path == "/page"
+    rate: {limit: 3, window: 1m}
+    action: block
+`, "")
+	for i := range 3 {
+		if resp, _ := h.get("/page", aBrowser); resp.StatusCode != 200 {
+			t.Fatalf("request %d: %d", i+1, resp.StatusCode)
+		}
+	}
+	resp, ev := h.get("/page", aBrowser)
+	if resp.StatusCode != 403 || ev.Decision.Reason != "login-flood" {
+		t.Errorf("one too many: %d %q", resp.StatusCode, ev.Decision.Reason)
+	}
+	if resp, _ := h.get("/other", aBrowser); resp.StatusCode == 403 {
+		t.Error("another path was refused")
+	}
+}
+
+func TestFeedsInRules(t *testing.T) {
+	h := withRules(t, `  - id: on-the-list
+    when: '"bad" in client.feeds'
+    action: block
+`, "")
+	file := filepath.Join(t.TempDir(), "list")
+	os.WriteFile(file, []byte("198.51.100.0/24\n"), 0o644)
+	h.srv.Feeds = feed.New([]feed.Source{{Name: "bad", File: file}}, time.Hour, "", nil)
+	h.srv.Feeds.Refresh(context.Background())
+	if resp, ev := h.get("/page", aBrowser); resp.StatusCode != 200 || len(ev.Request.Client.Feeds) != 0 {
+		t.Errorf("off the list: %d %v", resp.StatusCode, ev.Request.Client.Feeds)
+	}
+	os.WriteFile(file, []byte("127.0.0.0/8\n"), 0o644)
+	h.srv.Feeds.Refresh(context.Background())
+	if resp, ev := h.get("/page", aBrowser); resp.StatusCode != 403 || ev.Request.Client.Feeds[0] != "bad" {
+		t.Errorf("on the list: %d %v", resp.StatusCode, ev.Request.Client.Feeds)
+	}
+}
+
+func TestNetworkInRules(t *testing.T) {
+	h := withRules(t, `  - id: rented
+    when: client.hosting && client.asn == 24940 && client.as_org.startsWith("Hetzner")
+    action: block
+`, "")
+	file := filepath.Join(t.TempDir(), "asn.mmdb")
+	os.WriteFile(file, geotest.ASN(), 0o644)
+	db, err := geo.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.Networks = db
+	resp, ev := h.get("/page", aBrowser)
+	if c := ev.Request.Client; resp.StatusCode != 403 || c.ASN != 24940 || !c.Hosting {
+		t.Errorf("%d %+v", resp.StatusCode, c)
+	}
+}
+
+func (h *harness) postLogin(path, email string) (*http.Response, events.Event) {
+	h.t.Helper()
+	req, _ := http.NewRequest("POST", h.front.URL+path, strings.NewReader(url.Values{"email": {email}, "password": {"hunter2"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, v := range aBrowser {
+		req.Header.Set(k, v)
+	}
+	return h.do(h.front.Client(), req)
+}
+
+func TestLoginSignals(t *testing.T) {
+	h := withRules(t, `  - id: spraying
+    when: login.attempt && login.client_accounts >= 4
+    action: block
+`, "")
+	ep := []login.Endpoint{{Path: "/status/401", Method: "POST", Account: "email", FailureStatus: []int{401}}}
+	h.srv.Logins = login.New(ep, 10*time.Minute, []byte("key"))
+
+	for i, email := range []string{"a@example.com", "b@example.com", "c@example.com"} {
+		resp, ev := h.postLogin("/status/401", email)
+		l := ev.Request.Login
+		if resp.StatusCode != 401 || !l.Attempt || !l.Failed || l.ClientAccounts != i+1 || l.ClientFailures != i {
+			t.Errorf("attempt %d: %d %+v", i+1, resp.StatusCode, l)
+		}
+		if l.Account == "" || strings.Contains(l.Account, "@") {
+			t.Errorf("account: %q", l.Account)
+		}
+	}
+	// The next one is refused before the upstream hashes anything.
+	hits := h.hits.Load()
+	resp, ev := h.postLogin("/status/401", "d@example.com")
+	if resp.StatusCode != 403 || ev.Decision.Reason != "spraying" || h.hits.Load() != hits {
+		t.Errorf("spray: %d %q", resp.StatusCode, ev.Decision.Reason)
+	}
+	if ev.Request.Login.Failed {
+		t.Error("refused here, not failed at the upstream")
+	}
+	data, _ := json.Marshal(ev)
+	if strings.Contains(string(data), "@example.com") || strings.Contains(string(data), "hunter2") {
+		t.Errorf("the record gives it away: %s", data)
+	}
+	if st := h.srv.Logins.Status(time.Now()); len(st) != 1 || st[0].Attempts != 4 || st[0].Failures != 3 {
+		t.Errorf("status: %+v", st)
+	}
+	// What isn't an endpoint isn't counted.
+	if _, ev := h.get("/page", aBrowser); ev.Request.Login.Attempt {
+		t.Error("a page counted as a login")
+	}
+}
+
+// A bound on logins at the upstream: each one costs a password hash.
+func TestLoginConcurrency(t *testing.T) {
+	h := newHarness(t, "")
+	h.srv.Logins = login.New([]login.Endpoint{{Path: "/slow", Method: "POST", Concurrency: 1}}, time.Minute, []byte("key"))
+	done := make(chan int)
+	go func() {
+		req, _ := http.NewRequest("POST", h.front.URL+"/slow", strings.NewReader("x"))
+		req.Header.Set("Content-Type", "text/plain")
+		resp, err := h.front.Client().Do(req)
+		if err != nil {
+			done <- 0
+			return
+		}
+		resp.Body.Close()
+		done <- resp.StatusCode
+	}()
+	for i := 0; i < 200 && len(h.srv.Logins.Status(time.Now())) > 0 && h.srv.Logins.Status(time.Now())[0].Attempts == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	resp, ev := h.postLogin("/slow", "a@example.com")
+	if resp.StatusCode != 429 || ev.Decision.Reason != "too many logins at the upstream at once" {
+		t.Errorf("over the bound: %d %q", resp.StatusCode, ev.Decision.Reason)
+	}
+	close(h.hold)
+	if code := <-done; code != 200 {
+		t.Errorf("the one at the upstream: %d", code)
+	}
+	if resp, _ := h.postLogin("/slow", "b@example.com"); resp.StatusCode == 429 {
+		t.Error("its place wasn't given back")
+	}
+}
+
+// A client that hangs up halfway through a response is still recorded:
+// otherwise it could read pages with no trace in the log or the stats.
+func TestClientHangsUp(t *testing.T) {
+	h := newHarness(t, "")
+	conn, err := net.Dial("tcp", h.front.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(conn, "GET /big HTTP/1.1\r\nHost: shop.example.com\r\nUser-Agent: %s\r\nAccept: text/html\r\nAccept-Language: en\r\n\r\n", browserUA)
+	if _, err := io.ReadFull(conn, make([]byte, 64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	for range 200 {
+		if evs := h.srv.Events.Recent(1, func(e *events.Event) bool { return e.Request.Path == "/big" }); len(evs) > 0 {
+			if evs[0].Decision.Action != engine.ActionAllow {
+				t.Fatalf("not forwarded: %s %q", evs[0].Decision.Action, evs[0].Decision.Reason)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("a request whose client hung up was never recorded")
+}
+
+// A client that drips its body holds no login place: it takes one only
+// when its request goes to the upstream.
+func TestLoginPlaceTakenLate(t *testing.T) {
+	h := newHarness(t, "")
+	h.srv.Logins = login.New([]login.Endpoint{{Path: "/login", Method: "POST", Concurrency: 1}}, time.Minute, []byte("key"))
+	body, drip := io.Pipe()
+	defer drip.Close()
+	go func() {
+		req, _ := http.NewRequest("POST", h.front.URL+"/login", body)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if resp, err := h.front.Client().Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	io.WriteString(drip, "email=") // and nothing more for now
+	time.Sleep(100 * time.Millisecond)
+	if resp, ev := h.postLogin("/login", "a@example.com"); resp.StatusCode == 429 {
+		t.Fatalf("a dripping body held the place: %q", ev.Decision.Reason)
+	}
+}
+
+// With hosts, a name tempeh doesn't serve gets 421: it would reach the
+// upstream's default site past the checks of endpoints meant for a host.
+// A bypass doesn't change that.
+func TestMisdirectedHost(t *testing.T) {
+	h := newHarness(t, "hosts: [shop.example.com, '*.example.org']\n")
+	get := func(host string) (int, events.Event) {
+		req, _ := http.NewRequest("GET", h.front.URL+"/page", nil)
+		req.Host = host
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		resp, err := h.front.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode, h.srv.Events.Recent(1, nil)[0]
+	}
+	if code, _ := get("shop.example.com"); code != 200 {
+		t.Fatalf("a served host: %d", code)
+	}
+	if code, _ := get("a.example.org:8080"); code != 200 {
+		t.Fatalf("a served subdomain: %d", code)
+	}
+	code, ev := get("attacker.example")
+	if code != http.StatusMisdirectedRequest || ev.Decision.Reason != "a host tempeh does not serve" {
+		t.Fatalf("another host: %d %q", code, ev.Decision.Reason)
+	}
+	h.srv.Bypass, _ = state.NewBypasses("")
+	h.srv.Bypass.Set(state.Bypass{Host: state.AllHosts, Until: time.Now().Add(time.Hour)})
+	if code, _ := get("attacker.example"); code != http.StatusMisdirectedRequest {
+		t.Fatalf("a bypass let another host through: %d", code)
+	}
+}
+
+// A body described twice is read one way here and another way upstream.
+func TestDoubledContentType(t *testing.T) {
+	h := newHarness(t, "")
+	req, _ := http.NewRequest("POST", h.front.URL+"/form", strings.NewReader(`{"a":1}`))
+	for k, v := range browserHeaders {
+		req.Header.Set(k, v)
+	}
+	req.Header.Add("Content-Type", "text/plain")
+	req.Header.Add("Content-Type", "application/json")
+	resp, ev := h.do(h.front.Client(), req)
+	if resp.StatusCode != http.StatusForbidden || ev.Decision.Reason != "two Content-Type headers" {
+		t.Fatalf("%d %q", resp.StatusCode, ev.Decision.Reason)
+	}
+}
+
+// An upstream answers Expect: 100-continue with 100 before its real status.
+// The 100 is not the response: a failed login after it must still count.
+func TestInformationalStatusIsNotTheStatus(t *testing.T) {
+	h := newHarness(t, "")
+	h.srv.Logins = login.New([]login.Endpoint{{Path: "/status/401", Method: "POST", Account: "email", FailureStatus: []int{401}}},
+		time.Minute, []byte("key"))
+	req, _ := http.NewRequest("POST", h.front.URL+"/status/401", strings.NewReader("email=a%40example.com&password=x"))
+	for k, v := range browserHeaders {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Expect", "100-continue")
+	resp, ev := h.do(h.front.Client(), req)
+	if resp.StatusCode != 401 || ev.Request.Status != 401 || !ev.Request.Login.Failed {
+		t.Fatalf("client got %d, tempeh recorded %d, failed %v", resp.StatusCode, ev.Request.Status, ev.Request.Login.Failed)
+	}
+}
+
+// The ".." a Tomcat resolves after dropping ";x" is resolved here too.
+func TestEndpointBehindDotDotSemicolon(t *testing.T) {
+	h := newHarness(t, "")
+	h.srv.Logins = login.New([]login.Endpoint{{Path: "/login", Method: "POST", Account: "email"}}, time.Minute, []byte("key"))
+	for _, p := range []string{"/x/..;/login", "/X/..;a=1/LOGIN", "/x%5C..%5Clogin"} {
+		resp, ev := h.postLogin(p, "a@example.com")
+		resp.Body.Close()
+		if !ev.Request.Login.Attempt {
+			t.Errorf("%s: not counted as a login", p)
+		}
+	}
+}
+
+// A fresh decoy in the query on every try doesn't hide the account in the
+// body: its failures add up, and each request is marked ambiguous.
+func TestLoginDecoyInQuery(t *testing.T) {
+	h := newHarness(t, "")
+	h.srv.Logins = login.New([]login.Endpoint{{Path: "/status/401", Method: "POST", Account: "email", FailureStatus: []int{401}}},
+		time.Minute, []byte("key"))
+	var ev events.Event
+	for i := range 6 {
+		var resp *http.Response
+		resp, ev = h.postLogin(fmt.Sprintf("/status/401?email=decoy%d", i), "victim@example.com")
+		resp.Body.Close()
+	}
+	if l := ev.Request.Login; l.AccountFailures < 5 || !l.AccountAmbiguous || len(l.Accounts) != 2 {
+		t.Fatalf("the victim behind decoys: %+v", l)
+	}
+}
+
+// A Host that normalizes to nothing names no site: 421, hosts or not.
+func TestHostThatIsNoName(t *testing.T) {
+	h := newHarness(t, "")
+	for _, host := range []string{"shop.example.com%", "shop.example.com~"} {
+		req, _ := http.NewRequest("GET", h.front.URL+"/page", nil)
+		req.Host = host
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		resp, ev := h.do(h.front.Client(), req)
+		if resp.StatusCode != http.StatusMisdirectedRequest {
+			t.Errorf("%q: %d %q", host, resp.StatusCode, ev.Decision.Reason)
+		}
+	}
+}
+
+// A full login bound turns a login away without holding it against anyone.
+func TestLoginFullIsNoOnesFault(t *testing.T) {
+	h := newHarness(t, "")
+	h.srv.Logins = login.New([]login.Endpoint{{Path: "/slow", Method: "POST", Concurrency: 1}}, time.Minute, []byte("key"))
+	done := make(chan struct{})
+	go func() {
+		req, _ := http.NewRequest("POST", h.front.URL+"/slow", strings.NewReader("x"))
+		req.Header.Set("Content-Type", "text/plain")
+		if resp, err := h.front.Client().Do(req); err == nil {
+			resp.Body.Close()
+		}
+		close(done)
+	}()
+	for i := 0; i < 200 && h.hits.Load() == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	resp, ev := h.postLogin("/slow", "a@example.com")
+	if resp.StatusCode != 429 {
+		t.Fatalf("over the bound: %d", resp.StatusCode)
+	}
+	if st, _ := h.srv.Tracker.Lookup(netip.MustParseAddr(ev.Request.ClientIP)); st.Penalty != 0 {
+		t.Errorf("turned away, and penalized %.0f", st.Penalty)
+	}
+	close(h.hold)
+	<-done
+}

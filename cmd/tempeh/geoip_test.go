@@ -15,7 +15,7 @@ import (
 )
 
 func TestDBIPURLs(t *testing.T) {
-	got := dbipURLs(time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC))
+	got := dbipURLs("country", time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC))
 	want := []string{
 		"https://download.db-ip.com/free/dbip-country-lite-2026-01.mmdb.gz",
 		"https://download.db-ip.com/free/dbip-country-lite-2025-12.mmdb.gz",

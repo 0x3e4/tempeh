@@ -1,0 +1,560 @@
+// Package login watches login endpoints for credential stuffing: many
+// accounts from one client, many clients on one account, a swarm working
+// through a list. It decides nothing. It counts, and rules see the counts as
+// login.* before the request reaches the upstream, so a verdict can come
+// before an expensive password hash.
+//
+// Accounts are pseudonyms: an HMAC of the name, never the name, in memory as
+// in the event log. Counts fade with the window, so nobody is locked out for
+// good. Every worker counts the decisions of the others too, from the event
+// logs, so they agree without Redis.
+package login
+
+import (
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"io"
+	"math"
+	"mime"
+	"mime/multipart"
+	"net/url"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+)
+
+// Endpoint is a login form or API.
+type Endpoint struct {
+	Host   string `yaml:"host"`   // optional; *.domain for the subdomains
+	Path   string `yaml:"path"`   // the normalized path
+	Method string `yaml:"method"` // default POST
+	// Account names the field that holds the account, in a form or JSON
+	// body: "email", or "user.email" for a nested one.
+	Account string `yaml:"account"`
+	// FailureStatus are the statuses of a failed login. Default: 401, 403.
+	FailureStatus []int `yaml:"failure_status"`
+	// Concurrency bounds the logins at the upstream at once, because each
+	// one costs a password hash. Those over it get 429. 0: no bound.
+	Concurrency int `yaml:"concurrency"`
+
+	slots chan struct{}
+}
+
+var validPath = regexp.MustCompile(`^/\S*$`)
+
+// Check validates the endpoint and fills in its defaults.
+func (e *Endpoint) Check() error {
+	if !validPath.MatchString(e.Path) {
+		return fmt.Errorf("login: path %q must start with /", e.Path)
+	}
+	if e.Method == "" {
+		e.Method = "POST"
+	}
+	e.Method = strings.ToUpper(e.Method)
+	if len(e.FailureStatus) == 0 {
+		e.FailureStatus = []int{401, 403}
+	}
+	if e.Concurrency < 0 {
+		return fmt.Errorf("login: %s: concurrency must not be negative", e.Path)
+	}
+	e.Host = strings.ToLower(e.Host)
+	return nil
+}
+
+// Name names the endpoint for people.
+func (e *Endpoint) Name() string { return e.Host + e.Path }
+
+func (e *Endpoint) matches(host, method, path string) bool {
+	if engine.EndpointPath(e.Path) != engine.EndpointPath(path) || !strings.EqualFold(e.Method, method) {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(e.Host, "*."); ok {
+		return strings.HasSuffix(host, "."+rest)
+	}
+	return e.Host == "" || e.Host == host
+}
+
+// Failed says what a status means for this endpoint.
+func (e *Endpoint) Failed(status int) bool { return slices.Contains(e.FailureStatus, status) }
+
+// Acquire takes a place at the upstream. It reports false when they are all
+// taken. Release gives it back.
+func (e *Endpoint) Acquire() bool {
+	if e.slots == nil {
+		return true
+	}
+	select {
+	case e.slots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// Release gives back what Acquire took.
+func (e *Endpoint) Release() {
+	if e.slots != nil {
+		<-e.slots
+	}
+}
+
+// Accounts reads the accounts a login names, from a body tempeh read
+// completely and from the query. It reads them as leniently as the apps
+// behind it do, or a client could hide the account from tempeh and still
+// log in: PHP and Rails take ";" and a broken "%zz" in a form, ASP.NET
+// binds "Email" to email, and many apps read the query as well.
+//
+// Each distinct value is an account: which one the app takes is the app's
+// business, so each one counts. ambiguous says the request is shaped to
+// hide which: more than one value, or a body without one next to a query
+// with one (a decoy in the query, the real name where tempeh can't read
+// it). Values are folded, so "Me@Example.com " is one account.
+func Accounts(body []byte, contentType, contentEncoding, query, field string) (names []string, ambiguous bool) {
+	if field == "" {
+		return nil, false
+	}
+	var vals []string
+	sent := len(body) > 0
+	body = inflated(body, contentEncoding)
+	mt, params, _ := mime.ParseMediaType(contentType)
+	switch {
+	case len(body) == 0:
+	case mt == "application/x-www-form-urlencoded":
+		vals = formValues(string(body), field)
+	case mt == "multipart/form-data":
+		vals = multipartValues(body, params["boundary"], field)
+	case mt == "application/json" || strings.HasSuffix(mt, "+json"):
+		vals = jsonValues(body, field)
+	}
+	inBody := len(vals)
+	vals = append(vals, formValues(query, field)...)
+	seen := map[string]bool{}
+	for _, v := range vals {
+		v = strings.ToLower(strings.ToUpper(strings.TrimSpace(v))) // "ſ" is "s"
+		if v != "" && len(v) <= 320 && !seen[v] && len(names) < maxAccounts {
+			seen[v] = true
+			names = append(names, v)
+		}
+	}
+	sort.Strings(names)
+	return names, len(names) > 1 || sent && inBody == 0 && len(names) > 0
+}
+
+// maxAccounts bounds the accounts one request counts for.
+const maxAccounts = 8
+
+// maxAccountBody bounds what is inflated to find an account.
+const maxAccountBody = 64 << 10
+
+func inflated(body []byte, encoding string) []byte {
+	var r io.Reader
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "", "identity":
+		return body
+	case "gzip", "x-gzip":
+		gz, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return nil
+		}
+		r = gz
+	case "deflate":
+		zr, err := zlib.NewReader(bytes.NewReader(body))
+		if err != nil {
+			r = flate.NewReader(bytes.NewReader(body)) // raw deflate, as some clients send it
+		} else {
+			r = zr
+		}
+	default:
+		return nil
+	}
+	out, _ := io.ReadAll(io.LimitReader(r, maxAccountBody))
+	return out
+}
+
+// formValues reads field from a form or query: pairs split at & and ;,
+// names compared without case, values decoded where they decode.
+func formValues(form, field string) []string {
+	var out []string
+	for _, pair := range strings.FieldsFunc(form, func(r rune) bool { return r == '&' || r == ';' }) {
+		k, v, _ := strings.Cut(pair, "=")
+		if strings.EqualFold(unescape(k), field) {
+			out = append(out, unescape(v))
+		}
+	}
+	return out
+}
+
+func unescape(s string) string {
+	if d, err := url.QueryUnescape(s); err == nil {
+		return d
+	}
+	return strings.ReplaceAll(s, "+", " ")
+}
+
+func multipartValues(body []byte, boundary, field string) []string {
+	if boundary == "" {
+		return nil
+	}
+	mr := multipart.NewReader(bytes.NewReader(body), boundary)
+	var out []string
+	for range 100 {
+		p, err := mr.NextPart()
+		if err != nil {
+			break
+		}
+		if p.FileName() == "" && strings.EqualFold(p.FormName(), field) {
+			v, _ := io.ReadAll(io.LimitReader(p, 1024))
+			out = append(out, string(v))
+		}
+		p.Close()
+	}
+	return out
+}
+
+// jsonValues follows a dotted field through objects, matching names
+// without case: every object key that folds to the segment is followed.
+func jsonValues(body []byte, field string) []string {
+	var root any
+	if json.Unmarshal(body, &root) != nil {
+		return nil
+	}
+	cur := []any{root}
+	for _, seg := range strings.Split(field, ".") {
+		var next []any
+		for _, c := range cur {
+			m, ok := c.(map[string]any)
+			if !ok {
+				continue
+			}
+			for k, v := range m {
+				if strings.EqualFold(k, seg) {
+					next = append(next, v)
+				}
+			}
+		}
+		cur = next
+	}
+	var out []string
+	for _, c := range cur {
+		if s, ok := c.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// maxKeys bounds each table: an attack is the moment it would grow, and a
+// key dropped early only counts lower.
+const (
+	maxKeys = 200_000
+	maxSeen = 256
+)
+
+// entry counts over two windows, the older one weighted by how much of it
+// is still inside. seen holds who else came along: the accounts of a client,
+// the clients of an account, each with the slot it was last seen in.
+type entry struct {
+	slot     int64
+	attempts [2]int
+	failures [2]int
+	seen     map[uint32]int64
+}
+
+func (e *entry) rotate(slot int64) {
+	switch {
+	case slot == e.slot+1:
+		e.attempts[1], e.failures[1] = e.attempts[0], e.failures[0]
+		e.attempts[0], e.failures[0] = 0, 0
+	case slot > e.slot+1:
+		e.attempts, e.failures = [2]int{}, [2]int{}
+	default:
+		return
+	}
+	e.slot = slot
+}
+
+type table struct {
+	mu sync.Mutex
+	m  map[string]*entry
+}
+
+func (t *table) entry(key string, slot int64) *entry {
+	e := t.m[key]
+	if e == nil {
+		if len(t.m) >= maxKeys {
+			n := 0
+			for k, old := range t.m {
+				if old.slot < slot-1 || n == 64 {
+					delete(t.m, k)
+					break
+				}
+				n++
+			}
+		}
+		e = &entry{slot: slot}
+		t.m[key] = e
+	}
+	e.rotate(slot)
+	return e
+}
+
+func hash(s string) uint32 {
+	h := fnv.New32a()
+	h.Write([]byte(s))
+	return h.Sum32()
+}
+
+// add counts an attempt or a failure at the slot it happened. An event
+// older than both windows counts for nothing. key "" counts nothing.
+func (t *table) add(key, other string, slot int64, failure bool) {
+	if key == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.entry(key, slot)
+	i := int(e.slot - slot)
+	if i < 0 || i > 1 {
+		return
+	}
+	if failure {
+		e.failures[i]++
+		return
+	}
+	e.attempts[i]++
+	e.see(other, slot)
+}
+
+// note records other under key without counting an attempt: the second
+// account one login names.
+func (t *table) note(key, other string, slot int64) {
+	if key == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e := t.entry(key, slot); e.slot == slot {
+		e.see(other, slot)
+	}
+}
+
+func (e *entry) see(other string, slot int64) {
+	if other == "" {
+		return
+	}
+	if e.seen == nil {
+		e.seen = map[uint32]int64{}
+	}
+	if len(e.seen) < maxSeen {
+		e.seen[hash(other)] = max(e.seen[hash(other)], slot)
+	} else if _, ok := e.seen[hash(other)]; ok {
+		e.seen[hash(other)] = slot
+	}
+}
+
+// read returns the counts over the last window, as of now.
+func (t *table) read(key string, slot int64, into float64) (attempts, failures, seen int) {
+	if key == "" {
+		return 0, 0, 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.m[key]
+	if e == nil {
+		return 0, 0, 0
+	}
+	e.rotate(slot)
+	weigh := func(v [2]int) int { return v[0] + int(math.Round(float64(v[1])*(1-into))) }
+	for k, s := range e.seen {
+		if s >= slot-1 {
+			seen++
+		} else {
+			delete(e.seen, k)
+		}
+	}
+	return weigh(e.attempts), weigh(e.failures), seen
+}
+
+// Tracker counts per client, account, swarm and endpoint.
+type Tracker struct {
+	endpoints []*Endpoint
+	window    time.Duration
+	key       []byte
+
+	clients, accounts, swarms, global table
+}
+
+// New tracks the endpoints. key makes pseudonyms: without it a stolen event
+// log could be tried against a list of addresses. Workers must share it.
+func New(endpoints []Endpoint, window time.Duration, key []byte) *Tracker {
+	t := &Tracker{window: window, key: key}
+	for _, tb := range []*table{&t.clients, &t.accounts, &t.swarms, &t.global} {
+		tb.m = map[string]*entry{}
+	}
+	for i := range endpoints {
+		e := &endpoints[i]
+		if e.Concurrency > 0 {
+			e.slots = make(chan struct{}, e.Concurrency)
+		}
+		t.endpoints = append(t.endpoints, e)
+	}
+	return t
+}
+
+// Match finds the endpoint a request is for. host is normalized, as
+// stats.Host makes it, and path as engine.NormalizePath does.
+func (t *Tracker) Match(host, method, path string) *Endpoint {
+	if t == nil {
+		return nil
+	}
+	for _, e := range t.endpoints {
+		if e.matches(host, method, path) {
+			return e
+		}
+	}
+	return nil
+}
+
+// Account turns a name into its pseudonym.
+func (t *Tracker) Account(name string) string {
+	if name == "" {
+		return ""
+	}
+	m := hmac.New(sha256.New, t.key)
+	m.Write([]byte(name))
+	return hex.EncodeToString(m.Sum(nil)[:8])
+}
+
+func (t *Tracker) slot(now time.Time) (int64, float64) {
+	w := int64(t.window)
+	n := now.UnixNano()
+	return n / w, float64(n%w) / float64(w)
+}
+
+// count counts one login: once for the client, its swarm and the
+// endpoint, and once for each account it names, so a decoy beside the real
+// name doesn't make a new account of the pair.
+func (t *Tracker) count(name, client string, accounts []string, swarm string, now time.Time, failure bool) {
+	slot, _ := t.slot(now)
+	first := ""
+	if len(accounts) > 0 {
+		first = accounts[0]
+	}
+	t.clients.add(client, first, slot, failure)
+	t.swarms.add(swarm, first, slot, failure)
+	t.global.add(name, first, slot, failure)
+	for i, a := range accounts {
+		t.accounts.add(a, client, slot, failure)
+		if i > 0 && !failure {
+			t.clients.note(client, a, slot)
+			t.swarms.note(swarm, a, slot)
+			t.global.note(name, a, slot)
+		}
+	}
+}
+
+// accountsOf lists the pseudonyms of a login.
+func accountsOf(l *engine.LoginInfo) []string {
+	if len(l.Accounts) > 0 {
+		return l.Accounts
+	}
+	if l.Account != "" {
+		return []string{l.Account}
+	}
+	return nil
+}
+
+// Attempt counts a login naming one account (or none) and returns the
+// signals for the rules, this attempt included.
+func (t *Tracker) Attempt(e *Endpoint, client, account, swarm string, now time.Time) engine.LoginInfo {
+	var accounts []string
+	if account != "" {
+		accounts = []string{account}
+	}
+	return t.AttemptAll(e, client, accounts, swarm, now)
+}
+
+// AttemptAll counts a login naming accounts, pseudonyms all. The account
+// signals are those of the most attacked of them.
+func (t *Tracker) AttemptAll(e *Endpoint, client string, accounts []string, swarm string, now time.Time) engine.LoginInfo {
+	name := e.Name()
+	t.count(name, client, accounts, swarm, now, false)
+	slot, into := t.slot(now)
+	l := engine.LoginInfo{Attempt: true, Endpoint: name}
+	if len(accounts) > 0 {
+		l.Account = accounts[0]
+	}
+	if len(accounts) > 1 {
+		l.Accounts = accounts
+	}
+	l.ClientAttempts, l.ClientFailures, l.ClientAccounts = t.clients.read(client, slot, into)
+	for _, a := range accounts {
+		_, f, c := t.accounts.read(a, slot, into)
+		l.AccountFailures, l.AccountClients = max(l.AccountFailures, f), max(l.AccountClients, c)
+	}
+	_, l.SwarmFailures, l.SwarmAccounts = t.swarms.read(swarm, slot, into)
+	l.GlobalAttempts, l.GlobalFailures, _ = t.global.read(name, slot, into)
+	return l
+}
+
+// Failure counts a login the upstream refused.
+func (t *Tracker) Failure(l *engine.LoginInfo, client, swarm string, now time.Time) {
+	t.count(l.Endpoint, client, accountsOf(l), swarm, now, true)
+}
+
+// Seen counts a login of another worker, or one restored from the log.
+func (t *Tracker) Seen(l engine.LoginInfo, client, swarm string, at time.Time) {
+	if t == nil || !l.Attempt {
+		return
+	}
+	// Another worker's clock, or its log, can't move the window ahead:
+	// counts at a future slot would hide every one that comes now.
+	if now := time.Now(); at.After(now) {
+		at = now
+	}
+	accounts := accountsOf(&l)
+	if len(accounts) > maxAccounts {
+		accounts = accounts[:maxAccounts]
+	}
+	t.count(l.Endpoint, client, accounts, swarm, at, false)
+	if l.Failed {
+		t.count(l.Endpoint, client, accounts, swarm, at, true)
+	}
+}
+
+// Status is an endpoint over the last window.
+type Status struct {
+	Endpoint string `json:"endpoint"`
+	Window   string `json:"window"`
+	Attempts int    `json:"attempts"`
+	Failures int    `json:"failures"`
+	Accounts int    `json:"accounts"` // at most 256
+}
+
+// Status lists the endpoints.
+func (t *Tracker) Status(now time.Time) []Status {
+	if t == nil {
+		return nil
+	}
+	out := []Status{}
+	slot, into := t.slot(now)
+	for _, e := range t.endpoints {
+		st := Status{Endpoint: e.Name(), Window: t.window.String()}
+		st.Attempts, st.Failures, st.Accounts = t.global.read(e.Name(), slot, into)
+		out = append(out, st)
+	}
+	return out
+}

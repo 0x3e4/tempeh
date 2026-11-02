@@ -146,6 +146,21 @@ func (s *Store) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, er
 	return st.fallback, nil
 }
 
+// Covers reports whether a certificate other than the fallback is for
+// name: one of its names, or a wildcard over it.
+func (s *Store) Covers(name string) bool {
+	st := s.current.Load()
+	if st == nil {
+		return false
+	}
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	if len(st.names[name]) > 0 {
+		return true
+	}
+	i := strings.IndexByte(name, '.')
+	return i > 0 && len(st.names["*"+name[i:]]) > 0
+}
+
 // Certs lists the certificates served, by path.
 func (s *Store) Certs() []Cert {
 	return s.current.Load().certs

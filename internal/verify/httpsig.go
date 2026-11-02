@@ -45,6 +45,13 @@ type Signatures struct {
 	keys   map[string]*keySet // by origin
 	nonces map[string]time.Time
 
+	// Serves, if set, reports whether a host is one this deployment
+	// serves. A signature covers the host it was made for; one made for
+	// another site proves nothing here, and nothing else stops a client
+	// from naming that site in Host and in the TLS handshake. Without it
+	// no signature verifies.
+	Serves func(host string) bool
+
 	// Claim, if set, records a nonce where every worker sees it
 	// (cluster.redis), so a captured request is good once in the cluster,
 	// not once per worker. It reports whether the nonce is new; on an
@@ -90,6 +97,13 @@ func (s *Signatures) Verify(r *engine.Request) (classify.Agent, bool) {
 	if r.Headers["signature"] == "" || r.Headers["signature-input"] == "" || r.Headers["signature-agent"] == "" {
 		return classify.Agent{}, false
 	}
+	// Checked on every request that carries them, before bans and limits:
+	// real ones are a few hundred bytes.
+	for _, h := range []string{"signature", "signature-input", "signature-agent"} {
+		if len(r.Headers[h]) > maxSignatureHeader {
+			return classify.Agent{}, false
+		}
+	}
 	a, err := s.verify(r)
 	if err != nil {
 		return classify.Agent{}, false
@@ -98,6 +112,13 @@ func (s *Signatures) Verify(r *engine.Request) (classify.Agent, bool) {
 }
 
 var errUnverified = errors.New("signature not verified")
+
+// maxSignatureHeader and maxComponents bound the work a signature costs:
+// each component is resolved against the headers.
+const (
+	maxSignatureHeader = 4 << 10
+	maxComponents      = 16
+)
 
 func (s *Signatures) verify(r *engine.Request) (classify.Agent, error) {
 	inputs, err := parseDictionary(r.Headers["signature-input"])
@@ -127,6 +148,9 @@ func (s *Signatures) verify(r *engine.Request) (classify.Agent, error) {
 }
 
 func (s *Signatures) check(r *engine.Request, in sfMember, sig []byte) (classify.Agent, error) {
+	if len(in.list) > maxComponents {
+		return classify.Agent{}, errUnverified
+	}
 	// Which agent: the Signature-Agent member (or legacy value) the
 	// signature covers. It must also cover the host it was made for, or it
 	// would be good for any site (draft-ietf-webbotauth-httpsig-protocol).
@@ -153,7 +177,11 @@ func (s *Signatures) check(r *engine.Request, in sfMember, sig []byte) (classify
 	// the name it asked for in the TLS handshake is where it connected. A
 	// signature made for another site, replayed here with that site in
 	// Host, fails here.
-	if sni := strings.TrimSuffix(strings.ToLower(r.TLS.SNI), "."); sni != "" && hostname(authority(r.Host)) != sni {
+	// The host must be one served here, and over tempeh's own TLS the name
+	// the client connected to.
+	site := hostname(authority(r.Host))
+	sni := strings.TrimSuffix(strings.ToLower(r.TLS.SNI), ".")
+	if s.Serves == nil || !s.Serves(site) || r.TLS.Source == "edge" && sni == "" || sni != "" && site != sni {
 		return classify.Agent{}, errUnverified
 	}
 	created, _ := in.param("created")
@@ -261,10 +289,7 @@ func componentValue(r *engine.Request, name string, c sfItem) (string, error) {
 			return "", errUnverified // sf, bs, req, name: not supported
 		}
 	}
-	scheme := r.Scheme
-	if strings.EqualFold(r.Headers["x-forwarded-proto"], "https") {
-		scheme = "https"
-	}
+	scheme := r.Scheme // from X-Forwarded-Proto only when a trusted proxy sent it
 	switch name {
 	case "@method":
 		return r.Method, nil

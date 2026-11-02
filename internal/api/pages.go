@@ -62,6 +62,10 @@ func (a *API) pagePreview(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", page.CSP(nonce, false, true))
 	if r.Method == http.MethodPost {
+		if !fromThisPage(r) {
+			http.Error(w, "not from a page of this dashboard", http.StatusForbidden)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		d, err := th.Draft([]byte(r.PostFormValue("draft")))
 		if err != nil {

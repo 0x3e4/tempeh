@@ -145,16 +145,17 @@ func Match(eps []Endpoint, host, normalizedPath string) (*Endpoint, bool) {
 		host = h
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	p := engine.EndpointPath(normalizedPath)
 	for i := range eps {
 		e := &eps[i]
 		if !hostMatch(e.host, host) {
 			continue
 		}
-		if under(normalizedPath, e.Path) {
+		if under(p, engine.EndpointPath(e.Path)) {
 			return e, false
 		}
-		for _, p := range e.OAuthPaths {
-			if under(normalizedPath, p) {
+		for _, o := range e.OAuthPaths {
+			if under(p, engine.EndpointPath(o)) {
 				return e, true
 			}
 		}

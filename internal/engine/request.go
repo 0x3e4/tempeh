@@ -16,22 +16,26 @@ import (
 // what gets written to the event log, so recorded traffic can be replayed
 // against new rules later ("simulate").
 type Request struct {
-	ID       string            `json:"id"`
-	Time     time.Time         `json:"time"`
-	ClientIP string            `json:"client_ip"`
-	Method   string            `json:"method"`
-	Scheme   string            `json:"scheme"`
-	Host     string            `json:"host"`
-	Path     string            `json:"path"`  // raw, still percent-encoded
-	Query    string            `json:"query"` // raw, without the leading '?'
-	Proto    string            `json:"proto"`
-	Headers  map[string]string `json:"headers"` // lowercase name -> values joined with ", "
-	TLS      TLSInfo           `json:"tls"`
-	TCP      TCPInfo           `json:"tcp,omitzero"`
-	Client   ClientInfo        `json:"client"`
-	Body     BodyInfo          `json:"body,omitzero"`
-	MCP      MCPInfo           `json:"mcp,omitzero"`
-	Swarm    SwarmInfo         `json:"swarm,omitzero"`
+	ID       string    `json:"id"`
+	Time     time.Time `json:"time"`
+	ClientIP string    `json:"client_ip"`
+	Method   string    `json:"method"`
+	Scheme   string    `json:"scheme"`
+	Host     string    `json:"host"`
+	Path     string    `json:"path"` // raw, still percent-encoded
+	// DryRun marks a request the rule tester made up: the rules judge it,
+	// and nothing counts it, not their hits, not a rate.
+	DryRun  bool              `json:"-"`
+	Query   string            `json:"query"` // raw, without the leading '?'
+	Proto   string            `json:"proto"`
+	Headers map[string]string `json:"headers"` // lowercase name -> values joined with ", "
+	TLS     TLSInfo           `json:"tls"`
+	TCP     TCPInfo           `json:"tcp,omitzero"`
+	Client  ClientInfo        `json:"client"`
+	Body    BodyInfo          `json:"body,omitzero"`
+	MCP     MCPInfo           `json:"mcp,omitzero"`
+	Swarm   SwarmInfo         `json:"swarm,omitzero"`
+	Login   LoginInfo         `json:"login,omitzero"`
 	// Robots is what the host's robots.txt says about this request for the
 	// bot the client claims to be: "allow", "disallow", or "" (not a bot,
 	// or not known yet).
@@ -267,6 +271,13 @@ type ClientInfo struct {
 	// client (visitor_cookie).
 	Returning bool   `json:"returning,omitempty"`
 	Country   string `json:"country,omitempty"` // ISO 3166-1 alpha-2, from geoip
+	// ASN and ASOrg are the client's network, from geoip.asn_database.
+	// Hosting: that network rents out servers.
+	ASN     uint32 `json:"asn,omitempty"`
+	ASOrg   string `json:"as_org,omitempty"`
+	Hosting bool   `json:"hosting,omitempty"`
+	// Feeds names the address lists the client is on.
+	Feeds []string `json:"feeds,omitempty"`
 
 	Rate1m          int `json:"rate_1m"`
 	Errors1m        int `json:"errors_1m"`
@@ -277,6 +288,38 @@ type ClientInfo struct {
 	// the client to wait (Retry-After).
 	EarlyRetries1m int     `json:"early_retries_1m,omitempty"`
 	Penalty        float64 `json:"penalty"`
+}
+
+// LoginInfo is what package login knows about an attempt at a login
+// endpoint: counts over the last window, this attempt included. Account is a
+// pseudonym, never the name.
+type LoginInfo struct {
+	Attempt        bool   `json:"attempt,omitempty"`
+	Endpoint       string `json:"endpoint,omitempty"`
+	Account        string `json:"account,omitempty"`
+	AccountMissing bool   `json:"account_missing,omitempty"` // the endpoint names a field, the request lacks it
+	// Accounts are all the pseudonyms when the login names more than one;
+	// AccountAmbiguous says it is shaped to hide which one the app takes.
+	Accounts         []string `json:"accounts,omitempty"`
+	AccountAmbiguous bool     `json:"account_ambiguous,omitempty"`
+	Failed           bool     `json:"failed,omitempty"`
+	ClientAttempts   int      `json:"client_attempts,omitempty"`
+	ClientFailures   int      `json:"client_failures,omitempty"`
+	ClientAccounts   int      `json:"client_accounts,omitempty"`
+	AccountFailures  int      `json:"account_failures,omitempty"`
+	AccountClients   int      `json:"account_clients,omitempty"`
+	SwarmFailures    int      `json:"swarm_failures,omitempty"`
+	SwarmAccounts    int      `json:"swarm_accounts,omitempty"`
+	GlobalAttempts   int      `json:"global_attempts,omitempty"`
+	GlobalFailures   int      `json:"global_failures,omitempty"`
+}
+
+// FailurePercent is the share of logins that failed, on all accounts.
+func (l *LoginInfo) FailurePercent() int {
+	if l.GlobalAttempts == 0 {
+		return 0
+	}
+	return l.GlobalFailures * 100 / l.GlobalAttempts
 }
 
 // Header returns a request header by lowercase name.
@@ -350,6 +393,22 @@ func NormalizePath(p string) string {
 		n += "/"
 	}
 	return n
+}
+
+// EndpointPath is a path from NormalizePath the way the most lenient
+// routers match it: case folded, without ;parameters, "\" as "/", without a
+// trailing slash, and "." and ".." resolved after all that. Express and
+// ASP.NET ignore case, Tomcat drops ";x=1" before it resolves "/x/..;/mcp"
+// to "/mcp", IIS takes "\" for "/": an MCP or login endpoint compared any
+// stricter is skipped by one of them. It does not decode again: the path
+// is decoded once, as a web server decodes it.
+func EndpointPath(p string) string {
+	segs := strings.Split(strings.ReplaceAll(p, "\\", "/"), "/")
+	for i, s := range segs {
+		s, _, _ = strings.Cut(s, ";")
+		segs[i] = strings.ToLower(strings.ToUpper(s)) // "ſ" is "s", "K" (Kelvin) is "k"
+	}
+	return path.Clean("/" + strings.Join(segs, "/"))
 }
 
 // PathVariants is Variants for a path, plus its normalized form.
@@ -465,6 +524,10 @@ func (r *Request) activation() map[string]any {
 			"header_hash":       r.Client.HeaderHash,
 			"returning":         r.Client.Returning,
 			"country":           r.Client.Country,
+			"asn":               int64(r.Client.ASN),
+			"as_org":            r.Client.ASOrg,
+			"hosting":           r.Client.Hosting,
+			"feeds":             append([]string{}, r.Client.Feeds...),
 			"rate_1m":           r.Client.Rate1m,
 			"errors_1m":         r.Client.Errors1m,
 			"not_found_1m":      r.Client.NotFound1m,
@@ -487,6 +550,23 @@ func (r *Request) activation() map[string]any {
 			"session":          r.MCP.Session,
 			"protocol_version": r.MCP.ProtocolVersion,
 			"rate_1m":          r.MCP.Rate1m,
+		},
+		"login": map[string]any{
+			"attempt":                r.Login.Attempt,
+			"endpoint":               r.Login.Endpoint,
+			"account":                r.Login.Account,
+			"account_missing":        r.Login.AccountMissing,
+			"account_ambiguous":      r.Login.AccountAmbiguous,
+			"client_attempts":        r.Login.ClientAttempts,
+			"client_failures":        r.Login.ClientFailures,
+			"client_accounts":        r.Login.ClientAccounts,
+			"account_failures":       r.Login.AccountFailures,
+			"account_clients":        r.Login.AccountClients,
+			"swarm_failures":         r.Login.SwarmFailures,
+			"swarm_accounts":         r.Login.SwarmAccounts,
+			"global_attempts":        r.Login.GlobalAttempts,
+			"global_failures":        r.Login.GlobalFailures,
+			"global_failure_percent": r.Login.FailurePercent(),
 		},
 		"swarm": map[string]any{
 			"id":          r.Swarm.ID,

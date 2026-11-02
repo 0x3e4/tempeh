@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +24,15 @@ const DefaultArchive = "https://github.com/SigmaHQ/sigma/archive/refs/heads/mast
 // ErrNotModified is returned by Download when the server says the archive
 // has not changed since the ETag passed in.
 var ErrNotModified = errors.New("archive not modified")
+
+// Bounds on an archive, which a compromised source could make a bomb of:
+// what it unpacks to, and what is kept of it. SigmaHQ unpacks to a small
+// fraction of the first and keeps a few hundred rules.
+const (
+	maxArchiveBytes = 1 << 30
+	maxKeptBytes    = 64 << 20
+	maxKeptFiles    = 5000
+)
 
 // webRule recognises Sigma rules for HTTP traffic without parsing YAML.
 var webRule = regexp.MustCompile(`(?m)^\s+category:\s*(webserver|proxy)\s*$`)
@@ -47,6 +57,10 @@ func Download(ctx context.Context, client *http.Client, url, etag, dir string) (
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		var ue *neturl.Error
+		if errors.As(err, &ue) { // without the URL: it may carry a key, and the error is shown
+			return nil, fmt.Errorf("download: %s: %w", ue.Op, ue.Err)
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -54,7 +68,7 @@ func Download(ctx context.Context, client *http.Client, url, etag, dir string) (
 		return nil, ErrNotModified
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+		return nil, fmt.Errorf("download: HTTP %d", resp.StatusCode)
 	}
 	gz, err := gzip.NewReader(resp.Body)
 	if err != nil {
@@ -63,7 +77,8 @@ func Download(ctx context.Context, client *http.Client, url, etag, dir string) (
 
 	f := &Fetched{ETag: resp.Header.Get("ETag")}
 	files := map[string][]byte{}
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(io.LimitReader(gz, maxArchiveBytes))
+	kept := 0
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -91,6 +106,9 @@ func Download(ctx context.Context, client *http.Client, url, etag, dir string) (
 		}
 		if rel != "LICENSE" && !webRule.Match(data) {
 			continue
+		}
+		if kept += len(data); kept > maxKeptBytes || len(files) >= maxKeptFiles {
+			return nil, fmt.Errorf("archive keeps more than %d rules or %d MiB", maxKeptFiles, maxKeptBytes>>20)
 		}
 		files[rel] = data
 	}

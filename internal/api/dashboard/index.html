@@ -36,13 +36,18 @@
     </div>
     <div class="bar__status">
       <div class="bar__meta">
+        <p class="meta" id="version"></p>
         <p class="meta" id="uptime"></p>
         <p class="meta" id="updated"></p>
       </div>
       <details class="menu" id="guard" hidden>
-        <summary class="btn">bypass</summary>
+        <summary class="btn">protection</summary>
         <div class="menu__panel">
-          <label for="guard-host" class="field__label">stop enforcing on</label>
+          <div class="filters" role="group" aria-label="What to do">
+            <button type="button" class="tab" data-guard="" aria-pressed="true">stop enforcing</button>
+            <button type="button" class="tab" data-guard="attack" aria-pressed="false">challenge everyone</button>
+          </div>
+          <label for="guard-host" class="field__label">on</label>
           <select id="guard-host" class="select"></select>
           <div class="menu__items" role="group" aria-label="For how long">
             <button type="button" class="tab" data-bypass="5m0s">for 5 minutes</button>
@@ -50,7 +55,7 @@
             <button type="button" class="tab" data-bypass="1h0m0s">for 1 hour</button>
             <button type="button" class="tab" data-bypass="tomorrow">until tomorrow</button>
           </div>
-          <p class="meta">Rules keep running and show what they would have done.</p>
+          <p class="meta" id="guard-hint">Rules keep running and show what they would have done.</p>
         </div>
       </details>
       <button type="button" class="btn btn--icon" id="live" aria-label="Live updates" aria-pressed="true" title="Pause live updates" hidden>
@@ -106,6 +111,15 @@
     </aside>
   </section>
 
+  <section class="block" id="focus" aria-labelledby="h-focus" hidden>
+    <div class="head">
+      <h2 id="h-focus">This filter</h2>
+      <p class="meta" id="focus-meta"></p>
+    </div>
+    <div class="who" id="focus-who" hidden></div>
+    <div class="tops region" id="focus-lists"></div>
+  </section>
+
   <section class="block" aria-labelledby="h-saved">
     <div class="head">
       <h2 id="h-saved">Saved</h2>
@@ -131,6 +145,14 @@
       <p class="meta" id="swarms-meta"></p>
     </div>
     <div class="region" id="swarms"></div>
+  </section>
+
+  <section class="block" id="logins-block" aria-labelledby="h-logins" hidden>
+    <div class="head">
+      <h2 id="h-logins">Logins</h2>
+      <p class="meta" id="logins-meta"></p>
+    </div>
+    <div class="region" id="logins"></div>
   </section>
 
   <section class="block" aria-labelledby="h-routes">
@@ -192,6 +214,8 @@
             <option value="allow">never touch an address</option>
             <option value="bonus">a bonus for some countries</option>
             <option value="path">block a path on a host</option>
+            <option value="rate">limit how often a path is asked</option>
+            <option value="hosting">a bonus, but not for rented servers</option>
           </select>
         </div>
         <div class="field">

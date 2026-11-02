@@ -79,6 +79,11 @@ func TestMatch(t *testing.T) {
 		{"www.example.com", "/mcp", -1, false},
 		{"a.tools.example.com", "/anything", 1, false},
 		{"tools.example.com", "/anything", -1, false},
+		// As lenient routers see them: case, ;parameters, a trailing slash.
+		{"mcp.example.com", "/MCP", 0, false},
+		{"mcp.example.com", "/mcp;x=1", 0, false},
+		{"mcp.example.com", "/mcp/", 0, false},
+		{"mcp.example.com", "/Mcp/SSE", 0, false},
 	}
 	for _, c := range cases {
 		ep, disc := Match(eps, c.host, c.path)

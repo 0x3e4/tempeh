@@ -125,7 +125,13 @@ func (a *API) testRule(ctx context.Context, rule engine.Rule, since time.Duratio
 	}
 	if since == 0 {
 		res.Note = "the requests in this worker's memory (events.ring); "
-		for _, ev := range a.Edge.Events.Recent(1<<30, nil) {
+		deadline := time.Now().Add(testTimeout)
+		for i, ev := range a.Edge.Events.Recent(1<<30, nil) {
+			if i%256 == 0 && (ctx.Err() != nil || time.Now().After(deadline)) {
+				res.Partial = true
+				res.Note += fmt.Sprintf("stopped after %s, so only part of it; ", testTimeout)
+				break
+			}
 			add(&ev)
 		}
 	} else {
@@ -244,7 +250,7 @@ func parseRawRequest(raw string) (*engine.Request, []byte, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, nil, fmt.Errorf("headers: %w", err)
 	}
-	req := &engine.Request{ID: "probe", Time: time.Now().UTC(), ClientIP: "203.0.113.10", Method: method,
+	req := &engine.Request{ID: "probe", DryRun: true, Time: time.Now().UTC(), ClientIP: "203.0.113.10", Method: method,
 		Scheme: "http", Proto: proto, Headers: map[string]string{}}
 	for k, v := range mh {
 		req.Headers[strings.ToLower(k)] = strings.Join(v, ", ")

@@ -70,7 +70,7 @@ func setup(t *testing.T) *env {
 	srv.Stats.TrackHosts(nil, 4)
 	srv.Blocklist = state.NewBlocklist(100)
 	bans.OnChange = srv.Blocklist.Bump
-	a := &API{Edge: srv, Token: "admin", ReadToken: "reader", Modes: modes, Started: time.Now(),
+	a := &API{Version: "1.2.3", Edge: srv, Token: "admin", ReadToken: "reader", Modes: modes, Started: time.Now(),
 		Config: func() *config.Config { return cfg },
 		Reload: func() (*config.Diagnostics, error) {
 			rs, d := cfg.BuildRules(modes.All())
@@ -456,11 +456,15 @@ func TestAuditLog(t *testing.T) {
 	e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"ip","value":"203.0.113.9","ttl":"1h","reason":"abuse #42"}`), &ban)
 	e.call("GET", "/v1/bans", "reader", nil, nil)
 	e.call("DELETE", "/v1/bans/nope", "admin", nil, nil)
-	e.call("POST", "/v1/bans", "reader", []byte(`{"kind":"ip","value":"203.0.113.10"}`), nil) // refused: not audited as a change
+	e.call("POST", "/v1/bans", "reader", []byte(`{"kind":"ip","value":"203.0.113.10"}`), nil) // refused: no change, but a trace
+	e.call("GET", "/v1/bans", "wrong", nil, nil)                                              // within the minute: counted, not logged
 
 	recs := buf.lines()
-	if len(recs) != 2 {
-		t.Fatalf("want 2 audit records, got %d: %v", len(recs), recs)
+	if len(recs) != 3 {
+		t.Fatalf("want 3 audit records, got %d: %v", len(recs), recs)
+	}
+	if r := recs[2]; r["stream"] != "audit" || r["msg"] != "admin api: refused" || r["status"] != 401.0 || r["had_token"] != true {
+		t.Errorf("refusal record: %v", r)
 	}
 	add, del := recs[0], recs[1]
 	if add["stream"] != "audit" || add["action"] != "POST /v1/bans" || add["status"] != 201.0 ||
@@ -591,7 +595,12 @@ func TestDashboardPages(t *testing.T) {
 		var resp *http.Response
 		var err error
 		if method == "POST" {
-			resp, err = http.PostForm(srv.URL+"/api/pages/preview?"+query, form)
+			// As the dashboard's form posts it into its frame.
+			req, _ := http.NewRequest("POST", srv.URL+"/api/pages/preview?"+query, strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Origin", srv.URL)
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			resp, err = http.DefaultClient.Do(req)
 		} else {
 			resp, err = http.Get(srv.URL + "/api/pages/preview?" + query)
 		}
@@ -627,6 +636,26 @@ func TestDashboardPages(t *testing.T) {
 	if resp, body := preview("POST", "", url.Values{"draft": {draft}}); resp.StatusCode != 200 ||
 		!strings.Contains(body, "&lt;b&gt;Draft&lt;/b&gt;") || !strings.Contains(body, "<h1>Hold on</h1>") || strings.Contains(body, "<script") {
 		t.Errorf("draft preview: %d\n%s", resp.StatusCode, body)
+	}
+	// The editor posts into a sandboxed frame: Origin is null, and only
+	// the fetch metadata says it came from the page.
+	sandboxed, _ := http.NewRequest("POST", srv.URL+"/api/pages/preview", strings.NewReader(url.Values{"draft": {draft}}.Encode()))
+	sandboxed.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	sandboxed.Header.Set("Origin", "null")
+	sandboxed.Header.Set("Sec-Fetch-Site", "same-origin")
+	if resp, err := http.DefaultClient.Do(sandboxed); err != nil || resp.StatusCode != 200 {
+		t.Errorf("the editor's own frame: %v %v", resp.StatusCode, err)
+	}
+	cross, _ := http.NewRequest("POST", srv.URL+"/api/pages/preview", strings.NewReader(url.Values{"draft": {draft}}.Encode()))
+	cross.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	cross.Header.Set("Origin", "null")
+	cross.Header.Set("Sec-Fetch-Site", "cross-site")
+	if resp, err := http.DefaultClient.Do(cross); err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a sandboxed frame elsewhere: %v %v", resp.StatusCode, err)
+	}
+	// From another site, a draft is not even read.
+	if resp, err := http.PostForm(srv.URL+"/api/pages/preview", url.Values{"draft": {draft}}); err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a draft without this origin: %v %v", resp.StatusCode, err)
 	}
 	for _, bad := range []string{`{"logo": "/etc/passwd"}`, `{"light": {"accent": "red"}}`, `{"links": [{"text": "x", "url": "javascript:alert(1)"}]}`} {
 		if resp, body := preview("POST", "", url.Values{"draft": {bad}}); resp.StatusCode != http.StatusUnprocessableEntity ||

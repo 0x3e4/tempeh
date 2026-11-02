@@ -66,6 +66,7 @@ type Meta struct {
 	Score  int      `json:"score"`
 	Mode   Mode     `json:"mode"`
 	Phase  Phase    `json:"-"`
+	Rate   string   `json:"rate,omitempty"` // "10 per 1m0s": it only matches past that
 }
 
 // Rule is implemented by every rule source.
@@ -87,6 +88,11 @@ type RuleSet struct {
 	Rules      []Rule
 	Thresholds Thresholds
 	MaxPenalty float64
+	// FailClosed counts a rule that errors as matched, if it is enforced
+	// and decides: a client could make a rule error on purpose (a request
+	// too large for its cost limit, a header it reads left out) to get past
+	// it. Without it, such a rule is skipped (fail_open).
+	FailClosed bool
 	hits       []atomic.Uint64
 	errs       []atomic.Uint64
 }
@@ -201,17 +207,24 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 		}
 		res, err := r.Eval(req, PhaseRequest)
 		if err != nil {
-			s.errs[i].Add(1)
+			if !req.DryRun {
+				s.errs[i].Add(1)
+			}
 			if len(d.Errors) < maxErrors {
 				d.Errors = append(d.Errors, m.ID+": "+err.Error())
 			}
-			continue
+			if !s.FailClosed || m.Mode != ModeEnforce || m.Action == ActionScore || m.Action == ActionAllow {
+				continue
+			}
+			res = True
 		}
 		switch res {
 		case Unknown:
 			d.deferred = append(d.deferred, i)
 		case True:
-			s.hits[i].Add(1)
+			if !req.DryRun {
+				s.hits[i].Add(1)
+			}
 			d.Matches = append(d.Matches, matchOf(m, PhaseRequest))
 			shadow.add(m)
 			if m.Mode == ModeEnforce {
@@ -239,13 +252,20 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 		m := r.Meta()
 		res, err := r.Eval(req, PhaseResponse)
 		if err != nil {
-			s.errs[i].Add(1)
-			continue
+			if !req.DryRun {
+				s.errs[i].Add(1)
+			}
+			if !s.FailClosed || m.Mode != ModeEnforce || m.Action == ActionScore || m.Action == ActionAllow {
+				continue
+			}
+			res = True // as in the request phase
 		}
 		if res != True {
 			continue
 		}
-		s.hits[i].Add(1)
+		if !req.DryRun {
+			s.hits[i].Add(1)
+		}
 		matches = append(matches, matchOf(m, PhaseResponse))
 		if m.Mode != ModeEnforce {
 			continue

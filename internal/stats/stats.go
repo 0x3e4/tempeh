@@ -32,6 +32,7 @@ type Observation struct {
 	SavedBytes    int64    // what the upstream would have sent, estimated
 	AIClient      string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (unverified)"
 	MCPCall       string   // "docs: tools/call search": an MCP endpoint and what was asked of it
+	Network       string   // "AS24940 Hetzner Online GmbH"
 	Rules         []string // ids of matched rules (enforced and shadow)
 	Status        int
 }
@@ -48,9 +49,10 @@ const (
 	Hosts          = "hosts"
 	AIClients      = "ai_clients"
 	MCPCalls       = "mcp_calls"
+	Networks       = "networks"
 )
 
-var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls}
+var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks}
 
 // Host normalizes a Host header for stats and filters; see
 // engine.NormalizeHost.
@@ -239,13 +241,22 @@ func New(retention time.Duration, k int) *Aggregator {
 
 const maxPathLen = 200
 
+// PathKey is the path as the top-N tables count it: normalized and cut.
+func PathKey(path string) string { return cutPath(engine.NormalizePath(path)) }
+
+func cutPath(path string) string {
+	if len(path) > maxPathLen {
+		return path[:maxPathLen]
+	}
+	return path
+}
+
 // Add records one observation.
 func (a *Aggregator) Add(o Observation) {
 	minute := o.Time.Unix() / 60
-	path := o.Path
-	if len(path) > maxPathLen {
-		path = path[:maxPathLen]
-	}
+	path := cutPath(o.Path)
+	// Keys a client can make long, kept for days.
+	o.MCPCall, o.AIClient, o.Network = cutPath(o.MCPCall), cutPath(o.AIClient), cutPath(o.Network)
 	blocked := o.Action == "block"
 	s := a.slot(o.Host, minute)
 	if s != nil {
@@ -294,6 +305,7 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[Hosts].add(o.Host)
 	b.top[AIClients].add(o.AIClient)
 	b.top[MCPCalls].add(o.MCPCall)
+	b.top[Networks].add(o.Network)
 	if blocked {
 		b.top[BlockedClients].add(o.Client)
 		b.top[BlockedPaths].add(path)
@@ -417,17 +429,17 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 	}
 	a.mu.Unlock()
 
-	rep.Categories = sorted(cats, 0)
-	rep.Statuses = sorted(statuses, 0)
+	rep.Categories = Sorted(cats, 0)
+	rep.Statuses = Sorted(statuses, 0)
 	for _, d := range dims {
-		rep.Top[d] = sorted(top[d], n)
+		rep.Top[d] = Sorted(top[d], n)
 	}
 	return rep
 }
 
-// sorted returns the entries by descending count (ties by key), at most n
+// Sorted returns the entries by descending count (ties by key), at most n
 // (0: all). It never returns nil, so JSON clients always get an array.
-func sorted(m map[string]uint64, n int) []KV {
+func Sorted(m map[string]uint64, n int) []KV {
 	out := make([]KV, 0, len(m))
 	for k, v := range m {
 		out = append(out, KV{k, v})

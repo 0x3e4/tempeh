@@ -325,10 +325,15 @@ func (v Value) Err() error {
 	return nil
 }
 
-// String is a simple or bulk string reply, or an integer as text.
+// String is a simple or bulk string reply, or an integer as text. An
+// error reply has none: its message is Err's, and taken as a value it
+// would be a public string standing in for a key.
 func (v Value) String() string {
-	if v.kind == ':' {
+	switch v.kind {
+	case ':':
 		return strconv.FormatInt(v.num, 10)
+	case '-':
+		return ""
 	}
 	return v.str
 }
