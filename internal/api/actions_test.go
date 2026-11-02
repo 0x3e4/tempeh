@@ -79,6 +79,18 @@ func TestDashboardActionGuards(t *testing.T) {
 	if code, body := c.do("POST", "/api/bans", ban, nil); code != 201 || banned() != 1 {
 		t.Fatalf("from the page: %d %s", code, body)
 	}
+	// Behind a proxy that renames Host (to the name it forwards, which is in
+	// dashboard.hosts), the page's Origin is the public name. The browser's
+	// Sec-Fetch-Site says it is the page's own; without it, a public name
+	// Origin is not enough.
+	public := func(r *http.Request) { r.Header.Set("Origin", "https://tempeh.public.example") }
+	if code, body := c.do("POST", "/api/reload", "", public); code != 200 {
+		t.Fatalf("behind a proxy that renames Host: %d %s", code, body)
+	}
+	code, body2 := c.do("POST", "/api/reload", "", func(r *http.Request) { public(r); r.Header.Del("Sec-Fetch-Site") })
+	if code != 403 || !strings.Contains(body2, "tempeh.public.example") || !strings.Contains(body2, dashHost) {
+		t.Fatalf("no fetch metadata, another name: %d %s", code, body2)
+	}
 
 	// The page itself still only reads without the switch.
 	e.a.Config().Dashboard.Actions = false
@@ -220,7 +232,10 @@ func TestDashboardClientActions(t *testing.T) {
 	if st, _ := tracker.Lookup(ip); st.Penalty == 0 {
 		t.Fatal("no penalty to forgive")
 	}
-	if code, _ := c.do("POST", "/api/clients/203.0.113.9/forgive", "", func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }); code != 403 {
+	if code, _ := c.do("POST", "/api/clients/203.0.113.9/forgive", "", func(r *http.Request) {
+		r.Header.Set("Origin", "https://evil.example")
+		r.Header.Set("Sec-Fetch-Site", "cross-site") // as a browser sends it from there
+	}); code != 403 {
 		t.Errorf("forgiven from another origin: %d", code)
 	}
 	if code, body := c.do("POST", "/api/clients/203.0.113.9/forgive", "", nil); code != 204 {

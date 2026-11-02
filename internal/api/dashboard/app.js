@@ -1081,19 +1081,49 @@
   // Hosts clients asked for that tempeh refuses (421): one of yours missing
   // from hosts, or a scanner's guess. The line to paste lists both kinds of
   // name, the served and the asked for, as they stand.
+  // Long lists show a few rows and open on a click; what is open is
+  // remembered in this browser.
+  const FOLD_KEY = "tempeh-folds";
+  const folds = (() => {
+    try { return JSON.parse(localStorage.getItem(FOLD_KEY) || "{}"); } catch { return {}; }
+  })();
+  function toggleFold(name, rerender) {
+    folds[name] = !folds[name];
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify(folds)); } catch { /* private window */ }
+    rerender();
+  }
+
+  // A chevron that points down when open.
+  const chevron = (open) => svg("svg", { class: "icon chevron" + (open ? " chevron--open" : ""), viewBox: "0 0 16 16", width: "12", height: "12", "aria-hidden": "true", focusable: "false" },
+    svg("path", { d: "M5 3l6 5-6 5z" }));
+
+  // "show all 42" / "show fewer" under a list cut to few rows.
+  function moreButton(name, total, few, rerender) {
+    if (total <= few) return null;
+    return el("button", { type: "button", class: "link more", "aria-expanded": String(!!folds[name]), onclick: () => toggleFold(name, rerender) },
+      folds[name] ? "show fewer" : "show all " + fmt(total));
+  }
+
+  const FEW_REFUSED = 5, FEW_SERVED = 8;
+
   function misdirected(rows) {
     const served = state.servedHosts || [];
     const line = "hosts: [" + [...served, ...rows.map((r) => r.key)].map((h) => /^[a-z0-9.-]+$/.test(h) ? h : JSON.stringify(h)).join(", ") + "]";
+    const again = () => state.lastStats && renderTops(state.lastStats);
+    const shown = folds.refused ? rows : rows.slice(0, FEW_REFUSED);
     return el("div", { class: "top top--wide", key: "misdirected_hosts" },
       el("h3", {}, "Hosts not served"),
-      el("table", {}, el("tbody", {}, rows.map((r) => el("tr", { key: "m:" + r.key },
+      el("table", {}, el("tbody", {}, shown.map((r) => el("tr", { key: "m:" + r.key },
         el("td", {}, el("span", { class: "clip", title: clean(r.key) }, clean(r.key))),
         el("td", { class: "num" }, fmt(r.count)),
         allowed.enabled ? el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, "serve")) : null)))),
+      moreButton("refused", rows.length, FEW_REFUSED, again),
       el("p", { class: "meta" }, "tempeh answered these with 421, as they are not in ", el("code", {}, "hosts"),
         served.length ? " (" + fmt(served.length) + " names)" : "",
-        allowed.enabled ? ". If one is yours, serve it here or add it to tempeh.yaml; the rest are guesses. All of them:" : ". If one is yours, add it to tempeh.yaml; the rest are guesses. All of them:"),
-      el("p", { class: "hosts-line" }, el("code", {}, clean(line)), " ", copyButton(line)));
+        allowed.enabled ? ". If one is yours, serve it here or add it to tempeh.yaml; the rest are guesses." : ". If one is yours, add it to tempeh.yaml; the rest are guesses."),
+      el("button", { type: "button", class: "link fold", "aria-expanded": String(!!folds.hostsLine), onclick: () => toggleFold("hostsLine", again) },
+        chevron(folds.hostsLine), "hosts: line for tempeh.yaml, with all of them"),
+      folds.hostsLine ? el("p", { class: "hosts-line" }, el("code", {}, clean(line)), " ", copyButton(line)) : null);
   }
 
   // ---- hosts served ------------------------------------------------------------
@@ -1118,16 +1148,18 @@
       ...(rep.config || []).map((name) => ({ name, from: "tempeh.yaml" })),
       ...(rep.added || []).map((e) => ({ name: e.name, from: "added" + (e.by ? " by " + e.by : "") + (e.added ? ", " + since(e.added) : ""), added: true })),
     ];
+    const shown = folds.served ? rows : rows.slice(0, FEW_SERVED);
     full($("hosts-list"), el("div", { class: "table-wrap" }, el("table", {},
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "from"),
         allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
-      el("tbody", {}, rows.map((r) => el("tr", { key: r.name },
+      el("tbody", {}, shown.map((r) => el("tr", { key: r.name },
         el("td", {}, el("code", {}, clean(r.name))),
         el("td", { class: "meta" }, clean(r.from)),
         allowed.enabled ? el("td", { class: "nowrap" }, r.added
           ? sureButton("stop serving", () => doing(() => write("DELETE", "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."))
-          : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))));
+          : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))),
+      moreButton("served", rows.length, FEW_SERVED, () => serving.rep && renderHostList(serving.rep)));
   }
 
   // Adds names. From an empty list, the first press only says what will
@@ -1153,6 +1185,7 @@
   }
 
   function renderTops(stats) {
+    state.lastStats = stats;
     $("top-window").textContent = state.window === "all" ? "all days" : "last " + state.window;
     const top = stats.top || {};
     const total = (stats.totals || {}).requests || 0;

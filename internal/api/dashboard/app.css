@@ -289,6 +289,10 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 /* top lists and mixes */
 .top--wide { grid-column: 1 / -1; }
 .hosts-warning { margin-block: var(--space-sm); color: var(--color-ink); }
+.link.more { margin-top: var(--space-xs); }
+.link.fold { display: inline-flex; align-items: center; gap: var(--space-2xs); margin-top: var(--space-xs); }
+.chevron { transition: transform var(--dur-short) var(--ease-out); }
+.chevron--open { transform: rotate(90deg); }
 .hosts-line { margin-top: var(--space-xs); overflow-wrap: anywhere; }
 .tops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-xl) var(--gap-columns); }
 .top h3 { margin-bottom: var(--space-xs); font-size: var(--text-sm); }

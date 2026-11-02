@@ -44,8 +44,10 @@ func (a *API) dashboardAction(h http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, http.StatusForbidden, "changes through the dashboard are off: set dashboard.actions")
 		case len(cfg.Hosts) == 0:
 			writeErr(w, http.StatusForbidden, "dashboard.actions needs dashboard.hosts")
-		case r.Header.Get(actionHeader) == "" || !sameOrigin(r):
-			writeErr(w, http.StatusForbidden, "not from a page of this dashboard")
+		case r.Header.Get(actionHeader) == "" || !sameOrigin(r, cfg.Hosts):
+			// Say what was seen: behind proxies, the reason is rarely obvious.
+			writeErr(w, http.StatusForbidden, fmt.Sprintf("not from a page of this dashboard (Origin %q, Host %q, Sec-Fetch-Site %q, %s %q)",
+				r.Header.Get("Origin"), r.Host, r.Header.Get("Sec-Fetch-Site"), actionHeader, r.Header.Get(actionHeader)))
 		case cfg.UserHeader != "" && dashboardUser(r, cfg.UserHeader) == "":
 			// The proxy names who acts; a request it didn't name came
 			// around it, or the proxy lost the header.
@@ -56,13 +58,27 @@ func (a *API) dashboardAction(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// sameOrigin says the request comes from a page on the host it asks.
-func sameOrigin(r *http.Request) bool {
-	if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" {
+// sameOrigin says the request comes from a page on the host it asks. A
+// browser says so in Sec-Fetch-Site, which no page can set and no proxy
+// changes: that is enough, though a proxy in front may have renamed Host.
+// Without it (an older browser), Origin must name the Host, or one of
+// names, the dashboard.hosts.
+func sameOrigin(r *http.Request, names []string) bool {
+	site := r.Header.Get("Sec-Fetch-Site")
+	if site != "" && site != "same-origin" {
 		return false
 	}
 	origin, err := url.Parse(r.Header.Get("Origin"))
-	return err == nil && origin.Host != "" && strings.EqualFold(origin.Host, r.Host)
+	if err != nil || origin.Host == "" {
+		return false
+	}
+	if site == "same-origin" {
+		return true
+	}
+	if strings.EqualFold(origin.Host, r.Host) {
+		return true
+	}
+	return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, origin.Host) })
 }
 
 // fromThisPage is sameOrigin for the editor's preview: its form posts into
@@ -73,7 +89,7 @@ func fromThisPage(r *http.Request) bool {
 	case "same-origin":
 		return true
 	case "":
-		return sameOrigin(r) // a browser without fetch metadata
+		return sameOrigin(r, nil) // a browser without fetch metadata
 	}
 	return false
 }
