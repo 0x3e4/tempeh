@@ -80,6 +80,10 @@ type Server struct {
 	Bypass *state.Bypasses
 	// Hosts are the names added at runtime, served next to hosts.
 	Hosts *state.Hosts
+	// Routes are the routes added at runtime, next to those in tempeh.yaml.
+	Routes *state.Routes
+	// Bots say what happens to the bots of a category (the bots page).
+	Bots *state.Bots
 	// Networks finds a client's network (nil: geoip.asn_database is off).
 	Networks *geo.DB
 	// Feeds are the address lists rules can ask about (nil: none).
@@ -97,12 +101,13 @@ type Server struct {
 	Counters Counters
 	metrics  metrics
 
-	upstream *upstream
-	routes   map[string]*upstream // hosts with an upstream of their own
-	limits   atomic.Pointer[hotLimits]
-	tarpit   chan struct{}
-	inflight *inflight
-	verifier classify.Verifier
+	upstream  *upstream
+	routing   atomic.Pointer[routeTable] // hosts with an upstream of their own
+	routingMu sync.Mutex
+	limits    atomic.Pointer[hotLimits]
+	tarpit    chan struct{}
+	inflight  *inflight
+	verifier  classify.Verifier
 	// operators counts requests per verified operator and host.
 	operators *state.Rates
 	// mcpRates counts messages per MCP session (or client).
@@ -141,6 +146,8 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		s.verifier = s.Identity
 	}
 	s.Hosts, _ = state.NewHosts("") // in memory, until run gives it a file
+	s.Routes, _ = state.NewRoutes("")
+	s.Bots, _ = state.NewBots("")
 	s.operators = state.NewRates(10_000)
 	s.mcpRates = state.NewRates(100_000)
 	s.mcpSessions = newSessions(100_000)
@@ -163,9 +170,8 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	if s.upstream, err = s.newUpstream(cfg.Upstream, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify); err != nil {
 		return nil, err
 	}
-	s.routes = make(map[string]*upstream, len(cfg.Routes))
-	for host, r := range cfg.Routes {
-		if s.routes[host], err = s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify); err != nil {
+	for host, r := range cfg.Routes { // checked now, so a bad one stops the start
+		if _, err = s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify); err != nil {
 			return nil, fmt.Errorf("routes: %s: %w", host, err)
 		}
 	}
@@ -222,6 +228,7 @@ type reqCtx struct {
 	misdirected bool            // a host tempeh does not serve (hosts)
 	loginFull   bool            // turned away: the login endpoint had no place
 	attack      bool            // everyone on this host has to pass a challenge
+	cleared     bool            // solved a challenge earlier (clearance cookie)
 	login       *login.Endpoint // the login endpoint this request is for
 	bodyNoted   bool            // a body violation is in the decision
 	bodyDenied  bool            // the client got 403 for it (not an early upstream answer)
@@ -275,10 +282,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req.Client.EarlyRetries1m = st.EarlyRetries1m
 	classify.Apply(req, s.verifier)
 	req.Client.Returning = s.returning(r, req, time.Now())
+	rc.cleared = s.cleared(r, req)
+	req.Client.BotScore = classify.Score(req, rc.cleared)
 	if c := &req.Client; c.BotVerified && c.Operator != "" {
 		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
 	}
-	s.observeSwarm(r, req, client)
+	s.observeSwarm(req, client, rc.cleared)
 	if !auth { // MCP checks need the body, which a proxy's question lacks
 		s.matchMCP(r, rc)
 	}
@@ -325,6 +334,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rc.decision = s.evaluate(rs, req)
 		s.metrics.evalTime.observe(time.Since(t0))
 		s.noteBody(rc, 0)
+		s.applyBots(rc)
 		underAttack(rc)
 		s.clear(r, rc)
 		s.checkMCP(r, rc)
@@ -515,6 +525,73 @@ func underAttack(rc *reqCtx) {
 		Mode: engine.ModeEnforce, Action: engine.ActionChallenge, Phase: engine.PhaseRequest.String()})
 }
 
+// applyBots does what the bots page set for the request's category, to a
+// client that names a bot. An enforced allow rule that matched wins, as it
+// does over attack mode; block and challenge never soften what the rules
+// decided, and allow lets a verified bot past them.
+func (s *Server) applyBots(rc *reqCtx) {
+	c := &rc.req.Client
+	if c.Bot == "" {
+		return
+	}
+	rule, ok := s.Bots.Snapshot()[c.Category]
+	if !ok {
+		return
+	}
+	d := &rc.decision
+	var to engine.Action
+	switch {
+	case rule.Action == state.BotAllow && c.BotVerified, rule.Action == state.BotVerified && c.BotVerified:
+		to = engine.ActionAllow
+	case rule.Action == state.BotVerified, rule.Action == state.BotBlock:
+		to = engine.ActionBlock
+	case rule.Action == state.BotChallenge:
+		to = engine.ActionChallenge
+	default:
+		return
+	}
+	if to != engine.ActionAllow {
+		for _, m := range d.Matches {
+			if m.Action == engine.ActionAllow && m.Mode == engine.ModeEnforce {
+				return
+			}
+		}
+	}
+	title := map[engine.Action]string{engine.ActionAllow: "verified " + c.Category + " bots are allowed",
+		engine.ActionBlock: c.Category + " bots are blocked", engine.ActionChallenge: c.Category + " bots are challenged"}[to]
+	if rule.Action == state.BotVerified && to == engine.ActionBlock {
+		title = "unverified " + c.Category + " bots are blocked"
+	}
+	d.Matches = append(d.Matches, engine.Match{Rule: "bots." + c.Category, Title: title, Source: "state",
+		Mode: engine.ModeEnforce, Action: to, Phase: engine.PhaseRequest.String()})
+	if a := botAction(d.Action, to); a != d.Action {
+		d.Action, d.Reason = a, title
+	}
+	d.ShadowAction = botAction(d.ShadowAction, to)
+}
+
+// botAction is what an action becomes under a bot rule's: allow wins, and
+// otherwise the stricter of the two.
+func botAction(had, to engine.Action) engine.Action {
+	if to == engine.ActionAllow || severity(to) > severity(had) {
+		return to
+	}
+	return had
+}
+
+// severity orders actions from the mildest.
+func severity(a engine.Action) int {
+	switch a {
+	case engine.ActionBlock:
+		return 3
+	case engine.ActionTarpit:
+		return 2
+	case engine.ActionChallenge:
+		return 1
+	}
+	return 0
+}
+
 // banOf finds the ban on this request. During a bypass there is none.
 func (s *Server) banOf(rc *reqCtx, client netip.Addr) *state.Ban {
 	if rc.bypassed {
@@ -564,6 +641,7 @@ func Observation(ev *events.Event) stats.Observation {
 		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
 		JA4: r.TLS.JA4, Country: r.Client.Country, Host: host, RefusedHost: refused, Rules: rules, Status: r.Status,
 		AIClient: aiClient(&r.Client), MCPCall: mcpCall(&r.MCP), Network: NetworkName(&r.Client),
+		Bot: BotName(&r.Client), BotBand: classify.ScoreBand(r.Client.BotScore),
 		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
 	}
 }
@@ -606,6 +684,18 @@ func NetworkName(c *engine.ClientInfo) string {
 		return ""
 	}
 	return strings.TrimSpace(fmt.Sprintf("AS%d %s", c.ASN, c.ASOrg))
+}
+
+// BotName names a bot for the stats, with whether its claim was verified:
+// "Googlebot (verified)".
+func BotName(c *engine.ClientInfo) string {
+	if c.Bot == "" {
+		return ""
+	}
+	if c.BotVerified {
+		return c.Bot + " (verified)"
+	}
+	return c.Bot + " (unverified)"
 }
 
 // aiClient names an AI bot or agent for the stats, with whether its claim

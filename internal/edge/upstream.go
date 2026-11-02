@@ -107,26 +107,103 @@ func (u *upstream) keepRedirect(resp *http.Response) {
 	resp.Header.Set("Location", loc.String())
 }
 
+// routeTable is the routes in effect, built for the configuration and the
+// generation of the routes added at runtime it was built from.
+type routeTable struct {
+	limits *hotLimits
+	gen    uint64
+	m      map[string]*upstream
+	added  map[string]bool // hosts whose route was added at runtime
+}
+
+// routes returns the routes in effect, building them again when a reload
+// or a change at runtime made them old. A route in tempeh.yaml wins over
+// one added for the same host.
+func (s *Server) routes() *routeTable {
+	hot, gen := s.limits.Load(), s.Routes.Gen()
+	if rt := s.routing.Load(); rt != nil && rt.limits == hot && rt.gen == gen {
+		return rt
+	}
+	s.routingMu.Lock()
+	defer s.routingMu.Unlock()
+	if rt := s.routing.Load(); rt != nil && rt.limits == hot && rt.gen == gen {
+		return rt
+	}
+	rt := &routeTable{limits: hot, gen: gen, m: map[string]*upstream{}, added: map[string]bool{}}
+	for host, r := range hot.routes {
+		u, err := s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify)
+		if err != nil {
+			s.log.Error("route not used", "host", host, "err", err)
+			continue
+		}
+		rt.m[host] = u
+	}
+	for host, e := range s.Routes.Snapshot() {
+		if _, fixed := rt.m[host]; fixed {
+			continue
+		}
+		verify := e.TLSVerify
+		if verify == "" {
+			verify = hot.tlsVerify
+		}
+		u, err := s.newUpstream(e.Upstream, e.SendHost, e.SNIFromHost, verify)
+		if err != nil {
+			s.log.Error("route not used", "host", host, "err", err)
+			continue
+		}
+		rt.m[host], rt.added[host] = u, true
+	}
+	s.routing.Store(rt)
+	return rt
+}
+
 // upstreamFor picks where a request for host (normalized, as stats.Host
 // makes it) goes: its own route, else the route of the closest *.domain,
 // else the main upstream.
 func (s *Server) upstreamFor(host string) *upstream {
-	if len(s.routes) == 0 || host == "" {
-		return s.upstream
-	}
-	if u, ok := s.routes[host]; ok {
+	if u := s.routeOf(host); u != nil {
 		return u
 	}
-	for d := host; ; {
+	return s.upstream
+}
+
+// routeOf is the route a host takes, or nil for the main upstream.
+func (s *Server) routeOf(host string) *upstream {
+	rt := s.routes()
+	if len(rt.m) == 0 || host == "" {
+		return nil
+	}
+	if u, ok := rt.m[host]; ok {
+		return u
+	}
+	for d := strings.TrimPrefix(host, "*."); ; {
 		_, rest, ok := strings.Cut(d, ".")
 		if !ok {
-			return s.upstream
+			return nil
 		}
-		if u, ok := s.routes["*."+rest]; ok {
+		if u, ok := rt.m["*."+rest]; ok {
 			return u
 		}
 		d = rest
 	}
+}
+
+// Destination says where requests for host (a name or *.domain) go: the
+// main upstream, or the upstream of a route, without credentials.
+func (s *Server) Destination(host string) (upstream string, routed bool) {
+	if u := s.routeOf(host); u != nil {
+		return redactedURL(u.target), true
+	}
+	return redactedURL(s.upstream.target), false
+}
+
+// MainUpstream is where requests go that no route takes.
+func (s *Server) MainUpstream() string { return redactedURL(s.upstream.target) }
+
+func redactedURL(u *url.URL) string {
+	c := *u
+	c.User, c.RawQuery, c.Fragment = nil, "", ""
+	return c.String()
 }
 
 // upstreamTransport is how requests reach an upstream. With sniFromHost (an

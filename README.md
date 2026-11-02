@@ -42,6 +42,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Sigma rules](#sigma-rules)
 - [Request bodies](#request-bodies)
 - [AI bots and agents](#ai-bots-and-agents)
+- [Bot management](#bot-management)
 - [MCP servers](#mcp-servers)
 - [Challenges](#challenges)
 - [Pages](#pages)
@@ -362,7 +363,17 @@ routes:
 Point the host's DNS at tempeh. Keys are host names or `*.domain`, which
 stands for the subdomains and not for the domain itself; a name of its own
 wins over `*.domain`, and the closest `*.domain` over a wider one. Hosts
-without a route go to `upstream`. Routes are read at startup.
+without a route go to `upstream`. A reload takes up changed routes.
+
+**From the dashboard.** With `dashboard.actions` on, *Settings* → *Upstreams*
+adds and removes routes, as do `POST /v1/routes` and `tempeh ctl routes`.
+They are kept in `routes.json` next to `state.bans_file`, shared by all
+workers, and take effect at once; a route in tempeh.yaml for the same host
+wins and stays fixed. Adding a route also serves its host when `hosts` lists
+names. The *Hosts* list says where each name goes: the local proxy (`upstream`)
+or a route's upstream. A route added there can reach whatever tempeh can, so
+the page refuses link-local, multicast and unspecified addresses, where clouds
+keep their metadata.
 
 | Option | What it does |
 |---|---|
@@ -1157,7 +1168,7 @@ rules:
 | Variable | Fields |
 |---|---|
 | `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `route`, `cost` (see [Costs](#costs)) |
-| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty` |
+| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)), `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
 | `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](#client-signals)) |
 | `resp` | `status` (response phase only, otherwise 0) |
@@ -1527,6 +1538,53 @@ enforce it.
 a row shows their decisions. The trace has an *operator* line.
 
 ---
+
+## Bot management
+
+The dashboard's *bots* page, `/v1/bots` and `tempeh ctl bots` say what
+happens to the clients that name a bot, by category: search engines, AI
+crawlers, AI assistants, AI agents, SEO crawlers, monitoring, tools and
+scanners. Each category takes one of:
+
+| Setting | Verified bots | The others |
+| --- | --- | --- |
+| *rules decide* (the default) | the rules decide | the rules decide |
+| `allow` | allowed, past any rule | the rules decide |
+| `verified` | allowed, past any rule | blocked |
+| `challenge` | challenged | challenged |
+| `block` | blocked | blocked |
+
+*Verified* is `client.bot_verified`: the address is the operator's, by its
+published ranges or DNS, or a Web Bot Auth signature checked out (see
+[AI bots and agents](#ai-bots-and-agents)). Challenge and block never soften
+what the rules decided, and an enforced allow rule that matched still wins,
+as it does over attack mode. A bypass waives them like everything else. The
+decision lists the setting as `bots.<category>`. Settings are kept in
+`bots.json` next to `state.bans_file`, shared by all workers, and take
+effect at once.
+
+The page also lists the bots that came, with their operator and how many of
+their requests were verified: many unverified requests under a name that
+can be checked are others borrowing it. `tempeh ctl bots known` lists the
+bots tempeh recognizes.
+
+**Bot score.** `client.bot_score` says how likely a request is automated,
+from 0 to 100, apart from the risk score the rules add up. A client that
+names a bot or a tool scores 100, verified or not; no User-Agent scores 95,
+one that is neither a browser nor a known bot 70. A browser starts at 10 and
+gains for what doesn't fit it: a handshake that is not the browser's (+45),
+another operating system's TCP stack (+30), each thing it always sends and
+the request lacks (+15, at most +35), no `Accept-Language` (+15), a hosting
+network (+20), a relay in front of it (+10), more than 120 requests or 60
+paths a minute (+15 each). Coming back with the visitor cookie takes 15
+off, a challenge solved earlier 30. The bots page shows the requests by
+score band.
+
+```yaml
+- id: challenge-likely-bots
+  when: client.bot_score >= 60 && !client.bot_verified && req.path_normalized.startsWith("/shop")
+  action: challenge
+```
 
 ## MCP servers
 
@@ -2396,7 +2454,12 @@ All options, with defaults, are in the `logging` section of
 ### Built-in dashboard
 
 tempeh can serve a read-only web page itself, with no Prometheus, Grafana or
-extra container:
+extra container. Its pages: *overview* (traffic, decisions, top lists, swarms,
+logins and routes), *bots* (what happens to each category, the bots that
+came and the bot score; see [Bot management](#bot-management)), *rules* (the rules and the rule tester), *bans* and
+*settings* (hosts, upstreams, the pages editor and the status). The shield at
+the top shows whether tempeh enforces (gold rim), has stopped (red) or
+challenges everyone (filled), and opens the bypass menu. What it shows:
 
 - figures for the window (1 h, 6 h or 24 h);
 - traffic and blocks over time. Point at the chart, or focus it and use the
@@ -2756,6 +2819,8 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | read | the most expensive routes this worker learned |
+| `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | read / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
+| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | read / admin | where hosts go: routes from tempeh.yaml (fixed) and those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | read / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host` |
 | `GET /v1/blocklist?since=&wait=30s` | read | kernel blocklist (long poll), used by `tempeh enforce` |
@@ -2776,6 +2841,8 @@ tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode e
                  reload (also the GeoIP database) | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule]
                  why <request-id> | client <ip> | swarms [-host] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
+                 routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
+                 bots [<category> allow|verified|challenge|block|rules | known]
                  bypass|attack all|<host> -for 1h | bypass|attack off all|<host>
 ```
 

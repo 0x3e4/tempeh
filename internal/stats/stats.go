@@ -34,6 +34,8 @@ type Observation struct {
 	AIClient      string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (unverified)"
 	MCPCall       string   // "docs: tools/call search": an MCP endpoint and what was asked of it
 	Network       string   // "AS24940 Hetzner Online GmbH"
+	Bot           string   // any declared bot: "Googlebot (verified)"
+	BotBand       string   // the bot score's band: "80-100"
 	Rules         []string // ids of matched rules (enforced and shadow)
 	Status        int
 }
@@ -54,9 +56,13 @@ const (
 	// MisdirectedHosts are the hosts clients asked for that tempeh does
 	// not serve: yours, missing from hosts, or a scanner's guess.
 	MisdirectedHosts = "misdirected_hosts"
+	// Bots are the declared bots, verified or not; BotScores the bands of
+	// the bot score (classify.ScoreBand).
+	Bots      = "bots"
+	BotScores = "bot_scores"
 )
 
-var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts}
+var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts, Bots, BotScores}
 
 // Host normalizes a Host header for stats and filters; see
 // engine.NormalizeHost.
@@ -261,6 +267,7 @@ func (a *Aggregator) Add(o Observation) {
 	path := cutPath(o.Path)
 	// Keys a client can make long, kept for days.
 	o.MCPCall, o.AIClient, o.Network = cutPath(o.MCPCall), cutPath(o.AIClient), cutPath(o.Network)
+	o.Bot, o.BotBand = cutPath(o.Bot), cutPath(o.BotBand)
 	o.RefusedHost = cutPath(o.RefusedHost)
 	blocked := o.Action == "block"
 	s := a.slot(o.Host, minute)
@@ -312,6 +319,8 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[MCPCalls].add(o.MCPCall)
 	b.top[Networks].add(o.Network)
 	b.top[MisdirectedHosts].add(o.RefusedHost)
+	b.top[Bots].add(o.Bot)
+	b.top[BotScores].add(o.BotBand)
 	if blocked {
 		b.top[BlockedClients].add(o.Client)
 		b.top[BlockedPaths].add(path)

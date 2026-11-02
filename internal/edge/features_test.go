@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -381,6 +382,25 @@ func TestLoginDecoyInQuery(t *testing.T) {
 	}
 }
 
+// The dashboard is often behind tempeh itself: its action header reaches
+// it, while the X-Tempeh- headers a client sends never reach an upstream.
+func TestDashboardActionHeaderPassesTheEdge(t *testing.T) {
+	h := newHarness(t, "")
+	req, _ := http.NewRequest("GET", h.front.URL+"/page", nil)
+	for k, v := range browserHeaders {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Tempeh-Action", "1")
+	req.Header.Set("X-Tempeh-Verified", "yes") // a name tempeh never sets
+	resp, _ := h.do(h.front.Client(), req)
+	if resp.StatusCode != 200 || h.lastHdr.Get("Tempeh-Action") != "1" {
+		t.Fatalf("%d, the upstream got %q", resp.StatusCode, h.lastHdr.Get("Tempeh-Action"))
+	}
+	if v := h.lastHdr.Get("X-Tempeh-Verified"); v != "" {
+		t.Fatal("a client's X-Tempeh- header reached the upstream")
+	}
+}
+
 // A Host that normalizes to nothing names no site: 421, hosts or not.
 func TestHostThatIsNoName(t *testing.T) {
 	h := newHarness(t, "")
@@ -453,5 +473,52 @@ func TestHostsWithoutRestart(t *testing.T) {
 	h.srv.SetLimits(fresh)
 	if code := get("reloaded.example.net"); code != 200 {
 		t.Fatalf("added in tempeh.yaml, reloaded: %d", code)
+	}
+}
+
+// A route added at runtime takes its host to its upstream at once; one in
+// tempeh.yaml does after a reload; removed, the host goes back to the main
+// upstream.
+func TestRoutesWithoutRestart(t *testing.T) {
+	h := newHarness(t, "")
+	ext := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "external at "+r.Host) }))
+	defer ext.Close()
+	get := func(host string) string {
+		req, _ := http.NewRequest("GET", h.front.URL+"/page", nil)
+		req.Host = host
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		resp, err := h.front.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	if got := get("ext.example.net"); got != "hello" {
+		t.Fatalf("before: %q", got)
+	}
+	h.srv.Routes.Set(state.RouteEntry{Host: "ext.example.net", Upstream: ext.URL, SendHost: "upstream", Added: time.Now()})
+	if got := get("ext.example.net"); !strings.HasPrefix(got, "external at 127.0.0.1") {
+		t.Fatalf("added at runtime: %q", got)
+	}
+	if to, routed := h.srv.Destination("ext.example.net"); !routed || to != ext.URL {
+		t.Fatalf("destination: %s %v", to, routed)
+	}
+	h.srv.Routes.Remove("ext.example.net")
+	if got := get("ext.example.net"); got != "hello" {
+		t.Fatalf("removed: %q", got)
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "c.yaml"), []byte("upstream: "+h.upstream.URL+"\nroutes:\n  \"*.example.org\": {upstream: \""+ext.URL+"\"}\n"), 0o644)
+	fresh, err := config.Load(filepath.Join(dir, "c.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.SetLimits(fresh)
+	if got := get("a.example.org"); got != "external at a.example.org" {
+		t.Fatalf("a route from a reload: %q", got)
 	}
 }

@@ -65,12 +65,13 @@ func TestDashboardActionGuards(t *testing.T) {
 			r.Header.Set("Origin", "https://evil.example")
 			r.Header.Set("Sec-Fetch-Site", "cross-site")
 		},
-		"a sibling site":     func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") },
-		"another origin":     func(r *http.Request) { r.Header.Set("Origin", "https://evil.example"); r.Header.Del("Sec-Fetch-Site") },
-		"no origin":          func(r *http.Request) { r.Header.Del("Origin"); r.Header.Del("Sec-Fetch-Site") },
-		"an empty origin":    func(r *http.Request) { r.Header.Set("Origin", "null") },
-		"without the header": func(r *http.Request) { r.Header.Del(actionHeader) },
-		"without a user":     func(r *http.Request) { r.Header.Del("X-authentik-username") },
+		"a sibling site":       func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") },
+		"another origin":       func(r *http.Request) { r.Header.Set("Origin", "https://evil.example"); r.Header.Del("Sec-Fetch-Site") },
+		"no origin":            func(r *http.Request) { r.Header.Del("Origin"); r.Header.Del("Sec-Fetch-Site") },
+		"an empty origin":      func(r *http.Request) { r.Header.Set("Origin", "null") },
+		"without the header":   func(r *http.Request) { r.Header.Del(actionHeader) },
+		"with an empty header": func(r *http.Request) { r.Header.Set(actionHeader, "") },
+		"without a user":       func(r *http.Request) { r.Header.Del("X-authentik-username") },
 	} {
 		if code, body := c.do("POST", "/api/bans", ban, edit); code != 403 || banned() != 0 {
 			t.Errorf("%s: %d %s, %d bans", name, code, body, banned())
@@ -83,6 +84,11 @@ func TestDashboardActionGuards(t *testing.T) {
 	// dashboard.hosts), the page's Origin is the public name. The browser's
 	// Sec-Fetch-Site says it is the page's own; without it, a public name
 	// Origin is not enough.
+	// A script may still send the old name.
+	legacy := func(r *http.Request) { r.Header.Del(actionHeader); r.Header.Set(legacyActionHeader, "1") }
+	if code, body := c.do("POST", "/api/reload", "", legacy); code != 200 {
+		t.Fatalf("with X-Tempeh-Action: %d %s", code, body)
+	}
 	public := func(r *http.Request) { r.Header.Set("Origin", "https://tempeh.public.example") }
 	if code, body := c.do("POST", "/api/reload", "", public); code != 200 {
 		t.Fatalf("behind a proxy that renames Host: %d %s", code, body)
@@ -325,5 +331,73 @@ func TestDashboardHostsActions(t *testing.T) {
 	}
 	if code, _ := c.do("GET", "/api/hosts", "", nil); code != 200 {
 		t.Fatalf("list: %d", code)
+	}
+}
+
+// Routes are added and removed at runtime; those in tempeh.yaml stay, a
+// link-local upstream is refused, and credentials are never shown.
+func TestRoutesEndpoints(t *testing.T) {
+	e := setup(t)
+	var rep RoutesReport
+	if code := e.call("GET", "/v1/routes", "reader", nil, &rep); code != 200 || rep.Main == "" || len(rep.Added) != 0 {
+		t.Fatalf("before: %d %+v", code, rep)
+	}
+	e.call("POST", "/v1/hosts", "admin", []byte(`{"names": ["shop.example.com"]}`), nil)
+	body := []byte(`{"host": "Ext.Example.net", "upstream": "https://user:secret@svc.example.org/app?x=1", "send_host": "upstream"}`)
+	if code := e.call("POST", "/v1/routes", "admin", body, &rep); code != 200 || len(rep.Added) != 1 ||
+		rep.Added[0].Host != "ext.example.net" || rep.Added[0].Upstream != "https://svc.example.org/app" {
+		t.Fatalf("added: %d %+v", code, rep)
+	}
+	if !e.a.Edge.Serves("ext.example.net") {
+		t.Fatal("a route for a name that is not served")
+	}
+	var hosts HostsReport
+	e.call("GET", "/v1/hosts", "reader", nil, &hosts)
+	if hosts.Via["ext.example.net"] != "https://svc.example.org/app" || hosts.Via["shop.example.com"] != "" || hosts.Main == "" {
+		t.Fatalf("where the hosts go: %+v", hosts)
+	}
+	for name, bad := range map[string]string{
+		"metadata":   `{"host": "m.example.net", "upstream": "http://169.254.169.254/"}`,
+		"no scheme":  `{"host": "m.example.net", "upstream": "svc.example.org"}`,
+		"bad verify": `{"host": "m.example.net", "upstream": "https://svc.example.org", "tls_verify": "maybe"}`,
+		"bad host":   `{"host": "a b", "upstream": "https://svc.example.org"}`,
+	} {
+		if code := e.call("POST", "/v1/routes", "admin", []byte(bad), nil); code != 400 {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+	if code := e.call("DELETE", "/v1/routes/ext.example.net", "admin", nil, nil); code != 204 {
+		t.Fatalf("remove: %d", code)
+	}
+	if code := e.call("DELETE", "/v1/routes/ext.example.net", "admin", nil, nil); code != 404 {
+		t.Fatalf("removed twice: %d", code)
+	}
+}
+
+func TestBotsEndpoints(t *testing.T) {
+	e := setup(t)
+	var rep BotsReport
+	if code := e.call("GET", "/v1/bots", "reader", nil, &rep); code != 200 || len(rep.Rules) != 0 || len(rep.Catalog) == 0 || len(rep.Categories) == 0 {
+		t.Fatalf("before: %d %+v", code, rep)
+	}
+	if code := e.call("PUT", "/v1/bots/ai_crawler", "reader", []byte(`{"action": "block"}`), nil); code != 401 {
+		t.Errorf("a reader set a rule: %d", code)
+	}
+	if code := e.call("PUT", "/v1/bots/ai_crawler", "admin", []byte(`{"action": "block"}`), &rep); code != 200 ||
+		len(rep.Rules) != 1 || rep.Rules[0].Action != "block" || rep.Rules[0].By != "admin api" {
+		t.Fatalf("set: %d %+v", code, rep)
+	}
+	for name, c := range map[string][2]string{
+		"bad action":   {"/v1/bots/ai_crawler", `{"action": "maybe"}`},
+		"browser":      {"/v1/bots/browser", `{"action": "block"}`},
+		"no category":  {"/v1/bots/whatever", `{"action": "block"}`},
+		"invalid json": {"/v1/bots/seo", `{`},
+	} {
+		if code := e.call("PUT", c[0], "admin", []byte(c[1]), nil); code != 400 {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+	if code := e.call("DELETE", "/v1/bots/ai_crawler", "admin", nil, &rep); code != 200 || len(rep.Rules) != 0 {
+		t.Fatalf("remove: %d %+v", code, rep)
 	}
 }

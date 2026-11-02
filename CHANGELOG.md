@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Bot management: the dashboard's *bots* page, `/v1/bots` and
+  `tempeh ctl bots` allow verified bots, allow only them, challenge or block
+  a whole category (search engines, AI crawlers, SEO crawlers, tools, ...),
+  kept in `bots.json` and shared by all workers. The page lists the bots
+  that came with their verified and unverified requests.
+- `client.bot_score`: how likely a request is automated, 0 to 100, for
+  rules, the trace and `tempeh ctl why`; the bots page shows the requests by
+  score band.
+- Dashboard pages: overview, bots, rules, bans and settings. The header keeps the
+  pages and two icons; the time window and the host picker sit on the
+  overview, the version and the status on settings.
+- The protection shield: a gold rim while tempeh enforces, red while it
+  doesn't, filled while everyone is challenged. Its menu says what is in
+  effect and what each choice does.
+- Routes to other upstreams from the dashboard (*Settings* → *Upstreams*),
+  `/v1/routes` and `tempeh ctl routes`, kept in `routes.json` and shared by
+  all workers. The hosts list says where each name goes: the local proxy or
+  a route's upstream.
 - Change the hosts served without a restart: the dashboard's *Hosts* section
   `/v1/hosts` and `tempeh ctl hosts` add and remove names, kept in `hosts.json` and shared by
   all workers; a reload takes up `hosts` from tempeh.yaml.
@@ -20,9 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A host not in `hosts` gets the *page not found* page in a browser instead
   of a line of text.
-- `hosts` in tempeh.yaml is taken up by a reload; it needed a restart.
+- `hosts` and `routes` in tempeh.yaml are taken up by a reload; they needed a
+  restart.
 
 ### Fixed
+
+- Dashboard actions failed behind a proxy that renames Host, and when the
+  dashboard itself is behind tempeh: its action header is now
+  `Tempeh-Action`, which tempeh's edge doesn't drop like the client's
+  `X-Tempeh-*` headers.
 
 - A request for a host not in `hosts` no longer adds to the client's
   reputation, so a missing name can't get a visitor blocked on the sites that

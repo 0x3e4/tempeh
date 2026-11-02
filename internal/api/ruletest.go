@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/textproto"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -103,6 +105,106 @@ func (a *API) compileTestRule(kind, src string) (engine.Rule, error) {
 		return policy.Compile(spec, "")
 	}
 	return nil, fmt.Errorf("unknown rule kind %q (sigma or policy)", kind)
+}
+
+// RuleSource is the answer of GET /v1/rules/{id}/source: a loaded rule as
+// written, for the rule tester to start from.
+type RuleSource struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"` // sigma or policy, as the tester names them
+	File   string `json:"file"` // its file's name, without the directory
+	Source string `json:"source"`
+}
+
+// maxRuleFile bounds what is read to show one rule.
+const maxRuleFile = 1 << 20
+
+// ruleSource reads a loaded rule from its file: a Sigma rule is its file, a
+// policy is its entry in the file's rules, comments kept. Only files a
+// loaded rule came from are read.
+func (a *API) ruleSource(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var meta *engine.Meta
+	for _, rule := range a.Edge.Engine.Rules().Rules {
+		if m := rule.Meta(); m.ID == id {
+			meta = m
+			break
+		}
+	}
+	if meta == nil {
+		writeErr(w, http.StatusNotFound, "no rule "+id+" is loaded")
+		return
+	}
+	if meta.File == "" {
+		writeErr(w, http.StatusNotFound, id+" has no file: it is built in")
+		return
+	}
+	f, err := os.Open(meta.File)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "its file is gone: "+filepath.Base(meta.File))
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxRuleFile+1))
+	if err != nil || len(data) > maxRuleFile {
+		writeErr(w, http.StatusUnprocessableEntity, "its file can't be read whole")
+		return
+	}
+	out := RuleSource{ID: id, Kind: meta.Source, File: filepath.Base(meta.File), Source: string(data)}
+	if meta.Source == "policy" {
+		src, err := policyEntry(data, id)
+		if err != nil {
+			writeErr(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		out.Source = src
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// policyEntry cuts the rule with id out of a policy file, as YAML of its
+// own that the tester takes.
+func policyEntry(data []byte, id string) (string, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
+		return "", errors.New("its file is not YAML")
+	}
+	var list *yaml.Node
+	switch root := doc.Content[0]; root.Kind {
+	case yaml.SequenceNode:
+		list = root
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value == "rules" && root.Content[i+1].Kind == yaml.SequenceNode {
+				list = root.Content[i+1]
+			}
+		}
+		if list == nil { // a file of one rule
+			list = &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{root}}
+		}
+	}
+	if list == nil {
+		return "", errors.New("its file has no rules")
+	}
+	for _, item := range list.Content {
+		if item.Kind != yaml.MappingNode {
+			continue
+		}
+		for i := 0; i+1 < len(item.Content); i += 2 {
+			if item.Content[i].Value == "id" && item.Content[i+1].Value == id {
+				var b strings.Builder
+				enc := yaml.NewEncoder(&b)
+				enc.SetIndent(2)
+				rule := *item
+				rule.HeadComment = "" // the section it sits in, not the rule
+				if err := enc.Encode(&rule); err != nil {
+					return "", err
+				}
+				return b.String(), nil
+			}
+		}
+	}
+	return "", errors.New("rule " + id + " is not in its file any more")
 }
 
 // testRule evaluates a rule against the requests in memory (since 0) or

@@ -1,0 +1,272 @@
+package state
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"sync"
+	"sync/atomic"
+
+	"github.com/0x3e4/tempeh/internal/flock"
+)
+
+// Records is a small table changed at runtime, by key: in a file next to
+// the bans that all workers share, or in a Store across hosts. Snapshot is
+// read on every request and takes no lock. Like the bypasses, records
+// survive a restart.
+type Records[T any] struct {
+	mu    sync.Mutex
+	m     map[string]T
+	snap  atomic.Pointer[map[string]T]
+	gen   atomic.Uint64 // one more with every change
+	file  string
+	seen  os.FileInfo
+	store Store
+	ver   int64
+	max   int
+	valid func(key string, v T) bool  // what a file or the store may hold
+	hook  func(snapshot map[string]T) // after every change, with the lock held
+}
+
+func newRecords[T any](file string, max int, valid func(string, T) bool, hook func(map[string]T)) (*Records[T], error) {
+	r := &Records[T]{file: file, m: map[string]T{}, max: max, valid: valid, hook: hook}
+	if file != "" {
+		m, info, err := r.read()
+		if err != nil {
+			return nil, err
+		}
+		r.m, r.seen = m, info
+	}
+	r.publish()
+	return r, nil
+}
+
+func (r *Records[T]) read() (map[string]T, os.FileInfo, error) {
+	raw := map[string]T{}
+	data, err := os.ReadFile(r.file)
+	if errors.Is(err, os.ErrNotExist) {
+		return raw, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", r.file, err)
+	}
+	info, err := os.Stat(r.file)
+	return r.keepValid(raw), info, err
+}
+
+func (r *Records[T]) keepValid(raw map[string]T) map[string]T {
+	m := make(map[string]T, len(raw))
+	for k, v := range raw {
+		if (r.valid == nil || r.valid(k, v)) && len(m) < r.max {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+func (r *Records[T]) publish() {
+	m := maps.Clone(r.m)
+	r.snap.Store(&m)
+	r.gen.Add(1)
+	if r.hook != nil {
+		r.hook(m)
+	}
+}
+
+// Snapshot is the table as it is; it must not be changed. A nil Records
+// has none.
+func (r *Records[T]) Snapshot() map[string]T {
+	if r == nil {
+		return nil
+	}
+	return *r.snap.Load()
+}
+
+// Gen changes whenever the table does. A nil Records is at 0.
+func (r *Records[T]) Gen() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.gen.Load()
+}
+
+// Put sets entries. With keep, an entry already there stays as it is, so
+// whoever added it first and when is kept.
+func (r *Records[T]) Put(entries map[string]T, keep bool) error {
+	return r.change(func(m map[string]T) ([]string, []string, error) {
+		var put []string
+		n := len(m)
+		for k := range entries {
+			if _, there := m[k]; !there {
+				n++
+			} else if keep {
+				continue
+			}
+			put = append(put, k)
+		}
+		if n > r.max {
+			return nil, nil, fmt.Errorf("at most %d entries", r.max)
+		}
+		for _, k := range put {
+			m[k] = entries[k]
+		}
+		return put, nil, nil
+	}, entries)
+}
+
+// Delete removes key. It reports whether it was there.
+func (r *Records[T]) Delete(key string) (bool, error) {
+	r.mu.Lock()
+	_, ok := r.m[key]
+	r.mu.Unlock()
+	if !ok {
+		return false, nil
+	}
+	return true, r.change(func(m map[string]T) ([]string, []string, error) {
+		delete(m, key)
+		return nil, []string{key}, nil
+	}, nil)
+}
+
+// change applies edit to the file, under its lock and with the other
+// workers' changes; with a store, it puts and deletes the fields edit names.
+func (r *Records[T]) change(edit func(map[string]T) (put, del []string, err error), values map[string]T) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.store != nil {
+		put, del, err := edit(maps.Clone(r.m))
+		if err != nil {
+			return err
+		}
+		if len(del) > 0 {
+			if err := r.store.Delete(del...); err != nil {
+				return err
+			}
+		}
+		var pairs []string
+		for _, k := range put {
+			data, err := json.Marshal(values[k])
+			if err != nil {
+				return err
+			}
+			pairs = append(pairs, k, string(data))
+		}
+		if len(pairs) > 0 {
+			if err := r.store.Put(pairs...); err != nil {
+				return err
+			}
+		}
+		return r.reloadShared(true)
+	}
+	if r.file == "" {
+		if _, _, err := edit(r.m); err != nil {
+			return err
+		}
+		r.publish()
+		return nil
+	}
+	unlock, err := flock.Lock(r.file + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, _, err := r.read()
+	if err != nil {
+		return err
+	}
+	if _, _, err := edit(m); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := WriteFileAtomic(r.file, data, 0o640); err != nil {
+		return err
+	}
+	r.m = m
+	if info, err := os.Stat(r.file); err == nil {
+		r.seen = info
+	}
+	r.publish()
+	return nil
+}
+
+// Refresh picks up what other workers changed.
+func (r *Records[T]) Refresh() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.store != nil {
+		return r.reloadShared(false)
+	}
+	if r.file == "" {
+		return nil
+	}
+	info, err := os.Stat(r.file)
+	if errors.Is(err, os.ErrNotExist) {
+		info, err = nil, nil
+	}
+	if err != nil || sameFile(r.seen, info) {
+		return err
+	}
+	m, info, err := r.read()
+	if err != nil {
+		return err
+	}
+	r.m, r.seen = m, info
+	r.publish()
+	return nil
+}
+
+// Share moves the table to st, for workers on different hosts.
+func (r *Records[T]) Share(st Store) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ver, err := st.Version()
+	if err != nil {
+		return err
+	}
+	if ver == 0 && len(r.m) > 0 {
+		var pairs []string
+		for k, v := range r.m {
+			data, err := json.Marshal(v)
+			if err != nil {
+				return err
+			}
+			pairs = append(pairs, k, string(data))
+		}
+		if err := st.Put(pairs...); err != nil {
+			return err
+		}
+	}
+	r.store = st
+	return r.reloadShared(true)
+}
+
+func (r *Records[T]) reloadShared(always bool) error {
+	if !always {
+		ver, err := r.store.Version()
+		if err != nil || ver == r.ver {
+			return err
+		}
+	}
+	fields, ver, err := r.store.Load()
+	if err != nil {
+		return err
+	}
+	raw := map[string]T{}
+	for k, s := range fields {
+		var v T
+		if json.Unmarshal([]byte(s), &v) == nil {
+			raw[k] = v
+		}
+	}
+	r.m, r.ver = r.keepValid(raw), ver
+	r.publish()
+	return nil
+}

@@ -587,30 +587,40 @@ func (c *Config) checkUpstreams() error {
 	}
 	routes := make(map[string]Route, len(c.Routes))
 	for host, r := range c.Routes {
-		key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-		if key == "" || strings.ContainsAny(key, ":/ ") || strings.Contains(key[1:], "*") || (strings.HasPrefix(key, "*") && !strings.HasPrefix(key, "*.")) {
-			return fmt.Errorf("routes: %q: use a host name or *.domain", host)
+		key, r, err := CheckRoute(host, r, c.UpstreamTLSVerify)
+		if err != nil {
+			return fmt.Errorf("routes: %w", err)
 		}
 		if _, dup := routes[key]; dup {
 			return fmt.Errorf("routes: %q is listed twice", key)
-		}
-		u, err := url.Parse(r.Upstream)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			return fmt.Errorf("routes: %s: upstream must be an http:// or https:// URL, not %q", key, r.Upstream)
-		}
-		if r.SNIFromHost && u.Scheme != "https" {
-			return fmt.Errorf("routes: %s: sni_from_host needs an https:// upstream", key)
-		}
-		if r.TLSVerify == "" {
-			r.TLSVerify = c.UpstreamTLSVerify
-		}
-		if err := checkTLSVerify("routes: "+key+": tls_verify", r.TLSVerify); err != nil {
-			return err
 		}
 		routes[key] = r
 	}
 	c.Routes = routes
 	return nil
+}
+
+// CheckRoute validates a route for host and normalizes the host, the key it
+// is found under. An empty tls_verify takes defaultVerify.
+func CheckRoute(host string, r Route, defaultVerify string) (string, Route, error) {
+	key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if key == "" || strings.ContainsAny(key, ":/ ") || strings.Contains(key[1:], "*") || (strings.HasPrefix(key, "*") && !strings.HasPrefix(key, "*.")) {
+		return "", r, fmt.Errorf("%q: use a host name or *.domain", host)
+	}
+	u, err := url.Parse(r.Upstream)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", r, fmt.Errorf("%s: upstream must be an http:// or https:// URL, not %q", key, r.Upstream)
+	}
+	if r.SNIFromHost && u.Scheme != "https" {
+		return "", r, fmt.Errorf("%s: sni_from_host needs an https:// upstream", key)
+	}
+	if r.TLSVerify == "" {
+		r.TLSVerify = defaultVerify
+	}
+	if err := checkTLSVerify(key+": tls_verify", r.TLSVerify); err != nil {
+		return "", r, err
+	}
+	return key, r, nil
 }
 
 // Load reads a config file (if path is non-empty) on top of the defaults

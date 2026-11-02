@@ -107,3 +107,31 @@ func TestRuleTester(t *testing.T) {
 		t.Errorf("history via the admin API: %d %+v", code, tr)
 	}
 }
+
+// A loaded rule as written: a policy is its entry, comments and all, a
+// Sigma rule its file.
+func TestRuleSource(t *testing.T) {
+	e := setup(t)
+	var src RuleSource
+	if code := e.call("GET", "/v1/rules/sensitive-files/source", "reader", nil, &src); code != 200 || src.Kind != "policy" ||
+		src.File != "default.yaml" || !strings.HasPrefix(src.Source, "id: sensitive-files\n") || strings.Contains(src.Source, "allow-internal-health") {
+		t.Fatalf("policy: %d %+v", code, src)
+	}
+	var sigma RuleSource
+	var rules []map[string]any
+	e.call("GET", "/v1/rules", "reader", nil, &rules)
+	for _, r := range rules {
+		if r["source"] == "sigma" {
+			if code := e.call("GET", "/v1/rules/"+r["id"].(string)+"/source", "reader", nil, &sigma); code != 200 {
+				t.Fatalf("sigma: %d", code)
+			}
+			break
+		}
+	}
+	if sigma.Kind != "sigma" || !strings.Contains(sigma.Source, "detection:") || !strings.HasSuffix(sigma.File, ".yml") {
+		t.Fatalf("sigma: %+v", sigma)
+	}
+	if code := e.call("GET", "/v1/rules/nope/source", "reader", nil, nil); code != 404 {
+		t.Fatalf("an unknown rule: %d", code)
+	}
+}

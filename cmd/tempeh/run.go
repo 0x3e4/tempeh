@@ -123,6 +123,14 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	routes, err := state.NewRoutes(stateFile(cfg, "routes.json"))
+	if err != nil {
+		return err
+	}
+	botRules, err := state.NewBots(stateFile(cfg, "bots.json"))
+	if err != nil {
+		return err
+	}
 	shareState := func() error { return nil }
 	stateShared := true
 	if cl != nil {
@@ -131,6 +139,8 @@ func cmdRun(args []string) error {
 			func() error { return bans.Share(cl.Set("bans")) },
 			func() error { return bypass.Share(cl.Set("bypass")) },
 			func() error { return hosts.Share(cl.Set("hosts")) },
+			func() error { return routes.Share(cl.Set("routes")) },
+			func() error { return botRules.Share(cl.Set("bot_rules")) },
 		}
 		shareState = func() error {
 			for len(pending) > 0 {
@@ -220,6 +230,8 @@ func cmdRun(args []string) error {
 	}
 	srv.Bypass = bypass
 	srv.Hosts = hosts
+	srv.Routes = routes
+	srv.Bots = botRules
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
 	srv.Notifier = notify.New(cfg.Notify, log)
 	if srv.Notifier != nil {
@@ -453,6 +465,12 @@ func cmdRun(args []string) error {
 			}
 			if err := hosts.Refresh(); err != nil {
 				log.Warn("hosts not reloaded", "err", err)
+			}
+			if err := routes.Refresh(); err != nil {
+				log.Warn("routes not reloaded", "err", err)
+			}
+			if err := botRules.Refresh(); err != nil {
+				log.Warn("bot rules not reloaded", "err", err)
 			}
 		}
 	}()

@@ -239,6 +239,9 @@ type ClientInfo struct {
 	Bot           string `json:"bot,omitempty"`
 	BotVerified   bool   `json:"bot_verified,omitempty"` // the claimed identity was confirmed (VerifiedBy says how)
 	ClaimsBrowser bool   `json:"claims_browser"`
+	// BotScore is how likely the client is automated, from 0 (a person in
+	// a browser) to 100 (a bot that says so); see classify.Score.
+	BotScore int `json:"bot_score"`
 	// Operator runs the bot or agent ("openai", "anthropic", ...); AIPurpose
 	// is what an AI client fetches for: training, search, user (a fetch a
 	// person asked for) or agent (acting for a person in a browser).
@@ -517,6 +520,7 @@ func (r *Request) activation() map[string]any {
 			"signature_agent":   r.Client.SignatureAgent,
 			"operator_rate_1m":  r.Client.OperatorRate1m,
 			"claims_browser":    r.Client.ClaimsBrowser,
+			"bot_score":         r.Client.BotScore,
 			"ua_tls_mismatch":   r.Client.UATLSMismatch,
 			"browser_gaps":      append([]string{}, r.Client.BrowserGaps...),
 			"ua_os_mismatch":    r.Client.UAOSMismatch,

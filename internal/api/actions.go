@@ -26,7 +26,19 @@ import (
 // actionHeader must be on every change from the dashboard. A form on
 // another site can't set it, and fetch there would need a CORS preflight
 // that nothing here answers.
-const actionHeader = "X-Tempeh-Action"
+//
+// It must not start with X-Tempeh-: tempeh's edge drops those from every
+// request it forwards, and the dashboard is often behind tempeh itself.
+// legacyActionHeader is still taken, from scripts that send it directly.
+const (
+	actionHeader       = "Tempeh-Action"
+	legacyActionHeader = "X-Tempeh-Action"
+)
+
+// actionAsked reports whether a request carries the action header.
+func actionAsked(r *http.Request) bool {
+	return r.Header.Get(actionHeader) != "" || r.Header.Get(legacyActionHeader) != ""
+}
 
 // dashboardAction lets a change through the dashboard, which has no token
 // of its own: the authenticating proxy in front is what stands between the
@@ -44,7 +56,7 @@ func (a *API) dashboardAction(h http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, http.StatusForbidden, "changes through the dashboard are off: set dashboard.actions")
 		case len(cfg.Hosts) == 0:
 			writeErr(w, http.StatusForbidden, "dashboard.actions needs dashboard.hosts")
-		case r.Header.Get(actionHeader) == "" || !sameOrigin(r, cfg.Hosts):
+		case !actionAsked(r) || !sameOrigin(r, cfg.Hosts):
 			// Say what was seen: behind proxies, the reason is rarely obvious.
 			writeErr(w, http.StatusForbidden, fmt.Sprintf("not from a page of this dashboard (Origin %q, Host %q, Sec-Fetch-Site %q, %s %q)",
 				r.Header.Get("Origin"), r.Host, r.Header.Get("Sec-Fetch-Site"), actionHeader, r.Header.Get(actionHeader)))
@@ -127,11 +139,17 @@ const maxBypass = 24 * time.Hour
 
 // ---- hosts ------------------------------------------------------------------
 
-// HostsReport is the answer of GET /v1/hosts: the names served.
+// HostsReport is the answer of GET /v1/hosts: the names served, and where
+// their requests go.
 type HostsReport struct {
 	Any    bool              `json:"any"`    // nothing is listed: every name is served
 	Config []string          `json:"config"` // hosts in tempeh.yaml; changed there
 	Added  []state.HostEntry `json:"added"`  // added here, by whom and when
+	// Main is the upstream for names without a route of their own (the
+	// local reverse proxy, usually); Via names the upstream of each that
+	// has one.
+	Main string            `json:"main"`
+	Via  map[string]string `json:"via,omitempty"`
 }
 
 // HostsRequest is the body of POST /v1/hosts.
@@ -142,7 +160,18 @@ type HostsRequest struct {
 func (a *API) listHosts(w http.ResponseWriter, _ *http.Request) {
 	fromConfig, _ := a.Edge.HostsList()
 	added := a.Edge.Hosts.List()
-	writeJSON(w, http.StatusOK, HostsReport{Any: len(fromConfig)+len(added) == 0, Config: append([]string{}, fromConfig...), Added: added})
+	rep := HostsReport{Any: len(fromConfig)+len(added) == 0, Config: append([]string{}, fromConfig...), Added: added,
+		Main: a.Edge.MainUpstream(), Via: map[string]string{}}
+	names := append([]string{}, fromConfig...)
+	for _, e := range added {
+		names = append(names, e.Name)
+	}
+	for _, n := range names {
+		if to, routed := a.Edge.Destination(n); routed {
+			rep.Via[n] = to
+		}
+	}
+	writeJSON(w, http.StatusOK, rep)
 }
 
 // addHosts adds names to those served. Whatever was served before stays:
@@ -205,6 +234,127 @@ func (a *API) removeHost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 	case !found:
 		writeErr(w, http.StatusNotFound, n+" was not added here")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// ---- routes -----------------------------------------------------------------
+
+// RouteInfo is a route in tempeh.yaml.
+type RouteInfo struct {
+	Host        string `json:"host"`
+	Upstream    string `json:"upstream"`
+	SendHost    string `json:"send_host,omitempty"`
+	SNIFromHost bool   `json:"sni_from_host,omitempty"`
+	TLSVerify   string `json:"tls_verify,omitempty"`
+}
+
+// RoutesReport is the answer of GET /v1/routes: the hosts with an upstream
+// of their own, and where the rest go.
+type RoutesReport struct {
+	Main   string             `json:"main"`
+	Config []RouteInfo        `json:"config"` // routes in tempeh.yaml; changed there
+	Added  []state.RouteEntry `json:"added"`  // added here, by whom and when
+}
+
+// RouteRequest is the body of POST /v1/routes.
+type RouteRequest struct {
+	Host        string `json:"host"`
+	Upstream    string `json:"upstream"`
+	SendHost    string `json:"send_host,omitempty"` // "" the visitor's, "upstream" the upstream's own, or a name
+	SNIFromHost bool   `json:"sni_from_host,omitempty"`
+	TLSVerify   string `json:"tls_verify,omitempty"` // "" as upstream_tls_verify
+}
+
+func (a *API) listRoutes(w http.ResponseWriter, _ *http.Request) {
+	rep := RoutesReport{Main: a.Edge.MainUpstream(), Config: []RouteInfo{}, Added: a.Edge.Routes.List()}
+	for host, r := range a.Config().Routes {
+		rep.Config = append(rep.Config, RouteInfo{Host: host, Upstream: redactURL(r.Upstream), SendHost: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify})
+	}
+	slices.SortFunc(rep.Config, func(x, y RouteInfo) int { return strings.Compare(x.Host, y.Host) })
+	for i := range rep.Added {
+		rep.Added[i].Upstream = redactURL(rep.Added[i].Upstream)
+	}
+	writeJSON(w, http.StatusOK, rep)
+}
+
+// redactURL drops credentials and the query from an upstream for showing.
+func redactURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
+}
+
+// addRoute sends a host's requests to an upstream of its own: an external
+// service rather than the local reverse proxy. Whoever may change the
+// dashboard may publish what tempeh can reach, but not the link-local
+// addresses where clouds keep their metadata and credentials.
+func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
+	var req RouteRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	cfg := a.Config()
+	host, _, err := config.CheckRoute(req.Host, config.Route{Upstream: req.Upstream, Host: req.SendHost, SNIFromHost: req.SNIFromHost, TLSVerify: req.TLSVerify}, cfg.UpstreamTLSVerify)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	u, _ := url.Parse(req.Upstream)
+	if ip, perr := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); perr == nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()) {
+		writeErr(w, http.StatusBadRequest, "upstream: a link-local, multicast or unspecified address is not a service to publish")
+		return
+	}
+	if strings.Contains(req.SendHost, "/") || strings.ContainsAny(req.SendHost, " \t\r\n") {
+		writeErr(w, http.StatusBadRequest, "send_host: empty, upstream, or a host name")
+		return
+	}
+	note(r, "host", host, "upstream", redactURL(req.Upstream), "send_host", req.SendHost, "tls_verify", req.TLSVerify)
+	if _, fixed := cfg.Routes[host]; fixed {
+		writeErr(w, http.StatusConflict, host+" has a route in tempeh.yaml: change it there")
+		return
+	}
+	by := "admin api"
+	if h := cfg.Dashboard.UserHeader; h != "" && strings.HasPrefix(r.URL.Path, "/api/") {
+		by = dashboardUser(r, h)
+	}
+	e := state.RouteEntry{Host: host, Upstream: req.Upstream, SendHost: req.SendHost, SNIFromHost: req.SNIFromHost, TLSVerify: req.TLSVerify, By: by, Added: time.Now()}
+	if err := a.Edge.Routes.Set(e); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// A route for a name that is not served would never be taken.
+	if a.Edge.HostsListed() && !a.Edge.Serves(host) {
+		if err := a.Edge.Hosts.Add(state.HostEntry{Name: host, By: by, Added: e.Added}); err != nil {
+			writeErr(w, http.StatusInternalServerError, "route added, but "+host+" is not served: "+err.Error())
+			return
+		}
+	}
+	a.listRoutes(w, r)
+}
+
+func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
+	host, _, err := config.CheckRoute(r.PathValue("host"), config.Route{Upstream: "http://x"}, config.TLSVerifyFull)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "host must be a host name or *.domain")
+		return
+	}
+	note(r, "host", host)
+	if _, fixed := a.Config().Routes[host]; fixed {
+		writeErr(w, http.StatusConflict, host+" has a route in tempeh.yaml: change it there")
+		return
+	}
+	found, err := a.Edge.Routes.Remove(host)
+	switch {
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	case !found:
+		writeErr(w, http.StatusNotFound, "no route was added here for "+host)
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -567,6 +717,8 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/actions", a.actions)
 	mux.HandleFunc("GET /api/bypass", a.listBypass)
 	mux.HandleFunc("GET /api/hosts", a.listHosts)
+	mux.HandleFunc("GET /api/routes", a.listRoutes)
+	mux.HandleFunc("GET /api/bots", a.listBots)
 	mux.HandleFunc("GET /api/blocklist", a.withActions(a.getBlocklist))
 	mux.HandleFunc("GET /api/policies", a.listPolicies)
 	mux.HandleFunc("GET /api/sigma", func(w http.ResponseWriter, r *http.Request) {
@@ -584,6 +736,10 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/bypass/{host}", act(a.removeBypass))
 	mux.HandleFunc("POST /api/hosts", act(a.addHosts))
 	mux.HandleFunc("DELETE /api/hosts/{name}", act(a.removeHost))
+	mux.HandleFunc("POST /api/routes", act(a.addRoute))
+	mux.HandleFunc("DELETE /api/routes/{host}", act(a.removeRoute))
+	mux.HandleFunc("PUT /api/bots/{category}", act(a.setBotRule))
+	mux.HandleFunc("DELETE /api/bots/{category}", act(a.removeBotRule))
 	mux.HandleFunc("POST /api/bans", act(a.addBan))
 	mux.HandleFunc("DELETE /api/bans/{id}", act(a.removeBan))
 	mux.HandleFunc("DELETE /api/blocklist", act(a.removeBlock))

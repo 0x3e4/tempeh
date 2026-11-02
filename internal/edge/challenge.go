@@ -141,7 +141,7 @@ func (s *Server) cleared(r *http.Request, req *engine.Request) bool {
 // one earlier. The trace keeps what it was cleared of.
 func (s *Server) clear(r *http.Request, rc *reqCtx) {
 	d := &rc.decision
-	if d.Action != engine.ActionChallenge && d.ShadowAction != engine.ActionChallenge || !s.cleared(r, rc.req) {
+	if d.Action != engine.ActionChallenge && d.ShadowAction != engine.ActionChallenge || !rc.cleared {
 		return
 	}
 	d.Matches = append(d.Matches, engine.Match{Rule: "challenge.clearance", Title: "solved a challenge earlier",

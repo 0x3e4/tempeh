@@ -1,7 +1,6 @@
 package edge
 
 import (
-	"net/http"
 	"net/netip"
 
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -12,7 +11,7 @@ import (
 // observeSwarm counts the request towards the swarm of clients that look
 // like it on its host, and sets req.Swarm for the rules. Each worker counts
 // what it sees: behind a load balancer, a worker sees its share of a swarm.
-func (s *Server) observeSwarm(r *http.Request, req *engine.Request, client netip.Addr) {
+func (s *Server) observeSwarm(req *engine.Request, client netip.Addr, cleared bool) {
 	if s.Swarms == nil {
 		return
 	}
@@ -22,7 +21,7 @@ func (s *Server) observeSwarm(r *http.Request, req *engine.Request, client netip
 		URI:       req.URI(),
 		Cookie:    req.Header("cookie") != "",
 		Referer:   req.Header("referer") != "",
-		Cleared:   s.cleared(r, req),
+		Cleared:   cleared,
 		Returning: req.Client.Returning,
 		Cost:      req.Cost,
 		Family:    req.Client.UAFamily, JA4: req.TLS.JA4, UA: req.Header("user-agent"),

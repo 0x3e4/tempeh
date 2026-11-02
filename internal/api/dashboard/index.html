@@ -22,40 +22,40 @@
         </span>
       </a>
     </h1>
-    <div class="bar__controls">
-      <nav class="windows" aria-label="Time window">
-        <a class="tab" href="?window=1h" data-window="1h">1h</a>
-        <a class="tab" href="?window=6h" data-window="6h">6h</a>
-        <a class="tab" href="?window=24h" data-window="24h">24h</a>
-        <a class="tab" href="?window=all" data-window="all">all</a>
-      </nav>
-      <div class="host-pick" id="host-pick" hidden>
-        <label for="host" class="visually-hidden">Show one host</label>
-        <select id="host" class="select"></select>
-      </div>
-    </div>
+    <nav class="pages" aria-label="Pages">
+      <a class="tab" href="?page=overview" data-nav="overview">overview</a>
+      <a class="tab" href="?page=bots" data-nav="bots">bots</a>
+      <a class="tab" href="?page=rules" data-nav="rules">rules</a>
+      <a class="tab" href="?page=bans" data-nav="bans">bans</a>
+      <a class="tab" href="?page=settings" data-nav="settings">settings</a>
+    </nav>
     <div class="bar__status">
-      <div class="bar__meta">
-        <p class="meta" id="version"></p>
-        <p class="meta" id="uptime"></p>
-        <p class="meta" id="updated"></p>
-      </div>
-      <details class="menu" id="guard" hidden>
-        <summary class="btn">protection</summary>
+      <p class="meta bar__updated" id="updated"></p>
+      <details class="menu" id="guard" data-state="enforcing" hidden>
+        <summary class="btn btn--icon btn--guard" id="guard-button" aria-label="Protection: enforcing" title="Protection: enforcing">
+          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 1l6 2.5v4C14 11.2 11.4 14 8 15 4.6 14 2 11.2 2 7.5v-4z"/></svg>
+        </summary>
         <div class="menu__panel">
-          <div class="filters" role="group" aria-label="What to do">
-            <button type="button" class="tab" data-guard="" aria-pressed="true">stop enforcing</button>
-            <button type="button" class="tab" data-guard="attack" aria-pressed="false">challenge everyone</button>
+          <p class="menu__state" id="guard-state">Enforcing on all hosts.</p>
+          <div class="choice" role="group" aria-label="What to do">
+            <div class="choice__item">
+              <button type="button" class="choice__title" data-guard="" aria-pressed="true" aria-describedby="guard-off-desc">Stop enforcing</button>
+              <p class="choice__desc" id="guard-off-desc">Rules keep running and show what they would have done.</p>
+            </div>
+            <div class="choice__item">
+              <button type="button" class="choice__title" data-guard="attack" aria-pressed="false" aria-describedby="guard-attack-desc">Challenge everyone</button>
+              <p class="choice__desc" id="guard-attack-desc">Whoever hasn’t passed a challenge gets one. Allow rules, verified bots and MCP clients are spared.</p>
+            </div>
           </div>
           <label for="guard-host" class="field__label">on</label>
           <select id="guard-host" class="select"></select>
-          <div class="menu__items" role="group" aria-label="For how long">
-            <button type="button" class="tab" data-bypass="5m0s">for 5 minutes</button>
-            <button type="button" class="tab" data-bypass="30m0s">for 30 minutes</button>
-            <button type="button" class="tab" data-bypass="1h0m0s">for 1 hour</button>
-            <button type="button" class="tab" data-bypass="tomorrow">until tomorrow</button>
+          <div class="chips" role="group" aria-label="For how long">
+            <button type="button" class="chip" data-bypass="5m0s">5 min</button>
+            <button type="button" class="chip" data-bypass="30m0s">30 min</button>
+            <button type="button" class="chip" data-bypass="1h0m0s">1 hour</button>
+            <button type="button" class="chip" data-bypass="tomorrow">until tomorrow</button>
           </div>
-          <p class="meta" id="guard-hint">Rules keep running and show what they would have done.</p>
+          <p class="meta">It ends by itself, after at most 24 hours.</p>
         </div>
       </details>
       <button type="button" class="btn btn--icon" id="live" aria-label="Live updates" aria-pressed="true" title="Pause live updates" hidden>
@@ -72,7 +72,20 @@
     <p class="notice">This page reads tempeh’s API with JavaScript. Without it, <code>tempeh ctl status</code>, <code>stats</code> and <code>events</code> show the same data.</p>
   </noscript>
 
-  <section class="block traffic" aria-labelledby="h-traffic">
+  <div class="pagebar" data-pg="overview bots">
+    <nav class="windows" aria-label="Time window">
+      <a class="tab" href="?window=1h" data-window="1h">1h</a>
+      <a class="tab" href="?window=6h" data-window="6h">6h</a>
+      <a class="tab" href="?window=24h" data-window="24h">24h</a>
+      <a class="tab" href="?window=all" data-window="all">all</a>
+    </nav>
+    <div class="host-pick" id="host-pick" hidden>
+      <label for="host" class="visually-hidden">Show one host</label>
+      <select id="host" class="select"></select>
+    </div>
+  </div>
+
+  <section class="block traffic" data-pg="overview" aria-labelledby="h-traffic">
     <div class="head">
       <h2 id="h-traffic">Traffic</h2>
       <p class="meta" id="step"></p>
@@ -83,7 +96,7 @@
     </div>
   </section>
 
-  <section class="block work" aria-labelledby="h-decisions">
+  <section class="block work" data-pg="overview" aria-labelledby="h-decisions">
     <div class="ledger">
       <div class="head">
         <h2 id="h-decisions">Decisions</h2>
@@ -111,7 +124,7 @@
     </aside>
   </section>
 
-  <section class="block" id="focus" aria-labelledby="h-focus" hidden>
+  <section class="block" id="focus" data-pg="overview" aria-labelledby="h-focus" hidden>
     <div class="head">
       <h2 id="h-focus">This filter</h2>
       <p class="meta" id="focus-meta"></p>
@@ -120,7 +133,7 @@
     <div class="tops region" id="focus-lists"></div>
   </section>
 
-  <section class="block" aria-labelledby="h-saved">
+  <section class="block" data-pg="overview" aria-labelledby="h-saved">
     <div class="head">
       <h2 id="h-saved">Saved</h2>
       <p class="meta" id="saved-meta"></p>
@@ -131,7 +144,7 @@
     </div>
   </section>
 
-  <section class="block" aria-labelledby="h-top">
+  <section class="block" data-pg="overview" aria-labelledby="h-top">
     <div class="head">
       <h2 id="h-top">Top</h2>
       <p class="meta" id="top-window"></p>
@@ -139,7 +152,7 @@
     <div class="tops region" id="tops"></div>
   </section>
 
-  <section class="block" aria-labelledby="h-swarms">
+  <section class="block" data-pg="overview" aria-labelledby="h-swarms">
     <div class="head">
       <h2 id="h-swarms">Swarms</h2>
       <p class="meta" id="swarms-meta"></p>
@@ -147,7 +160,7 @@
     <div class="region" id="swarms"></div>
   </section>
 
-  <section class="block" id="logins-block" aria-labelledby="h-logins" hidden>
+  <section class="block" id="logins-block" data-pg="overview" aria-labelledby="h-logins" hidden>
     <div class="head">
       <h2 id="h-logins">Logins</h2>
       <p class="meta" id="logins-meta"></p>
@@ -155,7 +168,7 @@
     <div class="region" id="logins"></div>
   </section>
 
-  <section class="block" aria-labelledby="h-routes">
+  <section class="block" data-pg="overview" aria-labelledby="h-routes">
     <div class="head">
       <h2 id="h-routes">Expensive routes</h2>
       <p class="meta" id="routes-meta"></p>
@@ -163,7 +176,32 @@
     <div class="region" id="routes"></div>
   </section>
 
-  <section class="block" aria-labelledby="h-bans">
+  <section class="block" data-pg="bots" aria-labelledby="h-bots">
+    <div class="head">
+      <h2 id="h-bots">Bots</h2>
+      <p class="meta" id="bots-meta"></p>
+    </div>
+    <div class="region" id="bot-rules"></div>
+    <p class="meta block__note">Verified: the operator confirmed the address (by DNS or its published ranges), or a Web Bot Auth signature did. An allow rule that matches still wins over challenge and block.</p>
+  </section>
+
+  <section class="block" data-pg="bots" aria-labelledby="h-bot-dir">
+    <div class="head">
+      <h2 id="h-bot-dir">Who came</h2>
+      <p class="meta" id="bot-dir-meta"></p>
+    </div>
+    <div class="region" id="bot-dir"></div>
+  </section>
+
+  <section class="block" data-pg="bots" aria-labelledby="h-bot-score">
+    <div class="head">
+      <h2 id="h-bot-score">Bot score</h2>
+      <p class="meta">Rules see it as client.bot_score: 100 for a bot that says so, near 0 for a person in a browser who came back.</p>
+    </div>
+    <div class="tops region" id="bot-score"></div>
+  </section>
+
+  <section class="block" data-pg="bans" aria-labelledby="h-bans">
     <div class="head">
       <h2 id="h-bans">Bans</h2>
     </div>
@@ -183,7 +221,7 @@
     <div class="region" id="blocklist"></div>
   </section>
 
-  <section class="block" aria-labelledby="h-hosts">
+  <section class="block" data-pg="settings" aria-labelledby="h-hosts">
     <div class="head">
       <h2 id="h-hosts">Hosts</h2>
       <p class="meta" id="hosts-meta"></p>
@@ -197,10 +235,14 @@
     <div class="region" id="hosts-list"></div>
   </section>
 
-  <section class="block" aria-labelledby="h-rules">
+  <section class="block" data-pg="rules" aria-labelledby="h-rules">
     <div class="head">
       <h2 id="h-rules">Rules</h2>
       <p class="meta" id="rules-meta"></p>
+    </div>
+    <div class="field-row admin" id="admin" hidden>
+      <button type="button" class="btn" id="do-reload">reload rules</button>
+      <button type="button" class="btn" id="do-sync" hidden>fetch Sigma rules</button>
     </div>
     <div class="search rules-search">
       <label for="rules-q" class="search__label">search</label>
@@ -209,7 +251,7 @@
     <div class="region" id="rules"></div>
   </section>
 
-  <section class="block" aria-labelledby="h-test">
+  <section class="block" data-pg="rules" aria-labelledby="h-test">
     <div class="head">
       <h2 id="h-test">Test a rule</h2>
       <p class="meta">Nothing is loaded or changed here. <code>tempeh ctl sigma add</code> activates a rule.</p>
@@ -271,7 +313,33 @@
     </div>
   </section>
 
-  <section class="block" aria-labelledby="h-pages">
+  <section class="block" data-pg="settings" aria-labelledby="h-upstreams">
+    <div class="head">
+      <h2 id="h-upstreams">Upstreams</h2>
+      <p class="meta" id="upstreams-meta"></p>
+    </div>
+    <form class="field-row route-form" id="route-form" novalidate hidden>
+      <label for="route-host" class="field__label">route</label>
+      <input id="route-host" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="app.example.com or *.example.com">
+      <label for="route-upstream" class="field__label">to</label>
+      <input id="route-upstream" class="input" type="url" autocomplete="off" spellcheck="false" placeholder="https://app.provider.example">
+      <label for="route-send" class="visually-hidden">Host header</label>
+      <select id="route-send" class="select">
+        <option value="upstream">its own name as Host</option>
+        <option value="">the visitor’s name as Host</option>
+      </select>
+      <label for="route-verify" class="visually-hidden">Certificate check</label>
+      <select id="route-verify" class="select">
+        <option value="">check the certificate</option>
+        <option value="ignore_expiry">accept an expired one</option>
+        <option value="off">don’t check it</option>
+      </select>
+      <button type="submit" class="btn">add route</button>
+    </form>
+    <div class="region" id="upstreams"></div>
+  </section>
+
+  <section class="block" data-pg="settings" aria-labelledby="h-pages">
     <div class="head">
       <h2 id="h-pages">Pages</h2>
       <p class="meta">What visitors see when challenged or blocked. Nothing changes here: copy the YAML into <code>tempeh.yaml</code> and reload.</p>
@@ -318,14 +386,17 @@
     </div>
     <form id="pages-preview" method="post" target="page-preview" hidden><input type="hidden" name="draft" id="pages-draft"></form>
   </section>
+
+  <section class="block" data-pg="settings" aria-labelledby="h-status">
+    <div class="head">
+      <h2 id="h-status">Status</h2>
+      <p class="meta"><span id="version"></span> <span id="uptime"></span></p>
+    </div>
+    <dl class="facts" id="status"></dl>
+  </section>
 </main>
 
 <footer class="container foot">
-  <dl class="facts" id="status"></dl>
-  <div class="field-row" id="admin" hidden>
-    <button type="button" class="btn" id="do-reload">reload rules</button>
-    <button type="button" class="btn" id="do-sync" hidden>fetch Sigma rules</button>
-  </div>
   <p class="meta" id="foot-note">Read-only. Bans, rule modes and rules change through <code>tempeh ctl</code>.</p>
 </footer>
 </body>

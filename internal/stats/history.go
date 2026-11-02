@@ -321,6 +321,8 @@ func (a *Aggregator) tallyDay(o *Observation, path string, hosted bool) {
 	add(MCPCalls, o.MCPCall)
 	add(Networks, o.Network)
 	add(MisdirectedHosts, o.RefusedHost)
+	add(Bots, o.Bot)
+	add(BotScores, o.BotBand)
 	if o.Action == "block" {
 		add(BlockedClients, o.Client)
 		add(BlockedPaths, path)

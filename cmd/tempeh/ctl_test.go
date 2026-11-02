@@ -30,6 +30,28 @@ func TestPrintHosts(t *testing.T) {
 	}
 }
 
+func TestPrintRoutes(t *testing.T) {
+	var b bytes.Buffer
+	printRoutes(&b, &api.RoutesReport{Main: "http://172.30.0.10:8081",
+		Config: []api.RouteInfo{{Host: "*.example.org", Upstream: "https://a.example.net"}},
+		Added:  []state.RouteEntry{{Host: "app.example.com", Upstream: "https://b.example.net", By: "alice", Added: time.Now()}}})
+	out := b.String()
+	if !strings.Contains(out, "*.example.org\thttps://a.example.net\ttempeh.yaml") || !strings.Contains(out, "app.example.com\thttps://b.example.net\tadded by alice") ||
+		!strings.Contains(out, "everything else\thttp://172.30.0.10:8081") {
+		t.Errorf("%q", out)
+	}
+}
+
+func TestPrintBots(t *testing.T) {
+	var b bytes.Buffer
+	printBots(&b, &api.BotsReport{Categories: []string{"search_engine", "ai_crawler"},
+		Rules: []state.BotRule{{Category: "ai_crawler", Action: state.BotBlock, By: "alice", Added: time.Now()}}})
+	out := b.String()
+	if !strings.Contains(out, "search_engine\trules decide\n") || !strings.Contains(out, "ai_crawler\tall blocked\tset by alice") {
+		t.Errorf("%q", out)
+	}
+}
+
 // Regression: client-controlled values (SNI, host, path) must not reach the
 // terminal as escape sequences or fake lines.
 func TestExplainNeutralizesControlCharacters(t *testing.T) {

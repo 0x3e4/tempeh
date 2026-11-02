@@ -28,6 +28,8 @@ type hotLimits struct {
 	pages          *page.Theme
 	visitor        time.Duration // the visitor cookie's lifetime; 0: off
 	hosts          []string      // hosts from tempeh.yaml, normalized
+	routes         map[string]config.Route
+	tlsVerify      string // upstream_tls_verify, for routes added at runtime
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -50,7 +52,8 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
-		costs: costs, pages: pages, visitor: visitorAge(cfg), hosts: cfg.HostList()})
+		costs: costs, pages: pages, visitor: visitorAge(cfg), hosts: cfg.HostList(),
+		routes: cfg.Routes, tlsVerify: cfg.UpstreamTLSVerify})
 }
 
 // readBody reads the first limits.buffer_body bytes of the body before the

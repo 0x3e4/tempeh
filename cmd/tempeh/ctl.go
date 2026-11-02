@@ -56,6 +56,19 @@ Commands:
                                   from an empty list, only the listed are
                                   served from then on
   hosts rm <name>                 stop serving a name added at runtime
+  routes                          where hosts go: the main upstream, or a
+                                  route of their own (an external service)
+  routes add <host> <upstream> [-host upstream|<name>] [-tls-verify full|ignore_expiry|off] [-sni-from-host]
+                                  send a host (or *.domain) to an upstream of
+                                  its own; -host upstream sends it the
+                                  upstream's name instead of the visitor's
+  routes rm <host>                remove a route added at runtime
+  bots                            what happens to the bots of each category
+  bots <category> allow|verified|challenge|block|rules
+                                  allow verified bots, allow only verified
+                                  ones, challenge or block them all, or leave
+                                  the category to the rules again
+  bots known                      the bots tempeh recognizes by name
   blocklist                       what "tempeh enforce" drops in the kernel
   unblock <prefix>                remove an escalated client from the kernel blocklist
   bans                            list active bans
@@ -120,6 +133,10 @@ func cmdCtl(args []string) error {
 		return c.bypass(rest, state.ModeAttack)
 	case "hosts":
 		return c.hosts(rest)
+	case "routes":
+		return c.routes(rest)
+	case "bots":
+		return c.bots(rest)
 	case "swarms":
 		return c.swarms(rest)
 	case "forgive", "allow":
@@ -464,6 +481,94 @@ func (c *ctl) hosts(args []string) error {
 	return fmt.Errorf("usage: tempeh ctl hosts [add <name...> | rm <name>]")
 }
 
+func (c *ctl) routes(args []string) error {
+	var rep api.RoutesReport
+	switch {
+	case len(args) == 0:
+		return c.get("/v1/routes", &rep, func() { printRoutes(os.Stdout, &rep) })
+	case args[0] == "add" && len(args) >= 3:
+		fs := flag.NewFlagSet("routes add", flag.ExitOnError)
+		host := fs.String("host", "", "the Host the upstream gets: upstream (its own name) or a name; default the visitor's")
+		verify := fs.String("tls-verify", "", "full, ignore_expiry or off; default upstream_tls_verify")
+		sni := fs.Bool("sni-from-host", false, "name the site in the TLS handshake to an https upstream")
+		fs.Parse(args[3:])
+		req := api.RouteRequest{Host: args[1], Upstream: args[2], SendHost: *host, TLSVerify: *verify, SNIFromHost: *sni}
+		if err := c.do("POST", "/v1/routes", req, &rep); err != nil {
+			return err
+		}
+		printRoutes(os.Stdout, &rep)
+		return nil
+	case args[0] == "rm" && len(args) == 2:
+		return c.do("DELETE", "/v1/routes/"+url.PathEscape(args[1]), nil, nil)
+	}
+	return fmt.Errorf("usage: tempeh ctl routes [add <host> <upstream> [-host upstream|<name>] [-tls-verify full|ignore_expiry|off] [-sni-from-host] | rm <host>]")
+}
+
+func (c *ctl) bots(args []string) error {
+	var rep api.BotsReport
+	switch {
+	case len(args) == 0:
+		return c.get("/v1/bots", &rep, func() { printBots(os.Stdout, &rep) })
+	case len(args) == 1 && args[0] == "known":
+		return c.get("/v1/bots", &rep, func() { printKnownBots(os.Stdout, &rep) })
+	case len(args) == 2 && args[1] == "rules":
+		if err := c.do("DELETE", "/v1/bots/"+url.PathEscape(args[0]), nil, &rep); err != nil {
+			return err
+		}
+		printBots(os.Stdout, &rep)
+		return nil
+	case len(args) == 2:
+		if err := c.do("PUT", "/v1/bots/"+url.PathEscape(args[0]), api.BotRuleRequest{Action: args[1]}, &rep); err != nil {
+			return err
+		}
+		printBots(os.Stdout, &rep)
+		return nil
+	}
+	return fmt.Errorf("usage: tempeh ctl bots [<category> allow|verified|challenge|block|rules | known]")
+}
+
+// botActionText says what a bot rule does.
+var botActionText = map[string]string{
+	state.BotAllow:     "verified bots allowed, the rules judge the others",
+	state.BotVerified:  "verified bots allowed, the others blocked",
+	state.BotChallenge: "all challenged",
+	state.BotBlock:     "all blocked",
+}
+
+// printBots lists every category and what happens to its bots.
+func printBots(w io.Writer, rep *api.BotsReport) {
+	rules := map[string]state.BotRule{}
+	for _, r := range rep.Rules {
+		rules[r.Category] = r
+	}
+	for _, cat := range rep.Categories {
+		r, ok := rules[cat]
+		if !ok {
+			fmt.Fprintf(w, "%s\trules decide\n", cat)
+			continue
+		}
+		fmt.Fprintf(w, "%s\t%s\tset by %s, %s\n", cat, botActionText[r.Action], clean(r.By), r.Added.Local().Format(time.DateTime))
+	}
+}
+
+// printKnownBots lists the bots tempeh recognizes.
+func printKnownBots(w io.Writer, rep *api.BotsReport) {
+	for _, b := range rep.Catalog {
+		fmt.Fprintf(w, "%s\t%s\t%s\n", b.Name, b.Category, cmp.Or(b.Operator, "-"))
+	}
+}
+
+// printRoutes lists the routes, and where everything else goes.
+func printRoutes(w io.Writer, rep *api.RoutesReport) {
+	for _, r := range rep.Config {
+		fmt.Fprintf(w, "%s\t%s\ttempeh.yaml\n", clean(r.Host), clean(r.Upstream))
+	}
+	for _, e := range rep.Added {
+		fmt.Fprintf(w, "%s\t%s\tadded by %s, %s\n", clean(e.Host), clean(e.Upstream), clean(e.By), e.Added.Local().Format(time.DateTime))
+	}
+	fmt.Fprintf(w, "everything else\t%s\n", clean(rep.Main))
+}
+
 // printHosts lists the names served, and where each comes from.
 func printHosts(w io.Writer, rep *api.HostsReport) {
 	if rep.Any {
@@ -550,7 +655,7 @@ func explain(w io.Writer, e *events.Event) {
 	r, d := &e.Request, &e.Decision
 	fmt.Fprintf(w, "Request %s at %s\n", r.ID, r.Time.Format(time.RFC3339))
 	fmt.Fprintf(w, "  %s %s://%s%s  %s\n", clean(r.Method), clean(r.Scheme), clean(r.Host), clean(r.URI()), clean(r.Proto))
-	fmt.Fprintf(w, "  client %s  category=%s family=%s", r.ClientIP, clean(r.Client.Category), clean(r.Client.UAFamily))
+	fmt.Fprintf(w, "  client %s  category=%s family=%s bot_score=%d", r.ClientIP, clean(r.Client.Category), clean(r.Client.UAFamily), r.Client.BotScore)
 	if r.Client.Bot != "" {
 		fmt.Fprintf(w, " bot=%s", clean(r.Client.Bot))
 	}
