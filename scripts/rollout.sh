@@ -1,31 +1,52 @@
 #!/bin/sh
 # Updates the tempeh workers one at a time, so one of them always serves.
 #
-#   scripts/rollout.sh                      tempeh-a, then tempeh-b
+#   scripts/rollout.sh                      pull the image; recreate a worker
+#                                           only if its image changed
+#   scripts/rollout.sh --restart            restart them in place, no pull
+#                                           (after editing tempeh.yaml)
+#   scripts/rollout.sh --recreate           recreate them even without a new
+#                                           image (after editing compose.yml
+#                                           or .env)
+#   scripts/rollout.sh --build              build the image from this
+#                                           checkout first (build: in compose)
 #   scripts/rollout.sh tempeh-1 tempeh-2    other service names
-#   scripts/rollout.sh --restart            restart them even without a new
-#                                           image (after editing tempeh.yaml)
 #
-# Pulls (or builds) the new image first, then recreates each worker and
-# waits until it is healthy before touching the next. While a worker
-# restarts, the load balancer sends its clients to the others. If a worker
-# does not come up, the script stops and the rest keep running the old
-# version.
+# Each worker is brought back and must be healthy before the next one is
+# touched. While a worker restarts, the load balancer sends its clients to the
+# others. If a worker does not come up, the script stops and the rest keep
+# running.
 set -eu
-recreate=
-if [ "${1:-}" = "--restart" ]; then
-  recreate=--force-recreate
+mode=update
+build=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --restart) mode=restart ;;
+    --recreate) mode=recreate ;;
+    --build) build=yes ;;
+    --) shift; break ;;
+    -*) echo "rollout: unknown option $1" >&2; exit 2 ;;
+    *) break ;;
+  esac
   shift
-fi
+done
 [ $# -gt 0 ] || set -- tempeh-a tempeh-b
 timeout=${ROLLOUT_TIMEOUT:-180}
 
-docker compose pull --ignore-buildable "$@"
-docker compose build "$@"
+if [ "$mode" != restart ]; then
+  docker compose pull --ignore-buildable "$@"
+  if [ -n "$build" ]; then
+    docker compose build "$@"
+  fi
+fi
 
 for s in "$@"; do
   echo "rollout: $s"
-  docker compose up -d --no-deps $recreate "$s"
+  case $mode in
+    restart) docker compose restart "$s" ;;
+    recreate) docker compose up -d --no-deps --force-recreate "$s" ;;
+    *) docker compose up -d --no-deps "$s" ;; # a no-op if the image is the same
+  esac
   id=$(docker compose ps -q "$s")
   waited=0
   while :; do

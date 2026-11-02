@@ -256,11 +256,12 @@ func TestErrorPages(t *testing.T) {
 		502: "<h1>Site not available</h1>", 504: "<h1>Site not available</h1>",
 		500: "<h1>Something went wrong</h1>", 507: "<h1>Something went wrong</h1>",
 		400: "<h1>Request not possible</h1>", 429: "<h1>Request not possible</h1>",
+		421: "<h1>Page not found</h1>", // a host not served here: no start page to link to
 	} {
 		out := render(t, th, Page{Nonce: "n0nce", Reference: "r-1", Error: status})
 		home := strings.Contains(out, `<a href="/">Go to the start page</a>`)
 		if !strings.Contains(out, want) || !strings.Contains(out, `<p class="status">`+strconv.Itoa(status)+`</p>`) ||
-			!strings.Contains(out, "<code>r-1</code>") || strings.Contains(out, "<script") || home != (status < 500) {
+			!strings.Contains(out, "<code>r-1</code>") || strings.Contains(out, "<script") || home != (status < 500 && status != 421) {
 			t.Errorf("%d: page lacks %q, or the start page link is wrong (%v):\n%s", status, want, home, out)
 		}
 	}

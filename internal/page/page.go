@@ -117,6 +117,10 @@ func (x Texts) errorText(status int) (title, message string, home bool) {
 	switch {
 	case status == http.StatusNotFound || status == http.StatusGone:
 		return x.NotFoundTitle, x.NotFoundMessage, true
+	case status == http.StatusMisdirectedRequest:
+		// A name this server doesn't serve: there is no page, and its start
+		// page is under the same name.
+		return x.NotFoundTitle, x.NotFoundMessage, false
 	case status == http.StatusForbidden:
 		return x.DeniedTitle, x.DeniedMessage, true
 	case status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout:

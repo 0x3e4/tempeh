@@ -27,6 +27,7 @@ type Observation struct {
 	JA4           string
 	Country       string
 	Host          string   // as returned by Host
+	RefusedHost   string   // a host tempeh doesn't serve (hosts), counted here instead of Host
 	ResponseBytes int64    // the body of a forwarded response
 	Saved         bool     // tempeh answered in the upstream's place
 	SavedBytes    int64    // what the upstream would have sent, estimated
@@ -50,9 +51,12 @@ const (
 	AIClients      = "ai_clients"
 	MCPCalls       = "mcp_calls"
 	Networks       = "networks"
+	// MisdirectedHosts are the hosts clients asked for that tempeh does
+	// not serve: yours, missing from hosts, or a scanner's guess.
+	MisdirectedHosts = "misdirected_hosts"
 )
 
-var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks}
+var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts}
 
 // Host normalizes a Host header for stats and filters; see
 // engine.NormalizeHost.
@@ -257,6 +261,7 @@ func (a *Aggregator) Add(o Observation) {
 	path := cutPath(o.Path)
 	// Keys a client can make long, kept for days.
 	o.MCPCall, o.AIClient, o.Network = cutPath(o.MCPCall), cutPath(o.AIClient), cutPath(o.Network)
+	o.RefusedHost = cutPath(o.RefusedHost)
 	blocked := o.Action == "block"
 	s := a.slot(o.Host, minute)
 	if s != nil {
@@ -306,6 +311,7 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[AIClients].add(o.AIClient)
 	b.top[MCPCalls].add(o.MCPCall)
 	b.top[Networks].add(o.Network)
+	b.top[MisdirectedHosts].add(o.RefusedHost)
 	if blocked {
 		b.top[BlockedClients].add(o.Client)
 		b.top[BlockedPaths].add(path)

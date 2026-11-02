@@ -119,6 +119,10 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	hosts, err := state.NewHosts(stateFile(cfg, "hosts.json"))
+	if err != nil {
+		return err
+	}
 	shareState := func() error { return nil }
 	stateShared := true
 	if cl != nil {
@@ -126,6 +130,7 @@ func cmdRun(args []string) error {
 			func() error { return modes.Share(cl.Set("rule_modes")) },
 			func() error { return bans.Share(cl.Set("bans")) },
 			func() error { return bypass.Share(cl.Set("bypass")) },
+			func() error { return hosts.Share(cl.Set("hosts")) },
 		}
 		shareState = func() error {
 			for len(pending) > 0 {
@@ -214,6 +219,7 @@ func cmdRun(args []string) error {
 		log.Info("restored decisions and stats from the event log", "events", restored, "since", since.UTC().Format(time.RFC3339))
 	}
 	srv.Bypass = bypass
+	srv.Hosts = hosts
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
 	srv.Notifier = notify.New(cfg.Notify, log)
 	if srv.Notifier != nil {
@@ -444,6 +450,9 @@ func cmdRun(args []string) error {
 		for range tickUntil(ctx, max(cfg.Cluster.Sync, time.Second)) {
 			if err := bypass.Refresh(); err != nil {
 				log.Warn("bypass not reloaded", "err", err)
+			}
+			if err := hosts.Refresh(); err != nil {
+				log.Warn("hosts not reloaded", "err", err)
 			}
 		}
 	}()
@@ -730,11 +739,15 @@ func daysStore(cl *cluster.Cluster) stats.HistoryStore {
 }
 
 // bypassFile keeps the bypasses, in the same place for all workers.
-func bypassFile(cfg *config.Config) string {
+func bypassFile(cfg *config.Config) string { return stateFile(cfg, "bypass.json") }
+
+// stateFile is a file next to state.bans_file, where all workers find it;
+// "" keeps that state in memory.
+func stateFile(cfg *config.Config, name string) string {
 	if cfg.State.BansFile == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(cfg.State.BansFile), "bypass.json")
+	return filepath.Join(filepath.Dir(cfg.State.BansFile), name)
 }
 
 // historyDir is where the days are kept, one directory for all workers on a

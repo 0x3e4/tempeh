@@ -268,3 +268,47 @@ func TestDashboardReload(t *testing.T) {
 		t.Errorf("sync without sigma.sync: %d", code)
 	}
 }
+
+// Names are added and removed at runtime; those in tempeh.yaml stay.
+func TestHostsEndpoints(t *testing.T) {
+	e := setup(t)
+	var rep HostsReport
+	if code := e.call("GET", "/v1/hosts", "reader", nil, &rep); code != 200 || !rep.Any {
+		t.Fatalf("before: %d %+v", code, rep)
+	}
+	body := []byte(`{"names": ["Shop.Example.com.", "*.example.org", "shop.example.com"]}`)
+	if code := e.call("POST", "/v1/hosts", "admin", body, &rep); code != 200 || rep.Any || len(rep.Added) != 2 ||
+		rep.Added[0].Name != "*.example.org" || rep.Added[1].Name != "shop.example.com" || rep.Added[1].By != "admin api" {
+		t.Fatalf("added: %d %+v", code, rep)
+	}
+	if !e.a.Edge.Serves("a.example.org") || e.a.Edge.Serves("evil.example") {
+		t.Fatal("not what is served")
+	}
+	if code := e.call("POST", "/v1/hosts", "admin", []byte(`{"names": ["a b"]}`), nil); code != 400 {
+		t.Fatalf("a bad name: %d", code)
+	}
+	if code := e.call("POST", "/v1/hosts", "reader", body, nil); code != 401 {
+		t.Fatalf("with the read token: %d", code)
+	}
+	if code := e.call("DELETE", "/v1/hosts/shop.example.com", "admin", nil, nil); code != 204 {
+		t.Fatalf("remove: %d", code)
+	}
+	if code := e.call("DELETE", "/v1/hosts/shop.example.com", "admin", nil, nil); code != 404 {
+		t.Fatalf("removed twice: %d", code)
+	}
+}
+
+// From the dashboard only with actions, and the user is who added it.
+func TestDashboardHostsActions(t *testing.T) {
+	e := setup(t)
+	c := dashboardActions(t, e)
+	if code, body := c.do("POST", "/api/hosts", `{"names": ["shop.example.com"]}`, func(r *http.Request) { r.Header.Del(actionHeader) }); code != 403 {
+		t.Fatalf("without the action header: %d %s", code, body)
+	}
+	if code, body := c.do("POST", "/api/hosts", `{"names": ["shop.example.com"]}`, nil); code != 200 || !strings.Contains(body, `"by": "bob"`) {
+		t.Fatalf("from the page: %d %s", code, body)
+	}
+	if code, _ := c.do("GET", "/api/hosts", "", nil); code != 200 {
+		t.Fatalf("list: %d", code)
+	}
+}

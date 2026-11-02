@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/feed"
@@ -281,8 +282,34 @@ func TestMisdirectedHost(t *testing.T) {
 		t.Fatalf("a served subdomain: %d", code)
 	}
 	code, ev := get("attacker.example")
-	if code != http.StatusMisdirectedRequest || ev.Decision.Reason != "a host tempeh does not serve" {
+	if code != http.StatusMisdirectedRequest || ev.Decision.Reason != ReasonMisdirected {
 		t.Fatalf("another host: %d %q", code, ev.Decision.Reason)
+	}
+	if o := Observation(&ev); o.Host != "" || o.RefusedHost != "attacker.example" {
+		t.Fatalf("counted as %q, refused %q", o.Host, o.RefusedHost)
+	}
+	// A browser gets the not-found page, a script a line.
+	req, _ := http.NewRequest("GET", h.front.URL+"/page", nil)
+	req.Host = "attacker.example"
+	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Sec-Fetch-Mode", "navigate")
+	req.Header.Set("User-Agent", browserUA)
+	resp, err := h.front.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 421 || !strings.Contains(string(body), "<h1>Page not found</h1>") || strings.Contains(string(body), "start page</a>") {
+		t.Fatalf("the page for a browser: %d\n%s", resp.StatusCode, body)
+	}
+	// Asking for a missing name ten times holds nothing against a client:
+	// the sites that are served still answer.
+	for range 10 {
+		get("forgotten.example.net")
+	}
+	if code, ev := get("shop.example.com"); code != 200 {
+		t.Fatalf("after asking for a missing host: %d %q", code, ev.Decision.Reason)
 	}
 	h.srv.Bypass, _ = state.NewBypasses("")
 	h.srv.Bypass.Set(state.Bypass{Host: state.AllHosts, Until: time.Now().Add(time.Hour)})
@@ -395,4 +422,36 @@ func TestLoginFullIsNoOnesFault(t *testing.T) {
 	}
 	close(h.hold)
 	<-done
+}
+
+// A name added at runtime is served at once, and so is one a reload of
+// tempeh.yaml brings: neither needs a restart.
+func TestHostsWithoutRestart(t *testing.T) {
+	h := newHarness(t, "hosts: [shop.example.com]\n")
+	get := func(host string) int {
+		req, _ := http.NewRequest("GET", h.front.URL+"/page", nil)
+		req.Host = host
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		resp, _ := h.do(h.front.Client(), req)
+		return resp.StatusCode
+	}
+	if get("new.example.net") != http.StatusMisdirectedRequest {
+		t.Fatal("not listed, yet served")
+	}
+	h.srv.Hosts.Add(state.HostEntry{Name: "new.example.net", Added: time.Now()})
+	if code := get("new.example.net"); code != 200 {
+		t.Fatalf("added at runtime: %d", code)
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "c.yaml"), []byte("upstream: "+h.upstream.URL+"\nhosts: [shop.example.com, reloaded.example.net]\n"), 0o644)
+	fresh, err := config.Load(filepath.Join(dir, "c.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.SetLimits(fresh)
+	if code := get("reloaded.example.net"); code != 200 {
+		t.Fatalf("added in tempeh.yaml, reloaded: %d", code)
+	}
 }

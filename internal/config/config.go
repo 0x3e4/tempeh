@@ -434,10 +434,33 @@ type BotAgent struct {
 // Serves reports whether tempeh serves host, normalized as
 // engine.NormalizeHost makes it: hosts lists it, or hosts is empty.
 func (c *Config) Serves(host string) bool {
-	if len(c.hosts) == 0 {
-		return true
+	return len(c.hosts) == 0 || HostMatches(c.hosts, host)
+}
+
+// HostList is hosts, normalized.
+func (c *Config) HostList() []string { return c.hosts }
+
+// HostPattern normalizes a name for hosts: a host name or address, or
+// *.domain for its subdomains. It reports false for anything else.
+func HostPattern(s string) (string, bool) {
+	name, wild := strings.CutPrefix(strings.TrimSpace(s), "*.")
+	n := engine.NormalizeHost(name)
+	if n == "" {
+		return "", false
 	}
-	for _, h := range c.hosts {
+	if wild {
+		return "*." + n, true
+	}
+	return n, true
+}
+
+// HostMatches reports whether host (normalized) is one of patterns, or
+// under one of their *.domains.
+func HostMatches(patterns []string, host string) bool {
+	if host == "" {
+		return false
+	}
+	for _, h := range patterns {
 		if rest, ok := strings.CutPrefix(h, "*."); ok {
 			if strings.HasSuffix(host, "."+rest) {
 				return true
@@ -699,13 +722,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	for _, h := range c.Hosts {
-		name, wild := strings.CutPrefix(strings.TrimSpace(h), "*.")
-		n := engine.NormalizeHost(name)
-		if n == "" {
+		n, ok := HostPattern(h)
+		if !ok {
 			return nil, fmt.Errorf("hosts: %q is not a host name, an address or *.domain", h)
-		}
-		if wild {
-			n = "*." + n
 		}
 		c.hosts = append(c.hosts, n)
 	}

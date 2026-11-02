@@ -27,10 +27,12 @@ type hotLimits struct {
 	costs          *cost.Table
 	pages          *page.Theme
 	visitor        time.Duration // the visitor cookie's lifetime; 0: off
+	hosts          []string      // hosts from tempeh.yaml, normalized
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
-// the theme of the pages and the fixed costs of a (reloaded) configuration.
+// the theme of the pages, the fixed costs and the hosts served of a
+// (reloaded) configuration.
 func (s *Server) SetLimits(cfg *config.Config) {
 	cookies := make(map[string]bool, len(cfg.Limits.SessionCookies))
 	for _, c := range cfg.Limits.SessionCookies {
@@ -48,7 +50,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
-		costs: costs, pages: pages, visitor: visitorAge(cfg)})
+		costs: costs, pages: pages, visitor: visitorAge(cfg), hosts: cfg.HostList()})
 }
 
 // readBody reads the first limits.buffer_body bytes of the body before the

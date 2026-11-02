@@ -99,6 +99,9 @@
   const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   const stamp = (t) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "medium", hour12: false });
 
+  // A moment in the past; one a clock a little ahead makes future is now.
+  const since = (t) => Date.now() - new Date(t).getTime() < 60000 ? "just now" : relative(t);
+
   function relative(t) {
     const s = Math.round((new Date(t).getTime() - Date.now()) / 1000);
     const a = Math.abs(s);
@@ -1075,6 +1078,80 @@
         : el("p", { class: "meta" }, "Nothing in this window."));
   }
 
+  // Hosts clients asked for that tempeh refuses (421): one of yours missing
+  // from hosts, or a scanner's guess. The line to paste lists both kinds of
+  // name, the served and the asked for, as they stand.
+  function misdirected(rows) {
+    const served = state.servedHosts || [];
+    const line = "hosts: [" + [...served, ...rows.map((r) => r.key)].map((h) => /^[a-z0-9.-]+$/.test(h) ? h : JSON.stringify(h)).join(", ") + "]";
+    return el("div", { class: "top top--wide", key: "misdirected_hosts" },
+      el("h3", {}, "Hosts not served"),
+      el("table", {}, el("tbody", {}, rows.map((r) => el("tr", { key: "m:" + r.key },
+        el("td", {}, el("span", { class: "clip", title: clean(r.key) }, clean(r.key))),
+        el("td", { class: "num" }, fmt(r.count)),
+        allowed.enabled ? el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, "serve")) : null)))),
+      el("p", { class: "meta" }, "tempeh answered these with 421, as they are not in ", el("code", {}, "hosts"),
+        served.length ? " (" + fmt(served.length) + " names)" : "",
+        allowed.enabled ? ". If one is yours, serve it here or add it to tempeh.yaml; the rest are guesses. All of them:" : ". If one is yours, add it to tempeh.yaml; the rest are guesses. All of them:"),
+      el("p", { class: "hosts-line" }, el("code", {}, clean(line)), " ", copyButton(line)));
+  }
+
+  // ---- hosts served ------------------------------------------------------------
+
+  // The names tempeh serves: those in tempeh.yaml stay, those added here can
+  // go again. Nothing listed means any name: the first name added makes
+  // every other one get 421, so that one asks first, and takes along the
+  // names served in the window shown.
+  const serving = { rep: null, pending: null };
+
+  function renderHostList(rep) {
+    serving.rep = rep;
+    const n = (rep.config || []).length + (rep.added || []).length;
+    $("hosts-meta").textContent = rep.any ? "any name is served: hosts is empty" : fmt(n) + (n === 1 ? " name" : " names") + " served, others get 421";
+    if (rep.any) {
+      empty($("hosts-list"), "Every name is served.", allowed.enabled
+        ? "Add the first, and only the names listed are served from then on. The names served lately are added with it."
+        : "Set hosts in tempeh.yaml, or turn on dashboard.actions to add them here.");
+      return;
+    }
+    const rows = [
+      ...(rep.config || []).map((name) => ({ name, from: "tempeh.yaml" })),
+      ...(rep.added || []).map((e) => ({ name: e.name, from: "added" + (e.by ? " by " + e.by : "") + (e.added ? ", " + since(e.added) : ""), added: true })),
+    ];
+    full($("hosts-list"), el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "from"),
+        allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
+      el("tbody", {}, rows.map((r) => el("tr", { key: r.name },
+        el("td", {}, el("code", {}, clean(r.name))),
+        el("td", { class: "meta" }, clean(r.from)),
+        allowed.enabled ? el("td", { class: "nowrap" }, r.added
+          ? sureButton("stop serving", () => doing(() => write("DELETE", "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."))
+          : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))));
+  }
+
+  // Adds names. From an empty list, the first press only says what will
+  // happen; the second, within ten seconds, does it.
+  function serveNames(names) {
+    names = [...new Set(names.map((n) => n.trim().toLowerCase()).filter(Boolean))];
+    if (!names.length) return Promise.resolve();
+    if (serving.rep && serving.rep.any) {
+      const all = [...new Set([...names, ...(state.seenHosts || [])])];
+      if (!serving.pending || serving.pending.join() !== all.join()) {
+        serving.pending = all;
+        clearTimeout(serving.timer);
+        serving.timer = setTimeout(() => { serving.pending = null; $("hosts-warning").hidden = true; }, 10000);
+        $("hosts-warning").hidden = false;
+        $("hosts-warning").textContent = "From then on only these are served, every other name gets 421: " + all.join(", ") + ". Press serve again to do it.";
+        return Promise.resolve();
+      }
+      names = all;
+    }
+    serving.pending = null;
+    $("hosts-warning").hidden = true;
+    return doing(() => write("POST", "api/hosts", JSON.stringify({ names })), "Serving " + clean(names.join(", ")) + ".");
+  }
+
   function renderTops(stats) {
     $("top-window").textContent = state.window === "all" ? "all days" : "last " + state.window;
     const top = stats.top || {};
@@ -1091,7 +1168,10 @@
       (dim !== "ai_clients" || (top.ai_clients || []).length) && (dim !== "mcp_calls" || (top.mcp_calls || []).length))
       .map(([dim, title, kind]) => topList(dim, title, kind, top[dim] || []));
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
+    const refused = top.misdirected_hosts || [];
+    if (!state.host) state.seenHosts = (top.hosts || []).map((r) => r.key);
     glide($("tops"), () => full($("tops"), lists,
+      refused.length && !state.host ? misdirected(refused) : null,
       mix("Clients by category", stats.categories || [], sum(stats.categories), (k) => k || "unknown"),
       mix("Responses", stats.statuses || [], sum(stats.statuses), (k) => k)));
   }
@@ -1567,6 +1647,7 @@
   function renderStatus(s) {
     $("version").textContent = /^\d/.test(s.version || "") ? "v" + s.version : clean(s.version || "");
     $("uptime").textContent = "up " + s.uptime + (s.node ? " on worker " + clean(s.node) : "");
+    state.servedHosts = s.hosts || [];
     state.challenges = s.thresholds.challenge > 0 || (s.counters && s.counters.challenged > 0);
     const rules = Object.entries(s.rules || {}).sort();
     const total = rules.reduce((a, [, n]) => a + n, 0);
@@ -1580,6 +1661,7 @@
       item("active bans", fmt(s.bans)),
       s.events_dropped ? item("events dropped", fmt(s.events_dropped)) : null,
       s.networks ? item("networks", clean(s.networks)) : null,
+      item("hosts served", s.hosts && s.hosts.length ? clean(s.hosts.join(", ")) : "any name (hosts is empty)"),
       ...(s.feeds || []).map((f) => item("list " + clean(f.name), fmt(f.entries) + " entries" + (f.updated ? ", " + relative(f.updated) : "") + (f.error ? ", " + clean(f.error) : ""))),
       s.sigma_sync ? item("sigma rules", fmt(s.sigma_sync.rules) + (s.sigma_sync.checked ? ", checked " + relative(s.sigma_sync.checked) : "") + (s.sigma_sync.error ? ", " + clean(s.sigma_sync.error) : "")) : null);
     $("do-sync").hidden = !s.sigma_sync;
@@ -1996,7 +2078,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -2009,6 +2091,7 @@
       allowed.enabled ? api("api/sigma") : [],
       allowed.enabled ? api("api/blocklist") : null,
       api("api/logins"),
+      api("api/hosts"),
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -2022,6 +2105,7 @@
     }
     if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
     if (logins.status === "fulfilled") renderLogins(logins.value || []);
+    if (served.status === "fulfilled" && served.value) renderHostList(served.value);
     if (allowed.enabled) {
       renderGuard();
       renderBlocklist(blocked.status === "fulfilled" ? blocked.value : null);
@@ -2178,6 +2262,11 @@
   $("do-reload").addEventListener("click", reloadRules);
   $("do-sync").addEventListener("click", syncSigma);
   $("rules-q").addEventListener("input", (ev) => { ruling.q = ev.target.value.trim(); ruling.page = 0; renderRules(); });
+  $("hosts-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    serveNames([$("hosts-name").value]).then(() => { if (!serving.pending) $("hosts-name").value = ""; });
+  });
+
   $("ban-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const value = $("ban-value").value.trim();
@@ -2191,6 +2280,7 @@
     } catch { /* an older server: read only */ }
     $("guard").hidden = !allowed.enabled;
     $("ban-form").hidden = !allowed.enabled;
+    $("hosts-form").hidden = !allowed.enabled;
     $("test-add").hidden = !allowed.enabled;
     $("admin").hidden = !allowed.enabled;
     if (allowed.enabled) $("foot-note").textContent = "Every change made here goes to the audit log" + (allowed.user ? ", as " + clean(allowed.user) : "") + ".";

@@ -50,6 +50,12 @@ Commands:
   attack all|<host> -for 1h [-reason text]
                                   challenge everyone for a while, at most 24h
   attack off all|<host>           stop that
+  hosts                           the names served: hosts from tempeh.yaml
+                                  and those added at runtime
+  hosts add <name...>             serve these too (a host name or *.domain);
+                                  from an empty list, only the listed are
+                                  served from then on
+  hosts rm <name>                 stop serving a name added at runtime
   blocklist                       what "tempeh enforce" drops in the kernel
   unblock <prefix>                remove an escalated client from the kernel blocklist
   bans                            list active bans
@@ -112,6 +118,8 @@ func cmdCtl(args []string) error {
 		return c.bypass(rest, "")
 	case "attack":
 		return c.bypass(rest, state.ModeAttack)
+	case "hosts":
+		return c.hosts(rest)
 	case "swarms":
 		return c.swarms(rest)
 	case "forgive", "allow":
@@ -437,6 +445,37 @@ func (c *ctl) bypass(args []string, mode string) error {
 	}
 	fmt.Printf("%s %s until %s\n", what, b.Host, b.Until.Local().Format(time.DateTime))
 	return nil
+}
+
+func (c *ctl) hosts(args []string) error {
+	var rep api.HostsReport
+	switch {
+	case len(args) == 0:
+		return c.get("/v1/hosts", &rep, func() { printHosts(os.Stdout, &rep) })
+	case args[0] == "add" && len(args) > 1:
+		if err := c.do("POST", "/v1/hosts", api.HostsRequest{Names: args[1:]}, &rep); err != nil {
+			return err
+		}
+		printHosts(os.Stdout, &rep)
+		return nil
+	case args[0] == "rm" && len(args) == 2:
+		return c.do("DELETE", "/v1/hosts/"+url.PathEscape(args[1]), nil, nil)
+	}
+	return fmt.Errorf("usage: tempeh ctl hosts [add <name...> | rm <name>]")
+}
+
+// printHosts lists the names served, and where each comes from.
+func printHosts(w io.Writer, rep *api.HostsReport) {
+	if rep.Any {
+		fmt.Fprintln(w, "any name is served: hosts is empty")
+		return
+	}
+	for _, n := range rep.Config {
+		fmt.Fprintf(w, "%s\ttempeh.yaml\n", clean(n))
+	}
+	for _, e := range rep.Added {
+		fmt.Fprintf(w, "%s\tadded by %s, %s\n", clean(e.Name), clean(e.By), e.Added.Local().Format(time.DateTime))
+	}
 }
 
 func (c *ctl) swarms(args []string) error {

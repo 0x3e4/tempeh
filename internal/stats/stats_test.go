@@ -132,3 +132,24 @@ func TestHosts(t *testing.T) {
 		t.Error("untracked aggregator has hosts")
 	}
 }
+
+// A host tempeh refuses has a list of its own, and no slot of the served.
+func TestRefusedHosts(t *testing.T) {
+	a := New(time.Hour, 8)
+	a.TrackHosts(nil, 2)
+	now := time.Now()
+	for _, h := range []string{"forgotten.example.net", "forgotten.example.net", "scan.example"} {
+		a.Add(Observation{Time: now, Action: "block", RefusedHost: h, Status: 421})
+	}
+	a.Add(Observation{Time: now, Action: "allow", Host: "shop.example.com", Status: 200})
+	rep := a.Query(time.Hour, time.Hour, 5)
+	if got := rep.Top[MisdirectedHosts]; len(got) != 2 || got[0] != (KV{"forgotten.example.net", 2}) {
+		t.Fatalf("refused hosts: %+v", got)
+	}
+	if got := rep.Top[Hosts]; len(got) != 1 || got[0].Key != "shop.example.com" {
+		t.Fatalf("hosts served: %+v", got)
+	}
+	if hs := a.TrackedHosts(); len(hs) != 1 || hs[0] != "shop.example.com" {
+		t.Fatalf("slots: %v", hs)
+	}
+}

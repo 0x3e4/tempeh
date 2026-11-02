@@ -10,9 +10,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/notify"
@@ -106,6 +108,91 @@ func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 
 // maxBypass bounds a bypass: nobody forgets one for longer than a day.
 const maxBypass = 24 * time.Hour
+
+// ---- hosts ------------------------------------------------------------------
+
+// HostsReport is the answer of GET /v1/hosts: the names served.
+type HostsReport struct {
+	Any    bool              `json:"any"`    // nothing is listed: every name is served
+	Config []string          `json:"config"` // hosts in tempeh.yaml; changed there
+	Added  []state.HostEntry `json:"added"`  // added here, by whom and when
+}
+
+// HostsRequest is the body of POST /v1/hosts.
+type HostsRequest struct {
+	Names []string `json:"names"`
+}
+
+func (a *API) listHosts(w http.ResponseWriter, _ *http.Request) {
+	fromConfig, _ := a.Edge.HostsList()
+	added := a.Edge.Hosts.List()
+	writeJSON(w, http.StatusOK, HostsReport{Any: len(fromConfig)+len(added) == 0, Config: append([]string{}, fromConfig...), Added: added})
+}
+
+// addHosts adds names to those served. Whatever was served before stays:
+// from a list that was empty (any name), the first names make every other
+// one get 421, so the page sends the ones it served along.
+func (a *API) addHosts(w http.ResponseWriter, r *http.Request) {
+	var req HostsRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(req.Names) == 0 || len(req.Names) > 200 {
+		writeErr(w, http.StatusBadRequest, "names: 1 to 200 host names or *.domains")
+		return
+	}
+	by := "admin api"
+	if h := a.Config().Dashboard.UserHeader; h != "" && strings.HasPrefix(r.URL.Path, "/api/") {
+		by = dashboardUser(r, h)
+	}
+	fromConfig, _ := a.Edge.HostsList()
+	now := time.Now()
+	var entries []state.HostEntry
+	var names []string
+	for _, s := range req.Names {
+		n, ok := config.HostPattern(s)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("%q is not a host name, an address or *.domain", s))
+			return
+		}
+		if slices.Contains(fromConfig, n) || slices.Contains(names, n) {
+			continue
+		}
+		entries = append(entries, state.HostEntry{Name: n, By: by, Added: now})
+		names = append(names, n)
+	}
+	note(r, "names", strings.Join(names, " "))
+	if len(entries) > 0 {
+		if err := a.Edge.Hosts.Add(entries...); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	a.listHosts(w, r)
+}
+
+func (a *API) removeHost(w http.ResponseWriter, r *http.Request) {
+	n, ok := config.HostPattern(r.PathValue("name"))
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "name must be a host name, an address or *.domain")
+		return
+	}
+	note(r, "name", n)
+	if fromConfig, _ := a.Edge.HostsList(); slices.Contains(fromConfig, n) {
+		writeErr(w, http.StatusConflict, n+" is in hosts in tempeh.yaml: remove it there")
+		return
+	}
+	found, err := a.Edge.Hosts.Remove(n)
+	switch {
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	case !found:
+		writeErr(w, http.StatusNotFound, n+" was not added here")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
 
 // BypassRequest is the body of POST /v1/bypass.
 type BypassRequest struct {
@@ -463,6 +550,7 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	act := func(h http.HandlerFunc) http.HandlerFunc { return a.audited(a.dashboardAction(h)) }
 	mux.HandleFunc("GET /api/actions", a.actions)
 	mux.HandleFunc("GET /api/bypass", a.listBypass)
+	mux.HandleFunc("GET /api/hosts", a.listHosts)
 	mux.HandleFunc("GET /api/blocklist", a.withActions(a.getBlocklist))
 	mux.HandleFunc("GET /api/policies", a.listPolicies)
 	mux.HandleFunc("GET /api/sigma", func(w http.ResponseWriter, r *http.Request) {
@@ -478,6 +566,8 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/clients/{ip}/allow", act(a.allowClient))
 	mux.HandleFunc("POST /api/bypass", act(a.setBypass))
 	mux.HandleFunc("DELETE /api/bypass/{host}", act(a.removeBypass))
+	mux.HandleFunc("POST /api/hosts", act(a.addHosts))
+	mux.HandleFunc("DELETE /api/hosts/{name}", act(a.removeHost))
 	mux.HandleFunc("POST /api/bans", act(a.addBan))
 	mux.HandleFunc("DELETE /api/bans/{id}", act(a.removeBan))
 	mux.HandleFunc("DELETE /api/blocklist", act(a.removeBlock))

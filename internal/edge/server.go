@@ -78,6 +78,8 @@ type Server struct {
 	Swarms *swarm.Tracker
 	// Bypass suspends enforcement for a while (nil: never).
 	Bypass *state.Bypasses
+	// Hosts are the names added at runtime, served next to hosts.
+	Hosts *state.Hosts
 	// Networks finds a client's network (nil: geoip.asn_database is off).
 	Networks *geo.DB
 	// Feeds are the address lists rules can ask about (nil: none).
@@ -138,6 +140,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		s.Identity.Signatures.Serves = s.servesName
 		s.verifier = s.Identity
 	}
+	s.Hosts, _ = state.NewHosts("") // in memory, until run gives it a file
 	s.operators = state.NewRates(10_000)
 	s.mcpRates = state.NewRates(100_000)
 	s.mcpSessions = newSessions(100_000)
@@ -291,10 +294,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	received := true
 	// A Host that normalizes to nothing names no site, so no per-host
 	// control (bypass, attack mode, login and MCP endpoints) could apply.
-	if h := stats.Host(req.Host); h == "" || !s.cfg.Serves(h) {
+	if h := stats.Host(req.Host); h == "" || !s.Serves(h) {
 		rc.misdirected = true
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
-			Reason: "a host tempeh does not serve"}
+			Reason: ReasonMisdirected}
 	} else if limited {
 		s.Counters.Limited.Add(1)
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
@@ -353,7 +356,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Counters.Blocked.Add(1)
 		switch {
 		case rc.misdirected && !auth:
-			http.Error(rec, "this host is not served here", http.StatusMisdirectedRequest)
+			s.showPage(rec, r, req, http.StatusMisdirectedRequest, http.StatusMisdirectedRequest, "This site is not served here.")
 		case limited && !auth: // a proxy takes nothing but 2xx, 401 and 403 for an answer
 			rec.Header().Set("Retry-After", "1")
 			http.Error(rec, "too many concurrent requests", http.StatusTooManyRequests)
@@ -405,10 +408,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
 				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", req.ClientIP, "request_id", req.ID)
 		}
-	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && rc.mcpRefused == nil {
+	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && !rc.misdirected && rc.mcpRefused == nil {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not
 		// abuse. Nor for MCP refusals: one AI platform's address serves
-		// many people's MCP clients.
+		// many people's MCP clients. Nor for a host not served here: that
+		// is a name missing from hosts as often as a scanner's guess, and
+		// held against a client it would block it on the sites that are.
 		penalty = s.cfg.State.BlockPenalty
 	}
 	extra := 0
@@ -425,7 +430,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The swarm remembers what its clients earned: the next address it
 		// takes starts clean, the swarm does not. The concurrency cap is
 		// usually a busy NAT and counts for nothing.
-		refused := !limited && !rc.loginFull && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
+		refused := !limited && !rc.loginFull && !rc.misdirected && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
 		s.Swarms.Judge(stats.Host(req.Host), req.Swarm.ID, refused, penalty)
 	}
 	if bypassed {
@@ -532,8 +537,19 @@ func waive(d *engine.Decision, by state.Bypass) {
 
 // Observation is what an event contributes to the stats, for live requests
 // and for events restored from the log after a restart.
+// ReasonMisdirected is the reason of a request for a host tempeh does not
+// serve (hosts). The stats count such hosts on a list of their own.
+const ReasonMisdirected = "a host tempeh does not serve"
+
 func Observation(ev *events.Event) stats.Observation {
 	r, d := &ev.Request, &ev.Decision
+	host, refused := stats.Host(r.Host), ""
+	if d.Reason == ReasonMisdirected {
+		refused, host = host, ""
+		if refused == "" { // not a host name at all: show what it was
+			refused = strings.ToLower(r.Host)
+		}
+	}
 	rules := make([]string, 0, len(d.Matches)+len(ev.ResponseMatches))
 	for _, m := range d.Matches {
 		if m.Source != "state" {
@@ -546,7 +562,7 @@ func Observation(ev *events.Event) stats.Observation {
 	return stats.Observation{
 		Time: r.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
 		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
-		JA4: r.TLS.JA4, Country: r.Client.Country, Host: stats.Host(r.Host), Rules: rules, Status: r.Status,
+		JA4: r.TLS.JA4, Country: r.Client.Country, Host: host, RefusedHost: refused, Rules: rules, Status: r.Status,
 		AIClient: aiClient(&r.Client), MCPCall: mcpCall(&r.MCP), Network: NetworkName(&r.Client),
 		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
 	}
@@ -761,6 +777,26 @@ func (s *Server) doTarpit(w *statusRecorder, r *http.Request, req *engine.Reques
 	return true
 }
 
+// HostsList returns the names served: hosts from tempeh.yaml as it was
+// last loaded, then those added at runtime. Empty: any name.
+func (s *Server) HostsList() (fromConfig, added []string) {
+	return s.limits.Load().hosts, s.Hosts.Names()
+}
+
+// HostsListed reports whether any name is listed, so that only the listed
+// ones are served.
+func (s *Server) HostsListed() bool {
+	cfg, added := s.HostsList()
+	return len(cfg)+len(added) > 0
+}
+
+// Serves reports whether tempeh serves host (normalized): it is listed, or
+// nothing is.
+func (s *Server) Serves(host string) bool {
+	cfg, added := s.HostsList()
+	return len(cfg)+len(added) == 0 || config.HostMatches(cfg, host) || config.HostMatches(added, host)
+}
+
 // servesName reports whether host is a site of this deployment, for Web
 // Bot Auth: listed in hosts, or, without hosts, named by a certificate
 // tempeh serves itself. Behind a proxy that ends TLS with no hosts set,
@@ -770,8 +806,8 @@ func (s *Server) servesName(host string) bool {
 	if host == "" {
 		return false
 	}
-	if len(s.cfg.Hosts) > 0 {
-		return s.cfg.Serves(host)
+	if s.HostsListed() {
+		return s.Serves(host)
 	}
 	return s.Certs != nil && s.Certs.Covers(host)
 }

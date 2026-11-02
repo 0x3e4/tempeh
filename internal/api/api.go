@@ -133,6 +133,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/bypass", read(a.listBypass))
 	mux.HandleFunc("POST /v1/bypass", write(a.setBypass))
 	mux.HandleFunc("DELETE /v1/bypass/{host}", write(a.removeBypass))
+	mux.HandleFunc("GET /v1/hosts", read(a.listHosts))
+	mux.HandleFunc("POST /v1/hosts", write(a.addHosts))
+	mux.HandleFunc("DELETE /v1/hosts/{name}", write(a.removeHost))
 	mux.HandleFunc("GET /v1/logins", read(a.logins))
 	mux.HandleFunc("GET /v1/policies", read(a.listPolicies))
 	mux.HandleFunc("POST /v1/policies", write(a.addPolicy))
@@ -214,6 +217,9 @@ type Status struct {
 	// Feeds are the address lists, with geoip.asn_database's state in Networks.
 	Feeds    []feed.Status `json:"feeds,omitempty"`
 	Networks string        `json:"networks,omitempty"`
+	// Hosts are the names tempeh serves: hosts from tempeh.yaml, then those
+	// added at runtime. Empty: any.
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 func (a *API) counters() map[string]uint64 {
@@ -257,6 +263,8 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		st.SigmaSync = a.SigmaSync.Status()
 	}
 	st.Feeds = a.Edge.Feeds.Status()
+	fromConfig, added := a.Edge.HostsList()
+	st.Hosts = append(append([]string{}, fromConfig...), added...)
 	if a.Edge.Networks.Loaded() {
 		st.Networks = a.Edge.Networks.Info()
 	}

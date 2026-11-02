@@ -183,6 +183,20 @@
     <div class="region" id="blocklist"></div>
   </section>
 
+  <section class="block" aria-labelledby="h-hosts">
+    <div class="head">
+      <h2 id="h-hosts">Hosts</h2>
+      <p class="meta" id="hosts-meta"></p>
+    </div>
+    <form class="field-row ban-form" id="hosts-form" novalidate hidden>
+      <label for="hosts-name" class="field__label">serve</label>
+      <input id="hosts-name" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
+      <button type="submit" class="btn" id="hosts-add">serve</button>
+    </form>
+    <p class="meta hosts-warning" id="hosts-warning" hidden></p>
+    <div class="region" id="hosts-list"></div>
+  </section>
+
   <section class="block" aria-labelledby="h-rules">
     <div class="head">
       <h2 id="h-rules">Rules</h2>

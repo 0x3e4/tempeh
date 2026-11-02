@@ -4,10 +4,31 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/state"
 )
+
+// The names served, and where they come from; text from the dashboard is
+// escaped like anything else a terminal prints.
+func TestPrintHosts(t *testing.T) {
+	var b bytes.Buffer
+	printHosts(&b, &api.HostsReport{Any: true})
+	if !strings.Contains(b.String(), "any name is served") {
+		t.Errorf("empty list: %q", b.String())
+	}
+	b.Reset()
+	printHosts(&b, &api.HostsReport{Config: []string{"shop.example.com"},
+		Added: []state.HostEntry{{Name: "*.example.org", By: "al\x1b[2Jice", Added: time.Now()}}})
+	out := b.String()
+	if !strings.Contains(out, "shop.example.com\ttempeh.yaml") || !strings.Contains(out, "*.example.org\tadded by al") ||
+		strings.Contains(out, "\x1b") {
+		t.Errorf("list: %q", out)
+	}
+}
 
 // Regression: client-controlled values (SNI, host, path) must not reach the
 // terminal as escape sequences or fake lines.

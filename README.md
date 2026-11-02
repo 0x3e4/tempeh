@@ -7,7 +7,7 @@
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.8.0-informational)
+![Version](https://img.shields.io/badge/version-0.9.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Go](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
@@ -218,7 +218,7 @@ docker compose up -d --build     # :8080 (HTTP) and :8443 (HTTPS): a load balanc
 scripts/demo.sh                  # send normal and malicious requests
 docker compose exec tempeh-a tempeh ctl events
 docker compose exec tempeh-a tempeh ctl why <request-id>
-scripts/rollout.sh               # later: update the workers one at a time, without downtime
+scripts/rollout.sh --build       # later: rebuild and update the workers one at a time, without downtime
 ```
 
 The image build downloads the SigmaHQ web rules (`--build-arg SIGMA_SYNC=false`
@@ -490,7 +490,23 @@ admin:
 ```
 
 `hosts` lists the names tempeh serves. A request naming another one gets 421
-and never reaches nginx, whose default `server` would otherwise answer it.
+and never reaches nginx, whose default `server` would otherwise answer it. A
+browser sees the *page not found* page, in its language; a script a line of
+text. The request costs the client nothing: a name missing from `hosts` is as
+likely as a scanner's guess. The dashboard lists the names it refused under
+*Hosts not served*, busiest first, with a `hosts:` line to copy that adds them
+to what is served now. Add yours; the rest are guesses.
+
+**Changing the list without a restart.** A reload (`tempeh ctl reload`, the
+dashboard's *reload rules*, SIGHUP or `watch_rules`) takes up a changed
+`hosts` in tempeh.yaml. With `dashboard.actions` on, the dashboard's *Hosts*
+section adds and removes names too, as does `POST /v1/hosts`: they are kept in
+`hosts.json` next to `state.bans_file`, shared by all workers (through Redis
+with `cluster.redis`), and served next to the ones in tempeh.yaml, which stay
+fixed there. Every refused name in *Hosts not served* has a *serve* button.
+Adding the first name to an empty list asks first: from then on only the
+listed names are served, so it takes along the names served in the window
+shown.
 This matters for MCP and login endpoints: they are set up for a host, and the
 same path under a name tempeh doesn't know would reach the app without their
 checks. Endpoint paths are compared the way lenient routers compare them:
@@ -838,8 +854,15 @@ of the worker that restarts to the others. `compose.yml` runs that layout:
 `/data` volume.
 
 ```sh
-scripts/rollout.sh    # pull or build the image, recreate tempeh-a, wait until healthy, then tempeh-b
+scripts/rollout.sh             # pull the image; recreate tempeh-a if it changed, wait until healthy, then tempeh-b
+scripts/rollout.sh --restart   # after editing tempeh.yaml: restart them in place, no pull, one at a time
+scripts/rollout.sh --recreate  # after editing compose.yml or .env: recreate them, one at a time
+scripts/rollout.sh --build     # in this checkout: build the image from source first
 ```
+
+A worker whose image didn't change is left alone, so a rollout without a new
+image takes seconds. `--restart` keeps the containers and only restarts the
+process, which is all a change to `tempeh.yaml` or the policies needs.
 
 If a worker doesn't become healthy, the script stops there and the others
 keep serving the old version.
@@ -2733,6 +2756,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | read | the most expensive routes this worker learned |
+| `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | read / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host` |
 | `GET /v1/blocklist?since=&wait=30s` | read | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | admin | unblock an escalated client and reset its reputation |
@@ -2751,7 +2775,8 @@ tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
                  reload (also the GeoIP database) | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule]
                  why <request-id> | client <ip> | swarms [-host] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
-                 blocklist | unblock <ip|prefix>
+                 blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
+                 bypass|attack all|<host> -for 1h | bypass|attack off all|<host>
 ```
 
 The `ctl` commands talk to the admin API. They use `TEMPEH_ADMIN_URL`

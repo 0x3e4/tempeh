@@ -9,9 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Change the hosts served without a restart: the dashboard's *Hosts* section
+  `/v1/hosts` and `tempeh ctl hosts` add and remove names, kept in `hosts.json` and shared by
+  all workers; a reload takes up `hosts` from tempeh.yaml.
+- *Hosts not served* in the dashboard: the names tempeh refused because they
+  are not in `hosts`, busiest first, with a `hosts:` line to copy. The footer
+  lists the names served.
+
 ### Changed
 
+- A host not in `hosts` gets the *page not found* page in a browser instead
+  of a line of text.
+- `hosts` in tempeh.yaml is taken up by a reload; it needed a restart.
+
 ### Fixed
+
+- A request for a host not in `hosts` no longer adds to the client's
+  reputation, so a missing name can't get a visitor blocked on the sites that
+  are served. Such hosts no longer take the per-host stats slots either.
 
 ## [0.8.0] - 2026-11-02
 
