@@ -214,8 +214,28 @@ tempeh and the enforcer are the same binary. tempeh itself stays unprivileged; o
 > [!NOTE]
 > Requires Docker and Docker Compose. Kernel blocking needs a Linux host.
 
+**For your own host,** let the setup assistant ask how tempeh should run and
+write the files for it:
+
 ```sh
-docker compose up -d --build     # :8080 (HTTP) and :8443 (HTTPS): a load balancer, two tempeh workers, nginx
+./setup.sh                       # a few questions, each with a default; writes compose.yml, config/ and .env
+docker compose up -d --build
+```
+
+It covers a single instance or a cluster of 2 to 9 workers, workers on several
+hosts sharing their state through Redis (Valkey), where TLS ends (at tempeh,
+at Caddy with automatic certificates, or at a proxy such as Cloudflare in
+front), the load balancer that follows from that, your upstream and the
+Docker network it is on, ports, site names, the dashboard, GeoIP, kernel
+blocking and alerts. `./setup.sh --defaults` takes every default: two workers
+behind HAProxy, a self-signed certificate and a demo site. Run it again to
+change your answers; it keeps a backup of every file it replaces.
+
+**To try it as it is,** the example stack:
+
+```sh
+cp compose.yml.example compose.yml
+docker compose up -d --build     # :8080 (HTTP) and :8443 (HTTPS): HAProxy, two tempeh workers, nginx
 scripts/demo.sh                  # send normal and malicious requests
 docker compose exec tempeh-a tempeh ctl events
 docker compose exec tempeh-a tempeh ctl why <request-id>
@@ -508,8 +528,15 @@ upstream: "http://172.30.0.10:8081"   # nginx's internal listener
 trusted_proxies: ["172.30.0.10"]      # nginx may set X-Forwarded-For
 hosts: [example.com, "*.example.com"] # other names get 421
 admin:
-  listen: "127.0.0.1:9000"            # tempeh ctl runs inside the container
+  listen: ":9000"                     # not published: tempeh ctl inside, health checks from the network
 ```
+
+Keep `admin.listen` on all interfaces and leave the port unpublished: a
+load balancer in front checks `/healthz` there (see [Several
+workers](#several-workers-updates-without-downtime)), and with
+`127.0.0.1:9000` it would find every worker down. Everything but `/healthz`
+needs the admin token; `admin.metrics_auth` closes `/metrics` too when other
+containers share the network.
 
 `hosts` lists the names tempeh serves. A request naming another one gets 421
 and never reaches nginx, whose default `server` would otherwise answer it. A
@@ -873,9 +900,10 @@ with a browser with and without JavaScript.
 A single tempeh container is gone for a few seconds whenever it restarts,
 for example for an image update. With two or more workers behind a load
 balancer, you update them one at a time, and the balancer moves the clients
-of the worker that restarts to the others. `compose.yml` runs that layout:
-`lb` spreads connections over `tempeh-a` and `tempeh-b`, which share the
-`/data` volume.
+of the worker that restarts to the others. `compose.yml.example` (and what
+`setup.sh` writes for a cluster) runs that layout: `lb` spreads connections
+over `tempeh-a` and `tempeh-b`, which share the `/data` volume.
+`scripts/rollout.sh` updates every service named `tempeh` or `tempeh-*`.
 
 ```sh
 scripts/rollout.sh             # pull the image; recreate tempeh-a if it changed, wait until healthy, then tempeh-b
@@ -890,6 +918,27 @@ process, which is all a change to `tempeh.yaml` or the policies needs.
 
 If a worker doesn't become healthy, the script stops there and the others
 keep serving the old version.
+
+**Seamless, not just short.** Three things keep a client from noticing:
+
+- **The worker drains.** On SIGTERM it goes on answering for `listen.drain`
+  (5 s), closes every connection after its answer and says `draining` on
+  `/healthz`. Clients reconnect, and once its listeners close the balancer
+  sends them to the other worker. Requests still running then get 15 s to
+  finish; `stop_grace_period: 30s` in `compose.yml` covers both.
+- **The script lets the balancer catch up.** After a worker is healthy
+  again it waits `ROLLOUT_SETTLE` seconds (10) before it stops the next one.
+  A recreated worker has a new address, which the balancer has to learn
+  (HAProxy within a second or two; nginx within 5 s, and it avoids a worker
+  that failed for 5 s more). Without the wait, both workers could look gone
+  to it for a moment.
+- **The balancer sees it coming.** HAProxy checks every worker's `/healthz`
+  each second and takes a draining one out before it closes its listeners.
+  It gives up on a worker that is gone after 500 ms (`timeout connect`) and
+  tries the next.
+
+A request in the moment a connection closes can still fail; browsers repeat
+a GET on a fresh connection by themselves.
 
 **Shared** through files in `/data`, changed under a lock:
 
@@ -930,13 +979,23 @@ The workers have to run on one host and share one volume: the locks are
 `flock(2)` locks. For workers on several hosts, or to share the
 per-worker state above too, see [Several hosts (Redis)](#several-hosts-redis).
 
-### TCP load balancer in front (compose.yml)
+### The load balancer in front
 
-[`deploy/lb.conf`](deploy/lb.conf) is nginx in stream mode: it hashes on the
-client address and passes connections through untouched, with a PROXY
+[`deploy/lb/`](deploy/lb) has one for each choice `setup.sh` offers:
+
+| | TLS ends at | Keeps a client on one worker | Notices a worker stopping | |
+| --- | --- | --- | --- | --- |
+| [HAProxy](deploy/lb/haproxy.cfg) (default) | tempeh | yes (source hash) | before it stops: checks `/healthz` every second | recommended |
+| [nginx](deploy/lb/nginx.conf) | tempeh | yes | when it refuses a connection | no health checks in the free version |
+| [Traefik](deploy/lb/traefik.yml) | tempeh | no (round robin) | when it refuses a connection | the workers then need Redis, which shares each client's numbers |
+| [Caddy](deploy/lb/Caddyfile) | Caddy, with automatic certificates | yes (client IP hash) | before it stops: checks `/healthz` | tempeh loses the TLS and TCP signals |
+
+HAProxy, nginx and Traefik pass connections through untouched, with a PROXY
 protocol header in front. tempeh still terminates TLS, so JA4 keeps working.
 Kernel blocking keeps working too, because the balancer runs on the same host
-and the packets still come from the client's address. The workers are set up
+and the packets still come from the client's address. Caddy terminates TLS
+and sends `X-Forwarded-For`: certificates without any work, at the price of
+JA4, the TCP fingerprint and the round trip signals. The workers are set up
 through the environment:
 
 | Variable | Value |
@@ -949,6 +1008,9 @@ With `listen.proxy_protocol`, peers in `trusted_proxies` must start every
 connection with the header (v1 or v2). Everyone else connects as usual.
 
 ### Behind your reverse proxy, with two workers
+
+`setup.sh` writes this for you when TLS ends at your proxy (choose "Somewhere
+else already"); here is what it amounts to.
 
 For the [layout above](#behind-your-reverse-proxy), run two tempeh
 containers with fixed addresses and let nginx balance between them. The same
@@ -2835,7 +2897,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
-| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches client, network, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/summary` | read | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
@@ -2860,7 +2922,7 @@ tempeh sigma     sync | lint <paths>
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
-                 reload (also the GeoIP database) | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule]
+                 reload (also the GeoIP database) | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-q text]
                  why <request-id> | client <ip> | swarms [-host] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
@@ -2994,12 +3056,13 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 ├── internal/             the packages below (importable only from this module)
 ├── policies/             default CEL policies
 ├── rules/sigma/          local Sigma rules; SigmaHQ rules are synced into sigmahq/
-├── deploy/               tempeh.yaml, nginx.conf, lb.conf, Prometheus and Grafana provisioning
+├── deploy/               tempeh.yaml, nginx.conf (demo site), lb/ (HAProxy, nginx, Traefik, Caddy), monitoring
 ├── docs/                 logo and screenshots
 ├── scripts/demo.sh       sends normal and malicious requests
 ├── scripts/rollout.sh    updates the workers one at a time
 ├── Dockerfile            build → distroless runtime, plus the enforcer target
-└── compose.yml           lb + two tempeh workers + nginx; profiles monitoring · kernel · notify
+├── compose.yml.example   HAProxy + two tempeh workers + nginx; profiles monitoring · kernel · notify
+└── setup.sh              asks how tempeh should run here and writes compose.yml, config/ and .env
 ```
 
 <details>

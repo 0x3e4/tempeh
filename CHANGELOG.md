@@ -31,8 +31,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its certificate, as a CDN does with an origin. A line under the form says
   what the route will do, and warns when the server is the site itself.
 - A button back to the top on phones, once the page is a screen down.
+- Seamless updates: on SIGTERM a worker drains for `listen.drain` (5s),
+  answering and closing each connection after its answer, with `/healthz`
+  saying draining, before it closes its listeners. `scripts/rollout.sh`
+  waits `ROLLOUT_SETTLE` (10s) between workers for the load balancer to take
+  the last one back, and `deploy/lb.conf` gives up on a gone worker after
+  500ms instead of 2s.
 - HTTP statuses carry their names in the dashboard and `tempeh ctl why`:
   "403 Forbidden", "4xx client error".
+- The decision search finds a request id and a JA4, as does
+  `tempeh ctl events -q`. A JA4 in a trace or in the top list is a link that
+  searches for it.
 - MCP endpoints with a URL per server: a `*` in `path` or `oauth_paths`
   stands for one segment (`/servers/*/mcp`). A partial wildcard (`/mcp*`)
   is refused when the configuration is loaded instead of matching nothing.
@@ -47,6 +56,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is red and stays longer.
 
 ### Changed
+
+- `./setup.sh` asks how tempeh should run on a host and writes compose.yml,
+  config/tempeh.yaml, the load balancer's configuration and .env: a single
+  instance or a cluster of 2 to 9 workers, workers on several hosts sharing
+  their state through Valkey, where TLS ends (at tempeh with a certificate
+  folder or self-signed, at Caddy with automatic certificates, or at a proxy
+  such as Cloudflare in front), the load balancer, the upstream and an
+  existing Docker network to join, ports, site names, the dashboard, GeoIP,
+  kernel blocking, Prometheus and Grafana, and alerts. `--defaults` takes
+  every default.
+- HAProxy (3.4.7) is the default load balancer: it checks every worker's
+  `/healthz` each second and takes a draining worker out before it stops.
+  nginx, Traefik and Caddy are in `deploy/lb/` as alternatives.
+- **Upgrade note:** `compose.yml` is now `compose.yml.example`, and
+  `deploy/lb.conf` is `deploy/lb/nginx.conf`. Git no longer tracks
+  `compose.yml`, so a pull removes the one in your checkout: copy it aside
+  first, or run `./setup.sh` afterwards. `scripts/rollout.sh` finds the
+  workers in compose.yml by itself (`tempeh`, `tempeh-*`).
+- **Upgrade note:** HAProxy and Caddy check each worker's `/healthz` on the
+  admin port, so `admin.listen` has to be `":9000"` (unpublished), not
+  `127.0.0.1:9000` as the "Behind your reverse proxy" example had it; with
+  that, every worker looks down. A cluster worker on loopback now warns at
+  startup.
 
 - A host not in `hosts` gets the *page not found* page in a browser instead
   of a line of text.

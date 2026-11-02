@@ -492,6 +492,10 @@ func cmdRun(args []string) error {
 			return err
 		}
 		log.Info("admin api listening", "addr", ln.Addr().String())
+		if a, ok := ln.Addr().(*net.TCPAddr); ok && a.IP.IsLoopback() && cfg.Cluster.Node != "" {
+			log.Warn("admin.listen is on loopback: a load balancer in front cannot check this worker's /healthz and will take it for down; use \":9000\" and do not publish the port",
+				"addr", ln.Addr().String())
+		}
 		adminSrv := &http.Server{Handler: admin.Handler(), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
 			if err := adminSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {

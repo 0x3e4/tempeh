@@ -1,5 +1,9 @@
-# Demo stack: client -> lb -> two tempeh workers -> nginx -> demo content.
+# Demo stack: client -> lb (HAProxy) -> two tempeh workers -> nginx -> demo
+# content. For your own setup, ./setup.sh asks a few questions and writes a
+# compose.yml for it (single instance or cluster, load balancer, TLS, your
+# networks). To run this example as it is:
 #
+#   cp compose.yml.example compose.yml
 #   docker compose up -d --build
 #   curl http://localhost:8080/
 #   docker compose exec tempeh-a tempeh ctl events
@@ -44,7 +48,7 @@ x-tempeh: &tempeh
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   restart: unless-stopped
-  stop_grace_period: 30s # finish requests in flight (tarpits hold up to 10s)
+  stop_grace_period: 30s # listen.drain (5s), then finish requests in flight (tarpits hold up to 10s)
   healthcheck:
     test: ["CMD", "tempeh", "health"]
     interval: 15s
@@ -55,11 +59,13 @@ x-tempeh: &tempeh
   networks: [tempeh]
 
 services:
-  # Spreads connections over the workers at the TCP level; see deploy/lb.conf.
+  # Spreads connections over the workers at the TCP level, checks each
+  # worker's /healthz every second; see deploy/lb/haproxy.cfg. The others in
+  # deploy/lb/ (nginx, Traefik, Caddy) work too; setup.sh wires them up.
   lb:
-    image: nginx:1.27-alpine
+    image: haproxy:3.4.7-alpine
     volumes:
-      - ./deploy/lb.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/lb/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     ports:
       - "8080:8080"
       - "8443:8443"
@@ -86,7 +92,7 @@ services:
       - "127.0.0.1:9001:9000"
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.30.6-alpine
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     networks: [tempeh]
@@ -153,7 +159,7 @@ networks:
       config:
         # A fixed address for lb, so the workers can trust it. Change the
         # range (and TEMPEH_TRUSTED_PROXIES, deploy/nginx.conf) if it clashes
-        # with a network you already have.
+        # with a network you already have; setup.sh asks for one.
         - subnet: 192.168.231.0/24
           ip_range: 192.168.231.128/25 # everything else, away from .10
 

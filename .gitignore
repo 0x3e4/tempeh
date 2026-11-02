@@ -6,3 +6,7 @@
 # Local compose settings (Apprise URLs contain credentials).
 .env
 .hallmark/
+# Written by setup.sh for this host.
+/compose.yml
+/config/
+*.bak-*

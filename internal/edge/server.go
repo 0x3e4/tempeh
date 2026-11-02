@@ -61,12 +61,13 @@ type Counters struct {
 
 // Server is the inline proxy.
 type Server struct {
-	cfg     *config.Config
-	Engine  *engine.Engine
-	Tracker *state.Tracker
-	Bans    *state.Bans
-	Events  *events.Log
-	Stats   *stats.Aggregator // optional
+	draining atomic.Bool // stopping: answering, but no longer keeping connections
+	cfg      *config.Config
+	Engine   *engine.Engine
+	Tracker  *state.Tracker
+	Bans     *state.Bans
+	Events   *events.Log
+	Stats    *stats.Aggregator // optional
 	// Blocklist receives clients escalated to the kernel (optional).
 	Blocklist *state.Blocklist
 	// Notifier sends alerts (optional; nil disables).

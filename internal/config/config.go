@@ -47,6 +47,11 @@ type Config struct {
 		// kernel blocking keep working. Connections from those peers must
 		// then start with the header; other peers connect as usual.
 		ProxyProtocol bool `yaml:"proxy_protocol"`
+		// Drain is how long tempeh goes on serving after SIGTERM before it
+		// closes its listeners: connections close after each answer, and
+		// /healthz says draining, so a load balancer moves clients to other
+		// workers before this one stops taking them. 0: close at once.
+		Drain time.Duration `yaml:"drain"`
 	} `yaml:"listen"`
 	// TLS holds the certificates for listen.https. A client gets the one
 	// for the name it asks for (SNI), else one whose wildcard covers it,
@@ -511,6 +516,7 @@ func Default() *Config {
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
 	c.FailOpen = true
 	c.Limits.ReadTimeout = 60 * time.Second
+	c.Listen.Drain = 5 * time.Second
 	c.Limits.BufferBody = 64 << 10
 	c.Limits.MaxInflightPerClient = 256
 	c.Limits.Body = body.DefaultLimits()
@@ -750,6 +756,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Thresholds.Block <= 0 {
 		return nil, errors.New("thresholds.block must be > 0")
+	}
+	if d := c.Listen.Drain; d < 0 || d > time.Minute {
+		return nil, fmt.Errorf("listen.drain must be 0 to 1m, got %s", d)
 	}
 	if th := c.Thresholds; th.Challenge < 0 || th.Challenge > 0 &&
 		(th.Challenge >= th.Block || th.Tarpit > 0 && th.Challenge >= th.Tarpit) {

@@ -1,0 +1,35 @@
+# Routes for deploy/lb/traefik.yml: every connection to the tempeh workers,
+# TLS untouched (passthrough), with the PROXY protocol. setup.sh writes this
+# file for the number of workers you choose.
+
+tcp:
+  routers:
+    http:
+      entryPoints: [http]
+      rule: "HostSNI(`*`)"
+      service: tempeh-http
+    https:
+      entryPoints: [https]
+      rule: "HostSNI(`*`)"
+      service: tempeh-https
+      tls:
+        passthrough: true
+
+  serversTransports:
+    proxy:
+      proxyProtocol:
+        version: 2
+
+  services:
+    tempeh-http:
+      loadBalancer:
+        serversTransport: proxy
+        servers:
+          - address: "tempeh-a:8080"
+          - address: "tempeh-b:8080"
+    tempeh-https:
+      loadBalancer:
+        serversTransport: proxy
+        servers:
+          - address: "tempeh-a:8443"
+          - address: "tempeh-b:8443"

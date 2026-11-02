@@ -109,6 +109,7 @@ func TestEventFilter(t *testing.T) {
 	hetzner := event("1", "203.0.113.7", "/Login/", 24940, "block", 403)
 	other := event("2", "198.51.100.9", "/", 13335, "allow", 200)
 	long := event("3", "198.51.100.9", "/"+longPath(), 13335, "allow", 200)
+	other.Request.TLS.JA4 = "t13d1312h2_a44d0ee8b3cc_e381dae6da6b"
 	for _, tc := range []struct {
 		query string
 		want  []string
@@ -122,6 +123,7 @@ func TestEventFilter(t *testing.T) {
 		{"ip=198.51.100.9&path=%2F", []string{"2"}},
 		{"q=hetzner", []string{"1"}},
 		{"q=as24940", []string{"1"}},
+		{"q=T13D1312H2_a44d0ee8b3cc", []string{"2"}}, // a JA4, or part of one
 	} {
 		q, _ := url.ParseQuery(tc.query)
 		filter, err := eventFilter(q)
@@ -142,6 +144,11 @@ func TestEventFilter(t *testing.T) {
 				t.Fatalf("%s: got %v, want %v", tc.query, got, tc.want)
 			}
 		}
+	}
+	// A trace's request id finds its decision.
+	byID := event("0fc87c86aba6cf38", "192.0.2.1", "/", 0, "allow", 200)
+	if filter, _ := eventFilter(url.Values{"q": {"0FC87C86ABA6CF38"}}); !filter(&byID) || filter(&hetzner) {
+		t.Fatal("a request id is not found")
 	}
 	for _, bad := range []string{"asn=hetzner", "asn=0", "asn=AS", "asn=99999999999"} {
 		q, _ := url.ParseQuery(bad)

@@ -81,7 +81,7 @@ Commands:
   unban <ban-id>                  remove a ban
   forgive <ip>                    clear a client's reputation and kernel block
   allow <ip>                      let an address past every rule, for good
-  events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP] [-rule ID]
+  events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP] [-rule ID] [-q text]
                                   recent decisions, newest first
   why <request-id>                explain one decision
   client <ip>                     behaviour counters of a client
@@ -626,8 +626,9 @@ func (c *ctl) events(args []string) error {
 	action := fs.String("action", "", "allow, challenge, tarpit, block or shadow (shadow differs from enforced)")
 	ip := fs.String("ip", "", "client ip")
 	rule := fs.String("rule", "", "rule id")
+	search := fs.String("q", "", "text: a JA4, request id, path, user agent, rule, ...")
 	fs.Parse(args)
-	q := url.Values{"limit": {fmt.Sprint(*n)}, "action": {*action}, "ip": {*ip}, "rule": {*rule}}
+	q := url.Values{"limit": {fmt.Sprint(*n)}, "action": {*action}, "ip": {*ip}, "rule": {*rule}, "q": {*search}}
 	var evs []events.Event
 	return c.get("/v1/events?"+q.Encode(), &evs, func() {
 		w := table()

@@ -8,6 +8,10 @@ listen:
   # balancer in front (several workers, TLS and JA4 stay here). Those peers
   # must then send it. Or TEMPEH_PROXY_PROTOCOL=true.
   proxy_protocol: false
+  # After SIGTERM, keep answering this long before closing the listeners:
+  # every connection closes after its answer and /healthz says draining, so
+  # a load balancer moves the clients to the other workers first. 0: at once.
+  drain: 5s
 
 # Certificates for listen.https. A client gets the one for the name it asks
 # for (SNI), else one whose wildcard covers it, else cert, else the first.
@@ -42,7 +46,10 @@ upstream_tls_verify: full
 #     tls_verify: full        # upstream_tls_verify for this route; empty inherits it
 
 admin:
-  listen: ":9000"         # never publish this port to the internet
+  # Never publish this port to the internet, but keep it on all interfaces:
+  # a load balancer in front checks /healthz here (127.0.0.1 would make
+  # every worker look down to it). All else needs the token.
+  listen: ":9000"
   token_file: /data/admin.token   # created on first start; or TEMPEH_ADMIN_TOKEN
   # Read-only token for dashboards (GET endpoints only), or TEMPEH_READ_TOKEN.
   read_token_file: /data/read.token

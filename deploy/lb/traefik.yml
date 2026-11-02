@@ -1,0 +1,22 @@
+# Load balancer for the tempeh workers (Traefik, TCP): an alternative to
+# deploy/lb/haproxy.cfg. Static configuration; the routes are in
+# traefik-dynamic.yml.
+#
+# TLS passes through untouched, so tempeh still terminates it and computes
+# JA4, and the PROXY protocol tells tempeh the client address. Traefik
+# spreads TCP connections round robin: it cannot keep a client on one
+# worker, so give the workers Redis (cluster.redis), which shares each
+# client's reputation, or a client is judged by each worker apart.
+
+entryPoints:
+  http:
+    address: ":8080"
+  https:
+    address: ":8443"
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+
+log:
+  level: WARN

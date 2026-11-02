@@ -69,7 +69,7 @@ In scope:
   alerts
 - Sharing between workers, through the data volume or Redis
 - The kernel enforcer (`tempeh enforce`)
-- The `Dockerfile`, `compose.yml` and the shipped defaults in
+- The `Dockerfile`, `compose.yml.example`, `setup.sh` and the shipped defaults in
   `deploy/tempeh.yaml` and `policies/`
 
 Out of scope:

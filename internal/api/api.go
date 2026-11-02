@@ -86,7 +86,13 @@ func tokenMatches(got, want string) bool {
 // one when MetricsAuth is set.
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if a.Edge != nil && a.Edge.Draining() {
+			http.Error(w, "draining", http.StatusServiceUnavailable) // stopping: send clients elsewhere
+			return
+		}
+		w.Write([]byte("ok\n"))
+	})
 
 	auth := func(readOnly bool, h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -465,12 +471,13 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 }
 
 // contains reports whether the lowercase text occurs in what a person
-// would search a decision for: client and its network, host, path and query,
-// user agent, bot or agent and its operator, swarm id, route, MCP endpoint,
-// tools and methods, reason, and the ids and titles of matched rules.
+// would search a decision for: its request id, client and its network, JA4,
+// host, path and query, user agent, bot or agent and its operator, swarm
+// id, route, MCP endpoint, tools and methods, reason, and the ids and
+// titles of matched rules.
 func contains(e *events.Event, text string) bool {
 	r := &e.Request
-	for _, s := range []string{r.ClientIP, edge.NetworkName(&r.Client), r.Host, r.Path, r.Query, r.Headers["user-agent"], e.Decision.Reason, r.Client.Country,
+	for _, s := range []string{r.ID, r.ClientIP, edge.NetworkName(&r.Client), r.TLS.JA4, r.Host, r.Path, r.Query, r.Headers["user-agent"], e.Decision.Reason, r.Client.Country,
 		r.Client.Bot, r.Client.Operator, r.Client.SignatureAgent, r.Swarm.ID, r.Route, r.MCP.Endpoint, strings.Join(r.MCP.Tools, " "),
 		strings.Join(r.MCP.Methods, " ")} {
 		if strings.Contains(strings.ToLower(s), text) {

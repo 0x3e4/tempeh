@@ -1,0 +1,22 @@
+# Caddy in front of the tempeh workers: it gets the certificates by itself
+# (Let's Encrypt) and terminates TLS. tempeh then speaks plain HTTP behind
+# it and takes the client address from X-Forwarded-For.
+#
+# The price: tempeh no longer sees the TLS handshake or the client's TCP
+# connection, so JA4, the TCP fingerprint, ua_tls_mismatch and the round trip
+# signals are gone. Use deploy/lb/haproxy.cfg and certificates at tempeh to
+# keep them. setup.sh writes this file with your site names.
+#
+# Replace the names with yours; they must point to this host for Caddy to
+# get their certificates. `tls internal` uses Caddy's own CA instead, for
+# testing.
+
+shop.example.com, www.example.com {
+	reverse_proxy tempeh-a:8080 tempeh-b:8080 {
+		lb_policy client_ip_hash   # one client, one worker: its reputation stays there
+		lb_try_duration 2s         # a worker that is gone: try the next
+		health_uri /healthz        # tempeh's admin API
+		health_port 9000
+		health_interval 1s         # a worker that drains (listen.drain) gets no new requests
+	}
+}

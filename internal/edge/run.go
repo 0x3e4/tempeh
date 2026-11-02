@@ -76,6 +76,17 @@ func (s *Server) Run(ctx context.Context) error {
 
 	g.Go(func() error {
 		<-ctx.Done()
+		// Drain first: a load balancer that still sends this worker a
+		// connection gets an answer, and every connection closes after it,
+		// so clients reconnect, to another worker once the listeners close.
+		if d := s.cfg.Listen.Drain; d > 0 {
+			s.draining.Store(true)
+			for _, srv := range servers {
+				srv.SetKeepAlivesEnabled(false)
+			}
+			s.log.Info("draining", "for", d.String())
+			time.Sleep(d)
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		for _, srv := range servers {
@@ -85,6 +96,10 @@ func (s *Server) Run(ctx context.Context) error {
 	})
 	return g.Wait()
 }
+
+// Draining reports whether the server is stopping: it still answers, but
+// closes every connection after the answer.
+func (s *Server) Draining() bool { return s.draining.Load() }
 
 // httpServer returns a server for the edge listeners with timeouts that
 // bound how long a client can hold a connection.

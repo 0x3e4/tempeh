@@ -942,8 +942,10 @@
         (c.operator_rate_1m ? ", " + c.operator_rate_1m + " requests to this host in the last minute" : ""))]);
     }
     if (r.tls && r.tls.present) {
-      facts.push(["tls", clean("ja4 " + (r.tls.ja4 || "none") + ", alpn " + (r.tls.alpn || "none") + (r.tls.sni ? ", sni " + r.tls.sni : "") +
-        (r.tls.rtt_ms ? ", round trip " + r.tls.rtt_ms + " ms" : ""))]);
+      facts.push(["tls", el("span", {}, "ja4 ", r.tls.ja4
+        ? el("button", { type: "button", class: "link", title: "Show the decisions with this handshake", onclick: () => filterBy("q", r.tls.ja4) }, clean(r.tls.ja4))
+        : "none", clean(", alpn " + (r.tls.alpn || "none") + (r.tls.sni ? ", sni " + r.tls.sni : "") +
+        (r.tls.rtt_ms ? ", round trip " + r.tls.rtt_ms + " ms" : "")))]);
     }
     if (r.tcp && r.tcp.present) {
       facts.push(["tcp", clean(r.tcp.fingerprint + ", " + (r.tcp.os || "unknown stack") + ", ttl " + r.tcp.ttl + " (" + r.tcp.hops + " hops)" +
@@ -1028,7 +1030,7 @@
     ["hosts", "Hosts", "host"],
     ["clients", "Busiest clients", "ip"],
     ["paths", "Busiest paths", "path"],
-    ["ja4", "JA4 fingerprints", null],
+    ["ja4", "JA4 fingerprints", "q"],
     ["ai_clients", "AI bots and agents", "q"],
     ["mcp_calls", "MCP calls", null],
   ];
@@ -1503,7 +1505,7 @@
     ["networks", "Networks", "asn"],
     ["countries", "Countries", "country"],
     ["user_agents", "User agents", null],
-    ["ja4", "JA4 fingerprints", null],
+    ["ja4", "JA4 fingerprints", "q"],
   ];
   // With a single value these say who it is, not what it did: they go in a
   // line above the lists, and a click there leaves the filter for that value,
