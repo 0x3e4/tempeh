@@ -98,6 +98,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events", read(a.listEvents))
 	mux.HandleFunc("GET /v1/events/{id}", read(a.getEvent))
 	mux.HandleFunc("GET /v1/clients/{ip}", read(a.client))
+	mux.HandleFunc("POST /v1/clients/{ip}/forgive", write(a.forgiveClient))
+	mux.HandleFunc("POST /v1/clients/{ip}/allow", write(a.allowClient))
 	mux.HandleFunc("GET /v1/swarms", read(a.swarms))
 	mux.HandleFunc("GET /v1/costs", read(a.costs))
 	mux.HandleFunc("GET /v1/blocklist", read(a.getBlocklist))

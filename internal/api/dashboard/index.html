@@ -190,6 +190,7 @@
             <option value="">nothing</option>
             <option value="geo">one host, only from some countries</option>
             <option value="allow">never touch an address</option>
+            <option value="bonus">a bonus for some countries</option>
             <option value="path">block a path on a host</option>
           </select>
         </div>
@@ -283,7 +284,11 @@
 
 <footer class="container foot">
   <dl class="facts" id="status"></dl>
-  <p class="meta">Read-only. Bans, rule modes and rules change through <code>tempeh ctl</code>.</p>
+  <div class="field-row" id="admin" hidden>
+    <button type="button" class="btn" id="do-reload">reload rules</button>
+    <button type="button" class="btn" id="do-sync" hidden>fetch Sigma rules</button>
+  </div>
+  <p class="meta" id="foot-note">Read-only. Bans, rule modes and rules change through <code>tempeh ctl</code>.</p>
 </footer>
 </body>
 </html>

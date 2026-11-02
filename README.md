@@ -153,7 +153,7 @@ does their story add up?"** Its design follows from that:
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
 | **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
-| **Reporting** | A built-in read-only dashboard, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
+| **Reporting** | A built-in dashboard, read-only unless you turn on its actions, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
 | **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
 | **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
 | **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume, or through Redis when they run on different hosts, together with every client's counters and reputation. `scripts/rollout.sh` updates them one at a time. |
@@ -2417,8 +2417,9 @@ dashboard:
   user_header: X-authentik-username  # who it was, in the audit log
 ```
 
-The page then offers a bypass, bans and unbans, unblocking from the kernel
-list, a mode per rule, and adding rules. Every change goes to the audit log.
+The page then offers a bypass, bans and unbans, of a client or a swarm,
+unblocking from the kernel list, a mode per rule, adding rules, reloading them
+and fetching the Sigma rules. Every change goes to the audit log.
 Only a page of the dashboard itself can make one: a form on another site is
 refused, even with the proxy's cookie. `ctl` and the admin API do the same
 with the admin token.
@@ -2433,6 +2434,15 @@ it is what breaks a site.
 - The concurrency cap per client stays, because it protects tempeh.
 - The page says it is on for as long as it is. Add `bypass` to `notify.events`
   for an alert.
+
+**A client that was misjudged.** In a decision's trace, or with `tempeh ctl`:
+
+- *forgive* (`ctl forgive <ip>`) clears its reputation and its kernel block, for
+  someone who earned a penalty honestly and shouldn't carry it.
+- *always allow* (`ctl allow <ip>`) adds a rule that lets the address past every
+  rule, for good. *Rules* lists it, and deleting it there ends it. It is for
+  addresses that stay yours: on a dynamic one, the next owner gets the same.
+- A ban is neither: `allow` doesn't lift it, because bans are checked first.
 
 **Adding rules.** *Test a rule* can add what you tested, Sigma or CEL. A rule
 starts in shadow, and *Rules* switches it to enforce. CEL rules go to

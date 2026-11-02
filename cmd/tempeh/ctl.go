@@ -57,6 +57,8 @@ Commands:
                                   ban a client identity, or a swarm on one
                                   host or on all of them
   unban <ban-id>                  remove a ban
+  forgive <ip>                    clear a client's reputation and kernel block
+  allow <ip>                      let an address past every rule, for good
   events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP] [-rule ID]
                                   recent decisions, newest first
   why <request-id>                explain one decision
@@ -107,6 +109,11 @@ func cmdCtl(args []string) error {
 		return c.bypass(rest)
 	case "swarms":
 		return c.swarms(rest)
+	case "forgive", "allow":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: tempeh ctl %s <ip>", cmd)
+		}
+		return c.do("POST", "/v1/clients/"+url.PathEscape(rest[0])+"/"+cmd, nil, nil)
 	case "unban":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl unban <ban-id>")

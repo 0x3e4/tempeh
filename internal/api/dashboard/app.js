@@ -862,7 +862,11 @@
       ["time", stamp(r.time)],
       ["client", el("span", { class: "acts" },
         el("button", { type: "button", class: "link clip", title: "Show this client's decisions", onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip)),
-        allowed.enabled ? sureButton("ban 1h", () => banValue("ip", r.client_ip, "1h", "from the decision " + r.id)) : null)],
+        allowed.enabled ? [
+          sureButton("ban 1h", () => banValue("ip", r.client_ip, "1h", "from the decision " + r.id)),
+          sureButton("forgive", () => clientAction(r.client_ip, "forgive", "Forgave " + clean(r.client_ip) + ": its reputation starts over.")),
+          sureButton("always allow", () => clientAction(r.client_ip, "allow", "Added a rule that lets " + clean(r.client_ip) + " past every rule. Bans still apply.")),
+        ] : null)],
     ];
     if (c.country) {
       facts.push(["country", el("button", { type: "button", class: "link", title: "Show decisions from this country", onclick: () => filterBy("country", c.country) }, country(c.country, true))]);
@@ -1123,7 +1127,8 @@
         el("th", { scope: "col", class: "num opt" }, "no referer"),
         el("th", { scope: "col", class: "num opt" }, "cleared"),
         el("th", { scope: "col", class: "num opt", title: "Requests tempeh blocked or challenged in the last minute" }, "refused"),
-        el("th", { scope: "col", class: "num opt", title: "What its clients earned, decaying like a client's penalty" }, "penalty"))),
+        el("th", { scope: "col", class: "num opt", title: "What its clients earned, decaying like a client's penalty" }, "penalty"),
+        allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
       el("tbody", {}, rows.map((s) => el("tr", { key: s.id + "@" + s.host },
         el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: clean(s.ua || ""), onclick: () => filterBy("q", s.id) }, s.id),
           el("span", { class: "meta clip" }, clean(s.family || "unknown")),
@@ -1138,7 +1143,8 @@
         el("td", { class: "num opt" }, share(s.refererless)),
         el("td", { class: "num opt" }, share(s.cleared)),
         el("td", { class: "num opt" }, share(s.blocked)),
-        el("td", { class: "num opt" }, fmt(Math.round(s.penalty || 0)))))))),
+        el("td", { class: "num opt" }, fmt(Math.round(s.penalty || 0))),
+        allowed.enabled ? el("td", { class: "nowrap" }, s.ban ? null : sureButton("ban 1h", () => banValue("swarm", s.id + "@" + s.host, "1h", "from the swarms table"))) : null))))),
       el("p", { class: "meta" }, el("code", {}, "tempeh ctl ban <swarm>@<host> -ttl 1h"), " blocks a swarm on its host, without ", el("code", {}, "@<host>"), " on every host. People who share its fingerprint are blocked too."));
   }
 
@@ -1198,7 +1204,7 @@
   async function doing(run, done) {
     try {
       await run();
-      say(done);
+      say(typeof done === "function" ? done() : done);
       await refresh();
     } catch (err) {
       say(clean(err.message), true);
@@ -1225,6 +1231,29 @@
 
   function banValue(kind, value, ttl, reason) {
     return doing(() => write("POST", "api/bans", JSON.stringify({ kind, value, ttl, reason: reason + (allowed.user ? ", " + allowed.user : "") })), "Banned " + clean(value) + ".");
+  }
+
+  function clientAction(ip, what, done) {
+    return doing(() => write("POST", "api/clients/" + encodeURIComponent(ip) + "/" + what), done);
+  }
+
+  async function reloadRules() {
+    await doing(async () => {
+      const r = await write("POST", "api/reload");
+      const bad = (r.errors || []).length + (r.sigma_failed || []).length;
+      reloaded = "Reloaded " + fmt(r.policies) + " policy rules and " + fmt(r.sigma) + " Sigma rules" + (bad ? ", " + fmt(bad) + " failed; see the log." : ".");
+    }, () => reloaded);
+  }
+  let reloaded = "";
+
+  async function syncSigma() {
+    const b = $("do-sync");
+    b.disabled = true;
+    await doing(async () => {
+      const r = await write("POST", "api/sigma/sync");
+      reloaded = r.changed ? "Fetched Sigma rules: " + fmt((r.new || []).length) + " new, in " + (r.new_mode || "their own mode") + ", " + fmt((r.removed || []).length) + " removed." : "The Sigma rules are current.";
+    }, () => reloaded);
+    b.disabled = false;
   }
 
   function banKind(v) {
@@ -1289,8 +1318,9 @@
 
   function renderRules() {
     const q = ruling.q.toLowerCase();
+    const mine = (r) => +(ruling.added.has(r.id) || ruling.uploaded.has(r.id)); // what was added comes first, or it is lost on a later page
     const list = ruling.all.filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + r.source).toLowerCase().includes(q))
-      .sort((a, b) => (+ruling.added.has(b.id) - +ruling.added.has(a.id)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
+      .sort((a, b) => (mine(b) - mine(a)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
     $("rules-meta").textContent = fmt(ruling.all.length) + " loaded, " + fmt(ruling.all.filter((r) => r.mode === "shadow").length) + " in shadow";
     if (!list.length) {
       empty($("rules"), "No rule matches.", "Rules come from the policy files, the Sigma sources and what was added below.");
@@ -1343,6 +1373,7 @@
       "  (req.host_normalized == \"example.com\" || req.host_normalized.endsWith(\".example.com\"))",
       "  && !(client.country in [\"DE\", \"CH\", \"AT\"])",
       "  && !req.path_normalized.startsWith(\"/.well-known/acme-challenge/\")", "action: block"],
+    bonus: ["id: bonus-dach", "title: Visitors from Germany, Austria and Switzerland", "when: client.country in [\"DE\", \"AT\", \"CH\"]", "score: -20"],
     allow: ["id: allow-my-host", "title: This server's own address", "when: cidr(\"203.0.113.7/32\").containsIP(req.ip)", "action: allow"],
     path: ["id: block-admin-example", "title: No /admin on example.com", "when: >", "  req.host_normalized == \"example.com\"",
       "  && req.path_normalized.startsWith(\"/admin\")", "action: block"],
@@ -1413,7 +1444,9 @@
       s.nodes ? item("workers", s.nodes.map(worker).join(", ")) : null,
       item(s.node ? "tracked clients on " + clean(s.node) : "tracked clients", fmt(s.tracked_clients)),
       item("active bans", fmt(s.bans)),
-      s.events_dropped ? item("events dropped", fmt(s.events_dropped)) : null);
+      s.events_dropped ? item("events dropped", fmt(s.events_dropped)) : null,
+      s.sigma_sync ? item("sigma rules", fmt(s.sigma_sync.rules) + (s.sigma_sync.checked ? ", checked " + relative(s.sigma_sync.checked) : "") + (s.sigma_sync.error ? ", " + clean(s.sigma_sync.error) : "")) : null);
+    $("do-sync").hidden = !s.sigma_sync;
   }
 
   const plural = (n, one, many) => fmt(n) + " " + (n === 1 ? one : many);
@@ -2003,6 +2036,8 @@
   $("guard-host").addEventListener("change", (ev) => { ev.target.dataset.touched = "1"; });
   document.addEventListener("pointerdown", (ev) => { if (!$("guard").contains(ev.target)) $("guard").open = false; });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("guard").open = false; });
+  $("do-reload").addEventListener("click", reloadRules);
+  $("do-sync").addEventListener("click", syncSigma);
   $("rules-q").addEventListener("input", (ev) => { ruling.q = ev.target.value.trim(); ruling.page = 0; renderRules(); });
   $("ban-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -2018,6 +2053,8 @@
     $("guard").hidden = !allowed.enabled;
     $("ban-form").hidden = !allowed.enabled;
     $("test-add").hidden = !allowed.enabled;
+    $("admin").hidden = !allowed.enabled;
+    if (allowed.enabled) $("foot-note").textContent = "Every change made here goes to the audit log" + (allowed.user ? ", as " + clean(allowed.user) : "") + ".";
     refresh();
   }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -280,7 +281,11 @@ func (a *API) addPolicy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "rule too large")
 		return
 	}
-	src := string(data)
+	a.storePolicy(w, r, dir, string(data), mode)
+}
+
+// storePolicy checks a rule, writes it to dir, passes it on and reloads.
+func (a *API) storePolicy(w http.ResponseWriter, r *http.Request, dir, src, mode string) {
 	spec, err := policySpec(src)
 	if err == nil {
 		_, err = policy.Compile(spec, "")
@@ -365,6 +370,54 @@ func (a *API) removePolicy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ---- clients ----------------------------------------------------------------
+
+// clientAddr reads the address in a path. Rules and the tracker get it only
+// in this canonical form, however the caller wrote it.
+func clientAddr(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
+	addr, err := netip.ParseAddr(r.PathValue("ip"))
+	if err != nil || addr.Zone() != "" {
+		writeErr(w, http.StatusBadRequest, "invalid ip")
+		return netip.Addr{}, false
+	}
+	return addr.Unmap(), true
+}
+
+// forgiveClient clears what a client earned: its reputation, and with it
+// the place on the kernel blocklist, or its next request would put it back.
+// Bans stay: they were somebody's decision, and have their own way out.
+func (a *API) forgiveClient(w http.ResponseWriter, r *http.Request) {
+	addr, ok := clientAddr(w, r)
+	if !ok {
+		return
+	}
+	note(r, "client", addr.String())
+	if a.Edge.Blocklist != nil {
+		a.Edge.Blocklist.Remove(state.KernelPrefix(addr))
+	}
+	a.Edge.Tracker.Forgive(addr)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// allowClient adds a rule that lets an address through, for good and past
+// every rule. It is an ordinary added rule: Rules shows it, and it goes the
+// same way as any other. The rule is written here, from the parsed address,
+// so nothing a request carried ends up in a CEL expression.
+func (a *API) allowClient(w http.ResponseWriter, r *http.Request) {
+	dir, ok := a.policyDir(w)
+	if !ok {
+		return
+	}
+	addr, ok := clientAddr(w, r)
+	if !ok {
+		return
+	}
+	id := "allow-client-" + strings.NewReplacer(".", "-", ":", "-").Replace(addr.String())
+	src := fmt.Sprintf("id: %s\ntitle: Never touch %s\nwhen: cidr(%q).containsIP(req.ip)\naction: allow\n",
+		id, addr, netip.PrefixFrom(addr, addr.BitLen()).String())
+	a.storePolicy(w, r, dir, src, string(engine.ModeEnforce))
+}
+
 // dashboardActions adds what the dashboard may change to its mux.
 func (a *API) dashboardActions(mux *http.ServeMux) {
 	act := func(h http.HandlerFunc) http.HandlerFunc { return a.audited(a.dashboardAction(h)) }
@@ -379,6 +432,10 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 		}
 		a.listSigma(w, r)
 	})
+	mux.HandleFunc("POST /api/reload", act(a.reload))
+	mux.HandleFunc("POST /api/sigma/sync", act(a.syncSigma))
+	mux.HandleFunc("POST /api/clients/{ip}/forgive", act(a.forgiveClient))
+	mux.HandleFunc("POST /api/clients/{ip}/allow", act(a.allowClient))
 	mux.HandleFunc("POST /api/bypass", act(a.setBypass))
 	mux.HandleFunc("DELETE /api/bypass/{host}", act(a.removeBypass))
 	mux.HandleFunc("POST /api/bans", act(a.addBan))

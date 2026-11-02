@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -201,5 +202,67 @@ func TestDashboardPolicies(t *testing.T) {
 	}
 	if code, _ := c.do("DELETE", "/api/policies/geo-only-shop", "", nil); code != 404 {
 		t.Errorf("delete twice: %d", code)
+	}
+}
+
+func TestDashboardClientActions(t *testing.T) {
+	e := setup(t)
+	e.a.Config().PoliciesDir = filepath.Join(t.TempDir(), "policies")
+	c := dashboardActions(t, e)
+	tracker := e.a.Edge.Tracker
+	ip := netip.MustParseAddr("203.0.113.9")
+	tracker.ObserveRequest(ip, "/", 1)
+	tracker.ObserveResponse(ip, 403, 500, 0, 0)
+	e.a.Edge.Blocklist.Add(state.KernelPrefix(ip), time.Minute, "test")
+
+	if st, _ := tracker.Lookup(ip); st.Penalty == 0 {
+		t.Fatal("no penalty to forgive")
+	}
+	if code, _ := c.do("POST", "/api/clients/203.0.113.9/forgive", "", func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }); code != 403 {
+		t.Errorf("forgiven from another origin: %d", code)
+	}
+	if code, body := c.do("POST", "/api/clients/203.0.113.9/forgive", "", nil); code != 204 {
+		t.Fatalf("forgive: %d %s", code, body)
+	}
+	if st, _ := tracker.Lookup(ip); st.Penalty != 0 {
+		t.Errorf("penalty %v", st.Penalty)
+	}
+	if e.a.Edge.Blocklist.Remove(state.KernelPrefix(ip)) {
+		t.Error("still on the kernel blocklist")
+	}
+
+	// Whatever a request called its client, a rule only gets a parsed address.
+	for _, bad := range []string{"not-an-ip", "1.2.3.4%22)%20||%20true%20||%20(%22", "fe80::1%25eth0", "1.2.3.4/32"} {
+		if code, _ := c.do("POST", "/api/clients/"+bad+"/allow", "", nil); code < 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	if code, body := c.do("POST", "/api/clients/203.0.113.9/allow", "", nil); code != 201 {
+		t.Fatalf("allow: %d %s", code, body)
+	}
+	st, ok := e.a.findRule("allow-client-203-0-113-9")
+	if !ok || st.Mode != "enforce" || st.Action != "allow" {
+		t.Fatalf("%v %+v", ok, st)
+	}
+	if code, body := c.do("POST", "/api/clients/2001:db8::7/allow", "", nil); code != 201 {
+		t.Errorf("IPv6: %d %s", code, body)
+	}
+	if _, ok := e.a.findRule("allow-client-2001-db8--7"); !ok {
+		t.Error("IPv6 rule not loaded")
+	}
+	// It goes like any added rule.
+	if code, _ := c.do("DELETE", "/api/policies/allow-client-203-0-113-9", "", nil); code != 204 {
+		t.Errorf("delete: %d", code)
+	}
+}
+
+func TestDashboardReload(t *testing.T) {
+	e := setup(t)
+	c := dashboardActions(t, e)
+	if code, body := c.do("POST", "/api/reload", "", nil); code != 200 || !strings.Contains(body, "policies") {
+		t.Errorf("reload: %d %s", code, body)
+	}
+	if code, _ := c.do("POST", "/api/sigma/sync", "", nil); code != 409 {
+		t.Errorf("sync without sigma.sync: %d", code)
 	}
 }

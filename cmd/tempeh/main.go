@@ -15,7 +15,7 @@ import (
 	"os"
 )
 
-var version = "0.7.0" // set with -ldflags "-X main.version=..."
+var version = "0.8.0" // set with -ldflags "-X main.version=..."
 
 const usage = `tempeh - identity-aware request firewall for self-hosted services
 
