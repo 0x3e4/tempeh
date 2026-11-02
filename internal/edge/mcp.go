@@ -148,7 +148,7 @@ func (s *Server) checkMCP(r *http.Request, rc *reqCtx) {
 
 func mcpRequest(r *http.Request, rc *reqCtx) mcp.Request {
 	client, _ := netip.ParseAddr(rc.req.ClientIP)
-	return mcp.Request{Method: r.Method, Host: r.Host, Client: client, Origin: r.Header.Get("Origin"),
+	return mcp.Request{Method: r.Method, Host: r.Host, Path: engine.NormalizePath(rc.req.Path), Client: client, Origin: r.Header.Get("Origin"),
 		Auth: r.Header.Get("Authorization"), ContentType: r.Header.Get("Content-Type"), Accept: r.Header.Get("Accept"),
 		Version: r.Header.Get("MCP-Protocol-Version"), Complete: rc.raw != nil, Info: &rc.req.MCP}
 }
@@ -212,7 +212,7 @@ func (s *Server) refuseMCP(w http.ResponseWriter, req *engine.Request, rc *reqCt
 	h.Set("X-Tempeh-Request-Id", req.ID)
 	switch v.Status {
 	case http.StatusUnauthorized:
-		h.Set("WWW-Authenticate", `Bearer resource_metadata="`+rc.mcp.ResourceMetadataURL(req.Host)+`"`)
+		h.Set("WWW-Authenticate", `Bearer resource_metadata="`+rc.mcp.ResourceMetadataURL(req.Host, engine.NormalizePath(req.Path))+`"`)
 	case http.StatusTooManyRequests:
 		h.Set("Retry-After", "60")
 	case http.StatusMethodNotAllowed:

@@ -239,6 +239,32 @@ func TestWantsPage(t *testing.T) {
 	}
 }
 
+// The blocked page goes to whatever the browser will show: a posted form,
+// a document a service worker fetched; a script's fetch gets the line.
+func TestShowsDocument(t *testing.T) {
+	cases := []struct {
+		method string
+		hdr    map[string]string
+		want   bool
+	}{
+		{"POST", map[string]string{"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, true},
+		{"GET", map[string]string{"Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Dest": "document"}, true},
+		{"GET", map[string]string{"Accept": "text/html"}, true},
+		{"POST", map[string]string{"Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty", "Accept": "text/html"}, false},
+		{"POST", map[string]string{"Content-Type": "application/json"}, false},
+		{"GET", map[string]string{"Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}, false},
+	}
+	for _, c := range cases {
+		r, _ := http.NewRequest(c.method, "/", nil)
+		for k, v := range c.hdr {
+			r.Header.Set(k, v)
+		}
+		if got := showsDocument(r); got != c.want {
+			t.Errorf("%s %v: got %v", c.method, c.hdr, got)
+		}
+	}
+}
+
 // The pages wear the theme of the request's host, and a browser that is
 // blocked gets a page too.
 func TestPages(t *testing.T) {

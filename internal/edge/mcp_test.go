@@ -218,3 +218,48 @@ func TestMCPRateInventedSessions(t *testing.T) {
 		t.Fatalf("server's session: %d %+v", resp.StatusCode, ev.Request.MCP)
 	}
 }
+
+// An authorization server on the endpoint's host: its token endpoint takes
+// form POSTs, without a token; the metadata documents stay GET only.
+func TestMCPOAuthEndpointsTakePosts(t *testing.T) {
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp, oauth_paths: [/.well-known/oauth-authorization-server, /oauth/token]}`)
+	post := func(path string) (int, events.Event) {
+		req, _ := http.NewRequest("POST", h.front.URL+path, strings.NewReader("grant_type=authorization_code&code=x"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("User-Agent", "python-httpx/0.28.1")
+		resp, err := h.front.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode, h.srv.Events.Recent(1, nil)[0]
+	}
+	if code, ev := post("/oauth/token"); code != http.StatusOK || ev.Request.MCP.Kind != "discovery" || ev.Decision.Action != engine.ActionAllow {
+		t.Fatalf("token endpoint: %d %+v", code, ev.Decision)
+	}
+	if code, ev := post("/.well-known/oauth-authorization-server"); code != http.StatusMethodNotAllowed {
+		t.Fatalf("metadata posted: %d %+v", code, ev.Decision)
+	}
+}
+
+// An authorization server below the endpoint's path (/mcp/oauth): its
+// registration takes JSON that is no JSON-RPC message.
+func TestMCPOAuthBelowTheEndpoint(t *testing.T) {
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp, oauth_paths: [/.well-known/oauth-authorization-server, /mcp/oauth]}`)
+	req, _ := http.NewRequest("POST", h.front.URL+"/mcp/oauth/register", strings.NewReader(`{"redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"client_name":"Claude"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "python-httpx/0.28.1")
+	resp, err := h.front.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	ev := h.srv.Events.Recent(1, nil)[0]
+	if resp.StatusCode != http.StatusOK || ev.Request.MCP.Kind != "discovery" || ev.Decision.Action != engine.ActionAllow {
+		t.Fatalf("registration: %d %s %+v", resp.StatusCode, ev.Request.MCP.Kind, ev.Decision)
+	}
+	// The endpoint itself still wants JSON-RPC and a token.
+	if resp, ev := h.mcp("/mcp", `{"client_name":"x"}`, sdk); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("endpoint: %d %+v", resp.StatusCode, ev.Decision)
+	}
+}

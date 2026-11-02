@@ -61,7 +61,9 @@ func TestParse(t *testing.T) {
 }
 
 func TestMatch(t *testing.T) {
-	eps := []Endpoint{{Host: "mcp.example.com", Path: "/mcp"}, {Host: "*.tools.example.com", Path: "/"}}
+	eps := []Endpoint{{Host: "mcp.example.com", Path: "/mcp"}, {Host: "*.tools.example.com", Path: "/"},
+		{Host: "auth.example.com", Path: "/mcp", OAuthPaths: []string{"/.well-known/oauth-authorization-server", "/mcp/oauth"}},
+		{Host: "dyn.example.com", Path: "/servers/*/mcp", OAuthPaths: []string{"/.well-known/oauth-protected-resource", "/servers/*/oauth"}}}
 	if err := Prepare(eps); err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +86,17 @@ func TestMatch(t *testing.T) {
 		{"mcp.example.com", "/mcp;x=1", 0, false},
 		{"mcp.example.com", "/mcp/", 0, false},
 		{"mcp.example.com", "/Mcp/SSE", 0, false},
+		// An authorization server below the endpoint's path.
+		{"auth.example.com", "/mcp/oauth/register", 2, true},
+		{"auth.example.com", "/mcp/oauthx", 2, false},
+		{"auth.example.com", "/mcp", 2, false},
+		// A * stands for one segment.
+		{"dyn.example.com", "/servers/a1b2/mcp", 3, false},
+		{"dyn.example.com", "/servers/a1b2/mcp/sse", 3, false},
+		{"dyn.example.com", "/servers/mcp", -1, false},
+		{"dyn.example.com", "/servers/a/b/mcp", -1, false},
+		{"dyn.example.com", "/servers/a1b2/oauth/token", 3, true},
+		{"dyn.example.com", "/.well-known/oauth-protected-resource/servers/a1b2/mcp", 3, true},
 	}
 	for _, c := range cases {
 		ep, disc := Match(eps, c.host, c.path)
@@ -101,7 +114,8 @@ func TestMatch(t *testing.T) {
 		t.Errorf("defaults: %+v", eps[0])
 	}
 	for _, bad := range []Endpoint{{Host: "", Path: "/mcp"}, {Host: "a", Path: "mcp"}, {Host: "a", Path: "/mcp/../x"},
-		{Host: "a", Path: "/m", Auth: "basic"}, {Host: "a", Path: "/m", Clients: []string{"nope"}}, {Host: "a", Path: "/m", Origins: []string{"claude.ai"}}} {
+		{Host: "a", Path: "/m", Auth: "basic"}, {Host: "a", Path: "/m", Clients: []string{"nope"}}, {Host: "a", Path: "/m", Origins: []string{"claude.ai"}},
+		{Host: "a", Path: "/mcp*"}, {Host: "a", Path: "/m?"}, {Host: "a", Path: "/m", OAuthPaths: []string{"/oauth/x*"}}, {Host: "a", Path: "/m", OAuthPaths: []string{"oauth"}}} {
 		if err := Prepare([]Endpoint{bad}); err == nil {
 			t.Errorf("%+v accepted", bad)
 		}
@@ -143,7 +157,9 @@ func TestCheck(t *testing.T) {
 		{"stream", pub, func(r *Request) { r.Method, r.Info.Kind, r.Accept = "GET", "stream", "text/event-stream" }, "", 0},
 		{"stream without sse", pub, func(r *Request) { r.Method, r.Info.Kind = "GET", "stream" }, "protocol", 405},
 		{"discovery without token", pub, func(r *Request) { r.Method, r.Info.Kind, r.Auth = "GET", "discovery", "" }, "", 0},
-		{"discovery post", pub, func(r *Request) { r.Info.Kind = "discovery" }, "method", 405},
+		{"discovery post", pub, func(r *Request) { r.Info.Kind, r.Path = "discovery", "/.well-known/oauth-authorization-server" }, "method", 405},
+		{"token endpoint post", pub, func(r *Request) { r.Info.Kind, r.Path, r.Auth = "discovery", "/oauth/token", "" }, "", 0},
+		{"token endpoint put", pub, func(r *Request) { r.Method, r.Info.Kind, r.Path = "PUT", "discovery", "/oauth/token" }, "method", 405},
 		{"put", pub, func(r *Request) { r.Method, r.Info.Kind = "PUT", "PUT" }, "method", 405},
 		{"internal from outside", internal, func(r *Request) {}, "client", 403},
 		{"internal", internal, func(r *Request) { r.Client, r.Auth = netip.MustParseAddr("10.1.2.3"), "" }, "", 0},
@@ -162,7 +178,20 @@ func TestCheck(t *testing.T) {
 			t.Errorf("%s: got %+v, want %s %d", c.name, v, c.limit, c.status)
 		}
 	}
-	if got := pub.ResourceMetadataURL("mcp.example.com"); got != "https://mcp.example.com/.well-known/oauth-protected-resource/mcp" {
+	if got := pub.ResourceMetadataURL("mcp.example.com", "/mcp"); got != "https://mcp.example.com/.well-known/oauth-protected-resource/mcp" {
 		t.Errorf("resource metadata: %s", got)
+	}
+}
+
+func TestResourceMetadataURLWithWildcard(t *testing.T) {
+	eps := []Endpoint{{Host: "dyn.example.com", Path: "/servers/*/mcp"}, {Host: "mcp.example.com", Path: "/mcp"}}
+	if err := Prepare(eps); err != nil {
+		t.Fatal(err)
+	}
+	if got := eps[0].ResourceMetadataURL("dyn.example.com", "/servers/AbC9/mcp/sse"); got != "https://dyn.example.com/.well-known/oauth-protected-resource/servers/AbC9/mcp" {
+		t.Errorf("wildcard: %s", got)
+	}
+	if got := eps[1].ResourceMetadataURL("MCP.example.com", "/MCP"); got != "https://mcp.example.com/.well-known/oauth-protected-resource/mcp" {
+		t.Errorf("plain: %s", got)
 	}
 }

@@ -99,6 +99,33 @@
     return (p < 10 ? p.toFixed(1) : p.toFixed(0)) + "%";
   }
   const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  // HTTP statuses by name (RFC 9110 and the registry; 499 as nginx logs a
+  // client that went away), and what each class means.
+  const STATUS = {
+    100: "Continue", 101: "Switching Protocols", 102: "Processing", 103: "Early Hints",
+    200: "OK", 201: "Created", 202: "Accepted", 203: "Non-Authoritative Information", 204: "No Content",
+    205: "Reset Content", 206: "Partial Content", 207: "Multi-Status", 208: "Already Reported", 226: "IM Used",
+    300: "Multiple Choices", 301: "Moved Permanently", 302: "Found", 303: "See Other", 304: "Not Modified",
+    305: "Use Proxy", 307: "Temporary Redirect", 308: "Permanent Redirect",
+    400: "Bad Request", 401: "Unauthorized", 402: "Payment Required", 403: "Forbidden", 404: "Not Found",
+    405: "Method Not Allowed", 406: "Not Acceptable", 407: "Proxy Authentication Required", 408: "Request Timeout",
+    409: "Conflict", 410: "Gone", 411: "Length Required", 412: "Precondition Failed", 413: "Content Too Large",
+    414: "URI Too Long", 415: "Unsupported Media Type", 416: "Range Not Satisfiable", 417: "Expectation Failed",
+    418: "I’m a Teapot", 421: "Misdirected Request", 422: "Unprocessable Content", 423: "Locked",
+    424: "Failed Dependency", 425: "Too Early", 426: "Upgrade Required", 428: "Precondition Required",
+    429: "Too Many Requests", 431: "Request Header Fields Too Large", 451: "Unavailable For Legal Reasons",
+    499: "Client Closed Request",
+    500: "Internal Server Error", 501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable",
+    504: "Gateway Timeout", 505: "HTTP Version Not Supported", 506: "Variant Also Negotiates",
+    507: "Insufficient Storage", 508: "Loop Detected", 510: "Not Extended", 511: "Network Authentication Required",
+  };
+  const STATUS_CLASS = { "1xx": "informational", "2xx": "success", "3xx": "redirection", "4xx": "client error", "5xx": "server error" };
+  // "403 Forbidden", "4xx client error"; anything else as it is.
+  const statusName = (k) => {
+    const s = String(k);
+    return STATUS[s] ? s + " " + STATUS[s] : STATUS_CLASS[s] ? s + " " + STATUS_CLASS[s] : s;
+  };
+
   const stamp = (t) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "medium", hour12: false });
 
   // A moment in the past; one a clock a little ahead makes future is now.
@@ -272,11 +299,23 @@
 
   // A pager: where the page sits and buttons to the newer and older pages.
   function pager(label, from, to, total, newer, older) {
+    // The next page starts at its top: the list's heading comes back into
+    // view if it was above it, and the button pressed keeps the focus.
+    const turn = (go, which) => go && (async (ev) => {
+      const block = ev.currentTarget.closest("section");
+      await go();
+      if (!block) return;
+      const head = block.querySelector("h2");
+      if (head && head.getBoundingClientRect().top < 0) head.scrollIntoView({ block: "start" });
+      const buttons = [...block.querySelectorAll(".pager button")].filter((b) => !b.disabled);
+      const again = buttons.find((b) => b.textContent === which) || buttons[0];
+      if (again) again.focus({ preventScroll: true });
+    });
     return el("nav", { class: "pager", "aria-label": label },
       el("p", { class: "meta num" }, total ? fmt(from) + " to " + fmt(to) + " of " + fmt(total) : ""),
       el("div", { class: "pager__buttons" },
-        el("button", { type: "button", class: "btn", disabled: !newer, onclick: newer || null }, "newer"),
-        el("button", { type: "button", class: "btn", disabled: !older, onclick: older || null }, "older")));
+        el("button", { type: "button", class: "btn", disabled: !newer, onclick: turn(newer, "newer") }, "newer"),
+        el("button", { type: "button", class: "btn", disabled: !older, onclick: turn(older, "older") }, "older")));
   }
 
   // ---- charts ----------------------------------------------------------------
@@ -957,7 +996,7 @@
       matchTable("Matched after the response, added to the client's reputation", e.response_matches),
       (d.errors || []).map((x) => el("p", { class: "meta" }, "Rule error: " + clean(x))),
       el("dl", { class: "trace" },
-        el("dt", {}, "response"), el("dd", {}, r.status ? String(r.status) : "none"),
+        el("dt", {}, "response"), el("dd", {}, r.status ? statusName(r.status) : "none"),
         el("dt", {}, "handled in"), el("dd", {}, (e.duration_ms || 0).toFixed(2) + " ms"),
         e.node ? [el("dt", {}, "worker"), el("dd", {}, clean(e.node))] : null));
   }
@@ -1115,23 +1154,64 @@
 
   const FEW_REFUSED = 5, FEW_SERVED = 8;
 
-  function misdirected(rows) {
-    const served = state.servedHosts || [];
-    const line = "hosts: [" + [...served, ...rows.map((r) => r.key)].map((h) => /^[a-z0-9.-]+$/.test(h) ? h : JSON.stringify(h)).join(", ") + "]";
-    const again = () => state.lastStats && renderTops(state.lastStats);
+  // Names tempeh refused (421) in the last day, on the settings page next
+  // to the hosts served. A name served since drops out at once; names that
+  // are only guesses can be hidden, in this browser.
+  const HIDE_KEY = "tempeh-hidden-hosts";
+  const hiddenHosts = new Set((() => {
+    try { return JSON.parse(localStorage.getItem(HIDE_KEY) || "[]"); } catch { return []; }
+  })());
+  const refusing = { rows: null };
+
+  function setHidden(name, hide) {
+    if (hide) hiddenHosts.add(name); else hiddenHosts.delete(name);
+    try { localStorage.setItem(HIDE_KEY, JSON.stringify([...hiddenHosts])); } catch { /* private window */ }
+    renderRefused();
+    say(hide ? clean(name) + " hidden in this browser. “show hidden” brings it back." : clean(name) + " shown again.");
+  }
+
+  const servedList = () => serving.rep ? [...(serving.rep.config || []), ...(serving.rep.added || []).map((e) => e.name)] : [];
+  // Whether a name is served now: listed, or under a *.domain listed.
+  const servedNow = (name) => servedList().some((h) => h === name || (h.startsWith("*.") && name.endsWith(h.slice(1))));
+
+  function renderRefused() {
+    const rep = serving.rep;
+    $("refused-block").hidden = !rep || rep.any; // nothing is refused while any name is served
+    if (!rep || rep.any || !refusing.rows) return;
+    const all = refusing.rows.filter((r) => !servedNow(r.key));
+    const hidden = all.filter((r) => hiddenHosts.has(r.key)).length;
+    const rows = folds.showHidden ? all : all.filter((r) => !hiddenHosts.has(r.key));
+    const again = renderRefused;
+    const toggleHidden = hidden ? el("button", { type: "button", class: "link fold", "aria-expanded": String(!!folds.showHidden), onclick: () => toggleFold("showHidden", again) },
+      chevron(folds.showHidden), folds.showHidden ? "hide the hidden again" : "show hidden (" + fmt(hidden) + ")") : null;
+    if (!rows.length) {
+      empty($("refused"), hidden ? "Only hidden names were refused." : "No name refused in the last 24 hours.",
+        "A name not in hosts gets 421; if one of yours does, it shows up here.", toggleHidden);
+      return;
+    }
+    const names = rows.filter((r) => !hiddenHosts.has(r.key)).map((r) => r.key);
+    const line = "hosts: [" + [...servedList(), ...names].map((h) => /^[a-z0-9.-]+$/.test(h) ? h : JSON.stringify(h)).join(", ") + "]";
     const shown = folds.refused ? rows : rows.slice(0, FEW_REFUSED);
-    return el("div", { class: "top top--wide", key: "misdirected_hosts" },
-      el("h3", {}, "Hosts not served"),
-      el("table", {}, el("tbody", {}, shown.map((r) => el("tr", { key: "m:" + r.key },
-        el("td", {}, el("span", { class: "clip", title: clean(r.key) }, clean(r.key))),
-        el("td", { class: "num" }, fmt(r.count)),
-        allowed.enabled ? el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, "serve")) : null)))),
+    full($("refused"),
+      el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+        el("thead", {}, el("tr", {},
+          el("th", { scope: "col" }, "name"), el("th", { scope: "col", class: "num" }, "requests"),
+          el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
+        el("tbody", {}, shown.map((r) => {
+          const off = hiddenHosts.has(r.key);
+          return el("tr", { key: "m:" + r.key, class: off ? "is-hidden" : null },
+            el("td", {}, hostCell(r.key)),
+            el("td", { class: "num" }, fmt(r.count)),
+            el("td", { class: "nowrap wrap-narrow" }, el("span", { class: "acts" },
+              allowed.enabled && !off ? el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, "serve") : null,
+              el("button", { type: "button", class: "link", onclick: () => setHidden(r.key, !off) }, off ? "show" : "hide"))));
+        })))),
       moreButton("refused", rows.length, FEW_REFUSED, again),
-      el("p", { class: "meta" }, "tempeh answered these with 421, as they are not in ", el("code", {}, "hosts"),
-        served.length ? " (" + fmt(served.length) + " names)" : "",
-        allowed.enabled ? ". If one is yours, serve it here or add it to tempeh.yaml; the rest are guesses." : ". If one is yours, add it to tempeh.yaml; the rest are guesses."),
+      el("p", { class: "meta" }, "If one is yours, serve it", allowed.enabled ? " here or add it to " : " by adding it to ", el("code", {}, "hosts"),
+        " in tempeh.yaml; the rest are guesses, which you can hide."),
+      toggleHidden,
       el("button", { type: "button", class: "link fold", "aria-expanded": String(!!folds.hostsLine), onclick: () => toggleFold("hostsLine", again) },
-        chevron(folds.hostsLine), "hosts: line for tempeh.yaml, with all of them"),
+        chevron(folds.hostsLine), "hosts: line for tempeh.yaml, with the names not hidden"),
       folds.hostsLine ? el("p", { class: "hosts-line" }, el("code", {}, clean(line)), " ", copyButton(line)) : null);
   }
 
@@ -1145,6 +1225,7 @@
 
   function renderHostList(rep) {
     serving.rep = rep;
+    renderRefused();
     const n = (rep.config || []).length + (rep.added || []).length;
     $("hosts-meta").textContent = rep.any ? "any name is served: hosts is empty" : fmt(n) + (n === 1 ? " name" : " names") + " served, others get 421";
     if (rep.any) {
@@ -1164,20 +1245,66 @@
         el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "goes to"), el("th", { scope: "col", class: "opt" }, "from"),
         allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
       el("tbody", {}, shown.map((r) => el("tr", { key: r.name },
-        el("td", {}, el("code", {}, clean(r.name))),
+        el("td", {}, hostCell(r.name)),
         el("td", {}, via[r.name]
-          ? el("span", { class: "clip goes goes--ext", title: "A route of its own: " + clean(via[r.name]) }, "→ " + clean(via[r.name]))
+          ? el("span", { class: "clip wrap-url goes goes--ext", title: "A route of its own: " + clean(via[r.name]) }, "→ " + clean(via[r.name]))
           : el("span", { class: "goes", title: clean(rep.main || "") }, "local proxy")),
         el("td", { class: "meta opt" }, clean(r.from)),
-        allowed.enabled ? el("td", { class: "nowrap" }, r.added
-          ? sureButton("stop serving", () => doing(() => write("DELETE", "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."))
+        allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, r.added
+          ? sureButton("stop serving", () => doing(removal("host:" + r.name, "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."), "host:" + r.name)
           : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))),
       moreButton("served", rows.length, FEW_SERVED, () => serving.rep && renderHostList(serving.rep)));
   }
 
   // Where hosts go: routes of their own, from tempeh.yaml (fixed) or added
   // here, and the main upstream, the local reverse proxy, for the rest.
-  const VERIFY = { "": "checked", full: "checked", ignore_expiry: "expired accepted", off: "not checked" };
+  // A host name that breaks only after its dots, never inside a label.
+  const hostCell = (name) => el("code", { class: "host-name" },
+    clean(name).split(".").flatMap((part, i, all) => (i < all.length - 1 ? [part + ".", el("wbr")] : [part])));
+
+  const VERIFY = { "": "must be valid", full: "must be valid", ignore_expiry: "may have expired", off: "not checked" };
+
+  // What the route form would add. A server is an address or a URL; without
+  // a scheme it is https. An address has no name of its own to be asked
+  // for, so it is asked for the site by default, and its certificate is
+  // checked for the site too: what a CDN does with an origin.
+  function routeDraft() {
+    const site = $("route-host").value.trim().toLowerCase(), raw = $("route-upstream").value.trim();
+    let url = null;
+    try { url = raw ? new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : "https://" + raw) : null; } catch { /* not yet a URL */ }
+    const name = url ? url.hostname.replace(/^\[|\]$/g, "") : "";
+    const ip = /^[\d.]+$/.test(name) || name.includes(":");
+    const https = !!url && url.protocol === "https:";
+    const send = $("route-send").value;
+    return { site, raw, url, name, ip, https, send, sni: https && ip && send === "" };
+  }
+
+  function sayRoute() {
+    const d = routeDraft();
+    $("route-send-field").hidden = !d.url;
+    $("route-verify-field").hidden = !!d.url && !d.https;
+    const siteName = d.site.startsWith("*.") ? "the name the visitor asked for" : d.site || "the site";
+    const opts = $("route-send").options;
+    opts[0].textContent = d.site && !d.site.startsWith("*.") ? d.site : "the site’s name";
+    opts[1].textContent = d.name || "its own name";
+    const says = $("route-says");
+    says.classList.remove("flag-note");
+    if (!d.site || !d.url) {
+      says.textContent = "A route sends one site to a server elsewhere. Its visitors only ever see tempeh: the server’s address stays out of their browser.";
+      return;
+    }
+    if (d.name === d.site || (d.site.startsWith("*.") && d.name.endsWith(d.site.slice(1)))) {
+      says.classList.add("flag-note");
+      says.textContent = "That is the site itself: once its DNS points here, tempeh would call itself. Give the server’s address, or another of its names.";
+      return;
+    }
+    const asked = d.send === "upstream" ? d.name : siteName;
+    const cert = d.sni ? siteName : d.name;
+    const check = { "": "a valid certificate", ignore_expiry: "a certificate, expired or not,", off: "any certificate" }[$("route-verify").value];
+    says.textContent = "Visitors to " + (d.site.startsWith("*.") ? "any name under " + d.site.slice(2) : d.site) + " reach " + d.name + (d.url.port ? ":" + d.url.port : "") +
+      (d.https ? " over HTTPS. It is asked for " + asked + " and has to show " + check + ($("route-verify").value === "off" ? "." : " for " + cert + ".")
+        : " over plain HTTP, unencrypted: keep that to a private network. It is asked for " + asked + ".");
+  }
   function renderUpstreams(rep) {
     $("upstreams-meta").textContent = "hosts without a route go to " + clean(rep.main || "the main upstream");
     const rows = [
@@ -1185,24 +1312,25 @@
       ...(rep.added || []).map((r) => ({ ...r, from: "added" + (r.by ? " by " + r.by : "") + (r.added ? ", " + since(r.added) : ""), added: true })),
     ];
     if (!rows.length) {
-      empty($("upstreams"), "Every host goes to the local proxy.", allowed.enabled
-        ? "Add a route to send a host to a service elsewhere."
-        : "Add routes in tempeh.yaml, or turn on dashboard.actions to add them here.");
+      empty($("upstreams"), "No routes: every host goes to the local proxy.", allowed.enabled
+        ? "" : "Add routes in tempeh.yaml, or turn on dashboard.actions to add them here.");
       return;
     }
     full($("upstreams"), el("div", { class: "table-wrap" }, el("table", {},
       el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "host"), el("th", { scope: "col" }, "upstream"), el("th", { scope: "col", class: "opt" }, "Host header"),
+        el("th", { scope: "col" }, "site"), el("th", { scope: "col" }, "server"), el("th", { scope: "col", class: "opt" }, "asked for"),
         el("th", { scope: "col", class: "opt" }, "certificate"), el("th", { scope: "col", class: "opt" }, "from"),
         allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
       el("tbody", {}, rows.map((r) => el("tr", { key: r.host },
-        el("td", {}, el("code", {}, clean(r.host))),
-        el("td", {}, el("span", { class: "clip", title: clean(r.upstream) }, clean(r.upstream))),
-        el("td", { class: "meta opt" }, r.send_host === "upstream" ? "its own" : r.send_host ? clean(r.send_host) : "the visitor's"),
-        el("td", { class: "meta opt" }, (r.upstream || "").startsWith("https:") ? VERIFY[r.tls_verify || ""] || clean(r.tls_verify) : "plain http"),
+        el("td", {}, hostCell(r.host)),
+        el("td", {}, el("span", { class: "clip wrap-url", title: clean(r.upstream) }, clean(r.upstream))),
+        el("td", { class: "meta opt" }, r.send_host === "upstream" ? "its own name" : r.send_host ? clean(r.send_host) : "the site’s name"),
+        el("td", { class: "meta opt" }, (r.upstream || "").startsWith("https:")
+          ? (VERIFY[r.tls_verify || ""] || clean(r.tls_verify)) + (r.tls_verify === "off" ? "" : r.sni_from_host ? ", for the site" : ", for the server")
+          : "plain http"),
         el("td", { class: "meta opt" }, clean(r.from)),
         allowed.enabled ? el("td", { class: "nowrap" }, r.added
-          ? sureButton("remove", () => doing(() => write("DELETE", "api/routes/" + encodeURIComponent(r.host)), "Route for " + clean(r.host) + " removed."))
+          ? sureButton("remove", () => doing(removal("route:" + r.host, "api/routes/" + encodeURIComponent(r.host)), "Route for " + clean(r.host) + " removed."), "route:" + r.host)
           : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))));
   }
 
@@ -1225,6 +1353,7 @@
     }
     serving.pending = null;
     $("hosts-warning").hidden = true;
+    for (const n of names) gone.delete("host:" + n);
     return doing(() => write("POST", "api/hosts", JSON.stringify({ names })), "Serving " + clean(names.join(", ")) + ".");
   }
 
@@ -1245,12 +1374,10 @@
       (dim !== "ai_clients" || (top.ai_clients || []).length) && (dim !== "mcp_calls" || (top.mcp_calls || []).length))
       .map(([dim, title, kind]) => topList(dim, title, kind, top[dim] || []));
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
-    const refused = top.misdirected_hosts || [];
     if (!state.host) state.seenHosts = (top.hosts || []).map((r) => r.key);
     glide($("tops"), () => full($("tops"), lists,
-      refused.length && !state.host ? misdirected(refused) : null,
       mix("Clients by category", stats.categories || [], sum(stats.categories), (k) => k || "unknown"),
-      mix("Responses", stats.statuses || [], sum(stats.statuses), (k) => k)));
+      mix("Responses", stats.statuses || [], sum(stats.statuses), statusName)));
   }
 
   // ---- bots ------------------------------------------------------------------
@@ -1296,13 +1423,13 @@
     };
     full($("bot-rules"), el("div", { class: "table-wrap" }, el("table", { class: "compact bots-table" },
       el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "category"), el("th", { scope: "col", class: "num" }, "requests"),
+        el("th", { scope: "col" }, "category"), el("th", { scope: "col", class: "num opt--tiny" }, "requests"),
         el("th", { scope: "col" }, "what happens"), el("th", { scope: "col", class: "opt" }, "set"))),
       el("tbody", {}, rep.categories.map((cat) => {
         const r = rules.get(cat), desc = (BOT_CATEGORIES[cat] || [])[1] || "";
         return el("tr", { key: cat },
           el("td", { class: "bot-cat" }, el("span", {}, catName(cat)), el("span", { class: "meta" }, desc)),
-          el("td", { class: "num" }, bots.stats ? fmt(counts.get(cat) || 0) : ""),
+          el("td", { class: "num opt--tiny" }, bots.stats ? fmt(counts.get(cat) || 0) : ""),
           el("td", {}, pick(cat)),
           el("td", { class: "meta opt nowrap" }, r ? clean((r.by ? r.by + ", " : "") + since(r.added)) : ""));
       })))));
@@ -1415,7 +1542,7 @@
     glide($("focus-lists"), () => full($("focus-lists"),
       shown.filter((f) => !single(f)).map(([dim, title, kind]) => topList(dim, title, kind, top[dim], narrow)),
       mix("Decisions", rep.actions || [], total(rep.actions), (k) => k),
-      total(rep.statuses) ? mix("Responses", rep.statuses, total(rep.statuses), (k) => k) : null));
+      total(rep.statuses) ? mix("Responses", rep.statuses, total(rep.statuses), statusName) : null));
   }
 
   async function loadFocus() {
@@ -1494,15 +1621,15 @@
         el("th", { scope: "col" }, "swarm"),
         state.host ? null : el("th", { scope: "col", class: "opt" }, "host"),
         el("th", { scope: "col", class: "num" }, "clients"),
-        el("th", { scope: "col", class: "num opt" }, "requests"),
-        el("th", { scope: "col", class: "num opt" }, "per client"),
-        el("th", { scope: "col", class: "num", title: "Distinct paths per request: near 100% for a crawl" }, "spread"),
+        el("th", { scope: "col", class: "num opt opt--narrow" }, "requests"),
+        el("th", { scope: "col", class: "num opt opt--mid" }, "per client"),
+        el("th", { scope: "col", class: "num opt", title: "Distinct paths per request: near 100% for a crawl" }, "spread"),
         el("th", { scope: "col", class: "num opt" }, "no cookie"),
-        el("th", { scope: "col", class: "num opt", title: "Requests with the visitor cookie tempeh gave that client" }, "returning"),
-        el("th", { scope: "col", class: "num opt" }, "no referer"),
-        el("th", { scope: "col", class: "num opt" }, "cleared"),
+        el("th", { scope: "col", class: "num opt opt--mid", title: "Requests with the visitor cookie tempeh gave that client" }, "returning"),
+        el("th", { scope: "col", class: "num opt opt--mid" }, "no referer"),
+        el("th", { scope: "col", class: "num opt opt--mid" }, "cleared"),
         el("th", { scope: "col", class: "num opt", title: "Requests tempeh blocked or challenged in the last minute" }, "refused"),
-        el("th", { scope: "col", class: "num opt", title: "What its clients earned, decaying like a client's penalty" }, "penalty"),
+        el("th", { scope: "col", class: "num opt opt--narrow", title: "What its clients earned, decaying like a client's penalty" }, "penalty"),
         allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
       el("tbody", {}, rows.map((s) => el("tr", { key: s.id + "@" + s.host },
         el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: clean(s.ua || ""), onclick: () => filterBy("q", s.id) }, s.id),
@@ -1510,16 +1637,16 @@
           s.ban ? el("span", { class: "meta act-block", title: "ban " + s.ban }, "banned") : null),
         state.host ? null : el("td", { class: "opt" }, el("span", { class: "clip" }, clean(s.host))),
         el("td", { class: "num" }, fmt(s.ips_1m)),
-        el("td", { class: "num opt" }, fmt(s.rate_1m)),
-        el("td", { class: "num opt" }, (s.per_ip || 0).toFixed(1)),
-        el("td", { class: "num" }, share(s.spread)),
+        el("td", { class: "num opt opt--narrow" }, fmt(s.rate_1m)),
+        el("td", { class: "num opt opt--mid" }, (s.per_ip || 0).toFixed(1)),
+        el("td", { class: "num opt" }, share(s.spread)),
         el("td", { class: "num opt" }, share(s.cookieless)),
-        el("td", { class: "num opt" }, share(s.returning)),
-        el("td", { class: "num opt" }, share(s.refererless)),
-        el("td", { class: "num opt" }, share(s.cleared)),
+        el("td", { class: "num opt opt--mid" }, share(s.returning)),
+        el("td", { class: "num opt opt--mid" }, share(s.refererless)),
+        el("td", { class: "num opt opt--mid" }, share(s.cleared)),
         el("td", { class: "num opt" }, share(s.blocked)),
-        el("td", { class: "num opt" }, fmt(Math.round(s.penalty || 0))),
-        allowed.enabled ? el("td", { class: "nowrap" }, s.ban ? null : sureButton("ban 1h", () => banValue("swarm", s.id + "@" + s.host, "1h", "from the swarms table"))) : null))))),
+        el("td", { class: "num opt opt--narrow" }, fmt(Math.round(s.penalty || 0))),
+        allowed.enabled ? el("td", { class: "nowrap" }, s.ban ? null : sureButton("ban 1h", () => banValue("swarm", s.id + "@" + s.host, "1h", "from the swarms table"), "swarm:" + s.id + "@" + s.host)) : null))))),
       el("p", { class: "meta" }, el("code", {}, "tempeh ctl ban <swarm>@<host> -ttl 1h"), " blocks a swarm on its host, without ", el("code", {}, "@<host>"), " on every host. People who share its fingerprint are blocked too."));
   }
 
@@ -1568,41 +1695,81 @@
     return out;
   }
 
+  // Says how a change went, in a toast at the foot of the window: it goes
+  // after a few seconds, a failure later, and a click on × closes it. While
+  // the pointer is on one, it stays.
   function say(text, failed) {
-    const note = $("note");
-    note.hidden = !text;
-    note.textContent = text || "";
-    note.classList.toggle("note--failed", !!failed);
+    if (!text) return;
+    const box = $("note");
+    let timer = 0;
+    const drop = () => {
+      clearTimeout(timer);
+      t.classList.add("toast--out");
+      setTimeout(() => t.remove(), still() ? 0 : 140);
+    };
+    const wait = () => { clearTimeout(timer); timer = setTimeout(drop, failed ? 9000 : 5000); };
+    const t = el("div", { class: "toast" + (failed ? " toast--failed" : ""), role: failed ? "alert" : null,
+      onmouseenter: () => clearTimeout(timer), onmouseleave: wait },
+    el("p", {}, text),
+    el("button", { type: "button", class: "toast__close", "aria-label": "Close", onclick: drop }, "×"));
+    box.append(t);
+    while (box.children.length > 3) box.firstElementChild.remove();
+    wait();
   }
 
-  // Runs a change, says how it went and shows its effect.
+  // Runs a change, says how it went and shows its effect. It reports
+  // whether the change went through.
   async function doing(run, done) {
     try {
       await run();
-      say(typeof done === "function" ? done() : done);
-      await refresh();
     } catch (err) {
       say(clean(err.message), true);
+      return false;
     }
+    say(typeof done === "function" ? done() : done);
+    await refresh();
+    return true;
   }
 
   // A button that asks once more before it does something hard to undo.
-  function sureButton(label, run) {
+  // With a key, the question outlives a refresh that draws the row anew.
+  const asking = { key: "", until: 0 };
+  function sureButton(label, run, key) {
     const b = el("button", { type: "button", class: "link" }, label);
     let armed = 0;
+    const disarm = () => {
+      clearTimeout(armed);
+      armed = 0;
+      b.textContent = label;
+      if (key && asking.key === key) asking.key = "";
+    };
+    const arm = (ms) => {
+      b.textContent = "sure?";
+      armed = setTimeout(disarm, ms);
+    };
+    if (key && asking.key === key && asking.until > Date.now()) arm(asking.until - Date.now());
     b.onclick = () => {
       if (armed) {
-        clearTimeout(armed);
-        armed = 0;
-        b.textContent = label;
+        disarm();
         run();
         return;
       }
-      b.textContent = "sure?";
-      armed = setTimeout(() => { armed = 0; b.textContent = label; }, 4000);
+      if (key) Object.assign(asking, { key, until: Date.now() + 4000 });
+      arm(4000);
     };
     return b;
   }
+
+  // What was just removed stays off the lists for a minute: another worker
+  // may still list it until its next sync, and a second click would only
+  // say it is gone.
+  const gone = new Map();
+  const isGone = (key) => (gone.get(key) || 0) > Date.now();
+  const trimGone = (rep, list, key) => rep && rep[list] ? { ...rep, [list]: rep[list].filter((e) => !isGone(key(e))) } : rep;
+  const removal = (key, path) => async () => {
+    await write("DELETE", path);
+    gone.set(key, Date.now() + 60000);
+  };
 
   function banValue(kind, value, ttl, reason) {
     return doing(() => write("POST", "api/bans", JSON.stringify({ kind, value, ttl, reason: reason + (allowed.user ? ", " + allowed.user : "") })), "Banned " + clean(value) + ".");
@@ -1722,7 +1889,7 @@
           el("td", {}, clean(e.prefix)),
           el("td", { class: "opt" }, clean(e.reason || "")),
           el("td", { class: "nowrap" }, e.expires ? relative(e.expires) : "never"),
-          el("td", {}, sureButton("unblock", () => doing(() => write("DELETE", "api/blocklist?prefix=" + encodeURIComponent(e.prefix)), "Unblocked " + clean(e.prefix) + ".")))))))));
+          el("td", {}, sureButton("unblock", () => doing(removal("block:" + e.prefix, "api/blocklist?prefix=" + encodeURIComponent(e.prefix)), "Unblocked " + clean(e.prefix) + "."), "block:" + e.prefix))))))));
   }
 
   // ---- rules -----------------------------------------------------------------
@@ -1757,20 +1924,21 @@
       const path = "api/" + kind + "/" + encodeURIComponent(r.id);
       return el("span", { class: "acts" },
         kind === "policies" ? el("button", { type: "button", class: "link", onclick: () => editRule(r.id) }, "edit") : null,
-        sureButton("delete", () => doing(() => write("DELETE", path), "Deleted " + clean(r.id) + ".")));
+        sureButton("delete", () => doing(removal("rule:" + r.id, path), "Deleted " + clean(r.id) + "."), "rule:" + r.id));
     };
     full($("rules"),
       el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "rule"), el("th", { scope: "col", class: "opt" }, "source"), el("th", { scope: "col" }, "does"),
-          el("th", { scope: "col" }, "mode"), el("th", { scope: "col", class: "num" }, "hits"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "rule"), el("th", { scope: "col", class: "opt" }, "source"), el("th", { scope: "col", class: "opt" }, "does"),
+          el("th", { scope: "col" }, "mode"), el("th", { scope: "col", class: "num opt" }, "hits"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
         el("tbody", {}, shown.map((r) => el("tr", { key: r.id },
           el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: "Load into Test a rule: " + clean(r.title || r.id), onclick: () => loadRule(r) }, clean(r.title || r.id)),
-            r.title ? el("span", { class: "meta clip" }, clean(r.id)) : null),
+            r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
+            el("span", { class: "meta clip narrow-only" }, effect(r) + " · " + fmt(r.hits) + (r.hits === 1 ? " hit" : " hits"))),
           el("td", { class: "opt nowrap" }, clean(r.source)),
-          el("td", { class: "nowrap" }, effect(r)),
+          el("td", { class: "opt nowrap" }, effect(r)),
           el("td", {}, mode(r)),
-          el("td", { class: "num" }, fmt(r.hits)),
-          el("td", { class: "nowrap" }, remove(r))))))),
+          el("td", { class: "num opt" }, fmt(r.hits)),
+          el("td", { class: "nowrap wrap-narrow" }, remove(r))))))),
       pages > 1 ? pager("Rule pages", start + 1, start + shown.length, list.length,
         ruling.page > 0 ? go(ruling.page - 1) : null, ruling.page < pages - 1 ? go(ruling.page + 1) : null) : null);
   }
@@ -1836,7 +2004,7 @@
   // ---- bans and status -------------------------------------------------------
 
   function renderBans() {
-    const bans = state.bans;
+    const bans = state.bans.filter((b) => !isGone("ban:" + b.id));
     if (!bans.length) {
       empty($("bans"), "No active bans.", "tempeh ctl ban <ip|cidr|ja4|swarm> -ttl 1h -reason \"...\" adds one.");
       return;
@@ -1861,7 +2029,7 @@
           el("td", { class: "num" }, fmt(b.hits)),
           el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
           el("td", { class: "nowrap" }, b.expires ? el("time", { datetime: b.expires, title: stamp(b.expires) }, relative(b.expires)) : "never"),
-          allowed.enabled ? el("td", {}, sureButton("unban", () => doing(() => write("DELETE", "api/bans/" + encodeURIComponent(b.id)), "Unbanned " + clean(b.value) + "."))) : null))))),
+          allowed.enabled ? el("td", {}, sureButton("unban", () => doing(removal("ban:" + b.id, "api/bans/" + encodeURIComponent(b.id)), "Unbanned " + clean(b.value) + "."), "ban:" + b.id)) : null))))),
       pages > 1 ? pager("Ban pages", start + 1, start + shown.length, bans.length,
         state.banPage > 0 ? go(state.banPage - 1) : null,
         state.banPage < pages - 1 ? go(state.banPage + 1) : null) : null);
@@ -2018,7 +2186,7 @@
       workers ? el("td", { class: "opt" }, clean(m.node || "")) : null,
       el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
       el("td", { class: "req" }, el("span", { class: "clip", title: clean(m.method + " " + m.host + m.uri) }, clean(m.method + " " + m.uri))),
-      el("td", { class: "num opt" }, m.status ? String(m.status) : ""),
+      el("td", { class: "opt nowrap" }, m.status ? statusName(m.status) : ""),
       el("td", { class: "nowrap act-" + m.recorded_action }, m.recorded_action)));
     return el("div", { class: "well" },
       el("p", { class: "verdict" }, fmt(res.matched) + " of " + fmt(res.checked) + " requests match"),
@@ -2030,7 +2198,7 @@
         el("h3", { class: "trace-head" }, rows.length < res.matched ? "The newest " + rows.length : "Matching requests"),
         el("div", { class: "table-wrap tester__matches" }, el("table", {},
           el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "time"), workers ? el("th", { scope: "col", class: "opt" }, "worker") : null,
-            el("th", { scope: "col", class: "opt" }, "client"), el("th", { scope: "col" }, "request"), el("th", { scope: "col", class: "num opt" }, "status"),
+            el("th", { scope: "col", class: "opt" }, "client"), el("th", { scope: "col" }, "request"), el("th", { scope: "col", class: "opt" }, "status"),
             el("th", { scope: "col" }, "was"))),
           el("tbody", {}, rows))),
         inMemory ? el("p", { class: "meta" }, "Pick one to see its trace beside the decisions.") : null,
@@ -2301,7 +2469,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -2318,21 +2486,23 @@
       api("api/routes"),
       api("api/bots"),
       state.page === "bots" ? api("api/stats?window=" + state.window + "&top=50" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")) : null,
+      state.page === "settings" ? api("api/stats?window=24h&top=50") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
     if (all.status === "fulfilled" && all.value) renderHosts(all.value);
     if (rules.status === "fulfilled") {
       state.rules = new Map((rules.value || []).map((r) => [r.id, r.title || r.id]));
-      ruling.all = rules.value || [];
+      ruling.all = (rules.value || []).filter((r) => !isGone("rule:" + r.id));
       ruling.added = new Map((added.status === "fulfilled" && added.value || []).map((p) => [p.id, p]));
       ruling.uploaded = new Set((uploaded.status === "fulfilled" && uploaded.value || []).map((s) => s.id));
       renderRules();
     }
     if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
     if (logins.status === "fulfilled") renderLogins(logins.value || []);
-    if (served.status === "fulfilled" && served.value) renderHostList(served.value);
-    if (upstreams.status === "fulfilled" && upstreams.value) renderUpstreams(upstreams.value);
+    if (refusedStats.status === "fulfilled" && refusedStats.value) refusing.rows = (refusedStats.value.top || {}).misdirected_hosts || [];
+    if (served.status === "fulfilled" && served.value) renderHostList(trimGone(served.value, "added", (e) => "host:" + e.name));
+    if (upstreams.status === "fulfilled" && upstreams.value) renderUpstreams(trimGone(upstreams.value, "added", (e) => "route:" + e.host));
     if (botRules.status === "fulfilled" && botRules.value) {
       bots.rep = botRules.value;
       if (botStats.status === "fulfilled" && botStats.value) bots.stats = botStats.value;
@@ -2340,7 +2510,7 @@
     }
     if (allowed.enabled) {
       renderGuard();
-      renderBlocklist(blocked.status === "fulfilled" ? blocked.value : null);
+      renderBlocklist(blocked.status === "fulfilled" ? trimGone(blocked.value, "entries", (e) => "block:" + e.prefix) : null);
     }
     if (status.status === "fulfilled") renderStatus(status.value);
     if (stats.status === "fulfilled") {
@@ -2434,8 +2604,24 @@
     syncURL();
     renderTabs();
     if (top) window.scrollTo({ top: 0 });
-    if (page === "bots") refresh(); // its lists are only fetched while it is shown
+    if (page === "bots" || page === "settings") refresh(); // their lists are only fetched while shown
   }
+  // Back to the top, on a phone, once the page is a screen or more down.
+  const toTop = $("to-top");
+  let topFrame = 0;
+  addEventListener("scroll", () => {
+    if (topFrame) return;
+    topFrame = requestAnimationFrame(() => {
+      topFrame = 0;
+      toTop.hidden = scrollY < innerHeight;
+    });
+  }, { passive: true });
+  toTop.addEventListener("click", () => {
+    window.scrollTo({ top: 0, behavior: calm.matches ? "auto" : "smooth" });
+    const here = document.querySelector("[data-nav][aria-current=page]");
+    if (here) here.focus({ preventScroll: true });
+  });
+
   for (const a of document.querySelectorAll("[data-nav]")) {
     a.addEventListener("click", (ev) => {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return; // a new tab gets its own
@@ -2517,13 +2703,26 @@
   $("do-reload").addEventListener("click", reloadRules);
   $("do-sync").addEventListener("click", syncSigma);
   $("rules-q").addEventListener("input", (ev) => { ruling.q = ev.target.value.trim(); ruling.page = 0; renderRules(); });
+  for (const id of ["route-host", "route-upstream", "route-send", "route-verify"]) $(id).addEventListener("input", sayRoute);
   $("route-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const host = $("route-host").value.trim(), upstream = $("route-upstream").value.trim();
-    if (!host || !upstream) return;
-    doing(() => write("POST", "api/routes", JSON.stringify({ host, upstream, send_host: $("route-send").value, tls_verify: $("route-verify").value })),
-      "Route for " + clean(host) + " to " + clean(upstream) + " added.").then(() => { $("route-host").value = ""; $("route-upstream").value = ""; });
+    const d = routeDraft();
+    if (!d.site || !d.url) {
+      say(d.site ? "The server is an address or a URL: 203.0.113.10, origin.example.net or https://origin.example.net:8443." : "Name the site first.", true);
+      return;
+    }
+    const upstream = d.url.origin + (d.url.pathname === "/" ? "" : d.url.pathname);
+    gone.delete("route:" + d.site);
+    doing(() => write("POST", "api/routes", JSON.stringify({ host: d.site, upstream, send_host: d.send, sni_from_host: d.sni,
+      tls_verify: d.https ? $("route-verify").value : "" })),
+    "Route for " + clean(d.site) + " to " + clean(upstream) + " added.").then((ok) => {
+      if (!ok) return;
+      $("route-host").value = "";
+      $("route-upstream").value = "";
+      sayRoute();
+    });
   });
+  sayRoute();
 
   $("hosts-form").addEventListener("submit", (ev) => {
     ev.preventDefault();

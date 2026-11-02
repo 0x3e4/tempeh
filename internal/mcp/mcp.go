@@ -86,6 +86,15 @@ func Prepare(eps []Endpoint) error {
 		if !strings.HasPrefix(e.Path, "/") || path.Clean(e.Path) != e.Path {
 			return fmt.Errorf("mcp.endpoints[%d]: path must be a clean absolute path, like /mcp", i)
 		}
+		// A path covers what is below it; a * stands for one whole segment.
+		if !wildcardOK(e.Path) {
+			return fmt.Errorf("mcp.endpoints[%d]: path %q: a * stands for one whole segment, like /servers/*/mcp", i, e.Path)
+		}
+		for _, o := range e.OAuthPaths {
+			if !strings.HasPrefix(o, "/") || !wildcardOK(o) {
+				return fmt.Errorf("mcp.endpoints[%d]: oauth_paths: %q must be an absolute path; a * stands for one whole segment", i, o)
+			}
+		}
 		if e.Name == "" {
 			e.Name = e.host + e.Path
 		}
@@ -139,7 +148,8 @@ func Prepare(eps []Endpoint) error {
 }
 
 // Match finds the endpoint a request belongs to, and whether it is one of
-// the OAuth metadata paths on its host.
+// the OAuth paths on its host. An OAuth path wins over the endpoint's own:
+// some servers keep their authorization server below it (/mcp/oauth).
 func Match(eps []Endpoint, host, normalizedPath string) (*Endpoint, bool) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -151,13 +161,13 @@ func Match(eps []Endpoint, host, normalizedPath string) (*Endpoint, bool) {
 		if !hostMatch(e.host, host) {
 			continue
 		}
-		if under(p, engine.EndpointPath(e.Path)) {
-			return e, false
-		}
 		for _, o := range e.OAuthPaths {
 			if under(p, engine.EndpointPath(o)) {
 				return e, true
 			}
+		}
+		if under(p, engine.EndpointPath(e.Path)) {
+			return e, false
 		}
 	}
 	return nil, false
@@ -171,7 +181,42 @@ func hostMatch(pattern, host string) bool {
 }
 
 func under(p, prefix string) bool {
-	return p == prefix || strings.HasPrefix(p, strings.TrimSuffix(prefix, "/")+"/")
+	return segments(prefix) <= segments(p) && covers(p, prefix)
+}
+
+// covers reports whether p is at or below pattern, segment by segment; a
+// * segment in pattern matches any one segment.
+func covers(p, pattern string) bool {
+	if pattern == "/" {
+		return true
+	}
+	ps := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	for i, q := range strings.Split(strings.TrimPrefix(pattern, "/"), "/") {
+		if i >= len(ps) || ps[i] == "" || q != "*" && q != ps[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func segments(p string) int {
+	if p == "/" {
+		return 0
+	}
+	return strings.Count(strings.TrimSuffix(p, "/"), "/")
+}
+
+// wildcardOK accepts * only as a whole segment, and no other glob.
+func wildcardOK(p string) bool {
+	if strings.ContainsAny(p, "?[") {
+		return false
+	}
+	for _, s := range strings.Split(p, "/") {
+		if strings.Contains(s, "*") && s != "*" {
+			return false
+		}
+	}
+	return true
 }
 
 // Shadow reports whether violations are only recorded.
@@ -336,6 +381,7 @@ var protocolVersion = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 type Request struct {
 	Method      string
 	Host        string
+	Path        string // normalized
 	Client      netip.Addr
 	Origin      string
 	Auth        string // Authorization
@@ -389,6 +435,12 @@ func (e *Endpoint) CheckRequest(r Request) *Violation {
 	kind := r.Info.Kind
 	switch kind {
 	case "discovery":
+		// The metadata documents are read; the endpoints of an
+		// authorization server on the same host (token, register) take
+		// POSTs.
+		if r.Method == "POST" && r.Path != "" && !strings.HasPrefix(r.Path, "/.well-known/") {
+			return nil
+		}
 		if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" {
 			return &Violation{"method", "OAuth metadata is read with GET", 405}
 		}
@@ -419,12 +471,20 @@ func (e *Endpoint) CheckRequest(r Request) *Violation {
 }
 
 // ResourceMetadataURL is where a client without a token finds out how to
-// get one.
-func (e *Endpoint) ResourceMetadataURL(host string) string {
+// get one: RFC 9728's well-known path, followed by the endpoint's path as
+// the request named it (a * in path is the segment it had there).
+func (e *Endpoint) ResourceMetadataURL(host, normalizedPath string) string {
 	if e.ResourceMetadata != "" {
 		return e.ResourceMetadata
 	}
-	return "https://" + strings.ToLower(host) + "/.well-known/oauth-protected-resource" + e.Path
+	resource := e.Path
+	if strings.Contains(e.Path, "*") {
+		segs := strings.Split(strings.TrimPrefix(normalizedPath, "/"), "/")
+		if n := segments(e.Path); n <= len(segs) {
+			resource = "/" + strings.Join(segs[:n], "/")
+		}
+	}
+	return "https://" + strings.ToLower(host) + "/.well-known/oauth-protected-resource" + resource
 }
 
 func (e *Endpoint) originOK(origin, host string) bool {

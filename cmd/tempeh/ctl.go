@@ -772,7 +772,7 @@ func explain(w io.Writer, e *events.Event) {
 	for _, err := range d.Errors {
 		fmt.Fprintln(w, "  rule error:", clean(err))
 	}
-	fmt.Fprintf(w, "\nResponse status %d, handled in %.2f ms", r.Status, e.DurationMS)
+	fmt.Fprintf(w, "\nResponse status %d %s, handled in %.2f ms", r.Status, http.StatusText(r.Status), e.DurationMS)
 	if e.Node != "" {
 		fmt.Fprintf(w, " by worker %s", clean(e.Node))
 	}

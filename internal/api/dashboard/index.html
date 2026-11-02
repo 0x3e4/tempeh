@@ -67,7 +67,7 @@
 
 <main class="container">
   <div class="alarm" id="alarm" role="status" hidden></div>
-  <p class="note" id="note" role="status" hidden></p>
+  <div class="toasts" id="note" aria-live="polite"></div>
   <noscript>
     <p class="notice">This page reads tempeh’s API with JavaScript. Without it, <code>tempeh ctl status</code>, <code>stats</code> and <code>events</code> show the same data.</p>
   </noscript>
@@ -235,6 +235,14 @@
     <div class="region" id="hosts-list"></div>
   </section>
 
+  <section class="block" id="refused-block" data-pg="settings" aria-labelledby="h-refused" hidden>
+    <div class="head">
+      <h2 id="h-refused">Hosts not served</h2>
+      <p class="meta" id="refused-meta">answered with 421 in the last 24 hours</p>
+    </div>
+    <div class="region" id="refused"></div>
+  </section>
+
   <section class="block" data-pg="rules" aria-labelledby="h-rules">
     <div class="head">
       <h2 id="h-rules">Rules</h2>
@@ -318,23 +326,36 @@
       <h2 id="h-upstreams">Upstreams</h2>
       <p class="meta" id="upstreams-meta"></p>
     </div>
-    <form class="field-row route-form" id="route-form" novalidate hidden>
-      <label for="route-host" class="field__label">route</label>
-      <input id="route-host" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="app.example.com or *.example.com">
-      <label for="route-upstream" class="field__label">to</label>
-      <input id="route-upstream" class="input" type="url" autocomplete="off" spellcheck="false" placeholder="https://app.provider.example">
-      <label for="route-send" class="visually-hidden">Host header</label>
-      <select id="route-send" class="select">
-        <option value="upstream">its own name as Host</option>
-        <option value="">the visitor’s name as Host</option>
-      </select>
-      <label for="route-verify" class="visually-hidden">Certificate check</label>
-      <select id="route-verify" class="select">
-        <option value="">check the certificate</option>
-        <option value="ignore_expiry">accept an expired one</option>
-        <option value="off">don’t check it</option>
-      </select>
-      <button type="submit" class="btn">add route</button>
+    <form class="route-form" id="route-form" novalidate hidden>
+      <div class="field-row">
+        <span class="field field--grow">
+          <label for="route-host" class="field__label">site</label>
+          <input id="route-host" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
+        </span>
+        <span class="field field--grow">
+          <label for="route-upstream" class="field__label">server</label>
+          <input id="route-upstream" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="203.0.113.10 or https://origin.example.net">
+        </span>
+        <button type="submit" class="btn">add route</button>
+      </div>
+      <div class="field-row">
+        <span class="field" id="route-send-field">
+          <label for="route-send" class="field__label">ask the server for</label>
+          <select id="route-send" class="select">
+            <option value="">the site’s name</option>
+            <option value="upstream">its own name</option>
+          </select>
+        </span>
+        <span class="field" id="route-verify-field">
+          <label for="route-verify" class="field__label">its certificate</label>
+          <select id="route-verify" class="select">
+            <option value="">must be valid</option>
+            <option value="ignore_expiry">may have expired</option>
+            <option value="off">is not checked</option>
+          </select>
+        </span>
+      </div>
+      <p class="meta" id="route-says" aria-live="polite"></p>
     </form>
     <div class="region" id="upstreams"></div>
   </section>
@@ -395,6 +416,10 @@
     <dl class="facts" id="status"></dl>
   </section>
 </main>
+
+<button type="button" class="btn btn--icon to-top" id="to-top" aria-label="Back to the top" title="Back to the top" hidden>
+  <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 2l6 6.5h-4V14H6V8.5H2z"/></svg>
+</button>
 
 <footer class="container foot">
   <p class="meta" id="foot-note">Read-only. Bans, rule modes and rules change through <code>tempeh ctl</code>.</p>

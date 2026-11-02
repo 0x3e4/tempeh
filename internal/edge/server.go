@@ -818,11 +818,12 @@ func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, req *engine.R
 
 // showPage answers with status. A browser navigating gets the error page
 // for errStatus, or the blocked page without one; everything else line.
+// A form posted gets the page too: the browser shows whatever comes back.
 func (s *Server) showPage(w http.ResponseWriter, r *http.Request, req *engine.Request, status, errStatus int, line string) {
 	h := w.Header()
-	h.Set("Cache-Control", "no-store")
+	h.Set("Cache-Control", "no-store, no-transform")
 	h.Set("X-Tempeh-Request-Id", req.ID)
-	if !wantsPage(r) {
+	if !showsDocument(r) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(status)
 		fmt.Fprintf(w, "%s\nReference: %s\n", line, req.ID)

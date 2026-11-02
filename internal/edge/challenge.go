@@ -230,10 +230,22 @@ func wantsPage(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
+// showsDocument reports whether the answer becomes the page the browser
+// shows, whatever the method: a navigation (a form posted too), or a
+// document a service worker fetched for one. tempeh's own blocked and error
+// pages go to these; the challenge needs a GET it can repeat.
+func showsDocument(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Dest") {
+	case "document", "iframe", "frame":
+		return true
+	}
+	return r.Header.Get("Sec-Fetch-Mode") == "navigate" || wantsPage(r)
+}
+
 // challenge answers a request that has to prove it runs in a browser.
 func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.Request) {
 	h := w.Header()
-	h.Set("Cache-Control", "no-store")
+	h.Set("Cache-Control", "no-store, no-transform")
 	h.Set("X-Tempeh-Request-Id", req.ID)
 	if !wantsPage(r) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")

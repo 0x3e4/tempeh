@@ -26,13 +26,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Routes to other upstreams from the dashboard (*Settings* → *Upstreams*),
   `/v1/routes` and `tempeh ctl routes`, kept in `routes.json` and shared by
   all workers. The hosts list says where each name goes: the local proxy or
-  a route's upstream.
+  a route's upstream. The form takes a site and its server, an address or a
+  URL; a server given as an address is asked for the site and checked for
+  its certificate, as a CDN does with an origin. A line under the form says
+  what the route will do, and warns when the server is the site itself.
+- A button back to the top on phones, once the page is a screen down.
+- HTTP statuses carry their names in the dashboard and `tempeh ctl why`:
+  "403 Forbidden", "4xx client error".
+- MCP endpoints with a URL per server: a `*` in `path` or `oauth_paths`
+  stands for one segment (`/servers/*/mcp`). A partial wildcard (`/mcp*`)
+  is refused when the configuration is loaded instead of matching nothing.
 - Change the hosts served without a restart: the dashboard's *Hosts* section
   `/v1/hosts` and `tempeh ctl hosts` add and remove names, kept in `hosts.json` and shared by
   all workers; a reload takes up `hosts` from tempeh.yaml.
-- *Hosts not served* in the dashboard: the names tempeh refused because they
-  are not in `hosts`, busiest first, with a `hosts:` line to copy. The footer
-  lists the names served.
+- *Hosts not served* on the dashboard's settings page: the names tempeh
+  refused in the last 24 hours because they are not in `hosts`, busiest
+  first, with a `hosts:` line to copy. A name served since leaves the list
+  at once; guesses can be hidden in this browser.
+- Toasts at the foot of the dashboard say how every change went; a failure
+  is red and stays longer.
 
 ### Changed
 
@@ -47,7 +59,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dashboard itself is behind tempeh: its action header is now
   `Tempeh-Action`, which tempeh's edge doesn't drop like the client's
   `X-Tempeh-*` headers.
-
+- An authorization server's token or registration endpoint in an MCP
+  endpoint's `oauth_paths` refused POST with "OAuth metadata is read with
+  GET"; only the documents under `/.well-known/` are GET only now. An OAuth
+  path below the endpoint's own (`/mcp/oauth`) was checked as an MCP message;
+  it wins now.
+- A blocked form post or a page a service worker fetched got a line of text
+  instead of the blocked page; every document a browser shows gets the
+  page now. tempeh's pages and the dashboard send `Cache-Control:
+  no-transform`, so a CDN injects no scripts the CSP would refuse.
+- Unban, stop serving and the other buttons that ask "sure?" lost the
+  question when the dashboard refreshed in between, and with several workers
+  a removed entry could come back until the next sync. Both hold now.
+- Dashboard tables no longer scroll sideways: hidden labels and the wider
+  hit area of links reached past their edge, wide tables drop columns
+  earlier, and on phones host names break only after a dot. Paging a list
+  brings its top back into view.
 - A request for a host not in `hosts` no longer adds to the client's
   reputation, so a missing name can't get a visitor blocked on the sites that
   are served. Such hosts no longer take the per-host stats slots either.

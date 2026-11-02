@@ -375,6 +375,17 @@ or a route's upstream. A route added there can reach whatever tempeh can, so
 the page refuses link-local, multicast and unspecified addresses, where clouds
 keep their metadata.
 
+The page asks for a *site* and the *server* it goes to: an address
+(`203.0.113.10`) or a URL (`origin.example.net`,
+`https://origin.example.net:8443`; without a scheme it is https). As a CDN
+does with an origin, a server given as an address is asked for the site
+(`Host: shop.example.com`) and has to show a certificate for the site: the
+route gets `sni_from_host`. A line under the form says what the route will
+do, and warns when the server is the site itself: once the site's DNS points
+to tempeh, tempeh would call itself. Visitors only ever see tempeh; the
+server's address stays out of their browser, and a redirect to the server's
+own name is turned back into the site's.
+
 | Option | What it does |
 |---|---|
 | `upstream` | Where the host's requests go: `http://` or `https://`, with an optional path. |
@@ -504,9 +515,11 @@ admin:
 and never reaches nginx, whose default `server` would otherwise answer it. A
 browser sees the *page not found* page, in its language; a script a line of
 text. The request costs the client nothing: a name missing from `hosts` is as
-likely as a scanner's guess. The dashboard lists the names it refused under
-*Hosts not served*, busiest first, with a `hosts:` line to copy that adds them
-to what is served now. Add yours; the rest are guesses.
+likely as a scanner's guess. The dashboard's settings page lists the names
+refused in the last 24 hours under *Hosts not served*, busiest first, with a
+`hosts:` line to copy that adds them to what is served now. Add yours; the
+rest are guesses, which *hide* takes off the list in this browser (*show
+hidden* brings them back). A name served since leaves the list at once.
 
 **Changing the list without a restart.** A reload (`tempeh ctl reload`, the
 dashboard's *reload rules*, SIGHUP or `watch_rules`) takes up a changed
@@ -1596,7 +1609,12 @@ would be turned away. So an MCP endpoint gets checks of its own, and the
 browser checks stay out of the way.
 
 Endpoints are configured by host and path, never recognised by what a
-request says about itself: anyone can send an `Mcp-Session-Id`.
+request says about itself: anyone can send an `Mcp-Session-Id`. A path
+covers everything below it (`/mcp` is also `/mcp/<id>`); a `*` stands for
+one whole segment, for services with a URL per server
+(`path: /servers/*/mcp`), and `*.example.com` in `host` for subdomains. The
+401 then names the metadata of the path the request took
+(`/.well-known/oauth-protected-resource/servers/<id>/mcp`).
 
 ```yaml
 mcp:
@@ -1631,7 +1649,11 @@ On an endpoint (the path and everything below it):
   and `/.well-known/openid-configuration` (and what is below them) get the
   same treatment, without a token: clients read them before they have one.
   Add `/token` or `/register` to `oauth_paths` if your authorization server lives
-  on the same host.
+  on the same host; `oauth_paths` replaces the list, so name the metadata
+  documents too. Those under `/.well-known/` are read with GET, the others
+  take POST as well. An OAuth path may lie below the endpoint's
+  (`/mcp/oauth`) and wins there: what is below it is no MCP message. Leave the page you log in on (`/authorize`) out: your
+  browser opens it, not the AI platform.
 - **A token, or the way to get one.** With `auth: bearer` (the default) a
   request without a bearer token gets 401 and
   `WWW-Authenticate: Bearer resource_metadata="https://<host>/.well-known/oauth-protected-resource<path>"`,
