@@ -28,6 +28,7 @@
       <a class="tab" href="?page=rules" data-nav="rules">rules</a>
       <a class="tab" href="?page=bans" data-nav="bans">bans</a>
       <a class="tab" href="?page=settings" data-nav="settings">settings</a>
+      <a class="tab tab--out" id="docs-link" href="#" target="_blank" rel="noopener noreferrer" title="docs" hidden><span class="tab__label">docs</span><svg class="icon icon--out" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M9 2h5v5h-1.5V4.6L7.6 9.5 6.5 8.4l4.9-4.9H9zM2 4h5v1.5H3.5v7h7V9H12v5H2z"/></svg><span class="visually-hidden"> (opens in a new tab)</span></a>
     </nav>
     <div class="bar__status">
       <p class="meta bar__updated" id="updated"></p>
@@ -115,16 +116,20 @@
         </div>
         <div class="scope" id="scope" hidden></div>
         <button type="button" class="btn" id="ledger-new" hidden></button>
+        <button type="button" class="btn btn--icon" id="ledger-share" aria-pressed="false" aria-label="Share the decisions the list shows" title="Share the decisions the list shows" hidden>
+          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M12 1a3 3 0 1 1-2.8 4.1L6.9 6.4a3 3 0 0 1 0 3.2l2.3 1.3A3 3 0 1 1 8.8 13L6 11.4a3 3 0 1 1 0-6.8L8.8 3A3 3 0 0 1 12 1z"/></svg>
+        </button>
         <details class="menu cols-menu" id="ledger-cols">
           <summary class="btn btn--icon" aria-label="Columns of the decisions" title="Columns">
             <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M1 2h14v12H1zm2 2v8h2V4zm4 0v8h2V4zm4 0v8h2V4z"/></svg>
           </summary>
           <div class="menu__panel cols-panel">
-            <p class="menu__state">Columns. Action, client and request always show; the choice stays in this browser.</p>
+            <p class="menu__state">Columns. Action always shows; the choice stays in this browser.</p>
             <div class="cols-list" id="ledger-cols-list"></div>
           </div>
         </details>
       </div>
+      <div class="share-group" id="share-group" hidden></div>
       <div class="region" id="ledger"></div>
     </div>
     <aside class="why" aria-labelledby="h-why">
@@ -396,6 +401,9 @@
             <button type="button" class="tab" data-page="challenge" aria-pressed="true">challenge</button>
             <button type="button" class="tab" data-page="blocked" aria-pressed="false">blocked</button>
             <button type="button" class="tab" data-page="error" aria-pressed="false">error</button>
+            <button type="button" class="tab" data-page="share" aria-pressed="false">shared link</button>
+            <button type="button" class="tab" data-page="report" aria-pressed="false">report</button>
+            <button type="button" class="tab" data-page="gone" aria-pressed="false">link gone</button>
           </div>
           <select id="pages-status" class="select" aria-label="Error page" hidden>
             <option value="404">404 not found</option>

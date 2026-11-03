@@ -75,6 +75,7 @@ dashboard:
   actions: false
   # user_header: X-authentik-username
   default_user: dashboard
+  docs_url: "https://github.com/0x3e4/tempeh#readme"  # the header's docs link: your own docs (TEMPEH_DASHBOARD_DOCS_URL); "" hides it
   hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding); empty: only an address or localhost
 
 # Address lists for rules: client.feeds names the ones a client is on. They
@@ -234,19 +235,21 @@ share:
   enabled: true           # read at startup
   max_ttl: 168h           # the longest a link may work (7 days); applies on reload
 
-# How the challenge and the blocked page look and what they say, for all
-# hosts and per host (README "Pages"). Settings, not markup: texts are
+# How the challenge, the blocked page, the error pages and the page at a
+# shared link look and what they say, for all hosts and per host (README
+# "Pages"). Settings, not markup: texts are
 # escaped, colors hex, links http(s) or mailto. The dashboard previews
 # changes and writes this block. Applied on reload, logos included.
 pages:
-  site_name: ""           # shown beside the logo
-  logo: ""                # an image file (PNG, JPEG, GIF, WebP, SVG; up to 64 KB)
+  site_name: Tempeh       # shown beside the logo; "" for none
+  logo: ""                # an image file (PNG, JPEG, GIF, WebP, SVG; up to 64 KB); "": tempeh's, none: no logo
   lang: en                # the language of texts
   font: sans              # sans, serif or mono
-  # light: {background: "#f6f5f1", text: "#1d1d1b", muted: "#5c5b56", line: "#d9d7cf", accent: "#2f6f3e", error: "#a8261d"}
-  # dark:  {background: "#111311", text: "#e7e9e4", muted: "#a0a49c", line: "#2c302b", accent: "#7cc48a", error: "#f08a80"}
+  # light: {background: "#f9f6f2", text: "#181611", muted: "#5c574f", line: "#dbd7cf", accent: "#925a1a", error: "#af2c1f"}
+  # dark:  {background: "#0c0b08", text: "#ebe7df", muted: "#9d988c", line: "#2b2823", accent: "#c99a5b", error: "#ef806f"}
   # texts: {title, message, noscript, no_cookies, failed, unreachable, blocked_title, blocked_message, reference,
-  #   not_found_*, denied_*, unavailable_*, server_error_*, error_* (_title, _message), home}
+  #   not_found_*, denied_*, unavailable_*, server_error_*, error_* (_title, _message), home,
+  #   share_title, share_message, share_button, share_gone_title, share_gone_message}
   # In the visitor's language (Accept-Language): tempeh has texts in en, de,
   # es, fr, it, ja, nl, pl, pt, sv and zh-Hans. Texts you changed stay as
   # written unless translations has them in that language.

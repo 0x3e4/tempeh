@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -174,5 +175,62 @@ func TestShareLinkLimits(t *testing.T) {
 	}
 	if codes[http.StatusOK] != 30 || codes[http.StatusTooManyRequests] != 5 {
 		t.Errorf("35 opens in a minute: %v", codes)
+	}
+}
+
+// One link to the decisions a filter picks: a client's, here.
+func TestShareManyLink(t *testing.T) {
+	e := setup(t)
+	e.a.Edge.Shares, _ = state.NewShares("")
+	for _, p := range []string{"/.env", "/.git/config", "/wp-login.php"} {
+		req, _ := http.NewRequest("GET", e.front.URL+p, nil)
+		req.Host = "shop.example.com"
+		req.Header.Set("User-Agent", "curl/8.9.1")
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	for body, want := range map[string]int{
+		`{}`:                                 http.StatusBadRequest, // nothing picks: never everything
+		`{"filter":{"action":"block"}}`:      http.StatusBadRequest,
+		`{"filter":{"evil":"1"}}`:            http.StatusBadRequest,
+		`{"filter":{"ip":"198.51.100.200"}}`: http.StatusNotFound,
+	} {
+		if code := e.call("POST", "/v1/shares", "admin", []byte(body), nil); code != want {
+			t.Errorf("%s: %d, want %d", body, code, want)
+		}
+	}
+	var link ShareLink
+	if code := e.call("POST", "/v1/shares", "admin", []byte(`{"filter":{"ip":"127.0.0.1"},"note":"All of yours.","views":0}`), &link); code != http.StatusCreated ||
+		link.Count != 3 || link.Event != "" || link.Scope != "from 127.0.0.x" || !strings.HasPrefix(link.URL, "https://shop.example.com/.tempeh/share/") {
+		t.Fatalf("%d %+v", code, link)
+	}
+	code, _, body := e.openShare("POST", link.URL)
+	if code != 200 || !strings.Contains(body, "3 requests") || !strings.Contains(body, "The requests") ||
+		!strings.Contains(body, "GET /wp-login.php") || !strings.Contains(body, "from 127.0.0.x") || strings.Contains(body, "127.0.0.1") {
+		t.Fatalf("report: %d %s", code, body)
+	}
+	var list []state.ShareInfo
+	e.call("GET", "/v1/shares", "reader", nil, &list)
+	if len(list) != 1 || list[0].Count != 3 || list[0].Scope != "from 127.0.0.x" {
+		t.Fatalf("list %+v", list)
+	}
+}
+
+// The page editor previews the shared link's pages, with a sample report.
+func TestSharePreviews(t *testing.T) {
+	e := setup(t)
+	srv := httptest.NewServer(e.a.DashboardHandler())
+	defer srv.Close()
+	for kind, want := range map[string]string{"share": "Open the report", "report": "Why this request was refused", "gone": "no longer valid"} {
+		resp, err := http.Get(srv.URL + "/api/pages/preview?page=" + kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || !strings.Contains(string(b), want) || !strings.Contains(string(b), "data:image/svg") {
+			t.Errorf("%s: %d %s", kind, resp.StatusCode, b)
+		}
 	}
 }

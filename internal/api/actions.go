@@ -132,7 +132,7 @@ func (a *API) withActions(h http.HandlerFunc) http.HandlerFunc {
 // actions tells the page what it may offer.
 func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 	cfg := &a.Config().Dashboard
-	out := map[string]any{"enabled": cfg.Actions && len(cfg.Hosts) > 0, "share": a.Edge.Shares != nil}
+	out := map[string]any{"enabled": cfg.Actions && len(cfg.Hosts) > 0, "share": a.Edge.Shares != nil, "docs": cfg.DocsURL}
 	out["user"] = dashboardUser(r, cfg.UserHeader, cfg.DefaultUser)
 	writeJSON(w, http.StatusOK, out)
 }
@@ -770,5 +770,6 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sigma", act(a.addSigma))
 	mux.HandleFunc("DELETE /api/sigma/{id}", act(a.removeSigma))
 	mux.HandleFunc("POST /api/events/{id}/share", act(a.createShare))
+	mux.HandleFunc("POST /api/shares", act(a.createShares))
 	mux.HandleFunc("DELETE /api/shares/{id}", act(a.removeShare))
 }

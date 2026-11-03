@@ -28,3 +28,26 @@ func TestDashboardUserFromEnv(t *testing.T) {
 		t.Fatal("a header name with a colon and a space")
 	}
 }
+
+// The dashboard's docs link: tempeh's README unless set, the address in
+// TEMPEH_DASHBOARD_DOCS_URL over the file, and only http or https.
+func TestDashboardDocsURL(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tempeh.yaml")
+	os.WriteFile(file, []byte("dashboard: {listen: \":9100\"}\n"), 0o644)
+	if c, err := Load(file); err != nil || c.Dashboard.DocsURL != "https://github.com/0x3e4/tempeh#readme" {
+		t.Fatalf("default: %v %+v", err, c)
+	}
+	t.Setenv("TEMPEH_DASHBOARD_DOCS_URL", "https://docs.example.com/")
+	if c, _ := Load(file); c.Dashboard.DocsURL != "https://docs.example.com/" {
+		t.Fatalf("from the environment: %q", c.Dashboard.DocsURL)
+	}
+	t.Setenv("TEMPEH_DASHBOARD_DOCS_URL", "javascript:alert(1)")
+	if _, err := Load(file); err == nil {
+		t.Fatal("a javascript: link")
+	}
+	t.Setenv("TEMPEH_DASHBOARD_DOCS_URL", "")
+	os.WriteFile(file, []byte("dashboard: {docs_url: \"\"}\n"), 0o644)
+	if c, err := Load(file); err != nil || c.Dashboard.DocsURL != "" {
+		t.Fatalf("hidden: %v", err)
+	}
+}

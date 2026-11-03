@@ -1,10 +1,10 @@
 {{define "share"}}<!doctype html>
-<html lang="en">
+<html lang="{{if eq .P.State "report"}}en{{else}}{{.T.Lang}}{{end}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>{{if .Title}}{{.Title}}{{else if eq .P.State "open"}}A report was shared with you{{else}}This link is no longer valid{{end}}{{with .T.SiteName}} · {{.}}{{end}}</title>
+<title>{{if .Title}}{{.Title}}{{else if eq .P.State "open"}}{{.T.Texts.ShareTitle}}{{else}}{{.T.Texts.ShareGoneTitle}}{{end}}{{with .T.SiteName}} · {{.}}{{end}}</title>
 <style nonce="{{.P.Nonce}}">
 :root { color-scheme: light dark; {{.Light}} }
 @media (prefers-color-scheme: dark) { :root { {{.Dark}} } }
@@ -29,6 +29,12 @@ dl { display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: 0
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 ul.advice { margin: 0; padding-left: 1.25rem; }
+ol.items { margin: 0; padding: 0; list-style: none; }
+ol.items li { padding: 0.5rem 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+ol.items li:first-child { border-top: 0; }
+ol.items small { display: block; margin: 0.125rem 0 0; font-size: 0.8125rem; }
+.result { color: var(--muted); }
+.result--block { color: var(--error); }
 ul.advice li { margin: 0 0 0.375rem; }
 hr { border: 0; border-top: 1px solid var(--rule); margin: 1.75rem 0 0; }
 button {
@@ -42,23 +48,30 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 <body>
 <main>
 {{if or .Logo .T.SiteName}}  <div class="site">{{with .Logo}}<img src="{{.}}" alt="">{{end}}{{with .T.SiteName}}<span>{{.}}</span>{{end}}</div>
-{{end}}{{if eq .P.State "open"}}  <h1>A report was shared with you</h1>
-  <p>It explains what happened to one request to <strong>{{.P.Host}}</strong>{{with .Until}}, and works until {{.}}{{end}}. {{times .P.Left}}</p>
-  <form method="post"><button type="submit">Open the report</button></form>
+{{end}}{{if eq .P.State "open"}}  <h1>{{.T.Texts.ShareTitle}}</h1>
+  {{range paras .T.Texts.ShareMessage}}<p>{{.}}</p>{{end}}
+  <form method="post"><button type="submit">{{.T.Texts.ShareButton}}</button></form>
+  <small lang="en">{{.P.Host}}{{with .Until}}, until {{.}}{{end}}. {{times .P.Left}}</small>
 {{else if eq .P.State "report"}}{{with .P.Report}}  <p class="status">{{$.Status}}</p>
   <h1>{{$.Title}}</h1>
 {{with .Note}}  <div class="note">{{range paras .}}<p>{{.}}</p>{{end}}</div>
 {{end}}  <dl>
     <dt>When</dt><dd>{{$.When}}</dd>
     <dt>Site</dt><dd>{{.Host}}</dd>
-    <dt>Request</dt><dd class="mono">{{.Request}}</dd>
+{{if .Items}}    <dt>Requests</dt><dd>{{.Scope}}</dd>
+{{else}}    <dt>Request</dt><dd class="mono">{{.Request}}</dd>
     <dt>Reference</dt><dd class="mono">{{.Reference}}</dd>
-  </dl>
+{{end}}  </dl>
   <h2>What tempeh saw</h2>
   <dl>{{range .Client}}
     <dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
   </dl>
-{{with .Rules}}  <h2>What applied</h2>
+{{with .Items}}  <h2>The requests</h2>
+  <ol class="items">{{range .}}
+    <li><span class="mono">{{stamp .Time $.Days}}</span> <span class="mono">{{with .Host}}{{.}} {{end}}{{.Request}}</span> <span class="result result--{{.Action}}">{{result .}}</span>
+      {{with .Why}}<small>{{.}}</small>{{end}}<small class="mono">{{.Reference}}</small></li>{{end}}
+  </ol>
+{{end}}{{with .Rules}}  <h2>What applied</h2>
   <dl>{{range .}}
     <dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
   </dl>
@@ -69,9 +82,9 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 {{end}}{{with .Advice}}  <h2>What you can do</h2>
   <ul class="advice">{{range .}}<li>{{.}}</li>{{end}}</ul>
 {{end}}{{end}}  <hr>
-  <small>Shared by the operators of {{.P.Report.Host}}{{with .Until}}. The link works until {{.}}{{end}}. {{left .P.Left}}</small>
-{{else}}  <h1>This link is no longer valid</h1>
-  <p>It has expired, was opened as often as it allows, or was withdrawn. Ask whoever sent it for a new one.</p>
+  <small>Shared by the operators of {{.P.Host}}{{with .Until}}. The link works until {{.}}{{end}}. {{left .P.Left}}</small>
+{{else}}  <h1>{{.T.Texts.ShareGoneTitle}}</h1>
+  {{range paras .T.Texts.ShareGoneMessage}}<p>{{.}}</p>{{end}}
 {{end}}</main>
 </body>
 </html>

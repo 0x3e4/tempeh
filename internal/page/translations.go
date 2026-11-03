@@ -31,6 +31,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "Anfrage nicht möglich",
 		ErrorMessage:       "Die Seite konnte diese Anfrage nicht bearbeiten. Gehen Sie zurück und versuchen Sie es noch einmal, oder beginnen Sie auf der Startseite.",
 		Home:               "Zur Startseite",
+
+		ShareTitle:       "Ein Bericht wurde mit Ihnen geteilt",
+		ShareMessage:     "Er erklärt, was diese Seite mit Anfragen getan hat und warum. Öffnen Sie ihn, wenn Sie ihn lesen möchten: Der Link funktioniert womöglich nur einmal.",
+		ShareButton:      "Bericht öffnen",
+		ShareGoneTitle:   "Dieser Link ist nicht mehr gültig",
+		ShareGoneMessage: "Er ist abgelaufen, wurde so oft geöffnet wie erlaubt oder wurde zurückgezogen. Bitten Sie die Person, die ihn geschickt hat, um einen neuen.",
 	},
 	"es": {
 		Title:          "Comprobando tu navegador",
@@ -54,6 +60,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "No se pudo procesar la solicitud",
 		ErrorMessage:       "El sitio no ha podido procesar esta solicitud. Vuelve atrás e inténtalo de nuevo, o empieza desde la página de inicio.",
 		Home:               "Ir a la página de inicio",
+
+		ShareTitle:       "Se ha compartido un informe contigo",
+		ShareMessage:     "Explica qué hizo este sitio con unas solicitudes y por qué. Ábrelo cuando vayas a leerlo: puede que el enlace funcione solo una vez.",
+		ShareButton:      "Abrir el informe",
+		ShareGoneTitle:   "Este enlace ya no es válido",
+		ShareGoneMessage: "Ha caducado, se ha abierto tantas veces como permite o se ha retirado. Pide uno nuevo a quien te lo envió.",
 	},
 	"fr": {
 		Title:          "Vérification de votre navigateur",
@@ -77,6 +89,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "Requête impossible",
 		ErrorMessage:       "Le site n'a pas pu traiter cette requête. Revenez en arrière et réessayez, ou repartez de la page d'accueil.",
 		Home:               "Aller à la page d'accueil",
+
+		ShareTitle:       "Un rapport a été partagé avec vous",
+		ShareMessage:     "Il explique ce que ce site a fait de certaines requêtes et pourquoi. Ouvrez-le quand vous êtes prêt à le lire : le lien ne fonctionne peut-être qu'une fois.",
+		ShareButton:      "Ouvrir le rapport",
+		ShareGoneTitle:   "Ce lien n'est plus valide",
+		ShareGoneMessage: "Il a expiré, a été ouvert autant de fois que permis ou a été retiré. Demandez-en un nouveau à la personne qui vous l'a envoyé.",
 	},
 	"it": {
 		Title:          "Verifica del browser",
@@ -100,6 +118,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "Richiesta non possibile",
 		ErrorMessage:       "Il sito non è riuscito a gestire questa richiesta. Torna indietro e riprova, oppure ricomincia dalla pagina iniziale.",
 		Home:               "Vai alla pagina iniziale",
+
+		ShareTitle:       "Ti è stato condiviso un rapporto",
+		ShareMessage:     "Spiega cosa ha fatto questo sito con alcune richieste e perché. Aprilo quando sei pronto a leggerlo: il link potrebbe funzionare una sola volta.",
+		ShareButton:      "Apri il rapporto",
+		ShareGoneTitle:   "Questo link non è più valido",
+		ShareGoneMessage: "È scaduto, è stato aperto tutte le volte consentite o è stato ritirato. Chiedine uno nuovo a chi te l'ha inviato.",
 	},
 	"ja": {
 		Title:          "ブラウザを確認しています",
@@ -123,6 +147,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "リクエストを処理できません",
 		ErrorMessage:       "サイトはこのリクエストを処理できませんでした。前のページに戻ってもう一度お試しいただくか、トップページからやり直してください。",
 		Home:               "トップページへ",
+
+		ShareTitle:       "レポートが共有されました",
+		ShareMessage:     "このサイトがリクエストをどう扱ったか、その理由を説明します。読む準備ができたら開いてください。リンクは一度しか使えない場合があります。",
+		ShareButton:      "レポートを開く",
+		ShareGoneTitle:   "このリンクは無効です",
+		ShareGoneMessage: "有効期限が切れたか、許可された回数だけ開かれたか、取り消されました。送ってくれた人に新しいリンクを依頼してください。",
 	},
 	"nl": {
 		Title:          "Je browser wordt gecontroleerd",
@@ -146,6 +176,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "Verzoek niet mogelijk",
 		ErrorMessage:       "De site kon dit verzoek niet verwerken. Ga terug en probeer het opnieuw, of begin opnieuw op de startpagina.",
 		Home:               "Naar de startpagina",
+
+		ShareTitle:       "Er is een rapport met je gedeeld",
+		ShareMessage:     "Het legt uit wat deze site met verzoeken heeft gedaan en waarom. Open het wanneer je het wilt lezen: de link werkt misschien maar één keer.",
+		ShareButton:      "Rapport openen",
+		ShareGoneTitle:   "Deze link is niet meer geldig",
+		ShareGoneMessage: "Hij is verlopen, zo vaak geopend als toegestaan of ingetrokken. Vraag de afzender om een nieuwe.",
 	},
 	"pl": {
 		Title:          "Sprawdzanie przeglądarki",
@@ -169,6 +205,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "Nie można obsłużyć żądania",
 		ErrorMessage:       "Strona nie mogła obsłużyć tego żądania. Wróć i spróbuj ponownie albo zacznij od strony głównej.",
 		Home:               "Przejdź do strony głównej",
+
+		ShareTitle:       "Udostępniono Ci raport",
+		ShareMessage:     "Wyjaśnia, co ta strona zrobiła z żądaniami i dlaczego. Otwórz go, gdy zechcesz go przeczytać: link może działać tylko raz.",
+		ShareButton:      "Otwórz raport",
+		ShareGoneTitle:   "Ten link jest już nieważny",
+		ShareGoneMessage: "Wygasł, został otwarty tyle razy, ile pozwala, albo został wycofany. Poproś osobę, która go wysłała, o nowy.",
 	},
 	"pt": {
 		Title:          "Verificação do navegador",
@@ -192,6 +234,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "Não foi possível processar o pedido",
 		ErrorMessage:       "O site não conseguiu processar este pedido. Volte atrás e tente novamente, ou recomece a partir da página inicial.",
 		Home:               "Ir para a página inicial",
+
+		ShareTitle:       "Foi partilhado um relatório consigo",
+		ShareMessage:     "Explica o que este site fez com pedidos e porquê. Abra-o quando o quiser ler: a ligação pode funcionar só uma vez.",
+		ShareButton:      "Abrir o relatório",
+		ShareGoneTitle:   "Esta ligação já não é válida",
+		ShareGoneMessage: "Expirou, foi aberta tantas vezes quanto permite ou foi retirada. Peça uma nova a quem a enviou.",
 	},
 	"sv": {
 		Title:          "Din webbläsare kontrolleras",
@@ -215,6 +263,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "Begäran kunde inte hanteras",
 		ErrorMessage:       "Webbplatsen kunde inte hantera den här begäran. Gå tillbaka och försök igen, eller börja om från startsidan.",
 		Home:               "Till startsidan",
+
+		ShareTitle:       "En rapport har delats med dig",
+		ShareMessage:     "Den förklarar vad den här webbplatsen gjorde med förfrågningar och varför. Öppna den när du vill läsa den: länken kanske bara fungerar en gång.",
+		ShareButton:      "Öppna rapporten",
+		ShareGoneTitle:   "Den här länken är inte längre giltig",
+		ShareGoneMessage: "Den har gått ut, öppnats så många gånger som tillåts eller dragits tillbaka. Be den som skickade den om en ny.",
 	},
 	"zh-Hans": {
 		Title:          "正在检查您的浏览器",
@@ -238,6 +292,12 @@ var builtin = map[string]Texts{
 		ErrorTitle:         "无法处理请求",
 		ErrorMessage:       "网站无法处理此请求。请返回后重试，或从首页重新开始。",
 		Home:               "前往首页",
+
+		ShareTitle:       "有人与您分享了一份报告",
+		ShareMessage:     "它说明了本网站如何处理请求以及原因。准备好阅读时再打开：此链接可能只能使用一次。",
+		ShareButton:      "打开报告",
+		ShareGoneTitle:   "此链接已失效",
+		ShareGoneMessage: "它已过期、已达到允许的打开次数，或已被撤回。请向发送者索取新的链接。",
 	},
 }
 
@@ -257,7 +317,8 @@ func (x *Texts) fields() []*string {
 		&x.BlockedTitle, &x.BlockedMessage, &x.Reference,
 		&x.NotFoundTitle, &x.NotFoundMessage, &x.DeniedTitle, &x.DeniedMessage,
 		&x.UnavailableTitle, &x.UnavailableMessage, &x.ServerErrorTitle, &x.ServerErrorMessage,
-		&x.ErrorTitle, &x.ErrorMessage, &x.Home}
+		&x.ErrorTitle, &x.ErrorMessage, &x.Home,
+		&x.ShareTitle, &x.ShareMessage, &x.ShareButton, &x.ShareGoneTitle, &x.ShareGoneMessage}
 }
 
 // localize prepares the theme in every language it has texts for: tempeh's

@@ -33,6 +33,9 @@ code { font-family: var(--font-body); color: var(--color-ink-2); }
 .windows, .filters { display: flex; gap: var(--space-3xs); }
 .filters { flex-wrap: wrap; }
 .pages { display: flex; gap: var(--space-3xs); }
+.tab--out { gap: var(--space-3xs); }
+.tab--out[hidden] { display: none; }
+.icon--out { width: 0.75em; height: 0.75em; opacity: 0.8; }
 .bar__status { display: flex; align-items: center; gap: var(--space-sm); margin-left: auto; }
 .bar__updated { white-space: nowrap; }
 .bar__updated.is-stale { color: var(--color-error); }
@@ -277,8 +280,9 @@ td { overflow-wrap: anywhere; }
 .clip--short { max-width: 16ch; }
 .clip--client { max-width: 18ch; }
 .ledger td.req { width: 100%; max-width: 0; }
-.ledger td.host-cell { width: 40%; max-width: 0; } /* when on, the host shares the room with the request */
-.ledger td.host-cell .clip { max-width: 100%; }
+/* The host takes what its name needs, up to 22 characters; the request the rest. */
+.ledger td.host-cell { white-space: nowrap; }
+.ledger td.host-cell .clip { max-width: 22ch; }
 .ledger td[class^="act-"] { white-space: nowrap; }
 .ledger td.req .clip { max-width: 100%; white-space: pre; }
 td.nowrap, .well td.nowrap { overflow-wrap: normal; }
@@ -307,6 +311,9 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .quick__yaml { margin: 0; padding: var(--space-xs) var(--space-sm); background: var(--color-paper); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 .btn--copy[aria-pressed="true"] { border-color: var(--color-accent); color: var(--color-ink); }
 .share__link { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; }
+.share-group { margin: 0 0 var(--space-sm); }
+.share-group[hidden] { display: none; }
+.btn--icon[aria-pressed="true"] { border-color: var(--color-accent); color: var(--color-ink); }
 .share__url { flex: 1; min-width: 0; padding: var(--space-xs) var(--space-sm); background: var(--color-paper); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .prompt__acts { display: inline-flex; flex: none; gap: var(--space-2xs); align-self: center; }
 .btn--copy { width: 30px; height: 30px; border-color: var(--color-rule-2); color: var(--color-ink-2); }
@@ -461,8 +468,12 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
   .brand { grid-area: brand; min-width: 0; }
   .brand__tag { display: none; }
   .pages { grid-area: pages; }
-  /* the five share the row: they fit on 320px, with no scrollbar */
+  /* the five share the row: they fit on 320px, with no scrollbar; the docs
+     link is its arrow there, its name for screen readers only */
   .pages .tab { flex: 1 1 auto; justify-content: center; padding-inline: var(--space-2xs); font-size: var(--text-xs); }
+  .pages .tab--out { flex: 0 0 auto; }
+  .tab--out .tab__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tab--out .icon--out { width: 1em; height: 1em; }
   .bar__status { grid-area: status; }
   .bar__updated { display: none; }
   /* the menu spans the bar's width, under it */
@@ -497,6 +508,8 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 }
 @media (max-width: 22.5rem) {
   .opt--tiny { display: none; }
+  .pages { gap: 0; }
+  .pages .tab { padding-inline: var(--space-3xs); }
   .ledger .client .flag { display: none; } /* the trace names the country */
   .ledger table { font-size: var(--text-xs); }
 }

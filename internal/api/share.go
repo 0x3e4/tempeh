@@ -7,12 +7,16 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/0x3e4/tempeh/internal/edge"
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/explain"
 	"github.com/0x3e4/tempeh/internal/share"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -27,6 +31,16 @@ type ShareRequest struct {
 	Note   string `json:"note"`   // shown at the top of the report
 }
 
+// ShareManyRequest is the body of POST /v1/shares: a link to the report of
+// several decisions, picked as GET /v1/events picks them.
+type ShareManyRequest struct {
+	ShareRequest
+	// Filter: ip, asn, country, host, path, rule, q (as GET /v1/events
+	// takes them; at least one of these) and action.
+	Filter map[string]string `json:"filter"`
+	Limit  int               `json:"limit"` // the newest this many: default and at most 50
+}
+
 // ShareLink answers it. The URL is only ever in this answer: tempeh keeps
 // the hash of its token.
 type ShareLink struct {
@@ -39,6 +53,72 @@ const (
 	maxShareViews   = 100
 )
 
+// shareOptions are a link's settings, checked.
+type shareOptions struct {
+	ttl    time.Duration
+	views  int
+	detail string
+	note   string
+}
+
+func (a *API) shareOptions(req ShareRequest) (shareOptions, error) {
+	o := shareOptions{ttl: defaultShareTTL, views: 1, detail: req.Detail, note: cleanNote(req.Note)}
+	max := a.Config().Share.MaxTTL
+	if req.TTL != "" {
+		d, err := time.ParseDuration(req.TTL)
+		if err != nil || d <= 0 {
+			return o, errors.New("ttl must be a duration such as 1h or 24h")
+		}
+		o.ttl = d
+	}
+	if o.ttl > max {
+		return o, errors.New("ttl may be at most " + max.String() + " (share.max_ttl)")
+	}
+	if req.Views != nil {
+		o.views = *req.Views
+	}
+	if o.views < 0 || o.views > maxShareViews {
+		return o, errors.New("views must be from 0 (any number until it expires) to 100")
+	}
+	switch o.detail {
+	case "":
+		o.detail = share.Summary
+	case share.Summary, share.Technical:
+	default:
+		return o, errors.New("detail must be summary or technical")
+	}
+	if utf8.RuneCountInString(o.note) > share.MaxNote {
+		return o, errors.New("the note may have at most 2000 characters")
+	}
+	return o, nil
+}
+
+// linkHost is the site a link to ev goes to: the one the request went to.
+// A name tempeh does not serve is whoever registered it: a link there would
+// hand them the token.
+func (a *API) linkHost(ev *events.Event) (string, bool) {
+	host, ok := shareHost(ev.Request.Host)
+	return host, ok && ev.Decision.Reason != edge.ReasonMisdirected && a.Edge.Serves(stats.Host(host))
+}
+
+// addShare keeps a link and answers with it.
+func (a *API) addShare(w http.ResponseWriter, r *http.Request, o shareOptions, host string, e state.ShareEntry) {
+	token, hash := share.Token()
+	now := time.Now()
+	e.Host, e.Detail, e.Views, e.By, e.Created, e.Expires = host, o.detail, o.views, a.actor(r), now, now.Add(o.ttl)
+	note(r, "event", e.Event, "decisions", e.Count, "scope", e.Scope, "share", hash[:state.ShareIDLen],
+		"detail", o.detail, "views", o.views, "ttl", o.ttl.String())
+	if err := a.Edge.Shares.Add(hash, e); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, ShareLink{
+		URL: "https://" + host + edge.SharePath + token,
+		ShareInfo: state.ShareInfo{ID: hash[:state.ShareIDLen], Event: e.Event, Count: e.Count, Scope: e.Scope, Host: host,
+			Detail: e.Detail, Views: e.Views, By: e.By, Created: e.Created, Expires: e.Expires},
+	})
+}
+
 // createShare makes a link to the report of one decision, for someone
 // without the dashboard. The report is made now and kept as it is: the
 // link shows no more than was shared, and works after the decision has
@@ -48,8 +128,7 @@ func (a *API) createShare(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "share.enabled is off")
 		return
 	}
-	id := r.PathValue("id")
-	ev, ok := a.Edge.Events.Get(id)
+	ev, ok := a.Edge.Events.Get(r.PathValue("id"))
 	if !ok {
 		writeErr(w, http.StatusNotFound, "event not in memory (it may be older than the ring buffer)")
 		return
@@ -59,64 +138,116 @@ func (a *API) createShare(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	cfg := a.Config()
-	ttl := defaultShareTTL
-	if req.TTL != "" {
-		d, err := time.ParseDuration(req.TTL)
-		if err != nil || d <= 0 {
-			writeErr(w, http.StatusBadRequest, "ttl must be a duration such as 1h or 24h")
-			return
-		}
-		ttl = d
-	}
-	if ttl > cfg.Share.MaxTTL {
-		writeErr(w, http.StatusBadRequest, "ttl may be at most "+cfg.Share.MaxTTL.String()+" (share.max_ttl)")
+	o, err := a.shareOptions(req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	views := 1
-	if req.Views != nil {
-		views = *req.Views
-	}
-	if views < 0 || views > maxShareViews {
-		writeErr(w, http.StatusBadRequest, "views must be from 0 (any number until it expires) to 100")
-		return
-	}
-	detail := req.Detail
-	switch detail {
-	case "":
-		detail = share.Summary
-	case share.Summary, share.Technical:
-	default:
-		writeErr(w, http.StatusBadRequest, "detail must be summary or technical")
-		return
-	}
-	msg := cleanNote(req.Note)
-	if utf8.RuneCountInString(msg) > share.MaxNote {
-		writeErr(w, http.StatusBadRequest, "the note may have at most 2000 characters")
-		return
-	}
-	// The link goes to the site the request went to. A name tempeh does not
-	// serve is whoever registered it: a link there would hand them the token.
-	host, ok := shareHost(ev.Request.Host)
-	if !ok || ev.Decision.Reason == edge.ReasonMisdirected || !a.Edge.Serves(stats.Host(host)) {
+	host, ok := a.linkHost(&ev)
+	if !ok {
 		writeErr(w, http.StatusBadRequest, "the request went to no site served here, so there is no site for the link")
 		return
 	}
-	by := a.actor(r)
-	token, hash := share.Token()
-	now := time.Now()
-	e := state.ShareEntry{Event: ev.Request.ID, Host: host, Detail: detail, Views: views, By: by,
-		Created: now, Expires: now.Add(ttl), Report: share.Build(&ev, detail, msg)}
-	note(r, "event", e.Event, "share", hash[:state.ShareIDLen], "detail", detail, "views", views, "ttl", ttl.String())
-	if err := a.Edge.Shares.Add(hash, e); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	a.addShare(w, r, o, host, state.ShareEntry{Event: ev.Request.ID, Report: share.Build(&ev, o.detail, o.note)})
+}
+
+// shareFilters are what may pick the decisions of a link to several; one
+// of them at least, so a link never shares everything.
+var shareFilters = []string{"ip", "asn", "country", "host", "path", "rule", "q"}
+
+// createShares makes a link to the report of several decisions: a client's,
+// a network's, those to a path, the newest first.
+func (a *API) createShares(w http.ResponseWriter, r *http.Request) {
+	if a.Edge.Shares == nil {
+		writeErr(w, http.StatusNotFound, "share.enabled is off")
 		return
 	}
-	writeJSON(w, http.StatusCreated, ShareLink{
-		URL: "https://" + host + edge.SharePath + token,
-		ShareInfo: state.ShareInfo{ID: hash[:state.ShareIDLen], Event: e.Event, Host: host, Detail: detail,
-			Views: views, By: by, Created: e.Created, Expires: e.Expires},
-	})
+	var req ShareManyRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	o, err := a.shareOptions(req.ShareRequest)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	q := url.Values{}
+	for k, v := range req.Filter {
+		if !slices.Contains(shareFilters, k) && k != "action" {
+			writeErr(w, http.StatusBadRequest, "filter: "+k+" is not one of ip, asn, country, host, path, rule, q, action")
+			return
+		}
+		if v = strings.TrimSpace(v); v != "" && !(k == "action" && v == "all") {
+			q.Set(k, v)
+		}
+	}
+	if !slices.ContainsFunc(shareFilters, q.Has) {
+		writeErr(w, http.StatusBadRequest, "filter: pick the decisions by ip, asn, country, host, path, rule or q")
+		return
+	}
+	filter, err := eventFilter(q)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	limit := req.Limit
+	if limit <= 0 || limit > share.MaxMany {
+		limit = share.MaxMany
+	}
+	evs, _, _ := a.Edge.Events.Page(limit, "", filter)
+	if len(evs) == 0 {
+		writeErr(w, http.StatusNotFound, "no decision in memory matches")
+		return
+	}
+	host, ok := "", false
+	for i := range evs {
+		if host, ok = a.linkHost(&evs[i]); ok {
+			break
+		}
+	}
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "none of the requests went to a site served here, so there is no site for the link")
+		return
+	}
+	scope := shareScope(q, o.detail)
+	a.addShare(w, r, o, host, state.ShareEntry{Count: len(evs), Scope: scope, Report: share.BuildMany(evs, o.detail, o.note, scope)})
+}
+
+// shareScope says how a link's decisions were picked, as the report shows
+// it: with the client's address masked in the summary.
+func shareScope(q url.Values, detail string) string {
+	var parts []string
+	add := func(k, label string, show func(string) string) {
+		if v := q.Get(k); v != "" {
+			parts = append(parts, label+" "+show(v))
+		}
+	}
+	addr := func(v string) string {
+		if _, err := netip.ParseAddr(v); err == nil && detail != share.Technical {
+			return share.Mask(v)
+		}
+		return v
+	}
+	same := func(v string) string { return v }
+	add("ip", "from", addr)
+	add("asn", "from network", func(v string) string { return "AS" + strings.TrimPrefix(strings.ToUpper(v), "AS") })
+	add("country", "from", strings.ToUpper)
+	add("host", "to", same)
+	add("path", "for", same)
+	add("rule", "matched by", same)
+	add("q", "matching", func(v string) string { return "\"" + addr(v) + "\"" })
+	switch q.Get("action") {
+	case "block":
+		parts = append(parts, "refused")
+	case "challenge":
+		parts = append(parts, "checked")
+	case "tarpit":
+		parts = append(parts, "slowed down")
+	case "allow":
+		parts = append(parts, "let through")
+	}
+	return explain.Clean(strings.Join(parts, ", "))
 }
 
 // shareHost is the site of a link: the request's Host as a checked host

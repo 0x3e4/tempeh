@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /v1/events/{id}/share`, listed and withdrawn under *Settings*,
   with `tempeh ctl shares` or `/v1/shares`; `share.enabled`,
   `share.max_ttl`.
+- Several decisions in one shared link: the decisions a filter shows (a
+  client, a network, a country, a path, a host, a search), the newest 50 at
+  most, as one report with what they share and a line per request. The
+  share button beside the search, `tempeh ctl share -ip …`, `POST /v1/shares`.
+- The page editor previews the shared link's pages, and their heading,
+  message, button and expired-link texts are `pages.texts` (`share_*`),
+  in every language tempeh speaks.
+- A *docs* link in the dashboard's header, to `dashboard.docs_url`
+  (`TEMPEH_DASHBOARD_DOCS_URL`): tempeh's README by default, the
+  documentation you host once `setup.sh` sets it up.
 - Bot management: the dashboard's *bots* page, `/v1/bots` and
   `tempeh ctl bots` allow verified bots, allow only them, challenge or block
   a whole category (search engines, AI crawlers, SEO crawlers, tools, ...),
@@ -68,8 +78,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   category, bot, swarm, MCP endpoint). Click the ones to match, pick block,
   challenge, tarpit or allow, and test the rule or add it in shadow.
 - The decisions' columns can be chosen (status, host, category, bot score,
-  cost, JA4, worker; time, score and reason), kept in this browser. Columns
-  without room are left out instead of the table scrolling.
+  cost, JA4, worker; time, score, client, request and reason), kept in this
+  browser. Columns without room are left out instead of the table
+  scrolling. The host column is as wide as the name, up to 22 characters.
 - A decision's trace has two icon buttons: one copies the `tempeh ctl why`
   command, the other the whole trace as that command prints it
   (`GET /v1/events/{id}/trace`).
@@ -102,6 +113,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Built with Go 1.27 (1.27.3 in the image); `go.mod` asks for 1.27.
+- The pages tempeh shows visitors wear tempeh's look by default: its
+  colors, logo and name. `pages.logo: none` and `site_name: ""` take them
+  off.
 - `dashboard.user_header` can come from `.env` (`TEMPEH_DASHBOARD_USER_HEADER`),
   since not every login proxy is Authentik; `setup.sh` writes it there.
   Without a header, or when the proxy sends none, changes are by
@@ -140,6 +155,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The page editor's preview tabs (blocked, error, …) fell back to the
+  challenge after any click elsewhere on the page.
+- The docs' own stylesheet and scripts are no longer cached for a day: a
+  browser that kept last version's `extra.css` showed an empty box instead
+  of the enlarged diagram. They are revalidated (304) on every load; only
+  Material's files with a hash in their names are kept.
+- tempeh never listens with Multipath TCP: Go 1.24 and later do by default
+  where the kernel has it, and CVE-2026-98432 (a Linux TCP use-after-free,
+  remote root) was shown through an MPTCP listener. The edge, the admin API
+  and the dashboard turn MPTCP off; `godebug multipathtcp=0` in `go.mod`
+  keeps it off for any other socket. The kernel still needs its fix.
 - Security (from an audit of this release):
   - A spelling of an MCP path that only some routers take for it
     (`/admin/..;/.well-known/oauth-protected-resource`) no longer skips

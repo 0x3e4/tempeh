@@ -9,7 +9,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
 ![Version](https://img.shields.io/badge/version-0.9.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Go](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)
+![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
 ![Sigma](https://img.shields.io/badge/detections-Sigma-4B32C3)
 ![JA4](https://img.shields.io/badge/fingerprint-JA4-2E7D32)
@@ -1949,6 +1949,9 @@ pages:
   file and embedded in the page, so the pages still load nothing from
   elsewhere and keep their strict CSP. An SVG logo is shown as an image:
   scripts in it don't run.
+- **tempeh's look by default:** its amber on warm dark (and the same warmth
+  in light), its logo and its name. `logo: none` and `site_name: ""` take
+  them off; your own logo and name replace them.
 - **In the visitor's language.** With `translate`, on by default, the pages
   follow the browser's `Accept-Language`. tempeh brings texts in English,
   German, Spanish, French, Italian, Japanese, Dutch, Polish, Portuguese,
@@ -2028,6 +2031,18 @@ On the dashboard, the share button beside a trace's copy buttons does the
 same (with `dashboard.actions`), and *Settings* → *Shared links* lists the
 links and withdraws them.
 
+**Several decisions in one link.** Filter the decisions (a client, a
+network, a country, a path, a host, a search), and the share button beside
+the search shares what the list shows: the newest 50 at most, as one
+report. It says once what they have in common (the client, the rules with
+how often each applied, what to do), and gives each request a line with
+its time, path, result and reference.
+
+```sh
+tempeh ctl share -ip 203.0.113.7 -action block -note "Everything we refused of yours today."
+tempeh ctl share -asn 64500 -path /login -limit 20
+```
+
 - **The link** goes to the site the request went to, at
   `/.tempeh/share/<token>`, which every setup already sends to tempeh. It is
   answered before anything about the request is judged: the person it is
@@ -2058,7 +2073,10 @@ links and withdraws them.
   clients and swarms, workers and upstreams.
 - **A note** of up to 2000 characters goes at the top of the report.
 - **The page** wears the host's look from `pages` (colors, font, logo, site
-  name); its texts are English. It has no script, a strict
+  name). Its heading, message and button before the report is opened, and
+  the page for a link that no longer works, are texts in `pages`
+  (`share_*`), in the visitor's language, and the page editor previews
+  them; the report itself is English. It has no script, a strict
   Content-Security-Policy, `no-store` and `noindex`.
 - **On record.** Making and withdrawing a link are in the audit stream like
   every admin change; every view is too, with the client that opened it.
@@ -2683,7 +2701,8 @@ challenges everyone (filled), and opens the bypass menu. What it shows:
   user agent, JA4, category, bot, swarm, MCP endpoint), pick block,
   challenge, tarpit or allow, then test it or add it in shadow. The columns
   menu at the right of the search switches status, host, category, bot
-  score, cost, JA4 and worker on (and time, score and reason off); columns
+  score, cost, JA4 and worker on (and time, score, client, request and
+  reason off: without the request, the action picks the row); columns
   without room at the window's width are left out, the menu says which;
 - top clients, paths, rules, countries and JA4 fingerprints, and clients by
   category;
@@ -2833,6 +2852,11 @@ to keep `tempeh.yaml` the same for everyone; `./setup.sh` asks for it. Without
 one, or when the proxy sends none, changes are by `default_user`. The header
 names, it does not authenticate: the proxy decides who gets in, and must
 replace whatever a client sent in that header.
+
+The *docs* link in the dashboard's header opens `dashboard.docs_url` in a
+new tab: tempeh's README unless you host the documentation yourself
+(`TEMPEH_DASHBOARD_DOCS_URL`, or what `./setup.sh` writes when it hosts
+it); `docs_url: ""` takes the link off.
 
 The page then offers a bypass, bans and unbans, of a client or a swarm,
 unblocking from the kernel list, a mode per rule, adding rules, reloading them
@@ -3046,6 +3070,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/events/{id}/trace` | read | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
 | `POST /v1/events/{id}/share` | admin | a link that shows the decision to someone without the dashboard ([Sharing a decision](#sharing-a-decision)). Takes `{"ttl": "24h", "views": 1, "detail": "summary", "note": "..."}`, every field optional (`views: 0`: until it expires); answers 201 with the `url`, shown only then |
+| `POST /v1/shares` | admin | one link to several decisions: `{"filter": {"ip": "203.0.113.7", "action": "block"}, "limit": 50}` and the settings of `/v1/events/{id}/share`. The filter takes `ip`, `asn`, `country`, `host`, `path`, `rule`, `q` (one of them at least) and `action` |
 | `GET /v1/shares`, `DELETE /v1/shares/{id}` | read / admin | the shared links that still work, without their tokens; withdraw one |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
@@ -3071,7 +3096,7 @@ tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
                  reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-q text]
                  why <request-id> | client <ip> | swarms [-host] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
-                 share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
+                 share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q … [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
                  bots [<category> allow|verified|challenge|block|rules | known]
@@ -3143,6 +3168,7 @@ Environment variables override the file where secrets or per-deployment values b
 | `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
 | `TEMPEH_APPRISE_URL`, `TEMPEH_APPRISE_URLS` | apprise-api address and stateless Apprise URLs |
 | `TEMPEH_DASHBOARD_USER_HEADER`, `TEMPEH_DASHBOARD_DEFAULT_USER` | `dashboard.user_header` (the header your login proxy names the user in) and `dashboard.default_user` |
+| `TEMPEH_DASHBOARD_DOCS_URL` | `dashboard.docs_url`: where the dashboard's *docs* link goes (your own docs; tempeh's README by default) |
 | `TEMPEH_ADMIN_URL`, `TEMPEH_ADMIN_TOKEN_FILE` | where `tempeh ctl` finds the admin API (default `http://127.0.0.1:9000`) and its token |
 
 ---
@@ -3156,6 +3182,12 @@ Environment variables override the file where secrets or per-deployment values b
   compute JA4 (e.g. the nginx/HAProxy JA4 modules), set `ja4_header`.
 - **Never expose the admin API.** Bind it to localhost or an internal
   network. It is authenticated with a token, but it can ban and unban.
+- **Plain TCP, never Multipath TCP.** Go listens with MPTCP by default where
+  the kernel has it; tempeh's listeners (edge, admin API, dashboard) turn it
+  off, and the module's `godebug multipathtcp=0` keeps it off for any other
+  socket. CVE-2026-98432, a Linux TCP bug that gives remote root, was shown
+  through an MPTCP listener. The bug itself is in the kernel's IPv4 TCP
+  code: keep the host's kernel current, whatever listens on it.
 - **Start in shadow mode** for anything you're not sure about, then compare
   `tempeh ctl events -action shadow` and `tempeh simulate` against real
   traffic.
@@ -3278,7 +3310,10 @@ The documentation is this README, made into a site with
 `scripts/docs.awk` turns every section into a page, `mkdocs.yml` puts the
 pages in order. The site loads nothing from elsewhere: the font, the search
 and the diagram renderer (mermaid, pinned by its checksum) come with it, and
-its nginx sends a Content-Security-Policy that allows nothing else.
+its nginx sends a Content-Security-Policy that allows nothing else. Browsers
+keep Material's files, whose names carry a hash; everything else they ask
+for again on each load (a `304` while it has not changed), so a new version
+never meets the last one's stylesheet.
 Diagrams are ```mermaid blocks in this README (GitHub draws them too);
 `docs/assets/diagrams.js` draws them on the site in its colours and opens
 them and the screenshots larger on a click.
@@ -3325,7 +3360,7 @@ is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
 
 | Component | Technology |
 | --- | --- |
-| Language | Go 1.24, standard library HTTP server and `httputil.ReverseProxy` |
+| Language | Go 1.27, standard library HTTP server and `httputil.ReverseProxy` |
 | Policies | [cel-go](https://github.com/google/cel-go) with the strings, network, sets and lists extensions |
 | Detections | [Sigma](https://sigmahq.io) compiled by tempeh's own engine; [SigmaHQ](https://github.com/SigmaHQ/sigma) web rules |
 | Fingerprinting | [JA4](https://github.com/FoxIO-LLC/ja4) from the raw ClientHello; forward-confirmed reverse DNS |

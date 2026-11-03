@@ -8,15 +8,26 @@ import (
 	"crypto/tls"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 )
 
-// listenTCP opens a TCP listener that keeps each client's SYN where the
-// kernel can (listenControl).
-func listenTCP(addr string) (net.Listener, error) {
-	lc := net.ListenConfig{Control: listenControl}
+// ListenTCP opens a plain TCP listener, never a Multipath TCP one. Go
+// listens with MPTCP by default since 1.24 where the kernel has it, and
+// CVE-2026-98432 showed what a kernel bug reachable through an MPTCP
+// listener can do. tempeh has no use for MPTCP: it usually sits behind a
+// load balancer, and its TCP fingerprint reads TCP's own socket options.
+func ListenTCP(addr string) (net.Listener, error) { return listen(addr, nil) }
+
+// listenTCP is ListenTCP that keeps each client's SYN where the kernel can
+// (listenControl), for the edge.
+func listenTCP(addr string) (net.Listener, error) { return listen(addr, listenControl) }
+
+func listen(addr string, control func(network, address string, c syscall.RawConn) error) (net.Listener, error) {
+	lc := net.ListenConfig{Control: control}
+	lc.SetMultipathTCP(false)
 	return lc.Listen(context.Background(), "tcp", addr)
 }
 

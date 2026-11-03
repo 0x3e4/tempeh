@@ -14,7 +14,9 @@ import (
 // the dashboard. It is kept under the hash of its token: the token itself
 // is only ever in the link.
 type ShareEntry struct {
-	Event      string      `json:"event"` // the request id
+	Event      string      `json:"event"`           // the request id; empty for several
+	Count      int         `json:"count,omitempty"` // the decisions of a link to several
+	Scope      string      `json:"scope,omitempty"` // how they were picked
 	Host       string      `json:"host"`
 	Detail     string      `json:"detail"`
 	Views      int         `json:"views"` // how often it may be opened; 0: until it expires
@@ -44,6 +46,8 @@ func (e ShareEntry) open(now time.Time) bool {
 type ShareInfo struct {
 	ID         string    `json:"id"`
 	Event      string    `json:"event"`
+	Count      int       `json:"count,omitempty"`
+	Scope      string    `json:"scope,omitempty"`
 	Host       string    `json:"host"`
 	Detail     string    `json:"detail"`
 	Views      int       `json:"views"`
@@ -164,7 +168,7 @@ func (s *Shares) List() []ShareInfo {
 		if !now.Before(e.Expires) {
 			continue
 		}
-		out = append(out, ShareInfo{ID: hash[:ShareIDLen], Event: e.Event, Host: e.Host, Detail: e.Detail,
+		out = append(out, ShareInfo{ID: hash[:ShareIDLen], Event: e.Event, Count: e.Count, Scope: e.Scope, Host: e.Host, Detail: e.Detail,
 			Views: e.Views, Viewed: e.Viewed, LastViewed: e.LastViewed, By: e.By, Created: e.Created, Expires: e.Expires})
 	}
 	slices.SortFunc(out, func(a, b ShareInfo) int { return b.Created.Compare(a.Created) })

@@ -1,6 +1,11 @@
 module github.com/0x3e4/tempeh
 
-go 1.24.0
+go 1.27.0
+
+// No Multipath TCP by default, for any socket: CVE-2026-98432 was reached
+// through an MPTCP listener. edge.ListenTCP turns it off for tempeh's own
+// listeners as well.
+godebug multipathtcp=0
 
 require (
 	cel.dev/cel-go v0.32.0

@@ -507,7 +507,7 @@ func cmdRun(args []string) error {
 	}
 
 	if cfg.Admin.Listen != "" {
-		ln, err := net.Listen("tcp", cfg.Admin.Listen)
+		ln, err := edge.ListenTCP(cfg.Admin.Listen)
 		if err != nil {
 			return err
 		}
@@ -525,7 +525,7 @@ func cmdRun(args []string) error {
 		defer adminSrv.Close()
 	}
 	if cfg.Dashboard.Listen != "" {
-		ln, err := net.Listen("tcp", cfg.Dashboard.Listen)
+		ln, err := edge.ListenTCP(cfg.Dashboard.Listen)
 		if err != nil {
 			return err
 		}

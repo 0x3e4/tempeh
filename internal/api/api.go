@@ -139,6 +139,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events/{id}/trace", read(a.eventTrace))
 	mux.HandleFunc("POST /v1/events/{id}/share", write(a.createShare))
 	mux.HandleFunc("GET /v1/shares", read(a.listShares))
+	mux.HandleFunc("POST /v1/shares", write(a.createShares))
 	mux.HandleFunc("DELETE /v1/shares/{id}", write(a.removeShare))
 	mux.HandleFunc("GET /v1/clients/{ip}", read(a.client))
 	mux.HandleFunc("POST /v1/clients/{ip}/forgive", write(a.forgiveClient))

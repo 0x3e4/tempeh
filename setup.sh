@@ -422,6 +422,12 @@ if [ "$geoip" = y ]; then
   replace $cfg '  # asn_database: /data/dbip-asn-lite.mmdb' '  asn_database: /data/dbip-asn-lite.mmdb'
 fi
 [ "$cloudflare" = n ] || replace $cfg '  header: ""' '  header: CF-IPCountry'
+# The dashboard's docs link goes to the documentation hosted here.
+if [ "$docs" = y ]; then
+  docs_url="http://127.0.0.1:8000/"
+  [ -z "$docs_host" ] || docs_url="https://$docs_host/"
+  replace $cfg '  docs_url: "https://github.com/0x3e4/tempeh#readme"' "  docs_url: \"$docs_url\"  # the header's docs link (TEMPEH_DASHBOARD_DOCS_URL); \"\" hides it"
+fi
 if [ -n "$docs_host" ]; then
   {
     say ""

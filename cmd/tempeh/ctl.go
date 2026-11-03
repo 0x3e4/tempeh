@@ -92,6 +92,9 @@ Commands:
                                   a link that shows the decision to someone
                                   without the dashboard; -views 0 lets it be
                                   opened until it expires
+  share -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text [-action block] [-limit 50] [...]
+                                  one link to several decisions, the newest
+                                  that match, as one report
   shares                          the shared links that still work
   shares rm <id>                  withdraw a link
   client <ip>                     behaviour counters of a client
@@ -562,19 +565,44 @@ func (c *ctl) routes(args []string) error {
 }
 
 func (c *ctl) share(args []string) error {
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return fmt.Errorf("usage: tempeh ctl share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
+	usage := fmt.Errorf("usage: tempeh ctl share <request-id> | -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text [-action block] [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
+	if len(args) == 0 {
+		return usage
 	}
 	fs := flag.NewFlagSet("share", flag.ExitOnError)
 	ttl := fs.String("ttl", "24h", "how long the link works, at most share.max_ttl")
 	views := fs.Int("views", 1, "how often it can be opened; 0: any number until it expires")
 	detail := fs.String("detail", "summary", "summary, or technical for someone debugging their client")
 	note := fs.String("note", "", "shown at the top of the report")
-	fs.Parse(args[1:])
+	filter := map[string]*string{}
+	for _, k := range []string{"ip", "asn", "country", "host", "path", "rule", "q", "action"} {
+		filter[k] = fs.String(k, "", "the decisions to share, as tempeh ctl events picks them")
+	}
+	limit := fs.Int("limit", 50, "the newest this many, at most 50")
+	id := ""
+	if !strings.HasPrefix(args[0], "-") {
+		id, args = args[0], args[1:]
+	}
+	fs.Parse(args)
+	opts := api.ShareRequest{TTL: *ttl, Views: views, Detail: *detail, Note: *note}
 	var link api.ShareLink
-	req := api.ShareRequest{TTL: *ttl, Views: views, Detail: *detail, Note: *note}
-	if err := c.do("POST", "/v1/events/"+url.PathEscape(args[0])+"/share", req, &link); err != nil {
-		return err
+	if id != "" {
+		if err := c.do("POST", "/v1/events/"+url.PathEscape(id)+"/share", opts, &link); err != nil {
+			return err
+		}
+	} else {
+		req := api.ShareManyRequest{ShareRequest: opts, Filter: map[string]string{}, Limit: *limit}
+		for k, v := range filter {
+			if *v != "" {
+				req.Filter[k] = *v
+			}
+		}
+		if len(req.Filter) == 0 {
+			return usage
+		}
+		if err := c.do("POST", "/v1/shares", req, &link); err != nil {
+			return err
+		}
 	}
 	if !c.json {
 		printShareLink(os.Stdout, &link)
@@ -584,7 +612,11 @@ func (c *ctl) share(args []string) error {
 
 func printShareLink(w io.Writer, l *api.ShareLink) {
 	fmt.Fprintln(w, clean(l.URL))
-	fmt.Fprintf(w, "%s detail, %s, until %s (id %s)\n", l.Detail, views(l.Views), l.Expires.Local().Format(time.DateTime), l.ID)
+	what := ""
+	if l.Count > 0 {
+		what = fmt.Sprintf("%d decisions (%s), ", l.Count, clean(l.Scope))
+	}
+	fmt.Fprintf(w, "%s%s detail, %s, until %s (id %s)\n", what, l.Detail, views(l.Views), l.Expires.Local().Format(time.DateTime), l.ID)
 	fmt.Fprintln(w, "The link is shown only now: tempeh keeps no more than its hash.")
 }
 
@@ -621,7 +653,11 @@ func printShares(w io.Writer, list []state.ShareInfo) {
 		if s.Views == 0 {
 			seen = fmt.Sprintf("%d", s.Viewed)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, clean(s.Event), clean(s.Host), s.Detail, seen,
+		req := clean(s.Event)
+		if req == "" {
+			req = fmt.Sprintf("%d decisions", s.Count)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, req, clean(s.Host), s.Detail, seen,
 			s.Expires.Local().Format(time.DateTime), clean(s.By))
 	}
 	tw.Flush()

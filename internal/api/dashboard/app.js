@@ -764,11 +764,12 @@
       }, "clear"))));
   }
 
-  // The decisions' columns: action, client and request always show, the
-  // others can be switched on and off; the choice stays in this browser.
+  // The decisions' columns: action always shows (without the request it
+  // is the button that picks a row), the others can be switched on and
+  // off; the choice stays in this browser.
   const COLS_KEY = "tempeh-ledger-cols";
   const LEDGER_COLS = [
-    ["time", "time", true], ["score", "score", true], ["reason", "reason", true],
+    ["time", "time", true], ["score", "score", true], ["client", "client", true], ["request", "request", true], ["reason", "reason", true],
     ["status", "status", false], ["host", "host", false], ["category", "category", false],
     ["bot_score", "bot score", false], ["cost", "cost", false], ["ja4", "JA4", false], ["worker", "worker", false],
   ];
@@ -815,6 +816,7 @@
 
   function renderLedger() {
     const list = state.events;
+    renderGroupShare();
     if (!list.length) {
       if (state.before) {
         empty($("ledger"), "This page is no longer in memory.", "Newer decisions pushed it out of the ring buffer.",
@@ -835,13 +837,15 @@
       const c = r.client || {}, on = ledgerCols;
       return el("tr", { key: r.id, "aria-current": r.id === state.event ? "true" : null, onclick: select },
         on.time ? el("td", { "data-col": "time", class: "nowrap num opt" }, clock(r.time)) : null,
-        el("td", { class: "act-" + d.action }, d.action, d.shadow_action !== d.action ? el("span", { class: "meta" }, " / " + d.shadow_action) : null),
+        el("td", { class: "act-" + d.action }, on.request ? d.action : el("button", { type: "button", class: "link",
+          title: clean(r.method + " " + r.host + uri(r)), onclick: (ev) => { ev.stopPropagation(); select(); } }, d.action),
+        d.shadow_action !== d.action ? el("span", { class: "meta" }, " / " + d.shadow_action) : null),
         on.score ? el("td", { "data-col": "score", class: "num opt" }, String(d.score)) : null,
         on.status ? el("td", { "data-col": "status", class: "num nowrap", title: r.status ? statusName(r.status) : "no response" }, r.status ? String(r.status) : "–") : null,
-        el("td", {}, el("span", { class: "client" }, flag(c.country),
-          el("span", { class: "clip clip--client", title: clean(r.client_ip) }, clean(r.client_ip)))),
-        el("td", { class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
-          onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + uri(r) + (state.host || on.host ? "" : "  " + r.host)))),
+        on.client ? el("td", { "data-col": "client" }, el("span", { class: "client" }, flag(c.country),
+          el("span", { class: "clip clip--client", title: clean(r.client_ip) }, clean(r.client_ip)))) : null,
+        on.request ? el("td", { "data-col": "request", class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
+          onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + uri(r) + (state.host || on.host ? "" : "  " + r.host)))) : null,
         on.host ? el("td", { "data-col": "host", class: "opt host-cell" }, el("span", { class: "clip", title: clean(r.host) }, clean(r.host))) : null,
         on.category ? el("td", { "data-col": "category", class: "opt nowrap meta" }, clean(c.category || "")) : null,
         on.bot_score ? el("td", { "data-col": "bot_score", class: "num opt" }, c.bot_score != null ? String(c.bot_score) : "") : null,
@@ -858,7 +862,8 @@
           on.time ? el("th", { "data-col": "time", scope: "col", class: "opt" }, "time") : null, el("th", { scope: "col" }, "action"),
           on.score ? el("th", { "data-col": "score", scope: "col", class: "num opt" }, "score") : null,
           on.status ? el("th", { "data-col": "status", scope: "col", class: "num" }, "status") : null,
-          el("th", { scope: "col" }, "client"), el("th", { scope: "col" }, "request"),
+          on.client ? el("th", { "data-col": "client", scope: "col" }, "client") : null,
+          on.request ? el("th", { "data-col": "request", scope: "col" }, "request") : null,
           on.host ? el("th", { "data-col": "host", scope: "col", class: "opt" }, "host") : null,
           on.category ? el("th", { "data-col": "category", scope: "col", class: "opt" }, "category") : null,
           on.bot_score ? el("th", { "data-col": "bot_score", scope: "col", class: "num opt", title: "How likely the client is automated, 0 to 100" }, "bot") : null,
@@ -1213,21 +1218,24 @@
   const sharing = { id: "", detail: "summary", ttl: "24h", views: "1", note: "", url: "" };
   const SHARE_TTLS = [["1h", "1 hour"], ["24h", "1 day"], ["72h", "3 days"], ["168h", "7 days"]];
   const SHARE_VIEWS = [["1", "once"], ["3", "3 times"], ["0", "until it expires"]];
+  const SHARE_ABOUT = "The summary says what happened and why, with the address masked; technical adds the full address, the user-agent, the JA4, the score and the signals. Headers, cookies and query values are never in it.";
 
-  function sharePanel(e) {
-    if (sharing.id !== e.request.id) return null;
+  // The form for a link: key says what it is for (a request id, or the
+  // decisions the list shows), create makes it with the form's settings.
+  function shareForm(key, label, intro, create) {
+    if (sharing.id !== key) return null;
     if (sharing.url) {
       return el("div", { class: "quick", role: "group", "aria-label": "The shared link" },
         el("p", { class: "meta" }, "Send this link. It is shown only now: tempeh keeps no more than its hash. Withdraw it under Settings, Shared links."),
         el("div", { class: "share__link" }, el("code", { class: "share__url" }, sharing.url),
           copyIcon("Copy the link", "copy", sharing.url, "Copied the link.")));
     }
-    const pick = (id, label, opts, key) => el("span", { class: "field" },
-      el("label", { for: id, class: "field__label" }, label),
-      el("select", { id, class: "select", onchange: (ev) => { sharing[key] = ev.target.value; } },
-        opts.map(([v, text]) => el("option", { value: v, selected: v === sharing[key] }, text))));
-    return el("div", { class: "quick", role: "group", "aria-label": "Share this decision" },
-      el("p", { class: "meta" }, "A link for someone without the dashboard. The summary says what happened and why, with the address masked; technical adds the full address, the user-agent, the JA4, the score and the signals. Headers, cookies and query values are never in it."),
+    const pick = (id, name, opts, k) => el("span", { class: "field" },
+      el("label", { for: id, class: "field__label" }, name),
+      el("select", { id, class: "select", onchange: (ev) => { sharing[k] = ev.target.value; } },
+        opts.map(([v, text]) => el("option", { value: v, selected: v === sharing[k] }, text))));
+    return el("div", { class: "quick", role: "group", "aria-label": label },
+      el("p", { class: "meta" }, intro + " " + SHARE_ABOUT),
       el("div", { class: "field-row" },
         pick("share-detail", "detail", [["summary", "summary"], ["technical", "technical"]], "detail"),
         pick("share-ttl", "works for", SHARE_TTLS, "ttl"),
@@ -1235,24 +1243,61 @@
       el("label", { for: "share-note", class: "field__label" }, "note at the top (optional)"),
       el("textarea", { id: "share-note", class: "textarea textarea--prose", rows: "3", maxlength: "2000", placeholder: "What you want them to know, or do",
         oninput: (ev) => { sharing.note = ev.target.value; } }, sharing.note),
-      el("div", { class: "field-row" }, el("button", { type: "button", class: "btn", onclick: () => shareCreate(e) }, "create link")));
+      el("div", { class: "field-row" }, el("button", { type: "button", class: "btn", onclick: () => shareCreate(create) }, "create link")));
   }
+
+  const sharePanel = (e) => shareForm(e.request.id, "Share this decision", "A link for someone without the dashboard.",
+    (body) => write("POST", "api/events/" + encodeURIComponent(e.request.id) + "/share", body));
 
   function shareToggle(e) {
     if (sharing.id === e.request.id) sharing.id = "";
     else Object.assign(sharing, { id: e.request.id, url: "", note: "" });
     renderWhy();
+    renderGroupShare();
   }
 
-  async function shareCreate(e) {
-    const body = JSON.stringify({ detail: sharing.detail, ttl: sharing.ttl, views: +sharing.views, note: sharing.note });
+  async function shareCreate(create) {
+    const body = { detail: sharing.detail, ttl: sharing.ttl, views: +sharing.views, note: sharing.note };
     let link = null;
-    const ok = await doing(async () => { link = await write("POST", "api/events/" + encodeURIComponent(e.request.id) + "/share", body); },
-      () => "Link made: " + (link.views === 1 ? "it opens once" : link.views ? "it opens " + link.views + " times" : "it opens") + " until " + stamp(link.expires) + ".");
+    const ok = await doing(async () => { link = await create(body); },
+      () => "Link made" + (link.count ? " for " + link.count + " decisions" : "") + ": " +
+        (link.views === 1 ? "it opens once" : link.views ? "it opens " + link.views + " times" : "it opens") + " until " + stamp(link.expires) + ".");
     if (ok && link) {
       sharing.url = link.url;
       renderWhy();
+      renderGroupShare();
     }
+  }
+
+  // The decisions the list shows, as one report: picked by the filter, as
+  // the list is; the newest 50 at most.
+  function groupFilter() {
+    const f = {};
+    for (const k of ["ip", "rule", "country", "asn", "path", "q", "host"]) if (state[k]) f[k] = state[k];
+    if (state.action !== "all") f.action = state.action;
+    return f;
+  }
+  const groupKey = () => "group:" + JSON.stringify(groupFilter());
+
+  function renderGroupShare() {
+    const can = allowed.enabled && allowed.share && (filtered() || state.host) && state.events.length > 0;
+    $("ledger-share").hidden = !can;
+    if (!can && sharing.id.startsWith("group:")) sharing.id = "";
+    $("ledger-share").setAttribute("aria-pressed", String(sharing.id === groupKey()));
+    const n = Math.min(state.total || state.events.length, 50);
+    const panel = can ? shareForm(groupKey(), "Share these decisions",
+      "One link to the newest " + (n === 1 ? "decision" : n + " decisions") + " the list shows, as one report: what they have in common once, each request on a line.",
+      (body) => write("POST", "api/shares", JSON.stringify({ ...body, filter: groupFilter() }))) : null;
+    $("share-group").hidden = !panel;
+    if (panel) full($("share-group"), panel);
+    else $("share-group").replaceChildren();
+  }
+
+  function groupShareToggle() {
+    if (sharing.id === groupKey()) sharing.id = "";
+    else Object.assign(sharing, { id: groupKey(), url: "", note: "" });
+    renderGroupShare();
+    renderWhy();
   }
 
   // The links that still work, under Settings: withdraw one, and it stops
@@ -1260,22 +1305,24 @@
   function renderShares(list) {
     $("shares-meta").textContent = list.length ? list.length + (list.length === 1 ? " link" : " links") : "";
     if (!list.length) {
-      empty($("shares"), "No shared links.", "Share a decision from its trace: the share button beside the copy buttons.");
+      empty($("shares"), "No shared links.", "Share a decision from its trace (the share button beside the copy buttons), or the decisions a filter shows (the share button beside the search).");
       return;
     }
     const opened = (s) => s.views ? s.viewed + " of " + s.views : String(s.viewed);
     full($("shares"), el("div", { class: "table-wrap" }, el("table", {},
       el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "request"), el("th", { scope: "col" }, "site"), el("th", { scope: "col", class: "opt" }, "detail"),
-        el("th", { scope: "col", class: "num" }, "opened"), el("th", { scope: "col", class: "opt" }, "until"), el("th", { scope: "col", class: "opt" }, "by"),
+        el("th", { scope: "col" }, "request"), el("th", { scope: "col", class: "opt--narrow" }, "site"), el("th", { scope: "col", class: "opt--mid" }, "detail"),
+        el("th", { scope: "col", class: "num" }, "opened"), el("th", { scope: "col", class: "opt" }, "until"), el("th", { scope: "col", class: "opt--mid" }, "by"),
         el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
       el("tbody", {}, list.map((s) => el("tr", { key: s.id },
-        el("td", {}, el("button", { type: "button", class: "link mono", title: "Show the decision", onclick: () => { setPage("overview", false); filterBy("q", s.event); } }, clean(s.event))),
-        el("td", {}, hostCell(s.host)),
-        el("td", { class: "meta opt" }, clean(s.detail)),
+        el("td", { class: "fill-wide" }, s.event
+          ? el("button", { type: "button", class: "link mono clip", title: "Show the decision", onclick: () => { setPage("overview", false); filterBy("q", s.event); } }, clean(s.event))
+          : el("span", { class: "clip", title: clean(s.scope || "") }, s.count + " decisions" + (s.scope ? ", " + clean(s.scope) : ""))),
+        el("td", { class: "opt--narrow" }, hostCell(s.host)),
+        el("td", { class: "meta opt--mid" }, clean(s.detail)),
         el("td", { class: "num" }, opened(s)),
         el("td", { class: "meta opt nowrap" }, stamp(s.expires)),
-        el("td", { class: "meta opt" }, clean(s.by || "")),
+        el("td", { class: "meta opt--mid" }, clean(s.by || "")),
         el("td", { class: "nowrap" }, sureButton("withdraw", () => doing(removal("share:" + s.id, "api/shares/" + encodeURIComponent(s.id)),
           "Link to " + clean(s.event) + " withdrawn: it no longer opens."), "share:" + s.id))))))));
   }
@@ -2568,6 +2615,11 @@
     ["error_title", "other 4xx errors: heading", 1, 200],
     ["error_message", "other 4xx errors: message", 3, 2000],
     ["home", "4xx errors: link to the start page", 1, 100],
+    ["share_title", "shared link: heading", 1, 200],
+    ["share_message", "shared link: message", 3, 2000],
+    ["share_button", "shared link: the button that opens the report", 1, 50],
+    ["share_gone_title", "shared link no longer valid: heading", 1, 200],
+    ["share_gone_message", "shared link no longer valid: message", 3, 2000],
   ];
   const MAX_LINKS = 8;
   const pages = { host: "", rep: null, draft: null, page: "challenge", status: "404", scheme: "light", lang: "", timer: 0 };
@@ -2672,8 +2724,9 @@
         pageField("font", font)),
       pageField("translate", translate),
       el("p", { class: "meta" }, "Texts left as they are come in tempeh's translations; texts you change stay as written. Your own translations: pages.translations in tempeh.yaml."),
-      el("p", { class: "meta" }, r.logo ? ["Logo: ", el("code", {}, clean(r.logo)), ". Logos are files: set pages.logo in tempeh.yaml."]
-        : "No logo. Logos are files: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB)."),
+      el("p", { class: "meta" }, r.logo === "none" ? "No logo (pages.logo: none). Logos are files: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB)."
+        : r.logo ? ["Logo: ", el("code", {}, clean(r.logo)), ". Logos are files: set pages.logo in tempeh.yaml; none shows no logo."]
+        : "tempeh's logo. Your own is a file: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB); none shows no logo."),
       colors,
       ...PAGE_TEXTS.map(([k, label, rows, max]) => pageField(label, text("pf-" + k, () => d.texts[k], (v) => { d.texts[k] = v; }, max, rows))),
       el("div", { class: "field" }, el("span", { class: "field__label" }, "links at the foot (http, https or mailto)"), links));
@@ -2708,10 +2761,12 @@
     $("pages-host").addEventListener("change", (ev) => loadPages(ev.target.value));
     $("pages-lang").addEventListener("change", (ev) => { pages.lang = ev.target.value; previewPages(); });
     $("pages-status").addEventListener("change", (ev) => { pages.status = ev.target.value; previewPages(); });
-    for (const b of document.querySelectorAll("[data-page]")) {
+    // The preview's tabs only: <body> carries a data-page too, the dashboard's.
+    const tabs = document.querySelectorAll(".pages__out [data-page]");
+    for (const b of tabs) {
       b.addEventListener("click", () => {
         pages.page = b.dataset.page;
-        for (const x of document.querySelectorAll("[data-page]")) x.setAttribute("aria-pressed", String(x === b));
+        for (const x of tabs) x.setAttribute("aria-pressed", String(x === b));
         $("pages-status").hidden = pages.page !== "error";
         previewPages();
       });
@@ -2960,6 +3015,7 @@
   });
   const release = () => { if (state.held) showEvents(state.held, true, new Set(state.events.map((e) => e.request.id))); };
   $("ledger-new").addEventListener("click", release);
+  $("ledger-share").addEventListener("click", groupShareToggle);
   $("ledger").addEventListener("pointerleave", release);
   const live = $("live");
   live.hidden = false;
@@ -3034,6 +3090,10 @@
     renderColChooser();
     try {
       Object.assign(allowed, await api("api/actions"));
+      if (["https:", "http:"].some((s) => String(allowed.docs || "").startsWith(s + "//"))) {
+        $("docs-link").href = allowed.docs;
+        $("docs-link").hidden = false;
+      }
     } catch { /* an older server: read only */ }
     $("guard").hidden = !allowed.enabled;
     $("ban-form").hidden = !allowed.enabled;

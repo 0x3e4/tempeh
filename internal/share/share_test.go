@@ -98,3 +98,33 @@ func TestTokens(t *testing.T) {
 		}
 	}
 }
+
+// A report about several decisions says what they share once and each
+// request on a line; the summary masks the addresses there too.
+func TestBuildMany(t *testing.T) {
+	a, b, c := *blockedEvent(), *blockedEvent(), *blockedEvent()
+	b.Request.ID, b.Request.Path, b.Request.Time = "6c1f0a9e2b7d4411", "/wp-login.php", a.Request.Time.Add(time.Minute)
+	c.Request.ID, c.Request.ClientIP, c.Request.Host = "6c1f0a9e2b7d4412", "203.0.113.99", "api.example.com"
+	c.Request.Time = a.Request.Time.Add(2 * time.Minute)
+	rep := BuildMany([]events.Event{c, b, a}, Summary, "Your network", "from network AS64500")
+	if len(rep.Items) != 3 || rep.Scope != "from network AS64500" || rep.Host != "2 sites" || rep.Action != "block" ||
+		!rep.Time.Equal(a.Request.Time) || !rep.Until.Equal(c.Request.Time) {
+		t.Fatalf("%+v", rep)
+	}
+	if rep.Client[0].Value != "2 different" || rep.Items[0].Host != "api.example.com" ||
+		!strings.HasPrefix(rep.Items[0].Request, "203.0.113.x  GET /account?…") {
+		t.Errorf("client %+v, first item %+v", rep.Client, rep.Items[0])
+	}
+	data, _ := json.Marshal(rep)
+	for _, gone := range []string{"203.0.113.57", "203.0.113.99", "s3cr3t", "curl/8.9.1"} {
+		if strings.Contains(string(data), gone) {
+			t.Errorf("the summary holds %q", gone)
+		}
+	}
+	if !strings.Contains(string(data), "HTTP library or command-line tool (3 times)") {
+		t.Errorf("rules: %+v", rep.Rules)
+	}
+	if last := rep.Advice[len(rep.Advice)-1]; last != closing {
+		t.Errorf("advice ends with %q", last)
+	}
+}

@@ -44,6 +44,7 @@ x-tempeh: &tempeh
     TEMPEH_UPSTREAM_TLS_VERIFY: ${TEMPEH_UPSTREAM_TLS_VERIFY:-} # empty: upstream_tls_verify in tempeh.yaml
     TEMPEH_APPRISE_URL: ${TEMPEH_APPRISE_URL:-} # empty: no notifications
     TEMPEH_DASHBOARD_USER_HEADER: ${TEMPEH_DASHBOARD_USER_HEADER:-} # e.g. X-authentik-username; empty: dashboard.user_header
+    TEMPEH_DASHBOARD_DOCS_URL: ${TEMPEH_DASHBOARD_DOCS_URL:-} # the header's docs link, e.g. http://127.0.0.1:8000/ (the docs profile); empty: dashboard.docs_url
     TEMPEH_PROXY_PROTOCOL: "true"             # client addresses come from lb
     TEMPEH_TRUSTED_PROXIES: 192.168.231.10    # lb, and only lb
   volumes:

@@ -37,7 +37,8 @@ type Theme struct {
 	// SiteName is shown above the heading, beside the logo.
 	SiteName string `yaml:"site_name" json:"site_name"`
 	// Logo is an image file (PNG, JPEG, GIF, WebP or SVG, up to 64 KB),
-	// read on load and reload and embedded in the pages.
+	// read on load and reload and embedded in the pages. Empty is tempeh's
+	// own; NoLogo shows none.
 	Logo string `yaml:"logo" json:"-"`
 	// Lang is the language of the texts, for the html lang attribute.
 	Lang string `yaml:"lang" json:"lang"`
@@ -109,6 +110,15 @@ type Texts struct {
 	ErrorTitle         string `yaml:"error_title" json:"error_title"`
 	ErrorMessage       string `yaml:"error_message" json:"error_message"`
 	Home               string `yaml:"home" json:"home"`
+
+	// The page at a shared link (README "Sharing a decision"): before it
+	// is opened, and once it no longer works. The report itself is
+	// English.
+	ShareTitle       string `yaml:"share_title" json:"share_title"`
+	ShareMessage     string `yaml:"share_message" json:"share_message"`
+	ShareButton      string `yaml:"share_button" json:"share_button"`
+	ShareGoneTitle   string `yaml:"share_gone_title" json:"share_gone_title"`
+	ShareGoneMessage string `yaml:"share_gone_message" json:"share_gone_message"`
 }
 
 // errorText is the heading and message of the error page for status, and
@@ -140,13 +150,17 @@ type Link struct {
 // Defaults is the theme tempeh ships with.
 func Defaults() Theme {
 	return Theme{
+		SiteName:  "Tempeh",
 		Lang:      "en",
 		Font:      "sans",
 		Translate: true,
-		Light: Colors{Background: "#f6f5f1", Text: "#1d1d1b", Muted: "#5c5b56", Line: "#d9d7cf",
-			Accent: "#2f6f3e", Error: "#a8261d"},
-		Dark: Colors{Background: "#111311", Text: "#e7e9e4", Muted: "#a0a49c", Line: "#2c302b",
-			Accent: "#7cc48a", Error: "#f08a80"},
+		// tempeh's colors, as the dashboard's: amber on warm dark, and the
+		// same warmth in light. Every text color has a contrast of 5:1 or
+		// more on its background.
+		Light: Colors{Background: "#f9f6f2", Text: "#181611", Muted: "#5c574f", Line: "#dbd7cf",
+			Accent: "#925a1a", Error: "#af2c1f"},
+		Dark: Colors{Background: "#0c0b08", Text: "#ebe7df", Muted: "#9d988c", Line: "#2b2823",
+			Accent: "#c99a5b", Error: "#ef806f"},
 		Texts: Texts{
 			Title:          "Checking your browser",
 			Message:        "This site makes sure a browser is visiting. It takes a moment, then the page loads by itself.",
@@ -169,6 +183,12 @@ func Defaults() Theme {
 			ErrorTitle:         "Request not possible",
 			ErrorMessage:       "The site couldn't handle this request. Go back and try again, or start again from the start page.",
 			Home:               "Go to the start page",
+
+			ShareTitle:       "A report was shared with you",
+			ShareMessage:     "It explains what this site did with requests and why. Open it when you are ready to read it: the link may work only once.",
+			ShareButton:      "Open the report",
+			ShareGoneTitle:   "This link is no longer valid",
+			ShareGoneMessage: "It has expired, was opened as often as it allows, or was withdrawn. Ask whoever sent it for a new one.",
 		},
 	}
 }
@@ -320,7 +340,9 @@ func (x Texts) check(prefix string, required bool) error {
 		{"denied_title", x.DeniedTitle, 200}, {"denied_message", x.DeniedMessage, 2000},
 		{"unavailable_title", x.UnavailableTitle, 200}, {"unavailable_message", x.UnavailableMessage, 2000},
 		{"server_error_title", x.ServerErrorTitle, 200}, {"server_error_message", x.ServerErrorMessage, 2000},
-		{"error_title", x.ErrorTitle, 200}, {"error_message", x.ErrorMessage, 2000}, {"home", x.Home, 100}} {
+		{"error_title", x.ErrorTitle, 200}, {"error_message", x.ErrorMessage, 2000}, {"home", x.Home, 100},
+		{"share_title", x.ShareTitle, 200}, {"share_message", x.ShareMessage, 2000}, {"share_button", x.ShareButton, 50},
+		{"share_gone_title", x.ShareGoneTitle, 200}, {"share_gone_message", x.ShareGoneMessage, 2000}} {
 		if !required && f.v == "" {
 			continue
 		}
@@ -343,11 +365,21 @@ func text(name, v string, max int, required bool) error {
 	return nil
 }
 
+// NoLogo as the logo shows none.
+const NoLogo = "none"
+
+//go:embed tempeh.svg
+var tempehLogo []byte
+
 // readLogo reads the logo file into a data: URI. SVG is shown as an image,
 // so scripts in it never run.
 func (t *Theme) readLogo() error {
 	t.logo = ""
-	if t.Logo == "" {
+	switch t.Logo {
+	case NoLogo:
+		return nil
+	case "":
+		t.logo = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(tempehLogo))
 		return nil
 	}
 	f, err := os.Open(t.Logo)

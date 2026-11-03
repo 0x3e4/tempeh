@@ -82,6 +82,6 @@ func (s *Server) serveShare(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", page.ShareCSP(p.Nonce))
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
-		_ = s.limits.Load().pages.For(r.Host).RenderShare(w, p)
+		_ = s.limits.Load().pages.For(r.Host).In(r.Header.Get("Accept-Language")).RenderShare(w, p)
 	}
 }

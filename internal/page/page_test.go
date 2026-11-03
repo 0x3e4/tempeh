@@ -36,7 +36,7 @@ func TestDefaults(t *testing.T) {
 	}
 	out := render(t, th, Page{Nonce: "n0nce", Reference: "r-1", Challenge: &Challenge{Token: "tok", Difficulty: 8, Path: "/.tempeh/challenge"}})
 	for _, want := range []string{`<html lang="en">`, "<h1>Checking your browser</h1>", `data-token="tok"`, `<script nonce="n0nce">`,
-		"--accent: #2f6f3e;", "@media (prefers-color-scheme: dark)", "<noscript>", "<code>r-1</code>", `data-failed="This browser`} {
+		"--accent: #925a1a;", "@media (prefers-color-scheme: dark)", "<noscript>", "<code>r-1</code>", `data-failed="This browser`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("challenge page lacks %q", want)
 		}
@@ -67,7 +67,7 @@ links:
   - {text: Contact, url: "mailto:help@example.com"}
   - {text: Privacy, url: "https://example.com/privacy"}
 hosts:
-  docs.example.com: {site_name: Docs, logo: ""}
+  docs.example.com: {site_name: Docs, logo: none}
   "*.example.com": {font: mono}
 `)
 	if err != nil {
@@ -156,7 +156,7 @@ func TestPreview(t *testing.T) {
 	th, _ := load(t, "")
 	out := render(t, th, Page{Nonce: "n", Reference: "preview", Challenge: &Challenge{}, Preview: true, Scheme: "dark"})
 	if strings.Contains(out, "<script") || strings.Contains(out, "@media (prefers-color-scheme") ||
-		!strings.Contains(out, "color-scheme: dark; --bg: #111311;") || !strings.Contains(out, `<html lang="en" class="js">`) {
+		!strings.Contains(out, "color-scheme: dark; --bg: #0c0b08;") || !strings.Contains(out, `<html lang="en" class="js">`) {
 		t.Errorf("dark preview:\n%s", out)
 	}
 	if csp := CSP("n", false, true); !strings.Contains(csp, "frame-ancestors 'self'") || strings.Contains(csp, "script-src") {
@@ -269,7 +269,7 @@ func TestErrorPages(t *testing.T) {
 		t.Error("Replaces does not follow errors and its host override")
 	}
 	out := render(t, th.In("de"), Page{Nonce: "n0nce", Reference: "r-1", Error: 503})
-	if !strings.Contains(out, "<h1>Seite nicht erreichbar</h1>") || !strings.Contains(out, "<title>Seite nicht erreichbar</title>") {
+	if !strings.Contains(out, "<h1>Seite nicht erreichbar</h1>") || !strings.Contains(out, "<title>Seite nicht erreichbar · Tempeh</title>") {
 		t.Errorf("German 503:\n%s", out)
 	}
 

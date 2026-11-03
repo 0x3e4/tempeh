@@ -114,6 +114,10 @@ type Config struct {
 		// DefaultUser names whoever acts when no header is named or the
 		// proxy sent none (TEMPEH_DASHBOARD_DEFAULT_USER).
 		DefaultUser string `yaml:"default_user"`
+		// DocsURL is where the header's docs link goes: the documentation
+		// you host (scripts/docs.sh), or TEMPEH_DASHBOARD_DOCS_URL; "" in
+		// tempeh.yaml hides the link.
+		DocsURL string `yaml:"docs_url"`
 		// Hosts, if set, are the only Host headers it answers to (the
 		// name the authenticating proxy forwards). A page whose name was
 		// pointed at the dashboard (DNS rebinding) gets 421. Applied on
@@ -528,6 +532,7 @@ func Default() *Config {
 	c.Challenge.Method = "work"
 	c.Challenge.Wait = 5 * time.Second
 	c.Dashboard.DefaultUser = "dashboard"
+	c.Dashboard.DocsURL = "https://github.com/0x3e4/tempeh#readme"
 	c.Share.Enabled = true
 	c.Share.MaxTTL = 7 * 24 * time.Hour
 	c.Tarpit.Delay = 10 * time.Second
@@ -712,6 +717,15 @@ func Load(path string) (*Config, error) {
 	}
 	if v := os.Getenv("TEMPEH_DASHBOARD_DEFAULT_USER"); v != "" {
 		c.Dashboard.DefaultUser = v
+	}
+	if v := os.Getenv("TEMPEH_DASHBOARD_DOCS_URL"); v != "" {
+		c.Dashboard.DocsURL = v
+	}
+	if u := c.Dashboard.DocsURL; u != "" {
+		p, err := url.Parse(u)
+		if err != nil || p.Scheme != "https" && p.Scheme != "http" || p.Host == "" || len(u) > 2000 {
+			return nil, fmt.Errorf("dashboard.docs_url %q: an http or https address", u)
+		}
 	}
 	if h := c.Dashboard.UserHeader; h != "" && !validHeaderName(h) {
 		return nil, fmt.Errorf("dashboard.user_header %q is not a header name", h)
