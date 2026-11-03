@@ -145,25 +145,36 @@ func Write(w io.Writer, e *events.Event) {
 	fmt.Fprintln(w)
 }
 
-// Clean neutralizes what a terminal would interpret: control characters
-// become \xNN, invalid UTF-8 the replacement character.
+// Clean neutralizes what a terminal would interpret, and what makes text
+// look like other text, as the dashboard's clean() does: control characters
+// become \xNN; bidi overrides and isolates (a path with U+202E reads
+// backwards), zero-width characters, the soft hyphen and line separators
+// \uNNNN; invalid UTF-8 the replacement character.
 func Clean(s string) string {
 	s = strings.ToValidUTF8(s, "�")
-	if strings.IndexFunc(s, isCtl) < 0 {
+	if strings.IndexFunc(s, unsafe) < 0 {
 		return s
 	}
 	var b strings.Builder
 	for _, r := range s {
-		if isCtl(r) {
+		switch {
+		case isCtl(r):
 			fmt.Fprintf(&b, "\\x%02x", r)
-			continue
+		case unsafe(r):
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			b.WriteRune(r)
 		}
-		b.WriteRune(r)
 	}
 	return b.String()
 }
 
 func isCtl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) }
+
+func unsafe(r rune) bool {
+	return isCtl(r) || r == 0xad || r == 0x61c || r >= 0x200b && r <= 0x200f || r >= 0x2028 && r <= 0x202e ||
+		r >= 0x2060 && r <= 0x2064 || r >= 0x2066 && r <= 0x2069 || r == 0xfeff
+}
 
 // Short shortens s to n runes for table cells, after cleaning it.
 func Short(s string, n int) string {

@@ -2,7 +2,9 @@ package logship
 
 import (
 	"bufio"
+	"errors"
 	"net"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -58,5 +60,20 @@ func TestShipperTestAndStatus(t *testing.T) {
 	var none *Shipper
 	if none.Status() != nil || none.Test("a", time.Second) != nil {
 		t.Error("a nil shipper reports outputs")
+	}
+}
+
+// An API key in an output's URL is not shown: not in the URL, not in the
+// error net/http writes the whole URL into.
+func TestStatusHidesTheQuery(t *testing.T) {
+	u, _ := url.Parse("https://user:pw@logs.example.net/loki/api/v1/push?api_key=s3cr3t")
+	o := &output{opt: Output{Name: "loki", Type: "loki"}, url: u}
+	o.lastErr.set(errors.New(`Post "https://user:pw@logs.example.net/loki/api/v1/push?api_key=s3cr3t": dial tcp: connection refused`))
+	st := o.status()
+	if st.URL != "https://logs.example.net/loki/api/v1/push" {
+		t.Errorf("URL %q", st.URL)
+	}
+	if strings.Contains(st.LastError, "s3cr3t") || strings.Contains(st.LastError, "pw") || !strings.Contains(st.LastError, "connection refused") {
+		t.Errorf("error %q", st.LastError)
 	}
 }

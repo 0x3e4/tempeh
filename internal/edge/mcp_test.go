@@ -263,3 +263,31 @@ func TestMCPOAuthBelowTheEndpoint(t *testing.T) {
 		t.Fatalf("endpoint: %d %+v", resp.StatusCode, ev.Decision)
 	}
 }
+
+// A spelling of the endpoint that only some routers take for it (Tomcat's
+// "..;", case, "\") gets the endpoint's checks, but not its exemption from
+// the challenge: other routers take it for another path entirely.
+func TestMCPLenientSpellingKeepsTheChallenge(t *testing.T) {
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp}`)
+	ua := map[string]string{"User-Agent": "python-httpx/0.28.1"}
+	for _, p := range []string{
+		"/admin/..;/.well-known/oauth-protected-resource",
+		"/admin/..;/mcp",
+		"/MCP",
+		"/x;a=b/../mcp",
+	} {
+		before := h.hits.Load()
+		resp, ev := h.get(p, ua)
+		if ev.Request.MCP.Endpoint == "" {
+			t.Errorf("%s: not taken for the endpoint, its checks would not apply", p)
+		}
+		// Challenged, or refused by the endpoint's own checks: never let through.
+		if ev.Decision.Action == engine.ActionAllow || strings.Contains(rules(ev), "mcp.no_challenge") || h.hits.Load() != before {
+			t.Errorf("%s: %d %s %+v", p, resp.StatusCode, rules(ev), ev.Decision)
+		}
+	}
+	// As written, it still is spared the challenge.
+	if _, ev := h.get("/.well-known/oauth-protected-resource/mcp", ua); !strings.Contains(rules(ev), "mcp.no_challenge") {
+		t.Errorf("exact discovery: %+v", ev.Decision)
+	}
+}

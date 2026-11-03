@@ -67,11 +67,15 @@ dashboard:
   listen: ""              # e.g. ":9100"; empty: disabled
   # Lets the page change things: bypass, bans, rule modes and added rules.
   # Whoever gets past the proxy can then turn tempeh off, so it is off by
-  # default and needs hosts. user_header names the signed-in user in the audit
-  # log, such as X-authentik-username.
+  # default and needs hosts. user_header names the header the proxy puts the
+  # signed-in user in, for the audit log: X-authentik-username (Authentik),
+  # X-Forwarded-User (oauth2-proxy), Remote-User (Authelia); or
+  # TEMPEH_DASHBOARD_USER_HEADER. Without it, or when the proxy sends none,
+  # changes are by default_user (TEMPEH_DASHBOARD_DEFAULT_USER).
   actions: false
   # user_header: X-authentik-username
-  hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding)
+  default_user: dashboard
+  hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding); empty: only an address or localhost
 
 # Address lists for rules: client.feeds names the ones a client is on. They
 # only mean something once a rule says so: '"tor" in client.feeds'. Read at
@@ -220,6 +224,15 @@ challenge:
 # Read at startup.
 auth:
   enabled: false
+
+# Links that show one decision to someone without the dashboard, such as a
+# visitor who was blocked: the dashboard's share button, tempeh ctl share or
+# POST /v1/events/{id}/share make them, at /.tempeh/share/<token> on the
+# site the request went to (README "Sharing a decision"). A link works for
+# as long and as often as chosen when it is made.
+share:
+  enabled: true           # read at startup
+  max_ttl: 168h           # the longest a link may work (7 days); applies on reload
 
 # How the challenge and the blocked page look and what they say, for all
 # hosts and per host (README "Pages"). Settings, not markup: texts are

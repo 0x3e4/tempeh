@@ -38,7 +38,8 @@ theme:
 extra_css:
   - assets/extra.css
 extra_javascript:
-  - assets/mermaid.min.js # Material uses it instead of fetching one
+  - assets/mermaid.min.js
+  - assets/diagrams.js # draws the diagrams with it, and enlarges them and the screenshots on a click
 
 markdown_extensions:
   - admonition
@@ -52,8 +53,8 @@ markdown_extensions:
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
-          class: mermaid
-          format: !!python/name:pymdownx.superfences.fence_code_format
+          class: diagram # not "mermaid": assets/diagrams.js draws them, not Material
+          format: !!python/name:pymdownx.superfences.fence_div_format
   - pymdownx.details
 
 validation:
@@ -93,6 +94,7 @@ nav:
   - Visitors:
       - challenges.md
       - pages.md
+      - sharing-a-decision.md
   - Operations:
       - reporting-and-grafana.md
       - alerts-apprise.md

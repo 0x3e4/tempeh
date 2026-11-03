@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/notify"
@@ -48,9 +51,7 @@ func actionAsked(r *http.Request) bool {
 func (a *API) dashboardAction(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := &a.Config().Dashboard
-		if cfg.UserHeader != "" {
-			note(r, "user", dashboardUser(r, cfg.UserHeader))
-		}
+		note(r, "user", dashboardUser(r, cfg.UserHeader, cfg.DefaultUser))
 		switch {
 		case !cfg.Actions:
 			writeErr(w, http.StatusForbidden, "changes through the dashboard are off: set dashboard.actions")
@@ -60,10 +61,6 @@ func (a *API) dashboardAction(h http.HandlerFunc) http.HandlerFunc {
 			// Say what was seen: behind proxies, the reason is rarely obvious.
 			writeErr(w, http.StatusForbidden, fmt.Sprintf("not from a page of this dashboard (Origin %q, Host %q, Sec-Fetch-Site %q, %s %q)",
 				r.Header.Get("Origin"), r.Host, r.Header.Get("Sec-Fetch-Site"), actionHeader, r.Header.Get(actionHeader)))
-		case cfg.UserHeader != "" && dashboardUser(r, cfg.UserHeader) == "":
-			// The proxy names who acts; a request it didn't name came
-			// around it, or the proxy lost the header.
-			writeErr(w, http.StatusForbidden, "no user in "+cfg.UserHeader+": the proxy in front must set it")
 		default:
 			h(w, r)
 		}
@@ -106,8 +103,18 @@ func fromThisPage(r *http.Request) bool {
 	return false
 }
 
-func dashboardUser(r *http.Request, header string) string {
-	u := r.Header.Get(header)
+// dashboardUser is who acts on the dashboard: what the login proxy puts in
+// header (dashboard.user_header), else fallback (dashboard.default_user).
+// It names, it does not authenticate: the proxy in front decides who gets
+// in, and must overwrite the header a client sends.
+func dashboardUser(r *http.Request, header, fallback string) string {
+	var u string
+	if header != "" {
+		u = strings.TrimSpace(r.Header.Get(header))
+	}
+	if u == "" {
+		return fallback
+	}
 	return u[:min(len(u), 100)]
 }
 
@@ -125,10 +132,8 @@ func (a *API) withActions(h http.HandlerFunc) http.HandlerFunc {
 // actions tells the page what it may offer.
 func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 	cfg := &a.Config().Dashboard
-	out := map[string]any{"enabled": cfg.Actions && len(cfg.Hosts) > 0}
-	if cfg.UserHeader != "" {
-		out["user"] = dashboardUser(r, cfg.UserHeader)
-	}
+	out := map[string]any{"enabled": cfg.Actions && len(cfg.Hosts) > 0, "share": a.Edge.Shares != nil}
+	out["user"] = dashboardUser(r, cfg.UserHeader, cfg.DefaultUser)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -187,10 +192,7 @@ func (a *API) addHosts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "names: 1 to 200 host names or *.domains")
 		return
 	}
-	by := "admin api"
-	if h := a.Config().Dashboard.UserHeader; h != "" && strings.HasPrefix(r.URL.Path, "/api/") {
-		by = dashboardUser(r, h)
-	}
+	by := a.actor(r)
 	fromConfig, _ := a.Edge.HostsList()
 	now := time.Now()
 	var entries []state.HostEntry
@@ -279,6 +281,30 @@ func (a *API) listRoutes(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, rep)
 }
 
+// refusedUpstream says why a route added here may not go to host, an
+// address or a name: what edge.RefusedRouteAddr refuses, for any address
+// the name resolves to now. A name that does not resolve yet is let
+// through; the edge checks every address it connects to as well, which
+// also catches a name that resolves to something else later.
+func refusedUpstream(ctx context.Context, host string) string {
+	host = strings.Trim(host, "[]")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if why := edge.RefusedRouteAddr(ip); why != "" {
+			return host + " is " + why
+		}
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	for _, ip := range ips {
+		if why := edge.RefusedRouteAddr(ip); why != "" {
+			return host + " resolves to " + ip.String() + ", " + why
+		}
+	}
+	return ""
+}
+
 // redactURL drops credentials and the query from an upstream for showing.
 func redactURL(s string) string {
 	u, err := url.Parse(s)
@@ -306,8 +332,8 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, _ := url.Parse(req.Upstream)
-	if ip, perr := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); perr == nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()) {
-		writeErr(w, http.StatusBadRequest, "upstream: a link-local, multicast or unspecified address is not a service to publish")
+	if why := refusedUpstream(r.Context(), u.Hostname()); why != "" {
+		writeErr(w, http.StatusBadRequest, "upstream: "+why)
 		return
 	}
 	if strings.Contains(req.SendHost, "/") || strings.ContainsAny(req.SendHost, " \t\r\n") {
@@ -319,10 +345,7 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, host+" has a route in tempeh.yaml: change it there")
 		return
 	}
-	by := "admin api"
-	if h := cfg.Dashboard.UserHeader; h != "" && strings.HasPrefix(r.URL.Path, "/api/") {
-		by = dashboardUser(r, h)
-	}
+	by := a.actor(r)
 	e := state.RouteEntry{Host: host, Upstream: req.Upstream, SendHost: req.SendHost, SNIFromHost: req.SNIFromHost, TLSVerify: req.TLSVerify, By: by, Added: time.Now()}
 	if err := a.Edge.Routes.Set(e); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -407,10 +430,7 @@ func (a *API) setBypass(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	by := "admin api"
-	if h := a.Config().Dashboard.UserHeader; h != "" && strings.HasPrefix(r.URL.Path, "/api/") {
-		by = dashboardUser(r, h)
-	}
+	by := a.actor(r)
 	e := state.Bypass{Host: host, Mode: req.Mode, Until: now.Add(ttl), Reason: req.Reason, By: by, Created: now}
 	note(r, "host", host, "mode", req.Mode, "ttl", req.TTL, "reason", req.Reason)
 	if err := a.Edge.Bypass.Set(e); err != nil {
@@ -721,6 +741,7 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bots", a.listBots)
 	mux.HandleFunc("GET /api/blocklist", a.withActions(a.getBlocklist))
 	mux.HandleFunc("GET /api/policies", a.listPolicies)
+	mux.HandleFunc("GET /api/shares", a.listShares)
 	mux.HandleFunc("GET /api/sigma", func(w http.ResponseWriter, r *http.Request) {
 		if a.Config().Sigma.CustomDir == "" {
 			writeJSON(w, http.StatusOK, []CustomRule{}) // nothing uploaded, not an error on every refresh
@@ -748,4 +769,6 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/policies/{id}", act(a.removePolicy))
 	mux.HandleFunc("POST /api/sigma", act(a.addSigma))
 	mux.HandleFunc("DELETE /api/sigma/{id}", act(a.removeSigma))
+	mux.HandleFunc("POST /api/events/{id}/share", act(a.createShare))
+	mux.HandleFunc("DELETE /api/shares/{id}", act(a.removeShare))
 }

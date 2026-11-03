@@ -2,6 +2,7 @@ package logship
 
 import (
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -11,7 +12,7 @@ import (
 type OutputStatus struct {
 	Name    string   `json:"name"`
 	Type    string   `json:"type"`
-	URL     string   `json:"url"` // without credentials
+	URL     string   `json:"url"` // without credentials and query (an API key may be in either)
 	Streams []string `json:"streams"`
 	Events  string   `json:"events,omitempty"`
 	// State is up (the last delivery worked), down (it failed) or waiting
@@ -44,8 +45,16 @@ func (l *lastError) get() (string, time.Time) {
 	return l.err, l.at
 }
 
+// shownURL is the output's URL for status and errors: without credentials,
+// query and fragment, where collectors take API keys (?dd-api-key=).
+func (o *output) shownURL() string {
+	u := *o.url
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment = nil, "", false, ""
+	return u.String()
+}
+
 func (o *output) status() OutputStatus {
-	st := OutputStatus{Name: o.opt.Name, Type: o.opt.Type, URL: o.url.Redacted(), Streams: o.opt.Streams,
+	st := OutputStatus{Name: o.opt.Name, Type: o.opt.Type, URL: o.shownURL(), Streams: o.opt.Streams,
 		Sent: o.sent.Load(), Failed: o.failed.Load(), Dropped: o.dropped.Load(), State: "waiting"}
 	if o.streams[StreamEvents] {
 		st.Events = o.opt.Events
@@ -57,6 +66,9 @@ func (o *output) status() OutputStatus {
 		st.State = "down"
 	}
 	st.LastError, st.LastErrorAt = o.lastErr.get()
+	// net/http names the whole URL in its errors.
+	st.LastError = strings.ReplaceAll(st.LastError, o.url.String(), st.URL)
+	st.LastError = strings.ReplaceAll(st.LastError, o.url.Redacted(), st.URL)
 	return st
 }
 

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -106,8 +107,13 @@ type Config struct {
 		// and needs Hosts. Applied on reload.
 		Actions bool `yaml:"actions"`
 		// UserHeader names the header the proxy puts the signed-in user in,
-		// such as X-authentik-username, for the audit log.
+		// for the audit log: X-authentik-username (Authentik),
+		// X-Forwarded-User (oauth2-proxy), Remote-User (Authelia), or
+		// TEMPEH_DASHBOARD_USER_HEADER. Applied on reload.
 		UserHeader string `yaml:"user_header"`
+		// DefaultUser names whoever acts when no header is named or the
+		// proxy sent none (TEMPEH_DASHBOARD_DEFAULT_USER).
+		DefaultUser string `yaml:"default_user"`
 		// Hosts, if set, are the only Host headers it answers to (the
 		// name the authenticating proxy forwards). A page whose name was
 		// pointed at the dashboard (DNS rebinding) gets 421. Applied on
@@ -278,6 +284,16 @@ type Config struct {
 	Auth struct {
 		Enabled bool `yaml:"enabled"`
 	} `yaml:"auth"`
+	// Share lets a decision be shown to someone without the dashboard: a
+	// link at /.tempeh/share/<token> to a report of one request, made on
+	// the dashboard, with tempeh ctl share or POST /v1/events/{id}/share
+	// (README "Sharing a decision").
+	Share struct {
+		Enabled bool `yaml:"enabled"` // read at startup
+		// MaxTTL caps how long a link works (1m to 30 days); applies on
+		// reload to the links made from then on.
+		MaxTTL time.Duration `yaml:"max_ttl"`
+	} `yaml:"share"`
 	// Pages is how the pages tempeh shows visitors look and what they say:
 	// the challenge and the notice that a request was blocked (README
 	// "Pages"). Settings, not markup. Applied on reload, logos included.
@@ -511,6 +527,9 @@ func Default() *Config {
 	c.Challenge.TTL = time.Hour
 	c.Challenge.Method = "work"
 	c.Challenge.Wait = 5 * time.Second
+	c.Dashboard.DefaultUser = "dashboard"
+	c.Share.Enabled = true
+	c.Share.MaxTTL = 7 * 24 * time.Hour
 	c.Tarpit.Delay = 10 * time.Second
 	c.Tarpit.MaxConcurrent = 256
 	c.State.MaxClients = 200_000
@@ -581,6 +600,11 @@ type Route struct {
 	SNIFromHost bool `yaml:"sni_from_host"`
 	// TLSVerify is upstream_tls_verify for this route; empty inherits it.
 	TLSVerify string `yaml:"tls_verify"`
+}
+
+// validHeaderName reports whether h is an HTTP header name (a token).
+func validHeaderName(h string) bool {
+	return h != "" && !strings.ContainsFunc(h, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune("()<>@,;:\\\"/[]?={}", r) })
 }
 
 func checkTLSVerify(key, v string) error {
@@ -683,6 +707,18 @@ func Load(path string) (*Config, error) {
 	if len(c.Feeds.Lists) > 0 && c.Feeds.Every < time.Minute {
 		return nil, errors.New("feeds.every must be at least 1m")
 	}
+	if v := os.Getenv("TEMPEH_DASHBOARD_USER_HEADER"); v != "" {
+		c.Dashboard.UserHeader = v
+	}
+	if v := os.Getenv("TEMPEH_DASHBOARD_DEFAULT_USER"); v != "" {
+		c.Dashboard.DefaultUser = v
+	}
+	if h := c.Dashboard.UserHeader; h != "" && !validHeaderName(h) {
+		return nil, fmt.Errorf("dashboard.user_header %q is not a header name", h)
+	}
+	if u := c.Dashboard.DefaultUser; u == "" || len(u) > 100 || strings.ContainsFunc(u, unicode.IsControl) {
+		return nil, errors.New("dashboard.default_user: a name of 1 to 100 characters")
+	}
 	if c.Dashboard.Actions && len(c.Dashboard.Hosts) == 0 {
 		return nil, errors.New("dashboard.actions needs dashboard.hosts: the name the authenticating proxy forwards")
 	}
@@ -761,7 +797,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("tarpit.then must be forward or block, got %q", c.Tarpit.Then)
 	}
 	for _, h := range c.HideResponseHeaders {
-		if h == "" || strings.ContainsFunc(h, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune("()<>@,;:\\\"/[]?={}", r) }) {
+		if !validHeaderName(h) {
 			return nil, fmt.Errorf("hide_response_headers: %q is not a header name", h)
 		}
 	}
@@ -786,6 +822,9 @@ func Load(path string) (*Config, error) {
 	}
 	if w := c.Challenge.Wait; w < time.Second || w > 30*time.Second || w%time.Second != 0 {
 		return nil, errors.New("challenge.wait must be whole seconds from 1s to 30s")
+	}
+	if t := c.Share.MaxTTL; t < time.Minute || t > 30*24*time.Hour {
+		return nil, errors.New("share.max_ttl must be from 1m to 720h (30 days)")
 	}
 	if (c.TLS.Cert == "") != (c.TLS.Key == "") {
 		return nil, errors.New("tls.cert and tls.key go together")

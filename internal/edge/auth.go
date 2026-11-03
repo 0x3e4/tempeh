@@ -76,7 +76,7 @@ func (s *Server) askedByProxy(w http.ResponseWriter, r *http.Request) *http.Requ
 	case r.URL.Path == PagePath:
 		s.servePage(w, orig, r.Header.Get(pageTicketHeader))
 		return nil
-	case challengeAnswer(orig.RequestURI):
+	case challengeAnswer(orig.Method, orig.RequestURI):
 		// The challenge's answers, routed through the check as well: they
 		// are judged when they get here themselves.
 		w.WriteHeader(http.StatusOK)
@@ -85,14 +85,30 @@ func (s *Server) askedByProxy(w http.ResponseWriter, r *http.Request) *http.Requ
 	return orig
 }
 
-// challengeAnswer reports whether uri, as the client sent it, is the
-// challenge's own path. Only that exact spelling passes unjudged: the
-// proxy and the app behind it resolve "/.tempeh/../admin" or
-// "/.tempeh/%2e%2e/admin" to /admin, so anything else is judged like the
-// request it is.
-func challengeAnswer(uri string) bool {
-	p, _, _ := strings.Cut(uri, "?")
-	return p == ChallengePath
+// challengeAnswer reports whether a request, as the client sent it, is an
+// answer to a challenge: a POST of the proof of work, or the wait's GET
+// with nothing but its wait and to. Only that exact spelling passes
+// unjudged, for the proxy to send on to tempeh: the proxy and the app
+// behind it resolve "/.tempeh/../admin" or "/.tempeh/%2e%2e/admin" to
+// /admin, and a proxy that sends /.tempeh/ to the app by mistake would
+// hand it any query unjudged, so anything else is judged like the request
+// it is.
+func challengeAnswer(method, uri string) bool {
+	p, query, _ := strings.Cut(uri, "?")
+	if p != ChallengePath {
+		return false
+	}
+	if method == http.MethodPost {
+		return query == ""
+	}
+	if method != http.MethodGet && method != http.MethodHead {
+		return false
+	}
+	q, err := url.ParseQuery(query)
+	if err != nil || len(q) != 2 || len(q["wait"]) != 1 || len(q["to"]) != 1 {
+		return false
+	}
+	return true
 }
 
 // pageTicket is the ticket for the page a refused request gets.

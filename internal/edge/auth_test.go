@@ -125,7 +125,8 @@ func TestAuthRequests(t *testing.T) {
 	}
 }
 
-// Only the challenge's own path passes unjudged. A proxy resolves dot
+// Only the challenge's own answers pass unjudged: its path, as an answer
+// has it. A proxy resolves dot
 // segments before it routes, so "/.tempeh/../admin" reaches the app as
 // /admin and must be judged like it.
 func TestAuthOwnPathsExact(t *testing.T) {
@@ -135,12 +136,15 @@ func TestAuthOwnPathsExact(t *testing.T) {
 	}
 	for _, uri := range []string{"/.tempeh/../admin", "/.tempeh/%2e%2e/admin", "/.tempeh/%2E%2E/admin?x=1",
 		"/.tempeh/./../admin", "/.tempeh%2f..%2fadmin", "/.tempeh/challenge/../../admin", "/.tempeh/%63hallenge",
-		"//.tempeh/challenge", "/.tempeh/auth", "/.tempeh/page"} {
+		"//.tempeh/challenge", "/.tempeh/auth", "/.tempeh/page",
+		// Not an answer's shape: a proxy that sent /.tempeh/ to the app by
+		// mistake would hand it the query unjudged.
+		ChallengePath, ChallengePath + "?id=1%27--", ChallengePath + "?wait=x&to=%2F&cmd=id", ChallengePath + "?wait=x&wait=y&to=%2F"} {
 		if resp, _ := h.ask(AuthPath, "GET", uri, browserHeaders); resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s: %d, want 403 for a banned client", uri, resp.StatusCode)
 		}
 	}
-	for _, uri := range []string{ChallengePath, ChallengePath + "?wait=x&to=%2F"} {
+	for _, uri := range []string{ChallengePath + "?wait=x&to=%2F"} {
 		if resp, _ := h.ask(AuthPath, "GET", uri, browserHeaders); resp.StatusCode != http.StatusOK {
 			t.Errorf("%s: %d, want 200 (judged when it gets to tempeh)", uri, resp.StatusCode)
 		}

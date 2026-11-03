@@ -71,7 +71,6 @@ func TestDashboardActionGuards(t *testing.T) {
 		"an empty origin":      func(r *http.Request) { r.Header.Set("Origin", "null") },
 		"without the header":   func(r *http.Request) { r.Header.Del(actionHeader) },
 		"with an empty header": func(r *http.Request) { r.Header.Set(actionHeader, "") },
-		"without a user":       func(r *http.Request) { r.Header.Del("X-authentik-username") },
 	} {
 		if code, body := c.do("POST", "/api/bans", ban, edit); code != 403 || banned() != 0 {
 			t.Errorf("%s: %d %s, %d bans", name, code, body, banned())
@@ -111,7 +110,8 @@ func TestDashboardActionGuards(t *testing.T) {
 	// the dashboard would make any page a page of the dashboard.
 	e.a.Config().Dashboard.Actions = true
 	e.a.Config().Dashboard.Hosts = nil
-	if code, _ := c.do("POST", "/api/bans", `{"kind":"ip","value":"203.0.113.11"}`, nil); code != 403 || banned() != 1 {
+	// (The name it is opened under is refused outright: 421.)
+	if code, _ := c.do("POST", "/api/bans", `{"kind":"ip","value":"203.0.113.11"}`, nil); code != 403 && code != 421 || banned() != 1 {
 		t.Errorf("without hosts: %d", code)
 	}
 }
@@ -335,7 +335,8 @@ func TestDashboardHostsActions(t *testing.T) {
 }
 
 // Routes are added and removed at runtime; those in tempeh.yaml stay, a
-// link-local upstream is refused, and credentials are never shown.
+// link-local, metadata or loopback upstream is refused (as a name too), and
+// credentials are never shown.
 func TestRoutesEndpoints(t *testing.T) {
 	e := setup(t)
 	var rep RoutesReport
@@ -357,10 +358,13 @@ func TestRoutesEndpoints(t *testing.T) {
 		t.Fatalf("where the hosts go: %+v", hosts)
 	}
 	for name, bad := range map[string]string{
-		"metadata":   `{"host": "m.example.net", "upstream": "http://169.254.169.254/"}`,
-		"no scheme":  `{"host": "m.example.net", "upstream": "svc.example.org"}`,
-		"bad verify": `{"host": "m.example.net", "upstream": "https://svc.example.org", "tls_verify": "maybe"}`,
-		"bad host":   `{"host": "a b", "upstream": "https://svc.example.org"}`,
+		"metadata":            `{"host": "m.example.net", "upstream": "http://169.254.169.254/"}`,
+		"metadata v6":         `{"host": "m.example.net", "upstream": "http://[fd00:ec2::254]/"}`,
+		"loopback":            `{"host": "m.example.net", "upstream": "http://127.0.0.1:9100/"}`,
+		"a name for loopback": `{"host": "m.example.net", "upstream": "http://localhost:9100/"}`,
+		"no scheme":           `{"host": "m.example.net", "upstream": "svc.example.org"}`,
+		"bad verify":          `{"host": "m.example.net", "upstream": "https://svc.example.org", "tls_verify": "maybe"}`,
+		"bad host":            `{"host": "a b", "upstream": "https://svc.example.org"}`,
 	} {
 		if code := e.call("POST", "/v1/routes", "admin", []byte(bad), nil); code != 400 {
 			t.Errorf("%s: %d", name, code)

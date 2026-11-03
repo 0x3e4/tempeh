@@ -306,6 +306,8 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .quick__pick[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-wash); }
 .quick__yaml { margin: 0; padding: var(--space-xs) var(--space-sm); background: var(--color-paper); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 .btn--copy[aria-pressed="true"] { border-color: var(--color-accent); color: var(--color-ink); }
+.share__link { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; }
+.share__url { flex: 1; min-width: 0; padding: var(--space-xs) var(--space-sm); background: var(--color-paper); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .prompt__acts { display: inline-flex; flex: none; gap: var(--space-2xs); align-self: center; }
 .btn--copy { width: 30px; height: 30px; border-color: var(--color-rule-2); color: var(--color-ink-2); }
 @media (hover: hover) { .btn--copy:hover { color: var(--color-ink); border-color: var(--color-ink-2); } }
@@ -350,6 +352,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
   outline: 2px solid transparent; outline-offset: -3px; transition: background-color var(--dur-micro) steps(1);
 }
 .textarea::placeholder { color: var(--color-muted); opacity: 0.8; }
+.textarea--prose { min-height: 5rem; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
 @media (hover: hover) { .textarea:hover { background: var(--color-paper-2); } }
 .textarea:focus-visible { outline-color: var(--color-focus); border-color: var(--color-ink-2); }
 .input--short { flex: none; width: 12ch; }

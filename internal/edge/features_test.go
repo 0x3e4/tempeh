@@ -500,6 +500,10 @@ func TestRoutesWithoutRestart(t *testing.T) {
 	if got := get("ext.example.net"); got != "hello" {
 		t.Fatalf("before: %q", got)
 	}
+	// A runtime route to loopback is refused (TestRuntimeRoutesRefuse); the
+	// test service is on loopback, so the check is off here.
+	control := h.srv.routeControl
+	h.srv.routeControl = nil
 	h.srv.Routes.Set(state.RouteEntry{Host: "ext.example.net", Upstream: ext.URL, SendHost: "upstream", Added: time.Now()})
 	if got := get("ext.example.net"); !strings.HasPrefix(got, "external at 127.0.0.1") {
 		t.Fatalf("added at runtime: %q", got)
@@ -508,6 +512,7 @@ func TestRoutesWithoutRestart(t *testing.T) {
 		t.Fatalf("destination: %s %v", to, routed)
 	}
 	h.srv.Routes.Remove("ext.example.net")
+	h.srv.routeControl = control
 	if got := get("ext.example.net"); got != "hello" {
 		t.Fatalf("removed: %q", got)
 	}

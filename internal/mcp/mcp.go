@@ -180,6 +180,26 @@ func hostMatch(pattern, host string) bool {
 	return pattern == host
 }
 
+// Exact reports whether normalizedPath is at ep (its OAuth paths, with
+// discovery) as it is written: with case, ;parameters and "\" left as
+// they are. Match finds an endpoint under every spelling some router takes
+// for it, so that its checks apply to all of them; only an exact match is
+// spared the browser checks (challenges, attack mode). Otherwise
+// "/admin/..;/.well-known/oauth-protected-resource" would skip them for a
+// path that a router other than Tomcat's takes for /admin.
+func Exact(ep *Endpoint, normalizedPath string, discovery bool) bool {
+	p := path.Clean("/" + normalizedPath)
+	if discovery {
+		for _, o := range ep.OAuthPaths {
+			if under(p, path.Clean("/"+o)) {
+				return true
+			}
+		}
+		return false
+	}
+	return under(p, path.Clean("/"+ep.Path))
+}
+
 func under(p, prefix string) bool {
 	return segments(prefix) <= segments(p) && covers(p, prefix)
 }

@@ -15,11 +15,12 @@ import (
 // matchMCP marks a request to a configured MCP endpoint (or the OAuth
 // metadata on its host), before the body is read: messages are read whole.
 func (s *Server) matchMCP(r *http.Request, rc *reqCtx) {
-	ep, discovery := mcp.Match(s.limits.Load().mcp, r.Host, engine.NormalizePath(rc.req.Path))
+	p := engine.NormalizePath(rc.req.Path)
+	ep, discovery := mcp.Match(s.limits.Load().mcp, r.Host, p)
 	if ep == nil {
 		return
 	}
-	rc.mcp = ep
+	rc.mcp, rc.mcpExact = ep, mcp.Exact(ep, p, discovery)
 	v := r.Header.Get("MCP-Protocol-Version")
 	if len(v) > 40 {
 		v = v[:40]
@@ -117,12 +118,12 @@ func (s *Server) checkMCP(r *http.Request, rc *reqCtx) {
 		return
 	}
 	d := &rc.decision
-	if d.Action == engine.ActionChallenge {
+	if d.Action == engine.ActionChallenge && rc.mcpExact {
 		d.Matches = append(d.Matches, engine.Match{Rule: "mcp.no_challenge", Title: "challenges do not apply to MCP endpoints",
 			Source: "mcp", Mode: engine.ModeEnforce, Action: engine.ActionAllow, Phase: engine.PhaseRequest.String()})
 		d.Action, d.Reason = engine.ActionAllow, "MCP endpoint, challenge skipped ("+d.Reason+")"
 	}
-	if d.ShadowAction == engine.ActionChallenge {
+	if d.ShadowAction == engine.ActionChallenge && rc.mcpExact {
 		d.ShadowAction = engine.ActionAllow
 	}
 	v := ep.Check(mcpRequest(r, rc))

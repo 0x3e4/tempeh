@@ -303,7 +303,7 @@ if [ "$dashboard" = y ]; then
   ask dash_host "The name you open it under (only that Host is answered)" "tempeh.example.com"
   yesno dash_actions "May the dashboard change things (bans, rules, bypass)?" n
   if [ "$dash_actions" = y ]; then
-    ask dash_user "Header your login proxy names the user in (empty: none)" "X-authentik-username"
+    ask dash_user "Header your login proxy names the user in: X-authentik-username, X-Forwarded-User, ... (empty: none, changes are by \"dashboard\")" ""
   fi
 fi
 yesno geoip "Look up each client's country and network (free DB-IP databases)?" y
@@ -415,7 +415,6 @@ if [ "$dashboard" = y ]; then
   replace $cfg '  hosts: []               # e.g. [tempeh.example.com]' "  hosts: $(yaml_list "$dash_host")"
   if [ "$dash_actions" = y ]; then
     replace $cfg '  actions: false' '  actions: true'
-    [ -z "$dash_user" ] || replace $cfg '  # user_header: X-authentik-username' "  user_header: $dash_user"
   fi
 fi
 if [ "$geoip" = y ]; then
@@ -571,15 +570,19 @@ fi
 
 # Other settings in an existing .env stay.
 keep .env
-{
-  if [ -f .env ]; then
-    grep -v -e '^TEMPEH_REDIS_URL=' -e '^VALKEY_PASSWORD=' -e '^APPRISE_URLS=' -e '^# Written by setup.sh' .env || true
-  fi
-  say "# Written by setup.sh: secrets for compose.yml. Keep this file private."
-  [ -z "$redis_url" ] || say "TEMPEH_REDIS_URL=$redis_url"
-  [ -z "$redis_pass" ] || say "VALKEY_PASSWORD=$redis_pass"
-  [ "$notify" = n ] || say "APPRISE_URLS=$apprise_urls"
-} > .env.new
+(
+  umask 077 # private from the first byte, not only after the chmod
+  {
+    if [ -f .env ]; then
+      grep -v -e '^TEMPEH_REDIS_URL=' -e '^VALKEY_PASSWORD=' -e '^APPRISE_URLS=' -e '^TEMPEH_DASHBOARD_USER_HEADER=' -e '^# Written by setup.sh' .env || true
+    fi
+    say "# Written by setup.sh: secrets and settings for compose.yml. Keep this file private."
+    [ -z "$redis_url" ] || say "TEMPEH_REDIS_URL=$redis_url"
+    [ -z "$redis_pass" ] || say "VALKEY_PASSWORD=$redis_pass"
+    [ "$notify" = n ] || say "APPRISE_URLS=$apprise_urls"
+    [ -z "$dash_user" ] || say "TEMPEH_DASHBOARD_USER_HEADER=$dash_user"
+  } > .env.new
+)
 mv .env.new .env
 chmod 600 .env
 
@@ -603,6 +606,7 @@ keep compose.yml
   [ -z "$trusted" ] || say "    TEMPEH_TRUSTED_PROXIES: \"$trusted\""
   [ -z "$redis_url" ] || say "    TEMPEH_REDIS_URL: \${TEMPEH_REDIS_URL}"
   [ "$notify" = n ] || say "    TEMPEH_APPRISE_URL: http://apprise:8000"
+  [ "$dashboard" = n ] || say "    TEMPEH_DASHBOARD_USER_HEADER: \${TEMPEH_DASHBOARD_USER_HEADER:-} # in .env; empty: changes are by \"dashboard\""
   say "  volumes:"
   say "    - ./config/tempeh.yaml:/etc/tempeh/tempeh.yaml:ro"
   say "    - ./policies:/etc/tempeh/policies:ro # edit, then \`tempeh ctl reload\`"

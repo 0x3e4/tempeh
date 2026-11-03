@@ -11,10 +11,13 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/textproto"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/body"
@@ -85,6 +88,12 @@ type Server struct {
 	Routes *state.Routes
 	// Bots say what happens to the bots of a category (the bots page).
 	Bots *state.Bots
+	// routeControl sees every connection of a route added at runtime
+	// (routeDialControl).
+	routeControl func(network, address string, c syscall.RawConn) error
+	// Shares are the links that show one decision to someone without the
+	// dashboard (nil: share.enabled is off).
+	Shares *state.Shares
 	// Networks finds a client's network (nil: geoip.asn_database is off).
 	Networks *geo.DB
 	// Feeds are the address lists rules can ask about (nil: none).
@@ -113,6 +122,8 @@ type Server struct {
 	operators *state.Rates
 	// mcpRates counts messages per MCP session (or client).
 	mcpRates *state.Rates
+	// shareRates counts the shared-link pages each client opens.
+	shareRates *state.Rates
 	// mcpBuffered is how many bytes MCP messages being read may take
 	// (reserved at max_body each), against mcpBufferBudget.
 	mcpBuffered atomic.Int64
@@ -148,9 +159,11 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	}
 	s.Hosts, _ = state.NewHosts("") // in memory, until run gives it a file
 	s.Routes, _ = state.NewRoutes("")
+	s.routeControl = routeDialControl(ownPorts(cfg))
 	s.Bots, _ = state.NewBots("")
 	s.operators = state.NewRates(10_000)
 	s.mcpRates = state.NewRates(100_000)
+	s.shareRates = state.NewRates(10_000)
 	s.mcpSessions = newSessions(100_000)
 	if cfg.Costs.Learn {
 		s.Costs = cost.NewLearner(1000, cfg.Costs.MaxRoutes)
@@ -168,11 +181,11 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	_, _ = rand.Read(key)
 	s.SetChallengeKey(key)
 
-	if s.upstream, err = s.newUpstream(cfg.Upstream, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify); err != nil {
+	if s.upstream, err = s.newUpstream(cfg.Upstream, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, false); err != nil {
 		return nil, err
 	}
 	for host, r := range cfg.Routes { // checked now, so a bad one stops the start
-		if _, err = s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify); err != nil {
+		if _, err = s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify, false); err != nil {
 			return nil, fmt.Errorf("routes: %s: %w", host, err)
 		}
 	}
@@ -236,6 +249,7 @@ type reqCtx struct {
 	withheld    string          // the session cookie that got the response withheld
 	raw         []byte          // the whole body, when it was buffered completely
 	mcp         *mcp.Endpoint
+	mcpExact    bool           // the path names the endpoint as written: no challenge, no attack mode
 	mcpRefused  *mcp.Violation // answered with the violation's status
 	mcpReserved int64          // bytes of mcpBufferBudget this message holds
 	auth        bool           // asked about by a reverse proxy (auth.enabled): answered, never forwarded
@@ -261,6 +275,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Real methods are short words; a huge token only costs memory.
 		w.Header().Set("Connection", "close")
 		http.Error(w, "invalid method", http.StatusBadRequest)
+		return
+	}
+	if s.Shares != nil && !auth && strings.HasPrefix(r.URL.Path, SharePath) {
+		s.serveShare(w, r)
 		return
 	}
 
@@ -513,7 +531,7 @@ func ClientKey(ip string) string {
 // a challenge. Solving one clears a client as for any other challenge.
 func underAttack(rc *reqCtx) {
 	d := &rc.decision
-	if !rc.attack || d.Action != engine.ActionAllow || rc.req.Client.BotVerified || rc.mcp != nil {
+	if !rc.attack || d.Action != engine.ActionAllow || rc.req.Client.BotVerified || rc.mcpExact {
 		return
 	}
 	for _, m := range d.Matches {
@@ -778,9 +796,18 @@ func (s *Server) evaluate(rs *engine.RuleSet, req *engine.Request) (d engine.Dec
 
 func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	for k := range r.Header {
-		if strings.HasPrefix(k, "X-Tempeh-") { // never trust these from clients
+		if untrustedHeader(k, rc.trustedPeer) {
 			r.Header.Del(k)
 		}
+	}
+	// h2c would make the connection HTTP/2 to the upstream, and none of the
+	// requests on it would pass tempeh. Without the Upgrade the request is
+	// an ordinary one; a WebSocket stays what it is.
+	if slices.ContainsFunc(r.Header.Values("Upgrade"), func(v string) bool {
+		return slices.ContainsFunc(strings.Split(v, ","), func(t string) bool { return strings.EqualFold(strings.TrimSpace(t), "h2c") })
+	}) {
+		r.Header.Del("Upgrade")
+		r.Header.Del("Http2-Settings")
 	}
 	if c := r.Header.Values("Cookie"); len(c) > 0 {
 		if c = withoutOwnCookies(c); len(c) > 0 {
@@ -802,6 +829,38 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		}
 	}()
 	s.upstreamFor(stats.Host(r.Host)).proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
+}
+
+// setByTempeh are the headers tempeh sets for the upstream, or takes out
+// of the client's request (the proxy's Rewrite drops X-Forwarded-* and
+// Forwarded).
+var setByTempeh = map[string]bool{"X-Real-Ip": true, "X-Forwarded-For": true, "X-Forwarded-Host": true,
+	"X-Forwarded-Proto": true, "Forwarded": true}
+
+// clientSaid are headers through which a proxy in front tells an app who
+// the client is or what it asked for. From a peer tempeh does not trust,
+// they are the client's own word: an app that believes True-Client-IP, or
+// routes by X-Original-URL (IIS, Symfony) to a path tempeh never judged,
+// would believe the client.
+var clientSaid = map[string]bool{"True-Client-Ip": true, "X-Client-Ip": true, "Cf-Connecting-Ip": true,
+	"Cf-Connecting-Ipv6": true, "Fastly-Client-Ip": true, "X-Cluster-Client-Ip": true, "X-Original-Forwarded-For": true,
+	"X-Forwarded-Port": true, "X-Forwarded-Prefix": true, "X-Forwarded-Server": true, "X-Forwarded-Ssl": true,
+	"X-Original-Url": true, "X-Rewrite-Url": true, "Cf-Ipcountry": true}
+
+// untrustedHeader reports whether the header named k must not reach the
+// upstream: tempeh's own (X-Tempeh-*) as a client sent them; the same, or
+// one tempeh sets, spelled with "_" for "-", which CGI-style servers (Puma,
+// Gunicorn, Werkzeug) read as the same HTTP_X_REAL_IP; and from untrusted
+// peers, clientSaid.
+func untrustedHeader(k string, trusted bool) bool {
+	dashed := textproto.CanonicalMIMEHeaderKey(strings.ReplaceAll(k, "_", "-"))
+	switch {
+	case strings.HasPrefix(dashed, "X-Tempeh-"):
+		return true
+	case dashed != k && (setByTempeh[dashed] || clientSaid[dashed]):
+		return true
+	}
+	return !trusted && clientSaid[dashed]
 }
 
 // deny answers 403: a browser navigating gets the blocked page, everything

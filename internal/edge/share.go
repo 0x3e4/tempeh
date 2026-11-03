@@ -1,0 +1,87 @@
+package edge
+
+import (
+	"net/http"
+	"net/netip"
+	"strings"
+
+	"github.com/0x3e4/tempeh/internal/logship"
+	"github.com/0x3e4/tempeh/internal/page"
+	"github.com/0x3e4/tempeh/internal/share"
+)
+
+// SharePath is where shared links answer: SharePath + token. It is never
+// forwarded.
+const SharePath = "/.tempeh/share/"
+
+// maxShareLookups bounds the shared-link pages one client (an address, an
+// IPv6 /64) opens a minute.
+const maxShareLookups = 30
+
+// serveShare answers a shared link before anything about the request is
+// judged: whoever it was sent to may well be the client that was blocked.
+// GET shows a button and POST counts a view and shows the report, so the
+// link previews of chat apps and the mail scanners that open every link do
+// not use it up. A token nobody made counts against the client like a
+// blocked request.
+func (s *Server) serveShare(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store, no-transform")
+	h.Set("Referrer-Policy", "no-referrer") // the token is in the URL
+	h.Set("X-Robots-Tag", "noindex, nofollow")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {
+		h.Set("Allow", "GET, HEAD, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	peer := peerAddr(r.RemoteAddr)
+	req := s.buildRequest(r, peer, s.cfg.Trusted(peer))
+	client, _ := netip.ParseAddr(req.ClientIP)
+	// Bans do not keep anyone from a report about them, but nobody gets
+	// more than a person reading one needs: a few at a time, and
+	// maxShareLookups a minute.
+	if !s.inflight.acquire(client) {
+		http.Error(w, "too many requests at once", http.StatusTooManyRequests)
+		return
+	}
+	defer s.inflight.release(client)
+	if s.shareRates.Add(clientKey(req.ClientIP)) > maxShareLookups {
+		h.Set("Retry-After", "60")
+		http.Error(w, "too many shared links opened: try again in a minute", http.StatusTooManyRequests)
+		return
+	}
+
+	p := page.SharePage{Nonce: page.Nonce(), State: page.ShareGone}
+	status := http.StatusNotFound
+	token := strings.TrimPrefix(r.URL.Path, SharePath)
+	if share.ValidToken(token) {
+		hash := share.Hash(token)
+		if r.Method == http.MethodPost {
+			e, ok, err := s.Shares.View(hash)
+			if err != nil {
+				s.log.Warn("shared link not looked up", "err", err)
+				http.Error(w, "try again in a moment", http.StatusServiceUnavailable)
+				return
+			}
+			if ok {
+				p.State, p.Report, p.Host, p.Expires, p.Left = page.ShareReport, &e.Report, e.Host, e.Expires, e.Left()
+				status = http.StatusOK
+				s.log.Info("shared decision viewed", logship.StreamKey, logship.StreamAudit,
+					"share", hash[:16], "request_id", e.Event, "client", req.ClientIP, "viewed", e.Viewed, "views", e.Views)
+			}
+		} else if e, ok := s.Shares.Peek(hash); ok {
+			p.State, p.Host, p.Expires, p.Left = page.ShareOpen, e.Host, e.Expires, e.Left()
+			status = http.StatusOK
+		}
+	}
+	if status == http.StatusNotFound && client.IsValid() {
+		s.Tracker.ObserveResponse(client, 0, s.cfg.State.BlockPenalty, 0, 0)
+	}
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", page.ShareCSP(p.Nonce))
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead {
+		_ = s.limits.Load().pages.For(r.Host).RenderShare(w, p)
+	}
+}

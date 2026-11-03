@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sharing a decision: a link for someone without the dashboard, such as the
+  visitor who was refused, to a report of one request at
+  `/.tempeh/share/<token>` on its site. The summary says what happened and
+  why with the address masked; the technical detail adds the full address,
+  user-agent, JA4, score and signals. Headers, cookies and query values are
+  never in it. A link opens once (or as often as chosen) until it expires,
+  and only on a click, so link previews do not use it up. Made with the
+  dashboard's share button, `tempeh ctl share` or
+  `POST /v1/events/{id}/share`, listed and withdrawn under *Settings*,
+  with `tempeh ctl shares` or `/v1/shares`; `share.enabled`,
+  `share.max_ttl`.
 - Bot management: the dashboard's *bots* page, `/v1/bots` and
   `tempeh ctl bots` allow verified bots, allow only them, challenge or block
   a whole category (search engines, AI crawlers, SEO crawlers, tools, ...),
@@ -85,10 +96,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   host it, on 127.0.0.1:8000 or through tempeh under a name of its own;
   `compose.yml.example` has it as the `docs` profile. Pages live at
   `/architecture/` and link relatively, so the site also works under a
-  path such as `/docs/` (`DOCS_SITE_URL` for its 404 page).
+  path such as `/docs/` (`DOCS_SITE_URL` for its 404 page). Diagrams and
+  screenshots open larger on a click; the drawings of the request path,
+  the auth requests and a decision are diagrams instead of text.
 
 ### Changed
 
+- `dashboard.user_header` can come from `.env` (`TEMPEH_DASHBOARD_USER_HEADER`),
+  since not every login proxy is Authentik; `setup.sh` writes it there.
+  Without a header, or when the proxy sends none, changes are by
+  `dashboard.default_user` (`dashboard`, or `TEMPEH_DASHBOARD_DEFAULT_USER`)
+  instead of being refused.
 - tempeh calls itself an identity-aware security gateway, not a request
   firewall: it terminates TLS, routes to upstreams and serves MCP endpoints
   as much as it filters.
@@ -122,6 +140,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Security (from an audit of this release):
+  - A spelling of an MCP path that only some routers take for it
+    (`/admin/..;/.well-known/oauth-protected-resource`) no longer skips
+    challenges and attack mode for what other routers take for `/admin`:
+    only the path as written is spared them. The endpoint's checks still
+    apply to every spelling.
+  - Routes added at runtime can no longer reach cloud metadata through a
+    name (`169.254.169.254.nip.io`), loopback, or tempeh's own ports on its
+    host (the dashboard without its login). Names are checked when the route
+    is added and every connection when it is made.
+  - A gzip or deflate body that decompresses to more than 100 times its
+    size is refused before it is inflated in full (`limits.body.compression`),
+    not after 64 MiB.
+  - Without `dashboard.hosts`, the dashboard answers an address or
+    `localhost` only, so a page using DNS rebinding cannot read it.
+  - Shared links: at most 30 pages a minute per client and the per-client
+    cap, a token nobody made refreshes the store at most once a second, and
+    no link for a request to a name tempeh does not serve.
+  - Headers the upstream could take for tempeh's own spelled with `_`
+    (`X_Real_IP`), and from untrusted peers `True-Client-IP`,
+    `CF-Connecting-IP`, `X-Original-URL` and the like, no longer reach it;
+    nor does `Upgrade: h2c`.
+  - In auth-request mode, only a challenge's actual answers pass unjudged;
+    the Traefik and Caddy examples keep `/.tempeh/auth` from visitors.
+  - Log output URLs in the status are shown without their query, also in
+    the last error.
+  - `tempeh ctl` shows bidi overrides, zero-width characters and line
+    separators from requests as escapes, as the dashboard does.
 - Dashboard actions failed behind a proxy that renames Host, and when the
   dashboard itself is behind tempeh: its action header is now
   `Tempeh-Action`, which tempeh's edge doesn't drop like the client's

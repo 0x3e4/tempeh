@@ -1,0 +1,178 @@
+package api
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/0x3e4/tempeh/internal/state"
+)
+
+// openShare opens a shared link on the edge as the person it was sent to.
+func (e *env) openShare(method, link string) (int, http.Header, string) {
+	e.t.Helper()
+	path := link[strings.Index(link, "/.tempeh/share/"):]
+	req, _ := http.NewRequest(method, e.front.URL+path, nil)
+	req.Host = "shop.example.com"
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36")
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, string(b)
+}
+
+func TestShareLink(t *testing.T) {
+	e := setup(t)
+	e.a.Edge.Shares, _ = state.NewShares("")
+
+	// The request someone asks about: a script after a secret file.
+	req, _ := http.NewRequest("GET", e.front.URL+"/.env?reset_token=s3cr3t", nil)
+	req.Host = "shop.example.com"
+	req.Header.Set("User-Agent", "curl/8.9.1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	ev := e.a.Edge.Events.Recent(1, nil)[0]
+	id := ev.Request.ID
+
+	if code := e.call("POST", "/v1/events/"+id+"/share", "reader", nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("the read token made a link: %d", code)
+	}
+	for body, why := range map[string]string{
+		`{"ttl":"800h"}`:          "longer than share.max_ttl",
+		`{"views":101}`:           "too many views",
+		`{"detail":"everything"}`: "an unknown detail",
+		`{"ttl":"-1h"}`:           "a negative ttl",
+	} {
+		if code := e.call("POST", "/v1/events/"+id+"/share", "admin", []byte(body), nil); code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", why, code)
+		}
+	}
+	if code := e.call("POST", "/v1/events/nope/share", "admin", nil, nil); code != http.StatusNotFound {
+		t.Errorf("an unknown request: %d", code)
+	}
+
+	var link ShareLink
+	if code := e.call("POST", "/v1/events/"+id+"/share", "admin", nil, &link); code != http.StatusCreated {
+		t.Fatalf("create: %d", code)
+	}
+	token := link.URL[strings.LastIndex(link.URL, "/")+1:]
+	if !strings.HasPrefix(link.URL, "https://shop.example.com/.tempeh/share/") || len(token) != 22 || link.Views != 1 || link.Detail != "summary" {
+		t.Fatalf("link %+v", link)
+	}
+	var list []state.ShareInfo
+	e.call("GET", "/v1/shares", "reader", nil, &list)
+	raw, _ := json.Marshal(list)
+	if len(list) != 1 || list[0].ID != link.ID || strings.Contains(string(raw), token) {
+		t.Fatalf("list %s", raw)
+	}
+
+	// A link preview or mail scanner: GET shows a button and uses nothing up.
+	for range 2 {
+		code, hdr, body := e.openShare("GET", link.URL)
+		if code != 200 || !strings.Contains(body, "Open the report") || strings.Contains(body, "127.0.0.1") {
+			t.Fatalf("GET: %d %s", code, body)
+		}
+		if csp := hdr.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") || strings.Contains(csp, "script-src") {
+			t.Errorf("CSP %q", csp)
+		}
+		if hdr.Get("Cache-Control") != "no-store, no-transform" || hdr.Get("Referrer-Policy") != "no-referrer" || hdr.Get("X-Robots-Tag") == "" {
+			t.Errorf("headers %v", hdr)
+		}
+	}
+
+	// The client that was refused may be the one opening it, banned or not.
+	if code := e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"ip","value":"127.0.0.1"}`), nil); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("ban: %d", code)
+	}
+	code, _, body := e.openShare("POST", link.URL)
+	if code != 200 || !strings.Contains(body, "Why this request was refused") || !strings.Contains(body, "127.0.0.x") ||
+		!strings.Contains(body, id) || !strings.Contains(body, "This was its last view.") {
+		t.Fatalf("POST: %d %s", code, body)
+	}
+	for _, gone := range []string{"s3cr3t", "reset_token", "127.0.0.1", "curl/8.9.1"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the summary shows %q", gone)
+		}
+	}
+	if code, _, body := e.openShare("POST", link.URL); code != http.StatusNotFound || !strings.Contains(body, "no longer valid") {
+		t.Fatalf("second view of a one-time link: %d", code)
+	}
+
+	// Technical, any number of views, with a note.
+	var tech ShareLink
+	e.call("POST", "/v1/events/"+id+"/share", "admin", []byte(`{"detail":"technical","views":0,"note":"Hallo <b>Team</b>\n\nBitte prüfen."}`), &tech)
+	for range 2 {
+		code, _, body := e.openShare("POST", tech.URL)
+		if code != 200 || !strings.Contains(body, "127.0.0.1") || !strings.Contains(body, "reset_token=…") ||
+			!strings.Contains(body, "curl/8.9.1") || !strings.Contains(body, "Hallo &lt;b&gt;Team&lt;/b&gt;") || !strings.Contains(body, "<p>Bitte prüfen.</p>") {
+			t.Fatalf("technical: %d %s", code, body)
+		}
+		if strings.Contains(body, "s3cr3t") {
+			t.Fatal("the technical report shows a query value")
+		}
+	}
+
+	// Withdrawn: gone on the spot.
+	if code := e.call("DELETE", "/v1/shares/"+tech.ID, "admin", nil, nil); code != http.StatusNoContent {
+		t.Fatalf("withdraw: %d", code)
+	}
+	if code, _, _ := e.openShare("POST", tech.URL); code != http.StatusNotFound {
+		t.Fatalf("a withdrawn link: %d", code)
+	}
+
+	// Guessing costs reputation.
+	before, _ := e.a.Edge.Tracker.Lookup(netip.MustParseAddr("127.0.0.1"))
+	if code, _, _ := e.openShare("GET", "https://x/.tempeh/share/AAAAAAAAAAAAAAAAAAAAAA"); code != http.StatusNotFound {
+		t.Fatalf("a guessed token: %d", code)
+	}
+	after, _ := e.a.Edge.Tracker.Lookup(netip.MustParseAddr("127.0.0.1"))
+	if after.Penalty <= before.Penalty {
+		t.Errorf("penalty %v -> %v", before.Penalty, after.Penalty)
+	}
+}
+
+// A request to a name tempeh does not serve gets no link: the name is
+// whoever registered it. And nobody opens more than a few links a minute.
+func TestShareLinkLimits(t *testing.T) {
+	e := setup(t)
+	e.a.Edge.Shares, _ = state.NewShares("")
+	e.call("POST", "/v1/hosts", "admin", []byte(`{"names": ["shop.example.com"]}`), nil)
+	ask := func(host string) string {
+		req, _ := http.NewRequest("GET", e.front.URL+"/", nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return e.a.Edge.Events.Recent(1, nil)[0].Request.ID
+	}
+	if code := e.call("POST", "/v1/events/"+ask("attacker.example")+"/share", "admin", nil, nil); code != http.StatusBadRequest {
+		t.Errorf("a name not served: %d", code)
+	}
+	var link ShareLink
+	if code := e.call("POST", "/v1/events/"+ask("SHOP.example.com.:8443")+"/share", "admin", []byte(`{"views":0}`), &link); code != http.StatusCreated ||
+		!strings.HasPrefix(link.URL, "https://shop.example.com:8443/.tempeh/share/") {
+		t.Fatalf("served: %d %s", code, link.URL)
+	}
+	codes := map[int]int{}
+	for range 35 {
+		code, _, _ := e.openShare("GET", link.URL)
+		codes[code]++
+	}
+	if codes[http.StatusOK] != 30 || codes[http.StatusTooManyRequests] != 5 {
+		t.Errorf("35 opens in a minute: %v", codes)
+	}
+}

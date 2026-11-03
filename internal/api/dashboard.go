@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 )
@@ -54,8 +55,12 @@ func (a *API) DashboardHandler() http.Handler {
 	mux.HandleFunc("POST /api/pages/preview", a.pagePreview)
 	a.dashboardActions(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if hosts := a.Config().Dashboard.Hosts; len(hosts) > 0 && !hostAllowed(r.Host, hosts) {
-			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
+		// A page on another site whose name was pointed at the dashboard
+		// (DNS rebinding) sends its own name as Host. Without
+		// dashboard.hosts, only an address or localhost is answered: the
+		// dashboard opened through an SSH tunnel or by its address.
+		if hosts := a.Config().Dashboard.Hosts; len(hosts) > 0 && !hostAllowed(r.Host, hosts) || len(hosts) == 0 && !localName(r.Host) {
+			http.Error(w, "unknown host: dashboard.hosts names the hosts the dashboard is opened under", http.StatusMisdirectedRequest)
 			return
 		}
 		h := w.Header()
@@ -65,6 +70,19 @@ func (a *API) DashboardHandler() http.Handler {
 		h.Set("Cache-Control", "no-store, no-transform") // no-transform: a CDN injects no scripts the CSP would refuse
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// localName reports whether a Host header is an address or localhost,
+// which no other site's page can send.
+func localName(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost")
 }
 
 // hostAllowed reports whether the Host header names one of the hosts,

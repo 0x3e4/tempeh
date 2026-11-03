@@ -1060,8 +1060,12 @@
           copyIcon("Copy the command", "copy", "tempeh ctl why " + r.id, "Copied the command."),
           copyIcon("Copy the whole trace, as tempeh ctl why prints it", "trace", () => traceText(r.id), "Copied the trace of " + clean(r.id) + "."),
           el("button", { type: "button", class: "btn btn--icon btn--copy", "aria-pressed": String(quick.id === r.id), "aria-label": "Make a rule from this decision",
-            title: "Make a rule from this decision", onclick: () => quickToggle(e) }, icon(ICONS.rule)))),
+            title: "Make a rule from this decision", onclick: () => quickToggle(e) }, icon(ICONS.rule)),
+          allowed.enabled && allowed.share ? el("button", { type: "button", class: "btn btn--icon btn--copy", "aria-pressed": String(sharing.id === r.id),
+            "aria-label": "Share this decision with someone without the dashboard", title: "Share this decision with someone without the dashboard",
+            onclick: () => shareToggle(e) }, icon(ICONS.share)) : null)),
       quickPanel(e),
+      sharePanel(e),
       el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       c.ua_tls_mismatch ? el("p", { class: "flag-note" }, "The user-agent claims a browser the TLS handshake does not match.") : null,
       c.browser_gaps && c.browser_gaps.length ? el("p", { class: "flag-note" }, "The user-agent claims a browser, but the request lacks what it always sends: " + clean(c.browser_gaps.join(", ")) + ".") : null,
@@ -1100,6 +1104,7 @@
     copy: "M5 1h10v10h-3V4H5zM1 5h10v10H1z",
     trace: "M3 1h10v14H3zM5 4v1.5h6V4zm0 3v1.5h6V7zm0 3v1.5h4V10z",
     rule: "M1 1h14v14H1zm6 3v3H4v2h3v3h2V9h3V7H9V4z",
+    share: "M12 1a3 3 0 1 1-2.8 4.1L6.9 6.4a3 3 0 0 1 0 3.2l2.3 1.3A3 3 0 1 1 8.8 13L6 11.4a3 3 0 1 1 0-6.8L8.8 3A3 3 0 0 1 12 1z",
     done: "M6.5 12 2.4 7.9l1.4-1.4 2.7 2.7 6.1-6.1 1.4 1.4z",
   };
   const icon = (d) => svg("svg", { class: "icon", viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false" },
@@ -1199,6 +1204,80 @@
   function quickAdd(yaml) {
     return doing(() => write("POST", "api/policies", yaml, "text/plain"),
       "Added in shadow: it records what it would do. Switch it to enforce under Rules.");
+  }
+
+  // A link that shows a decision to someone without the dashboard, such as
+  // the visitor it refused: a report made now, with as much as the chosen
+  // detail shows, that opens as often as chosen until it expires. The link
+  // is shown once; tempeh keeps only the hash of its token.
+  const sharing = { id: "", detail: "summary", ttl: "24h", views: "1", note: "", url: "" };
+  const SHARE_TTLS = [["1h", "1 hour"], ["24h", "1 day"], ["72h", "3 days"], ["168h", "7 days"]];
+  const SHARE_VIEWS = [["1", "once"], ["3", "3 times"], ["0", "until it expires"]];
+
+  function sharePanel(e) {
+    if (sharing.id !== e.request.id) return null;
+    if (sharing.url) {
+      return el("div", { class: "quick", role: "group", "aria-label": "The shared link" },
+        el("p", { class: "meta" }, "Send this link. It is shown only now: tempeh keeps no more than its hash. Withdraw it under Settings, Shared links."),
+        el("div", { class: "share__link" }, el("code", { class: "share__url" }, sharing.url),
+          copyIcon("Copy the link", "copy", sharing.url, "Copied the link.")));
+    }
+    const pick = (id, label, opts, key) => el("span", { class: "field" },
+      el("label", { for: id, class: "field__label" }, label),
+      el("select", { id, class: "select", onchange: (ev) => { sharing[key] = ev.target.value; } },
+        opts.map(([v, text]) => el("option", { value: v, selected: v === sharing[key] }, text))));
+    return el("div", { class: "quick", role: "group", "aria-label": "Share this decision" },
+      el("p", { class: "meta" }, "A link for someone without the dashboard. The summary says what happened and why, with the address masked; technical adds the full address, the user-agent, the JA4, the score and the signals. Headers, cookies and query values are never in it."),
+      el("div", { class: "field-row" },
+        pick("share-detail", "detail", [["summary", "summary"], ["technical", "technical"]], "detail"),
+        pick("share-ttl", "works for", SHARE_TTLS, "ttl"),
+        pick("share-views", "opens", SHARE_VIEWS, "views")),
+      el("label", { for: "share-note", class: "field__label" }, "note at the top (optional)"),
+      el("textarea", { id: "share-note", class: "textarea textarea--prose", rows: "3", maxlength: "2000", placeholder: "What you want them to know, or do",
+        oninput: (ev) => { sharing.note = ev.target.value; } }, sharing.note),
+      el("div", { class: "field-row" }, el("button", { type: "button", class: "btn", onclick: () => shareCreate(e) }, "create link")));
+  }
+
+  function shareToggle(e) {
+    if (sharing.id === e.request.id) sharing.id = "";
+    else Object.assign(sharing, { id: e.request.id, url: "", note: "" });
+    renderWhy();
+  }
+
+  async function shareCreate(e) {
+    const body = JSON.stringify({ detail: sharing.detail, ttl: sharing.ttl, views: +sharing.views, note: sharing.note });
+    let link = null;
+    const ok = await doing(async () => { link = await write("POST", "api/events/" + encodeURIComponent(e.request.id) + "/share", body); },
+      () => "Link made: " + (link.views === 1 ? "it opens once" : link.views ? "it opens " + link.views + " times" : "it opens") + " until " + stamp(link.expires) + ".");
+    if (ok && link) {
+      sharing.url = link.url;
+      renderWhy();
+    }
+  }
+
+  // The links that still work, under Settings: withdraw one, and it stops
+  // working at once.
+  function renderShares(list) {
+    $("shares-meta").textContent = list.length ? list.length + (list.length === 1 ? " link" : " links") : "";
+    if (!list.length) {
+      empty($("shares"), "No shared links.", "Share a decision from its trace: the share button beside the copy buttons.");
+      return;
+    }
+    const opened = (s) => s.views ? s.viewed + " of " + s.views : String(s.viewed);
+    full($("shares"), el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "request"), el("th", { scope: "col" }, "site"), el("th", { scope: "col", class: "opt" }, "detail"),
+        el("th", { scope: "col", class: "num" }, "opened"), el("th", { scope: "col", class: "opt" }, "until"), el("th", { scope: "col", class: "opt" }, "by"),
+        el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
+      el("tbody", {}, list.map((s) => el("tr", { key: s.id },
+        el("td", {}, el("button", { type: "button", class: "link mono", title: "Show the decision", onclick: () => { setPage("overview", false); filterBy("q", s.event); } }, clean(s.event))),
+        el("td", {}, hostCell(s.host)),
+        el("td", { class: "meta opt" }, clean(s.detail)),
+        el("td", { class: "num" }, opened(s)),
+        el("td", { class: "meta opt nowrap" }, stamp(s.expires)),
+        el("td", { class: "meta opt" }, clean(s.by || "")),
+        el("td", { class: "nowrap" }, sureButton("withdraw", () => doing(removal("share:" + s.id, "api/shares/" + encodeURIComponent(s.id)),
+          "Link to " + clean(s.event) + " withdrawn: it no longer opens."), "share:" + s.id))))))));
   }
 
   // The trace of a decision as text, fetched once it is shown so that a
@@ -1880,7 +1959,7 @@
 
   // What the signed-in user may change; the server decides, this only says
   // what to offer. A change carries the header the server asks for.
-  const allowed = { enabled: false, user: "" };
+  const allowed = { enabled: false, user: "", share: false };
 
   async function write(method, path, body, type) {
     const headers = { "Tempeh-Action": "1", Accept: "application/json" };
@@ -2667,7 +2746,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -2685,6 +2764,7 @@
       api("api/bots"),
       state.page === "bots" ? api("api/stats?window=" + state.window + "&top=50" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")) : null,
       state.page === "settings" ? api("api/stats?window=24h&top=50") : null,
+      allowed.enabled && allowed.share && state.page === "settings" ? api("api/shares") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -2701,6 +2781,8 @@
     if (refusedStats.status === "fulfilled" && refusedStats.value) refusing.rows = (refusedStats.value.top || {}).misdirected_hosts || [];
     if (served.status === "fulfilled" && served.value) renderHostList(trimGone(served.value, "added", (e) => "host:" + e.name));
     if (upstreams.status === "fulfilled" && upstreams.value) renderUpstreams(trimGone(upstreams.value, "added", (e) => "route:" + e.host));
+    $("shares-block").hidden = !(allowed.enabled && allowed.share);
+    if (shared.status === "fulfilled" && shared.value) renderShares(shared.value.filter((s) => !isGone("share:" + s.id)));
     if (botRules.status === "fulfilled" && botRules.value) {
       bots.rep = botRules.value;
       if (botStats.status === "fulfilled" && botStats.value) bots.stats = botStats.value;

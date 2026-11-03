@@ -5,6 +5,7 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -242,9 +243,21 @@ func TestCompressed(t *testing.T) {
 	if in := run("application/xml", "deflate", z.Bytes(), limits(t, nil)); in.Err() == nil || in.Err().Limit != "xml_dtd" {
 		t.Errorf("deflate XML: %v", in.Err())
 	}
+	// A bomb is refused once it has grown 100 times its size, long before
+	// the 64 MiB that bound any body.
 	bomb := gz(`{"a":"` + strings.Repeat("0", 70<<20) + `"}`)
-	if in := run("application/json", "gzip", bomb, limits(t, nil)); in.Err() == nil || in.Err().Limit != "max_size" {
+	if in := run("application/json", "gzip", bomb, limits(t, nil)); in.Err() == nil || in.Err().Limit != "compression" {
 		t.Errorf("decompression bomb (%d bytes): %v", len(bomb), in.Err())
+	}
+	// A large body that compresses as JSON does is inspected whole.
+	var big strings.Builder
+	big.WriteString(`{"rows":[`)
+	for i := range 60000 {
+		fmt.Fprintf(&big, `{"id":%d,"v":"%x"},`, i, uint32(i*2654435761))
+	}
+	big.WriteString(`{}]}`)
+	if in := run("application/json", "gzip", gz(big.String()), limits(t, nil)); in.Err() != nil || !in.Info().Complete {
+		t.Errorf("%d bytes of JSON: %v", big.Len(), in.Err())
 	}
 	// What tempeh cannot decompress, it has not inspected: refused, not
 	// waved through to an upstream that may read it anyway.

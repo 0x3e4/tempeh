@@ -77,8 +77,8 @@ func (a *API) removeBotRule(w http.ResponseWriter, r *http.Request) {
 
 // actor names who changed something: the dashboard's user, or the admin API.
 func (a *API) actor(r *http.Request) string {
-	if h := a.Config().Dashboard.UserHeader; h != "" && strings.HasPrefix(r.URL.Path, "/api/") {
-		return dashboardUser(r, h)
+	if d := &a.Config().Dashboard; strings.HasPrefix(r.URL.Path, "/api/") {
+		return dashboardUser(r, d.UserHeader, d.DefaultUser)
 	}
 	return "admin api"
 }

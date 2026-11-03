@@ -132,6 +132,12 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	var shares *state.Shares
+	if cfg.Share.Enabled {
+		if shares, err = state.NewShares(stateFile(cfg, "shares.json")); err != nil {
+			return err
+		}
+	}
 	shareState := func() error { return nil }
 	stateShared := true
 	if cl != nil {
@@ -142,6 +148,9 @@ func cmdRun(args []string) error {
 			func() error { return hosts.Share(cl.Set("hosts")) },
 			func() error { return routes.Share(cl.Set("routes")) },
 			func() error { return botRules.Share(cl.Set("bot_rules")) },
+		}
+		if shares != nil {
+			pending = append(pending, func() error { return shares.Share(cl.Set("shares")) })
 		}
 		shareState = func() error {
 			for len(pending) > 0 {
@@ -233,6 +242,7 @@ func cmdRun(args []string) error {
 	srv.Hosts = hosts
 	srv.Routes = routes
 	srv.Bots = botRules
+	srv.Shares = shares
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
 	srv.Notifier = notify.New(cfg.Notify, log)
 	if srv.Notifier != nil {
@@ -477,6 +487,11 @@ func cmdRun(args []string) error {
 			if err := botRules.Refresh(); err != nil {
 				log.Warn("bot rules not reloaded", "err", err)
 			}
+			if shares != nil {
+				if err := shares.Refresh(); err != nil {
+					log.Warn("shared links not reloaded", "err", err)
+				}
+			}
 		}
 	}()
 	go evlog.Follow(ctx, cfg.Cluster.Sync, observe)
@@ -675,6 +690,9 @@ func restartOnly(old, fresh *config.Config) []string {
 	}
 	if !reflect.DeepEqual(old.Cluster, fresh.Cluster) {
 		out = append(out, "cluster")
+	}
+	if old.Share.Enabled != fresh.Share.Enabled {
+		out = append(out, "share.enabled")
 	}
 	return out
 }

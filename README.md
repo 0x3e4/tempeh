@@ -46,6 +46,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [MCP servers](#mcp-servers)
 - [Challenges](#challenges)
 - [Pages](#pages)
+- [Sharing a decision](#sharing-a-decision)
 - [Client signals](#client-signals)
 - [Swarms](#swarms)
 - [Costs](#costs)
@@ -153,6 +154,7 @@ does their story add up?"** Its design follows from that:
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
 | **Bypass and under attack** | One click, or `tempeh ctl`, for a host or all of them: stop enforcing, or challenge everyone. Both end by themselves. |
 | **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
+| **Sharing a decision** | A link that shows one decision to someone without the dashboard, such as the visitor it refused: what happened and why, the address masked, or with the technical details for a developer. It opens once, or as often as chosen, until it expires, and a chat app's link preview does not use it up. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 37 default policies included. |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
@@ -288,7 +290,13 @@ trusted_proxies: []                  # empty while tempeh is the first hop
 
 tempeh appends the client address to `X-Forwarded-For` and adds
 `X-Tempeh-*` headers (request id, score, category, JA4) that nginx can log or
-route on. Trust the header from tempeh only (see [`deploy/nginx.conf`](deploy/nginx.conf)):
+route on. What a client sends of these never arrives, nor the same spelled
+with `_` (`X_Real_IP`, which Puma, Gunicorn or Werkzeug read as `X-Real-IP`).
+From a peer not in `trusted_proxies`, the headers through which proxies tell
+apps the client or the URL are dropped too (`True-Client-IP`,
+`CF-Connecting-IP`, `X-Original-URL`, `X-Rewrite-URL`, `X-Forwarded-Port`
+and the like), and an `Upgrade: h2c` is not passed on: the HTTP/2 connection
+it asks for would carry requests tempeh never sees. Trust the header from tempeh only (see [`deploy/nginx.conf`](deploy/nginx.conf)):
 
 ```nginx
 set_real_ip_from 127.0.0.1;   # the address tempeh connects from
@@ -392,9 +400,21 @@ They are kept in `routes.json` next to `state.bans_file`, shared by all
 workers, and take effect at once; a route in tempeh.yaml for the same host
 wins and stays fixed. Adding a route also serves its host when `hosts` lists
 names. The *Hosts* list says where each name goes: the local proxy (`upstream`)
-or a route's upstream. A route added there can reach whatever tempeh can, so
-the page refuses link-local, multicast and unspecified addresses, where clouds
-keep their metadata.
+or a route's upstream. A route added there can reach whatever tempeh can,
+but not:
+
+- link-local addresses (`169.254.169.254`, `fe80::/10`) and the cloud
+  metadata addresses outside them (`fd00:ec2::254`, `100.100.100.200`),
+  where clouds hand out the instance's credentials;
+- loopback, which in a container is tempeh itself;
+- tempeh's own ports (`listen`, `admin.listen`, `dashboard.listen`) on any
+  address of its host, where the dashboard answers without a login;
+- multicast and unspecified addresses.
+
+A name is checked for every address it resolves to when the route is added,
+and every connection is checked again when it is made, so a name that
+resolves to something else later is caught too. A route in `tempeh.yaml`
+may go anywhere, loopback included.
 
 The page asks for a *site* and the *server* it goes to: an address
 (`203.0.113.10`) or a URL (`origin.example.net`,
@@ -487,17 +507,12 @@ entry point and send selected sites through tempeh and back. That fits when:
 - you want to try tempeh on one or two sites before it handles everything;
 - you don't want to hand TLS and certificates to tempeh yet.
 
-```
-client ─▶ nginx :443        TLS, security headers, error pages
-            │  site.example.com
-            ▼
-          tempeh :8080      decision: allow / tarpit / block
-            │  Host is kept
-            ▼
-          nginx :8081       internal listener, routes by Host
-            │
-            ▼
-          your service
+```mermaid
+flowchart LR
+    Client([client]) --> Front["nginx :443<br/>TLS · security headers · error pages"]
+    Front -->|site.example.com| Tempeh["tempeh :8080<br/>allow · tarpit · block"]
+    Tempeh -->|Host is kept| Inner["nginx :8081<br/>internal listener, routes by Host"]
+    Inner --> Service[(your service)]
 ```
 
 Sites without the include keep working exactly as before. To roll a site
@@ -730,12 +745,12 @@ or `403` with the page to show, the challenge or the blocked page. The path
 to your services stays as it is, and removing a few lines takes tempeh out
 again.
 
-```
-client ─▶ proxy ──── 200 ───▶ your service
-            │  ▲
-     asks   │  │ 200, or 403 with the page
-            ▼  │
-          tempeh :8080 /.tempeh/auth
+```mermaid
+flowchart LR
+    Client([client]) --> Proxy[proxy]
+    Proxy -->|200| Service[(your service)]
+    Proxy -->|asks| Tempeh["tempeh :8080<br/>/.tempeh/auth"]
+    Tempeh -->|200, or 403 with the page| Proxy
 ```
 
 ```yaml
@@ -752,9 +767,14 @@ The proxy names the request it asks about in `X-Forwarded-Method`,
 `X-Forwarded-Uri`, `X-Forwarded-Host` and `X-Forwarded-For`. Traefik and
 Caddy send them on their own. All other headers are the request's own, so
 the clearance cookie, the User-Agent and `Accept-Language` arrive with the
-question. Paths under `/.tempeh/` carry the answers to challenges and must
-reach tempeh directly. A question about one of them gets `200` without a
-decision.
+question. Paths under `/.tempeh/` carry the answers to challenges and shared
+links, and must reach tempeh directly. A question about a challenge's answer
+(a `POST` of the proof of work, or the wait's `GET` with its `wait` and `to`)
+gets `200` without a decision; any other spelling is judged. `/.tempeh/auth`
+and `/.tempeh/page` are for the proxy alone: in the examples below a visitor
+never reaches them (nginx: `internal`, Traefik: left out of the router,
+Caddy: `404`). Otherwise a visitor could ask tempeh what it thinks of a
+request of their choosing and read the score.
 
 ### nginx
 
@@ -836,7 +856,9 @@ http:
       middlewares: [tempeh]
       service: app
     site-tempeh:
-      rule: "Host(`site.example.com`) && PathPrefix(`/.tempeh/`)"
+      # Not the proxy's own /.tempeh/auth and /.tempeh/page: asked by a
+      # visitor, they are judged on the site's router like any other path.
+      rule: "Host(`site.example.com`) && PathPrefix(`/.tempeh/`) && !Path(`/.tempeh/auth`) && !Path(`/.tempeh/page`)"
       service: tempeh
   services:
     app:
@@ -855,6 +877,8 @@ a router for ``PathPrefix(`/.tempeh/`)`` to tempeh.
 ```
 site.example.com {
 	handle /.tempeh/* {
+		@ask path /.tempeh/auth /.tempeh/page
+		respond @ask 404 # the proxy's own questions, not visitors'
 		reverse_proxy 172.30.0.11:8080
 	}
 	handle {
@@ -1173,14 +1197,19 @@ volume is no longer needed after that, but nothing breaks if it stays.
 
 ## How a decision is made
 
-```
-                    ┌────────────────────── tempeh ──────────────────────┐
-client ──TLS/HTTP──►│ JA4 capture → identity & classification → counters │──► nginx ──► your services
-                    │ → bans → policies (CEL) + Sigma → score → action   │
-                    │ → response-phase rules → reputation → event log    │
-                    └───────────────▲───────────────────────┬────────────┘
-                     admin API :9000│                       │ events.jsonl
-                         tempeh ctl ┘                       └ SIEM / simulate
+```mermaid
+flowchart LR
+    Client([client]) -->|TLS / HTTP| Who
+    subgraph T [tempeh]
+        direction TB
+        Who["JA4 capture → identity & classification → counters"]
+        Decide["bans → policies (CEL) + Sigma → score → action"]
+        After["response-phase rules → reputation → event log"]
+        Who --> Decide --> After
+    end
+    Decide -->|allow · tarpit| Proxy[nginx] --> Services[(your services)]
+    Ctl["tempeh ctl"] -->|admin API :9000| T
+    After --> Log[("events.jsonl<br/>SIEM · simulate")]
 ```
 
 1. **Identity.** tempeh resolves the client IP. `X-Forwarded-For` is only
@@ -1484,7 +1513,10 @@ How it behaves:
   (UTF-16). XML with NUL bytes (UTF-16, UTF-32) is refused, because it
   could not be inspected.
 - **Compressed bodies.** gzip and deflate bodies are decompressed for
-  inspection (up to `max_size`, at least 64 MiB). Other encodings of form,
+  inspection (up to `max_size`, at least 64 MiB). A body that grows to more
+  than 100 times its compressed size (past the first MiB) is a decompression
+  bomb and refused (`limits.body.compression`): forms, JSON and XML compress
+  some 5 to 20 times. Other encodings of form,
   JSON or XML bodies are refused. Express, for one, decompresses request
   bodies by default.
 - **Per host.** `limits.body.hosts` overrides any limit for a host or
@@ -1681,7 +1713,11 @@ would be turned away. So an MCP endpoint gets checks of its own, and the
 browser checks stay out of the way.
 
 Endpoints are configured by host and path, never recognised by what a
-request says about itself: anyone can send an `Mcp-Session-Id`. A path
+request says about itself: anyone can send an `Mcp-Session-Id`. The
+endpoint's checks apply to every spelling some router takes for its path
+(`/MCP`, `/x/..;/mcp`, `\mcp`); being spared challenges and attack mode
+takes the path as written, since `/admin/..;/.well-known/oauth-protected-resource`
+is `/admin` to every router but Tomcat's. A path
 covers everything below it (`/mcp` is also `/mcp/<id>`); a `*` stands for
 one whole segment, for services with a URL per server
 (`path: /servers/*/mcp`), and `*.example.com` in `host` for subdomains. The
@@ -1971,6 +2007,71 @@ and tempeh reloads.
 <p align="center">
   <img src="./docs/dashboard-pages.png" alt="The page editor in the dashboard: fields for name, language, font, colors and texts, a preview of the challenge page, and the YAML it writes" width="100%" />
 </p>
+
+---
+
+## Sharing a decision
+
+Someone writes that they were blocked and quotes the reference from the
+blocked page. Find the decision, share it, and send them the link: they
+see what happened and why, without the dashboard.
+
+```sh
+tempeh ctl share 6c1f0a9e2b7d4410 -note "Your script asked for .env, so it was blocked."
+# https://shop.example.com/.tempeh/share/k9Vb2HfQx0LrT7wNpZcA1e
+# summary detail, one view, until 2026-11-04 12:13:07 (id 7791c77099404489)
+tempeh ctl shares                 # the links that still work, and how often they were opened
+tempeh ctl shares rm 7791c77099404489
+```
+
+On the dashboard, the share button beside a trace's copy buttons does the
+same (with `dashboard.actions`), and *Settings* → *Shared links* lists the
+links and withdraws them.
+
+- **The link** goes to the site the request went to, at
+  `/.tempeh/share/<token>`, which every setup already sends to tempeh. It is
+  answered before anything about the request is judged: the person it is
+  for may well be the client that was refused, banned or not. Only a kernel
+  block (`tempeh enforce`) keeps them from it. Nobody opens more than 30
+  shared-link pages a minute, or more at once than the per-client cap.
+- **Only for a site served here.** A request to a name tempeh does not serve
+  (one that got 421) gets no link: a link to that name would go to whoever
+  registered it. With `hosts` empty every name is served, so look at the
+  link's name before sending it.
+- **Opened once by default**, or 3 times, or as often as wanted until it
+  expires: 24 hours by default, at most `share.max_ttl` (7 days). Opening it
+  takes a click: link previews in chat apps and mail scanners that fetch
+  every link only see the button, so they do not use it up.
+- **A snapshot.** The report is made when the link is, and kept as it is: the
+  link shows no more than was shared, and works after the decision has left
+  the event log. tempeh keeps only the hash of the token, so the link is in
+  the answer to whoever made it and nowhere else.
+- **What it shows:**
+
+  | Detail | Shows |
+  |---|---|
+  | `summary` (default) | when, the site, the method and path (query values left out), the status, the address with its last part masked (`203.0.113.x`, an IPv6 /48), country, network, what kind of client, a bot and whether it was verified, the rules that applied in plain words, and what the visitor can do about it |
+  | `technical` | that, plus the full address, the query's parameter names, the score and the reason, the user-agent, the JA4 and ALPN, the bot score, the signals (a user-agent the TLS handshake does not match, missing browser headers) and the last minute's counters: for someone debugging their client |
+
+  Never in it: headers besides the user-agent, cookies, query values, the
+  body, rules in shadow, the rules' expressions and thresholds, other
+  clients and swarms, workers and upstreams.
+- **A note** of up to 2000 characters goes at the top of the report.
+- **The page** wears the host's look from `pages` (colors, font, logo, site
+  name); its texts are English. It has no script, a strict
+  Content-Security-Policy, `no-store` and `noindex`.
+- **On record.** Making and withdrawing a link are in the audit stream like
+  every admin change; every view is too, with the client that opened it.
+  A token nobody made counts against the client like a blocked request.
+- **Several workers** share the links through the data volume (`shares.json`)
+  or Redis. With a file, two workers never both show the last view of a
+  link; across hosts two views at the same moment may both get it.
+
+```yaml
+share:
+  enabled: true     # read at startup
+  max_ttl: 168h     # the longest a link may work; applies on reload
+```
 
 ---
 
@@ -2546,7 +2647,8 @@ tempeh ctl logs test   # sends each output a record "tempeh log output test" and
 ```
 
 The last error names the cause: a name the container cannot resolve, a
-refused or timed-out connection, a TLS failure, an HTTP status. An output
+refused or timed-out connection, a TLS failure, an HTTP status. URLs are
+shown without credentials and query, where API keys go. An output
 that is delivering but shows nothing in your log system most likely gets
 filtered there (a Graylog input of another type or port, a stream rule).
 `tempeh_log_records_total` and `tempeh_log_output_up` on `/metrics` say the
@@ -2720,11 +2822,17 @@ only do it behind one:
 dashboard:
   hosts: [tempeh.example.com]        # required: the name the proxy forwards
   actions: true
-  user_header: X-authentik-username  # who it was, in the audit log
+  user_header: X-authentik-username  # who it was, in the audit log; or TEMPEH_DASHBOARD_USER_HEADER
+  default_user: dashboard            # who it was when no header says (TEMPEH_DASHBOARD_DEFAULT_USER)
 ```
 
-With `user_header` set, an action without that header is refused: the proxy
-in front must set it on every request, and replace whatever a client sent.
+`user_header` is the header your login proxy names the signed-in user in:
+`X-authentik-username` (Authentik), `X-Forwarded-User` (oauth2-proxy),
+`Remote-User` (Authelia). Put it in `.env` as `TEMPEH_DASHBOARD_USER_HEADER`
+to keep `tempeh.yaml` the same for everyone; `./setup.sh` asks for it. Without
+one, or when the proxy sends none, changes are by `default_user`. The header
+names, it does not authenticate: the proxy decides who gets in, and must
+replace whatever a client sent in that header.
 
 The page then offers a bypass, bans and unbans, of a client or a swarm,
 unblocking from the kernel list, a mode per rule, adding rules, reloading them
@@ -2821,6 +2929,8 @@ dashboard:
 > oauth2-proxy, nginx basic auth) and never publish the port. Set
 > `dashboard.hosts` to the name the proxy forwards: requests naming any
 > other host (a page using DNS rebinding to reach the port) get 421.
+> Without it, only an address or `localhost` is answered (an SSH tunnel, the
+> address itself), never a name.
 
 What it serves:
 
@@ -2935,6 +3045,8 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /v1/events/summary` | read | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/events/{id}/trace` | read | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
+| `POST /v1/events/{id}/share` | admin | a link that shows the decision to someone without the dashboard ([Sharing a decision](#sharing-a-decision)). Takes `{"ttl": "24h", "views": 1, "detail": "summary", "note": "..."}`, every field optional (`views: 0`: until it expires); answers 201 with the `url`, shown only then |
+| `GET /v1/shares`, `DELETE /v1/shares/{id}` | read / admin | the shared links that still work, without their tokens; withdraw one |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | read | the most expensive routes this worker learned |
@@ -2959,6 +3071,7 @@ tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
                  reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-q text]
                  why <request-id> | client <ip> | swarms [-host] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
+                 share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
                  bots [<category> allow|verified|challenge|block|rules | known]
@@ -3029,6 +3142,7 @@ Environment variables override the file where secrets or per-deployment values b
 | `TEMPEH_ADMIN_TOKEN` | admin token (otherwise generated in `/data/admin.token`) |
 | `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
 | `TEMPEH_APPRISE_URL`, `TEMPEH_APPRISE_URLS` | apprise-api address and stateless Apprise URLs |
+| `TEMPEH_DASHBOARD_USER_HEADER`, `TEMPEH_DASHBOARD_DEFAULT_USER` | `dashboard.user_header` (the header your login proxy names the user in) and `dashboard.default_user` |
 | `TEMPEH_ADMIN_URL`, `TEMPEH_ADMIN_TOKEN_FILE` | where `tempeh ctl` finds the admin API (default `http://127.0.0.1:9000`) and its token |
 
 ---
@@ -3165,6 +3279,9 @@ The documentation is this README, made into a site with
 pages in order. The site loads nothing from elsewhere: the font, the search
 and the diagram renderer (mermaid, pinned by its checksum) come with it, and
 its nginx sends a Content-Security-Policy that allows nothing else.
+Diagrams are ```mermaid blocks in this README (GitHub draws them too);
+`docs/assets/diagrams.js` draws them on the site in its colours and opens
+them and the screenshots larger on a click.
 
 ```sh
 scripts/docs.sh serve                          # preview at http://127.0.0.1:8000, in Docker

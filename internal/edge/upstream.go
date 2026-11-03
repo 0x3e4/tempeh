@@ -9,9 +9,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
@@ -36,7 +39,10 @@ func (u *upstream) sendHost(host string) string {
 }
 
 // newUpstream builds the way to one upstream. host is config.Route.Host.
-func (s *Server) newUpstream(raw, host string, sniFromHost bool, verify string) (*upstream, error) {
+// guarded refuses connections to the addresses RefusedRouteAddr names, on
+// every dial: for routes added at runtime, whose names may resolve to
+// anything, now or later.
+func (s *Server) newUpstream(raw, host string, sniFromHost bool, verify string, guarded bool) (*upstream, error) {
 	target, err := url.Parse(raw)
 	if err != nil || target.Scheme == "" || target.Host == "" {
 		return nil, fmt.Errorf("invalid upstream %q", raw)
@@ -48,7 +54,11 @@ func (s *Server) newUpstream(raw, host string, sniFromHost bool, verify string) 
 	if host == "upstream" {
 		u.host = target.Host
 	}
-	transport := upstreamTransport(target, sniFromHost, verify, nil)
+	var control func(string, string, syscall.RawConn) error
+	if guarded {
+		control = s.routeControl
+	}
+	transport := upstreamTransport(target, sniFromHost, verify, nil, control)
 	if s.cfg.Robots.Enabled {
 		// Straight from the upstream, as a crawler would see the file. A
 		// redirect is not followed: it leaves the host unknown.
@@ -131,7 +141,7 @@ func (s *Server) routes() *routeTable {
 	}
 	rt := &routeTable{limits: hot, gen: gen, m: map[string]*upstream{}, added: map[string]bool{}}
 	for host, r := range hot.routes {
-		u, err := s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify)
+		u, err := s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify, false)
 		if err != nil {
 			s.log.Error("route not used", "host", host, "err", err)
 			continue
@@ -146,7 +156,7 @@ func (s *Server) routes() *routeTable {
 		if verify == "" {
 			verify = hot.tlsVerify
 		}
-		u, err := s.newUpstream(e.Upstream, e.SendHost, e.SNIFromHost, verify)
+		u, err := s.newUpstream(e.Upstream, e.SendHost, e.SNIFromHost, verify, true)
 		if err != nil {
 			s.log.Error("route not used", "host", host, "err", err)
 			continue
@@ -212,8 +222,8 @@ func redactedURL(u *url.URL) string {
 // address but asks for the request's host name in the TLS handshake, and
 // the certificate is checked against that name. Connections are pooled per
 // site. verify says how much of the certificate is checked. roots is nil
-// outside tests: the system's.
-func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *x509.CertPool) http.RoundTripper {
+// outside tests: the system's. control, if set, sees every address dialed.
+func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *x509.CertPool, control func(string, string, syscall.RawConn) error) http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConns = 512
 	t.MaxIdleConnsPerHost = 256
@@ -223,7 +233,8 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *
 		port = "443"
 	}
 	addr := net.JoinHostPort(target.Hostname(), port)
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: control}
+	t.DialContext = dialer.DialContext
 	switch verify {
 	case config.TLSVerifyIgnoreExpiry:
 		// The check needs the name the connection is for, which a dial
@@ -266,6 +277,85 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *
 	t.ForceAttemptHTTP2 = false
 	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
 	return siteNames{next: t, port: port}
+}
+
+// Cloud metadata addresses outside the link-local ranges: AWS's IPv6 one and
+// Alibaba Cloud's.
+var (
+	awsMetadataV6     = netip.MustParseAddr("fd00:ec2::254")
+	alibabaMetadataV4 = netip.MustParseAddr("100.100.100.200")
+)
+
+// RefusedRouteAddr says why a route added at runtime (the dashboard, the
+// admin API) may not connect to ip, or "" if it may. Whoever may change the
+// dashboard may publish what tempeh reaches, but not instance metadata and
+// the credentials it hands out, nor tempeh's own listeners: in a container
+// loopback is tempeh itself, with its admin API and dashboard. A route in
+// tempeh.yaml may go anywhere.
+func RefusedRouteAddr(ip netip.Addr) string {
+	ip = ip.Unmap()
+	switch {
+	case ip.IsLoopback():
+		return "loopback (tempeh itself: its admin API and dashboard)"
+	case ip.IsLinkLocalUnicast() || ip == awsMetadataV6 || ip == alibabaMetadataV4:
+		return "link-local or cloud metadata"
+	case !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast():
+		return "not the address of a host"
+	}
+	return ""
+}
+
+// routeDialControl refuses, after the name was resolved (so a name that
+// resolves to something else later, DNS rebinding, is caught too), a
+// connection RefusedRouteAddr refuses, and one to own: tempeh's listen,
+// admin and dashboard ports on any address of this host, where the
+// dashboard answers without a login.
+func routeDialControl(own []string) func(string, string, syscall.RawConn) error {
+	return func(_, address string, _ syscall.RawConn) error {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil {
+			return err
+		}
+		if why := RefusedRouteAddr(ip); why != "" {
+			return fmt.Errorf("route refused: %s is %s", ip, why)
+		}
+		if slices.Contains(own, port) && localAddr(ip) {
+			return fmt.Errorf("route refused: %s is tempeh's own port on this host", address)
+		}
+		return nil
+	}
+}
+
+// ownPorts are the ports tempeh listens on.
+func ownPorts(cfg *config.Config) []string {
+	var out []string
+	for _, l := range []string{cfg.Listen.HTTP, cfg.Listen.HTTPS, cfg.Admin.Listen, cfg.Dashboard.Listen} {
+		if _, port, err := net.SplitHostPort(l); err == nil && port != "" {
+			out = append(out, port)
+		}
+	}
+	return out
+}
+
+// localAddr reports whether ip is an address of one of this host's
+// interfaces.
+func localAddr(ip netip.Addr) bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return true // can't tell: refuse
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if own, ok := netip.AddrFromSlice(n.IP); ok && own.Unmap() == ip.Unmap() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ignoreExpiry checks a certificate like a TLS client does, as of a moment

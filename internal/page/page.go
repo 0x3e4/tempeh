@@ -450,7 +450,7 @@ func CSP(nonce string, script, preview bool) string {
 	return s + "frame-ancestors 'none'"
 }
 
-//go:embed page.html
+//go:embed page.html share.html
 var files embed.FS
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{

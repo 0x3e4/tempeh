@@ -88,6 +88,12 @@ Commands:
   events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP] [-rule ID] [-q text]
                                   recent decisions, newest first
   why <request-id>                explain one decision
+  share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]
+                                  a link that shows the decision to someone
+                                  without the dashboard; -views 0 lets it be
+                                  opened until it expires
+  shares                          the shared links that still work
+  shares rm <id>                  withdraw a link
   client <ip>                     behaviour counters of a client
 
 Environment: TEMPEH_ADMIN_URL (default http://127.0.0.1:9000),
@@ -162,6 +168,10 @@ func cmdCtl(args []string) error {
 			return fmt.Errorf("usage: tempeh ctl why <request-id>")
 		}
 		return c.why(rest[0])
+	case "share":
+		return c.share(rest)
+	case "shares":
+		return c.shares(rest)
 	case "rule":
 		return c.ruleMode(rest)
 	case "sigma":
@@ -549,6 +559,72 @@ func (c *ctl) routes(args []string) error {
 		return c.do("DELETE", "/v1/routes/"+url.PathEscape(args[1]), nil, nil)
 	}
 	return fmt.Errorf("usage: tempeh ctl routes [add <host> <upstream> [-host upstream|<name>] [-tls-verify full|ignore_expiry|off] [-sni-from-host] | rm <host>]")
+}
+
+func (c *ctl) share(args []string) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return fmt.Errorf("usage: tempeh ctl share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
+	}
+	fs := flag.NewFlagSet("share", flag.ExitOnError)
+	ttl := fs.String("ttl", "24h", "how long the link works, at most share.max_ttl")
+	views := fs.Int("views", 1, "how often it can be opened; 0: any number until it expires")
+	detail := fs.String("detail", "summary", "summary, or technical for someone debugging their client")
+	note := fs.String("note", "", "shown at the top of the report")
+	fs.Parse(args[1:])
+	var link api.ShareLink
+	req := api.ShareRequest{TTL: *ttl, Views: views, Detail: *detail, Note: *note}
+	if err := c.do("POST", "/v1/events/"+url.PathEscape(args[0])+"/share", req, &link); err != nil {
+		return err
+	}
+	if !c.json {
+		printShareLink(os.Stdout, &link)
+	}
+	return nil
+}
+
+func printShareLink(w io.Writer, l *api.ShareLink) {
+	fmt.Fprintln(w, clean(l.URL))
+	fmt.Fprintf(w, "%s detail, %s, until %s (id %s)\n", l.Detail, views(l.Views), l.Expires.Local().Format(time.DateTime), l.ID)
+	fmt.Fprintln(w, "The link is shown only now: tempeh keeps no more than its hash.")
+}
+
+func views(n int) string {
+	switch n {
+	case 0:
+		return "any number of views"
+	case 1:
+		return "one view"
+	}
+	return fmt.Sprintf("%d views", n)
+}
+
+func (c *ctl) shares(args []string) error {
+	switch {
+	case len(args) == 0:
+		var list []state.ShareInfo
+		return c.get("/v1/shares", &list, func() { printShares(os.Stdout, list) })
+	case args[0] == "rm" && len(args) == 2:
+		return c.do("DELETE", "/v1/shares/"+url.PathEscape(args[1]), nil, nil)
+	}
+	return fmt.Errorf("usage: tempeh ctl shares [rm <id>]")
+}
+
+func printShares(w io.Writer, list []state.ShareInfo) {
+	if len(list) == 0 {
+		fmt.Fprintln(w, "no shared links")
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tREQUEST\tHOST\tDETAIL\tVIEWED\tUNTIL\tBY")
+	for _, s := range list {
+		seen := fmt.Sprintf("%d of %d", s.Viewed, s.Views)
+		if s.Views == 0 {
+			seen = fmt.Sprintf("%d", s.Viewed)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, clean(s.Event), clean(s.Host), s.Detail, seen,
+			s.Expires.Local().Format(time.DateTime), clean(s.By))
+	}
+	tw.Flush()
 }
 
 func (c *ctl) bots(args []string) error {

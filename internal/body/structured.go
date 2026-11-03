@@ -237,7 +237,17 @@ type inflater struct {
 	// released: the rest of the body will not come (Release), so a stream
 	// that ends early is no fault of the client's.
 	released atomic.Bool
+	in       atomic.Int64 // compressed bytes written so far
 }
+
+// A body that decompresses to more than maxRatio times what was sent of it
+// is a decompression bomb: form, JSON and XML compress some 5 to 20 times,
+// a bomb 1000 times, and every byte of it would be inflated and scanned.
+// Up to ratioFloor decompressed, any ratio goes.
+const (
+	maxRatio   = 100
+	ratioFloor = 1 << 20
+)
 
 func (in *Inspector) startInflate(enc string) {
 	pr, pw := io.Pipe()
@@ -271,6 +281,8 @@ func (in *Inspector) startInflate(enc string) {
 			in.mu.Lock()
 			if total > limit {
 				in.fail("max_size", "decompressed body larger than %s", human(limit))
+			} else if total > ratioFloor && total > maxRatio*f.in.Load() {
+				in.fail("compression", "body decompresses to more than %d times its size", maxRatio)
 			} else if n > 0 && in.err == nil {
 				in.scan(buf[:n])
 			}
@@ -293,6 +305,7 @@ func (in *Inspector) startInflate(enc string) {
 }
 
 func (f *inflater) write(p []byte) {
+	f.in.Add(int64(len(p)))
 	f.pw.Write(p) // fails once the goroutine stopped; nothing left to inspect then
 }
 
