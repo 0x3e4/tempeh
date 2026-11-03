@@ -686,3 +686,29 @@ func TestSwarmBanListed(t *testing.T) {
 		t.Fatalf("banned swarm not marked: %+v", sw.Swarms)
 	}
 }
+
+// A decision as text, as tempeh ctl why prints it: for the dashboard's copy.
+func TestEventTrace(t *testing.T) {
+	e := setup(t)
+	e.browse("/")
+	var evs []events.Event
+	e.call("GET", "/v1/events?limit=1", "reader", nil, &evs)
+	if len(evs) != 1 {
+		t.Fatal("no event")
+	}
+	req, _ := http.NewRequest("GET", e.admin.URL+"/v1/events/"+evs[0].Request.ID+"/trace", nil)
+	req.Header.Set("Authorization", "Bearer reader")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") ||
+		!strings.HasPrefix(string(b), "Request "+evs[0].Request.ID+" at ") || !strings.Contains(string(b), "\nDecision: ") {
+		t.Fatalf("%d %s\n%s", resp.StatusCode, resp.Header.Get("Content-Type"), b)
+	}
+	if code := e.call("GET", "/v1/events/nope/trace", "reader", nil, nil); code != 404 {
+		t.Errorf("unknown id: %d", code)
+	}
+}

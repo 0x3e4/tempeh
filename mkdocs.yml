@@ -1,0 +1,107 @@
+# The documentation site, built from README.md by scripts/docs.sh (which
+# writes build/docs) with MkDocs and the Material theme. Nothing on the site
+# loads from elsewhere: no web fonts from Google, no CDN, no repository
+# badge that asks GitHub's API.
+#
+#   scripts/docs.sh serve    preview at http://127.0.0.1:8000
+#   docker build --target docs -t tempeh-docs .   the site, served by nginx
+
+site_name: Tempeh
+site_description: Identity-aware security gateway for self-hosted services
+copyright: Tempeh is MIT licensed
+docs_dir: build/docs
+site_dir: build/site
+# Pages at /architecture/ rather than /architecture.html. Their links are
+# relative, so the site also works under a path (/docs/); for its 404 page
+# to work there too, build it with DOCS_SITE_URL=https://example.com/docs/.
+site_url: !ENV DOCS_SITE_URL
+
+theme:
+  name: material
+  font: false # no Google Fonts: assets/extra.css brings Martian Mono along
+  logo: logo.svg
+  favicon: logo.svg
+  palette:
+    scheme: slate
+    primary: custom
+    accent: custom
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+extra_css:
+  - assets/extra.css
+extra_javascript:
+  - assets/mermaid.min.js # Material uses it instead of fetching one
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify {kwds: {case: lower}} # GitHub's: README's links work
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.details
+
+validation:
+  nav:
+    omitted_files: warn # with --strict: a README section missing below fails the build
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+
+nav:
+  - Home: index.md
+  - Get started:
+      - architecture.md
+      - quick-start.md
+      - configuration.md
+      - running-it-for-real.md
+  - Deploy:
+      - behind-your-reverse-proxy.md
+      - auth-requests-nginx-traefik-caddy.md
+      - several-workers-updates-without-downtime.md
+      - several-hosts-redis.md
+      - kernel-blocking.md
+  - Detection:
+      - how-a-decision-is-made.md
+      - policies-cel.md
+      - sigma-rules.md
+      - request-bodies.md
+      - client-signals.md
+      - swarms.md
+      - costs.md
+      - countries-geoip.md
+  - Bots and AI:
+      - ai-bots-and-agents.md
+      - bot-management.md
+      - mcp-servers.md
+  - Visitors:
+      - challenges.md
+      - pages.md
+  - Operations:
+      - reporting-and-grafana.md
+      - alerts-apprise.md
+      - log-shipping-syslog-gelf-loki.md
+      - cli.md
+  - Project:
+      - project-layout.md
+      - development.md
+      - tech-stack.md
+      - releases-and-security.md
+      - licenses.md
+      - support.md

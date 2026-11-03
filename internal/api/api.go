@@ -22,6 +22,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/explain"
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
@@ -66,7 +67,11 @@ type API struct {
 	// slog.Default()).
 	Log *slog.Logger
 	// LogShipper adds the log output counters to /metrics (optional).
-	LogShipper interface{ WriteMetrics(io.Writer) }
+	LogShipper interface {
+		WriteMetrics(io.Writer)
+		Status() []logship.OutputStatus
+		Test(node string, wait time.Duration) []logship.OutputStatus
+	}
 	// SigmaSync keeps the SigmaHQ rules current (optional).
 	SigmaSync SigmaSyncer
 	// SigmaStore passes uploaded Sigma rules on to workers on other hosts
@@ -119,6 +124,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/rules/{id}/source", read(a.ruleSource))
 	mux.HandleFunc("PATCH /v1/rules/{id}", write(a.setRuleMode))
 	mux.HandleFunc("POST /v1/reload", write(a.reload))
+	mux.HandleFunc("POST /v1/logs/test", write(a.testLogs))
 	mux.HandleFunc("GET /v1/sigma", read(a.listSigma))
 	mux.HandleFunc("POST /v1/sigma", write(a.addSigma))
 	mux.HandleFunc("POST /v1/sigma/test", write(a.testSigma))
@@ -130,6 +136,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events", read(a.listEvents))
 	mux.HandleFunc("GET /v1/events/summary", read(a.eventSummary))
 	mux.HandleFunc("GET /v1/events/{id}", read(a.getEvent))
+	mux.HandleFunc("GET /v1/events/{id}/trace", read(a.eventTrace))
 	mux.HandleFunc("GET /v1/clients/{ip}", read(a.client))
 	mux.HandleFunc("POST /v1/clients/{ip}/forgive", write(a.forgiveClient))
 	mux.HandleFunc("POST /v1/clients/{ip}/allow", write(a.allowClient))
@@ -233,6 +240,8 @@ type Status struct {
 	// Hosts are the names tempeh serves: hosts from tempeh.yaml, then those
 	// added at runtime. Empty: any.
 	Hosts []string `json:"hosts,omitempty"`
+	// LogOutputs are logging.outputs and how each is doing.
+	LogOutputs []logship.OutputStatus `json:"log_outputs,omitempty"`
 }
 
 func (a *API) counters() map[string]uint64 {
@@ -281,7 +290,24 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	if a.Edge.Networks.Loaded() {
 		st.Networks = a.Edge.Networks.Info()
 	}
+	if a.LogShipper != nil {
+		st.LogOutputs = a.LogShipper.Status()
+	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// testLogs sends every log output a test record and reports how each
+// fared within a few seconds.
+func (a *API) testLogs(w http.ResponseWriter, _ *http.Request) {
+	var out []logship.OutputStatus
+	if a.LogShipper != nil {
+		out = a.LogShipper.Test(a.Config().Cluster.Node, 3*time.Second)
+	}
+	if len(out) == 0 {
+		writeErr(w, http.StatusNotFound, "no logging.outputs are running: they are read at startup, so restart tempeh after adding one")
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) metrics(w http.ResponseWriter, _ *http.Request) {
@@ -310,6 +336,8 @@ type ReloadResult struct {
 	SigmaSkipped int          `json:"sigma_skipped"`
 	Errors       []string     `json:"errors,omitempty"`
 	SigmaFailed  []sigmaIssue `json:"sigma_failed,omitempty"`
+	// Restart names what changed in tempeh.yaml that only a restart takes up.
+	Restart []string `json:"restart,omitempty"`
 }
 
 type sigmaIssue struct {
@@ -323,7 +351,7 @@ func (a *API) reload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res := ReloadResult{Policies: d.Policies, Sigma: len(d.Sigma.Loaded), SigmaSkipped: len(d.Sigma.Skipped)}
+	res := ReloadResult{Policies: d.Policies, Sigma: len(d.Sigma.Loaded), SigmaSkipped: len(d.Sigma.Skipped), Restart: d.Restart}
 	note(r, "policies", res.Policies, "sigma", res.Sigma, "failed", len(d.PolicyErrors)+len(d.Sigma.Failed))
 	for _, e := range d.PolicyErrors {
 		res.Errors = append(res.Errors, e.Error())
@@ -515,6 +543,17 @@ func (a *API) getEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, ev)
+}
+
+// eventTrace is one decision as text, as tempeh ctl why prints it.
+func (a *API) eventTrace(w http.ResponseWriter, r *http.Request) {
+	ev, ok := a.Edge.Events.Get(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "event not in memory (it may be older than the ring buffer; check the event log file)")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	explain.Write(w, &ev)
 }
 
 func (a *API) client(w http.ResponseWriter, r *http.Request) {

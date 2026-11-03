@@ -227,6 +227,7 @@ type output struct {
 	log   *slog.Logger // console only: never shipped, so errors cannot loop
 
 	sent, failed, dropped atomic.Uint64
+	lastErr               lastError
 	up                    atomic.Bool
 	down                  atomic.Bool // the last delivery failed (for logging state changes once)
 }
@@ -257,6 +258,7 @@ func (o *output) delivered(n int, err error) {
 	}
 	o.failed.Add(uint64(n))
 	o.up.Store(false)
+	o.lastErr.set(err)
 	if !o.down.Swap(true) {
 		o.log.Warn("log output failing; records are dropped until it recovers", "output", o.opt.Name,
 			"url", o.url.Redacted(), "err", err)

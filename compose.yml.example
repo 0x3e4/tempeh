@@ -29,6 +29,11 @@
 #   APPRISE_URLS=discord://webhook_id/webhook_token ntfy://ntfy.sh/my-topic
 #
 #   docker compose --profile notify up -d --build
+#
+# With the documentation at http://localhost:8000 (built from README.md; the
+# site loads nothing from elsewhere):
+#
+#   docker compose --profile docs up -d --build
 
 # What both workers share; each adds its name and admin port.
 x-tempeh: &tempeh
@@ -127,6 +132,21 @@ services:
       IPV4_ONLY: "yes" # compose networks are IPv4; also works on hosts without IPv6
     networks: [tempeh]
     # Not published: only tempeh talks to it.
+    restart: unless-stopped
+
+  # The documentation, built from README.md (scripts/docs.sh) and served by
+  # nginx. To serve it through tempeh under a name of its own, drop the port
+  # and add a route to tempeh.yaml:
+  #   routes:
+  #     docs.example.com:
+  #       upstream: "http://docs:80"
+  docs:
+    build: {context: ., target: docs}
+    image: tempeh-docs:dev
+    profiles: [docs]
+    ports:
+      - "127.0.0.1:8000:80"
+    networks: [tempeh]
     restart: unless-stopped
 
   prometheus:

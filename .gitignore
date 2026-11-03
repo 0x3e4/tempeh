@@ -10,3 +10,5 @@
 /compose.yml
 /config/
 *.bak-*
+# The documentation site, written by scripts/docs.sh.
+/build/

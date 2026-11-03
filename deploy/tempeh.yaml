@@ -126,6 +126,9 @@ trusted_proxies: []       # or TEMPEH_TRUSTED_PROXIES, comma-separated
 # where the checks of MCP and login endpoints set up for a host don't apply.
 # Empty: any name. Set it once those endpoints exist.
 hosts: []
+# Taken out of every upstream response, so the outside does not learn which
+# software (and version) runs behind tempeh. [] keeps them all.
+hide_response_headers: [Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, X-Generator]
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
 # client.country (ISO 3166-1 alpha-2) for policies, events, stats and the

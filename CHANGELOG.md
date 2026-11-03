@@ -31,6 +31,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its certificate, as a CDN does with an origin. A line under the form says
   what the route will do, and warns when the server is the site itself.
 - A button back to the top on phones, once the page is a screen down.
+- `hide_response_headers`: tempeh takes `Server`, `X-Powered-By`,
+  `X-AspNet-Version`, `X-AspNetMvc-Version` and `X-Generator` out of every
+  upstream response, so the outside does not learn the software and version
+  behind it. `[]` keeps them.
+- The load balancer configurations are hardened: Caddy drops its `Server`
+  and `Via` headers, Traefik no longer checks for updates or sends usage
+  data, HAProxy caps connections and never hangs on stop, and the demo
+  nginx hides its version.
+- Log outputs can be checked: `tempeh ctl status` lists each with its state,
+  counts and last error, and `tempeh ctl logs test` (`POST /v1/logs/test`)
+  sends each a test record and says whether it arrived. A reload that finds
+  `logging`, `listen`, `admin.listen`, `dashboard.listen` or `cluster`
+  changed says that only a restart takes it up, instead of saying nothing.
 - Seamless updates: on SIGTERM a worker drains for `listen.drain` (5s),
   answering and closing each connection after its answer, with `/healthz`
   saying draining, before it closes its listeners. `scripts/rollout.sh`
@@ -39,6 +52,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   500ms instead of 2s.
 - HTTP statuses carry their names in the dashboard and `tempeh ctl why`:
   "403 Forbidden", "4xx client error".
+- A rule from a decision: the trace's third button opens a row of its
+  values (client, network, country, host, path, method, user agent, JA4,
+  category, bot, swarm, MCP endpoint). Click the ones to match, pick block,
+  challenge, tarpit or allow, and test the rule or add it in shadow.
+- The decisions' columns can be chosen (status, host, category, bot score,
+  cost, JA4, worker; time, score and reason), kept in this browser. Columns
+  without room are left out instead of the table scrolling.
+- A decision's trace has two icon buttons: one copies the `tempeh ctl why`
+  command, the other the whole trace as that command prints it
+  (`GET /v1/events/{id}/trace`).
+- On screens 1800px and wider the dashboard grows to 2200px: the decisions
+  get most of it, their reasons more room, and the top lists four columns.
 - The decision search finds a request id and a JA4, as does
   `tempeh ctl events -q`. A JA4 in a trace or in the top list is a link that
   searches for it.
@@ -54,9 +79,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at once; guesses can be hidden in this browser.
 - Toasts at the foot of the dashboard say how every change went; a failure
   is red and stays longer.
+- A documentation site built from README.md with Material for MkDocs
+  (`scripts/docs.sh`, `docker build --target docs`). It loads nothing from
+  elsewhere: font, search and diagrams come with it. `setup.sh` offers to
+  host it, on 127.0.0.1:8000 or through tempeh under a name of its own;
+  `compose.yml.example` has it as the `docs` profile. Pages live at
+  `/architecture/` and link relatively, so the site also works under a
+  path such as `/docs/` (`DOCS_SITE_URL` for its 404 page).
 
 ### Changed
 
+- tempeh calls itself an identity-aware security gateway, not a request
+  firewall: it terminates TLS, routes to upstreams and serves MCP endpoints
+  as much as it filters.
 - `./setup.sh` asks how tempeh should run on a host and writes compose.yml,
   config/tempeh.yaml, the load balancer's configuration and .env: a single
   instance or a cluster of 2 to 9 workers, workers on several hosts sharing

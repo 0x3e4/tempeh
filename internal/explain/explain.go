@@ -1,0 +1,176 @@
+// Package explain writes a decision as text: what tempeh ctl why prints, and
+// what the dashboard copies.
+package explain
+
+import (
+	"cmp"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+)
+
+// Write prints a human-readable decision trace. Every value a client could
+// have sent goes through Clean.
+func Write(w io.Writer, e *events.Event) {
+	r, d := &e.Request, &e.Decision
+	fmt.Fprintf(w, "Request %s at %s\n", r.ID, r.Time.Format(time.RFC3339))
+	fmt.Fprintf(w, "  %s %s://%s%s  %s\n", Clean(r.Method), Clean(r.Scheme), Clean(r.Host), Clean(r.URI()), Clean(r.Proto))
+	fmt.Fprintf(w, "  client %s  category=%s family=%s bot_score=%d", r.ClientIP, Clean(r.Client.Category), Clean(r.Client.UAFamily), r.Client.BotScore)
+	if r.Client.Bot != "" {
+		fmt.Fprintf(w, " bot=%s", Clean(r.Client.Bot))
+	}
+	fmt.Fprintf(w, "\n  user-agent: %q\n", r.Headers["user-agent"])
+	if c := &r.Client; c.Operator != "" {
+		fmt.Fprintf(w, "  operator: %s", Clean(c.Operator))
+		if c.AIPurpose != "" {
+			fmt.Fprintf(w, " (%s)", Clean(c.AIPurpose))
+		}
+		switch {
+		case c.VerifiedBy != "":
+			fmt.Fprintf(w, ", verified by %s", strings.ReplaceAll(c.VerifiedBy, "_", " "))
+			if c.SignatureAgent != "" {
+				fmt.Fprintf(w, " from %s", Clean(c.SignatureAgent))
+			}
+		case c.Verifiable:
+			fmt.Fprint(w, ", NOT verified although the operator documents how")
+		default:
+			fmt.Fprint(w, ", not verifiable")
+		}
+		fmt.Fprintln(w)
+	}
+	if r.TLS.Present {
+		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s", Clean(r.TLS.JA4), Clean(r.TLS.ALPN), r.TLS.GREASE, Clean(r.TLS.SNI))
+		if r.TLS.RTTms > 0 {
+			fmt.Fprintf(w, " rtt=%.1fms", r.TLS.RTTms)
+		}
+		fmt.Fprintln(w)
+	}
+	if t := &r.TCP; t.Present {
+		fmt.Fprintf(w, "  tcp: %s os=%s ttl=%d hops=%d rtt=%.1fms", Clean(t.Fingerprint), cmp.Or(t.OS, "unknown"), t.TTL, t.Hops, t.RTTms)
+		if c := &r.Client; c.RTTGapms > 0 {
+			fmt.Fprintf(w, " gap=%.1fms", c.RTTGapms)
+		}
+		fmt.Fprintln(w)
+	}
+	if c := &r.Client; len(c.BrowserGaps) > 0 || c.UAOSMismatch || c.EarlyRetries1m > 0 || c.Returning {
+		var notes []string
+		if len(c.BrowserGaps) > 0 {
+			notes = append(notes, "lacks what its browser sends: "+strings.Join(c.BrowserGaps, ", "))
+		}
+		if c.UAOSMismatch {
+			notes = append(notes, "user-agent names another OS than its TCP stack")
+		}
+		if c.EarlyRetries1m > 0 {
+			notes = append(notes, fmt.Sprintf("%d requests in the last minute before Retry-After had passed", c.EarlyRetries1m))
+		}
+		if c.Returning {
+			notes = append(notes, "came back with its visitor cookie")
+		}
+		fmt.Fprintf(w, "  signals: %s\n", Clean(strings.Join(notes, "; ")))
+	}
+	if b := r.Body.Summary(); b != "" {
+		fmt.Fprintf(w, "  body: %s\n", Clean(b))
+	}
+	if r.Robots != "" {
+		fmt.Fprintf(w, "  robots.txt: %s for %s\n", r.Robots, Clean(r.Client.Bot))
+	}
+	if m := &r.MCP; m.Endpoint != "" {
+		fmt.Fprintf(w, "  mcp: %s, %s", Clean(m.Endpoint), Clean(m.Kind))
+		if len(m.Methods) > 0 {
+			fmt.Fprintf(w, ", methods %s", Clean(strings.Join(m.Methods, " ")))
+		}
+		if len(m.Tools) > 0 {
+			fmt.Fprintf(w, ", tools %s", Clean(strings.Join(m.Tools, " ")))
+		}
+		if m.Kind == "message" && !m.Valid {
+			fmt.Fprint(w, ", not JSON-RPC")
+		}
+		fmt.Fprintln(w)
+	}
+	if sw := &r.Swarm; sw.ID != "" {
+		fmt.Fprintf(w, "  swarm %s: %d requests from %d clients in the last minute, spread %.2f, %.0f%% without cookie, %.0f%% returning, %.0f%% without referer, %.0f%% refused, penalty %.0f, cost %d\n",
+			sw.ID, sw.Rate1m, sw.IPs1m, sw.Spread, sw.Cookieless*100, sw.Returning*100, sw.Refererless*100, sw.Blocked*100, sw.Penalty, sw.Cost1m)
+	}
+	if r.Cost > 0 {
+		fmt.Fprintf(w, "  cost: %d expected", r.Cost)
+		if r.CostSpent > 0 {
+			fmt.Fprintf(w, ", %d spent", r.CostSpent)
+		}
+		fmt.Fprintf(w, " (route %s); client %d in the last minute\n", Clean(r.Route), r.Client.Cost1m)
+	}
+	if r.Client.UATLSMismatch {
+		fmt.Fprintln(w, "  ! user-agent claims a browser the TLS handshake does not match")
+	}
+	fmt.Fprintf(w, "  behaviour: rate_1m=%d not_found_1m=%d errors_1m=%d distinct_paths_1m=%d penalty=%.1f\n",
+		r.Client.Rate1m, r.Client.NotFound1m, r.Client.Errors1m, r.Client.DistinctPaths1m, r.Client.Penalty)
+
+	fmt.Fprintf(w, "\nDecision: %s  (score %d", strings.ToUpper(string(d.Action)), d.Score)
+	if d.Reason != "" {
+		fmt.Fprintf(w, ", reason: %s", Clean(d.Reason))
+	}
+	fmt.Fprintln(w, ")")
+	if d.ShadowAction != d.Action || d.ShadowScore != d.Score {
+		fmt.Fprintf(w, "  with shadow rules enforced: %s (score %d)\n", d.ShadowAction, d.ShadowScore)
+	}
+	printMatches := func(title string, ms []engine.Match) {
+		if len(ms) == 0 {
+			return
+		}
+		fmt.Fprintf(w, "\n%s:\n", title)
+		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		for _, m := range ms {
+			effect := string(m.Action)
+			if m.Action == engine.ActionScore {
+				effect = fmt.Sprintf("+%d", m.Score)
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", effect, m.Mode, m.Source, Short(m.Rule, 36), Clean(m.Title))
+		}
+		tw.Flush()
+	}
+	printMatches("Matched rules", d.Matches)
+	printMatches("Matched after the response (added to the client's reputation)", e.ResponseMatches)
+	for _, err := range d.Errors {
+		fmt.Fprintln(w, "  rule error:", Clean(err))
+	}
+	fmt.Fprintf(w, "\nResponse status %d %s, handled in %.2f ms", r.Status, http.StatusText(r.Status), e.DurationMS)
+	if e.Node != "" {
+		fmt.Fprintf(w, " by worker %s", Clean(e.Node))
+	}
+	fmt.Fprintln(w)
+}
+
+// Clean neutralizes what a terminal would interpret: control characters
+// become \xNN, invalid UTF-8 the replacement character.
+func Clean(s string) string {
+	s = strings.ToValidUTF8(s, "�")
+	if strings.IndexFunc(s, isCtl) < 0 {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if isCtl(r) {
+			fmt.Fprintf(&b, "\\x%02x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func isCtl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) }
+
+// Short shortens s to n runes for table cells, after cleaning it.
+func Short(s string, n int) string {
+	s = Clean(s)
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}

@@ -2,7 +2,7 @@
 
 # Tempeh
 
-> A self-hosted request firewall that knows who it is talking to. tempeh sits in front of your reverse proxy, recognises clients by their TLS fingerprint, behaviour and reputation, scores every request with CEL policies and Sigma rules, and drops repeat offenders in the Linux kernel.
+> A self-hosted security gateway that knows who it is talking to. tempeh sits in front of your reverse proxy, recognises clients by their TLS fingerprint, behaviour and reputation, scores every request with CEL policies and Sigma rules, and drops repeat offenders in the Linux kernel.
 
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
@@ -227,7 +227,7 @@ hosts sharing their state through Redis (Valkey), where TLS ends (at tempeh,
 at Caddy with automatic certificates, or at a proxy such as Cloudflare in
 front), the load balancer that follows from that, your upstream and the
 Docker network it is on, ports, site names, the dashboard, GeoIP, kernel
-blocking and alerts. `./setup.sh --defaults` takes every default: two workers
+blocking, alerts and this documentation as a site of its own. `./setup.sh --defaults` takes every default: two workers
 behind HAProxy, a self-signed certificate and a demo site. Run it again to
 change your answers; it keeps a backup of every file it replaces.
 
@@ -258,6 +258,7 @@ That escalation is intended.
 | `monitoring` | Prometheus and Grafana with the tempeh dashboard | `docker compose --profile monitoring up -d` |
 | `kernel` | the nftables enforcer (Linux host) | `docker compose --profile kernel up -d` |
 | `notify` | apprise-api for alerts | `docker compose --profile notify up -d` |
+| `docs` | this documentation at http://127.0.0.1:8000 | `docker compose --profile docs up -d --build` |
 
 ### Default endpoints
 
@@ -989,6 +990,15 @@ per-worker state above too, see [Several hosts (Redis)](#several-hosts-redis).
 | [nginx](deploy/lb/nginx.conf) | tempeh | yes | when it refuses a connection | no health checks in the free version |
 | [Traefik](deploy/lb/traefik.yml) | tempeh | no (round robin) | when it refuses a connection | the workers then need Redis, which shares each client's numbers |
 | [Caddy](deploy/lb/Caddyfile) | Caddy, with automatic certificates | yes (client IP hash) | before it stops: checks `/healthz` | tempeh loses the TLS and TCP signals |
+
+**Hardened as shipped.** None of them names itself or its version: HAProxy,
+nginx and Traefik answer no HTTP of their own on these ports, and Caddy has
+`header -Server` and `header -Via`. No stats page, API or dashboard is
+enabled, Traefik neither checks for updates nor sends usage data, and
+HAProxy runs unprivileged with a cap on connections. tempeh itself takes
+`Server`, `X-Powered-By` and similar headers out of every upstream response
+(`hide_response_headers`), so the software behind it stays unnamed too;
+`pages.errors` replaces the upstream's error pages for browsers as well.
 
 HAProxy, nginx and Traefik pass connections through untouched, with a PROXY
 protocol header in front. tempeh still terminates TLS, so JA4 keeps working.
@@ -2524,7 +2534,23 @@ An event record, as a JSON line:
   completeness matters.
 
 All options, with defaults, are in the `logging` section of
-[`deploy/tempeh.yaml`](deploy/tempeh.yaml). Outputs are read at startup.
+[`deploy/tempeh.yaml`](deploy/tempeh.yaml). Outputs are read at startup: a
+reload that finds `logging` changed says so (`tempeh ctl reload`, the
+dashboard and the log) and leaves the running outputs as they are.
+
+**When nothing arrives:**
+
+```sh
+tempeh ctl status      # every output: delivering, FAILING or nothing delivered yet; sent, failed, dropped; the last error
+tempeh ctl logs test   # sends each output a record "tempeh log output test" and says whether it got there
+```
+
+The last error names the cause: a name the container cannot resolve, a
+refused or timed-out connection, a TLS failure, an HTTP status. An output
+that is delivering but shows nothing in your log system most likely gets
+filtered there (a Graylog input of another type or port, a stream rule).
+`tempeh_log_records_total` and `tempeh_log_output_up` on `/metrics` say the
+same for alerting.
 
 > [!TIP]
 > Docker's own `gelf` and `syslog` logging drivers can ship tempeh's stderr
@@ -2549,7 +2575,14 @@ challenges everyone (filled), and opens the bypass menu. What it shows:
 - traffic and blocks over time. Point at the chart, or focus it and use the
   arrow keys, and the figures show that step; click a figure to hide its line;
 - the latest decisions, 25 per page with each client's country flag. Click
-  one to see its trace, the same one `tempeh ctl why` prints;
+  one to see its trace, the same one `tempeh ctl why` prints, with buttons to
+  copy the command or the whole trace, and to make a rule from it: click the
+  values it should match (client, network, country, host, path, method,
+  user agent, JA4, category, bot, swarm, MCP endpoint), pick block,
+  challenge, tarpit or allow, then test it or add it in shadow. The columns
+  menu at the right of the search switches status, host, category, bot
+  score, cost, JA4 and worker on (and time, score and reason off); columns
+  without room at the window's width are left out, the menu says which;
 - top clients, paths, rules, countries and JA4 fingerprints, and clients by
   category;
 - response classes and active bans;
@@ -2562,7 +2595,7 @@ challenges everyone (filled), and opens the bypass menu. What it shows:
 
 Clicking a client, a rule, a country, a network or a path filters the decisions,
 on the top lists as well as in a decision's trace. The search field finds
-decisions by client, network, host, path, user agent, reason or rule, across
+decisions by request id, client, network, JA4, host, path, user agent, reason or rule, across
 everything in memory and not just the page shown.
 
 Any filter opens *This filter* below the list: what those decisions add up to,
@@ -2891,7 +2924,8 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /v1/stats?window=&step=&top=&host=` | read | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
 | `GET /v1/rules?source=` | read | rules with hit counters |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | admin | change a rule's mode (persisted) |
-| `POST /v1/reload` | admin | reload rules from disk |
+| `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up |
+| `POST /v1/logs/test` | admin | send every log output a test record; each output's state, counts and last error |
 | `GET /v1/sigma` | read | uploaded rules |
 | `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule |
 | `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
@@ -2900,6 +2934,7 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/summary` | read | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | read | one decision with its trace |
+| `GET /v1/events/{id}/trace` | read | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | read | the most expensive routes this worker learned |
@@ -2922,7 +2957,7 @@ tempeh sigma     sync | lint <paths>
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
-                 reload (also the GeoIP database) | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-q text]
+                 reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-q text]
                  why <request-id> | client <ip> | swarms [-host] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
@@ -3056,12 +3091,14 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 ├── internal/             the packages below (importable only from this module)
 ├── policies/             default CEL policies
 ├── rules/sigma/          local Sigma rules; SigmaHQ rules are synced into sigmahq/
-├── deploy/               tempeh.yaml, nginx.conf (demo site), lb/ (HAProxy, nginx, Traefik, Caddy), monitoring
-├── docs/                 logo and screenshots
+├── deploy/               tempeh.yaml, nginx.conf (demo site), docs-nginx.conf, lb/ (HAProxy, nginx, Traefik, Caddy), monitoring
+├── docs/                 logo, screenshots and the documentation site's stylesheet
 ├── scripts/demo.sh       sends normal and malicious requests
 ├── scripts/rollout.sh    updates the workers one at a time
-├── Dockerfile            build → distroless runtime, plus the enforcer target
-├── compose.yml.example   HAProxy + two tempeh workers + nginx; profiles monitoring · kernel · notify
+├── scripts/docs.sh       makes this README into the documentation site (with docs.awk)
+├── mkdocs.yml            the documentation site's pages and theme
+├── Dockerfile            build → distroless runtime, plus the enforcer and docs targets
+├── compose.yml.example   HAProxy + two tempeh workers + nginx; profiles monitoring · kernel · notify · docs
 └── setup.sh              asks how tempeh should run here and writes compose.yml, config/ and .env
 ```
 
@@ -3119,6 +3156,47 @@ If you're coming from Python or JavaScript:
   `internal/edge/server.go` (`ServeHTTP`) → `internal/engine/engine.go`
   (`Evaluate`). Rules plug in through the two-method `engine.Rule`
   interface.
+
+### Documentation site
+
+The documentation is this README, made into a site with
+[Material for MkDocs](https://squidfunk.github.io/mkdocs-material/):
+`scripts/docs.awk` turns every section into a page, `mkdocs.yml` puts the
+pages in order. The site loads nothing from elsewhere: the font, the search
+and the diagram renderer (mermaid, pinned by its checksum) come with it, and
+its nginx sends a Content-Security-Policy that allows nothing else.
+
+```sh
+scripts/docs.sh serve                          # preview at http://127.0.0.1:8000, in Docker
+scripts/docs.sh build                          # the site in build/site
+docker build --target docs -t tempeh-docs .    # the site served by nginx on port 80
+```
+
+A new `##` section in this README needs its page in `mkdocs.yml`'s nav;
+`scripts/docs.sh` stops if one is missing. To host the site, answer yes to
+the documentation in `./setup.sh` (with a name, tempeh serves it through a
+route to the `docs` service), or use the `docs` profile of
+`compose.yml.example`.
+
+The pages live at `/architecture/` and link to each other relatively, so the
+site also works under a path of another site. In front of it, for example in
+nginx:
+
+```nginx
+location = /docs { absolute_redirect off; return 301 /docs/; }
+location /docs/ {
+    absolute_redirect off;            # redirects stay relative: no scheme or port of nginx's own
+    proxy_pass http://docs:80/;       # the trailing slash takes /docs/ off
+    proxy_redirect / /docs/;
+}
+```
+
+Only the 404 page links from the root; for it, build the image with
+`--build-arg DOCS_SITE_URL=https://example.com/docs/`.
+
+Material for MkDocs reaches its end of life in May
+2027; its successor, [Zensical](https://zensical.org), reads the same
+`mkdocs.yml`.
 
 **Performance.** With the default policies plus all 88 SigmaHQ webserver
 rules, evaluation takes about 100 µs per request on one core. The next step

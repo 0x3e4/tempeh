@@ -242,7 +242,12 @@ button.stat .figure__note { text-decoration: underline dotted; text-underline-of
 /* the ledger and its why */
 .work { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--gap-columns); align-items: start; }
 .why { position: sticky; top: calc(var(--bar-h) + var(--space-md)); }
-.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-lg); margin-bottom: var(--space-sm); }
+.toolbar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-lg); margin-bottom: var(--space-sm); }
+.cols-menu { margin-left: auto; }
+.cols-panel { width: 17rem; }
+.cols-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2xs) var(--space-sm); }
+.check { display: flex; align-items: center; gap: var(--space-xs); min-height: 32px; font-size: var(--text-sm); cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--color-accent); }
 #ledger-new { margin-left: auto; }
 .search { display: flex; align-items: center; gap: var(--space-xs); flex: 1 1 22rem; max-width: 34rem; }
 .search__label { color: var(--color-muted); font-size: var(--text-xs); }
@@ -272,6 +277,8 @@ td { overflow-wrap: anywhere; }
 .clip--short { max-width: 16ch; }
 .clip--client { max-width: 18ch; }
 .ledger td.req { width: 100%; max-width: 0; }
+.ledger td.host-cell { width: 40%; max-width: 0; } /* when on, the host shares the room with the request */
+.ledger td.host-cell .clip { max-width: 100%; }
 .ledger td[class^="act-"] { white-space: nowrap; }
 .ledger td.req .clip { max-width: 100%; white-space: pre; }
 td.nowrap, .well td.nowrap { overflow-wrap: normal; }
@@ -291,6 +298,17 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .prompt { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-md); margin-bottom: var(--space-md); color: var(--color-ink); overflow-wrap: anywhere; }
 .prompt .link { flex: none; font-size: var(--text-xs); }
 .prompt__sign { color: var(--color-muted); }
+.quick { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); min-width: 0; margin-bottom: var(--space-md); padding: var(--space-sm); border: var(--rule-hair) solid var(--color-rule-2); }
+.quick > * { min-width: 0; }
+.col-off { display: none; }
+.quick__picks { display: flex; flex-wrap: wrap; gap: var(--space-2xs); }
+.quick__pick { height: auto; min-height: 32px; max-width: 100%; padding-block: var(--space-3xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.quick__pick[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-wash); }
+.quick__yaml { margin: 0; padding: var(--space-xs) var(--space-sm); background: var(--color-paper); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.btn--copy[aria-pressed="true"] { border-color: var(--color-accent); color: var(--color-ink); }
+.prompt__acts { display: inline-flex; flex: none; gap: var(--space-2xs); align-self: center; }
+.btn--copy { width: 30px; height: 30px; border-color: var(--color-rule-2); color: var(--color-ink-2); }
+@media (hover: hover) { .btn--copy:hover { color: var(--color-ink); border-color: var(--color-ink-2); } }
 .prompt__arg { color: var(--color-accent); }
 .trace { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2xs) var(--space-md); margin: 0; }
 .trace dt { color: var(--color-muted); }
@@ -402,6 +420,13 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .facts dt { color: var(--color-muted); font-size: var(--text-xs); }
 .facts dd { margin: 0; }
 
+/* wide screens: the lists get the room, the text keeps its measure */
+@media (min-width: 112.5rem) {
+  :root { --container: 2200px; }
+  .work { grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); }
+  .tops { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ledger .clip--short { max-width: 48ch; }
+}
 @media (max-width: 85rem) and (min-width: 75.01rem) {
   .opt--wide { display: none; }
 }

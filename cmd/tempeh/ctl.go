@@ -20,6 +20,8 @@ import (
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/explain"
+	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -32,6 +34,8 @@ Commands:
   rule <id> -mode enforce|shadow|off|default
                                   change a rule's mode at runtime (persisted)
   reload                          reload policies and Sigma rules from disk
+  logs test                       send every log output (logging.outputs) a
+                                  test record and say whether it arrived
   sigma ls                        rules uploaded at runtime
   sigma test <rule.yml> [-samples 20] [-since 24h]
                                   what a rule would match in recent traffic,
@@ -123,6 +127,8 @@ func cmdCtl(args []string) error {
 		return c.rules(rest)
 	case "reload":
 		return c.reload()
+	case "logs":
+		return c.logs(rest)
 	case "bans":
 		return c.bans()
 	case "ban":
@@ -310,6 +316,9 @@ func (c *ctl) status() error {
 			}
 			fmt.Println(line)
 		}
+		for _, o := range st.LogOutputs {
+			printLogOutput(os.Stdout, o)
+		}
 		fmt.Println()
 		w := table()
 		for _, k := range []string{"requests", "allowed", "challenged", "solved", "tarpitted", "blocked", "ban_hits", "shadow_blocks", "engine_errors", "upstream_errs"} {
@@ -363,7 +372,45 @@ func (c *ctl) reload() error {
 	for _, f := range res.SigmaFailed {
 		fmt.Printf("  sigma failed: %s: %s\n", f.File, f.Reason)
 	}
+	for _, what := range res.Restart {
+		fmt.Printf("  changed, but needs a restart: %s\n", what)
+	}
 	return nil
+}
+
+// logs runs "tempeh ctl logs test": a test record to every log output.
+func (c *ctl) logs(args []string) error {
+	if len(args) != 1 || args[0] != "test" {
+		return fmt.Errorf("usage: tempeh ctl logs test")
+	}
+	var out []logship.OutputStatus
+	if err := c.do("POST", "/v1/logs/test", nil, &out); err != nil || c.json {
+		return err
+	}
+	failed := false
+	for _, o := range out {
+		printLogOutput(os.Stdout, o)
+		failed = failed || o.State != "up"
+	}
+	if failed {
+		return fmt.Errorf("not every log output took the test record (message %q)", logship.TestMessage)
+	}
+	fmt.Printf("look for %q in your log system\n", logship.TestMessage)
+	return nil
+}
+
+// printLogOutput says how a log output is doing, on one line, with its last
+// error on the next.
+func printLogOutput(w io.Writer, o logship.OutputStatus) {
+	state := map[string]string{"up": "delivering", "down": "FAILING", "waiting": "nothing delivered yet"}[o.State]
+	fmt.Fprintf(w, "log output %s (%s %s, streams %s", clean(o.Name), clean(o.Type), clean(o.URL), clean(strings.Join(o.Streams, " ")))
+	if o.Events != "" {
+		fmt.Fprintf(w, ", events %s", clean(o.Events))
+	}
+	fmt.Fprintf(w, "): %s; sent %d, failed %d, dropped %d\n", state, o.Sent, o.Failed, o.Dropped)
+	if o.LastError != "" {
+		fmt.Fprintf(w, "  last error %s: %s\n", o.LastErrorAt.Local().Format(time.DateTime), clean(o.LastError))
+	}
 }
 
 func (c *ctl) bans() error {
@@ -648,136 +695,7 @@ func (c *ctl) events(args []string) error {
 
 func (c *ctl) why(id string) error {
 	var e events.Event
-	return c.get("/v1/events/"+url.PathEscape(id), &e, func() { explain(os.Stdout, &e) })
-}
-
-// explain prints a human-readable decision trace.
-func explain(w io.Writer, e *events.Event) {
-	r, d := &e.Request, &e.Decision
-	fmt.Fprintf(w, "Request %s at %s\n", r.ID, r.Time.Format(time.RFC3339))
-	fmt.Fprintf(w, "  %s %s://%s%s  %s\n", clean(r.Method), clean(r.Scheme), clean(r.Host), clean(r.URI()), clean(r.Proto))
-	fmt.Fprintf(w, "  client %s  category=%s family=%s bot_score=%d", r.ClientIP, clean(r.Client.Category), clean(r.Client.UAFamily), r.Client.BotScore)
-	if r.Client.Bot != "" {
-		fmt.Fprintf(w, " bot=%s", clean(r.Client.Bot))
-	}
-	fmt.Fprintf(w, "\n  user-agent: %q\n", r.Headers["user-agent"])
-	if c := &r.Client; c.Operator != "" {
-		fmt.Fprintf(w, "  operator: %s", clean(c.Operator))
-		if c.AIPurpose != "" {
-			fmt.Fprintf(w, " (%s)", clean(c.AIPurpose))
-		}
-		switch {
-		case c.VerifiedBy != "":
-			fmt.Fprintf(w, ", verified by %s", strings.ReplaceAll(c.VerifiedBy, "_", " "))
-			if c.SignatureAgent != "" {
-				fmt.Fprintf(w, " from %s", clean(c.SignatureAgent))
-			}
-		case c.Verifiable:
-			fmt.Fprint(w, ", NOT verified although the operator documents how")
-		default:
-			fmt.Fprint(w, ", not verifiable")
-		}
-		fmt.Fprintln(w)
-	}
-	if r.TLS.Present {
-		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s", clean(r.TLS.JA4), clean(r.TLS.ALPN), r.TLS.GREASE, clean(r.TLS.SNI))
-		if r.TLS.RTTms > 0 {
-			fmt.Fprintf(w, " rtt=%.1fms", r.TLS.RTTms)
-		}
-		fmt.Fprintln(w)
-	}
-	if t := &r.TCP; t.Present {
-		fmt.Fprintf(w, "  tcp: %s os=%s ttl=%d hops=%d rtt=%.1fms", clean(t.Fingerprint), cmp.Or(t.OS, "unknown"), t.TTL, t.Hops, t.RTTms)
-		if c := &r.Client; c.RTTGapms > 0 {
-			fmt.Fprintf(w, " gap=%.1fms", c.RTTGapms)
-		}
-		fmt.Fprintln(w)
-	}
-	if c := &r.Client; len(c.BrowserGaps) > 0 || c.UAOSMismatch || c.EarlyRetries1m > 0 || c.Returning {
-		var notes []string
-		if len(c.BrowserGaps) > 0 {
-			notes = append(notes, "lacks what its browser sends: "+strings.Join(c.BrowserGaps, ", "))
-		}
-		if c.UAOSMismatch {
-			notes = append(notes, "user-agent names another OS than its TCP stack")
-		}
-		if c.EarlyRetries1m > 0 {
-			notes = append(notes, fmt.Sprintf("%d requests in the last minute before Retry-After had passed", c.EarlyRetries1m))
-		}
-		if c.Returning {
-			notes = append(notes, "came back with its visitor cookie")
-		}
-		fmt.Fprintf(w, "  signals: %s\n", clean(strings.Join(notes, "; ")))
-	}
-	if b := r.Body.Summary(); b != "" {
-		fmt.Fprintf(w, "  body: %s\n", clean(b))
-	}
-	if r.Robots != "" {
-		fmt.Fprintf(w, "  robots.txt: %s for %s\n", r.Robots, clean(r.Client.Bot))
-	}
-	if m := &r.MCP; m.Endpoint != "" {
-		fmt.Fprintf(w, "  mcp: %s, %s", clean(m.Endpoint), clean(m.Kind))
-		if len(m.Methods) > 0 {
-			fmt.Fprintf(w, ", methods %s", clean(strings.Join(m.Methods, " ")))
-		}
-		if len(m.Tools) > 0 {
-			fmt.Fprintf(w, ", tools %s", clean(strings.Join(m.Tools, " ")))
-		}
-		if m.Kind == "message" && !m.Valid {
-			fmt.Fprint(w, ", not JSON-RPC")
-		}
-		fmt.Fprintln(w)
-	}
-	if sw := &r.Swarm; sw.ID != "" {
-		fmt.Fprintf(w, "  swarm %s: %d requests from %d clients in the last minute, spread %.2f, %.0f%% without cookie, %.0f%% returning, %.0f%% without referer, %.0f%% refused, penalty %.0f, cost %d\n",
-			sw.ID, sw.Rate1m, sw.IPs1m, sw.Spread, sw.Cookieless*100, sw.Returning*100, sw.Refererless*100, sw.Blocked*100, sw.Penalty, sw.Cost1m)
-	}
-	if r.Cost > 0 {
-		fmt.Fprintf(w, "  cost: %d expected", r.Cost)
-		if r.CostSpent > 0 {
-			fmt.Fprintf(w, ", %d spent", r.CostSpent)
-		}
-		fmt.Fprintf(w, " (route %s); client %d in the last minute\n", clean(r.Route), r.Client.Cost1m)
-	}
-	if r.Client.UATLSMismatch {
-		fmt.Fprintln(w, "  ! user-agent claims a browser the TLS handshake does not match")
-	}
-	fmt.Fprintf(w, "  behaviour: rate_1m=%d not_found_1m=%d errors_1m=%d distinct_paths_1m=%d penalty=%.1f\n",
-		r.Client.Rate1m, r.Client.NotFound1m, r.Client.Errors1m, r.Client.DistinctPaths1m, r.Client.Penalty)
-
-	fmt.Fprintf(w, "\nDecision: %s  (score %d", strings.ToUpper(string(d.Action)), d.Score)
-	if d.Reason != "" {
-		fmt.Fprintf(w, ", reason: %s", clean(d.Reason))
-	}
-	fmt.Fprintln(w, ")")
-	if d.ShadowAction != d.Action || d.ShadowScore != d.Score {
-		fmt.Fprintf(w, "  with shadow rules enforced: %s (score %d)\n", d.ShadowAction, d.ShadowScore)
-	}
-	printMatches := func(title string, ms []engine.Match) {
-		if len(ms) == 0 {
-			return
-		}
-		fmt.Fprintf(w, "\n%s:\n", title)
-		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		for _, m := range ms {
-			effect := string(m.Action)
-			if m.Action == engine.ActionScore {
-				effect = fmt.Sprintf("+%d", m.Score)
-			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", effect, m.Mode, m.Source, short(m.Rule, 36), clean(m.Title))
-		}
-		tw.Flush()
-	}
-	printMatches("Matched rules", d.Matches)
-	printMatches("Matched after the response (added to the client's reputation)", e.ResponseMatches)
-	for _, err := range d.Errors {
-		fmt.Fprintln(w, "  rule error:", clean(err))
-	}
-	fmt.Fprintf(w, "\nResponse status %d %s, handled in %.2f ms", r.Status, http.StatusText(r.Status), e.DurationMS)
-	if e.Node != "" {
-		fmt.Fprintf(w, " by worker %s", clean(e.Node))
-	}
-	fmt.Fprintln(w)
+	return c.get("/v1/events/"+url.PathEscape(id), &e, func() { explain.Write(os.Stdout, &e) })
 }
 
 // clean makes a value from an event safe to print on a terminal: control
@@ -785,30 +703,7 @@ func explain(w io.Writer, e *events.Event) {
 // columns) are shown as \xNN instead of being interpreted. Events contain
 // what clients sent (host, path, SNI, ...), so everything printed from
 // them goes through here or through short.
-func clean(s string) string {
-	s = strings.ToValidUTF8(s, "\uFFFD")
-	if strings.IndexFunc(s, isCtl) < 0 {
-		return s
-	}
-	var b strings.Builder
-	for _, r := range s {
-		if isCtl(r) {
-			fmt.Fprintf(&b, "\\x%02x", r)
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-func isCtl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) }
+func clean(s string) string { return explain.Clean(s) }
 
 // short shortens s to n runes for table cells, after cleaning it.
-func short(s string, n int) string {
-	s = clean(s)
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
-}
+func short(s string, n int) string { return explain.Short(s, n) }

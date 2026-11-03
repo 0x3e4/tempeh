@@ -1,0 +1,40 @@
+/* The documentation in the dashboard's colours and typeface (Martian Mono,
+   served with the site: nothing loads from elsewhere). */
+@font-face { font-family: "Martian Mono"; font-style: normal; font-display: swap; font-weight: 100 800; font-stretch: 75% 112.5%;
+  src: url("fonts/martian-mono-latin.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Martian Mono"; font-style: normal; font-display: swap; font-weight: 100 800; font-stretch: 75% 112.5%;
+  src: url("fonts/martian-mono-latin-ext.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+:root {
+  --md-text-font: "Martian Mono";
+  --md-code-font: "Martian Mono";
+}
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 80;
+  --md-default-bg-color: oklch(15% 0.006 80);
+  --md-default-fg-color: oklch(93% 0.012 85);
+  --md-default-fg-color--light: oklch(80% 0.016 85);
+  --md-default-fg-color--lighter: oklch(68% 0.018 85);
+  --md-default-fg-color--lightest: oklch(30% 0.01 80);
+  --md-primary-fg-color: oklch(19% 0.007 80);
+  --md-primary-bg-color: oklch(93% 0.012 85);
+  --md-accent-fg-color: oklch(71.7% 0.098 73);
+  --md-typeset-a-color: oklch(71.7% 0.098 73);
+  --md-code-bg-color: oklch(19% 0.007 80);
+  --md-code-fg-color: oklch(88% 0.014 85);
+  --md-footer-bg-color: oklch(12% 0.005 80);
+  --md-footer-bg-color--dark: oklch(10% 0.005 80);
+}
+
+/* Wider on large screens: the tables and the code get the room. */
+.md-grid { max-width: 76rem; }
+@media screen and (min-width: 100em) { .md-grid { max-width: 90rem; } }
+
+.md-typeset { font-size: 0.74rem; line-height: 1.7; }
+.md-typeset h1, .md-typeset h2, .md-typeset h3 { color: oklch(93% 0.012 85); font-weight: 700; letter-spacing: -0.01em; }
+.md-typeset table:not([class]) { font-size: 0.68rem; }
+.md-header, .md-tabs { background-color: oklch(19% 0.007 80); }
+.md-typeset .mermaid { background: oklch(19% 0.007 80); padding: 1rem; }

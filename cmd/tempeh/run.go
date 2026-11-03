@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -358,6 +359,10 @@ func cmdRun(args []string) error {
 				return nil, err
 			}
 			rs, diag := fresh.BuildRules(modes.All())
+			diag.Restart = restartOnly(current.Load(), fresh)
+			for _, what := range diag.Restart {
+				log.Warn("tempeh.yaml changed what a reload does not take up; restart tempeh to apply it", "changed", what)
+			}
 			eng.Swap(rs)
 			srv.SetLimits(fresh)
 			current.Store(fresh)
@@ -650,6 +655,28 @@ func watchGeo(ctx context.Context, db *geo.DB, log *slog.Logger) {
 			reloadGeo(db, log)
 		}
 	}
+}
+
+// restartOnly names what changed between two configurations that only a
+// restart takes up.
+func restartOnly(old, fresh *config.Config) []string {
+	var out []string
+	if !reflect.DeepEqual(old.Logging, fresh.Logging) {
+		out = append(out, "logging (outputs, level, format)")
+	}
+	if old.Listen != fresh.Listen {
+		out = append(out, "listen")
+	}
+	if old.Admin.Listen != fresh.Admin.Listen {
+		out = append(out, "admin.listen")
+	}
+	if old.Dashboard.Listen != fresh.Dashboard.Listen {
+		out = append(out, "dashboard.listen")
+	}
+	if !reflect.DeepEqual(old.Cluster, fresh.Cluster) {
+		out = append(out, "cluster")
+	}
+	return out
 }
 
 // sharedSigma summarizes the Sigma rules workers change for each other:

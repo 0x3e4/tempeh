@@ -764,6 +764,55 @@
       }, "clear"))));
   }
 
+  // The decisions' columns: action, client and request always show, the
+  // others can be switched on and off; the choice stays in this browser.
+  const COLS_KEY = "tempeh-ledger-cols";
+  const LEDGER_COLS = [
+    ["time", "time", true], ["score", "score", true], ["reason", "reason", true],
+    ["status", "status", false], ["host", "host", false], ["category", "category", false],
+    ["bot_score", "bot score", false], ["cost", "cost", false], ["ja4", "JA4", false], ["worker", "worker", false],
+  ];
+  const ledgerCols = (() => {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(COLS_KEY) || "{}"); } catch { /* private window */ }
+    return Object.fromEntries(LEDGER_COLS.map(([k, , on]) => [k, k in saved ? !!saved[k] : on]));
+  })();
+  // Columns that do not fit the table's width are left out, the least
+  // useful first, so the table never scrolls sideways; the menu says which.
+  const COLS_DROP = ["worker", "ja4", "cost", "bot_score", "category", "host", "status", "reason", "score", "time"];
+  let colsDropped = [];
+  function fitColumns() {
+    const wrap = $("ledger").querySelector(".table-wrap");
+    if (!wrap) return;
+    for (const n of wrap.querySelectorAll(".col-off")) n.classList.remove("col-off");
+    const dropped = [];
+    for (const k of COLS_DROP) {
+      if (wrap.scrollWidth <= wrap.clientWidth) break;
+      const cells = wrap.querySelectorAll('[data-col="' + k + '"]');
+      if (!cells.length) continue;
+      for (const n of cells) n.classList.add("col-off");
+      dropped.push(k);
+    }
+    if (dropped.join() !== colsDropped.join()) {
+      colsDropped = dropped;
+      renderColChooser();
+    }
+  }
+  let fitFrame = 0;
+  addEventListener("resize", () => {
+    cancelAnimationFrame(fitFrame);
+    fitFrame = requestAnimationFrame(fitColumns);
+  });
+
+  function renderColChooser() {
+    full($("ledger-cols-list"), LEDGER_COLS.map(([k, label]) => el("label", { class: "check" },
+      el("input", { type: "checkbox", checked: ledgerCols[k], onchange: (ev) => {
+        ledgerCols[k] = ev.target.checked;
+        try { localStorage.setItem(COLS_KEY, JSON.stringify(ledgerCols)); } catch { /* private window */ }
+        renderLedger();
+      } }), label, ledgerCols[k] && colsDropped.includes(k) ? el("span", { class: "meta", title: "Left out: the table has no room for it at this width" }, " no room") : null)));
+  }
+
   function renderLedger() {
     const list = state.events;
     if (!list.length) {
@@ -783,26 +832,45 @@
         selectEvent(e.request.id);
         if (stacked.matches) $("why").scrollIntoView({ block: "start" });
       };
+      const c = r.client || {}, on = ledgerCols;
       return el("tr", { key: r.id, "aria-current": r.id === state.event ? "true" : null, onclick: select },
-        el("td", { class: "nowrap num opt" }, clock(r.time)),
+        on.time ? el("td", { "data-col": "time", class: "nowrap num opt" }, clock(r.time)) : null,
         el("td", { class: "act-" + d.action }, d.action, d.shadow_action !== d.action ? el("span", { class: "meta" }, " / " + d.shadow_action) : null),
-        el("td", { class: "num opt" }, String(d.score)),
-        el("td", {}, el("span", { class: "client" }, flag((r.client || {}).country),
+        on.score ? el("td", { "data-col": "score", class: "num opt" }, String(d.score)) : null,
+        on.status ? el("td", { "data-col": "status", class: "num nowrap", title: r.status ? statusName(r.status) : "no response" }, r.status ? String(r.status) : "–") : null,
+        el("td", {}, el("span", { class: "client" }, flag(c.country),
           el("span", { class: "clip clip--client", title: clean(r.client_ip) }, clean(r.client_ip)))),
         el("td", { class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
-          onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + uri(r) + (state.host ? "" : "  " + r.host)))),
-        el("td", { class: "opt opt--wide" }, el("span", { class: "clip clip--short", title: clean(d.reason) }, clean(d.reason))));
+          onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + uri(r) + (state.host || on.host ? "" : "  " + r.host)))),
+        on.host ? el("td", { "data-col": "host", class: "opt host-cell" }, el("span", { class: "clip", title: clean(r.host) }, clean(r.host))) : null,
+        on.category ? el("td", { "data-col": "category", class: "opt nowrap meta" }, clean(c.category || "")) : null,
+        on.bot_score ? el("td", { "data-col": "bot_score", class: "num opt" }, c.bot_score != null ? String(c.bot_score) : "") : null,
+        on.cost ? el("td", { "data-col": "cost", class: "num opt" }, r.cost_spent || r.cost ? String(r.cost_spent || r.cost) : "") : null,
+        on.ja4 ? el("td", { "data-col": "ja4", class: "opt" }, el("span", { class: "clip clip--short", title: clean((r.tls || {}).ja4 || "") }, clean((r.tls || {}).ja4 || ""))) : null,
+        on.worker ? el("td", { "data-col": "worker", class: "opt nowrap meta" }, clean(e.node || "")) : null,
+        on.reason ? el("td", { "data-col": "reason", class: "opt opt--wide" }, el("span", { class: "clip clip--short", title: clean(d.reason) }, clean(d.reason))) : null);
     });
+    const on = ledgerCols;
     const from = state.offset + 1, to = state.offset + list.length;
     full($("ledger"),
       el("div", { class: "table-wrap" }, el("table", {},
         el("thead", {}, el("tr", {},
-          el("th", { scope: "col", class: "opt" }, "time"), el("th", { scope: "col" }, "action"), el("th", { scope: "col", class: "num opt" }, "score"),
-          el("th", { scope: "col" }, "client"), el("th", { scope: "col" }, "request"), el("th", { scope: "col", class: "opt opt--wide" }, "reason"))),
+          on.time ? el("th", { "data-col": "time", scope: "col", class: "opt" }, "time") : null, el("th", { scope: "col" }, "action"),
+          on.score ? el("th", { "data-col": "score", scope: "col", class: "num opt" }, "score") : null,
+          on.status ? el("th", { "data-col": "status", scope: "col", class: "num" }, "status") : null,
+          el("th", { scope: "col" }, "client"), el("th", { scope: "col" }, "request"),
+          on.host ? el("th", { "data-col": "host", scope: "col", class: "opt" }, "host") : null,
+          on.category ? el("th", { "data-col": "category", scope: "col", class: "opt" }, "category") : null,
+          on.bot_score ? el("th", { "data-col": "bot_score", scope: "col", class: "num opt", title: "How likely the client is automated, 0 to 100" }, "bot") : null,
+          on.cost ? el("th", { "data-col": "cost", scope: "col", class: "num opt" }, "cost") : null,
+          on.ja4 ? el("th", { "data-col": "ja4", scope: "col", class: "opt" }, "JA4") : null,
+          on.worker ? el("th", { "data-col": "worker", scope: "col", class: "opt" }, "worker") : null,
+          on.reason ? el("th", { "data-col": "reason", scope: "col", class: "opt opt--wide" }, "reason") : null)),
         el("tbody", {}, rows))),
       pager("Decision pages", from, to, state.total,
         state.before ? () => { state.before = state.cursors.pop() || ""; afterPage(); } : null,
         to < state.total ? () => { state.cursors.push(state.before); state.before = list[list.length - 1].request.id; afterPage(); } : null));
+    fitColumns();
   }
 
   function afterPage() {
@@ -889,6 +957,7 @@
     }
     state.traced = e;
     full(node, trace(e));
+    traceText(id).catch(() => {}); // ready for the copy button
   }
 
   function matchTable(title, ms) {
@@ -987,7 +1056,12 @@
     return el("div", { class: "well", key: r.id },
       el("div", { class: "prompt" },
         el("p", {}, el("span", { class: "prompt__sign", "aria-hidden": "true" }, "$ "), "tempeh ctl why ", el("span", { class: "prompt__arg" }, clean(r.id))),
-        copyButton(r.id)),
+        el("span", { class: "prompt__acts" },
+          copyIcon("Copy the command", "copy", "tempeh ctl why " + r.id, "Copied the command."),
+          copyIcon("Copy the whole trace, as tempeh ctl why prints it", "trace", () => traceText(r.id), "Copied the trace of " + clean(r.id) + "."),
+          el("button", { type: "button", class: "btn btn--icon btn--copy", "aria-pressed": String(quick.id === r.id), "aria-label": "Make a rule from this decision",
+            title: "Make a rule from this decision", onclick: () => quickToggle(e) }, icon(ICONS.rule)))),
+      quickPanel(e),
       el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       c.ua_tls_mismatch ? el("p", { class: "flag-note" }, "The user-agent claims a browser the TLS handshake does not match.") : null,
       c.browser_gaps && c.browser_gaps.length ? el("p", { class: "flag-note" }, "The user-agent claims a browser, but the request lacks what it always sends: " + clean(c.browser_gaps.join(", ")) + ".") : null,
@@ -1017,6 +1091,127 @@
       setTimeout(() => { b.textContent = "copy"; }, 1400);
     });
     return b;
+  }
+
+  // Icon buttons that copy: the command, or a decision's whole trace as
+  // tempeh ctl why prints it. text is a string, or a function that returns
+  // one (or a promise of one) when the button is pressed.
+  const ICONS = {
+    copy: "M5 1h10v10h-3V4H5zM1 5h10v10H1z",
+    trace: "M3 1h10v14H3zM5 4v1.5h6V4zm0 3v1.5h6V7zm0 3v1.5h4V10z",
+    rule: "M1 1h14v14H1zm6 3v3H4v2h3v3h2V9h3V7H9V4z",
+    done: "M6.5 12 2.4 7.9l1.4-1.4 2.7 2.7 6.1-6.1 1.4 1.4z",
+  };
+  const icon = (d) => svg("svg", { class: "icon", viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false" },
+    svg("path", { d, "fill-rule": "evenodd" }));
+  function copyIcon(label, iconName, text, done) {
+    if (!navigator.clipboard) return null;
+    const b = el("button", { type: "button", class: "btn btn--icon btn--copy", "aria-label": label, title: label }, icon(ICONS[iconName]));
+    b.addEventListener("click", async () => {
+      try {
+        const value = typeof text === "function" ? await text() : text;
+        if (!value) throw new Error("nothing to copy yet");
+        await navigator.clipboard.writeText(value);
+        b.replaceChildren(icon(ICONS.done));
+        say(done);
+      } catch (err) {
+        say("Could not copy: " + clean(err.message || String(err)), true);
+      }
+      setTimeout(() => b.replaceChildren(icon(ICONS[iconName])), 1400);
+    });
+    return b;
+  }
+
+  // A rule from a decision: click the values it should match, pick what to
+  // do, then test it or add it in shadow. The conditions are CEL, as the
+  // rule tester and the policy files take them.
+  const quick = { id: "", picks: new Set(), action: "" };
+  const QUICK_ACTIONS = ["block", "challenge", "tarpit", "allow"];
+  const hostOf = (h) => String(h || "").toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
+
+  function quickPicks(e) {
+    const r = e.request, c = r.client || {}, s = JSON.stringify, ua = (r.headers || {})["user-agent"];
+    const ja4 = (r.tls || {}).ja4, host = hostOf(r.host);
+    return [
+      ["ip", "client " + r.client_ip, "client.ip == " + s(r.client_ip)],
+      c.asn ? ["asn", "network AS" + c.asn + (c.as_org ? " " + c.as_org : ""), "client.asn == " + c.asn] : null,
+      c.country ? ["country", "country " + c.country, "client.country == " + s(c.country)] : null,
+      host ? ["host", "host " + host, "req.host_normalized == " + s(host)] : null,
+      ["path", "path " + r.path, "req.path == " + s(r.path)],
+      ["method", "method " + r.method, "req.method == " + s(r.method)],
+      ua ? ["ua", "user-agent " + ua, "req.ua == " + s(ua)] : null,
+      ja4 ? ["ja4", "JA4 " + ja4, "tls.ja4 == " + s(ja4)] : null,
+      c.category ? ["category", "category " + c.category, "client.category == " + s(c.category)] : null,
+      c.bot ? ["bot", "bot " + c.bot + (c.bot_verified ? " (verified)" : ""), "client.bot == " + s(c.bot) + (c.bot_verified ? " && client.bot_verified" : "")] : null,
+      r.swarm && r.swarm.id ? ["swarm", "swarm " + r.swarm.id, "swarm.id == " + s(r.swarm.id)] : null,
+      r.mcp && r.mcp.endpoint ? ["mcp", "MCP endpoint " + r.mcp.endpoint, "mcp.name == " + s(r.mcp.endpoint)] : null,
+    ].filter(Boolean);
+  }
+
+  function quickYAML(e) {
+    const picks = quickPicks(e).filter(([k]) => quick.picks.has(k));
+    if (!picks.length) return "";
+    const id = "quick-" + quick.action + "-" + e.request.id.slice(0, 8);
+    const title = quick.action[0].toUpperCase() + quick.action.slice(1) + " " + picks.map(([, label]) => label).join(", ");
+    return ["id: " + id, "title: " + JSON.stringify(title.length > 120 ? title.slice(0, 119) + "…" : title), "when: >",
+      "  " + picks.map(([, , cel]) => cel).join("\n  && "), "action: " + quick.action].join("\n");
+  }
+
+  function quickPanel(e) {
+    if (quick.id !== e.request.id) return null;
+    const yaml = quickYAML(e);
+    const again = () => renderWhy();
+    return el("div", { class: "quick", role: "group", "aria-label": "A rule from this decision" },
+      el("p", { class: "meta" }, "Click what the rule should match; all of it must."),
+      el("div", { class: "quick__picks" }, quickPicks(e).map(([k, label]) =>
+        el("button", { type: "button", class: "chip quick__pick", "aria-pressed": String(quick.picks.has(k)), title: clean(label),
+          onclick: () => { if (quick.picks.has(k)) quick.picks.delete(k); else quick.picks.add(k); again(); } }, clean(label)))),
+      el("div", { class: "field-row quick__do" },
+        el("label", { for: "quick-action", class: "field__label" }, "then"),
+        el("select", { id: "quick-action", class: "select", onchange: (ev) => { quick.action = ev.target.value; again(); } },
+          QUICK_ACTIONS.map((a) => el("option", { value: a, selected: a === quick.action }, a))),
+        el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickTest(yaml) }, "test it"),
+        allowed.enabled ? el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickAdd(yaml) }, "add in shadow") : null),
+      yaml ? el("pre", { class: "quick__yaml" }, el("code", {}, yaml.split("\n").map(clean).join("\n"))) : null); // line by line: the breaks are its own
+  }
+
+  function quickToggle(e) {
+    if (quick.id === e.request.id) {
+      quick.id = "";
+    } else {
+      // Start from what fits most decisions: the client, on this host; the
+      // opposite of what was decided.
+      Object.assign(quick, { id: e.request.id, picks: new Set(["ip", "host"]), action: e.decision.action === "allow" ? "block" : "allow" });
+    }
+    renderWhy();
+  }
+
+  function quickTest(yaml) {
+    tester.kind = "policy";
+    tester.drafts.policy = yaml;
+    renderTester();
+    setPage("rules", false);
+    $("h-test").scrollIntoView({ block: "start" });
+    $("test-rule").focus({ preventScroll: true });
+    say("The rule is in Test a rule: test it against recorded traffic, then add it.");
+  }
+
+  function quickAdd(yaml) {
+    return doing(() => write("POST", "api/policies", yaml, "text/plain"),
+      "Added in shadow: it records what it would do. Switch it to enforce under Rules.");
+  }
+
+  // The trace of a decision as text, fetched once it is shown so that a
+  // click can copy it at once.
+  const traces = new Map();
+  function traceText(id) {
+    if (!traces.has(id)) {
+      traces.set(id, fetch("api/events/" + encodeURIComponent(id) + "/trace", { cache: "no-store" })
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status === 404 ? "the decision is no longer in memory" : r.status + " " + r.statusText))))
+        .catch((err) => { traces.delete(id); throw err; }));
+      if (traces.size > 50) traces.delete(traces.keys().next().value);
+    }
+    return traces.get(id);
   }
 
   // ---- tops ------------------------------------------------------------------
@@ -1786,6 +1981,7 @@
       const r = await write("POST", "api/reload");
       const bad = (r.errors || []).length + (r.sigma_failed || []).length;
       reloaded = "Reloaded " + fmt(r.policies) + " policy rules and " + fmt(r.sigma) + " Sigma rules" + (bad ? ", " + fmt(bad) + " failed; see the log." : ".");
+      if ((r.restart || []).length) reloaded += " Changed, but only a restart takes it up: " + clean(r.restart.join(", ")) + ".";
     }, () => reloaded);
   }
   let reloaded = "";
@@ -2605,6 +2801,7 @@
     state.page = page;
     syncURL();
     renderTabs();
+    requestAnimationFrame(fitColumns); // the table was laid out hidden
     if (top) window.scrollTo({ top: 0 });
     if (page === "bots" || page === "settings") refresh(); // their lists are only fetched while shown
   }
@@ -2738,7 +2935,21 @@
     banValue(banKind(value), value, $("ban-ttl").value, "from the dashboard").then(() => { $("ban-value").value = ""; });
   });
 
+  // The columns menu closes on a click elsewhere and on Escape.
+  document.addEventListener("click", (ev) => {
+    const m = $("ledger-cols");
+    if (m.open && !m.contains(ev.target)) m.open = false;
+  });
+  document.addEventListener("keydown", (ev) => {
+    const m = $("ledger-cols");
+    if (ev.key === "Escape" && m.open) {
+      m.open = false;
+      m.querySelector("summary").focus();
+    }
+  });
+
   async function start() {
+    renderColChooser();
     try {
       Object.assign(allowed, await api("api/actions"));
     } catch { /* an older server: read only */ }

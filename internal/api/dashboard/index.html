@@ -18,7 +18,7 @@
         <img class="logo" src="logo.svg" width="40" height="40" alt="">
         <span class="brand__text">
           <span class="brand__name">Tempeh</span>
-          <span class="brand__tag">Identity-aware request firewall</span>
+          <span class="brand__tag">Identity-aware security gateway</span>
         </span>
       </a>
     </h1>
@@ -115,6 +115,15 @@
         </div>
         <div class="scope" id="scope" hidden></div>
         <button type="button" class="btn" id="ledger-new" hidden></button>
+        <details class="menu cols-menu" id="ledger-cols">
+          <summary class="btn btn--icon" aria-label="Columns of the decisions" title="Columns">
+            <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M1 2h14v12H1zm2 2v8h2V4zm4 0v8h2V4zm4 0v8h2V4z"/></svg>
+          </summary>
+          <div class="menu__panel cols-panel">
+            <p class="menu__state">Columns. Action, client and request always show; the choice stays in this browser.</p>
+            <div class="cols-list" id="ledger-cols-list"></div>
+          </div>
+        </details>
       </div>
       <div class="region" id="ledger"></div>
     </div>

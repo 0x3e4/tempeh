@@ -312,6 +312,12 @@ if [ "$tlsmode" = 1 ] && [ "$(uname -s 2>/dev/null)" = Linux ]; then
   yesno enforcer "Drop escalated clients in the kernel too (nftables on this host)?" n
 fi
 yesno monitoring "Run Prometheus and Grafana with tempeh's dashboard (on this host only)?" n
+yesno docs "Host tempeh's documentation too (built from this folder; it loads nothing from elsewhere)?" n
+docs_host=
+if [ "$docs" = y ]; then
+  ask docs_host "A site name tempeh serves it under (empty: on this host only, 127.0.0.1:8000)" ""
+  [ -z "$docs_host" ] || [ -z "$hosts" ] || hosts="$hosts, $docs_host"
+fi
 yesno notify "Send alerts (Discord, Slack, Telegram, ntfy, email, ...) through Apprise?" n
 apprise_urls=
 if [ "$notify" = y ]; then
@@ -359,6 +365,7 @@ say "Site names:    ${hosts:-any}"
 [ "$redis" = none ] || say "Redis:         $redis"
 say "Dashboard:     $dashboard$( [ "$dashboard" = y ] && echo " ($dash_host)")"
 say "GeoIP:         $geoip   kernel: $enforcer   alerts: $notify   monitoring: $monitoring"
+[ "$docs" = n ] || say "Docs:          ${docs_host:-127.0.0.1:8000}"
 say "Image:         $image"
 say ""
 yesno go "Write compose.yml, config/ and .env?" y
@@ -416,6 +423,15 @@ if [ "$geoip" = y ]; then
   replace $cfg '  # asn_database: /data/dbip-asn-lite.mmdb' '  asn_database: /data/dbip-asn-lite.mmdb'
 fi
 [ "$cloudflare" = n ] || replace $cfg '  header: ""' '  header: CF-IPCountry'
+if [ -n "$docs_host" ]; then
+  {
+    say ""
+    say "# The documentation (the docs service in compose.yml), written by setup.sh."
+    say "routes:"
+    say "  $docs_host:"
+    say "    upstream: \"http://docs:80\""
+  } >> $cfg
+fi
 
 # What the workers trust to tell them the client's address.
 proxy_protocol=false
@@ -463,6 +479,7 @@ case $lb in
     keep config/nginx.conf
     {
       say "# nginx (stream) for $names, written by setup.sh; see deploy/lb/nginx.conf."
+      say "# The stream module answers no HTTP of its own: it names neither itself nor its version."
       say "worker_processes auto;"
       say "events { worker_connections 4096; }"
       say "stream {"
@@ -515,6 +532,8 @@ case $lb in
       fi
       printf '%s {\n' "$(printf '%s' "$hosts" | tr ',' ' ' | sed 's/  */ /g; s/^ //; s/ $//; s/ /, /g')"
       [ "$caddytls" = 1 ] || say "	tls internal"
+      say "	header -Server"
+      say "	header -Via"
       upstreams=
       for n in $names; do upstreams="$upstreams $n:8080"; done
       say "	reverse_proxy$upstreams {"
@@ -737,6 +756,19 @@ keep compose.yml
     say "    restart: unless-stopped"
     say "    depends_on: [prometheus]"
   fi
+  if [ "$docs" = y ]; then
+    say ""
+    say "  docs: # the documentation, built from README.md; see scripts/docs.sh"
+    say "    build: {context: ., target: docs}"
+    say "    image: tempeh-docs:local"
+    if [ -n "$docs_host" ]; then
+      say "    networks: [tempeh] # served through tempeh as $docs_host"
+    else
+      say "    ports: [\"127.0.0.1:8000:80\"]"
+      say "    networks: [tempeh]"
+    fi
+    say "    restart: unless-stopped"
+  fi
   if [ "$notify" = y ]; then
     say ""
     say "  apprise: # turns tempeh's alerts into messages"
@@ -791,6 +823,7 @@ fi
 [ "$geoip" = n ] || next "Get the GeoIP databases: docker compose exec $first tempeh geoip sync   (then monthly)"
 next "Watch the decisions:     docker compose exec $first tempeh ctl events"
 [ "$monitoring" = n ] || next "Grafana:                 http://127.0.0.1:3000 (admin / admin; change it at the first login)"
+[ "$docs" = n ] || next "Documentation:           $( [ -n "$docs_host" ] && echo "https://$docs_host (point its DNS at this host)" || echo "http://127.0.0.1:8000")"
 if [ "$dashboard" = y ]; then
   next "Point your login proxy for $dash_host at 127.0.0.1:9100 (the dashboard of $first),"
   say "   or at http://$first:9100 from a container on $( [ -n "$extnet" ] && echo "$extnet" || echo "tempeh's network")."

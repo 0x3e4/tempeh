@@ -9,6 +9,8 @@ import (
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/explain"
+	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -61,7 +63,7 @@ func TestExplainNeutralizesControlCharacters(t *testing.T) {
 	ev.Request.TLS = engine.TLSInfo{Present: true, SNI: evil, ALPN: evil, JA4: evil}
 	ev.Decision.Reason = evil
 	var b bytes.Buffer
-	explain(&b, &ev)
+	explain.Write(&b, &ev)
 	out := b.String()
 	if strings.ContainsAny(out, "\x1b\a\u009b") {
 		t.Errorf("escape sequence reached the output:\n%q", out)
@@ -71,5 +73,16 @@ func TestExplainNeutralizesControlCharacters(t *testing.T) {
 	}
 	if !strings.Contains(out, `\x1b]0;PWNED`) {
 		t.Errorf("value should stay visible in escaped form:\n%s", out)
+	}
+}
+
+func TestPrintLogOutput(t *testing.T) {
+	var b bytes.Buffer
+	printLogOutput(&b, logship.OutputStatus{Name: "graylog", Type: "gelf", URL: "tcp://logs.example.net:12201", Streams: []string{"events", "audit"},
+		Events: "all", State: "down", Failed: 3, LastError: "dial tcp: lookup logs.example.net: no such host", LastErrorAt: time.Now()})
+	out := b.String()
+	if !strings.Contains(out, "log output graylog (gelf tcp://logs.example.net:12201, streams events audit, events all): FAILING; sent 0, failed 3, dropped 0\n") ||
+		!strings.Contains(out, "last error ") || !strings.Contains(out, "no such host") {
+		t.Errorf("%q", out)
 	}
 }

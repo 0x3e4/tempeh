@@ -12,6 +12,8 @@
 # testing.
 
 shop.example.com, www.example.com {
+	header -Server             # Caddy names itself in every answer otherwise
+	header -Via                # and adds itself as a proxy
 	reverse_proxy tempeh-a:8080 tempeh-b:8080 {
 		lb_policy client_ip_hash   # one client, one worker: its reputation stays there
 		lb_try_duration 2s         # a worker that is gone: try the next

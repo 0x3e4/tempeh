@@ -161,6 +161,11 @@ type Config struct {
 	Hosts []string `yaml:"hosts"`
 	hosts []string // normalized
 
+	// HideResponseHeaders are taken out of every upstream response: the
+	// headers that name the software and version behind tempeh. An empty
+	// list keeps them all.
+	HideResponseHeaders []string `yaml:"hide_response_headers"`
+
 	// GeoIP sets client.country. Header (e.g. CF-IPCountry) is read only
 	// from trusted proxies; Database, a MaxMind-format country file, is
 	// used when the header is absent. Both are read at startup.
@@ -516,6 +521,7 @@ func Default() *Config {
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
 	c.FailOpen = true
 	c.Limits.ReadTimeout = 60 * time.Second
+	c.HideResponseHeaders = []string{"Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator"}
 	c.Listen.Drain = 5 * time.Second
 	c.Limits.BufferBody = 64 << 10
 	c.Limits.MaxInflightPerClient = 256
@@ -754,6 +760,11 @@ func Load(path string) (*Config, error) {
 	if c.Tarpit.Then != "" && c.Tarpit.Then != "forward" && c.Tarpit.Then != "block" {
 		return nil, fmt.Errorf("tarpit.then must be forward or block, got %q", c.Tarpit.Then)
 	}
+	for _, h := range c.HideResponseHeaders {
+		if h == "" || strings.ContainsFunc(h, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune("()<>@,;:\\\"/[]?={}", r) }) {
+			return nil, fmt.Errorf("hide_response_headers: %q is not a header name", h)
+		}
+	}
 	if c.Thresholds.Block <= 0 {
 		return nil, errors.New("thresholds.block must be > 0")
 	}
@@ -896,6 +907,8 @@ type Diagnostics struct {
 	PolicyErrors []error
 	Sigma        *sigma.Report
 	Policies     int
+	// Restart names changes a reload cannot take up (set by the caller).
+	Restart []string
 }
 
 // OK reports whether every rule loaded.

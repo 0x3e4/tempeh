@@ -1,4 +1,4 @@
-// Command tempeh is a request firewall that sits in front of a reverse proxy
+// Command tempeh is a security gateway that sits in front of a reverse proxy
 // such as nginx. It identifies clients by their TLS fingerprint, behaviour
 // and reputation, and scores every request with CEL policies and Sigma rules.
 //
@@ -19,7 +19,7 @@ import (
 // more with -ldflags "-X main.version=...".
 var version = "0.9.0"
 
-const usage = `tempeh - identity-aware request firewall for self-hosted services
+const usage = `tempeh - identity-aware security gateway for self-hosted services
 
 Usage:
   tempeh run      [-config file]                 start the proxy and admin API

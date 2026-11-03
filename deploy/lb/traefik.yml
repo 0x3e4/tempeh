@@ -8,6 +8,13 @@
 # worker, so give the workers Redis (cluster.redis), which shares each
 # client's reputation, or a client is judged by each worker apart.
 
+# Hardening: TCP passthrough answers no HTTP of its own, so nothing names
+# Traefik or its version; the API and dashboard are not enabled, and
+# Traefik neither checks for new versions nor sends usage data.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
 entryPoints:
   http:
     address: ":8080"

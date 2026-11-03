@@ -22,6 +22,7 @@ import (
 type hotLimits struct {
 	body           *body.Limits
 	sessionCookies map[string]bool
+	hideHeaders    []string // hide_response_headers
 	challenge      challengeOpts
 	mcp            []mcp.Endpoint
 	costs          *cost.Table
@@ -53,7 +54,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), hosts: cfg.HostList(),
-		routes: cfg.Routes, tlsVerify: cfg.UpstreamTLSVerify})
+		routes: cfg.Routes, tlsVerify: cfg.UpstreamTLSVerify, hideHeaders: cfg.HideResponseHeaders})
 }
 
 // readBody reads the first limits.buffer_body bytes of the body before the
@@ -178,6 +179,9 @@ func (s *Server) checkResponse(resp *http.Response) error {
 	resp.Header.Del("Alt-Svc")
 	s.noteMCPSession(resp)
 	lim := s.limits.Load()
+	for _, h := range lim.hideHeaders { // what would name the software behind tempeh
+		resp.Header.Del(h)
+	}
 	if cookies := lim.sessionCookies; len(cookies) > 0 {
 		for _, sc := range resp.Header["Set-Cookie"] {
 			nv, _, _ := strings.Cut(sc, ";")
