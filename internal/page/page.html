@@ -24,8 +24,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .links { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 1.25rem 0 0; padding: 0; list-style: none; font-size: 0.875rem; }
 .links a { color: var(--accent); }
 .status { margin: 0 0 0.5rem; color: var(--muted); font: 600 0.8125rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em; }
-.home { margin: 0 0 1.25rem; }
-.home a { color: var(--accent); }
+.home { margin: 0.5rem 0 1.5rem; }
+/* a link that looks like the shared link's button: it goes somewhere, it does nothing */
+.home a { display: inline-block; padding: 0.625rem 1.25rem; border-radius: 4px; background: var(--accent); color: var(--bg); font-weight: 600; line-height: 1.2; text-decoration: none; }
+.home a:hover { text-decoration: underline; }
+.home a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .bar { display: none; height: 3px; margin: 1.5rem 0; overflow: hidden; background: var(--rule); }
 .js .bar { display: block; }
 .bar::after { content: ""; display: block; width: 30%; height: 100%; background: var(--accent); animation: slide 1.2s ease-in-out infinite; }

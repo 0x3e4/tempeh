@@ -117,6 +117,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pages tempeh shows visitors wear tempeh's look by default: its
   colors, logo and name. `pages.logo: none` and `site_name: ""` take them
   off.
+- The error pages' link to the start page is a button, like the shared
+  link's.
 - `dashboard.user_header` can come from `.env` (`TEMPEH_DASHBOARD_USER_HEADER`),
   since not every login proxy is Authentik; `setup.sh` writes it there.
   Without a header, or when the proxy sends none, changes are by
