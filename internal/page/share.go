@@ -70,6 +70,9 @@ type SharePage struct {
 	// the open page, after it on the report; -1 for any number until it
 	// expires.
 	Left int
+	// Scheme renders the page in one color scheme ("light", "dark") for the
+	// dashboard's preview, or as the visitor's browser prefers ("").
+	Scheme string
 }
 
 // ShareCSP is the Content-Security-Policy of the page at a shared link: its
@@ -81,9 +84,17 @@ func ShareCSP(nonce string) string {
 // RenderShare writes the page at a shared link in the theme's colors,
 // font, logo and site name. Its texts are English.
 func (t *Theme) RenderShare(w io.Writer, p SharePage) error {
+	scheme := template.CSS("light dark")
+	light, dark := palette(t.Light), palette(t.Dark)
+	switch p.Scheme {
+	case "light":
+		scheme, dark = "light", ""
+	case "dark":
+		scheme, light, dark = "dark", palette(t.Dark), ""
+	}
 	data := map[string]any{
 		"T": t, "P": p, "Logo": t.logo, "Font": fonts[t.Font],
-		"Light": palette(t.Light), "Dark": palette(t.Dark),
+		"Scheme": scheme, "Light": light, "Dark": dark,
 	}
 	if r := p.Report; r != nil && len(r.Items) > 0 {
 		data["Title"] = groupTitle(r.Action)

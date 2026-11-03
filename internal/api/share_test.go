@@ -234,3 +234,24 @@ func TestSharePreviews(t *testing.T) {
 		}
 	}
 }
+
+// The shared link's previews follow the light/dark choice, as the other
+// pages do.
+func TestSharePreviewSchemes(t *testing.T) {
+	e := setup(t)
+	srv := httptest.NewServer(e.a.DashboardHandler())
+	defer srv.Close()
+	for _, kind := range []string{"share", "report", "gone"} {
+		for scheme, want := range map[string]string{"light": "color-scheme: light; --bg: #f9f6f2;", "dark": "color-scheme: dark; --bg: #0c0b08;"} {
+			resp, err := http.Get(srv.URL + "/api/pages/preview?page=" + kind + "&scheme=" + scheme)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if !strings.Contains(string(b), want) || strings.Contains(string(b), "prefers-color-scheme") {
+				t.Errorf("%s in %s: %s", kind, scheme, b)
+			}
+		}
+	}
+}

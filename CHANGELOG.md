@@ -157,6 +157,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The page editor's preview tabs (blocked, error, …) fell back to the
   challenge after any click elsewhere on the page.
+- The shared link's previews follow the editor's light/dark choice, and
+  the shared links table no longer breaks its short columns letter by
+  letter.
 - The docs' own stylesheet and scripts are no longer cached for a day: a
   browser that kept last version's `extra.css` showed an empty box instead
   of the enlarged diagram. They are revalidated (304) on every load; only

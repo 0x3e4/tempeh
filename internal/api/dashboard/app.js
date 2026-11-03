@@ -1260,7 +1260,7 @@
     const body = { detail: sharing.detail, ttl: sharing.ttl, views: +sharing.views, note: sharing.note };
     let link = null;
     const ok = await doing(async () => { link = await create(body); },
-      () => "Link made" + (link.count ? " for " + link.count + " decisions" : "") + ": " +
+      () => "Link made" + (link.count ? " for " + link.count + (link.count === 1 ? " decision" : " decisions") : "") + ": " +
         (link.views === 1 ? "it opens once" : link.views ? "it opens " + link.views + " times" : "it opens") + " until " + stamp(link.expires) + ".");
     if (ok && link) {
       sharing.url = link.url;
@@ -1317,12 +1317,12 @@
       el("tbody", {}, list.map((s) => el("tr", { key: s.id },
         el("td", { class: "fill-wide" }, s.event
           ? el("button", { type: "button", class: "link mono clip", title: "Show the decision", onclick: () => { setPage("overview", false); filterBy("q", s.event); } }, clean(s.event))
-          : el("span", { class: "clip", title: clean(s.scope || "") }, s.count + " decisions" + (s.scope ? ", " + clean(s.scope) : ""))),
-        el("td", { class: "opt--narrow" }, hostCell(s.host)),
-        el("td", { class: "meta opt--mid" }, clean(s.detail)),
-        el("td", { class: "num" }, opened(s)),
+          : el("span", { class: "clip", title: clean(s.scope || "") }, s.count + (s.count === 1 ? " decision" : " decisions") + (s.scope ? ", " + clean(s.scope) : ""))),
+        el("td", { class: "opt--narrow nowrap" }, clean(s.host)),
+        el("td", { class: "meta opt--mid nowrap" }, clean(s.detail)),
+        el("td", { class: "num nowrap" }, opened(s)),
         el("td", { class: "meta opt nowrap" }, stamp(s.expires)),
-        el("td", { class: "meta opt--mid" }, clean(s.by || "")),
+        el("td", { class: "meta opt--mid nowrap" }, el("span", { class: "clip clip--short", title: clean(s.by || "") }, clean(s.by || ""))),
         el("td", { class: "nowrap" }, sureButton("withdraw", () => doing(removal("share:" + s.id, "api/shares/" + encodeURIComponent(s.id)),
           "Link to " + clean(s.event) + " withdrawn: it no longer opens."), "share:" + s.id))))))));
   }

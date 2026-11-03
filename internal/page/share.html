@@ -6,8 +6,9 @@
 <meta name="robots" content="noindex, nofollow">
 <title>{{if .Title}}{{.Title}}{{else if eq .P.State "open"}}{{.T.Texts.ShareTitle}}{{else}}{{.T.Texts.ShareGoneTitle}}{{end}}{{with .T.SiteName}} · {{.}}{{end}}</title>
 <style nonce="{{.P.Nonce}}">
-:root { color-scheme: light dark; {{.Light}} }
-@media (prefers-color-scheme: dark) { :root { {{.Dark}} } }
+:root { color-scheme: {{.Scheme}}; {{.Light}} }
+{{if .Dark}}@media (prefers-color-scheme: dark) { :root { {{.Dark}} } }
+{{end}}
 * { box-sizing: border-box; }
 body {
   margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px;

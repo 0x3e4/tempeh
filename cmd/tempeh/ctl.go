@@ -614,10 +614,17 @@ func printShareLink(w io.Writer, l *api.ShareLink) {
 	fmt.Fprintln(w, clean(l.URL))
 	what := ""
 	if l.Count > 0 {
-		what = fmt.Sprintf("%d decisions (%s), ", l.Count, clean(l.Scope))
+		what = fmt.Sprintf("%s (%s), ", decisions(l.Count), clean(l.Scope))
 	}
 	fmt.Fprintf(w, "%s%s detail, %s, until %s (id %s)\n", what, l.Detail, views(l.Views), l.Expires.Local().Format(time.DateTime), l.ID)
 	fmt.Fprintln(w, "The link is shown only now: tempeh keeps no more than its hash.")
+}
+
+func decisions(n int) string {
+	if n == 1 {
+		return "1 decision"
+	}
+	return fmt.Sprintf("%d decisions", n)
 }
 
 func views(n int) string {
@@ -655,7 +662,7 @@ func printShares(w io.Writer, list []state.ShareInfo) {
 		}
 		req := clean(s.Event)
 		if req == "" {
-			req = fmt.Sprintf("%d decisions", s.Count)
+			req = decisions(s.Count)
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, req, clean(s.Host), s.Detail, seen,
 			s.Expires.Local().Format(time.DateTime), clean(s.By))

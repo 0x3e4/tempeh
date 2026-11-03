@@ -114,7 +114,9 @@ func (a *API) pagePreview(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("page") {
 	case "share", "report", "gone":
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		_ = th.RenderShare(w, previewShare(q.Get("page"), nonce))
+		sp := previewShare(q.Get("page"), nonce)
+		sp.Scheme = p.Scheme
+		_ = th.RenderShare(w, sp)
 		return
 	case "blocked":
 	case "error": // status: which error page; 404 by default
