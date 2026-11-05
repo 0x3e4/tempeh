@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -530,6 +532,24 @@ func unwrapRule(file string) string {
 	return strings.Join(lines, "\n")
 }
 
+// loadError is why a rule file does not load, as the loader reads it: what
+// the dashboard shows for an added rule that is not among the loaded ones.
+func loadError(data []byte) error {
+	var f policy.File
+	if err := yaml.Unmarshal(data, &f); err != nil {
+		return err
+	}
+	if len(f.Rules) == 0 {
+		return errors.New("no rule in the file")
+	}
+	for _, s := range f.Rules {
+		if _, err := policy.Compile(s, ""); err != nil {
+			return err
+		}
+	}
+	return nil // fine, and loaded with the next reload
+}
+
 func (a *API) listPolicies(w http.ResponseWriter, _ *http.Request) {
 	out := []CustomPolicy{}
 	dir := a.Config().CustomPolicies()
@@ -549,6 +569,9 @@ func (a *API) listPolicies(w http.ResponseWriter, _ *http.Request) {
 				if st, ok := a.findRule(spec.ID); ok {
 					p.Loaded, p.Mode, p.Hits = true, string(st.Mode), st.Hits
 				}
+			}
+			if err == nil && !p.Loaded {
+				err = loadError(data)
 			}
 		}
 		if err != nil {
@@ -592,6 +615,11 @@ func (a *API) storePolicy(w http.ResponseWriter, r *http.Request, dir, src, mode
 	spec, err := policySpec(src)
 	if err == nil {
 		_, err = policy.Compile(spec, "")
+	}
+	if err == nil && wrappedRule(src) {
+		// Copied from a policy file: store the entry, or wrapRule wraps it
+		// twice and the file holds a rule without an id.
+		src, err = policyEntry([]byte(src), spec.ID)
 	}
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid rule: "+err.Error())

@@ -67,6 +67,17 @@ type Probe struct {
 	Note      string          `json:"note"`
 }
 
+// wrappedRule tells whether src is a rule with "rules:" around it, as copied
+// from a policy file.
+func wrappedRule(src string) bool {
+	var top map[string]any
+	if yaml.Unmarshal([]byte(src), &top) != nil {
+		return false
+	}
+	_, ok := top["rules"]
+	return ok
+}
+
 // policySpec reads one CEL rule, as in a policy file, with or without
 // "rules:" around it.
 func policySpec(src string) (policy.Spec, error) {
@@ -196,7 +207,8 @@ func policyEntry(data []byte, id string) (string, error) {
 				enc := yaml.NewEncoder(&b)
 				enc.SetIndent(2)
 				rule := *item
-				rule.HeadComment = "" // the section it sits in, not the rule
+				rule.HeadComment = ""         // the section it sits in, not the rule
+				rule.Style &^= yaml.FlowStyle // rules: [{id: …}] reads like any other rule
 				if err := enc.Encode(&rule); err != nil {
 					return "", err
 				}

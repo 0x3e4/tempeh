@@ -122,6 +122,7 @@ body[data-page="settings"] main [data-pg]:not([data-pg~="settings"]) { display: 
 }
 .toast p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast--failed { border-left-color: var(--color-error); }
+.rule-failed { color: var(--color-error); }
 .toast--failed p::before { content: "Failed: "; color: var(--color-error); }
 .toast--out { opacity: 0; transition: opacity var(--dur-micro) linear; }
 .toast__close {

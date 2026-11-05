@@ -7,7 +7,7 @@
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.9.0-informational)
+![Version](https://img.shields.io/badge/version-0.10.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
@@ -2893,7 +2893,9 @@ bypass for all.
 - A ban is neither: `allow` doesn't lift it, because bans are checked first.
 
 **Adding rules.** *Test a rule* can add what you tested, Sigma or CEL. A rule
-starts in shadow, and *Rules* switches it to enforce. CEL rules go to
+starts in shadow, and *Rules* switches it to enforce. A CEL rule can be
+pasted with or without `rules:` around it. One that does not load, such as
+one edited by hand into a mistake, is at the top of *Rules* with why. CEL rules go to
 `policies` next to `state.bans_file`, or `policies_dir`, and can be edited
 there too; the rules in your own files stay read-only.
 

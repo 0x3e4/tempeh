@@ -157,6 +157,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A CEL rule added with `rules:` around it, as copied from a policy file,
+  was stored wrapped twice and failed to load with "rule without id". It
+  is now stored as the rule alone.
+- An added rule that does not load was in no list, so it could be neither
+  seen nor deleted in the dashboard. *Rules* now shows it first, with why,
+  and with *edit* and *delete*.
 - The page editor's preview tabs (blocked, error, …) fell back to the
   challenge after any click elsewhere on the page.
 - The shared link's previews follow the editor's light/dark choice, and

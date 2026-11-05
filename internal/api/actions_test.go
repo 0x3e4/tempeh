@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -222,6 +223,44 @@ func TestDashboardPolicies(t *testing.T) {
 	}
 	if code, _ := c.do("DELETE", "/api/policies/geo-only-shop", "", nil); code != 404 {
 		t.Errorf("delete twice: %d", code)
+	}
+
+	// A rule copied from a policy file, with "rules:" around it, is stored
+	// once wrapped, not twice.
+	for name, src := range map[string]string{
+		"block": "# policies/shop.yaml\nrules:\n  - id: wrapped-shop\n    when: >\n      req.host_normalized == \"shop.example\"\n      && client.asn != 64500\n    action: block\n",
+		"flow":  "rules: [{id: wrapped-shop, when: 'client.asn != 64500', action: block}]\n",
+	} {
+		if code, body := c.do("POST", "/api/policies", src, nil); code != 201 {
+			t.Fatalf("%s: add wrapped: %d %s", name, code, body)
+		}
+		if st, ok := e.a.findRule("wrapped-shop"); !ok || st.Action != "block" {
+			t.Errorf("%s: wrapped rule not loaded: %v %+v", name, ok, st)
+		}
+		_, body := c.do("GET", "/api/policies", "", nil)
+		var list []CustomPolicy
+		if err := json.Unmarshal([]byte(body), &list); err != nil || len(list) != 1 || list[0].Error != "" ||
+			strings.Contains(list[0].Source, "rules:") || !strings.HasPrefix(list[0].Source, "id: wrapped-shop\n") {
+			t.Errorf("%s: %v %s", name, err, body)
+		}
+		if code, _ := c.do("DELETE", "/api/policies/wrapped-shop", "", nil); code != 204 {
+			t.Errorf("%s: delete wrapped: %d", name, code)
+		}
+	}
+
+	// One stored before that fix does not load: the list says why, and it
+	// can still be deleted.
+	broken := "rules:\n  - rules:\n      - id: twice-wrapped\n        when: 'true'\n"
+	if err := os.WriteFile(filepath.Join(e.a.Config().PoliciesDir, "twice-wrapped.yml"), []byte(broken), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	_, body = c.do("GET", "/api/policies", "", nil)
+	list = nil
+	if err := json.Unmarshal([]byte(body), &list); err != nil || len(list) != 1 || list[0].Loaded || list[0].Error != "rule without id" {
+		t.Errorf("a rule that does not load: %v %s", err, body)
+	}
+	if code, _ := c.do("DELETE", "/api/policies/twice-wrapped", "", nil); code != 204 {
+		t.Errorf("delete one that does not load: %d", code)
 	}
 }
 

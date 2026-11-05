@@ -2225,9 +2225,14 @@
   function renderRules() {
     const q = ruling.q.toLowerCase();
     const mine = (r) => +(ruling.added.has(r.id) || ruling.uploaded.has(r.id)); // what was added comes first, or it is lost on a later page
-    const list = ruling.all.filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + r.source).toLowerCase().includes(q))
-      .sort((a, b) => (mine(b) - mine(a)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
-    $("rules-meta").textContent = fmt(ruling.all.length) + " loaded, " + fmt(ruling.all.filter((r) => r.mode === "shadow").length) + " in shadow";
+    // An added rule that does not load is in no list of loaded rules: shown
+    // here, first, with why, so it can be fixed or deleted.
+    const failed = [...ruling.added.values()].filter((p) => !p.loaded && !isGone("rule:" + p.id))
+      .map((p) => ({ id: p.id, title: p.title, source: "policy", mode: "not loaded", hits: 0, failed: p.error || "not loaded yet" }));
+    const list = ruling.all.concat(failed).filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + r.source).toLowerCase().includes(q))
+      .sort((a, b) => (!!b.failed - !!a.failed) || (mine(b) - mine(a)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
+    $("rules-meta").textContent = fmt(ruling.all.length) + " loaded, " + fmt(ruling.all.filter((r) => r.mode === "shadow").length) + " in shadow" +
+      (failed.length ? ", " + fmt(failed.length) + " not loaded" : "");
     if (!list.length) {
       empty($("rules"), "No rule matches.", "Rules come from the policy files, the Sigma sources and what was added below.");
       return;
@@ -2236,7 +2241,8 @@
     ruling.page = Math.min(ruling.page, pages - 1);
     const start = ruling.page * RULE_PAGE, shown = list.slice(start, start + RULE_PAGE);
     const go = (n) => () => { ruling.page = n; renderRules(); };
-    const mode = (r) => allowed.enabled
+    const mode = (r) => r.failed ? el("span", { class: "rule-failed" }, "not loaded")
+      : allowed.enabled
       ? el("select", { class: "select select--row", "aria-label": "Mode of " + clean(r.id),
         onchange: (ev) => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(r.id), JSON.stringify({ mode: ev.target.value })), clean(r.id) + " is now in " + ev.target.value + ".") },
       MODES.map((m) => el("option", { value: m, selected: m === r.mode }, m)))
@@ -2257,9 +2263,10 @@
         el("tbody", {}, shown.map((r) => el("tr", { key: r.id },
           el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: "Load into Test a rule: " + clean(r.title || r.id), onclick: () => loadRule(r) }, clean(r.title || r.id)),
             r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
-            el("span", { class: "meta clip narrow-only" }, effect(r) + " · " + fmt(r.hits) + (r.hits === 1 ? " hit" : " hits"))),
+            r.failed ? el("span", { class: "meta rule-failed" }, clean(r.failed))
+              : el("span", { class: "meta clip narrow-only" }, effect(r) + " · " + fmt(r.hits) + (r.hits === 1 ? " hit" : " hits"))),
           el("td", { class: "opt nowrap" }, clean(r.source)),
-          el("td", { class: "opt nowrap" }, effect(r)),
+          el("td", { class: "opt nowrap" }, r.failed ? "" : effect(r)),
           el("td", {}, mode(r)),
           el("td", { class: "num opt" }, fmt(r.hits)),
           el("td", { class: "nowrap wrap-narrow" }, remove(r))))))),
