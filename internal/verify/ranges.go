@@ -54,6 +54,7 @@ type Ranges struct {
 	lists  map[string]cachedList // by URL
 	byBot  map[string][]netip.Prefix
 	loaded time.Time
+	failed []string // the last download's failures
 }
 
 type cachedList struct {
@@ -88,13 +89,16 @@ type Status struct {
 	Sources int       `json:"sources"`
 	Loaded  int       `json:"loaded"`
 	Updated time.Time `json:"updated,omitzero"`
+	// Failed are the lists the last download did not get, with why; a
+	// list that failed keeps its previous copy.
+	Failed []string `json:"failed,omitempty"`
 }
 
 // Status reports how many lists are loaded.
 func (r *Ranges) Status() Status {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return Status{Sources: len(r.sources), Loaded: len(r.lists), Updated: r.loaded}
+	return Status{Sources: len(r.sources), Loaded: len(r.lists), Updated: r.loaded, Failed: r.failed}
 }
 
 // Load reads the cache file.
@@ -139,6 +143,10 @@ func (r *Ranges) Refresh(ctx context.Context) error {
 	r.mu.Lock()
 	for u, l := range fresh {
 		r.lists[u] = l
+	}
+	r.failed = r.failed[:0]
+	for _, err := range errs {
+		r.failed = append(r.failed, err.Error())
 	}
 	r.index()
 	snapshot := make(map[string]cachedList, len(r.lists))

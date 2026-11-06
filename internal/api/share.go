@@ -152,8 +152,12 @@ func (a *API) createShare(w http.ResponseWriter, r *http.Request) {
 }
 
 // shareFilters are what may pick the decisions of a link to several; one
-// of them at least, so a link never shares everything.
-var shareFilters = []string{"ip", "asn", "country", "host", "path", "rule", "q"}
+// of them at least, so a link never shares everything. shareNarrows only
+// narrow what those picked: every 4xx or every browser would be anyone's.
+var (
+	shareFilters = []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot"}
+	shareNarrows = []string{"action", "category", "status", "verified"}
+)
 
 // createShares makes a link to the report of several decisions: a client's,
 // a network's, those to a path, the newest first.
@@ -174,8 +178,8 @@ func (a *API) createShares(w http.ResponseWriter, r *http.Request) {
 	}
 	q := url.Values{}
 	for k, v := range req.Filter {
-		if !slices.Contains(shareFilters, k) && k != "action" {
-			writeErr(w, http.StatusBadRequest, "filter: "+k+" is not one of ip, asn, country, host, path, rule, q, action")
+		if !slices.Contains(shareFilters, k) && !slices.Contains(shareNarrows, k) {
+			writeErr(w, http.StatusBadRequest, "filter: "+k+" is not one of "+strings.Join(append(append([]string{}, shareFilters...), shareNarrows...), ", "))
 			return
 		}
 		if v = strings.TrimSpace(v); v != "" && !(k == "action" && v == "all") {
@@ -183,7 +187,7 @@ func (a *API) createShares(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !slices.ContainsFunc(shareFilters, q.Has) {
-		writeErr(w, http.StatusBadRequest, "filter: pick the decisions by ip, asn, country, host, path, rule or q")
+		writeErr(w, http.StatusBadRequest, "filter: pick the decisions by "+strings.Join(shareFilters, ", "))
 		return
 	}
 	filter, err := eventFilter(q)
@@ -237,6 +241,18 @@ func shareScope(q url.Values, detail string) string {
 	add("path", "for", same)
 	add("rule", "matched by", same)
 	add("q", "matching", func(v string) string { return "\"" + addr(v) + "\"" })
+	add("mcp", "MCP", same)
+	add("bot", "claiming to be", same)
+	switch q.Get("verified") {
+	case "yes":
+		parts = append(parts, "verified")
+	case "no":
+		parts = append(parts, "not verified")
+	case "unverifiable":
+		parts = append(parts, "unverifiable")
+	}
+	add("category", "category", same)
+	add("status", "status", same)
 	switch q.Get("action") {
 	case "block":
 		parts = append(parts, "refused")

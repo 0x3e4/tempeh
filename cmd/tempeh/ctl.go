@@ -86,13 +86,14 @@ Commands:
   forgive <ip>                    clear a client's reputation and kernel block
   allow <ip>                      let an address past every rule, for good
   events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP] [-rule ID] [-q text]
+         [-category C] [-status 4xx] [-mcp CALL] [-bot NAME [-verified yes|no|unverifiable]]
                                   recent decisions, newest first
   why <request-id>                explain one decision
   share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]
                                   a link that shows the decision to someone
                                   without the dashboard; -views 0 lets it be
                                   opened until it expires
-  share -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text [-action block] [-limit 50] [...]
+  share -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME [-action block] [...]
                                   one link to several decisions, the newest
                                   that match, as one report
   shares                          the shared links that still work
@@ -328,6 +329,16 @@ func (c *ctl) status() error {
 				line += "; last check failed: " + clean(s.Error)
 			}
 			fmt.Println(line)
+		}
+		if b := st.BotLists; b != nil {
+			line := fmt.Sprintf("bot address lists: %d of %d loaded", b.Loaded, b.Sources)
+			if !b.Updated.IsZero() {
+				line += ", newest " + b.Updated.Local().Format("2006-01-02 15:04")
+			}
+			fmt.Println(line)
+			for _, f := range b.Failed {
+				fmt.Println("  last download failed: " + clean(f))
+			}
 		}
 		for _, o := range st.LogOutputs {
 			printLogOutput(os.Stdout, o)
@@ -565,7 +576,7 @@ func (c *ctl) routes(args []string) error {
 }
 
 func (c *ctl) share(args []string) error {
-	usage := fmt.Errorf("usage: tempeh ctl share <request-id> | -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text [-action block] [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
+	usage := fmt.Errorf("usage: tempeh ctl share <request-id> | -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME [-action block] [-verified no] [-category C] [-status 4xx] [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -575,7 +586,7 @@ func (c *ctl) share(args []string) error {
 	detail := fs.String("detail", "summary", "summary, or technical for someone debugging their client")
 	note := fs.String("note", "", "shown at the top of the report")
 	filter := map[string]*string{}
-	for _, k := range []string{"ip", "asn", "country", "host", "path", "rule", "q", "action"} {
+	for _, k := range []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot", "action", "verified", "category", "status"} {
 		filter[k] = fs.String(k, "", "the decisions to share, as tempeh ctl events picks them")
 	}
 	limit := fs.Int("limit", 50, "the newest this many, at most 50")
@@ -793,8 +804,18 @@ func (c *ctl) events(args []string) error {
 	ip := fs.String("ip", "", "client ip")
 	rule := fs.String("rule", "", "rule id")
 	search := fs.String("q", "", "text: a JA4, request id, path, user agent, rule, ...")
+	category := fs.String("category", "", "client category: browser, tool, ai_crawler, ... (unknown for none)")
+	status := fs.String("status", "", "response status: 404, or a class: 4xx")
+	mcp := fs.String("mcp", "", "MCP endpoint, or a call as the MCP calls list names it (\"docs: tools/list\")")
+	bot := fs.String("bot", "", "the bot a client claims to be: ClaudeBot, GPTBot, ...")
+	verified := fs.String("verified", "", "with -bot: yes, no (not verified) or unverifiable")
 	fs.Parse(args)
 	q := url.Values{"limit": {fmt.Sprint(*n)}, "action": {*action}, "ip": {*ip}, "rule": {*rule}, "q": {*search}}
+	for k, v := range map[string]string{"category": *category, "status": *status, "mcp": *mcp, "bot": *bot, "verified": *verified} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
 	var evs []events.Event
 	return c.get("/v1/events?"+q.Encode(), &evs, func() {
 		w := table()

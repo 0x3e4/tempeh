@@ -29,6 +29,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/swarm"
+	"github.com/0x3e4/tempeh/internal/verify"
 )
 
 // refused records a request the admin API turned away for its token: on
@@ -239,8 +240,11 @@ type Status struct {
 	// SigmaSync is set with sigma.sync.dir.
 	SigmaSync *SigmaSync `json:"sigma_sync,omitempty"`
 	// Feeds are the address lists, with geoip.asn_database's state in Networks.
-	Feeds    []feed.Status `json:"feeds,omitempty"`
-	Networks string        `json:"networks,omitempty"`
+	Feeds []feed.Status `json:"feeds,omitempty"`
+	// BotLists are the address lists bot operators publish, which verify
+	// their bots' claims.
+	BotLists *verify.Status `json:"bot_lists,omitempty"`
+	Networks string         `json:"networks,omitempty"`
 	// Hosts are the names tempeh serves: hosts from tempeh.yaml, then those
 	// added at runtime. Empty: any.
 	Hosts []string `json:"hosts,omitempty"`
@@ -289,6 +293,10 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		st.SigmaSync = a.SigmaSync.Status()
 	}
 	st.Feeds = a.Edge.Feeds.Status()
+	if id := a.Edge.Identity; id != nil && id.Ranges != nil {
+		bl := id.Ranges.Status()
+		st.BotLists = &bl
+	}
 	fromConfig, added := a.Edge.HostsList()
 	st.Hosts = append(append([]string{}, fromConfig...), added...)
 	if a.Edge.Networks.Loaded() {
@@ -453,13 +461,36 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 
 // eventFilter reads ?action= (allow|challenge|tarpit|block|shadow), ?ip=,
 // ?rule=, ?country=, ?asn= (24940 or AS24940), ?host=, ?path= (as the top-N
-// tables list it) and ?q= (text search).
+// tables list it), ?category= (unknown for none), ?status= (404, or a class:
+// 4xx), ?mcp= (an endpoint, or a call as the MCP calls list names it),
+// ?bot= with ?verified= (yes, no: not verified, unverifiable) and ?q= (text
+// search).
 func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 	action, ip, rule, country := q.Get("action"), q.Get("ip"), q.Get("rule"), strings.ToUpper(q.Get("country"))
 	host, path := stats.Host(q.Get("host")), q.Get("path")
 	search := strings.ToLower(q.Get("q"))
 	if len(search) > 200 {
 		search = search[:200]
+	}
+	category, mcpCall, bot, verified := q.Get("category"), q.Get("mcp"), q.Get("bot"), q.Get("verified")
+	if category == "unknown" {
+		category = "" // as the category list names clients without one
+	}
+	statusLo, statusHi := 0, 0
+	if s := strings.ToLower(q.Get("status")); s != "" {
+		if len(s) == 3 && s[1:] == "xx" && s[0] >= '1' && s[0] <= '5' {
+			statusLo = int(s[0]-'0') * 100
+			statusHi = statusLo + 99
+		} else if n, err := strconv.Atoi(s); err == nil && n >= 100 && n <= 599 {
+			statusLo, statusHi = n, n
+		} else {
+			return nil, errors.New("status: a code such as 404, or a class such as 4xx")
+		}
+	}
+	switch verified {
+	case "", "yes", "no", "unverifiable":
+	default:
+		return nil, errors.New("verified: yes, no or unverifiable")
 	}
 	var asn uint64
 	if s := q.Get("asn"); s != "" {
@@ -494,6 +525,36 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 		}
 		if path != "" && stats.PathKey(e.Request.Path) != path {
 			return false
+		}
+		c := &e.Request.Client
+		if q.Has("category") && c.Category != category {
+			return false
+		}
+		if statusLo != 0 && (e.Request.Status < statusLo || e.Request.Status > statusHi) {
+			return false
+		}
+		if mcpCall != "" && e.Request.MCP.Endpoint != mcpCall && edge.MCPCall(&e.Request.MCP) != mcpCall {
+			return false
+		}
+		if bot != "" && !strings.EqualFold(c.Bot, bot) {
+			return false
+		}
+		if verified != "" && c.Bot == "" {
+			return false // whether a claim held asks for a claim
+		}
+		switch verified {
+		case "yes":
+			if !c.BotVerified {
+				return false
+			}
+		case "no":
+			if c.BotVerified || !c.Verifiable {
+				return false
+			}
+		case "unverifiable":
+			if c.BotVerified || c.Verifiable {
+				return false
+			}
 		}
 		if search != "" && !contains(e, search) {
 			return false

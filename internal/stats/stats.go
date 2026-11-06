@@ -31,10 +31,10 @@ type Observation struct {
 	ResponseBytes int64    // the body of a forwarded response
 	Saved         bool     // tempeh answered in the upstream's place
 	SavedBytes    int64    // what the upstream would have sent, estimated
-	AIClient      string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (unverified)"
+	AIClient      string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (not verified)"
 	MCPCall       string   // "docs: tools/call search": an MCP endpoint and what was asked of it
 	Network       string   // "AS24940 Hetzner Online GmbH"
-	Bot           string   // any declared bot: "Googlebot (verified)"
+	Bot           string   // any declared bot: "Googlebot (verified)", "(not verified)", "(unverifiable)"
 	BotBand       string   // the bot score's band: "80-100"
 	Rules         []string // ids of matched rules (enforced and shadow)
 	Status        int

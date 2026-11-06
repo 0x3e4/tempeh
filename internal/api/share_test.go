@@ -191,10 +191,14 @@ func TestShareManyLink(t *testing.T) {
 		}
 	}
 	for body, want := range map[string]int{
-		`{}`:                                 http.StatusBadRequest, // nothing picks: never everything
-		`{"filter":{"action":"block"}}`:      http.StatusBadRequest,
-		`{"filter":{"evil":"1"}}`:            http.StatusBadRequest,
-		`{"filter":{"ip":"198.51.100.200"}}`: http.StatusNotFound,
+		`{}`:                                        http.StatusBadRequest, // nothing picks: never everything
+		`{"filter":{"action":"block"}}`:             http.StatusBadRequest,
+		`{"filter":{"evil":"1"}}`:                   http.StatusBadRequest,
+		`{"filter":{"ip":"198.51.100.200"}}`:        http.StatusNotFound,
+		`{"filter":{"status":"4xx"}}`:               http.StatusBadRequest, // only narrows: every 4xx is anyone's
+		`{"filter":{"category":"tool"}}`:            http.StatusBadRequest,
+		`{"filter":{"bot":"x","verified":"maybe"}}`: http.StatusBadRequest,
+		`{"filter":{"bot":"ClaudeBot"}}`:            http.StatusNotFound, // picks, but none came
 	} {
 		if code := e.call("POST", "/v1/shares", "admin", []byte(body), nil); code != want {
 			t.Errorf("%s: %d, want %d", body, code, want)

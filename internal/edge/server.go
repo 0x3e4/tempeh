@@ -659,7 +659,7 @@ func Observation(ev *events.Event) stats.Observation {
 		Time: r.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
 		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
 		JA4: r.TLS.JA4, Country: r.Client.Country, Host: host, RefusedHost: refused, Rules: rules, Status: r.Status,
-		AIClient: aiClient(&r.Client), MCPCall: mcpCall(&r.MCP), Network: NetworkName(&r.Client),
+		AIClient: AIClient(&r.Client), MCPCall: MCPCall(&r.MCP), Network: NetworkName(&r.Client),
 		Bot: BotName(&r.Client), BotBand: classify.ScoreBand(r.Client.BotScore),
 		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
 	}
@@ -685,7 +685,9 @@ func (s *Server) checkRobots(req *engine.Request) {
 
 // mcpCall names what a message asked of an MCP endpoint: the tool it
 // called, or its first method.
-func mcpCall(m *engine.MCPInfo) string {
+// MCPCall is what the MCP calls list names a message by: its endpoint and
+// method, or the tool it calls ("docs: tools/call search").
+func MCPCall(m *engine.MCPInfo) string {
 	switch {
 	case m.Endpoint == "" || m.Kind != "message":
 		return ""
@@ -705,28 +707,29 @@ func NetworkName(c *engine.ClientInfo) string {
 	return strings.TrimSpace(fmt.Sprintf("AS%d %s", c.ASN, c.ASOrg))
 }
 
-// BotName names a bot for the stats, with whether its claim was verified:
-// "Googlebot (verified)".
+// BotName names a bot for the stats: the bot a client claims to be, and
+// whether that held. "Googlebot (verified)" passed the check its operator
+// documents; "(not verified)" failed it, most likely someone else using
+// the name; "(unverifiable)" is a bot tempeh has no way to check.
 func BotName(c *engine.ClientInfo) string {
-	if c.Bot == "" {
+	switch {
+	case c.Bot == "":
 		return ""
-	}
-	if c.BotVerified {
+	case c.BotVerified:
 		return c.Bot + " (verified)"
+	case c.Verifiable:
+		return c.Bot + " (not verified)"
 	}
-	return c.Bot + " (unverified)"
+	return c.Bot + " (unverifiable)"
 }
 
-// aiClient names an AI bot or agent for the stats, with whether its claim
-// was verified.
-func aiClient(c *engine.ClientInfo) string {
-	if c.Bot == "" || !strings.HasPrefix(c.Category, "ai_") {
+// AIClient is what the AI bots list names a client by: BotName, for AI bots
+// and agents only.
+func AIClient(c *engine.ClientInfo) string {
+	if !strings.HasPrefix(c.Category, "ai_") {
 		return ""
 	}
-	if c.BotVerified {
-		return c.Bot + " (verified)"
-	}
-	return c.Bot + " (unverified)"
+	return BotName(c)
 }
 
 // escalate adds persistent offenders to the kernel blocklist. Only direct

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The decisions by AI bot (with whether its claim held), MCP call, client
+  category and response: a row of *AI bots and agents*, *MCP calls*,
+  *Clients by category* or *Responses* on the dashboard shows them, and
+  `/v1/events`, `tempeh ctl events` and shared links take `bot`,
+  `verified`, `mcp`, `category` and `status`.
+- The bot operators' address lists in the status (`bot_lists` in
+  `/v1/status`, *bot address lists* on the dashboard, `tempeh ctl status`):
+  how many loaded, how old, and which the last download did not get.
+
 - Sharing a decision: a link for someone without the dashboard, such as the
   visitor who was refused, to a report of one request at
   `/.tempeh/share/<token>` on its site. The summary says what happened and
@@ -112,6 +121,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the auth requests and a decision are diagrams instead of text.
 
 ### Changed
+
+- A bot's claim is *verified*, *not verified* (the operator documents a
+  check and it failed) or *unverifiable* (tempeh has no check for it), where
+  the lists said *unverified* for both of the last two.
 
 - Built with Go 1.27 (1.27.3 in the image); `go.mod` asks for 1.27.
 - The pages tempeh shows visitors wear tempeh's look by default: its

@@ -14,6 +14,12 @@
   const TWEEN_MS = 220; // --dur-short
   const LINES = ["block", "tarpit", "challenge", "shadow_block"]; // can be switched off
   const SVG_NS = "http://www.w3.org/2000/svg";
+  const VERIFIED = ["yes", "no", "unverifiable"];
+  // The filters the decisions list takes besides action and host. PICKS
+  // pick decisions on their own; the rest only narrow, as a shared link
+  // needs one of PICKS.
+  const PICKS = ["ip", "rule", "country", "asn", "path", "q", "mcp", "bot"];
+  const FILTERS = [...PICKS, "verified", "category", "status"];
 
   const q = new URLSearchParams(location.search);
   const state = {
@@ -27,6 +33,11 @@
     path: q.get("path") || "",
     host: q.get("host") || "", // one host: stats, charts and decisions for it only
     q: (q.get("q") || "").slice(0, 200), // text search over decisions
+    mcp: q.get("mcp") || "", // an MCP endpoint, or a call as the MCP calls list names it
+    bot: q.get("bot") || "", // the bot a client claims to be
+    verified: VERIFIED.includes(q.get("verified")) ? q.get("verified") : "", // and whether that held
+    category: q.get("category") || "", // a client category, unknown for none
+    status: /^[1-5](xx|\d\d)$/.test(q.get("status") || "") ? q.get("status") : "", // a response status or class
     off: new Set((q.get("off") || "").split(",").filter((k) => LINES.includes(k))), // lines hidden on the chart
     event: q.get("event") || "",
     before: q.get("before") || "", // cursor: the page starts after this request id
@@ -185,7 +196,7 @@
   // ---- URL state -------------------------------------------------------------
 
   function filterParams(p) {
-    for (const k of ["ip", "rule", "country", "asn", "path", "q"]) if (state[k]) p.set(k, state[k]);
+    for (const k of FILTERS) if (state[k]) p.set(k, state[k]);
   }
 
   function syncURL() {
@@ -731,7 +742,7 @@
 
   const stacked = matchMedia("(max-width: 75rem)"); // the why pane sits under the list
 
-  const filtered = () => state.ip || state.rule || state.country || state.asn || state.path || state.q;
+  const filtered = () => FILTERS.some((k) => state[k]);
 
   function eventsPath() {
     const p = new URLSearchParams({ limit: String(PAGE) });
@@ -755,6 +766,12 @@
     if (state.country) parts.push(["country", country(state.country, true), () => { state.country = ""; }]);
     if (state.asn) parts.push(["network", "AS" + state.asn, () => { state.asn = ""; }]);
     if (state.path) parts.push(["path", clean(state.path), () => { state.path = ""; }]);
+    if (state.mcp) parts.push(["MCP", clean(state.mcp), () => { state.mcp = ""; }]);
+    if (state.bot || state.verified) {
+      parts.push(["bot", clean(state.bot || "any") + (state.verified ? " (" + VERIFIED_NAME[state.verified] + ")" : ""), () => { state.bot = ""; state.verified = ""; }]);
+    }
+    if (state.category) parts.push(["category", clean(catName(state.category === "unknown" ? "" : state.category)), () => { state.category = ""; }]);
+    if (state.status) parts.push(["response", clean(statusName(state.status)), () => { state.status = ""; }]);
     scope.hidden = parts.length === 0;
     morph(scope, parts.map(([kind, value, clear]) => el("span", { class: "scope__item" },
       kind + " ", el("code", {}, value), " ",
@@ -1005,7 +1022,7 @@
         (l.account ? "; this account " + (l.account_clients || 0) + " clients, " + (l.account_failures || 0) + " failures" : ""))]);
     }
     facts.push(
-      ["category", clean(c.category + (c.ua_family ? ", " + c.ua_family : "") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : " (unverified)") : ""))],
+      ["category", clean(c.category + (c.ua_family ? ", " + c.ua_family : "") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : c.verifiable ? " (not verified)" : " (unverifiable)") : ""))],
       ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))]);
     if (c.bot_score != null) { // older decisions have none
       facts.push(["bot score", c.bot_score + " of 100" + (c.bot_score >= 80 ? ", automated" : c.bot_score < 20 ? ", likely a person" : "")]);
@@ -1273,14 +1290,15 @@
   // the list is; the newest 50 at most.
   function groupFilter() {
     const f = {};
-    for (const k of ["ip", "rule", "country", "asn", "path", "q", "host"]) if (state[k]) f[k] = state[k];
+    for (const k of [...FILTERS, "host"]) if (state[k]) f[k] = state[k];
     if (state.action !== "all") f.action = state.action;
     return f;
   }
   const groupKey = () => "group:" + JSON.stringify(groupFilter());
 
   function renderGroupShare() {
-    const can = allowed.enabled && allowed.share && (filtered() || state.host) && state.events.length > 0;
+    // A link needs something that picks: every 4xx alone would be anyone's.
+    const can = allowed.enabled && allowed.share && (PICKS.some((k) => state[k]) || state.host) && state.events.length > 0;
     $("ledger-share").hidden = !can;
     if (!can && sharing.id.startsWith("group:")) sharing.id = "";
     $("ledger-share").setAttribute("aria-pressed", String(sharing.id === groupKey()));
@@ -1352,25 +1370,38 @@
     ["clients", "Busiest clients", "ip"],
     ["paths", "Busiest paths", "path"],
     ["ja4", "JA4 fingerprints", "q"],
-    ["ai_clients", "AI bots and agents", "q"],
-    ["mcp_calls", "MCP calls", null],
+    ["ai_clients", "AI bots and agents", "bot"],
+    ["mcp_calls", "MCP calls", "mcp"],
   ];
 
   // A network comes as 24940 or as its name, "AS24940 Hetzner Online GmbH".
   const asnOf = (v) => String(v).replace(/^AS/, "").split(" ")[0];
+
+  // A bot as the lists name it: "GPTBot (verified)", "(not verified)",
+  // "(unverifiable)"; "(unverified)" is how older stats named both of the
+  // last two. A name without one is the bot alone.
+  const VERIFIED_NAME = { yes: "verified", no: "not verified", unverifiable: "unverifiable" };
+  const VERIFIED_OF = { verified: "yes", "not verified": "no", unverifiable: "unverifiable", unverified: "" };
+  function botOf(v) {
+    const m = /^(.*) \((verified|not verified|unverifiable|unverified)\)$/.exec(v);
+    return m ? { bot: m[1], verified: VERIFIED_OF[m[2]], labelled: true } : { bot: v, verified: "", labelled: false };
+  }
+
+  function setFilter(kind, value) {
+    if (kind === "asn") state.asn = asnOf(value);
+    else if (kind === "bot") ({ bot: state.bot, verified: state.verified } = botOf(value));
+    else if (kind === "category") state.category = value || "unknown"; // as the list names clients without one
+    else if (kind === "q") state.q = value.toLowerCase();
+    else state[kind] = value;
+  }
 
   function filterBy(kind, value) {
     if (kind === "host") {
       pickHost(value);
       return;
     }
-    state.ip = kind === "ip" ? value : "";
-    state.rule = kind === "rule" ? value : "";
-    state.country = kind === "country" ? value : "";
-    state.asn = kind === "asn" ? asnOf(value) : "";
-    state.path = kind === "path" ? value : "";
-    // An AI client is found by its name: "GPTBot (verified)" searches "GPTBot".
-    state.q = kind === "q" ? value.replace(/ \((un)?verified\)$/, "").toLowerCase() : "";
+    for (const k of FILTERS) state[k] = "";
+    setFilter(kind, value);
     $("q").value = state.q;
     showFiltered();
   }
@@ -1381,7 +1412,7 @@
       pickHost(value);
       return;
     }
-    state[kind] = kind === "asn" ? asnOf(value) : value;
+    setFilter(kind, value);
     showFiltered();
   }
 
@@ -1429,10 +1460,11 @@
     return el("div", { class: "top", key: dim }, el("h3", {}, title), body);
   }
 
-  function mix(title, rows, total, name) {
+  // With a kind a row picks its decisions on a click; "other" cannot.
+  function mix(title, rows, total, name, kind = null, pick = filterBy) {
     const shown = rows.slice(0, 5);
     const rest = total - shown.reduce((a, r) => a + r.count, 0);
-    if (rest > 0) shown.push({ key: "other", count: rest });
+    if (rest > 0) shown.push({ key: "other", count: rest, other: true });
     const tone = (r, i) => "w-" + (r.key === "block" ? "4xx" : /^[45](xx|\d\d)$/.test(r.key) ? r.key[0] + "xx" : i); // errors keep their colour wherever they rank
     const bar = el("div", { class: "mix", role: "img", "aria-label": title + ": " + shown.map((r) => clean(name(r.key)) + " " + pct(r.count, total)).join(", ") },
       shown.map((r, i) => {
@@ -1443,7 +1475,10 @@
     return el("div", { class: "top", key: title },
       el("h3", {}, title),
       total ? [bar, el("table", {}, el("tbody", {}, shown.map((r, i) => el("tr", {},
-        el("td", {}, el("span", { class: "key" }, el("span", { class: "swatch swatch--block " + tone(r, i), "aria-hidden": "true" }), clean(name(r.key)))),
+        el("td", {}, el("span", { class: "key" }, el("span", { class: "swatch swatch--block " + tone(r, i), "aria-hidden": "true" }),
+          kind && !r.other
+            ? el("button", { type: "button", class: "link clip", title: "Show these decisions", onclick: () => pick(kind, r.key) }, clean(name(r.key)))
+            : clean(name(r.key)))),
         el("td", { class: "num" }, fmt(r.count)),
         el("td", { class: "num meta" }, pct(r.count, total))))))]
         : el("p", { class: "meta" }, "Nothing in this window."));
@@ -1699,8 +1734,8 @@
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     if (!state.host) state.seenHosts = (top.hosts || []).map((r) => r.key);
     glide($("tops"), () => full($("tops"), lists,
-      mix("Clients by category", stats.categories || [], sum(stats.categories), (k) => k || "unknown"),
-      mix("Responses", stats.statuses || [], sum(stats.statuses), statusName)));
+      mix("Clients by category", stats.categories || [], sum(stats.categories), (k) => k || "unknown", "category"),
+      mix("Responses", stats.statuses || [], sum(stats.statuses), statusName, "status")));
   }
 
   // ---- bots ------------------------------------------------------------------
@@ -1773,11 +1808,12 @@
     }
     const seen = new Map();
     for (const r of (bots.stats.top || {}).bots || []) {
-      const m = /^(.*) \((un)?verified\)$/.exec(r.key);
-      if (!m) continue;
-      const row = seen.get(m[1]) || { name: m[1], verified: 0, unverified: 0 };
-      row[m[2] ? "unverified" : "verified"] += r.count;
-      seen.set(m[1], row);
+      const b = botOf(r.key);
+      if (!b.labelled) continue;
+      const row = seen.get(b.bot) || { name: b.bot, verified: 0, unverified: 0, checkable: false };
+      row[b.verified === "yes" ? "verified" : "unverified"] += r.count;
+      if (b.verified !== "unverifiable") row.checkable = true; // older stats did not tell
+      seen.set(b.bot, row);
     }
     const rows = [...seen.values()].sort((a, b) => b.verified + b.unverified - (a.verified + a.unverified) || a.name.localeCompare(b.name));
     if (!rows.length) {
@@ -1788,14 +1824,16 @@
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "bot"), el("th", { scope: "col", class: "opt" }, "operator"), el("th", { scope: "col", class: "opt" }, "category"),
         el("th", { scope: "col", class: "num", title: "Requests whose claim was confirmed" }, "verified"),
-        el("th", { scope: "col", class: "num", title: "Requests whose claim was not confirmed: an impostor, where the operator documents how to check" }, "unverified"))),
+        el("th", { scope: "col", class: "num", title: "Requests whose claim was not confirmed: an impostor where the operator documents a check; where it documents none, tempeh cannot tell" }, "not verified"))),
       el("tbody", {}, rows.map((r) => {
         const b = known.get(r.name) || {};
         return el("tr", { key: r.name },
-          el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip", title: "Show this bot’s decisions", onclick: () => filterBy("q", r.name) }, clean(r.name))),
+          el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip", title: "Show this bot’s decisions", onclick: () => filterBy("bot", r.name) }, clean(r.name))),
           el("td", { class: "meta opt" }, clean(b.operator || "–")),
           el("td", { class: "meta opt nowrap" }, b.category ? catName(b.category) : "–"),
-          el("td", { class: "num" }, fmt(r.verified)),
+          r.checkable
+            ? el("td", { class: "num" }, fmt(r.verified))
+            : el("td", { class: "num meta", title: "The operator documents no way to check this bot" }, "no check"),
           el("td", { class: "num" }, fmt(r.unverified)));
       })))));
   }
@@ -1812,7 +1850,7 @@
     }
     full($("bot-score"),
       mix("Requests by bot score", bands, sum(bands), (k) => BANDS[k] || k),
-      mix("Requests by category", st.categories || [], sum(st.categories), catName));
+      mix("Requests by category", st.categories || [], sum(st.categories), catName, "category"));
   }
 
   // ---- what a filter adds up to -----------------------------------------------
@@ -1865,7 +1903,7 @@
     glide($("focus-lists"), () => full($("focus-lists"),
       shown.filter((f) => !single(f)).map(([dim, title, kind]) => topList(dim, title, kind, top[dim], narrow)),
       mix("Decisions", rep.actions || [], total(rep.actions), (k) => k),
-      total(rep.statuses) ? mix("Responses", rep.statuses, total(rep.statuses), statusName) : null));
+      total(rep.statuses) ? mix("Responses", rep.statuses, total(rep.statuses), statusName, state.status ? null : "status", narrow) : null));
   }
 
   async function loadFocus() {
@@ -2385,6 +2423,9 @@
       s.networks ? item("networks", clean(s.networks)) : null,
       item("hosts served", s.hosts && s.hosts.length ? clean(s.hosts.join(", ")) : "any name (hosts is empty)"),
       ...(s.feeds || []).map((f) => item("list " + clean(f.name), fmt(f.entries) + " entries" + (f.updated ? ", " + relative(f.updated) : "") + (f.error ? ", " + clean(f.error) : ""))),
+      s.bot_lists ? item("bot address lists", fmt(s.bot_lists.loaded) + " of " + fmt(s.bot_lists.sources) + " loaded" +
+        (s.bot_lists.updated ? ", " + relative(s.bot_lists.updated) : "") +
+        ((s.bot_lists.failed || []).length ? "; failed: " + clean(s.bot_lists.failed.join("; ")) : "")) : null,
       s.sigma_sync ? item("sigma rules", fmt(s.sigma_sync.rules) + (s.sigma_sync.checked ? ", checked " + relative(s.sigma_sync.checked) : "") + (s.sigma_sync.error ? ", " + clean(s.sigma_sync.error) : "")) : null);
     $("do-sync").hidden = !s.sigma_sync;
   }

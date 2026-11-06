@@ -1651,8 +1651,25 @@ Search engines keep robots.txt for up to a day, and OpenAI says ChatGPT-User
 may not follow it because a person asked: watch the second rule before you
 enforce it.
 
-**On the dashboard** *AI bots and agents* lists them with their verification;
-a row shows their decisions. The trace has an *operator* line.
+**On the dashboard** *AI bots and agents* lists them with their
+verification, in three kinds:
+
+- **verified**: the check the operator documents passed.
+- **not verified**: the operator documents a check (published ranges, DNS
+  or a signature) and it failed. That is most likely someone else using
+  the name: a scanner that sends ClaudeBot's or GPTBot's User-Agent from
+  its own addresses. Many names with about the same count are usually one
+  tool going through a list of AI User-Agents.
+- **unverifiable**: tempeh has no way to check the name, because the
+  operator publishes neither ranges nor a DNS name for it (Meta's crawlers,
+  DuckAssistBot, Bytespider and others). Such a claim may be true.
+
+A row shows those decisions (`?bot=ClaudeBot&verified=no`). The trace has
+an *operator* line. Whether the operators' lists loaded is under *status*
+as *bot address lists* and in `tempeh ctl status`: how many of them, how
+old the newest is, and which the last download did not get. A list that
+never loaded verifies nothing, so every claim of its bots is *not verified*
+until it does: when they all are, look there first.
 
 ---
 
@@ -1681,8 +1698,9 @@ decision lists the setting as `bots.<category>`. Settings are kept in
 effect at once.
 
 The page also lists the bots that came, with their operator and how many of
-their requests were verified: many unverified requests under a name that
-can be checked are others borrowing it. `tempeh ctl bots known` lists the
+their requests were verified: many requests that are *not verified* under a
+name that can be checked are others borrowing it. A bot tempeh cannot check
+says *no check*. `tempeh ctl bots known` lists the
 bots tempeh recognizes.
 
 **Bot score.** `client.bot_score` says how likely a request is automated,
@@ -1811,7 +1829,8 @@ Rules see `mcp.endpoint`, `mcp.name`, `mcp.kind` (`message`, `stream`, `end`,
 
 The session id is redacted in the event log (`mcp-session-id` is in the
 default `events.redact_headers`). The dashboard lists **MCP calls** (endpoint
-and tool or method), and the trace has an *mcp* line.
+and tool or method); a click shows those decisions (`?mcp=docs: tools/list`,
+or `?mcp=docs` for all of an endpoint's), and the trace has an *mcp* line.
 
 ---
 
@@ -2032,7 +2051,7 @@ same (with `dashboard.actions`), and *Settings* → *Shared links* lists the
 links and withdraws them.
 
 **Several decisions in one link.** Filter the decisions (a client, a
-network, a country, a path, a host, a search), and the share button beside
+network, a country, a path, a host, a bot, an MCP call, a search), and the share button beside
 the search shares what the list shows: the newest 50 at most, as one
 report. It says once what they have in common (the client, the rules with
 how often each applied, what to do), and gives each request a line with
@@ -2041,6 +2060,7 @@ its time, path, result and reference.
 ```sh
 tempeh ctl share -ip 203.0.113.7 -action block -note "Everything we refused of yours today."
 tempeh ctl share -asn 64500 -path /login -limit 20
+tempeh ctl share -bot ClaudeBot -verified no -status 4xx
 ```
 
 - **The link** goes to the site the request went to, at
@@ -2715,7 +2735,9 @@ challenges everyone (filled), and opens the bypass menu. What it shows:
 </p>
 
 Clicking a client, a rule, a country, a network or a path filters the decisions,
-on the top lists as well as in a decision's trace. The search field finds
+on the top lists as well as in a decision's trace. So do an AI bot (with
+whether its claim held), an MCP call, a client category and a response class:
+a click on *4xx* under *Responses* shows the decisions answered with one. The search field finds
 decisions by request id, client, network, JA4, host, path, user agent, reason or rule, across
 everything in memory and not just the page shown.
 
@@ -3067,12 +3089,12 @@ decision trace. To get decisions into Loki, Graylog or a SIEM, use
 | `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
-| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&q=&limit=&before=` | read | recent decisions, newest first. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&q=&limit=&before=` | read | recent decisions, newest first. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/summary` | read | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | read | one decision with its trace |
 | `GET /v1/events/{id}/trace` | read | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
 | `POST /v1/events/{id}/share` | admin | a link that shows the decision to someone without the dashboard ([Sharing a decision](#sharing-a-decision)). Takes `{"ttl": "24h", "views": 1, "detail": "summary", "note": "..."}`, every field optional (`views: 0`: until it expires); answers 201 with the `url`, shown only then |
-| `POST /v1/shares` | admin | one link to several decisions: `{"filter": {"ip": "203.0.113.7", "action": "block"}, "limit": 50}` and the settings of `/v1/events/{id}/share`. The filter takes `ip`, `asn`, `country`, `host`, `path`, `rule`, `q` (one of them at least) and `action` |
+| `POST /v1/shares` | admin | one link to several decisions: `{"filter": {"ip": "203.0.113.7", "action": "block"}, "limit": 50}` and the settings of `/v1/events/{id}/share`. The filter takes `ip`, `asn`, `country`, `host`, `path`, `rule`, `q`, `mcp`, `bot` (one of them at least), and `action`, `verified`, `category` and `status`, which only narrow |
 | `GET /v1/shares`, `DELETE /v1/shares/{id}` | read / admin | the shared links that still work, without their tokens; withdraw one |
 | `GET /v1/clients/{ip}` | read | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
@@ -3096,9 +3118,9 @@ tempeh sigma     sync | lint <paths>
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
-                 reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-q text]
+                 reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text]
                  why <request-id> | client <ip> | swarms [-host] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
-                 share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q … [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
+                 share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot … [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
                  bots [<category> allow|verified|challenge|block|rules | known]

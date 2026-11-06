@@ -35,6 +35,9 @@ func TestRanges(t *testing.T) {
 	if err := r.Refresh(t.Context()); err == nil {
 		t.Fatal("the missing list should be reported")
 	}
+	if st := r.Status(); len(st.Failed) != 1 {
+		t.Fatalf("the missing list: %+v", st)
+	}
 	cases := []struct {
 		bot, ip   string
 		ok, known bool
@@ -61,6 +64,9 @@ func TestRanges(t *testing.T) {
 	broken = true
 	r.Refresh(t.Context())
 	check(r)
+	if st := r.Status(); len(st.Failed) != 3 || st.Loaded != 2 {
+		t.Fatalf("the failed downloads: %+v", st)
+	}
 	r2 := NewRanges(sources, cache)
 	if err := r2.Load(); err != nil {
 		t.Fatal(err)
