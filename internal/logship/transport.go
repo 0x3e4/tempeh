@@ -19,8 +19,9 @@ import (
 type encodeFunc func(*Record) []byte
 
 // streamSender writes framed messages over TCP, TLS or a unix stream
-// socket, reconnecting with backoff. Delivery is at most once: messages
-// buffered when a connection breaks are counted as failed, not resent.
+// socket, reconnecting with backoff. Without a spool delivery is at most
+// once: messages buffered when a connection breaks are counted as failed,
+// not resent. A spool sends them again, after a pause.
 type streamSender struct {
 	o      *output
 	dial   func(ctx context.Context) (net.Conn, error)
@@ -36,7 +37,7 @@ func (s *streamSender) run() {
 	pending := 0 // messages in bw not yet flushed
 	backoff := time.Second
 	fail := func(err error) {
-		o.delivered(pending, err)
+		o.retry(pending, err)
 		pending = 0
 		if conn != nil {
 			conn.Close()
@@ -47,7 +48,7 @@ func (s *streamSender) run() {
 		if conn != nil {
 			if pending > 0 {
 				conn.SetWriteDeadline(time.Now().Add(o.opt.Timeout))
-				o.delivered(pending, bw.Flush())
+				o.settle(pending, bw.Flush())
 			}
 			conn.Close()
 		}
@@ -67,7 +68,7 @@ func (s *streamSender) run() {
 				break
 			}
 			if r != nil {
-				o.delivered(1, err) // this record is lost; later ones wait in the queue
+				o.retry(1, err) // this record is lost (a spool hands it out again); later ones wait
 				r = nil
 			}
 			if !o.wait(backoff) {
@@ -83,12 +84,20 @@ func (s *streamSender) run() {
 		pending++
 		// Flush when the queue is drained, so records go out promptly at
 		// low rates and in large writes under load.
-		if len(o.queue) == 0 || bw.Buffered() > 32<<10 {
+		if o.idle() || bw.Buffered() > 32<<10 {
 			if err := bw.Flush(); err != nil {
 				fail(err)
+				// A spool sends them again: not at once, in case the
+				// destination takes connections and drops them.
+				if o.sp != nil {
+					if !o.wait(backoff) {
+						return
+					}
+					backoff = min(backoff*2, 30*time.Second)
+				}
 				continue
 			}
-			o.delivered(pending, nil)
+			o.delivered(pending)
 			pending = 0
 		}
 	}
@@ -137,7 +146,7 @@ func (s *datagramSender) run() {
 		if conn == nil {
 			c, err := net.DialTimeout(s.network, s.addr, o.opt.Timeout)
 			if err != nil {
-				o.delivered(1, err)
+				o.retry(1, err)
 				if !o.wait(backoff) {
 					return
 				}
@@ -148,7 +157,7 @@ func (s *datagramSender) run() {
 		}
 		pkts, err := s.packets(r)
 		if err != nil {
-			o.delivered(1, err)
+			o.gaveUp(1, err) // it does not fit in a datagram
 			continue
 		}
 		for _, p := range pkts {
@@ -157,10 +166,20 @@ func (s *datagramSender) run() {
 				break
 			}
 		}
-		o.delivered(1, err)
-		if err != nil && s.network != "udp" {
+		if err == nil {
+			o.delivered(1)
+			continue
+		}
+		o.retry(1, err)
+		if s.network != "udp" {
 			conn.Close() // a unix socket may have been recreated: reconnect
 			conn = nil
+		}
+		if o.sp != nil {
+			if !o.wait(backoff) {
+				return
+			}
+			backoff = min(backoff*2, 30*time.Second)
 		}
 	}
 }
@@ -178,6 +197,7 @@ type httpSender struct {
 func (s *httpSender) run() {
 	o := s.o
 	defer close(o.done)
+	backoff := time.Second
 	for {
 		first, ok := o.next()
 		if !ok {
@@ -185,26 +205,34 @@ func (s *httpSender) run() {
 		}
 		batch := []*Record{first}
 		timer := time.NewTimer(o.opt.BatchWait)
-	collect:
 		for len(batch) < o.opt.BatchSize {
-			select {
-			case r := <-o.queue:
-				batch = append(batch, r)
-			case <-o.stop:
-				break collect // deliver this batch; next() drains the rest
-			case <-timer.C:
-				break collect
-			case <-o.quit:
-				timer.Stop()
-				return
+			r, ok := o.poll(timer.C) // false at shutdown: deliver this batch; next() drains the rest
+			if !ok {
+				break
 			}
+			batch = append(batch, r)
 		}
 		timer.Stop()
-		s.send(batch)
+		if o.quitting() {
+			return
+		}
+		if !s.send(batch) {
+			backoff = time.Second
+			continue
+		}
+		// A spool hands the batch out again: after a pause.
+		if o.sp != nil {
+			if !o.wait(backoff) {
+				return
+			}
+			backoff = min(backoff*2, 30*time.Second)
+		}
 	}
 }
 
-func (s *httpSender) send(batch []*Record) {
+// send delivers a batch, trying three times; it reports a failure that
+// may pass.
+func (s *httpSender) send(batch []*Record) (temporary bool) {
 	o := s.o
 	body := s.body(batch)
 	var err error
@@ -212,12 +240,19 @@ func (s *httpSender) send(batch []*Record) {
 		if attempt > 0 && !o.wait(delay) {
 			break
 		}
-		var retry bool
-		if retry, err = s.post(body); err == nil || !retry {
+		if temporary, err = s.post(body); err == nil || !temporary {
 			break
 		}
 	}
-	o.delivered(len(batch), err)
+	switch {
+	case err == nil:
+		o.delivered(len(batch))
+	case temporary:
+		o.retry(len(batch), err)
+	default:
+		o.gaveUp(len(batch), err) // refused: sending it again would not help
+	}
+	return err != nil && temporary
 }
 
 // post sends one request; retry reports whether a failure may be temporary.

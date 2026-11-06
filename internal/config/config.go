@@ -441,6 +441,10 @@ type Config struct {
 		Level   string           `yaml:"level"`  // stderr: debug, info, warn, error
 		Format  string           `yaml:"format"` // stderr: json or text
 		Outputs []logship.Output `yaml:"outputs"`
+		// SpoolDir holds the spools of outputs with spool_mb, one
+		// directory per worker and output. Default: logspool next to
+		// state.bans_file.
+		SpoolDir string `yaml:"spool_dir"`
 	} `yaml:"logging"`
 
 	// FailOpen lets requests through if evaluation itself fails (a bug or
@@ -793,6 +797,21 @@ func Load(path string) (*Config, error) {
 	if err := logship.Prepare(c.Logging.Outputs); err != nil {
 		return nil, err
 	}
+	for i := range c.Logging.Outputs {
+		o := &c.Logging.Outputs[i]
+		if o.SpoolMB == 0 {
+			continue
+		}
+		dir := c.LogSpoolDir()
+		if dir == "" {
+			return nil, fmt.Errorf("logging.outputs[%s]: spool_mb needs logging.spool_dir or state.bans_file", o.Name)
+		}
+		// Workers share the data directory: each keeps its own spool.
+		if c.Cluster.Node != "" {
+			dir = filepath.Join(dir, c.Cluster.Node)
+		}
+		o.SpoolDir = filepath.Join(dir, o.Name)
+	}
 	for _, h := range c.Hosts {
 		n, ok := HostPattern(h)
 		if !ok {
@@ -1045,6 +1064,14 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 	rs := engine.NewRuleSet(rules, c.Thresholds)
 	rs.FailClosed = !c.FailOpen
 	return rs, d
+}
+
+// LogSpoolDir is where log outputs keep their spools.
+func (c *Config) LogSpoolDir() string {
+	if c.Logging.SpoolDir != "" || c.State.BansFile == "" {
+		return c.Logging.SpoolDir
+	}
+	return filepath.Join(filepath.Dir(c.State.BansFile), "logspool")
 }
 
 // CustomPolicies is the directory of the CEL rules added at runtime.

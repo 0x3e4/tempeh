@@ -451,7 +451,10 @@ logging:
   #   url: http://loki:3100    # /loki/api/v1/push is added
   #   labels: {env: prod}
   #   tenant: ""               # X-Scope-OrgID for multi-tenant Loki
+  #   spool_mb: 256            # keep records on disk until delivered (0: memory only)
   # Common options: queue (10000 records), timeout (10s), batch_size (500) and
-  # batch_wait (1s) for HTTP, tls: {ca, cert, key, server_name} for tls:// and https://.
+  # batch_wait (1s) for HTTP, tls: {ca, cert, key, server_name} for tls:// and https://,
+  # spool_mb (0) for a queue on disk that outlasts an outage and a restart.
+  # spool_dir: ""              # default: logspool next to state.bans_file, a directory per worker and output
 
 fail_open: true            # false: a rule that errors counts as matched (if enforced and deciding)

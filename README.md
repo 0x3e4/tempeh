@@ -2655,9 +2655,11 @@ An event record, as a JSON line:
 - **Never in the way.** Every output has its own queue (`queue`, 10 000
   records) and goroutine. A slow or unreachable destination costs dropped
   records, never request latency. tempeh reconnects with backoff and logs
-  only when an output starts failing and when it recovers. Delivery is at
-  most once. Counters: `tempeh_log_records_total{output,result="sent|failed|dropped"}`
+  only when an output starts failing and when it recovers. Without a spool
+  delivery is at most once. Counters: `tempeh_log_records_total{output,result="sent|failed|dropped"}`
   and `tempeh_log_output_up`.
+- **A spool for outages and restarts.** With `spool_mb` an output keeps its
+  records on disk until they were delivered. See below.
 - **Same privacy rules as the event log.** Records are built after
   redaction, so credentials in headers, cookie values and secret query
   parameters never leave tempeh. Request headers are only included with
@@ -2672,6 +2674,52 @@ An event record, as a JSON line:
   chunked instead (`chunk_size`, 1420 bytes). Prefer TCP or TLS when
   completeness matters.
 
+**Spool.** The queue lives in memory: without a spool, an outage longer
+than the queue lasts drops records, and a restart or a crash loses what
+was queued. With `spool_mb` an output writes its records to disk first and
+sends them from there. A record is forgotten only once it was delivered,
+or refused for good (an HTTP 4xx, a message too big for UDP).
+
+```yaml
+logging:
+  outputs:
+    - name: loki
+      type: loki
+      url: http://loki:3100
+      spool_mb: 256
+```
+
+- **Where.** In `logging.spool_dir`, by default `logspool` next to
+  `state.bans_file` (`/data/logspool` in the image), with a directory per
+  output, and per worker with `cluster.node`. Keep it on the `/data`
+  volume, or a restart starts it empty.
+- **While the destination is down.** tempeh tries again with backoff (up
+  to 30 seconds between tries) and sends the oldest first. Nothing counts
+  as failed; `tempeh ctl status` says how many records wait and how much
+  of the spool they take.
+- **When it is full.** The oldest records go, counted as dropped. A
+  decision takes about 0.5 to 1 KB (more with `include_headers`), so 256 MB
+  holds a few hundred thousand.
+- **After a restart** the records still on disk are sent first, then the
+  new ones. tempeh waits up to 5 seconds at shutdown to deliver; what is
+  left stays for the next start.
+- **At least once.** What was sent just before a failure can come twice,
+  and so can up to a second's records after tempeh crashed; a crash loses
+  only the records not written yet, which happens as they come. Over TCP and TLS a
+  record the operating system took shortly before the connection broke
+  can still be lost, as syslog over TCP has no acknowledgement. HTTP
+  outputs (Loki, JSON over HTTP, GELF over HTTP) confirm every batch.
+- **Loki and old records.** Loki takes a stream's records out of order only
+  within a window, about an hour by default. The spool sends in order, so
+  this matters only where several workers send the same streams: after a
+  long outage, a worker's oldest records can be refused, counted as failed.
+- **Cost.** Every record is written to disk once and read back once, from
+  the page cache. Decisions are shipped as `events: notable` by default,
+  which keeps that small. With `events: all` on a busy site, check that
+  the disk keeps up.
+- **Counters:** `tempeh_log_spool_records{output}` (waiting) and
+  `tempeh_log_spool_bytes{output}`.
+
 All options, with defaults, are in the `logging` section of
 [`deploy/tempeh.yaml`](deploy/tempeh.yaml). Outputs are read at startup: a
 reload that finds `logging` changed says so (`tempeh ctl reload`, the
@@ -2680,7 +2728,7 @@ dashboard and the log) and leaves the running outputs as they are.
 **When nothing arrives:**
 
 ```sh
-tempeh ctl status      # every output: delivering, FAILING or nothing delivered yet; sent, failed, dropped; the last error
+tempeh ctl status      # every output: delivering, FAILING or nothing delivered yet; sent, failed, dropped; the spool; the last error
 tempeh ctl logs test   # sends each output a record "tempeh log output test" and says whether it got there
 ```
 

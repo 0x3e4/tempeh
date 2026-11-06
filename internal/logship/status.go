@@ -20,7 +20,12 @@ type OutputStatus struct {
 	State   string `json:"state"`
 	Sent    uint64 `json:"sent"`
 	Failed  uint64 `json:"failed"`
-	Dropped uint64 `json:"dropped"` // the queue was full
+	Dropped uint64 `json:"dropped"` // the queue or the spool was full
+	// Spooled are the records the spool holds that were not delivered
+	// yet, SpoolBytes what it takes on disk, SpoolMB its limit.
+	Spooled    uint64 `json:"spooled,omitempty"`
+	SpoolBytes int64  `json:"spool_bytes,omitempty"`
+	SpoolMB    int    `json:"spool_mb,omitempty"`
 	// LastError is the last delivery error, and when it happened.
 	LastError   string    `json:"last_error,omitempty"`
 	LastErrorAt time.Time `json:"last_error_at,omitzero"`
@@ -64,6 +69,10 @@ func (o *output) status() OutputStatus {
 		st.State = "up"
 	case o.down.Load():
 		st.State = "down"
+	}
+	if o.sp != nil {
+		st.Spooled, st.SpoolBytes = o.sp.pending()
+		st.SpoolMB = o.opt.SpoolMB
 	}
 	st.LastError, st.LastErrorAt = o.lastErr.get()
 	// net/http names the whole URL in its errors.

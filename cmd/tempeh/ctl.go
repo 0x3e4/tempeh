@@ -431,7 +431,11 @@ func printLogOutput(w io.Writer, o logship.OutputStatus) {
 	if o.Events != "" {
 		fmt.Fprintf(w, ", events %s", clean(o.Events))
 	}
-	fmt.Fprintf(w, "): %s; sent %d, failed %d, dropped %d\n", state, o.Sent, o.Failed, o.Dropped)
+	fmt.Fprintf(w, "): %s; sent %d, failed %d, dropped %d", state, o.Sent, o.Failed, o.Dropped)
+	if o.SpoolMB > 0 {
+		fmt.Fprintf(w, "; spool %d waiting, %.1f of %d MB", o.Spooled, float64(o.SpoolBytes)/(1<<20), o.SpoolMB)
+	}
+	fmt.Fprintln(w)
 	if o.LastError != "" {
 		fmt.Fprintf(w, "  last error %s: %s\n", o.LastErrorAt.Local().Format(time.DateTime), clean(o.LastError))
 	}

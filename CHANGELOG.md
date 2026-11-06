@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A spool for log outputs: with `spool_mb` an output keeps its records on
+  disk (`logging.spool_dir`, by default `logspool` next to
+  `state.bans_file`) until they were delivered, so an outage or a restart
+  loses nothing until the spool is full, and then the oldest records.
+  `tempeh ctl status` and `/v1/status` say how many wait;
+  `tempeh_log_spool_records` and `tempeh_log_spool_bytes` on `/metrics`.
+
 - The decisions by AI bot (with whether its claim held), MCP call, client
   category and response: a row of *AI bots and agents*, *MCP calls*,
   *Clients by category* or *Responses* on the dashboard shows them, and

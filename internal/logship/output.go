@@ -58,6 +58,13 @@ type Output struct {
 	TLS     TLSOptions    `yaml:"tls"`     // tls:// and https://
 	Queue   int           `yaml:"queue"`   // records buffered while the destination is slow or down
 	Timeout time.Duration `yaml:"timeout"` // per write or HTTP request
+
+	// SpoolMB keeps the records on disk, up to this many MB, until they
+	// were delivered: an outage or a restart loses nothing until it is
+	// full, and then the oldest. 0: only the queue in memory.
+	SpoolMB int `yaml:"spool_mb"`
+	// SpoolDir is where (logging.spool_dir/<node>/<name>, set by config).
+	SpoolDir string `yaml:"-"`
 }
 
 // TLSOptions configure TLS transports. The system roots are used unless
@@ -209,6 +216,9 @@ func Prepare(outs []Output) error {
 		if (o.TLS.Cert == "") != (o.TLS.Key == "") {
 			return fmt.Errorf("%s: tls.cert and tls.key go together", where)
 		}
+		if o.SpoolMB < 0 || o.SpoolMB > 1<<20 {
+			return fmt.Errorf("%s: spool_mb must be between 0 (no spool) and 1048576", where)
+		}
 	}
 	return nil
 }
@@ -226,6 +236,12 @@ type output struct {
 	done  chan struct{}
 	log   *slog.Logger // console only: never shipped, so errors cannot loop
 
+	// With a spool, the pump moves the queue to disk and the sender reads
+	// from there; pumped is closed when the pump has written its last.
+	sp        *spool
+	pumped    chan struct{}
+	spoolDown atomic.Bool // writing to the spool failed (logged once)
+
 	sent, failed, dropped atomic.Uint64
 	lastErr               lastError
 	up                    atomic.Bool
@@ -236,6 +252,54 @@ func (o *output) wants(stream string, l slog.Level) bool {
 	return o.streams[stream] && (stream != StreamApp || l >= o.minLevel)
 }
 
+// pump writes the queue to the spool, a batch whenever the queue runs dry,
+// until shutdown; then what is still queued.
+func (o *output) pump() {
+	defer close(o.pumped)
+	var buf []byte
+	n := 0
+	write := func() {
+		if n == 0 {
+			return
+		}
+		dropped, err := o.sp.append(buf, n)
+		o.dropped.Add(dropped)
+		if err != nil {
+			o.dropped.Add(uint64(n))
+			if !o.spoolDown.Swap(true) {
+				o.log.Error("log output spool: cannot write; records are dropped", "output", o.opt.Name, "dir", o.sp.dir, "err", err)
+			}
+		} else if o.spoolDown.Swap(false) {
+			o.log.Info("log output spool: writing again", "output", o.opt.Name)
+		}
+		buf, n = buf[:0], 0
+	}
+	for {
+		select {
+		case r := <-o.queue:
+			buf = append(r.appendJSON(buf), '\n')
+			n++
+			if len(o.queue) == 0 || len(buf) > 256<<10 {
+				write()
+			}
+		case <-o.stop:
+			for {
+				select {
+				case r := <-o.queue:
+					buf = append(r.appendJSON(buf), '\n')
+					n++
+					if len(buf) > 256<<10 {
+						write()
+					}
+				default:
+					write()
+					return
+				}
+			}
+		}
+	}
+}
+
 func (o *output) enqueue(r *Record) {
 	select {
 	case o.queue <- r:
@@ -244,30 +308,124 @@ func (o *output) enqueue(r *Record) {
 	}
 }
 
-// delivered records the outcome of a delivery attempt and logs only when
-// the state changes, so an unreachable destination produces two lines,
-// not one per record.
-func (o *output) delivered(n int, err error) {
-	if err == nil {
-		o.sent.Add(uint64(n))
-		o.up.Store(true)
-		if o.down.Swap(false) {
-			o.log.Info("log output recovered", "output", o.opt.Name)
-		}
-		return
+// delivered says the n records handed out last arrived.
+func (o *output) delivered(n int) {
+	o.sent.Add(uint64(n))
+	if o.sp != nil {
+		o.sp.ack(n)
 	}
+	o.up.Store(true)
+	if o.down.Swap(false) {
+		o.log.Info("log output recovered", "output", o.opt.Name)
+	}
+}
+
+// gaveUp says the n records handed out last cannot be delivered at all
+// (the destination refused them, or they do not fit): a spool forgets
+// them too, or they would block the rest.
+func (o *output) gaveUp(n int, err error) {
 	o.failed.Add(uint64(n))
+	if o.sp != nil {
+		o.sp.ack(n)
+	}
+	o.failing(err)
+}
+
+// retry says delivering the n records handed out last failed for now.
+// Without a spool they are lost; a spool hands them out again.
+func (o *output) retry(n int, err error) {
+	if o.sp != nil {
+		o.sp.rewind()
+	} else {
+		o.failed.Add(uint64(n))
+	}
+	o.failing(err)
+}
+
+// settle is delivered or retry, by err.
+func (o *output) settle(n int, err error) {
+	if err == nil {
+		o.delivered(n)
+	} else {
+		o.retry(n, err)
+	}
+}
+
+// failing logs only when the state changes, so an unreachable destination
+// produces two lines, not one per record.
+func (o *output) failing(err error) {
 	o.up.Store(false)
 	o.lastErr.set(err)
 	if !o.down.Swap(true) {
-		o.log.Warn("log output failing; records are dropped until it recovers", "output", o.opt.Name,
+		what := "records are dropped until it recovers"
+		if o.sp != nil {
+			what = "records wait in the spool until it recovers"
+		}
+		o.log.Warn("log output failing; "+what, "output", o.opt.Name,
 			"url", o.url.Redacted(), "err", err)
+	}
+}
+
+// idle reports that nothing waits to be handed out: time to flush.
+func (o *output) idle() bool {
+	return len(o.queue) == 0 && (o.sp == nil || o.sp.unread() == 0)
+}
+
+// quitting reports that shutdown stopped waiting.
+func (o *output) quitting() bool {
+	select {
+	case <-o.quit:
+		return true
+	default:
+		return false
+	}
+}
+
+// poll returns another record for a batch, waiting until timeout at most;
+// false at the timeout or at shutdown.
+func (o *output) poll(timeout <-chan time.Time) (*Record, bool) {
+	if o.sp != nil {
+		return o.fromSpool(timeout)
+	}
+	select {
+	case r := <-o.queue:
+		return r, true
+	case <-o.stop:
+	case <-timeout:
+	case <-o.quit:
+	}
+	return nil, false
+}
+
+// fromSpool hands out the next spooled record, waiting for one until
+// timeout (never with nil); false at the timeout, at shutdown once the
+// spool is drained, or when shutdown stops waiting.
+func (o *output) fromSpool(timeout <-chan time.Time) (*Record, bool) {
+	for {
+		if o.quitting() {
+			return nil, false
+		}
+		if r, ok := o.sp.take(); ok {
+			return r, true
+		}
+		select {
+		case <-o.sp.wake:
+		case <-o.pumped: // nothing more comes
+			return o.sp.take()
+		case <-timeout:
+			return nil, false
+		case <-o.quit:
+			return nil, false
+		}
 	}
 }
 
 // next returns the next queued record. After stop it drains the queue and
 // then reports false; after quit it reports false at once.
 func (o *output) next() (*Record, bool) {
+	if o.sp != nil {
+		return o.fromSpool(nil)
+	}
 	select {
 	case <-o.quit:
 		return nil, false

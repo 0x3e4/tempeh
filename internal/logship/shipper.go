@@ -67,6 +67,15 @@ func start(opt Output, log *slog.Logger) (*output, error) {
 		o.streams[st] = true
 	}
 	o.minLevel, _ = ParseLevel(opt.Level)
+	if opt.SpoolMB > 0 {
+		if opt.SpoolDir == "" {
+			return nil, fmt.Errorf("spool_mb needs a directory (logging.spool_dir)")
+		}
+		if o.sp, err = openSpool(opt.SpoolDir, int64(opt.SpoolMB)<<20); err != nil {
+			return nil, fmt.Errorf("spool: %w", err)
+		}
+		o.pumped = make(chan struct{})
+	}
 
 	var encode encodeFunc
 	switch opt.Type {
@@ -152,6 +161,9 @@ func start(opt Output, log *slog.Logger) (*output, error) {
 		}
 		run = h.run
 	}
+	if o.sp != nil {
+		go o.pump()
+	}
 	go run()
 	return o, nil
 }
@@ -225,6 +237,13 @@ func (s *Shipper) Close(ctx context.Context) {
 			}
 			<-o.done
 		}
+		// What was not delivered stays on disk for the next start.
+		if o.sp != nil {
+			<-o.pumped
+			if err := o.sp.close(); err != nil {
+				o.log.Warn("log output spool: closing", "output", o.opt.Name, "err", err)
+			}
+		}
 	}
 }
 
@@ -235,12 +254,28 @@ func (s *Shipper) WriteMetrics(w io.Writer) {
 	}
 	bw := bufio.NewWriter(w)
 	defer bw.Flush()
-	fmt.Fprintln(bw, "# HELP tempeh_log_records_total Records per log output and outcome (sent, failed, dropped: queue full).")
+	fmt.Fprintln(bw, "# HELP tempeh_log_records_total Records per log output and outcome (sent, failed, dropped: queue or spool full).")
 	fmt.Fprintln(bw, "# TYPE tempeh_log_records_total counter")
 	for _, o := range s.outputs {
 		fmt.Fprintf(bw, "tempeh_log_records_total{output=%q,type=%q,result=\"sent\"} %d\n", o.opt.Name, o.opt.Type, o.sent.Load())
 		fmt.Fprintf(bw, "tempeh_log_records_total{output=%q,type=%q,result=\"failed\"} %d\n", o.opt.Name, o.opt.Type, o.failed.Load())
 		fmt.Fprintf(bw, "tempeh_log_records_total{output=%q,type=%q,result=\"dropped\"} %d\n", o.opt.Name, o.opt.Type, o.dropped.Load())
+	}
+	fmt.Fprintln(bw, "# HELP tempeh_log_spool_records Records a log output's spool holds that were not delivered yet.")
+	fmt.Fprintln(bw, "# TYPE tempeh_log_spool_records gauge")
+	for _, o := range s.outputs {
+		if o.sp != nil {
+			n, _ := o.sp.pending()
+			fmt.Fprintf(bw, "tempeh_log_spool_records{output=%q,type=%q} %d\n", o.opt.Name, o.opt.Type, n)
+		}
+	}
+	fmt.Fprintln(bw, "# HELP tempeh_log_spool_bytes Bytes a log output's spool takes on disk.")
+	fmt.Fprintln(bw, "# TYPE tempeh_log_spool_bytes gauge")
+	for _, o := range s.outputs {
+		if o.sp != nil {
+			_, b := o.sp.pending()
+			fmt.Fprintf(bw, "tempeh_log_spool_bytes{output=%q,type=%q} %d\n", o.opt.Name, o.opt.Type, b)
+		}
 	}
 	fmt.Fprintln(bw, "# HELP tempeh_log_output_up Whether the last delivery to a log output succeeded.")
 	fmt.Fprintln(bw, "# TYPE tempeh_log_output_up gauge")
