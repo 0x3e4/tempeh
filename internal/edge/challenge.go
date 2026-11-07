@@ -31,6 +31,8 @@ const (
 // challengeOpts are the challenge settings a reload changes.
 type challengeOpts struct {
 	difficulty int
+	maxDiff    int // challenge.max_difficulty
+	step       int // challenge.difficulty_step: points of score per extra bit
 	ttl        time.Duration
 	work, wait bool // the proof of work, the wait without JavaScript
 	waitFor    time.Duration
@@ -38,7 +40,7 @@ type challengeOpts struct {
 
 func newChallengeOpts(cfg *config.Config) challengeOpts {
 	c := cfg.Challenge
-	o := challengeOpts{difficulty: c.Difficulty, ttl: c.TTL, work: c.Method != "wait",
+	o := challengeOpts{difficulty: c.Difficulty, maxDiff: c.MaxDifficulty, step: c.DifficultyStep, ttl: c.TTL, work: c.Method != "wait",
 		wait: c.Method == "wait" || c.Method == "either", waitFor: c.Wait}
 	if o.waitFor < time.Second {
 		o.waitFor = 5 * time.Second
@@ -242,8 +244,9 @@ func showsDocument(r *http.Request) bool {
 	return r.Header.Get("Sec-Fetch-Mode") == "navigate" || wantsPage(r)
 }
 
-// challenge answers a request that has to prove it runs in a browser.
-func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.Request) {
+// challenge answers a request that has to prove it runs in a browser,
+// with a proof of work of difficulty bits (difficultyFor).
+func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.Request, difficulty int) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store, no-transform")
 	h.Set("X-Tempeh-Request-Id", req.ID)
@@ -266,7 +269,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.R
 	now := time.Now()
 	ch := &page.Challenge{Path: ChallengePath}
 	if opts.work {
-		ch.Token, ch.Difficulty = s.newChallenge(req, opts.difficulty, now), opts.difficulty
+		ch.Token, ch.Difficulty = s.newChallenge(req, difficulty, now), difficulty
 	}
 	if opts.wait {
 		ch.Wait = int(opts.waitFor / time.Second)
@@ -403,4 +406,16 @@ func withoutOwnCookies(lines []string) []string {
 		}
 	}
 	return out
+}
+
+// difficultyFor is the proof of work a request with this score gets:
+// challenge.difficulty, one bit more (twice the hashes) for every
+// challenge.difficulty_step points, up to challenge.max_difficulty. A
+// client the rules hold riskier pays more for each clearance, and so does
+// a scraper that rotates addresses and has to solve one for each.
+func (o challengeOpts) difficultyFor(score int) int {
+	if o.step <= 0 || score <= 0 || o.maxDiff <= o.difficulty {
+		return o.difficulty
+	}
+	return min(o.difficulty+score/o.step, o.maxDiff)
 }

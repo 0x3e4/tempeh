@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The proof of work grows with the score: one bit more, twice the work,
+  for every `challenge.difficulty_step` (20) points of the request's
+  score, up to `challenge.max_difficulty` (`difficulty` + 4). A person
+  pays it once per clearance, a scraper rotating addresses for each, and
+  more the worse its requests look. Auth requests carry it in the page
+  ticket; the decision's reason names the bits above `difficulty`.
 - IPv6 networks: besides each /64, tempeh counts each IPv6 client's
   network (`swarms.network_prefix`, the /48), on every host and with
   `cluster.redis` on every worker, so a client rotating through its /64s

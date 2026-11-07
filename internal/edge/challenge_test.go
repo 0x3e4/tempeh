@@ -2,6 +2,7 @@ package edge
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/url"
@@ -438,4 +439,69 @@ func TestEitherChallenge(t *testing.T) {
 		!strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src") {
 		t.Fatalf("either page: %d %v\n%s", resp.StatusCode, resp.Header, body)
 	}
+}
+
+func TestDifficultyFor(t *testing.T) {
+	o := challengeOpts{difficulty: 16, maxDiff: 20, step: 20}
+	for score, want := range map[int]int{-5: 16, 0: 16, 19: 16, 20: 17, 45: 18, 60: 19, 79: 19, 500: 20} {
+		if got := o.difficultyFor(score); got != want {
+			t.Errorf("score %d: %d bits, want %d", score, got, want)
+		}
+	}
+	if (challengeOpts{difficulty: 16}).difficultyFor(80) != 16 {
+		t.Error("a hand-made config without a step scales")
+	}
+}
+
+// A riskier request works longer: its challenge asks for more zero bits,
+// and an answer with the base difficulty's bits is refused.
+func TestChallengeGrowsWithScore(t *testing.T) {
+	dir := t.TempDir()
+	rule := "rules:\n  - id: risky\n    when: req.path_normalized.startsWith(\"/guarded/risky\")\n    score: 45\n"
+	if err := os.WriteFile(filepath.Join(dir, "risky.yaml"), []byte(rule), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	challenge := "rules:\n  - id: test-challenge\n    when: req.path_normalized.startsWith(\"/guarded\")\n    action: challenge\n"
+	if err := os.WriteFile(filepath.Join(dir, "challenge.yaml"), []byte(challenge), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, "policies: [../../policies, "+dir+"]\nchallenge: {difficulty: 4, max_difficulty: 10}\n")
+	bits := func(token string) int {
+		raw, _ := base64.RawURLEncoding.DecodeString(token)
+		if len(raw) < 9 {
+			return -1
+		}
+		return int(raw[8])
+	}
+	_, ev, token := h.page("/guarded/plain", browserHeaders)
+	if bits(token) != 4 || strings.Contains(ev.Decision.Reason, "proof of work") {
+		t.Fatalf("score 0: %d bits, %q", bits(token), ev.Decision.Reason)
+	}
+	_, ev, token = h.page("/guarded/risky", browserHeaders)
+	if bits(token) != 6 || !strings.Contains(ev.Decision.Reason, "proof of work: 6 bits for score 45") {
+		t.Fatalf("score 45: %d bits, %q", bits(token), ev.Decision.Reason)
+	}
+	// An answer with only the base difficulty's work is refused.
+	weak := ""
+	for n := 0; weak == ""; n++ {
+		s := strconv.Itoa(n)
+		if z := leadingZeros(sha256.Sum256([]byte(token + s))); z >= 4 && z < 6 {
+			weak = s
+		}
+	}
+	if resp, _ := h.answer(browserHeaders, token, weak); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("an answer with 4 of 6 bits: %d", resp.StatusCode)
+	}
+	if resp, _ := h.answer(browserHeaders, token, proof(token, 6, true)); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("an answer with 6 bits: %d", resp.StatusCode)
+	}
+}
+
+// tokenBits is the proof of work a challenge token asks for.
+func tokenBits(token string) int {
+	raw, _ := base64.RawURLEncoding.DecodeString(token)
+	if len(raw) < 9 {
+		return -1
+	}
+	return int(raw[8])
 }

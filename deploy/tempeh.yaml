@@ -236,6 +236,8 @@ thresholds:
 # other requests without one get 403. All but key_file apply on reload.
 challenge:
   difficulty: 16          # leading zero bits of SHA-256, 2^16 hashes on average
+  max_difficulty: 0       # riskier requests work longer, up to this; 0: difficulty + 4
+  difficulty_step: 20     # one bit more (twice the work) for every 20 points of score
   ttl: 1h                 # how long a solved challenge counts
   # work: a proof of work in JavaScript. wait: no JavaScript, the page
   # reloads itself after `wait` (proves less). either: the proof of work,

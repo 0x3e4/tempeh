@@ -26,7 +26,7 @@ const (
 	pageTicketHeader = "X-Tempeh-Page"
 	// A page ticket is: expiry (8), page (1: 'c' challenge, 'b' blocked),
 	// request id (8), MAC. It lives as long as the proxy needs to ask.
-	pageTicketSize = 8 + 1 + 8
+	pageTicketSize = 8 + 1 + 8 + 1 // expiry, kind, request id, proof-of-work bits
 	pageTicketTTL  = time.Minute
 )
 
@@ -112,7 +112,7 @@ func challengeAnswer(method, uri string) bool {
 }
 
 // pageTicket is the ticket for the page a refused request gets.
-func (s *Server) pageTicket(req *engine.Request, challenge bool) string {
+func (s *Server) pageTicket(req *engine.Request, challenge bool, difficulty int) string {
 	data := make([]byte, pageTicketSize)
 	binary.BigEndian.PutUint64(data, uint64(time.Now().Add(pageTicketTTL).Unix()))
 	data[8] = 'b'
@@ -120,6 +120,7 @@ func (s *Server) pageTicket(req *engine.Request, challenge bool) string {
 		data[8] = 'c'
 	}
 	_, _ = hex.Decode(data[9:], []byte(req.ID))
+	data[17] = byte(difficulty)
 	return s.seal("page", data)
 }
 
@@ -133,9 +134,9 @@ func (s *Server) servePage(w http.ResponseWriter, r *http.Request, ticket string
 		return
 	}
 	req := s.buildRequest(r, peerAddr(r.RemoteAddr), true)
-	req.ID = hex.EncodeToString(data[9:])
+	req.ID = hex.EncodeToString(data[9:17])
 	if data[8] == 'c' {
-		s.challenge(w, r, req)
+		s.challenge(w, r, req, int(data[17]))
 	} else {
 		s.deny(w, r, req)
 	}

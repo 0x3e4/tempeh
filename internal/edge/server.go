@@ -390,7 +390,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if auth && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit) {
-		rec.Header().Set(pageTicketHeader, s.pageTicket(req, d.Action == engine.ActionChallenge))
+		rec.Header().Set(pageTicketHeader, s.pageTicket(req, d.Action == engine.ActionChallenge, s.limits.Load().challenge.difficultyFor(d.Score)))
 	}
 	proxied := false
 	switch {
@@ -430,7 +430,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case d.Action == engine.ActionChallenge:
 		s.Counters.Challenged.Add(1)
-		s.challenge(rec, r, req)
+		opts := s.limits.Load().challenge
+		bits := opts.difficultyFor(d.Score)
+		if opts.work && bits > opts.difficulty {
+			d.Reason += fmt.Sprintf(" (proof of work: %d bits for score %d)", bits, d.Score)
+		}
+		s.challenge(rec, r, req, bits)
 	case auth:
 		s.authAllow(rec, rc)
 		s.Counters.Allowed.Add(1)

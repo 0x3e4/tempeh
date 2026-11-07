@@ -133,7 +133,7 @@ does their story add up?"** Its design follows from that:
 | | |
 | --- | --- |
 | **Today** | JA4, HTTP/2, HTTP/1.1 header order and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
-| **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
+| **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
@@ -2000,6 +2000,8 @@ thresholds:
 
 challenge:
   difficulty: 16   # leading zero bits: ~65,000 SHA-256 hashes, well under a second
+  max_difficulty: 20   # riskier requests work longer, up to this (default difficulty + 4)
+  difficulty_step: 20  # one bit more (twice the work) for every 20 points of score
   ttl: 1h          # how long a solved challenge counts
   method: work     # work: proof of work in JavaScript; wait: no JavaScript; either: both
   wait: 5s         # how long the wait holds the page
@@ -2025,6 +2027,15 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   them too. In the tested setup, Chromium solved difficulty 16 and had the
   page in under half a second. Its look and words are yours: see
   [Pages](#pages).
+- **Riskier requests work longer.** The proof of work grows with the
+  request's score: one bit more, twice the hashes, for every
+  `difficulty_step` (20) points, up to `max_difficulty` (`difficulty` + 4).
+  A request with score 0 gets `difficulty`, one with score 45 two bits
+  more (four times the work), one with 79 three more. A person
+  pays this once per clearance; a scraper rotating addresses pays it for
+  every address, and more the worse its requests look. The decision's
+  reason names the bits when they are above `difficulty`. The wait without
+  JavaScript stays as long as it is.
 - **The cookie can't be passed around.** Challenges and clearances are
   signed (HMAC-SHA256) and bound to the client's network (/24 for IPv4, /64
   for IPv6), its JA4, its User-Agent and the host. Copied into a script
@@ -3559,7 +3570,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
-| **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty and wait, clearance lifetime and key, tarpit delay and capacity |
+| **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, clearance lifetime and key, tarpit delay and capacity |
 | **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |

@@ -285,6 +285,11 @@ type Config struct {
 		// Difficulty: leading zero bits of the SHA-256 the client must find,
 		// 2^difficulty hashes on average (16: well under a second).
 		Difficulty int `yaml:"difficulty"`
+		// MaxDifficulty: a riskier request works longer, one bit more (twice
+		// the hashes) for every DifficultyStep points of its score, up to
+		// this (default: Difficulty + 4, sixteen times the work).
+		MaxDifficulty  int `yaml:"max_difficulty"`
+		DifficultyStep int `yaml:"difficulty_step"`
 		// TTL is how long a solved challenge counts.
 		TTL time.Duration `yaml:"ttl"`
 		// KeyFile holds the key that signs challenges and clearances, created
@@ -596,6 +601,7 @@ func Default() *Config {
 	c.Thresholds = engine.Thresholds{Tarpit: 50, Block: 80}
 	c.Pages = page.Defaults()
 	c.Challenge.Difficulty = 16
+	c.Challenge.DifficultyStep = 20
 	c.Challenge.TTL = time.Hour
 	c.Challenge.Method = "work"
 	c.Challenge.Wait = 5 * time.Second
@@ -918,6 +924,15 @@ func Load(path string) (*Config, error) {
 	}
 	if d := c.Challenge.Difficulty; d < 1 || d > 28 {
 		return nil, fmt.Errorf("challenge.difficulty must be 1 to 28 (leading zero bits), got %d", d)
+	}
+	if c.Challenge.MaxDifficulty == 0 {
+		c.Challenge.MaxDifficulty = min(c.Challenge.Difficulty+4, 28)
+	}
+	if m := c.Challenge.MaxDifficulty; m < c.Challenge.Difficulty || m > 28 {
+		return nil, fmt.Errorf("challenge.max_difficulty must be challenge.difficulty (%d) to 28, got %d", c.Challenge.Difficulty, m)
+	}
+	if c.Challenge.DifficultyStep < 1 {
+		return nil, errors.New("challenge.difficulty_step must be at least 1 (points of score per extra bit)")
 	}
 	if c.Challenge.TTL < time.Minute {
 		return nil, errors.New("challenge.ttl must be at least 1m")
