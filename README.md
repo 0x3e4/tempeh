@@ -114,7 +114,7 @@ does their story add up?"** Its design follows from that:
    block expires on its own, and private ranges are never escalated.
    Alerts leave out User-Agents and query strings and defuse links, so they
    can't be turned into phishing. It is a single static binary
-   in a ~27 MB distroless image, with no cloud service and no telemetry.
+   in a ~29 MB distroless image, with no cloud service and no telemetry.
 
 ### What tempeh is not
 
@@ -132,9 +132,8 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4, HTTP/2, HTTP/1.1 header order and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
-| **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
 
@@ -165,10 +164,10 @@ does their story add up?"** Its design follows from that:
 | **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
 | **Reporting** | A built-in dashboard, read-only unless you turn on its actions, with its own OpenID Connect sign-in or behind your login proxy, and viewer, operator and admin roles by group, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
 | **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
-| **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
+| **Edge protection** | HTTP/3 as the first hop, with Retry under load and no replayable 0-RTT. Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
 | **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume, or through Redis when they run on different hosts, together with every client's counters and reputation. `scripts/rollout.sh` updates them one at a time. |
 | **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. |
-| **Footprint** | A ~27 MB distroless image that runs as non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
+| **Footprint** | A ~29 MB distroless image that runs as non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
 
 ---
 
@@ -306,6 +305,46 @@ real_ip_header   X-Forwarded-For;
 
 To keep your reverse proxy as the entry point and send only some sites
 through tempeh, see [Behind your reverse proxy](#behind-your-reverse-proxy).
+
+### HTTP/3
+
+As the first hop, tempeh can serve HTTP/3 (QUIC) on the UDP side of the
+HTTPS port:
+
+```yaml
+listen:
+  https: ":443"
+  http3: true          # QUIC on 443/udp
+  http3_port: 443      # the public UDP port Alt-Svc names (default: listen.https's)
+  http3_retry: 200     # above this many new connections a second, clients prove their address first
+```
+
+- **How browsers find it.** HTTPS answers carry
+  `Alt-Svc: h3=":443"; ma=86400` (an upstream's own `Alt-Svc` is still
+  dropped), and browsers switch to HTTP/3 for the next requests. A worker
+  that drains stops announcing it.
+- **The same decisions.** HTTP/3 requests go through the same rules,
+  limits, challenges and body checks as HTTP/1.1 and HTTP/2, with the JA4
+  of the QUIC handshake (`q13d…`), so `client.ua_tls_mismatch` works there
+  too. There is no `h2.*` or `h1.*` for them.
+- **No 0-RTT.** Early data can be replayed (a POST would run twice), so
+  tempeh does not take it.
+- **Retry under load.** Above `http3_retry` new connections a second, a
+  client must answer a Retry (one round trip) before tempeh keeps any
+  state for it, so spoofed packets cannot fill it up. `0` asks every
+  client.
+- **Several workers.** Each worker binds the port with `SO_REUSEPORT`
+  (Linux), on the host network, and the kernel spreads clients over them.
+  A rolling update keeps HTTP/3 up, and client addresses stay real. A UDP
+  load balancer that rewrites addresses would hide the client from
+  tempeh; there is no PROXY protocol for QUIC.
+- **In Docker,** publish the port for UDP too (`"443:443/udp"`), or run on
+  the host network. quic-go asks for larger UDP buffers than Linux allows
+  by default; raise `net.core.rmem_max` and `net.core.wmem_max` (7.5 MB)
+  if it warns.
+- **The library.** QUIC and HTTP/3 come from
+  [quic-go](https://github.com/quic-go/quic-go); the Go standard library
+  has none yet.
 
 ### Several sites, one certificate each
 
@@ -3873,7 +3912,7 @@ rules, evaluation takes about 100 µs per request on one core
 
 | Component | Technology |
 | --- | --- |
-| Language | Go 1.27, standard library HTTP server and `httputil.ReverseProxy` |
+| Language | Go 1.27, standard library HTTP server and `httputil.ReverseProxy`; HTTP/3 and QUIC from [quic-go](https://github.com/quic-go/quic-go) |
 | Policies | [cel-go](https://github.com/google/cel-go) with the strings, network, sets and lists extensions |
 | Detections | [Sigma](https://sigmahq.io) compiled by tempeh's own engine; [SigmaHQ](https://github.com/SigmaHQ/sigma) web rules |
 | Fingerprinting | [JA4](https://github.com/FoxIO-LLC/ja4) from the raw ClientHello; HTTP/2 frames in Akamai's fingerprint format, header blocks read with [x/net/http2/hpack](https://pkg.go.dev/golang.org/x/net/http2/hpack); forward-confirmed reverse DNS |

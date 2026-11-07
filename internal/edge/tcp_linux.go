@@ -53,3 +53,17 @@ func kernelRTT(c *net.TCPConn) time.Duration {
 	})
 	return rtt
 }
+
+// udpControl lets every worker bind the HTTP/3 port (SO_REUSEPORT): the
+// kernel spreads the clients over them, so a rolling update keeps HTTP/3
+// up, and client addresses stay real.
+func udpControl(network, address string, c syscall.RawConn) error {
+	var serr error
+	err := c.Control(func(fd uintptr) {
+		serr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1)
+	})
+	if err != nil {
+		return err
+	}
+	return serr
+}

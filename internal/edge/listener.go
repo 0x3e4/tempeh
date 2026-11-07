@@ -212,5 +212,15 @@ func helloFrom(ctx context.Context) *fingerprint.ClientHello {
 	if cc := connFrom(ctx); cc != nil {
 		return cc.hello()
 	}
+	if c := h3From(ctx); c != nil { // HTTP/3: crypto/tls read it for quic-go
+		return c.get()
+	}
 	return nil
+}
+
+// listenUDP opens the UDP socket HTTP/3 runs on, shared by the workers on
+// the host where the kernel allows (udpControl).
+func listenUDP(addr string) (net.PacketConn, error) {
+	lc := net.ListenConfig{Control: udpControl}
+	return lc.ListenPacket(context.Background(), "udp", addr)
 }

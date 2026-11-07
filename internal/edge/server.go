@@ -71,12 +71,15 @@ type Counters struct {
 // Server is the inline proxy.
 type Server struct {
 	draining atomic.Bool // stopping: answering, but no longer keeping connections
-	cfg      *config.Config
-	Engine   *engine.Engine
-	Tracker  *state.Tracker
-	Bans     *state.Bans
-	Events   *events.Log
-	Stats    *stats.Aggregator // optional
+	// altSvc is the Alt-Svc header of HTTPS answers with listen.http3 (a
+	// string; empty: none).
+	altSvc  atomic.Value
+	cfg     *config.Config
+	Engine  *engine.Engine
+	Tracker *state.Tracker
+	Bans    *state.Bans
+	Events  *events.Log
+	Stats   *stats.Aggregator // optional
 	// Blocklist receives clients escalated to the kernel (optional).
 	Blocklist *state.Blocklist
 	// Notifier sends alerts (optional; nil disables).
@@ -302,6 +305,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r = s.askedByProxy(w, r); r == nil {
 			return
 		}
+	} else if v, _ := s.altSvc.Load().(string); v != "" && r.TLS != nil && r.ProtoMajor < 3 {
+		w.Header().Set("Alt-Svc", v) // the same site over HTTP/3; upstreams' own are dropped
 	}
 	s.Counters.Requests.Add(1)
 	if len(r.Method) > maxMethodLen {

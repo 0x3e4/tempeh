@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- HTTP/3 at the edge (`listen.http3`): QUIC on the UDP side of the HTTPS
+  port, announced with `Alt-Svc` on HTTPS answers, through the same rules,
+  limits, challenges and body checks, with the JA4 of the QUIC handshake
+  (`q…`). No 0-RTT (replayable); above `listen.http3_retry` new
+  connections a second (200), a client proves its address with a Retry
+  first. Every worker binds the port with `SO_REUSEPORT`, so a rolling
+  update keeps HTTP/3 up; a draining worker stops announcing it. New
+  dependency: [quic-go](https://github.com/quic-go/quic-go) v0.64.1 (with
+  quic-go/qpack), for QUIC and HTTP/3.
 - Privacy Pass in place of the challenge (`challenge.private_tokens`):
   with issuers set, a challenge is a 401 with a `PrivateToken` challenge
   per issuer and the challenge page as its body. Safari on iOS and macOS

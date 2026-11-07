@@ -26,7 +26,11 @@ func JA4(h *ClientHello) string {
 	if h.ServerName != "" {
 		sni = "d"
 	}
-	a := fmt.Sprintf("t%s%s%02d%02d%s", tlsVersion(h), sni,
+	proto := "t"
+	if h.QUIC {
+		proto = "q"
+	}
+	a := fmt.Sprintf("%s%s%s%02d%02d%s", proto, tlsVersion(h), sni,
 		min(len(ciphers), 99), min(len(exts), 99), alpnCode(h.ALPN))
 
 	sort.Strings(ciphers)

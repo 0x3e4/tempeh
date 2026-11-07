@@ -12,6 +12,11 @@ listen:
   # every connection closes after its answer and /healthz says draining, so
   # a load balancer moves the clients to the other workers first. 0: at once.
   drain: 5s
+  # HTTP/3 (QUIC) on the UDP side of listen.https, announced with Alt-Svc;
+  # for tempeh as the first hop. Publish the port for UDP too. Read at startup.
+  http3: false
+  http3_port: 0           # the public UDP port Alt-Svc names; 0: listen.https's
+  http3_retry: 200        # above this many new connections a second, clients prove their address (Retry); 0: always
 
 # Certificates for listen.https. A client gets the one for the name it asks
 # for (SNI), else one whose wildcard covers it, else cert, else the first.

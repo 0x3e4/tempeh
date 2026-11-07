@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -54,6 +55,17 @@ type Config struct {
 		// /healthz says draining, so a load balancer moves clients to other
 		// workers before this one stops taking them. 0: close at once.
 		Drain time.Duration `yaml:"drain"`
+		// HTTP3 serves HTTP/3 (QUIC) on the UDP port of listen.https, and
+		// announces it with Alt-Svc on HTTPS answers: for tempeh as the
+		// first hop, without a CDN or UDP load balancer that hides the
+		// client in front. HTTP3Port is the public UDP port Alt-Svc names
+		// (default: listen.https's port). Above HTTP3Retry new
+		// connections a second, a client must prove its address with a
+		// Retry first (0: always). No 0-RTT: it can be replayed. Read at
+		// startup.
+		HTTP3      bool `yaml:"http3"`
+		HTTP3Port  int  `yaml:"http3_port"`
+		HTTP3Retry int  `yaml:"http3_retry"`
 	} `yaml:"listen"`
 	// TLS holds the certificates for listen.https. A client gets the one
 	// for the name it asks for (SNI), else one whose wildcard covers it,
@@ -634,6 +646,7 @@ func Default() *Config {
 	c.Limits.ReadTimeout = 60 * time.Second
 	c.HideResponseHeaders = []string{"Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator"}
 	c.Listen.Drain = 5 * time.Second
+	c.Listen.HTTP3Retry = 200
 	c.Limits.BufferBody = 64 << 10
 	c.Limits.MaxInflightPerClient = 256
 	c.Limits.Body = body.DefaultLimits()
@@ -924,6 +937,21 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Thresholds.Block <= 0 {
 		return nil, errors.New("thresholds.block must be > 0")
+	}
+	if l := &c.Listen; l.HTTP3 {
+		_, port, err := net.SplitHostPort(l.HTTPS)
+		if l.HTTPS == "" || err != nil {
+			return nil, errors.New("listen.http3 needs listen.https: HTTP/3 takes the same port, over UDP")
+		}
+		if l.HTTP3Port == 0 {
+			l.HTTP3Port, _ = strconv.Atoi(port)
+		}
+		if l.HTTP3Port < 1 || l.HTTP3Port > 65535 {
+			return nil, errors.New("listen.http3_port must be the public UDP port, 1 to 65535")
+		}
+		if l.HTTP3Retry < 0 {
+			return nil, errors.New("listen.http3_retry must be 0 (always) or more new connections a second")
+		}
 	}
 	if d := c.Listen.Drain; d < 0 || d > time.Minute {
 		return nil, fmt.Errorf("listen.drain must be 0 to 1m, got %s", d)

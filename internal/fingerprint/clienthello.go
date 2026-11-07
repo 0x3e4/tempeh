@@ -24,6 +24,8 @@ const (
 // fingerprinting. Lists keep the order the client sent them in and include
 // GREASE values; consumers decide whether to filter them.
 type ClientHello struct {
+	// QUIC: the hello came in a QUIC Initial (JA4 starts with q).
+	QUIC              bool
 	LegacyVersion     uint16
 	CipherSuites      []uint16
 	Extensions        []uint16

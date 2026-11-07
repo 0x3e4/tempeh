@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -65,6 +66,17 @@ func (s *Server) Run(ctx context.Context) error {
 			go s.Certs.Run(ctx, every)
 		}
 	}
+	var h3 *http3Server
+	if s.cfg.Listen.HTTP3 {
+		var err error
+		if h3, err = s.listenHTTP3(); err != nil {
+			return fmt.Errorf("listen.http3: %w", err)
+		}
+		g.Go(h3.serve)
+		s.altSvc.Store(altSvc(s.cfg.Listen.HTTP3Port))
+		s.log.Info("listening", "proto", "http3", "addr", s.cfg.Listen.HTTPS+"/udp", "alt_svc_port", s.cfg.Listen.HTTP3Port,
+			"retry_above", s.cfg.Listen.HTTP3Retry)
+	}
 	if s.cfg.Auth.Enabled {
 		s.log.Info("answering auth requests", "auth", AuthPath, "page", PagePath, "trusted_proxies", s.cfg.TrustedProxies)
 	}
@@ -79,6 +91,7 @@ func (s *Server) Run(ctx context.Context) error {
 		// so clients reconnect, to another worker once the listeners close.
 		if d := s.cfg.Listen.Drain; d > 0 {
 			s.draining.Store(true)
+			s.altSvc.Store("") // no new HTTP/3 connections to a worker on its way out
 			for _, srv := range servers {
 				srv.SetKeepAlivesEnabled(false)
 			}
@@ -89,6 +102,9 @@ func (s *Server) Run(ctx context.Context) error {
 		defer cancel()
 		for _, srv := range servers {
 			_ = srv.Shutdown(shutdownCtx)
+		}
+		if h3 != nil {
+			h3.shutdown(shutdownCtx)
 		}
 		return nil
 	})
