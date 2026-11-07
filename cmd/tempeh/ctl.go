@@ -82,6 +82,9 @@ Commands:
   unblock <prefix>                remove an escalated client from the kernel blocklist
   openapi                         the APIs checked against their OpenAPI
                                   documents, and where each document was found
+  openapi <api> [-draft]          the endpoints learned from its traffic, the
+                                  ones its document lacks marked; -draft prints
+                                  them as an OpenAPI 3.1 document
   bans                            list active bans
   swarms [-host h] [-top 20] [-all]
                                   the swarms of the last minute with the most
@@ -165,7 +168,7 @@ func cmdCtl(args []string) error {
 	case "swarms":
 		return c.swarms(rest)
 	case "openapi":
-		return c.openapi()
+		return c.openapi(rest)
 	case "forgive", "allow":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl %s <ip>", cmd)
@@ -775,7 +778,10 @@ func printHosts(w io.Writer, rep *api.HostsReport) {
 	}
 }
 
-func (c *ctl) openapi() error {
+func (c *ctl) openapi(args []string) error {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return c.apiEndpoints(args[0], args[1:])
+	}
 	var apis []openapi.Status
 	return c.get("/v1/openapi", &apis, func() {
 		if len(apis) == 0 {
@@ -783,21 +789,76 @@ func (c *ctl) openapi() error {
 			return
 		}
 		w := table()
-		fmt.Fprintln(w, "API\tCHECKS\tDOCUMENT\tOPERATIONS\tLOADED")
+		fmt.Fprintln(w, "API\tCHECKS\tDOCUMENT\tOPERATIONS\tLOADED\tLEARNED\tNOT IN IT")
 		for _, a := range apis {
 			checks := a.Host + a.Path
 			if a.Path == "" {
 				checks = a.Host + a.Base + "/"
 			}
-			doc, ops, at := "not loaded yet (asked for with the first request)", "-", "-"
-			if a.Loaded {
+			doc, ops, at, missing := "not loaded yet (asked for with the first request)", "-", "-", fmt.Sprint(a.Undocumented)
+			switch {
+			case a.Source == "none":
+				doc, missing = "none: endpoints only learned", "-"
+			case a.Loaded:
 				doc = a.From + " (" + a.Title + " " + a.Version + ", OpenAPI " + a.OpenAPI + ")"
 				ops, at = fmt.Sprint(a.Operations), a.LoadedAt.Local().Format(time.DateTime)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", clean(a.Name), clean(checks), clean(doc), ops, at)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\n", clean(a.Name), clean(checks), clean(doc), ops, at, a.Learned, missing)
 			if a.Error != "" {
-				fmt.Fprintf(w, "\t\tfailed: %s\t\t\n", clean(a.Error))
+				fmt.Fprintf(w, "\t\tfailed: %s\t\t\t\t\n", clean(a.Error))
 			}
+		}
+		w.Flush()
+		fmt.Println("\ntempeh ctl openapi <api> lists the endpoints learned; -draft prints them as an OpenAPI document.")
+	})
+}
+
+// apiEndpoints lists what tempeh learned of an API's endpoints, or prints
+// it as an OpenAPI document.
+func (c *ctl) apiEndpoints(name string, args []string) error {
+	fs := flag.NewFlagSet("openapi", flag.ExitOnError)
+	draft := fs.Bool("draft", false, "print what was learned as an OpenAPI 3.1 document")
+	fs.Parse(args)
+	q := "?api=" + url.QueryEscape(name)
+	if *draft {
+		var doc json.RawMessage
+		if err := c.do("GET", "/v1/openapi/draft"+q, nil, &doc); err != nil || c.json {
+			return err
+		}
+		os.Stdout.Write(doc)
+		fmt.Println()
+		return nil
+	}
+	var eps []openapi.Endpoint
+	return c.get("/v1/openapi/endpoints"+q, &eps, func() {
+		if len(eps) == 0 {
+			fmt.Println("nothing learned yet: only requests the upstream answered with 2xx or 3xx count")
+			return
+		}
+		w := table()
+		fmt.Fprintln(w, "ENDPOINT\tDOCUMENT\tCALLS\tANSWERS\tSENDS\tLAST")
+		for _, e := range eps {
+			in := "in it"
+			if !e.InDocument {
+				in = "NOT IN IT"
+			}
+			var answers []string
+			for _, k := range []string{"1xx", "2xx", "3xx"} {
+				if n := e.Statuses[k]; n > 0 {
+					answers = append(answers, fmt.Sprintf("%s %d", k, n))
+				}
+			}
+			var sends []string
+			if len(e.Query) > 0 {
+				sends = append(sends, "?"+strings.Join(e.Query, ","))
+			}
+			if len(e.Fields) > 0 {
+				sends = append(sends, "{"+strings.Join(e.Fields, ",")+"}")
+			} else if len(e.Types) > 0 {
+				sends = append(sends, strings.Join(e.Types, ","))
+			}
+			fmt.Fprintf(w, "%s %s\t%s\t%d\t%s\t%s\t%s\n", e.Method, clean(e.Path), in, e.Calls, strings.Join(answers, ", "),
+				short(clean(strings.Join(sends, " ")), 80), e.Last.Local().Format(time.DateTime))
 		}
 		w.Flush()
 	})

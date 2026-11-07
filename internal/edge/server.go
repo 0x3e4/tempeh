@@ -256,13 +256,15 @@ type reqCtx struct {
 	withheld    string          // the session cookie that got the response withheld
 	raw         []byte          // the whole body, when it was buffered completely
 	mcp         *mcp.Endpoint
-	mcpExact    bool           // the path names the endpoint as written: no challenge, no attack mode
-	mcpRefused  *mcp.Violation // answered with the violation's status
-	mcpReserved int64          // bytes of mcpBufferBudget this message holds
-	api         *openapi.Bound // the OpenAPI document that covers the request
-	apiReserved int64          // bytes of apiBufferBudget its body holds
-	auth        bool           // asked about by a reverse proxy (auth.enabled): answered, never forwarded
-	fixedCost   bool           // req.Cost comes from costs.routes
+	mcpExact    bool             // the path names the endpoint as written: no challenge, no attack mode
+	mcpRefused  *mcp.Violation   // answered with the violation's status
+	mcpReserved int64            // bytes of mcpBufferBudget this message holds
+	api         *openapi.Bound   // the OpenAPI document that covers the request
+	apiReserved int64            // bytes of apiBufferBudget its body holds
+	apiIn       *openapi.Request // what was checked, kept to learn from
+	apiResult   *openapi.Result
+	auth        bool // asked about by a reverse proxy (auth.enabled): answered, never forwarded
+	fixedCost   bool // req.Cost comes from costs.routes
 	// upstreamStart is when the request went upstream; ttfb how long the
 	// upstream took to send the response headers.
 	upstreamStart time.Time
@@ -463,6 +465,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ev.ResponseBytes = rec.bytes
 		s.noteSize(req, rec.bytes)
 		s.noteLoginResult(rc)
+		s.learnAPI(rc)
 	} else if s.keptFromUpstream(r, rc, auth) {
 		ev.Saved = true
 		ev.SavedBytes = s.expectedSize(req)

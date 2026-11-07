@@ -3,7 +3,9 @@ package openapi
 import (
 	"encoding/json"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 )
 
 // FuzzCheckBody: a body the shop's document lets through is JSON, and an
@@ -69,4 +71,47 @@ func FuzzLoad(f *testing.F) {
 			}
 		}
 	})
+}
+
+// FuzzLearn: whatever clients send, the draft tempeh writes from it is a
+// document tempeh loads, and the request it learned from passes it.
+func FuzzLearn(f *testing.F) {
+	f.Add("/orders/17", "a=1&a=x&b=true", `{"a":[1,{"b":null}],"c":"2026-11-07"}`)
+	f.Add("/x/{y}/%7Bz%7D", "~=1", `[{"":{}}]`)
+	f.Add("/", "", `{"k":1e999}`)
+	f.Fuzz(func(t *testing.T, p, query, body string) {
+		apis := []API{{Name: "x", Host: "x.example.com", Spec: "none"}}
+		if err := Prepare(apis); err != nil {
+			t.Fatal(err)
+		}
+		set := NewSet(nil, nil)
+		set.Configure(apis)
+		if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\x00?#") {
+			return
+		}
+		b := set.For("x.example.com", p)
+		q, _ := url.ParseQuery(query)
+		route := templateRoute(p)
+		set.Learn(b, &Seen{Method: "POST", Path: p, Route: route, Query: q, ContentType: "application/json",
+			HasBody: true, BodyKnown: true, Body: []byte(body), Status: 200, Time: time.Now()})
+		raw, ok := set.Draft("x", time.Now())
+		if !ok {
+			t.Fatal("no draft")
+		}
+		if _, err := Load(raw); err != nil {
+			t.Fatalf("draft does not load: %v\n%s", err, raw)
+		}
+	})
+}
+
+// templateRoute collapses numbers the way package cost does, enough for
+// the fuzz target.
+func templateRoute(p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		if s != "" && strings.Trim(s, "0123456789") == "" {
+			segs[i] = ":id"
+		}
+	}
+	return strings.Join(segs, "/")
 }

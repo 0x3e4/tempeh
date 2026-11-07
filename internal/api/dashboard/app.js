@@ -7,7 +7,7 @@
 (() => {
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "shadow", "all"];
-  const PAGES = ["overview", "bots", "rules", "bans", "settings"];
+  const PAGES = ["overview", "bots", "rules", "bans", "apis", "settings"];
   const REFRESH_MS = 15000;
   const PAGE = 25;
   const BAN_PAGE = 20;
@@ -2078,6 +2078,65 @@
         el("td", { class: "num opt" }, fmt(r.requests))))))));
   }
 
+  // ---- APIs ------------------------------------------------------------------
+
+  // The APIs of openapi.apis: their documents, and the endpoints learned
+  // from their traffic, the ones a document lacks first.
+  async function renderAPIs(list, gen) {
+    const learned = await Promise.allSettled(list.map((a) => api("api/openapi/endpoints?api=" + encodeURIComponent(a.name))));
+    if (gen !== state.gen) return;
+    const missing = list.reduce((n, a) => n + (a.undocumented || 0), 0);
+    $("apis-meta").textContent = list.length ? fmt(list.length) + (list.length === 1 ? " API" : " APIs") +
+      (missing ? ", " + fmt(missing) + " endpoints in use that a document lacks" : "") : "";
+    if (!list.length) {
+      empty($("apis"), "No APIs.", "openapi.apis in tempeh.yaml names them; tempeh finds each one's OpenAPI document on the upstream.");
+      return;
+    }
+    full($("apis"), ...list.map((a, i) => {
+      const res = learned[i], eps = res.status === "fulfilled" ? res.value || [] : null;
+      const doc = a.source === "none" ? "No document: tempeh only learns its endpoints." :
+        a.loaded ? "Document from " + a.from + (a.title ? ": " + a.title + (a.version ? " " + a.version : "") : "") +
+          ", OpenAPI " + a.openapi + ", " + fmt(a.operations) + " operations, loaded " + since(a.loaded_at) + "." :
+        "Document not loaded yet; the first request to the API asks for it.";
+      const checks = (a.host + (a.path || a.base || "")) + (a.path || a.base ? "" : "/");
+      const learnedLine = fmt(a.learned) + " endpoints learned" + (a.source !== "none" && a.undocumented ? ", " + fmt(a.undocumented) + " not in the document" : "") +
+        (a.dropped ? ", " + fmt(a.dropped) + " requests beyond the 1000 endpoints one API learns" : "");
+      let body;
+      if (eps === null) {
+        body = el("p", { class: "meta" }, "Could not read the endpoints: " + clean(res.reason.message));
+      } else if (!eps.length) {
+        body = el("p", { class: "meta" }, "Nothing learned yet: only requests the upstream answered with 2xx or 3xx count.");
+      } else {
+        const rows = eps.slice().sort((x, y) => Number(x.in_document) - Number(y.in_document));
+        body = el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+          el("thead", {}, el("tr", {},
+            el("th", { scope: "col" }, "endpoint"),
+            a.source === "none" ? null : el("th", { scope: "col" }, "document"),
+            el("th", { scope: "col", class: "num" }, "calls"),
+            el("th", { scope: "col", class: "opt" }, "answers"),
+            el("th", { scope: "col", class: "opt" }, "sends"),
+            el("th", { scope: "col", class: "opt nowrap" }, "last"))),
+          el("tbody", {}, rows.map((e) => el("tr", { key: e.method + " " + e.path },
+            el("td", {}, el("span", { class: "clip", title: e.operation ? clean(e.operation) : "" }, clean(e.method + " " + e.path))),
+            a.source === "none" ? null : el("td", { class: e.in_document ? "meta" : "flag-note" }, e.in_document ? "in it" : "not in it"),
+            el("td", { class: "num" }, fmt(e.calls)),
+            el("td", { class: "opt meta nowrap" }, Object.entries(e.statuses || {}).map(([k, n]) => k + " " + fmt(n)).join(", ")),
+            el("td", { class: "opt meta" }, el("span", { class: "clip" }, clean([
+              e.query && e.query.length ? "?" + e.query.join(", ") : "",
+              e.fields && e.fields.length ? "{" + e.fields.join(", ") + "}" : e.types && e.types.length ? e.types.join(", ") : "",
+            ].filter(Boolean).join(" ")))),
+            el("td", { class: "opt meta nowrap" }, since(e.last)))))));
+      }
+      return el("div", { class: "api", key: a.name },
+        el("h3", {}, clean(a.name)),
+        el("p", { class: "meta" }, clean("Checks " + checks + ". " + doc)),
+        a.error ? el("p", { class: "flag-note" }, clean("The last fetch failed: " + a.error)) : null,
+        el("p", { class: "meta" }, learnedLine + ". ",
+          a.learned ? el("a", { href: "api/openapi/draft?api=" + encodeURIComponent(a.name), download: "" }, "Download the draft") : null),
+        body);
+    }));
+  }
+
   // ---- changes ---------------------------------------------------------------
 
   // What the signed-in user may change; the server decides, this only says
@@ -2889,7 +2948,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -2909,6 +2968,7 @@
       state.page === "settings" ? api("api/stats?window=24h&top=50") : null,
       allowed.enabled && allowed.share && state.page === "settings" ? api("api/shares") : null,
       allowed.admin && state.page === "settings" ? api("api/tokens") : null,
+      api("api/openapi"),
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -2929,6 +2989,10 @@
     if (shared.status === "fulfilled" && shared.value) renderShares(shared.value.filter((s) => !isGone("share:" + s.id)));
     $("tokens-block").hidden = !allowed.admin;
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));
+    if (apiList.status === "fulfilled" && apiList.value) {
+      $("apis-tab").hidden = !apiList.value.length && state.page !== "apis";
+      if (state.page === "apis") await renderAPIs(apiList.value, gen);
+    }
     if (botRules.status === "fulfilled" && botRules.value) {
       bots.rep = botRules.value;
       if (botStats.status === "fulfilled" && botStats.value) bots.stats = botStats.value;
@@ -3031,7 +3095,7 @@
     renderTabs();
     requestAnimationFrame(fitColumns); // the table was laid out hidden
     if (top) window.scrollTo({ top: 0 });
-    if (page === "bots" || page === "settings") refresh(); // their lists are only fetched while shown
+    if (page === "bots" || page === "settings" || page === "apis") refresh(); // their lists are only fetched while shown
   }
   // Back to the top, on a phone, once the page is a screen or more down.
   const toTop = $("to-top");

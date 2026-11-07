@@ -27,6 +27,7 @@
       <a class="tab" href="?page=bots" data-nav="bots">bots</a>
       <a class="tab" href="?page=rules" data-nav="rules">rules</a>
       <a class="tab" href="?page=bans" data-nav="bans">bans</a>
+      <a class="tab" href="?page=apis" data-nav="apis" id="apis-tab" hidden>apis</a>
       <a class="tab" href="?page=settings" data-nav="settings">settings</a>
       <a class="tab tab--out" id="docs-link" href="#" target="_blank" rel="noopener noreferrer" title="docs" hidden><span class="tab__label">docs</span><svg class="icon icon--out" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M9 2h5v5h-1.5V4.6L7.6 9.5 6.5 8.4l4.9-4.9H9zM2 4h5v1.5H3.5v7h7V9H12v5H2z"/></svg><span class="visually-hidden"> (opens in a new tab)</span></a>
     </nav>
@@ -233,6 +234,15 @@
     </form>
     <div class="region" id="bans"></div>
     <div class="region" id="blocklist"></div>
+  </section>
+
+  <section class="block" data-pg="apis" aria-labelledby="h-apis">
+    <div class="head">
+      <h2 id="h-apis">APIs</h2>
+      <p class="meta" id="apis-meta"></p>
+    </div>
+    <div class="region" id="apis"></div>
+    <p class="meta block__note">Learned from the requests the upstream answered with 2xx or 3xx, on this worker since it started. An endpoint not in the document is one clients use that the document lacks: an API nobody wrote down, or a document behind the code. The draft is an OpenAPI document of what was learned, to check and fill in, then to give tempeh as the API's document.</p>
   </section>
 
   <section class="block" data-pg="settings" aria-labelledby="h-hosts">

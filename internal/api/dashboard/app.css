@@ -34,7 +34,7 @@ code { font-family: var(--font-body); color: var(--color-ink-2); }
 .filters { flex-wrap: wrap; }
 .pages { display: flex; gap: var(--space-3xs); }
 .tab--out { gap: var(--space-3xs); }
-.tab--out[hidden] { display: none; }
+.tab[hidden] { display: none; }
 .icon--out { width: 0.75em; height: 0.75em; opacity: 0.8; }
 .bar__status { display: flex; align-items: center; gap: var(--space-sm); margin-left: auto; }
 .bar__updated { white-space: nowrap; }
@@ -45,6 +45,7 @@ body[data-page="overview"] main [data-pg]:not([data-pg~="overview"]),
 body[data-page="bots"] main [data-pg]:not([data-pg~="bots"]),
 body[data-page="rules"] main [data-pg]:not([data-pg~="rules"]),
 body[data-page="bans"] main [data-pg]:not([data-pg~="bans"]),
+body[data-page="apis"] main [data-pg]:not([data-pg~="apis"]),
 body[data-page="settings"] main [data-pg]:not([data-pg~="settings"]) { display: none; }
 .pagebar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-lg); margin-top: var(--space-lg); }
 .pagebar + .block.traffic { margin-top: var(--space-md); }
@@ -523,3 +524,8 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 
 /* The sign-in pages (dashboard.auth: oidc): a heading, a line, a button. */
 .auth-page { max-width: 40rem; padding-block: var(--space-2xl); display: grid; gap: var(--space-md); }
+
+/* APIs: one after another, each its document, then what it learned */
+.api + .api { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
+.api h3 { margin-bottom: var(--space-2xs); font-size: var(--text-sm); }
+.api > p { margin: 0 0 var(--space-2xs); }

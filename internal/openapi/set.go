@@ -34,7 +34,8 @@ type API struct {
 	// Spec is where the document is: "auto" (default) looks for it on the
 	// upstream at the usual places (/openapi.json, /api/openapi.json,
 	// /swagger.json, /v3/api-docs, ...); a path ("/api/openapi.json") is
-	// fetched from the upstream; an http(s) URL from there.
+	// fetched from the upstream; an http(s) URL from there. "none": the API
+	// has no document; tempeh only learns its endpoints.
 	Spec string `yaml:"spec"`
 	// File is a document on disk, in place of Spec.
 	File string `yaml:"file"`
@@ -59,6 +60,7 @@ var AutoPaths = []string{
 // Prepare checks the APIs of a configuration and fills in their defaults.
 // A document on disk is read now, so a broken one stops the start.
 func Prepare(apis []API) error {
+	names := map[string]bool{}
 	for i := range apis {
 		a := &apis[i]
 		a.host = strings.ToLower(strings.TrimSuffix(a.Host, "."))
@@ -74,6 +76,10 @@ func Prepare(apis []API) error {
 		if a.Name == "" {
 			a.Name = a.host + strings.TrimSuffix(a.Path, "/")
 		}
+		if names[a.Name] {
+			return fmt.Errorf("openapi.apis: %s is listed twice; give one a name of its own", a.Name)
+		}
+		names[a.Name] = true
 		switch {
 		case a.File != "" && a.Spec != "":
 			return fmt.Errorf("openapi %s: spec and file name the document twice; give one", a.Name)
@@ -87,7 +93,7 @@ func Prepare(apis []API) error {
 			}
 		case a.Spec == "":
 			a.Spec = "auto"
-		case a.Spec == "auto":
+		case a.Spec == "auto", a.Spec == "none":
 		case strings.HasPrefix(a.Spec, "/"):
 			if path.Clean(a.Spec) != a.Spec {
 				return fmt.Errorf("openapi %s: spec %q must be a clean path on the upstream", a.Name, a.Spec)
@@ -142,6 +148,7 @@ type Set struct {
 
 type entry struct {
 	api API
+	lrn *learner
 
 	spec     *Spec
 	from     string // where the document came from
@@ -180,19 +187,20 @@ func (s *Set) Configure(apis []API) {
 			}
 		}
 		if e == nil {
-			e = &entry{api: a}
+			e = &entry{api: a, lrn: newLearner()}
 		}
 		s.entries = append(s.entries, e)
 	}
 }
 
-// Bound is the document that covers a request.
+// Bound is the API that covers a request, and its document.
 type Bound struct {
 	Name string
-	Spec *Spec
+	Spec *Spec // nil: the API has no document (spec: none)
 	// Path is the request's path relative to the document's base path.
 	Path    string
 	MaxBody int64
+	lrn     *learner
 }
 
 // For returns the document that covers a request to host and the
@@ -216,7 +224,8 @@ func (s *Set) For(host, p string) *Bound {
 		if e.api.Path != "" && !under(p, e.api.Path) {
 			continue
 		}
-		if !e.loading && !now.Before(e.next) {
+		none := e.api.Spec == "none"
+		if !none && !e.loading && !now.Before(e.next) {
 			select {
 			case s.inflight <- struct{}{}:
 				e.loading = true
@@ -224,14 +233,14 @@ func (s *Set) For(host, p string) *Bound {
 			default: // busy: the next request asks again
 			}
 		}
-		if e.spec == nil {
+		if e.spec == nil && !none {
 			if e.api.Path == "" {
 				continue // the path it covers comes from the document
 			}
 			return nil
 		}
 		base := e.api.Base
-		if base == "" {
+		if base == "" && e.spec != nil {
 			base = e.spec.Base
 		}
 		if e.api.Path == "" && base != "" && !under(p, base) {
@@ -240,11 +249,14 @@ func (s *Set) For(host, p string) *Bound {
 		if p == e.self {
 			return nil
 		}
+		b := &Bound{Name: e.api.Name, Spec: e.spec, MaxBody: int64(e.api.MaxBody), lrn: e.lrn}
 		rel, ok := strings.CutPrefix(p, base)
 		if !ok || rel != "" && rel[0] != '/' {
-			return &Bound{Name: e.api.Name, Spec: e.spec, Path: "\x00", MaxBody: int64(e.api.MaxBody)} // matches no path
+			b.Path = "\x00" // matches no path
+		} else {
+			b.Path = cmpOr(rel, "/")
 		}
-		return &Bound{Name: e.api.Name, Spec: e.spec, Path: cmpOr(rel, "/"), MaxBody: int64(e.api.MaxBody)}
+		return b
 	}
 	return nil
 }
@@ -427,6 +439,12 @@ type Status struct {
 	Operations int       `json:"operations,omitempty"`
 	LoadedAt   time.Time `json:"loaded_at,omitzero"`
 	Error      string    `json:"error,omitempty"`
+	// Learned is how many endpoints tempeh learned from the API's
+	// traffic, Undocumented how many of them its document lacks, Dropped
+	// the requests to endpoints beyond what one API learns.
+	Learned      int   `json:"learned"`
+	Undocumented int   `json:"undocumented"`
+	Dropped      int64 `json:"dropped,omitempty"`
 }
 
 // Status lists the configured APIs and their documents.
@@ -447,6 +465,7 @@ func (s *Set) Status() []Status {
 				st.Base = e.spec.Base
 			}
 		}
+		st.Learned, st.Undocumented, st.Dropped = e.lrn.counts()
 		out = append(out, st)
 	}
 	return out

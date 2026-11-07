@@ -3,6 +3,7 @@ package edge
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -144,5 +145,30 @@ func TestOpenAPIEnforced(t *testing.T) {
 	}
 	if resp, _ = h.get("/api/items", ua); resp.StatusCode != http.StatusOK {
 		t.Fatalf("a request it describes: %d", resp.StatusCode)
+	}
+}
+
+// What clients use is learned from the upstream's answers, the endpoints
+// the document lacks marked.
+func TestOpenAPILearn(t *testing.T) {
+	h := apiHarness(t, "")
+	ua := map[string]string{"User-Agent": "python-httpx/0.28.1"}
+	h.get("/api/items?limit=5", ua)
+	h.apiPost("/api/items", `{"name":"Lamp"}`, nil)
+	h.get("/api/internal/stats", ua) // the upstream answers it: an API the document lacks
+	eps, ok := h.srv.APIs.Endpoints("127.0.0.1")
+	if !ok {
+		t.Fatal("no such API")
+	}
+	var got []string
+	for _, e := range eps {
+		got = append(got, fmt.Sprintf("%s %s %v", e.Method, e.Path, e.InDocument))
+	}
+	want := []string{"GET /internal/stats false", "GET /items true", "POST /items true"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("learned %q, want %q", got, want)
+	}
+	if st := h.srv.APIs.Status()[0]; st.Undocumented != 1 {
+		t.Errorf("status %+v", st)
 	}
 }

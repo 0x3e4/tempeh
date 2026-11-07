@@ -730,6 +730,38 @@ func (a *API) openapis(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, a.Edge.APIs.Status())
 }
 
+// apiEndpoints lists the endpoints tempeh learned for an API (?api=).
+func (a *API) apiEndpoints(w http.ResponseWriter, r *http.Request) {
+	eps, ok := a.Edge.APIs.Endpoints(r.URL.Query().Get("api"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "no such API in openapi.apis")
+		return
+	}
+	writeJSON(w, http.StatusOK, eps)
+}
+
+// apiDraft writes what tempeh learned of an API (?api=) as an OpenAPI
+// document, to download.
+func (a *API) apiDraft(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("api")
+	doc, ok := a.Edge.APIs.Draft(name, time.Now())
+	if !ok {
+		writeErr(w, http.StatusNotFound, "no such API in openapi.apis")
+		return
+	}
+	file := strings.Map(func(c rune) rune {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' {
+			return c
+		}
+		return '-'
+	}, name)
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Content-Disposition", `attachment; filename="`+file+`.openapi.json"`)
+	h.Set("Cache-Control", "no-store")
+	w.Write(doc)
+}
+
 // ---- clients ----------------------------------------------------------------
 
 // clientAddr reads the address in a path. Rules and the tracker get it only

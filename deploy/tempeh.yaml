@@ -353,7 +353,9 @@ mcp:
 
 # APIs whose requests are checked against their OpenAPI documents (3.0 or
 # 3.1, JSON or YAML): api.* for the rules, and the default rules
-# api-unknown-endpoint and api-schema-violation, in shadow mode. Applied on
+# api-unknown-endpoint and api-schema-violation, in shadow mode. Each API's
+# endpoints are also learned from its traffic, those its document lacks
+# marked (dashboard "apis", tempeh ctl openapi <api> [-draft]). Applied on
 # reload. README "APIs (OpenAPI)".
 openapi:
   apis: []
@@ -362,7 +364,8 @@ openapi:
   #   path: /api                   # only requests below it; default the document's server path, or the whole host
   #   base: /api                   # what the document's paths are relative to; default its first server's path
   #   spec: auto                   # looked for on the upstream (/openapi.json, /api/openapi.json, ...);
-  #                                # or a path on the upstream (/api/openapi.json), or an http(s) URL
+  #                                # or a path on the upstream (/api/openapi.json), or an http(s) URL;
+  #                                # none: no document, only learn the endpoints clients use
   #   file: ""                     # or a document on disk, in place of spec
   #   refresh: 10m                 # fetched again this often; the last document stays when a fetch fails
   #   max_body: 1M                 # a body is read whole up to this to check it; all such bodies share 64 MiB

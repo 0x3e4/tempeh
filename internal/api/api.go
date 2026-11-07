@@ -160,6 +160,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/bots/{category}", write(a.removeBotRule))
 	mux.HandleFunc("GET /v1/logins", read(a.logins))
 	mux.HandleFunc("GET /v1/openapi", read(a.openapis))
+	mux.HandleFunc("GET /v1/openapi/endpoints", read(a.apiEndpoints))
+	mux.HandleFunc("GET /v1/openapi/draft", read(a.apiDraft))
 	mux.HandleFunc("GET /v1/policies", read(a.listPolicies))
 	mux.HandleFunc("POST /v1/policies", write(a.addPolicy))
 	mux.HandleFunc("DELETE /v1/policies/{id}", write(a.removePolicy))

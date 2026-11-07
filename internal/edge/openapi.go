@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
+	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/openapi"
 )
@@ -62,9 +64,26 @@ func (s *Server) checkAPI(r *http.Request, rc *reqCtx) {
 			in.Body, in.BodyKnown = decoded(rc.raw, r.Header.Get("Content-Encoding"), b.MaxBody)
 		}
 	}
+	rc.apiIn = in
+	if b.Spec == nil {
+		return // spec: none: only learned from
+	}
 	res := b.Spec.Check(in)
+	rc.apiResult = &res
 	req.API = engine.APIInfo{Name: b.Name, Operation: res.Operation, Unknown: res.Unknown,
 		Violations: res.Violations, BodyUnchecked: res.BodyUnchecked}
+}
+
+// learnAPI learns from a request its upstream answered, for the API that
+// covers it.
+func (s *Server) learnAPI(rc *reqCtx) {
+	in := rc.apiIn
+	if rc.api == nil || in == nil {
+		return
+	}
+	s.APIs.Learn(rc.api, &openapi.Seen{Method: in.Method, Path: in.Path, Route: cost.Template(in.Path),
+		Result: rc.apiResult, Query: in.Query, ContentType: in.ContentType, HasBody: in.HasBody,
+		BodyKnown: in.BodyKnown, Body: in.Body, Status: rc.req.Status, Time: time.Now()})
 }
 
 // decoded is a body without its Content-Encoding, if tempeh can take it

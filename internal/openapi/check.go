@@ -36,6 +36,8 @@ type Result struct {
 	// Operation is the operation the request is for: its operationId, or
 	// "GET /pets/{id}".
 	Operation string
+	// Template is the document's path the request matched ("/pets/{id}").
+	Template string
 	// Unknown is "path" when no path in the spec matches, "method" when the
 	// path has no operation for the method; then nothing else is checked.
 	Unknown string
@@ -59,11 +61,11 @@ func (s *Spec) Check(r *Request) Result {
 	}
 	if op == nil {
 		if r.Method == "OPTIONS" { // a CORS preflight for an operation on the path
-			return Result{Operation: "OPTIONS " + clip(it.template, 200)}
+			return Result{Operation: "OPTIONS " + clip(it.template, 200), Template: it.template}
 		}
 		return Result{Unknown: "method"}
 	}
-	res := Result{Operation: op.Name}
+	res := Result{Operation: op.Name, Template: it.template}
 	v := &validator{request: true}
 	for _, p := range op.params {
 		raw, present := paramValues(p, r, pathVals)

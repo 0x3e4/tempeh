@@ -150,7 +150,7 @@ does their story add up?"** Its design follows from that:
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. Reputation per swarm too, so a scraper that rotates addresses doesn't start clean, and a visitor cookie without an id that tells people who come back from scrapers who never do. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
-| **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. |
+| **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Accounts are pseudonyms, and nobody is locked out for good. |
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
@@ -1927,6 +1927,55 @@ A reverse proxy's auth request carries no body, so there only the path and
 the parameters are checked. On an [MCP endpoint](#mcp-servers) its own
 checks apply instead.
 
+### What clients use (discovery)
+
+Not every API has a document, and not every document has every endpoint.
+So tempeh also learns, for each API in `openapi.apis`, the endpoints its
+clients use: from every request the upstream answered with 2xx or 3xx (a
+scanner's guesses mostly get 404, and a refused request never gets
+there). For an API without a document, `spec: none` makes tempeh only
+learn:
+
+```yaml
+openapi:
+  apis:
+    - name: orders
+      host: api.example.com
+      path: /v2
+      base: /v2
+      spec: none
+```
+
+- **Per endpoint**, method and path, with the segments that name one thing
+  among many (numbers, UUIDs, hashes, tokens) made parameters
+  (`/orders/{id}`, as [Costs](#costs) groups routes), or the document's own
+  path and `operationId` when the request matched one. With it: calls,
+  answers by class, first and last seen, the query parameters and their
+  types, the content types, and the shape of JSON and form bodies (types,
+  formats such as `uuid`, `date-time` and `email`, properties every one of
+  at least five objects had). The shape is taken from every body at first,
+  then from one in 50, up to 64 KiB each.
+- **What the document lacks.** An endpoint clients use that the document
+  does not have is marked: an API nobody wrote down (a *shadow API*), an
+  old version still in use, or a document behind the code. `tempeh ctl
+  openapi` counts them per API.
+- **A draft.** What was learned, written as an OpenAPI 3.1 document: the
+  dashboard's *apis* page downloads it, `tempeh ctl openapi <api> -draft`
+  prints it, `GET /v1/openapi/draft?api=<name>` returns it. Endpoints the
+  document lacks carry `x-tempeh-undocumented: true`. It holds what
+  clients sent, not what the API takes, so read it and fill it in. Then
+  give it to tempeh as the API's `file` and its requests are checked
+  against it.
+- **Bounds.** Up to 1000 endpoints per API (further requests are counted
+  as dropped), 50 query parameters per endpoint and 64 properties per
+  object, nested up to 8 deep. Paths longer than 8 segments, and paths with
+  braces in them, are not learned.
+
+What is learned lives in memory, on the worker that saw the requests, and
+starts over when it restarts or the API's settings change; download the
+draft to keep it. With several workers, each one learns from its own
+share of the traffic.
+
 ---
 
 ## Challenges
@@ -2881,7 +2930,9 @@ same for alerting.
 tempeh can serve a read-only web page itself, with no Prometheus, Grafana or
 extra container. Its pages: *overview* (traffic, decisions, top lists, swarms,
 logins and routes), *bots* (what happens to each category, the bots that
-came and the bot score; see [Bot management](#bot-management)), *rules* (the rules and the rule tester), *bans* and
+came and the bot score; see [Bot management](#bot-management)), *rules* (the rules and the rule tester), *bans*,
+*apis* (with `openapi.apis`: each API's document and the endpoints learned
+from its traffic; see [APIs (OpenAPI)](#apis-openapi)) and
 *settings* (hosts, upstreams, the pages editor and the status). The shield at
 the top shows whether tempeh enforces (gold rim), has stopped (red) or
 challenges everyone (filled), and opens the bypass menu. What it shows:
@@ -3381,7 +3432,9 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/clients/{ip}` | viewer | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | viewer | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | viewer | the most expensive routes this worker learned |
-| `GET /v1/openapi` | viewer | the APIs of `openapi.apis`: where each document was found, its title, version and operations, when it was loaded, the last error ([APIs (OpenAPI)](#apis-openapi)) |
+| `GET /v1/openapi` | viewer | the APIs of `openapi.apis`: where each document was found, its title, version and operations, when it was loaded, the last error, and how many endpoints were learned and how many of them the document lacks ([APIs (OpenAPI)](#apis-openapi)) |
+| `GET /v1/openapi/endpoints?api=` | viewer | the endpoints this worker learned for an API from its traffic ([What clients use](#what-clients-use-discovery)) |
+| `GET /v1/openapi/draft?api=` | viewer | what was learned, as an OpenAPI 3.1 document to download |
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
 | `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed) and those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
@@ -3403,7 +3456,7 @@ tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country 
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
                  reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text]
-                 why <request-id> | client <ip> | swarms [-host] | openapi | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
+                 why <request-id> | client <ip> | swarms [-host] | openapi [<api> [-draft]] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
                  share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot … [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
