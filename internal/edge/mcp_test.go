@@ -191,6 +191,44 @@ func TestMCPBufferBudget(t *testing.T) {
 	}
 }
 
+// Regression: one client can't hold the whole budget. A message holds what
+// it is, not max_body, while the upstream answers; a client over its share
+// gets 429 for itself, and the others still get through.
+func TestMCPBudgetPerClient(t *testing.T) {
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /slow}`)
+	msg := `{"jsonrpc":"2.0","id":1,"method":"initialize"}`
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		resp, _ := h.mcp("/slow", msg, sdk)
+		resp.Body.Close()
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for h.srv.mcpBuffered.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := h.srv.mcpBuffered.Load(); got != int64(len(msg)) {
+		t.Errorf("a %d-byte message holds %d bytes while the upstream answers", len(msg), got)
+	}
+	close(h.hold)
+	<-done
+	if got := h.srv.mcpBuffered.Load(); got != 0 {
+		t.Fatalf("budget not given back: %d", got)
+	}
+
+	// This client already holds its share: 429 for it, not 503 for all.
+	h.srv.mcpHeld.add("127.0.0.1", mcpClientShare)
+	resp, ev := h.mcp("/slow", msg, sdk)
+	if resp.StatusCode != http.StatusTooManyRequests || !strings.Contains(rules(ev), "mcp.busy") {
+		t.Errorf("over the client's share: %d %s", resp.StatusCode, rules(ev))
+	}
+	// Another client holding its share leaves this one alone.
+	h.srv.mcpHeld.add("127.0.0.1", -mcpClientShare)
+	h.srv.mcpHeld.add("203.0.113.9", mcpClientShare)
+	if resp, ev := h.mcp("/slow", msg, sdk); resp.StatusCode != http.StatusOK {
+		t.Errorf("another client's share: %d %s", resp.StatusCode, rules(ev))
+	}
+}
 
 // The rate counts per session only for sessions the server started: a
 // client inventing a new Mcp-Session-Id for every message is counted by

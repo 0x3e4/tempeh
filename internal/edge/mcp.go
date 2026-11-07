@@ -182,25 +182,87 @@ func (s *Server) refuseMCPEarly(r *http.Request, rc *reqCtx) bool {
 // without a budget anyone could make tempeh hold max_body per connection.
 const mcpBufferBudget = 64 << 20
 
-// reserveMCP reserves max_body of the budget for a message, until the
-// request is done; over budget it refuses the message with 503.
-func (s *Server) reserveMCP(rc *reqCtx) bool {
+// mcpClientShare is what one client (an address, or an IPv6 /64) may hold of
+// the budget, so that one client can't take all of it and lock everyone
+// else out of MCP: with the default max_body, 16 messages being read.
+const mcpClientShare = mcpBufferBudget / 16
+
+// reserveMCP reserves what a message may take of the budget: its
+// Content-Length when it says one, else max_body. Over the client's share it
+// refuses the message with 429, over the budget with 503.
+func (s *Server) reserveMCP(r *http.Request, rc *reqCtx) bool {
 	if rc.mcp == nil || rc.req.MCP.Kind != "message" {
 		return true
 	}
 	n := int64(rc.mcp.MaxBody)
+	if cl := r.ContentLength; cl >= 0 && cl < n {
+		n = cl + 1 // one more, to see that it is not larger
+	}
+	key := clientKey(rc.req.ClientIP)
+	if s.mcpHeld.add(key, n) > mcpClientShare {
+		s.mcpHeld.add(key, -n)
+		return s.refuseBusy(rc, http.StatusTooManyRequests, "too many MCP messages from this client being read at once")
+	}
 	if s.mcpBuffered.Add(n) > mcpBufferBudget {
 		s.mcpBuffered.Add(-n)
-		v := &mcp.Violation{Limit: "busy", Detail: "too many MCP messages being read at once", Status: http.StatusServiceUnavailable}
-		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
-			Reason: "MCP " + rc.mcp.Name + ": " + v.Detail,
-			Matches: []engine.Match{{Rule: "mcp.busy", Title: v.Detail, Source: "mcp", Mode: engine.ModeEnforce,
-				Action: engine.ActionBlock, Phase: engine.PhaseRequest.String()}}}
-		rc.mcpRefused = v
-		return false
+		s.mcpHeld.add(key, -n)
+		return s.refuseBusy(rc, http.StatusServiceUnavailable, "too many MCP messages being read at once")
 	}
-	rc.mcpReserved = n
+	rc.mcpReserved, rc.mcpKey = n, key
 	return true
+}
+
+// settleMCP gives back what a message reserved beyond its size once it is
+// read: it holds only what it took until the request is done.
+func (s *Server) settleMCP(rc *reqCtx) {
+	if rc.mcpReserved == 0 || rc.raw == nil {
+		return
+	}
+	if extra := rc.mcpReserved - int64(len(rc.raw)); extra > 0 {
+		s.releaseMCP(rc, extra)
+	}
+}
+
+// releaseMCP gives back n bytes of what rc holds of the budget.
+func (s *Server) releaseMCP(rc *reqCtx, n int64) {
+	if n <= 0 {
+		return
+	}
+	s.mcpBuffered.Add(-n)
+	s.mcpHeld.add(rc.mcpKey, -n)
+	rc.mcpReserved -= n
+}
+
+func (s *Server) refuseBusy(rc *reqCtx, status int, detail string) bool {
+	v := &mcp.Violation{Limit: "busy", Detail: detail, Status: status}
+	rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+		Reason: "MCP " + rc.mcp.Name + ": " + v.Detail,
+		Matches: []engine.Match{{Rule: "mcp.busy", Title: v.Detail, Source: "mcp", Mode: engine.ModeEnforce,
+			Action: engine.ActionBlock, Phase: engine.PhaseRequest.String()}}}
+	rc.mcpRefused = v
+	return false
+}
+
+// held counts bytes per client.
+type held struct {
+	mu sync.Mutex
+	m  map[string]int64
+}
+
+// add adds n to key and returns the new total; a total of 0 is dropped.
+func (h *held) add(key string, n int64) int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.m == nil {
+		h.m = map[string]int64{}
+	}
+	t := h.m[key] + n
+	if t <= 0 {
+		delete(h.m, key)
+		return 0
+	}
+	h.m[key] = t
+	return t
 }
 
 // refuseMCP answers a refused MCP request the way MCP clients understand:

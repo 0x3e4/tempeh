@@ -1922,8 +1922,11 @@ On an endpoint (the path and everything below it):
   batch is seen; streams are GETs that accept `text/event-stream`; DELETE ends
   a session. `MCP-Protocol-Version` must look like a version. What can be
   checked on the headers (client, Origin, token, content type) is checked
-  before the body is read, and all messages being read share 64 MiB; beyond
-  that a message gets 503 and `Retry-After`.
+  before the body is read, and all messages being read share 64 MiB. A
+  message holds its `Content-Length` of it (`max_body` when it has none),
+  then only its size until the upstream has answered. One client (an
+  address, or an IPv6 /64) may hold 4 MiB of it, and gets 429 beyond that;
+  beyond the 64 MiB a message gets 503 and `Retry-After`.
 - **One meaning only.** A message whose keys a server could read
   differently is refused: `"name"` next to `"NAME"`, a key twice, or a key
   that only matches `method`, `params`, `name` or `uri` when folded (Go's

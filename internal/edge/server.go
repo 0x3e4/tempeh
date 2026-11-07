@@ -138,8 +138,10 @@ type Server struct {
 	// shareRates counts the shared-link pages each client opens.
 	shareRates *state.Rates
 	// mcpBuffered is how many bytes MCP messages being read may take
-	// (reserved at max_body each), against mcpBufferBudget.
+	// (reserved at their Content-Length, else max_body), against
+	// mcpBufferBudget; mcpHeld is the same per client, against mcpClientShare.
 	mcpBuffered atomic.Int64
+	mcpHeld     held
 	// mcpSessions are the session ids MCP servers started.
 	mcpSessions *sessions
 	// robots holds each host's robots.txt (nil: robots.enabled is off).
@@ -284,6 +286,7 @@ type reqCtx struct {
 	mcpExact     bool             // the path names the endpoint as written: no challenge, no attack mode
 	mcpRefused   *mcp.Violation   // answered with the violation's status
 	mcpReserved  int64            // bytes of mcpBufferBudget this message holds
+	mcpKey       string           // the client it holds them for (clientKey)
 	api          *openapi.Bound   // the OpenAPI document that covers the request
 	apiReserved  int64            // bytes of apiBufferBudget its body holds
 	apiIn        *openapi.Request // what was checked, kept to learn from
@@ -322,7 +325,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	peer := peerAddr(r.RemoteAddr)
 	rc := &reqCtx{trustedPeer: s.cfg.Trusted(peer), auth: auth}
-	defer func() { s.mcpBuffered.Add(-rc.mcpReserved) }() // the message is held until the request is done
+	defer func() { s.releaseMCP(rc, rc.mcpReserved) }() // the message is held until the request is done
 	defer func() { s.apiBuffered.Add(-rc.apiReserved) }()
 	req := s.buildRequest(r, peer, rc.trustedPeer)
 	rc.req = req
@@ -385,12 +388,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Reason: "two " + h + " headers"}
 	} else if s.refuseMCPEarly(r, rc) {
 		// Refused on its headers: the body is never read.
-	} else if !s.reserveMCP(rc) {
+	} else if !s.reserveMCP(r, rc) {
 		// Too many MCP messages being read at once.
 	} else if received = s.readBody(rec, r, rc); !received {
 		rc.decision = engine.Decision{Action: engine.ActionAllow, ShadowAction: engine.ActionAllow,
 			Reason: "request body not received in time"}
 	} else {
+		s.settleMCP(rc)
 		s.parseMCP(rc)
 		s.checkAPI(r, rc)
 		s.noteLogin(r, rc)

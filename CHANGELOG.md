@@ -426,6 +426,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files as Redis has them; and when Redis comes back without its data,
   the running workers give it these tables again, as they have them.
   *Settings → Status* says that changes wait for Redis.
+- One client could hold the whole MCP message budget and lock every
+  other client out of MCP with 503: each message reserved the full
+  `max_body` of the 64 MiB until its answer was done, which made 256
+  slots, as many as one address may have requests in flight. A message
+  now reserves its `Content-Length` (else `max_body`) and keeps only its
+  size once read, and one client (an address, or an IPv6 /64) may hold at
+  most 4 MiB; beyond that it gets 429 itself.
 
 ## [0.8.0] - 2026-11-02
 
