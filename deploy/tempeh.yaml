@@ -351,6 +351,22 @@ mcp:
   #   max_body: 256K               # one message, read whole before the rules run; all messages being read share 64 MiB
   #   rate: 120                    # messages per minute per session; more get 429
 
+# APIs whose requests are checked against their OpenAPI documents (3.0 or
+# 3.1, JSON or YAML): api.* for the rules, and the default rules
+# api-unknown-endpoint and api-schema-violation, in shadow mode. Applied on
+# reload. README "APIs (OpenAPI)".
+openapi:
+  apis: []
+  # - name: shop                   # in decisions; default host+path
+  #   host: shop.example.com       # or *.example.com
+  #   path: /api                   # only requests below it; default the document's server path, or the whole host
+  #   base: /api                   # what the document's paths are relative to; default its first server's path
+  #   spec: auto                   # looked for on the upstream (/openapi.json, /api/openapi.json, ...);
+  #                                # or a path on the upstream (/api/openapi.json), or an http(s) URL
+  #   file: ""                     # or a document on disk, in place of spec
+  #   refresh: 10m                 # fetched again this often; the last document stays when a fetch fails
+  #   max_body: 1M                 # a body is read whole up to this to check it; all such bodies share 64 MiB
+
 tarpit:
   delay: 10s
   max_concurrent: 256     # beyond this, tarpit decisions become blocks

@@ -91,6 +91,7 @@ nav:
       - ai-bots-and-agents.md
       - bot-management.md
       - mcp-servers.md
+      - apis-openapi.md
   - Visitors:
       - challenges.md
       - pages.md

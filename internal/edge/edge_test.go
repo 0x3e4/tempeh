@@ -48,6 +48,15 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 			io.WriteString(w, "User-agent: CCBot\nDisallow: /private\n")
 			return // tempeh's own fetch: not a request that went through
 		}
+		if r.UserAgent() == "tempeh openapi" { // tempeh fetching the API's document
+			if r.URL.Path != "/api/openapi.json" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, apiDocument)
+			return
+		}
 		h.hits.Add(1)
 		if strings.HasPrefix(r.URL.Path, "/heavy") {
 			time.Sleep(30 * time.Millisecond) // a page that makes the upstream work

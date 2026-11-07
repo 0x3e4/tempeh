@@ -27,6 +27,9 @@ type upstream struct {
 	target *url.URL
 	host   string // the Host it is sent; empty keeps the client's
 	proxy  *httputil.ReverseProxy
+	// client asks the upstream itself (robots.txt, OpenAPI documents). It
+	// follows no redirect.
+	client *http.Client
 	robots func(ctx context.Context, host string) (*robots.File, error)
 }
 
@@ -59,12 +62,12 @@ func (s *Server) newUpstream(raw, host string, sniFromHost bool, verify string, 
 		control = s.routeControl
 	}
 	transport := upstreamTransport(target, sniFromHost, verify, nil, control)
+	u.client = &http.Client{Transport: transport, Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if s.cfg.Robots.Enabled {
 		// Straight from the upstream, as a crawler would see the file. A
 		// redirect is not followed: it leaves the host unknown.
-		client := &http.Client{Transport: transport, Timeout: 15 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		u.robots = robots.Fetcher(client, target.Scheme+"://"+target.Host)
+		u.robots = robots.Fetcher(u.client, target.Scheme+"://"+target.Host)
 	}
 	u.proxy = &httputil.ReverseProxy{
 		Transport: transport,

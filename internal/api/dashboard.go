@@ -48,6 +48,7 @@ func (a *API) DashboardHandler() http.Handler {
 	mux.HandleFunc("GET /api/swarms", a.swarms)
 	mux.HandleFunc("GET /api/costs", a.costs)
 	mux.HandleFunc("GET /api/logins", a.logins)
+	mux.HandleFunc("GET /api/openapi", a.openapis)
 	mux.HandleFunc("GET /api/pages", a.pages)
 	mux.HandleFunc("GET /api/pages/preview", a.pagePreview)
 	// The POSTs change nothing: one evaluates a rule or a pasted request

@@ -31,6 +31,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
@@ -428,6 +429,12 @@ type Config struct {
 	MCP struct {
 		Endpoints []mcp.Endpoint `yaml:"endpoints"`
 	} `yaml:"mcp"`
+
+	// OpenAPI lists APIs whose requests are checked against their OpenAPI
+	// documents: api.* for the rules. Applied on reload.
+	OpenAPI struct {
+		APIs []openapi.API `yaml:"apis"`
+	} `yaml:"openapi"`
 
 	// Notify sends alerts through Apprise (apprise-api).
 	Notify notify.Options `yaml:"notify"`
@@ -981,6 +988,9 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	if err := mcp.Prepare(c.MCP.Endpoints); err != nil {
+		return nil, err
+	}
+	if err := openapi.Prepare(c.OpenAPI.APIs); err != nil {
 		return nil, err
 	}
 	if err := c.Limits.Body.Prepare(); err != nil {

@@ -35,6 +35,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -131,6 +132,11 @@ type Server struct {
 	mcpSessions *sessions
 	// robots holds each host's robots.txt (nil: robots.enabled is off).
 	robots *robots.Cache
+	// APIs keeps the OpenAPI documents of openapi.apis.
+	APIs *openapi.Set
+	// apiBuffered is how many bytes bodies read whole for their API's
+	// schema may take, against apiBufferBudget.
+	apiBuffered atomic.Int64
 
 	// challengeKey signs challenges and clearances (SetChallengeKey).
 	challengeKey atomic.Pointer[[]byte]
@@ -171,6 +177,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	if cfg.Swarms.Enabled {
 		s.Swarms = swarm.NewTracker(cfg.Swarms.MaxTracked, cfg.State.PenaltyHalfLife)
 	}
+	s.APIs = openapi.NewSet(s.fetchDocument, log)
 	s.SetLimits(cfg)
 	if cfg.Listen.HTTPS != "" {
 		if s.Certs, err = s.certificates(); err != nil {
@@ -252,6 +259,8 @@ type reqCtx struct {
 	mcpExact    bool           // the path names the endpoint as written: no challenge, no attack mode
 	mcpRefused  *mcp.Violation // answered with the violation's status
 	mcpReserved int64          // bytes of mcpBufferBudget this message holds
+	api         *openapi.Bound // the OpenAPI document that covers the request
+	apiReserved int64          // bytes of apiBufferBudget its body holds
 	auth        bool           // asked about by a reverse proxy (auth.enabled): answered, never forwarded
 	fixedCost   bool           // req.Cost comes from costs.routes
 	// upstreamStart is when the request went upstream; ttfb how long the
@@ -285,6 +294,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	peer := peerAddr(r.RemoteAddr)
 	rc := &reqCtx{trustedPeer: s.cfg.Trusted(peer), auth: auth}
 	defer func() { s.mcpBuffered.Add(-rc.mcpReserved) }() // the message is held until the request is done
+	defer func() { s.apiBuffered.Add(-rc.apiReserved) }()
 	req := s.buildRequest(r, peer, rc.trustedPeer)
 	rc.req = req
 	client, _ := netip.ParseAddr(req.ClientIP)
@@ -310,6 +320,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !auth { // MCP checks need the body, which a proxy's question lacks
 		s.matchMCP(r, rc)
 	}
+	s.matchAPI(r, rc)
 	s.checkRobots(req)
 
 	bypass, bypassed := s.Bypass.Active(stats.Host(req.Host))
@@ -348,6 +359,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Reason: "request body not received in time"}
 	} else {
 		s.parseMCP(rc)
+		s.checkAPI(r, rc)
 		s.noteLogin(r, rc)
 		t0 := time.Now()
 		rc.decision = s.evaluate(rs, req)

@@ -319,6 +319,23 @@ rules:
     mode: shadow
     action: challenge
 
+  # --- APIs ------------------------------------------------------------------
+  # For the APIs in tempeh.yaml (openapi.apis), whose OpenAPI document says
+  # what their requests look like. An API's own clients keep to it; a
+  # scanner guessing endpoints or stuffing parameters does not. A document
+  # that lags behind the code makes these fire too, so watch them first.
+  - id: api-unknown-endpoint
+    title: An endpoint or method the API's OpenAPI document does not have
+    when: api.unknown
+    action: block
+    mode: shadow
+
+  - id: api-schema-violation
+    title: Parameters or body the API's OpenAPI document does not allow
+    when: size(api.violations) > 0
+    action: block
+    mode: shadow
+
   # --- after the response ----------------------------------------------------
   # Response-phase rules cannot block the current request (it already went
   # through) but add their score to the client's reputation, which decays

@@ -1065,6 +1065,12 @@
         (m.kind === "message" && !m.valid ? ", not JSON-RPC" : "") + (m.session ? ", in a session" : "") +
         (m.rate_1m ? ", " + m.rate_1m + " messages in the last minute" : ""))]);
     }
+    if (r.api && r.api.name) {
+      const a = r.api;
+      facts.push(["api", clean(a.name + ", " + (a.unknown === "path" ? "no such path in its OpenAPI document" :
+        a.unknown === "method" ? "the path has no " + r.method + " in its OpenAPI document" : "operation " + a.operation) +
+        (a.body_unchecked ? ", body too large to check" : "") + (a.violations && a.violations.length ? ": " + a.violations.join("; ") : ""))]);
+    }
     if (r.swarm && r.swarm.id) {
       const s = r.swarm;
       facts.push(["swarm", el("span", {}, el("button", { type: "button", class: "link", title: "Show this swarm's decisions", onclick: () => filterBy("q", s.id) }, s.id),
@@ -1183,6 +1189,7 @@
       c.bot ? ["bot", "bot " + c.bot + (c.bot_verified ? " (verified)" : ""), "client.bot == " + s(c.bot) + (c.bot_verified ? " && client.bot_verified" : "")] : null,
       r.swarm && r.swarm.id ? ["swarm", "swarm " + r.swarm.id, "swarm.id == " + s(r.swarm.id)] : null,
       r.mcp && r.mcp.endpoint ? ["mcp", "MCP endpoint " + r.mcp.endpoint, "mcp.name == " + s(r.mcp.endpoint)] : null,
+      r.api && r.api.operation ? ["api", "API operation " + r.api.operation, "api.name == " + s(r.api.name) + " && api.operation == " + s(r.api.operation)] : null,
     ].filter(Boolean);
   }
 

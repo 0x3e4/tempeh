@@ -44,6 +44,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [AI bots and agents](#ai-bots-and-agents)
 - [Bot management](#bot-management)
 - [MCP servers](#mcp-servers)
+- [APIs (OpenAPI)](#apis-openapi)
 - [Challenges](#challenges)
 - [Pages](#pages)
 - [Sharing a decision](#sharing-a-decision)
@@ -131,7 +132,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4, HTTP/2 and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4, HTTP/2 and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
 | **Next: identity beyond the address** | The header order of HTTP/1.1 requests, as HTTP/2 connections already give it, and counters per fingerprint for clients that rotate through a large IPv6 allocation. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
@@ -149,6 +150,7 @@ does their story add up?"** Its design follows from that:
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. Reputation per swarm too, so a scraper that rotates addresses doesn't start clean, and a visitor cookie without an id that tells people who come back from scrapers who never do. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
+| **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Accounts are pseudonyms, and nobody is locked out for good. |
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
@@ -156,7 +158,7 @@ does their story add up?"** Its design follows from that:
 | **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
 | **Sharing a decision** | A link that shows one decision to someone without the dashboard, such as the visitor it refused: what happened and why, the address masked, or with the technical details for a developer. It opens once, or as often as chosen, until it expires, and a chat app's link preview does not use it up. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
-| **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 38 default policies included. |
+| **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 40 default policies included. |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
 | **Request bodies** | Form, multipart, JSON and XML bodies are checked while they stream, also chunked and gzip-compressed: field count, nesting, multipart part headers, denied names (`__proto__`, PHP's upload progress), XML DTDs. A violation cuts the body off before the upstream has the rest. |
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
@@ -1289,6 +1291,7 @@ rules:
 | `resp` | `status` (response phase only, otherwise 0) |
 | `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared`, `returning`, `blocked`, `penalty`, `cost_1m` (see [Swarms](#swarms)) |
 | `mcp` | `endpoint`, `name`, `kind`, `method`, `methods`, `tools`, `resources`, `prompts`, `batch`, `valid`, `session`, `protocol_version`, `rate_1m` (see [MCP servers](#mcp-servers)) |
+| `api` | `checked`, `name`, `operation`, `unknown`, `violations` (list), `body_unchecked` (see [APIs (OpenAPI)](#apis-openapi)) |
 | `body` | `type` (`form`, `multipart`, `json`, `xml`, `text`, `other`; `""` without a body), `length` (-1 without Content-Length), `fields` (form field names, JSON keys or XML elements, the first 32), `field_count`, `files`, `depth`, `part_headers`, `complete`. Rules see the first `limits.buffer_body` bytes (64 KiB); see [Request bodies](#request-bodies) |
 
 Available extensions:
@@ -1832,6 +1835,97 @@ The session id is redacted in the event log (`mcp-session-id` is in the
 default `events.redact_headers`). The dashboard lists **MCP calls** (endpoint
 and tool or method); a click shows those decisions (`?mcp=docs: tools/list`,
 or `?mcp=docs` for all of an endpoint's), and the trace has an *mcp* line.
+
+---
+
+## APIs (OpenAPI)
+
+Most APIs describe themselves: FastAPI, Spring, NestJS, ASP.NET and most
+other frameworks serve an OpenAPI document of every endpoint, with its
+parameters and the body it takes. tempeh reads that document and checks
+each request against it, so the rules can tell an API's own clients from a
+scanner guessing endpoints or a request with fields the API never asked
+for. Requests that are not in the document are refused, not just requests
+that look like an attack (a positive security model).
+
+```yaml
+openapi:
+  apis:
+    # The document is looked for on the upstream: /openapi.json,
+    # /api/openapi.json, /swagger.json, /v3/api-docs, ...
+    - host: shop.example.com
+    # Or named: a path on the upstream, a URL, or a file
+    - name: billing
+      host: api.example.com
+      path: /billing           # only requests below it are checked
+      spec: /billing/openapi.json
+    - host: partner.example.com
+      file: /etc/tempeh/partner-api.yaml
+```
+
+- **Where the document is.** With `spec: auto` (the default) tempeh asks
+  the upstream that serves the host for the usual paths, first below `path`
+  and then from the root, the same way requests get there. It uses the
+  first OpenAPI 3 document it finds. `spec` can also be a path on the
+  upstream, or an `http(s)://` URL; `file` reads one from disk, which
+  `tempeh check` already loads. Documents are read in JSON or YAML, OpenAPI
+  3.0 or 3.1, up to 16 MiB; Swagger 2.0 needs converting first.
+- **When it is read.** The first request to the API fetches the document,
+  then it is fetched again every `refresh` (10m). Requests are never held
+  up for it: until the document is in, they are not checked. When a fetch
+  fails, the last document stays in force. `tempeh ctl openapi` and
+  `GET /v1/openapi` show which document each API uses, where it was found
+  and the last error; the log notes each document loaded.
+- **What is checked.** `path` limits the API to a part of the host (default:
+  the path of the document's first server, `/api` for `servers: [{url: /api}]`,
+  or else the whole host). The document's paths are taken as relative to
+  `base` (default: that same server path). The document itself is never
+  checked. The path and the method must be in the document; a literal
+  segment wins over a template (`/items/latest` before `/items/{id}`). HEAD
+  counts as GET, OPTIONS on a known path as a CORS preflight, and a trailing
+  slash is ignored. Path, query and header parameters are checked against
+  their schemas, numbers and booleans read from their text, arrays split by
+  their `style`. A JSON or form body is checked against its schema; other
+  types only by their media type.
+- **Schemas.** `type`, `enum`, `const`, `required`, `properties`,
+  `additionalProperties`, `patternProperties`, `items`, `prefixItems`,
+  lengths, counts and ranges, `multipleOf` (exactly, without rounding),
+  `pattern` (as RE2; one RE2 can't read is skipped), `uniqueItems`, `allOf`,
+  `anyOf`, `oneOf`, `not`, `nullable` (3.0) and local `$ref`s, recursive
+  ones too. A `readOnly` property is never required in a request. `format`
+  is not checked, and neither are external references.
+- **Bodies.** A body is read whole, up to the API's `max_body` (1M), before
+  the rules run, gzip and deflate taken off first. All bodies read that way
+  share 64 MiB. A larger body is checked while it streams, as any other,
+  and `api.body_unchecked` says its schema was not checked.
+
+Rules see `api.checked` (a document covers the request), `api.name`,
+`api.operation` (the `operationId`, or `GET /items/{id}`), `api.unknown`
+(path or method not in the document), `api.violations` (a list such as
+`query.limit: is more than 100`, `body.is_admin: is not a property it may
+have`, at most 10) and `api.body_unchecked`. Two default rules watch in
+shadow mode:
+
+| Rule | When | Does |
+|---|---|---|
+| `api-unknown-endpoint` | `api.unknown` | block |
+| `api-schema-violation` | `size(api.violations) > 0` | block |
+
+A document that lags behind the code makes them fire for the API's own
+clients, so watch them before you enforce them (`tempeh ctl events -rule
+api-unknown-endpoint`). The trace and the dashboard name the operation and
+each violation. To enforce for one API only:
+
+```yaml
+  - id: billing-api-only
+    title: Only what the billing API describes
+    when: api.name == "billing" && (api.unknown || size(api.violations) > 0)
+    action: block
+```
+
+A reverse proxy's auth request carries no body, so there only the path and
+the parameters are checked. On an [MCP endpoint](#mcp-servers) its own
+checks apply instead.
 
 ---
 
@@ -3287,6 +3381,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/clients/{ip}` | viewer | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | viewer | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | viewer | the most expensive routes this worker learned |
+| `GET /v1/openapi` | viewer | the APIs of `openapi.apis`: where each document was found, its title, version and operations, when it was loaded, the last error ([APIs (OpenAPI)](#apis-openapi)) |
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
 | `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed) and those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
@@ -3308,7 +3403,7 @@ tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country 
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
                  reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text]
-                 why <request-id> | client <ip> | swarms [-host] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
+                 why <request-id> | client <ip> | swarms [-host] | openapi | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
                  share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot … [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]

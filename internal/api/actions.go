@@ -724,6 +724,12 @@ func (a *API) logins(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+// openapis lists the APIs of openapi.apis and what is known of their
+// documents.
+func (a *API) openapis(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, a.Edge.APIs.Status())
+}
+
 // ---- clients ----------------------------------------------------------------
 
 // clientAddr reads the address in a path. Rules and the tracker get it only

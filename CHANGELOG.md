@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- API requests checked against the API's OpenAPI document (`openapi.apis`):
+  tempeh finds the document on the upstream by itself (`/openapi.json`,
+  `/api/openapi.json`, `/swagger.json`, `/v3/api-docs`, ...), or takes a
+  path, URL or file, and fetches it again every `refresh`. OpenAPI 3.0
+  and 3.1, JSON or YAML. Endpoints and methods it doesn't have, path,
+  query and header parameters and JSON or form bodies that don't match
+  their schemas, and fields the API never asked for become `api.unknown`
+  and `api.violations` for the rules, with `api.name`, `api.operation`
+  and `api.body_unchecked`. Bodies are read whole up to `max_body` (1M)
+  to be checked, compressed ones too. The default rules
+  `api-unknown-endpoint` and `api-schema-violation` block, in shadow
+  mode. The trace and the dashboard name the operation and each
+  violation; `tempeh ctl openapi` and `GET /v1/openapi` show where each
+  document was found.
 - API tokens with a role: `tempeh ctl tokens add <name> -role viewer|operator|admin [-ttl 90d]`,
   `/v1/tokens` and the dashboard's *Settings* (admins) make one for each
   script or companion, which can do on the admin API what its role may.

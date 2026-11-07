@@ -35,6 +35,7 @@ type Request struct {
 	Client  ClientInfo        `json:"client"`
 	Body    BodyInfo          `json:"body,omitzero"`
 	MCP     MCPInfo           `json:"mcp,omitzero"`
+	API     APIInfo           `json:"api,omitzero"`
 	Swarm   SwarmInfo         `json:"swarm,omitzero"`
 	Login   LoginInfo         `json:"login,omitzero"`
 	// Robots is what the host's robots.txt says about this request for the
@@ -167,6 +168,22 @@ type MCPInfo struct {
 	Session         bool   `json:"session,omitempty"` // has an Mcp-Session-Id (its value is never recorded)
 	ProtocolVersion string `json:"protocol_version,omitempty"`
 	Rate1m          int    `json:"rate_1m,omitempty"` // messages of this session (or client) in the last minute
+}
+
+// APIInfo is what an API's OpenAPI document says about a request (package
+// openapi), when one covers it.
+type APIInfo struct {
+	Name      string `json:"name,omitempty"`      // the API, as openapi.apis names it
+	Operation string `json:"operation,omitempty"` // its operationId, or "GET /pets/{id}"
+	// Unknown is "path" when no path in the document matches, "method"
+	// when the path has no operation for the method.
+	Unknown string `json:"unknown,omitempty"`
+	// Violations are what the parameters and the body do otherwise than
+	// the operation says ("query.limit: must be an integer").
+	Violations []string `json:"violations,omitempty"`
+	// BodyUnchecked: the operation describes the body, and tempeh did not
+	// have all of it to check.
+	BodyUnchecked bool `json:"body_unchecked,omitempty"`
 }
 
 // SwarmInfo describes the swarm a request belongs to: the requests to the
@@ -585,6 +602,14 @@ func (r *Request) activation() map[string]any {
 			"session":          r.MCP.Session,
 			"protocol_version": r.MCP.ProtocolVersion,
 			"rate_1m":          r.MCP.Rate1m,
+		},
+		"api": map[string]any{
+			"checked":        r.API.Name != "",
+			"name":           r.API.Name,
+			"operation":      r.API.Operation,
+			"unknown":        r.API.Unknown != "",
+			"violations":     append([]string{}, r.API.Violations...),
+			"body_unchecked": r.API.BodyUnchecked,
 		},
 		"login": map[string]any{
 			"attempt":                r.Login.Attempt,

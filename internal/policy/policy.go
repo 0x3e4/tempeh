@@ -54,6 +54,7 @@ func mustEnv() *cel.Env {
 		cel.Variable("resp", dyn),
 		cel.Variable("body", dyn),
 		cel.Variable("mcp", dyn),
+		cel.Variable("api", dyn),
 		cel.Variable("swarm", dyn),
 		cel.Variable("login", dyn),
 		ext.Strings(),

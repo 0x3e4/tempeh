@@ -103,6 +103,24 @@ func Write(w io.Writer, e *events.Event) {
 		}
 		fmt.Fprintln(w)
 	}
+	if a := &r.API; a.Name != "" {
+		fmt.Fprintf(w, "  api: %s", Clean(a.Name))
+		switch a.Unknown {
+		case "path":
+			fmt.Fprint(w, ", no such path in its OpenAPI document")
+		case "method":
+			fmt.Fprintf(w, ", the path has no %s in its OpenAPI document", Clean(r.Method))
+		default:
+			fmt.Fprintf(w, ", operation %s", Clean(a.Operation))
+		}
+		if a.BodyUnchecked {
+			fmt.Fprint(w, ", body too large to check")
+		}
+		fmt.Fprintln(w)
+		for _, v := range a.Violations {
+			fmt.Fprintf(w, "    %s\n", Clean(v))
+		}
+	}
 	if sw := &r.Swarm; sw.ID != "" {
 		fmt.Fprintf(w, "  swarm %s: %d requests from %d clients in the last minute, spread %.2f, %.0f%% without cookie, %.0f%% returning, %.0f%% without referer, %.0f%% refused, penalty %.0f, cost %d\n",
 			sw.ID, sw.Rate1m, sw.IPs1m, sw.Spread, sw.Cookieless*100, sw.Returning*100, sw.Refererless*100, sw.Blocked*100, sw.Penalty, sw.Cost1m)

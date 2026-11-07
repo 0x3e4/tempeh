@@ -22,6 +22,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/explain"
 	"github.com/0x3e4/tempeh/internal/logship"
+	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -79,6 +80,8 @@ Commands:
   bots known                      the bots tempeh recognizes by name
   blocklist                       what "tempeh enforce" drops in the kernel
   unblock <prefix>                remove an escalated client from the kernel blocklist
+  openapi                         the APIs checked against their OpenAPI
+                                  documents, and where each document was found
   bans                            list active bans
   swarms [-host h] [-top 20] [-all]
                                   the swarms of the last minute with the most
@@ -161,6 +164,8 @@ func cmdCtl(args []string) error {
 		return c.bots(rest)
 	case "swarms":
 		return c.swarms(rest)
+	case "openapi":
+		return c.openapi()
 	case "forgive", "allow":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl %s <ip>", cmd)
@@ -768,6 +773,34 @@ func printHosts(w io.Writer, rep *api.HostsReport) {
 	for _, e := range rep.Added {
 		fmt.Fprintf(w, "%s\tadded by %s, %s\n", clean(e.Name), clean(e.By), e.Added.Local().Format(time.DateTime))
 	}
+}
+
+func (c *ctl) openapi() error {
+	var apis []openapi.Status
+	return c.get("/v1/openapi", &apis, func() {
+		if len(apis) == 0 {
+			fmt.Println("no APIs in openapi.apis")
+			return
+		}
+		w := table()
+		fmt.Fprintln(w, "API\tCHECKS\tDOCUMENT\tOPERATIONS\tLOADED")
+		for _, a := range apis {
+			checks := a.Host + a.Path
+			if a.Path == "" {
+				checks = a.Host + a.Base + "/"
+			}
+			doc, ops, at := "not loaded yet (asked for with the first request)", "-", "-"
+			if a.Loaded {
+				doc = a.From + " (" + a.Title + " " + a.Version + ", OpenAPI " + a.OpenAPI + ")"
+				ops, at = fmt.Sprint(a.Operations), a.LoadedAt.Local().Format(time.DateTime)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", clean(a.Name), clean(checks), clean(doc), ops, at)
+			if a.Error != "" {
+				fmt.Fprintf(w, "\t\tfailed: %s\t\t\n", clean(a.Error))
+			}
+		}
+		w.Flush()
+	})
 }
 
 func (c *ctl) swarms(args []string) error {

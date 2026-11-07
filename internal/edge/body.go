@@ -51,6 +51,9 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	if err != nil { // config.Load checked it; a hand-made config may not have
 		costs, _ = cost.NewTable(1, nil)
 	}
+	if s.APIs != nil {
+		s.APIs.Configure(cfg.OpenAPI.APIs)
+	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), hosts: cfg.HostList(),
@@ -72,6 +75,9 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 	max := s.cfg.Limits.BufferBody
 	if rc.mcp != nil && rc.req.MCP.Kind == "message" {
 		max = int64(rc.mcp.MaxBody) // a message is read whole, so every method in it is checked
+	}
+	if rc.apiReserved > 0 {
+		max = rc.apiReserved // read whole, to check it against its API's schema
 	}
 	var data []byte
 	if max > 0 {
