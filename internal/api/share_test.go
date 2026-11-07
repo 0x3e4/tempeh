@@ -47,7 +47,7 @@ func TestShareLink(t *testing.T) {
 	ev := e.a.Edge.Events.Recent(1, nil)[0]
 	id := ev.Request.ID
 
-	if code := e.call("POST", "/v1/events/"+id+"/share", "reader", nil, nil); code != http.StatusUnauthorized {
+	if code := e.call("POST", "/v1/events/"+id+"/share", "reader", nil, nil); code != http.StatusForbidden {
 		t.Fatalf("the read token made a link: %d", code)
 	}
 	for body, why := range map[string]string{

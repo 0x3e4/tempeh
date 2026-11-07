@@ -80,5 +80,8 @@ func (a *API) actor(r *http.Request) string {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		return whoFrom(r).user
 	}
+	if c, ok := r.Context().Value(callerKey{}).(caller); ok && c.name != "admin token" {
+		return "admin api, " + c.name
+	}
 	return "admin api"
 }

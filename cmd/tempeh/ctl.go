@@ -67,6 +67,10 @@ Commands:
                                   its own; -host upstream sends it the
                                   upstream's name instead of the visitor's
   routes rm <host>                remove a route added at runtime
+  tokens                          the API tokens made with a role
+  tokens add <name> -role viewer|operator|admin [-ttl 90d]
+                                  make one; it is shown once, here
+  tokens rm <id>                  take a token back
   bots                            what happens to the bots of each category
   bots <category> allow|verified|challenge|block|rules
                                   allow verified bots, allow only verified
@@ -151,6 +155,8 @@ func cmdCtl(args []string) error {
 		return c.hosts(rest)
 	case "routes":
 		return c.routes(rest)
+	case "tokens":
+		return c.tokens(rest)
 	case "bots":
 		return c.bots(rest)
 	case "swarms":
@@ -851,3 +857,45 @@ func clean(s string) string { return explain.Clean(s) }
 
 // short shortens s to n runes for table cells, after cleaning it.
 func short(s string, n int) string { return explain.Short(s, n) }
+
+func (c *ctl) tokens(args []string) error {
+	switch {
+	case len(args) == 0:
+		var list []api.TokenView
+		return c.get("/v1/tokens", &list, func() { printTokens(os.Stdout, list) })
+	case args[0] == "add" && len(args) >= 2:
+		fs := flag.NewFlagSet("tokens add", flag.ExitOnError)
+		role := fs.String("role", "", "viewer, operator or admin")
+		ttl := fs.String("ttl", "", "how long it works (90d, 720h); default: until taken back")
+		fs.Parse(args[2:])
+		var made api.TokenCreated
+		if err := c.do("POST", "/v1/tokens", map[string]string{"name": args[1], "role": *role, "ttl": *ttl}, &made); err != nil {
+			return err
+		}
+		fmt.Printf("%s\n\ntoken %s (%s), %s: keep it now, it is not shown again\n", made.Token, made.ID, clean(made.Name), made.Role)
+		return nil
+	case args[0] == "rm" && len(args) == 2:
+		return c.do("DELETE", "/v1/tokens/"+url.PathEscape(args[1]), nil, nil)
+	}
+	return fmt.Errorf("usage: tempeh ctl tokens [add <name> -role viewer|operator|admin [-ttl 90d] | rm <id>]")
+}
+
+func printTokens(w io.Writer, list []api.TokenView) {
+	if len(list) == 0 {
+		fmt.Fprintln(w, "no tokens made with a role")
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tNAME\tROLE\tUNTIL\tBY")
+	for _, t := range list {
+		until := "taken back"
+		if !t.Expires.IsZero() {
+			until = t.Expires.Local().Format(time.DateTime)
+			if t.Expired {
+				until += " (expired)"
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.ID, clean(t.Name), t.Role, until, clean(t.By))
+	}
+	tw.Flush()
+}

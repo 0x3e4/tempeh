@@ -815,4 +815,19 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/events/{id}/share", op(a.createShare))
 	mux.HandleFunc("POST /api/shares", op(a.createShares))
 	mux.HandleFunc("DELETE /api/shares/{id}", op(a.removeShare))
+	mux.HandleFunc("GET /api/tokens", a.adminRead(a.listTokens))
+	mux.HandleFunc("POST /api/tokens", adm(a.createToken))
+	mux.HandleFunc("DELETE /api/tokens/{id}", adm(a.removeToken))
+}
+
+// adminRead keeps a read to admins of a dashboard that may change things:
+// the API tokens are theirs to see.
+func (a *API) adminRead(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !a.Config().Dashboard.Actions || whoFrom(r).role < RoleAdmin {
+			writeErr(w, http.StatusForbidden, "this takes the admin role")
+			return
+		}
+		h(w, r)
+	}
 }

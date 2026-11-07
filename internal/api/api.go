@@ -83,6 +83,8 @@ type API struct {
 	// Auth signs people in to the dashboard (dashboard.auth: oidc); nil
 	// behind a login proxy.
 	Auth *DashboardAuth
+	// Tokens are the API tokens made with a role (optional).
+	Tokens *state.Tokens
 
 	testing atomic.Bool // a rule test is running
 }
@@ -103,19 +105,11 @@ func (a *API) Handler() http.Handler {
 		w.Write([]byte("ok\n"))
 	})
 
-	auth := func(readOnly bool, h http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !tokenMatches(got, a.Token) && !(readOnly && tokenMatches(got, a.ReadToken)) {
-				a.refused(r, got != "")
-				writeErr(w, http.StatusUnauthorized, "missing or invalid token")
-				return
-			}
-			h(w, r)
-		}
-	}
-	read := func(h http.HandlerFunc) http.HandlerFunc { return auth(true, h) }
-	write := func(h http.HandlerFunc) http.HandlerFunc { return auth(false, a.audited(h)) }
+	// The role each takes, as on the dashboard: read for a viewer, op for
+	// what an incident needs, write (admin) for what changes the setup.
+	read := func(h http.HandlerFunc) http.HandlerFunc { return a.withRole(RoleViewer, h) }
+	op := func(h http.HandlerFunc) http.HandlerFunc { return a.withRole(RoleOperator, a.audited(noted(h))) }
+	write := func(h http.HandlerFunc) http.HandlerFunc { return a.withRole(RoleAdmin, a.audited(noted(h))) }
 
 	if a.MetricsAuth {
 		mux.HandleFunc("GET /metrics", read(a.metrics))
@@ -126,7 +120,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/stats", read(a.stats))
 	mux.HandleFunc("GET /v1/rules", read(a.rules))
 	mux.HandleFunc("GET /v1/rules/{id}/source", read(a.ruleSource))
-	mux.HandleFunc("PATCH /v1/rules/{id}", write(a.setRuleMode))
+	mux.HandleFunc("PATCH /v1/rules/{id}", op(a.setRuleMode))
 	mux.HandleFunc("POST /v1/reload", write(a.reload))
 	mux.HandleFunc("POST /v1/logs/test", write(a.testLogs))
 	mux.HandleFunc("GET /v1/sigma", read(a.listSigma))
@@ -135,26 +129,26 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sigma/sync", write(a.syncSigma))
 	mux.HandleFunc("DELETE /v1/sigma/{id}", write(a.removeSigma))
 	mux.HandleFunc("GET /v1/bans", read(a.listBans))
-	mux.HandleFunc("POST /v1/bans", write(a.addBan))
-	mux.HandleFunc("DELETE /v1/bans/{id}", write(a.removeBan))
+	mux.HandleFunc("POST /v1/bans", op(a.addBan))
+	mux.HandleFunc("DELETE /v1/bans/{id}", op(a.removeBan))
 	mux.HandleFunc("GET /v1/events", read(a.listEvents))
 	mux.HandleFunc("GET /v1/events/summary", read(a.eventSummary))
 	mux.HandleFunc("GET /v1/events/{id}", read(a.getEvent))
 	mux.HandleFunc("GET /v1/events/{id}/trace", read(a.eventTrace))
-	mux.HandleFunc("POST /v1/events/{id}/share", write(a.createShare))
+	mux.HandleFunc("POST /v1/events/{id}/share", op(a.createShare))
 	mux.HandleFunc("GET /v1/shares", read(a.listShares))
-	mux.HandleFunc("POST /v1/shares", write(a.createShares))
-	mux.HandleFunc("DELETE /v1/shares/{id}", write(a.removeShare))
+	mux.HandleFunc("POST /v1/shares", op(a.createShares))
+	mux.HandleFunc("DELETE /v1/shares/{id}", op(a.removeShare))
 	mux.HandleFunc("GET /v1/clients/{ip}", read(a.client))
-	mux.HandleFunc("POST /v1/clients/{ip}/forgive", write(a.forgiveClient))
-	mux.HandleFunc("POST /v1/clients/{ip}/allow", write(a.allowClient))
+	mux.HandleFunc("POST /v1/clients/{ip}/forgive", op(a.forgiveClient))
+	mux.HandleFunc("POST /v1/clients/{ip}/allow", op(a.allowClient))
 	mux.HandleFunc("GET /v1/swarms", read(a.swarms))
 	mux.HandleFunc("GET /v1/costs", read(a.costs))
 	mux.HandleFunc("GET /v1/blocklist", read(a.getBlocklist))
-	mux.HandleFunc("DELETE /v1/blocklist", write(a.removeBlock))
+	mux.HandleFunc("DELETE /v1/blocklist", op(a.removeBlock))
 	mux.HandleFunc("GET /v1/bypass", read(a.listBypass))
-	mux.HandleFunc("POST /v1/bypass", write(a.setBypass))
-	mux.HandleFunc("DELETE /v1/bypass/{host}", write(a.removeBypass))
+	mux.HandleFunc("POST /v1/bypass", op(a.setBypass))
+	mux.HandleFunc("DELETE /v1/bypass/{host}", op(a.removeBypass))
 	mux.HandleFunc("GET /v1/hosts", read(a.listHosts))
 	mux.HandleFunc("POST /v1/hosts", write(a.addHosts))
 	mux.HandleFunc("DELETE /v1/hosts/{name}", write(a.removeHost))
@@ -168,6 +162,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/policies", read(a.listPolicies))
 	mux.HandleFunc("POST /v1/policies", write(a.addPolicy))
 	mux.HandleFunc("DELETE /v1/policies/{id}", write(a.removePolicy))
+	mux.HandleFunc("GET /v1/tokens", a.withRole(RoleAdmin, a.listTokens))
+	mux.HandleFunc("POST /v1/tokens", write(a.createToken))
+	mux.HandleFunc("DELETE /v1/tokens/{id}", write(a.removeToken))
 	return mux
 }
 

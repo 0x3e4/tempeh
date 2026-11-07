@@ -382,6 +382,33 @@
     <div class="region" id="shares"></div>
   </section>
 
+  <section class="block" id="tokens-block" data-pg="settings" aria-labelledby="h-tokens" hidden>
+    <div class="head">
+      <h2 id="h-tokens">API tokens</h2>
+      <p class="meta" id="tokens-meta">For scripts and companions: each may do on the admin API what its role may.</p>
+    </div>
+    <form class="field-row ban-form" id="token-form" novalidate>
+      <label for="token-name" class="field__label">make</label>
+      <input id="token-name" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="what it is for: grafana, a script">
+      <label for="token-role" class="visually-hidden">Its role</label>
+      <select id="token-role" class="select">
+        <option value="viewer">viewer</option>
+        <option value="operator">operator</option>
+        <option value="admin">admin</option>
+      </select>
+      <label for="token-ttl" class="visually-hidden">How long it works</label>
+      <select id="token-ttl" class="select">
+        <option value="30d">for 30 days</option>
+        <option value="90d" selected>for 90 days</option>
+        <option value="365d">for a year</option>
+        <option value="">until taken back</option>
+      </select>
+      <button type="submit" class="btn">make</button>
+    </form>
+    <div class="region" id="token-made" hidden></div>
+    <div class="region" id="tokens"></div>
+  </section>
+
   <section class="block" data-pg="settings" aria-labelledby="h-pages">
     <div class="head">
       <h2 id="h-pages">Pages</h2>

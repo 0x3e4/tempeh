@@ -134,7 +134,6 @@ does their story add up?"** Its design follows from that:
 | **Today** | JA4, HTTP/2 and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
 | **Next: identity beyond the address** | The header order of HTTP/1.1 requests, as HTTP/2 connections already give it, and counters per fingerprint for clients that rotate through a large IPv6 allocation. |
-| **Next: API tokens with a role** | Tokens for scripts and companions that can do what a viewer, an operator or an admin can, instead of one admin token for everything. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | A multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
@@ -3216,51 +3215,85 @@ scrapes with `authorization: {credentials_file: …}` containing the read token.
 - **Other uses:** cron reports, or `tempeh ctl stats -window 6h`.
 
 **Tokens.** Dashboards should use the read-only token
-(`admin.read_token_file`, or `TEMPEH_READ_TOKEN`). It is accepted on every
-`GET` endpoint but cannot ban, upload or change rules.
+(`admin.read_token_file`, or `TEMPEH_READ_TOKEN`) or a [viewer
+token](#tokens-with-a-role). It is accepted on every `GET` endpoint but
+cannot ban, upload or change rules.
 
 **Logs.** `events.jsonl` has one JSON object per request with the full
 decision trace. To get decisions into Loki, Graylog or a SIEM, use
 [log shipping](#log-shipping-syslog-gelf-loki), or point a collector
 (Alloy, Vector, Filebeat) at the file.
 
+### Tokens with a role
+
+The admin token can do everything, so it belongs to `tempeh ctl` alone.
+Everything else gets a token of its own, with the role it needs (the
+[roles](#signing-in-and-roles) of the dashboard): Grafana or a status page
+a `viewer`, a SOAR playbook that bans an `operator`, a deploy pipeline that
+uploads rules an `admin`.
+
+```sh
+tempeh ctl tokens add grafana -role viewer -ttl 90d   # shown once: keep it now
+tempeh ctl tokens                                     # id, name, role, until when, by whom
+tempeh ctl tokens rm 3f9a1c07                         # take it back
+```
+
+The dashboard's *Settings* page does the same for admins.
+
+- **Only a hash is kept** (SHA-256, in `tokens.json` next to
+  `state.bans_file`, or in Redis with `cluster.redis`), so the token is
+  shown once, when it is made. Every worker takes it within
+  `cluster.sync`.
+- **Tokens look like** `tempeh_3f9a1c07_…`: the id after the prefix finds
+  the token, which `tempeh ctl tokens rm` and the audit log name it by.
+- **`-ttl`** (`30d`, `720h`) makes it stop working by itself; without one it
+  works until taken back. The dashboard offers 90 days.
+- **The audit log** names the token and its role for every change.
+- The admin and read tokens stay as they are: the admin token is an admin,
+  the read token a viewer.
+
 ### Admin API reference
 
 > [!TIP]
-> Every `GET` endpoint accepts the read-only token. Give that one to
-> dashboards and scripts; only `tempeh ctl` needs the admin token.
+> Every `GET` endpoint takes the read-only token, or any [token with a
+> role](#tokens-with-a-role). Give each script one with the role it needs;
+> only `tempeh ctl` needs the admin token.
 
-| Endpoint | Token | Purpose |
+The role a call takes; the admin token is an admin, the read token a
+viewer. A token without it gets 403, a missing or wrong one 401.
+
+| Endpoint | Role | Purpose |
 |---|---|---|
 | `GET /healthz` | none | health |
-| `GET /metrics` | none, or read with `admin.metrics_auth` | Prometheus |
-| `GET /v1/status` | read | counters, loaded rules |
-| `GET /v1/stats?window=&step=&top=&host=` | read | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
-| `GET /v1/rules?source=` | read | rules with hit counters |
-| `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | admin | change a rule's mode (persisted) |
+| `GET /metrics` | none, or viewer with `admin.metrics_auth` | Prometheus |
+| `GET /v1/status` | viewer | counters, loaded rules |
+| `GET /v1/stats?window=&step=&top=&host=` | viewer | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
+| `GET /v1/rules?source=` | viewer | rules with hit counters |
+| `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted) |
 | `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up |
 | `POST /v1/logs/test` | admin | send every log output a test record; each output's state, counts and last error |
-| `GET /v1/sigma` | read | uploaded rules |
+| `GET /v1/sigma` | viewer | uploaded rules |
 | `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule |
 | `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
-| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&q=&limit=&before=` | read | recent decisions, newest first. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
-| `GET /v1/events/summary` | read | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
-| `GET /v1/events/{id}` | read | one decision with its trace |
-| `GET /v1/events/{id}/trace` | read | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
-| `POST /v1/events/{id}/share` | admin | a link that shows the decision to someone without the dashboard ([Sharing a decision](#sharing-a-decision)). Takes `{"ttl": "24h", "views": 1, "detail": "summary", "note": "..."}`, every field optional (`views: 0`: until it expires); answers 201 with the `url`, shown only then |
-| `POST /v1/shares` | admin | one link to several decisions: `{"filter": {"ip": "203.0.113.7", "action": "block"}, "limit": 50}` and the settings of `/v1/events/{id}/share`. The filter takes `ip`, `asn`, `country`, `host`, `path`, `rule`, `q`, `mcp`, `bot` (one of them at least), and `action`, `verified`, `category` and `status`, which only narrow |
-| `GET /v1/shares`, `DELETE /v1/shares/{id}` | read / admin | the shared links that still work, without their tokens; withdraw one |
-| `GET /v1/clients/{ip}` | read | a client's behaviour counters |
-| `GET /v1/swarms?host=&top=` | read | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
-| `GET /v1/costs?host=&top=` | read | the most expensive routes this worker learned |
-| `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | read / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
-| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | read / admin | where hosts go: routes from tempeh.yaml (fixed) and those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
-| `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | read / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
-| `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | read / admin | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host` |
-| `GET /v1/blocklist?since=&wait=30s` | read | kernel blocklist (long poll), used by `tempeh enforce` |
-| `DELETE /v1/blocklist?prefix=` | admin | unblock an escalated client and reset its reputation |
+| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&q=&limit=&before=` | viewer | recent decisions, newest first. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events/summary` | viewer | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
+| `GET /v1/events/{id}` | viewer | one decision with its trace |
+| `GET /v1/events/{id}/trace` | viewer | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
+| `POST /v1/events/{id}/share` | operator | a link that shows the decision to someone without the dashboard ([Sharing a decision](#sharing-a-decision)). Takes `{"ttl": "24h", "views": 1, "detail": "summary", "note": "..."}`, every field optional (`views: 0`: until it expires); answers 201 with the `url`, shown only then |
+| `POST /v1/shares` | operator | one link to several decisions: `{"filter": {"ip": "203.0.113.7", "action": "block"}, "limit": 50}` and the settings of `/v1/events/{id}/share`. The filter takes `ip`, `asn`, `country`, `host`, `path`, `rule`, `q`, `mcp`, `bot` (one of them at least), and `action`, `verified`, `category` and `status`, which only narrow |
+| `GET /v1/shares`, `DELETE /v1/shares/{id}` | viewer / operator | the shared links that still work, without their tokens; withdraw one |
+| `GET /v1/clients/{ip}` | viewer | a client's behaviour counters |
+| `GET /v1/swarms?host=&top=` | viewer | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
+| `GET /v1/costs?host=&top=` | viewer | the most expensive routes this worker learned |
+| `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
+| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed) and those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
+| `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
+| `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host` |
+| `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
+| `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client and reset its reputation |
+| `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` | admin | the [tokens made with a role](#tokens-with-a-role), never their hashes. `POST` takes `{"name": "grafana", "role": "viewer", "ttl": "90d"}` (`ttl` empty: until taken back) and answers 201 with the `token`, shown only then |
 
 ---
 
@@ -3279,6 +3312,7 @@ tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode e
                  share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot … [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
+                 tokens [add <name> -role viewer|operator|admin [-ttl 90d] | rm <id>]
                  bots [<category> allow|verified|challenge|block|rules | known]
                  bypass|attack all|<host> -for 1h | bypass|attack off all|<host>
 ```

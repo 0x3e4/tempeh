@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- API tokens with a role: `tempeh ctl tokens add <name> -role viewer|operator|admin [-ttl 90d]`,
+  `/v1/tokens` and the dashboard's *Settings* (admins) make one for each
+  script or companion, which can do on the admin API what its role may.
+  Only a hash is kept (`tokens.json`, or Redis), so a token is shown once;
+  every worker takes it, `-ttl` ends it by itself, `tokens rm` takes it
+  back, and the audit log names it for every change.
 - Signing in to the dashboard with OpenID Connect (`dashboard.auth: oidc`,
   `dashboard.oidc`): Authentik, Keycloak, Entra ID, Google and others,
   with the authorization code flow and PKCE, and the ID token checked
@@ -160,6 +166,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every admin API call takes a role, as on the dashboard: the read token
+  is a viewer, the admin token an admin. A valid token whose role does not
+  suffice (the read token on a change) now gets 403 instead of 401.
 - The HTTPS listener terminates TLS in tempeh's own listener and hands the
   connections to net/http, which serves HTTP/1.1 and HTTP/2 on them as
   before (handshake timeouts, `Request.TLS`, the reply to plain HTTP on

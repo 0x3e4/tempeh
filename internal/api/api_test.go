@@ -130,7 +130,7 @@ func TestTokens(t *testing.T) {
 	if code := e.call("GET", "/v1/stats", "reader", nil, nil); code != 200 {
 		t.Errorf("read token on GET: %d", code)
 	}
-	if code := e.call("POST", "/v1/sigma", "reader", []byte(customRule), nil); code != 401 {
+	if code := e.call("POST", "/v1/sigma", "reader", []byte(customRule), nil); code != 403 {
 		t.Errorf("read token on POST: %d", code)
 	}
 	if code := e.call("GET", "/v1/stats", "nope", nil, nil); code != 401 {
@@ -397,7 +397,7 @@ func TestBlocklistLongPoll(t *testing.T) {
 	if len(bl.Entries) != 1 {
 		t.Errorf("ja4 ban leaked into the kernel list: %+v", bl.Entries)
 	}
-	if code := e.call("DELETE", "/v1/blocklist?prefix=198.51.100.0/24", "reader", nil, nil); code != 401 {
+	if code := e.call("DELETE", "/v1/blocklist?prefix=198.51.100.0/24", "reader", nil, nil); code != 403 {
 		t.Errorf("read token may not unblock: %d", code)
 	}
 }

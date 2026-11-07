@@ -132,6 +132,10 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	tokens, err := state.NewTokens(stateFile(cfg, "tokens.json"))
+	if err != nil {
+		return err
+	}
 	var shares *state.Shares
 	if cfg.Share.Enabled {
 		if shares, err = state.NewShares(stateFile(cfg, "shares.json")); err != nil {
@@ -148,6 +152,7 @@ func cmdRun(args []string) error {
 			func() error { return hosts.Share(cl.Set("hosts")) },
 			func() error { return routes.Share(cl.Set("routes")) },
 			func() error { return botRules.Share(cl.Set("bot_rules")) },
+			func() error { return tokens.Share(cl.Set("api_tokens")) },
 		}
 		if shares != nil {
 			pending = append(pending, func() error { return shares.Share(cl.Set("shares")) })
@@ -360,6 +365,7 @@ func cmdRun(args []string) error {
 		Config:      current.Load,
 		Started:     time.Now(),
 		Auth:        dashAuth,
+		Tokens:      tokens,
 		Reload: func() (*config.Diagnostics, error) {
 			reloadMu.Lock()
 			defer reloadMu.Unlock()
@@ -492,6 +498,9 @@ func cmdRun(args []string) error {
 			}
 			if err := botRules.Refresh(); err != nil {
 				log.Warn("bot rules not reloaded", "err", err)
+			}
+			if err := tokens.Refresh(); err != nil {
+				log.Warn("api tokens not reloaded", "err", err)
 			}
 			if shares != nil {
 				if err := shares.Refresh(); err != nil {

@@ -279,3 +279,65 @@ func TestOIDCNoRole(t *testing.T) {
 		t.Fatalf("callback: %d", r.StatusCode)
 	}
 }
+
+// Tokens made with a role do what that role may, on the admin API: an
+// operator token bans but adds no host, a viewer token reads; one taken
+// back or expired no longer works, and the hash is never listed.
+func TestRoleTokens(t *testing.T) {
+	e := setup(t)
+	e.a.Tokens, _ = state.NewTokens("")
+	make := func(role, ttl string) TokenCreated {
+		t.Helper()
+		var made TokenCreated
+		body := `{"name":"ci ` + role + `","role":"` + role + `","ttl":"` + ttl + `"}`
+		if code := e.call("POST", "/v1/tokens", "admin", []byte(body), &made); code != 201 || !strings.HasPrefix(made.Token, "tempeh_"+made.ID+"_") {
+			t.Fatalf("make %s: %d %+v", role, code, made)
+		}
+		return made
+	}
+	operator, viewer := make("operator", "90d"), make("viewer", "")
+	ban := []byte(`{"kind":"ip","value":"198.51.100.9","ttl":"1h"}`)
+	for _, c := range []struct {
+		token, method, path string
+		body                []byte
+		want                int
+	}{
+		{viewer.Token, "GET", "/v1/stats", nil, 200},
+		{viewer.Token, "POST", "/v1/bans", ban, 403},
+		{operator.Token, "POST", "/v1/bans", ban, 201},
+		{operator.Token, "POST", "/v1/hosts", []byte(`{"names":["x.example.com"]}`), 403},
+		{operator.Token, "GET", "/v1/tokens", nil, 403}, // tokens are an admin's
+		{operator.Token + "x", "GET", "/v1/stats", nil, 401},
+		{"tempeh_" + operator.ID + "_forged", "GET", "/v1/stats", nil, 401},
+	} {
+		if code := e.call(c.method, c.path, c.token, c.body, nil); code != c.want {
+			t.Errorf("%.20s %s %s: %d, want %d", c.token, c.method, c.path, code, c.want)
+		}
+	}
+	var list []map[string]any
+	if code := e.call("GET", "/v1/tokens", "admin", nil, &list); code != 200 || len(list) != 2 {
+		t.Fatalf("list: %d %v", code, list)
+	}
+	for _, tok := range list {
+		if _, ok := tok["hash"]; ok {
+			t.Fatalf("a hash listed: %v", tok)
+		}
+	}
+	if code := e.call("DELETE", "/v1/tokens/"+viewer.ID, "admin", nil, nil); code != 204 {
+		t.Fatalf("remove: %d", code)
+	}
+	if code := e.call("GET", "/v1/stats", viewer.Token, nil, nil); code != 401 {
+		t.Fatalf("a removed token still works: %d", code)
+	}
+	// One past its time.
+	expired, id, hash := state.NewToken()
+	e.a.Tokens.Add(state.TokenEntry{ID: id, Name: "old", Role: "admin", Hash: hash, Added: time.Now().Add(-2 * time.Hour), Expires: time.Now().Add(-time.Hour)})
+	if code := e.call("GET", "/v1/stats", expired, nil, nil); code != 401 {
+		t.Fatalf("an expired token works: %d", code)
+	}
+	for _, bad := range []string{`{"name":"","role":"viewer"}`, `{"name":"x","role":"root"}`, `{"name":"x","role":"viewer","ttl":"forever"}`} {
+		if code := e.call("POST", "/v1/tokens", "admin", []byte(bad), nil); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+}

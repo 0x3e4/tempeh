@@ -347,7 +347,7 @@ func TestHostsEndpoints(t *testing.T) {
 	if code := e.call("POST", "/v1/hosts", "admin", []byte(`{"names": ["a b"]}`), nil); code != 400 {
 		t.Fatalf("a bad name: %d", code)
 	}
-	if code := e.call("POST", "/v1/hosts", "reader", body, nil); code != 401 {
+	if code := e.call("POST", "/v1/hosts", "reader", body, nil); code != 403 {
 		t.Fatalf("with the read token: %d", code)
 	}
 	if code := e.call("DELETE", "/v1/hosts/shop.example.com", "admin", nil, nil); code != 204 {
@@ -423,7 +423,7 @@ func TestBotsEndpoints(t *testing.T) {
 	if code := e.call("GET", "/v1/bots", "reader", nil, &rep); code != 200 || len(rep.Rules) != 0 || len(rep.Catalog) == 0 || len(rep.Categories) == 0 {
 		t.Fatalf("before: %d %+v", code, rep)
 	}
-	if code := e.call("PUT", "/v1/bots/ai_crawler", "reader", []byte(`{"action": "block"}`), nil); code != 401 {
+	if code := e.call("PUT", "/v1/bots/ai_crawler", "reader", []byte(`{"action": "block"}`), nil); code != 403 {
 		t.Errorf("a reader set a rule: %d", code)
 	}
 	if code := e.call("PUT", "/v1/bots/ai_crawler", "admin", []byte(`{"action": "block"}`), &rep); code != 200 ||

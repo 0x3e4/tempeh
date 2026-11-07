@@ -1356,6 +1356,26 @@
           "Link to " + clean(s.event) + " withdrawn: it no longer opens."), "share:" + s.id))))))));
   }
 
+  // The API tokens made with a role (admins only). A token is shown once,
+  // when it is made, above the list.
+  function renderTokens(list) {
+    if (!list.length) {
+      empty($("tokens"), "No tokens made with a role.", "The admin and read tokens in the data directory work as before; make one here for each script, with the role it needs.");
+      return;
+    }
+    full($("tokens"), el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "role"), el("th", { scope: "col", class: "opt" }, "until"),
+        el("th", { scope: "col", class: "opt--mid" }, "by"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
+      el("tbody", {}, list.map((t) => el("tr", { key: t.id },
+        el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(t.id) }, clean(t.name))),
+        el("td", { class: "nowrap" }, clean(t.role)),
+        el("td", { class: "meta opt nowrap" }, t.expires ? stamp(t.expires) + (t.expired ? " (expired)" : "") : "until taken back"),
+        el("td", { class: "meta opt--mid nowrap" }, el("span", { class: "clip clip--short", title: clean(t.by || "") }, clean(t.by || ""))),
+        el("td", { class: "nowrap" }, sureButton("take back", () => doing(removal("token:" + t.id, "api/tokens/" + encodeURIComponent(t.id)),
+          "Token " + clean(t.name) + " taken back: it no longer works."), "token:" + t.id))))))));
+  }
+
   // The trace of a decision as text, fetched once it is shown so that a
   // click can copy it at once.
   const traces = new Map();
@@ -2862,7 +2882,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -2881,6 +2901,7 @@
       state.page === "bots" ? api("api/stats?window=" + state.window + "&top=50" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")) : null,
       state.page === "settings" ? api("api/stats?window=24h&top=50") : null,
       allowed.enabled && allowed.share && state.page === "settings" ? api("api/shares") : null,
+      allowed.admin && state.page === "settings" ? api("api/tokens") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -2899,6 +2920,8 @@
     if (upstreams.status === "fulfilled" && upstreams.value) renderUpstreams(trimGone(upstreams.value, "added", (e) => "route:" + e.host));
     $("shares-block").hidden = !(allowed.enabled && allowed.share);
     if (shared.status === "fulfilled" && shared.value) renderShares(shared.value.filter((s) => !isGone("share:" + s.id)));
+    $("tokens-block").hidden = !allowed.admin;
+    if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));
     if (botRules.status === "fulfilled" && botRules.value) {
       bots.rep = botRules.value;
       if (botStats.status === "fulfilled" && botStats.value) bots.stats = botStats.value;
@@ -3125,6 +3148,21 @@
   $("hosts-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     serveNames([$("hosts-name").value]).then(() => { if (!serving.pending) $("hosts-name").value = ""; });
+  });
+
+  $("token-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = $("token-name").value.trim();
+    if (!name) return;
+    const body = JSON.stringify({ name, role: $("token-role").value, ttl: $("token-ttl").value });
+    doing(async () => {
+      const made = await write("POST", "api/tokens", body);
+      const box = $("token-made");
+      box.replaceChildren(el("p", { class: "meta" }, "Token " + clean(made.name) + " (" + clean(made.role) + "). Keep it now: it is not shown again. ", copyButton(made.token)),
+        el("pre", { class: "quick__yaml" }, el("code", {}, clean(made.token))));
+      box.hidden = false;
+      $("token-name").value = "";
+    }, "Made a token for " + clean(name) + ".");
   });
 
   $("ban-form").addEventListener("submit", (ev) => {
