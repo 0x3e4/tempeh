@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -398,7 +399,10 @@ func cmdRun(args []string) error {
 				return nil, err
 			}
 			rs, diag := fresh.BuildRules(modes.All())
-			diag.Restart = restartOnly(current.Load(), fresh)
+			// Against what the process started with, not the last reload:
+			// a change only a restart takes up stays listed on every reload
+			// until then, not only on the first one after it.
+			diag.Restart = restartOnly(cfg, fresh)
 			for _, what := range diag.Restart {
 				log.Warn("tempeh.yaml changed what a reload does not take up; restart tempeh to apply it", "changed", what)
 			}
@@ -754,6 +758,36 @@ func restartOnly(old, fresh *config.Config) []string {
 	}
 	if old.Share.Enabled != fresh.Share.Enabled {
 		out = append(out, "share.enabled")
+	}
+	// What the edge, the admin API and the event log took at the start and
+	// keep: a reload changing it must say so, or the operator believes a
+	// trust they withdrew (a proxy, a scraper) or a redaction they added is
+	// in effect.
+	if !slices.Equal(old.TrustedProxies, fresh.TrustedProxies) || old.JA4Header != fresh.JA4Header || old.GeoIP.Header != fresh.GeoIP.Header {
+		out = append(out, "trusted_proxies, ja4_header and geoip.header")
+	}
+	if old.Auth.Enabled != fresh.Auth.Enabled {
+		out = append(out, "auth.enabled")
+	}
+	if old.Admin.MetricsAuth != fresh.Admin.MetricsAuth || old.Stats.PrometheusTop != fresh.Stats.PrometheusTop ||
+		old.Stats.PrometheusTopWindow != fresh.Stats.PrometheusTopWindow {
+		out = append(out, "admin.metrics_auth and stats.prometheus_top")
+	}
+	if !reflect.DeepEqual(old.Events, fresh.Events) {
+		out = append(out, "events (redaction, path)")
+	}
+	if !reflect.DeepEqual(old.Kernel, fresh.Kernel) || old.FailOpen != fresh.FailOpen || old.State.BlockPenalty != fresh.State.BlockPenalty {
+		out = append(out, "kernel, fail_open and state.block_penalty")
+	}
+	if old.VerifyCrawlers != fresh.VerifyCrawlers || !reflect.DeepEqual(old.Bots, fresh.Bots) {
+		out = append(out, "verify_crawlers and bots")
+	}
+	if old.Upstream != fresh.Upstream || old.UpstreamTLSVerify != fresh.UpstreamTLSVerify || old.UpstreamSNIFromHost != fresh.UpstreamSNIFromHost {
+		out = append(out, "upstream, upstream_tls_verify and upstream_sni_from_host")
+	}
+	if old.Limits.BufferBody != fresh.Limits.BufferBody || old.Limits.MaxInflightPerClient != fresh.Limits.MaxInflightPerClient ||
+		old.Limits.ReadTimeout != fresh.Limits.ReadTimeout || !reflect.DeepEqual(old.Tarpit, fresh.Tarpit) || !reflect.DeepEqual(old.Robots, fresh.Robots) {
+		out = append(out, "limits (buffer_body, max_inflight_per_client, read_timeout), tarpit and robots")
 	}
 	return out
 }

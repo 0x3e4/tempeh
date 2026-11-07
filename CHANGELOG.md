@@ -483,6 +483,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default) and skip the rules that spare verified bots. A key's `nbf` and
   `exp` are now checked when it is used, a directory that answers without
   it ends it, and an unreachable one keeps its keys for at most 24 hours.
+- A reload kept what the edge, the admin API and the event log read at the
+  start (`trusted_proxies`, `metrics_auth`, the event redaction,
+  `never_escalate`, `fail_open` and more) and named none of it in its
+  restart list: a proxy removed from `trusted_proxies` and reloaded (the
+  shipped config reloads on every edit) could still set the client
+  address through X-Forwarded-For, past a ban on itself. The restart list
+  now names all of it, compared with what the process started with, so it
+  keeps saying so on every reload until the restart.
 
 ## [0.8.0] - 2026-11-02
 

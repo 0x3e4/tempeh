@@ -3756,7 +3756,16 @@ block   4         6
 
 Everything is configured in one YAML file. [`deploy/tempeh.yaml`](deploy/tempeh.yaml)
 documents every key with its default. tempeh reloads it on `SIGHUP`,
-`tempeh ctl reload`, or on its own with `watch_rules`.
+`tempeh ctl reload`, or on its own with `watch_rules`. A reload takes up
+rules, limits, hosts, routes and pages; what is read once at the start
+needs a restart, and the reload says which of it changed (in the log, in
+`tempeh ctl reload`, on the dashboard), on every reload until the
+restart: listeners, `upstream`, `trusted_proxies` with `ja4_header` and
+`geoip.header`, `auth.enabled`, `admin.metrics_auth`,
+`stats.prometheus_top`, `events` (redaction), `kernel`, `fail_open`,
+`state.block_penalty`, `verify_crawlers` and `bots`, `buffer_body`,
+`max_inflight_per_client`, `read_timeout`, `tarpit`, `robots`, logging,
+the dashboard's sign-in, `cluster` and `share.enabled`.
 
 | Section | What it controls |
 | --- | --- |
