@@ -318,7 +318,7 @@ func (s *Set) load(e *entry, host string) {
 	}
 	e.failures, e.err, e.next = 0, "", now.Add(a.Refresh)
 	if e.spec == nil || e.from != from || e.spec.Operations() != spec.Operations() || e.spec.Version != spec.Version {
-		s.log.Info("openapi: loaded the API's document", "api", a.Name, "from", from,
+		s.log.Info("openapi: loaded the API's document", "api", a.Name, "from", shownURL(from),
 			"title", spec.Title, "version", spec.Version, "operations", spec.Operations())
 	}
 	e.spec, e.from, e.self, e.loadedAt = spec, from, selfPath, now
@@ -412,10 +412,26 @@ func (s *Set) get(ctx context.Context, u string) ([]byte, error) {
 	req.Header.Set("Accept", "application/json, application/yaml;q=0.9, */*;q=0.1")
 	resp, err := s.client.Do(req)
 	if err != nil {
+		var ue *url.Error // net/http names the URL, query and user included
+		if errors.As(err, &ue) {
+			err = fmt.Errorf("%s %q: %w", ue.Op, shownURL(ue.URL), ue.Err)
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
 	return ReadDocument(resp)
+}
+
+// shownURL is a document URL as the status and the log show it: without
+// credentials, query and fragment, where a document host takes its key
+// (?access_token=). Anything that is no URL with a host is kept.
+func shownURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return s
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment = nil, "", false, ""
+	return u.String()
 }
 
 // ReadDocument reads a response that should hold an OpenAPI document.
@@ -465,9 +481,9 @@ func (s *Set) Status() []Status {
 	out := make([]Status, 0, len(s.entries))
 	for _, e := range s.entries {
 		st := Status{Name: e.api.Name, Host: e.api.Host, Path: e.api.Path, Base: e.api.Base,
-			Source: cmpOr(e.api.File, e.api.Spec), Error: e.err}
+			Source: cmpOr(e.api.File, shownURL(e.api.Spec)), Error: e.err}
 		if e.spec != nil {
-			st.Loaded, st.From, st.LoadedAt = true, e.from, e.loadedAt
+			st.Loaded, st.From, st.LoadedAt = true, shownURL(e.from), e.loadedAt
 			st.Title, st.Version, st.OpenAPI, st.Operations = e.spec.Title, e.spec.Version, e.spec.OpenAPI, e.spec.Operations()
 			if st.Base == "" {
 				st.Base = e.spec.Base

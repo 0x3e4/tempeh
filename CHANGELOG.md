@@ -440,6 +440,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   body-parser on a charset, read every key after it. JSON with NUL bytes
   (UTF-16 or UTF-32) is now refused as `json_encoding`, as XML with them
   already was.
+- Viewers could read credentials from configured URLs: the key in the
+  query of a log output's URL showed in `last_error` of `/v1/status` when
+  the URL also had a password (net/http writes it as `user:***@`, which
+  the string match missed), and an OpenAPI `spec` URL showed its user,
+  password and query in `/v1/openapi` and the dashboard. Both are now
+  shown without user, password and query, in the log too.
 
 ## [0.8.0] - 2026-11-02
 

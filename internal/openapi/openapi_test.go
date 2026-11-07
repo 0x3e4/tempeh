@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -340,5 +342,51 @@ func TestSetPath(t *testing.T) {
 	}
 	if b := set.For("example.com", "/other"); b != nil {
 		t.Error("a path outside the API is covered")
+	}
+}
+
+// Regression: a spec URL's credentials (user and password, a key in the
+// query) are not shown in the status that viewers read, loaded or not, nor
+// in the error net/http writes the URL into.
+func TestStatusHidesSpecURLCredentials(t *testing.T) {
+	docs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("access_token") != "TOKEN123" {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		io.WriteString(w, `{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/items":{"get":{}}}}`)
+	}))
+	defer docs.Close()
+	u, _ := url.Parse(docs.URL)
+	apis := []API{
+		{Host: "a.example.com", Spec: "http://docs-user:s3cr3t-pass@" + u.Host + "/openapi.json?access_token=TOKEN123"},
+		{Host: "b.example.com", Spec: "http://docs-user:s3cr3t-pass@127.0.0.1:1/openapi.json?access_token=TOKEN456"},
+	}
+	if err := Prepare(apis); err != nil {
+		t.Fatal(err)
+	}
+	set := NewSet(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	set.Configure(apis)
+	set.For("a.example.com", "/items")
+	set.For("b.example.com", "/items")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		st := set.Status()
+		if len(st) == 2 && (st[0].Loaded || st[0].Error != "") && (st[1].Loaded || st[1].Error != "") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	st := set.Status()
+	for _, s := range st {
+		all := s.Source + " " + s.From + " " + s.Error
+		for _, secret := range []string{"s3cr3t-pass", "docs-user", "TOKEN123", "TOKEN456"} {
+			if strings.Contains(all, secret) {
+				t.Errorf("%s shows %s: %+v", s.Name, secret, s)
+			}
+		}
+	}
+	if !st[0].Loaded || st[1].Error == "" {
+		t.Errorf("one should be loaded and one failing: %+v", st)
 	}
 }

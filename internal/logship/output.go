@@ -354,6 +354,7 @@ func (o *output) settle(n int, err error) {
 // failing logs only when the state changes, so an unreachable destination
 // produces two lines, not one per record.
 func (o *output) failing(err error) {
+	err = scrubbed(err) // the status and the log show no credentials or query
 	o.up.Store(false)
 	o.lastErr.set(err)
 	if !o.down.Swap(true) {
@@ -362,7 +363,7 @@ func (o *output) failing(err error) {
 			what = "records wait in the spool until it recovers"
 		}
 		o.log.Warn("log output failing; "+what, "output", o.opt.Name,
-			"url", o.url.Redacted(), "err", err)
+			"url", o.shownURL(), "err", err)
 	}
 }
 

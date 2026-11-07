@@ -3,6 +3,7 @@ package logship
 import (
 	"bufio"
 	"errors"
+	"log/slog"
 	"net"
 	"net/url"
 	"strings"
@@ -75,5 +76,22 @@ func TestStatusHidesTheQuery(t *testing.T) {
 	}
 	if strings.Contains(st.LastError, "s3cr3t") || strings.Contains(st.LastError, "pw") || !strings.Contains(st.LastError, "connection refused") {
 		t.Errorf("error %q", st.LastError)
+	}
+}
+
+// Regression: net/http writes the URL with the password as *** and the
+// query kept, which no string match of the configured URL finds. Neither
+// the status (read by viewers) nor the log may show the query's key.
+func TestStatusHidesTheQueryOfARealError(t *testing.T) {
+	var logged strings.Builder
+	u, _ := url.Parse("https://user:pw@logs.example.net/ingest?api_key=s3cr3t")
+	o := &output{opt: Output{Name: "vendor", Type: "json"}, url: u, log: slog.New(slog.NewTextHandler(&logged, nil))}
+	o.failing(&url.Error{Op: "Post", URL: "https://user:***@logs.example.net/ingest?api_key=s3cr3t", Err: errors.New("dial tcp: connection refused")})
+	st := o.status()
+	if strings.Contains(st.LastError, "s3cr3t") || strings.Contains(st.LastError, "***") || !strings.Contains(st.LastError, "connection refused") {
+		t.Errorf("status error %q", st.LastError)
+	}
+	if strings.Contains(logged.String(), "s3cr3t") {
+		t.Errorf("logged: %s", logged.String())
 	}
 }

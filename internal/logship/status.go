@@ -1,7 +1,10 @@
 package logship
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +59,23 @@ func (o *output) shownURL() string {
 	u := *o.url
 	u.User, u.RawQuery, u.ForceQuery, u.Fragment = nil, "", false, ""
 	return u.String()
+}
+
+// scrubbed is err with the URL net/http names in it shown as shownURL
+// does. Matching the configured URL as a string misses net/http's own
+// spelling of it (user:***@, query kept), so the URL is taken out of the
+// *url.Error itself.
+func scrubbed(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	shown := "(url)"
+	if u, perr := url.Parse(ue.URL); perr == nil {
+		u.User, u.RawQuery, u.ForceQuery, u.Fragment = nil, "", false, ""
+		shown = u.String()
+	}
+	return fmt.Errorf("%s %q: %w", ue.Op, shown, ue.Err)
 }
 
 func (o *output) status() OutputStatus {

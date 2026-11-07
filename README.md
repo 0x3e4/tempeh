@@ -1996,8 +1996,9 @@ openapi:
   the upstream that serves the host for the usual paths, first below `path`
   and then from the root, the same way requests get there. It uses the
   first OpenAPI 3 document it finds. `spec` can also be a path on the
-  upstream, or an `http(s)://` URL; `file` reads one from disk, which
-  `tempeh check` already loads. Documents are read in JSON or YAML, OpenAPI
+  upstream, or an `http(s)://` URL (a user and password or a key in its
+  query are kept out of the status, the dashboard and the log); `file`
+  reads one from disk, which `tempeh check` already loads. Documents are read in JSON or YAML, OpenAPI
   3.0 or 3.1, up to 16 MiB; Swagger 2.0 needs converting first.
 - **When it is read.** The first request to the API fetches the document,
   then it is fetched again every `refresh` (10m). Requests are never held
