@@ -471,6 +471,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `login.account_failures` and `login.account_clients` stayed at nothing
   for the attacked account. Beyond eight values, the first and the last
   ones are now kept.
+- An OpenAPI body check passed a key that differs from a declared
+  property only in case (`{"role":"user","ROLE":"admin"}` against
+  `enum: [user]`): the key counted as an additional property, while Go's
+  `encoding/json` and .NET bind it to the property. Such a key is a
+  violation now.
 
 ## [0.8.0] - 2026-11-02
 

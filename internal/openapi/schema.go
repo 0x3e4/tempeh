@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -510,10 +511,23 @@ func (v *validator) object(s *schema, x map[string]any, at string) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	// A key that is a declared property only without case ("ROLE" for
+	// role) would pass unchecked as an additional property, while Go's
+	// encoding/json, Newtonsoft and System.Text.Json bind it to the
+	// property: the value the upstream uses would be one never checked.
+	var folded map[string]string
+	if v.request && len(s.props) > 0 {
+		folded = make(map[string]string, len(s.props))
+		for name := range s.props {
+			folded[fold(name)] = name
+		}
+	}
 	for _, k := range keys {
 		ps, known := s.props[k]
 		if known {
 			v.check(ps, x[k], join(at, k))
+		} else if name, ok := folded[fold(k)]; ok {
+			v.fail(join(at, k), "differs from property "+clip(name, 64)+" only in case")
 		}
 		for _, p := range s.patt {
 			if p.re.MatchString(k) {
@@ -536,6 +550,21 @@ func (v *validator) object(s *schema, x map[string]any, at string) {
 
 func join(at, name string) string {
 	return at + "." + clip(name, 64)
+}
+
+// fold maps s to one spelling per Unicode simple case folding (as in
+// internal/mcp): "ROLE", "Role" and "role" fold alike, and so do "K" and
+// the Kelvin sign.
+func fold(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		m := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			m = min(m, f)
+		}
+		b.WriteRune(m)
+	}
+	return b.String()
 }
 
 func typeOf(x any) int {

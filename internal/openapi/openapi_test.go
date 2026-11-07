@@ -431,3 +431,35 @@ func TestWildcardDocumentHost(t *testing.T) {
 		}
 	}
 }
+
+// Regression: a body key that is a declared property only without case
+// ("ROLE" for role) is a violation. As an additional property it passed
+// unchecked, while Go's encoding/json binds it to the property, so
+// {"role":"user","ROLE":"admin"} passed an enum [user] that the upstream
+// then bound as admin.
+func TestCaseFoldedKeys(t *testing.T) {
+	sp, err := Load([]byte(`{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{"/users":{"post":{
+	  "requestBody":{"content":{"application/json":{"schema":{"type":"object","required":["name"],
+	    "properties":{"name":{"type":"string"},"role":{"type":"string","enum":["user"]}}}}}},
+	  "responses":{"201":{"description":"made"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(body string) []string {
+		res := sp.Check(&Request{Method: "POST", Path: "/users", ContentType: "application/json", HasBody: true, BodyKnown: true, Body: []byte(body)})
+		return res.Violations
+	}
+	if v := check(`{"name":"a","role":"user","extra":1}`); len(v) != 0 {
+		t.Errorf("fine body: %v", v)
+	}
+	for _, body := range []string{
+		`{"name":"a","role":"user","ROLE":"admin"}`,
+		`{"name":"a","Role":"admin"}`,
+		`{"name":"a","rOLE":"admin"}`,
+		`{"NAME":"a","name":"b"}`,
+	} {
+		if v := check(body); len(v) == 0 || !strings.Contains(strings.Join(v, " "), "only in case") {
+			t.Errorf("%s: %v", body, v)
+		}
+	}
+}

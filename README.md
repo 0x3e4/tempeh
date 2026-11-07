@@ -2030,8 +2030,11 @@ openapi:
   lengths, counts and ranges, `multipleOf` (exactly, without rounding),
   `pattern` (as RE2; one RE2 can't read is skipped), `uniqueItems`, `allOf`,
   `anyOf`, `oneOf`, `not`, `nullable` (3.0) and local `$ref`s, recursive
-  ones too. A `readOnly` property is never required in a request. `format`
-  is not checked, and neither are external references.
+  ones too. A `readOnly` property is never required in a request. A key in
+  a request body that is a declared property only without case (`ROLE`
+  for `role`) is a violation: Go's `encoding/json` and .NET's serializers
+  bind it to the property, so its value would reach the app unchecked.
+  `format` is not checked, and neither are external references.
 - **Bodies.** A body is read whole, up to the API's `max_body` (1M), before
   the rules run, gzip and deflate taken off first. All bodies read that way
   share 64 MiB. A larger body is checked while it streams, as any other,
