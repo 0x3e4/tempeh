@@ -303,6 +303,16 @@ type Config struct {
 		Method string `yaml:"method"`
 		// Wait is how long the wait holds the page (1s to 30s).
 		Wait time.Duration `yaml:"wait"`
+		// PrivateTokens: Privacy Pass issuers (their server names) whose
+		// tokens clear a client in place of the challenge. Safari on iOS
+		// and macOS fetches one without the visitor noticing (Apple's
+		// Private Access Tokens); other browsers solve the challenge as
+		// before. MaxAge is how long a challenge's token is taken (1m to
+		// 1h, default 5m). Read at startup.
+		PrivateTokens struct {
+			Issuers []string      `yaml:"issuers"`
+			MaxAge  time.Duration `yaml:"max_age"`
+		} `yaml:"private_tokens"`
 	} `yaml:"challenge"`
 	// Auth answers subrequests from a reverse proxy that forwards requests
 	// itself (nginx auth_request, Traefik forwardAuth, Caddy forward_auth)
@@ -939,6 +949,18 @@ func Load(path string) (*Config, error) {
 	}
 	if m := c.Challenge.Method; m != "work" && m != "wait" && m != "either" {
 		return nil, fmt.Errorf("challenge.method must be work, wait or either, got %q", m)
+	}
+	pt := &c.Challenge.PrivateTokens
+	if pt.MaxAge == 0 {
+		pt.MaxAge = 5 * time.Minute
+	}
+	if pt.MaxAge < time.Minute || pt.MaxAge > time.Hour {
+		return nil, errors.New("challenge.private_tokens.max_age must be 1m to 1h")
+	}
+	for _, name := range pt.Issuers {
+		if u, err := url.Parse("https://" + name); err != nil || u.Host != name || u.Hostname() == "" || strings.ContainsAny(name, "/?#@") {
+			return nil, fmt.Errorf("challenge.private_tokens.issuers: %q must be an issuer's server name, like issuer.example.net", name)
+		}
 	}
 	if w := c.Challenge.Wait; w < time.Second || w > 30*time.Second || w%time.Second != 0 {
 		return nil, errors.New("challenge.wait must be whole seconds from 1s to 30s")

@@ -136,7 +136,7 @@ func (s *Server) servePage(w http.ResponseWriter, r *http.Request, ticket string
 	req := s.buildRequest(r, peerAddr(r.RemoteAddr), true)
 	req.ID = hex.EncodeToString(data[9:17])
 	if data[8] == 'c' {
-		s.challenge(w, r, req, int(data[17]))
+		s.challenge(w, r, req, int(data[17]), false) // a proxy passes no 401 on: no Privacy Pass
 	} else {
 		s.deny(w, r, req)
 	}

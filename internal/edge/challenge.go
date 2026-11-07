@@ -146,10 +146,14 @@ func (s *Server) clear(r *http.Request, rc *reqCtx) {
 	if d.Action != engine.ActionChallenge && d.ShadowAction != engine.ActionChallenge || !rc.cleared {
 		return
 	}
-	d.Matches = append(d.Matches, engine.Match{Rule: "challenge.clearance", Title: "solved a challenge earlier",
+	rule, title, reason := "challenge.clearance", "solved a challenge earlier", "cleared by an earlier challenge"
+	if rc.privateToken {
+		rule, title, reason = "challenge.private_token", "redeemed a Privacy Pass token", "cleared by a Privacy Pass token"
+	}
+	d.Matches = append(d.Matches, engine.Match{Rule: rule, Title: title,
 		Source: "challenge", Mode: engine.ModeEnforce, Action: engine.ActionAllow, Phase: engine.PhaseRequest.String()})
 	if d.Action == engine.ActionChallenge {
-		d.Action, d.Reason = engine.ActionAllow, "cleared by an earlier challenge ("+d.Reason+")"
+		d.Action, d.Reason = engine.ActionAllow, reason+" ("+d.Reason+")"
 	}
 	if d.ShadowAction == engine.ActionChallenge {
 		d.ShadowAction = engine.ActionAllow
@@ -245,14 +249,21 @@ func showsDocument(r *http.Request) bool {
 }
 
 // challenge answers a request that has to prove it runs in a browser,
-// with a proof of work of difficulty bits (difficultyFor).
-func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.Request, difficulty int) {
+// with a proof of work of difficulty bits (difficultyFor). With tokens,
+// it also offers the Privacy Pass issuers' challenges: a 401 then, which
+// Safari answers with a token on its own; the page is there for everyone
+// else, and for Safari when it gets none.
+func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.Request, difficulty int, tokens bool) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store, no-transform")
 	h.Set("X-Tempeh-Request-Id", req.ID)
+	status := http.StatusForbidden
+	if tokens && s.Tokens != nil && s.offerTokens(h, req, time.Now()) {
+		status = http.StatusUnauthorized
+	}
 	if !wantsPage(r) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusForbidden)
+		w.WriteHeader(status)
 		_, _ = w.Write([]byte("Open this address in a browser to continue.\nReference: " + req.ID + "\n"))
 		return
 	}
@@ -262,7 +273,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.R
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", page.CSP(nonce, opts.work, false))
 	h.Set("Referrer-Policy", "no-referrer")
-	w.WriteHeader(http.StatusForbidden)
+	w.WriteHeader(status)
 	if r.Method == http.MethodHead {
 		return
 	}

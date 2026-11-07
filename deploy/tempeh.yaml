@@ -245,6 +245,12 @@ challenge:
   method: work
   wait: 5s                # 1s to 30s, whole seconds
   key_file: /data/challenge.key   # signs challenges and cookies; workers share it
+  # Privacy Pass issuers whose tokens clear a client in place of the
+  # challenge: Safari on iOS and macOS fetches one unnoticed (Apple's
+  # Private Access Tokens). Read at startup. README "Without the wait".
+  private_tokens:
+    issuers: []           # their server names, e.g. [demo-pat.issuer.cloudflare.com] to test
+    max_age: 5m           # how long a challenge's token is taken, 1m to 1h
 
 # Answer auth requests from a reverse proxy that forwards requests itself:
 # nginx auth_request, Traefik forwardAuth, Caddy forward_auth (README "Auth

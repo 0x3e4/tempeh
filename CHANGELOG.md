@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Privacy Pass in place of the challenge (`challenge.private_tokens`):
+  with issuers set, a challenge is a 401 with a `PrivateToken` challenge
+  per issuer and the challenge page as its body. Safari on iOS and macOS
+  fetches a token (Apple's Private Access Tokens) and sends the request
+  again; tempeh verifies it (type 2, Blind RSA with RSASSA-PSS SHA-384,
+  checked against RFC 9578's test vector), lets it through and sets the
+  clearance cookie. The redemption context binds the token to the client
+  like a challenge, and a token counts once. Other browsers solve the
+  proof of work as before. The issuers' keys come from their directories,
+  hourly; `tempeh_private_tokens_redeemed_total` and `_refused_total` on
+  `/metrics`. Standard library only.
 - The proof of work grows with the score: one bit more, twice the work,
   for every `challenge.difficulty_step` (20) points of the request's
   score, up to `challenge.max_difficulty` (`difficulty` + 4). A person

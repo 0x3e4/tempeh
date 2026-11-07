@@ -132,8 +132,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4, HTTP/2, HTTP/1.1 header order and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
-| **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them. |
+| **Today** | JA4, HTTP/2, HTTP/1.1 header order and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
@@ -155,7 +154,7 @@ does their story add up?"** Its design follows from that:
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
 | **Bypass and under attack** | One click, or `tempeh ctl`, for a host or all of them: stop enforcing, or challenge everyone. Both end by themselves. |
-| **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
+| **Challenges** | For the grey zone, a proof of work in the browser instead of a block, harder the riskier the request, or a wait for browsers without JavaScript; Safari skips it with a Private Access Token (Privacy Pass). The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
 | **Sharing a decision** | A link that shows one decision to someone without the dashboard, such as the visitor it refused: what happened and why, the address masked, or with the technical details for a developer. It opens once, or as often as chosen, until it expires, and a chat app's link preview does not use it up. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 43 default policies included. |
@@ -2076,6 +2075,56 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   `tempeh_requests_total{action="challenge"}`, `tempeh_challenges_solved_total` and
   `tempeh_challenges_failed_total`.
 
+### Without the wait: Privacy Pass
+
+Safari on iOS 16, iPadOS 16 and macOS Ventura and later can prove it is a
+real device without anyone solving anything: Apple's *Private Access
+Tokens*, which are Privacy Pass (RFC 9576 to 9578). The device's Apple
+account vouches for it to an issuer, the issuer signs a token, and the
+site learns only that the token is valid. It doesn't learn who the
+visitor is, and the issuer doesn't learn which site it was for.
+
+```yaml
+challenge:
+  private_tokens:
+    issuers: [issuer.example.net]   # the issuers whose tokens you take
+    max_age: 5m                     # how long a challenge's token is taken
+```
+
+- **How it goes.** With issuers set, a challenge is a 401 with a
+  `WWW-Authenticate: PrivateToken` challenge per issuer, carrying the
+  issuer's key, and with the challenge page as its body. Safari fetches a
+  token and sends the same request again with `Authorization: PrivateToken`.
+  tempeh verifies it, lets the request through and sets the clearance
+  cookie, as a solved proof of work does. The visitor sees nothing. Every
+  other browser, and Safari without a token, gets the page and solves the
+  proof of work as before. API clients built on Apple's URLSession answer
+  the challenge too.
+- **What is checked.** Only publicly verifiable tokens (type 2, Blind
+  RSA 2048): tempeh needs the issuer's public key, not the issuer. It
+  reads the keys from the issuer's directory
+  (`/.well-known/private-token-issuer-directory`) and again every hour; an
+  issuer is offered once its keys are in. The signature is RSASSA-PSS with
+  SHA-384, checked against the RFC's test vector.
+- **Bound like a challenge.** The token answers a challenge whose
+  redemption context tempeh derives from the client's network (/24, /64),
+  JA4, User-Agent and host, and from the time (`max_age`), and names the
+  host as its origin. A token fetched by one client is worth nothing to
+  another, and nothing after two `max_age` windows. A token counts once on
+  a worker. tempeh stores no state for any of it.
+- **Which issuers.** Apple's attester issues tokens only for issuers
+  Apple accepts, and those issuers decide which sites may use them.
+  Cloudflare and Fastly ran issuers for this, and Cloudflare's demo
+  issuer (`demo-pat.issuer.cloudflare.com`) is there for testing; a
+  production issuer is an arrangement with its operator. tempeh offers
+  what you list and checks it; it does not pick an issuer for you.
+- **Not on auth requests.** A reverse proxy asking tempeh passes no 401
+  on to the browser, so there the challenge stays the page.
+- **Watching it.** `challenge.private_token` in the trace,
+  `tempeh_private_tokens_redeemed_total` and
+  `tempeh_private_tokens_refused_total` on `/metrics`, `tokens` in
+  `ctl status`.
+
 ---
 
 ## Pages
@@ -3401,7 +3450,7 @@ everything ends up blocked.
 |---|---|
 | `tempeh_requests_total` | `action` (allow, challenge, tarpit, block), `category` (browser, ai_crawler, scanner, …) |
 | `tempeh_rule_hits_total` | `rule`, `title`, `source`, `mode` |
-| `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total`, `tempeh_concurrency_limited_total`, `tempeh_challenges_solved_total`, `tempeh_challenges_failed_total` | counters |
+| `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total`, `tempeh_concurrency_limited_total`, `tempeh_challenges_solved_total`, `tempeh_challenges_failed_total`, `tempeh_private_tokens_redeemed_total`, `tempeh_private_tokens_refused_total` | counters |
 | `tempeh_responses_total` | `class` (2xx … 5xx) |
 | `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |

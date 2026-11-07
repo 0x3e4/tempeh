@@ -728,6 +728,12 @@ func restartOnly(old, fresh *config.Config) []string {
 	if !reflect.DeepEqual(old.Cluster, fresh.Cluster) {
 		out = append(out, "cluster")
 	}
+	if !reflect.DeepEqual(old.Challenge.PrivateTokens, fresh.Challenge.PrivateTokens) {
+		out = append(out, "challenge.private_tokens")
+	}
+	if old.Swarms.NetworkPrefix != fresh.Swarms.NetworkPrefix || old.Swarms.MaxNetworks != fresh.Swarms.MaxNetworks {
+		out = append(out, "swarms.network_prefix and swarms.max_networks")
+	}
 	if old.Share.Enabled != fresh.Share.Enabled {
 		out = append(out, "share.enabled")
 	}

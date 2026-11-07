@@ -76,6 +76,8 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	counter("tempeh_ban_hits_total", "Requests rejected by a ban.", c.BannedHits.Load())
 	counter("tempeh_challenges_solved_total", "Challenges answered correctly; the client got a clearance.", c.ChallengesSolved.Load())
 	counter("tempeh_challenges_failed_total", "Challenge answers that were forged, wrong or for another client.", c.ChallengesFailed.Load())
+	counter("tempeh_private_tokens_redeemed_total", "Privacy Pass tokens (Private Access Tokens) that cleared a client in place of a challenge.", c.TokensRedeemed.Load())
+	counter("tempeh_private_tokens_refused_total", "Privacy Pass tokens that did not verify, or came twice.", c.TokensRefused.Load())
 	counter("tempeh_untrusted_forwarded_total", "Requests with X-Forwarded-For/Forwarded from peers not in trusted_proxies.", c.UntrustedForwarded.Load())
 	counter("tempeh_concurrency_limited_total", "Requests rejected by the per-client concurrency cap.", c.Limited.Load())
 	counter("tempeh_engine_errors_total", "Requests where rule evaluation reported an error.", c.EngineErrors.Load())

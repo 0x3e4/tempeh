@@ -37,6 +37,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/page"
+	"github.com/0x3e4/tempeh/internal/privacypass"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -61,6 +62,10 @@ type Counters struct {
 	UntrustedForwarded atomic.Uint64
 	ChallengesSolved   atomic.Uint64
 	ChallengesFailed   atomic.Uint64 // answers that were not ours or wrong; expired ones are not counted
+	// TokensRedeemed counts Privacy Pass tokens that cleared a client in
+	// place of a challenge; TokensRefused those that did not verify.
+	TokensRedeemed atomic.Uint64
+	TokensRefused  atomic.Uint64
 }
 
 // Server is the inline proxy.
@@ -136,6 +141,10 @@ type Server struct {
 	mcpSessions *sessions
 	// robots holds each host's robots.txt (nil: robots.enabled is off).
 	robots *robots.Cache
+	// Tokens are the Privacy Pass issuers whose tokens clear a client in
+	// place of a challenge (nil: challenge.private_tokens has none).
+	Tokens      *privacypass.Issuers
+	tokenNonces *nonces
 	// APIs keeps the OpenAPI documents of openapi.apis.
 	APIs *openapi.Set
 	// apiBuffered is how many bytes bodies read whole for their API's
@@ -210,6 +219,10 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			return u.robots(ctx, u.sendHost(host))
 		})
 	}
+	if pt := cfg.Challenge.PrivateTokens; len(pt.Issuers) > 0 {
+		s.Tokens = privacypass.NewIssuers(pt.Issuers, time.Hour, log)
+		s.tokenNonces = newNonces(2*pt.MaxAge, 100_000)
+	}
 	return s, nil
 }
 
@@ -247,32 +260,33 @@ type reqKey struct{}
 
 // reqCtx travels with the request through the reverse proxy.
 type reqCtx struct {
-	req         *engine.Request
-	aborted     bool // the client went away while the response was copied
-	decision    engine.Decision
-	trustedPeer bool
-	body        *body.Inspector // nil without a body
-	enforceBody bool
-	bypassed    bool            // enforcement is suspended for this host
-	misdirected bool            // a host tempeh does not serve (hosts)
-	loginFull   bool            // turned away: the login endpoint had no place
-	attack      bool            // everyone on this host has to pass a challenge
-	cleared     bool            // solved a challenge earlier (clearance cookie)
-	login       *login.Endpoint // the login endpoint this request is for
-	bodyNoted   bool            // a body violation is in the decision
-	bodyDenied  bool            // the client got 403 for it (not an early upstream answer)
-	withheld    string          // the session cookie that got the response withheld
-	raw         []byte          // the whole body, when it was buffered completely
-	mcp         *mcp.Endpoint
-	mcpExact    bool             // the path names the endpoint as written: no challenge, no attack mode
-	mcpRefused  *mcp.Violation   // answered with the violation's status
-	mcpReserved int64            // bytes of mcpBufferBudget this message holds
-	api         *openapi.Bound   // the OpenAPI document that covers the request
-	apiReserved int64            // bytes of apiBufferBudget its body holds
-	apiIn       *openapi.Request // what was checked, kept to learn from
-	apiResult   *openapi.Result
-	auth        bool // asked about by a reverse proxy (auth.enabled): answered, never forwarded
-	fixedCost   bool // req.Cost comes from costs.routes
+	req          *engine.Request
+	aborted      bool // the client went away while the response was copied
+	decision     engine.Decision
+	trustedPeer  bool
+	body         *body.Inspector // nil without a body
+	enforceBody  bool
+	bypassed     bool            // enforcement is suspended for this host
+	misdirected  bool            // a host tempeh does not serve (hosts)
+	loginFull    bool            // turned away: the login endpoint had no place
+	attack       bool            // everyone on this host has to pass a challenge
+	cleared      bool            // solved a challenge earlier (clearance cookie)
+	privateToken bool            // cleared by a Privacy Pass token in place of a challenge
+	login        *login.Endpoint // the login endpoint this request is for
+	bodyNoted    bool            // a body violation is in the decision
+	bodyDenied   bool            // the client got 403 for it (not an early upstream answer)
+	withheld     string          // the session cookie that got the response withheld
+	raw          []byte          // the whole body, when it was buffered completely
+	mcp          *mcp.Endpoint
+	mcpExact     bool             // the path names the endpoint as written: no challenge, no attack mode
+	mcpRefused   *mcp.Violation   // answered with the violation's status
+	mcpReserved  int64            // bytes of mcpBufferBudget this message holds
+	api          *openapi.Bound   // the OpenAPI document that covers the request
+	apiReserved  int64            // bytes of apiBufferBudget its body holds
+	apiIn        *openapi.Request // what was checked, kept to learn from
+	apiResult    *openapi.Result
+	auth         bool // asked about by a reverse proxy (auth.enabled): answered, never forwarded
+	fixedCost    bool // req.Cost comes from costs.routes
 	// upstreamStart is when the request went upstream; ttfb how long the
 	// upstream took to send the response headers.
 	upstreamStart time.Time
@@ -322,6 +336,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	classify.Apply(req, s.verifier)
 	req.Client.Returning = s.returning(r, req, time.Now())
 	rc.cleared = s.cleared(r, req)
+	if !rc.cleared && !auth && s.redeemToken(r, req, time.Now()) {
+		rc.cleared, rc.privateToken = true, true
+	}
 	req.Client.BotScore = classify.Score(req, rc.cleared)
 	if c := &req.Client; c.BotVerified && c.Operator != "" {
 		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
@@ -379,6 +396,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.applyBots(rc)
 		underAttack(rc)
 		s.clear(r, rc)
+		if rc.privateToken && rc.decision.Action != engine.ActionBlock {
+			s.setClearance(rec, r, rc, time.Now()) // the token is spent: the cookie clears what follows
+		}
 		s.checkMCP(r, rc)
 	}
 	d := &rc.decision
@@ -435,7 +455,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if opts.work && bits > opts.difficulty {
 			d.Reason += fmt.Sprintf(" (proof of work: %d bits for score %d)", bits, d.Score)
 		}
-		s.challenge(rec, r, req, bits)
+		s.challenge(rec, r, req, bits, !auth)
 	case auth:
 		s.authAllow(rec, rc)
 		s.Counters.Allowed.Add(1)

@@ -264,6 +264,7 @@ func (a *API) counters() map[string]uint64 {
 		"tarpitted":     c.Tarpitted.Load(),
 		"challenged":    c.Challenged.Load(),
 		"solved":        c.ChallengesSolved.Load(),
+		"tokens":        c.TokensRedeemed.Load(),
 		"ban_hits":      c.BannedHits.Load(),
 		"shadow_blocks": c.ShadowBlocks.Load(),
 		"engine_errors": c.EngineErrors.Load(),
