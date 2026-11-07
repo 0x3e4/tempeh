@@ -60,11 +60,28 @@ type Signatures struct {
 }
 
 type keySet struct {
-	keys    map[string]ed25519.PublicKey // by JWK thumbprint
-	until   time.Time                    // refetch after
+	keys    map[string]agentKey // by JWK thumbprint
+	until   time.Time           // refetch after
+	fetched time.Time           // when the directory last answered with its keys
 	loading bool
 	err     error
 }
+
+// agentKey is a key of an agent's directory with the window it is good in
+// (0: no bound), checked whenever it is used.
+type agentKey struct {
+	key      ed25519.PublicKey
+	nbf, exp int64
+}
+
+// maxStale is how long the keys of a directory that can't be reached stay
+// good: an outage must not keep a withdrawn key trusted for ever.
+const maxStale = 24 * time.Hour
+
+var (
+	errNoUsableKey   = errors.New("no usable Ed25519 key in the directory")
+	errDirectoryGone = errors.New("the key directory is gone")
+)
 
 // NewSignatures verifies signatures of the given agents (by origin).
 func NewSignatures(agents []classify.Agent, maxAge time.Duration, log *slog.Logger) *Signatures {
@@ -383,13 +400,21 @@ func (s *Signatures) key(origin, kid string) ed25519.PublicKey {
 		ks = &keySet{}
 		s.keys[origin] = ks
 	}
-	if !ks.loading && s.now().After(ks.until) {
+	now := s.now()
+	if !ks.loading && now.After(ks.until) {
 		ks.loading = true
 		go s.load(origin)
 	}
-	k := ks.keys[kid]
+	k, ok := ks.keys[kid]
+	fetched := ks.fetched
 	s.mu.Unlock()
-	return k
+	// The window is checked now, not only when the directory was read: a
+	// key that expired since, or a directory not heard from for maxStale,
+	// verifies nothing.
+	if !ok || now.Sub(fetched) > maxStale || k.nbf != 0 && now.Unix() < k.nbf || k.exp != 0 && now.Unix() > k.exp {
+		return nil
+	}
+	return k.key
 }
 
 // Refresh fetches the keys of every configured agent.
@@ -422,18 +447,24 @@ func (s *Signatures) loadCtx(ctx context.Context, origin string) {
 	defer s.mu.Unlock()
 	ks := s.keys[origin]
 	ks.loading = false
-	if err != nil {
-		// Keep the keys we have; try again in a few minutes.
-		ks.until, ks.err = s.now().Add(5*time.Minute), err
-		if s.log != nil {
-			s.log.Warn("signature agent keys not loaded", "agent", origin, "err", err)
-		}
+	now := s.now()
+	switch {
+	case err == nil:
+		ks.keys, ks.fetched, ks.until, ks.err = keys, now, now.Add(time.Hour), nil
 		return
+	case errors.Is(err, errNoUsableKey), errors.Is(err, errDirectoryGone):
+		// The agent answered: it has no key now (withdrawn, all expired,
+		// or no directory). Its old keys verify nothing from here on.
+		ks.keys, ks.fetched = keys, now
 	}
-	ks.keys, ks.until, ks.err = keys, s.now().Add(time.Hour), nil
+	// Keep what we have (bounded by maxStale); try again in a few minutes.
+	ks.until, ks.err = now.Add(5*time.Minute), err
+	if s.log != nil {
+		s.log.Warn("signature agent keys not loaded", "agent", origin, "err", err)
+	}
 }
 
-func (s *Signatures) fetch(ctx context.Context, origin string) (map[string]ed25519.PublicKey, error) {
+func (s *Signatures) fetch(ctx context.Context, origin string) (map[string]agentKey, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", origin+DirectoryPath, nil)
 	if err != nil {
 		return nil, err
@@ -445,6 +476,9 @@ func (s *Signatures) fetch(ctx context.Context, origin string) (map[string]ed255
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+		return nil, fmt.Errorf("%s: %s: %w", req.URL, resp.Status, errDirectoryGone)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s: %s", req.URL, resp.Status)
 	}
@@ -456,8 +490,9 @@ func (s *Signatures) fetch(ctx context.Context, origin string) (map[string]ed255
 }
 
 // parseDirectory reads the Ed25519 keys of a key directory (a JWK set),
-// by JWK thumbprint. Keys outside their nbf..exp window are left out.
-func parseDirectory(data []byte, now time.Time) (map[string]ed25519.PublicKey, error) {
+// by JWK thumbprint, with their windows. Keys outside their nbf..exp window
+// are left out; with none left it returns the empty set and errNoUsableKey.
+func parseDirectory(data []byte, now time.Time) (map[string]agentKey, error) {
 	var dir struct {
 		Keys []struct {
 			Kty string `json:"kty"`
@@ -470,7 +505,7 @@ func parseDirectory(data []byte, now time.Time) (map[string]ed25519.PublicKey, e
 	if err := json.Unmarshal(data, &dir); err != nil {
 		return nil, err
 	}
-	keys := map[string]ed25519.PublicKey{}
+	keys := map[string]agentKey{}
 	for _, k := range dir.Keys {
 		if k.Kty != "OKP" || k.Crv != "Ed25519" {
 			continue
@@ -482,10 +517,10 @@ func parseDirectory(data []byte, now time.Time) (map[string]ed25519.PublicKey, e
 		if k.Nbf != 0 && now.Unix() < k.Nbf || k.Exp != 0 && now.Unix() > k.Exp {
 			continue
 		}
-		keys[thumbprint(k.X)] = ed25519.PublicKey(x)
+		keys[thumbprint(k.X)] = agentKey{key: ed25519.PublicKey(x), nbf: k.Nbf, exp: k.Exp}
 	}
 	if len(keys) == 0 {
-		return nil, errors.New("no usable Ed25519 key in the directory")
+		return keys, errNoUsableKey
 	}
 	return keys, nil
 }

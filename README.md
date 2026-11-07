@@ -1716,7 +1716,11 @@ operator documents, and sets `client.bot_verified` and `client.verified_by`:
   `/.well-known/http-message-signatures-directory` of the agents listed in
   `bots.web_bot_auth.agents` and of no one else: the agent a request names is
   attacker input, and fetching it would let anyone make tempeh send
-  requests. Signatures must be current (`created`, `expires`, at most
+  requests. The keys are read again every hour; a key verifies only inside
+  its `nbf`..`exp`, checked when it is used, and only while its directory
+  lists it: a directory that answers without it, or with 404 or 410, ends
+  it, and one that can't be reached keeps its keys for at most 24 hours.
+  Signatures must be current (`created`, `expires`, at most
   `max_age` apart, 1 hour by default), must cover the host (`@authority` or
   `@target-uri`) and the agent, and a nonce is accepted once per worker, or
   once in the cluster with `cluster.redis`. The covered host must be the

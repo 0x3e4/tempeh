@@ -476,6 +476,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `enum: [user]`): the key counted as an additional property, while Go's
   `encoding/json` and .NET bind it to the property. Such a key is a
   violation now.
+- A Web Bot Auth agent's key stayed trusted after it expired, until the
+  hourly refetch, and for ever once the agent emptied its directory, it
+  answered 404 or 410, or could not be reached: with a retired or leaked
+  key, anyone could sign requests as that agent (ChatGPT agent by
+  default) and skip the rules that spare verified bots. A key's `nbf` and
+  `exp` are now checked when it is used, a directory that answers without
+  it ends it, and an unreachable one keeps its keys for at most 24 hours.
 
 ## [0.8.0] - 2026-11-02
 

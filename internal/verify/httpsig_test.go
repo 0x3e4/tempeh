@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -307,5 +308,90 @@ func TestStructuredFields(t *testing.T) {
 	}
 	if !strings.Contains(serializeBare(`a"b\c`), `\"`) {
 		t.Error("string escaping")
+	}
+}
+
+// Regression: an agent's key verifies only inside its window, checked when
+// it is used, and only while the directory still lists it. Before, a key
+// stayed trusted after its exp until the hourly refetch, and for ever once
+// the directory was emptied, gone or unreachable.
+func TestWebBotAuthKeyRevocation(t *testing.T) {
+	old, rotated := newSigner(), newSigner()
+	xOld := base64.RawURLEncoding.EncodeToString(old.priv.Public().(ed25519.PublicKey))
+	xNew := base64.RawURLEncoding.EncodeToString(rotated.priv.Public().(ed25519.PublicKey))
+	t0 := time.Unix(1_800_000_000, 0)
+	clock := t0
+	answer := ""
+	dir := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch answer {
+		case "gone":
+			http.Error(w, "gone", http.StatusGone)
+		case "down":
+			http.Error(w, "down", http.StatusInternalServerError)
+		default:
+			io.WriteString(w, answer)
+		}
+	}))
+	defer dir.Close()
+	origin := dir.URL
+	s := NewSignatures([]classify.Agent{{Origin: origin, Name: "Test agent", Operator: "test", Purpose: "agent"}}, time.Hour, nil)
+	s.Serves = func(h string) bool { return h == "shop.example.com" }
+	s.client.Transport = dir.Client().Transport
+	s.now = func() time.Time { return clock }
+	n := 0
+	verified := func(sg signer) bool {
+		n++
+		r := &engine.Request{Method: "GET", Host: "shop.example.com", Path: "/", Scheme: "https", Headers: map[string]string{}}
+		sg.sign(r, origin, clock.Unix(), clock.Unix()+60, fmt.Sprint("n", n))
+		_, ok := s.Verify(r)
+		return ok
+	}
+	withExp := fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":%q,"exp":%d}]}`, xOld, t0.Unix()+600)
+
+	answer = withExp
+	s.Refresh(t.Context())
+	if !verified(old) {
+		t.Fatal("a listed key in its window refused")
+	}
+	clock = t0.Add(30 * time.Minute) // past exp, before the next fetch
+	if verified(old) {
+		t.Error("a key past its exp verified before the directory was read again")
+	}
+	for _, c := range []struct {
+		answer string
+		after  time.Duration
+	}{{`{"keys":[]}`, 5 * time.Minute}, {"gone", 5 * time.Minute}, {withExp, 48 * time.Hour}} {
+		clock = t0
+		answer = withExp
+		s.Refresh(t.Context())
+		clock = t0.Add(c.after)
+		answer = c.answer
+		s.Refresh(t.Context())
+		if verified(old) {
+			t.Errorf("%s after %v: the withdrawn key still verifies", c.answer, c.after)
+		}
+	}
+
+	// An outage keeps the keys for a while, not for ever.
+	clock = t0
+	answer = fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":%q}]}`, xOld)
+	s.Refresh(t.Context())
+	answer = "down"
+	clock = t0.Add(2 * time.Hour)
+	s.Refresh(t.Context())
+	if !verified(old) {
+		t.Error("a short outage dropped the agent's keys")
+	}
+	clock = t0.Add(maxStale + time.Hour)
+	s.Refresh(t.Context())
+	if verified(old) {
+		t.Error("keys kept past maxStale while the directory is down")
+	}
+
+	// A rotation: the new key verifies, the old one no longer.
+	answer = fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":%q}]}`, xNew)
+	s.Refresh(t.Context())
+	if verified(old) || !verified(rotated) {
+		t.Error("rotation: the old key verifies or the new one doesn't")
 	}
 }
