@@ -1,6 +1,10 @@
 package fingerprint
 
 import (
+	"bufio"
+	"bytes"
+	"net/http"
+	"net/textproto"
 	"regexp"
 	"strings"
 	"testing"
@@ -117,5 +121,44 @@ func FuzzParseSYN(f *testing.F) {
 		}
 		_ = s.Fingerprint()
 		_ = s.OS()
+	})
+}
+
+// FuzzH1Capture: the header names tempeh reads from a request head are
+// the ones net/http reads, in the order sent. A name net/http sees that
+// tempeh doesn't, or the other way round, would put a header order in the
+// rules that the request did not have.
+func FuzzH1Capture(f *testing.F) {
+	f.Add([]byte("GET / HTTP/1.1\r\nHost: a\r\nUser-Agent: b\r\nAccept: */*\r\n\r\n"))
+	f.Add([]byte("\r\nPOST /x HTTP/1.0\r\nhost: a\r\nX: 1\r\n 2\r\nContent-Length: 0\r\n\r\n"))
+	f.Add([]byte("GET / HTTP/1.1\r\nHost : a\r\n\r\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var c H1Capture
+		c.Feed(data)
+		if c.H1 == nil {
+			return
+		}
+		req, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(data)))
+		if err != nil {
+			return // refused: what tempeh read never reaches a rule
+		}
+		for k := range req.Header {
+			if !token(k) {
+				return // the server refuses a name that is no token (400)
+			}
+		}
+		seen := map[string]bool{}
+		for _, n := range c.H1.Names {
+			k := textproto.CanonicalMIMEHeaderKey(n)
+			seen[k] = true
+			if _, ok := req.Header[k]; !ok && k != "Host" && len(n) < 64 {
+				t.Fatalf("tempeh read %q, net/http did not: %q", n, data)
+			}
+		}
+		for k := range req.Header {
+			if !seen[k] && len(c.H1.Names) < maxH1Names {
+				t.Fatalf("net/http read %q, tempeh did not: %q", k, data)
+			}
+		}
 	})
 }

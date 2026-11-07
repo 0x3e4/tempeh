@@ -32,6 +32,7 @@ type Request struct {
 	TLS     TLSInfo           `json:"tls"`
 	TCP     TCPInfo           `json:"tcp,omitzero"`
 	HTTP2   HTTP2Info         `json:"h2,omitzero"`
+	HTTP1   HTTP1Info         `json:"h1,omitzero"`
 	Client  ClientInfo        `json:"client"`
 	Body    BodyInfo          `json:"body,omitzero"`
 	MCP     MCPInfo           `json:"mcp,omitzero"`
@@ -132,6 +133,16 @@ type TCPInfo struct {
 	Hops  int     `json:"hops,omitempty"` // from the likely initial TTL
 	MSS   int     `json:"mss,omitempty"`
 	RTTms float64 `json:"rtt_ms,omitempty"` // to the TCP peer, from the kernel
+}
+
+// HTTP1Info describes the client's HTTP/1.1 stack, when the connection
+// came from the client itself (not a trusted proxy): the header names of
+// its first request, in the order and the letter case it sent them. It
+// belongs to the connection; every request on it carries the same.
+type HTTP1Info struct {
+	Present     bool     `json:"present,omitempty"`
+	Fingerprint string   `json:"fingerprint,omitempty"` // a short hash of HeaderOrder
+	HeaderOrder []string `json:"header_order,omitempty"`
 }
 
 // HTTP2Info describes the client's HTTP/2 stack, when tempeh terminated
@@ -553,6 +564,12 @@ func (r *Request) activation() map[string]any {
 			"priorities":    r.HTTP2.Priorities,
 			"pseudo_order":  r.HTTP2.PseudoOrder,
 			"header_order":  append([]string{}, r.HTTP2.HeaderOrder...),
+		},
+		"h1": map[string]any{
+			"present":      r.HTTP1.Present,
+			"fingerprint":  r.HTTP1.Fingerprint,
+			"header_order": append([]string{}, r.HTTP1.HeaderOrder...),
+			"host_first":   len(r.HTTP1.HeaderOrder) > 0 && strings.EqualFold(r.HTTP1.HeaderOrder[0], "host"),
 		},
 		"client": map[string]any{
 			"ip":                r.ClientIP,

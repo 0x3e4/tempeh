@@ -1091,6 +1091,10 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 				Priorities: len(h.Priorities), PseudoOrder: h.PseudoOrder, HeaderOrder: h.Headers}
 			req.HTTP2.Settings, _, _ = strings.Cut(req.HTTP2.Fingerprint, "|")
 		}
+		// Behind a trusted proxy the order is the proxy's, not the client's.
+		if h := cc.http1(); h != nil && r.ProtoMajor == 1 && !trustedPeer {
+			req.HTTP1 = engine.HTTP1Info{Present: true, Fingerprint: h.Fingerprint(), HeaderOrder: h.Names}
+		}
 		tcpRTT, tlsRTT := cc.rtts()
 		req.TCP.RTTms, req.TLS.RTTms = millis(tcpRTT), millis(tlsRTT)
 	}

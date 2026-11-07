@@ -65,6 +65,9 @@ func Write(w io.Writer, e *events.Event) {
 		}
 		fmt.Fprintln(w)
 	}
+	if h := &r.HTTP1; h.Present {
+		fmt.Fprintf(w, "  h1: %s headers=%s\n", Clean(h.Fingerprint), Clean(strings.Join(h.HeaderOrder, ",")))
+	}
 	if c := &r.Client; len(c.BrowserGaps) > 0 || c.UAOSMismatch || c.UAH2Mismatch || c.EarlyRetries1m > 0 || c.Returning {
 		var notes []string
 		if len(c.BrowserGaps) > 0 {

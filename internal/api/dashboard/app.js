@@ -1052,6 +1052,9 @@
     if (r.h2 && r.h2.present) {
       facts.push(["h2", clean(r.h2.fingerprint + (r.h2.header_order && r.h2.header_order.length ? ", headers " + r.h2.header_order.join(", ") : ""))]);
     }
+    if (r.h1 && r.h1.present) {
+      facts.push(["h1", clean(r.h1.fingerprint + ", headers " + (r.h1.header_order || []).join(", "))]);
+    }
     if (r.body && r.body.type) {
       facts.push(["body", clean(bodySummary(r.body))]);
     }
@@ -1185,6 +1188,7 @@
       ["method", "method " + r.method, "req.method == " + s(r.method)],
       ua ? ["ua", "user-agent " + ua, "req.ua == " + s(ua)] : null,
       ja4 ? ["ja4", "JA4 " + ja4, "tls.ja4 == " + s(ja4)] : null,
+      r.h1 && r.h1.fingerprint ? ["h1", "HTTP/1.1 headers " + r.h1.fingerprint, "h1.fingerprint == " + s(r.h1.fingerprint)] : null,
       c.category ? ["category", "category " + c.category, "client.category == " + s(c.category)] : null,
       c.bot ? ["bot", "bot " + c.bot + (c.bot_verified ? " (verified)" : ""), "client.bot == " + s(c.bot) + (c.bot_verified ? " && client.bot_verified" : "")] : null,
       r.swarm && r.swarm.id ? ["swarm", "swarm " + r.swarm.id, "swarm.id == " + s(r.swarm.id)] : null,

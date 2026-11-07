@@ -44,7 +44,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		servers = append(servers, srv)
 		s.log.Info("listening", "proto", "http", "addr", ln.Addr().String(), "proxy_protocol", s.cfg.Listen.ProxyProtocol)
-		g.Go(func() error { return ignoreClosed(srv.Serve(ln)) })
+		g.Go(func() error { return ignoreClosed(srv.Serve(captureListener{Listener: ln, plain: true})) })
 	}
 	if addr := s.cfg.Listen.HTTPS; addr != "" {
 		if s.Certs == nil {
@@ -57,7 +57,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 		servers = append(servers, srv)
 		s.log.Info("listening", "proto", "https", "addr", ln.Addr().String(), "proxy_protocol", s.cfg.Listen.ProxyProtocol)
-		g.Go(func() error { return ignoreClosed(srv.Serve(s.tlsListener(srv, captureListener{ln}))) })
+		g.Go(func() error { return ignoreClosed(srv.Serve(s.tlsListener(srv, captureListener{Listener: ln}))) })
 		for _, c := range s.Certs.Certs() {
 			s.log.Info("certificate", "name", c.Name, "path", c.Path, "not_after", c.NotAfter.Format(time.DateOnly))
 		}

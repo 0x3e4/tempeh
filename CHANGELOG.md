@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The HTTP/1.1 header order: tempeh reads the head of each HTTP/1.1
+  connection's first request itself, on both listeners, as net/http keeps
+  neither the order nor the letter case of header names. `h1.header_order`
+  (as sent), `h1.fingerprint` and `h1.host_first` for rules, in the trace,
+  `tempeh ctl why`, the event log and the dashboard's *Make a rule from
+  this*. Not through a trusted proxy, whose order it would be. The default
+  rule `browser-host-not-first` scores 20, in shadow mode, for a browser
+  User-Agent whose first header is not `Host` (RFC 9110, 7.2). A fuzz
+  target compares what tempeh reads with what net/http does, and found
+  that lines ending in a bare `\n` were read otherwise.
 - API discovery: for each API in `openapi.apis`, tempeh learns the
   endpoints its clients use from the requests the upstream answered with
   2xx or 3xx: method and path, ids made parameters, query parameters,

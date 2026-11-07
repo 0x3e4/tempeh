@@ -132,9 +132,9 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4, HTTP/2 and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4, HTTP/2, HTTP/1.1 header order and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
-| **Next: identity beyond the address** | The header order of HTTP/1.1 requests, as HTTP/2 connections already give it, and counters per fingerprint for clients that rotate through a large IPv6 allocation. |
+| **Next: identity beyond the address** | Counters per fingerprint for clients that rotate through a large IPv6 allocation, and telling browser engines apart by their HTTP/1.1 header order once real captures of it agree. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | A multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
@@ -145,7 +145,7 @@ does their story add up?"** Its design follows from that:
 
 |     |     |
 | --- | --- |
-| **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), the HTTP/2 fingerprint of the connection's first frames, header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack, the HTTP/2 stack, the TCP stack (SYN fingerprint) or the headers their browser always sends. Comparing the TCP and TLS round trips gives away proxies that relay TCP. |
+| **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), the HTTP/2 fingerprint of the connection's first frames, the order and letter case of HTTP/1.1 headers, header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack, the HTTP/2 stack, the TCP stack (SYN fingerprint) or the headers their browser always sends. Comparing the TCP and TLS round trips gives away proxies that relay TCP. |
 | **Verified bots and AI agents** | Crawler and AI fetcher claims are checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, with reverse DNS, and with Web Bot Auth signatures (ChatGPT agent). Training, search, user fetches and agents are told apart, a borrowed bot name gets a challenge, and crawlers are held to each site's robots.txt. |
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. Reputation per swarm too, so a scraper that rotates addresses doesn't start clean, and a visitor cookie without an id that tells people who come back from scrapers who never do. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
@@ -158,7 +158,7 @@ does their story add up?"** Its design follows from that:
 | **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
 | **Sharing a decision** | A link that shows one decision to someone without the dashboard, such as the visitor it refused: what happened and why, the address masked, or with the technical details for a developer. It opens once, or as often as chosen, until it expires, and a chat app's link preview does not use it up. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
-| **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 40 default policies included. |
+| **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 41 default policies included. |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
 | **Request bodies** | Form, multipart, JSON and XML bodies are checked while they stream, also chunked and gzip-compressed: field count, nesting, multipart part headers, denied names (`__proto__`, PHP's upload progress), XML DTDs. A violation cuts the body off before the upstream has the rest. |
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
@@ -1289,6 +1289,7 @@ rules:
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
 | `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](#client-signals)) |
 | `h2` | `present`, `fingerprint`, `settings`, `window_update`, `priorities`, `pseudo_order` (`m,a,s,p`), `header_order` (list) (HTTP/2 with TLS terminated by tempeh; see [Client signals](#client-signals)) |
+| `h1` | `present`, `fingerprint`, `header_order` (list, as sent), `host_first` (HTTP/1.1 from the client itself, not through a trusted proxy; see [Client signals](#client-signals)) |
 | `resp` | `status` (response phase only, otherwise 0) |
 | `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared`, `returning`, `blocked`, `penalty`, `cost_1m` (see [Swarms](#swarms)) |
 | `mcp` | `endpoint`, `name`, `kind`, `method`, `methods`, `tools`, `resources`, `prompts`, `batch`, `valid`, `session`, `protocol_version`, `rate_1m` (see [MCP servers](#mcp-servers)) |
@@ -2318,6 +2319,28 @@ has to copy this too.
 - **Where there is none:** behind a reverse proxy, a CDN or Caddy (TLS
   ends there), and for HTTP/1.1. `h2.present` is false then, and the check
   does not fire.
+
+**The HTTP/1.1 stack** (the connection coming from the client itself, on
+either listener, not through a trusted proxy). net/http keeps neither the
+order of a request's headers nor how their names were written, so tempeh
+reads the head of each connection's first request itself.
+- **The order.** `h1.header_order` lists the header names in the order
+  and the letter case they were sent (`Host`, `User-Agent`, `Accept`, ...;
+  some libraries write `user-agent`), `h1.fingerprint` is a short hash of
+  it, the same for every client of one HTTP stack, whatever address it
+  comes from. Every request on a connection carries the first one's. In a
+  rule, `h1.fingerprint == "…"` holds a scraper by its stack; the
+  dashboard offers it in *Make a rule from this*.
+- **Host first.** A user agent should send `Host` as its first header
+  (RFC 9110, 7.2), and browsers do; `h1.host_first` says whether this
+  connection did. The default rule `browser-host-not-first` scores 20, in
+  shadow mode, for a browser User-Agent that didn't.
+- **No engine check yet.** Unlike HTTP/2's pseudo-headers, the published
+  orders of browsers' HTTP/1.1 headers don't agree well enough to tell an
+  engine by them, so there is no `ua_h1_mismatch`.
+- **Where there is none:** HTTP/2, and through a reverse proxy in
+  `trusted_proxies` (the order is the proxy's). A TCP load balancer with
+  the PROXY protocol keeps the client's.
 
 **Waiting when asked.** A 429 or 503 with `Retry-After`, from the upstream
 or from tempeh, asks the client to wait. `client.early_retries_1m` counts

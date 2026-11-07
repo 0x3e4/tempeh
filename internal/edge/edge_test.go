@@ -294,7 +294,7 @@ func TestTLSFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.srv.Certs = certs.Static(cert, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	ts.Listener = h.srv.tlsListener(ts.Config, captureListener{ln})
+	ts.Listener = h.srv.tlsListener(ts.Config, captureListener{Listener: ln})
 	ts.Config.ConnContext = connContext
 	ts.Start()
 	defer ts.Close()

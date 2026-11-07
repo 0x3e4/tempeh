@@ -36,6 +36,10 @@ func listen(addr string, control func(network, address string, c syscall.RawConn
 // expose the raw handshake itself.
 type captureListener struct {
 	net.Listener
+	// plain: the HTTP listener. Only the head of the first HTTP/1.1
+	// request is read; the SYN and round trips are not, since a reverse
+	// proxy in front usually makes them its own.
+	plain bool
 }
 
 func (l captureListener) Accept() (net.Conn, error) {
@@ -43,10 +47,10 @@ func (l captureListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	cc := &captureConn{Conn: c}
+	cc := &captureConn{Conn: c, plain: l.plain}
 	// Only a client's own TCP connection: behind the PROXY protocol, the
 	// SYN and the round trips are the load balancer's.
-	if tc, ok := c.(*net.TCPConn); ok {
+	if tc, ok := c.(*net.TCPConn); ok && !l.plain {
 		cc.tcp = tc
 		cc.syn = fingerprint.ParseSYN(savedSYN(tc))
 	}
@@ -58,6 +62,10 @@ type captureConn struct {
 	mu  sync.Mutex
 	cap fingerprint.Capture
 	h2  fingerprint.H2Capture // fed by tlsConn, after TLS
+	// h1 reads the first HTTP/1.1 request: fed here on the HTTP listener,
+	// by tlsConn after TLS when the connection is not HTTP/2.
+	h1    fingerprint.H1Capture
+	plain bool
 
 	tcp *net.TCPConn     // nil behind the PROXY protocol
 	syn *fingerprint.SYN // nil: unknown
@@ -74,6 +82,13 @@ func (c *captureConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		c.mu.Lock()
+		if c.plain {
+			if !c.h1.Done() {
+				c.h1.Feed(p[:n])
+			}
+			c.mu.Unlock()
+			return n, err
+		}
 		if !c.cap.Done() {
 			c.cap.Feed(p[:n])
 		}
@@ -106,6 +121,14 @@ func (c *captureConn) http2() *fingerprint.H2 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.h2.H2
+}
+
+// http1 returns what the head of the connection's first HTTP/1.1 request
+// said, or nil.
+func (c *captureConn) http1() *fingerprint.H1 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.h1.H1
 }
 
 // tlsListener terminates TLS on the connections it accepts and hands each
@@ -142,6 +165,9 @@ func (c *tlsConn) Read(p []byte) (int, error) {
 		c.cc.mu.Lock()
 		if !c.cc.h2.Done() {
 			c.cc.h2.Feed(p[:n])
+		}
+		if c.cc.h2.Done() && c.cc.h2.H2 == nil && !c.cc.h1.Done() {
+			c.cc.h1.Feed(p[:n]) // not HTTP/2: the first HTTP/1.1 request
 		}
 		c.cc.mu.Unlock()
 	}

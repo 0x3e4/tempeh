@@ -166,7 +166,7 @@ func TestBodyLimitsOverHTTP2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts.Listener = captureListener{ln}
+	ts.Listener = captureListener{Listener: ln}
 	ts.Config.ConnContext = connContext
 	ts.EnableHTTP2 = true
 	ts.StartTLS()

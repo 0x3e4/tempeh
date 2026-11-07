@@ -157,6 +157,15 @@ rules:
     score: 20
     mode: shadow
 
+  - id: browser-host-not-first
+    title: User-Agent names a browser, but Host is not its first header
+    # Over HTTP/1.1, a user agent should send Host first (RFC 9110, 7.2), and
+    # browsers do. A script that builds its own requests often doesn't. Only
+    # on connections from the client itself, not through a trusted proxy.
+    when: client.claims_browser && h1.present && !h1.host_first && !mcp.endpoint
+    score: 20
+    mode: shadow
+
   - id: relayed-connection
     title: TCP ends close by, TLS far away (a proxy that relays TCP)
     # A residential proxy ends TCP on the device it borrows, while TLS runs
