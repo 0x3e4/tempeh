@@ -356,8 +356,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !auth { // MCP checks need the body, which a proxy's question lacks
 		s.matchMCP(r, rc)
 	}
-	s.matchAPI(r, rc)
-	s.checkRobots(req)
+	// Only for a site served here: a Host refused as misdirected must not
+	// fetch an API's document or robots.txt from the upstream, nor take a
+	// served host's place in their caches.
+	if h := stats.Host(req.Host); h != "" && s.Serves(h) {
+		s.matchAPI(r, rc)
+		s.checkRobots(req)
+	}
 
 	bypass, bypassed := s.Bypass.Active(stats.Host(req.Host))
 	rc.attack = bypassed && bypass.Mode == state.ModeAttack

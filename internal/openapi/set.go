@@ -39,6 +39,11 @@ type API struct {
 	Spec string `yaml:"spec"`
 	// File is a document on disk, in place of Spec.
 	File string `yaml:"file"`
+	// DocumentHost is the served name a "*.example.com" API's document is
+	// fetched under from the upstream (spec auto or a path). It is fixed,
+	// so no request's Host decides which document every subdomain is
+	// checked against.
+	DocumentHost string `yaml:"document_host"`
 	// Refresh is how often the document is fetched again (default 10m).
 	Refresh time.Duration `yaml:"refresh"`
 	// MaxBody is how much of a request body is read to check it against
@@ -103,6 +108,17 @@ func Prepare(apis []API) error {
 			if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
 				return fmt.Errorf("openapi %s: spec must be auto, a path on the upstream (/api/openapi.json) or an http(s) URL", a.Name)
 			}
+		}
+		fromUpstream := a.File == "" && (a.Spec == "auto" || strings.HasPrefix(a.Spec, "/"))
+		switch dh := strings.ToLower(strings.TrimSuffix(a.DocumentHost, ".")); {
+		case strings.HasPrefix(a.host, "*.") && fromUpstream && dh == "":
+			return fmt.Errorf("openapi %s: a *. host needs document_host, the served name its document is fetched under (or spec as a URL, or file)", a.Name)
+		case dh != "" && (!fromUpstream || !strings.HasPrefix(a.host, "*.")):
+			return fmt.Errorf("openapi %s: document_host is for a *. host whose document comes from the upstream", a.Name)
+		case dh != "" && (strings.Contains(dh, "*") || !hostMatch(a.host, dh)):
+			return fmt.Errorf("openapi %s: document_host %q must be a name %s covers", a.Name, a.DocumentHost, a.host)
+		default:
+			a.DocumentHost = dh
 		}
 		if a.Refresh == 0 {
 			a.Refresh = 10 * time.Minute
@@ -235,10 +251,14 @@ func (s *Set) For(host, p string) *Bound {
 		}
 		none := e.api.Spec == "none"
 		if !none && !e.loading && !now.Before(e.next) {
+			from := host
+			if e.api.DocumentHost != "" {
+				from = e.api.DocumentHost // fixed: one document for every subdomain
+			}
 			select {
 			case s.inflight <- struct{}{}:
 				e.loading = true
-				go s.load(e, host)
+				go s.load(e, from)
 			default: // busy: the next request asks again
 			}
 		}

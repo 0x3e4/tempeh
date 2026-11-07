@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -388,5 +389,45 @@ func TestStatusHidesSpecURLCredentials(t *testing.T) {
 	}
 	if !st[0].Loaded || st[1].Error == "" {
 		t.Errorf("one should be loaded and one failing: %+v", st)
+	}
+}
+
+// Regression: a *. API whose document comes from the upstream needs a
+// fixed document_host, so no request's Host decides the document every
+// subdomain is checked against; and it is fetched under that name only.
+func TestWildcardDocumentHost(t *testing.T) {
+	for name, a := range map[string]API{
+		"auto without document_host": {Host: "*.example.com"},
+		"path without document_host": {Host: "*.example.com", Spec: "/api/openapi.json"},
+		"document_host elsewhere":    {Host: "*.example.com", DocumentHost: "shop.example.org"},
+		"document_host a wildcard":   {Host: "*.example.com", DocumentHost: "*.example.com"},
+		"document_host, exact host":  {Host: "shop.example.com", DocumentHost: "shop.example.com"},
+		"document_host with a URL":   {Host: "*.example.com", Spec: "https://docs.example.net/o.json", DocumentHost: "a.example.com"},
+	} {
+		if err := Prepare([]API{a}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	var mu sync.Mutex
+	var hosts []string
+	set := NewSet(func(_ context.Context, host, p string) ([]byte, error) {
+		mu.Lock()
+		hosts = append(hosts, host)
+		mu.Unlock()
+		return []byte(`{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/items":{"get":{}}}}`), nil
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	apis := []API{{Host: "*.example.com", DocumentHost: "Shop.Example.com."}}
+	if err := Prepare(apis); err != nil {
+		t.Fatal(err)
+	}
+	set.Configure(apis)
+	set.For("evil.example.com", "/items")
+	waitLoaded(t, set)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, h := range hosts {
+		if h != "shop.example.com" {
+			t.Errorf("document fetched under %s", h)
+		}
 	}
 }

@@ -382,7 +382,9 @@ openapi:
   #                                # or a path on the upstream (/api/openapi.json), or an http(s) URL;
   #                                # none: no document, only learn the endpoints clients use
   #   file: ""                     # or a document on disk, in place of spec
-  #   refresh: 10m                 # fetched again this often; the last document stays when a fetch fails
+  #   document_host: ""            # with host *.example.com and spec auto or a path: the served
+  #                                # name the one document is fetched under, never the request's
+  #   refresh: 10m                # fetched again this often; the last document stays when a fetch fails
   #   max_body: 1M                 # a body is read whole up to this to check it; all such bodies share 64 MiB
 
 tarpit:

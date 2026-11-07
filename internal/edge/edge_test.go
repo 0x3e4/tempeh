@@ -36,6 +36,7 @@ type harness struct {
 	mu       sync.Mutex    // lastBody, for upstream requests still running after the response
 	hits     atomic.Int64  // requests that reached the upstream
 	hold     chan struct{} // /slow requests wait until this is closed
+	fetched  sync.Map      // Host -> true, for tempeh's own robots.txt and document fetches
 }
 
 // newHarness runs the repository's default policies and local Sigma rules
@@ -44,6 +45,9 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 	t.Helper()
 	h := &harness{t: t, hold: make(chan struct{})}
 	h.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() == "tempeh robots.txt check" || r.UserAgent() == "tempeh openapi" {
+			h.fetched.Store(r.Host, true)
+		}
 		if r.URL.Path == "/robots.txt" && r.UserAgent() == "tempeh robots.txt check" {
 			io.WriteString(w, "User-agent: CCBot\nDisallow: /private\n")
 			return // tempeh's own fetch: not a request that went through

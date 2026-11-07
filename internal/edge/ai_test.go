@@ -69,3 +69,39 @@ func TestRobotsTxt(t *testing.T) {
 		t.Fatalf("browser: %q", ev.Request.Robots)
 	}
 }
+
+// Regression: a request for a host tempeh does not serve fetches neither
+// robots.txt nor an API's document under its name, and so can't take a
+// served host's place in the robots.txt cache or decide the document of a
+// *. API. That document is fetched under document_host only.
+func TestMisdirectedFetchesNothing(t *testing.T) {
+	h := newHarness(t, `hosts: [shop.example.com, www.example.com]
+robots: {enabled: true}
+openapi:
+  apis:
+    - {host: "*.example.com", document_host: shop.example.com}
+`)
+	for _, host := range []string{"nosuch.example.com", "evil.example.org"} {
+		req, _ := http.NewRequest("GET", h.front.URL+"/api/items", nil)
+		req.Host = host
+		req.Header.Set("User-Agent", "CCBot/2.0 (https://commoncrawl.org/faq/)")
+		if resp, ev := h.do(h.front.Client(), req); resp.StatusCode != http.StatusMisdirectedRequest {
+			t.Fatalf("%s: %d %+v", host, resp.StatusCode, ev.Decision)
+		}
+	}
+	// A served subdomain loads the one document, under document_host.
+	req, _ := http.NewRequest("GET", h.front.URL+"/api/items", nil)
+	req.Host = "www.example.com"
+	req.Header.Set("User-Agent", "CCBot/2.0 (https://commoncrawl.org/faq/)")
+	h.do(h.front.Client(), req)
+	time.Sleep(200 * time.Millisecond)
+	h.fetched.Range(func(k, _ any) bool {
+		if host := k.(string); host != "shop.example.com" && host != "www.example.com" {
+			t.Errorf("fetched under %s", host)
+		}
+		return true
+	})
+	if _, ok := h.fetched.Load("shop.example.com"); !ok {
+		t.Error("the document was not fetched under document_host")
+	}
+}

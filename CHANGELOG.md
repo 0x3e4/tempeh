@@ -446,6 +446,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the string match missed), and an OpenAPI `spec` URL showed its user,
   password and query in `/v1/openapi` and the dashboard. Both are now
   shown without user, password and query, in the log too.
+- A request for a host tempeh does not serve (answered 421) still fetched
+  robots.txt and an API's document from the upstream under its name. A
+  crawler-claiming client could push served hosts out of the robots.txt
+  cache, so robots-txt-ignored stopped applying on them, and could decide
+  which document a `*.` API checked every subdomain against, or keep it
+  unloaded so nothing was checked. Only served hosts fetch now, and a
+  `*.` API that fetches its document from the upstream names the served
+  name it is fetched under in the new `document_host`.
 
 ## [0.8.0] - 2026-11-02
 
