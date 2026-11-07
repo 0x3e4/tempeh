@@ -20,6 +20,7 @@ type SigmaSync struct {
 	New     []string `json:"new,omitempty"`      // ids of rules that were not loaded before
 	Updated []string `json:"updated,omitempty"`  // ids of rules whose file changed
 	Removed []string `json:"removed,omitempty"`  // ids no longer in SigmaHQ
+	Refused []string `json:"refused,omitempty"`  // downloaded with the id of a local rule, left out
 	NewMode string   `json:"new_mode,omitempty"` // "shadow": new and updated rules start in shadow mode
 }
 

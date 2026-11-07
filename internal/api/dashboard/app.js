@@ -2263,6 +2263,7 @@
     await doing(async () => {
       const r = await write("POST", "api/sigma/sync");
       reloaded = r.changed ? "Fetched Sigma rules: " + fmt((r.new || []).length) + " new, in " + (r.new_mode || "their own mode") + ", " + fmt((r.removed || []).length) + " removed." : "The Sigma rules are current.";
+      if ((r.refused || []).length) reloaded += " " + fmt(r.refused.length) + " left out: their id is a local rule's (" + clean(r.refused.slice(0, 5).join(", ")) + (r.refused.length > 5 ? ", …" : "") + ").";
     }, () => reloaded);
     b.disabled = false;
   }

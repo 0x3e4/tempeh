@@ -491,6 +491,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address through X-Forwarded-For, past a ban on itself. The restart list
   now names all of it, compared with what the process started with, so it
   keeps saying so on every reload until the restart.
+- A SigmaHQ rule carrying the id of a local rule (tempeh's own, whose ids
+  are public, or one in `sigma.paths`) replaced that rule on the next
+  sync, since the synced set outranks `sigma.paths`, or removed it without
+  notice if the copy was deprecated. Such rules are now left out of the
+  sync, which names them (`refused` in `/v1/sigma/sync`, `tempeh ctl sigma
+  sync`, the dashboard and the `sigma_sync` alert).
 
 ## [0.8.0] - 2026-11-02
 

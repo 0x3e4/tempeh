@@ -88,6 +88,9 @@ func (c *ctl) sigma(args []string) error {
 		for _, id := range res.Removed {
 			fmt.Println("  removed:", clean(id))
 		}
+		for _, id := range res.Refused {
+			fmt.Println("  left out, the id of a local rule:", clean(id))
+		}
 		if res.NewMode != "" && len(res.New)+len(res.Updated) > 0 {
 			fmt.Println("new and changed rules start in shadow mode: watch with `tempeh ctl events -rule <id>`, enforce with `tempeh ctl rule <id> -mode enforce`")
 		}

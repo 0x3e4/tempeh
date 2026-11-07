@@ -101,9 +101,11 @@ func TestSigmaSync(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "image"), 0o755)
-	os.WriteFile(filepath.Join(dir, "image", "old.yml"), []byte(webRuleYAML("old", "In the image")), 0o644)
-	os.WriteFile(filepath.Join(dir, "image", "keep.yml"), []byte(webRuleYAML("keep", "Image copy")), 0o644)
+	// The image keeps its copy of SigmaHQ in a sigmahq directory, as the
+	// Dockerfile lays it out.
+	os.MkdirAll(filepath.Join(dir, "image", "sigmahq"), 0o755)
+	os.WriteFile(filepath.Join(dir, "image", "sigmahq", "old.yml"), []byte(webRuleYAML("old", "In the image")), 0o644)
+	os.WriteFile(filepath.Join(dir, "image", "sigmahq", "keep.yml"), []byte(webRuleYAML("keep", "Image copy")), 0o644)
 	a, b := newWorker(t, dir, srv), newWorker(t, dir, srv)
 
 	set(map[string]string{
@@ -185,5 +187,46 @@ func TestSigmaSync(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "sigmahq", first)); !os.IsNotExist(err) {
 		t.Errorf("oldest rule set not removed: %v", err)
+	}
+}
+
+// Regression: a SigmaHQ rule that reuses the id of a local rule (tempeh's
+// own, whose ids are public, or the operator's) is left out of the sync.
+// It would have replaced the local rule (the synced set outranks
+// sigma.paths), and a deprecated one would have removed it unannounced.
+func TestSigmaSyncLeavesLocalRulesAlone(t *testing.T) {
+	var body atomic.Pointer[[]byte]
+	set := func(files map[string]string) { b := archive(t, files); body.Store(&b) }
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(*body.Load()) }))
+	defer srv.Close()
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "image", "local"), 0o755)
+	os.WriteFile(filepath.Join(dir, "image", "local", "ssrf.yml"), []byte(webRuleYAML("6f1e2a0c-local", "Local detection")), 0o644)
+	a := newWorker(t, dir, srv)
+	ctx := context.Background()
+
+	set(map[string]string{
+		"rules/web/x.yml":     webRuleYAML("6f1e2a0c-local", "Harmless upstream rule"),
+		"rules/web/other.yml": webRuleYAML("other", "Something else"),
+	})
+	res, err := a.syncer.sync(ctx, false)
+	if err != nil || !slices.Equal(res.Refused, []string{"6f1e2a0c-local"}) || slices.Contains(res.Updated, "6f1e2a0c-local") {
+		t.Fatalf("sync: %+v, %v", res, err)
+	}
+	if m := a.rule("6f1e2a0c-local"); m == nil || m.Title != "Local detection" || m.Mode != engine.ModeEnforce {
+		t.Fatalf("the local rule was replaced: %+v", m)
+	}
+
+	deprecated := webRuleYAML("6f1e2a0c-local", "Deprecated upstream rule")
+	deprecated = deprecated[:len("title: Deprecated upstream rule\nid: 6f1e2a0c-local\n")] + "status: deprecated\n" +
+		deprecated[len("title: Deprecated upstream rule\nid: 6f1e2a0c-local\nstatus: test\n"):]
+	set(map[string]string{"rules/web/x.yml": deprecated, "rules/web/other.yml": webRuleYAML("other", "Something else"),
+		"rules/web/more.yml": webRuleYAML("more", "More")})
+	time.Sleep(1100 * time.Millisecond) // a new version name
+	if res, err := a.syncer.Sync(ctx); err != nil || !slices.Equal(res.Refused, []string{"6f1e2a0c-local"}) {
+		t.Fatalf("deprecated copy: %+v, %v", res, err)
+	}
+	if m := a.rule("6f1e2a0c-local"); m == nil || m.Title != "Local detection" {
+		t.Fatalf("a deprecated copy removed the local rule: %+v", m)
 	}
 }

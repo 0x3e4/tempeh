@@ -212,7 +212,28 @@ func (s *sigmaSyncer) sync(ctx context.Context, force bool) (*api.SigmaSync, err
 	}
 	out := st.api()
 	out.Changed, out.New, out.Updated, out.Removed, out.NewMode = res.Changed, res.New, res.Updated, res.Removed, res.NewMode
+	out.Refused = res.Refused
 	return out, nil
+}
+
+// localSigma returns the running Sigma rules that are not SigmaHQ's, by
+// id: a rule of the synced set, of the sync directory or of a "sigmahq"
+// directory (the image's copy) is SigmaHQ's; an uploaded one outranks the
+// sync anyway. The rest are the operator's and tempeh's own.
+func (s *sigmaSyncer) localSigma(cfg *config.Config, prev string) map[string]string {
+	inside := func(file, dir string) bool {
+		return dir != "" && strings.HasPrefix(file, filepath.Clean(dir)+string(filepath.Separator))
+	}
+	local := map[string]string{}
+	for _, r := range s.rules().Rules {
+		m := r.Meta()
+		if m.Source != "sigma" || m.File == "" || inside(m.File, prev) || inside(m.File, cfg.Sigma.Sync.Dir) ||
+			inside(m.File, cfg.Sigma.CustomDir) || slices.Contains(strings.Split(filepath.ToSlash(m.File), "/"), "sigmahq") {
+			continue
+		}
+		local[m.ID] = m.File
+	}
+	return local
 }
 
 // fetch downloads the rules, checks that they load and switches over.
@@ -242,6 +263,39 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 
 	files, _ := policy.Expand([]string{tmp})
 	rep := sigma.Load(files, cfg.Sigma.Options)
+	// A downloaded rule with the id of a local one would outrank it (the
+	// synced set loads above sigma.paths), and a skipped one (deprecated)
+	// would take its id away: the archive is not signed, and the ids of
+	// tempeh's own rules are public. Such files are left out.
+	local := s.localSigma(cfg, prev)
+	drop := map[string]bool{}
+	var refused []string
+	for _, r := range rep.Loaded {
+		if m := r.Meta(); local[m.ID] != "" {
+			drop[m.File] = true
+			refused = append(refused, m.ID)
+		}
+	}
+	for _, is := range rep.Skipped {
+		if is.ID != "" && local[is.ID] != "" {
+			drop[is.File] = true
+			refused = append(refused, is.ID)
+		}
+	}
+	if len(drop) > 0 {
+		var keep []string
+		for _, f := range files {
+			if drop[f] {
+				_ = os.Remove(f)
+			} else {
+				keep = append(keep, f)
+			}
+		}
+		files = keep
+		rep = sigma.Load(files, cfg.Sigma.Options)
+		sort.Strings(refused)
+		s.log.Warn("sigma rules left out of the sync: their id is a local rule's", "ids", strings.Join(refused, ","))
+	}
 	loaded := len(rep.Loaded)
 	switch {
 	case loaded == 0:
@@ -257,7 +311,7 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 		ids[r.Meta().ID] = true
 	}
 	running := map[string]string{} // id: its file
-	var res api.SigmaSync
+	res := api.SigmaSync{Refused: refused}
 	custom := cfg.Sigma.CustomDir
 	for _, r := range s.rules().Rules {
 		m := r.Meta()
@@ -335,8 +389,11 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 	if _, err := s.reload(); err != nil {
 		s.log.Error("reload after the sigma sync failed", "err", err)
 	}
-	if len(res.New)+len(res.Updated)+len(res.Removed) > 0 {
+	if len(res.New)+len(res.Updated)+len(res.Removed)+len(res.Refused) > 0 {
 		title := fmt.Sprintf("Sigma rules: %d new, %d changed, %d removed", len(res.New), len(res.Updated), len(res.Removed))
+		if len(res.Refused) > 0 {
+			title += fmt.Sprintf("; %d left out, their id is a local rule's", len(res.Refused))
+		}
 		if res.NewMode != "" && len(res.New)+len(res.Updated) > 0 {
 			title += "; new and changed ones in shadow mode"
 		}
@@ -357,6 +414,7 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 		list("new", res.New)
 		list("changed", res.Updated)
 		list("removed", res.Removed)
+		list("left out (a local rule's id)", res.Refused)
 		if res.NewMode != "" {
 			lines = append(lines, "watch: tempeh ctl events -rule <id>; enforce: tempeh ctl rule <id> -mode enforce")
 		}

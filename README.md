@@ -1582,9 +1582,13 @@ tempeh ctl status        # "sigma sync: set 20261027T101500Z, 143 rules, checked
   since the image was built.
 - **Bounded.** `url` must be `https://`, and an archive that unpacks to more
   than 1 GiB, or keeps more than 5000 rules or 64 MiB, is refused.
-- **Precedence.** A synced rule replaces the image's copy of the same id.
-  Uploaded rules (`ctl sigma add`) win over both. A rule SigmaHQ removed
-  falls back to the image's copy, if there is one.
+- **Precedence.** A synced rule replaces the image's copy of the same id
+  (its `sigmahq` directory). Uploaded rules (`ctl sigma add`) win over both.
+  A rule SigmaHQ removed falls back to the image's copy, if there is one. A
+  downloaded rule with the id of a local rule (tempeh's own in
+  `rules/sigma/local`, or one of yours in `sigma.paths`) is left out, and
+  the sync and its alert name it: the archive is not signed, and a copy
+  under a local id would replace that rule, or remove it if deprecated.
 - **Unchanged is cheap.** A download with the same rules does not create a
   new set. The set before stays on disk; older ones are removed.
 
