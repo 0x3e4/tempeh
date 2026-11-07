@@ -1630,9 +1630,11 @@ How it behaves:
 - **Parsed as leniently as the backend.** Multipart bodies are read the way
   PHP reads them: a boundary with or without CR, quoted parameters with
   backslash escapes, folded headers, parts after the closing boundary.
-  JSON keys are matched decoded (`\u005f_proto__`) and without NUL bytes
-  (UTF-16). XML with NUL bytes (UTF-16, UTF-32) is refused, because it
-  could not be inspected.
+  JSON keys are matched decoded (`\u005f_proto__`). JSON and XML with NUL
+  bytes (UTF-16, UTF-32) are refused (`json_encoding`, `xml_encoding`),
+  because they could not be inspected: Jackson reads UTF-16 JSON without
+  being told, and a character such as `Ģ` (`22 01` in UTF-16) would end a
+  string early for a byte scanner and hide every key after it.
 - **Compressed bodies.** gzip and deflate bodies are decompressed for
   inspection (up to `max_size`, at least 64 MiB). A body that grows to more
   than 100 times its compressed size (past the first MiB) is a decompression

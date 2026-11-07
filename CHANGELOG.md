@@ -433,6 +433,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now reserves its `Content-Length` (else `max_body`) and keeps only its
   size once read, and one client (an address, or an IPv6 /64) may hold at
   most 4 MiB; beyond that it gets 429 itself.
+- A JSON body in UTF-16 could hide denied keys (`__proto__` by default,
+  and any of `deny_fields`) and nesting of any depth from the body
+  limits: one character with a `0x22` byte in UTF-16 (`Ģ` is `22 01`)
+  ended a string early for tempeh's byte scanner, while Jackson, or
+  body-parser on a charset, read every key after it. JSON with NUL bytes
+  (UTF-16 or UTF-32) is now refused as `json_encoding`, as XML with them
+  already was.
 
 ## [0.8.0] - 2026-11-02
 

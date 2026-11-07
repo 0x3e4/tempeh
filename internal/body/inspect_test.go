@@ -10,9 +10,27 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"gopkg.in/yaml.v3"
 )
+
+// utf16le and utf16be encode s as UTF-16, as Jackson reads it.
+func utf16le(s string) string {
+	var b []byte
+	for _, u := range utf16.Encode([]rune(s)) {
+		b = append(b, byte(u), byte(u>>8))
+	}
+	return string(b)
+}
+
+func utf16be(s string) string {
+	var b []byte
+	for _, u := range utf16.Encode([]rune(s)) {
+		b = append(b, byte(u>>8), byte(u))
+	}
+	return string(b)
+}
 
 func limits(t *testing.T, mod func(*Limits)) *Limits {
 	t.Helper()
@@ -170,7 +188,12 @@ func TestJSON(t *testing.T) {
 	for _, c := range []struct{ name, body, limit string }{
 		{"proto", `{"a":{"__proto__":{"admin":true}}}`, "deny_fields"},
 		{"escaped proto", `[{"__proto__":{}}]`, "deny_fields"},
-		{"utf-16 proto", "{\x00\"\x00_\x00_\x00p\x00r\x00o\x00t\x00o\x00_\x00_\x00\"\x00:\x001\x00}\x00", "deny_fields"},
+		// UTF-16 and UTF-32 are refused: a code unit with a 0x22 byte
+		// (U+0122 is 22 01 in UTF-16LE) would end a string early here and
+		// hide the keys after it from deny_fields and max_nesting.
+		{"utf-16 proto", "{\x00\"\x00_\x00_\x00p\x00r\x00o\x00t\x00o\x00_\x00_\x00\"\x00:\x001\x00}\x00", "json_encoding"},
+		{"utf-16 hidden proto", utf16le(`{"a":"` + "Ģ" + `","__proto__":{"isAdmin":true}}`), "json_encoding"},
+		{"utf-16be hidden nesting", utf16be(`{"a":"` + "∀" + `","b":` + strings.Repeat("[", 200) + strings.Repeat("]", 200) + `}`), "json_encoding"},
 		{"nesting", strings.Repeat("[", 200) + strings.Repeat("]", 200), "max_nesting"},
 		{"long key", `{"` + strings.Repeat("k", 5000) + `":1}`, "field_name"},
 	} {

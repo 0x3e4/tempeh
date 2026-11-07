@@ -12,10 +12,18 @@ import (
 )
 
 // json follows a JSON document: nesting depth and object keys. Keys are
-// matched decoded ("__proto__" is __proto__) and without NUL bytes,
-// which UTF-16 encoding (auto-detected by Jackson) puts between ASCII
-// letters.
+// matched decoded ("__proto__" is __proto__). NUL bytes cannot occur in
+// UTF-8 JSON (a control character in a string must be escaped); they mean
+// UTF-16 or UTF-32, which Jackson detects and body-parser decodes on a
+// charset, and which this scanner would misread: a code unit with a 0x22
+// byte (U+0122 is 22 01) ends a string early here and hides every key after
+// it.
 func (in *Inspector) json(p []byte) {
+	if i := bytes.IndexByte(p, 0); i >= 0 {
+		in.json(p[:i]) // what comes before first, as in xml
+		in.fail("json_encoding", "JSON with NUL bytes (UTF-16 or UTF-32), which tempeh cannot inspect")
+		return
+	}
 	for i := 0; i < len(p) && in.err == nil; i++ {
 		if in.inString {
 			if !in.escape {
@@ -74,7 +82,7 @@ func (in *Inspector) keyBytes(b []byte) {
 }
 
 func (in *Inspector) endKey() {
-	raw := bytes.ReplaceAll(in.name, []byte{0}, nil)
+	raw := in.name
 	var key string
 	if json.Unmarshal(append(append([]byte{'"'}, raw...), '"'), &key) != nil {
 		key = string(raw)
