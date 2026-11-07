@@ -454,6 +454,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unloaded so nothing was checked. Only served hosts fetch now, and a
   `*.` API that fetches its document from the upstream names the served
   name it is fetched under in the new `document_host`.
+- An HTTP/1.1 request head sent in small pieces (one byte per TLS record
+  is enough, and no load balancer in front changes that) cost CPU
+  quadratic in its size before any decision: the header-order capture
+  split the whole head again on every read, about 0.3 s of CPU per
+  connection. It now looks at each byte once.
 
 ## [0.8.0] - 2026-11-02
 

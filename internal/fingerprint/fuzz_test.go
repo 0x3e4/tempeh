@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -135,6 +136,14 @@ func FuzzH1Capture(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var c H1Capture
 		c.Feed(data)
+		// However the client cuts its writes, the capture reads the same.
+		var slow H1Capture
+		for i := 0; i < len(data) && !slow.Done(); i++ {
+			slow.Feed(data[i : i+1])
+		}
+		if (c.H1 == nil) != (slow.H1 == nil) || c.H1 != nil && !slices.Equal(c.H1.Names, slow.H1.Names) {
+			t.Fatalf("whole %v, byte by byte %v: %q", c.H1, slow.H1, data)
+		}
 		if c.H1 == nil {
 			return
 		}

@@ -1,9 +1,11 @@
 package fingerprint
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestH1Capture(t *testing.T) {
@@ -46,5 +48,62 @@ func TestH1Capture(t *testing.T) {
 	b := &H1{Names: []string{"Host", "user-agent"}}
 	if a.Fingerprint() == b.Fingerprint() || len(a.Fingerprint()) != 12 {
 		t.Errorf("fingerprints %s %s", a.Fingerprint(), b.Fingerprint())
+	}
+}
+
+// headLines is how the head was split before H1Capture split it as it
+// arrives: all of it at once. The capture must read the same.
+func headLines(buf []byte) ([]string, bool) {
+	var lines []string
+	for len(buf) > 0 {
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			return nil, false
+		}
+		line := string(bytes.TrimSuffix(buf[:i], []byte("\r")))
+		buf = buf[i+1:]
+		switch {
+		case line == "" && len(lines) == 0:
+			continue
+		case line == "":
+			return lines, true
+		}
+		lines = append(lines, line)
+	}
+	return nil, false
+}
+
+// Regression: a head that arrives a byte at a time costs about what it
+// costs whole. Splitting the whole buffer again on every read made it
+// quadratic: 1.6 s for a 16 KiB head, before any decision.
+func TestH1CaptureLinear(t *testing.T) {
+	head := []byte("GET / HTTP/1.1\r\n")
+	for len(head) < maxH1Head-40 {
+		head = append(head, "x-padding-header-aaaaaaaaaa:b\r\n"...)
+	}
+	start := time.Now()
+	var whole H1Capture
+	whole.Feed(head)
+	once := time.Since(start)
+	start = time.Now()
+	var slow H1Capture
+	for i := range head {
+		slow.Feed(head[i : i+1])
+	}
+	bytewise := time.Since(start)
+	if bytewise > 50*once && bytewise > 50*time.Millisecond {
+		t.Errorf("a %d-byte head: %v whole, %v a byte at a time", len(head), once, bytewise)
+	}
+	// Byte by byte reads the same as whole, and as the head split at once.
+	full := append(append([]byte{}, head...), "\r\n"...)
+	var a, b H1Capture
+	a.Feed(full)
+	for i := range full {
+		b.Feed(full[i : i+1])
+	}
+	lines, _ := headLines(full)
+	want := parseH1(lines)
+	if a.H1 == nil || b.H1 == nil || want == nil || !slices.Equal(a.H1.Names, want.Names) || !slices.Equal(b.H1.Names, want.Names) {
+		t.Errorf("whole %v, byte by byte %v, at once %v", a.H1, b.H1, want)
 	}
 }

@@ -30,56 +30,54 @@ func (h *H1) Fingerprint() string {
 // H1Capture reads the head of the first request on an HTTP/1.1 connection
 // as it arrives.
 type H1Capture struct {
-	H1   *H1 // nil until the head is complete, and when it is not HTTP/1
-	buf  []byte
-	done bool
+	H1    *H1 // nil until the head is complete, and when it is not HTTP/1
+	buf   []byte
+	off   int      // where the first line not split off yet starts
+	scan  int      // how far buf has been searched for the end of that line
+	lines []string // the lines split off so far, empty ones before the request line skipped
+	done  bool
 }
 
 // Done reports whether the capture has what it can get.
 func (c *H1Capture) Done() bool { return c.done }
 
-// Feed appends bytes read from the connection.
+// Feed appends bytes read from the connection. Each byte is looked at once
+// and each line split off once, however small the reads: a head sent a byte
+// at a time costs what it costs sent whole, not its square.
 func (c *H1Capture) Feed(p []byte) {
 	if c.done {
 		return
 	}
 	c.buf = append(c.buf, p...)
-	lines, ok := headLines(c.buf)
-	if !ok {
-		if len(c.buf) > maxH1Head {
-			c.finish()
-		}
-		return
-	}
-	if len(c.buf) <= maxH1Head || headSize(lines) <= maxH1Head {
-		c.H1 = parseH1(lines)
-	}
-	c.finish()
-}
-
-// headLines splits off the lines of a request head, up to the empty line
-// that ends it, the way net/http reads them: a line ends with "\n", a
-// "\r" before it is not part of it. Empty lines before the request line
-// are skipped. It reports false until the head is complete.
-func headLines(buf []byte) ([]string, bool) {
-	var lines []string
-	for len(buf) > 0 {
-		i := bytes.IndexByte(buf, '\n')
+	for {
+		i := bytes.IndexByte(c.buf[c.scan:], '\n')
 		if i < 0 {
-			return nil, false
+			c.scan = len(c.buf)
+			break
 		}
-		line := string(bytes.TrimSuffix(buf[:i], []byte("\r")))
-		buf = buf[i+1:]
+		end := c.scan + i
+		line := string(bytes.TrimSuffix(c.buf[c.off:end], []byte("\r")))
+		c.off, c.scan = end+1, end+1
 		switch {
-		case line == "" && len(lines) == 0:
+		case line == "" && len(c.lines) == 0:
 			continue
 		case line == "":
-			return lines, true
+			if len(c.buf) <= maxH1Head || headSize(c.lines) <= maxH1Head {
+				c.H1 = parseH1(c.lines)
+			}
+			c.finish()
+			return
 		}
-		lines = append(lines, line)
+		c.lines = append(c.lines, line)
 	}
-	return nil, false
+	if len(c.buf) > maxH1Head {
+		c.finish()
+	}
 }
+
+// Lines are split off the way net/http reads them: a line ends with "\n",
+// a "\r" before it is not part of it. Empty lines before the request line
+// are skipped; the empty line after the headers ends the head.
 
 func headSize(lines []string) int {
 	n := 0
@@ -91,7 +89,7 @@ func headSize(lines []string) int {
 
 func (c *H1Capture) finish() {
 	c.done = true
-	c.buf = nil
+	c.buf, c.lines = nil, nil
 }
 
 // parseH1 reads the header names of a request head's lines; nil when the
