@@ -64,28 +64,41 @@ func clientKey(ip string) string {
 // sessions remembers the Mcp-Session-Id values MCP servers handed out, for
 // a day, up to max of them.
 type sessions struct {
-	mu  sync.Mutex
-	ids map[string]time.Time
-	max int
+	mu    sync.Mutex
+	ids   map[string]time.Time
+	max   int
+	swept time.Time // when expired ids were last dropped
 }
 
 func newSessions(max int) *sessions { return &sessions{ids: map[string]time.Time{}, max: max} }
 
+// add remembers id. A full table drops expired ids at most once a minute,
+// and otherwise the one of a few that expires first, so a new session never
+// costs a pass over all of them under the lock has() waits on.
 func (s *sessions) add(id string) {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.ids) >= s.max {
-		for k, until := range s.ids {
-			if now.After(until) {
-				delete(s.ids, k)
+	if _, there := s.ids[id]; !there && len(s.ids) >= s.max {
+		if now.Sub(s.swept) >= time.Minute {
+			s.swept = now
+			for k, until := range s.ids {
+				if now.After(until) {
+					delete(s.ids, k)
+				}
 			}
 		}
-		for k := range s.ids {
-			if len(s.ids) < s.max {
-				break
+		if len(s.ids) >= s.max {
+			victim, first, n := "", time.Time{}, 0
+			for k, until := range s.ids {
+				if n == 0 || until.Before(first) {
+					victim, first = k, until
+				}
+				if n++; n == 8 {
+					break
+				}
 			}
-			delete(s.ids, k)
+			delete(s.ids, victim)
 		}
 	}
 	s.ids[id] = now.Add(24 * time.Hour)

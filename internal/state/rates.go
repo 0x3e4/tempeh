@@ -12,10 +12,11 @@ import (
 // of keys: two one-minute buckets, the older one weighted by how much of
 // it is still inside the window.
 type Rates struct {
-	mu   sync.Mutex
-	keys map[string]*rate
-	max  int
-	now  func() time.Time
+	mu    sync.Mutex
+	keys  map[string]*rate
+	max   int
+	now   func() time.Time
+	swept int64 // the minute idle keys were last dropped
 	// dirty, with Share: the keys counted since the last Export.
 	dirty map[string]bool
 }
@@ -72,25 +73,36 @@ func (r *Rates) Add(key string) int {
 }
 
 // entry returns key's counts, making room for them if new. Caller holds mu.
+// A full table drops its idle keys at most once a minute, and otherwise the
+// oldest of a few: going through every key for each new one would let a
+// client with many addresses make every insert cost the whole table, under
+// the lock every other client's count waits on.
 func (r *Rates) entry(key string, m int64) *rate {
 	e := r.keys[key]
 	if e != nil {
 		return e
 	}
-	if len(r.keys) >= r.max {
-		for k, v := range r.keys { // drop idle keys first, else any one
+	if len(r.keys) >= r.max && r.swept != m {
+		r.swept = m
+		for k, v := range r.keys {
 			if v.minute < m-1 {
 				delete(r.keys, k)
 				delete(r.dirty, k)
 			}
 		}
-		if len(r.keys) >= r.max {
-			for k := range r.keys {
-				delete(r.keys, k)
-				delete(r.dirty, k)
+	}
+	if len(r.keys) >= r.max {
+		victim, oldest, n := "", int64(1<<62), 0
+		for k, v := range r.keys {
+			if v.minute < oldest {
+				victim, oldest = k, v.minute
+			}
+			if n++; n == 8 {
 				break
 			}
 		}
+		delete(r.keys, victim)
+		delete(r.dirty, victim)
 	}
 	e = &rate{minute: m}
 	r.keys[key] = e

@@ -459,6 +459,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quadratic in its size before any decision: the header-order capture
   split the whole head again on every read, about 0.3 s of CPU per
   connection. It now looks at each byte once.
+- Once the per-key rate tables (MCP message rate, shared-link lookups,
+  verified-operator rate) or the MCP session table were full, every new
+  key went through the whole table under the lock all other clients wait
+  on: a client with many addresses made each MCP message cost
+  milliseconds and stalled everyone else's. A full table now drops idle
+  entries at most once a minute, else the oldest of a few.
 
 ## [0.8.0] - 2026-11-02
 
