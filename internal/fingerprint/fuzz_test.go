@@ -1,0 +1,86 @@
+package fingerprint
+
+import (
+	"regexp"
+	"testing"
+)
+
+var ja4Shape = regexp.MustCompile(`^t(13|12|11|10|s3|s2|d1|d2|d3|00)[di][0-9]{4}[0-9A-Za-z]{2}_[0-9a-f]{12}_[0-9a-f]{12}$`)
+
+// FuzzParseClientHello: any handshake message a client sends is parsed
+// without a panic, and what parses has a well-formed JA4.
+func FuzzParseClientHello(f *testing.F) {
+	f.Add(specHello()[5:])
+	f.Add(buildClientHello(nil, nil, nil)[5:])
+	f.Add([]byte{1, 0, 0, 0})
+	f.Fuzz(func(t *testing.T, msg []byte) {
+		h, err := ParseClientHello(msg)
+		if err != nil {
+			return
+		}
+		if ja4 := JA4(h); !ja4Shape.MatchString(ja4) {
+			t.Fatalf("malformed JA4 %q", ja4)
+		}
+	})
+}
+
+// FuzzCapture: the bytes of a connection give the same ClientHello however
+// the reads split them, and Capture never holds more than maxCapture.
+func FuzzCapture(f *testing.F) {
+	hello := specHello()
+	f.Add(hello, uint16(1))
+	f.Add(append([]byte{21, 3, 1, 0, 2, 1, 0x5a}, hello...), uint16(7))
+	f.Add([]byte("GET / HTTP/1.1\r\n\r\n"), uint16(3))
+	f.Fuzz(func(t *testing.T, stream []byte, step uint16) {
+		if len(stream) > maxCapture {
+			return // one read past the bound gives up early; a TLS read is far smaller
+		}
+		var whole Capture
+		whole.Feed(stream)
+
+		var parts Capture
+		n := int(step%512) + 1
+		for i := 0; i < len(stream) && !parts.Done(); i += n {
+			parts.Feed(stream[i:min(i+n, len(stream))])
+			if len(parts.buf) > maxCapture {
+				t.Fatalf("holds %d bytes", len(parts.buf))
+			}
+		}
+		a, b := "", ""
+		if whole.Hello != nil {
+			a = JA4(whole.Hello)
+		}
+		if parts.Hello != nil {
+			b = JA4(parts.Hello)
+		}
+		if a != b {
+			t.Fatalf("in one read %q, in reads of %d bytes %q", a, n, b)
+		}
+	})
+}
+
+// FuzzParseSYN: any saved SYN parses without a panic into sane values.
+func FuzzParseSYN(f *testing.F) {
+	f.Add(syn(52, 64240, cat(mss1460, sackOK, ts, []byte{1, 3, 3, 7})...))
+	f.Add(syn(113, 64240, cat(mss1460, []byte{1, 3, 3, 8, 1, 1}, sackOK)...))
+	f.Add(syn(250, 1024))
+	v6 := make([]byte, 60)
+	v6[0], v6[6], v6[7], v6[52], v6[53] = 0x60, 6, 61, 5<<4, 0x02
+	f.Add(v6)
+	f.Fuzz(func(t *testing.T, b []byte) {
+		s := ParseSYN(b)
+		if s == nil {
+			return
+		}
+		switch s.InitialTTL {
+		case 32, 64, 128, 255:
+		default:
+			t.Fatalf("initial TTL %d", s.InitialTTL)
+		}
+		if len(s.Options) > 40 || s.MSS > 0xffff || s.WScale > 0xff || s.Window > 0xffff {
+			t.Fatalf("out of range: %+v", s)
+		}
+		_ = s.Fingerprint()
+		_ = s.OS()
+	})
+}

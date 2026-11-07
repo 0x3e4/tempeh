@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Fuzz targets for everything tempeh parses from clients: the ClientHello
+  and its reassembly, the saved SYN, PROXY protocol headers, request bodies
+  (also gzip-compressed), MCP messages, the structured fields of message
+  signatures, paths, hosts, the challenge's redirect target and robots.txt.
+  Each checks a property beyond not crashing (see *Development*).
+  `scripts/fuzz.sh` and `make fuzz` run them all.
+
 - A spool for log outputs: with `spool_mb` an output keeps its records on
   disk (`logging.spool_dir`, by default `logspool` next to
   `state.bans_file`) until they were delivered, so an outage or a restart
@@ -177,6 +184,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A robots.txt with a `User-agent:` line that names no bot (empty, or only
+  `/`) stopped tempeh: reading it panicked in the goroutine that loads the
+  file, at the first request to that host with a crawler's User-Agent,
+  which anyone can send. Such a line now
+  names no bot and keeps the group going, as crawlers read it.
+- An XML body with a NUL byte was refused for the NUL even when something
+  before it (a document type declaration) broke a limit first, so its
+  reason depended on how the client cut its writes. The first violation
+  in the body is now the reason, however it arrives.
+- A Host header with an IPv6 zone (`fe80::1%eth0`), whose zone can hold
+  any character, counted as a host name in rules, stats and logs. It is
+  now no host name, like other junk headers.
 - A CEL rule added with `rules:` around it, as copied from a policy file,
   was stored wrapped twice and failed to load with "rule without id". It
   is now stored as the rule alone.

@@ -1,6 +1,6 @@
 VERSION ?= $(patsubst v%,%,$(shell git describe --tags --always --dirty 2>/dev/null || echo dev))
 
-.PHONY: build test vet bench sigma-sync check docker up down demo
+.PHONY: build test vet bench fuzz sigma-sync check docker up down demo
 
 build:
 	go build -trimpath -ldflags "-X main.version=$(VERSION)" -o bin/tempeh ./cmd/tempeh
@@ -13,6 +13,10 @@ vet:
 
 bench:
 	go test ./internal/bench/ -bench . -run x
+
+# Every fuzz target for FUZZTIME (30s) each.
+fuzz:
+	scripts/fuzz.sh
 
 # Download the SigmaHQ webserver/proxy rules into rules/sigma/sigmahq.
 sigma-sync: build

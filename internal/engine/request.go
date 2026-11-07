@@ -624,7 +624,10 @@ func NormalizeHost(h string) string {
 	if h == "" || len(h) > 253 {
 		return ""
 	}
-	if _, err := netip.ParseAddr(h); err == nil {
+	if a, err := netip.ParseAddr(h); err == nil {
+		if a.Zone() != "" {
+			return "" // "fe80::1%eth0": no site's name, and the zone can be anything
+		}
 		return h
 	}
 	for i := 0; i < len(h); i++ {

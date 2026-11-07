@@ -54,8 +54,11 @@ func Parse(data []byte) *File {
 				cur = &f.groups[len(f.groups)-1]
 			}
 			// The product token: the value up to the first space or slash.
-			token := strings.ToLower(strings.FieldsFunc(value+" ", func(r rune) bool { return r == ' ' || r == '/' })[0])
-			cur.agents = append(cur.agents, token)
+			// A line without one ("User-agent:", "User-agent: /") names no
+			// bot, but still opens or continues the group.
+			if f := strings.FieldsFunc(value, func(r rune) bool { return r == ' ' || r == '/' }); len(f) > 0 {
+				cur.agents = append(cur.agents, strings.ToLower(f[0]))
+			}
 			lastWasAgent = true
 		case "allow", "disallow":
 			lastWasAgent = false

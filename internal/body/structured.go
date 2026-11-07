@@ -117,7 +117,11 @@ const (
 // laughs"). NUL bytes cannot occur in XML 1.0; they mean UTF-16 or UTF-32,
 // which parsers detect and this scanner would misread.
 func (in *Inspector) xml(p []byte) {
-	if bytes.IndexByte(p, 0) >= 0 {
+	if i := bytes.IndexByte(p, 0); i >= 0 {
+		// What comes before the NUL first: a violation there is the one
+		// a body sent byte by byte reports, and the trace must not depend
+		// on how the client cut its writes.
+		in.xml(p[:i])
 		in.fail("xml_encoding", "XML with NUL bytes (UTF-16 or UTF-32), which tempeh cannot inspect")
 		return
 	}

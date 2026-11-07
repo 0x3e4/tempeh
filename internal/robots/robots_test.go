@@ -51,6 +51,12 @@ func TestAllowed(t *testing.T) {
 	if !Parse(nil).Allowed("GPTBot", "/anything") {
 		t.Error("an empty file allows everything")
 	}
+	// Regression: a User-agent line without a product token panicked, and
+	// with it the goroutine that loads robots.txt, and with that tempeh.
+	empty := Parse([]byte("User-agent:\nUser-agent: / \nUser-agent: GPTBot\nDisallow: /\n"))
+	if empty.Allowed("GPTBot", "/") || !empty.Allowed("CCBot", "/") {
+		t.Error("a User-agent line without a token must not end the group or name a bot")
+	}
 	tie := Parse([]byte("User-agent: *\nDisallow: /a\nAllow: /a\n"))
 	if !tie.Allowed("x", "/a/b") {
 		t.Error("allow wins a tie")

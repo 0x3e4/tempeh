@@ -3314,6 +3314,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 ├── scripts/demo.sh       sends normal and malicious requests
 ├── scripts/rollout.sh    updates the workers one at a time
 ├── scripts/docs.sh       makes this README into the documentation site (with docs.awk)
+├── scripts/fuzz.sh       runs every fuzz target, one after another
 ├── mkdocs.yml            the documentation site's pages and theme
 ├── Dockerfile            build → distroless runtime, plus the enforcer and docs targets
 ├── compose.yml.example   HAProxy + two tempeh workers + nginx; profiles monitoring · kernel · notify · docs
@@ -3358,7 +3359,23 @@ go test -race ./...                           # unit and integration tests
 TEMPEH_TEST_REDIS=redis://localhost:6379 go test ./internal/cluster/   # against Redis or Valkey
 go run ./cmd/tempeh run -config deploy/tempeh.local.yaml
 make sigma-sync && make bench                 # evaluation cost with all rules
+scripts/fuzz.sh                               # every fuzz target, 30s each (FUZZTIME=10m for longer)
 ```
+
+**Fuzzing.** Everything tempeh reads from a client byte by byte has a
+fuzz target (`func Fuzz…` in a `fuzz_test.go`): the ClientHello and its
+reassembly from TCP reads, the saved SYN, the PROXY protocol header,
+request bodies of every type (plain and gzip-compressed), MCP messages,
+the structured fields of HTTP message signatures, request paths and hosts,
+the target of a challenge's redirect, and robots.txt. Besides not
+crashing, each one checks a property: a body gives the same verdict
+however its writes are cut and whether or not it is compressed, an MCP
+message names the same method and tool to tempeh as to a server that reads
+keys exactly, a robots.txt pattern matches what the same pattern as a
+regular expression matches, a redirect never leaves the site. The fuzzer
+saves an input that fails under `testdata/fuzz/<target>/` in the package;
+commit it, and `go test` runs it from then on. `scripts/fuzz.sh body` runs
+only the targets of packages whose path contains `body`.
 
 If you're coming from Python or JavaScript:
 
