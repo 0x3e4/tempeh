@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sigma correlation rules, inline: `event_count`, `value_count`,
+  `temporal` and `temporal_ordered` count what other rules matched, per
+  `group-by` (a client, counted per /64 for IPv6; a host; any field) over
+  a `timespan`, and match on the request that crosses the condition. The
+  rules they count are found by `name` or `id` across all layers and stay
+  quiet unless `generate: true`; a correlation whose rules are missing is
+  reported by `tempeh check` and `sigma lint`. A counted rule that needs
+  the response status defers the correlation to the response phase. The
+  counts live in memory per worker, bounded, and survive a reload that
+  keeps the rule.
 - HTTP/3 at the edge (`listen.http3`): QUIC on the UDP side of the HTTPS
   port, announced with `Alt-Svc` on HTTPS answers, through the same rules,
   limits, challenges and body checks, with the JA4 of the QUIC handshake

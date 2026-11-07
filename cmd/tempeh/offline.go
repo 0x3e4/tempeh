@@ -98,6 +98,9 @@ func cmdSigma(args []string) error {
 		opt := sigma.DefaultOptions()
 		opt.Categories = strings.Split(*cats, ",")
 		rep := sigma.Load(files, opt)
+		if _, issues := sigma.Link(rep.Loaded); len(issues) > 0 { // correlations whose rules are not there
+			rep.Failed = append(rep.Failed, issues...)
+		}
 		printSigmaReport(rep, *verbose)
 		if len(rep.Failed) > 0 {
 			return errors.New("some rules are not supported")

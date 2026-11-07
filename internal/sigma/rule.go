@@ -53,6 +53,7 @@ func DefaultOptions() Options {
 type doc struct {
 	Title       string         `yaml:"title"`
 	ID          string         `yaml:"id"`
+	Name        string         `yaml:"name"` // what correlation rules refer to it by (Sigma 2.0)
 	Status      string         `yaml:"status"`
 	Description string         `yaml:"description"`
 	Level       string         `yaml:"level"`
@@ -69,6 +70,7 @@ type doc struct {
 
 type rule struct {
 	meta engine.Meta
+	name string
 	cond node
 	// pre skips the rule when none of its atoms is in the request (Link);
 	// nil: always evaluated.
@@ -167,7 +169,7 @@ func Compile(data []byte, opt Options) (engine.Rule, error) {
 func compile(d *doc, file string, opt Options) (engine.Rule, string, error) {
 	switch {
 	case d.Correlation != nil:
-		return nil, "correlation rules are not supported yet", nil
+		return compileCorrelation(d, file, opt)
 	case d.Action != "":
 		return nil, "legacy rule collection (action: " + d.Action + ")", nil
 	case d.Detection == nil:
@@ -184,16 +186,7 @@ func compile(d *doc, file string, opt Options) (engine.Rule, string, error) {
 		return nil, "logsource service 'error' (error logs, not requests)", nil
 	}
 
-	fieldMap := DefaultFieldMap
-	if len(opt.FieldMap) > 0 {
-		fieldMap = make(map[string]string, len(DefaultFieldMap)+len(opt.FieldMap))
-		for k, v := range DefaultFieldMap {
-			fieldMap[k] = v
-		}
-		for k, v := range opt.FieldMap {
-			fieldMap[strings.ToLower(k)] = v
-		}
-	}
+	fieldMap := fieldMapOf(opt)
 
 	sels := map[string]selection{}
 	var conditions []string
@@ -240,6 +233,31 @@ func compile(d *doc, file string, opt Options) (engine.Rule, string, error) {
 	if id == "" {
 		id = strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
 	}
+	m, err := metaOf(d, id, file, opt)
+	if err != nil {
+		return nil, "", err
+	}
+	return &rule{meta: m, name: d.Name, cond: cond}, "", nil
+}
+
+// fieldMapOf is the field mapping with sigma.field_map's additions.
+func fieldMapOf(opt Options) map[string]string {
+	if len(opt.FieldMap) == 0 {
+		return DefaultFieldMap
+	}
+	fieldMap := make(map[string]string, len(DefaultFieldMap)+len(opt.FieldMap))
+	for k, v := range DefaultFieldMap {
+		fieldMap[k] = v
+	}
+	for k, v := range opt.FieldMap {
+		fieldMap[strings.ToLower(k)] = v
+	}
+	return fieldMap
+}
+
+// metaOf is a rule's metadata: its level's score, its status's mode, and
+// the overrides for its id.
+func metaOf(d *doc, id, file string, opt Options) (engine.Meta, error) {
 	m := engine.Meta{
 		ID: id, Title: d.Title, Source: "sigma", File: file, Level: d.Level, Tags: d.Tags,
 		Action: engine.ActionScore, Score: opt.LevelScores[d.Level], Mode: engine.ModeShadow,
@@ -253,20 +271,20 @@ func compile(d *doc, file string, opt Options) (engine.Rule, string, error) {
 		case engine.ModeEnforce, engine.ModeShadow, engine.ModeOff:
 			m.Mode = engine.Mode(ov.Mode)
 		default:
-			return nil, "", fmt.Errorf("override: unknown mode %q", ov.Mode)
+			return m, fmt.Errorf("override: unknown mode %q", ov.Mode)
 		}
 		switch engine.Action(ov.Action) {
 		case "":
 		case engine.ActionAllow, engine.ActionBlock, engine.ActionTarpit, engine.ActionChallenge, engine.ActionScore:
 			m.Action = engine.Action(ov.Action)
 		default:
-			return nil, "", fmt.Errorf("override: unknown action %q", ov.Action)
+			return m, fmt.Errorf("override: unknown action %q", ov.Action)
 		}
 		if ov.Score != nil {
 			m.Score = *ov.Score
 		}
 	}
-	return &rule{meta: m, cond: cond}, "", nil
+	return m, nil
 }
 
 func compileSelection(item any, fieldMap map[string]string) (selection, error) {

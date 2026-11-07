@@ -1202,7 +1202,11 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 		d.Sigma.Merge(rep)
 	}
 	rules = append(rules, d.Sigma.Loaded...)
-	sigma.Link(d.Sigma.Loaded) // one Aho–Corasick pass skips the rules a request cannot match
+	// Correlations find the rules they count; one Aho–Corasick pass skips
+	// the rules a request cannot match.
+	if _, issues := sigma.Link(d.Sigma.Loaded); len(issues) > 0 {
+		d.Sigma.Failed = append(d.Sigma.Failed, issues...)
+	}
 	for _, r := range rules {
 		if m, ok := modes[r.Meta().ID]; ok {
 			r.Meta().Mode = m

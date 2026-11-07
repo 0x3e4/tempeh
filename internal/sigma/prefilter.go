@@ -295,10 +295,16 @@ type group struct {
 	patterns []string // the literals, for tests and people
 }
 
-// Link builds the prefilter of the Sigma rules among rules and gives it to
-// each. A rule set's rules are linked once, when it is built; a Sigma
-// rule that is not linked is always evaluated.
-func Link(rules []engine.Rule) *Prefilter {
+// Link ties the Sigma rules of a rule set together when it is built: each
+// correlation to the rules it refers to (an issue for each it cannot
+// find), and every rule to one prefilter. A Sigma rule that is not linked
+// is always evaluated, and a correlation that is not never matches.
+func Link(rules []engine.Rule) (*Prefilter, []Issue) {
+	issues := linkCorrelations(rules)
+	return linkPrefilter(rules), issues
+}
+
+func linkPrefilter(rules []engine.Rule) *Prefilter {
 	type key struct {
 		field string
 		cased bool

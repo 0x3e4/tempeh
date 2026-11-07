@@ -132,9 +132,9 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
-| **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
+| **Later: campaigns, not clients** | Correlation counts shared by the workers, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
 
 ---
@@ -157,7 +157,7 @@ does their story add up?"** Its design follows from that:
 | **Sharing a decision** | A link that shows one decision to someone without the dashboard, such as the visitor it refused: what happened and why, the address masked, or with the technical details for a developer. It opens once, or as often as chosen, until it expires, and a chat app's link preview does not use it up. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 43 default policies included. |
-| **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. One Aho–Corasick pass per request skips the rules it cannot match. Upload your own through the API, test them against recent traffic, and reload without a restart. |
+| **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. One Aho–Corasick pass per request skips the rules it cannot match, and correlation rules count matches per client, host or any field over time. Upload your own through the API, test them against recent traffic, and reload without a restart. |
 | **Request bodies** | Form, multipart, JSON and XML bodies are checked while they stream, also chunked and gzip-compressed: field count, nesting, multipart part headers, denied names (`__proto__`, PHP's upload progress), XML DTDs. A violation cuts the body off before the upstream has the rest. |
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
@@ -1418,15 +1418,72 @@ on logs, so tempeh adapts it:
   `s`), `cidr`, `base64`, `base64offset`, `exists`, `cased`, `gt`/`gte`/`lt`/`lte`;
 - wildcards `*` and `?`, with escaping;
 - `null` values;
-- conditions `and`/`or`/`not`, parentheses, `1 of`, `all of`, `N of`, `them`.
+- conditions `and`/`or`/`not`, parentheses, `1 of`, `all of`, `N of`, `them`;
+- correlation rules (below).
 
 **Not supported yet:**
-- correlation rules;
 - the legacy `| count()` aggregation;
+- correlation `aliases` (a group-by field named differently per rule);
 - Windows-specific modifiers (`windash`, `wide`);
 - regex features RE2 lacks (lookarounds, backreferences).
 
 `tempeh sigma lint` reports every rule that hits one of these.
+
+### Correlation rules
+
+A single request rarely gives an attack away; ten of them from one client
+in a minute do. Sigma's correlation rules count what other rules matched,
+per group of requests over a timespan, and tempeh runs them inline: the
+count includes the request being decided, so the correlation acts on the
+request that crosses the line.
+
+```yaml
+title: WordPress login
+name: wp_login            # what correlations refer to it by (or its id)
+level: low
+logsource: {category: webserver}
+detection:
+  sel: {cs-method: POST, cs-uri-stem|endswith: /wp-login.php}
+  condition: sel
+---
+title: WordPress login flood
+id: 6f1c2d4e-0000-4000-8000-000000000001
+level: high
+correlation:
+  type: event_count
+  rules: [wp_login]
+  group-by: [c-ip]
+  timespan: 1m
+  condition: {gte: 10}
+```
+
+- **Types:** `event_count` (matches of the rules), `value_count` (distinct
+  values of `condition.field` among them, such as paths a client probed),
+  `temporal` (every rule listed matched) and `temporal_ordered` (in the
+  order listed, such as recon then exploit). A temporal rule needs no
+  condition: all of them.
+- **Groups:** `group-by` takes any field Sigma rules can use; none means
+  one count for everything. `c-ip` counts an IPv6 client per /64, so a
+  client rotating its address within it stays one group (and see
+  [IPv6 networks](#swarms) for wider rotation).
+- **The rules counted** stay quiet unless the correlation says
+  `generate: true`. Sigma's default is `false`, and then they score
+  nothing themselves but still show in the trace. They are found by
+  `name` or `id`, in any file of any layer. A correlation whose rules are
+  missing is reported by `tempeh check` and `tempeh sigma lint`, and
+  never matches.
+- **The response status.** A counted rule that needs the status defers
+  the correlation to the response phase, which counts the request then.
+  Like other response-phase matches, it can't block that request but
+  weighs on the client's next ones.
+- **Where the counts live.** In memory, on the worker that saw the
+  requests, in buckets that together span `timespan` (at most 7 days),
+  for up to 100 000 groups per rule. A reload that keeps the rule keeps
+  its counts. With several workers, each counts its share: put the
+  threshold where one worker's share already says enough, or keep a
+  client on one worker. The rule tester and `sigma test` judge one rule
+  alone, without the rules it counts, so a correlation never matches
+  there.
 
 ### Adding rules at runtime
 
