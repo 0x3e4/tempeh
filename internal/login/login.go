@@ -140,11 +140,15 @@ func Accounts(body []byte, contentType, contentEncoding, query, field string) (n
 		vals = jsonValues(body, field)
 	}
 	inBody := len(vals)
-	vals = append(vals, formValues(query, field)...)
+	// Beyond maxAccounts values, the ones at both ends are kept, as sent:
+	// frameworks bind the first (Go, Flask) or the last (PHP, Rails,
+	// Django), so eight decoys in front can't push the real name out.
+	qvals := ends(formValues(query, field), 2)
+	vals = append(ends(vals, maxAccounts-len(qvals)), qvals...)
 	seen := map[string]bool{}
 	for _, v := range vals {
 		v = strings.ToLower(strings.ToUpper(strings.TrimSpace(v))) // "ſ" is "s"
-		if v != "" && len(v) <= 320 && !seen[v] && len(names) < maxAccounts {
+		if v != "" && len(v) <= 320 && !seen[v] {
 			seen[v] = true
 			names = append(names, v)
 		}
@@ -155,6 +159,17 @@ func Accounts(body []byte, contentType, contentEncoding, query, field string) (n
 
 // maxAccounts bounds the accounts one request counts for.
 const maxAccounts = 8
+
+// ends keeps up to n of vals: the first and the last ones, taken before
+// folding and deduplication, which would put a value sent in the middle and
+// again last in its middle place.
+func ends(vals []string, n int) []string {
+	if len(vals) <= n {
+		return vals
+	}
+	h := (n + 1) / 2
+	return append(append([]string(nil), vals[:h]...), vals[len(vals)-(n-h):]...)
+}
 
 // maxAccountBody bounds what is inflated to find an account.
 const maxAccountBody = 64 << 10

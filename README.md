@@ -3327,7 +3327,11 @@ for a challenge. Watch them, then enforce them under *Rules*.
   `limits.buffer_body`, gzip and deflate included, and from the query. Form
   pairs split at `&` and `;`, field names match without case, and a field
   given twice counts as each of its values, so a decoy beside the real name
-  doesn't hide it (`login.account_ambiguous`, rule `login-ambiguous-account`). A login where none of that finds the
+  doesn't hide it (`login.account_ambiguous`, rule `login-ambiguous-account`).
+  A login counts for up to eight names; beyond that the first and the last
+  values are kept, which are the ones apps take (Go and Flask the first,
+  PHP, Rails and Django the last), so more decoys can't push the real name
+  out. A login where none of that finds the
   account sets `login.account_missing` (rule `login-no-account`, in shadow).
 - **Paths match like lenient routers:** `/Login`, `/login/` and
   `/login;jsessionid=1` are `/login`. Set [`hosts`](#behind-your-reverse-proxy)

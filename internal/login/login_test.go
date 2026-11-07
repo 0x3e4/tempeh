@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -234,6 +235,44 @@ func TestDecoyAccount(t *testing.T) {
 	}
 	if l.ClientAttempts != 1 || l.ClientAccounts != 2 {
 		t.Fatalf("one login, two names: %d attempts, %d accounts", l.ClientAttempts, l.ClientAccounts)
+	}
+}
+
+// Regression: decoys can't push the real name out of the eight accounts a
+// login counts for. PHP, Rails and Django take the last value, Go and
+// Flask the first, so both ends are always kept, whatever is in between.
+func TestManyDecoys(t *testing.T) {
+	form := func(vals ...string) []byte {
+		var parts []string
+		for _, v := range vals {
+			parts = append(parts, "email="+v)
+		}
+		return []byte(strings.Join(parts, "&") + "&password=guess")
+	}
+	decoys := func(n int) []string {
+		var out []string
+		for i := range n {
+			out = append(out, fmt.Sprintf("decoy%d", i))
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		body  []byte
+		query string
+	}{
+		"eight before":         {form(append(decoys(8), "victim")...), ""},
+		"eight after":          {form(append([]string{"victim"}, decoys(8)...)...), ""},
+		"middle and last":      {form(append(append(decoys(3), "victim"), append(decoys(8)[3:], "victim")...)...), ""},
+		"in the query, last":   {form(decoys(8)...), "email=decoy9&email=victim"},
+		"twenty in the middle": {form(append(append([]string{"victim"}, decoys(20)...), "victim")...), ""},
+	} {
+		names, ambiguous := Accounts(c.body, "application/x-www-form-urlencoded", "", c.query, "email")
+		if !slices.Contains(names, "victim") || !ambiguous || len(names) > maxAccounts {
+			t.Errorf("%s: %v ambiguous %v", name, names, ambiguous)
+		}
+	}
+	if names, _ := Accounts(form(decoys(12)...), "application/x-www-form-urlencoded", "", "", "email"); len(names) != maxAccounts {
+		t.Errorf("twelve decoys count as %d accounts, want %d", len(names), maxAccounts)
 	}
 }
 

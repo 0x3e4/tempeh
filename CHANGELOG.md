@@ -465,6 +465,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on: a client with many addresses made each MCP message cost
   milliseconds and stalled everyone else's. A full table now drops idle
   entries at most once a minute, else the oldest of a few.
+- Eight decoy values of the account field before the real one hid it from
+  the login account counts: only the first eight names counted, while
+  PHP, Rails and Django log in with the last value, so
+  `login.account_failures` and `login.account_clients` stayed at nothing
+  for the attacked account. Beyond eight values, the first and the last
+  ones are now kept.
 
 ## [0.8.0] - 2026-11-02
 
