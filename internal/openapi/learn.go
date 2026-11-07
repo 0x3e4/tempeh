@@ -432,18 +432,12 @@ func methodRank(m string) int {
 	return len(methods)
 }
 
+// learnerOf is what every worker learned of an API (see view).
 func (s *Set) learnerOf(name string) (*learner, *entry, bool) {
 	if s == nil {
 		return nil, nil, false
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, e := range s.entries {
-		if e.api.Name == name {
-			return e.lrn, e, true
-		}
-	}
-	return nil, nil, false
+	return s.view(name)
 }
 
 // Draft writes what an API learned as an OpenAPI 3.1 document: a start

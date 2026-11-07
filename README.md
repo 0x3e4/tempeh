@@ -1145,6 +1145,7 @@ load balancer no longer has to keep a client on one worker:
 | **SigmaHQ sync** | one worker downloads the rules, checks them and publishes the set. The others write it to their `sigma.sync.dir` and reload. |
 | **Tokens and keys** | the admin and read tokens, the challenge key (a clearance from one worker counts on all) and the key behind the distinct counts of clients and swarms. A worker that has none takes them from Redis and writes them to its token files, so `tempeh ctl` on every host works with the same token. One that started while Redis was down takes the cluster's keys once it answers; its tokens, after a restart. |
 | **Stats of past days** | closed days in the `stats-days` hash ([All of it](#all-of-it-past-the-retention)). |
+| **APIs' endpoints** | what each worker learned of the APIs' endpoints, in the `openapi:learned` hash, saved every minute; every worker lists and drafts all of it ([What clients use](#what-clients-use-discovery)). |
 | **Decisions** | a stream of the last `cluster.redis.events` decisions (100 000). The dashboard, `ctl events`, `ctl why`, `sigma test -since` and the stats on every worker show every worker's decisions. Each worker still writes its own `events.<node>.jsonl` for your SIEM and for `simulate`. |
 | **Workers** | each announces itself every `cluster.sync`; `ctl status` lists who is running |
 
@@ -1971,10 +1972,14 @@ openapi:
   object, nested up to 8 deep. Paths longer than 8 segments, and paths with
   braces in them, are not learned.
 
-What is learned lives in memory, on the worker that saw the requests, and
-starts over when it restarts or the API's settings change; download the
-draft to keep it. With several workers, each one learns from its own
-share of the traffic.
+Each worker learns from its own share of the traffic and saves what it
+learned every minute and when it stops: to `openapi-learned/<node>.json`
+next to `state.bans_file`, or with `cluster.redis` to Redis. A restarted
+worker carries on from there, and every worker lists and drafts what all
+of them learned, the others' share as of their last save. An API whose
+settings change (`host`, `path`, `base`, `spec` or `file`) starts over.
+Without `state.bans_file` or Redis it stays in memory; download the draft
+to keep it.
 
 ---
 
@@ -3433,7 +3438,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/swarms?host=&top=` | viewer | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | viewer | the most expensive routes this worker learned |
 | `GET /v1/openapi` | viewer | the APIs of `openapi.apis`: where each document was found, its title, version and operations, when it was loaded, the last error, and how many endpoints were learned and how many of them the document lacks ([APIs (OpenAPI)](#apis-openapi)) |
-| `GET /v1/openapi/endpoints?api=` | viewer | the endpoints this worker learned for an API from its traffic ([What clients use](#what-clients-use-discovery)) |
+| `GET /v1/openapi/endpoints?api=` | viewer | the endpoints the workers learned for an API from its traffic ([What clients use](#what-clients-use-discovery)) |
 | `GET /v1/openapi/draft?api=` | viewer | what was learned, as an OpenAPI 3.1 document to download |
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
 | `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed) and those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |

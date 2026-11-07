@@ -456,6 +456,18 @@ func cmdRun(args []string) error {
 	if srv.Feeds != nil {
 		go srv.Feeds.Run(ctx)
 	}
+	learnedDone := make(chan struct{})
+	go func() {
+		defer close(learnedDone)
+		keepLearned(ctx, srv.APIs, learnedStore(cfg, cl), cfg.Cluster.Node, log)
+	}()
+	defer func() {
+		stop()   // also when run ends with an error: the loop saves once more and ends
+		select { // the last save, on the way out
+		case <-learnedDone:
+		case <-time.After(10 * time.Second):
+		}
+	}()
 	// What the workers share through Redis beyond the counters: the
 	// uploaded and synced Sigma rules, the kernel blocklist, and bans and
 	// rule modes if Redis was down at the start.

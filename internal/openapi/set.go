@@ -144,6 +144,13 @@ type Set struct {
 
 	mu      sync.Mutex
 	entries []*entry
+	// With Persist: where snapshots go, this worker's name, what it had
+	// learned before it restarted (for APIs not configured yet), and what
+	// the other workers learned, by API.
+	store    Store
+	node     string
+	restored map[string]snapLearner
+	others   map[string][]*learner
 }
 
 type entry struct {
@@ -188,6 +195,8 @@ func (s *Set) Configure(apis []API) {
 		}
 		if e == nil {
 			e = &entry{api: a, lrn: newLearner()}
+			s.restoreEntry(e)
+			delete(s.others, a.Name) // learned for other settings; the next Sync reads them again
 		}
 		s.entries = append(s.entries, e)
 	}
@@ -453,7 +462,6 @@ func (s *Set) Status() []Status {
 		return []Status{}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := make([]Status, 0, len(s.entries))
 	for _, e := range s.entries {
 		st := Status{Name: e.api.Name, Host: e.api.Host, Path: e.api.Path, Base: e.api.Base,
@@ -465,8 +473,13 @@ func (s *Set) Status() []Status {
 				st.Base = e.spec.Base
 			}
 		}
-		st.Learned, st.Undocumented, st.Dropped = e.lrn.counts()
 		out = append(out, st)
+	}
+	s.mu.Unlock()
+	for i := range out {
+		if l, _, ok := s.view(out[i].Name); ok {
+			out[i].Learned, out[i].Undocumented, out[i].Dropped = l.counts()
+		}
 	}
 	return out
 }

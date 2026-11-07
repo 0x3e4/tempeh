@@ -18,7 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ctl openapi <api>` and `GET /v1/openapi/endpoints` list them, and
   `-draft`, `GET /v1/openapi/draft` and the page's download write them as
   an OpenAPI 3.1 document to check and give tempeh as the API's document.
-  In memory, per worker, bounded to 1000 endpoints per API.
+  Each worker saves what it learned every minute and when it stops
+  (`openapi-learned/<node>.json` next to the bans, or Redis), carries on
+  from it after a restart, and lists what all workers learned. Bounded to
+  1000 endpoints per API.
 - API requests checked against the API's OpenAPI document (`openapi.apis`):
   tempeh finds the document on the upstream by itself (`/openapi.json`,
   `/api/openapi.json`, `/swagger.json`, `/v3/api-docs`, ...), or takes a
