@@ -80,6 +80,9 @@ type API struct {
 	SigmaStore state.Store
 	// PolicyStore does the same for added CEL rules.
 	PolicyStore state.Store
+	// Auth signs people in to the dashboard (dashboard.auth: oidc); nil
+	// behind a login proxy.
+	Auth *DashboardAuth
 
 	testing atomic.Bool // a rule test is running
 }

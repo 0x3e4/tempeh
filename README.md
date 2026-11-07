@@ -134,6 +134,7 @@ does their story add up?"** Its design follows from that:
 | **Today** | JA4, HTTP/2 and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
 | **Next: identity beyond the address** | The header order of HTTP/1.1 requests, as HTTP/2 connections already give it, and counters per fingerprint for clients that rotate through a large IPv6 allocation. |
+| **Next: API tokens with a role** | Tokens for scripts and companions that can do what a viewer, an operator or an admin can, instead of one admin token for everything. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | A multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
@@ -162,7 +163,7 @@ does their story add up?"** Its design follows from that:
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
 | **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
-| **Reporting** | A built-in dashboard, read-only unless you turn on its actions, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
+| **Reporting** | A built-in dashboard, read-only unless you turn on its actions, with its own OpenID Connect sign-in or behind your login proxy, and viewer, operator and admin roles by group, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
 | **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
 | **Edge protection** | Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
 | **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume, or through Redis when they run on different hosts, together with every client's counters and reputation. `scripts/rollout.sh` updates them one at a time. |
@@ -2936,9 +2937,9 @@ for a challenge. Watch them, then enforce them under *Rules*.
 
 #### Changing things from the dashboard
 
-The page only reads unless you turn this on, and it has no login of its own.
-Whoever gets past your authenticating proxy can then turn tempeh off, so
-only do it behind one:
+The page only reads unless you turn this on. Who may then change what is up
+to [roles](#signing-in-and-roles); without any, whoever gets past your
+authenticating proxy can turn tempeh off, so only do it behind a login:
 
 ```yaml
 dashboard:
@@ -2955,6 +2956,79 @@ to keep `tempeh.yaml` the same for everyone; `./setup.sh` asks for it. Without
 one, or when the proxy sends none, changes are by `default_user`. The header
 names, it does not authenticate: the proxy decides who gets in, and must
 replace whatever a client sent in that header.
+
+#### Signing in and roles
+
+Two ways in: a login proxy in front decides (`auth: proxy`, the default),
+or tempeh signs people in itself with an OpenID Connect provider
+(`auth: oidc`): Authentik, Keycloak, Entra ID, Google, Zitadel and others.
+Either way, roles say who may do what.
+
+| Role | May |
+| --- | --- |
+| `viewer` | read everything, test rules |
+| `operator` | also ban and unban, forgive or always allow a client, bypass and challenge everyone, set rule modes, share decisions |
+| `admin` | also add and remove rules and Sigma rules, hosts, routes and bot rules, reload, fetch the Sigma rules |
+
+```yaml
+dashboard:
+  hosts: [tempeh.example.com]
+  actions: true
+  auth: oidc
+  roles:                       # groups, user names or email addresses, without case
+    admin: [tempeh-admins]
+    operator: [soc]
+    viewer: []                 # empty: everyone who gets in may read
+  oidc:
+    issuer: https://id.example.com/application/o/tempeh/
+    client_id: tempeh
+    client_secret_file: /run/secrets/oidc   # or TEMPEH_OIDC_CLIENT_SECRET
+```
+
+**At the provider,** register a web application with the redirect URL
+`https://tempeh.example.com/auth/callback` (the first of `dashboard.hosts`;
+set `oidc.redirect_url` when the dashboard sits under a path of another
+site, `https://example.com/tempeh/auth/callback`). A confidential client
+with a secret or a public one without: tempeh uses PKCE either way. The
+groups have to reach the ID token:
+- **Authentik** puts them in `groups` with the `profile` scope.
+- **Keycloak** needs a *Group Membership* mapper on the client (full group
+  path off), or list the users.
+- **Entra ID** sends group object ids once *groups claim* is on; name those,
+  or use app roles with `groups_claim: roles`.
+- **Google** sends no groups: list email addresses.
+
+Some providers want a `groups` scope for it: add it to `oidc.scopes`
+(`[openid, profile, email]` by default).
+
+**How it behaves:**
+- **The role of a person** is the highest whose list names one of their
+  groups, their user name (`oidc.user_claim`, by default
+  `preferred_username`, then `email`, then `sub`) or their email address. An
+  address counts only when the provider does not say it is unverified.
+- **Without any roles,** a login proxy lets in admins, as
+  `dashboard.actions` always did, and OIDC lets in viewers: everyone the
+  provider knows must not be able to turn tempeh off. tempeh says so when it
+  starts. With a `viewer` list, people it does not name don't get in at all.
+- **A sign-in lasts `oidc.session`** (8h): a cookie signed with a key every
+  worker shares (`dashboard.key` next to `state.bans_file`, or the cluster's),
+  so it counts on all of them and across restarts. Nothing is stored.
+- **Roles are looked up on every request,** from what the provider said at
+  the sign-in: taking someone out of `roles` locks them out at once; a group
+  you add to `roles` counts from their next sign-in.
+- **Signing out** (in the footer) ends the sign-in at tempeh. The session at
+  the provider stays, because ending it would sign the person out of every
+  other application; the next sign-in may not ask for a password.
+- **The audit log** has every sign-in, refused ones with why, and every
+  change with who and which role.
+- `dashboard.auth` and `dashboard.oidc` need a restart; `roles` and
+  `groups_header` apply on reload.
+
+**Behind a login proxy,** roles work the same with the groups it sends:
+`groups_header` names the header (`X-authentik-groups` for Authentik,
+`X-Forwarded-Groups` for oauth2-proxy, `Remote-Groups` for Authelia;
+`|` and `,` separate them) and `user_header` the user. As with the user,
+the proxy must replace whatever a client sent in it.
 
 The *docs* link in the dashboard's header opens `dashboard.docs_url` in a
 new tab: tempeh's README unless you host the documentation yourself
@@ -3053,10 +3127,11 @@ dashboard:
 ```
 
 > [!WARNING]
-> The dashboard has **no login**, and it shows client addresses and request
-> paths. Serve it only through an authenticating proxy (Authentik,
-> oauth2-proxy, nginx basic auth) and never publish the port. Set
-> `dashboard.hosts` to the name the proxy forwards: requests naming any
+> The dashboard shows client addresses and request paths. Either serve it
+> only through an authenticating proxy (Authentik, oauth2-proxy, nginx basic
+> auth) and never publish the port, or let tempeh sign people in itself
+> with OpenID Connect (see [Signing in and roles](#signing-in-and-roles)).
+> Set `dashboard.hosts` to the name it is opened under: requests naming any
 > other host (a page using DNS rebinding to reach the port) get 421.
 > Without it, only an address or `localhost` is answered (an SSH tunnel, the
 > address itself), never a name.
@@ -3273,6 +3348,8 @@ Environment variables override the file where secrets or per-deployment values b
 | `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
 | `TEMPEH_APPRISE_URL`, `TEMPEH_APPRISE_URLS` | apprise-api address and stateless Apprise URLs |
 | `TEMPEH_DASHBOARD_USER_HEADER`, `TEMPEH_DASHBOARD_DEFAULT_USER` | `dashboard.user_header` (the header your login proxy names the user in) and `dashboard.default_user` |
+| `TEMPEH_DASHBOARD_AUTH`, `TEMPEH_DASHBOARD_GROUPS_HEADER` | `dashboard.auth` (`proxy` or `oidc`) and `dashboard.groups_header` (see [Signing in and roles](#signing-in-and-roles)) |
+| `TEMPEH_OIDC_ISSUER`, `TEMPEH_OIDC_CLIENT_ID`, `TEMPEH_OIDC_CLIENT_SECRET` | `dashboard.oidc.issuer`, `.client_id` and `.client_secret` |
 | `TEMPEH_DASHBOARD_DOCS_URL` | `dashboard.docs_url`: where the dashboard's *docs* link goes (your own docs; tempeh's README by default) |
 | `TEMPEH_ADMIN_URL`, `TEMPEH_ADMIN_TOKEN_FILE` | where `tempeh ctl` finds the admin API (default `http://127.0.0.1:9000`) and its token |
 

@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Signing in to the dashboard with OpenID Connect (`dashboard.auth: oidc`,
+  `dashboard.oidc`): Authentik, Keycloak, Entra ID, Google and others,
+  with the authorization code flow and PKCE, and the ID token checked
+  against the provider's keys, without a login proxy in front. A sign-in
+  is a signed cookie every worker accepts (`dashboard.key`, or the
+  cluster's) and lasts `oidc.session` (8h); *sign out* in the footer.
+- Roles on the dashboard (`dashboard.roles`): `viewer` reads, `operator`
+  also bans, bypasses, sets rule modes and shares decisions, `admin` also
+  changes rules, Sigma rules, hosts, routes and bot rules. People get them
+  by group, user name or email address, from the provider's ID token or,
+  behind a login proxy, from `dashboard.groups_header`. Without roles a
+  login proxy lets in admins, as before, and OIDC viewers. The page offers
+  only what the role may do, the audit log names the role of every change,
+  and sign-ins go to it too.
 - The HTTP/2 fingerprint: when tempeh terminates TLS, it reads the first
   frames of each HTTP/2 connection (settings, window update, priorities)
   and the pseudo-headers and headers of its first request, in order.

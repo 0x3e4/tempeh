@@ -114,6 +114,23 @@ type Config struct {
 		// DefaultUser names whoever acts when no header is named or the
 		// proxy sent none (TEMPEH_DASHBOARD_DEFAULT_USER).
 		DefaultUser string `yaml:"default_user"`
+		// Auth is how people get in: "proxy" (the default: an
+		// authenticating proxy in front decides, user_header and
+		// groups_header say who it was) or "oidc" (tempeh signs them in
+		// with an OpenID Connect provider itself; see OIDC).
+		// TEMPEH_DASHBOARD_AUTH. Needs a restart.
+		Auth string `yaml:"auth"`
+		// GroupsHeader names the header the proxy lists the signed-in
+		// user's groups in, for Roles: X-authentik-groups (Authentik),
+		// X-Forwarded-Groups (oauth2-proxy), Remote-Groups (Authelia), or
+		// TEMPEH_DASHBOARD_GROUPS_HEADER. Applied on reload.
+		GroupsHeader string `yaml:"groups_header"`
+		// Roles say who may do what, by group, user name or email
+		// address. Applied on reload.
+		Roles Roles `yaml:"roles"`
+		// OIDC is the provider people sign in with when Auth is "oidc".
+		// Needs a restart.
+		OIDC OIDC `yaml:"oidc"`
 		// DocsURL is where the header's docs link goes: the documentation
 		// you host (scripts/docs.sh), or TEMPEH_DASHBOARD_DOCS_URL; "" in
 		// tempeh.yaml hides the link.
@@ -458,6 +475,41 @@ type Config struct {
 	neverEscalate []netip.Prefix
 }
 
+// Roles list who has each role on the dashboard: group names, user names
+// or email addresses, compared without case. Someone named in several
+// has the highest. viewer reads; operator also bans, bypasses and sets
+// rule modes; admin also adds and removes rules, hosts, routes and bot
+// rules. Empty viewer means everyone who gets in may read.
+type Roles struct {
+	Admin    []string `yaml:"admin"`
+	Operator []string `yaml:"operator"`
+	Viewer   []string `yaml:"viewer"`
+}
+
+// Empty reports whether no role names anyone.
+func (r Roles) Empty() bool { return len(r.Admin)+len(r.Operator)+len(r.Viewer) == 0 }
+
+// OIDC is the OpenID Connect provider the dashboard signs people in with.
+type OIDC struct {
+	// Issuer as the provider names itself, exactly (with or without its
+	// trailing slash): https://id.example.com/application/o/tempeh/
+	Issuer   string `yaml:"issuer"`
+	ClientID string `yaml:"client_id"`
+	// ClientSecret, or a file holding it; neither for a public client.
+	// TEMPEH_OIDC_CLIENT_SECRET.
+	ClientSecret     string `yaml:"client_secret"`
+	ClientSecretFile string `yaml:"client_secret_file"`
+	// RedirectURL is registered with the provider: by default
+	// https://<the first dashboard.hosts>/auth/callback. Under a path of
+	// another site, https://example.com/tempeh/auth/callback.
+	RedirectURL string   `yaml:"redirect_url"`
+	Scopes      []string `yaml:"scopes"`       // default openid, profile, email
+	UserClaim   string   `yaml:"user_claim"`   // default preferred_username, then email, then sub
+	GroupsClaim string   `yaml:"groups_claim"` // default groups
+	// Session is how long a sign-in lasts (8h).
+	Session time.Duration `yaml:"session"`
+}
+
 // BotAgent describes a signature agent.
 type BotAgent struct {
 	Name     string `yaml:"name"`
@@ -536,6 +588,9 @@ func Default() *Config {
 	c.Challenge.Method = "work"
 	c.Challenge.Wait = 5 * time.Second
 	c.Dashboard.DefaultUser = "dashboard"
+	c.Dashboard.Auth = "proxy"
+	c.Dashboard.OIDC.Scopes = []string{"openid", "profile", "email"}
+	c.Dashboard.OIDC.Session = 8 * time.Hour
 	c.Dashboard.DocsURL = "https://github.com/0x3e4/tempeh#readme"
 	c.Share.Enabled = true
 	c.Share.MaxTTL = 7 * 24 * time.Hour
@@ -739,6 +794,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Dashboard.Actions && len(c.Dashboard.Hosts) == 0 {
 		return nil, errors.New("dashboard.actions needs dashboard.hosts: the name the authenticating proxy forwards")
+	}
+	if err := c.checkDashboardAuth(); err != nil {
+		return nil, err
 	}
 	// For compose files that run the image's config unchanged.
 	if v := os.Getenv("TEMPEH_TRUSTED_PROXIES"); v != "" {

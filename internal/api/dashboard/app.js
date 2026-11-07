@@ -186,12 +186,19 @@
 
   async function fetchJSON(path) {
     const r = await fetch(path, { headers: { Accept: "application/json" }, cache: "no-store" });
+    signedOut(r);
     let body = null;
     try { body = await r.json(); } catch { /* not JSON */ }
     if (!r.ok) throw new Error((body && body.error) || r.status + " " + r.statusText);
     return { body, headers: r.headers };
   }
   const api = async (path) => (await fetchJSON(path)).body;
+
+  // A sign-in that ran out (dashboard.auth: oidc) answers 401: back to the
+  // sign-in, which brings the page back here.
+  function signedOut(r) {
+    if (r.status === 401) location.assign("auth/login");
+  }
 
   // ---- URL state -------------------------------------------------------------
 
@@ -1202,7 +1209,7 @@
         el("select", { id: "quick-action", class: "select", onchange: (ev) => { quick.action = ev.target.value; again(); } },
           QUICK_ACTIONS.map((a) => el("option", { value: a, selected: a === quick.action }, a))),
         el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickTest(yaml) }, "test it"),
-        allowed.enabled ? el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickAdd(yaml) }, "add in shadow") : null),
+        allowed.admin ? el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickAdd(yaml) }, "add in shadow") : null),
       yaml ? el("pre", { class: "quick__yaml" }, el("code", {}, yaml.split("\n").map(clean).join("\n"))) : null); // line by line: the breaks are its own
   }
 
@@ -1565,11 +1572,11 @@
             el("td", {}, hostCell(r.key)),
             el("td", { class: "num" }, fmt(r.count)),
             el("td", { class: "nowrap wrap-narrow" }, el("span", { class: "acts" },
-              allowed.enabled && !off ? el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, "serve") : null,
+              allowed.admin && !off ? el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, "serve") : null,
               el("button", { type: "button", class: "link", onclick: () => setHidden(r.key, !off) }, off ? "show" : "hide"))));
         })))),
       moreButton("refused", rows.length, FEW_REFUSED, again),
-      el("p", { class: "meta" }, "If one is yours, serve it", allowed.enabled ? " here or add it to " : " by adding it to ", el("code", {}, "hosts"),
+      el("p", { class: "meta" }, "If one is yours, serve it", allowed.admin ? " here or add it to " : " by adding it to ", el("code", {}, "hosts"),
         " in tempeh.yaml; the rest are guesses, which you can hide."),
       toggleHidden,
       el("button", { type: "button", class: "link fold", "aria-expanded": String(!!folds.hostsLine), onclick: () => toggleFold("hostsLine", again) },
@@ -1591,7 +1598,7 @@
     const n = (rep.config || []).length + (rep.added || []).length;
     $("hosts-meta").textContent = rep.any ? "any name is served: hosts is empty" : fmt(n) + (n === 1 ? " name" : " names") + " served, others get 421";
     if (rep.any) {
-      empty($("hosts-list"), "Every name is served.", allowed.enabled
+      empty($("hosts-list"), "Every name is served.", allowed.admin
         ? "Add the first, and only the names listed are served from then on. The names served lately are added with it."
         : "Set hosts in tempeh.yaml, or turn on dashboard.actions to add them here.");
       return;
@@ -1605,14 +1612,14 @@
     full($("hosts-list"), el("div", { class: "table-wrap" }, el("table", {},
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "goes to"), el("th", { scope: "col", class: "opt" }, "from"),
-        allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
+        allowed.admin ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
       el("tbody", {}, shown.map((r) => el("tr", { key: r.name },
         el("td", {}, hostCell(r.name)),
         el("td", {}, via[r.name]
           ? el("span", { class: "clip wrap-url goes goes--ext", title: "A route of its own: " + clean(via[r.name]) }, "→ " + clean(via[r.name]))
           : el("span", { class: "goes", title: clean(rep.main || "") }, "local proxy")),
         el("td", { class: "meta opt" }, clean(r.from)),
-        allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, r.added
+        allowed.admin ? el("td", { class: "nowrap wrap-narrow" }, r.added
           ? sureButton("stop serving", () => doing(removal("host:" + r.name, "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."), "host:" + r.name)
           : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))),
       moreButton("served", rows.length, FEW_SERVED, () => serving.rep && renderHostList(serving.rep)));
@@ -1674,7 +1681,7 @@
       ...(rep.added || []).map((r) => ({ ...r, from: "added" + (r.by ? " by " + r.by : "") + (r.added ? ", " + since(r.added) : ""), added: true })),
     ];
     if (!rows.length) {
-      empty($("upstreams"), "No routes: every host goes to the local proxy.", allowed.enabled
+      empty($("upstreams"), "No routes: every host goes to the local proxy.", allowed.admin
         ? "" : "Add routes in tempeh.yaml, or turn on dashboard.actions to add them here.");
       return;
     }
@@ -1682,7 +1689,7 @@
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "site"), el("th", { scope: "col" }, "server"), el("th", { scope: "col", class: "opt" }, "asked for"),
         el("th", { scope: "col", class: "opt" }, "certificate"), el("th", { scope: "col", class: "opt" }, "from"),
-        allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
+        allowed.admin ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
       el("tbody", {}, rows.map((r) => el("tr", { key: r.host },
         el("td", {}, hostCell(r.host)),
         el("td", {}, el("span", { class: "clip wrap-url", title: clean(r.upstream) }, clean(r.upstream))),
@@ -1691,7 +1698,7 @@
           ? (VERIFY[r.tls_verify || ""] || clean(r.tls_verify)) + (r.tls_verify === "off" ? "" : r.sni_from_host ? ", for the site" : ", for the server")
           : "plain http"),
         el("td", { class: "meta opt" }, clean(r.from)),
-        allowed.enabled ? el("td", { class: "nowrap" }, r.added
+        allowed.admin ? el("td", { class: "nowrap" }, r.added
           ? sureButton("remove", () => doing(removal("route:" + r.host, "api/routes/" + encodeURIComponent(r.host)), "Route for " + clean(r.host) + " removed."), "route:" + r.host)
           : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))));
   }
@@ -1775,7 +1782,7 @@
     $("bots-meta").textContent = bots.stats ? fmt(named) + " of " + fmt(total) + " requests " + inWindow() + " named a bot" : "";
     const pick = (cat) => {
       const now = (rules.get(cat) || {}).action || "";
-      if (!allowed.enabled) return BOT_ACTIONS.find(([v]) => v === now)[1];
+      if (!allowed.admin) return BOT_ACTIONS.find(([v]) => v === now)[1];
       return el("select", { class: "select select--row", "aria-label": "What happens to " + catName(cat).toLowerCase(),
         onchange: (ev) => {
           const to = ev.target.value, path = "api/bots/" + encodeURIComponent(cat);
@@ -2048,12 +2055,14 @@
 
   // What the signed-in user may change; the server decides, this only says
   // what to offer. A change carries the header the server asks for.
-  const allowed = { enabled: false, user: "", share: false };
+  // enabled: changes an operator may make; admin: those only an admin may.
+  const allowed = { enabled: false, admin: false, user: "", role: "", auth: "", share: false };
 
   async function write(method, path, body, type) {
     const headers = { "Tempeh-Action": "1", Accept: "application/json" };
     if (body != null) headers["Content-Type"] = type || "application/json";
     const r = await fetch(path, { method, headers, cache: "no-store", body });
+    signedOut(r);
     let out = null;
     try { out = await r.json(); } catch { /* 204, or not JSON */ }
     if (!r.ok) throw new Error((out && out.error) || r.status + " " + r.statusText);
@@ -2290,7 +2299,7 @@
       MODES.map((m) => el("option", { value: m, selected: m === r.mode }, m)))
       : r.mode;
     const remove = (r) => {
-      if (!allowed.enabled) return null;
+      if (!allowed.admin) return null;
       const kind = ruling.added.has(r.id) ? "policies" : ruling.uploaded.has(r.id) ? "sigma" : "";
       if (!kind) return null;
       const path = "api/" + kind + "/" + encodeURIComponent(r.id);
@@ -2863,7 +2872,7 @@
       api("api/costs?top=15" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/bypass"),
       api("api/policies"),
-      allowed.enabled ? api("api/sigma") : [],
+      allowed.admin ? api("api/sigma") : [],
       allowed.enabled ? api("api/blocklist") : null,
       api("api/logins"),
       api("api/hosts"),
@@ -3149,11 +3158,18 @@
     } catch { /* an older server: read only */ }
     $("guard").hidden = !allowed.enabled;
     $("ban-form").hidden = !allowed.enabled;
-    $("hosts-form").hidden = !allowed.enabled;
-    $("route-form").hidden = !allowed.enabled;
-    $("test-add").hidden = !allowed.enabled;
-    $("admin").hidden = !allowed.enabled;
-    if (allowed.enabled) $("foot-note").textContent = "Every change made here goes to the audit log" + (allowed.user ? ", as " + clean(allowed.user) : "") + ".";
+    $("hosts-form").hidden = !allowed.admin;
+    $("route-form").hidden = !allowed.admin;
+    $("test-add").hidden = !allowed.admin;
+    $("admin").hidden = !allowed.admin;
+    const who = allowed.user ? clean(allowed.user) + (allowed.role ? " (" + allowed.role + ")" : "") : "";
+    const note = allowed.enabled ? "Every change made here goes to the audit log" + (who ? ", as " + who : "") + ". "
+      : allowed.auth === "oidc" ? "Signed in as " + who + ": read-only. " : null;
+    if (note) {
+      $("foot-note").replaceChildren(note, allowed.auth === "oidc"
+        ? el("button", { type: "button", class: "link", onclick: () => write("POST", "auth/logout").then(() => location.assign("auth/signed-out"), (e) => say(e.message, true)) }, "sign out")
+        : "");
+    }
     refresh();
   }
 

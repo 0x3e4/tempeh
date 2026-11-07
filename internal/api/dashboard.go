@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"embed"
 	"io/fs"
 	"net"
@@ -54,6 +55,10 @@ func (a *API) DashboardHandler() http.Handler {
 	mux.HandleFunc("POST /api/rules/test", a.rulesTest)
 	mux.HandleFunc("POST /api/pages/preview", a.pagePreview)
 	a.dashboardActions(mux)
+	signIn := http.NewServeMux()
+	if a.Auth != nil {
+		a.authRoutes(signIn)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A page on another site whose name was pointed at the dashboard
 		// (DNS rebinding) sends its own name as Host. Without
@@ -68,7 +73,34 @@ func (a *API) DashboardHandler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store, no-transform") // no-transform: a CDN injects no scripts the CSP would refuse
-		mux.ServeHTTP(w, r)
+		if a.Auth != nil && strings.HasPrefix(r.URL.Path, "/auth/") {
+			signIn.ServeHTTP(w, r)
+			return
+		}
+		p, signedIn := a.identify(r)
+		page := r.URL.Path == "/" || r.URL.Path == "/index.html"
+		switch {
+		case !signedIn && strings.HasPrefix(r.URL.Path, "/api/"):
+			writeErr(w, http.StatusUnauthorized, "sign in first")
+			return
+		case !signedIn && !page:
+			// The script, styles, fonts and images hold no data, and the
+			// sign-in pages wear them.
+			mux.ServeHTTP(w, r)
+			return
+		case !signedIn:
+			// Relative, so a path in front of the dashboard stays.
+			h.Set("Location", strings.Repeat("../", strings.Count(r.URL.Path, "/")-1)+"auth/login")
+			w.WriteHeader(http.StatusFound)
+			return
+		case p.role == RoleNone && a.Auth != nil:
+			authPage(w, http.StatusForbidden, "No access", "You are signed in as "+p.user+", but no role in dashboard.roles names you or one of your groups.")
+			return
+		case p.role == RoleNone:
+			http.Error(w, "no role in dashboard.roles names you or one of your groups", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), whoKey{}, p)))
 	})
 }
 

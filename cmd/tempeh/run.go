@@ -335,6 +335,11 @@ func cmdRun(args []string) error {
 		log.Warn("challenge.key_file is not set: every worker signs clearances with a key of its own, so a client that moves to another worker is challenged again")
 	}
 
+	dashAuth, err := dashboardAuth(cfg, cl, log)
+	if err != nil {
+		return err
+	}
+
 	var current atomic.Pointer[config.Config]
 	current.Store(cfg)
 	var reloadMu sync.Mutex
@@ -354,6 +359,7 @@ func cmdRun(args []string) error {
 		LogShipper:  shipper,
 		Config:      current.Load,
 		Started:     time.Now(),
+		Auth:        dashAuth,
 		Reload: func() (*config.Diagnostics, error) {
 			reloadMu.Lock()
 			defer reloadMu.Unlock()
@@ -529,7 +535,14 @@ func cmdRun(args []string) error {
 		if err != nil {
 			return err
 		}
-		log.Warn("dashboard listening without authentication; keep it behind an authenticating proxy", "addr", ln.Addr().String())
+		if dashAuth != nil {
+			log.Info("dashboard listening, signing in with OpenID Connect", "addr", ln.Addr().String(), "issuer", cfg.Dashboard.OIDC.Issuer)
+			if cfg.Dashboard.Roles.Empty() {
+				log.Warn("dashboard.roles names nobody: everyone the provider signs in may read, nobody may change anything")
+			}
+		} else {
+			log.Warn("dashboard listening without authentication; keep it behind an authenticating proxy", "addr", ln.Addr().String())
+		}
 		dashSrv := &http.Server{Handler: admin.DashboardHandler(), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
 			if err := dashSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -687,6 +700,9 @@ func restartOnly(old, fresh *config.Config) []string {
 	}
 	if old.Dashboard.Listen != fresh.Dashboard.Listen {
 		out = append(out, "dashboard.listen")
+	}
+	if old.Dashboard.Auth != fresh.Dashboard.Auth || !reflect.DeepEqual(old.Dashboard.OIDC, fresh.Dashboard.OIDC) {
+		out = append(out, "dashboard.auth and dashboard.oidc")
 	}
 	if !reflect.DeepEqual(old.Cluster, fresh.Cluster) {
 		out = append(out, "cluster")

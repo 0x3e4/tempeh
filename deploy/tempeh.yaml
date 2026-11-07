@@ -58,11 +58,11 @@ admin:
   # contain client IPs and paths). Prometheus: authorization.credentials_file.
   metrics_auth: false
 
-# Read-only web dashboard: traffic, decisions with their "why", top clients,
-# paths and rules, and bans. It has NO login and shows client addresses and
-# request paths: serve it only through an authenticating proxy (Authentik,
-# oauth2-proxy, basic auth) and never publish the port. Changes still go
-# through `tempeh ctl`. Read at startup.
+# Web dashboard: traffic, decisions with their "why", top clients, paths
+# and rules, and bans. It shows client addresses and request paths: either
+# serve it only through an authenticating proxy (Authentik, oauth2-proxy,
+# basic auth) and never publish the port, or let tempeh sign people in with
+# OpenID Connect (auth: oidc). Read at startup.
 dashboard:
   listen: ""              # e.g. ":9100"; empty: disabled
   # Lets the page change things: bypass, bans, rule modes and added rules.
@@ -75,6 +75,32 @@ dashboard:
   actions: false
   # user_header: X-authentik-username
   default_user: dashboard
+  # How people get in: proxy (the default: the proxy in front decides) or
+  # oidc (tempeh signs them in itself; needs hosts and oidc below).
+  # TEMPEH_DASHBOARD_AUTH. Needs a restart.
+  auth: proxy
+  # The header a login proxy lists the user's groups in, for roles:
+  # X-authentik-groups (Authentik), X-Forwarded-Groups (oauth2-proxy),
+  # Remote-Groups (Authelia); or TEMPEH_DASHBOARD_GROUPS_HEADER.
+  # groups_header: X-authentik-groups
+  # Who may do what, by group, user name or email address (without case).
+  # viewer reads; operator also bans, bypasses, sets rule modes and shares
+  # links; admin also adds and removes rules, hosts, routes and bot rules
+  # and reloads. Without any, a login proxy lets in admins and OIDC viewers.
+  # An empty viewer list lets everyone in read. Applied on reload.
+  # roles:
+  #   admin: [tempeh-admins]
+  #   operator: [soc]
+  #   viewer: []
+  # oidc:
+  #   issuer: https://id.example.com/application/o/tempeh/   # exactly as the provider names itself (TEMPEH_OIDC_ISSUER)
+  #   client_id: tempeh                                        # TEMPEH_OIDC_CLIENT_ID
+  #   client_secret_file: /run/secrets/oidc                    # or client_secret, TEMPEH_OIDC_CLIENT_SECRET; neither for a public client
+  #   redirect_url: ""          # default https://<first of hosts>/auth/callback; register it with the provider
+  #   scopes: [openid, profile, email]   # add groups where the provider needs it for the groups claim
+  #   user_claim: ""            # default preferred_username, then email, then sub
+  #   groups_claim: groups
+  #   session: 8h               # how long a sign-in lasts
   docs_url: "https://github.com/0x3e4/tempeh#readme"  # the header's docs link: your own docs (TEMPEH_DASHBOARD_DOCS_URL); "" hides it
   hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding); empty: only an address or localhost
 

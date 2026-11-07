@@ -50,11 +50,16 @@ func actionAsked(r *http.Request) bool {
 // internet and these handlers. So it takes dashboard.actions, and only
 // requests a page of the dashboard itself can have sent: the proxy's cookie
 // goes along with anything a browser sends, from any site.
-func (a *API) dashboardAction(h http.HandlerFunc) http.HandlerFunc {
+//
+// need is the role the change takes (dashboard.roles).
+func (a *API) dashboardAction(need Role, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := &a.Config().Dashboard
-		note(r, "user", dashboardUser(r, cfg.UserHeader, cfg.DefaultUser))
+		p := whoFrom(r)
+		note(r, "user", p.user, "role", p.role.String())
 		switch {
+		case p.role < need:
+			writeErr(w, http.StatusForbidden, fmt.Sprintf("this takes the %s role; %s has %s (dashboard.roles)", need, p.user, p.role))
 		case !cfg.Actions:
 			writeErr(w, http.StatusForbidden, "changes through the dashboard are off: set dashboard.actions")
 		case len(cfg.Hosts) == 0:
@@ -134,9 +139,17 @@ func (a *API) withActions(h http.HandlerFunc) http.HandlerFunc {
 // actions tells the page what it may offer.
 func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 	cfg := &a.Config().Dashboard
-	out := map[string]any{"enabled": cfg.Actions && len(cfg.Hosts) > 0, "share": a.Edge.Shares != nil, "docs": cfg.DocsURL}
-	out["user"] = dashboardUser(r, cfg.UserHeader, cfg.DefaultUser)
-	writeJSON(w, http.StatusOK, out)
+	p := whoFrom(r)
+	on := cfg.Actions && len(cfg.Hosts) > 0
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled": on && p.role >= RoleOperator, // bans, bypass, rule modes, shared links
+		"admin":   on && p.role >= RoleAdmin,    // rules, Sigma, hosts, routes, bot rules, reloads
+		"share":   a.Edge.Shares != nil,
+		"docs":    cfg.DocsURL,
+		"user":    p.user,
+		"role":    p.role.String(),
+		"auth":    cfg.Auth, // oidc: the page offers to sign out
+	})
 }
 
 // ---- bypass ------------------------------------------------------------------
@@ -761,7 +774,9 @@ func (a *API) allowClient(w http.ResponseWriter, r *http.Request) {
 
 // dashboardActions adds what the dashboard may change to its mux.
 func (a *API) dashboardActions(mux *http.ServeMux) {
-	act := func(h http.HandlerFunc) http.HandlerFunc { return a.audited(a.dashboardAction(h)) }
+	// op: what an incident needs (operator); adm: what changes the setup (admin).
+	op := func(h http.HandlerFunc) http.HandlerFunc { return a.audited(a.dashboardAction(RoleOperator, h)) }
+	adm := func(h http.HandlerFunc) http.HandlerFunc { return a.audited(a.dashboardAction(RoleAdmin, h)) }
 	mux.HandleFunc("GET /api/actions", a.actions)
 	mux.HandleFunc("GET /api/bypass", a.listBypass)
 	mux.HandleFunc("GET /api/hosts", a.listHosts)
@@ -777,27 +792,27 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 		}
 		a.listSigma(w, r)
 	})
-	mux.HandleFunc("POST /api/reload", act(a.reload))
-	mux.HandleFunc("POST /api/sigma/sync", act(a.syncSigma))
-	mux.HandleFunc("POST /api/clients/{ip}/forgive", act(a.forgiveClient))
-	mux.HandleFunc("POST /api/clients/{ip}/allow", act(a.allowClient))
-	mux.HandleFunc("POST /api/bypass", act(a.setBypass))
-	mux.HandleFunc("DELETE /api/bypass/{host}", act(a.removeBypass))
-	mux.HandleFunc("POST /api/hosts", act(a.addHosts))
-	mux.HandleFunc("DELETE /api/hosts/{name}", act(a.removeHost))
-	mux.HandleFunc("POST /api/routes", act(a.addRoute))
-	mux.HandleFunc("DELETE /api/routes/{host}", act(a.removeRoute))
-	mux.HandleFunc("PUT /api/bots/{category}", act(a.setBotRule))
-	mux.HandleFunc("DELETE /api/bots/{category}", act(a.removeBotRule))
-	mux.HandleFunc("POST /api/bans", act(a.addBan))
-	mux.HandleFunc("DELETE /api/bans/{id}", act(a.removeBan))
-	mux.HandleFunc("DELETE /api/blocklist", act(a.removeBlock))
-	mux.HandleFunc("PATCH /api/rules/{id}", act(a.setRuleMode))
-	mux.HandleFunc("POST /api/policies", act(a.addPolicy))
-	mux.HandleFunc("DELETE /api/policies/{id}", act(a.removePolicy))
-	mux.HandleFunc("POST /api/sigma", act(a.addSigma))
-	mux.HandleFunc("DELETE /api/sigma/{id}", act(a.removeSigma))
-	mux.HandleFunc("POST /api/events/{id}/share", act(a.createShare))
-	mux.HandleFunc("POST /api/shares", act(a.createShares))
-	mux.HandleFunc("DELETE /api/shares/{id}", act(a.removeShare))
+	mux.HandleFunc("POST /api/reload", adm(a.reload))
+	mux.HandleFunc("POST /api/sigma/sync", adm(a.syncSigma))
+	mux.HandleFunc("POST /api/clients/{ip}/forgive", op(a.forgiveClient))
+	mux.HandleFunc("POST /api/clients/{ip}/allow", op(a.allowClient))
+	mux.HandleFunc("POST /api/bypass", op(a.setBypass))
+	mux.HandleFunc("DELETE /api/bypass/{host}", op(a.removeBypass))
+	mux.HandleFunc("POST /api/hosts", adm(a.addHosts))
+	mux.HandleFunc("DELETE /api/hosts/{name}", adm(a.removeHost))
+	mux.HandleFunc("POST /api/routes", adm(a.addRoute))
+	mux.HandleFunc("DELETE /api/routes/{host}", adm(a.removeRoute))
+	mux.HandleFunc("PUT /api/bots/{category}", adm(a.setBotRule))
+	mux.HandleFunc("DELETE /api/bots/{category}", adm(a.removeBotRule))
+	mux.HandleFunc("POST /api/bans", op(a.addBan))
+	mux.HandleFunc("DELETE /api/bans/{id}", op(a.removeBan))
+	mux.HandleFunc("DELETE /api/blocklist", op(a.removeBlock))
+	mux.HandleFunc("PATCH /api/rules/{id}", op(a.setRuleMode))
+	mux.HandleFunc("POST /api/policies", adm(a.addPolicy))
+	mux.HandleFunc("DELETE /api/policies/{id}", adm(a.removePolicy))
+	mux.HandleFunc("POST /api/sigma", adm(a.addSigma))
+	mux.HandleFunc("DELETE /api/sigma/{id}", adm(a.removeSigma))
+	mux.HandleFunc("POST /api/events/{id}/share", op(a.createShare))
+	mux.HandleFunc("POST /api/shares", op(a.createShares))
+	mux.HandleFunc("DELETE /api/shares/{id}", op(a.removeShare))
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -238,4 +239,32 @@ func loopback(host string) bool {
 	}
 	a, err := netip.ParseAddr(host)
 	return err == nil && a.IsLoopback()
+}
+
+// dashboardAuth sets up the dashboard's OpenID Connect sign-in, or returns
+// nil behind a login proxy. Sign-ins are signed with a key every worker
+// shares (the cluster's, or dashboard.key next to state.bans_file), so one
+// counts on all of them and survives a restart.
+func dashboardAuth(cfg *config.Config, cl *cluster.Cluster, log *slog.Logger) (*api.DashboardAuth, error) {
+	if cfg.Dashboard.Auth != "oidc" {
+		return nil, nil
+	}
+	keyFile := ""
+	if cfg.State.BansFile != "" {
+		keyFile = filepath.Join(filepath.Dir(cfg.State.BansFile), "dashboard.key")
+	}
+	key, err := sharedToken(cl, "dashboard-key", "", keyFile, 0o600, true, log)
+	if err != nil {
+		return nil, fmt.Errorf("dashboard key: %w", err)
+	}
+	if key == "" {
+		key = randomToken()
+		log.Warn("dashboard sign-ins are signed with this process's own key: set state.bans_file to keep them across restarts and workers")
+	}
+	auth := api.NewDashboardAuth(cfg.Dashboard.OIDC, nil)
+	auth.SetKey([]byte(key))
+	if cl != nil {
+		cl.Watch("dashboard-key", func(k string) { auth.SetKey([]byte(k)) })
+	}
+	return auth, nil
 }
