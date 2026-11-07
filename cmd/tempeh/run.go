@@ -145,6 +145,7 @@ func cmdRun(args []string) error {
 	}
 	shareState := func() error { return nil }
 	stateShared := true
+	var sharedNow atomic.Bool // stateShared, for Settings > Status
 	if cl != nil {
 		pending := []func() error{
 			func() error { return modes.Share(cl.Set("rule_modes")) },
@@ -172,6 +173,7 @@ func cmdRun(args []string) error {
 			log.Warn("bans and rule modes not shared yet, using this worker's files", "err", err)
 		}
 	}
+	sharedNow.Store(stateShared)
 	rs, diag := cfg.BuildRules(modes.All())
 	logDiagnostics(log, diag)
 	eng := engine.New(rs)
@@ -369,6 +371,7 @@ func cmdRun(args []string) error {
 		Started:     time.Now(),
 		Auth:        dashAuth,
 		Tokens:      tokens,
+		Storage:     storage(cfg, cl, &sharedNow),
 		Reload: func() (*config.Diagnostics, error) {
 			reloadMu.Lock()
 			defer reloadMu.Unlock()
@@ -485,6 +488,7 @@ func cmdRun(args []string) error {
 				err := shareState()
 				report("bans and rule modes not shared", err)
 				stateShared = err == nil
+				sharedNow.Store(stateShared)
 				reload = stateShared // the store's rule modes
 			}
 			report("kernel blocklist not exchanged", srv.Blocklist.Exchange())

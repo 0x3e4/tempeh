@@ -1,0 +1,137 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+
+	"github.com/0x3e4/tempeh/internal/api"
+	"github.com/0x3e4/tempeh/internal/cluster"
+	"github.com/0x3e4/tempeh/internal/config"
+)
+
+// storage says where this worker keeps each kind of state: in files on the
+// data volume, in the cluster's Redis, or only in memory. Settings > Status
+// and ctl status show it. shared reports whether the settings made at
+// runtime live in Redis yet (they wait for it when it was down at the
+// start).
+func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func() []api.Storage {
+	return func() []api.Storage {
+		redis := cl != nil
+		prefix := ""
+		if redis {
+			prefix = cfg.Cluster.Redis.Prefix
+			if prefix == "" {
+				prefix = "tempeh"
+			}
+			prefix += ":"
+		}
+		key := func(names ...string) string {
+			for i, n := range names {
+				names[i] = prefix + n
+			}
+			return strings.Join(names, ", ")
+		}
+		file := func(names ...string) string {
+			var out []string
+			for _, n := range names {
+				if n != "" {
+					out = append(out, n)
+				}
+			}
+			return strings.Join(out, ", ")
+		}
+		dataDir := ""
+		if cfg.State.BansFile != "" {
+			dataDir = filepath.Dir(cfg.State.BansFile)
+		}
+		// Settings changed at runtime: Redis once shared, else the files
+		// next to the bans, else memory.
+		settings := func(what string, redisKeys []string, files ...string) api.Storage {
+			switch {
+			case redis && shared.Load():
+				return api.Storage{What: what, Where: "redis", Detail: key(redisKeys...)}
+			case file(files...) != "":
+				s := api.Storage{What: what, Where: "file", Detail: file(files...)}
+				if redis {
+					s.Note = "Redis did not answer at the start; taken there once it does"
+				}
+				return s
+			}
+			return api.Storage{What: what, Where: "memory", Note: "lost on restart: set state.bans_file"}
+		}
+		out := []api.Storage{
+			settings("Bans and rule modes", []string{"bans", "rule_modes"}, cfg.State.BansFile, cfg.State.RuleModesFile),
+			settings("Hosts, routes, bot rules, bypasses", []string{"hosts", "routes", "bot_rules", "bypass"},
+				stateFile(cfg, "hosts.json"), stateFile(cfg, "routes.json"), stateFile(cfg, "bots.json"), bypassFile(cfg)),
+			settings("API tokens (their hashes)", []string{"api_tokens"}, stateFile(cfg, "tokens.json")),
+		}
+		if cfg.Share.Enabled {
+			out = append(out, settings("Shared links", []string{"shares"}, stateFile(cfg, "shares.json")))
+		}
+		counters := func(what, redisKey, note string) api.Storage {
+			s := api.Storage{What: what, Where: "memory", Note: note}
+			if redis {
+				s.Where, s.Detail = "memory+redis", key(redisKey)
+				s.Note = "each worker's own, shared every cluster.sync"
+			}
+			return s
+		}
+		out = append(out,
+			counters("Client counters and reputation", "clients", "this worker's own"),
+			counters("Swarms and IPv6 networks", "swarms, "+prefix+"networks", "this worker's own"),
+			counters("Correlation counts", "correlations", "this worker's own"),
+		)
+		ev := api.Storage{What: "Decisions (event log)", Where: "memory", Detail: "the last events.ring", Note: "events.path is empty"}
+		if f := cfg.Events.File(); f != "" {
+			ev = api.Storage{What: ev.What, Where: "file", Detail: f}
+		}
+		if redis {
+			ev.Where += "+redis"
+			ev.Detail = file(ev.Detail, key("events")+" (the last cluster.redis.events)")
+		}
+		out = append(out, ev)
+		if cfg.Stats.Retention > 0 {
+			days := api.Storage{What: "Stats of past days", Where: "memory", Note: "set stats.history_dir or state.bans_file"}
+			if d := historyDir(cfg); d != "" {
+				days = api.Storage{What: days.What, Where: "file", Detail: d}
+			}
+			if redis {
+				days = api.Storage{What: days.What, Where: "redis", Detail: key("stats-days")}
+			}
+			out = append(out, days)
+		}
+		if len(cfg.OpenAPI.APIs) > 0 {
+			learned := api.Storage{What: "What the APIs' clients use (learned)", Where: "memory", Note: "lost on restart"}
+			if d := stateFile(cfg, "openapi-learned"); d != "" {
+				learned = api.Storage{What: learned.What, Where: "file", Detail: d}
+			}
+			if redis {
+				learned = api.Storage{What: learned.What, Where: "redis", Detail: key("openapi:learned")}
+			}
+			out = append(out, learned)
+		}
+		uploads := api.Storage{What: "Uploaded Sigma rules and policies", Where: "file", Detail: file(cfg.Sigma.CustomDir, cfg.CustomPolicies())}
+		if uploads.Detail == "" {
+			uploads = api.Storage{What: uploads.What, Where: "none", Note: "set sigma.custom_dir to upload rules"}
+		}
+		if redis {
+			uploads.Where += "+redis"
+			uploads.Detail = file(uploads.Detail, key("sigma:custom", "policy:custom"))
+		}
+		out = append(out, uploads)
+		keys := api.Storage{What: "Keys (challenge, dashboard sign-in)", Where: "file",
+			Detail: file(cfg.Challenge.KeyFile, map[bool]string{true: filepath.Join(dataDir, "dashboard.key")}[dataDir != ""])}
+		if keys.Detail == "" {
+			keys = api.Storage{What: keys.What, Where: "memory", Note: "new on every start: clearances and sign-ins end"}
+		}
+		if redis {
+			keys = api.Storage{What: keys.What, Where: "redis", Detail: key("challenge-key", "dashboard-key"), Note: "and written to the files, if set"}
+		}
+		out = append(out, keys)
+		if d := cfg.LogSpoolDir(); d != "" && len(cfg.Logging.Outputs) > 0 {
+			out = append(out, api.Storage{What: "Log records not yet delivered", Where: "file", Detail: d})
+		}
+		return out
+	}
+}

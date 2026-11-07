@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Where the data is kept: *Settings → Status*, `tempeh ctl status` and
+  `storage` in `/v1/status` list each kind of state (bans and rule
+  modes, hosts and routes, tokens, counters, correlation counts, the event
+  log, past days, learned API endpoints, uploads, keys) with whether it
+  lives in files (and which), in Redis (and which keys) or only in
+  memory, and a note where that loses it on a restart.
 - Sigma correlation rules, inline: `event_count`, `value_count`,
   `temporal` and `temporal_ordered` count what other rules matched, per
   `group-by` (a client, counted per /64 for IPv6; a host; any field) over

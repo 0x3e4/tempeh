@@ -2535,6 +2535,26 @@
         ((s.bot_lists.failed || []).length ? "; failed: " + clean(s.bot_lists.failed.join("; ")) : "")) : null,
       s.sigma_sync ? item("sigma rules", fmt(s.sigma_sync.rules) + (s.sigma_sync.checked ? ", checked " + relative(s.sigma_sync.checked) : "") + (s.sigma_sync.error ? ", " + clean(s.sigma_sync.error) : "")) : null);
     $("do-sync").hidden = !s.sigma_sync;
+    renderStorage(s.storage || []);
+  }
+
+  // Where this worker keeps each kind of state: files, Redis, memory.
+  const WHERE = { file: "files", redis: "Redis", memory: "memory only", "memory+redis": "memory, shared through Redis",
+    "file+redis": "files and Redis", "none+redis": "Redis", none: "nowhere" };
+  function renderStorage(list) {
+    $("storage-head").hidden = !list.length;
+    if (!list.length) {
+      $("storage").replaceChildren();
+      return;
+    }
+    full($("storage"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "what"), el("th", { scope: "col" }, "where"), el("th", { scope: "col", class: "opt" }, "path or key"))),
+      el("tbody", {}, list.map((x) => el("tr", { key: x.what },
+        el("td", {}, clean(x.what)),
+        el("td", { class: x.where === "memory" ? "flag-note" : "" }, WHERE[x.where] || clean(x.where),
+          x.note ? el("span", { class: "meta" }, " (" + clean(x.note) + ")") : null),
+        el("td", { class: "opt meta" }, el("span", { class: "clip", title: clean(x.detail || "") }, clean(x.detail || "")))))))));
   }
 
   const plural = (n, one, many) => fmt(n) + " " + (n === 1 ? one : many);

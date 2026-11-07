@@ -529,3 +529,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .api + .api { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
 .api h3 { margin-bottom: var(--space-2xs); font-size: var(--text-sm); }
 .api > p { margin: 0 0 var(--space-2xs); }
+
+/* status: where the data is kept, under the facts */
+.storage-head { margin: var(--space-md) 0 var(--space-2xs); font-size: var(--text-sm); }
+.storage-head[hidden] { display: none; }

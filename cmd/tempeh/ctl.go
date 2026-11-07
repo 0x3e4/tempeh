@@ -375,6 +375,19 @@ func (c *ctl) status() error {
 			fmt.Fprintf(w, "%s\t%d\n", k, st.Rules[k])
 		}
 		w.Flush()
+		if len(st.Storage) > 0 {
+			fmt.Println()
+			w = table()
+			fmt.Fprintln(w, "DATA\tKEPT IN\tPATH OR KEY")
+			for _, s := range st.Storage {
+				where := s.Where
+				if s.Note != "" {
+					where += " (" + s.Note + ")"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\n", s.What, where, s.Detail)
+			}
+			w.Flush()
+		}
 	})
 }
 

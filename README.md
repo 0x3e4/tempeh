@@ -3160,7 +3160,7 @@ logins and routes), *bots* (what happens to each category, the bots that
 came and the bot score; see [Bot management](#bot-management)), *rules* (the rules and the rule tester), *bans*,
 *apis* (with `openapi.apis`: each API's document and the endpoints learned
 from its traffic; see [APIs (OpenAPI)](#apis-openapi)) and
-*settings* (hosts, upstreams, the pages editor and the status). The shield at
+*settings* (hosts, upstreams, tokens, shared links, the pages editor, the status and where the data is kept: files, Redis or memory). The shield at
 the top shows whether tempeh enforces (gold rim), has stopped (red) or
 challenges everyone (filled), and opens the bypass menu. What it shows:
 
@@ -3638,7 +3638,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 |---|---|---|
 | `GET /healthz` | none | health |
 | `GET /metrics` | none, or viewer with `admin.metrics_auth` | Prometheus |
-| `GET /v1/status` | viewer | counters, loaded rules |
+| `GET /v1/status` | viewer | counters, loaded rules, and where the data is kept (`storage`: files, Redis or memory, with the paths and keys) |
 | `GET /v1/stats?window=&step=&top=&host=` | viewer | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
 | `GET /v1/rules?source=` | viewer | rules with hit counters |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted) |
@@ -3720,27 +3720,28 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 
 | Section | What it controls |
 | --- | --- |
-| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, the PROXY protocol, certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go, and `upstream_sni_from_host` for a proxy that keeps its own certificates |
+| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go, and `upstream_sni_from_host` for a proxy that keeps its own certificates |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
-| **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, clearance lifetime and key, tarpit delay and capacity |
+| **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
 | **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
-| **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, and the visitor cookie that shows who comes back |
+| **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, counting IPv6 clients per network (the /48), and the visitor cookie that shows who comes back |
 | **`mcp`** | MCP endpoints: auth, origins, clients, methods, tools, message size and rate |
+| **`openapi`** | the APIs checked against their OpenAPI documents (found on the upstream, a URL or a file) and whose endpoints are learned |
 | **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
 | **`notify`** | apprise-api URL or key, events, batching, attack threshold |
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |
-| **`dashboard`** | listener for the built-in read-only web dashboard (off by default) |
+| **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy or OpenID Connect, roles by group, and its actions |
 | **`fail_open`** | let requests through on internal errors (default `true`) |
 
 Environment variables override the file where secrets or per-deployment values belong:
@@ -3848,24 +3849,40 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | Package | Role |
 |---|---|
 | `cmd/tempeh` | CLI entry point |
-| `internal/edge` | listeners, TLS + ClientHello capture, proxying, tarpit |
+| `internal/edge` | listeners (HTTP/1.1, HTTP/2, HTTP/3), TLS + ClientHello capture, proxying, tarpit, challenges |
 | `internal/certs` | certificates by SNI, reloaded when the files change |
-| `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark) |
+| `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark, also over QUIC), HTTP/2 frames, HTTP/1.1 header order, TCP SYN |
 | `internal/classify` | User-Agent categories, UA/TLS consistency, header hash |
 | `internal/engine` | request model, scoring, decision traces |
 | `internal/body` | request body inspection while streaming (form, multipart, JSON, XML) |
 | `internal/policy` | CEL policies |
-| `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping) |
-| `internal/state` | per-client counters (bounded), bans |
+| `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping), the Aho–Corasick prefilter, correlation rules |
+| `internal/state` | per-client counters (bounded), bans, hosts, routes, tokens and the other settings made at runtime |
 | `internal/events` | ring buffer and JSONL event log; reading the other workers' logs |
 | `internal/flock` | file locks between workers that share `/data` |
 | `internal/cluster` | state shared with workers on other hosts: counters, sets, secrets, the decision stream |
 | `internal/redis` | a small Redis/Valkey client (RESP2, TLS, ACL users, pipelining) |
 | `internal/stats` | per-minute aggregates and top-N tables for reporting |
-| `internal/verify` | reverse-DNS verification of crawler claims |
+| `internal/verify` | verification of crawler claims: address lists, reverse DNS, Web Bot Auth |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |
 | `internal/notify` | alerts through Apprise (batching, attack detection) |
-| `internal/api` | admin API |
+| `internal/api` | admin API and the dashboard |
+| `internal/config` | tempeh.yaml: defaults, environment, checks |
+| `internal/cost` | what a route costs the upstream: fixed and learned |
+| `internal/explain` | the decision trace as text (`ctl why`, the dashboard) |
+| `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...) |
+| `internal/geo` | countries and networks from MaxMind-format databases |
+| `internal/login` | login endpoints: attempts and failures per client, account and swarm |
+| `internal/logship` | log shipping to syslog, GELF, Loki and JSON lines, with a spool |
+| `internal/mcp` | MCP endpoints: matching, JSON-RPC parsing, their own checks |
+| `internal/oidc` | OpenID Connect sign-in for the dashboard (code flow with PKCE, ID token checks) |
+| `internal/openapi` | OpenAPI documents: loading, checking requests, learning endpoints, drafts |
+| `internal/page` | the challenge, blocked and error pages, their themes and languages |
+| `internal/privacypass` | Privacy Pass tokens (RFC 9576 to 9578): challenges, verification, issuer keys |
+| `internal/robots` | each host's robots.txt, for the crawlers that claim to honour it |
+| `internal/share` | shared links to decisions |
+| `internal/swarm` | swarms of clients that look alike, and IPv6 networks |
+| `internal/bench` | the evaluation benchmark (`make bench`) |
 
 </details>
 
@@ -3971,8 +3988,10 @@ rules, evaluation takes about 100 µs per request on one core
 | --- | --- |
 | Language | Go 1.27, standard library HTTP server and `httputil.ReverseProxy`; HTTP/3 and QUIC from [quic-go](https://github.com/quic-go/quic-go) |
 | Policies | [cel-go](https://github.com/google/cel-go) with the strings, network, sets and lists extensions |
-| Detections | [Sigma](https://sigmahq.io) compiled by tempeh's own engine; [SigmaHQ](https://github.com/SigmaHQ/sigma) web rules |
-| Fingerprinting | [JA4](https://github.com/FoxIO-LLC/ja4) from the raw ClientHello; HTTP/2 frames in Akamai's fingerprint format, header blocks read with [x/net/http2/hpack](https://pkg.go.dev/golang.org/x/net/http2/hpack); forward-confirmed reverse DNS |
+| Detections | [Sigma](https://sigmahq.io) compiled by tempeh's own engine, with an Aho–Corasick prefilter and correlation rules; [SigmaHQ](https://github.com/SigmaHQ/sigma) web rules |
+| Fingerprinting | [JA4](https://github.com/FoxIO-LLC/ja4) from the raw ClientHello (and for QUIC from crypto/tls's ClientHelloInfo); the HTTP/1.1 header order; HTTP/2 frames in Akamai's fingerprint format, header blocks read with [x/net/http2/hpack](https://pkg.go.dev/golang.org/x/net/http2/hpack); forward-confirmed reverse DNS |
+| Sign-in and tokens | OpenID Connect (code flow with PKCE) and Privacy Pass (RFC 9576 to 9578), both verified with the standard library only |
+| APIs | OpenAPI 3.0 and 3.1 documents, checked with tempeh's own JSON Schema validator (standard library only) |
 | Kernel | nftables (`nft -f`, interval sets with timeouts, prerouting at priority raw) |
 | Alerts | [apprise-api](https://github.com/caronc/apprise-api) |
 | Log shipping | syslog (RFC 5424, RFC 3164, RFC 5425 TLS, RFC 6587 framing), GELF 1.1, Loki push API, JSON lines |

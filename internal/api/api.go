@@ -73,6 +73,8 @@ type API struct {
 		Status() []logship.OutputStatus
 		Test(node string, wait time.Duration) []logship.OutputStatus
 	}
+	// Storage says where each kind of state lives (optional).
+	Storage func() []Storage
 	// SigmaSync keeps the SigmaHQ rules current (optional).
 	SigmaSync SigmaSyncer
 	// SigmaStore passes uploaded Sigma rules on to workers on other hosts
@@ -253,6 +255,17 @@ type Status struct {
 	Hosts []string `json:"hosts,omitempty"`
 	// LogOutputs are logging.outputs and how each is doing.
 	LogOutputs []logship.OutputStatus `json:"log_outputs,omitempty"`
+	// Storage is where this worker keeps each kind of state.
+	Storage []Storage `json:"storage,omitempty"`
+}
+
+// Storage is where one kind of state lives: file, redis, memory (or a
+// mix, memory+redis), with the paths or keys and a note.
+type Storage struct {
+	What   string `json:"what"`
+	Where  string `json:"where"`
+	Detail string `json:"detail,omitempty"`
+	Note   string `json:"note,omitempty"`
 }
 
 func (a *API) counters() map[string]uint64 {
@@ -308,6 +321,9 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	}
 	if a.LogShipper != nil {
 		st.LogOutputs = a.LogShipper.Status()
+	}
+	if a.Storage != nil {
+		st.Storage = a.Storage()
 	}
 	writeJSON(w, http.StatusOK, st)
 }
