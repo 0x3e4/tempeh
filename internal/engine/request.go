@@ -65,8 +65,9 @@ func (r Request) Snapshot() Request {
 }
 
 type memo struct {
-	act  map[string]any
-	vals map[string]Values
+	act   map[string]any
+	vals  map[string]Values
+	other map[string]any
 }
 
 // Values are the candidate strings of a field and their lowercase forms.
@@ -730,4 +731,22 @@ func NormalizeHost(h string) string {
 		}
 	}
 	return h
+}
+
+// MemoAny is Memo for any value: f(r) for key, computed once per request.
+// The same caveat holds: f must not depend on Status, or key must say
+// which phase it is for.
+func (r *Request) MemoAny(key string, f func(*Request) any) any {
+	if r.memo == nil {
+		r.memo = &memo{}
+	}
+	if v, ok := r.memo.other[key]; ok {
+		return v
+	}
+	if r.memo.other == nil {
+		r.memo.other = make(map[string]any, 2)
+	}
+	v := f(r)
+	r.memo.other[key] = v
+	return v
 }

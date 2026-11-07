@@ -70,11 +70,18 @@ type doc struct {
 type rule struct {
 	meta engine.Meta
 	cond node
+	// pre skips the rule when none of its atoms is in the request (Link);
+	// nil: always evaluated.
+	pre   *Prefilter
+	atoms []int
 }
 
 func (r *rule) Meta() *engine.Meta { return &r.meta }
 
 func (r *rule) Eval(req *engine.Request, phase engine.Phase) (engine.Tri, error) {
+	if r.pre != nil && !r.pre.may(req, phase, r.atoms) {
+		return engine.False, nil // it needs a literal the request does not have
+	}
 	return r.cond.eval(req, phase), nil
 }
 

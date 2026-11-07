@@ -19,6 +19,7 @@ type valueMatcher interface {
 
 // fieldCond is one "field|modifiers: value(s)" entry of a selection.
 type fieldCond struct {
+	field    string // what get reads (the field's target), for the prefilter
 	get      getter
 	presence getter // for null and |exists
 	matchers []valueMatcher
@@ -169,7 +170,7 @@ func compileField(key string, value any, fieldMap map[string]string) (*fieldCond
 	if err != nil {
 		return nil, err
 	}
-	c := &fieldCond{get: get, presence: presence}
+	c := &fieldCond{field: fieldKey(parts[0], fieldMap), get: get, presence: presence}
 
 	var kind, encoding string
 	var cased bool

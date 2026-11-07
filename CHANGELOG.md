@@ -231,6 +231,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sigma rules a request cannot match are no longer evaluated: tempeh works
+  out the literals each rule requires (strings, wildcard parts, a literal
+  every match of a regex has) and finds those of all rules in one
+  Aho–Corasick pass per field and request. What matches is unchanged; a
+  test and a fuzz target compare every rule with and without it. With
+  the SigmaHQ rules, evaluation takes about 30% less time.
 - Every admin API call takes a role, as on the dashboard: the read token
   is a viewer, the admin token an admin. A valid token whose role does not
   suffice (the read token on a change) now gets 403 instead of 401.

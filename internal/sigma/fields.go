@@ -198,3 +198,16 @@ func basicUser(auth string) string {
 	user, _, _ := strings.Cut(string(raw), ":")
 	return user
 }
+
+// fieldKey names what a field reads: fields that read the same (aliases,
+// the same header) share a key.
+func fieldKey(field string, fieldMap map[string]string) string {
+	if field == "" {
+		return keywordField
+	}
+	target := fieldMap[strings.ToLower(field)]
+	if h, ok := strings.CutPrefix(target, "header:"); ok {
+		return "header:" + strings.ToLower(h)
+	}
+	return target
+}

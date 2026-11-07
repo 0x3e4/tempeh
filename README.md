@@ -136,7 +136,7 @@ does their story add up?"** Its design follows from that:
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
-| **Later: scale** | A multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
+| **Later: scale** | An XDP backend for very large floods. |
 
 ---
 
@@ -158,7 +158,7 @@ does their story add up?"** Its design follows from that:
 | **Sharing a decision** | A link that shows one decision to someone without the dashboard, such as the visitor it refused: what happened and why, the address masked, or with the technical details for a developer. It opens once, or as often as chosen, until it expires, and a chat app's link preview does not use it up. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 43 default policies included. |
-| **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
+| **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. One Aho–Corasick pass per request skips the rules it cannot match. Upload your own through the API, test them against recent traffic, and reload without a restart. |
 | **Request bodies** | Form, multipart, JSON and XML bodies are checked while they stream, also chunked and gzip-compressed: field count, nesting, multipart part headers, denied names (`__proto__`, PHP's upload progress), XML DTDs. A violation cuts the body off before the upstream has the rest. |
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
@@ -1341,6 +1341,18 @@ on logs, so tempeh adapts it:
 - **Encoding.** Every field is matched in its raw form and its
   percent-decoded forms, decoded once and twice, so `%252e%252e%252f` is
   caught by rules written for `../`.
+- **Only what can match is evaluated.** For each rule tempeh works out
+  which literals a request must contain for it to match at all: the
+  strings of `contains`, `startswith`, `endswith` and equal values, the
+  longest part of a wildcard, a literal every match of a regex has. One
+  Aho–Corasick pass per field and request finds those of every rule at
+  once, and a rule none of whose literals is there is false without being
+  evaluated. Nothing changes in what matches. Nothing is taken from under
+  a `not`, a field not known yet (the status before the response) has
+  every literal, and a rule without such a literal is always evaluated.
+  A test and a fuzz target compare every rule with and without it. With
+  the SigmaHQ rules, 144 of 149 rules have such literals, and an everyday
+  request evaluates a handful of them.
 
 **Field mapping** (`sigma.field_map` adds more, e.g. `"header:x-api-client"`):
 
@@ -3851,8 +3863,9 @@ Material for MkDocs reaches its end of life in May
 `mkdocs.yml`.
 
 **Performance.** With the default policies plus all 88 SigmaHQ webserver
-rules, evaluation takes about 100 µs per request on one core. The next step
-is a multi-pattern prefilter (Aho–Corasick) shared by all Sigma rules.
+rules, evaluation takes about 100 µs per request on one core
+(`make bench`). The Aho–Corasick prefilter of the Sigma rules took about
+30% off it; most of what is left is the CEL policies.
 
 ---
 
