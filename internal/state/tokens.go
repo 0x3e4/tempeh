@@ -100,3 +100,6 @@ func (t *Tokens) Refresh() error { return t.r.Refresh() }
 
 // Share moves the tokens to st, for workers on different hosts.
 func (t *Tokens) Share(st Store) error { return t.r.Share(st) }
+
+// Pend refuses changes until Share; see Records.Pend.
+func (t *Tokens) Pend() { t.r.Pend() }

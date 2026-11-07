@@ -109,7 +109,7 @@ func (a *API) addShare(w http.ResponseWriter, r *http.Request, o shareOptions, h
 	note(r, "event", e.Event, "decisions", e.Count, "scope", e.Scope, "share", hash[:state.ShareIDLen],
 		"detail", o.detail, "views", o.views, "ttl", o.ttl.String())
 	if err := a.Edge.Shares.Add(hash, e); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, ShareLink{
@@ -319,7 +319,7 @@ func (a *API) removeShare(w http.ResponseWriter, r *http.Request) {
 	found, err := a.Edge.Shares.Remove(id)
 	switch {
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 	case !found:
 		writeErr(w, http.StatusNotFound, "no shared link "+id)
 	default:

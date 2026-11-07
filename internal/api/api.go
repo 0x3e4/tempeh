@@ -227,6 +227,18 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
+// failed answers a change that could not be made: 503 while a cluster is
+// configured and Redis has not answered yet (the change would be lost when
+// it does), 500 otherwise.
+func failed(w http.ResponseWriter, err error) {
+	if errors.Is(err, state.ErrNotShared) {
+		w.Header().Set("Retry-After", "5")
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	writeErr(w, http.StatusInternalServerError, err.Error())
+}
+
 // Status is the response of GET /v1/status.
 type Status struct {
 	Version   string            `json:"version"`
@@ -448,7 +460,7 @@ func (a *API) removeBan(w http.ResponseWriter, r *http.Request) {
 	ok, err := a.Edge.Bans.Remove(r.PathValue("id"))
 	switch {
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 	case !ok:
 		writeErr(w, http.StatusNotFound, "no such ban")
 	default:

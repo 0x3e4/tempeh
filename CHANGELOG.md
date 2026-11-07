@@ -416,6 +416,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/mcp/` hands it to the MCP server. Such a path is now the endpoint, and
   an OAuth path takes POST only as written; other spellings of it are
   read with GET only.
+- With `cluster.redis`, a revoked API token (or a withdrawn share link,
+  an ended bypass, a removed host, route or bot rule) could become valid
+  again. A worker that started before Redis answered took the removal
+  into its file only, and dropped it when Redis did; and since workers on
+  Redis never wrote their files, a worker restarting after Redis lost its
+  data filled it again from an old file. Such a worker now refuses those
+  changes (503, *not shared yet*) until Redis answers; workers keep their
+  files as Redis has them; and when Redis comes back without its data,
+  the running workers give it these tables again, as they have them.
+  *Settings → Status* says that changes wait for Redis.
 
 ## [0.8.0] - 2026-11-02
 

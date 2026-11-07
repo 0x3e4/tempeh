@@ -147,6 +147,17 @@ func cmdRun(args []string) error {
 	stateShared := true
 	var sharedNow atomic.Bool // stateShared, for Settings > Status
 	if cl != nil {
+		// Until a table is shared, changes to it are refused (503): made to
+		// this worker's file alone, a removed token, share, bypass, host or
+		// route would come back when Redis answers.
+		bypass.Pend()
+		hosts.Pend()
+		routes.Pend()
+		botRules.Pend()
+		tokens.Pend()
+		if shares != nil {
+			shares.Pend()
+		}
 		pending := []func() error{
 			func() error { return modes.Share(cl.Set("rule_modes")) },
 			func() error { return bans.Share(cl.Set("bans")) },

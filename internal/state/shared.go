@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -16,6 +17,11 @@ import (
 // Store is a set of fields every worker shares (cluster.Set): bans and
 // rule modes live there instead of in files when the workers run on
 // different hosts.
+// ErrNotShared refuses a change while a cluster is configured and its store
+// has not answered yet: made to this worker's file alone, it would be lost
+// when the store is attached.
+var ErrNotShared = errors.New("not shared yet: Redis has not answered, try again once it does")
+
 type Store interface {
 	// Load returns every field and the version they are at.
 	Load() (map[string]string, int64, error)

@@ -17,17 +17,18 @@ import (
 // read on every request and takes no lock. Like the bypasses, records
 // survive a restart.
 type Records[T any] struct {
-	mu    sync.Mutex
-	m     map[string]T
-	snap  atomic.Pointer[map[string]T]
-	gen   atomic.Uint64 // one more with every change
-	file  string
-	seen  os.FileInfo
-	store Store
-	ver   int64
-	max   int
-	valid func(key string, v T) bool  // what a file or the store may hold
-	hook  func(snapshot map[string]T) // after every change, with the lock held
+	mu      sync.Mutex
+	m       map[string]T
+	snap    atomic.Pointer[map[string]T]
+	gen     atomic.Uint64 // one more with every change
+	file    string
+	seen    os.FileInfo
+	store   Store
+	pending bool // a store is configured and not attached yet
+	ver     int64
+	max     int
+	valid   func(key string, v T) bool  // what a file or the store may hold
+	hook    func(snapshot map[string]T) // after every change, with the lock held
 }
 
 func newRecords[T any](file string, max int, valid func(string, T) bool, hook func(map[string]T)) (*Records[T], error) {
@@ -133,11 +134,24 @@ func (r *Records[T]) Delete(key string) (bool, error) {
 	}, nil)
 }
 
+// Pend marks the table as waiting for its store (cluster.redis is set and
+// Redis has not answered yet). Until Share, changes are refused: made to the
+// file alone, a removal would be undone when the store is attached, and
+// the other workers would not see it meanwhile.
+func (r *Records[T]) Pend() {
+	r.mu.Lock()
+	r.pending = r.store == nil
+	r.mu.Unlock()
+}
+
 // change applies edit to the file, under its lock and with the other
 // workers' changes; with a store, it puts and deletes the fields edit names.
 func (r *Records[T]) change(edit func(map[string]T) (put, del []string, err error), values map[string]T) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.pending {
+		return ErrNotShared
+	}
 	if r.store != nil {
 		put, del, err := edit(maps.Clone(r.m))
 		if err != nil {
@@ -244,7 +258,7 @@ func (r *Records[T]) Share(st Store) error {
 			return err
 		}
 	}
-	r.store = st
+	r.store, r.pending = st, false
 	return r.reloadShared(true)
 }
 
@@ -259,6 +273,25 @@ func (r *Records[T]) reloadShared(always bool) error {
 	if err != nil {
 		return err
 	}
+	if ver == 0 && r.ver != 0 && len(r.m) > 0 {
+		// The store lost its data (Redis restarted without it): give it
+		// ours, which has every removal, rather than empty the table or
+		// leave it to a worker that starts later with an older file.
+		var pairs []string
+		for k, v := range r.m {
+			data, err := json.Marshal(v)
+			if err != nil {
+				return err
+			}
+			pairs = append(pairs, k, string(data))
+		}
+		if err := r.store.Put(pairs...); err != nil {
+			return err
+		}
+		if fields, ver, err = r.store.Load(); err != nil {
+			return err
+		}
+	}
 	raw := map[string]T{}
 	for k, s := range fields {
 		var v T
@@ -267,6 +300,26 @@ func (r *Records[T]) reloadShared(always bool) error {
 		}
 	}
 	r.m, r.ver = r.keepValid(raw), ver
+	r.keepFile()
 	r.publish()
 	return nil
+}
+
+// keepFile writes the table as the store has it to the file, so that a
+// worker that seeds an empty store from its file later (Share) brings back
+// nothing that was removed meanwhile.
+func (r *Records[T]) keepFile() {
+	if r.file == "" {
+		return
+	}
+	unlock, err := flock.Lock(r.file + ".lock")
+	if err != nil {
+		return
+	}
+	defer unlock()
+	if data, err := json.MarshalIndent(r.m, "", "  "); err == nil && WriteFileAtomic(r.file, data, 0o640) == nil {
+		if info, err := os.Stat(r.file); err == nil {
+			r.seen = info
+		}
+	}
 }

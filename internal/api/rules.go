@@ -165,11 +165,11 @@ func (a *API) addSigma(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	if err := state.WriteFileAtomic(path, data, 0o640); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	if a.SigmaStore != nil {
@@ -179,7 +179,7 @@ func (a *API) addSigma(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := a.Modes.Set(id, engine.Mode(mode)); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	if _, err := a.Reload(); err != nil {
@@ -211,7 +211,7 @@ func (a *API) removeSigma(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	if a.SigmaStore != nil {

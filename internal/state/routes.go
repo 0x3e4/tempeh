@@ -79,3 +79,6 @@ func (rt *Routes) Refresh() error { return rt.r.Refresh() }
 
 // Share moves the routes to st, for workers on different hosts.
 func (rt *Routes) Share(st Store) error { return rt.r.Share(st) }
+
+// Pend refuses changes until Share; see Records.Pend.
+func (rt *Routes) Pend() { rt.r.Pend() }

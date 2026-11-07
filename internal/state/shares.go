@@ -194,3 +194,6 @@ func (s *Shares) Refresh() error { return s.r.Refresh() }
 
 // Share moves the links to st, for workers on different hosts.
 func (s *Shares) Share(st Store) error { return s.r.Share(st) }
+
+// Pend refuses changes until Share; see Records.Pend.
+func (s *Shares) Pend() { s.r.Pend() }

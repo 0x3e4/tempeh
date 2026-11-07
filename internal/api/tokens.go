@@ -147,7 +147,7 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	note(r, "id", id, "name", req.Name, "token_role", req.Role, "ttl", req.TTL)
 	if err := a.Tokens.Add(e); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, TokenCreated{TokenView: TokenView{ID: id, Name: e.Name, Role: e.Role, By: e.By, Added: e.Added, Expires: e.Expires}, Token: token})
@@ -163,7 +163,7 @@ func (a *API) removeToken(w http.ResponseWriter, r *http.Request) {
 	ok, err := a.Tokens.Remove(id)
 	switch {
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 	case !ok:
 		writeErr(w, http.StatusNotFound, "no such token")
 	default:

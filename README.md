@@ -1216,10 +1216,18 @@ so the others only read them when it changes.
 
 **When Redis is down,** every worker goes on with what it has. Requests
 are not slowed down, `tempeh_cluster_redis_up` drops to 0, and the log
-says so once. Bans and rule changes need Redis. When Redis comes back
-without its data (no persistence), the workers give it their bans, rule
-modes, blocklist and keys again. Persistence (RDB or AOF) is still worth
-turning on: the decision stream and the counters are not restored.
+says so once. Bans and rule changes need Redis. A worker that started
+before Redis answered serves from its files but refuses changes to tokens,
+shares, bypasses, hosts, routes and bot rules (503, *not shared yet*)
+until Redis does: made to its file alone, a removal would come back when
+it joins. When Redis comes back without its data (no persistence), the
+workers give it their bans, rule modes, blocklist, keys and those tables
+again, as they have them; each worker also keeps its files as Redis has
+them, so a worker that restarts later brings back nothing that was
+removed. A removal made in the few seconds before Redis lost its data can
+still come back from a worker that had not picked it up yet
+(`cluster.sync`). Persistence (RDB or AOF) is still worth turning on: the
+decision stream and the counters are not restored.
 
 **What stays per worker:** the concurrency cap per client
 (`limits.max_inflight_per_client`), the tarpit, the learned route costs,

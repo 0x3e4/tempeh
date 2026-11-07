@@ -42,8 +42,16 @@ type Bypasses struct {
 	file   string
 	seen   os.FileInfo
 	store  Store
+	wait   bool // a store is configured and not attached yet
 	ver    int64
 	now    func() time.Time
+}
+
+// Pend marks the bypasses as waiting for their store; see Records.Pend.
+func (b *Bypasses) Pend() {
+	b.mu.Lock()
+	b.wait = b.store == nil
+	b.mu.Unlock()
 }
 
 // NewBypasses loads the bypasses from file if it exists. An empty file name
@@ -146,6 +154,9 @@ func (b *Bypasses) Remove(host string) (bool, error) {
 func (b *Bypasses) change(host string, e *Bypass) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.wait {
+		return ErrNotShared
+	}
 	if b.store != nil {
 		var err error
 		if e == nil {
@@ -252,7 +263,7 @@ func (b *Bypasses) Share(st Store) error {
 			return err
 		}
 	}
-	b.store = st
+	b.store, b.wait = st, false
 	return b.reloadShared(true)
 }
 
@@ -267,6 +278,23 @@ func (b *Bypasses) reloadShared(always bool) error {
 	if err != nil {
 		return err
 	}
+	if ver == 0 && b.ver != 0 && len(b.m) > 0 {
+		// The store lost its data: give it ours, which has every removal.
+		var pairs []string
+		for host, e := range b.m {
+			data, err := json.Marshal(e)
+			if err != nil {
+				return err
+			}
+			pairs = append(pairs, host, string(data))
+		}
+		if err := b.store.Put(pairs...); err != nil {
+			return err
+		}
+		if fields, ver, err = b.store.Load(); err != nil {
+			return err
+		}
+	}
 	m := map[string]Bypass{}
 	for host, v := range fields {
 		var e Bypass
@@ -275,6 +303,25 @@ func (b *Bypasses) reloadShared(always bool) error {
 		}
 	}
 	b.m, b.ver = m, ver
+	b.keepFile()
 	b.publish()
 	return nil
+}
+
+// keepFile writes the bypasses as the store has them to the file; see
+// Records.keepFile.
+func (b *Bypasses) keepFile() {
+	if b.file == "" {
+		return
+	}
+	unlock, err := flock.Lock(b.file + ".lock")
+	if err != nil {
+		return
+	}
+	defer unlock()
+	if data, err := json.MarshalIndent(b.m, "", "  "); err == nil && WriteFileAtomic(b.file, data, 0o640) == nil {
+		if info, err := os.Stat(b.file); err == nil {
+			b.seen = info
+		}
+	}
 }

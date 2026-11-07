@@ -80,3 +80,6 @@ func (h *Hosts) Refresh() error { return h.r.Refresh() }
 
 // Share moves the names to st, for workers on different hosts.
 func (h *Hosts) Share(st Store) error { return h.r.Share(st) }
+
+// Pend refuses changes until Share; see Records.Pend.
+func (h *Hosts) Pend() { h.r.Pend() }

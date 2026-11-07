@@ -79,3 +79,6 @@ func (b *Bots) Refresh() error { return b.r.Refresh() }
 
 // Share moves the rules to st, for workers on different hosts.
 func (b *Bots) Share(st Store) error { return b.r.Share(st) }
+
+// Pend refuses changes until Share; see Records.Pend.
+func (b *Bots) Pend() { b.r.Pend() }

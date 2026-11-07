@@ -248,7 +248,7 @@ func (a *API) removeHost(w http.ResponseWriter, r *http.Request) {
 	found, err := a.Edge.Hosts.Remove(n)
 	switch {
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 	case !found:
 		writeErr(w, http.StatusNotFound, n+" was not added here")
 	default:
@@ -390,7 +390,7 @@ func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
 	found, err := a.Edge.Routes.Remove(host)
 	switch {
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 	case !found:
 		writeErr(w, http.StatusNotFound, "no route was added here for "+host)
 	default:
@@ -449,7 +449,7 @@ func (a *API) setBypass(w http.ResponseWriter, r *http.Request) {
 	e := state.Bypass{Host: host, Mode: req.Mode, Until: now.Add(ttl), Reason: req.Reason, By: by, Created: now}
 	note(r, "host", host, "mode", req.Mode, "ttl", req.TTL, "reason", req.Reason)
 	if err := a.Edge.Bypass.Set(e); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	if a.Edge.Notifier.Enabled(notify.Bypass) {
@@ -484,7 +484,7 @@ func (a *API) removeBypass(w http.ResponseWriter, r *http.Request) {
 	found, err := a.Edge.Bypass.Remove(host)
 	switch {
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 	case !found:
 		writeErr(w, http.StatusNotFound, "no bypass for "+bypassName(host))
 	default:
@@ -650,12 +650,12 @@ func (a *API) storePolicy(w http.ResponseWriter, r *http.Request, dir, src, mode
 		return
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	file := wrapRule(src)
 	if err := state.WriteFileAtomic(path, []byte(file), 0o640); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	if a.PolicyStore != nil {
@@ -665,7 +665,7 @@ func (a *API) storePolicy(w http.ResponseWriter, r *http.Request, dir, src, mode
 		}
 	}
 	if err := a.Modes.Set(id, engine.Mode(mode)); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	if _, err := a.Reload(); err != nil {
@@ -697,7 +697,7 @@ func (a *API) removePolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	if a.PolicyStore != nil {

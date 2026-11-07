@@ -56,7 +56,7 @@ func (a *API) setBotRule(w http.ResponseWriter, r *http.Request) {
 	}
 	note(r, "category", cat, "action", req.Action)
 	if err := a.Edge.Bots.Set(state.BotRule{Category: cat, Action: req.Action, By: a.actor(r), Added: time.Now()}); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	a.listBots(w, r)
@@ -69,7 +69,7 @@ func (a *API) removeBotRule(w http.ResponseWriter, r *http.Request) {
 	}
 	note(r, "category", cat)
 	if _, err := a.Edge.Bots.Remove(cat); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		failed(w, err)
 		return
 	}
 	a.listBots(w, r)
