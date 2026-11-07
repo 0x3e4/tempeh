@@ -58,13 +58,23 @@ func Write(w io.Writer, e *events.Event) {
 		}
 		fmt.Fprintln(w)
 	}
-	if c := &r.Client; len(c.BrowserGaps) > 0 || c.UAOSMismatch || c.EarlyRetries1m > 0 || c.Returning {
+	if h := &r.HTTP2; h.Present {
+		fmt.Fprintf(w, "  h2: %s", Clean(h.Fingerprint))
+		if len(h.HeaderOrder) > 0 {
+			fmt.Fprintf(w, " headers=%s", Clean(strings.Join(h.HeaderOrder, ",")))
+		}
+		fmt.Fprintln(w)
+	}
+	if c := &r.Client; len(c.BrowserGaps) > 0 || c.UAOSMismatch || c.UAH2Mismatch || c.EarlyRetries1m > 0 || c.Returning {
 		var notes []string
 		if len(c.BrowserGaps) > 0 {
 			notes = append(notes, "lacks what its browser sends: "+strings.Join(c.BrowserGaps, ", "))
 		}
 		if c.UAOSMismatch {
 			notes = append(notes, "user-agent names another OS than its TCP stack")
+		}
+		if c.UAH2Mismatch {
+			notes = append(notes, "user-agent names a browser whose HTTP/2 stack orders its pseudo-headers otherwise")
 		}
 		if c.EarlyRetries1m > 0 {
 			notes = append(notes, fmt.Sprintf("%d requests in the last minute before Retry-After had passed", c.EarlyRetries1m))

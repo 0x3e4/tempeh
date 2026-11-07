@@ -31,6 +31,7 @@ type Request struct {
 	Headers map[string]string `json:"headers"` // lowercase name -> values joined with ", "
 	TLS     TLSInfo           `json:"tls"`
 	TCP     TCPInfo           `json:"tcp,omitzero"`
+	HTTP2   HTTP2Info         `json:"h2,omitzero"`
 	Client  ClientInfo        `json:"client"`
 	Body    BodyInfo          `json:"body,omitzero"`
 	MCP     MCPInfo           `json:"mcp,omitzero"`
@@ -130,6 +131,23 @@ type TCPInfo struct {
 	Hops  int     `json:"hops,omitempty"` // from the likely initial TTL
 	MSS   int     `json:"mss,omitempty"`
 	RTTms float64 `json:"rtt_ms,omitempty"` // to the TCP peer, from the kernel
+}
+
+// HTTP2Info describes the client's HTTP/2 stack, when tempeh terminated
+// TLS and the connection speaks HTTP/2: what its first frames asked for.
+// It belongs to the connection; every request on it carries the same.
+type HTTP2Info struct {
+	Present bool `json:"present,omitempty"`
+	// Fingerprint in Akamai's format: settings | window update |
+	// priorities | pseudo-header order.
+	Fingerprint  string `json:"fingerprint,omitempty"`
+	Settings     string `json:"settings,omitempty"`      // "1:65536;2:0;4:6291456;6:262144"
+	WindowUpdate int64  `json:"window_update,omitempty"` // the first connection-level WINDOW_UPDATE
+	Priorities   int    `json:"priorities,omitempty"`    // PRIORITY frames before the first request
+	PseudoOrder  string `json:"pseudo_order,omitempty"`  // "m,a,s,p"
+	// HeaderOrder is the header names of the connection's first request,
+	// in the order sent.
+	HeaderOrder []string `json:"header_order,omitempty"`
 }
 
 // MCPInfo describes a request to a configured MCP endpoint (Streamable
@@ -262,6 +280,9 @@ type ClientInfo struct {
 	// UAOSMismatch: the User-Agent names an operating system whose TCP
 	// stack would send another SYN than tcp.os.
 	UAOSMismatch bool `json:"ua_os_mismatch,omitempty"`
+	// UAH2Mismatch: the User-Agent names a browser whose HTTP/2 stack
+	// sends its pseudo-headers in another order than h2.pseudo_order.
+	UAH2Mismatch bool `json:"ua_h2_mismatch,omitempty"`
 	// RTTGapms is tls.rtt_ms minus tcp.rtt_ms: near 0 when the client's own
 	// TCP stack answers, the leg behind a relay (a residential proxy) when
 	// TCP ends there. 0 when unknown.
@@ -507,6 +528,15 @@ func (r *Request) activation() map[string]any {
 			"mss":         r.TCP.MSS,
 			"rtt_ms":      r.TCP.RTTms,
 		},
+		"h2": map[string]any{
+			"present":       r.HTTP2.Present,
+			"fingerprint":   r.HTTP2.Fingerprint,
+			"settings":      r.HTTP2.Settings,
+			"window_update": r.HTTP2.WindowUpdate,
+			"priorities":    r.HTTP2.Priorities,
+			"pseudo_order":  r.HTTP2.PseudoOrder,
+			"header_order":  append([]string{}, r.HTTP2.HeaderOrder...),
+		},
 		"client": map[string]any{
 			"ip":                r.ClientIP,
 			"ua_family":         r.Client.UAFamily,
@@ -524,6 +554,7 @@ func (r *Request) activation() map[string]any {
 			"ua_tls_mismatch":   r.Client.UATLSMismatch,
 			"browser_gaps":      append([]string{}, r.Client.BrowserGaps...),
 			"ua_os_mismatch":    r.Client.UAOSMismatch,
+			"ua_h2_mismatch":    r.Client.UAH2Mismatch,
 			"rtt_gap_ms":        r.Client.RTTGapms,
 			"header_hash":       r.Client.HeaderHash,
 			"returning":         r.Client.Returning,

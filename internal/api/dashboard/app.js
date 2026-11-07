@@ -1042,6 +1042,9 @@
       facts.push(["tcp", clean(r.tcp.fingerprint + ", " + (r.tcp.os || "unknown stack") + ", ttl " + r.tcp.ttl + " (" + r.tcp.hops + " hops)" +
         (r.tcp.rtt_ms ? ", round trip " + r.tcp.rtt_ms + " ms" : "") + (c.rtt_gap_ms ? ", " + c.rtt_gap_ms + " ms more to the TLS end" : ""))]);
     }
+    if (r.h2 && r.h2.present) {
+      facts.push(["h2", clean(r.h2.fingerprint + (r.h2.header_order && r.h2.header_order.length ? ", headers " + r.h2.header_order.join(", ") : ""))]);
+    }
     if (r.body && r.body.type) {
       facts.push(["body", clean(bodySummary(r.body))]);
     }
@@ -1092,6 +1095,7 @@
       c.ua_tls_mismatch ? el("p", { class: "flag-note" }, "The user-agent claims a browser the TLS handshake does not match.") : null,
       c.browser_gaps && c.browser_gaps.length ? el("p", { class: "flag-note" }, "The user-agent claims a browser, but the request lacks what it always sends: " + clean(c.browser_gaps.join(", ")) + ".") : null,
       c.ua_os_mismatch ? el("p", { class: "flag-note" }, "The user-agent names another operating system than the TCP stack the connection came from.") : null,
+      c.ua_h2_mismatch ? el("p", { class: "flag-note" }, "The user-agent names a browser whose HTTP/2 stack sends its pseudo-headers in another order.") : null,
       c.early_retries_1m ? el("p", { class: "flag-note" }, c.early_retries_1m + " requests in the last minute came before Retry-After had passed.") : null,
       verdict, shadow,
       matchTable("Matched rules", d.matches),

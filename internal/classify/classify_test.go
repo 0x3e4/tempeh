@@ -205,3 +205,30 @@ func TestUAOSMismatch(t *testing.T) {
 		t.Errorf("rtt gap %v", r.Client.RTTGapms)
 	}
 }
+
+func TestUAH2Mismatch(t *testing.T) {
+	const (
+		chrome  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+		firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0"
+		safari  = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+		crios   = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/141.0.0.0 Mobile/15E148 Safari/604.1"
+	)
+	for _, c := range []struct {
+		ua, order string
+		want      bool
+	}{
+		{chrome, "m,a,s,p", false}, {chrome, "m,s,a,p", false}, {chrome, "m,p,a,s", true}, {chrome, "a,m,p,s", true},
+		{firefox, "m,p,a,s", false}, {firefox, "m,a,s,p", true},
+		{safari, "m,s,p,a", false}, {safari, "m,s,a,p", false}, {safari, "m,p,s,a", true},
+		{crios, "m,s,p,a", false}, {crios, "m,a,s,p", true}, // Chrome on iOS is WebKit
+		{chrome, "", false},               // no HTTP/2 seen
+		{"curl/8.10.1", "m,p,s,a", false}, // not a browser
+	} {
+		r := &engine.Request{Headers: map[string]string{"user-agent": c.ua},
+			HTTP2: engine.HTTP2Info{Present: c.order != "", PseudoOrder: c.order}}
+		Apply(r, nil)
+		if r.Client.UAH2Mismatch != c.want {
+			t.Errorf("%.40s with %q: mismatch %v", c.ua, c.order, r.Client.UAH2Mismatch)
+		}
+	}
+}

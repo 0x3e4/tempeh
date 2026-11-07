@@ -14,6 +14,7 @@ const (
 	scoreBrowser     = 10  // a browser, before the checks
 	scoreTLS         = 45  // the handshake is not the browser's
 	scoreOS          = 30  // the TCP stack is not the browser's OS
+	scoreH2          = 30  // the HTTP/2 stack is not the browser's
 	scoreGap         = 15  // each thing the browser always sends and the request lacks
 	scoreGapMax      = 35
 	scoreNoLanguage  = 15 // no Accept-Language, which every browser sends
@@ -52,6 +53,9 @@ func Score(r *engine.Request, cleared bool) int {
 	}
 	if c.UAOSMismatch {
 		s += scoreOS
+	}
+	if c.UAH2Mismatch {
+		s += scoreH2
 	}
 	s += min(len(c.BrowserGaps)*scoreGap, scoreGapMax)
 	if c.ClaimsBrowser && r.Header("accept-language") == "" {

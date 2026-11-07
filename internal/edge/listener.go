@@ -57,6 +57,7 @@ type captureConn struct {
 	net.Conn
 	mu  sync.Mutex
 	cap fingerprint.Capture
+	h2  fingerprint.H2Capture // fed by tlsConn, after TLS
 
 	tcp *net.TCPConn     // nil behind the PROXY protocol
 	syn *fingerprint.SYN // nil: unknown
@@ -100,6 +101,53 @@ func (c *captureConn) hello() *fingerprint.ClientHello {
 	return c.cap.Hello
 }
 
+// http2 returns what the first frames of the HTTP/2 connection said, or nil.
+func (c *captureConn) http2() *fingerprint.H2 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.h2.H2
+}
+
+// tlsListener terminates TLS on the connections it accepts and hands each
+// to net/http as a tlsConn, so tempeh sees what the client sends after
+// the handshake (the first HTTP/2 frames). net/http treats any connection
+// with ConnectionState as TLS: it runs the handshake (HandshakeContext,
+// under the server's timeouts), sets Request.TLS and serves HTTP/2 on it
+// when ALPN chose h2, all as for a *tls.Conn.
+type tlsListener struct {
+	net.Listener
+	config *tls.Config
+}
+
+func (l tlsListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	cc, _ := c.(*captureConn)
+	return &tlsConn{Conn: tls.Server(c, l.config), cc: cc}, nil
+}
+
+// tlsConn is a server-side TLS connection whose plaintext reads go to the
+// connection's H2 capture until it has the first request; an HTTP/1.1
+// connection ends the capture with its first bytes.
+type tlsConn struct {
+	*tls.Conn
+	cc *captureConn // nil without the capturing listener
+}
+
+func (c *tlsConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 && c.cc != nil {
+		c.cc.mu.Lock()
+		if !c.cc.h2.Done() {
+			c.cc.h2.Feed(p[:n])
+		}
+		c.cc.mu.Unlock()
+	}
+	return n, err
+}
+
 // rtts returns the kernel's round-trip time to the TCP peer, read once at
 // the first request, and the TLS round trip; 0 when unknown.
 func (c *captureConn) rtts() (tcp, tls time.Duration) {
@@ -114,9 +162,13 @@ func (c *captureConn) rtts() (tcp, tls time.Duration) {
 type connKey struct{}
 
 // connContext stores the capturing connection in each request's context.
-// For TLS listeners net/http hands us the *tls.Conn; NetConn unwraps it.
+// For TLS listeners net/http hands us the tlsConn (or, from ServeTLS, the
+// *tls.Conn); NetConn unwraps either.
 func connContext(ctx context.Context, c net.Conn) context.Context {
-	if tc, ok := c.(*tls.Conn); ok {
+	switch tc := c.(type) {
+	case *tlsConn:
+		c = tc.NetConn()
+	case *tls.Conn:
 		c = tc.NetConn()
 	}
 	if cc, ok := c.(*captureConn); ok {

@@ -3,8 +3,8 @@
 # it and takes the client address from X-Forwarded-For.
 #
 # The price: tempeh no longer sees the TLS handshake or the client's TCP
-# connection, so JA4, the TCP fingerprint, ua_tls_mismatch and the round trip
-# signals are gone. Use deploy/lb/haproxy.cfg and certificates at tempeh to
+# connection, so JA4, the HTTP/2 and TCP fingerprints, ua_tls_mismatch and the
+# round trip signals are gone. Use deploy/lb/haproxy.cfg and certificates at tempeh to
 # keep them. setup.sh writes this file with your site names.
 #
 # Replace the names with yours; they must point to this host for Caddy to

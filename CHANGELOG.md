@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The HTTP/2 fingerprint: when tempeh terminates TLS, it reads the first
+  frames of each HTTP/2 connection (settings, window update, priorities)
+  and the pseudo-headers and headers of its first request, in order.
+  `h2.fingerprint` (in Akamai's format), `h2.settings`,
+  `h2.window_update`, `h2.priorities`, `h2.pseudo_order` and
+  `h2.header_order` for rules; in the trace, `tempeh ctl why` and the
+  event log. `client.ua_h2_mismatch` says a browser User-Agent names an
+  engine whose pseudo-header order the connection does not have; the
+  default rule `ua-h2-mismatch` scores 20, in shadow mode, and the bot
+  score gains 30.
 - Fuzz targets for everything tempeh parses from clients: the ClientHello
   and its reassembly, the saved SYN, PROXY protocol headers, request bodies
   (also gzip-compressed), MCP messages, the structured fields of message
@@ -136,6 +146,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The HTTPS listener terminates TLS in tempeh's own listener and hands the
+  connections to net/http, which serves HTTP/1.1 and HTTP/2 on them as
+  before (handshake timeouts, `Request.TLS`, the reply to plain HTTP on
+  the HTTPS port). New dependency: `golang.org/x/net` (only its HPACK
+  decoder); `golang.org/x/sys`, `x/sync` and `x/text` move to the versions
+  it needs.
 - A bot's claim is *verified*, *not verified* (the operator documents a
   check and it failed) or *unverifiable* (tempeh has no check for it), where
   the lists said *unverified* for both of the last two.

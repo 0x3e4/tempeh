@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"crypto/tls"
 	"io"
 	"log/slog"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
@@ -276,13 +279,20 @@ func TestTLSFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts.Listener = captureListener{ln}
+	// The listener and TLS setup of Run: tempeh's tlsConns, HTTP/2 by ALPN.
+	cert, err := SelfSigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.Certs = certs.Static(cert, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts.Listener = h.srv.tlsListener(ts.Config, captureListener{ln})
 	ts.Config.ConnContext = connContext
-	ts.EnableHTTP2 = true
-	ts.StartTLS()
+	ts.Start()
 	defer ts.Close()
+	client := &http.Client{Transport: &http.Transport{ForceAttemptHTTP2: true,
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 
-	req, _ := http.NewRequest("GET", ts.URL+"/", nil)
+	req, _ := http.NewRequest("GET", "https://"+ln.Addr().String()+"/", nil)
 	req.Header.Set("User-Agent", browserUA)
 	req.Header.Set("Accept-Language", "en")
 	// The headers Chrome sends, so only the handshake gives it away.
@@ -290,7 +300,7 @@ func TestTLSFingerprint(t *testing.T) {
 	req.Header.Set("Sec-Fetch-Mode", "navigate")
 	req.Header.Set("Sec-Ch-Ua", `"Chromium";v="141"`)
 	req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
-	resp, ev := h.do(ts.Client(), req)
+	resp, ev := h.do(client, req)
 	tl := ev.Request.TLS
 	if !tl.Present || tl.Source != "edge" || !strings.HasPrefix(tl.JA4, "t13i") || tl.ALPN != "h2" || tl.GREASE {
 		t.Fatalf("tls info: %+v", tl)
@@ -301,6 +311,14 @@ func TestTLSFingerprint(t *testing.T) {
 	if !ev.Request.Client.UATLSMismatch {
 		t.Error("expected ua_tls_mismatch")
 	}
+	// Go's HTTP/2 client: its own settings and pseudo-header order, which
+	// no Chromium sends.
+	h2 := ev.Request.HTTP2
+	if !h2.Present || h2.PseudoOrder == "" || h2.Settings == "" || !strings.HasSuffix(h2.Fingerprint, "|"+h2.PseudoOrder) ||
+		!slices.Contains(h2.HeaderOrder, "user-agent") || !ev.Request.Client.UAH2Mismatch {
+		t.Fatalf("h2 info: %+v, ua_h2_mismatch %v", h2, ev.Request.Client.UAH2Mismatch)
+	}
+	t.Logf("Go client h2: %s %v", h2.Fingerprint, h2.HeaderOrder)
 	if resp.StatusCode != 200 {
 		t.Errorf("status %d", resp.StatusCode)
 	}

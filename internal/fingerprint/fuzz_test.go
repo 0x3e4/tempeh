@@ -2,6 +2,7 @@ package fingerprint
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -52,6 +53,40 @@ func FuzzCapture(f *testing.F) {
 		}
 		if parts.Hello != nil {
 			b = JA4(parts.Hello)
+		}
+		if a != b {
+			t.Fatalf("in one read %q, in reads of %d bytes %q", a, n, b)
+		}
+	})
+}
+
+// FuzzH2Capture: the first frames of an HTTP/2 connection give the same
+// fingerprint however the reads split them, and the capture holds no more
+// than maxCapture.
+func FuzzH2Capture(f *testing.F) {
+	f.Add(chromeH2(), uint16(1))
+	f.Add(chromeH2()[:40], uint16(5))
+	f.Add([]byte("GET / HTTP/1.1\r\n\r\n"), uint16(3))
+	f.Fuzz(func(t *testing.T, stream []byte, step uint16) {
+		if len(stream) > maxCapture {
+			return
+		}
+		var whole H2Capture
+		whole.Feed(stream)
+		var parts H2Capture
+		n := int(step%512) + 1
+		for i := 0; i < len(stream) && !parts.Done(); i += n {
+			parts.Feed(stream[i:min(i+n, len(stream))])
+			if len(parts.buf)+len(parts.block) > maxCapture {
+				t.Fatalf("holds %d bytes", len(parts.buf)+len(parts.block))
+			}
+		}
+		a, b := "", ""
+		if whole.H2 != nil {
+			a = whole.H2.Fingerprint() + " " + strings.Join(whole.H2.Headers, ",")
+		}
+		if parts.H2 != nil {
+			b = parts.H2.Fingerprint() + " " + strings.Join(parts.H2.Headers, ",")
 		}
 		if a != b {
 			t.Fatalf("in one read %q, in reads of %d bytes %q", a, n, b)

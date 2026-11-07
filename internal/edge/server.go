@@ -1071,6 +1071,11 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 			req.TCP = engine.TCPInfo{Present: true, Fingerprint: syn.Fingerprint(), OS: syn.OS(), TTL: syn.TTL,
 				Hops: syn.InitialTTL - syn.TTL, MSS: max(syn.MSS, 0)}
 		}
+		if h := cc.http2(); h != nil && r.ProtoMajor == 2 {
+			req.HTTP2 = engine.HTTP2Info{Present: true, Fingerprint: h.Fingerprint(), WindowUpdate: int64(h.WindowUpdate),
+				Priorities: len(h.Priorities), PseudoOrder: h.PseudoOrder, HeaderOrder: h.Headers}
+			req.HTTP2.Settings, _, _ = strings.Cut(req.HTTP2.Fingerprint, "|")
+		}
 		tcpRTT, tlsRTT := cc.rtts()
 		req.TCP.RTTms, req.TLS.RTTms = millis(tcpRTT), millis(tlsRTT)
 	}

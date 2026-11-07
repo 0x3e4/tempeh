@@ -123,8 +123,8 @@ fi
 
 section "TLS"
 choose tlsmode "Where should TLS (HTTPS) end?" 1 \
-  "At tempeh. It holds the certificates and sees each client's TLS handshake (JA4, the TCP fingerprint): the best detection." \
-  "At Caddy in front. Caddy gets certificates from Let's Encrypt by itself; tempeh loses the TLS and TCP signals." \
+  "At tempeh. It holds the certificates and sees each client's TLS handshake (JA4, the HTTP/2 and TCP fingerprints): the best detection." \
+  "At Caddy in front. Caddy gets certificates from Let's Encrypt by itself; tempeh loses the TLS, HTTP/2 and TCP signals." \
   "Somewhere else already (Cloudflare, your own reverse proxy). tempeh speaks plain HTTP behind it."
 certs=
 caddytls=1

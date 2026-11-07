@@ -245,6 +245,9 @@ func signals(c *engine.ClientInfo) string {
 	if c.UAOSMismatch {
 		s = append(s, "the user-agent names another OS than the TCP stack")
 	}
+	if c.UAH2Mismatch {
+		s = append(s, "the user-agent names a browser whose HTTP/2 stack works otherwise")
+	}
 	if c.EarlyRetries1m > 0 {
 		s = append(s, fmt.Sprintf("%d requests before Retry-After had passed", c.EarlyRetries1m))
 	}

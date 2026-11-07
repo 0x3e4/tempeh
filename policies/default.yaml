@@ -146,6 +146,17 @@ rules:
     score: 20
     mode: shadow
 
+  - id: ua-h2-mismatch
+    title: User-Agent names a browser whose HTTP/2 stack works otherwise
+    # When tempeh terminates TLS, it reads the first frames of each HTTP/2
+    # connection. Chromium, Firefox and WebKit send the pseudo-headers of
+    # a request in their own orders; Go, curl and nghttp2 in others. A
+    # script that copies a browser's TLS handshake rarely copies these.
+    # Browsers change their orders now and then, so watch first.
+    when: client.ua_h2_mismatch && !mcp.endpoint
+    score: 20
+    mode: shadow
+
   - id: relayed-connection
     title: TCP ends close by, TLS far away (a proxy that relays TCP)
     # A residential proxy ends TCP on the device it borrows, while TLS runs

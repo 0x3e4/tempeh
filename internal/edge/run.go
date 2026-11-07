@@ -51,15 +51,13 @@ func (s *Server) Run(ctx context.Context) error {
 			return errors.New("listen.https: no certificates loaded")
 		}
 		srv := newServer()
-		srv.TLSConfig = &tls.Config{GetCertificate: s.Certs.GetCertificate, MinVersion: tls.VersionTLS12}
 		ln, err := listen(addr)
 		if err != nil {
 			return err
 		}
 		servers = append(servers, srv)
 		s.log.Info("listening", "proto", "https", "addr", ln.Addr().String(), "proxy_protocol", s.cfg.Listen.ProxyProtocol)
-		// ServeTLS enables HTTP/2 and wraps our capturing listener in TLS.
-		g.Go(func() error { return ignoreClosed(srv.ServeTLS(captureListener{ln}, "", "")) })
+		g.Go(func() error { return ignoreClosed(srv.Serve(s.tlsListener(srv, captureListener{ln}))) })
 		for _, c := range s.Certs.Certs() {
 			s.log.Info("certificate", "name", c.Name, "path", c.Path, "not_after", c.NotAfter.Format(time.DateOnly))
 		}
@@ -112,6 +110,16 @@ func (s *Server) httpServer() *http.Server {
 		MaxHeaderBytes:    64 << 10,
 		ConnContext:       connContext,
 	}
+}
+
+// tlsListener sets up srv for HTTPS and returns the listener to Serve:
+// what ServeTLS does, except that the connections are tempeh's tlsConns,
+// whose first HTTP/2 frames it reads (h2.fingerprint). "h2" in NextProtos
+// makes Serve configure HTTP/2, as ServeTLS would.
+func (s *Server) tlsListener(srv *http.Server, ln net.Listener) net.Listener {
+	srv.TLSConfig = &tls.Config{GetCertificate: s.Certs.GetCertificate, MinVersion: tls.VersionTLS12,
+		NextProtos: []string{"h2", "http/1.1"}}
+	return tlsListener{Listener: ln, config: srv.TLSConfig.Clone()}
 }
 
 func ignoreClosed(err error) error {

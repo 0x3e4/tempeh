@@ -49,6 +49,7 @@ func mustEnv() *cel.Env {
 		cel.Variable("req", dyn),
 		cel.Variable("tls", dyn),
 		cel.Variable("tcp", dyn),
+		cel.Variable("h2", dyn),
 		cel.Variable("client", dyn),
 		cel.Variable("resp", dyn),
 		cel.Variable("body", dyn),

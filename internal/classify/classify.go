@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -214,6 +215,7 @@ func Apply(r *engine.Request, v Verifier) {
 	c.UATLSMismatch = mismatch(r, fam)
 	c.BrowserGaps = gaps(r, fam, l)
 	c.UAOSMismatch = c.ClaimsBrowser && r.TCP.OS != "" && uaOS(l) != "" && uaOS(l) != r.TCP.OS
+	c.UAH2Mismatch = c.ClaimsBrowser && h2Mismatch(r.HTTP2.PseudoOrder, fam, l)
 	if r.TCP.Present && r.TLS.RTTms > 0 { // a round trip on a LAN can be well below a millisecond
 		c.RTTGapms = max(math.Round((r.TLS.RTTms-r.TCP.RTTms)*10)/10, 0)
 	}
@@ -348,6 +350,42 @@ func mismatch(r *engine.Request, fam string) bool {
 		return !r.TLS.GREASE
 	}
 	return false
+}
+
+// h2Orders are the orders in which each browser engine sends the
+// pseudo-headers of an HTTP/2 request. Published fingerprints disagree on
+// Chromium's and Safari's, and an engine can change its order in a
+// release, so every order seen for an engine counts as its own. What none
+// of them sends (Go, curl and nghttp2, a Firefox User-Agent over
+// Chromium's stack) is what this catches.
+var h2Orders = map[string][]string{
+	"chromium": {"m,a,s,p", "m,s,a,p"},
+	"firefox":  {"m,p,a,s"},
+	"webkit":   {"m,s,p,a", "m,s,a,p"},
+}
+
+// h2Mismatch reports whether a browser User-Agent's engine sends its
+// pseudo-headers in another order than the connection did. Every browser
+// on iOS and iPadOS is WebKit, whatever its name.
+func h2Mismatch(order, fam, lua string) bool {
+	if order == "" {
+		return false
+	}
+	eng := ""
+	switch {
+	case strings.Contains(lua, "iphone") || strings.Contains(lua, "ipad") || strings.Contains(lua, "ipod") ||
+		strings.Contains(lua, "crios/") || strings.Contains(lua, "fxios/") || strings.Contains(lua, "edgios/"):
+		eng = "webkit"
+	case fam == "chrome" || fam == "edge" || fam == "opera":
+		eng = "chromium"
+	case fam == "firefox":
+		eng = "firefox"
+	case fam == "safari":
+		eng = "webkit"
+	default:
+		return false
+	}
+	return !slices.Contains(h2Orders[eng], order)
 }
 
 // HeaderHash fingerprints which headers a client sends (not their values).
