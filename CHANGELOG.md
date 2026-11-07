@@ -406,6 +406,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reputation, so a missing name can't get a visitor blocked on the sites that
   are served. Such hosts no longer take the per-host stats slots either.
 
+### Security
+
+- An MCP endpoint's checks could be skipped with a path below it that
+  turns into an OAuth path once `;parameters` are dropped or `\` is read
+  as `/`, such as `POST /mcp/..;/.well-known/oauth-protected-resource`.
+  tempeh took it for OAuth discovery and forwarded it with no token, any
+  Content-Type, and no method, tool or rate check, while a router serving
+  `/mcp/` hands it to the MCP server. Such a path is now the endpoint, and
+  an OAuth path takes POST only as written; other spellings of it are
+  read with GET only.
+
 ## [0.8.0] - 2026-11-02
 
 The first release, under the MIT License. Everything below is new.

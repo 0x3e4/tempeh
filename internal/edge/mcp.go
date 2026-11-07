@@ -151,7 +151,7 @@ func mcpRequest(r *http.Request, rc *reqCtx) mcp.Request {
 	client, _ := netip.ParseAddr(rc.req.ClientIP)
 	return mcp.Request{Method: r.Method, Host: r.Host, Path: engine.NormalizePath(rc.req.Path), Client: client, Origin: r.Header.Get("Origin"),
 		Auth: r.Header.Get("Authorization"), ContentType: r.Header.Get("Content-Type"), Accept: r.Header.Get("Accept"),
-		Version: r.Header.Get("MCP-Protocol-Version"), Complete: rc.raw != nil, Info: &rc.req.MCP}
+		Version: r.Header.Get("MCP-Protocol-Version"), Complete: rc.raw != nil, Exact: rc.mcpExact, Info: &rc.req.MCP}
 }
 
 // refuseMCPEarly refuses a request that breaks its endpoint on the headers

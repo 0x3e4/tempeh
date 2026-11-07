@@ -97,6 +97,16 @@ func TestMatch(t *testing.T) {
 		{"dyn.example.com", "/servers/a/b/mcp", -1, false},
 		{"dyn.example.com", "/servers/a1b2/oauth/token", 3, true},
 		{"dyn.example.com", "/.well-known/oauth-protected-resource/servers/a1b2/mcp", 3, true},
+		// Below the endpoint as written, an OAuth path only once ";" is
+		// dropped or "\" read as "/": routers serving /mcp/ take it for
+		// the endpoint, so its checks apply.
+		{"mcp.example.com", "/mcp/..;/.well-known/oauth-protected-resource", 0, false},
+		{"mcp.example.com", `/mcp/x\..\..\.well-known\oauth-protected-resource`, 0, false},
+		{"mcp.example.com", "/MCP/..;/.well-known/oauth-protected-resource", 0, false},
+		{"auth.example.com", "/mcp/x/..;/oauth/token", 2, false},
+		// Elsewhere such a spelling is still the OAuth path (Exact keeps
+		// the browser checks on it).
+		{"mcp.example.com", "/admin/..;/.well-known/oauth-protected-resource", 0, true},
 	}
 	for _, c := range cases {
 		ep, disc := Match(eps, c.host, c.path)
@@ -158,7 +168,10 @@ func TestCheck(t *testing.T) {
 		{"stream without sse", pub, func(r *Request) { r.Method, r.Info.Kind = "GET", "stream" }, "protocol", 405},
 		{"discovery without token", pub, func(r *Request) { r.Method, r.Info.Kind, r.Auth = "GET", "discovery", "" }, "", 0},
 		{"discovery post", pub, func(r *Request) { r.Info.Kind, r.Path = "discovery", "/.well-known/oauth-authorization-server" }, "method", 405},
-		{"token endpoint post", pub, func(r *Request) { r.Info.Kind, r.Path, r.Auth = "discovery", "/oauth/token", "" }, "", 0},
+		{"token endpoint post", pub, func(r *Request) { r.Info.Kind, r.Path, r.Auth, r.Exact = "discovery", "/oauth/token", "", true }, "", 0},
+		// Another spelling of an OAuth path may reach another handler: no
+		// POST exemption for it.
+		{"lenient token endpoint post", pub, func(r *Request) { r.Info.Kind, r.Path, r.Auth = "discovery", "/admin/..;/oauth/token", "" }, "method", 405},
 		{"token endpoint put", pub, func(r *Request) { r.Method, r.Info.Kind, r.Path = "PUT", "discovery", "/oauth/token" }, "method", 405},
 		{"put", pub, func(r *Request) { r.Method, r.Info.Kind = "PUT", "PUT" }, "method", 405},
 		{"internal from outside", internal, func(r *Request) {}, "client", 403},

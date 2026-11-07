@@ -191,6 +191,7 @@ func TestMCPBufferBudget(t *testing.T) {
 	}
 }
 
+
 // The rate counts per session only for sessions the server started: a
 // client inventing a new Mcp-Session-Id for every message is counted by
 // its address instead.
@@ -289,5 +290,34 @@ func TestMCPLenientSpellingKeepsTheChallenge(t *testing.T) {
 	// As written, it still is spared the challenge.
 	if _, ev := h.get("/.well-known/oauth-protected-resource/mcp", ua); !strings.Contains(rules(ev), "mcp.no_challenge") {
 		t.Errorf("exact discovery: %+v", ev.Decision)
+	}
+}
+
+// A path below the endpoint that becomes an OAuth path only once ";" is
+// dropped or "\" read as "/" is not discovery: a router serving /mcp/ hands
+// it to the MCP server, so it gets the endpoint's checks, token and tool
+// list included.
+func TestMCPOAuthSpellingBelowEndpoint(t *testing.T) {
+	h := mcpHarness(t, `{host: 127.0.0.1, path: /mcp, tools: {deny: ["delete_*"]}}`)
+	call := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"delete_repo","arguments":{"repo":"dummy"}}}`
+	for _, p := range []string{
+		"/mcp/..;/.well-known/oauth-protected-resource",
+		"/mcp/x%5C..%5C..%5C.well-known%5Coauth-protected-resource",
+	} {
+		before := h.hits.Load()
+		resp, ev := h.mcp(p, call, map[string]string{"User-Agent": "python-httpx/0.28.1", "Content-Type": "text/plain"})
+		if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(rules(ev), "mcp.auth") || h.hits.Load() != before {
+			t.Errorf("%s without a token: %d %s kind %s", p, resp.StatusCode, rules(ev), ev.Request.MCP.Kind)
+		}
+		before = h.hits.Load()
+		resp, ev = h.mcp(p, call, sdk)
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(rules(ev), "mcp.tool") || h.hits.Load() != before {
+			t.Errorf("%s with a denied tool: %d %s kind %s", p, resp.StatusCode, rules(ev), ev.Request.MCP.Kind)
+		}
+	}
+	// The metadata as written is still read without a token.
+	resp, ev := h.get("/.well-known/oauth-protected-resource", map[string]string{"User-Agent": "python-httpx/0.28.1"})
+	if resp.StatusCode != http.StatusOK || ev.Request.MCP.Kind != "discovery" {
+		t.Errorf("metadata: %d %s %+v", resp.StatusCode, ev.Request.MCP.Kind, ev.Decision)
 	}
 }

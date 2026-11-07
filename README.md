@@ -7,7 +7,7 @@
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.10.0-informational)
+![Version](https://img.shields.io/badge/version-0.11.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
@@ -1890,8 +1890,15 @@ On an endpoint (the path and everything below it):
   Add `/token` or `/register` to `oauth_paths` if your authorization server lives
   on the same host; `oauth_paths` replaces the list, so name the metadata
   documents too. Those under `/.well-known/` are read with GET, the others
-  take POST as well. An OAuth path may lie below the endpoint's
-  (`/mcp/oauth`) and wins there: what is below it is no MCP message. Leave the page you log in on (`/authorize`) out: your
+  take POST as well, when asked for as written: another spelling of one
+  (`/admin/..;/oauth/token`) may reach another handler, so it is read
+  with GET only. An OAuth path may lie below the endpoint's
+  (`/mcp/oauth`) and wins there: what is below it is no MCP message. A
+  path below the endpoint as written that becomes an OAuth path only once
+  `;parameters` are dropped or `\` is read as `/`
+  (`/mcp/..;/.well-known/oauth-protected-resource`) is the endpoint, with
+  its token and tool checks: a router that serves `/mcp/` hands it to the
+  MCP server. Leave the page you log in on (`/authorize`) out: your
   browser opens it, not the AI platform.
 - **A token, or the way to get one.** With `auth: bearer` (the default) a
   request without a bearer token gets 401 and

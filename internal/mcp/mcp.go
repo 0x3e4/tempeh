@@ -149,13 +149,19 @@ func Prepare(eps []Endpoint) error {
 
 // Match finds the endpoint a request belongs to, and whether it is one of
 // the OAuth paths on its host. An OAuth path wins over the endpoint's own:
-// some servers keep their authorization server below it (/mcp/oauth).
+// some servers keep their authorization server below it (/mcp/oauth). But
+// not for a path that is below the endpoint as written and becomes an
+// OAuth path only once ;parameters are dropped or "\" is read as "/":
+// "/mcp/..;/.well-known/oauth-protected-resource" reaches the MCP server
+// on every router that serves /mcp/ and doesn't resolve "..;" as Tomcat
+// does, so the endpoint's checks apply to it.
 func Match(eps []Endpoint, host, normalizedPath string) (*Endpoint, bool) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	p := engine.EndpointPath(normalizedPath)
+	written := asWritten(normalizedPath)
 	for i := range eps {
 		e := &eps[i]
 		if !hostMatch(e.host, host) {
@@ -163,6 +169,9 @@ func Match(eps []Endpoint, host, normalizedPath string) (*Endpoint, bool) {
 		}
 		for _, o := range e.OAuthPaths {
 			if under(p, engine.EndpointPath(o)) {
+				if under(written, asWritten(e.Path)) && !under(written, asWritten(o)) {
+					return e, false
+				}
 				return e, true
 			}
 		}
@@ -171,6 +180,13 @@ func Match(eps []Endpoint, host, normalizedPath string) (*Endpoint, bool) {
 		}
 	}
 	return nil, false
+}
+
+// asWritten is a path with only dot segments resolved (";", "\" and the
+// rest left as they are) and folded to lower case, so that routers that
+// ignore case count too.
+func asWritten(p string) string {
+	return strings.ToLower(path.Clean("/" + p))
 }
 
 func hostMatch(pattern, host string) bool {
@@ -409,6 +425,7 @@ type Request struct {
 	Accept      string
 	Version     string // MCP-Protocol-Version
 	Complete    bool   // the whole body was read (messages)
+	Exact       bool   // the path is the endpoint or OAuth path as written (Exact)
 	Info        *engine.MCPInfo
 }
 
@@ -457,8 +474,9 @@ func (e *Endpoint) CheckRequest(r Request) *Violation {
 	case "discovery":
 		// The metadata documents are read; the endpoints of an
 		// authorization server on the same host (token, register) take
-		// POSTs.
-		if r.Method == "POST" && r.Path != "" && !strings.HasPrefix(r.Path, "/.well-known/") {
+		// POSTs, when asked for as they are written: another spelling of
+		// an OAuth path may reach a different handler.
+		if r.Method == "POST" && r.Exact && r.Path != "" && !strings.HasPrefix(r.Path, "/.well-known/") {
 			return nil
 		}
 		if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" {
