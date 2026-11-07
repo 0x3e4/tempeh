@@ -296,6 +296,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HAProxy (3.4.7) is the default load balancer: it checks every worker's
   `/healthz` each second and takes a draining worker out before it stops.
   nginx, Traefik and Caddy are in `deploy/lb/` as alternatives.
+- The Valkey that `./setup.sh` runs for a cluster is pinned to 9.1.3
+  (`valkey/valkey:9.1.3-alpine`), where it took the latest 8.
 - **Upgrade note:** `compose.yml` is now `compose.yml.example`, and
   `deploy/lb.conf` is `deploy/lb/nginx.conf`. Git no longer tracks
   `compose.yml`, so a pull removes the one in your checkout: copy it aside
