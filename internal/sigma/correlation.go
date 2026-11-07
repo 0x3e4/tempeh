@@ -3,7 +3,6 @@ package sigma
 import (
 	"errors"
 	"fmt"
-	"hash/maphash"
 	"net/netip"
 	"path/filepath"
 	"slices"
@@ -12,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/engine"
 )
 
@@ -290,15 +290,19 @@ const (
 )
 
 type corrState struct {
+	id   string        // defID: the same on every worker
+	span time.Duration // the correlation's timespan
+
 	mu     sync.Mutex
 	groups map[string]*corrGroup
-	seed   maphash.Seed
+	dirty  map[string]bool // groups changed since the last Export (sharing)
 }
 
 type corrGroup struct {
 	buckets [corrBuckets]corrBucket
 	last    []int64 // per referenced rule: when it last matched (temporal)
 	touched int64
+	others  *corrGroup // the other workers' counts (Import)
 }
 
 type corrBucket struct {
@@ -307,8 +311,8 @@ type corrBucket struct {
 	values map[uint64]struct{}
 }
 
-func newCorrState() *corrState {
-	return &corrState{groups: map[string]*corrGroup{}, seed: maphash.MakeSeed()}
+func newCorrState(def string, span time.Duration) *corrState {
+	return &corrState{id: defID(def), span: span, groups: map[string]*corrGroup{}, dirty: map[string]bool{}}
 }
 
 // add counts an event of the referenced rules matched, and returns the
@@ -337,6 +341,8 @@ func (s *corrState) add(c *correlation, group string, matched []int, value strin
 	}
 	if dry {
 		g = g.clone()
+	} else if sharing.Load() {
+		s.dirty[group] = true
 	}
 	g.touched = at
 	switch c.kind {
@@ -359,7 +365,8 @@ func (s *corrState) add(c *correlation, group string, matched []int, value strin
 			b.values = map[uint64]struct{}{}
 		}
 		if len(b.values) < maxValues {
-			b.values[maphash.String(s.seed, value)] = struct{}{}
+			// Keyed the same on every worker, so their values merge.
+			b.values[cluster.Hash(value)] = struct{}{}
 		}
 	}
 	return g.total(c.kind, id)
@@ -373,17 +380,22 @@ func (g *corrGroup) total(kind string, id int64) int {
 	if kind == "value_count" {
 		seen = map[uint64]struct{}{}
 	}
-	for i := range g.buckets {
-		b := &g.buckets[i]
-		if b.id <= id-corrBuckets || b.id > id {
+	for _, grp := range []*corrGroup{g, g.others} {
+		if grp == nil {
 			continue
 		}
-		if seen == nil {
-			n += b.count
-			continue
-		}
-		for v := range b.values {
-			seen[v] = struct{}{}
+		for i := range grp.buckets {
+			b := &grp.buckets[i]
+			if b.count == 0 || b.id <= id-corrBuckets || b.id > id {
+				continue
+			}
+			if seen == nil {
+				n += b.count
+				continue
+			}
+			for v := range b.values {
+				seen[v] = struct{}{}
+			}
 		}
 	}
 	if seen != nil {
@@ -398,7 +410,10 @@ func (g *corrGroup) temporal(c *correlation, at int64) int {
 	from := at - c.timespan.Nanoseconds()
 	n := 0
 	prev := int64(0)
-	for _, t := range g.last {
+	for i, t := range g.last {
+		if o := g.others; o != nil && i < len(o.last) {
+			t = max(t, o.last[i]) // a rule another worker saw match
+		}
 		inside := t > from
 		if c.kind == "temporal_ordered" {
 			if !inside || t < prev {
@@ -453,23 +468,43 @@ func (s *corrState) evict(at int64, span time.Duration) {
 var registry = struct {
 	sync.Mutex
 	m     map[string]*corrState
+	byID  map[string]*corrState
 	order []string
-}{m: map[string]*corrState{}}
+}{m: map[string]*corrState{}, byID: map[string]*corrState{}}
 
-func stateFor(def string) *corrState {
+func stateFor(def string, span time.Duration) *corrState {
 	registry.Lock()
 	defer registry.Unlock()
 	if s, ok := registry.m[def]; ok {
 		return s
 	}
 	if len(registry.order) >= corrRegistrar {
+		old := registry.m[registry.order[0]]
+		delete(registry.byID, old.id)
 		delete(registry.m, registry.order[0])
 		registry.order = registry.order[1:]
 	}
-	s := newCorrState()
+	s := newCorrState(def, span)
 	registry.m[def] = s
+	registry.byID[s.id] = s
 	registry.order = append(registry.order, def)
 	return s
+}
+
+func registeredStates() []*corrState {
+	registry.Lock()
+	defer registry.Unlock()
+	out := make([]*corrState, 0, len(registry.m))
+	for _, s := range registry.m {
+		out = append(out, s)
+	}
+	return out
+}
+
+func stateByID(id string) *corrState {
+	registry.Lock()
+	defer registry.Unlock()
+	return registry.byID[id]
 }
 
 // linkCorrelations finds the rules each correlation refers to, by name or
@@ -515,7 +550,7 @@ func linkCorrelations(rules []engine.Rule) []Issue {
 				Reason: "correlation: no rule named " + strings.Join(missing, ", ")})
 			continue
 		}
-		c.state = stateFor(c.def)
+		c.state = stateFor(c.def, c.timespan)
 	}
 	for b := range quiet {
 		if !loud[b] {

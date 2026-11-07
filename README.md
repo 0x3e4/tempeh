@@ -134,7 +134,7 @@ does their story add up?"** Its design follows from that:
 | --- | --- |
 | **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
-| **Later: campaigns, not clients** | Correlation counts shared by the workers, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
+| **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
 
 ---
@@ -1184,6 +1184,7 @@ load balancer no longer has to keep a client on one worker:
 | **Tokens and keys** | the admin and read tokens, the challenge key (a clearance from one worker counts on all) and the key behind the distinct counts of clients and swarms. A worker that has none takes them from Redis and writes them to its token files, so `tempeh ctl` on every host works with the same token. One that started while Redis was down takes the cluster's keys once it answers; its tokens, after a restart. |
 | **Stats of past days** | closed days in the `stats-days` hash ([All of it](#all-of-it-past-the-retention)). |
 | **APIs' endpoints** | what each worker learned of the APIs' endpoints, in the `openapi:learned` hash, saved every minute; every worker lists and drafts all of it ([What clients use](#what-clients-use-discovery)). |
+| **Correlation counts** | what each worker counted for the [correlation rules](#correlation-rules), per group: every worker adds the others' counts to its own. |
 | **Decisions** | a stream of the last `cluster.redis.events` decisions (100 000). The dashboard, `ctl events`, `ctl why`, `sigma test -since` and the stats on every worker show every worker's decisions. Each worker still writes its own `events.<node>.jsonl` for your SIEM and for `simulate`. |
 | **Workers** | each announces itself every `cluster.sync`; `ctl status` lists who is running |
 
@@ -1476,14 +1477,13 @@ correlation:
   the correlation to the response phase, which counts the request then.
   Like other response-phase matches, it can't block that request but
   weighs on the client's next ones.
-- **Where the counts live.** In memory, on the worker that saw the
-  requests, in buckets that together span `timespan` (at most 7 days),
-  for up to 100 000 groups per rule. A reload that keeps the rule keeps
-  its counts. With several workers, each counts its share: put the
-  threshold where one worker's share already says enough, or keep a
-  client on one worker. The rule tester and `sigma test` judge one rule
-  alone, without the rules it counts, so a correlation never matches
-  there.
+- **Where the counts live.** In memory, in buckets that together span
+  `timespan` (at most 7 days), for up to 100 000 groups per rule. A reload
+  that keeps the rule keeps its counts. With `cluster.redis`, every worker
+  adds the others' counts to its own, within `cluster.sync` (1 s): ten
+  attempts spread over three workers are ten. Without it, each worker
+  counts its share. The rule tester and `sigma test` judge one rule alone,
+  without the rules it counts, so a correlation never matches there.
 
 ### Adding rules at runtime
 

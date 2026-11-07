@@ -36,6 +36,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/redis"
+	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/verify"
@@ -264,6 +265,8 @@ func cmdRun(args []string) error {
 		cluster.SetHashKey([]byte(key))
 		cl.Watch("hash-key", func(k string) { cluster.SetHashKey([]byte(k)) })
 		srv.ShareVia(cl)
+		sigma.ShareCorrelations() // every worker counts the correlations of all
+		cl.Share("correlations", sigma.Correlations, true)
 		if id := srv.Identity; id != nil {
 			// A signed request whose nonce any worker has seen is a replay.
 			id.Signatures.Claim = func(nonce string, until time.Time) (bool, error) {
