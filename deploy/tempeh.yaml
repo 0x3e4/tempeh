@@ -307,6 +307,8 @@ robots:
 swarms:
   enabled: true
   max_tracked: 10000      # about 1 KB each; idle and smallest swarms go first
+  network_prefix: 48      # IPv6 clients are also counted per this network (client.net_*), 32 to 64
+  max_networks: 10000     # about 2 KB each
 
 # A cookie tempeh gives browsers that load a page, to see who comes back
 # (client.returning, swarm.returning; README "Swarms"). It holds no id:

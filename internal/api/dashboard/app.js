@@ -1081,6 +1081,10 @@
         ", " + share(s.cookieless) + " without cookie, " + share(s.returning) + " returning, " + share(s.refererless) + " without referer, " + share(s.blocked) + " refused" +
         (s.cost_1m ? ", cost " + fmt(s.cost_1m) : ""))]);
     }
+    if (c.net) {
+      facts.push(["network", clean(c.net) + ", " + fmt(c.net_rate_1m) + " requests from " + fmt(c.net_clients_1m) + " /64s in the last minute; " +
+        fmt(c.net_alike_rate_1m) + " from " + fmt(c.net_alike_clients_1m) + " that look alike" + (c.net_penalty ? ", penalty " + fmt(c.net_penalty) : "")]);
+    }
     if (r.cost) {
       facts.push(["cost", clean(r.cost + " expected" + (r.cost_spent ? ", " + r.cost_spent + " spent" : "") +
         (r.route ? " (route " + r.route + ")" : "") + "; " + fmt(c.cost_1m) + " for this client in the last minute")]);

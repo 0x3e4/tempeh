@@ -23,6 +23,10 @@ func (s *Server) ShareVia(c *cluster.Cluster) {
 		s.Swarms.Share()
 		c.Share("swarms", s.Swarms, true)
 	}
+	if s.Nets != nil {
+		s.Nets.Share()
+		c.Share("networks", s.Nets, true)
+	}
 	s.operators.Share()
 	c.Share("operators", s.operators, false)
 	s.mcpRates.Share()

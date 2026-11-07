@@ -33,3 +33,57 @@ func (s *Server) observeSwarm(req *engine.Request, client netip.Addr, cleared bo
 		req.Swarm.Returning = 1 // unknown: no swarm looks like it never comes back
 	}
 }
+
+// netOf is the IPv6 network a client is in (swarms.network_prefix), or ""
+// for IPv4: an IPv4 address is already the unit a client is tracked by.
+func (s *Server) netOf(client netip.Addr) string {
+	bits := s.cfg.Swarms.NetworkPrefix
+	if s.Nets == nil || bits <= 0 || !client.Is6() || client.Is4In6() {
+		return ""
+	}
+	p, err := client.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return p.String()
+}
+
+// observeNet counts the request towards the client's IPv6 network, on all
+// hosts, and towards the clients in it that look like this one (the same
+// swarm id), and sets client.net_*. A client counts once per /64.
+func (s *Server) observeNet(req *engine.Request, client netip.Addr, cleared bool) {
+	net := s.netOf(client)
+	if net == "" {
+		return
+	}
+	sample := swarm.Sample{
+		Client:    client,
+		URI:       req.URI(),
+		Cookie:    req.Header("cookie") != "",
+		Referer:   req.Header("referer") != "",
+		Cleared:   cleared,
+		Returning: req.Client.Returning,
+		Cost:      req.Cost,
+		Family:    req.Client.UAFamily, JA4: req.TLS.JA4, UA: req.Header("user-agent"),
+	}
+	all := s.Nets.Observe("", net, sample)
+	id := req.Swarm.ID
+	if id == "" {
+		id = swarm.ID(req)
+	}
+	alike := s.Nets.Observe("", net+" "+id, sample)
+	c := &req.Client
+	c.Net, c.NetRate1m, c.NetClients1m, c.NetPenalty = net, all.Rate1m, all.IPs1m, all.Penalty
+	c.NetAlikeRate1m, c.NetAlikeClients1m = alike.Rate1m, alike.IPs1m
+}
+
+// judgeNet records what became of a request in its network, as Judge does
+// for its swarm.
+func (s *Server) judgeNet(req *engine.Request, refused bool, penalty float64) {
+	net := req.Client.Net
+	if s.Nets == nil || net == "" {
+		return
+	}
+	s.Nets.Judge("", net, refused, penalty)
+	s.Nets.Judge("", net+" "+req.Swarm.ID, refused, penalty)
+}

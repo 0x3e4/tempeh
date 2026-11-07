@@ -81,6 +81,10 @@ type Server struct {
 	// Swarms counts requests by fingerprint and host (nil: swarms.enabled
 	// is off).
 	Swarms *swarm.Tracker
+	// Nets counts the IPv6 networks clients are in (swarms.network_prefix):
+	// each network, and each look-alike group in it, as a swarm of its own
+	// across all hosts (nil: swarms.enabled is off).
+	Nets *swarm.Tracker
 	// Bypass suspends enforcement for a while (nil: never).
 	Bypass *state.Bypasses
 	// Hosts are the names added at runtime, served next to hosts.
@@ -176,6 +180,10 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	}
 	if cfg.Swarms.Enabled {
 		s.Swarms = swarm.NewTracker(cfg.Swarms.MaxTracked, cfg.State.PenaltyHalfLife)
+		if cfg.Swarms.NetworkPrefix > 0 {
+			// Two entries per network: all of it, and its look-alikes.
+			s.Nets = swarm.NewTracker(2*cfg.Swarms.MaxNetworks, cfg.State.PenaltyHalfLife)
+		}
 	}
 	s.APIs = openapi.NewSet(s.fetchDocument, log)
 	s.SetLimits(cfg)
@@ -319,6 +327,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.OperatorRate1m = s.operators.Add(c.Operator + "\x00" + strings.ToLower(req.Host))
 	}
 	s.observeSwarm(req, client, rc.cleared)
+	s.observeNet(req, client, rc.cleared)
 	if !auth { // MCP checks need the body, which a proxy's question lacks
 		s.matchMCP(r, rc)
 	}
@@ -476,6 +485,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// usually a busy NAT and counts for nothing.
 		refused := !limited && !rc.loginFull && !rc.misdirected && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
 		s.Swarms.Judge(stats.Host(req.Host), req.Swarm.ID, refused, penalty)
+		s.judgeNet(req, refused, penalty) // and so does its network
 	}
 	if bypassed {
 		penalty, extra = 0, 0 // nothing done during a bypass is held against anyone

@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- IPv6 networks: besides each /64, tempeh counts each IPv6 client's
+  network (`swarms.network_prefix`, the /48), on every host and with
+  `cluster.redis` on every worker, so a client rotating through its /64s
+  doesn't start each one clean. `client.net`, `client.net_rate_1m`,
+  `client.net_clients_1m` (its /64s), `client.net_alike_rate_1m` and
+  `client.net_alike_clients_1m` (those that look like this client) and
+  `client.net_penalty`, in the trace and the dashboard. The default rules
+  `network-rotation` (8 look-alike /64s in a minute, in a hosting network
+  or from a client that never came back; scores 30) and
+  `network-reputation` (a penalty of 250 across 3 /64s; challenge) watch,
+  in shadow mode.
 - The HTTP/1.1 header order: tempeh reads the head of each HTTP/1.1
   connection's first request itself, on both listeners, as net/http keeps
   neither the order nor the letter case of header names. `h1.header_order`

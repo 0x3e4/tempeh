@@ -134,7 +134,7 @@ does their story add up?"** Its design follows from that:
 | --- | --- |
 | **Today** | JA4, HTTP/2, HTTP/1.1 header order and TCP SYN identity, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: challenges without the wait** | Privacy Pass tokens as an alternative to the proof of work, for browsers that carry them, and a difficulty that grows with the score. |
-| **Next: identity beyond the address** | Counters per fingerprint for clients that rotate through a large IPv6 allocation, and telling browser engines apart by their HTTP/1.1 header order once real captures of it agree. |
+| **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Next: HTTP/3 at the edge** | For tempeh as the first hop, without a CDN in front: QUIC on the HTTPS port, JA4 for QUIC (`q…`), `Alt-Svc` with the public port, no 0-RTT (replayable), Retry under load. Every worker serves it, on the host network with `SO_REUSEPORT`, so a rolling update keeps HTTP/3 up and client addresses stay real; a single HTTP/3 worker, or a UDP load balancer that hides the client, is not the plan. |
 | **Later: campaigns, not clients** | Sigma correlation rules on the per-client counters, and an asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | A multi-pattern (Aho–Corasick) prefilter shared by all Sigma rules, and an XDP backend for very large floods. |
@@ -147,7 +147,7 @@ does their story add up?"** Its design follows from that:
 | --- | --- |
 | **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), the HTTP/2 fingerprint of the connection's first frames, the order and letter case of HTTP/1.1 headers, header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack, the HTTP/2 stack, the TCP stack (SYN fingerprint) or the headers their browser always sends. Comparing the TCP and TLS round trips gives away proxies that relay TCP. |
 | **Verified bots and AI agents** | Crawler and AI fetcher claims are checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, with reverse DNS, and with Web Bot Auth signatures (ChatGPT agent). Training, search, user fetches and agents are told apart, a borrowed bot name gets a challenge, and crawlers are held to each site's robots.txt. |
-| **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. Reputation per swarm too, so a scraper that rotates addresses doesn't start clean, and a visitor cookie without an id that tells people who come back from scrapers who never do. |
+| **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. Reputation per swarm and per IPv6 network (the /48) too, so a scraper that rotates addresses doesn't start clean, and a visitor cookie without an id that tells people who come back from scrapers who never do. |
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
@@ -158,7 +158,7 @@ does their story add up?"** Its design follows from that:
 | **Challenges** | For the grey zone, a proof of work in the browser instead of a block, or a wait for browsers without JavaScript. The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
 | **Sharing a decision** | A link that shows one decision to someone without the dashboard, such as the visitor it refused: what happened and why, the address masked, or with the technical details for a developer. It opens once, or as often as chosen, until it expires, and a chat app's link preview does not use it up. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
-| **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 41 default policies included. |
+| **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 43 default policies included. |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, and `sigma.sync` keeps them current without an image update. Upload your own through the API, test them against recent traffic, and reload without a restart. |
 | **Request bodies** | Form, multipart, JSON and XML bodies are checked while they stream, also chunked and gzip-compressed: field count, nesting, multipart part headers, denied names (`__proto__`, PHP's upload progress), XML DTDs. A violation cuts the body off before the upstream has the rest. |
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
@@ -1137,7 +1137,7 @@ load balancer no longer has to keep a client on one worker:
 | | Shared through Redis |
 | --- | --- |
 | **Per client** | requests, errors, 404s, distinct paths and cost per minute, early retries after a `Retry-After`, and reputation. A worker sees the others' numbers within `cluster.sync` (1 s). A worker that is replaced, even on an empty disk, finds its predecessor's numbers. |
-| **Per swarm** | every count and share, the distinct clients and URIs (merged, so a client seen by two workers counts once), and the swarm's reputation. `ctl swarms` on any worker lists every swarm. |
+| **Per swarm** | every count and share, the distinct clients and URIs (merged, so a client seen by two workers counts once), and the swarm's reputation. `ctl swarms` on any worker lists every swarm. The same for each IPv6 network (`client.net_*`). |
 | **Verified operators and MCP sessions** | the per-minute rates in `client.operator_rate_1m` and `mcp.rate_1m` |
 | **Kernel blocklist** | a client one worker escalates is on every worker's list, so `tempeh enforce` on each host blocks it. `ctl unblock` on any worker removes it everywhere. |
 | **Bans, rule modes** | as with a shared volume, without the files. Hits add up. |
@@ -1285,7 +1285,7 @@ rules:
 | Variable | Fields |
 |---|---|
 | `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `route`, `cost` (see [Costs](#costs)) |
-| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)), `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty` |
+| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)), `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty`, `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (IPv6; see [Swarms](#swarms)) |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
 | `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](#client-signals)) |
 | `h2` | `present`, `fingerprint`, `settings`, `window_update`, `priorities`, `pseudo_order` (`m,a,s,p`), `header_order` (list) (HTTP/2 with TLS terminated by tempeh; see [Client signals](#client-signals)) |
@@ -2462,6 +2462,37 @@ before (`client.returning`) are left alone.
     action: challenge
     mode: shadow
 ```
+
+**IPv6 networks.** tempeh tracks an IPv6 client per /64, the unit a
+customer gets. But a hosted server or a tunnel broker's customer often
+has a /48, which is 65 536 /64s, and each of them starts clean. A scraper that
+looks like an ordinary Chrome hides in that browser's big swarm. So tempeh
+also counts each client's network (`swarms.network_prefix`, the /48), on
+every host:
+- `client.net` is the network (`2001:db8:7::/48`; `""` for IPv4, where an
+  address is already the unit).
+- `client.net_rate_1m` and `client.net_clients_1m` are its requests and
+  its /64s in the last minute.
+- `client.net_alike_rate_1m` and `client.net_alike_clients_1m` are the
+  same for the /64s that look like this client (the same swarm id).
+- `client.net_penalty` is what the network's /64s earned, decaying like a
+  client's own penalty. The next /64 a scraper takes meets it.
+
+Two default rules, in shadow mode:
+
+| Rule | When | Does |
+|---|---|---|
+| `network-rotation` | 8 or more /64s of the network that look alike in a minute, in a hosting network or from a client that never came back | scores 30 |
+| `network-reputation` | the network earned a penalty of 250 or more (ten blocked requests) across 3 or more /64s, and the client is new | challenge |
+
+A /48 is a tier for abuse, not one customer: a company's network can have
+many /64s with the same browser on every desk, and some providers give
+each customer only a /64 out of a shared /48. That is why
+`network-rotation` asks for a hosting network or a client without the
+visitor cookie, and why both watch first. `swarms.network_prefix` takes 32
+to 64 (`56` is closer to one home customer); each network takes about
+2 KB, up to `swarms.max_networks` (10 000). With `cluster.redis` the
+workers count together.
 
 <p align="center">
   <img src="./docs/dashboard-swarms.png" alt="The Swarms table in the dashboard: clients that look alike, grouped per host, with how many there are, how widely they crawl, and how much was refused" width="100%" />

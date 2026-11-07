@@ -340,6 +340,20 @@ type ClientInfo struct {
 	// the client to wait (Retry-After).
 	EarlyRetries1m int     `json:"early_retries_1m,omitempty"`
 	Penalty        float64 `json:"penalty"`
+
+	// Net is the IPv6 network the client is in (swarms.network_prefix,
+	// the /48 by default; "" for IPv4). In the last minute, on every
+	// worker: its requests and its /64s (NetClients1m), those of its
+	// clients that look like this one (the same swarm id), and the
+	// penalty its clients earned, decaying like theirs. A client that
+	// rotates through its network's /64s starts each one clean; its
+	// network does not.
+	Net               string  `json:"net,omitempty"`
+	NetRate1m         int     `json:"net_rate_1m,omitempty"`
+	NetClients1m      int     `json:"net_clients_1m,omitempty"`
+	NetAlikeRate1m    int     `json:"net_alike_rate_1m,omitempty"`
+	NetAlikeClients1m int     `json:"net_alike_clients_1m,omitempty"`
+	NetPenalty        float64 `json:"net_penalty,omitempty"`
 }
 
 // LoginInfo is what package login knows about an attempt at a login
@@ -572,38 +586,44 @@ func (r *Request) activation() map[string]any {
 			"host_first":   len(r.HTTP1.HeaderOrder) > 0 && strings.EqualFold(r.HTTP1.HeaderOrder[0], "host"),
 		},
 		"client": map[string]any{
-			"ip":                r.ClientIP,
-			"ua_family":         r.Client.UAFamily,
-			"category":          r.Client.Category,
-			"bot":               r.Client.Bot,
-			"bot_verified":      r.Client.BotVerified,
-			"verified_by":       r.Client.VerifiedBy,
-			"verifiable":        r.Client.Verifiable,
-			"operator":          r.Client.Operator,
-			"ai_purpose":        r.Client.AIPurpose,
-			"signature_agent":   r.Client.SignatureAgent,
-			"operator_rate_1m":  r.Client.OperatorRate1m,
-			"claims_browser":    r.Client.ClaimsBrowser,
-			"bot_score":         r.Client.BotScore,
-			"ua_tls_mismatch":   r.Client.UATLSMismatch,
-			"browser_gaps":      append([]string{}, r.Client.BrowserGaps...),
-			"ua_os_mismatch":    r.Client.UAOSMismatch,
-			"ua_h2_mismatch":    r.Client.UAH2Mismatch,
-			"rtt_gap_ms":        r.Client.RTTGapms,
-			"header_hash":       r.Client.HeaderHash,
-			"returning":         r.Client.Returning,
-			"country":           r.Client.Country,
-			"asn":               int64(r.Client.ASN),
-			"as_org":            r.Client.ASOrg,
-			"hosting":           r.Client.Hosting,
-			"feeds":             append([]string{}, r.Client.Feeds...),
-			"rate_1m":           r.Client.Rate1m,
-			"errors_1m":         r.Client.Errors1m,
-			"not_found_1m":      r.Client.NotFound1m,
-			"distinct_paths_1m": r.Client.DistinctPaths1m,
-			"cost_1m":           r.Client.Cost1m,
-			"early_retries_1m":  r.Client.EarlyRetries1m,
-			"penalty":           r.Client.Penalty,
+			"ip":                   r.ClientIP,
+			"ua_family":            r.Client.UAFamily,
+			"category":             r.Client.Category,
+			"bot":                  r.Client.Bot,
+			"bot_verified":         r.Client.BotVerified,
+			"verified_by":          r.Client.VerifiedBy,
+			"verifiable":           r.Client.Verifiable,
+			"operator":             r.Client.Operator,
+			"ai_purpose":           r.Client.AIPurpose,
+			"signature_agent":      r.Client.SignatureAgent,
+			"operator_rate_1m":     r.Client.OperatorRate1m,
+			"claims_browser":       r.Client.ClaimsBrowser,
+			"bot_score":            r.Client.BotScore,
+			"ua_tls_mismatch":      r.Client.UATLSMismatch,
+			"browser_gaps":         append([]string{}, r.Client.BrowserGaps...),
+			"ua_os_mismatch":       r.Client.UAOSMismatch,
+			"ua_h2_mismatch":       r.Client.UAH2Mismatch,
+			"rtt_gap_ms":           r.Client.RTTGapms,
+			"header_hash":          r.Client.HeaderHash,
+			"returning":            r.Client.Returning,
+			"country":              r.Client.Country,
+			"asn":                  int64(r.Client.ASN),
+			"as_org":               r.Client.ASOrg,
+			"hosting":              r.Client.Hosting,
+			"feeds":                append([]string{}, r.Client.Feeds...),
+			"rate_1m":              r.Client.Rate1m,
+			"errors_1m":            r.Client.Errors1m,
+			"not_found_1m":         r.Client.NotFound1m,
+			"distinct_paths_1m":    r.Client.DistinctPaths1m,
+			"cost_1m":              r.Client.Cost1m,
+			"early_retries_1m":     r.Client.EarlyRetries1m,
+			"penalty":              r.Client.Penalty,
+			"net":                  r.Client.Net,
+			"net_rate_1m":          r.Client.NetRate1m,
+			"net_clients_1m":       r.Client.NetClients1m,
+			"net_alike_rate_1m":    r.Client.NetAlikeRate1m,
+			"net_alike_clients_1m": r.Client.NetAlikeClients1m,
+			"net_penalty":          r.Client.NetPenalty,
 		},
 		"mcp": map[string]any{
 			"endpoint":         r.MCP.Endpoint != "",

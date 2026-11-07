@@ -234,6 +234,31 @@ rules:
     action: challenge
     mode: shadow
 
+  - id: network-rotation
+    title: Many /64s of one IPv6 network look alike, and this client is new
+    # An IPv6 client is tracked per /64, but a hosted server or a tunnel
+    # often has a /48: 65 536 /64s, each starting clean. client.net_* count
+    # the client's network (swarms.network_prefix, the /48) on every host:
+    # its /64s in the last minute that sent the same handshake, headers and
+    # browser as this one. A company's network can look like that too (one
+    # browser on every desk), so only in hosting networks or for clients
+    # that never came back, and watch it first.
+    when: >
+      client.net_alike_clients_1m >= 8 && (client.hosting || !client.returning)
+      && !client.bot_verified && !mcp.endpoint
+    score: 30
+    mode: shadow
+
+  - id: network-reputation
+    title: This client's IPv6 network earned a bad name, and the client is new
+    # The penalty all /64s of the network earned, decaying like a client's
+    # own: the next /64 a scraper takes does not start clean.
+    when: >
+      client.net_penalty >= 250 && client.net_clients_1m >= 3
+      && !client.returning && !client.bot_verified && !mcp.endpoint
+    action: challenge
+    mode: shadow
+
   - id: expensive-client
     title: A client costs the upstream more than 600 typical requests a minute
     # Cost 1 is a typical request of the host; costs.routes and the learned

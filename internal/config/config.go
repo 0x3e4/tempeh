@@ -399,6 +399,11 @@ type Config struct {
 	Swarms struct {
 		Enabled    bool `yaml:"enabled"`
 		MaxTracked int  `yaml:"max_tracked"` // about 1 KB each
+		// NetworkPrefix groups IPv6 clients by the network they are in (the
+		// /48 by default), so one that rotates through its /64s shows up:
+		// client.net_*. MaxNetworks bounds the networks tracked, 2 KB each.
+		NetworkPrefix int `yaml:"network_prefix"`
+		MaxNetworks   int `yaml:"max_networks"`
 	} `yaml:"swarms"`
 
 	// VisitorCookie is a cookie tempeh gives browsers that load a page, to
@@ -634,6 +639,8 @@ func Default() *Config {
 	c.VisitorCookie.Enabled = true
 	c.VisitorCookie.MaxAge = 30 * 24 * time.Hour
 	c.Swarms.MaxTracked = 10_000
+	c.Swarms.NetworkPrefix = 48
+	c.Swarms.MaxNetworks = 10_000
 	c.Costs.Default = 1
 	c.Costs.Learn = true
 	c.Costs.MaxRoutes = 5000
@@ -955,6 +962,12 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Swarms.MaxTracked < 100 {
 		return nil, errors.New("swarms.max_tracked must be at least 100")
+	}
+	if p := c.Swarms.NetworkPrefix; p < 32 || p > 64 {
+		return nil, errors.New("swarms.network_prefix must be 32 to 64 (the IPv6 network a client's /64 is counted in)")
+	}
+	if c.Swarms.MaxNetworks < 100 {
+		return nil, errors.New("swarms.max_networks must be at least 100")
 	}
 	if _, err := cost.NewTable(c.Costs.Default, c.Costs.Routes); err != nil {
 		return nil, err
