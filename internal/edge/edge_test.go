@@ -416,3 +416,74 @@ func TestJA4HeaderNoFalseMismatch(t *testing.T) {
 		t.Fatalf("tls %+v mismatch %v", ev.Request.TLS, ev.Request.Client.UATLSMismatch)
 	}
 }
+
+// Regression: behind a CDN that terminates TLS and opens its own TLS
+// connection to tempeh (Cloudflare), the handshake, the SYN and the HTTP/2
+// settings are the CDN's. They must not be held against the client the
+// trusted proxy names, or every browser behind it looks like a script.
+func TestProxiedConnectionIsNotTheClient(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml string
+		header     bool
+	}{
+		{"no ja4 header", "trusted_proxies: [127.0.0.1]\n", false},
+		{"ja4 header", "trusted_proxies: [127.0.0.1]\nja4_header: X-JA4\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, tc.yaml)
+			ts := httptest.NewUnstartedServer(h.srv)
+			ln, err := listenTCP("127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, err := SelfSigned()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.srv.Certs = certs.Static(cert, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			ts.Listener = h.srv.tlsListener(ts.Config, captureListener{Listener: ln})
+			ts.Config.ConnContext = connContext
+			ts.Start()
+			defer ts.Close()
+			client := &http.Client{Transport: &http.Transport{ForceAttemptHTTP2: true,
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+
+			get := func(xff string) events.Event {
+				req, _ := http.NewRequest("GET", "https://"+ln.Addr().String()+"/", nil)
+				for k, v := range browserHeaders {
+					req.Header.Set(k, v)
+				}
+				req.Header.Set("Sec-Fetch-Site", "none")
+				req.Header.Set("Sec-Fetch-Mode", "navigate")
+				req.Header.Set("Sec-Ch-Ua", `"Chromium";v="141"`)
+				req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+				req.Header.Set("X-JA4", "t13d1516h2_8daaf6152771_e5627efa2ab1")
+				if xff != "" {
+					req.Header.Set("X-Forwarded-For", xff)
+				}
+				_, ev := h.do(client, req)
+				return ev
+			}
+
+			// Forwarded for another client: nothing of the connection is its.
+			ev := get("198.51.100.7")
+			r := ev.Request
+			if r.ClientIP != "198.51.100.7" || r.Client.UATLSMismatch || r.Client.UAH2Mismatch || r.Client.UAOSMismatch ||
+				r.HTTP2.Present || r.TCP.Present || r.TCP.RTTms != 0 || r.TLS.RTTms != 0 {
+				t.Fatalf("proxied: client %s tls %+v h2 %+v tcp %+v mismatch tls=%v h2=%v os=%v", r.ClientIP, r.TLS, r.HTTP2, r.TCP,
+					r.Client.UATLSMismatch, r.Client.UAH2Mismatch, r.Client.UAOSMismatch)
+			}
+			if tc.header != (r.TLS.Present && r.TLS.Source == "header" && r.TLS.JA4 == "t13d1516h2_8daaf6152771_e5627efa2ab1") {
+				t.Fatalf("proxied tls: %+v", r.TLS)
+			}
+			if !tc.header && r.TLS.Present {
+				t.Fatalf("the proxy's handshake was taken for the client's: %+v", r.TLS)
+			}
+
+			// The trusted peer as the client itself: its own handshake.
+			if r := get("").Request; r.TLS.Source != "edge" || !r.Client.UATLSMismatch || !r.HTTP2.Present {
+				t.Fatalf("direct from the trusted peer: tls %+v h2 %+v", r.TLS, r.HTTP2)
+			}
+		})
+	}
+}

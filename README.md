@@ -282,6 +282,10 @@ That escalation is intended.
 > compute JA4. Point your DNS or port forwarding at tempeh and set
 > `upstream` to your reverse proxy. If a CDN or load balancer sits in front,
 > list it in `trusted_proxies` and, if it can compute JA4, set `ja4_header`.
+> A request it forwards for a client takes nothing from the connection: a
+> CDN that opens its own TLS connection to tempeh (Cloudflare with tempeh
+> as the origin) shows tempeh its own handshake, TCP stack and HTTP/2
+> settings, not the visitor's, so the checks on those stay quiet.
 
 ```yaml
 # tempeh.yaml
@@ -560,7 +564,10 @@ Sites without the include keep working exactly as before. To roll a site
 back, put its locations back into the public block.
 
 **What you give up.** tempeh never sees the client's TLS handshake, so there
-is no JA4 (unless the proxy computes it and sends `ja4_header`). Kernel
+is no JA4 (unless the proxy computes it and sends `ja4_header`). Nor are
+the TCP SYN, the HTTP/2 settings and the round trips the client's, so the
+checks on them (`ua_tls_mismatch`, `ua_h2_mismatch`, `ua_os_mismatch`,
+the round-trip gap) stay quiet for requests the proxy forwards. Kernel
 blocking has no effect either, because every packet comes from the proxy.
 Scoring, Sigma, policies, reputation, bans, alerts and stats all work, and
 client addresses come from the proxy.

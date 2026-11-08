@@ -329,6 +329,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Behind a CDN or proxy in `trusted_proxies` that opens its own TLS
+  connection to tempeh (Cloudflare with tempeh as the origin), the
+  connection's TLS handshake, TCP SYN, HTTP/2 settings and round trips
+  were taken for the client's. Every browser behind it got
+  `ua_tls_mismatch` (rule `ua-tls-mismatch`, +40) and often
+  `ua_h2_mismatch`. A request such a proxy forwards for another client now
+  takes nothing from the connection, only `ja4_header` if set. Clearances
+  and visitor cookies given to those clients end once, since they were
+  bound to the proxy's JA4.
 - A robots.txt with a `User-agent:` line that names no bot (empty, or only
   `/`) stopped tempeh: reading it panicked in the goroutine that loads the
   file, at the first request to that host with a crawler's User-Agent,

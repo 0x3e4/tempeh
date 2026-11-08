@@ -1100,6 +1100,13 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 	if trustedPeer && s.cfg.GeoIP.Header != "" {
 		req.Client.Country = geo.Normalize(r.Header.Get(s.cfg.GeoIP.Header))
 	}
+	// A trusted proxy that forwards another client's request: the connection
+	// is the proxy's, so are its TLS handshake, TCP SYN, HTTP/2 settings,
+	// header order and round trips. Held against the client, they would make
+	// every browser behind a CDN look like a script. Only the proxy's JA4
+	// header (ja4_header) speaks for the client then.
+	proxied := trustedPeer && req.ClientIP != peer.String()
+
 	if ip, err := netip.ParseAddr(req.ClientIP); err == nil {
 		if req.Client.Country == "" && s.Geo != nil {
 			req.Client.Country = s.Geo.Country(ip)
@@ -1109,7 +1116,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 		req.Client.Feeds = s.Feeds.Match(ip)
 	}
 
-	if h := helloFrom(r.Context()); h != nil {
+	if h := helloFrom(r.Context()); h != nil && !proxied {
 		req.TLS = engine.TLSInfo{
 			Source:      "edge",
 			Present:     true,
@@ -1122,7 +1129,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 		if len(h.ALPN) > 0 {
 			req.TLS.ALPN = h.ALPN[0]
 		}
-	} else if r.TLS != nil {
+	} else if r.TLS != nil && !proxied {
 		// TLS terminated here, but the ClientHello could not be parsed.
 		req.TLS = engine.TLSInfo{Source: "edge", Present: true, Version: tlsVersionName(r.TLS)}
 	} else if trustedPeer && s.cfg.JA4Header != "" {
@@ -1130,7 +1137,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 			req.TLS = engine.TLSInfo{Source: "header", Present: true, JA4: ja4, ALPN: alpnFromJA4(ja4)}
 		}
 	}
-	if cc := connFrom(r.Context()); cc != nil {
+	if cc := connFrom(r.Context()); cc != nil && !proxied {
 		if syn := cc.syn; syn != nil {
 			req.TCP = engine.TCPInfo{Present: true, Fingerprint: syn.Fingerprint(), OS: syn.OS(), TTL: syn.TTL,
 				Hops: syn.InitialTTL - syn.TTL, MSS: max(syn.MSS, 0)}
