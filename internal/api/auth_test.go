@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -150,8 +151,27 @@ func TestOIDCSignIn(t *testing.T) {
 
 	// Without a sign-in: the page sends to the sign-in, the API says 401,
 	// the styles still load (the sign-in pages wear them).
-	if r := get("/"); r.StatusCode != 302 || r.Header.Get("Location") != "auth/login" {
-		t.Fatalf("page: %d %s", r.StatusCode, r.Header.Get("Location"))
+	// The page is a sign-in page that sends the browser on at once, with
+	// the preview a chat app shows for the link: not the provider's page.
+	preq, _ := http.NewRequest("GET", srv.URL+"/", nil)
+	preq.Host = dashHost
+	page, err := noFollow.Do(preq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBody, _ := io.ReadAll(page.Body)
+	page.Body.Close()
+	for _, want := range []string{`http-equiv="refresh" content="0; url=auth/login"`, `href="auth/login"`,
+		`<meta property="og:title" content="Tempeh dashboard">`,
+		`<meta property="og:image" content="https://` + dashHost + `/icon-512.png">`, `href="favicon.ico"`} {
+		if page.StatusCode != 200 || !strings.Contains(string(pageBody), want) {
+			t.Fatalf("page without a sign-in: %d, no %s in\n%s", page.StatusCode, want, pageBody)
+		}
+	}
+	for _, icon := range []string{"/favicon.ico", "/apple-touch-icon.png", "/icon-512.png"} {
+		if r := get(icon); r.StatusCode != 200 {
+			t.Fatalf("%s without a sign-in: %d", icon, r.StatusCode)
+		}
 	}
 	if r := get("/api/status"); r.StatusCode != 401 {
 		t.Fatalf("api: %d", r.StatusCode)

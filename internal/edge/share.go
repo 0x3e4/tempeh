@@ -14,6 +14,10 @@ import (
 // forwarded.
 const SharePath = "/.tempeh/share/"
 
+// shareImage, after SharePath, is the image a chat app shows in its preview
+// of a shared link: the logo of the site's pages. It is no token.
+const shareImage = "logo"
+
 // maxShareLookups bounds the shared-link pages one client (an address, an
 // IPv6 /64) opens a minute.
 const maxShareLookups = 30
@@ -52,9 +56,29 @@ func (s *Server) serveShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p := page.SharePage{Nonce: page.Nonce(), State: page.ShareGone}
-	status := http.StatusNotFound
+	theme := s.limits.Load().pages.For(r.Host)
+	img, typ := theme.PreviewImage()
 	token := strings.TrimPrefix(r.URL.Path, SharePath)
+	if token == shareImage {
+		if img == nil || r.Method == http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		h.Set("Content-Type", typ)
+		h.Set("Cache-Control", "public, max-age=86400")
+		h.Set("Content-Security-Policy", "default-src 'none'")
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(img)
+		}
+		return
+	}
+
+	p := page.SharePage{Nonce: page.Nonce(), State: page.ShareGone}
+	if img != nil {
+		// Chat apps fetch the preview's image by an absolute address.
+		p.Image = req.Scheme + "://" + r.Host + SharePath + shareImage
+	}
+	status := http.StatusNotFound
 	if share.ValidToken(token) {
 		hash := share.Hash(token)
 		if r.Method == http.MethodPost {

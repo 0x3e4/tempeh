@@ -70,6 +70,9 @@ type SharePage struct {
 	// the open page, after it on the report; -1 for any number until it
 	// expires.
 	Left int
+	// Image is the address of the image a chat app shows in its preview of
+	// the link (the theme's logo); "" for none.
+	Image string
 	// Scheme renders the page in one color scheme ("light", "dark") for the
 	// dashboard's preview, or as the visitor's browser prefers ("").
 	Scheme string

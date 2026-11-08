@@ -5,7 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>{{if .Title}}{{.Title}}{{else if eq .P.State "open"}}{{.T.Texts.ShareTitle}}{{else}}{{.T.Texts.ShareGoneTitle}}{{end}}{{with .T.SiteName}} · {{.}}{{end}}</title>
-<style nonce="{{.P.Nonce}}">
+{{if ne .P.State "report"}}<meta property="og:type" content="website">
+<meta property="og:title" content="{{if eq .P.State "open"}}{{.T.Texts.ShareTitle}}{{else}}{{.T.Texts.ShareGoneTitle}}{{end}}">
+{{if eq .P.State "open"}}<meta property="og:description" content="{{.T.Texts.ShareMessage}}">
+{{end}}{{with .T.SiteName}}<meta property="og:site_name" content="{{.}}">
+{{end}}{{with .P.Image}}<meta property="og:image" content="{{.}}">
+{{end}}<meta name="twitter:card" content="summary">
+{{end}}<style nonce="{{.P.Nonce}}">
 :root { color-scheme: {{.Scheme}}; {{.Light}} }
 {{if .Dark}}@media (prefers-color-scheme: dark) { :root { {{.Dark}} } }
 {{end}}

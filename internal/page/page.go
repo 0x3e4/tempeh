@@ -67,9 +67,14 @@ type Theme struct {
 	// the settings above, not from another override.
 	Hosts map[string]yaml.Node `yaml:"hosts" json:"-"`
 
-	logo  template.URL // the logo as a data: URI
-	hosts map[string]*Theme
-	langs map[string]*Theme // by lowercased language tag, with Translate
+	logo template.URL // the logo as a data: URI
+	// preview is the logo as an image a chat app shows in a link preview,
+	// and its type: a PNG of tempeh's, or a raster logo of yours. An SVG
+	// logo has none: chat apps don't show SVG.
+	preview     []byte
+	previewType string
+	hosts       map[string]*Theme
+	langs       map[string]*Theme // by lowercased language tag, with Translate
 }
 
 // Colors are hex colors (#rgb or #rrggbb).
@@ -371,15 +376,19 @@ const NoLogo = "none"
 //go:embed tempeh.svg
 var tempehLogo []byte
 
+//go:embed tempeh.png
+var tempehPNG []byte
+
 // readLogo reads the logo file into a data: URI. SVG is shown as an image,
 // so scripts in it never run.
 func (t *Theme) readLogo() error {
-	t.logo = ""
+	t.logo, t.preview, t.previewType = "", nil, ""
 	switch t.Logo {
 	case NoLogo:
 		return nil
 	case "":
 		t.logo = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(tempehLogo))
+		t.preview, t.previewType = tempehPNG, "image/png"
 		return nil
 	}
 	f, err := os.Open(t.Logo)
@@ -397,6 +406,7 @@ func (t *Theme) readLogo() error {
 	typ := http.DetectContentType(data)
 	switch {
 	case typ == "image/png" || typ == "image/jpeg" || typ == "image/gif" || typ == "image/webp":
+		t.preview, t.previewType = data, typ
 	case strings.EqualFold(filepath.Ext(t.Logo), ".svg") && bytes.Contains(data, []byte("<svg")):
 		typ = "image/svg+xml"
 	default:
@@ -443,6 +453,10 @@ func (t *Theme) HostNames() []string {
 
 // HasLogo reports whether the theme shows a logo.
 func (t *Theme) HasLogo() bool { return t.logo != "" }
+
+// PreviewImage is the logo as an image for link previews and its type, or
+// nil when the theme has none a chat app would show (no logo, or SVG).
+func (t *Theme) PreviewImage() ([]byte, string) { return t.preview, t.previewType }
 
 // Draft applies a theme edited elsewhere (the dashboard's editor), as
 // JSON, on top of t and checks it. It cannot name a logo file: the draft

@@ -91,6 +91,21 @@ func TestShareLink(t *testing.T) {
 		if hdr.Get("Cache-Control") != "no-store, no-transform" || hdr.Get("Referrer-Policy") != "no-referrer" || hdr.Get("X-Robots-Tag") == "" {
 			t.Errorf("headers %v", hdr)
 		}
+		// The preview a chat app shows: the open page's words and the
+		// site's logo, nothing of the report.
+		for _, want := range []string{`<meta property="og:title" content="A report was shared with you">`,
+			`<meta property="og:description" content="It explains`, `<meta property="og:image" content="http://shop.example.com/.tempeh/share/logo">`} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("no %s in the open page", want)
+			}
+		}
+	}
+	if code, hdr, body := e.openShare("GET", "https://shop.example.com/.tempeh/share/logo"); code != 200 ||
+		hdr.Get("Content-Type") != "image/png" || !strings.HasPrefix(body, "\x89PNG") {
+		t.Fatalf("preview image: %d %s", code, hdr.Get("Content-Type"))
+	}
+	if code, _, _ := e.openShare("POST", "https://shop.example.com/.tempeh/share/logo"); code != 404 {
+		t.Fatalf("POST of the preview image: %d", code)
 	}
 
 	// The client that was refused may be the one opening it, banned or not.

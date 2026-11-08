@@ -2459,6 +2459,12 @@ tempeh ctl share -bot ClaudeBot -verified no -status 4xx
   expires: 24 hours by default, at most `share.max_ttl` (7 days). Opening it
   takes a click: link previews in chat apps and mail scanners that fetch
   every link only see the button, so they do not use it up.
+- **Its preview in a chat** shows the open page's heading and message from
+  `pages` (`share_title`, `share_message`), the site name and the logo,
+  nothing of the report. The logo is served at `/.tempeh/share/logo`:
+  tempeh's own as a PNG, or yours as it is if it is a PNG, JPEG, GIF or
+  WebP. An SVG logo or `logo: none` gives a preview without an image, since
+  chat apps don't show SVG.
 - **A snapshot.** The report is made when the link is, and kept as it is: the
   link shows no more than was shared, and works after the decision has left
   the event log. tempeh keeps only the hash of the token, so the link is in
@@ -3230,7 +3236,13 @@ came and the bot score; see [Bot management](#bot-management)), *rules* (the rul
 from its traffic; see [APIs (OpenAPI)](#apis-openapi)) and
 *settings* (hosts, upstreams, tokens, shared links, the pages editor, the status and where the data is kept: files, Redis or memory). The shield at
 the top shows whether tempeh enforces (gold rim), has stopped (red) or
-challenges everyone (filled), and opens the bypass menu. What it shows:
+challenges everyone (filled), and opens the bypass menu. It has an
+icon for tabs, bookmarks and home screens (`favicon.ico`, an SVG, and
+`apple-touch-icon.png`), and a link to it pasted into a chat shows a
+preview with its name and logo: the Open Graph tags carry the image's full
+address, from `oidc.redirect_url` with a sign-in, otherwise from the
+request's host (`https` when `X-Forwarded-Proto` says so). A login proxy in
+front answers the chat app with its own page instead. What it shows:
 
 - figures for the window (1 h, 6 h or 24 h);
 - traffic and blocks over time. Point at the chart, or focus it and use the
@@ -3465,6 +3477,9 @@ Some providers want a `groups` scope for it: add it to `oidc.scopes`
 - **Signing out** (in the footer) ends the sign-in at tempeh. The session at
   the provider stays, because ending it would sign the person out of every
   other application; the next sign-in may not ask for a password.
+- **Without a sign-in,** the page is a short sign-in page that sends the
+  browser on to the provider at once. A chat app that fetches a link to the
+  dashboard reads its preview there, not the provider's sign-in page.
 - **The audit log** has every sign-in, refused ones with why, and every
   change with who and which role.
 - `dashboard.auth` and `dashboard.oidc` need a restart; `roles` and

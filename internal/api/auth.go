@@ -127,6 +127,7 @@ type DashboardAuth struct {
 	session  time.Duration
 	secure   bool   // the cookies are Secure (the redirect URL is https)
 	base     string // the dashboard's path at the redirect URL's host: "/", "/tempeh/"
+	origin   string // the redirect URL's scheme and host, for link previews
 	key      atomic.Pointer[[]byte]
 	now      func() time.Time
 }
@@ -141,6 +142,7 @@ func NewDashboardAuth(cfg config.OIDC, client *http.Client) *DashboardAuth {
 		session: cfg.Session,
 		secure:  u.Scheme == "https",
 		base:    strings.TrimSuffix(u.Path, "auth/callback"),
+		origin:  u.Scheme + "://" + u.Host,
 		now:     time.Now,
 	}
 	return d
@@ -328,7 +330,7 @@ func authPage(w http.ResponseWriter, code int, title, text string) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>%[1]s - Tempeh</title>
-<link rel="icon" href="../logo.svg" type="image/svg+xml">
+%[3]s
 <link rel="stylesheet" href="../app.css">
 </head>
 <body>
@@ -339,7 +341,7 @@ func authPage(w http.ResponseWriter, code int, title, text string) {
 </main>
 </body>
 </html>
-`, html.EscapeString(title), html.EscapeString(text))
+`, html.EscapeString(title), html.EscapeString(text), iconLinks("../"))
 }
 
 func clip(s string, n int) string {

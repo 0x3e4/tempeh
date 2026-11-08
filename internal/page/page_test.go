@@ -295,3 +295,27 @@ func TestDraftLeavesTheThemeAlone(t *testing.T) {
 		t.Fatalf("the live list changed: %v", th.Errors)
 	}
 }
+
+// The image of a link preview: tempeh's PNG for its own logo, a raster logo
+// as it is, nothing for SVG (chat apps don't show it) or no logo.
+func TestPreviewImage(t *testing.T) {
+	dir := t.TempDir()
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	_ = os.WriteFile(filepath.Join(dir, "logo.png"), png, 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "logo.svg"), svg, 0o644)
+	for logo, want := range map[string]string{"": "image/png", NoLogo: "", filepath.Join(dir, "logo.png"): "image/png", filepath.Join(dir, "logo.svg"): ""} {
+		th := Defaults()
+		th.Logo = logo
+		if err := th.Prepare(); err != nil {
+			t.Fatalf("%q: %v", logo, err)
+		}
+		img, typ := th.PreviewImage()
+		if typ != want || (want == "") != (img == nil) || want != "" && !bytes.HasPrefix(img, []byte("\x89PNG")) {
+			t.Errorf("%q: %s, %d bytes", logo, typ, len(img))
+		}
+		if logo == filepath.Join(dir, "logo.png") && !bytes.Equal(img, png) {
+			t.Errorf("a raster logo was not taken as it is")
+		}
+	}
+}

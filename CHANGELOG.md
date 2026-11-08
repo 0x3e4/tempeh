@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Link previews and icons. A link to the dashboard pasted into a chat
+  shows its name, a line and the logo (Open Graph tags with the image's
+  full address), and the dashboard has a `favicon.ico` and an
+  `apple-touch-icon.png` beside its SVG icon, for bookmarks and home
+  screens. Without a sign-in its page is now a short sign-in page that
+  sends the browser on at once, where it was a redirect, so the preview
+  is not the provider's. A shared link's preview shows the open page's
+  heading and message and the site's logo, served at
+  `/.tempeh/share/logo` (tempeh's as a PNG, or a raster logo of yours).
 - The names of the cookies tempeh gives visitors are configurable:
   `challenge.cookie` for the clearance (default `tempeh_clearance`) and
   `visitor_cookie.name` for the visitor cookie (default `tempeh_visit`),

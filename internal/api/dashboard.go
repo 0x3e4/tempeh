@@ -34,6 +34,10 @@ func (a *API) DashboardHandler() http.Handler {
 			http.NotFound(w, r) // no directory listings
 			return
 		}
+		if r.URL.Path == "/" {
+			a.serveIndex(w, r)
+			return
+		}
 		files.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /api/status", a.status)
@@ -93,8 +97,7 @@ func (a *API) DashboardHandler() http.Handler {
 			return
 		case !signedIn:
 			// Relative, so a path in front of the dashboard stays.
-			h.Set("Location", strings.Repeat("../", strings.Count(r.URL.Path, "/")-1)+"auth/login")
-			w.WriteHeader(http.StatusFound)
+			a.signInPage(w, r, strings.Repeat("../", strings.Count(r.URL.Path, "/")-1))
 			return
 		case p.role == RoleNone && a.Auth != nil:
 			authPage(w, http.StatusForbidden, "No access", "You are signed in as "+p.user+", but no role in dashboard.roles names you or one of your groups.")
