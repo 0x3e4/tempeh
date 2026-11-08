@@ -746,7 +746,7 @@ keep compose.yml
   if [ "$monitoring" = y ]; then
     say ""
     say "  prometheus:"
-    say "    image: prom/prometheus:v3.6.0"
+    say "    image: prom/prometheus:v3.15.1"
     say "    volumes: [\"./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro\"]"
     say "    ports: [\"127.0.0.1:9090:9090\"]"
     say "    networks: [tempeh]"
@@ -754,7 +754,7 @@ keep compose.yml
     say "    depends_on: [$(echo $names | sed 's/ /, /g')]"
     say ""
     say "  grafana: # http://127.0.0.1:3000, admin / admin: change it at the first login"
-    say "    image: grafana/grafana:12.2.0"
+    say "    image: grafana/grafana:12.4.14"
     say "    environment:"
     say "      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/tempeh.json"
     say "    volumes:"
@@ -782,7 +782,7 @@ keep compose.yml
   if [ "$notify" = y ]; then
     say ""
     say "  apprise: # turns tempeh's alerts into messages"
-    say "    image: caronc/apprise:1.2.1"
+    say "    image: caronc/apprise:1.5.4"
     say "    environment:"
     say "      APPRISE_STATELESS_URLS: \${APPRISE_URLS}"
     say "      APPRISE_STATEFUL_MODE: disabled"

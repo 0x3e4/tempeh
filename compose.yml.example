@@ -126,7 +126,7 @@ services:
   # apprise-api turns tempeh's alerts into messages for ~100 services. The
   # destinations (and their credentials) live only here, not in tempeh.
   apprise:
-    image: caronc/apprise:latest # pin a release tag for production
+    image: caronc/apprise:1.5.4
     profiles: [notify]
     environment:
       APPRISE_STATELESS_URLS: ${APPRISE_URLS:-}
@@ -152,7 +152,7 @@ services:
     restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:v3.6.0
+    image: prom/prometheus:v3.15.1
     profiles: [monitoring]
     volumes:
       - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -162,7 +162,7 @@ services:
     depends_on: [tempeh-a, tempeh-b]
 
   grafana:
-    image: grafana/grafana:12.2.0
+    image: grafana/grafana:12.4.14
     profiles: [monitoring]
     environment:
       GF_SECURITY_ADMIN_PASSWORD: admin

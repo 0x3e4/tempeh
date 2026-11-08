@@ -257,6 +257,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Dependencies brought up to date, each released at least a week ago:
+  cel-go 0.33.2, maxminddb-golang 2.9.0, and the indirect cel.dev/expr
+  0.25.3, go.yaml.in/yaml 3.0.6 and protobuf 1.36.12; in the compose
+  example and what setup.sh writes, Prometheus 3.15.1, Grafana 12.4.14
+  and apprise-api 1.5.4 (the compose example used `latest`). govulncheck
+  finds nothing tempeh reaches. quic-go 0.65.0 and mkdocs-material 9.8.1
+  wait until they are a week old.
 - Sigma rules a request cannot match are no longer evaluated: tempeh works
   out the literals each rule requires (strings, wildcard parts, a literal
   every match of a regex has) and finds those of all rules in one
