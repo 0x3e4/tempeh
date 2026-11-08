@@ -18,7 +18,7 @@ import (
 // holds no id: two visitors in one network with the same browser get the
 // same binding.
 const (
-	visitorCookie = "tempeh_visit"
+	visitorCookie = "tempeh_visit" // the default name, visitor_cookie.name
 	visitorSize   = 8 + 16
 )
 
@@ -34,11 +34,12 @@ func visitorAge(cfg *config.Config) time.Duration {
 // tempeh gave this client (its network, TLS fingerprint, User-Agent and
 // host) within the cookie's lifetime.
 func (s *Server) returning(r *http.Request, req *engine.Request, now time.Time) bool {
-	age := s.limits.Load().visitor
+	lim := s.limits.Load()
+	age := lim.visitor
 	if age == 0 {
 		return false
 	}
-	c, err := r.Cookie(visitorCookie)
+	c, err := r.Cookie(lim.visitorName)
 	if err != nil {
 		return false
 	}
@@ -77,9 +78,9 @@ func sharedCacheable(h http.Header) bool {
 	return false
 }
 
-// setVisitor adds the visitor cookie to a response.
-func setVisitor(h http.Header, token string, secure bool, age time.Duration) {
-	c := &http.Cookie{Name: visitorCookie, Value: token, Path: "/", MaxAge: int(age / time.Second),
+// setVisitor adds the visitor cookie, called name, to a response.
+func setVisitor(h http.Header, name, token string, secure bool, age time.Duration) {
+	c := &http.Cookie{Name: name, Value: token, Path: "/", MaxAge: int(age / time.Second),
 		HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode}
 	h.Add("Set-Cookie", c.String())
 }

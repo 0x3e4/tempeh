@@ -952,9 +952,10 @@ Traefik and Caddy show the visitor tempeh's `403` as it is, page included.
 - **No responses.** tempeh never sees your app's answer. Rules on the
   status, the error and 404 counters, [learned costs](#costs) and the
   check of session cookies don't apply. Fixed costs from `costs.routes` do.
-- **The cookie reaches your app.** tempeh can't take `tempeh_clearance` out
-  of a request it doesn't forward. It is signed and bound to the client,
-  so it is no use to the app or to anyone who reads it there.
+- **The cookie reaches your app.** tempeh can't take the clearance
+  (`tempeh_clearance`, or `challenge.cookie`) out of a request it doesn't
+  forward. It is signed and bound to the client, so it is no use to the app
+  or to anyone who reads it there.
 - **Tarpit** holds the answer to the question, so the proxy waits with it.
   With `tarpit.then: forward` the answer is then `200`.
 - **What the upstream would have been told** comes with every `200`:
@@ -2168,6 +2169,7 @@ challenge:
   method: work     # work: proof of work in JavaScript; wait: no JavaScript; either: both
   wait: 5s         # how long the wait holds the page
   key_file: /data/challenge.key   # created on first start; workers share it
+  cookie: tempeh_clearance       # the clearance cookie's name
 ```
 
 Rules can ask for one too, with `action: challenge` (also in a Sigma
@@ -2182,7 +2184,7 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
 - **What the client sees.** A browser tab (a GET or HEAD navigation) gets a
   small page served by tempeh itself, with no external resources and a
   strict CSP. It finds the proof of work, posts it to `/.tempeh/challenge`,
-  gets the `tempeh_clearance` cookie and reloads. Until the cookie expires,
+  gets the clearance cookie and reloads. Until the cookie expires,
   the client's challenge decisions become allows. Other requests without a
   clearance (fetches, API calls, form posts) get a plain 403, since they
   can't run the page; a browser that loaded a page first has the cookie for
@@ -2205,6 +2207,13 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   and one solved challenge doesn't clear a botnet. It is `HttpOnly`,
   `SameSite=Lax`, and `Secure` over HTTPS (also behind a trusted proxy that
   sends `X-Forwarded-Proto: https`). The upstream never sees it.
+- **Its name** is `tempeh_clearance`, or what `challenge.cookie` says, for
+  example a name that doesn't tell a visitor what guards the site. It
+  must be a cookie name (letters, digits and `` !#$%&'*+-.^_`|~ ``, at
+  most 64) other than the visitor cookie's. `__Host-` and `__Secure-`
+  names are refused, since browsers drop those over plain HTTP. A new name
+  applies on reload and ends the clearances given under the old one: those
+  visitors solve one challenge again.
 - **Order.** allow, block, block by score, tarpit, tarpit by score, then
   challenge. A clearance only answers a challenge: a client scoring above the
   tarpit threshold is still tarpitted.
@@ -2650,10 +2659,10 @@ through.
 
 **Coming back: the visitor cookie.** Scrapers keep no state across
 addresses, people do. tempeh gives every browser that loads a page a
-visitor cookie (`tempeh_visit`) and sees who sends it back:
-`client.returning` for the request, `swarm.returning` for the swarm. A
-scraper that takes every request through another address never shows a
-valid one, even if it keeps a cookie jar.
+visitor cookie (`tempeh_visit`, or `visitor_cookie.name`) and sees who
+sends it back: `client.returning` for the request, `swarm.returning` for
+the swarm. A scraper that takes every request through another address
+never shows a valid one, even if it keeps a cookie jar.
 - **No id in it:** only when it was issued, sealed with tempeh's key and
   bound to the client's network (/24, /64), TLS fingerprint, User-Agent
   and host, like the challenge's clearance. Two people in one network with
@@ -2662,6 +2671,9 @@ valid one, even if it keeps a cookie jar.
   only responses a shared cache can't store (`Cache-Control` without
   `public` or `s-maxage`): a CDN in front keeps caching your pages.
 - **Not in auth-request mode,** where the proxy answers the client.
+- **Its name** follows the rules of the clearance's (see
+  [Challenges](#challenges)) and must differ from it. A new name applies on
+  reload, and every visitor counts as new once.
 - **The rule `swarm-never-returns`** challenges a swarm of 100 or more
   clients in a minute that spreads over the site and almost never comes
   back (`swarm.returning < 0.05`). A client that does come back is left
@@ -2757,6 +2769,7 @@ swarms:
 visitor_cookie:
   enabled: true
   max_age: 720h             # 30 days
+  name: tempeh_visit        # its name; not the clearance's (challenge.cookie)
 ```
 
 ---

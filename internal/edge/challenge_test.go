@@ -211,9 +211,14 @@ func TestChallengeHead(t *testing.T) {
 }
 
 func TestWithoutOwnCookies(t *testing.T) {
-	got := withoutOwnCookies([]string{"a=1; tempeh_clearance=x; b=2", "tempeh_clearance=y; tempeh_visit=z", "c=3", "tempeh_other=4"})
+	got := withoutOwnCookies([]string{"a=1; tempeh_clearance=x; b=2", "tempeh_clearance=y; tempeh_visit=z", "c=3", "tempeh_other=4"}, clearanceCookie, visitorCookie)
 	if strings.Join(got, "|") != "a=1; b=2|c=3|tempeh_other=4" {
 		t.Fatalf("got %q", got)
+	}
+	// Configured names: those go, the defaults are someone else's cookies then.
+	got = withoutOwnCookies([]string{"a=1; cf=x; tempeh_clearance=y", "sid=z", "sidx=1"}, "cf", "sid")
+	if strings.Join(got, "|") != "a=1; tempeh_clearance=y|sidx=1" {
+		t.Fatalf("configured names: got %q", got)
 	}
 }
 
@@ -504,4 +509,58 @@ func tokenBits(token string) int {
 		return -1
 	}
 	return int(raw[8])
+}
+
+// Configured cookie names: the clearance and the visitor cookie are set,
+// read and kept from the upstream under them, and the default names mean
+// nothing to tempeh then.
+func TestCookieNames(t *testing.T) {
+	h := guardedHarness(t, "challenge: {difficulty: 8, cookie: clr}\nvisitor_cookie: {name: vis}\n")
+
+	_, _, token := h.page("/guarded/a", browserHeaders)
+	resp, _ := h.answer(browserHeaders, token, proof(token, 8, true))
+	var clearance *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == clearanceCookie {
+			t.Fatal("the clearance was set under the default name")
+		}
+		if c.Name == "clr" {
+			clearance = c
+		}
+	}
+	if clearance == nil {
+		t.Fatalf("no clearance named clr: %v", resp.Header.Values("Set-Cookie"))
+	}
+
+	// Under the default name the clearance counts for nothing.
+	if resp, ev, _ := h.page("/guarded/a", browserHeaders, &http.Cookie{Name: clearanceCookie, Value: clearance.Value}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("clearance under the default name: %d %+v", resp.StatusCode, ev.Decision)
+	}
+
+	// Under its name it clears, and the upstream sees neither cookie.
+	resp, ev, _ := h.page("/guarded/a", browserHeaders, clearance, &http.Cookie{Name: visitorCookie, Value: "x"}, &http.Cookie{Name: "app", Value: "1"})
+	if resp.StatusCode != http.StatusOK || ev.Decision.Action != engine.ActionAllow {
+		t.Fatalf("cleared: %d %+v", resp.StatusCode, ev.Decision)
+	}
+	if got := h.lastHdr.Get("Cookie"); got != visitorCookie+"=x; app=1" {
+		t.Fatalf("upstream got Cookie %q", got)
+	}
+	var visit *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == visitorCookie {
+			t.Fatal("the visitor cookie was set under the default name")
+		}
+		if c.Name == "vis" {
+			visit = c
+		}
+	}
+	if visit == nil {
+		t.Fatalf("no visitor cookie named vis: %v", resp.Header.Values("Set-Cookie"))
+	}
+	if _, ev, _ = h.page("/guarded/a", browserHeaders, clearance, visit); !ev.Request.Client.Returning {
+		t.Fatal("the visitor cookie under its configured name did not count")
+	}
+	if got := h.lastHdr.Get("Cookie"); got != "" {
+		t.Fatalf("upstream got Cookie %q", got)
+	}
 }

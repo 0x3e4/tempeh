@@ -315,6 +315,10 @@ type Config struct {
 		Method string `yaml:"method"`
 		// Wait is how long the wait holds the page (1s to 30s).
 		Wait time.Duration `yaml:"wait"`
+		// Cookie is the name of the clearance cookie a solved challenge sets
+		// (default tempeh_clearance). Changing it ends the clearances given
+		// under the old name.
+		Cookie string `yaml:"cookie"`
 		// PrivateTokens: Privacy Pass issuers (their server names) whose
 		// tokens clear a client in place of the challenge. Safari on iOS
 		// and macOS fetches one without the visitor noticing (Apple's
@@ -441,6 +445,7 @@ type Config struct {
 	VisitorCookie struct {
 		Enabled bool          `yaml:"enabled"`
 		MaxAge  time.Duration `yaml:"max_age"`
+		Name    string        `yaml:"name"` // default tempeh_visit
 	} `yaml:"visitor_cookie"`
 
 	// Costs estimates what each request costs the upstream, in typical
@@ -667,6 +672,8 @@ func Default() *Config {
 	c.Swarms.Enabled = true
 	c.VisitorCookie.Enabled = true
 	c.VisitorCookie.MaxAge = 30 * 24 * time.Hour
+	c.VisitorCookie.Name = "tempeh_visit"
+	c.Challenge.Cookie = "tempeh_clearance"
 	c.Swarms.MaxTracked = 10_000
 	c.Swarms.NetworkPrefix = 48
 	c.Swarms.MaxNetworks = 10_000
@@ -1024,6 +1031,9 @@ func Load(path string) (*Config, error) {
 	}
 	if a := c.VisitorCookie.MaxAge; a < time.Hour || a > 400*24*time.Hour {
 		return nil, errors.New("visitor_cookie.max_age must be 1h to 9600h (400 days)")
+	}
+	if err := cookieNames(c.VisitorCookie.Name, c.Challenge.Cookie); err != nil {
+		return nil, err
 	}
 	if c.Swarms.MaxTracked < 100 {
 		return nil, errors.New("swarms.max_tracked must be at least 100")

@@ -28,6 +28,8 @@ type hotLimits struct {
 	costs          *cost.Table
 	pages          *page.Theme
 	visitor        time.Duration // the visitor cookie's lifetime; 0: off
+	visitorName    string        // visitor_cookie.name
+	clearanceName  string        // challenge.cookie
 	hosts          []string      // hosts from tempeh.yaml, normalized
 	routes         map[string]config.Route
 	tlsVerify      string // upstream_tls_verify, for routes added at runtime
@@ -54,9 +56,13 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	if s.APIs != nil {
 		s.APIs.Configure(cfg.OpenAPI.APIs)
 	}
+	visitorName, clearanceName := cfg.VisitorCookie.Name, cfg.Challenge.Cookie
+	if visitorName == "" || clearanceName == "" { // a hand-made config
+		visitorName, clearanceName = visitorCookie, clearanceCookie
+	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
-		costs: costs, pages: pages, visitor: visitorAge(cfg), hosts: cfg.HostList(),
+		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, tlsVerify: cfg.UpstreamTLSVerify, hideHeaders: cfg.HideResponseHeaders})
 }
 
@@ -200,7 +206,7 @@ func (s *Server) checkResponse(resp *http.Response) error {
 		}
 	}
 	if rc != nil && lim.visitor > 0 && !rc.req.Client.Returning && wantsPage(resp.Request) && !sharedCacheable(resp.Header) {
-		setVisitor(resp.Header, s.visitorToken(rc.req, time.Now()), rc.req.Scheme == "https", lim.visitor)
+		setVisitor(resp.Header, lim.visitorName, s.visitorToken(rc.req, time.Now()), rc.req.Scheme == "https", lim.visitor)
 	}
 	if rc != nil && resp.StatusCode >= 400 && wantsPage(resp.Request) {
 		if th := lim.pages.For(rc.req.Host); th.Replaces(resp.StatusCode) {

@@ -22,7 +22,7 @@ import (
 const ChallengePath = "/.tempeh/challenge"
 
 const (
-	clearanceCookie = "tempeh_clearance"
+	clearanceCookie = "tempeh_clearance" // the default name, challenge.cookie
 	// challengeTTL is how long a client has to solve a challenge.
 	challengeTTL = 10 * time.Minute
 	macLen       = 16
@@ -128,7 +128,7 @@ func (s *Server) newWait(req *engine.Request, wait time.Duration, now time.Time)
 
 // cleared reports whether the request carries a valid clearance.
 func (s *Server) cleared(r *http.Request, req *engine.Request) bool {
-	c, err := r.Cookie(clearanceCookie)
+	c, err := r.Cookie(s.limits.Load().clearanceName)
 	if err != nil {
 		return false
 	}
@@ -382,11 +382,12 @@ func (s *Server) answerWait(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 // setClearance sets the cookie that turns the client's challenges into
 // allows until it expires.
 func (s *Server) setClearance(w http.ResponseWriter, r *http.Request, rc *reqCtx, now time.Time) {
-	ttl := s.limits.Load().challenge.ttl
+	lim := s.limits.Load()
+	ttl := lim.challenge.ttl
 	data := make([]byte, clearanceSize)
 	binary.BigEndian.PutUint64(data, uint64(now.Add(ttl).Unix()))
 	copy(data[8:], binding(rc.req))
-	http.SetCookie(w, &http.Cookie{Name: clearanceCookie, Value: s.seal("clearance", data), Path: "/",
+	http.SetCookie(w, &http.Cookie{Name: lim.clearanceName, Value: s.seal("clearance", data), Path: "/",
 		MaxAge: int(ttl / time.Second), HttpOnly: true, Secure: s.https(r, rc), SameSite: http.SameSiteLaxMode})
 }
 
@@ -396,19 +397,20 @@ func (s *Server) https(r *http.Request, rc *reqCtx) bool {
 	return r.TLS != nil || rc.trustedPeer && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-// withoutOwnCookies removes tempeh's cookies (the clearance, the visitor
-// cookie) from Cookie header lines, so the upstream never sees them.
-func withoutOwnCookies(lines []string) []string {
+// withoutOwnCookies removes tempeh's cookies (the clearance and the visitor
+// cookie, by their configured names) from Cookie header lines, so the
+// upstream never sees them.
+func withoutOwnCookies(lines []string, clearance, visitor string) []string {
 	var out []string
 	for _, line := range lines {
-		if !strings.Contains(line, "tempeh_") {
+		if !strings.Contains(line, clearance) && !strings.Contains(line, visitor) {
 			out = append(out, line)
 			continue
 		}
 		var keep []string
 		for _, c := range strings.Split(line, ";") {
 			name, _, _ := strings.Cut(strings.TrimSpace(c), "=")
-			if name != clearanceCookie && name != visitorCookie {
+			if name != clearance && name != visitor {
 				keep = append(keep, strings.TrimSpace(c))
 			}
 		}

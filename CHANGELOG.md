@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The names of the cookies tempeh gives visitors are configurable:
+  `challenge.cookie` for the clearance (default `tempeh_clearance`) and
+  `visitor_cookie.name` for the visitor cookie (default `tempeh_visit`),
+  for example so they don't name what guards the site. Both apply on
+  reload; `__Host-` and `__Secure-` names are refused.
 - Where the data is kept: *Settings → Status*, `tempeh ctl status` and
   `storage` in `/v1/status` list each kind of state (bans and rule
   modes, hosts and routes, tokens, counters, correlation counts, the event

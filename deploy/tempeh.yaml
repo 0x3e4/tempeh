@@ -250,6 +250,7 @@ challenge:
   method: work
   wait: 5s                # 1s to 30s, whole seconds
   key_file: /data/challenge.key   # signs challenges and cookies; workers share it
+  cookie: tempeh_clearance      # the clearance cookie's name; not visitor_cookie.name
   # Privacy Pass issuers whose tokens clear a client in place of the
   # challenge: Safari on iOS and macOS fetches one unnoticed (Apple's
   # Private Access Tokens). Read at startup. README "Without the wait".
@@ -332,6 +333,7 @@ swarms:
 visitor_cookie:
   enabled: true
   max_age: 720h           # 30 days
+  name: tempeh_visit      # its name; not challenge.cookie
 
 # What each request costs the upstream, in typical requests of its host
 # (README "Costs"): fixed for the routes listed, otherwise learned from how

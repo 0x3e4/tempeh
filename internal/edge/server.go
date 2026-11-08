@@ -877,7 +877,8 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		r.Header.Del("Http2-Settings")
 	}
 	if c := r.Header.Values("Cookie"); len(c) > 0 {
-		if c = withoutOwnCookies(c); len(c) > 0 {
+		lim := s.limits.Load()
+		if c = withoutOwnCookies(c, lim.clearanceName, lim.visitorName); len(c) > 0 {
 			r.Header["Cookie"] = c
 		} else {
 			r.Header.Del("Cookie")
