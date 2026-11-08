@@ -129,8 +129,10 @@ func TestSigmaSync(t *testing.T) {
 	if m := a.rule("keep"); m == nil || m.Title != "SigmaHQ copy" || m.Mode != engine.ModeShadow {
 		t.Fatalf("a synced rule replaces the image's copy, in shadow: %+v", m)
 	}
-	if m := a.rule("old"); m == nil || m.Mode != engine.ModeEnforce {
-		t.Fatalf("an image rule nobody changed: %+v", m)
+	// The image's SigmaHQ copy is in shadow until a sync brings the rule:
+	// it came from the unsigned archive without that review.
+	if m := a.rule("old"); m == nil || m.Mode != engine.ModeShadow {
+		t.Fatalf("an image SigmaHQ rule the sync did not bring: %+v", m)
 	}
 	if a.rule("old") == nil {
 		t.Fatal("image rules not in SigmaHQ stay")

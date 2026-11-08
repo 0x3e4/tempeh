@@ -245,7 +245,8 @@ scripts/rollout.sh --build       # later: rebuild and update the workers one at 
 ```
 
 The image build downloads the SigmaHQ web rules (`--build-arg SIGMA_SYNC=false`
-for an offline build). State (events, bans, the admin token) lives in the
+for an offline build); they run in shadow mode until the runtime sync brings
+them ([Keeping the SigmaHQ rules current](#keeping-the-sigmahq-rules-current)). State (events, bans, the admin token) lives in the
 `/data` volume, which both workers share. Either worker shows every decision;
 see [Several workers](#several-workers-updates-without-downtime).
 
@@ -1552,8 +1553,15 @@ polls the policy, Sigma and config files and reloads when one changes.
 
 ### Keeping the SigmaHQ rules current
 
-The image contains the SigmaHQ rules of the day it was built. With
-`sigma.sync`, tempeh fetches new ones itself:
+The image contains the SigmaHQ rules of the day it was built, in
+`rules/sigma/sigmahq`. They run in shadow mode until `sigma.sync` brings
+them: the archive is not signed, and the build takes it as it is, so one
+rule on SigmaHQ's master that day could otherwise block everyone in every
+image built from it. A rule the sync brings replaces the image's copy and
+runs in the mode its status gives (or shadow, if new or changed, see
+below); `sigma.overrides` or `tempeh ctl rule <id> -mode enforce`
+enforces one before that. With `sigma.sync`, tempeh fetches new ones
+itself:
 
 ```yaml
 sigma:

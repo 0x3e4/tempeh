@@ -1159,6 +1159,27 @@ func (c *Config) sigmaLayers() [][]string {
 	return append(layers, c.Sigma.Paths)
 }
 
+// shadowImageSigmaHQ runs the SigmaHQ rules that came with the image (a
+// "sigmahq" directory in sigma.paths) in shadow mode where their status
+// would enforce them. They were taken from the unsigned SigmaHQ archive when
+// the image was built, without the review the runtime sync gives new rules
+// (new_rules: shadow): one rule on SigmaHQ's master that day could otherwise
+// block everyone in every image built from it. A rule the runtime sync
+// brings replaces the image's copy and runs in its own mode; a mode in
+// sigma.overrides, or one set at runtime, enforces it before that.
+func (c *Config) shadowImageSigmaHQ(rep *sigma.Report) {
+	for _, r := range rep.Loaded {
+		m := r.Meta()
+		if m.Mode != engine.ModeEnforce || !slices.Contains(strings.Split(filepath.ToSlash(m.File), "/"), "sigmahq") {
+			continue
+		}
+		if ov, set := c.Sigma.Overrides[m.ID]; set && ov.Mode != "" {
+			continue // the operator chose
+		}
+		m.Mode = engine.ModeShadow
+	}
+}
+
 // SyncedSigmaPointer is the file in sigma.sync.dir that names the current
 // rule set.
 const SyncedSigmaPointer = "current"
@@ -1193,11 +1214,15 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 	d.Policies = len(rules)
 
 	d.Sigma = &sigma.Report{}
-	for _, layer := range c.sigmaLayers() {
+	layers := c.sigmaLayers()
+	for i, layer := range layers {
 		files, ferrs := policy.Expand(layer)
 		rep := sigma.Load(files, c.Sigma.Options)
 		for _, e := range ferrs {
 			rep.Failed = append(rep.Failed, sigma.Issue{Reason: e.Error()})
+		}
+		if i == len(layers)-1 {
+			c.shadowImageSigmaHQ(rep)
 		}
 		d.Sigma.Merge(rep)
 	}

@@ -214,7 +214,7 @@ sigma:
   # before start in shadow mode and are announced through notify.
   sync:
     every: 6h                      # 0: only on `tempeh ctl sigma sync`
-    dir: /data/sigmahq             # unset: only the image's rules
+    dir: /data/sigmahq             # unset: only the image's rules, which run in shadow mode until a sync brings them
     new_rules: shadow              # new and changed rules: shadow | rule (mode from the rule's status)
   categories: [webserver]          # add "proxy" for the SigmaHQ proxy rules
   enforce_statuses: [stable, test] # other statuses (experimental) run in shadow mode

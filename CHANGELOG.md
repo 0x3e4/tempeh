@@ -497,6 +497,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   notice if the copy was deprecated. Such rules are now left out of the
   sync, which names them (`refused` in `/v1/sigma/sync`, `tempeh ctl sigma
   sync`, the dashboard and the `sigma_sync` alert).
+- The image build takes the SigmaHQ rules from the unsigned master
+  archive as they are that day, and they ran in the mode their status
+  gives: one critical rule matching everything on master would have
+  blocked every request in every image built then, without the shadow
+  phase the runtime sync gives new rules. The image's SigmaHQ rules
+  (`rules/sigma/sigmahq`) now run in shadow mode until the runtime sync
+  brings them; `sigma.overrides` or a mode set at runtime enforces one
+  before that.
 
 ## [0.8.0] - 2026-11-02
 

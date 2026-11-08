@@ -11,7 +11,10 @@ ARG VERSION
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w ${VERSION:+-X main.version=${VERSION}}" -o /out/tempeh ./cmd/tempeh
 
 # Bundle the SigmaHQ webserver/proxy rules. Set SIGMA_SYNC=false for an
-# offline build; the local example rules are always included.
+# offline build; the local example rules are always included. The archive
+# is not signed, so the rules in sigmahq/ run in shadow mode until the
+# runtime sync (sigma.sync) brings them, or a mode set for them enforces
+# them; the dir name sigmahq is what marks them.
 ARG SIGMA_SYNC=true
 ARG SIGMA_URL=https://github.com/SigmaHQ/sigma/archive/refs/heads/master.tar.gz
 RUN mkdir -p /out/rules/sigma /out/data \
