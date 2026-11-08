@@ -3425,7 +3425,7 @@ dashboard:
   oidc:
     issuer: https://id.example.com/application/o/tempeh/
     client_id: tempeh
-    client_secret_file: /run/secrets/oidc   # or TEMPEH_OIDC_CLIENT_SECRET
+    client_secret_file: /run/secrets/oidc   # or client_secret: inline, or TEMPEH_OIDC_CLIENT_SECRET
 ```
 
 **At the provider,** register a web application with the redirect URL
@@ -3434,7 +3434,10 @@ set `oidc.redirect_url` when the dashboard sits under a path of another
 site, `https://example.com/tempeh/auth/callback`). A confidential client
 with a secret or a public one without: tempeh uses PKCE either way. The
 groups have to reach the ID token:
-- **Authentik** puts them in `groups` with the `profile` scope.
+- **Authentik** puts them in `groups` with the `profile` scope. Pick a
+  *Signing Key* on the provider: without one Authentik signs with the
+  client secret (HS256), and tempeh takes only RS256, PS256, ES256 and
+  ES384.
 - **Keycloak** needs a *Group Membership* mapper on the client (full group
   path off), or list the users.
 - **Entra ID** sends group object ids once *groups claim* is on; name those,
