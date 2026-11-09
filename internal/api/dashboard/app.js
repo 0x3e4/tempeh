@@ -1303,7 +1303,8 @@
     const body = { detail: sharing.detail, ttl: sharing.ttl, views: +sharing.views, note: sharing.note };
     let link = null;
     const ok = await doing(async () => { link = await create(body); },
-      () => "Link made" + (link.count ? " for " + link.count + (link.count === 1 ? " decision" : " decisions") : "") + ": " +
+      () => "Link made" + (link.count ? " for " + link.count + (link.count === 1 ? " decision" : " decisions") +
+        (link.lines && link.lines < link.count ? " in " + link.lines + (link.lines === 1 ? " line" : " lines") : "") : "") + ": " +
         (link.views === 1 ? "it opens once" : link.views ? "it opens " + link.views + " times" : "it opens") + " until " + stamp(link.expires) + ".");
     if (ok && link) {
       sharing.url = link.url;
@@ -1313,7 +1314,7 @@
   }
 
   // The decisions the list shows, as one report: picked by the filter, as
-  // the list is; the newest 50 at most.
+  // the list is; the newest 10 000 at most, the same requests on one line.
   function groupFilter() {
     const f = {};
     for (const k of [...FILTERS, "host"]) if (state[k]) f[k] = state[k];
@@ -1328,9 +1329,10 @@
     $("ledger-share").hidden = !can;
     if (!can && sharing.id.startsWith("group:")) sharing.id = "";
     $("ledger-share").setAttribute("aria-pressed", String(sharing.id === groupKey()));
-    const n = Math.min(state.total || state.events.length, 50);
+    const n = Math.min(state.total || state.events.length, 10000);
     const panel = can ? shareForm(groupKey(), "Share these decisions",
-      "One link to the newest " + (n === 1 ? "decision" : n + " decisions") + " the list shows, as one report: what they have in common once, each request on a line.",
+      "One link to " + (n === 1 ? "the decision" : ((state.total || 0) > 10000 ? "the newest " : "all ") + n.toLocaleString("en") + " decisions") +
+        " the list shows, as one report: what they have in common once, the same requests on one line with how often they came.",
       (body) => write("POST", "api/shares", JSON.stringify({ ...body, filter: groupFilter() }))) : null;
     $("share-group").hidden = !panel;
     if (panel) full($("share-group"), panel);

@@ -2,6 +2,7 @@ package share
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -126,5 +127,50 @@ func TestBuildMany(t *testing.T) {
 	}
 	if last := rep.Advice[len(rep.Advice)-1]; last != closing {
 		t.Errorf("advice ends with %q", last)
+	}
+}
+
+// A scanner's thousand requests are one line with how often and from how
+// many addresses; every decision is counted, and the lines beyond
+// MaxItems are said, not listed.
+func TestBuildManyGroups(t *testing.T) {
+	base := blockedEvent()
+	var evs []events.Event
+	at := base.Request.Time.Add(time.Hour)
+	add := func(path, ip string) {
+		e := *base
+		e.Request.ID = fmt.Sprintf("%016x", len(evs))
+		e.Request.Path, e.Request.ClientIP, e.Request.Time = path, ip, at.Add(-time.Duration(len(evs))*time.Second)
+		evs = append(evs, e)
+	}
+	for i := range 1000 {
+		add("/wp-login.php", fmt.Sprintf("203.0.113.%d", i%40))
+	}
+	for i := range MaxItems + 5 {
+		add(fmt.Sprintf("/probe-%d", i), "198.51.100.7")
+	}
+	rep := BuildMany(evs, Summary, "", "from network AS64500")
+	if rep.Total != 1000+MaxItems+5 || rep.Actions["block"] != rep.Total || len(rep.Items) != MaxItems ||
+		rep.More != 6 || rep.MoreRequests != 6 {
+		t.Fatalf("total %d actions %v items %d more %d/%d", rep.Total, rep.Actions, len(rep.Items), rep.More, rep.MoreRequests)
+	}
+	top := rep.Items[0]
+	if top.Count != 1000 || top.Request != "40 addresses  GET /wp-login.php?…" || top.Reference != evs[0].Request.ID ||
+		!top.Time.Equal(evs[0].Request.Time) || !top.First.Equal(evs[999].Request.Time) {
+		t.Fatalf("the scanner's line: %+v", top)
+	}
+	// Lines of one request: no count, the address masked, newest first.
+	if one := rep.Items[1]; one.Count != 0 || !one.First.IsZero() || one.Request != "198.51.100.x  GET /probe-0?…" {
+		t.Fatalf("a single request: %+v", one)
+	}
+	if !strings.Contains(fmt.Sprint(rep.Rules), "(1205 times)") {
+		t.Errorf("rules: %+v", rep.Rules)
+	}
+
+	// Technical: the score on each line, a range when it varies.
+	evs[1].Decision.Score = 120
+	tech := BuildMany(evs[:3], Technical, "", "")
+	if len(tech.Items) != 1 || !strings.HasPrefix(tech.Items[0].Why, "score 95 to 120; ") {
+		t.Fatalf("technical: %+v", tech.Items)
 	}
 }

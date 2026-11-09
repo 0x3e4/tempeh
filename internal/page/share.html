@@ -42,6 +42,8 @@ ol.items li:first-child { border-top: 0; }
 ol.items small { display: block; margin: 0.125rem 0 0; font-size: 0.8125rem; }
 .result { color: var(--muted); }
 .result--block { color: var(--error); }
+.count { color: var(--muted); font-size: 0.875rem; white-space: nowrap; }
+.more { margin: 0.5rem 0 0; font-size: 0.875rem; }
 ul.advice li { margin: 0 0 0.375rem; }
 hr { border: 0; border-top: 1px solid var(--rule); margin: 1.75rem 0 0; }
 button {
@@ -75,10 +77,11 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
   </dl>
 {{with .Items}}  <h2>The requests</h2>
   <ol class="items">{{range .}}
-    <li><span class="mono">{{stamp .Time $.Days}}</span> <span class="mono">{{with .Host}}{{.}} {{end}}{{.Request}}</span> <span class="result result--{{.Action}}">{{result .}}</span>
-      {{with .Why}}<small>{{.}}</small>{{end}}<small class="mono">{{.Reference}}</small></li>{{end}}
+    <li><span class="mono">{{if gt .Count 1}}{{span .First .Time $.Days}}{{else}}{{stamp .Time $.Days}}{{end}}</span> <span class="mono">{{with .Host}}{{.}} {{end}}{{.Request}}</span> <span class="result result--{{.Action}}">{{result .}}</span>{{if gt .Count 1}} <span class="count">{{.Count}} times</span>{{end}}
+      {{with .Why}}<small>{{.}}</small>{{end}}<small class="mono">{{.Reference}}{{if gt .Count 1}} (the newest){{end}}</small></li>{{end}}
   </ol>
-{{end}}{{with .Rules}}  <h2>What applied</h2>
+{{with $.More}}  <p class="more">and {{.}} more kinds of request{{with $.MoreRequests}} ({{.}} requests){{end}}, not listed</p>
+{{end}}{{end}}{{with .Rules}}  <h2>What applied</h2>
   <dl>{{range .}}
     <dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
   </dl>

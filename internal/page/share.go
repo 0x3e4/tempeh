@@ -27,23 +27,35 @@ type Report struct {
 	Advice    []string  `json:"advice,omitempty"`
 
 	// A report about several decisions (a client's, a network's, a
-	// path's): what picked them in Scope, each in Items, newest first.
+	// path's): what picked them in Scope, in Items each request with how
+	// often it came: the most frequent first, newest first among equals.
 	// The fields above then hold what they have in common, Time the
 	// oldest and Until the newest.
 	Scope string    `json:"scope,omitempty"`
 	Until time.Time `json:"until,omitzero"`
 	Items []Item    `json:"items,omitempty"`
+	// Total counts the decisions, Actions them by what they got; the
+	// same requests share an item. More items did not fit, with
+	// MoreRequests decisions. Reports made before these were kept have
+	// none: an item each, all of them listed.
+	Total        int            `json:"total,omitempty"`
+	Actions      map[string]int `json:"actions,omitempty"`
+	More         int            `json:"more,omitempty"`
+	MoreRequests int            `json:"more_requests,omitempty"`
 }
 
-// Item is one decision of a report about several.
+// Item is one decision of a report about several, or Count of them that
+// were the same request, from First to Time.
 type Item struct {
 	Time      time.Time `json:"time"`
-	Host      string    `json:"host,omitempty"` // when they went to several sites
+	First     time.Time `json:"first,omitzero"`
+	Count     int       `json:"count,omitempty"` // 0 or 1: one decision
+	Host      string    `json:"host,omitempty"`  // when they went to several sites
 	Request   string    `json:"request"`
 	Status    int       `json:"status"`
 	Action    string    `json:"action"`
 	Why       string    `json:"why,omitempty"`
-	Reference string    `json:"reference"`
+	Reference string    `json:"reference"` // the newest
 }
 
 // Fact is a line of a report.
@@ -101,7 +113,8 @@ func (t *Theme) RenderShare(w io.Writer, p SharePage) error {
 	}
 	if r := p.Report; r != nil && len(r.Items) > 0 {
 		data["Title"] = groupTitle(r.Action)
-		data["Status"] = groupStatus(r.Items)
+		data["Status"] = groupStatus(r)
+		data["More"], data["MoreRequests"] = r.More, r.MoreRequests
 		data["When"] = r.Time.UTC().Format("2006-01-02 15:04") + " to " + r.Until.UTC().Format("2006-01-02 15:04 UTC")
 		data["Days"] = r.Time.UTC().YearDay() != r.Until.UTC().YearDay() || r.Time.Year() != r.Until.Year()
 	} else if r != nil {
@@ -142,13 +155,17 @@ func groupTitle(action string) string {
 }
 
 // groupStatus counts the decisions by what they got.
-func groupStatus(items []Item) string {
-	n := map[string]int{}
-	for _, it := range items {
-		n[it.Action]++
+func groupStatus(r *Report) string {
+	n, total := r.Actions, r.Total
+	if total == 0 { // a report from before the counts were kept
+		n = map[string]int{}
+		for _, it := range r.Items {
+			n[it.Action] += max(it.Count, 1)
+			total += max(it.Count, 1)
+		}
 	}
-	s := fmt.Sprintf("%d requests", len(items))
-	if len(items) == 1 {
+	s := fmt.Sprintf("%d requests", total)
+	if total == 1 {
 		s = "1 request"
 	}
 	var parts []string
@@ -179,6 +196,19 @@ var shares = template.Must(template.New("").Funcs(template.FuncMap{
 			return t.UTC().Format("01-02 15:04:05")
 		}
 		return t.UTC().Format("15:04:05")
+	},
+	// span is when the requests of an item came: from first to last, or the
+	// one time when they all came within a second.
+	"span": func(first, last time.Time, days bool) string {
+		layout := "15:04:05"
+		if days {
+			layout = "01-02 15:04:05"
+		}
+		a, b := first.UTC().Format(layout), last.UTC().Format(layout)
+		if a == b {
+			return b
+		}
+		return a + " to " + b
 	},
 	"left": func(n int) string {
 		switch {

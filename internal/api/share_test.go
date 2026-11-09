@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -233,6 +234,25 @@ func TestShareManyLink(t *testing.T) {
 	e.call("GET", "/v1/shares", "reader", nil, &list)
 	if len(list) != 1 || list[0].Count != 3 || list[0].Scope != "from 127.0.0.x" {
 		t.Fatalf("list %+v", list)
+	}
+
+	// Past the old 50: every decision the filter picks is counted, the
+	// same requests on one line with how often they came.
+	for range 80 {
+		req, _ := http.NewRequest("GET", e.front.URL+"/.env", nil)
+		req.Host = "shop.example.com"
+		req.Header.Set("User-Agent", "curl/8.9.1")
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	if code := e.call("POST", "/v1/shares", "admin", []byte(`{"filter":{"ip":"127.0.0.1"},"views":0}`), &link); code != http.StatusCreated ||
+		link.Count != 83 || link.Lines < 3 || link.Lines > 6 { // a rule that joins in later makes a line of its own
+		t.Fatalf("83 decisions: %d %+v", code, link)
+	}
+	code, _, body = e.openShare("POST", link.URL)
+	if code != 200 || !strings.Contains(body, "83 requests") || !regexp.MustCompile(`[0-9]{2} times`).MatchString(body) || !strings.Contains(body, "(the newest)") {
+		t.Fatalf("grouped report: %d %s", code, body[strings.Index(body, "<main>"):])
 	}
 }
 

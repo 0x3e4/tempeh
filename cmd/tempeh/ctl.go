@@ -607,7 +607,7 @@ func (c *ctl) routes(args []string) error {
 }
 
 func (c *ctl) share(args []string) error {
-	usage := fmt.Errorf("usage: tempeh ctl share <request-id> | -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME [-action block] [-verified no] [-category C] [-status 4xx] [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
+	usage := fmt.Errorf("usage: tempeh ctl share <request-id> | -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME [-action block] [-verified no] [-category C] [-status 4xx] [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -620,7 +620,7 @@ func (c *ctl) share(args []string) error {
 	for _, k := range []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot", "action", "verified", "category", "status"} {
 		filter[k] = fs.String(k, "", "the decisions to share, as tempeh ctl events picks them")
 	}
-	limit := fs.Int("limit", 50, "the newest this many, at most 50")
+	limit := fs.Int("limit", 10000, "the newest this many, at most 10000; the same requests share a line")
 	id := ""
 	if !strings.HasPrefix(args[0], "-") {
 		id, args = args[0], args[1:]

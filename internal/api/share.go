@@ -38,7 +38,7 @@ type ShareManyRequest struct {
 	// Filter: ip, asn, country, host, path, rule, q (as GET /v1/events
 	// takes them; at least one of these) and action.
 	Filter map[string]string `json:"filter"`
-	Limit  int               `json:"limit"` // the newest this many: default and at most 50
+	Limit  int               `json:"limit"` // the newest this many: default and at most share.MaxMany (10000)
 }
 
 // ShareLink answers it. The URL is only ever in this answer: tempeh keeps
@@ -46,6 +46,9 @@ type ShareManyRequest struct {
 type ShareLink struct {
 	URL string `json:"url"`
 	state.ShareInfo
+	// Lines is how many lines a report about several has: the same
+	// requests share one.
+	Lines int `json:"lines,omitempty"`
 }
 
 const (
@@ -116,6 +119,7 @@ func (a *API) addShare(w http.ResponseWriter, r *http.Request, o shareOptions, h
 		URL: "https://" + host + edge.SharePath + token,
 		ShareInfo: state.ShareInfo{ID: hash[:state.ShareIDLen], Event: e.Event, Count: e.Count, Scope: e.Scope, Host: host,
 			Detail: e.Detail, Views: e.Views, By: e.By, Created: e.Created, Expires: e.Expires},
+		Lines: len(e.Report.Items) + e.Report.More,
 	})
 }
 
@@ -199,23 +203,41 @@ func (a *API) createShares(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > share.MaxMany {
 		limit = share.MaxMany
 	}
-	evs, _, _ := a.Edge.Events.Page(limit, "", filter)
-	if len(evs) == 0 {
-		writeErr(w, http.StatusNotFound, "no decision in memory matches")
-		return
-	}
+	// The decisions are gathered as the log is read, not copied out of it:
+	// the report keeps a line per kind of request.
+	many := share.NewMany(o.detail)
+	// The sites the link could be on, newest first: checked once the log is
+	// let go, as the check reads the hosts served.
+	var sites []events.Event
+	seen := map[string]bool{}
+	a.Edge.Events.Each(func(e *events.Event) {
+		if many.Count() >= limit || filter != nil && !filter(e) {
+			return
+		}
+		many.Add(e)
+		if k := e.Request.Host + " | " + e.Decision.Reason; !seen[k] && len(sites) < 64 {
+			seen[k] = true
+			var s events.Event
+			s.Request.Host, s.Decision.Reason = e.Request.Host, e.Decision.Reason
+			sites = append(sites, s)
+		}
+	})
 	host, ok := "", false
-	for i := range evs {
-		if host, ok = a.linkHost(&evs[i]); ok {
+	for i := range sites {
+		if host, ok = a.linkHost(&sites[i]); ok {
 			break
 		}
+	}
+	if many.Count() == 0 {
+		writeErr(w, http.StatusNotFound, "no decision in memory matches")
+		return
 	}
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "none of the requests went to a site served here, so there is no site for the link")
 		return
 	}
 	scope := shareScope(q, o.detail)
-	a.addShare(w, r, o, host, state.ShareEntry{Count: len(evs), Scope: scope, Report: share.BuildMany(evs, o.detail, o.note, scope)})
+	a.addShare(w, r, o, host, state.ShareEntry{Count: many.Count(), Scope: scope, Report: many.Report(o.note, scope)})
 }
 
 // shareScope says how a link's decisions were picked, as the report shows

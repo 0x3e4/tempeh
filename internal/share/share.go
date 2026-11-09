@@ -14,7 +14,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/netip"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -315,110 +318,209 @@ func text(s string, n int) string {
 // closing is the advice every report ends with.
 const closing = "If this was a mistake, reply to whoever sent you this link and quote the reference."
 
-// MaxMany bounds the decisions in one report.
-const MaxMany = 50
+// MaxMany bounds the decisions one report counts: the newest this many the
+// filter picks. MaxItems bounds the lines it keeps: the same requests
+// share a line, and the most frequent kinds are listed.
+const (
+	MaxMany  = 10000
+	MaxItems = 200
+)
 
-// BuildMany makes the report of several decisions, newest first, that scope
-// says how they were picked: a client's, a network's, a path's. What they
-// have in common is said once (the client, the rules with how often they
-// applied, what to do); each decision gets a line of its own.
-func BuildMany(evs []events.Event, detail, note, scope string) page.Report {
-	rep := page.Report{Detail: detail, Note: strings.TrimSpace(note), Scope: text(scope, 300)}
-	if len(evs) == 0 {
+// maxGroupClients bounds the addresses a report counts.
+const maxGroupClients = 1000
+
+// Many gathers the decisions of a report about several, newest first,
+// without keeping them: what they have in common, how often each rule
+// applied, and one line per kind of request (site, method and path,
+// status, what tempeh did and why). Add them, then make the Report.
+type Many struct {
+	detail     string
+	n          int
+	newest     *events.Event // a copy of the first added
+	oldest     time.Time
+	hosts, ips map[string]bool
+	actions    map[string]int
+	// What every decision shares, while it does.
+	country, network, category             string
+	sameCountry, sameNetwork, sameCategory bool
+
+	groups  map[string]*group
+	order   []*group
+	tallies map[string]*tally
+	tallyBy []string
+	advised map[string]bool
+	advices []string
+}
+
+type group struct {
+	item      page.Item
+	ip        string          // the newest address
+	clients   map[string]bool // up to maxGroupClients
+	minScore  int
+	maxScore  int
+	hostShown string
+}
+
+type tally struct {
+	label, value string
+	n            int
+}
+
+// NewMany starts a report about several decisions with the detail given.
+func NewMany(detail string) *Many {
+	return &Many{detail: detail, hosts: map[string]bool{}, ips: map[string]bool{}, actions: map[string]int{},
+		groups: map[string]*group{}, tallies: map[string]*tally{}, advised: map[string]bool{},
+		sameCountry: true, sameNetwork: true, sameCategory: true}
+}
+
+// Count is how many decisions were added.
+func (m *Many) Count() int { return m.n }
+
+// Add takes the next decision, older than those before it. It copies what
+// it keeps: e may change after it returns.
+func (m *Many) Add(e *events.Event) {
+	r, d := &e.Request, &e.Decision
+	if m.n == 0 {
+		c := *e
+		m.newest = &c
+		m.country, m.network, m.category = r.Client.Country, r.Client.ASOrg, r.Client.Category
+	}
+	m.n++
+	m.oldest = r.Time
+	m.hosts[engine.NormalizeHost(r.Host)] = true // shop.example.com and shop.example.com:443 are one site
+	if len(m.ips) <= maxGroupClients {
+		m.ips[r.ClientIP] = true
+	}
+	m.actions[string(d.Action)]++
+	m.sameCountry = m.sameCountry && r.Client.Country == m.country
+	m.sameNetwork = m.sameNetwork && r.Client.ASOrg == m.network
+	m.sameCategory = m.sameCategory && r.Client.Category == m.category
+
+	var why []string
+	for _, f := range rules(e, Summary) {
+		why = append(why, f.Value)
+		key := f.Label + "\x00" + f.Value
+		t := m.tallies[key]
+		if t == nil {
+			t = &tally{label: f.Label, value: f.Value}
+			m.tallies[key] = t
+			m.tallyBy = append(m.tallyBy, key)
+		}
+		t.n++
+	}
+	reason := text(strings.Join(why, "; "), 400)
+	req := requestText(r, m.detail)
+	key := strings.Join([]string{engine.NormalizeHost(r.Host), req, strconv.Itoa(r.Status), string(d.Action), reason}, "\x00")
+	g := m.groups[key]
+	if g == nil {
+		g = &group{item: page.Item{Time: r.Time, Request: req, Status: r.Status, Action: string(d.Action),
+			Why: reason, Reference: r.ID}, ip: r.ClientIP, clients: map[string]bool{},
+			minScore: d.Score, maxScore: d.Score, hostShown: text(r.Host, 253)}
+		m.groups[key] = g
+		m.order = append(m.order, g)
+	}
+	g.item.Count++
+	g.item.First = r.Time
+	g.minScore, g.maxScore = min(g.minScore, d.Score), max(g.maxScore, d.Score)
+	if len(g.clients) < maxGroupClients {
+		g.clients[r.ClientIP] = true
+	}
+	for _, a := range advice(e) {
+		if !m.advised[a] {
+			m.advised[a] = true
+			m.advices = append(m.advices, a)
+		}
+	}
+}
+
+// Report makes the report of what was added; scope says how the decisions
+// were picked: a client's, a network's, a path's.
+func (m *Many) Report(note, scope string) page.Report {
+	rep := page.Report{Detail: m.detail, Note: strings.TrimSpace(note), Scope: text(scope, 300)}
+	if m.n == 0 {
 		return rep
 	}
-	newest, oldest := &evs[0], &evs[len(evs)-1]
-	rep.Time, rep.Until = oldest.Request.Time, newest.Request.Time
-	hosts, ips, actions := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for i := range evs {
-		r := &evs[i].Request
-		hosts[engine.NormalizeHost(r.Host)] = true // shop.example.com and shop.example.com:443 are one site
-		ips[r.ClientIP] = true
-		actions[string(evs[i].Decision.Action)] = true
-	}
+	newest := m.newest
+	rep.Time, rep.Until = m.oldest, newest.Request.Time
+	rep.Total, rep.Actions = m.n, m.actions
 	rep.Host = text(newest.Request.Host, 253)
-	if len(hosts) > 1 {
-		rep.Host = fmt.Sprintf("%d sites", len(hosts))
+	if len(m.hosts) > 1 {
+		rep.Host = fmt.Sprintf("%d sites", len(m.hosts))
 	}
-	if len(actions) == 1 {
+	if len(m.actions) == 1 {
 		rep.Action = string(newest.Decision.Action)
 	}
 
 	// The client: all of it when it is one, else what they share.
-	if len(ips) == 1 {
-		rep.Client = clientFacts(&newest.Request, detail)
+	if len(m.ips) == 1 {
+		rep.Client = clientFacts(&newest.Request, m.detail)
 	} else {
-		rep.Client = []page.Fact{{Label: "Addresses", Value: fmt.Sprintf("%d different", len(ips))}}
-		same := func(get func(*engine.Request) string) string {
-			v := get(&evs[0].Request)
-			for i := range evs {
-				if get(&evs[i].Request) != v {
-					return ""
-				}
-			}
-			return v
+		many := fmt.Sprintf("%d different", len(m.ips))
+		if len(m.ips) > maxGroupClients {
+			many = fmt.Sprintf("more than %d different", maxGroupClients)
 		}
-		if v := same(func(r *engine.Request) string { return r.Client.Country }); v != "" {
-			rep.Client = append(rep.Client, page.Fact{Label: "Country", Value: v})
+		rep.Client = []page.Fact{{Label: "Addresses", Value: many}}
+		if m.sameCountry && m.country != "" {
+			rep.Client = append(rep.Client, page.Fact{Label: "Country", Value: m.country})
 		}
-		if v := same(func(r *engine.Request) string { return r.Client.ASOrg }); v != "" {
-			rep.Client = append(rep.Client, page.Fact{Label: "Network", Value: text(v, 120)})
+		if m.sameNetwork && m.network != "" {
+			rep.Client = append(rep.Client, page.Fact{Label: "Network", Value: text(m.network, 120)})
 		}
-		if v := same(func(r *engine.Request) string { return r.Client.Category }); v != "" {
-			rep.Client = append(rep.Client, page.Fact{Label: "Client", Value: Category(v)})
+		if m.sameCategory && m.category != "" {
+			rep.Client = append(rep.Client, page.Fact{Label: "Client", Value: Category(m.category)})
 		}
 	}
 
-	// The rules, by how often each applied; the advice of all, once each.
-	type tally struct {
-		label, value string
-		n            int
+	// The lines: the most frequent first, and among equals the newest (the
+	// order they came in: the sort is stable). While every request came
+	// once, that is newest first.
+	lines := slices.Clone(m.order)
+	slices.SortStableFunc(lines, func(a, b *group) int { return cmp.Compare(b.item.Count, a.item.Count) })
+	if len(lines) > MaxItems {
+		rep.More = len(lines) - MaxItems
+		for _, g := range lines[MaxItems:] {
+			rep.MoreRequests += g.item.Count
+		}
+		lines = lines[:MaxItems]
 	}
-	var order []string
-	counts := map[string]*tally{}
-	seen := map[string]bool{}
-	var advices []string
-	for i := range evs {
-		e := &evs[i]
-		r := &e.Request
-		it := page.Item{Time: r.Time, Request: requestText(r, detail), Status: r.Status,
-			Action: string(e.Decision.Action), Reference: r.ID}
-		if len(hosts) > 1 {
-			it.Host = text(r.Host, 253)
+	for _, g := range lines {
+		it := g.item
+		if it.Count == 1 {
+			it.Count, it.First = 0, time.Time{}
 		}
-		if len(ips) > 1 {
-			it.Request = address(r.ClientIP, detail) + "  " + it.Request
+		if len(m.hosts) > 1 {
+			it.Host = g.hostShown
 		}
-		var why []string
-		for _, f := range rules(e, Summary) {
-			why = append(why, f.Value)
-			key := f.Label + "\x00" + f.Value
-			if counts[key] == nil {
-				counts[key] = &tally{label: f.Label, value: f.Value}
-				order = append(order, key)
+		if len(m.ips) > 1 {
+			who := address(g.ip, m.detail)
+			switch n := len(g.clients); {
+			case n >= maxGroupClients:
+				who = fmt.Sprintf("%d+ addresses", maxGroupClients)
+			case n > 1:
+				who = fmt.Sprintf("%d addresses", n)
 			}
-			counts[key].n++
+			it.Request = who + "  " + it.Request
 		}
-		if detail == Technical {
-			why = append([]string{fmt.Sprintf("score %d", e.Decision.Score)}, why...)
+		if m.detail == Technical {
+			score := fmt.Sprintf("score %d", g.minScore)
+			if g.maxScore != g.minScore {
+				score = fmt.Sprintf("score %d to %d", g.minScore, g.maxScore)
+			}
+			it.Why = text(strings.TrimSuffix(score+"; "+it.Why, "; "), 400)
 		}
-		it.Why = text(strings.Join(why, "; "), 400)
 		rep.Items = append(rep.Items, it)
-		for _, a := range advice(e) {
-			if !seen[a] {
-				seen[a] = true
-				advices = append(advices, a)
-			}
-		}
 	}
-	for _, key := range order {
-		c := counts[key]
-		v := c.value
-		if c.n > 1 {
-			v = fmt.Sprintf("%s (%d times)", v, c.n)
+
+	// The rules, by how often each applied; the advice of all, once each.
+	for _, key := range m.tallyBy {
+		t := m.tallies[key]
+		v := t.value
+		if t.n > 1 {
+			v = fmt.Sprintf("%s (%d times)", v, t.n)
 		}
-		rep.Rules = append(rep.Rules, page.Fact{Label: c.label, Value: v})
+		rep.Rules = append(rep.Rules, page.Fact{Label: t.label, Value: v})
 	}
+	advices := slices.Clone(m.advices)
 	// The closing advice goes last.
 	for i, a := range advices {
 		if a == closing {
@@ -428,14 +530,24 @@ func BuildMany(evs []events.Event, detail, note, scope string) page.Report {
 	}
 	rep.Advice = advices
 
-	if detail == Technical {
+	if m.detail == Technical {
 		r := &newest.Request
-		if ua := r.Headers["user-agent"]; ua != "" && len(ips) == 1 {
+		if ua := r.Headers["user-agent"]; ua != "" && len(m.ips) == 1 {
 			rep.Technical = append(rep.Technical, page.Fact{Label: "User-Agent", Value: text(ua, 400) + " (the newest)"})
 		}
-		if r.TLS.Present && len(ips) == 1 {
+		if r.TLS.Present && len(m.ips) == 1 {
 			rep.Technical = append(rep.Technical, page.Fact{Label: "TLS", Value: "JA4 " + text(r.TLS.JA4, 40) + " (the newest)"})
 		}
 	}
 	return rep
+}
+
+// BuildMany makes the report of several decisions, newest first; scope
+// says how they were picked.
+func BuildMany(evs []events.Event, detail, note, scope string) page.Report {
+	m := NewMany(detail)
+	for i := range evs {
+		m.Add(&evs[i])
+	}
+	return m.Report(note, scope)
 }

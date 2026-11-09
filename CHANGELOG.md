@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A link to several decisions takes every decision the filter picks in
+  memory, the newest 10,000, where it took the newest 50. The same
+  requests (site, method and path, status, result and reasons) share a
+  line with how often they came, from when to when and from how many
+  addresses, the most frequent first; up to 200 lines are kept, and the
+  report counts the rest. The figures at the top count every decision.
+  Links made before keep their report as it was.
 - Link previews and icons. A link to the dashboard pasted into a chat
   shows its name, a line and the logo (Open Graph tags with the image's
   full address), and the dashboard has a `favicon.ico` and an

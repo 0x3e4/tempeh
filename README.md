@@ -7,7 +7,7 @@
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.11.0-informational)
+![Version](https://img.shields.io/badge/version-0.12.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
@@ -2434,10 +2434,15 @@ links and withdraws them.
 
 **Several decisions in one link.** Filter the decisions (a client, a
 network, a country, a path, a host, a bot, an MCP call, a search), and the share button beside
-the search shares what the list shows: the newest 50 at most, as one
-report. It says once what they have in common (the client, the rules with
-how often each applied, what to do), and gives each request a line with
-its time, path, result and reference.
+the search shares what the list shows, as one report: every decision the
+filter picks in memory, the newest 10,000 at most. It says once what they
+have in common (the client, the rules with how often each applied, what to
+do), and gives each kind of request a line: the same site, method and path,
+status, result and reasons share one, with how often it came, from when
+to when, from how many addresses, and the newest reference. The most
+frequent come first; a scanner's thousand tries are one line. Up to 200
+lines are kept, and the report says how many more kinds and requests
+there were. The figures at the top count every decision.
 
 ```sh
 tempeh ctl share -ip 203.0.113.7 -action block -note "Everything we refused of yours today."
@@ -3744,7 +3749,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/events/{id}` | viewer | one decision with its trace |
 | `GET /v1/events/{id}/trace` | viewer | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
 | `POST /v1/events/{id}/share` | operator | a link that shows the decision to someone without the dashboard ([Sharing a decision](#sharing-a-decision)). Takes `{"ttl": "24h", "views": 1, "detail": "summary", "note": "..."}`, every field optional (`views: 0`: until it expires); answers 201 with the `url`, shown only then |
-| `POST /v1/shares` | operator | one link to several decisions: `{"filter": {"ip": "203.0.113.7", "action": "block"}, "limit": 50}` and the settings of `/v1/events/{id}/share`. The filter takes `ip`, `asn`, `country`, `host`, `path`, `rule`, `q`, `mcp`, `bot` (one of them at least), and `action`, `verified`, `category` and `status`, which only narrow |
+| `POST /v1/shares` | operator | one link to several decisions: `{"filter": {"ip": "203.0.113.7", "action": "block"}, "limit": 10000}` and the settings of `/v1/events/{id}/share`. The answer counts the decisions (`count`) and the report's lines (`lines`). The filter takes `ip`, `asn`, `country`, `host`, `path`, `rule`, `q`, `mcp`, `bot` (one of them at least), and `action`, `verified`, `category` and `status`, which only narrow |
 | `GET /v1/shares`, `DELETE /v1/shares/{id}` | viewer / operator | the shared links that still work, without their tokens; withdraw one |
 | `GET /v1/clients/{ip}` | viewer | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | viewer | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
@@ -3774,7 +3779,7 @@ tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
                  reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text]
                  why <request-id> | client <ip> | swarms [-host] | openapi [<api> [-draft]] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
-                 share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot … [-limit 50]  [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
+                 share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot … [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
                  tokens [add <name> -role viewer|operator|admin [-ttl 90d] | rm <id>]
