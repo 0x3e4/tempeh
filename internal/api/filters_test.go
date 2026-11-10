@@ -88,3 +88,50 @@ func TestShareScopeLists(t *testing.T) {
 		}
 	}
 }
+
+// ip takes a network as well as an address, and api and op pick an
+// API's decisions, one of its operations, or what its document lacks.
+func TestEventFilterNetworksAndAPIs(t *testing.T) {
+	a := event("a", "2001:db8:1:2::7", "/api/x", 0, "allow", 200)
+	a.Request.API.Name, a.Request.API.Operation = "shop", "GET /items/{id}"
+	b := event("b", "2001:db8:1:2:ffff::1", "/api/y", 0, "allow", 200)
+	b.Request.API.Name, b.Request.API.Unknown = "shop", "path"
+	c := event("c", "2001:db8:1:3::1", "/", 0, "block", 403)
+	d := event("d", "203.0.113.9", "/", 0, "block", 403)
+	all := []events.Event{a, b, c, d}
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"ip=" + url.QueryEscape("2001:db8:1:2::/64"), []string{"a", "b"}},
+		{"ip=" + url.QueryEscape("2001:db8:1::/48"), []string{"a", "b", "c"}},
+		{"ip=" + url.QueryEscape("2001:db8:1:2::7"), []string{"a"}},
+		{"ip=" + url.QueryEscape("2001:DB8:1:2:0::7"), []string{"a"}}, // the same address, written otherwise
+		{"ip=" + url.QueryEscape("203.0.113.0/24"), []string{"d"}},
+		{"ip=" + url.QueryEscape("203.0.113.77/24"), []string{"d"}}, // host bits set: the network
+		{"api=shop", []string{"a", "b"}},
+		{"api=shop&op=" + url.QueryEscape("GET /items/{id}"), []string{"a"}},
+		{"api=shop&op=unknown", []string{"b"}},
+		{"api=other", nil},
+	} {
+		q, _ := url.ParseQuery(tc.query)
+		filter, err := eventFilter(q)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.query, err)
+		}
+		var got []string
+		for i := range all {
+			if filter(&all[i]) {
+				got = append(got, all[i].Request.ID)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.query, got, tc.want)
+		}
+	}
+	for _, bad := range []string{"not-an-ip", "203.0.113.0/33", "2001:db8::/129"} {
+		if _, err := eventFilter(url.Values{"ip": {bad}}); err == nil {
+			t.Errorf("ip=%s accepted", bad)
+		}
+	}
+}

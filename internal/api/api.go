@@ -524,6 +524,22 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 	default:
 		return nil, errors.New("verified: yes, no or unverifiable")
 	}
+	// ip: one address, or a network (203.0.113.0/24, 2001:db8:1::/64).
+	var ipNet netip.Prefix
+	if ip != "" {
+		p, err := netip.ParsePrefix(ip)
+		if err != nil {
+			a, aerr := netip.ParseAddr(ip)
+			if aerr != nil {
+				return nil, errors.New("ip: an address, or a network such as 203.0.113.0/24")
+			}
+			p = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
+		}
+		ipNet = netip.PrefixFrom(p.Addr().Unmap(), min(p.Bits(), p.Addr().Unmap().BitLen())).Masked()
+	}
+	// api: the API as openapi.apis names it; op: one of its operations, as
+	// the trace names it, or "unknown" for what the document lacks.
+	apiName, op := q.Get("api"), q.Get("op")
 	var asn uint64
 	if s := q.Get("asn"); s != "" {
 		var err error
@@ -540,7 +556,21 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 		case action != "" && string(e.Decision.Action) != action:
 			return false
 		}
-		if ip != "" && e.Request.ClientIP != ip {
+		if ip != "" {
+			a, err := netip.ParseAddr(e.Request.ClientIP)
+			if err != nil || !ipNet.Contains(a.Unmap()) {
+				return false
+			}
+		}
+		if apiName != "" && e.Request.API.Name != apiName {
+			return false
+		}
+		switch {
+		case op == "unknown":
+			if e.Request.API.Unknown == "" {
+				return false
+			}
+		case op != "" && e.Request.API.Operation != op:
 			return false
 		}
 		if rule != "" && !matched(e, rule) {

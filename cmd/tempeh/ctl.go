@@ -95,8 +95,9 @@ Commands:
   unban <ban-id>                  remove a ban
   forgive <ip>                    clear a client's reputation and kernel block
   allow <ip>                      let an address past every rule, for good
-  events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP] [-rule ID] [-q text]
+  events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP|CIDR] [-rule ID] [-q text]
          [-category C] [-status 4xx] [-mcp CALL] [-bot NAME [-verified yes|no|unverifiable]]
+         [-api NAME [-op OPERATION|unknown]]
                                   recent decisions, newest first
   why <request-id>                explain one decision
   share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]
@@ -607,7 +608,7 @@ func (c *ctl) routes(args []string) error {
 }
 
 func (c *ctl) share(args []string) error {
-	usage := fmt.Errorf("usage: tempeh ctl share <request-id> | -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME [-action block] [-verified no] [-category C] [-status 4xx] [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
+	usage := fmt.Errorf("usage: tempeh ctl share <request-id> | -ip IP|CIDR|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME|-api NAME [-op OP] [-action block] [-verified no] [-category C] [-status 4xx] [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -617,7 +618,7 @@ func (c *ctl) share(args []string) error {
 	detail := fs.String("detail", "summary", "summary, or technical for someone debugging their client")
 	note := fs.String("note", "", "shown at the top of the report")
 	filter := map[string]*string{}
-	for _, k := range []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot", "action", "verified", "category", "status"} {
+	for _, k := range []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot", "api", "op", "action", "verified", "category", "status"} {
 		filter[k] = fs.String(k, "", "the decisions to share, as tempeh ctl events picks them")
 	}
 	limit := fs.Int("limit", 10000, "the newest this many, at most 10000; the same requests share a line")
@@ -918,7 +919,7 @@ func (c *ctl) events(args []string) error {
 	fs := flag.NewFlagSet("events", flag.ExitOnError)
 	n := fs.Int("n", 20, "number of events")
 	action := fs.String("action", "", "allow, challenge, tarpit, block or shadow (shadow differs from enforced)")
-	ip := fs.String("ip", "", "client ip")
+	ip := fs.String("ip", "", "client address, or a network: 203.0.113.0/24, 2001:db8:1::/64")
 	rule := fs.String("rule", "", "rule id")
 	search := fs.String("q", "", "text: a JA4, request id, path, user agent, rule, ...")
 	category := fs.String("category", "", "client category: browser, tool, ai_crawler, ... (unknown for none)")
@@ -926,9 +927,11 @@ func (c *ctl) events(args []string) error {
 	mcp := fs.String("mcp", "", "MCP endpoint, or a call as the MCP calls list names it (\"docs: tools/list\")")
 	bot := fs.String("bot", "", "the bot a client claims to be: ClaudeBot, GPTBot, ...")
 	verified := fs.String("verified", "", "with -bot: yes, no (not verified) or unverifiable")
+	apiName := fs.String("api", "", "an API, as openapi.apis names it")
+	op := fs.String("op", "", "with -api: one of its operations (\"GET /items/{id}\"), or unknown for what its document lacks")
 	fs.Parse(args)
 	q := url.Values{"limit": {fmt.Sprint(*n)}, "action": {*action}, "ip": {*ip}, "rule": {*rule}, "q": {*search}}
-	for k, v := range map[string]string{"category": *category, "status": *status, "mcp": *mcp, "bot": *bot, "verified": *verified} {
+	for k, v := range map[string]string{"category": *category, "status": *status, "mcp": *mcp, "bot": *bot, "verified": *verified, "api": *apiName, "op": *op} {
 		if v != "" {
 			q.Set(k, v)
 		}

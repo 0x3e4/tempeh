@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Decisions by network and by API. `ip=` on `/v1/events` (and `-ip` on
+  `tempeh ctl events` and `share`) takes a network as well as an address:
+  `2001:db8:1::/64`, `203.0.113.0/24`. `api=` and `op=` pick an API's
+  decisions, one operation's, or with `op=unknown` the requests its
+  document lacks; on the dashboard an endpoint of the *apis* page and the
+  trace's *api* line open them, and a link can share them.
 - A link to several decisions takes every decision the filter picks in
   memory, the newest 10,000, where it took the newest 50. The same
   requests (site, method and path, status, result and reasons) share a

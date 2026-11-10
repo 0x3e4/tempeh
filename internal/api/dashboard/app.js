@@ -18,7 +18,7 @@
   // The filters the decisions list takes besides action and host. PICKS
   // pick decisions on their own; the rest only narrow, as a shared link
   // needs one of PICKS.
-  const PICKS = ["ip", "rule", "country", "asn", "path", "q", "mcp", "bot"];
+  const PICKS = ["ip", "rule", "country", "asn", "path", "q", "mcp", "bot", "api", "op"];
   const FILTERS = [...PICKS, "verified", "category", "status"];
 
   const q = new URLSearchParams(location.search);
@@ -35,6 +35,8 @@
     q: (q.get("q") || "").slice(0, 200), // text search over decisions
     mcp: q.get("mcp") || "", // an MCP endpoint, or a call as the MCP calls list names it
     bot: q.get("bot") || "", // the bot a client claims to be
+    api: q.get("api") || "", // an API, as openapi.apis names it
+    op: q.get("op") || "", // one of its operations, or unknown for what its document lacks
     verified: VERIFIED.includes(q.get("verified")) ? q.get("verified") : "", // and whether that held
     category: q.get("category") || "", // a client category, unknown for none
     status: /^[1-5](xx|\d\d)$/.test(q.get("status") || "") ? q.get("status") : "", // a response status or class
@@ -777,6 +779,9 @@
     if (state.bot || state.verified) {
       parts.push(["bot", clean(state.bot || "any") + (state.verified ? " (" + VERIFIED_NAME[state.verified] + ")" : ""), () => { state.bot = ""; state.verified = ""; }]);
     }
+    if (state.api || state.op) {
+      parts.push(["API", clean((state.api || "any") + (state.op === "unknown" ? ", not in its document" : state.op ? ": " + state.op : "")), () => { state.api = ""; state.op = ""; }]);
+    }
     if (state.category) parts.push(["category", clean(catName(state.category === "unknown" ? "" : state.category)), () => { state.category = ""; }]);
     if (state.status) parts.push(["response", clean(statusName(state.status)), () => { state.status = ""; }]);
     scope.hidden = parts.length === 0;
@@ -1070,9 +1075,10 @@
     }
     if (r.api && r.api.name) {
       const a = r.api;
-      facts.push(["api", clean(a.name + ", " + (a.unknown === "path" ? "no such path in its OpenAPI document" :
-        a.unknown === "method" ? "the path has no " + r.method + " in its OpenAPI document" : "operation " + a.operation) +
-        (a.body_unchecked ? ", body too large to check" : "") + (a.violations && a.violations.length ? ": " + a.violations.join("; ") : ""))]);
+      facts.push(["api", el("span", {}, el("button", { type: "button", class: "link", title: a.unknown ? "Show the decisions its document lacks" : "Show this operation's decisions",
+        onclick: () => filterByAPI(a.name, a.unknown ? "unknown" : a.operation) }, clean(a.name + ", " + (a.unknown === "path" ? "no such path in its OpenAPI document" :
+        a.unknown === "method" ? "the path has no " + r.method + " in its OpenAPI document" : "operation " + a.operation))),
+        clean((a.body_unchecked ? ", body too large to check" : "") + (a.violations && a.violations.length ? ": " + a.violations.join("; ") : "")))]);
     }
     if (r.swarm && r.swarm.id) {
       const s = r.swarm;
@@ -1450,6 +1456,15 @@
     }
     for (const k of FILTERS) state[k] = "";
     setFilter(kind, value);
+    $("q").value = state.q;
+    showFiltered();
+  }
+
+  // An API's decisions: one operation, or what its document lacks.
+  function filterByAPI(name, op) {
+    for (const k of FILTERS) state[k] = "";
+    state.api = name;
+    state.op = op || "";
     $("q").value = state.q;
     showFiltered();
   }
@@ -2127,7 +2142,9 @@
             el("th", { scope: "col", class: "opt" }, "sends"),
             el("th", { scope: "col", class: "opt nowrap" }, "last"))),
           el("tbody", {}, rows.map((e) => el("tr", { key: e.method + " " + e.path },
-            el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(e.method + " " + e.path) + (e.operation ? " (" + clean(e.operation) + ")" : "") }, clean(e.method + " " + e.path))),
+            el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip",
+              title: clean(e.method + " " + e.path) + (e.operation ? " (" + clean(e.operation) + ")" : "") + ": " + (e.in_document ? "show its decisions" : "show the decisions its document lacks"),
+              onclick: () => filterByAPI(a.name, a.source === "none" ? "" : e.in_document && e.operation ? e.operation : "unknown") }, clean(e.method + " " + e.path))),
             a.source === "none" ? null : el("td", { class: e.in_document ? "meta" : "flag-note" }, e.in_document ? "in it" : "not in it"),
             el("td", { class: "num" }, fmt(e.calls)),
             el("td", { class: "opt meta nowrap" }, Object.entries(e.statuses || {}).map(([k, n]) => k + " " + fmt(n)).join(", ")),

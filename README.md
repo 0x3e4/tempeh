@@ -2128,6 +2128,11 @@ openapi:
   does not have is marked: an API nobody wrote down (a *shadow API*), an
   old version still in use, or a document behind the code. `tempeh ctl
   openapi` counts them per API.
+- **Their decisions.** On the *apis* page an endpoint opens the decisions
+  of its operation, or for one the document lacks, all the API's requests
+  it lacks (`api=` and `op=` on `/v1/events`, `-api` and `-op` on
+  `tempeh ctl events`, `op=unknown`). The trace's *api* line does the
+  same, and a filtered list can be [shared](#sharing-a-decision).
 - **A draft.** What was learned, written as an OpenAPI 3.1 document: the
   dashboard's *apis* page downloads it, `tempeh ctl openapi <api> -draft`
   prints it, `GET /v1/openapi/draft?api=<name>` returns it. Endpoints the
@@ -2450,6 +2455,7 @@ there were. The figures at the top count every decision.
 
 ```sh
 tempeh ctl share -ip 203.0.113.7 -action block -note "Everything we refused of yours today."
+tempeh ctl share -ip 2001:db8:1::/64 -action block      # a whole network: a household behind one prefix
 tempeh ctl share -asn 64500 -path /login -limit 20
 tempeh ctl share -bot ClaudeBot -verified no -status 4xx
 ```
@@ -3748,7 +3754,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
-| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&q=&limit=&before=` | viewer | recent decisions, newest first. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&api=&op=&q=&limit=&before=` | viewer | recent decisions, newest first. `ip=` is an address or a network (`203.0.113.0/24`, `2001:db8:1::/64`). `api=` is an API as `openapi.apis` names it, `op=` one of its operations as the trace names it (`GET /items/{id}`), or `unknown` for requests its document lacks. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/summary` | viewer | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | viewer | one decision with its trace |
 | `GET /v1/events/{id}/trace` | viewer | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
@@ -3781,7 +3787,7 @@ tempeh sigma     sync | lint <paths>
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
-                 reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text]
+                 reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip IP|CIDR] [-api NAME [-op OP|unknown]] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text]
                  why <request-id> | client <ip> | swarms [-host] | openapi [<api> [-draft]] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
                  share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot … [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
