@@ -10,7 +10,7 @@ godebug multipathtcp=0
 require (
 	cel.dev/cel-go v0.33.2
 	github.com/oschwald/maxminddb-golang/v2 v2.9.0
-	github.com/quic-go/quic-go v0.64.1
+	github.com/quic-go/quic-go v0.65.0
 	golang.org/x/net v0.62.0
 	golang.org/x/sync v0.24.0
 	golang.org/x/sys v0.49.0
