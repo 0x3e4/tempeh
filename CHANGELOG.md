@@ -364,6 +364,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   encoded slashes still counts as the decoded path. Endpoints learned
   before stay listed as 'not in it' until the API learns anew (its
   settings change, or its saved snapshot goes).
+- The dashboard's notes and paragraphs ran to half the width (72 or 65
+  characters); they now use the full width, and the endpoint column of
+  the *apis* page takes the room the table has.
 - Behind a CDN or proxy in `trusted_proxies` that opens its own TLS
   connection to tempeh (Cloudflare with tempeh as the origin), the
   connection's TLS handshake, TCP SYN, HTTP/2 settings and round trips

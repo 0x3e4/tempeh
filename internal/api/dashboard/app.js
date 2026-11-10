@@ -2127,7 +2127,7 @@
             el("th", { scope: "col", class: "opt" }, "sends"),
             el("th", { scope: "col", class: "opt nowrap" }, "last"))),
           el("tbody", {}, rows.map((e) => el("tr", { key: e.method + " " + e.path },
-            el("td", {}, el("span", { class: "clip", title: e.operation ? clean(e.operation) : "" }, clean(e.method + " " + e.path))),
+            el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(e.method + " " + e.path) + (e.operation ? " (" + clean(e.operation) + ")" : "") }, clean(e.method + " " + e.path))),
             a.source === "none" ? null : el("td", { class: e.in_document ? "meta" : "flag-note" }, e.in_document ? "in it" : "not in it"),
             el("td", { class: "num" }, fmt(e.calls)),
             el("td", { class: "opt meta nowrap" }, Object.entries(e.statuses || {}).map(([k, n]) => k + " " + fmt(n)).join(", ")),
