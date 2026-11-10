@@ -15,8 +15,12 @@ type Request struct {
 	Method string
 	// Path is the decoded, normalized path, relative to the spec's base
 	// path.
-	Path  string
-	Query url.Values
+	Path string
+	// Segments, when set, are the path's segments, each decoded on its own
+	// (Bound.Segments): an encoded "/" stays inside its segment, as a path
+	// parameter takes it. Without them Path is split at its slashes.
+	Segments []string
+	Query    url.Values
 	// Header returns a header's value by its lowercase name.
 	Header func(name string) (string, bool)
 	// ContentType is the Content-Type header.
@@ -51,7 +55,11 @@ type Result struct {
 
 // Check checks a request against the spec.
 func (s *Spec) Check(r *Request) Result {
-	it, pathVals := s.match(r.Path)
+	parts := r.Segments
+	if parts == nil {
+		parts = strings.Split(strings.Trim(r.Path, "/"), "/")
+	}
+	it, pathVals := s.match(parts)
 	if it == nil {
 		return Result{Unknown: "path"}
 	}

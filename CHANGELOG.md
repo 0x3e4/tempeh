@@ -354,6 +354,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A path parameter with an encoded slash (`%2F`, as `encodeURIComponent`
+  writes it) did not match its OpenAPI template: tempeh decoded the path
+  before splitting it, so `/targets/ghcr.io%2Forg%2Fimage` had four
+  segments, and `https%3A%2F%2F` lost a slash. Those requests counted as
+  `api.unknown` (rule `api-unknown-endpoint`) and showed as endpoints
+  'not in it' on the *apis* page. The path is now split first and each
+  segment decoded on its own; a segment hiding `.` or `..` between
+  encoded slashes still counts as the decoded path. Endpoints learned
+  before stay listed as 'not in it' until the API learns anew (its
+  settings change, or its saved snapshot goes).
 - Behind a CDN or proxy in `trusted_proxies` that opens its own TLS
   connection to tempeh (Cloudflare with tempeh as the origin), the
   connection's TLS handshake, TCP SYN, HTTP/2 settings and round trips

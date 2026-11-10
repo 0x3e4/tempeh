@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -462,4 +463,46 @@ func TestCaseFoldedKeys(t *testing.T) {
 			t.Errorf("%s: %v", body, v)
 		}
 	}
+}
+
+// A path parameter is one segment, and an encoded slash stays in it: a
+// client that sends /targets/ghcr.io%2Forg%2Fimage:1/history names the
+// target ghcr.io/org/image:1. A dot hidden between encoded slashes falls
+// back to the decoded path, which an upstream that decodes would route.
+func TestEncodedSlashInPathParameter(t *testing.T) {
+	sp, err := Load([]byte(`{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{
+	  "/scans/targets/{target}":{"get":{"parameters":[{"name":"target","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"ok"}}}},
+	  "/scans/targets/{target}/history":{"get":{"parameters":[{"name":"target","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"ok"}}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(raw string) Result {
+		norm := path.Clean("/" + mustUnescape(t, raw))
+		b := &Bound{Spec: sp, base: "/api/v1", Path: strings.TrimPrefix(norm, "/api/v1")}
+		return sp.Check(&Request{Method: "GET", Path: b.Path, Segments: b.Segments(raw)})
+	}
+	for raw, want := range map[string]string{
+		"/api/v1/scans/targets/ghcr.io%2Forg%2Fimage%3A1":                      "GET /scans/targets/{target}",
+		"/api/v1/scans/targets/ghcr.io%2Forg%2Fimage%3A1/history":              "GET /scans/targets/{target}/history",
+		"/api/v1/scans/targets/https%3A%2F%2Fgit.example.com%2Fo%2Fr/history/": "GET /scans/targets/{target}/history",
+		"/api/v1//scans/./targets/plain":                                       "GET /scans/targets/{target}",
+	} {
+		if res := check(raw); res.Unknown != "" || res.Operation != want {
+			t.Errorf("%s: %+v, want %s", raw, res, want)
+		}
+	}
+	// Dots between encoded slashes: the decoded path, which names no
+	// operation here.
+	if res := check("/api/v1/scans/targets/x%2F..%2F..%2Fadmin"); res.Unknown == "" {
+		t.Errorf("a dot between encoded slashes matched %s", res.Operation)
+	}
+}
+
+func mustUnescape(t *testing.T, s string) string {
+	t.Helper()
+	d, err := url.PathUnescape(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }

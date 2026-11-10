@@ -226,6 +226,7 @@ type Bound struct {
 	Path    string
 	MaxBody int64
 	lrn     *learner
+	base    string // the document's base path, normalized
 }
 
 // For returns the document that covers a request to host and the
@@ -278,7 +279,7 @@ func (s *Set) For(host, p string) *Bound {
 		if p == e.self {
 			return nil
 		}
-		b := &Bound{Name: e.api.Name, Spec: e.spec, MaxBody: int64(e.api.MaxBody), lrn: e.lrn}
+		b := &Bound{Name: e.api.Name, Spec: e.spec, MaxBody: int64(e.api.MaxBody), lrn: e.lrn, base: base}
 		rel, ok := strings.CutPrefix(p, base)
 		if !ok || rel != "" && rel[0] != '/' {
 			b.Path = "\x00" // matches no path

@@ -53,7 +53,7 @@ func (s *Server) checkAPI(r *http.Request, rc *reqCtx) {
 	}
 	req := rc.req
 	q, _ := url.ParseQuery(req.Query) // what does not parse is left out, as the upstream would
-	in := &openapi.Request{Method: req.Method, Path: b.Path, Query: q,
+	in := &openapi.Request{Method: req.Method, Path: b.Path, Segments: b.Segments(req.Path), Query: q,
 		Header:      func(n string) (string, bool) { v, ok := req.Headers[n]; return v, ok },
 		ContentType: r.Header.Get("Content-Type"),
 		SkipBody:    rc.auth, // a reverse proxy's question has no body

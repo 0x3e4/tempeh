@@ -2045,7 +2045,11 @@ openapi:
   checked. The path and the method must be in the document; a literal
   segment wins over a template (`/items/latest` before `/items/{id}`). HEAD
   counts as GET, OPTIONS on a known path as a CORS preflight, and a trailing
-  slash is ignored. Path, query and header parameters are checked against
+  slash is ignored. A path parameter is one segment, and an encoded slash
+  stays in it: `/targets/ghcr.io%2Forg%2Fimage/history` is
+  `/targets/{target}/history` with the target `ghcr.io/org/image`. A
+  segment that hides `.` or `..` between encoded slashes is read as the
+  decoded path, the one an upstream that decodes would route. Path, query and header parameters are checked against
   their schemas, numbers and booleans read from their text, arrays split by
   their `style`. A JSON or form body is checked against its schema; other
   types only by their media type.

@@ -422,10 +422,9 @@ func before(a, b *pathItem) bool {
 	return a.template < b.template
 }
 
-// match finds the path item for a path (relative to Base) and its path
-// parameters.
-func (s *Spec) match(p string) (*pathItem, map[string]string) {
-	parts := strings.Split(strings.Trim(p, "/"), "/")
+// match finds the path item for a path (relative to Base, in segments) and
+// its path parameters.
+func (s *Spec) match(parts []string) (*pathItem, map[string]string) {
 	for _, it := range s.paths {
 		if len(it.segs) != len(parts) {
 			continue
