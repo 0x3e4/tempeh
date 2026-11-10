@@ -53,7 +53,7 @@ ADD --checksum=sha256:581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35
     https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js build/cache/mermaid-11.17.2.min.js
 RUN sh scripts/docs.sh && mkdocs build --strict
 
-FROM nginx:1.30.6-alpine AS docs
+FROM nginx:1.31.8-alpine AS docs
 COPY deploy/docs-nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=docs-build /src/build/site /usr/share/nginx/html
 

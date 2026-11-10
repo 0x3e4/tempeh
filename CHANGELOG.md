@@ -278,6 +278,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The documentation image serves the site with nginx 1.31.8 (from
+  1.30.6), released three weeks ago; Trivy finds no critical or high
+  vulnerability in it. The nginx in the compose example and what setup.sh
+  writes stays on the stable 1.30.6.
 - Dependencies brought up to date, each released at least a week ago:
   cel-go 0.33.2, maxminddb-golang 2.9.0, and the indirect cel.dev/expr
   0.25.3, go.yaml.in/yaml 3.0.6 and protobuf 1.36.12; in the compose
