@@ -527,3 +527,66 @@ func TestRoutesWithoutRestart(t *testing.T) {
 		t.Fatalf("a route from a reload: %q", got)
 	}
 }
+
+// Identity providers that answer a wrong password as they answer a right
+// one: by the body (Keycloak's form, again, with its error), by a status
+// outside the good ones (AD FS), by a redirect back to the form. The body
+// is read for it and reaches the client whole.
+func TestLoginFailedByAnswer(t *testing.T) {
+	h := newHarness(t, "")
+	eps := []login.Endpoint{
+		{Path: "/idp/keycloak", IdP: "keycloak", Account: "email"},
+		{Path: "/idp/adfs", IdP: "adfs", Account: "email"},
+		{Path: "/idp/back", Account: "email", FailureLocation: "error="},
+	}
+	for i := range eps {
+		if err := eps[i].Check(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.srv.Logins = login.New(eps, 10*time.Minute, []byte("key"))
+	try := func(path, password string) (*http.Response, string, events.Event) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", h.front.URL+path, strings.NewReader(url.Values{"email": {"a@example.com"}, "password": {password}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept-Encoding", "br") // what tempeh could not read
+		for k, v := range aBrowser {
+			req.Header.Set(k, v)
+		}
+		noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := noFollow.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(b), h.srv.Events.Recent(1, nil)[0]
+	}
+	for _, tc := range []struct {
+		path, password string
+		failed         bool
+	}{
+		{"/idp/keycloak", "wrong", true},
+		{"/idp/keycloak", "right", false},
+		{"/idp/adfs", "wrong", true}, // 200: not the redirect of a good one
+		{"/idp/adfs", "right", false},
+		{"/idp/back", "wrong", true},
+		{"/idp/back", "right", false},
+	} {
+		resp, body, ev := try(tc.path, tc.password)
+		if !ev.Request.Login.Attempt || ev.Request.Login.Failed != tc.failed {
+			t.Errorf("%s %s: %d, login %+v", tc.path, tc.password, resp.StatusCode, ev.Request.Login)
+		}
+		if tc.path == "/idp/keycloak" && tc.password == "wrong" {
+			if !strings.HasSuffix(body, "</form>") || len(body) < 70<<10 {
+				t.Errorf("the page did not reach the client whole: %d bytes", len(body))
+			}
+			if got := h.lastHdr.Get("Accept-Encoding"); got != "identity" {
+				t.Errorf("the upstream was asked for %q, want an answer tempeh reads", got)
+			}
+		}
+	}
+	if st := h.srv.Logins.Status(time.Now()); len(st) != 3 {
+		t.Fatalf("status: %+v", st)
+	}
+}

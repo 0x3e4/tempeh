@@ -1,12 +1,14 @@
 package edge
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -271,9 +273,11 @@ type reqCtx struct {
 	trustedPeer  bool
 	body         *body.Inspector // nil without a body
 	enforceBody  bool
-	bypassed     bool            // enforcement is suspended for this host
-	misdirected  bool            // a host tempeh does not serve (hosts)
-	loginFull    bool            // turned away: the login endpoint had no place
+	bypassed     bool // enforcement is suspended for this host
+	misdirected  bool // a host tempeh does not serve (hosts)
+	loginFull    bool // turned away: the login endpoint had no place
+	loginAnswer  bool // the upstream answered the login: loginFailed says how
+	loginFailed  bool
 	attack       bool            // everyone on this host has to pass a challenge
 	cleared      bool            // solved a challenge earlier (clearance cookie)
 	privateToken bool            // cleared by a Privacy Pass token in place of a challenge
@@ -573,11 +577,40 @@ func (s *Server) noteLogin(r *http.Request, rc *reqCtx) {
 
 func (s *Server) noteLoginResult(rc *reqCtx) {
 	req := rc.req
-	if rc.login == nil || !req.Login.Attempt || !rc.login.Failed(req.Status) {
+	if rc.login == nil || !req.Login.Attempt {
+		return
+	}
+	// What the upstream answered, as the endpoint tells a failed login; an
+	// answer of tempeh's own only by its status.
+	failed := rc.login.FailedStatus(req.Status)
+	if rc.loginAnswer {
+		failed = rc.loginFailed
+	}
+	if !failed {
 		return
 	}
 	req.Login.Failed = true
 	s.Logins.Failure(&req.Login, ClientKey(req.ClientIP), req.Swarm.ID, time.Now())
+}
+
+// noteLoginAnswer reads the upstream's answer to a login: whether it
+// failed, by its status, its redirect or the start of its body. The body
+// is read only for an endpoint that names what a failed one holds, and
+// handed on whole.
+func noteLoginAnswer(resp *http.Response, rc *reqCtx) {
+	if rc.login == nil || !rc.req.Login.Attempt {
+		return
+	}
+	a := login.Answer{Status: resp.StatusCode, Location: resp.Header.Get("Location"), Encoding: resp.Header.Get("Content-Encoding")}
+	if rc.login.ReadsBody() && resp.Body != nil && resp.Body != http.NoBody {
+		head, _ := io.ReadAll(io.LimitReader(resp.Body, login.MaxAnswerBody))
+		a.Body = head
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+	}
+	rc.loginAnswer, rc.loginFailed = true, rc.login.Failed(a)
 }
 
 // ClientKey is what a client's login counts are kept under: its address, or

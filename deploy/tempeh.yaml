@@ -131,8 +131,14 @@ login:
   #   host: id.example.com        # optional; *.example.com for the subdomains
   #   method: POST
   #   account: email              # the field with the account: "user.email" when nested
-  #   failure_status: [401, 403]
+  #   failure_status: [401, 403]  # the statuses of a failed login
+  #   success_status: [302, 303]  # or: those of a good one; any other below 500 (but 429) failed
+  #   failure_location: "error"   # or: a redirect back to the form says so (/login?error)
+  #   failure_body: "Invalid"     # or: the first 64 KiB of the answer say so
   #   concurrency: 20             # logins at the upstream at once; those over it get 429
+  # - path: /realms/main/login-actions/authenticate
+  #   host: id.example.com
+  #   idp: keycloak               # or authentik, adfs: their account field and failed answer
 
 # Several workers sharing /data, for updates without downtime (compose.yml
 # runs two). Give each its own name; they share bans, rule modes and

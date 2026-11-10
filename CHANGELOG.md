@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Failed logins for apps and identity providers that answer a wrong
+  password as they answer a right one. A login endpoint takes
+  `success_status` (any other status below 500, but 429, failed),
+  `failure_location` (a redirect back to the form) and `failure_body`
+  (text in the first 64 KiB of the answer, for which tempeh asks for it
+  uncompressed), beside `failure_status`. `idp: keycloak`, `authentik` or
+  `adfs` fills in the account field and how the provider answers a
+  failed login. `tempeh ctl why` shows a login attempt and whether it
+  failed.
 - Decisions by network and by API. `ip=` on `/v1/events` (and `-ip` on
   `tempeh ctl events` and `share`) takes a network as well as an address:
   `2001:db8:1::/64`, `203.0.113.0/24`. `api=` and `op=` pick an API's

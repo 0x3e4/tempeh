@@ -149,7 +149,7 @@ does their story add up?"** Its design follows from that:
 | **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
-| **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Accounts are pseudonyms, and nobody is locked out for good. |
+| **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Failed logins are told by status, redirect or answer, so identity providers that answer both alike count too: presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms, and nobody is locked out for good. |
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
 | **Bypass and under attack** | One click, or `tempeh ctl`, for a host or all of them: stop enforcing, or challenge everyone. Both end by themselves. |
@@ -3362,6 +3362,9 @@ login:
       account: email              # the field: "user.email" when nested
       failure_status: [401, 403]
       concurrency: 20             # logins at the upstream at once
+    - path: /realms/main/login-actions/authenticate
+      host: sso.example.com
+      idp: keycloak               # its account field and how it answers a failed login
 ```
 
 Rules see the counts as `login.*` before the upstream hashes a password, this
@@ -3402,8 +3405,41 @@ for a challenge. Watch them, then enforce them under *Rules*.
 - **Paths match like lenient routers:** `/Login`, `/login/` and
   `/login;jsessionid=1` are `/login`. Set [`hosts`](#behind-your-reverse-proxy)
   too, so the same path under another name can't reach the app unseen.
-- `failure_status` needs an app that answers a failed login with its own status:
-  one that answers 200 either way counts attempts and accounts, but no failures.
+- **What a failed login is.** By default a `401` or `403` (`failure_status`).
+  Apps and identity providers that answer a wrong password as they answer a
+  right one need another sign, and the four combine:
+
+  | Key | A login failed when |
+  |---|---|
+  | `failure_status` | its status is one of these (default `[401, 403]`) |
+  | `success_status` | its status is not one of these, and below 500 and not 429: a server error says nothing about the password |
+  | `failure_location` | a redirect's `Location` holds this text, as `/login?error` does |
+  | `failure_body` | the first 64 KiB of the answer hold this text (gzip and deflate are unpacked) |
+
+  For `failure_body` tempeh asks the upstream for an uncompressed answer,
+  so a client asking for Brotli can't hide its failures, and hands the
+  answer on whole. Only that endpoint's answers are read. A login tempeh
+  refuses itself counts by its status alone.
+- **`idp:`** fills in an identity provider's account field and failed
+  answer, unless you set them; the path stays yours, as it names your
+  realm or flow:
+
+  | `idp` | Path, for example | Account | A login failed when |
+  |---|---|---|---|
+  | `keycloak` | `/realms/<realm>/login-actions/authenticate` | `username` | the form comes back with `id="input-error"` |
+  | `authentik` | `/api/v3/flows/executor/<flow>` | `uid_field` | the answer carries `"response_errors"` |
+  | `adfs` | `/adfs/ls` | `UserName` | it is not a `302` |
+
+  They follow the stock login pages: a theme of your own, or a second
+  factor that answers in between, may differ, so try one wrong password
+  and look at the trace: `tempeh ctl why <id>` or the dashboard says
+  `login: …, failed`. Keycloak's password grant at
+  its token endpoint answers `401` and needs no preset. Authentik asks for
+  the password in a stage of its own unless the identification stage has a
+  password field; only then does that request carry the account.
+- **Entra ID, Okta, Google** sign people in on their own servers, which
+  tempeh never sees: they guard those themselves. What tempeh can watch is
+  a login of your own: AD FS, Keycloak, Authentik, or an app's.
 
 #### Changing things from the dashboard
 

@@ -190,6 +190,9 @@ func (s *Server) checkResponse(resp *http.Response) error {
 	}
 	resp.Header.Del("Alt-Svc")
 	s.noteMCPSession(resp)
+	if rc != nil {
+		noteLoginAnswer(resp, rc)
+	}
 	lim := s.limits.Load()
 	for _, h := range lim.hideHeaders { // what would name the software behind tempeh
 		resp.Header.Del(h)

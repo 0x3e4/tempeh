@@ -286,3 +286,64 @@ func TestSeenFromTheFuture(t *testing.T) {
 		t.Fatalf("now after a login from the future: %d attempts", got.ClientAttempts)
 	}
 }
+
+// What tells a failed login, for identity providers that answer both with
+// the same status; the presets fill in what is not set.
+func TestFailedByAnswer(t *testing.T) {
+	check := func(e Endpoint) Endpoint {
+		t.Helper()
+		if err := e.Check(); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	gz := func(s string) []byte {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		w.Write([]byte(s))
+		w.Close()
+		return b.Bytes()
+	}
+	authentik := check(Endpoint{Path: "/api/v3/flows/executor/default-authentication-flow", IdP: "authentik"})
+	keycloak := check(Endpoint{Path: "/realms/main/login-actions/authenticate", IdP: "Keycloak"})
+	adfs := check(Endpoint{Path: "/adfs/ls", IdP: "adfs"})
+	own := check(Endpoint{Path: "/login", IdP: "adfs", Account: "login", FailureBody: "Wrong password"})
+	if authentik.Account != "uid_field" || keycloak.Account != "username" || adfs.Account != "UserName" || own.Account != "login" ||
+		len(own.SuccessStatus) != 0 || own.FailureBody != "Wrong password" {
+		t.Fatalf("presets: %+v %+v %+v %+v", authentik, keycloak, adfs, own)
+	}
+	for _, tc := range []struct {
+		name string
+		e    Endpoint
+		a    Answer
+		want bool
+	}{
+		{"authentik error", authentik, Answer{Status: 200, Body: []byte(`{"component":"ak-stage-password","response_errors":{"password":[{"string":"Invalid password"}]}}`)}, true},
+		{"authentik next stage", authentik, Answer{Status: 200, Body: []byte(`{"component":"xak-flow-redirect","to":"/"}`)}, false},
+		{"authentik gzip", authentik, Answer{Status: 200, Body: gz(`{"response_errors":{}}`), Encoding: "gzip"}, true},
+		{"keycloak form again", keycloak, Answer{Status: 200, Body: []byte(`<span id="input-error" aria-live="polite">Invalid username or password.</span>`)}, true},
+		{"keycloak redirect", keycloak, Answer{Status: 302, Location: "https://app.example.com/cb?code=x"}, false},
+		{"keycloak 401 still", keycloak, Answer{Status: 401}, true},
+		{"adfs form again", adfs, Answer{Status: 200}, true},
+		{"adfs good", adfs, Answer{Status: 302}, false},
+		{"adfs server error", adfs, Answer{Status: 503}, false},
+		{"adfs too many", adfs, Answer{Status: 429}, false},
+		{"own body", own, Answer{Status: 200, Body: []byte("Wrong password, try again")}, true},
+	} {
+		if got := tc.e.Failed(tc.a); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	for _, bad := range []Endpoint{
+		{Path: "/login", IdP: "okta-ish"},
+		{Path: "/login", SuccessStatus: []int{99}},
+		{Path: "/login", FailureBody: strings.Repeat("x", 201)},
+	} {
+		if err := bad.Check(); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	if !own.ReadsBody() || adfs.ReadsBody() {
+		t.Error("ReadsBody")
+	}
+}

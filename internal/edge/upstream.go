@@ -85,6 +85,11 @@ func (s *Server) newUpstream(raw, host string, sniFromHost bool, verify string, 
 			if rc.req.Scheme == "https" { // a trusted proxy in front terminated TLS
 				h.Set("X-Forwarded-Proto", "https")
 			}
+			if rc.login != nil && rc.login.ReadsBody() {
+				// An answer tempeh can read: a client asking for one compressed
+				// otherwise (br, zstd) would hide its failed logins.
+				h.Set("Accept-Encoding", "identity")
+			}
 			h.Set("X-Real-IP", rc.req.ClientIP)
 			h.Set("X-Tempeh-Request-Id", rc.req.ID)
 			h.Set("X-Tempeh-Score", strconv.Itoa(rc.decision.Score))

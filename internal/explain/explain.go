@@ -106,6 +106,14 @@ func Write(w io.Writer, e *events.Event) {
 		}
 		fmt.Fprintln(w)
 	}
+	if l := &r.Login; l.Attempt {
+		outcome := "not failed"
+		if l.Failed {
+			outcome = "failed"
+		}
+		fmt.Fprintf(w, "  login: %s, %s; this client %d tries, %d accounts, %d failures\n", Clean(l.Endpoint), outcome,
+			l.ClientAttempts, l.ClientAccounts, l.ClientFailures)
+	}
 	if a := &r.API; a.Name != "" {
 		fmt.Fprintf(w, "  api: %s", Clean(a.Name))
 		switch a.Unknown {

@@ -46,6 +46,18 @@ type Endpoint struct {
 	Account string `yaml:"account"`
 	// FailureStatus are the statuses of a failed login. Default: 401, 403.
 	FailureStatus []int `yaml:"failure_status"`
+	// What else tells a failed login from a good one, for apps and
+	// identity providers that answer both with the same status (README
+	// "Logins"). SuccessStatus: the statuses of a good login; any other
+	// below 500 (but 429) failed. FailureLocation: text a redirect's
+	// Location holds when it failed (/login?error). FailureBody: text the
+	// first 64 KiB of the answer hold when it failed.
+	SuccessStatus   []int  `yaml:"success_status"`
+	FailureLocation string `yaml:"failure_location"`
+	FailureBody     string `yaml:"failure_body"`
+	// IdP fills in what an identity provider's login takes, unless set:
+	// keycloak, authentik or adfs (presets).
+	IdP string `yaml:"idp"`
 	// Concurrency bounds the logins at the upstream at once, because each
 	// one costs a password hash. Those over it get 429. 0: no bound.
 	Concurrency int `yaml:"concurrency"`
@@ -59,6 +71,26 @@ var validPath = regexp.MustCompile(`^/\S*$`)
 func (e *Endpoint) Check() error {
 	if !validPath.MatchString(e.Path) {
 		return fmt.Errorf("login: path %q must start with /", e.Path)
+	}
+	if e.IdP != "" {
+		p, ok := presets[strings.ToLower(e.IdP)]
+		if !ok {
+			return fmt.Errorf("login: %s: idp %q: keycloak, authentik or adfs", e.Path, e.IdP)
+		}
+		if e.Account == "" {
+			e.Account = p.account
+		}
+		if len(e.SuccessStatus) == 0 && e.FailureLocation == "" && e.FailureBody == "" {
+			e.SuccessStatus, e.FailureLocation, e.FailureBody = p.success, p.location, p.body
+		}
+	}
+	for _, s := range append(slices.Clone(e.FailureStatus), e.SuccessStatus...) {
+		if s < 100 || s > 599 {
+			return fmt.Errorf("login: %s: %d is no HTTP status", e.Path, s)
+		}
+	}
+	if len(e.FailureBody) > 200 || len(e.FailureLocation) > 200 {
+		return fmt.Errorf("login: %s: failure_body and failure_location are at most 200 characters", e.Path)
 	}
 	if e.Method == "" {
 		e.Method = "POST"
@@ -87,8 +119,65 @@ func (e *Endpoint) matches(host, method, path string) bool {
 	return e.Host == "" || e.Host == host
 }
 
-// Failed says what a status means for this endpoint.
-func (e *Endpoint) Failed(status int) bool { return slices.Contains(e.FailureStatus, status) }
+// preset is what an identity provider's login form takes and how it
+// answers a failed login, in its stock theme: an assumption to check with
+// one wrong password (README "Logins").
+type preset struct {
+	account  string
+	success  []int
+	location string
+	body     string
+}
+
+var presets = map[string]preset{
+	// The login form posts username and password; a failed one shows the
+	// form again, with the error under the field.
+	"keycloak": {account: "username", body: `id="input-error"`},
+	// The flow executor answers 200 either way; a challenge that failed
+	// carries response_errors.
+	"authentik": {account: "uid_field", body: `"response_errors"`},
+	// Forms sign-in posts UserName; a good one redirects, a failed one
+	// shows the form again.
+	"adfs": {account: "UserName", success: []int{302}},
+}
+
+// Answer is what the upstream said to a login.
+type Answer struct {
+	Status   int
+	Location string
+	Body     []byte // the start of it, as sent
+	Encoding string // its Content-Encoding
+}
+
+// MaxAnswerBody is how much of an answer FailureBody looks at.
+const MaxAnswerBody = 64 << 10
+
+// ReadsBody says whether telling a failed login needs the answer's body.
+func (e *Endpoint) ReadsBody() bool { return e.FailureBody != "" }
+
+// Failed says whether the upstream's answer is a failed login. A status in
+// FailureStatus is; a server error or 429 is not, as it says nothing about
+// the password; else a status outside SuccessStatus, a redirect to
+// FailureLocation or a body holding FailureBody is.
+func (e *Endpoint) Failed(a Answer) bool {
+	switch {
+	case slices.Contains(e.FailureStatus, a.Status):
+		return true
+	case a.Status >= 500 || a.Status == 429:
+		return false
+	case len(e.SuccessStatus) > 0 && !slices.Contains(e.SuccessStatus, a.Status):
+		return true
+	case e.FailureLocation != "" && a.Status/100 == 3 && strings.Contains(a.Location, e.FailureLocation):
+		return true
+	case e.FailureBody != "":
+		return bytes.Contains(inflated(a.Body, a.Encoding), []byte(e.FailureBody))
+	}
+	return false
+}
+
+// FailedStatus says whether a status tempeh answered with itself (the
+// upstream never saw the login) is a failed login: one in FailureStatus.
+func (e *Endpoint) FailedStatus(status int) bool { return slices.Contains(e.FailureStatus, status) }
 
 // Acquire takes a place at the upstream. It reports false when they are all
 // taken. Release gives it back.

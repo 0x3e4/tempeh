@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -90,6 +91,23 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 		}
 		if strings.HasPrefix(r.URL.Path, "/missing") {
 			http.NotFound(w, r)
+			return
+		}
+		// An identity provider's login: 200 with the form and its error for
+		// a wrong password (past 64 KiB of page), a redirect for the right
+		// one; /idp/back sends a wrong one back to the form with ?error.
+		if strings.HasPrefix(r.URL.Path, "/idp/") {
+			form, _ := url.ParseQuery(string(b))
+			switch {
+			case form.Get("password") == "right":
+				w.Header().Set("Location", "/home")
+				w.WriteHeader(http.StatusFound)
+			case r.URL.Path == "/idp/back":
+				w.Header().Set("Location", "/login?error=invalid")
+				w.WriteHeader(http.StatusFound)
+			default:
+				io.WriteString(w, `<form><span id="input-error">Invalid username or password.</span>`+strings.Repeat(" ", 70<<10)+"</form>")
+			}
 			return
 		}
 		if code, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/status/")); err == nil {
