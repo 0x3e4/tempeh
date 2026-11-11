@@ -110,6 +110,15 @@ func (s *Server) WriteMetrics(w io.Writer) {
 			fmt.Fprintf(w, "tempeh_tls_certificate_expiry_seconds{name=%s,path=%s} %d\n", label(c.Name), label(c.Path), c.NotAfter.Unix())
 		}
 	}
+	fmt.Fprintln(w, "# HELP tempeh_upstream_up Whether an upstream address answers (0 while it is left out after a failure).")
+	fmt.Fprintln(w, "# TYPE tempeh_upstream_up gauge")
+	for _, t := range s.UpstreamTargets() {
+		up := 0
+		if t.Up {
+			up = 1
+		}
+		fmt.Fprintf(w, "tempeh_upstream_up{upstream=%s,route=%s} %d\n", label(t.URL), label(t.Host), up)
+	}
 	gauge("tempeh_tracked_clients", "Clients with behaviour counters in memory.", float64(s.Tracker.Len()))
 	if s.Swarms != nil {
 		gauge("tempeh_tracked_swarms", "Swarms (fingerprint and host) with counters in memory.", float64(s.Swarms.Len()))

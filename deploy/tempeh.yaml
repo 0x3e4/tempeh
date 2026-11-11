@@ -31,6 +31,10 @@ tls:
   self_signed: true       # demo only: generate a certificate when cert is empty
 
 upstream: "http://nginx:80"   # or TEMPEH_UPSTREAM
+# Several addresses that serve the same sites take requests in turn, and one
+# that fails is left out for upstream_fail_timeout (README "Several upstreams"):
+# upstream: ["https://10.0.0.11:443", "https://10.0.0.12:443"]
+upstream_fail_timeout: 10s
 # With an https:// upstream that keeps a certificate per site (nginx with its
 # listen 443 ssl blocks unchanged, behind tempeh): connect to the upstream's
 # address, ask for the request's host name in the handshake, and check the
@@ -44,7 +48,7 @@ upstream_tls_verify: full
 # are host names or *.domain (the subdomains); read at startup.
 # routes:
 #   status.example.com:
-#     upstream: "https://example.statuspage.example"
+#     upstream: "https://example.statuspage.example"   # or a list, as upstream
 #     host: upstream          # the Host it gets: "upstream" sends its own name, a
 #                             # name is sent as it is, empty keeps the visitor's
 #     sni_from_host: false    # upstream_sni_from_host for this route

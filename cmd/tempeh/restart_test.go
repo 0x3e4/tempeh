@@ -37,7 +37,7 @@ func TestRestartOnlyStartupSettings(t *testing.T) {
 		"fail_open":           func(c *config.Config) { c.FailOpen = true },
 		"block_penalty":       func(c *config.Config) { c.State.BlockPenalty = 50 },
 		"verify_crawlers":     func(c *config.Config) { c.VerifyCrawlers = true },
-		"upstream":            func(c *config.Config) { c.Upstream = "http://app:8080" },
+		"upstream":            func(c *config.Config) { c.Upstream = config.Upstreams{"http://app:8080"} },
 		"upstream_tls_verify": func(c *config.Config) { c.UpstreamTLSVerify = "off" },
 		"buffer_body":         func(c *config.Config) { c.Limits.BufferBody = 1 },
 		"max_inflight":        func(c *config.Config) { c.Limits.MaxInflightPerClient = 1 },

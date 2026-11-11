@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Several upstream addresses. `upstream`, and a route's, takes a list of
+  URLs that serve the same sites (`TEMPEH_UPSTREAM` comma separated).
+  Requests take them in turn; an address that refuses, breaks or times
+  out a connection is left out for `upstream_fail_timeout` (10s), and
+  while every one is out the one out longest is tried. A request the
+  address never got, and a GET, HEAD or OPTIONS without a body that got
+  no answer, goes on to the next; a request with a body is never sent
+  twice. tempeh logs when an address is left out and answers again, and
+  `tempeh_upstream_up` on `/metrics` shows each one.
 - Failed logins for apps and identity providers that answer a wrong
   password as they answer a right one. A login endpoint takes
   `success_status` (any other status below 500, but 429, failed),

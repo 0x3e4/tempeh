@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,11 +24,20 @@ import (
 	"github.com/0x3e4/tempeh/internal/stats"
 )
 
-// upstream is one place requests go: the main upstream, or a route's.
+// upstream is one place requests go: the main upstream, or a route's. It
+// has one address or several that serve the same sites; requests take
+// them in turn (see RoundTrip).
 type upstream struct {
-	target *url.URL
-	host   string // the Host it is sent; empty keeps the client's
-	proxy  *httputil.ReverseProxy
+	target  *url.URL // the first address: the path every request keeps
+	targets []*target
+	host    string // the Host it is sent; empty keeps the client's
+	// ownHost: Host is the address's own name (config.Route.Host
+	// "upstream"), whichever address a request goes to.
+	ownHost bool
+	next    atomic.Uint64
+	failFor time.Duration
+	log     *slog.Logger
+	proxy   *httputil.ReverseProxy
 	// client asks the upstream itself (robots.txt, OpenAPI documents). It
 	// follows no redirect.
 	client *http.Client
@@ -41,38 +52,47 @@ func (u *upstream) sendHost(host string) string {
 	return host
 }
 
-// newUpstream builds the way to one upstream. host is config.Route.Host.
-// guarded refuses connections to the addresses RefusedRouteAddr names, on
-// every dial: for routes added at runtime, whose names may resolve to
-// anything, now or later.
-func (s *Server) newUpstream(raw, host string, sniFromHost bool, verify string, guarded bool) (*upstream, error) {
-	target, err := url.Parse(raw)
-	if err != nil || target.Scheme == "" || target.Host == "" {
-		return nil, fmt.Errorf("invalid upstream %q", raw)
-	}
-	if verify != config.TLSVerifyFull && target.Scheme == "https" {
-		s.log.Warn("upstream certificates are not fully checked", "upstream", target.Host, "tls_verify", verify)
-	}
-	u := &upstream{target: target, host: host}
-	if host == "upstream" {
-		u.host = target.Host
+// newUpstream builds the way to one upstream, at one address or several.
+// host is config.Route.Host. guarded refuses connections to the addresses
+// RefusedRouteAddr names, on every dial: for routes added at runtime, whose
+// names may resolve to anything, now or later.
+func (s *Server) newUpstream(raws []string, host string, sniFromHost bool, verify string, guarded bool) (*upstream, error) {
+	if len(raws) == 0 {
+		return nil, errors.New("no upstream address")
 	}
 	var control func(string, string, syscall.RawConn) error
 	if guarded {
 		control = s.routeControl
 	}
-	transport := upstreamTransport(target, sniFromHost, verify, nil, control)
-	u.client = &http.Client{Transport: transport, Timeout: 15 * time.Second,
+	u := &upstream{host: host, failFor: s.cfg.UpstreamFailTimeout, log: s.log}
+	if u.failFor <= 0 {
+		u.failFor = 10 * time.Second
+	}
+	for _, raw := range raws {
+		t, err := url.Parse(raw)
+		if err != nil || t.Scheme == "" || t.Host == "" {
+			return nil, fmt.Errorf("invalid upstream %q", raw)
+		}
+		if verify != config.TLSVerifyFull && t.Scheme == "https" {
+			s.log.Warn("upstream certificates are not fully checked", "upstream", t.Host, "tls_verify", verify)
+		}
+		u.targets = append(u.targets, &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, nil, control)})
+	}
+	u.target = u.targets[0].url
+	if host == "upstream" {
+		u.host, u.ownHost = u.target.Host, true
+	}
+	u.client = &http.Client{Transport: u, Timeout: 15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if s.cfg.Robots.Enabled {
 		// Straight from the upstream, as a crawler would see the file. A
 		// redirect is not followed: it leaves the host unknown.
-		u.robots = robots.Fetcher(u.client, target.Scheme+"://"+target.Host)
+		u.robots = robots.Fetcher(u.client, u.target.Scheme+"://"+u.target.Host)
 	}
 	u.proxy = &httputil.ReverseProxy{
-		Transport: transport,
+		Transport: u,
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(target)
+			pr.SetURL(u.target)                  // the address RoundTrip picks replaces its scheme and host
 			pr.Out.Host = u.sendHost(pr.In.Host) // upstream virtual hosts keep working
 			rc := pr.In.Context().Value(reqKey{}).(*reqCtx)
 			// Keep the chain from trusted proxies (all header lines: some
@@ -115,7 +135,7 @@ func (u *upstream) keepRedirect(resp *http.Response) {
 	}
 	rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx)
 	loc, err := url.Parse(resp.Header.Get("Location"))
-	if rc == nil || err != nil || !strings.EqualFold(loc.Host, u.host) {
+	if rc == nil || err != nil || !u.sentName(loc.Host) {
 		return
 	}
 	loc.Host = rc.req.Host
@@ -123,6 +143,15 @@ func (u *upstream) keepRedirect(resp *http.Response) {
 		loc.Scheme = rc.req.Scheme
 	}
 	resp.Header.Set("Location", loc.String())
+}
+
+// sentName reports whether name is a Host the upstream was sent: the one
+// set, or with ownHost any of its addresses' names.
+func (u *upstream) sentName(name string) bool {
+	if !u.ownHost {
+		return strings.EqualFold(name, u.host)
+	}
+	return slices.ContainsFunc(u.targets, func(t *target) bool { return strings.EqualFold(name, t.url.Host) })
 }
 
 // routeTable is the routes in effect, built for the configuration and the
@@ -164,7 +193,7 @@ func (s *Server) routes() *routeTable {
 		if verify == "" {
 			verify = hot.tlsVerify
 		}
-		u, err := s.newUpstream(e.Upstream, e.SendHost, e.SNIFromHost, verify, true)
+		u, err := s.newUpstream([]string{e.Upstream}, e.SendHost, e.SNIFromHost, verify, true)
 		if err != nil {
 			s.log.Error("route not used", "host", host, "err", err)
 			continue
@@ -210,13 +239,23 @@ func (s *Server) routeOf(host string) *upstream {
 // main upstream, or the upstream of a route, without credentials.
 func (s *Server) Destination(host string) (upstream string, routed bool) {
 	if u := s.routeOf(host); u != nil {
-		return redactedURL(u.target), true
+		return u.addresses(), true
 	}
-	return redactedURL(s.upstream.target), false
+	return s.upstream.addresses(), false
 }
 
 // MainUpstream is where requests go that no route takes.
-func (s *Server) MainUpstream() string { return redactedURL(s.upstream.target) }
+func (s *Server) MainUpstream() string { return s.upstream.addresses() }
+
+// addresses lists an upstream's addresses without credentials, comma
+// separated.
+func (u *upstream) addresses() string {
+	out := make([]string, len(u.targets))
+	for i, t := range u.targets {
+		out[i] = redactedURL(t.url)
+	}
+	return strings.Join(out, ", ")
+}
 
 func redactedURL(u *url.URL) string {
 	c := *u

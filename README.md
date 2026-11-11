@@ -132,7 +132,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -508,6 +508,50 @@ self-signed certificate needs `off`, which trusts whatever answers, so keep it
 to a network you control and never to a route over the internet. tempeh
 warns about both at startup. This is only about the way to the upstream:
 visitors still get tempeh's own certificates.
+
+### Several upstreams
+
+tempeh can send its requests to several addresses that serve the same
+sites, two nginx or two app servers, and keep the sites up while one is
+down, with no load balancer in between:
+
+```yaml
+upstream:
+  - https://10.0.0.11:443
+  - https://10.0.0.12:443
+upstream_fail_timeout: 10s    # how long an address that failed is left out
+
+routes:
+  shop.example.com:
+    upstream: [http://app-a:8080, http://app-b:8080]
+```
+
+- **In turn.** Requests take the addresses one after the other, each
+  keeping its connections open. All of them need the same path, as a
+  request keeps its own whichever address it goes to.
+- **An address that fails is left out** for `upstream_fail_timeout` (10s):
+  one that refuses the connection, breaks it or does not answer in time.
+  Then it gets requests again, and an answer brings it back. While every
+  address is out, the one out longest is tried rather than none. tempeh
+  logs when an address is left out and when it answers again, and
+  `tempeh_upstream_up` on `/metrics` says which are up.
+- **The next address takes over** a request the first never got (it could
+  not connect), and a GET, HEAD or OPTIONS without a body that got no
+  answer. A request with a body is never sent twice, since the first
+  address may have read it: it gets tempeh's 502, and the next request goes
+  elsewhere. Neither is a timeout, as the next address would wait as
+  long.
+- **Settings** for one upstream hold for each of its addresses:
+  `upstream_tls_verify`, `upstream_sni_from_host` (every address then
+  https://), and `host: upstream` on a route, which sends each address its
+  own name.
+- **Not balanced by load.** Addresses are taken in turn, not by how busy
+  they are, and there is no health check of its own: an address counts
+  as down when a request fails there. Sessions an app keeps in its own
+  memory need the app to share them (a database, Redis), as a visitor
+  may reach either address.
+- `TEMPEH_UPSTREAM` takes several, comma separated. Routes added on the
+  dashboard have one address.
 
 ### Leaving your proxy's sites as they are
 
@@ -3705,6 +3749,7 @@ everything ends up blocked.
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
 | `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
 | `tempeh_tls_certificate_expiry_seconds` | `name`, `path`: when each certificate served expires (Unix time) |
+| `tempeh_upstream_up` | `upstream`, `route` (the host, empty for the main upstream): 1 while the address answers, 0 while it is left out after a failure |
 | `tempeh_cluster_redis_up`, `tempeh_cluster_events_queued`, `tempeh_cluster_events_dropped_total` | with `cluster.redis`: the connection, and decisions waiting for or lost on the way to the shared stream |
 | `tempeh_top_requests` | `dimension` (clients, blocked_clients, rules, paths, blocked_paths, ja4), `key`: top N over the last 15 min |
 
@@ -3861,7 +3906,8 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 rules, limits, hosts, routes and pages; what is read once at the start
 needs a restart, and the reload says which of it changed (in the log, in
 `tempeh ctl reload`, on the dashboard), on every reload until the
-restart: listeners, `upstream`, `trusted_proxies` with `ja4_header` and
+restart: listeners, `upstream` and `upstream_fail_timeout`,
+`trusted_proxies` with `ja4_header` and
 `geoip.header`, `auth.enabled`, `admin.metrics_auth`,
 `stats.prometheus_top`, `events` (redaction), `kernel`, `fail_open`,
 `state.block_penalty`, `verify_crawlers` and `bots`, `buffer_body`,
@@ -3870,7 +3916,7 @@ the dashboard's sign-in, `cluster` and `share.enabled`.
 
 | Section | What it controls |
 | --- | --- |
-| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go, and `upstream_sni_from_host` for a proxy that keeps its own certificates |
+| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go (one address or several, see [Several upstreams](#several-upstreams)), and `upstream_sni_from_host` for a proxy that keeps its own certificates |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
@@ -3899,7 +3945,7 @@ Environment variables override the file where secrets or per-deployment values b
 | Variable | Purpose |
 | --- | --- |
 | `TEMPEH_CONFIG` | config file path |
-| `TEMPEH_UPSTREAM` | upstream URL |
+| `TEMPEH_UPSTREAM` | upstream URL; several comma separated |
 | `TEMPEH_UPSTREAM_TLS_VERIFY` | `upstream_tls_verify`: `full`, `ignore_expiry` or `off` |
 | `TEMPEH_NODE` | this worker's name (`cluster.node`) |
 | `TEMPEH_REDIS_URL` | `cluster.redis.url`, password included |

@@ -82,7 +82,13 @@ type Config struct {
 		Reload     time.Duration `yaml:"reload"`      // 0: only on config reload
 		SelfSigned bool          `yaml:"self_signed"` // generate a certificate if none is configured (testing only)
 	} `yaml:"tls"`
-	Upstream string `yaml:"upstream"`
+	// Upstream is where requests go: a URL, or a list of URLs that serve the
+	// same sites, which tempeh spreads requests over (README "Several
+	// upstreams").
+	Upstream Upstreams `yaml:"upstream"`
+	// UpstreamFailTimeout is how long an address of an upstream with
+	// several is left out after it failed to answer (default 10s).
+	UpstreamFailTimeout time.Duration `yaml:"upstream_fail_timeout"`
 	// UpstreamSNIFromHost: with an https:// upstream, connect to its
 	// address but ask for the request's host name in the TLS handshake and
 	// check the certificate against that name. For a reverse proxy behind
@@ -616,7 +622,8 @@ func Default() *Config {
 	c := &Config{}
 	c.Listen.HTTP = ":8080"
 	c.TLS.Reload = time.Minute
-	c.Upstream = "http://127.0.0.1:80"
+	c.Upstream = Upstreams{"http://127.0.0.1:80"}
+	c.UpstreamFailTimeout = 10 * time.Second
 	c.UpstreamTLSVerify = TLSVerifyFull
 	c.Feeds.Every = 6 * time.Hour
 	c.Login.Window = 10 * time.Minute
@@ -705,7 +712,7 @@ const (
 
 // Route is a host's own upstream.
 type Route struct {
-	Upstream string `yaml:"upstream"`
+	Upstream Upstreams `yaml:"upstream"` // one URL, or several that serve the same sites
 	// Host is the Host header the upstream gets: empty keeps the visitor's,
 	// "upstream" sends the upstream's own name, and anything else is sent
 	// as it is. A hosted service usually wants "upstream".
@@ -757,12 +764,13 @@ func CheckRoute(host string, r Route, defaultVerify string) (string, Route, erro
 	if key == "" || strings.ContainsAny(key, ":/ ") || strings.Contains(key[1:], "*") || (strings.HasPrefix(key, "*") && !strings.HasPrefix(key, "*.")) {
 		return "", r, fmt.Errorf("%q: use a host name or *.domain", host)
 	}
-	u, err := url.Parse(r.Upstream)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", r, fmt.Errorf("%s: upstream must be an http:// or https:// URL, not %q", key, r.Upstream)
+	if err := r.Upstream.check(key+": upstream", false); err != nil {
+		return "", r, err
 	}
-	if r.SNIFromHost && u.Scheme != "https" {
-		return "", r, fmt.Errorf("%s: sni_from_host needs an https:// upstream", key)
+	if r.SNIFromHost {
+		if err := r.Upstream.check(key+": sni_from_host needs an https:// upstream", true); err != nil {
+			return "", r, err
+		}
 	}
 	if r.TLSVerify == "" {
 		r.TLSVerify = defaultVerify
@@ -789,13 +797,21 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	if v := os.Getenv("TEMPEH_UPSTREAM"); v != "" {
-		c.Upstream = v
+		c.Upstream = ParseUpstreams(v) // comma separated for several
 	}
 	if v := os.Getenv("TEMPEH_UPSTREAM_TLS_VERIFY"); v != "" {
 		c.UpstreamTLSVerify = v
 	}
-	if c.UpstreamSNIFromHost && !strings.HasPrefix(strings.ToLower(c.Upstream), "https://") {
-		return nil, fmt.Errorf("upstream_sni_from_host needs an https:// upstream, not %q", c.Upstream)
+	if err := c.Upstream.check("upstream", false); err != nil {
+		return nil, err
+	}
+	if c.UpstreamSNIFromHost {
+		if err := c.Upstream.check("upstream_sni_from_host needs an https:// upstream", true); err != nil {
+			return nil, err
+		}
+	}
+	if t := c.UpstreamFailTimeout; t < time.Second || t > 10*time.Minute {
+		return nil, errors.New("upstream_fail_timeout must be 1s to 10m")
 	}
 	if err := c.checkUpstreams(); err != nil {
 		return nil, err

@@ -287,7 +287,7 @@ type RouteRequest struct {
 func (a *API) listRoutes(w http.ResponseWriter, _ *http.Request) {
 	rep := RoutesReport{Main: a.Edge.MainUpstream(), Config: []RouteInfo{}, Added: a.Edge.Routes.List()}
 	for host, r := range a.Config().Routes {
-		rep.Config = append(rep.Config, RouteInfo{Host: host, Upstream: redactURL(r.Upstream), SendHost: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify})
+		rep.Config = append(rep.Config, RouteInfo{Host: host, Upstream: redactURLs(r.Upstream), SendHost: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify})
 	}
 	slices.SortFunc(rep.Config, func(x, y RouteInfo) int { return strings.Compare(x.Host, y.Host) })
 	for i := range rep.Added {
@@ -330,6 +330,15 @@ func redactURL(s string) string {
 	return u.String()
 }
 
+// redactURLs is redactURL for each address of an upstream, comma separated.
+func redactURLs(l config.Upstreams) string {
+	out := make([]string, len(l))
+	for i, s := range l {
+		out[i] = redactURL(s)
+	}
+	return strings.Join(out, ", ")
+}
+
 // addRoute sends a host's requests to an upstream of its own: an external
 // service rather than the local reverse proxy. Whoever may change the
 // dashboard may publish what tempeh can reach, but not the link-local
@@ -341,7 +350,7 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := a.Config()
-	host, _, err := config.CheckRoute(req.Host, config.Route{Upstream: req.Upstream, Host: req.SendHost, SNIFromHost: req.SNIFromHost, TLSVerify: req.TLSVerify}, cfg.UpstreamTLSVerify)
+	host, _, err := config.CheckRoute(req.Host, config.Route{Upstream: config.Upstreams{req.Upstream}, Host: req.SendHost, SNIFromHost: req.SNIFromHost, TLSVerify: req.TLSVerify}, cfg.UpstreamTLSVerify)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -377,7 +386,7 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
-	host, _, err := config.CheckRoute(r.PathValue("host"), config.Route{Upstream: "http://x"}, config.TLSVerifyFull)
+	host, _, err := config.CheckRoute(r.PathValue("host"), config.Route{Upstream: config.Upstreams{"http://x"}}, config.TLSVerifyFull)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "host must be a host name or *.domain")
 		return
