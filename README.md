@@ -564,7 +564,10 @@ routes:
   one a dead address is out before a visitor finds it.
 - **Watching it.** tempeh logs when an address is left out, fails or
   passes its check, and answers again. `tempeh_upstream_up` on `/metrics`
-  is 1 while an address is in use.
+  is 1 while an address is in use. *Settings* → *Status* and `tempeh ctl
+  status` list every address with its weight, its health check and
+  whether it is in use, and for one left out why and until when, as the
+  worker answering sees it.
 - **Settings** for one upstream hold for each of its addresses:
   `upstream_tls_verify`, `upstream_sni_from_host` (every address then
   https://, and the check needs a `host` to ask for), and `host: upstream`
@@ -3329,7 +3332,7 @@ logins and routes), *bots* (what happens to each category, the bots that
 came and the bot score; see [Bot management](#bot-management)), *rules* (the rules and the rule tester), *bans*,
 *apis* (with `openapi.apis`: each API's document and the endpoints learned
 from its traffic; see [APIs (OpenAPI)](#apis-openapi)) and
-*settings* (hosts, upstreams, tokens, shared links, the pages editor, the status and where the data is kept: files, Redis or memory). The shield at
+*settings* (hosts, upstreams, tokens, shared links, the pages editor, the status, the upstream addresses and whether each is in use, and where the data is kept: files, Redis or memory). The shield at
 the top shows whether tempeh enforces (gold rim), has stopped (red) or
 challenges everyone (filled), and opens the bypass menu. It has an
 icon for tabs, bookmarks and home screens (`favicon.ico`, an SVG, and
@@ -3860,7 +3863,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 |---|---|---|
 | `GET /healthz` | none | health |
 | `GET /metrics` | none, or viewer with `admin.metrics_auth` | Prometheus |
-| `GET /v1/status` | viewer | counters, loaded rules, and where the data is kept (`storage`: files, Redis or memory, with the paths and keys) |
+| `GET /v1/status` | viewer | counters, loaded rules, the upstream addresses (`upstreams`: each with its weight, health check, whether it is in use, and why and until when one is left out), and where the data is kept (`storage`: files, Redis or memory, with the paths and keys) |
 | `GET /v1/stats?window=&step=&top=&host=` | viewer | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
 | `GET /v1/rules?source=` | viewer | rules with hit counters |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted) |

@@ -2555,7 +2555,31 @@
         ((s.bot_lists.failed || []).length ? "; failed: " + clean(s.bot_lists.failed.join("; ")) : "")) : null,
       s.sigma_sync ? item("sigma rules", fmt(s.sigma_sync.rules) + (s.sigma_sync.checked ? ", checked " + relative(s.sigma_sync.checked) : "") + (s.sigma_sync.error ? ", " + clean(s.sigma_sync.error) : "")) : null);
     $("do-sync").hidden = !s.sigma_sync;
+    renderAddresses(s.upstreams || [], s.node);
     renderStorage(s.storage || []);
+  }
+
+  // Where requests go: each address of the main upstream and of the routes,
+  // and whether this worker sends it requests.
+  function renderAddresses(list, node) {
+    $("addresses-head").hidden = !list.length;
+    $("addresses-head").textContent = "Upstream addresses" + (node ? " as worker " + clean(node) + " sees them" : "");
+    if (!list.length) {
+      $("addresses").replaceChildren();
+      return;
+    }
+    const pool = (u) => list.filter((x) => x.host === u.host).length > 1;
+    full($("addresses"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "for"), el("th", { scope: "col" }, "address"), el("th", { scope: "col", class: "opt" }, "weight"),
+        el("th", { scope: "col", class: "opt" }, "health check"), el("th", { scope: "col" }, "state"))),
+      el("tbody", {}, list.map((u) => el("tr", { key: (u.host || "") + " " + u.url },
+        el("td", { class: "nowrap" }, u.host ? clean(u.host) : el("span", { class: "meta" }, "every other host")),
+        el("td", { class: "fill-wide" }, el("span", { class: "clip mono", title: clean(u.url) }, clean(u.url))),
+        el("td", { class: "opt meta nowrap" }, u.backup ? "backup" : pool(u) ? String(u.weight) : ""),
+        el("td", { class: "opt nowrap" + (u.checked && !u.healthy ? " flag-note" : " meta") }, !u.checked ? "none" : u.healthy ? "passes" : "fails"),
+        el("td", { class: u.up ? "" : "flag-note" }, u.up ? "in use" : "left out",
+          !u.up && (u.why || u.until) ? el("span", { class: "meta" }, " (" + clean([u.why, u.until ? "tried again " + relative(u.until) : ""].filter(Boolean).join(", ")) + ")") : null)))))));
   }
 
   // Where this worker keeps each kind of state: files, Redis, memory.

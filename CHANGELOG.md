@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- *Settings* → *Status*, `tempeh ctl status` and `upstreams` in
+  `/v1/status` list every upstream address, the main upstream's and the
+  routes', with its weight or backup, its health check, whether this
+  worker sends it requests, and for one left out why and until when.
 - Weights, backups and health checks for several upstream addresses. An
   address takes `weight` (1 to 100: its share of the requests, spread
   out) and `backup` (only while every other is out). `upstream_health`,

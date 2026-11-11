@@ -204,6 +204,10 @@ func TestStatusVersion(t *testing.T) {
 	if e.call("GET", "/v1/status", "reader", nil, &st); st.Version != "1.2.3" {
 		t.Fatalf("version %q", st.Version)
 	}
+	// And where requests go: the main upstream's address, in use.
+	if len(st.Upstreams) != 1 || st.Upstreams[0].Host != "" || !st.Upstreams[0].Up || st.Upstreams[0].Weight != 1 || st.Upstreams[0].Checked {
+		t.Fatalf("upstreams %+v", st.Upstreams)
+	}
 }
 
 func waitFor(ok func() bool) bool {

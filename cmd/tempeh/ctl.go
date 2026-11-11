@@ -13,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -376,6 +377,31 @@ func (c *ctl) status() error {
 			fmt.Fprintf(w, "%s\t%d\n", k, st.Rules[k])
 		}
 		w.Flush()
+		if len(st.Upstreams) > 0 {
+			fmt.Println()
+			w = table()
+			fmt.Fprintln(w, "UPSTREAM FOR\tADDRESS\tWEIGHT\tHEALTH CHECK\tSTATE")
+			for _, u := range st.Upstreams {
+				host, weight, check, state := cmp.Or(u.Host, "every other host"), strconv.Itoa(u.Weight), "none", "in use"
+				if u.Backup {
+					weight = "backup"
+				}
+				if u.Checked {
+					check = "fails"
+					if u.Healthy {
+						check = "passes"
+					}
+				}
+				if !u.Up {
+					state = "left out"
+					if u.Why != "" {
+						state += ": " + u.Why
+					}
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", clean(host), clean(u.URL), weight, check, clean(state))
+			}
+			w.Flush()
+		}
 		if len(st.Storage) > 0 {
 			fmt.Println()
 			w = table()

@@ -194,6 +194,11 @@ func TestUpstreamPoolThroughTheEdge(t *testing.T) {
 	if got := h.srv.MainUpstream(); got != dead+", "+h.upstream.URL {
 		t.Errorf("main upstream %q", got)
 	}
+	// The status says which address is out, why, and until when.
+	st := h.srv.UpstreamTargets()
+	if len(st) != 2 || st[0].Up || !strings.Contains(st[0].Why, "connection refused") || st[0].Until.IsZero() || !st[1].Up || st[1].Why != "" {
+		t.Errorf("status %+v", st)
+	}
 }
 
 // Weights share the requests out, spread rather than in runs, and a backup
@@ -265,6 +270,9 @@ func TestUpstreamHealthCheck(t *testing.T) {
 	u.check(ctx, ta)
 	if !ta.sick.Load() {
 		t.Fatal("not out after two failures")
+	}
+	if w := ta.why.Load(); w == nil || *w != "health check: status 503" {
+		t.Errorf("why: %v", w)
 	}
 	for range 6 {
 		resp, err := u.client.Get(u.target.String() + "/")

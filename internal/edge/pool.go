@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,6 +25,8 @@ type target struct {
 	// down is when the address may be tried again after a request failed
 	// there, in Unix nanoseconds; 0 while it answers.
 	down atomic.Int64
+	// why says what left it out last: the request's error or the check's.
+	why atomic.Pointer[string]
 
 	// The health check: checkRT asks it at checkURL (another port,
 	// perhaps), sick says it failed fall checks in a row and has not passed
@@ -149,6 +152,8 @@ func (u *upstream) pick(tried []bool) int {
 }
 
 func (u *upstream) failed(t *target, err error) {
+	why := err.Error()
+	t.why.Store(&why)
 	if t.down.Swap(time.Now().Add(u.failFor).UnixNano()) == 0 {
 		u.log.Warn("upstream address left out", "upstream", redactedURL(t.url), "for", u.failFor.String(), "err", err)
 	}
@@ -156,6 +161,9 @@ func (u *upstream) failed(t *target, err error) {
 
 func (u *upstream) answered(t *target) {
 	if t.down.Load() != 0 && t.down.Swap(0) != 0 {
+		if !t.sick.Load() {
+			t.why.Store(nil)
+		}
 		u.log.Info("upstream address answers again", "upstream", redactedURL(t.url))
 	}
 }
@@ -242,11 +250,16 @@ func (u *upstream) check(ctx context.Context, t *target) {
 		if t.sick.Load() && t.passes >= h.Rise {
 			t.sick.Store(false)
 			t.down.Store(0)
+			t.why.Store(nil)
 			u.log.Info("upstream address passes its health check again", "upstream", redactedURL(t.url))
 		}
 		return
 	}
 	t.passes, t.fails = 0, t.fails+1
+	why := "health check: " + err.Error()
+	if t.fails >= h.Fall {
+		t.why.Store(&why)
+	}
 	if !t.sick.Load() && t.fails >= h.Fall {
 		t.sick.Store(true)
 		u.log.Warn("upstream address fails its health check", "upstream", redactedURL(t.url), "path", h.Path, "err", err)
@@ -300,6 +313,11 @@ type UpstreamTarget struct {
 	Checked bool   `json:"checked,omitempty"`
 	Healthy bool   `json:"healthy,omitempty"`
 	Host    string `json:"host,omitempty"` // the route's host; "" for the main upstream
+	// Why says what left it out, while it is: a request's error or the
+	// health check's. Until is when a request may go there again after
+	// one failed.
+	Why   string    `json:"why,omitempty"`
+	Until time.Time `json:"until,omitzero"`
 }
 
 // UpstreamTargets lists the addresses of the main upstream and of the
@@ -309,13 +327,23 @@ func (s *Server) UpstreamTargets() []UpstreamTarget {
 	var out []UpstreamTarget
 	add := func(host string, u *upstream) {
 		for _, t := range u.targets {
-			out = append(out, UpstreamTarget{URL: redactedURL(t.url), Up: !t.out(now), Weight: t.weight, Backup: t.backup,
-				Checked: u.health.Path != "", Healthy: u.health.Path != "" && !t.sick.Load(), Host: host})
+			x := UpstreamTarget{URL: redactedURL(t.url), Up: !t.out(now), Weight: t.weight, Backup: t.backup,
+				Checked: u.health.Path != "", Healthy: u.health.Path != "" && !t.sick.Load(), Host: host}
+			if !x.Up {
+				if w := t.why.Load(); w != nil {
+					x.Why = *w
+				}
+				if d := t.down.Load(); d > now {
+					x.Until = time.Unix(0, d).UTC()
+				}
+			}
+			out = append(out, x)
 		}
 	}
 	add("", s.upstream)
-	for host, u := range s.routes().m {
-		add(host, u)
+	m := s.routes().m
+	for _, host := range slices.Sorted(maps.Keys(m)) {
+		add(host, m[host])
 	}
 	return out
 }

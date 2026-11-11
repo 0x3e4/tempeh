@@ -269,6 +269,9 @@ type Status struct {
 	LogOutputs []logship.OutputStatus `json:"log_outputs,omitempty"`
 	// Storage is where this worker keeps each kind of state.
 	Storage []Storage `json:"storage,omitempty"`
+	// Upstreams are the addresses requests go to, the main upstream's and
+	// the routes', and whether this worker sends them requests.
+	Upstreams []edge.UpstreamTarget `json:"upstreams,omitempty"`
 }
 
 // Storage is where one kind of state lives: file, redis, memory (or a
@@ -337,6 +340,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	if a.Storage != nil {
 		st.Storage = a.Storage()
 	}
+	st.Upstreams = a.Edge.UpstreamTargets()
 	writeJSON(w, http.StatusOK, st)
 }
 
