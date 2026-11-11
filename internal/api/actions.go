@@ -333,8 +333,8 @@ func redactURL(s string) string {
 // redactURLs is redactURL for each address of an upstream, comma separated.
 func redactURLs(l config.Upstreams) string {
 	out := make([]string, len(l))
-	for i, s := range l {
-		out[i] = redactURL(s)
+	for i, a := range l {
+		out[i] = redactURL(a.URL)
 	}
 	return strings.Join(out, ", ")
 }
@@ -350,7 +350,7 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := a.Config()
-	host, _, err := config.CheckRoute(req.Host, config.Route{Upstream: config.Upstreams{req.Upstream}, Host: req.SendHost, SNIFromHost: req.SNIFromHost, TLSVerify: req.TLSVerify}, cfg.UpstreamTLSVerify)
+	host, _, err := config.CheckRoute(req.Host, config.Route{Upstream: config.Upstreams{{URL: req.Upstream}}, Host: req.SendHost, SNIFromHost: req.SNIFromHost, TLSVerify: req.TLSVerify}, cfg.UpstreamTLSVerify)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -386,7 +386,7 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
-	host, _, err := config.CheckRoute(r.PathValue("host"), config.Route{Upstream: config.Upstreams{"http://x"}}, config.TLSVerifyFull)
+	host, _, err := config.CheckRoute(r.PathValue("host"), config.Route{Upstream: config.Upstreams{{URL: "http://x"}}}, config.TLSVerifyFull)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "host must be a host name or *.domain")
 		return

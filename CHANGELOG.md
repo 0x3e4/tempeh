@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Weights, backups and health checks for several upstream addresses. An
+  address takes `weight` (1 to 100: its share of the requests, spread
+  out) and `backup` (only while every other is out). `upstream_health`,
+  and `health` on a route, asks each address for a path every interval
+  and leaves it out after `fall` failures in a row until it passed `rise`
+  times, with the Host, port and statuses it names. The README names
+  what to point it at behind nginx, HAProxy, Traefik and Caddy.
 - Several upstream addresses. `upstream`, and a route's, takes a list of
   URLs that serve the same sites (`TEMPEH_UPSTREAM` comma separated).
   Requests take them in turn; an address that refuses, breaks or times

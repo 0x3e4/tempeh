@@ -89,6 +89,9 @@ type Config struct {
 	// UpstreamFailTimeout is how long an address of an upstream with
 	// several is left out after it failed to answer (default 10s).
 	UpstreamFailTimeout time.Duration `yaml:"upstream_fail_timeout"`
+	// UpstreamHealth checks each address of the upstream (README "Several
+	// upstreams"); without a path there is no check.
+	UpstreamHealth Health `yaml:"upstream_health"`
 	// UpstreamSNIFromHost: with an https:// upstream, connect to its
 	// address but ask for the request's host name in the TLS handshake and
 	// check the certificate against that name. For a reverse proxy behind
@@ -622,7 +625,7 @@ func Default() *Config {
 	c := &Config{}
 	c.Listen.HTTP = ":8080"
 	c.TLS.Reload = time.Minute
-	c.Upstream = Upstreams{"http://127.0.0.1:80"}
+	c.Upstream = Upstreams{{URL: "http://127.0.0.1:80"}}
 	c.UpstreamFailTimeout = 10 * time.Second
 	c.UpstreamTLSVerify = TLSVerifyFull
 	c.Feeds.Every = 6 * time.Hour
@@ -713,6 +716,7 @@ const (
 // Route is a host's own upstream.
 type Route struct {
 	Upstream Upstreams `yaml:"upstream"` // one URL, or several that serve the same sites
+	Health   Health    `yaml:"health"`   // the route's health check, as upstream_health
 	// Host is the Host header the upstream gets: empty keeps the visitor's,
 	// "upstream" sends the upstream's own name, and anything else is sent
 	// as it is. A hosted service usually wants "upstream".
@@ -772,6 +776,9 @@ func CheckRoute(host string, r Route, defaultVerify string) (string, Route, erro
 			return "", r, err
 		}
 	}
+	if err := r.Health.check(key+": health", r.SNIFromHost); err != nil {
+		return "", r, err
+	}
 	if r.TLSVerify == "" {
 		r.TLSVerify = defaultVerify
 	}
@@ -812,6 +819,9 @@ func Load(path string) (*Config, error) {
 	}
 	if t := c.UpstreamFailTimeout; t < time.Second || t > 10*time.Minute {
 		return nil, errors.New("upstream_fail_timeout must be 1s to 10m")
+	}
+	if err := c.UpstreamHealth.check("upstream_health", c.UpstreamSNIFromHost); err != nil {
+		return nil, err
 	}
 	if err := c.checkUpstreams(); err != nil {
 		return nil, err

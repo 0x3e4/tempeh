@@ -3,29 +3,84 @@ package edge
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 // target is one address of an upstream.
 type target struct {
-	url *url.URL
-	rt  http.RoundTripper
-	// down is when the address may be tried again after it failed, in
-	// Unix nanoseconds; 0 while it answers.
+	url    *url.URL
+	rt     http.RoundTripper
+	weight int  // its share of the requests, 1 to 100
+	backup bool // only while every other address is out
+	// down is when the address may be tried again after a request failed
+	// there, in Unix nanoseconds; 0 while it answers.
 	down atomic.Int64
+
+	// The health check: checkRT asks it at checkURL (another port,
+	// perhaps), sick says it failed fall checks in a row and has not passed
+	// rise since.
+	checkRT   http.RoundTripper
+	checkURL  *url.URL
+	sick      atomic.Bool
+	nextCheck atomic.Int64
+	checking  atomic.Bool
+	passes    int // in a row; only the check running changes them
+	fails     int
+}
+
+// out reports whether the address is left out at now (Unix nanoseconds):
+// its health check fails, or a request failed there within failFor.
+func (t *target) out(now int64) bool {
+	d := t.down.Load()
+	return t.sick.Load() || d != 0 && d > now
+}
+
+// schedule is the order the addresses that are no backup take requests
+// in, by weight, spread out (nginx's smooth weighted round robin): weights
+// 3 and 1 give a, a, b, a rather than a, a, a, b.
+func schedule(ts []*target) []int {
+	total := 0
+	for _, t := range ts {
+		if !t.backup {
+			total += t.weight
+		}
+	}
+	current := make([]int, len(ts))
+	out := make([]int, 0, total)
+	for range total {
+		best := -1
+		for i, t := range ts {
+			if t.backup {
+				continue
+			}
+			current[i] += t.weight
+			if best < 0 || current[i] > current[best] {
+				best = i
+			}
+		}
+		current[best] -= total
+		out = append(out, best)
+	}
+	return out
 }
 
 // RoundTrip sends a request to one of the upstream's addresses. They take
-// requests in turn; one that failed to answer (no connection, a broken
-// one, no answer in time) is left out for failFor and tried again after,
-// and while every one is out the one out longest is tried. A request the
-// address never got (it could not connect), or a GET, HEAD or OPTIONS
-// without a body that got no answer, goes on to the next address: the
-// first is never sent twice with a body it may have read.
+// requests in turn, by weight; one that is left out (it failed its health
+// check, or a request failed there within failFor) is skipped, backups
+// take requests only while every other address is out, and while every
+// one is out the one that may be tried again soonest is. A request the
+// address never got (it could not connect), or a GET, HEAD or OPTIONS without a body
+// that got no answer, goes on to the next address: none is sent twice
+// with a body the first may have read.
 func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 	if len(u.targets) == 1 {
 		return u.targets[0].rt.RoundTrip(r)
@@ -59,24 +114,35 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, err
 }
 
-// pick is the next address in turn that is not out and not tried yet, or,
-// when every untried one is out, the one out longest.
+// pick is the address a request goes to, of those not tried yet: the next
+// in turn that is not left out; else a backup that is not; else, all of
+// them out, the one that may be tried again soonest (a failed health check
+// counts as out the longest).
 func (u *upstream) pick(tried []bool) int {
-	n := len(u.targets)
-	start := int(u.next.Add(1) % uint64(n))
 	now := time.Now().UnixNano()
-	best, bestDown := -1, int64(0)
+	n := len(u.order)
+	start := int(u.next.Add(1) % uint64(n))
 	for k := range n {
-		i := (start + k) % n
+		if i := u.order[(start+k)%n]; !tried[i] && !u.targets[i].out(now) {
+			return i
+		}
+	}
+	for i, t := range u.targets {
+		if t.backup && !tried[i] && !t.out(now) {
+			return i
+		}
+	}
+	best, bestAt := -1, int64(0)
+	for i, t := range u.targets {
 		if tried[i] {
 			continue
 		}
-		down := u.targets[i].down.Load()
-		if down == 0 || down <= now {
-			return i
+		at := t.down.Load()
+		if t.sick.Load() {
+			at = 1<<63 - 1
 		}
-		if best < 0 || down < bestDown {
-			best, bestDown = i, down
+		if best < 0 || at < bestAt {
+			best, bestAt = i, at
 		}
 	}
 	return best
@@ -117,11 +183,123 @@ func again(r *http.Request, err error) bool {
 	return false
 }
 
-// UpstreamTarget is one address of an upstream, and whether it answers.
+// checkUpstreams runs the health checks of every upstream that has one,
+// the main upstream's and the routes', until ctx ends: each address every
+// interval, a check at a time.
+func (s *Server) checkUpstreams(ctx context.Context) {
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		now := time.Now().UnixNano()
+		for _, u := range s.allUpstreams() {
+			if u.health.Path == "" {
+				continue
+			}
+			for _, t := range u.targets {
+				if t.nextCheck.Load() > now || !t.checking.CompareAndSwap(false, true) {
+					continue
+				}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					u.check(ctx, t)
+				}()
+			}
+		}
+	}
+}
+
+// allUpstreams are the main upstream and the routes'.
+func (s *Server) allUpstreams() []*upstream {
+	out := []*upstream{s.upstream}
+	for _, u := range s.routes().m {
+		out = append(out, u)
+	}
+	return out
+}
+
+// check asks one address for the health check's path once, and takes it
+// out after fall failures in a row, back after rise passes.
+func (u *upstream) check(ctx context.Context, t *target) {
+	h := u.health
+	defer func() {
+		t.nextCheck.Store(time.Now().Add(h.Interval).UnixNano())
+		t.checking.Store(false)
+	}()
+	err := u.probe(ctx, t)
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil {
+		t.fails, t.passes = 0, t.passes+1
+		if t.sick.Load() && t.passes >= h.Rise {
+			t.sick.Store(false)
+			t.down.Store(0)
+			u.log.Info("upstream address passes its health check again", "upstream", redactedURL(t.url))
+		}
+		return
+	}
+	t.passes, t.fails = 0, t.fails+1
+	if !t.sick.Load() && t.fails >= h.Fall {
+		t.sick.Store(true)
+		u.log.Warn("upstream address fails its health check", "upstream", redactedURL(t.url), "path", h.Path, "err", err)
+	}
+}
+
+// probe sends the health check to one address: a GET for its path, with
+// the Host the check names, else the one requests get, else the address's
+// own. A status the check takes passes: one it lists, or any 2xx or 3xx.
+func (u *upstream) probe(ctx context.Context, t *target) error {
+	h := u.health
+	ctx, cancel := context.WithTimeout(ctx, h.Timeout)
+	defer cancel()
+	to := *t.checkURL
+	to.Path, to.RawPath, to.RawQuery = h.Path, "", ""
+	if p, q, ok := strings.Cut(h.Path, "?"); ok {
+		to.Path, to.RawQuery = p, q
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, to.String(), nil)
+	if err != nil {
+		return err
+	}
+	switch {
+	case h.Host != "":
+		req.Host = h.Host
+	case u.host != "" && !u.ownHost:
+		req.Host = u.host
+	default:
+		req.Host = t.url.Host
+	}
+	req.Header.Set("User-Agent", "tempeh health check")
+	resp, err := t.checkRT.RoundTrip(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	resp.Body.Close()
+	if len(h.Status) > 0 && !slices.Contains(h.Status, resp.StatusCode) || len(h.Status) == 0 && (resp.StatusCode < 200 || resp.StatusCode > 399) {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// UpstreamTarget is one address of an upstream, and whether it is in use.
 type UpstreamTarget struct {
-	URL  string `json:"url"`
-	Up   bool   `json:"up"`
-	Host string `json:"host,omitempty"` // the route's host; "" for the main upstream
+	URL    string `json:"url"`
+	Up     bool   `json:"up"`
+	Weight int    `json:"weight"`
+	Backup bool   `json:"backup,omitempty"`
+	// Checked: it has a health check; Healthy says whether it passes.
+	Checked bool   `json:"checked,omitempty"`
+	Healthy bool   `json:"healthy,omitempty"`
+	Host    string `json:"host,omitempty"` // the route's host; "" for the main upstream
 }
 
 // UpstreamTargets lists the addresses of the main upstream and of the
@@ -131,8 +309,8 @@ func (s *Server) UpstreamTargets() []UpstreamTarget {
 	var out []UpstreamTarget
 	add := func(host string, u *upstream) {
 		for _, t := range u.targets {
-			d := t.down.Load()
-			out = append(out, UpstreamTarget{URL: redactedURL(t.url), Up: d == 0 || d <= now, Host: host})
+			out = append(out, UpstreamTarget{URL: redactedURL(t.url), Up: !t.out(now), Weight: t.weight, Backup: t.backup,
+				Checked: u.health.Path != "", Healthy: u.health.Path != "" && !t.sick.Load(), Host: host})
 		}
 	}
 	add("", s.upstream)

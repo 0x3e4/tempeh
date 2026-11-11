@@ -1,11 +1,14 @@
 package edge
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +16,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // poolServer is a Server with what newUpstream needs.
@@ -20,6 +24,15 @@ func poolServer() *Server {
 	cfg := config.Default()
 	cfg.Robots.Enabled = false
 	return &Server{cfg: cfg, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+}
+
+// addrs are addresses of weight 1.
+func addrs(urls ...string) config.Upstreams {
+	out := make(config.Upstreams, len(urls))
+	for i, u := range urls {
+		out[i] = config.Address{URL: u, Weight: 1}
+	}
+	return out
 }
 
 // deadURL is an address nothing listens at: connections are refused.
@@ -59,7 +72,7 @@ func countedServer(t *testing.T) *counted {
 func TestUpstreamSpreadsAndFailsOver(t *testing.T) {
 	a, b := countedServer(t), countedServer(t)
 	dead := deadURL(t)
-	u, err := poolServer().newUpstream([]string{dead, a.URL, b.URL}, "", false, config.TLSVerifyFull, false)
+	u, err := poolServer().newUpstream(addrs(dead, a.URL, b.URL), config.Health{}, "", false, config.TLSVerifyFull, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +117,7 @@ func TestUpstreamSpreadsAndFailsOver(t *testing.T) {
 // It fails there, and the next one goes to an address that answers.
 func TestUpstreamNoSecondTryWithABody(t *testing.T) {
 	a := countedServer(t)
-	u, err := poolServer().newUpstream([]string{deadURL(t), a.URL}, "", false, config.TLSVerifyFull, false)
+	u, err := poolServer().newUpstream(addrs(deadURL(t), a.URL), config.Health{}, "", false, config.TLSVerifyFull, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +143,7 @@ func TestUpstreamNoSecondTryWithABody(t *testing.T) {
 // them comes back as the visitor's host.
 func TestUpstreamOwnHostPerAddress(t *testing.T) {
 	a, b := countedServer(t), countedServer(t)
-	u, err := poolServer().newUpstream([]string{a.URL, b.URL}, "upstream", false, config.TLSVerifyFull, false)
+	u, err := poolServer().newUpstream(addrs(a.URL, b.URL), config.Health{}, "upstream", false, config.TLSVerifyFull, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +174,7 @@ func TestUpstreamOwnHostPerAddress(t *testing.T) {
 func TestUpstreamPoolThroughTheEdge(t *testing.T) {
 	h := newHarness(t, "")
 	dead := deadURL(t)
-	u, err := h.srv.newUpstream([]string{dead, h.upstream.URL}, "", false, config.TLSVerifyFull, false)
+	u, err := h.srv.newUpstream(addrs(dead, h.upstream.URL), config.Health{}, "", false, config.TLSVerifyFull, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,5 +193,125 @@ func TestUpstreamPoolThroughTheEdge(t *testing.T) {
 	}
 	if got := h.srv.MainUpstream(); got != dead+", "+h.upstream.URL {
 		t.Errorf("main upstream %q", got)
+	}
+}
+
+// Weights share the requests out, spread rather than in runs, and a backup
+// takes requests only while the others are out.
+func TestUpstreamWeightsAndBackup(t *testing.T) {
+	a, b, c := countedServer(t), countedServer(t), countedServer(t)
+	up := config.Upstreams{{URL: a.URL, Weight: 3}, {URL: b.URL, Weight: 1}, {URL: c.URL, Weight: 1, Backup: true}}
+	u, err := poolServer().newUpstream(up, config.Health{}, "", false, config.TLSVerifyFull, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := schedule(u.targets); !slices.Equal(got, []int{0, 0, 1, 0}) {
+		t.Errorf("schedule %v, want the weights spread out", got)
+	}
+	get := func() {
+		resp, err := u.client.Get(u.target.String() + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	for range 40 {
+		get()
+	}
+	if a.hits.Load() != 30 || b.hits.Load() != 10 || c.hits.Load() != 0 {
+		t.Fatalf("by weight: a %d, b %d, backup %d", a.hits.Load(), b.hits.Load(), c.hits.Load())
+	}
+	// Both others out: the backup takes over.
+	later := time.Now().Add(time.Minute).UnixNano()
+	u.targets[0].down.Store(later)
+	u.targets[1].sick.Store(true)
+	get()
+	if c.hits.Load() != 1 {
+		t.Fatalf("backup: %d", c.hits.Load())
+	}
+}
+
+// The health check takes an address out after fall failures in a row and
+// back after rise passes, asks the port and Host it names, and the loop
+// runs it on its own.
+func TestUpstreamHealthCheck(t *testing.T) {
+	var status atomic.Int64
+	status.Store(200)
+	var mu sync.Mutex
+	var seen []string
+	check := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Host+" "+r.URL.RequestURI()+" "+r.UserAgent())
+		mu.Unlock()
+		w.WriteHeader(int(status.Load()))
+	}))
+	defer check.Close()
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(check.URL, "http://"))
+	p, _ := strconv.Atoi(port)
+	a, b := countedServer(t), countedServer(t)
+	h := config.Health{Path: "/healthz?full=1", Interval: time.Second, Timeout: time.Second, Host: "health.example.com", Port: p, Fall: 2, Rise: 2}
+	s := poolServer()
+	u, err := s.newUpstream(addrs(a.URL, b.URL), h, "", false, config.TLSVerifyFull, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ta := u.targets[0]
+	ctx := context.Background()
+	status.Store(503)
+	u.check(ctx, ta)
+	if ta.sick.Load() {
+		t.Fatal("out after one failure, fall is 2")
+	}
+	u.check(ctx, ta)
+	if !ta.sick.Load() {
+		t.Fatal("not out after two failures")
+	}
+	for range 6 {
+		resp, err := u.client.Get(u.target.String() + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	if a.hits.Load() != 0 || b.hits.Load() != 6 {
+		t.Fatalf("while out: a %d, b %d", a.hits.Load(), b.hits.Load())
+	}
+	status.Store(204)
+	u.check(ctx, ta)
+	if !ta.sick.Load() {
+		t.Fatal("back after one pass, rise is 2")
+	}
+	u.check(ctx, ta)
+	if ta.sick.Load() {
+		t.Fatal("not back after two passes")
+	}
+	mu.Lock()
+	if len(seen) == 0 || seen[0] != "health.example.com /healthz?full=1 tempeh health check" {
+		t.Errorf("checks seen: %q", seen)
+	}
+	mu.Unlock()
+
+	// The status list takes only what it names.
+	u.health.Status = []int{200}
+	status.Store(204)
+	if err := u.probe(ctx, ta); err == nil {
+		t.Error("204 passed a check that asks for 200")
+	}
+
+	// The loop checks every address on its own.
+	s.upstream = u
+	s.Routes, _ = state.NewRoutes("")
+	s.SetLimits(s.cfg)
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { s.checkUpstreams(runCtx); close(done) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for u.targets[1].nextCheck.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if u.targets[1].nextCheck.Load() == 0 {
+		t.Error("the loop checked nothing")
 	}
 }

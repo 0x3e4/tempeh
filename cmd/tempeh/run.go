@@ -782,8 +782,8 @@ func restartOnly(old, fresh *config.Config) []string {
 	if old.VerifyCrawlers != fresh.VerifyCrawlers || !reflect.DeepEqual(old.Bots, fresh.Bots) {
 		out = append(out, "verify_crawlers and bots")
 	}
-	if !slices.Equal(old.Upstream, fresh.Upstream) || old.UpstreamFailTimeout != fresh.UpstreamFailTimeout || old.UpstreamTLSVerify != fresh.UpstreamTLSVerify || old.UpstreamSNIFromHost != fresh.UpstreamSNIFromHost {
-		out = append(out, "upstream, upstream_fail_timeout, upstream_tls_verify and upstream_sni_from_host")
+	if !slices.Equal(old.Upstream, fresh.Upstream) || old.UpstreamFailTimeout != fresh.UpstreamFailTimeout || !reflect.DeepEqual(old.UpstreamHealth, fresh.UpstreamHealth) || old.UpstreamTLSVerify != fresh.UpstreamTLSVerify || old.UpstreamSNIFromHost != fresh.UpstreamSNIFromHost {
+		out = append(out, "upstream, upstream_fail_timeout, upstream_health, upstream_tls_verify and upstream_sni_from_host")
 	}
 	if old.Limits.BufferBody != fresh.Limits.BufferBody || old.Limits.MaxInflightPerClient != fresh.Limits.MaxInflightPerClient ||
 		old.Limits.ReadTimeout != fresh.Limits.ReadTimeout || !reflect.DeepEqual(old.Tarpit, fresh.Tarpit) || !reflect.DeepEqual(old.Robots, fresh.Robots) {

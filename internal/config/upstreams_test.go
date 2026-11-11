@@ -17,7 +17,7 @@ func TestUpstreams(t *testing.T) {
 		return Load(f)
 	}
 	c, err := load("upstream: http://127.0.0.1:8081\n")
-	if err != nil || !slices.Equal(c.Upstream, Upstreams{"http://127.0.0.1:8081"}) || c.UpstreamFailTimeout.String() != "10s" {
+	if err != nil || !slices.Equal(c.Upstream, Upstreams{{URL: "http://127.0.0.1:8081", Weight: 1}}) || c.UpstreamFailTimeout.String() != "10s" {
 		t.Fatalf("one: %v %v", c.Upstream, err)
 	}
 	c, err = load("upstream: [https://10.0.0.1:443, https://10.0.0.2:443]\nupstream_fail_timeout: 30s\nupstream_sni_from_host: true\n" +
@@ -26,7 +26,7 @@ func TestUpstreams(t *testing.T) {
 		t.Fatalf("several: %v %v %v", c.Upstream, c.Routes, err)
 	}
 	t.Setenv("TEMPEH_UPSTREAM", "http://a:80, http://b:80")
-	if c, err = load(""); err != nil || !slices.Equal(c.Upstream, Upstreams{"http://a:80", "http://b:80"}) {
+	if c, err = load(""); err != nil || !slices.Equal(c.Upstream, Upstreams{{URL: "http://a:80", Weight: 1}, {URL: "http://b:80", Weight: 1}}) {
 		t.Fatalf("env: %v %v", c.Upstream, err)
 	}
 	t.Setenv("TEMPEH_UPSTREAM", "")
@@ -39,6 +39,58 @@ func TestUpstreams(t *testing.T) {
 		"upstream_fail_timeout: 100ms\n",
 		"upstream: {url: http://a}\n",
 		"routes:\n  x.example.com:\n    upstream: [http://a:80, http://b:80/other]\n",
+	} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// An address takes a weight and backup; a health check takes defaults.
+func TestUpstreamWeightsAndHealth(t *testing.T) {
+	load := func(yaml string) (*Config, error) {
+		f := filepath.Join(t.TempDir(), "tempeh.yaml")
+		if err := os.WriteFile(f, []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return Load(f)
+	}
+	c, err := load(`upstream:
+  - {url: "http://a:80", weight: 3}
+  - http://b:80
+  - {url: "http://c:80", backup: true}
+upstream_health: {path: /healthz}
+routes:
+  shop.example.com:
+    upstream: [http://s1:80, http://s2:80]
+    health: {path: /ping, port: 8082, status: [200], interval: 10s, timeout: 3s, fall: 2, rise: 1}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Upstreams{{URL: "http://a:80", Weight: 3}, {URL: "http://b:80", Weight: 1}, {URL: "http://c:80", Weight: 1, Backup: true}}
+	if !slices.Equal(c.Upstream, want) {
+		t.Fatalf("addresses %+v", c.Upstream)
+	}
+	if h := c.UpstreamHealth; h.Interval.String() != "5s" || h.Timeout.String() != "2s" || h.Fall != 3 || h.Rise != 2 {
+		t.Fatalf("health defaults %+v", h)
+	}
+	if h := c.Routes["shop.example.com"].Health; h.Port != 8082 || h.Fall != 2 || h.Rise != 1 || h.Timeout.String() != "3s" {
+		t.Fatalf("route health %+v", h)
+	}
+	for _, bad := range []string{
+		"upstream: [{url: http://a, weight: 101}]\n",
+		"upstream: [{url: http://a, weight: -1}]\n",
+		"upstream: [{url: http://a, backup: true}]\n", // nothing but backups
+		"upstream: [{url: http://a, wieght: 2}]\n",    // a typo
+		"upstream_health: {path: healthz}\n",
+		"upstream_health: {interval: 5s}\n", // no path
+		"upstream_health: {path: /h, interval: 500ms}\n",
+		"upstream_health: {path: /h, interval: 2s, timeout: 3s}\n",
+		"upstream_health: {path: /h, fall: 11}\n",
+		"upstream_health: {path: /h, port: 70000}\n",
+		"upstream_health: {path: /h, status: [99]}\n",
+		"upstream: https://a\nupstream_sni_from_host: true\nupstream_health: {path: /h}\n", // needs a host to ask for
 	} {
 		if _, err := load(bad); err == nil {
 			t.Errorf("%q accepted", bad)

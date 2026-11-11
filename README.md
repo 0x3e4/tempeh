@@ -517,41 +517,77 @@ down, with no load balancer in between:
 
 ```yaml
 upstream:
-  - https://10.0.0.11:443
+  - {url: "https://10.0.0.11:443", weight: 3}   # three requests to the next one's one
   - https://10.0.0.12:443
-upstream_fail_timeout: 10s    # how long an address that failed is left out
+  - {url: "https://10.0.0.13:443", backup: true}  # only while both others are out
+upstream_fail_timeout: 10s     # how long an address a request failed at is left out
+upstream_health:               # optional: ask each address on its own
+  path: /healthz
+  interval: 5s
+  timeout: 2s
+  fall: 3                      # failures in a row to leave it out
+  rise: 2                      # passes in a row to take it back
 
 routes:
   shop.example.com:
     upstream: [http://app-a:8080, http://app-b:8080]
+    health: {path: /health, status: [200]}
 ```
 
-- **In turn.** Requests take the addresses one after the other, each
-  keeping its connections open. All of them need the same path, as a
-  request keeps its own whichever address it goes to.
-- **An address that fails is left out** for `upstream_fail_timeout` (10s):
-  one that refuses the connection, breaks it or does not answer in time.
-  Then it gets requests again, and an answer brings it back. While every
-  address is out, the one out longest is tried rather than none. tempeh
-  logs when an address is left out and when it answers again, and
-  `tempeh_upstream_up` on `/metrics` says which are up.
+- **In turn, by weight.** Requests take the addresses one after the
+  other, `weight` (1 to 100, default 1) times each, spread out rather than
+  in runs (weights 3 and 1 give a, a, b, a), each address keeping its own
+  connections open. All of them need the same path, as a request keeps
+  its own whichever address it goes to.
+- **Backups** (`backup: true`) take requests only while every other
+  address is out, in the order listed. At least one address is no
+  backup.
+- **An address a request fails at is left out** for
+  `upstream_fail_timeout` (10s): one that refuses the connection, breaks
+  it or does not answer in time. Then it gets requests again, and an
+  answer brings it back. While every address is out, the one that may be
+  tried again soonest is tried rather than none.
 - **The next address takes over** a request the first never got (it could
   not connect), and a GET, HEAD or OPTIONS without a body that got no
   answer. A request with a body is never sent twice, since the first
   address may have read it: it gets tempeh's 502, and the next request goes
   elsewhere. Neither is a timeout, as the next address would wait as
   long.
+- **The health check** (`upstream_health`, `health` on a route) asks each
+  address for `path` every `interval`, and leaves it out once it failed
+  `fall` times in a row (no answer within `timeout`, or a status that does
+  not pass: any 2xx or 3xx, or one of `status`), until it passed `rise`
+  times. It sends `host` as its Host when set, else the one a route
+  sends (`host:` on the route), else the address's own name, which nginx
+  answers in its default server; `port` asks another port. Without a
+  check an address counts as down only while requests fail there; with
+  one a dead address is out before a visitor finds it.
+- **Watching it.** tempeh logs when an address is left out, fails or
+  passes its check, and answers again. `tempeh_upstream_up` on `/metrics`
+  is 1 while an address is in use.
 - **Settings** for one upstream hold for each of its addresses:
   `upstream_tls_verify`, `upstream_sni_from_host` (every address then
-  https://), and `host: upstream` on a route, which sends each address its
-  own name.
-- **Not balanced by load.** Addresses are taken in turn, not by how busy
-  they are, and there is no health check of its own: an address counts
-  as down when a request fails there. Sessions an app keeps in its own
-  memory need the app to share them (a database, Redis), as a visitor
-  may reach either address.
-- `TEMPEH_UPSTREAM` takes several, comma separated. Routes added on the
-  dashboard have one address.
+  https://, and the check needs a `host` to ask for), and `host: upstream`
+  on a route, which sends each address its own name.
+- **Sessions** an app keeps in its own memory need the app to share them
+  (a database, Redis), as a visitor may reach either address.
+- `TEMPEH_UPSTREAM` takes several, comma separated (weight 1, no check).
+  Routes added on the dashboard have one address.
+
+**What to point the check at.** It is the same request to whatever
+answers, so what counts is a path that answers 200 while the address can
+serve, and is cheap:
+
+| Behind tempeh | Health check |
+|---|---|
+| nginx | no path of its own: add `location = /healthz { access_log off; return 200; }` to the server the check reaches (its `host`, or the default server) |
+| HAProxy | `monitor-uri /healthz` in the frontend; it answers 503 while `monitor fail` holds, say when no backend is left |
+| Traefik | `--ping=true` serves `/ping` on its own entry point (port 8080): `{path: /ping, port: 8080}`, or `--ping.entryPoint=web` for the main port |
+| Caddy | `respond /healthz 200` in the site the check reaches |
+| An app | its own health endpoint, which also says whether its database answers |
+
+A check through a proxy says the proxy is up, not the app behind it; a
+path the proxy passes on (an app's health endpoint) says both.
 
 ### Leaving your proxy's sites as they are
 
@@ -3906,7 +3942,7 @@ documents every key with its default. tempeh reloads it on `SIGHUP`,
 rules, limits, hosts, routes and pages; what is read once at the start
 needs a restart, and the reload says which of it changed (in the log, in
 `tempeh ctl reload`, on the dashboard), on every reload until the
-restart: listeners, `upstream` and `upstream_fail_timeout`,
+restart: listeners, `upstream`, `upstream_fail_timeout` and `upstream_health`,
 `trusted_proxies` with `ja4_header` and
 `geoip.header`, `auth.enabled`, `admin.metrics_auth`,
 `stats.prometheus_top`, `events` (redaction), `kernel`, `fail_open`,

@@ -85,6 +85,10 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	g.Go(func() error {
+		s.checkUpstreams(ctx) // the health checks, until shutdown
+		return nil
+	})
+	g.Go(func() error {
 		<-ctx.Done()
 		// Drain first: a load balancer that still sends this worker a
 		// connection gets an answer, and every connection closes after it,

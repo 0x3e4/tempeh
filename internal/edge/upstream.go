@@ -35,6 +35,8 @@ type upstream struct {
 	// "upstream"), whichever address a request goes to.
 	ownHost bool
 	next    atomic.Uint64
+	order   []int // the addresses that are no backup, in turn by weight (schedule)
+	health  config.Health
 	failFor time.Duration
 	log     *slog.Logger
 	proxy   *httputil.ReverseProxy
@@ -56,29 +58,37 @@ func (u *upstream) sendHost(host string) string {
 // host is config.Route.Host. guarded refuses connections to the addresses
 // RefusedRouteAddr names, on every dial: for routes added at runtime, whose
 // names may resolve to anything, now or later.
-func (s *Server) newUpstream(raws []string, host string, sniFromHost bool, verify string, guarded bool) (*upstream, error) {
-	if len(raws) == 0 {
+func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host string, sniFromHost bool, verify string, guarded bool) (*upstream, error) {
+	if len(addrs) == 0 {
 		return nil, errors.New("no upstream address")
 	}
 	var control func(string, string, syscall.RawConn) error
 	if guarded {
 		control = s.routeControl
 	}
-	u := &upstream{host: host, failFor: s.cfg.UpstreamFailTimeout, log: s.log}
+	u := &upstream{host: host, failFor: s.cfg.UpstreamFailTimeout, log: s.log, health: health}
 	if u.failFor <= 0 {
 		u.failFor = 10 * time.Second
 	}
-	for _, raw := range raws {
-		t, err := url.Parse(raw)
+	for _, a := range addrs {
+		t, err := url.Parse(a.URL)
 		if err != nil || t.Scheme == "" || t.Host == "" {
-			return nil, fmt.Errorf("invalid upstream %q", raw)
+			return nil, fmt.Errorf("invalid upstream %q", a.URL)
 		}
 		if verify != config.TLSVerifyFull && t.Scheme == "https" {
 			s.log.Warn("upstream certificates are not fully checked", "upstream", t.Host, "tls_verify", verify)
 		}
-		u.targets = append(u.targets, &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, nil, control)})
+		tg := &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, nil, control), weight: max(a.Weight, 1), backup: a.Backup}
+		tg.checkRT, tg.checkURL = tg.rt, t
+		if health.Path != "" && health.Port != 0 {
+			c := *t
+			c.Host = net.JoinHostPort(t.Hostname(), strconv.Itoa(health.Port))
+			tg.checkRT, tg.checkURL = upstreamTransport(&c, sniFromHost, verify, nil, control), &c
+		}
+		u.targets = append(u.targets, tg)
 	}
 	u.target = u.targets[0].url
+	u.order = schedule(u.targets)
 	if host == "upstream" {
 		u.host, u.ownHost = u.target.Host, true
 	}
@@ -178,7 +188,7 @@ func (s *Server) routes() *routeTable {
 	}
 	rt := &routeTable{limits: hot, gen: gen, m: map[string]*upstream{}, added: map[string]bool{}}
 	for host, r := range hot.routes {
-		u, err := s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify, false)
+		u, err := s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false)
 		if err != nil {
 			s.log.Error("route not used", "host", host, "err", err)
 			continue
@@ -193,7 +203,7 @@ func (s *Server) routes() *routeTable {
 		if verify == "" {
 			verify = hot.tlsVerify
 		}
-		u, err := s.newUpstream([]string{e.Upstream}, e.SendHost, e.SNIFromHost, verify, true)
+		u, err := s.newUpstream(config.Upstreams{{URL: e.Upstream, Weight: 1}}, config.Health{}, e.SendHost, e.SNIFromHost, verify, true)
 		if err != nil {
 			s.log.Error("route not used", "host", host, "err", err)
 			continue

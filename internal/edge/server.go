@@ -212,11 +212,11 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	_, _ = rand.Read(key)
 	s.SetChallengeKey(key)
 
-	if s.upstream, err = s.newUpstream(cfg.Upstream, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, false); err != nil {
+	if s.upstream, err = s.newUpstream(cfg.Upstream, cfg.UpstreamHealth, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, false); err != nil {
 		return nil, err
 	}
 	for host, r := range cfg.Routes { // checked now, so a bad one stops the start
-		if _, err = s.newUpstream(r.Upstream, r.Host, r.SNIFromHost, r.TLSVerify, false); err != nil {
+		if _, err = s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false); err != nil {
 			return nil, fmt.Errorf("routes: %s: %w", host, err)
 		}
 	}
