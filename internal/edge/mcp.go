@@ -10,6 +10,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/mcp"
+	"github.com/0x3e4/tempeh/internal/onion"
 )
 
 // matchMCP marks a request to a configured MCP endpoint (or the OAuth
@@ -57,8 +58,7 @@ func clientKey(ip string) string {
 	if err != nil || a.Is4() {
 		return ip
 	}
-	p, _ := a.Prefix(64)
-	return p.String()
+	return onion.Prefix(a, 64).String() // a Tor circuit: its own
 }
 
 // sessions remembers the Mcp-Session-Id values MCP servers handed out, for

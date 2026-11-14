@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/onion"
 )
 
 // ID fingerprints a client by what it sends rather than where from: its TLS
@@ -191,8 +192,7 @@ func (t *Tracker) Observe(host, id string, s Sample) Stats {
 	b.cost += uint32(max(s.Cost, 0))
 	a := s.Client.Unmap()
 	if a.Is6() {
-		p, _ := a.Prefix(64)
-		a = p.Addr()
+		a = onion.Prefix(a, 64).Addr() // a Tor circuit: its own
 	}
 	ab := a.As16()
 	// Hashed without the seed: the other workers merge these.

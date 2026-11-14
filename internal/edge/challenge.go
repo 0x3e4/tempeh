@@ -17,6 +17,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/page"
 )
 
@@ -87,14 +88,17 @@ func (s *Server) seal(label string, data []byte) string {
 // it is in (/24, /64), its TLS fingerprint, its User-Agent and the host. A
 // cookie copied into a script on another machine or with another TLS stack
 // is worthless, and one solved proof of work does not clear a whole botnet.
+// A Tor circuit is bound by itself: every Tor Browser sends the same
+// User-Agent, and its /64 holds every onion visitor.
 func binding(req *engine.Request) []byte {
 	h := sha256.New()
 	if a, err := netip.ParseAddr(req.ClientIP); err == nil {
+		a = a.Unmap()
 		bits := 64
 		if a.Is4() {
 			bits = 24
 		}
-		p, _ := a.Prefix(bits)
+		p := onion.Prefix(a, bits)
 		h.Write([]byte(p.String()))
 	}
 	for _, v := range []string{req.TLS.JA4, req.Headers["user-agent"], strings.ToLower(req.Host)} {

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -20,7 +21,7 @@ func (a *API) blocklist() (Blocklist, <-chan struct{}) {
 	v, entries, changed := a.Edge.Blocklist.Snapshot()
 	if a.Config().Kernel.IncludeBans {
 		for _, ban := range a.Edge.Bans.List() {
-			if p, ok := ban.Prefix(); ok {
+			if p, ok := ban.Prefix(); ok && !onion.Within(p) { // a circuit's packets are tor's
 				entries = append(entries, state.BlockEntry{Prefix: p, Expires: ban.Expires,
 					Reason: ban.Reason, Source: "ban:" + ban.ID})
 			}

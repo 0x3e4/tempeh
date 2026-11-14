@@ -325,8 +325,11 @@ type ClientInfo struct {
 	HeaderHash  string   `json:"header_hash"`
 	// Returning: the request carries a visitor cookie tempeh gave this
 	// client (visitor_cookie).
-	Returning bool   `json:"returning,omitempty"`
-	Country   string `json:"country,omitempty"` // ISO 3166-1 alpha-2, from geoip
+	Returning bool `json:"returning,omitempty"`
+	// Onion: the client came through Tor to the onion service
+	// (listen.onion); its address is its circuit, and Country is "T1".
+	Onion   bool   `json:"onion,omitempty"`
+	Country string `json:"country,omitempty"` // ISO 3166-1 alpha-2, from geoip
 	// ASN and ASOrg are the client's network, from geoip.asn_database.
 	// Hosting: that network rents out servers.
 	ASN     uint32 `json:"asn,omitempty"`
@@ -375,17 +378,17 @@ type LoginInfo struct {
 	// Client is what the client's counts are kept under, set with
 	// privacy.addresses: pseudonymize (its pseudonym), so the other workers
 	// count it from the event log under the same name.
-	Client string `json:"client,omitempty"`
-	Failed           bool     `json:"failed,omitempty"`
-	ClientAttempts   int      `json:"client_attempts,omitempty"`
-	ClientFailures   int      `json:"client_failures,omitempty"`
-	ClientAccounts   int      `json:"client_accounts,omitempty"`
-	AccountFailures  int      `json:"account_failures,omitempty"`
-	AccountClients   int      `json:"account_clients,omitempty"`
-	SwarmFailures    int      `json:"swarm_failures,omitempty"`
-	SwarmAccounts    int      `json:"swarm_accounts,omitempty"`
-	GlobalAttempts   int      `json:"global_attempts,omitempty"`
-	GlobalFailures   int      `json:"global_failures,omitempty"`
+	Client          string `json:"client,omitempty"`
+	Failed          bool   `json:"failed,omitempty"`
+	ClientAttempts  int    `json:"client_attempts,omitempty"`
+	ClientFailures  int    `json:"client_failures,omitempty"`
+	ClientAccounts  int    `json:"client_accounts,omitempty"`
+	AccountFailures int    `json:"account_failures,omitempty"`
+	AccountClients  int    `json:"account_clients,omitempty"`
+	SwarmFailures   int    `json:"swarm_failures,omitempty"`
+	SwarmAccounts   int    `json:"swarm_accounts,omitempty"`
+	GlobalAttempts  int    `json:"global_attempts,omitempty"`
+	GlobalFailures  int    `json:"global_failures,omitempty"`
 }
 
 // FailurePercent is the share of logins that failed, on all accounts.
@@ -615,6 +618,7 @@ func (r *Request) activation() map[string]any {
 			"rtt_gap_ms":           r.Client.RTTGapms,
 			"header_hash":          r.Client.HeaderHash,
 			"returning":            r.Client.Returning,
+			"onion":                r.Client.Onion,
 			"country":              r.Client.Country,
 			"asn":                  int64(r.Client.ASN),
 			"as_org":               r.Client.ASOrg,

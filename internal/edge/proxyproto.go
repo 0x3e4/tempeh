@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/onion"
 )
 
 // proxyListener accepts the PROXY protocol from trusted peers: a TCP load
@@ -36,6 +38,25 @@ func (l proxyListener) Accept() (net.Conn, error) {
 	return &proxyConn{Conn: c, r: bufio.NewReader(c)}, nil
 }
 
+// onionListener serves an onion service (listen.onion): tor starts every
+// connection with a PROXY header whose source is the visitor's circuit
+// (HiddenServiceExportCircuitID haproxy). Every peer must send one, since
+// tor connects from wherever it runs, and it must name a circuit: the port
+// may be reachable by others, who can then pose as a circuit and nothing
+// more. A connection without one is closed, and warn says why.
+type onionListener struct {
+	net.Listener
+	warn func(error)
+}
+
+func (l onionListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &proxyConn{Conn: c, r: bufio.NewReader(c), onion: true, warn: l.warn}, nil
+}
+
 // proxyHeaderTimeout bounds how long a trusted peer may take to send the
 // header.
 const proxyHeaderTimeout = 5 * time.Second
@@ -48,6 +69,10 @@ type proxyConn struct {
 	once   sync.Once
 	remote net.Addr // nil: keep the peer's address (LOCAL or UNKNOWN)
 	err    error
+	// onion: the header must name a Tor circuit (onionListener); warn
+	// hears of a connection refused for want of one.
+	onion bool
+	warn  func(error)
 }
 
 func (c *proxyConn) init() {
@@ -55,10 +80,36 @@ func (c *proxyConn) init() {
 		c.Conn.SetReadDeadline(time.Now().Add(proxyHeaderTimeout))
 		c.remote, c.err = readProxyHeader(c.r)
 		c.Conn.SetReadDeadline(time.Time{})
+		switch {
+		case c.onion && errors.Is(c.err, errNoProxyHeader):
+			c.err = errors.New("listen.onion: no PROXY header (tor sends one with HiddenServiceExportCircuitID haproxy)")
+		case c.err == nil && c.onion:
+			c.err = onionCircuit(c.remote)
+		}
 		if c.err != nil {
 			c.err = fmt.Errorf("PROXY protocol from %s: %w", c.Conn.RemoteAddr(), c.err)
+			if c.warn != nil {
+				c.warn(c.err)
+			}
+			if c.onion {
+				// A read error: net/http closes the connection without a
+				// 400 that would reach the visitor as tempeh's answer.
+				c.err = &net.OpError{Op: "read", Net: "tcp", Addr: c.Conn.RemoteAddr(), Err: c.err}
+			}
 		}
 	})
+}
+
+// onionCircuit says whether a PROXY header's source is a Tor circuit.
+func onionCircuit(remote net.Addr) error {
+	ta, ok := remote.(*net.TCPAddr)
+	if !ok {
+		return errors.New("listen.onion: the header names no circuit (tor sends one with HiddenServiceExportCircuitID haproxy)")
+	}
+	if a := ta.AddrPort().Addr(); !onion.Circuit(a) {
+		return fmt.Errorf("listen.onion: %s is not a Tor circuit (%s)", a, onion.Circuits)
+	}
+	return nil
 }
 
 func (c *proxyConn) Read(p []byte) (int, error) {
@@ -79,6 +130,8 @@ func (c *proxyConn) RemoteAddr() net.Addr {
 
 var proxyV2Sig = []byte("\r\n\r\n\x00\r\nQUIT\n")
 
+var errNoProxyHeader = errors.New("no PROXY header (is the peer in trusted_proxies a TCP load balancer sending one?)")
+
 // readProxyHeader parses a PROXY protocol v1 or v2 header and returns the
 // client address it carries, or nil when the header says the connection
 // is the proxy's own (v2 LOCAL, v1 UNKNOWN), such as a health check.
@@ -93,7 +146,7 @@ func readProxyHeader(r *bufio.Reader) (net.Addr, error) {
 	if bytes.HasPrefix(sig, []byte("PROXY ")) {
 		return readProxyV1(r)
 	}
-	return nil, errors.New("no PROXY header (is the peer in trusted_proxies a TCP load balancer sending one?)")
+	return nil, errNoProxyHeader
 }
 
 func readProxyV1(r *bufio.Reader) (net.Addr, error) {

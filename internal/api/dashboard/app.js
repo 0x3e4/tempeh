@@ -1031,6 +1031,7 @@
     if (c.country) {
       facts.push(["country", el("button", { type: "button", class: "link", title: "Show decisions from this country", onclick: () => filterBy("country", c.country) }, country(c.country, true))]);
     }
+    if (c.onion) facts.push(["onion service", "came through Tor: the address is the visitor's circuit, and a new circuit is a new client"]);
     if (c.asn) facts.push(["network", el("button", { type: "button", class: "link", title: "Show decisions from this network", onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "") + (c.hosting ? ", rents out servers" : "")))]);
     if (c.feeds && c.feeds.length) facts.push(["on the lists", clean(c.feeds.join(", "))]);
     if (r.login && r.login.attempt) {
@@ -1198,6 +1199,7 @@
       ["ip", "client " + r.client_ip, "client.ip == " + s(r.client_ip)],
       c.asn ? ["asn", "network AS" + c.asn + (c.as_org ? " " + c.as_org : ""), "client.asn == " + c.asn] : null,
       c.country ? ["country", "country " + c.country, "client.country == " + s(c.country)] : null,
+      c.onion ? ["onion", "every visitor of the onion service", "client.onion"] : null,
       host ? ["host", "host " + host, "req.host_normalized == " + s(host)] : null,
       ["path", "path " + r.path, "req.path == " + s(r.path)],
       ["method", "method " + r.method, "req.method == " + s(r.method)],

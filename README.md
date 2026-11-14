@@ -37,6 +37,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Auth requests (nginx, Traefik, Caddy)](#auth-requests-nginx-traefik-caddy)
 - [Several workers, updates without downtime](#several-workers-updates-without-downtime)
 - [Several hosts (Redis)](#several-hosts-redis)
+- [Onion services (Tor)](#onion-services-tor)
 - [How a decision is made](#how-a-decision-is-made)
 - [Policies (CEL)](#policies-cel)
 - [Sigma rules](#sigma-rules)
@@ -152,6 +153,7 @@ does their story add up?"** Its design follows from that:
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Failed logins are told by status, redirect or answer, so identity providers that answer both alike count too: presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms, and nobody is locked out for good. |
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
+| **Onion services** | tor passes each visitor of a `.onion` site with its circuit, and every circuit is a client of its own: one visitor's ban or reputation takes nobody else along, and a solved challenge clears only its circuit. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
 | **Bypass and under attack** | One click, or `tempeh ctl`, for a host or all of them: stop enforcing, or challenge everyone. Both end by themselves. |
 | **Challenges** | For the grey zone, a proof of work in the browser instead of a block, harder the riskier the request, with browser checks that refuse automation and give what does not add up more work, or a wait for browsers without JavaScript; Safari skips it with a Private Access Token (Privacy Pass). The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
@@ -1173,6 +1175,8 @@ through the environment:
 
 With `listen.proxy_protocol`, peers in `trusted_proxies` must start every
 connection with the header (v1 or v2). Everyone else connects as usual.
+tor's header for an onion service goes to a listener of its own,
+`listen.onion` (see [Onion services](#onion-services-tor)).
 
 ### Behind your reverse proxy, with two workers
 
@@ -1340,6 +1344,86 @@ volume is no longer needed after that, but nothing breaks if it stays.
 
 ---
 
+## Onion services (Tor)
+
+tempeh can guard a site served as an onion service. tor runs beside tempeh
+and passes every visitor to `listen.onion`, saying which circuit each
+connection came through. No visitor has an address, but each circuit
+becomes a client of its own, with its own counts, reputation, rate limits,
+bans and challenges.
+
+**1. tor.** Add the service to `torrc`. `HiddenServiceExportCircuitID` is what
+names the circuit. The other lines are tor's own defences, which hold
+before a connection reaches tempeh:
+
+```
+HiddenServiceDir /var/lib/tor/site/
+HiddenServicePort 80 127.0.0.1:8090
+HiddenServiceExportCircuitID haproxy
+# tor's defences (tor 0.4.8 or later for the proof of work)
+HiddenServicePoWDefensesEnabled 1
+HiddenServiceEnableIntroDoSDefense 1
+HiddenServiceMaxStreams 20
+HiddenServiceMaxStreamsCloseCircuit 1
+```
+
+**2. tempeh.** Give it the port tor points to:
+
+```yaml
+listen:
+  onion: 127.0.0.1:8090   # plain HTTP; the onion service is the encryption
+```
+
+If `hosts` is set, add the name in `HiddenServiceDir/hostname` to it. In
+Compose, run tor beside tempeh (tempeh's image does not contain it). With
+`network_mode: service:tempeh`, tor's `127.0.0.1:8090` is tempeh's port.
+`listen.onion` needs no `trusted_proxies` entry and no
+`listen.proxy_protocol`: it takes a PROXY header from whoever connects,
+as long as the header names a circuit.
+
+**What tempeh makes of a visitor:**
+
+| | For a visitor of the onion service |
+|---|---|
+| Its address | its circuit: `fc00:dead:beef:4dad::` plus tor's 32-bit circuit id. Events, the dashboard, bans and `ctl` use it like any address. |
+| Counts, reputation, rate limits | per circuit. The /64, the unit of an IPv6 client elsewhere, holds every visitor. |
+| Bans | an operator's ban of a circuit holds for that circuit. A circuit earns no [repeat offender's](#repeat-offenders) ban: its reputation blocks it while it lasts, a new circuit costs nothing, and bans of circuits would let anyone fill the ban list. |
+| A solved challenge | clears its circuit only. Every Tor Browser sends the same User-Agent, so a clearance per /64 would clear them all. |
+| `client.onion` | `true` |
+| `client.country` | `T1`, Cloudflare's code for Tor: one rule covers Tor through Cloudflare and onion visitors |
+| Network (`client.asn`, `client.hosting`, `client.feeds`, `client.net_*`) | none. No list knows a circuit, and the circuits share no network anyone was given. |
+| TCP SYN and round trips (`tcp.*`, `tls.rtt_ms`) | none: the connection is tor's. The visitor's HTTP/1.1 header order (`h1.*`) is read, since tor passes it on unchanged. |
+| The kernel | never. nftables sees tor's packets, not circuits: no escalation, and `kernel.include_bans` leaves a circuit's ban out. |
+| `X-Forwarded-For` from a visitor | ignored, even when a range of `trusted_proxies` holds the circuit (`fc00::/7` for a container network) |
+
+**What it cannot do.**
+- **A new circuit is a new client.** Tor Browser makes one with *New Tor
+  circuit for this site*, and a script can make one for every
+  connection. A ban or a bad reputation costs such a client a new circuit
+  and a new challenge, no more. Floods are a job for tor's defences
+  first: the proof of work before a circuit is built, the limits on
+  introductions, and the cap on streams per circuit. Swarms still see a
+  scraper's circuits together on the host (`swarm.*`): they look alike.
+- **Rules about countries.** `client.country == "T1"` matches onion
+  visitors, so the `tor-exit` example in [Countries](#countries-geoip)
+  would score them too: add `&& !client.onion` there. A rule that only
+  lets some countries in keeps them out unless it adds `|| client.onion`.
+- **HTTPS on the onion address.** The onion service already encrypts and
+  authenticates the connection end to end, and `listen.onion` speaks plain
+  HTTP. A certificate for a `.onion` name is not served there.
+- **Your clear-web site can point to the onion one** with the
+  `Onion-Location` header. Tor Browser then offers to switch. Have the
+  upstream, or a proxy in front of tempeh, send it.
+
+**When tor is set up wrong.** tempeh closes every connection to
+`listen.onion` without a PROXY header naming a circuit. That happens when
+tor runs without `HiddenServiceExportCircuitID haproxy`, or when anyone
+else reaches the port: whoever does can pose as a circuit at most, which
+earns nothing. tempeh logs such a connection at most once a minute (*onion
+connection closed*) and counts every one in `tempeh_onion_refused_total`.
+
+---
+
 ## How a decision is made
 
 ```mermaid
@@ -1469,7 +1553,7 @@ rules:
 | Variable | Fields |
 |---|---|
 | `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `labyrinth` (a link of the [labyrinth](#labyrinth) followed), `route`, `cost` (see [Costs](#costs)) |
-| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)), `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty`, `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (IPv6; see [Swarms](#swarms)) |
+| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)), `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `onion` (a visitor of the [onion service](#onion-services-tor)), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty`, `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (IPv6; see [Swarms](#swarms)) |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
 | `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](#client-signals)) |
 | `h2` | `present`, `fingerprint`, `settings`, `window_update`, `priorities`, `pseudo_order` (`m,a,s,p`), `header_order` (list) (HTTP/2 with TLS terminated by tempeh; see [Client signals](#client-signals)) |
@@ -2418,7 +2502,8 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   without JavaScript has no checks.
 - **The cookie can't be passed around.** Challenges and clearances are
   signed (HMAC-SHA256) and bound to the client's network (/24 for IPv4, /64
-  for IPv6), its JA4, its User-Agent and the host. Copied into a script
+  for IPv6, the circuit for a visitor of an [onion service](#onion-services-tor)),
+  its JA4, its User-Agent and the host. Copied into a script
   with another TLS stack or onto another machine, the cookie is worthless,
   and one solved challenge doesn't clear a botnet. It is `HttpOnly`,
   `SameSite=Lax`, and `Secure` over HTTPS (also behind a trusted proxy that
@@ -2464,6 +2549,43 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   `tempeh_requests_total{action="challenge"}`, `tempeh_challenges_solved_total`,
   `tempeh_challenges_failed_total`, `tempeh_challenges_automated_total` and
   `tempeh_challenges_harder_total`.
+
+### Which browsers pass
+
+A browser needs cookies, and for `work` JavaScript. The page computes
+SHA-256 itself, without WebCrypto, so it also runs where pages are not a
+secure context: plain HTTP and onion services. `wait` needs only a meta
+refresh. A ✓ in the `work` column means the browser has the page in about a
+second and the [browser checks](#challenges) find nothing to add a round
+for.
+
+| Browser | `work` | `wait` |
+|---|---|---|
+| Chrome, Edge, Opera, Vivaldi, Samsung Internet (desktop and Android) | ✓ | ✓ |
+| Brave, also with Shields blocking fingerprinting | ✓. What it randomises (canvas, audio, WebGL readings) is not measured. | ✓ |
+| Firefox, also with `privacy.resistFingerprinting` | ✓ | ✓ |
+| Safari on macOS, iOS and iPadOS, and every browser on iOS | ✓, or none at all with a [Private Access Token](#without-the-wait-privacy-pass) | ✓ |
+| Safari in Lockdown Mode | ✓, slower: JavaScript runs without its JIT | ✓ |
+| Tor Browser, *Standard* | ✓ | ✓ |
+| Tor Browser, *Safer* | ✓ over HTTPS and on onion services (`.onion` counts as secure). Plain HTTP sites get no JavaScript. | ✓ |
+| Tor Browser, *Safest* | no JavaScript | ✓ |
+| Mullvad Browser, LibreWolf | ✓ | ✓ |
+| A Linux desktop without GPU drivers | a second round: software rendering (llvmpipe) | ✓ |
+| A user-agent switcher, JShelter, or another extension that changes `navigator` | often a second round: the page's user agent or platform differs from the request's | ✓ |
+| NoScript, or JavaScript turned off | no JavaScript | ✓ |
+| lynx, w3m | no JavaScript | ✓ if it follows the refresh and accepts the cookie. lynx shows the refresh as a link: follow it once the wait is over, since earlier is a wrong answer. |
+| Headless Chromium, Playwright, Puppeteer, Selenium | refused. Tested with headless Chromium 157. Hidden well, it gets a second round. | ✓: the wait proves less |
+| curl, wget, scripts | can't run the page | fetches without a clearance get a 403 |
+
+Chromium over HTTPS sends client hints, and the checks expect them there.
+Over plain HTTP, such as an onion service, they are not asked for, so
+Brave's Tor windows pass as they are. Visitors without JavaScript get the
+wait only with `method: wait` or `either`. With `work` alone the page asks
+them to turn JavaScript on.
+
+Not every row is tested by hand. A row without a test follows from what
+that browser sends to the checks. If a browser fails where this table says
+it passes, the trace names the finding (`challenge.checks`).
 
 ### Without the wait: Privacy Pass
 
@@ -3167,9 +3289,15 @@ rules:
     when: req.path_normalized.startsWith("/admin") && client.country != "" && !(client.country in ["DE", "AT", "CH"])
     score: 40
   - id: tor-exit
-    when: client.country == "T1"
+    when: client.country == "T1" && !client.onion
     score: 20
 ```
+
+`T1` is Cloudflare's code for Tor. tempeh also gives it to visitors of an
+[onion service](#onion-services-tor), with `client.onion`. Hence the
+`!client.onion` above: Tor is the only way to reach an onion service, so
+it says nothing about the visitor there. The admin rule above also scores
+onion visitors, since `T1` is not in its list.
 
 A country is a weak signal. VPNs, mobile carriers and anycast addresses land
 in surprising places: DB-IP puts 1.1.1.1 in Australia. Prefer `score` to an

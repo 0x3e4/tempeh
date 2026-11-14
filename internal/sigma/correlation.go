@@ -13,6 +13,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/onion"
 )
 
 // Correlation rules (Sigma 2.0) count what other rules matched, per group
@@ -267,8 +268,7 @@ func firstValue(f groupField, req *engine.Request) string {
 	v := vals.Raw[0]
 	if f.ip {
 		if a, err := netip.ParseAddr(v); err == nil && a.Is6() && !a.Is4In6() {
-			p, _ := a.Prefix(64)
-			v = p.String()
+			v = onion.Prefix(a, 64).String() // a Tor circuit: its own
 		}
 		if ClientGroup != nil {
 			return ClientGroup(v)

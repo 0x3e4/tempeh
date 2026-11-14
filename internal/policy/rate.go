@@ -10,6 +10,7 @@ import (
 	"cel.dev/cel-go/cel"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/onion"
 )
 
 // Rate makes a rule count: it only matches once its condition held more than
@@ -150,8 +151,7 @@ func clientKey(ip string) string {
 		return ip
 	}
 	if a = a.Unmap(); a.Is6() {
-		p, _ := a.Prefix(64)
-		return p.Addr().String()
+		return onion.Prefix(a, 64).Addr().String() // a Tor circuit: its own
 	}
 	return a.String()
 }

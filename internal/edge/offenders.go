@@ -22,6 +22,9 @@ import (
 // everyone behind it along.
 func (s *Server) banOffender(client netip.Addr, reputation float64, req *engine.Request, d *engine.Decision) {
 	ob := s.cfg.State.OffenderBans
+	// Nor is a Tor circuit (MayEscalate says no): its own reputation blocks
+	// it while it lasts, a new circuit costs nothing, and bans of circuits
+	// would let anyone fill the ban list, which every request goes through.
 	if s.Offenders == nil || s.Bans == nil || ob.Penalty <= 0 || reputation < ob.Penalty || !client.IsValid() || client.IsLoopback() ||
 		!s.cfg.MayEscalate(client) || s.cfg.Trusted(client) || req.Client.BotVerified {
 		return

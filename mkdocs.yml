@@ -77,6 +77,7 @@ nav:
       - auth-requests-nginx-traefik-caddy.md
       - several-workers-updates-without-downtime.md
       - several-hosts-redis.md
+      - onion-services-tor.md
       - kernel-blocking.md
   - Detection:
       - how-a-decision-is-made.md

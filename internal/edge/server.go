@@ -39,6 +39,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/privacy"
@@ -74,6 +75,9 @@ type Counters struct {
 	// place of a challenge; TokensRefused those that did not verify.
 	TokensRedeemed atomic.Uint64
 	TokensRefused  atomic.Uint64
+	// OnionRefused counts connections to listen.onion closed for want of
+	// a PROXY header naming a Tor circuit.
+	OnionRefused atomic.Uint64
 }
 
 // Server is the inline proxy.
@@ -178,6 +182,7 @@ type Server struct {
 
 	warnedPeers sync.Map // peers already reported by noteUntrustedForwarding
 	warned      atomic.Int64
+	onionWarned atomic.Int64 // when onionRefused last logged (Unix seconds)
 	log         *slog.Logger
 }
 
@@ -1160,7 +1165,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 	req.Headers["host"] = r.Host
 
 	req.ClientIP = peer.String()
-	if !trustedPeer {
+	if !trustedPeer && !onion.Circuit(peer) { // a visitor's headers, not a proxy left out
 		s.noteUntrustedForwarding(r, peer)
 	}
 	if trustedPeer {
@@ -1178,7 +1183,11 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 	// header (ja4_header) speaks for the client then.
 	proxied := trustedPeer && req.ClientIP != peer.String()
 
-	if ip, err := netip.ParseAddr(req.ClientIP); err == nil {
+	if ip, err := netip.ParseAddr(req.ClientIP); err == nil && onion.Circuit(ip) {
+		// A visitor of the onion service: no country, no network, no
+		// list knows a circuit; "T1" is what Cloudflare says for Tor.
+		req.Client.Onion, req.Client.Country = true, onion.Country
+	} else if err == nil {
 		if req.Client.Country == "" && s.Geo != nil {
 			req.Client.Country = s.Geo.Country(ip)
 		}
@@ -1252,6 +1261,19 @@ func (s *Server) noteUntrustedForwarding(r *http.Request, peer netip.Addr) {
 		s.log.Warn("peer sends X-Forwarded-For but is not in trusted_proxies; if it is your proxy or load balancer, add it, otherwise all its clients share one address",
 			"peer", s.shown(peer.String()))
 	}
+}
+
+// onionRefused logs, at most once a minute, a connection to listen.onion
+// that was closed for want of a circuit: tor without
+// HiddenServiceExportCircuitID refuses every visitor that way.
+func (s *Server) onionRefused(err error) {
+	s.Counters.OnionRefused.Add(1)
+	now := time.Now().Unix()
+	last := s.onionWarned.Load()
+	if now-last < 60 || !s.onionWarned.CompareAndSwap(last, now) {
+		return
+	}
+	s.log.Warn("onion connection closed", "err", err, "refused", s.Counters.OnionRefused.Load())
 }
 
 // clientFromXFF walks X-Forwarded-For from the right, skipping trusted

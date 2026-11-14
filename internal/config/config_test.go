@@ -108,3 +108,33 @@ func TestLoggingConfig(t *testing.T) {
 		}
 	}
 }
+
+// A Tor circuit never sets forwarding headers or goes to the kernel, even
+// when a range of trusted_proxies or a customised never_escalate would let
+// it; listen.onion needs a port of its own.
+func TestOnionConfig(t *testing.T) {
+	dir := t.TempDir()
+	load := func(body string) (*Config, error) {
+		p := filepath.Join(dir, "c.yaml")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p)
+	}
+	c, err := load("trusted_proxies: [\"fc00::/7\"]\nkernel: {never_escalate: []}\nlisten: {onion: \"127.0.0.1:8090\"}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	circuit := netip.MustParseAddr("fc00:dead:beef:4dad::1:6")
+	if c.Trusted(circuit) || c.MayEscalate(circuit) {
+		t.Errorf("circuit: trusted %v, may escalate %v", c.Trusted(circuit), c.MayEscalate(circuit))
+	}
+	if other := netip.MustParseAddr("fc00::5"); !c.Trusted(other) {
+		t.Error("the rest of fc00::/7 is no longer trusted")
+	}
+	for _, bad := range []string{"listen: {onion: nope}", "listen: {onion: \"127.0.0.1\"}", "listen: {http: \":8080\", onion: \":8080\"}"} {
+		if _, err := load(bad + "\n"); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"net/netip"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/swarm"
 )
@@ -35,10 +36,12 @@ func (s *Server) observeSwarm(req *engine.Request, client netip.Addr, cleared bo
 }
 
 // netOf is the IPv6 network a client is in (swarms.network_prefix), or ""
-// for IPv4: an IPv4 address is already the unit a client is tracked by.
+// for IPv4: an IPv4 address is already the unit a client is tracked by. A
+// Tor circuit is in none: its prefix holds every onion visitor, no network
+// anyone was given.
 func (s *Server) netOf(client netip.Addr) string {
 	bits := s.cfg.Swarms.NetworkPrefix
-	if s.Nets == nil || bits <= 0 || !client.Is6() || client.Is4In6() {
+	if s.Nets == nil || bits <= 0 || !client.Is6() || client.Is4In6() || onion.Circuit(client) {
 		return ""
 	}
 	p, err := client.Prefix(bits)

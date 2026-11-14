@@ -32,6 +32,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/policy"
@@ -50,6 +51,14 @@ type Config struct {
 		// kernel blocking keep working. Connections from those peers must
 		// then start with the header; other peers connect as usual.
 		ProxyProtocol bool `yaml:"proxy_protocol"`
+		// Onion serves an onion service: tor's HiddenServicePort points
+		// here, with HiddenServiceExportCircuitID haproxy, so every
+		// connection starts with a PROXY header naming the visitor's
+		// circuit. Connections without one, or naming another address,
+		// are closed: whoever reaches the port can at most pose as a
+		// circuit. Plain HTTP; the onion service is the encryption. Read
+		// at startup.
+		Onion string `yaml:"onion"`
 		// Drain is how long tempeh goes on serving after SIGTERM before it
 		// closes its listeners: connections close after each answer, and
 		// /healthz says draining, so a load balancer moves clients to other
@@ -925,6 +934,14 @@ func Load(path string) (*Config, error) {
 		}
 		c.Listen.ProxyProtocol = on
 	}
+	if o := c.Listen.Onion; o != "" {
+		if _, port, err := net.SplitHostPort(o); err != nil || port == "" {
+			return nil, fmt.Errorf("listen.onion %q: an address and port, such as 127.0.0.1:8090", o)
+		}
+		if o == c.Listen.HTTP || o == c.Listen.HTTPS {
+			return nil, fmt.Errorf("listen.onion %q: a port of its own, not listen.http's or listen.https's", o)
+		}
+	}
 	if v := os.Getenv("TEMPEH_NODE"); v != "" {
 		c.Cluster.Node = v
 	}
@@ -1189,6 +1206,9 @@ func parsePrefixes(field string, list []string) ([]netip.Prefix, error) {
 // kernel blocklist.
 func (c *Config) MayEscalate(a netip.Addr) bool {
 	a = a.Unmap()
+	if onion.Circuit(a) {
+		return false // the packets come from tor, not from this address
+	}
 	for _, p := range c.neverEscalate {
 		if p.Contains(a) {
 			return false
@@ -1197,9 +1217,14 @@ func (c *Config) MayEscalate(a netip.Addr) bool {
 	return true
 }
 
-// Trusted reports whether a direct peer may set forwarding headers.
+// Trusted reports whether a direct peer may set forwarding headers. A Tor
+// circuit never may, whatever range of trusted_proxies holds it (fc00::/7
+// for a container network): it is a visitor of the onion service.
 func (c *Config) Trusted(a netip.Addr) bool {
 	a = a.Unmap()
+	if onion.Circuit(a) {
+		return false
+	}
 	for _, p := range c.trusted {
 		if p.Contains(a) {
 			return true

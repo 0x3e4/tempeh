@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Onion services: `listen.onion` takes the visitors tor passes on with
+  `HiddenServiceExportCircuitID haproxy`, each named by its circuit.
+  Every circuit is a client of its own: counts, reputation and rate
+  limits go per circuit instead of per /64 (which holds every visitor),
+  and a solved challenge clears its circuit only. Rules see
+  `client.onion` and the country `T1`. A circuit is never trusted to
+  forward, never escalated to the kernel, earns no repeat offender's ban
+  (a new one costs nothing), and has no network; tor's TCP connection is
+  not held against it. A connection without a
+  PROXY header naming a circuit is closed, logged once a minute and
+  counted in `tempeh_onion_refused_total`. The docs show the setup with
+  tor's own defences, and list which browsers pass the challenge.
 - Pseudonyms in place of client addresses (`privacy.addresses:
   pseudonymize`). The event log and its copies (the dashboard, the Redis
   stream, log shipping, shared links), the stats, the audit and own log,

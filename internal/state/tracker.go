@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/cluster"
+	"github.com/0x3e4/tempeh/internal/onion"
 )
 
 const numShards = 64
@@ -135,14 +136,13 @@ func (t *Tracker) Share() {
 }
 
 // Key normalises an address into the unit we track. IPv6 clients usually
-// control a whole /64, so they are tracked per /64 rather than per address.
+// control a whole /64, so they are tracked per /64 rather than per address;
+// a Tor circuit is a client of its own (package onion).
 func Key(a netip.Addr) netip.Addr {
-	a = a.Unmap()
-	if a.Is6() {
-		p, _ := a.Prefix(64)
-		return p.Addr()
+	if a = a.Unmap(); a.Is4() {
+		return a
 	}
-	return a
+	return onion.Prefix(a, 64).Addr()
 }
 
 func (t *Tracker) shard(k netip.Addr) *shard {

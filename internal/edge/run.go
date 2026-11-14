@@ -47,6 +47,19 @@ func (s *Server) Run(ctx context.Context) error {
 		s.log.Info("listening", "proto", "http", "addr", ln.Addr().String(), "proxy_protocol", s.cfg.Listen.ProxyProtocol)
 		g.Go(func() error { return ignoreClosed(srv.Serve(captureListener{Listener: ln, plain: true})) })
 	}
+	if addr := s.cfg.Listen.Onion; addr != "" {
+		srv := newServer()
+		ln, err := listenTCP(addr)
+		if err != nil {
+			return fmt.Errorf("listen.onion: %w", err)
+		}
+		servers = append(servers, srv)
+		s.log.Info("listening", "proto", "onion", "addr", ln.Addr().String())
+		// plain: the SYN and the round trips are tor's; the head of the
+		// request is the visitor's, passed on unchanged.
+		ln = onionListener{Listener: ln, warn: s.onionRefused}
+		g.Go(func() error { return ignoreClosed(srv.Serve(captureListener{Listener: ln, plain: true})) })
+	}
 	if addr := s.cfg.Listen.HTTPS; addr != "" {
 		if s.Certs == nil {
 			return errors.New("listen.https: no certificates loaded")

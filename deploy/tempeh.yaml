@@ -8,6 +8,11 @@ listen:
   # balancer in front (several workers, TLS and JA4 stay here). Those peers
   # must then send it. Or TEMPEH_PROXY_PROTOCOL=true.
   proxy_protocol: false
+  # An onion service: tor's HiddenServicePort target, with
+  # HiddenServiceExportCircuitID haproxy so every visitor is its circuit
+  # (README "Onion services (Tor)"). Plain HTTP; e.g. "127.0.0.1:8090".
+  # Read at startup.
+  onion: ""
   # After SIGTERM, keep answering this long before closing the listeners:
   # every connection closes after its answer and /healthz says draining, so
   # a load balancer moves the clients to the other workers first. 0: at once.

@@ -5,6 +5,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/onion"
 )
 
 // BlockEntry is an address range that should be dropped in the kernel,
@@ -144,11 +146,11 @@ func (b *Blocklist) Len() int {
 }
 
 // KernelPrefix is the range that blocks a client in the kernel: the
-// address itself for IPv4, the /64 for IPv6 (the unit tempeh tracks).
+// address itself for IPv4, the /64 for IPv6 (the unit tempeh tracks), the
+// address of a Tor circuit (which the kernel never sees: never escalated).
 func KernelPrefix(a netip.Addr) netip.Prefix {
-	k := Key(a)
-	if k.Is6() {
-		return netip.PrefixFrom(k, 64)
+	if a = a.Unmap(); a.Is4() {
+		return netip.PrefixFrom(a, 32)
 	}
-	return netip.PrefixFrom(k, 32)
+	return onion.Prefix(a, 64)
 }
