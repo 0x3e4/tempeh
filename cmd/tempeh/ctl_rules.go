@@ -177,9 +177,9 @@ func (c *ctl) stats(args []string) error {
 	var rep stats.Report
 	return c.get("/v1/stats?"+q.Encode(), &rep, func() {
 		t := rep.Totals
-		fmt.Printf("%s – %s: %d requests, %d allowed, %d challenged, %d tarpitted, %d blocked (%d by bans), %d shadow blocks\n",
+		fmt.Printf("%s – %s: %d requests, %d allowed, %d challenged, %d tarpitted, %d in the labyrinth, %d blocked (%d by bans), %d shadow blocks\n",
 			rep.From.Local().Format("15:04"), rep.To.Local().Format("15:04"),
-			t["requests"], t["allow"], t["challenge"], t["tarpit"], t["block"], t["banned"], t["shadow_block"])
+			t["requests"], t["allow"], t["challenge"], t["tarpit"], t["labyrinth"], t["block"], t["banned"], t["shadow_block"])
 		section := func(title string, rows []stats.KV) {
 			if len(rows) == 0 {
 				return

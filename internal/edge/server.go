@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/textproto"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,6 +34,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/geo"
+	"github.com/0x3e4/tempeh/internal/labyrinth"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
@@ -66,6 +68,7 @@ type Counters struct {
 	ChallengesFailed    atomic.Uint64 // answers that were not ours or wrong; expired ones are not counted
 	ChallengesAutomated atomic.Uint64 // answers refused because the browser checks found automation (also failed)
 	ChallengesHarder    atomic.Uint64 // answers the browser checks asked for a harder proof of work
+	Labyrinth           atomic.Uint64 // pages of the labyrinth served
 	// TokensRedeemed counts Privacy Pass tokens that cleared a client in
 	// place of a challenge; TokensRefused those that did not verify.
 	TokensRedeemed atomic.Uint64
@@ -86,6 +89,7 @@ type Server struct {
 	Stats   *stats.Aggregator // optional
 	// Blocklist receives clients escalated to the kernel (optional).
 	Blocklist *state.Blocklist
+	maze      *labyrinth.Maze // writes the labyrinth's pages
 	// Offenders remembers the clients banned for their reputation, so the
 	// next ban lasts longer (state.offender_bans; optional).
 	Offenders *state.Offenders
@@ -216,6 +220,17 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	s.SetChallengeKey(key)
+	corpus := ""
+	if p := cfg.Labyrinth.Corpus; p != "" {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil, fmt.Errorf("labyrinth.corpus: %w", err)
+		}
+		corpus = string(b)
+	}
+	if s.maze, err = labyrinth.New(corpus); err != nil {
+		return nil, err
+	}
 
 	if s.upstream, err = s.newUpstream(cfg.Upstream, cfg.UpstreamHealth, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, false); err != nil {
 		return nil, err
@@ -428,11 +443,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if bypassed && !limited && !rc.misdirected { // the concurrency cap protects tempeh itself
 		waive(d, bypass)
 	}
+	intoLabyrinth(rc) // a link of the labyrinth's is no page of the upstream's
 	if d.ShadowAction == engine.ActionBlock && d.Action != engine.ActionBlock {
 		s.Counters.ShadowBlocks.Add(1)
 	}
 
-	if auth && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit) {
+	if auth && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit || d.Action == engine.ActionLabyrinth) {
 		rec.Header().Set(pageTicketHeader, s.pageTicket(req, d.Action == engine.ActionChallenge, s.limits.Load().challenge.difficultyFor(d.Score)))
 	}
 	proxied := false
@@ -460,6 +476,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			s.deny(rec, r, req)
 		}
+	case d.Action == engine.ActionLabyrinth:
+		s.serveLabyrinth(rec, r, rc, auth)
 	case d.Action == engine.ActionTarpit:
 		s.Counters.Tarpitted.Add(1)
 		if proxied = s.doTarpit(rec, r, req); proxied && auth {
@@ -531,7 +549,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The swarm remembers what its clients earned: the next address it
 		// takes starts clean, the swarm does not. The concurrency cap is
 		// usually a busy NAT and counts for nothing.
-		refused := !limited && !rc.loginFull && !rc.misdirected && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
+		refused := !limited && !rc.loginFull && !rc.misdirected && (d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
 		s.Swarms.Judge(stats.Host(req.Host), req.Swarm.ID, refused, penalty)
 		s.judgeNet(req, refused, penalty) // and so does its network
 	}
@@ -1194,6 +1212,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 		tcpRTT, tlsRTT := cc.rtts()
 		req.TCP.RTTms, req.TLS.RTTms = millis(tcpRTT), millis(tlsRTT)
 	}
+	req.Labyrinth = s.maze != nil && s.isMazeLink(req.Host, req.Path)
 	return req
 }
 

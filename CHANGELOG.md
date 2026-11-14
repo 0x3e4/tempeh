@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The labyrinth: `action: labyrinth` answers a crawler that takes what it
+  was refused with pages of generated nonsense whose links lead to more of
+  them, instead of a 403. The text comes from a word chain over tempeh's
+  own corpus or `labyrinth.corpus`; an address always gives the same page,
+  on every worker. The links are signed: whoever follows one gets the
+  next page from tempeh, the upstream never sees it, and rules see
+  `req.labyrinth`. An explicit block wins over it, it wins over a block
+  by score. Never a verified search engine, and in auth requests a block.
+  `labyrinth.delay` holds each page in a place of the tarpit's. New:
+  the dashboard's *labyrinth* figure and tab, `ctl stats`, and
+  `tempeh_labyrinth_pages_total`.
 - Bans for repeat offenders (`state.offender_bans`, on by default). A
   client whose reputation reaches the penalty (300) is banned, its address
   or IPv6 /64, for 10 minutes, twice as long each time it comes back to

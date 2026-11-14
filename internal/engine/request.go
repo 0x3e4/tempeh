@@ -43,6 +43,9 @@ type Request struct {
 	// bot the client claims to be: "allow", "disallow", or "" (not a bot,
 	// or not known yet).
 	Robots string `json:"robots,omitempty"`
+	// Labyrinth: the request asks for a page of the labyrinth, by a link only
+	// its pages hold (see the edge): a crawler following them.
+	Labyrinth bool `json:"labyrinth,omitempty"`
 	// Route is the path with its ids collapsed ("/repo/:id/blame"), and
 	// Cost what the request is expected to cost the upstream, in typical
 	// requests of the host (package cost). CostSpent is what it did cost,
@@ -549,6 +552,7 @@ func (r *Request) activation() map[string]any {
 			"headers":         r.Headers,
 			"header_names":    names,
 			"robots":          r.Robots,
+			"labyrinth":       r.Labyrinth,
 			"route":           r.Route,
 			"cost":            r.Cost,
 		},

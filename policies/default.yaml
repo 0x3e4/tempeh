@@ -52,7 +52,7 @@ rules:
     title: AI training crawlers (GPTBot, ClaudeBot, CCBot, ...)
     when: client.category == "ai_crawler"
     action: block
-    mode: shadow # decide whether you want to be in training sets, then enforce
+    mode: shadow # decide whether you want to be in training sets, then enforce (or action: labyrinth)
 
   - id: ai-bot-unverified
     title: AI bot that its operator does not vouch for

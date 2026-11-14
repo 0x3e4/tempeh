@@ -6,7 +6,7 @@
 
 (() => {
   const WINDOWS = ["1h", "6h", "24h", "all"];
-  const ACTIONS = ["block", "tarpit", "challenge", "shadow", "all"];
+  const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
   const PAGES = ["overview", "bots", "rules", "bans", "apis", "settings"];
   const REFRESH_MS = 15000;
   const PAGE = 25;
@@ -626,13 +626,17 @@
     };
     const was = new Map([...$("totals").querySelectorAll("[data-n]")].map((n) => [n.parentNode.dataset.key, +n.dataset.n]));
     cancelAnimationFrame(counting);
-    // Challenges get a figure once they are in use.
-    $("totals").dataset.n = inUse() ? "5" : "4";
+    // Challenges get a figure once they are in use, the labyrinth once it
+    // served a page; so does its tab.
+    const maze = ((traffic.report || {}).totals || {}).labyrinth > 0;
+    $("totals").dataset.n = String(4 + (inUse() ? 1 : 0) + (maze ? 1 : 0));
+    $("tab-labyrinth").hidden = !maze && state.action !== "labyrinth";
     full($("totals"),
       cell("requests", req, "# requests" + (state.host ? " to " + state.host : "") + (at ? ", " + stepLabel(traffic, traffic.cursor) : " " + inWindow())),
       cell("block", t.block, "# blocked, " + pct(t.block, req)),
       cell("tarpit", t.tarpit, "# tarpitted, " + pct(t.tarpit, req)),
       inUse() ? cell("challenge", t.challenge, "# challenged, " + pct(t.challenge, req)) : null,
+      maze ? cell("labyrinth", t.labyrinth || 0, "# pages of the labyrinth, " + pct(t.labyrinth || 0, req)) : null,
       cell("shadow_block", t.shadow_block, "# shadow rules would have blocked"));
     if (count && !still()) countFigures(was);
   }
@@ -744,6 +748,7 @@
   const ACTION_EMPTY = {
     block: ["Nothing blocked recently.", "Blocked requests show up here with the rule that blocked them."],
     tarpit: ["Nothing tarpitted recently.", "Requests scoring between the tarpit and block thresholds show up here."],
+    labyrinth: ["Nobody in the labyrinth recently.", "Requests a rule with action: labyrinth sends into it, and the links of its pages followed, show up here: crawlers that got generated pages instead of the site."],
     challenge: ["Nobody challenged recently.", "Requests from clients without a solved challenge show up here, when they score at least thresholds.challenge or match a rule with action: challenge."],
     shadow: ["No shadow decisions recently.", "Requests that shadow-mode rules would have handled differently show up here."],
     all: ["No decisions recorded yet.", "Every request tempeh handles shows up here, newest first."],
@@ -1183,7 +1188,7 @@
   // do, then test it or add it in shadow. The conditions are CEL, as the
   // rule tester and the policy files take them.
   const quick = { id: "", picks: new Set(), action: "" };
-  const QUICK_ACTIONS = ["block", "challenge", "tarpit", "allow"];
+  const QUICK_ACTIONS = ["block", "labyrinth", "challenge", "tarpit", "allow"];
   const hostOf = (h) => String(h || "").toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
 
   function quickPicks(e) {

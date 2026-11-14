@@ -226,6 +226,8 @@ func effect(m engine.Match, detail string) string {
 		return "asked for a check"
 	case engine.ActionTarpit:
 		return "slowed it down"
+	case engine.ActionLabyrinth:
+		return "answered it with generated pages instead of the site"
 	case engine.ActionAllow:
 		return "let it through"
 	case engine.ActionScore:

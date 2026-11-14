@@ -275,7 +275,7 @@ func metaOf(d *doc, id, file string, opt Options) (engine.Meta, error) {
 		}
 		switch engine.Action(ov.Action) {
 		case "":
-		case engine.ActionAllow, engine.ActionBlock, engine.ActionTarpit, engine.ActionChallenge, engine.ActionScore:
+		case engine.ActionAllow, engine.ActionBlock, engine.ActionLabyrinth, engine.ActionTarpit, engine.ActionChallenge, engine.ActionScore:
 			m.Action = engine.Action(ov.Action)
 		default:
 			return m, fmt.Errorf("override: unknown action %q", ov.Action)

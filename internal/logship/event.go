@@ -12,7 +12,7 @@ import (
 // Event filters: which decisions an output ships.
 const (
 	EventsNotable = "notable" // anything a rule matched, or not a plain allow (default)
-	EventsBlocked = "blocked" // blocked or tarpitted
+	EventsBlocked = "blocked" // blocked, tarpitted or sent into the labyrinth
 	EventsAll     = "all"     // every request
 )
 
@@ -22,7 +22,7 @@ func eventWanted(filter string, ev *events.Event) bool {
 	case EventsAll:
 		return true
 	case EventsBlocked:
-		return d.Action == engine.ActionBlock || d.Action == engine.ActionTarpit
+		return d.Action == engine.ActionBlock || d.Action == engine.ActionTarpit || d.Action == engine.ActionLabyrinth
 	default:
 		return d.Action != engine.ActionAllow || d.ShadowAction != engine.ActionAllow ||
 			len(d.Matches) > 0 || len(ev.ResponseMatches) > 0 || ev.Ban != ""
@@ -35,7 +35,7 @@ func eventRecord(ev *events.Event, headers bool) *Record {
 	r, d, c := &ev.Request, &ev.Decision, &ev.Request.Client
 	level := slog.LevelInfo
 	switch {
-	case d.Action == engine.ActionBlock || d.Action == engine.ActionTarpit:
+	case d.Action == engine.ActionBlock || d.Action == engine.ActionTarpit || d.Action == engine.ActionLabyrinth:
 		level = slog.LevelWarn
 	case eventWanted(EventsNotable, ev):
 		level = LevelNotice

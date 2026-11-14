@@ -796,8 +796,8 @@ func restartOnly(old, fresh *config.Config) []string {
 		out = append(out, "upstream, upstream_fail_timeout, upstream_health, upstream_tls_verify and upstream_sni_from_host")
 	}
 	if old.Limits.BufferBody != fresh.Limits.BufferBody || old.Limits.MaxInflightPerClient != fresh.Limits.MaxInflightPerClient ||
-		old.Limits.ReadTimeout != fresh.Limits.ReadTimeout || !reflect.DeepEqual(old.Tarpit, fresh.Tarpit) || !reflect.DeepEqual(old.Robots, fresh.Robots) {
-		out = append(out, "limits (buffer_body, max_inflight_per_client, read_timeout), tarpit and robots")
+		old.Limits.ReadTimeout != fresh.Limits.ReadTimeout || !reflect.DeepEqual(old.Tarpit, fresh.Tarpit) || old.Labyrinth != fresh.Labyrinth || !reflect.DeepEqual(old.Robots, fresh.Robots) {
+		out = append(out, "limits (buffer_body, max_inflight_per_client, read_timeout), tarpit, labyrinth and robots")
 	}
 	return out
 }

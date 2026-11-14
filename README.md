@@ -132,7 +132,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, several workers with rolling updates, on one host or several through Redis, bans for repeat offenders that double, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -144,9 +144,9 @@ does their story add up?"** Its design follows from that:
 |     |     |
 | --- | --- |
 | **Client identity** | JA4 TLS fingerprint from the raw ClientHello (verified against Wireshark), the HTTP/2 fingerprint of the connection's first frames, the order and letter case of HTTP/1.1 headers, header-set hash, User-Agent classified into 9 categories, and detection of User-Agents that don't match the TLS stack, the HTTP/2 stack, the TCP stack (SYN fingerprint) or the headers their browser always sends. Comparing the TCP and TLS round trips gives away proxies that relay TCP. |
-| **Verified bots and AI agents** | Crawler and AI fetcher claims are checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, with reverse DNS, and with Web Bot Auth signatures (ChatGPT agent). Training, search, user fetches and agents are told apart, a borrowed bot name gets a challenge, and crawlers are held to each site's robots.txt. |
+| **Verified bots and AI agents** | Crawler and AI fetcher claims are checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, with reverse DNS, and with Web Bot Auth signatures (ChatGPT agent). Training, search, user fetches and agents are told apart, a borrowed bot name gets a challenge, and crawlers are held to each site's robots.txt. One that takes what it was refused can be sent into a labyrinth of generated pages. |
 | **Behaviour & reputation** | Per-client counters for the last minute and a decaying reputation, per IPv4 address or IPv6 /64, in bounded memory. Reputation per swarm and per IPv6 network (the /48) too, so a scraper that rotates addresses doesn't start clean, and a visitor cookie without an id that tells people who come back from scrapers who never do. |
-| **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit` and `challenge` rules can still decide outright. |
+| **Risk scoring** | Every matching rule adds points; tarpit at 50, block at 80. `allow`, `block`, `tarpit`, `challenge` and `labyrinth` rules can still decide outright. |
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Failed logins are told by status, redirect or answer, so identity providers that answer both alike count too: presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms, and nobody is locked out for good. |
@@ -1466,7 +1466,7 @@ rules:
 
 | Variable | Fields |
 |---|---|
-| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `route`, `cost` (see [Costs](#costs)) |
+| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `labyrinth` (a link of the [labyrinth](#labyrinth) followed), `route`, `cost` (see [Costs](#costs)) |
 | `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)), `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty`, `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (IPv6; see [Swarms](#swarms)) |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
 | `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](#client-signals)) |
@@ -1944,6 +1944,59 @@ old the newest is, and which the last download did not get. A list that
 never loaded verifies nothing, so every claim of its bots is *not verified*
 until it does: when they all are, look there first.
 
+### Labyrinth
+
+A crawler that takes what it was refused can get, instead of a 403, pages
+of generated nonsense whose links lead to more of them: it spends its time
+on them, and what it trains on is worthless. A rule sends it in with
+`action: labyrinth`:
+
+```yaml
+rules:
+  - id: ai-training-crawlers
+    when: client.category == "ai_crawler"
+    action: labyrinth
+  - id: robots-txt-ignored
+    when: req.robots == "disallow" && client.ai_purpose in ["training", "search"] && !mcp.endpoint
+    action: labyrinth
+
+labyrinth:
+  delay: 2s      # each page held this long, in a place of the tarpit's (0 to 30s)
+  links: 6       # links per page into the labyrinth (1 to 20)
+  corpus: ""     # a text file of your own the pages are made from; "": tempeh's
+```
+
+- **The pages** are an article with headings, paragraphs and a list of
+  links, `200 OK`, like any page of the site. The text comes from a word
+  chain learned from a corpus: tempeh's own, written for it (gardens,
+  rivers, archives, bread), or `corpus`, a text of yours, so they read like
+  your site. It is nonsense, not misinformation: no fact is bent, the
+  sentences just lead nowhere.
+- **The same address gives the same page,** on every worker and every
+  time: the page is made from the host and the path, under the key the
+  workers share, so fetching it again shows nothing random.
+- **Its links are signed.** No other page holds them, so whoever asks for
+  one follows the labyrinth: tempeh answers it with the next page, whatever
+  the rules say (but a block), and the upstream never sees it. Rules see
+  `req.labyrinth` on such a request, and the trace names `labyrinth.link`.
+  A link changed by one character, or taken to another host, is an
+  ordinary address.
+- **Order.** An explicit block wins over the labyrinth, and the labyrinth
+  wins over a block by score: a crawler sent in stays in even when its
+  requests score high. A page of the labyrinth earns no penalty, so it
+  does not lead to a ban and out of the labyrinth.
+- **Never in:** a verified search engine (it gets the block instead), so
+  your search ranking is safe; the pages also say `noindex`. An auth
+  request (nginx, Traefik, Caddy asking tempeh) passes no page on, so there
+  the labyrinth is a block.
+- **Its cost.** A page is a few kilobytes made in well under a
+  millisecond. `delay` holds each one in a place of the tarpit's
+  (`tarpit.max_concurrent`); when they are all taken, pages go out at
+  once.
+- **Watching it.** The dashboard gets a *labyrinth* figure and tab once a
+  page went out; `tempeh ctl events -action labyrinth`, `ctl stats`, and
+  `tempeh_labyrinth_pages_total` on `/metrics` count them.
+
 ---
 
 ## Bot management
@@ -2375,7 +2428,7 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   names are refused, since browsers drop those over plain HTTP. A new name
   applies on reload and ends the clearances given under the old one: those
   visitors solve one challenge again.
-- **Order.** allow, block, block by score, tarpit, tarpit by score, then
+- **Order.** allow, block, labyrinth, block by score, tarpit, tarpit by score, then
   challenge. A clearance only answers a challenge: a client scoring above the
   tarpit threshold is still tarpitted.
 - **Wrong answers.** A forged token, one issued to another client, or a wrong
@@ -3860,6 +3913,7 @@ everything ends up blocked.
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
 | `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
 | `tempeh_tls_certificate_expiry_seconds` | `name`, `path`: when each certificate served expires (Unix time) |
+| `tempeh_labyrinth_pages_total` | pages of the [labyrinth](#labyrinth) served: sent in by a rule, or a link of its pages followed |
 | `tempeh_upstream_up` | `upstream`, `route` (the host, empty for the main upstream): 1 while the address answers, 0 while it is left out after a failure |
 | `tempeh_cluster_redis_up`, `tempeh_cluster_events_queued`, `tempeh_cluster_events_dropped_total` | with `cluster.redis`: the connection, and decisions waiting for or lost on the way to the shared stream |
 | `tempeh_top_requests` | `dimension` (clients, blocked_clients, rules, paths, blocked_paths, ja4), `key`: top N over the last 15 min |
@@ -4021,8 +4075,9 @@ restart: listeners, `upstream`, `upstream_fail_timeout` and `upstream_health`,
 `trusted_proxies` with `ja4_header` and
 `geoip.header`, `auth.enabled`, `admin.metrics_auth`,
 `stats.prometheus_top`, `events` (redaction), `kernel`, `fail_open`,
-`state.block_penalty`, `verify_crawlers` and `bots`, `buffer_body`,
-`max_inflight_per_client`, `read_timeout`, `tarpit`, `robots`, logging,
+`state.block_penalty` and `state.offender_bans`, `verify_crawlers` and
+`bots`, `buffer_body`, `max_inflight_per_client`, `read_timeout`, `tarpit`,
+`labyrinth`, `robots`, logging,
 the dashboard's sign-in, `cluster` and `share.enabled`.
 
 | Section | What it controls |
@@ -4040,6 +4095,7 @@ the dashboard's sign-in, `cluster` and `share.enabled`.
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files, and bans for [repeat offenders](#repeat-offenders) |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
+| **`labyrinth`** | the pages `action: labyrinth` answers with: how long each is held, links per page, a corpus of one's own (see [Labyrinth](#labyrinth)) |
 | **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, counting IPv6 clients per network (the /48), and the visitor cookie that shows who comes back |
 | **`mcp`** | MCP endpoints: auth, origins, clients, methods, tools, message size and rate |
 | **`openapi`** | the APIs checked against their OpenAPI documents (found on the upstream, a URL or a file) and whose endpoints are learned |
@@ -4179,6 +4235,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/explain` | the decision trace as text (`ctl why`, the dashboard) |
 | `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...) |
 | `internal/geo` | countries and networks from MaxMind-format databases |
+| `internal/labyrinth` | the labyrinth's pages: a word chain from a corpus, pages made from a seed |
 | `internal/login` | login endpoints: attempts and failures per client, account and swarm |
 | `internal/logship` | log shipping to syslog, GELF, Loki and JSON lines, with a spool |
 | `internal/mcp` | MCP endpoints: matching, JSON-RPC parsing, their own checks |

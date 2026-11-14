@@ -299,6 +299,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 @keyframes fresh { from { background: var(--color-accent-wash); } }
 .act-block { color: var(--color-accent); }
 .act-tarpit { color: var(--color-cool); }
+.act-labyrinth { color: var(--color-cool); font-style: italic; }
 .act-challenge { color: var(--color-ink-2); }
 .act-allow { color: var(--color-muted); }
 
@@ -459,7 +460,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
   .figures[data-n="5"] > :first-child { grid-column: 1 / -1; }
   .stat { padding-block: var(--space-sm); }
   .figures[data-n="4"] > :nth-child(2), .figures[data-n="5"] > :nth-child(2) { border-top: var(--rule-hair) solid var(--color-rule); }
-  .figures[data-n="4"] > :nth-child(2) { border-top: 0; }
+  .figures[data-n="4"] > :nth-child(2), .figures[data-n="6"] > :nth-child(2) { border-top: 0; }
   .tab, .btn { font-size: var(--text-sm); }
 }
 @media (max-width: 40rem) {

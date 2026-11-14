@@ -288,6 +288,8 @@ func shareScope(q url.Values, detail string) string {
 		parts = append(parts, "checked")
 	case "tarpit":
 		parts = append(parts, "slowed down")
+	case "labyrinth":
+		parts = append(parts, "sent into the labyrinth")
 	case "allow":
 		parts = append(parts, "let through")
 	}

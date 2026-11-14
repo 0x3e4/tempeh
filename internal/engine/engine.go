@@ -42,6 +42,11 @@ const (
 	// ActionChallenge asks the client to solve a proof of work in a browser;
 	// a solved one counts for a while (see the edge's clearance cookie).
 	ActionChallenge Action = "challenge"
+	// ActionLabyrinth answers with generated pages that lead to more of them,
+	// for crawlers that take what they were refused (see the edge's
+	// labyrinth): it wins over a block by score, an explicit block wins over
+	// it.
+	ActionLabyrinth Action = "labyrinth"
 	ActionScore     Action = "score" // add the rule's score to the risk score
 )
 
@@ -134,8 +139,8 @@ type Decision struct {
 
 // tally accumulates the effect of matches for one view (enforced or shadow).
 type tally struct {
-	score                           int
-	allow, block, tarpit, challenge string // id of the first rule asking for it
+	score                                      int
+	allow, block, labyrinth, tarpit, challenge string // id of the first rule asking for it
 }
 
 func (t *tally) add(m *Meta) {
@@ -147,6 +152,10 @@ func (t *tally) add(m *Meta) {
 	case ActionBlock:
 		if t.block == "" {
 			t.block = m.ID
+		}
+	case ActionLabyrinth:
+		if t.labyrinth == "" {
+			t.labyrinth = m.ID
 		}
 	case ActionTarpit:
 		if t.tarpit == "" {
@@ -167,6 +176,8 @@ func (t *tally) decide(th Thresholds) (Action, string) {
 		return ActionAllow, t.allow
 	case t.block != "":
 		return ActionBlock, t.block
+	case t.labyrinth != "":
+		return ActionLabyrinth, t.labyrinth
 	case th.Block > 0 && t.score >= th.Block:
 		return ActionBlock, fmt.Sprintf("score %d >= %d", t.score, th.Block)
 	case t.tarpit != "":
@@ -271,7 +282,7 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 			continue
 		}
 		switch m.Action {
-		case ActionBlock:
+		case ActionBlock, ActionLabyrinth: // the answer is out: the next requests pay
 			penalty += float64(s.Thresholds.Block)
 		case ActionTarpit:
 			penalty += float64(s.Thresholds.Tarpit)

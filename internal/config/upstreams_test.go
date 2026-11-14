@@ -126,3 +126,21 @@ func TestOffenderBans(t *testing.T) {
 		}
 	}
 }
+
+func TestLabyrinthConfig(t *testing.T) {
+	load := func(yaml string) (*Config, error) {
+		f := filepath.Join(t.TempDir(), "tempeh.yaml")
+		if err := os.WriteFile(f, []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return Load(f)
+	}
+	if c, err := load(""); err != nil || c.Labyrinth.Delay.String() != "2s" || c.Labyrinth.Links != 6 || c.Labyrinth.Corpus != "" {
+		t.Fatalf("defaults %+v %v", c.Labyrinth, err)
+	}
+	for _, bad := range []string{"labyrinth: {delay: 31s}\n", "labyrinth: {delay: -1s}\n", "labyrinth: {links: 0}\n", "labyrinth: {links: 21}\n"} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

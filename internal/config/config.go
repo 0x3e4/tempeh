@@ -370,6 +370,16 @@ type Config struct {
 		MaxConcurrent int           `yaml:"max_concurrent"`
 		Then          string        `yaml:"then"` // forward (default) or block
 	} `yaml:"tarpit"`
+	// Labyrinth is what action: labyrinth answers with: generated pages of
+	// nonsense that link to more of them (README "Labyrinth"). Delay holds
+	// each page in a place of the tarpit's, Links is the links per page,
+	// Corpus a text file of one's own to make them from ("": tempeh's).
+	// Read at startup.
+	Labyrinth struct {
+		Delay  time.Duration `yaml:"delay"`
+		Links  int           `yaml:"links"`
+		Corpus string        `yaml:"corpus"`
+	} `yaml:"labyrinth"`
 	State struct {
 		MaxClients      int           `yaml:"max_clients"`
 		PenaltyHalfLife time.Duration `yaml:"penalty_half_life"`
@@ -667,6 +677,8 @@ func Default() *Config {
 	c.Share.MaxTTL = 7 * 24 * time.Hour
 	c.Tarpit.Delay = 10 * time.Second
 	c.Tarpit.MaxConcurrent = 256
+	c.Labyrinth.Delay = 2 * time.Second
+	c.Labyrinth.Links = 6
 	c.State.MaxClients = 200_000
 	c.State.PenaltyHalfLife = 10 * time.Minute
 	c.State.BlockPenalty = 25
@@ -1033,6 +1045,9 @@ func Load(path string) (*Config, error) {
 	}
 	if m := c.Challenge.Checks; m != "enforce" && m != "shadow" && m != "off" {
 		return nil, fmt.Errorf("challenge.checks must be enforce, shadow or off, got %q", m)
+	}
+	if l := c.Labyrinth; l.Delay < 0 || l.Delay > 30*time.Second || l.Links < 1 || l.Links > 20 {
+		return nil, errors.New("labyrinth: delay 0 to 30s, links 1 to 20")
 	}
 	if ob := c.State.OffenderBans; ob.Penalty < 0 || ob.Penalty > 0 && (ob.First < time.Minute || ob.Max < ob.First || ob.Max > 30*24*time.Hour || ob.Forget < time.Hour) {
 		return nil, errors.New("state.offender_bans: penalty at least 0; first at least 1m, max from first to 720h (30 days), forget at least 1h")

@@ -74,5 +74,5 @@ func (s *Server) expectedSize(req *engine.Request) int64 {
 func (s *Server) keptFromUpstream(r *http.Request, rc *reqCtx, auth bool) bool {
 	d := &rc.decision
 	return rc.upstreamStart.IsZero() && r.URL.Path != ChallengePath && !rc.loginFull &&
-		(d.Action == engine.ActionBlock || d.Action == engine.ActionTarpit && !auth)
+		(d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionTarpit && !auth)
 }

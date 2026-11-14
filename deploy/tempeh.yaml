@@ -422,6 +422,15 @@ tarpit:
   max_concurrent: 256     # beyond this, tarpit decisions become blocks
   then: forward           # forward | block
 
+# What action: labyrinth answers with: pages of generated nonsense whose
+# links lead to more of them, for crawlers that take what they were refused.
+# Put a rule on them, e.g. ai-training-crawlers with action: labyrinth.
+# Never a verified search engine; read at startup. README "Labyrinth".
+labyrinth:
+  delay: 2s               # each page held this long, in a place of the tarpit's
+  links: 6                # links per page into the labyrinth
+  corpus: ""              # a text file of your own to make the pages from; "": tempeh's
+
 state:
   max_clients: 200000
   penalty_half_life: 10m

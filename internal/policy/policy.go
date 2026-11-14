@@ -117,7 +117,7 @@ func Compile(s Spec, file string) (engine.Rule, error) {
 	switch s.Action {
 	case "", "score":
 		m.Action = engine.ActionScore
-	case "allow", "block", "tarpit", "challenge":
+	case "allow", "block", "labyrinth", "tarpit", "challenge":
 		m.Action = engine.Action(s.Action)
 	default:
 		return nil, fmt.Errorf("%s: unknown action %q", s.ID, s.Action)

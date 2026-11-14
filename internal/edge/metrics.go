@@ -78,6 +78,7 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	counter("tempeh_challenges_failed_total", "Challenge answers that were forged, wrong or for another client.", c.ChallengesFailed.Load())
 	counter("tempeh_challenges_automated_total", "Challenge answers refused because the browser checks found automation.", c.ChallengesAutomated.Load())
 	counter("tempeh_challenges_harder_total", "Challenge answers the browser checks asked for a harder proof of work.", c.ChallengesHarder.Load())
+	counter("tempeh_labyrinth_pages_total", "Pages of the labyrinth served (action: labyrinth, and its links followed).", c.Labyrinth.Load())
 	counter("tempeh_private_tokens_redeemed_total", "Privacy Pass tokens (Private Access Tokens) that cleared a client in place of a challenge.", c.TokensRedeemed.Load())
 	counter("tempeh_private_tokens_refused_total", "Privacy Pass tokens that did not verify, or came twice.", c.TokensRefused.Load())
 	counter("tempeh_untrusted_forwarded_total", "Requests with X-Forwarded-For/Forwarded from peers not in trusted_proxies.", c.UntrustedForwarded.Load())

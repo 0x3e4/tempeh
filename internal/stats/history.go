@@ -400,6 +400,7 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 			p.Allow += t.Actions["allow"]
 			p.Challenge += t.Actions["challenge"]
 			p.Tarpit += t.Actions["tarpit"]
+			p.Labyrinth += t.Actions["labyrinth"]
 			p.Block += t.Actions["block"]
 			p.ShadowBlock += t.Actions["shadow_block"]
 			p.ResponseBytes += t.ResponseBytes

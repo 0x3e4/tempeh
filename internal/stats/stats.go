@@ -18,7 +18,7 @@ import (
 // Observation is what the edge reports for every request.
 type Observation struct {
 	Time          time.Time
-	Action        string // allow | challenge | tarpit | block
+	Action        string // allow | challenge | tarpit | labyrinth | block
 	ShadowAction  string
 	Banned        bool
 	Category      string
@@ -357,6 +357,7 @@ type Point struct {
 	Allow       uint64    `json:"allow"`
 	Challenge   uint64    `json:"challenge"`
 	Tarpit      uint64    `json:"tarpit"`
+	Labyrinth   uint64    `json:"labyrinth,omitempty"`
 	Block       uint64    `json:"block"`
 	ShadowBlock uint64    `json:"shadow_block"`
 	// What went through and what was kept from the upstream, the bytes of
@@ -416,6 +417,7 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			p.Allow += b.actions["allow"]
 			p.Challenge += b.actions["challenge"]
 			p.Tarpit += b.actions["tarpit"]
+			p.Labyrinth += b.actions["labyrinth"]
 			p.Block += b.actions["block"]
 			p.ShadowBlock += b.actions["shadow_block"]
 			p.ResponseBytes += b.response

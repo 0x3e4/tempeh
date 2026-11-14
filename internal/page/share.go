@@ -19,7 +19,7 @@ type Report struct {
 	Host      string    `json:"host"`
 	Request   string    `json:"request"` // method and path, without query values
 	Status    int       `json:"status"`
-	Action    string    `json:"action"` // allow, challenge, tarpit or block
+	Action    string    `json:"action"` // allow, challenge, tarpit, labyrinth or block
 	Note      string    `json:"note,omitempty"`
 	Client    []Fact    `json:"client"`
 	Rules     []Fact    `json:"rules,omitempty"`     // Label: what the rule did, Value: the rule
@@ -136,6 +136,8 @@ func shareTitle(action string) string {
 		return "Why this request was asked for a check"
 	case "tarpit":
 		return "Why this request was slowed down"
+	case "labyrinth":
+		return "Why this request got generated pages instead of the site"
 	}
 	return "What happened to this request"
 }
@@ -150,6 +152,8 @@ func groupTitle(action string) string {
 		return "Why these requests were asked for a check"
 	case "tarpit":
 		return "Why these requests were slowed down"
+	case "labyrinth":
+		return "Why these requests got generated pages instead of the site"
 	}
 	return "What happened to these requests"
 }
@@ -169,7 +173,7 @@ func groupStatus(r *Report) string {
 		s = "1 request"
 	}
 	var parts []string
-	for _, a := range []string{"block", "challenge", "tarpit", "allow"} {
+	for _, a := range []string{"block", "labyrinth", "challenge", "tarpit", "allow"} {
 		if n[a] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n[a], verbs[a]))
 		}
@@ -180,7 +184,7 @@ func groupStatus(r *Report) string {
 	return s
 }
 
-var verbs = map[string]string{"block": "refused", "challenge": "checked", "tarpit": "slowed down", "allow": "let through"}
+var verbs = map[string]string{"block": "refused", "labyrinth": "answered with generated pages", "challenge": "checked", "tarpit": "slowed down", "allow": "let through"}
 
 var shares = template.Must(template.New("").Funcs(template.FuncMap{
 	"paras": paragraphs,
