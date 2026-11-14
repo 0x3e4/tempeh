@@ -538,6 +538,13 @@ stats:
 #   audit   admin API changes (bans, rule modes, uploads, reloads) and kernel escalations
 #   app     startup, reloads, warnings, errors (from `level` up)
 # Outputs are read at startup; changing them needs a restart.
+# Client addresses in what tempeh keeps, ships and shows (events, stats, logs,
+# alerts, the counts shared through Redis): keep them, or pseudonymize them with
+# a key that changes every day and cannot be taken back. Bans and the kernel
+# blocklist keep the addresses they block. Read at startup. README "Privacy".
+privacy:
+  addresses: keep         # or pseudonymize
+
 logging:
   level: info                # stderr: debug | info | warn | error
   format: json               # stderr: json | text

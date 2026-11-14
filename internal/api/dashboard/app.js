@@ -2553,6 +2553,7 @@
       item("active bans", fmt(s.bans)),
       s.events_dropped ? item("events dropped", fmt(s.events_dropped)) : null,
       s.networks ? item("networks", clean(s.networks)) : null,
+      item("client addresses", s.privacy ? clean(s.privacy) : "kept as they are (privacy.addresses: keep)"),
       item("hosts served", s.hosts && s.hosts.length ? clean(s.hosts.join(", ")) : "any name (hosts is empty)"),
       ...(s.feeds || []).map((f) => item("list " + clean(f.name), fmt(f.entries) + " entries" + (f.updated ? ", " + relative(f.updated) : "") + (f.error ? ", " + clean(f.error) : ""))),
       s.bot_lists ? item("bot address lists", fmt(s.bot_lists.loaded) + " of " + fmt(s.bot_lists.sources) + " loaded" +

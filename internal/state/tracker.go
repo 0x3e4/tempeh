@@ -91,6 +91,11 @@ type Tracker struct {
 	// Fetch, if set, gets the other workers' counters of a client before
 	// Lookup reports them (cluster.redis).
 	Fetch func(key string)
+	// Name and Resolve, if set, are what a client is shared under through
+	// Redis and back (its pseudonym with privacy.addresses: pseudonymize);
+	// by default its address.
+	Name    func(netip.Addr) string
+	Resolve func(string) (netip.Addr, bool)
 }
 
 // Stats is a snapshot of a client's recent behaviour.
@@ -251,7 +256,7 @@ func (t *Tracker) Forgive(addr netip.Addr) {
 func (t *Tracker) Lookup(addr netip.Addr) (Stats, bool) {
 	k := Key(addr)
 	if t.Fetch != nil {
-		t.Fetch(k.String())
+		t.Fetch(t.name(k))
 	}
 	now := t.now()
 	s := t.shard(k)
@@ -356,6 +361,23 @@ func (t *Tracker) evict(s *shard) {
 	delete(s.dirty, victim)
 }
 
+// name is what client k is shared under.
+func (t *Tracker) name(k netip.Addr) string {
+	if t.Name != nil {
+		return t.Name(k)
+	}
+	return k.String()
+}
+
+// resolve is the client a shared name stands for.
+func (t *Tracker) resolve(name string) (netip.Addr, bool) {
+	if t.Resolve != nil {
+		return t.Resolve(name)
+	}
+	k, err := netip.ParseAddr(name)
+	return k, err == nil
+}
+
 // Export implements cluster.Table: this worker's counters of the clients
 // changed since the last call.
 func (t *Tracker) Export(now time.Time) []cluster.Entry {
@@ -374,12 +396,12 @@ func (t *Tracker) Export(now time.Time) []cluster.Entry {
 				// When it has decayed below what counts.
 				until = maxTime(until, now.Add(time.Duration(float64(t.halfLife)*math.Log2(p/0.5))))
 			}
-			e := cluster.Entry{Key: k.String(), Value: encodeClient(&c), Until: until, Reset: s.resets[k]}
+			e := cluster.Entry{Key: t.name(k), Value: encodeClient(&c), Until: until, Reset: s.resets[k]}
 			delete(s.resets, k)
 			out = append(out, e)
 		}
 		for k, at := range s.resets {
-			out = append(out, cluster.Entry{Key: k.String(), Reset: at, Until: now})
+			out = append(out, cluster.Entry{Key: t.name(k), Reset: at, Until: now})
 		}
 		clear(s.dirty)
 		clear(s.resets)
@@ -391,9 +413,9 @@ func (t *Tracker) Export(now time.Time) []cluster.Entry {
 // Import implements cluster.Table: the other workers' counters of a
 // client.
 func (t *Tracker) Import(key string, vals [][]byte, reset int64, now time.Time) {
-	k, err := netip.ParseAddr(key)
-	if err != nil {
-		return
+	k, ok := t.resolve(key)
+	if !ok {
+		return // a client this worker never saw, by a pseudonym
 	}
 	var o client
 	o.minute = now.Unix() / 60

@@ -144,3 +144,22 @@ func TestLabyrinthConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivacyConfig(t *testing.T) {
+	load := func(yaml string) (*Config, error) {
+		f := filepath.Join(t.TempDir(), "tempeh.yaml")
+		if err := os.WriteFile(f, []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return Load(f)
+	}
+	if c, err := load(""); err != nil || c.Privacy.Addresses != "keep" {
+		t.Fatalf("default %+v %v", c.Privacy, err)
+	}
+	if c, err := load("privacy: {addresses: pseudonymize}\n"); err != nil || c.Privacy.Addresses != "pseudonymize" {
+		t.Fatalf("pseudonymize %+v %v", c.Privacy, err)
+	}
+	if _, err := load("privacy: {addresses: truncate}\n"); err == nil {
+		t.Error("truncate accepted")
+	}
+}

@@ -92,7 +92,7 @@ func (s *Server) serveShare(w http.ResponseWriter, r *http.Request) {
 				p.State, p.Report, p.Host, p.Expires, p.Left = page.ShareReport, &e.Report, e.Host, e.Expires, e.Left()
 				status = http.StatusOK
 				s.log.Info("shared decision viewed", logship.StreamKey, logship.StreamAudit,
-					"share", hash[:16], "request_id", e.Event, "client", req.ClientIP, "viewed", e.Viewed, "views", e.Views)
+					"share", hash[:16], "request_id", e.Event, "client", s.shown(req.ClientIP), "viewed", e.Viewed, "views", e.Views)
 			}
 		} else if e, ok := s.Shares.Peek(hash); ok {
 			p.State, p.Host, p.Expires, p.Left = page.ShareOpen, e.Host, e.Expires, e.Left()

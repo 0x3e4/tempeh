@@ -55,6 +55,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Kernel blocking](#kernel-blocking)
 - [Alerts (Apprise)](#alerts-apprise)
 - [Log shipping (syslog, GELF, Loki)](#log-shipping-syslog-gelf-loki)
+- [Privacy](#privacy)
 - [Reporting and Grafana](#reporting-and-grafana)
 - [CLI](#cli)
 - [Configuration](#configuration)
@@ -132,7 +133,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -166,7 +167,7 @@ does their story add up?"** Its design follows from that:
 | **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
 | **Edge protection** | HTTP/3 as the first hop, with Retry under load and no replayable 0-RTT. Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
 | **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume, or through Redis when they run on different hosts, together with every client's counters and reputation. `scripts/rollout.sh` updates them one at a time. |
-| **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. |
+| **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. With `privacy.addresses: pseudonymize` a keyed hash takes the place of every client address in what tempeh records, ships and shows, under a key that changes every day and cannot be taken back. |
 | **Footprint** | A ~29 MB distroless image that runs as non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
 
 ---
@@ -1272,6 +1273,7 @@ load balancer no longer has to keep a client on one worker:
 | **Kernel blocklist** | a client one worker escalates is on every worker's list, so `tempeh enforce` on each host blocks it. `ctl unblock` on any worker removes it everywhere. |
 | **Bans, rule modes** | as with a shared volume, without the files. Hits add up. |
 | **Repeat offenders** | how many bans in a row each client had, in the `offenders` hash: a client one worker banned is banned longer by every worker next time |
+| **Privacy key** | with `privacy.addresses: pseudonymize`, the day's key of the pseudonyms, in the `privacy` hash, so every worker gives a client the same one |
 | **Uploaded Sigma rules** | written to every worker's `sigma.custom_dir` |
 | **SigmaHQ sync** | one worker downloads the rules, checks them and publishes the set. The others write it to their `sigma.sync.dir` and reload. |
 | **Tokens and keys** | the admin and read tokens, the challenge key (a clearance from one worker counts on all) and the key behind the distinct counts of clients and swarms. A worker that has none takes them from Redis and writes them to its token files, so `tempeh ctl` on every host works with the same token. One that started while Redis was down takes the cluster's keys once it answers; its tokens, after a restart. |
@@ -3446,6 +3448,65 @@ same for alerting.
 
 ---
 
+## Privacy
+
+tempeh judges clients by their address, so by default it keeps the address
+in what it records. With `privacy.addresses: pseudonymize` it keeps a
+pseudonym instead, `ip-k3j9x2m4qa7b`, in everything it keeps, ships and
+shows, and the address only in memory, for the request at hand:
+
+```yaml
+privacy:
+  addresses: pseudonymize   # keep (the default): the addresses as they are
+```
+
+| Where | With `pseudonymize` |
+|---|---|
+| The decisions: `events.jsonl`, the dashboard, `ctl events` and `ctl why`, the Redis stream, log shipping, shared links | the pseudonym, in the client and in `X-Forwarded-For`, `Forwarded`, `X-Real-IP` and the CDN headers; an IPv6 network as `net-…` |
+| The stats and past days (top clients) | the pseudonym |
+| The audit log, tempeh's own log, Apprise alerts | the pseudonym |
+| The counts shared through Redis (clients, networks, correlation groups, logins) | the pseudonym |
+| `offenders.json` ([repeat offenders](#repeat-offenders)) | a pseudonym that stays the same across days (it has to recognise a client for `forget`) |
+| Bans (`bans.json`) and the kernel blocklist | **the address.** Blocking needs it: nftables drops packets by address, and a CIDR ban matches by address. A repeat offender's ban ends after at most `max` (24 h), a kernel escalation after `kernel.escalate_ttl` (10 min); an operator's ban is that operator's decision. |
+| Rules made with *always allow* | the address in their condition, which is what they let through, as a ban holds it; their id and title, which the decisions record, a pseudonym |
+| What the rules see, countries and networks (ASN) | the address, in memory, for the request at hand; country and network are taken from it before it goes |
+
+**How the pseudonyms are made.** A pseudonym is a keyed hash (HMAC-SHA256)
+of the address. The key changes every day (UTC), and each day's key is a
+hash of the day before's, which is then thrown away. A client keeps its
+pseudonym for the day, on every worker (they share the key: through the
+data volume in `privacy-key.json`, or Redis), so a day's decisions still
+add up per client. From today's key yesterday's cannot be computed: once a
+day is over, its pseudonyms point to no address, not even for whoever has
+the key file. Without a data directory or Redis the key lives in memory,
+and every start makes a new one.
+
+**What it does not do.** Whoever has today's key, an operator with access
+to the host, can try every IPv4 address against today's pseudonyms: there
+are only four billion. The mode protects what was kept and shipped
+afterwards, in your SIEM and backups, not the running day from the
+operator. Requests carry the address to your upstream as before
+(`X-Forwarded-For`, `X-Real-IP`); your app's logs are your app's.
+
+**Working with pseudonyms.**
+- **Filters.** `ip=` on the dashboard, `/v1/events` and `ctl events` takes a
+  pseudonym, or an address, which tempeh turns into today's pseudonym. A
+  network can't be filtered: the events name no address.
+- **Acting on a client.** *Ban*, *forgive* and *always allow* in a trace,
+  and `POST /v1/bans` with `{"kind": "ip", "value": "ip-…"}`, take the
+  pseudonym the dashboard shows: each worker remembers, in memory only and
+  for today and yesterday, which address a pseudonym stands for. For an
+  older one, or after a restart, give the address.
+- **Rules** see the address as before. `client.net` is the network's
+  pseudonym, since it is also what the network's counts are shared under.
+  A rule test over recorded decisions, and `simulate`, replay pseudonyms:
+  a rule on `req.ip` matches no recorded decision.
+- **Settings** → **Status** and `ctl status` say *client addresses:
+  pseudonymized, key of 2026-11-14*. Switching the mode needs a restart;
+  decisions recorded before keep what they had.
+
+---
+
 ## Reporting and Grafana
 
 ### Built-in dashboard
@@ -4074,7 +4135,7 @@ needs a restart, and the reload says which of it changed (in the log, in
 restart: listeners, `upstream`, `upstream_fail_timeout` and `upstream_health`,
 `trusted_proxies` with `ja4_header` and
 `geoip.header`, `auth.enabled`, `admin.metrics_auth`,
-`stats.prometheus_top`, `events` (redaction), `kernel`, `fail_open`,
+`stats.prometheus_top`, `events` (redaction), `privacy`, `kernel`, `fail_open`,
 `state.block_penalty` and `state.offender_bans`, `verify_crawlers` and
 `bots`, `buffer_body`, `max_inflight_per_client`, `read_timeout`, `tarpit`,
 `labyrinth`, `robots`, logging,
@@ -4103,6 +4164,7 @@ the dashboard's sign-in, `cluster` and `share.enabled`.
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
 | **`notify`** | apprise-api URL or key, events, batching, attack threshold |
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
+| **`privacy`** | `addresses`: keep them, or pseudonymize them in what tempeh keeps, ships and shows (see [Privacy](#privacy)) |
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |
 | **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy or OpenID Connect, roles by group, and its actions |
 | **`fail_open`** | let requests through on internal errors (default `true`) |
@@ -4242,6 +4304,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/oidc` | OpenID Connect sign-in for the dashboard (code flow with PKCE, ID token checks) |
 | `internal/openapi` | OpenAPI documents: loading, checking requests, learning endpoints, drafts |
 | `internal/page` | the challenge, blocked and error pages, their themes and languages |
+| `internal/privacy` | pseudonyms of client addresses, with a key that moves on every day |
 | `internal/privacypass` | Privacy Pass tokens (RFC 9576 to 9578): challenges, verification, issuer keys |
 | `internal/robots` | each host's robots.txt, for the crawlers that claim to honour it |
 | `internal/share` | shared links to decisions |

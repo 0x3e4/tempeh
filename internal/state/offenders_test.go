@@ -2,7 +2,9 @@ package state
 
 import (
 	"net/netip"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,5 +81,25 @@ func TestOffendersFull(t *testing.T) {
 	}
 	if o.Count(fresh) != 1 || o.Len() != 1 {
 		t.Fatalf("after pruning: %d entries", o.Len())
+	}
+}
+
+// Under a key of its own (privacy.addresses: pseudonymize), the file holds
+// pseudonyms, not addresses, and still counts.
+func TestOffendersKeptUnder(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "offenders.json")
+	o, _ := NewOffenders(file, time.Hour)
+	o.KeepUnder(func(p netip.Prefix) string { return "st-" + map[string]string{"203.0.113.7/32": "aaaaaaaaaaaa"}[p.String()] })
+	p := OffenderKey(netip.MustParseAddr("203.0.113.7"))
+	if err := o.Record(p, 2, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := NewOffenders(file, time.Hour)
+	again.KeepUnder(o.keyOf)
+	if again.Count(p) != 2 {
+		t.Fatal("not counted under its pseudonym after a restart")
+	}
+	if b, _ := os.ReadFile(file); strings.Contains(string(b), "203.0.113.7") || !strings.Contains(string(b), "st-aaaaaaaaaaaa") {
+		t.Fatalf("the file: %s", b)
 	}
 }

@@ -103,7 +103,7 @@ func (t *tally) summary() EventSummary {
 
 // eventSummary takes the filters of listEvents.
 func (a *API) eventSummary(w http.ResponseWriter, r *http.Request) {
-	filter, err := eventFilter(r.URL.Query())
+	filter, err := a.eventFilter(r.URL.Query())
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

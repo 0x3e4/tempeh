@@ -74,7 +74,7 @@ func (a *API) removeBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p = p.Masked()
-	note(r, "prefix", p.String())
+	note(r, "prefix", a.shown(p.String()))
 	if !a.Edge.Blocklist.Remove(p) {
 		writeErr(w, http.StatusNotFound, "not on the escalation list (bans are removed with DELETE /v1/bans/{id})")
 		return

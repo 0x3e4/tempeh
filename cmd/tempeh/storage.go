@@ -73,6 +73,9 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 		if cfg.Share.Enabled {
 			out = append(out, settings("Shared links", []string{"shares"}, stateFile(cfg, "shares.json")))
 		}
+		if cfg.Privacy.Addresses == "pseudonymize" {
+			out = append(out, settings("The key of the pseudonyms (today's only)", []string{"privacy"}, stateFile(cfg, "privacy-key.json")))
+		}
 		counters := func(what, redisKey, note string) api.Storage {
 			s := api.Storage{What: what, Where: "memory", Note: note}
 			if redis {

@@ -26,6 +26,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/swarm"
@@ -269,6 +270,9 @@ type Status struct {
 	LogOutputs []logship.OutputStatus `json:"log_outputs,omitempty"`
 	// Storage is where this worker keeps each kind of state.
 	Storage []Storage `json:"storage,omitempty"`
+	// Privacy says how client addresses are kept: "" as they are, or
+	// pseudonymized with the day of the key in use.
+	Privacy string `json:"privacy,omitempty"`
 	// Upstreams are the addresses requests go to, the main upstream's and
 	// the routes', and whether this worker sends them requests.
 	Upstreams []edge.UpstreamTarget `json:"upstreams,omitempty"`
@@ -341,6 +345,9 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		st.Storage = a.Storage()
 	}
 	st.Upstreams = a.Edge.UpstreamTargets()
+	if p := a.Edge.Privacy; p != nil {
+		st.Privacy = "pseudonymized, key of " + p.Day()
+	}
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -436,12 +443,21 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if privacy.IsPseudonym(req.Value) {
+		// A client the dashboard shows by its pseudonym: banned by its address.
+		addr, err := a.addrOf(req.Value)
+		if err != nil || req.Kind != "ip" {
+			writeErr(w, http.StatusBadRequest, "a pseudonym is banned as kind ip, for a client this worker saw today or yesterday")
+			return
+		}
+		req.Value = addr.String()
+	}
 	if req.Kind == "swarm" && a.Edge.Swarms == nil {
 		writeErr(w, http.StatusBadRequest, "swarms are disabled (swarms.enabled in tempeh.yaml)")
 		return
 	}
 	ban, err := a.Edge.Bans.Add(req.Kind, req.Value, req.Reason, ttl)
-	note(r, "kind", req.Kind, "value", req.Value, "ttl", req.TTL, "reason", req.Reason)
+	note(r, "kind", req.Kind, "value", a.shown(req.Value), "ttl", req.TTL, "reason", req.Reason)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -452,7 +468,7 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 			exp = "for " + time.Until(ban.Expires).Round(time.Second).String()
 		}
 		a.Edge.Notifier.Notify(notify.Event{Kind: notify.Ban, Severity: notify.Info,
-			Title: "ban " + ban.Kind + " " + notify.Untrusted(ban.Value, 80),
+			Title: "ban " + ban.Kind + " " + notify.Untrusted(a.shown(ban.Value), 80),
 			Lines: []string{exp + ", reason: " + notify.Untrusted(ban.Reason, 120)}})
 	}
 	note(r, "ban_id", ban.ID)
@@ -511,7 +527,7 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 1000 {
 		limit = 50
 	}
-	filter, err := eventFilter(q)
+	filter, err := a.eventFilter(q)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -560,7 +576,10 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 	}
 	// ip: one address, or a network (203.0.113.0/24, 2001:db8:1::/64).
 	var ipNet netip.Prefix
-	if ip != "" {
+	pseudonym := "" // ip= as privacy.addresses: pseudonymize names a client
+	if privacy.IsPseudonym(ip) {
+		pseudonym = ip
+	} else if ip != "" {
 		p, err := netip.ParsePrefix(ip)
 		if err != nil {
 			a, aerr := netip.ParseAddr(ip)
@@ -590,7 +609,11 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 		case action != "" && string(e.Decision.Action) != action:
 			return false
 		}
-		if ip != "" {
+		if pseudonym != "" {
+			if e.Request.ClientIP != pseudonym {
+				return false
+			}
+		} else if ip != "" {
 			a, err := netip.ParseAddr(e.Request.ClientIP)
 			if err != nil || !ipNet.Contains(a.Unmap()) {
 				return false
@@ -718,9 +741,8 @@ func (a *API) eventTrace(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) client(w http.ResponseWriter, r *http.Request) {
-	addr, err := netip.ParseAddr(r.PathValue("ip"))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid ip")
+	addr, ok := a.clientAddr(w, r)
+	if !ok {
 		return
 	}
 	st, ok := a.Edge.Tracker.Lookup(addr)

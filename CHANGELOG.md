@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Pseudonyms in place of client addresses (`privacy.addresses:
+  pseudonymize`). The event log and its copies (the dashboard, the Redis
+  stream, log shipping, shared links), the stats, the audit and own log,
+  alerts, the counts shared through Redis and `offenders.json` name
+  clients by a keyed hash, `ip-…`. The key changes every day and each
+  day's is a hash of the day before's, which is thrown away, so a past
+  day's pseudonyms point to no address; within a day every worker gives a
+  client the same one. Filters take an address or a pseudonym, and an
+  operator bans, forgives or allows a client by its pseudonym, which each
+  worker resolves from memory for today and yesterday. Bans and the kernel
+  blocklist keep the addresses they block.
 - The labyrinth: `action: labyrinth` answers a crawler that takes what it
   was refused with pages of generated nonsense whose links lead to more of
   them, instead of a 403. The text comes from a word chain over tempeh's

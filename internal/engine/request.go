@@ -372,6 +372,10 @@ type LoginInfo struct {
 	// AccountAmbiguous says it is shaped to hide which one the app takes.
 	Accounts         []string `json:"accounts,omitempty"`
 	AccountAmbiguous bool     `json:"account_ambiguous,omitempty"`
+	// Client is what the client's counts are kept under, set with
+	// privacy.addresses: pseudonymize (its pseudonym), so the other workers
+	// count it from the event log under the same name.
+	Client string `json:"client,omitempty"`
 	Failed           bool     `json:"failed,omitempty"`
 	ClientAttempts   int      `json:"client_attempts,omitempty"`
 	ClientFailures   int      `json:"client_failures,omitempty"`

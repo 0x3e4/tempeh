@@ -377,6 +377,9 @@ func (c *ctl) status() error {
 			fmt.Fprintf(w, "%s\t%d\n", k, st.Rules[k])
 		}
 		w.Flush()
+		if st.Privacy != "" {
+			fmt.Println("client addresses: " + clean(st.Privacy))
+		}
 		if len(st.Upstreams) > 0 {
 			fmt.Println()
 			w = table()

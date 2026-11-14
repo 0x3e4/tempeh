@@ -41,6 +41,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/page"
+	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/privacypass"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -90,6 +91,9 @@ type Server struct {
 	// Blocklist receives clients escalated to the kernel (optional).
 	Blocklist *state.Blocklist
 	maze      *labyrinth.Maze // writes the labyrinth's pages
+	// Privacy turns client addresses into pseudonyms in what tempeh keeps,
+	// ships and shows (privacy.addresses: pseudonymize; nil keeps them).
+	Privacy *privacy.Pseudonyms
 	// Offenders remembers the clients banned for their reputation, so the
 	// next ban lasts longer (state.offender_bans; optional).
 	Offenders *state.Offenders
@@ -524,7 +528,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				Source: "limit", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: engine.PhaseResponse.String()})
 			penalty += float64(rs.Thresholds.Block)
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
-				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", req.ClientIP, "request_id", req.ID)
+				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", s.shown(req.ClientIP), "request_id", req.ID)
 		}
 	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && !rc.misdirected && rc.mcpRefused == nil {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not
@@ -567,6 +571,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ev.Request = req.Snapshot()
 	ev.Decision = *d
+	s.pseudonymize(&ev) // privacy.addresses: from here on the event names no address
 	ev.DurationMS = float64(time.Since(start).Microseconds()) / 1000
 	s.Events.Record(ev)
 
@@ -592,7 +597,11 @@ func (s *Server) noteLogin(r *http.Request, rc *reqCtx) {
 	for _, n := range names {
 		accounts = append(accounts, s.Logins.Account(n))
 	}
-	req.Login = s.Logins.AttemptAll(rc.login, ClientKey(req.ClientIP), accounts, req.Swarm.ID, time.Now())
+	key := s.loginKey(req.ClientIP)
+	req.Login = s.Logins.AttemptAll(rc.login, key, accounts, req.Swarm.ID, time.Now())
+	if s.Privacy != nil {
+		req.Login.Client = key // what the other workers count it under, from the event log
+	}
 	req.Login.AccountAmbiguous = ambiguous
 	// The endpoint names a field and it isn't there: a body too large to
 	// read, a type tempeh doesn't parse, or a client hiding the account.
@@ -614,7 +623,7 @@ func (s *Server) noteLoginResult(rc *reqCtx) {
 		return
 	}
 	req.Login.Failed = true
-	s.Logins.Failure(&req.Login, ClientKey(req.ClientIP), req.Swarm.ID, time.Now())
+	s.Logins.Failure(&req.Login, s.loginKey(req.ClientIP), req.Swarm.ID, time.Now())
 }
 
 // noteLoginAnswer reads the upstream's answer to a login: whether it
@@ -636,6 +645,10 @@ func noteLoginAnswer(resp *http.Response, rc *reqCtx) {
 	}
 	rc.loginAnswer, rc.loginFailed = true, rc.login.Failed(a)
 }
+
+// loginKey is what a client's login counts are kept under here: ClientKey,
+// or with privacy.addresses: pseudonymize its pseudonym.
+func (s *Server) loginKey(ip string) string { return s.Privacy.Of(ClientKey(ip)) }
 
 // ClientKey is what a client's login counts are kept under: its address, or
 // for IPv6 its /64.
@@ -870,7 +883,7 @@ func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, 
 		return
 	}
 	s.log.Info("client escalated to the kernel blocklist", logship.StreamKey, logship.StreamAudit,
-		"prefix", p.String(), "reputation", reputation, "ttl", ttl, "request_id", req.ID)
+		"prefix", s.shown(p.String()), "reputation", reputation, "ttl", ttl, "request_id", req.ID)
 	if s.Notifier.Enabled(notify.Escalation) {
 		// Only facts tempeh derived itself, plus a sanitized path: the
 		// User-Agent and query string are attacker-chosen free text (and
@@ -892,7 +905,7 @@ func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, 
 			lines = append(lines, "ja4: "+req.TLS.JA4)
 		}
 		s.Notifier.Notify(notify.Event{Kind: notify.Escalation, Severity: notify.Warning,
-			Title: "kernel block " + p.String(), Lines: lines})
+			Title: "kernel block " + s.shown(p.String()), Lines: lines})
 	}
 }
 
@@ -1237,7 +1250,7 @@ func (s *Server) noteUntrustedForwarding(r *http.Request, peer netip.Addr) {
 	if _, seen := s.warnedPeers.LoadOrStore(peer, struct{}{}); !seen {
 		s.warned.Add(1)
 		s.log.Warn("peer sends X-Forwarded-For but is not in trusted_proxies; if it is your proxy or load balancer, add it, otherwise all its clients share one address",
-			"peer", peer.String())
+			"peer", s.shown(peer.String()))
 	}
 }
 

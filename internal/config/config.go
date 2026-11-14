@@ -370,6 +370,13 @@ type Config struct {
 		MaxConcurrent int           `yaml:"max_concurrent"`
 		Then          string        `yaml:"then"` // forward (default) or block
 	} `yaml:"tarpit"`
+	// Privacy: with Addresses pseudonymize, what tempeh keeps, ships and
+	// shows names clients by a keyed hash of their address, with a key that
+	// changes every day and cannot be taken back (README "Privacy"). keep
+	// (the default) keeps addresses. Read at startup.
+	Privacy struct {
+		Addresses string `yaml:"addresses"`
+	} `yaml:"privacy"`
 	// Labyrinth is what action: labyrinth answers with: generated pages of
 	// nonsense that link to more of them (README "Labyrinth"). Delay holds
 	// each page in a place of the tarpit's, Links is the links per page,
@@ -677,6 +684,7 @@ func Default() *Config {
 	c.Share.MaxTTL = 7 * 24 * time.Hour
 	c.Tarpit.Delay = 10 * time.Second
 	c.Tarpit.MaxConcurrent = 256
+	c.Privacy.Addresses = "keep"
 	c.Labyrinth.Delay = 2 * time.Second
 	c.Labyrinth.Links = 6
 	c.State.MaxClients = 200_000
@@ -1045,6 +1053,9 @@ func Load(path string) (*Config, error) {
 	}
 	if m := c.Challenge.Checks; m != "enforce" && m != "shadow" && m != "off" {
 		return nil, fmt.Errorf("challenge.checks must be enforce, shadow or off, got %q", m)
+	}
+	if a := c.Privacy.Addresses; a != "keep" && a != "pseudonymize" {
+		return nil, fmt.Errorf("privacy.addresses must be keep or pseudonymize, got %q", a)
 	}
 	if l := c.Labyrinth; l.Delay < 0 || l.Delay > 30*time.Second || l.Links < 1 || l.Links > 20 {
 		return nil, errors.New("labyrinth: delay 0 to 30s, links 1 to 20")

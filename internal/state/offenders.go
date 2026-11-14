@@ -2,6 +2,7 @@ package state
 
 import (
 	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -29,6 +30,9 @@ type Offenders struct {
 	r      *Records[Offence]
 	forget time.Duration
 	now    func() time.Time
+	// keyOf is what a client is kept under: its address or /64, or with
+	// privacy.addresses: pseudonymize a pseudonym of it (KeepUnder).
+	keyOf func(netip.Prefix) string
 }
 
 // NewOffenders loads the offenders from file if it exists ("" keeps them
@@ -36,14 +40,25 @@ type Offenders struct {
 // over.
 func NewOffenders(file string, forget time.Duration) (*Offenders, error) {
 	r, err := newRecords(file, maxOffenders, func(key string, o Offence) bool {
+		if o.Count <= 0 {
+			return false
+		}
+		if strings.HasPrefix(key, "st-") && len(key) == 15 {
+			return true // a pseudonym (privacy.addresses: pseudonymize)
+		}
 		p, err := netip.ParsePrefix(key)
-		return err == nil && p == p.Masked() && o.Count > 0
+		return err == nil && p == p.Masked()
 	}, nil)
 	if err != nil {
 		return nil, err
 	}
-	return &Offenders{r: r, forget: forget, now: time.Now}, nil
+	return &Offenders{r: r, forget: forget, now: time.Now, keyOf: netip.Prefix.String}, nil
 }
+
+// KeepUnder keeps the clients under keyOf(their address or /64) from now
+// on: a pseudonym that stays the same across days, with privacy.addresses:
+// pseudonymize. Call it before the first use.
+func (o *Offenders) KeepUnder(keyOf func(netip.Prefix) string) { o.keyOf = keyOf }
 
 // OffenderKey is the key a client is remembered by: its address, or for
 // IPv6 its /64, the same that is banned.
@@ -54,7 +69,7 @@ func (o *Offenders) Count(p netip.Prefix) int {
 	if o == nil {
 		return 0
 	}
-	e, ok := o.r.Snapshot()[p.String()]
+	e, ok := o.r.Snapshot()[o.keyOf(p)]
 	if !ok || o.now().Sub(e.Until) > o.forget {
 		return 0
 	}
@@ -65,7 +80,7 @@ func (o *Offenders) Count(p netip.Prefix) int {
 // until. When the table is full, the clients whose time to be forgotten
 // has come make room.
 func (o *Offenders) Record(p netip.Prefix, count int, until time.Time) error {
-	entry := map[string]Offence{p.String(): {Count: count, Until: until.UTC()}}
+	entry := map[string]Offence{o.keyOf(p): {Count: count, Until: until.UTC()}}
 	err := o.r.Put(entry, false)
 	if err == nil || len(o.r.Snapshot()) < maxOffenders {
 		return err
@@ -97,7 +112,7 @@ func (o *Offenders) Forget(p netip.Prefix) (bool, error) {
 	if o == nil {
 		return false, nil
 	}
-	return o.r.Delete(p.String())
+	return o.r.Delete(o.keyOf(p))
 }
 
 // Len is how many clients are remembered.

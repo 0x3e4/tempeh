@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -36,6 +37,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
+	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/redis"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -142,6 +144,26 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	// privacy.addresses: pseudonymize: the key lives next to the bans, or in
+	// Redis with several hosts, or in memory only.
+	var pseudonyms *privacy.Pseudonyms
+	if cfg.Privacy.Addresses == "pseudonymize" {
+		var store privacy.Store
+		switch {
+		case cl != nil:
+			store = privacy.InSet(cl.Set("privacy"))
+		case stateFile(cfg, "privacy-key.json") != "":
+			store = privacy.File(stateFile(cfg, "privacy-key.json"))
+		}
+		if pseudonyms, err = privacy.New(store); pseudonyms == nil {
+			return err
+		} else if err != nil {
+			log.Warn("privacy: the shared key is not there yet; pseudonyms of this worker's own until it is", "err", err)
+		}
+		offenders.KeepUnder(func(p netip.Prefix) string { return pseudonyms.Stable(p.String()) })
+		sigma.ClientGroup = pseudonyms.Of
+		log.Info("client addresses are pseudonymized", "key_of", pseudonyms.Day())
+	}
 	var shares *state.Shares
 	if cfg.Share.Enabled {
 		if shares, err = state.NewShares(stateFile(cfg, "shares.json")); err != nil {
@@ -234,7 +256,11 @@ func cmdRun(args []string) error {
 		}
 		// Restored ones and the other workers': this worker's own were
 		// counted as they happened.
-		srv.Logins.Seen(ev.Request.Login, edge.ClientKey(ev.Request.ClientIP), ev.Request.Swarm.ID, ev.Request.Time)
+		key := ev.Request.Login.Client // a pseudonym, with privacy.addresses: pseudonymize
+		if key == "" {
+			key = edge.ClientKey(ev.Request.ClientIP)
+		}
+		srv.Logins.Seen(ev.Request.Login, key, ev.Request.Swarm.ID, ev.Request.Time)
 	}
 	if len(cfg.Login.Endpoints) > 0 {
 		keyFile := ""
@@ -268,6 +294,7 @@ func cmdRun(args []string) error {
 	srv.Hosts = hosts
 	srv.Routes = routes
 	srv.Offenders = offenders
+	srv.Privacy = pseudonyms
 	srv.Bots = botRules
 	srv.Shares = shares
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
@@ -546,6 +573,11 @@ func cmdRun(args []string) error {
 			if err := offenders.Refresh(); err != nil {
 				log.Warn("repeat offenders not reloaded", "err", err)
 			}
+			if pseudonyms != nil {
+				if err := pseudonyms.Sync(); err != nil {
+					log.Warn("privacy key not synced", "err", err)
+				}
+			}
 			if shares != nil {
 				if err := shares.Refresh(); err != nil {
 					log.Warn("shared links not reloaded", "err", err)
@@ -785,6 +817,9 @@ func restartOnly(old, fresh *config.Config) []string {
 	}
 	if !reflect.DeepEqual(old.Events, fresh.Events) {
 		out = append(out, "events (redaction, path)")
+	}
+	if old.Privacy != fresh.Privacy {
+		out = append(out, "privacy")
 	}
 	if !reflect.DeepEqual(old.Kernel, fresh.Kernel) || old.FailOpen != fresh.FailOpen || old.State.BlockPenalty != fresh.State.BlockPenalty || old.State.OffenderBans != fresh.State.OffenderBans {
 		out = append(out, "kernel, fail_open, state.block_penalty and state.offender_bans")

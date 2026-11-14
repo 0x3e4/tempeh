@@ -13,6 +13,9 @@ import (
 func (s *Server) ShareVia(c *cluster.Cluster) {
 	s.cluster = c
 	s.Tracker.Share()
+	if s.Privacy != nil { // the counts shared through Redis name no address
+		s.Tracker.Name, s.Tracker.Resolve = s.clientName, s.clientOf
+	}
 	c.Share("clients", s.Tracker, false)
 	s.Tracker.Fetch = func(key string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

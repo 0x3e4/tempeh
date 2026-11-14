@@ -45,7 +45,7 @@ func (s *Server) netOf(client netip.Addr) string {
 	if err != nil {
 		return ""
 	}
-	return p.String()
+	return s.shown(p.String()) // its pseudonym with privacy.addresses: pseudonymize
 }
 
 // observeNet counts the request towards the client's IPv6 network, on all

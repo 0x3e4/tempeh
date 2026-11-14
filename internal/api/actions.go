@@ -775,26 +775,17 @@ func (a *API) apiDraft(w http.ResponseWriter, r *http.Request) {
 
 // clientAddr reads the address in a path. Rules and the tracker get it only
 // in this canonical form, however the caller wrote it.
-func clientAddr(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
-	addr, err := netip.ParseAddr(r.PathValue("ip"))
-	if err != nil || addr.Zone() != "" {
-		writeErr(w, http.StatusBadRequest, "invalid ip")
-		return netip.Addr{}, false
-	}
-	return addr.Unmap(), true
-}
-
 // forgiveClient clears what a client earned: its reputation, and with it
 // the place on the kernel blocklist, or its next request would put it back,
 // and the bans tempeh made for it with their count (state.offender_bans).
 // Bans an operator made stay: they were somebody's decision, and have
 // their own way out.
 func (a *API) forgiveClient(w http.ResponseWriter, r *http.Request) {
-	addr, ok := clientAddr(w, r)
+	addr, ok := a.clientAddr(w, r)
 	if !ok {
 		return
 	}
-	note(r, "client", addr.String())
+	note(r, "client", a.shown(addr.String()))
 	if a.Edge.Blocklist != nil {
 		a.Edge.Blocklist.Remove(state.KernelPrefix(addr))
 	}
@@ -811,13 +802,19 @@ func (a *API) allowClient(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	addr, ok := clientAddr(w, r)
+	addr, ok := a.clientAddr(w, r)
 	if !ok {
 		return
 	}
-	id := "allow-client-" + strings.NewReplacer(".", "-", ":", "-").Replace(addr.String())
+	name := addr.String()
+	if p := a.Edge.Privacy; p != nil {
+		// The rule holds the address it lets through, as a ban does; what
+		// the decisions record of it (its id and title), a pseudonym.
+		name = p.Stable(addr.String())
+	}
+	id := "allow-client-" + strings.NewReplacer(".", "-", ":", "-").Replace(name)
 	src := fmt.Sprintf("id: %s\ntitle: Never touch %s\nwhen: cidr(%q).containsIP(req.ip)\naction: allow\n",
-		id, addr, netip.PrefixFrom(addr, addr.BitLen()).String())
+		id, name, netip.PrefixFrom(addr, addr.BitLen()).String())
 	a.storePolicy(w, r, dir, src, string(engine.ModeEnforce))
 }
 

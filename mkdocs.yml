@@ -100,6 +100,7 @@ nav:
       - reporting-and-grafana.md
       - alerts-apprise.md
       - log-shipping-syslog-gelf-loki.md
+      - privacy.md
       - cli.md
   - Project:
       - project-layout.md

@@ -254,6 +254,11 @@ func baseResult(b engine.Rule, req *engine.Request, phase engine.Phase) engine.T
 	}).(engine.Tri)
 }
 
+// ClientGroup, if set, is what a correlation counts a client under: its
+// pseudonym with privacy.addresses: pseudonymize, so the counts shared
+// through Redis name no address.
+var ClientGroup func(addr string) string
+
 func firstValue(f groupField, req *engine.Request) string {
 	vals, known := f.get(req)
 	if !known || len(vals.Raw) == 0 {
@@ -263,8 +268,12 @@ func firstValue(f groupField, req *engine.Request) string {
 	if f.ip {
 		if a, err := netip.ParseAddr(v); err == nil && a.Is6() && !a.Is4In6() {
 			p, _ := a.Prefix(64)
-			return p.String()
+			v = p.String()
 		}
+		if ClientGroup != nil {
+			return ClientGroup(v)
+		}
+		return v
 	}
 	if len(v) > 512 {
 		v = v[:512]

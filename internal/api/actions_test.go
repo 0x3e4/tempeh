@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -315,6 +316,20 @@ func TestDashboardClientActions(t *testing.T) {
 	// It goes like any added rule.
 	if code, _ := c.do("DELETE", "/api/policies/allow-client-203-0-113-9", "", nil); code != 204 {
 		t.Errorf("delete: %d", code)
+	}
+
+	// With pseudonyms, the rule's id and title (what decisions record) name
+	// a pseudonym; its condition holds the address it lets through.
+	e.a.Edge.Privacy, _ = privacy.New(nil)
+	if code, body := c.do("POST", "/api/clients/203.0.113.10/allow", "", nil); code != 201 {
+		t.Fatalf("allow with pseudonyms: %d %s", code, body)
+	}
+	id := "allow-client-" + e.a.Edge.Privacy.Stable("203.0.113.10")
+	if st, ok := e.a.findRule(id); !ok || strings.Contains(st.Title, "203.0.113.10") {
+		t.Fatalf("the rule with pseudonyms: %v %+v", ok, st)
+	}
+	if _, ok := e.a.findRule("allow-client-203-0-113-10"); ok {
+		t.Fatal("the rule's id names the address")
 	}
 }
 

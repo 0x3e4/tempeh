@@ -194,7 +194,7 @@ func (a *API) createShares(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "filter: pick the decisions by "+strings.Join(shareFilters, ", "))
 		return
 	}
-	filter, err := eventFilter(q)
+	filter, err := a.eventFilter(q)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
