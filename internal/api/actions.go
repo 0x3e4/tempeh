@@ -785,8 +785,10 @@ func clientAddr(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
 }
 
 // forgiveClient clears what a client earned: its reputation, and with it
-// the place on the kernel blocklist, or its next request would put it back.
-// Bans stay: they were somebody's decision, and have their own way out.
+// the place on the kernel blocklist, or its next request would put it back,
+// and the bans tempeh made for it with their count (state.offender_bans).
+// Bans an operator made stay: they were somebody's decision, and have
+// their own way out.
 func (a *API) forgiveClient(w http.ResponseWriter, r *http.Request) {
 	addr, ok := clientAddr(w, r)
 	if !ok {
@@ -796,7 +798,7 @@ func (a *API) forgiveClient(w http.ResponseWriter, r *http.Request) {
 	if a.Edge.Blocklist != nil {
 		a.Edge.Blocklist.Remove(state.KernelPrefix(addr))
 	}
-	a.Edge.Tracker.Forgive(addr)
+	a.startOver(addr)
 	w.WriteHeader(http.StatusNoContent)
 }
 

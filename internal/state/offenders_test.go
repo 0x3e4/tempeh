@@ -1,0 +1,83 @@
+package state
+
+import (
+	"net/netip"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// A client is remembered by its address or /64, counts its bans in a row,
+// and starts over once it kept clear of trouble for the forget time after
+// its last ban; the count survives a restart.
+func TestOffenders(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "offenders.json")
+	o, err := NewOffenders(file, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	o.now = func() time.Time { return now }
+	v6 := OffenderKey(netip.MustParseAddr("2001:db8:1:2:3:4:5:6"))
+	v4 := OffenderKey(netip.MustParseAddr("203.0.113.7"))
+	if v6.String() != "2001:db8:1:2::/64" || v4.String() != "203.0.113.7/32" {
+		t.Fatalf("keys %s %s", v6, v4)
+	}
+	if o.Count(v6) != 0 {
+		t.Fatal("a stranger counts")
+	}
+	if err := o.Record(v6, 1, now.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Record(v6, 2, now.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n := o.Count(OffenderKey(netip.MustParseAddr("2001:db8:1:2::99"))); n != 2 {
+		t.Fatalf("the same /64: %d", n)
+	}
+
+	// After a restart, still there.
+	again, err := NewOffenders(file, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.now = o.now
+	if again.Count(v6) != 2 {
+		t.Fatal("forgotten in a restart")
+	}
+
+	// A day clear of trouble after the last ban ended: it starts over.
+	now = now.Add(20*time.Minute + 24*time.Hour + time.Second)
+	if o.Count(v6) != 0 {
+		t.Fatal("still counted after the forget time")
+	}
+
+	// Forget lets it start over at once.
+	now = time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	if ok, err := o.Forget(v6); !ok || err != nil || o.Count(v6) != 0 {
+		t.Fatalf("forget: %v %v", ok, err)
+	}
+}
+
+// When the table is full, those whose time to be forgotten has come make
+// room.
+func TestOffendersFull(t *testing.T) {
+	o, _ := NewOffenders("", time.Hour)
+	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	o.now = func() time.Time { return now }
+	old := map[string]Offence{}
+	for i := range maxOffenders {
+		p := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), 32)
+		old[p.String()] = Offence{Count: 1, Until: now.Add(-2 * time.Hour)}
+	}
+	if err := o.r.Put(old, false); err != nil {
+		t.Fatal(err)
+	}
+	fresh := OffenderKey(netip.MustParseAddr("198.51.100.1"))
+	if err := o.Record(fresh, 1, now.Add(time.Minute)); err != nil {
+		t.Fatalf("a full table made no room: %v", err)
+	}
+	if o.Count(fresh) != 1 || o.Len() != 1 {
+		t.Fatalf("after pruning: %d entries", o.Len())
+	}
+}

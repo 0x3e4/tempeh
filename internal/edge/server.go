@@ -86,6 +86,9 @@ type Server struct {
 	Stats   *stats.Aggregator // optional
 	// Blocklist receives clients escalated to the kernel (optional).
 	Blocklist *state.Blocklist
+	// Offenders remembers the clients banned for their reputation, so the
+	// next ban lasts longer (state.offender_bans; optional).
+	Offenders *state.Offenders
 	// Notifier sends alerts (optional; nil disables).
 	Notifier *notify.Notifier
 	// Geo looks up client.country when no trusted header set it (optional).
@@ -538,6 +541,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	wait := retryAfter(req.Status, rec.Header().Get("Retry-After"), time.Now())
 	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty, extra, wait)
 	s.escalate(client, rc.trustedPeer, reputation, req, d)
+	s.banOffender(client, reputation, req, d)
 
 	if rc.body != nil {
 		rc.body.Release()

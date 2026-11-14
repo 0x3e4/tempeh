@@ -138,6 +138,10 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	offenders, err := state.NewOffenders(stateFile(cfg, "offenders.json"), cfg.State.OffenderBans.Forget)
+	if err != nil {
+		return err
+	}
 	var shares *state.Shares
 	if cfg.Share.Enabled {
 		if shares, err = state.NewShares(stateFile(cfg, "shares.json")); err != nil {
@@ -156,6 +160,7 @@ func cmdRun(args []string) error {
 		routes.Pend()
 		botRules.Pend()
 		tokens.Pend()
+		offenders.Pend()
 		if shares != nil {
 			shares.Pend()
 		}
@@ -167,6 +172,7 @@ func cmdRun(args []string) error {
 			func() error { return routes.Share(cl.Set("routes")) },
 			func() error { return botRules.Share(cl.Set("bot_rules")) },
 			func() error { return tokens.Share(cl.Set("api_tokens")) },
+			func() error { return offenders.Share(cl.Set("offenders")) },
 		}
 		if shares != nil {
 			pending = append(pending, func() error { return shares.Share(cl.Set("shares")) })
@@ -261,6 +267,7 @@ func cmdRun(args []string) error {
 	srv.Bypass = bypass
 	srv.Hosts = hosts
 	srv.Routes = routes
+	srv.Offenders = offenders
 	srv.Bots = botRules
 	srv.Shares = shares
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
@@ -536,6 +543,9 @@ func cmdRun(args []string) error {
 			if err := tokens.Refresh(); err != nil {
 				log.Warn("api tokens not reloaded", "err", err)
 			}
+			if err := offenders.Refresh(); err != nil {
+				log.Warn("repeat offenders not reloaded", "err", err)
+			}
 			if shares != nil {
 				if err := shares.Refresh(); err != nil {
 					log.Warn("shared links not reloaded", "err", err)
@@ -776,8 +786,8 @@ func restartOnly(old, fresh *config.Config) []string {
 	if !reflect.DeepEqual(old.Events, fresh.Events) {
 		out = append(out, "events (redaction, path)")
 	}
-	if !reflect.DeepEqual(old.Kernel, fresh.Kernel) || old.FailOpen != fresh.FailOpen || old.State.BlockPenalty != fresh.State.BlockPenalty {
-		out = append(out, "kernel, fail_open and state.block_penalty")
+	if !reflect.DeepEqual(old.Kernel, fresh.Kernel) || old.FailOpen != fresh.FailOpen || old.State.BlockPenalty != fresh.State.BlockPenalty || old.State.OffenderBans != fresh.State.OffenderBans {
+		out = append(out, "kernel, fail_open, state.block_penalty and state.offender_bans")
 	}
 	if old.VerifyCrawlers != fresh.VerifyCrawlers || !reflect.DeepEqual(old.Bots, fresh.Bots) {
 		out = append(out, "verify_crawlers and bots")

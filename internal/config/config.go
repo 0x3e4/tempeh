@@ -379,6 +379,16 @@ type Config struct {
 		// BlockPenalty is added to a client's reputation each time one of
 		// its requests is blocked, so persistent attackers escalate.
 		BlockPenalty float64 `yaml:"block_penalty"`
+		// OffenderBans ban a client whose reputation reaches Penalty, for First,
+		// twice as long each time it comes back to it, up to Max; a client
+		// clear of trouble for Forget after its last ban starts over (README
+		// "Repeat offenders"). Penalty 0 turns them off. Read at startup.
+		OffenderBans struct {
+			Penalty float64       `yaml:"penalty"`
+			First   time.Duration `yaml:"first"`
+			Max     time.Duration `yaml:"max"`
+			Forget  time.Duration `yaml:"forget"`
+		} `yaml:"offender_bans"`
 	} `yaml:"state"`
 	Events events.Options `yaml:"events"`
 
@@ -660,6 +670,10 @@ func Default() *Config {
 	c.State.MaxClients = 200_000
 	c.State.PenaltyHalfLife = 10 * time.Minute
 	c.State.BlockPenalty = 25
+	c.State.OffenderBans.Penalty = 300
+	c.State.OffenderBans.First = 10 * time.Minute
+	c.State.OffenderBans.Max = 24 * time.Hour
+	c.State.OffenderBans.Forget = 7 * 24 * time.Hour
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
 		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token", "mcp-session-id"},
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
@@ -1019,6 +1033,9 @@ func Load(path string) (*Config, error) {
 	}
 	if m := c.Challenge.Checks; m != "enforce" && m != "shadow" && m != "off" {
 		return nil, fmt.Errorf("challenge.checks must be enforce, shadow or off, got %q", m)
+	}
+	if ob := c.State.OffenderBans; ob.Penalty < 0 || ob.Penalty > 0 && (ob.First < time.Minute || ob.Max < ob.First || ob.Max > 30*24*time.Hour || ob.Forget < time.Hour) {
+		return nil, errors.New("state.offender_bans: penalty at least 0; first at least 1m, max from first to 720h (30 days), forget at least 1h")
 	}
 	pt := &c.Challenge.PrivateTokens
 	if pt.MaxAge == 0 {

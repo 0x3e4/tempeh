@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Bans for repeat offenders (`state.offender_bans`, on by default). A
+  client whose reputation reaches the penalty (300) is banned, its address
+  or IPv6 /64, for 10 minutes, twice as long each time it comes back to
+  it, up to 24 hours; clear of trouble for a week after its last ban, it
+  starts over. The ban is an ordinary one: it holds behind a CDN too,
+  reaches the kernel through `kernel.include_bans`, and lifting it or
+  forgiving the client lets it start over. Private ranges, trusted
+  proxies and verified crawlers are never banned. The count is kept in
+  `offenders.json`, or in Redis.
 - Browser checks in the proof of work (`challenge.checks`, `enforce` by
   default). The challenge page measures what a browser under automation
   gives away and sends it with the answer: `navigator.webdriver`, a

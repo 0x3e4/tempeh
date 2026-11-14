@@ -97,3 +97,32 @@ routes:
 		}
 	}
 }
+
+// state.offender_bans: on by default, checked when on, any values when off.
+func TestOffenderBans(t *testing.T) {
+	load := func(yaml string) (*Config, error) {
+		f := filepath.Join(t.TempDir(), "tempeh.yaml")
+		if err := os.WriteFile(f, []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return Load(f)
+	}
+	c, err := load("")
+	if ob := c.State.OffenderBans; err != nil || ob.Penalty != 300 || ob.First.String() != "10m0s" || ob.Max.String() != "24h0m0s" || ob.Forget.String() != "168h0m0s" {
+		t.Fatalf("defaults %+v %v", c.State.OffenderBans, err)
+	}
+	if _, err := load("state: {offender_bans: {penalty: 0, first: 1s}}\n"); err != nil {
+		t.Fatalf("off: %v", err)
+	}
+	for _, bad := range []string{
+		"state: {offender_bans: {penalty: -1}}\n",
+		"state: {offender_bans: {first: 30s}}\n",
+		"state: {offender_bans: {first: 2h, max: 1h}}\n",
+		"state: {offender_bans: {max: 721h}}\n",
+		"state: {offender_bans: {forget: 30m}}\n",
+	} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

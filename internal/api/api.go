@@ -460,16 +460,46 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) removeBan(w http.ResponseWriter, r *http.Request) {
-	note(r, "ban_id", r.PathValue("id"))
-	ok, err := a.Edge.Bans.Remove(r.PathValue("id"))
+	id := r.PathValue("id")
+	note(r, "ban_id", id)
+	var lifted *state.Ban
+	for _, b := range a.Edge.Bans.List() {
+		if b.ID == id && strings.HasPrefix(b.Reason, state.OffenderReason) {
+			lifted = &b
+		}
+	}
+	ok, err := a.Edge.Bans.Remove(id)
 	switch {
 	case err != nil:
 		failed(w, err)
 	case !ok:
 		writeErr(w, http.StatusNotFound, "no such ban")
 	default:
+		if lifted != nil {
+			// A ban tempeh made for the client's reputation: lifted, the client
+			// starts over, or its next request would ban it again, for longer.
+			if p, err := netip.ParsePrefix(lifted.Value); err == nil {
+				a.startOver(p.Addr())
+			} else if addr, err := netip.ParseAddr(lifted.Value); err == nil {
+				a.startOver(addr)
+			}
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// startOver lets a client start over: the bans tempeh made for its
+// reputation are lifted, its count of them and its reputation cleared.
+// Bans an operator made stay: they have their own way out.
+func (a *API) startOver(addr netip.Addr) {
+	p := state.OffenderKey(addr)
+	for _, b := range a.Edge.Bans.List() {
+		if strings.HasPrefix(b.Reason, state.OffenderReason) && (b.Value == p.String() || b.Value == p.Addr().String()) {
+			_, _ = a.Edge.Bans.Remove(b.ID)
+		}
+	}
+	_, _ = a.Edge.Offenders.Forget(p)
+	a.Edge.Tracker.Forgive(addr)
 }
 
 // listEvents supports the filters of eventFilter and ?limit=, and pages with

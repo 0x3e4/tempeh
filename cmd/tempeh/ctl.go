@@ -94,7 +94,7 @@ Commands:
                                   ban a client identity, or a swarm on one
                                   host or on all of them
   unban <ban-id>                  remove a ban
-  forgive <ip>                    clear a client's reputation and kernel block
+  forgive <ip>                    clear a client's reputation, kernel block and repeat-offender bans
   allow <ip>                      let an address past every rule, for good
   events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP|CIDR] [-rule ID] [-q text]
          [-category C] [-status 4xx] [-mcp CALL] [-bot NAME [-verified yes|no|unverifiable]]

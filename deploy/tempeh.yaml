@@ -428,6 +428,15 @@ state:
   block_penalty: 25       # reputation added per blocked request
   bans_file: /data/bans.json
   rule_modes_file: /data/rule-modes.json   # `tempeh ctl rule <id> -mode ...`
+  # A client whose reputation reaches penalty is banned for first, twice as long
+  # each time it comes back to it, up to max; clear of trouble for forget after
+  # its last ban, it starts over. Shared addresses (CGNAT) are banned for all
+  # behind them: keep max short there. penalty 0: off. README "Repeat offenders".
+  offender_bans:
+    penalty: 300
+    first: 10m
+    max: 24h
+    forget: 168h
 
 events:
   path: /data/events.jsonl   # "-" for stdout, "" to disable

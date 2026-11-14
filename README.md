@@ -132,7 +132,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, several workers with rolling updates, on one host or several through Redis, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, several workers with rolling updates, on one host or several through Redis, bans for repeat offenders that double, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -1271,6 +1271,7 @@ load balancer no longer has to keep a client on one worker:
 | **Verified operators and MCP sessions** | the per-minute rates in `client.operator_rate_1m` and `mcp.rate_1m` |
 | **Kernel blocklist** | a client one worker escalates is on every worker's list, so `tempeh enforce` on each host blocks it. `ctl unblock` on any worker removes it everywhere. |
 | **Bans, rule modes** | as with a shared volume, without the files. Hits add up. |
+| **Repeat offenders** | how many bans in a row each client had, in the `offenders` hash: a client one worker banned is banned longer by every worker next time |
 | **Uploaded Sigma rules** | written to every worker's `sigma.custom_dir` |
 | **SigmaHQ sync** | one worker downloads the rules, checks them and publishes the set. The others write it to their `sigma.sync.dir` and reload. |
 | **Tokens and keys** | the admin and read tokens, the challenge key (a clearance from one worker counts on all) and the key behind the distinct counts of clients and swarms. A worker that has none takes them from Redis and writes them to its token files, so `tempeh ctl` on every host works with the same token. One that started while Redis was down takes the cluster's keys once it answers; its tokens, after a restart. |
@@ -1392,6 +1393,48 @@ flowchart LR
 Shadow-mode rules are evaluated and recorded (`shadow_action`) but never
 change what happens. To see what they would have done, run
 `tempeh ctl events -action shadow`.
+
+### Repeat offenders
+
+A client whose reputation reaches `state.offender_bans.penalty` is banned,
+for longer every time it comes back to it:
+
+```yaml
+state:
+  offender_bans:
+    penalty: 300      # the reputation that bans; 0: off
+    first: 10m        # the first ban
+    max: 24h          # twice as long each time, up to this (at most 30 days)
+    forget: 168h      # clear of trouble this long after its last ban: it starts over
+```
+
+- **Twice as long each time.** The first ban lasts `first`, the next
+  twice that, then four times, up to `max`: 10 min, 20 min, 40 min, …
+  24 h. A ban earns no penalty, and the reputation fades while it lasts,
+  so the next ban comes only when the client misbehaves again after this
+  one. A client that keeps clear of trouble for `forget` after its last
+  ban ends starts over at `first`.
+- **An ordinary ban.** It is the address (an IPv6 client's /64), with the
+  reason `repeat offender: ban 3 in a row, reputation 312 >= 300`, under
+  *Bans* and in `tempeh ctl bans`, refused before any rule runs and
+  expiring on its own. It holds in tempeh, so behind a CDN too, and
+  reaches the kernel through `kernel.include_bans` for clients that
+  connect directly. The trace of the request that earned it says so
+  (`state.offender_ban`), the audit log has it, and an Apprise
+  `escalation` alert goes out.
+- **Lifting it** on the dashboard or with `ctl unban`, or forgiving the
+  client (`ctl forgive`), lets it start over: its count and its
+  reputation are cleared, or its next request would ban it again, for
+  longer. Forgiving leaves bans an operator made.
+- **Never banned:** private ranges (`kernel.never_escalate`, where load
+  balancers live), `trusted_proxies` and verified crawlers, as for the
+  kernel.
+- **Shared addresses.** Behind a carrier's NAT (CGNAT) or an office
+  gateway many people share one address, and a ban holds for all of
+  them. That is why `max` is a day, not a week; raise it where
+  addresses are people's own.
+- **Kept** in `offenders.json` next to `state.bans_file`, or in Redis with
+  several workers; read at startup.
 
 ---
 
@@ -3685,7 +3728,8 @@ bypass for all.
 
 **A client that was misjudged.** In a decision's trace, or with `tempeh ctl`:
 
-- *forgive* (`ctl forgive <ip>`) clears its reputation and its kernel block, for
+- *forgive* (`ctl forgive <ip>`) clears its reputation, its kernel block and
+  the bans tempeh made for it ([repeat offenders](#repeat-offenders)), for
   someone who earned a penalty honestly and shouldn't carry it.
 - *always allow* (`ctl allow <ip>`) adds a rule that lets the address past every
   rule, for good. *Rules* lists it, and deleting it there ends it. It is for
@@ -3993,7 +4037,7 @@ the dashboard's sign-in, `cluster` and `share.enabled`.
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
 | **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
-| **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files |
+| **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files, and bans for [repeat offenders](#repeat-offenders) |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
 | **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, counting IPv6 clients per network (the /48), and the visitor cookie that shows who comes back |
