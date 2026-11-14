@@ -75,7 +75,7 @@ func TestAuthRequests(t *testing.T) {
 
 	// The answer comes to tempeh directly, through the proxy, and clears
 	// the questions after it.
-	form := url.Values{"token": {m[1]}, "nonce": {proof(m[1], tokenBits(m[1]), true)}}
+	form := url.Values{"token": {m[1]}, "nonce": {proof(m[1], tokenBits(m[1]), true)}, "checks": {cleanChecks(browserUA, "")}}
 	req, _ := http.NewRequest("POST", h.front.URL+ChallengePath, strings.NewReader(form.Encode()))
 	req.Host = "shop.example.com"
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

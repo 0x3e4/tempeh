@@ -46,7 +46,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 </style></noscript>
 {{end}}</head>
 <body>
-{{if .P.Challenge}}<main id="challenge"{{if .P.Challenge.Token}} data-token="{{.P.Challenge.Token}}" data-difficulty="{{.P.Challenge.Difficulty}}" data-path="{{.P.Challenge.Path}}"
+{{if .P.Challenge}}<main id="challenge"{{if .P.Challenge.Token}} data-token="{{.P.Challenge.Token}}" data-difficulty="{{.P.Challenge.Difficulty}}" data-path="{{.P.Challenge.Path}}"{{if .P.Challenge.Checks}} data-checks="1"{{end}}
   data-no-cookies="{{.T.Texts.NoCookies}}" data-failed="{{.T.Texts.Failed}}" data-unreachable="{{.T.Texts.Unreachable}}"{{end}}>
 {{template "site" .}}  <h1>{{.T.Texts.Title}}</h1>
   <div id="status" role="status" aria-live="polite">{{range paras .T.Texts.Message}}<p>{{.}}</p>{{end}}</div>
@@ -143,9 +143,57 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     return z;
   }
 
-  var prefix = [];
-  for (var i = 0; i < token.length; i++) prefix.push(token.charCodeAt(i));
-  var nonce = 0;
+  // The browser checks: what a browser under automation tends to give away,
+  // and what tempeh compares with the request's headers. Nothing that
+  // privacy browsers change on purpose (canvas, audio, the time zone), and
+  // nothing kept: tempeh judges it and records only what it found.
+  function findings() {
+    var f = {}, au = [];
+    try { f.wd = navigator.webdriver === true; } catch (e) {}
+    try { f.ua = String(navigator.userAgent).slice(0, 512); } catch (e) {}
+    try { f.pf = String(navigator.platform).slice(0, 64); } catch (e) {}
+    try { f.lg = Array.prototype.slice.call(navigator.languages || [], 0, 8); } catch (e) {}
+    try {
+      var d = navigator.userAgentData;
+      if (d) f.uad = { b: d.brands.map(function (x) { return String(x.brand).slice(0, 64); }).slice(0, 8), p: String(d.platform).slice(0, 32), m: !!d.mobile };
+    } catch (e) {}
+    try { f.ch = typeof window.chrome === "object" && window.chrome !== null; } catch (e) {}
+    try {
+      var c = document.createElement("canvas"), g = c.getContext("webgl") || c.getContext("experimental-webgl");
+      if (g) {
+        var x = g.getExtension("WEBGL_debug_renderer_info");
+        f.gl = String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)).slice(0, 128);
+      }
+    } catch (e) {}
+    try {
+      // What drivers and test tools leave on the page. Not window.phantom:
+      // the Phantom wallet extension sets that one.
+      ["__webdriver_evaluate", "__selenium_evaluate", "__webdriver_script_function", "__webdriver_script_func",
+        "__webdriver_script_fn", "__fxdriver_evaluate", "__driver_unwrapped", "__webdriver_unwrapped", "__driver_evaluate",
+        "__selenium_unwrapped", "__fxdriver_unwrapped", "_Selenium_IDE_Recorder", "_selenium", "calledSelenium",
+        "callSelenium", "domAutomation", "domAutomationController", "_phantom", "callPhantom", "__nightmare",
+        "__playwright__binding__", "__pwInitScripts", "__puppeteer_evaluation_script__", "Cypress"].forEach(function (k) {
+        if (k in window || k in document) au.push(k);
+      });
+      for (var k in document) if (/^\$?(cdc|wdc)_/.test(k)) au.push(k); // chromedriver, its renamed variants
+      ["webdriver", "selenium", "driver"].forEach(function (a) {
+        if (document.documentElement.getAttribute(a) !== null) au.push("@" + a);
+      });
+    } catch (e) {}
+    f.au = au.slice(0, 8);
+    return JSON.stringify(f);
+  }
+  var checks = main.getAttribute("data-checks") === "1" ? findings() : "";
+
+  var prefix = [], nonce = 0;
+  function start(t, bits) {
+    token = t;
+    difficulty = bits;
+    prefix = [];
+    for (var i = 0; i < token.length; i++) prefix.push(token.charCodeAt(i));
+    nonce = 0;
+    setTimeout(work, 0);
+  }
   function work() {
     for (var end = nonce + 4000; nonce < end; nonce++) {
       var digits = String(nonce), msg = prefix.slice();
@@ -156,6 +204,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   }
   function answer(digits) {
     var body = "token=" + encodeURIComponent(token) + "&nonce=" + digits;
+    if (checks) body += "&checks=" + encodeURIComponent(checks);
     fetch(path, { method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body })
       .then(function (r) {
@@ -163,16 +212,19 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
           try { sessionStorage.setItem(key, String(Date.now())); } catch (e) {}
           root.className = "js done";
           location.reload();
+        } else if (r.status === 428) {
+          // The checks ask for a second, harder proof of work.
+          return r.json().then(function (next) { start(String(next.token), +next.difficulty); });
         } else if (r.status === 409) {
           location.reload(); // expired: a fresh challenge
         } else {
           fail(main.getAttribute("data-failed"));
         }
-      }, function () {
+      }).then(null, function () {
         fail(main.getAttribute("data-unreachable"));
       });
   }
-  setTimeout(work, 0);
+  start(token, difficulty);
 })();
 </script>
 {{end}}

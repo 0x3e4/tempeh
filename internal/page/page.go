@@ -528,7 +528,10 @@ func palette(c Colors) template.CSS {
 type Challenge struct {
 	Token      string // the proof of work's; "" without one
 	Difficulty int
-	Path       string // where the answer goes
+	// Checks: the page measures what tells a browser under automation and
+	// sends it with the answer (challenge.checks).
+	Checks bool
+	Path   string // where the answer goes
 	// Refresh is where the page moves on to after Wait seconds, without
 	// JavaScript; "" without the wait.
 	Refresh string

@@ -61,9 +61,11 @@ type Counters struct {
 	Limited      atomic.Uint64 // requests rejected by the per-client concurrency cap
 	// UntrustedForwarded counts requests carrying forwarding headers from
 	// peers outside trusted_proxies (a misconfiguration hint).
-	UntrustedForwarded atomic.Uint64
-	ChallengesSolved   atomic.Uint64
-	ChallengesFailed   atomic.Uint64 // answers that were not ours or wrong; expired ones are not counted
+	UntrustedForwarded  atomic.Uint64
+	ChallengesSolved    atomic.Uint64
+	ChallengesFailed    atomic.Uint64 // answers that were not ours or wrong; expired ones are not counted
+	ChallengesAutomated atomic.Uint64 // answers refused because the browser checks found automation (also failed)
+	ChallengesHarder    atomic.Uint64 // answers the browser checks asked for a harder proof of work
 	// TokensRedeemed counts Privacy Pass tokens that cleared a client in
 	// place of a challenge; TokensRefused those that did not verify.
 	TokensRedeemed atomic.Uint64

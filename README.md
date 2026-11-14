@@ -7,7 +7,7 @@
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.12.0-informational)
+![Version](https://img.shields.io/badge/version-0.13.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
@@ -153,7 +153,7 @@ does their story add up?"** Its design follows from that:
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
 | **Bypass and under attack** | One click, or `tempeh ctl`, for a host or all of them: stop enforcing, or challenge everyone. Both end by themselves. |
-| **Challenges** | For the grey zone, a proof of work in the browser instead of a block, harder the riskier the request, or a wait for browsers without JavaScript; Safari skips it with a Private Access Token (Privacy Pass). The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
+| **Challenges** | For the grey zone, a proof of work in the browser instead of a block, harder the riskier the request, with browser checks that refuse automation and give what does not add up more work, or a wait for browsers without JavaScript; Safari skips it with a Private Access Token (Privacy Pass). The clearance cookie is signed and bound to the network, JA4 and User-Agent, so it can't be copied into a script. The pages wear your site's look and speak the visitor's language (11 built in), and so can the error pages that replace your services' 404s and 5xx on page loads. |
 | **Sharing a decision** | A link that shows one decision to someone without the dashboard, such as the visitor it refused: what happened and why, the address masked, or with the technical details for a developer. It opens once, or as often as chosen, until it expires, and a chat app's link preview does not use it up. |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` can ask tempeh about each request and keep forwarding it themselves. |
 | **CEL policies** | Type-checked when loaded and cost-limited per request, with strings, regex (RE2), lists, sets and CIDR functions. 43 default policies included. |
@@ -2261,6 +2261,7 @@ challenge:
   method: work     # work: proof of work in JavaScript; wait: no JavaScript; either: both
   wait: 5s         # how long the wait holds the page
   key_file: /data/challenge.key   # created on first start; workers share it
+  checks: enforce  # browser checks of the proof of work: enforce, shadow or off
   cookie: tempeh_clearance       # the clearance cookie's name
 ```
 
@@ -2292,6 +2293,31 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   every address, and more the worse its requests look. The decision's
   reason names the bits when they are above `difficulty`. The wait without
   JavaScript stays as long as it is.
+- **Browser checks** (`checks`, `enforce` by default). While it works, the
+  page measures what a browser under automation tends to give away and
+  sends it with the answer:
+
+  | Finding | Then |
+  |---|---|
+  | `navigator.webdriver` is set (WebDriver, Playwright, Puppeteer); a headless Chrome in the user agent or its client hints; objects that drivers and test tools leave on the page (chromedriver's `cdc_`, Selenium, PhantomJS, Playwright, Puppeteer, Cypress) | the answer is refused like a wrong one |
+  | the page's user agent differs from the request's; a Chromium browser without client hints over HTTPS; the client hints or `navigator.platform` name another operating system than the user agent; no languages, or another first one than `Accept-Language`; software rendering without a GPU (SwiftShader, llvmpipe); a Chrome user agent without `window.chrome`; no findings at all (a solver of its own) | a second proof of work, four bits harder (sixteen times the work, up to 24 bits), which then counts |
+
+  All of it comes from the client, so a finding is evidence of
+  automation, never proof of a person: clean findings earn nothing, a
+  framework that does not hide itself is refused, and one that does has
+  to make its page agree with its headers and pays more work on every
+  address. The checks leave out what privacy browsers change on purpose
+  (canvas and audio fingerprints, the time zone, plugins), so Tor
+  Browser, Mullvad Browser, LibreWolf, Brave and Firefox with
+  `resistFingerprinting` pass as themselves; a browser with one quirk
+  (a Linux desktop without GPU drivers, a user-agent switcher) works a
+  few seconds longer. Tested with headless Chromium 157: as it comes it
+  is refused (`navigator.webdriver`); with that hidden and a spoofed
+  user agent it does the second round (software rendering, no
+  `window.chrome`). Nothing measured is kept: the trace names what was
+  found (`challenge.automation`, `challenge.checks`). `shadow` only
+  records what it would have done, `off` measures nothing. The wait
+  without JavaScript has no checks.
 - **The cookie can't be passed around.** Challenges and clearances are
   signed (HMAC-SHA256) and bound to the client's network (/24 for IPv4, /64
   for IPv6), its JA4, its User-Agent and the host. Copied into a script
@@ -2328,16 +2354,18 @@ Rules can ask for one too, with `action: challenge` (also in a Sigma
   people who turn scripts off.
 - **Several workers** must share `key_file`. Otherwise a client that moves
   to another worker is challenged again; tempeh warns about it at startup.
-- **What it doesn't stop.** A real browser solves it. It raises the price of
-  scraping and stops simple scripts, not an attacker who runs headless Chrome
-  on every address. Keep block and tarpit rules for what is clearly
+- **What it doesn't stop.** A real browser solves it, and so does a headless
+  one that hides itself well, at the price of the harder round. It raises
+  the price of scraping and stops simple scripts and careless automation,
+  not an attacker who drives a real browser on every address. Keep block and tarpit rules for what is clearly
   malicious. APIs that scripts use need an allow rule, or to stay out of
   challenge rules: a challenge by score applies everywhere.
 - **Watching it.** The dashboard shows a *challenged* figure and filter
   once challenges are on. Also available: `tempeh ctl events -action challenge`,
   the `challenged` and `solved` counters in `ctl status`, and on `/metrics`
-  `tempeh_requests_total{action="challenge"}`, `tempeh_challenges_solved_total` and
-  `tempeh_challenges_failed_total`.
+  `tempeh_requests_total{action="challenge"}`, `tempeh_challenges_solved_total`,
+  `tempeh_challenges_failed_total`, `tempeh_challenges_automated_total` and
+  `tempeh_challenges_harder_total`.
 
 ### Without the wait: Privacy Pass
 
@@ -3782,7 +3810,7 @@ everything ends up blocked.
 |---|---|
 | `tempeh_requests_total` | `action` (allow, challenge, tarpit, block), `category` (browser, ai_crawler, scanner, …) |
 | `tempeh_rule_hits_total` | `rule`, `title`, `source`, `mode` |
-| `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total`, `tempeh_concurrency_limited_total`, `tempeh_challenges_solved_total`, `tempeh_challenges_failed_total`, `tempeh_private_tokens_redeemed_total`, `tempeh_private_tokens_refused_total` | counters |
+| `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total`, `tempeh_concurrency_limited_total`, `tempeh_challenges_solved_total`, `tempeh_challenges_failed_total`, `tempeh_challenges_automated_total`, `tempeh_challenges_harder_total`, `tempeh_private_tokens_redeemed_total`, `tempeh_private_tokens_refused_total` | counters |
 | `tempeh_responses_total` | `class` (2xx … 5xx) |
 | `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |

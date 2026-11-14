@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
+	"fmt"
 	"math/bits"
 	"net/http"
 	"net/netip"
@@ -36,12 +38,16 @@ type challengeOpts struct {
 	ttl        time.Duration
 	work, wait bool // the proof of work, the wait without JavaScript
 	waitFor    time.Duration
+	checks     string // challenge.checks: enforce, shadow or off
 }
 
 func newChallengeOpts(cfg *config.Config) challengeOpts {
 	c := cfg.Challenge
 	o := challengeOpts{difficulty: c.Difficulty, maxDiff: c.MaxDifficulty, step: c.DifficultyStep, ttl: c.TTL, work: c.Method != "wait",
-		wait: c.Method == "wait" || c.Method == "either", waitFor: c.Wait}
+		wait: c.Method == "wait" || c.Method == "either", waitFor: c.Wait, checks: c.Checks}
+	if o.checks == "" {
+		o.checks = "enforce" // a hand-made config
+	}
 	if o.waitFor < time.Second {
 		o.waitFor = 5 * time.Second
 	}
@@ -98,7 +104,8 @@ func binding(req *engine.Request) []byte {
 	return h.Sum(nil)[:16]
 }
 
-// A challenge token is: expiry (8), difficulty (1), random (12), binding
+// A challenge token is: expiry (8), difficulty (1: the bits, and harderRound
+// for the second round the browser checks ask for), random (12), binding
 // (16), MAC. A wait token is: the earliest answer (8), expiry (8), binding
 // (16), MAC. A clearance is: expiry (8), binding (16), MAC.
 const (
@@ -107,10 +114,17 @@ const (
 	clearanceSize = 8 + 16
 )
 
-func (s *Server) newChallenge(req *engine.Request, difficulty int, now time.Time) string {
+// harderRound marks the difficulty byte of a challenge the browser checks
+// asked for again, harder: it is not asked for a third time.
+const harderRound = 0x80
+
+func (s *Server) newChallenge(req *engine.Request, difficulty int, harder bool, now time.Time) string {
 	data := make([]byte, challengeSize)
 	binary.BigEndian.PutUint64(data, uint64(now.Add(challengeTTL).Unix()))
-	data[8] = byte(difficulty)
+	data[8] = byte(difficulty & 0x7f)
+	if harder {
+		data[8] |= harderRound
+	}
 	_, _ = rand.Read(data[9:21])
 	copy(data[21:], binding(req))
 	return s.seal("challenge", data)
@@ -174,7 +188,7 @@ func (s *Server) solved(req *engine.Request, token, nonce string, now time.Time)
 		return "issued to another client"
 	case len(nonce) == 0 || len(nonce) > 16 || strings.Trim(nonce, "0123456789") != "":
 		return "malformed nonce"
-	case leadingZeros(sha256.Sum256([]byte(token+nonce))) < int(data[8]):
+	case leadingZeros(sha256.Sum256([]byte(token+nonce))) < int(data[8]&0x7f):
 		return "wrong proof of work"
 	}
 	return ""
@@ -280,7 +294,8 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.R
 	now := time.Now()
 	ch := &page.Challenge{Path: ChallengePath}
 	if opts.work {
-		ch.Token, ch.Difficulty = s.newChallenge(req, difficulty, now), difficulty
+		ch.Token, ch.Difficulty = s.newChallenge(req, difficulty, false, now), difficulty
+		ch.Checks = opts.checks != "off"
 	}
 	if opts.wait {
 		ch.Wait = int(opts.waitFor / time.Second)
@@ -319,8 +334,9 @@ func (s *Server) answerChallenge(w http.ResponseWriter, r *http.Request, rc *req
 		d.Action, d.Reason = engine.ActionBlock, "challenge answer: malformed"
 		return
 	}
+	token := r.PostForm.Get("token")
 	now := time.Now()
-	why := s.solved(rc.req, r.PostForm.Get("token"), r.PostForm.Get("nonce"), now)
+	why := s.solved(rc.req, token, r.PostForm.Get("nonce"), now)
 	switch why {
 	case "":
 	case "expired":
@@ -332,6 +348,9 @@ func (s *Server) answerChallenge(w http.ResponseWriter, r *http.Request, rc *req
 		s.Counters.ChallengesFailed.Add(1)
 		w.WriteHeader(http.StatusForbidden)
 		d.Action, d.Reason = engine.ActionBlock, "challenge answer: "+why
+		return
+	}
+	if mode := s.limits.Load().challenge.checks; mode != "off" && s.checkBrowser(w, r, rc, token, mode, now) {
 		return
 	}
 	s.setClearance(w, r, rc, now)
@@ -431,4 +450,78 @@ func (o challengeOpts) difficultyFor(score int) int {
 		return o.difficulty
 	}
 	return min(o.difficulty+score/o.step, o.maxDiff)
+}
+
+// The browser checks' second round: four bits more, sixteen times the
+// work, up to maxHarder.
+const (
+	harderBits = 4
+	maxHarder  = 24
+)
+
+// checkBrowser judges what the challenge page measured, once the proof of
+// work is right (see judgeBrowser). Automation refuses the answer, as a
+// wrong one is refused; what does not add up asks for a second proof of
+// work, harder, which a person's browser does in a few seconds more and a
+// fleet pays for on every address. The second round is not asked for
+// again: what did not add up is recorded, and the answer counts. In shadow
+// mode only the trace says what it would have done. It reports whether it
+// answered.
+func (s *Server) checkBrowser(w http.ResponseWriter, r *http.Request, rc *reqCtx, token, mode string, now time.Time) bool {
+	automation, odd := judgeBrowser(rc.req, r.PostForm.Get("checks"))
+	if len(automation) == 0 && len(odd) == 0 {
+		return false
+	}
+	d := &rc.decision
+	enforce := mode == "enforce"
+	m := engine.Match{Source: "challenge", Mode: engine.ModeEnforce, Phase: engine.PhaseRequest.String()}
+	if !enforce {
+		m.Mode = engine.ModeShadow
+	}
+	difficulty, harder := s.challengeRound(token)
+	switch {
+	case len(automation) > 0:
+		m.Rule, m.Title, m.Action = "challenge.automation", "a browser under automation: "+strings.Join(automation, "; "), engine.ActionBlock
+		d.Matches = append(d.Matches, m)
+		if !enforce {
+			d.ShadowAction = engine.ActionBlock
+			return false
+		}
+		s.Counters.ChallengesFailed.Add(1)
+		s.Counters.ChallengesAutomated.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+		d.Action, d.ShadowAction, d.Reason = engine.ActionBlock, engine.ActionBlock, "challenge answer: automation ("+strings.Join(automation, "; ")+")"
+		return true
+	case harder:
+		m.Rule, m.Title, m.Action = "challenge.checks", "did a harder proof of work for: "+strings.Join(odd, "; "), engine.ActionAllow
+		d.Matches = append(d.Matches, m)
+		return false
+	}
+	m.Rule, m.Title, m.Action = "challenge.checks", "asked for a harder proof of work: "+strings.Join(odd, "; "), engine.ActionChallenge
+	d.Matches = append(d.Matches, m)
+	if !enforce {
+		d.ShadowAction = engine.ActionChallenge
+		return false
+	}
+	next := max(difficulty, min(difficulty+harderBits, maxHarder))
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusPreconditionRequired)
+	_ = json.NewEncoder(w).Encode(struct {
+		Token      string `json:"token"`
+		Difficulty int    `json:"difficulty"`
+	}{s.newChallenge(rc.req, next, true, now), next})
+	s.Counters.ChallengesHarder.Add(1)
+	d.Action, d.Reason = engine.ActionChallenge, fmt.Sprintf("challenge answer: a harder proof of work (%d bits) for: %s", next, strings.Join(odd, "; "))
+	return true
+}
+
+// challengeRound is the difficulty of a challenge token solved() took, and
+// whether it is the second, harder round.
+func (s *Server) challengeRound(token string) (difficulty int, harder bool) {
+	data, ok := s.open("challenge", token, challengeSize)
+	if !ok {
+		return 0, false
+	}
+	return int(data[8] & 0x7f), data[8]&harderRound != 0
 }

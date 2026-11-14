@@ -324,6 +324,11 @@ type Config struct {
 		Method string `yaml:"method"`
 		// Wait is how long the wait holds the page (1s to 30s).
 		Wait time.Duration `yaml:"wait"`
+		// Checks are the browser checks of the proof of work (README
+		// "Challenges"): enforce refuses an answer from a browser under
+		// automation and asks one that does not add up for a harder proof of
+		// work; shadow only records what it would do; off measures nothing.
+		Checks string `yaml:"checks"`
 		// Cookie is the name of the clearance cookie a solved challenge sets
 		// (default tempeh_clearance). Changing it ends the clearances given
 		// under the old name.
@@ -641,6 +646,7 @@ func Default() *Config {
 	c.Challenge.DifficultyStep = 20
 	c.Challenge.TTL = time.Hour
 	c.Challenge.Method = "work"
+	c.Challenge.Checks = "enforce"
 	c.Challenge.Wait = 5 * time.Second
 	c.Dashboard.DefaultUser = "dashboard"
 	c.Dashboard.Auth = "proxy"
@@ -1010,6 +1016,9 @@ func Load(path string) (*Config, error) {
 	}
 	if m := c.Challenge.Method; m != "work" && m != "wait" && m != "either" {
 		return nil, fmt.Errorf("challenge.method must be work, wait or either, got %q", m)
+	}
+	if m := c.Challenge.Checks; m != "enforce" && m != "shadow" && m != "off" {
+		return nil, fmt.Errorf("challenge.checks must be enforce, shadow or off, got %q", m)
 	}
 	pt := &c.Challenge.PrivateTokens
 	if pt.MaxAge == 0 {

@@ -3,6 +3,7 @@ package edge
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 )
@@ -67,7 +69,7 @@ func (h *harness) page(path string, hdr map[string]string, cookies ...*http.Cook
 
 func (h *harness) answer(hdr map[string]string, token, nonce string) (*http.Response, events.Event) {
 	h.t.Helper()
-	form := url.Values{"token": {token}, "nonce": {nonce}}
+	form := url.Values{"token": {token}, "nonce": {nonce}, "checks": {cleanChecks(hdr["User-Agent"], hdr["Accept-Language"])}}
 	req, _ := http.NewRequest("POST", h.front.URL+ChallengePath, strings.NewReader(form.Encode()))
 	for k, v := range hdr {
 		req.Header.Set(k, v)
@@ -172,7 +174,7 @@ func TestChallengeExpiredAndKey(t *testing.T) {
 	h := challengeHarness(t)
 	req := &engine.Request{ClientIP: "127.0.0.1", Host: strings.TrimPrefix(h.front.URL, "http://"),
 		Headers: map[string]string{"user-agent": browserUA}}
-	old := h.srv.newChallenge(req, 8, time.Now().Add(-challengeTTL-time.Minute))
+	old := h.srv.newChallenge(req, 8, false, time.Now().Add(-challengeTTL-time.Minute))
 	resp, ev := h.answer(browserHeaders, old, proof(old, 8, true))
 	if resp.StatusCode != http.StatusConflict || ev.Decision.Action != engine.ActionChallenge {
 		t.Fatalf("expired: %d %+v", resp.StatusCode, ev.Decision)
@@ -508,7 +510,26 @@ func tokenBits(token string) int {
 	if len(raw) < 9 {
 		return -1
 	}
-	return int(raw[8])
+	return int(raw[8] & 0x7f)
+}
+
+// cleanChecks are the browser checks a real browser with this User-Agent
+// and Accept-Language sends: nothing of automation, and all of it agreeing
+// with the headers.
+func cleanChecks(ua, acceptLanguage string) string {
+	os := classify.UAOS(ua)
+	platform, hints := map[string]string{"windows": "Win32", "darwin": "MacIntel", "linux": "Linux x86_64"}[os],
+		map[string]string{"windows": "Windows", "darwin": "macOS", "linux": "Linux"}[os]
+	lang := firstAccepted(acceptLanguage)
+	if lang == "" {
+		lang = "en-US"
+	}
+	f := map[string]any{"wd": false, "ua": ua, "pf": platform, "lg": []string{lang}, "ch": true, "gl": "ANGLE (Intel, Intel(R) UHD Graphics 620)", "au": []string{}}
+	if strings.Contains(strings.ToLower(ua), "chrome/") {
+		f["uad"] = map[string]any{"b": []string{"Chromium", "Google Chrome", "Not_A Brand"}, "p": hints, "m": false}
+	}
+	b, _ := json.Marshal(f)
+	return string(b)
 }
 
 // Configured cookie names: the clearance and the visitor cookie are set,

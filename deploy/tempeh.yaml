@@ -271,6 +271,12 @@ challenge:
   # and the wait for browsers without JavaScript.
   method: work
   wait: 5s                # 1s to 30s, whole seconds
+  # Browser checks of the proof of work: the page measures what a browser under
+  # automation gives away. enforce refuses navigator.webdriver, headless Chrome
+  # and the objects of automation tools, and asks what does not add up with the
+  # headers for a proof of work four bits harder; shadow only records; off
+  # measures nothing. README "Challenges".
+  checks: enforce
   key_file: /data/challenge.key   # signs challenges and cookies; workers share it
   cookie: tempeh_clearance      # the clearance cookie's name; not visitor_cookie.name
   # Privacy Pass issuers whose tokens clear a client in place of the

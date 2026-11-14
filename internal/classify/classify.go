@@ -224,6 +224,10 @@ func Apply(r *engine.Request, v Verifier) {
 // uaOS is the TCP stack family of the operating system a lowercased
 // User-Agent names, as fingerprint.SYN.OS reports them: Android and
 // ChromeOS are linux, macOS and iOS darwin.
+// UAOS is the operating system a User-Agent names: windows, darwin (macOS,
+// iOS), linux (Android, ChromeOS) or "" for none it knows.
+func UAOS(ua string) string { return uaOS(strings.ToLower(ua)) }
+
 func uaOS(lua string) string {
 	switch {
 	case strings.Contains(lua, "windows nt"):

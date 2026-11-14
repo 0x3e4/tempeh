@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Browser checks in the proof of work (`challenge.checks`, `enforce` by
+  default). The challenge page measures what a browser under automation
+  gives away and sends it with the answer: `navigator.webdriver`, a
+  headless Chrome, or the objects of automation tools refuse the answer;
+  a page that does not agree with the request's headers (user agent,
+  client hints, platform, language), software rendering, a Chrome without
+  `window.chrome` or no findings at all get a second proof of work, four
+  bits harder, which then counts. What privacy browsers change on purpose
+  is left out. `shadow` only records, `off` measures nothing. New
+  counters `tempeh_challenges_automated_total` and
+  `tempeh_challenges_harder_total`.
 - *Settings* → *Status*, `tempeh ctl status` and `upstreams` in
   `/v1/status` list every upstream address, the main upstream's and the
   routes', with its weight or backup, its health check, whether this
