@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -34,6 +35,9 @@ type route struct {
 	// strip is the path taken off what goes upstream and put back on what
 	// comes back (strip_prefix); "" for none.
 	strip string
+	// response, read and idle are its timeouts over its upstream's (0: the
+	// upstream's).
+	response, read, idle time.Duration
 }
 
 // routes returns the routes in effect, building them again when a reload
@@ -58,7 +62,7 @@ func (s *Server) routes() *routeTable {
 		if !ok {
 			return nil
 		}
-		u, err := s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, false)
+		u, err := s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, false, b.Timeout)
 		if err != nil {
 			s.log.Error("backend not used", "backend", name, "err", err)
 			u = nil
@@ -73,6 +77,7 @@ func (s *Server) routes() *routeTable {
 			if r.StripPrefix {
 				rr.strip = r.Path
 			}
+			rr.response, rr.read, rr.idle = r.Timeout.Response, r.Timeout.Read, r.Timeout.Idle
 			if r.When != "" {
 				c, err := policy.CompileCondition(r.When)
 				if err != nil { // config.Load checked it
@@ -84,7 +89,7 @@ func (s *Server) routes() *routeTable {
 			if r.Backend != "" {
 				rr.up = backend(r.Backend)
 			} else {
-				u, err := s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false)
+				u, err := s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false, r.Timeout)
 				if err != nil {
 					s.log.Error("route not used", "host", host, "err", err)
 				}
@@ -105,7 +110,7 @@ func (s *Server) routes() *routeTable {
 		if verify == "" {
 			verify = hot.tlsVerify
 		}
-		u, err := s.newUpstream(config.Upstreams{{URL: e.Upstream, Weight: 1}}, config.Health{}, e.SendHost, e.SNIFromHost, verify, true)
+		u, err := s.newUpstream(config.Upstreams{{URL: e.Upstream, Weight: 1}}, config.Health{}, e.SendHost, e.SNIFromHost, verify, true, config.Timeouts{})
 		if err != nil {
 			s.log.Error("route not used", "host", host, "err", err)
 			continue

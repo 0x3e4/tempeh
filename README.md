@@ -135,8 +135,8 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
-| **Next: content switching** | Timeouts per backend, least-connections balancing, slow start and sticky sessions, servers drained or put in maintenance from the dashboard, and routes with conditions added there: so tempeh can take over what a load balancer's content switching does today. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
+| **Next: content switching** | Least-connections balancing, slow start and sticky sessions, servers drained or put in maintenance from the dashboard, and routes with conditions added there: so tempeh can take over what a load balancer's content switching does today. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -154,7 +154,7 @@ does their story add up?"** Its design follows from that:
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Failed logins are told by status, redirect or answer, so identity providers that answer both alike count too: presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms, and nobody is locked out for good. |
-| **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, a route can take its path prefix off (and put it back on redirects and cookies), and rules see `req.backend`. |
+| **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, a route can take its path prefix off (and put it back on redirects and cookies) and wait longer than its backend, and rules see `req.backend`. |
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Onion services** | tor passes each visitor of a `.onion` site with its circuit, and every circuit is a client of its own: one visitor's ban or reputation takes nobody else along, and a solved challenge clears only its circuit. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
@@ -847,10 +847,12 @@ docker compose exec tempeh tempeh ctl events -n 20   # your real address should 
   Disable buffering for SSE in the public block, as before.
 - **Timeouts.**
   - **Request:** tempeh expects each request, including its body, within
-    `limits.read_timeout` (60 s). Raise it if you accept large uploads.
+    `limits.read_timeout` (60 s). Raise it if you accept large uploads, or
+    give the upload paths a route with `timeout.read`.
   - **Response:** tempeh waits up to 60 s for the response headers from the
-    upstream. Endpoints that take longer get a 502, whatever
-    `proxy_read_timeout` says.
+    upstream. Endpoints that take longer get a 504, whatever
+    `proxy_read_timeout` says: raise `upstream_timeout.response`, or give
+    them a route with `timeout.response` (see [Timeouts](#timeouts)).
 - **Error pages.** tempeh shows its own pages for its 403 and for an
   upstream that doesn't answer, and with `pages.errors` for your services'
   errors too (see [Pages](#pages)). `proxy_intercept_errors` on the public
@@ -975,6 +977,60 @@ however many routes. A route without a `name` is named after its backend.
 dashboard send a whole host to one address. Auth requests (nginx
 `auth_request` and its kind) are never forwarded by tempeh, so routes
 don't apply to them and `req.backend` stays empty.
+
+### Timeouts
+
+How long tempeh waits on an upstream, and on a visitor, can be set for
+the main upstream, a backend and a route:
+
+```yaml
+upstream_timeout: {connect: 5s, response: 2m}   # the main upstream; read at startup
+
+backends:
+  app:
+    upstream: [http://app-a:8080, http://app-b:8080]
+    timeout: {connect: 2s, response: 30s, idle: 10m}
+
+routes:
+  shop.example.com:
+    - path: /reports          # exports that take minutes to start
+      backend: app
+      timeout: {response: 10m}
+    - path: /upload           # large files over slow links
+      backend: app
+      timeout: {read: 30m}
+    - backend: app
+```
+
+| Timeout | What it bounds | Default | Set on |
+|---|---|---|---|
+| `connect` | connecting to an address, and the TLS handshake | 30 s | `upstream_timeout`, a backend, a route's own upstream: it belongs to the addresses |
+| `response` | the wait for the upstream's response headers; what follows (a download, a stream) takes as long as it takes | 60 s | `upstream_timeout`, a backend, a route (over its backend's) |
+| `read` | the visitor's request, from its first byte to the last of its body | `limits.read_timeout` (60 s) | a backend, a route; for the main upstream `limits.read_timeout` |
+| `idle` | an upgraded connection (a WebSocket) carrying nothing either way | none | `upstream_timeout`, a backend, a route |
+
+- **A route takes its backend's** and replaces what it sets itself:
+  `/reports` above waits ten minutes on the same addresses, health
+  checks and connections as the rest of `app`. No second backend is
+  needed for a slow path.
+- **Past `response`** the visitor gets tempeh's 504, and the address
+  counts as failing: with several, it is left out for
+  `upstream_fail_timeout`, and the request goes to no second address,
+  which would wait as long. Set it for the slowest request that is still
+  right, not lower.
+- **Past `read`** the request is not taken: a body that stalls is cut
+  off, and the upstream never sees half of it. On HTTP/3 a route's `read`
+  does not apply; `limits.read_timeout` holds there.
+- **`idle`** closes a WebSocket on which neither side sent anything for
+  that long; a byte either way starts it over. Without it, as before, a
+  silent WebSocket stays open until either side closes it. An app that
+  pings (every 30 s, say) keeps its connections with an `idle` of a few
+  minutes, and the ones left behind go.
+- **Rolling updates** stop a worker after `listen.drain` (5 s): a request
+  still waiting on a long `response` there is cut. Give `drain` as long
+  as the longest request that must finish, or retry those in the client.
+- `upstream_timeout` is read at startup, like `upstream`; a backend's and
+  a route's on reload.
 
 ### Taking a path prefix off
 
@@ -4368,7 +4424,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/openapi/endpoints?api=` | viewer | the endpoints the workers learned for an API from its traffic ([What clients use](#what-clients-use-discovery)) |
 | `GET /v1/openapi/draft?api=` | viewer | what was learned, as an OpenAPI 3.1 document to download |
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
-| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed; a host with a list has one entry per route, in order, with its `name`, `path`, `strip_prefix`, `methods`, `when` and `backend`), the `backends` they name, those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
+| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed; a host with a list has one entry per route, in order, with its `name`, `path`, `strip_prefix`, `methods`, `when`, `timeouts` and `backend`), the `backends` they name, those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host`; at most 50,000 bans in effect (409 past that) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
@@ -4436,7 +4492,7 @@ the dashboard's sign-in, `cluster` and `share.enabled`.
 
 | Section | What it controls |
 | --- | --- |
-| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`), certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go (one address or several, with `upstream_fail_timeout` and `upstream_health`, see [Several upstreams](#several-upstreams)), `upstream_sni_from_host` for a proxy that keeps its own certificates and `upstream_tls_verify` for an expired or self-signed one |
+| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`), certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go (one address or several, with `upstream_fail_timeout`, `upstream_health` and `upstream_timeout`, see [Several upstreams](#several-upstreams) and [Timeouts](#timeouts)), `upstream_sni_from_host` for a proxy that keeps its own certificates and `upstream_tls_verify` for an expired or self-signed one |
 | **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](#routes-and-backends)) |
 | **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |

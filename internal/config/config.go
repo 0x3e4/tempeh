@@ -101,6 +101,9 @@ type Config struct {
 	// UpstreamHealth checks each address of the upstream (README "Several
 	// upstreams"); without a path there is no check.
 	UpstreamHealth Health `yaml:"upstream_health"`
+	// UpstreamTimeout bounds the waits for the main upstream: connect,
+	// response and idle (README "Timeouts"); read is limits.read_timeout.
+	UpstreamTimeout Timeouts `yaml:"upstream_timeout"`
 	// UpstreamSNIFromHost: with an https:// upstream, connect to its
 	// address but ask for the request's host name in the TLS handshake and
 	// check the certificate against that name. For a reverse proxy behind
@@ -796,6 +799,9 @@ type Route struct {
 	// redirects and cookie paths that come back (README "Taking a path
 	// prefix off").
 	StripPrefix bool `yaml:"strip_prefix"`
+	// Timeout for the requests it takes: response, read and idle over
+	// those of its backend; connect too for an upstream of its own.
+	Timeout Timeouts `yaml:"timeout"`
 	// Backend names an entry of backends; else Upstream and the fields
 	// below are the route's own.
 	Backend string `yaml:"backend"`
@@ -882,6 +888,12 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("upstream_fail_timeout must be 1s to 10m")
 	}
 	if err := c.UpstreamHealth.check("upstream_health", c.UpstreamSNIFromHost); err != nil {
+		return nil, err
+	}
+	if c.UpstreamTimeout.Read != 0 {
+		return nil, errors.New("upstream_timeout: read is limits.read_timeout for the main upstream")
+	}
+	if err := c.UpstreamTimeout.check("upstream_timeout", true); err != nil {
 		return nil, err
 	}
 	if err := c.checkUpstreams(); err != nil {

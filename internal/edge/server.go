@@ -251,12 +251,12 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		return nil, err
 	}
 
-	if s.upstream, err = s.newUpstream(cfg.Upstream, cfg.UpstreamHealth, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, false); err != nil {
+	if s.upstream, err = s.newUpstream(cfg.Upstream, cfg.UpstreamHealth, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, false, cfg.UpstreamTimeout); err != nil {
 		return nil, err
 	}
 	// Checked now, so a bad one stops the start.
 	for name, b := range cfg.Backends {
-		if _, err = s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, false); err != nil {
+		if _, err = s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, false, b.Timeout); err != nil {
 			return nil, fmt.Errorf("backends: %s: %w", name, err)
 		}
 	}
@@ -265,7 +265,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			if r.Backend != "" {
 				continue
 			}
-			if _, err = s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false); err != nil {
+			if _, err = s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false, r.Timeout); err != nil {
 				return nil, fmt.Errorf("routes: %s: %w", host, err)
 			}
 		}
@@ -392,6 +392,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !auth { // a proxy's question is never forwarded: it has no route
 		rc.route = s.chooseRoute(req, false)
 		req.Backend = rc.route.backendName()
+		if d := rc.route.readTimeout(); d > 0 {
+			// The route's own time for the request to arrive, an upload,
+			// in place of limits.read_timeout. Not on HTTP/3, which has no
+			// such deadline: there limits.read_timeout holds.
+			_ = http.NewResponseController(w).SetReadDeadline(start.Add(d))
+		}
 	}
 	client, _ := netip.ParseAddr(req.ClientIP)
 	limited := !s.inflight.acquire(client)
@@ -1028,6 +1034,9 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 			return
 		}
 		out.URL = &to
+	}
+	if d := rc.route.idleTimeout(); d > 0 && out.Header.Get("Upgrade") != "" {
+		w = idleHijacker{ResponseWriter: w, idle: d} // a WebSocket that falls silent is closed
 	}
 	u.proxy.ServeHTTP(w, out)
 }

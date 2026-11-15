@@ -85,8 +85,9 @@ func schedule(ts []*target) []int {
 // that got no answer, goes on to the next address: none is sent twice
 // with a body the first may have read.
 func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
+	d := u.responseTimeout(r)
 	if len(u.targets) == 1 {
-		return u.targets[0].rt.RoundTrip(r)
+		return roundTripWithin(u.targets[0].rt, r, d)
 	}
 	tried := make([]bool, len(u.targets))
 	var err error
@@ -102,7 +103,7 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 			out.Host = t.url.Host
 		}
 		var resp *http.Response
-		if resp, err = t.rt.RoundTrip(&out); err == nil {
+		if resp, err = roundTripWithin(t.rt, &out, d); err == nil {
 			u.answered(t)
 			return resp, nil
 		}

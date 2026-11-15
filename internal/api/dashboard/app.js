@@ -1744,6 +1744,7 @@
     if (r.path) parts.push("path " + r.path + (r.strip_prefix ? ", taken off" : ""));
     if (r.methods && r.methods.length) parts.push(r.methods.join(", "));
     if (r.when) parts.push("when " + r.when);
+    if (r.timeouts) parts.push("timeouts: " + r.timeouts);
     if (!parts.length && !(r.order > 1) && !r.name) return null;
     const head = (r.order ? r.order + ". " : "") + (r.name ? r.name + ": " : "");
     return el("div", { class: "meta" }, el("span", { class: "clip", title: clean(head + parts.join(" · ")) },

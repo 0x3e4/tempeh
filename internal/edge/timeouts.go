@@ -1,0 +1,151 @@
+package edge
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"time"
+)
+
+// errResponseTimeout is an upstream that sent no response headers in time.
+// It is a timeout to the rest of tempeh: 504, and no second address.
+type errResponseTimeout struct{ after time.Duration }
+
+func (e errResponseTimeout) Error() string {
+	return fmt.Sprintf("no response headers within %s (timeout.response)", e.after)
+}
+func (errResponseTimeout) Timeout() bool   { return true }
+func (errResponseTimeout) Temporary() bool { return true }
+
+var _ net.Error = errResponseTimeout{}
+
+// roundTripWithin sends r with rt, and gives up when the response headers
+// do not come within d. What follows them (a long download, a stream)
+// takes as long as it takes: the wait is per request, so a route may wait
+// longer than its backend, where the transport's would hold for all.
+func roundTripWithin(rt http.RoundTripper, r *http.Request, d time.Duration) (*http.Response, error) {
+	if d <= 0 {
+		return rt.RoundTrip(r)
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	timer := time.AfterFunc(d, cancel)
+	resp, err := rt.RoundTrip(r.WithContext(ctx))
+	if !timer.Stop() { // it fired: whatever came, it came too late
+		if err == nil {
+			resp.Body.Close()
+		}
+		cancel()
+		if r.Context().Err() != nil {
+			return nil, r.Context().Err() // the client went away first
+		}
+		return nil, errResponseTimeout{d}
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = &cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
+// cancelOnClose ends a response's context once its body is closed.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnClose) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
+}
+
+// Write lets an upgraded connection's body (a WebSocket's, which is an
+// io.ReadWriteCloser) be written through, as the proxy expects.
+func (c *cancelOnClose) Write(p []byte) (int, error) {
+	if w, ok := c.ReadCloser.(io.Writer); ok {
+		return w.Write(p)
+	}
+	return 0, fmt.Errorf("response body is not writable")
+}
+
+// responseTimeout is how long r may wait for its response headers: its
+// route's timeout.response, else its upstream's.
+func (u *upstream) responseTimeout(r *http.Request) time.Duration {
+	if rc, ok := r.Context().Value(reqKey{}).(*reqCtx); ok && rc.route.route != nil && rc.route.route.response > 0 {
+		return rc.route.route.response
+	}
+	return u.response
+}
+
+// readTimeout is how long the request may take to arrive, body included:
+// its route's timeout.read, else its upstream's; 0 for limits.read_timeout.
+func (c routeChoice) readTimeout() time.Duration {
+	if c.route != nil && c.route.read > 0 {
+		return c.route.read
+	}
+	if c.up != nil {
+		return c.up.read
+	}
+	return 0
+}
+
+// idleTimeout is how long an upgraded connection may carry nothing: its
+// route's timeout.idle, else its upstream's; 0 for never.
+func (c routeChoice) idleTimeout() time.Duration {
+	if c.route != nil && c.route.idle > 0 {
+		return c.route.idle
+	}
+	if c.up != nil {
+		return c.up.idle
+	}
+	return 0
+}
+
+// idleHijacker hands the proxy, for an upgraded connection (a WebSocket),
+// the visitor's connection with a deadline that every byte either way
+// moves on: one that carries nothing for idle is closed, and the proxy
+// closes the upstream's with it.
+type idleHijacker struct {
+	http.ResponseWriter
+	idle time.Duration
+}
+
+func (h idleHijacker) Unwrap() http.ResponseWriter { return h.ResponseWriter }
+
+func (h idleHijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, brw, err := http.NewResponseController(h.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	ic := &idleConn{Conn: conn, idle: h.idle}
+	ic.extend()
+	return ic, brw, nil
+}
+
+// idleConn is a connection whose deadline moves on with every byte.
+type idleConn struct {
+	net.Conn
+	idle time.Duration
+}
+
+func (c *idleConn) extend() { _ = c.Conn.SetDeadline(time.Now().Add(c.idle)) }
+
+func (c *idleConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.extend()
+	}
+	return n, err
+}
+
+func (c *idleConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.extend()
+	}
+	return n, err
+}

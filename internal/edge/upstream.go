@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -27,10 +28,20 @@ import (
 // upstream is one place requests go: the main upstream, or a route's. It
 // has one address or several that serve the same sites; requests take
 // them in turn (see RoundTrip).
+// The waits for an upstream unless timeout says otherwise.
+const (
+	defaultConnectTimeout  = 30 * time.Second
+	defaultResponseTimeout = 60 * time.Second
+)
+
 type upstream struct {
-	target  *url.URL // the first address: the path every request keeps
-	targets []*target
-	host    string // the Host it is sent; empty keeps the client's
+	target *url.URL // the first address: the path every request keeps
+	// response, read and idle are its timeouts (config.Timeouts): response
+	// resolved, read and idle 0 for the defaults (limits.read_timeout,
+	// never).
+	response, read, idle time.Duration
+	targets              []*target
+	host                 string // the Host it is sent; empty keeps the client's
 	// ownHost: Host is the address's own name (config.Route.Host
 	// "upstream"), whichever address a request goes to.
 	ownHost bool
@@ -58,7 +69,7 @@ func (u *upstream) sendHost(host string) string {
 // host is config.Route.Host. guarded refuses connections to the addresses
 // RefusedRouteAddr names, on every dial: for routes added at runtime, whose
 // names may resolve to anything, now or later.
-func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host string, sniFromHost bool, verify string, guarded bool) (*upstream, error) {
+func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host string, sniFromHost bool, verify string, guarded bool, timeout config.Timeouts) (*upstream, error) {
 	if len(addrs) == 0 {
 		return nil, errors.New("no upstream address")
 	}
@@ -66,7 +77,8 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 	if guarded {
 		control = s.routeControl
 	}
-	u := &upstream{host: host, failFor: s.cfg.UpstreamFailTimeout, log: s.log, health: health}
+	u := &upstream{host: host, failFor: s.cfg.UpstreamFailTimeout, log: s.log, health: health,
+		response: cmp.Or(timeout.Response, defaultResponseTimeout), read: timeout.Read, idle: timeout.Idle}
 	if u.failFor <= 0 {
 		u.failFor = 10 * time.Second
 	}
@@ -78,12 +90,12 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 		if verify != config.TLSVerifyFull && t.Scheme == "https" {
 			s.log.Warn("upstream certificates are not fully checked", "upstream", t.Host, "tls_verify", verify)
 		}
-		tg := &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, nil, control), weight: max(a.Weight, 1), backup: a.Backup}
+		tg := &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, nil, control, timeout.Connect), weight: max(a.Weight, 1), backup: a.Backup}
 		tg.checkRT, tg.checkURL = tg.rt, t
 		if health.Path != "" && health.Port != 0 {
 			c := *t
 			c.Host = net.JoinHostPort(t.Hostname(), strconv.Itoa(health.Port))
-			tg.checkRT, tg.checkURL = upstreamTransport(&c, sniFromHost, verify, nil, control), &c
+			tg.checkRT, tg.checkURL = upstreamTransport(&c, sniFromHost, verify, nil, control, timeout.Connect), &c
 		}
 		u.targets = append(u.targets, tg)
 	}
@@ -202,17 +214,20 @@ func redactedURL(u *url.URL) string {
 // the certificate is checked against that name. Connections are pooled per
 // site. verify says how much of the certificate is checked. roots is nil
 // outside tests: the system's. control, if set, sees every address dialed.
-func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *x509.CertPool, control func(string, string, syscall.RawConn) error) http.RoundTripper {
+func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *x509.CertPool, control func(string, string, syscall.RawConn) error, connect time.Duration) http.RoundTripper {
+	connect = cmp.Or(connect, defaultConnectTimeout)
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConns = 512
 	t.MaxIdleConnsPerHost = 256
-	t.ResponseHeaderTimeout = 60 * time.Second
+	// The wait for the response headers is per request (roundTripWithin):
+	// a route may wait longer than its backend.
+	t.TLSHandshakeTimeout = connect
 	port := target.Port()
 	if port == "" {
 		port = "443"
 	}
 	addr := net.JoinHostPort(target.Hostname(), port)
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: control}
+	dialer := &net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second, Control: control}
 	t.DialContext = dialer.DialContext
 	switch verify {
 	case config.TLSVerifyIgnoreExpiry:

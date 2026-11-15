@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func loadRoutes(t *testing.T, body string) (*Config, error) {
@@ -59,6 +60,11 @@ func TestRouteListsRefused(t *testing.T) {
 		{`routes: {a.example.com: [{pth: /api, upstream: http://a}]}`, "pth"},
 		{`routes: {a.example.com: []}`, "1 to 100"},
 		{`backends: {"Bad": {upstream: http://a}}`, "backends"},
+		{"backends: {api: {upstream: http://a}}\nroutes: {a.example.com: [{backend: api, timeout: {connect: 1s}}]}", "connect belongs"},
+		{`routes: {a.example.com: [{upstream: http://a, timeout: {response: 500ms}}]}`, "response must be"},
+		{`backends: {api: {upstream: http://a, timeout: {idle: 48h}}}`, "idle must be"},
+		{`upstream_timeout: {read: 1m}`, "limits.read_timeout"},
+		{`upstream_timeout: {connect: 10m}`, "connect must be"},
 		{`backends: {api: {}}`, "upstream"},
 	} {
 		if _, err := loadRoutes(t, c.yaml+"\n"); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -72,5 +78,34 @@ func TestRouteListsRefused(t *testing.T) {
 	}
 	if _, err := loadRoutes(t, many.String()); err == nil {
 		t.Error("more than MaxRoutesPerHost routes accepted")
+	}
+}
+
+func TestTimeouts(t *testing.T) {
+	c, err := loadRoutes(t, `upstream_timeout: {connect: 5s, response: 2m, idle: 1h}
+backends:
+  app: {upstream: http://a, timeout: {connect: 2s, response: 30s}}
+routes:
+  shop.example.com:
+    - {path: /reports, backend: app, timeout: {response: 10m, read: 30m}}
+    - {upstream: http://b, timeout: {connect: 1s, idle: 5m}}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := c.Routes["shop.example.com"]
+	if c.UpstreamTimeout.Response.String() != "2m0s" || c.Backends["app"].Timeout.Connect.String() != "2s" ||
+		l[0].Timeout.Read.String() != "30m0s" || l[1].Timeout.Connect.String() != "1s" {
+		t.Errorf("timeouts: %+v %+v %+v", c.UpstreamTimeout, c.Backends["app"].Timeout, l)
+	}
+}
+
+func TestTimeoutsString(t *testing.T) {
+	tm := Timeouts{Connect: 500 * time.Millisecond, Response: 10 * time.Minute, Read: time.Hour, Idle: 90 * time.Minute}
+	if got := tm.String(); got != "connect 500ms, response 10m, read 1h, idle 1h30m" {
+		t.Errorf("%q", got)
+	}
+	if (Timeouts{}).String() != "" {
+		t.Error("no timeouts named some")
 	}
 }

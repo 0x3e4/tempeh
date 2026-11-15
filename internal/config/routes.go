@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -21,6 +22,9 @@ type Backend struct {
 	Host        string `yaml:"host"`
 	SNIFromHost bool   `yaml:"sni_from_host"`
 	TLSVerify   string `yaml:"tls_verify"`
+	// Timeout bounds the waits for its addresses (connect) and for the
+	// requests that go there; a route can wait longer or less.
+	Timeout Timeouts `yaml:"timeout"`
 }
 
 // RouteList is a host's routes: in tempeh.yaml one route, or a list whose
@@ -76,7 +80,7 @@ var (
 
 // own is the route's own upstream, as a backend.
 func (r *Route) own() Backend {
-	return Backend{Upstream: r.Upstream, Health: r.Health, Host: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify}
+	return Backend{Upstream: r.Upstream, Health: r.Health, Host: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify, Timeout: r.Timeout}
 }
 
 // Conditional says the route picks requests: it has a path, methods or when.
@@ -96,6 +100,9 @@ func (b *Backend) check(key, defaultVerify string) error {
 		}
 	}
 	if err := b.Health.check(key+": health", b.SNIFromHost); err != nil {
+		return err
+	}
+	if err := b.Timeout.check(key+": timeout", true); err != nil {
 		return err
 	}
 	if b.TLSVerify == "" {
@@ -157,6 +164,9 @@ func (c *Config) checkRoute(at string, r Route) (Route, error) {
 			return r, fmt.Errorf("%s: path: %w", at, err)
 		}
 		r.Path = p
+	}
+	if err := r.Timeout.check(at+": timeout", r.Backend == ""); err != nil {
+		return r, err
 	}
 	if r.StripPrefix && (r.Path == "" || r.Path == "/") {
 		return r, fmt.Errorf("%s: strip_prefix takes the route's path off: give it a path other than /", at)
@@ -233,4 +243,70 @@ func CheckRoute(host string, r Route, defaultVerify string) (string, Route, erro
 	}
 	r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify = b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify
 	return key, r, nil
+}
+
+// Timeouts bound how long tempeh waits on an upstream and on a visitor
+// (README "Timeouts"). 0 keeps the default, or what the backend says.
+type Timeouts struct {
+	// Connect bounds connecting to an address and the TLS handshake
+	// (default 30s). It belongs to the addresses: a backend's, or a
+	// route's own upstream's.
+	Connect time.Duration `yaml:"connect"`
+	// Response bounds the wait for the upstream's response headers
+	// (default 60s); what follows them may take as long as it takes.
+	Response time.Duration `yaml:"response"`
+	// Read bounds reading the visitor's request, its body included
+	// (default limits.read_timeout): a long upload needs more.
+	Read time.Duration `yaml:"read"`
+	// Idle closes an upgraded connection (a WebSocket) that carried
+	// nothing either way for this long (default: never).
+	Idle time.Duration `yaml:"idle"`
+}
+
+// check validates the timeouts; connect only where addresses are given.
+func (t Timeouts) check(key string, connect bool) error {
+	if t.Connect != 0 && !connect {
+		return fmt.Errorf("%s: connect belongs to the backend's addresses", key)
+	}
+	for _, c := range []struct {
+		name     string
+		v        time.Duration
+		min, max time.Duration
+	}{
+		{"connect", t.Connect, 100 * time.Millisecond, 5 * time.Minute},
+		{"response", t.Response, time.Second, 24 * time.Hour},
+		{"read", t.Read, time.Second, 24 * time.Hour},
+		{"idle", t.Idle, time.Second, 24 * time.Hour},
+	} {
+		if c.v != 0 && (c.v < c.min || c.v > c.max) {
+			return fmt.Errorf("%s: %s must be %s to %s", key, c.name, c.min, c.max)
+		}
+	}
+	return nil
+}
+
+// String lists the timeouts set ("response 10m, read 30m"); "" for none.
+func (t Timeouts) String() string {
+	var parts []string
+	for _, c := range []struct {
+		name string
+		v    time.Duration
+	}{{"connect", t.Connect}, {"response", t.Response}, {"read", t.Read}, {"idle", t.Idle}} {
+		if c.v > 0 {
+			parts = append(parts, c.name+" "+shortDuration(c.v))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// shortDuration writes d without the zero units Go adds: 10m, 1h, 1h30m.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = s[:len(s)-2]
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = s[:len(s)-2]
+	}
+	return s
 }

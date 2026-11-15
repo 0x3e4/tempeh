@@ -72,7 +72,7 @@ func countedServer(t *testing.T) *counted {
 func TestUpstreamSpreadsAndFailsOver(t *testing.T) {
 	a, b := countedServer(t), countedServer(t)
 	dead := deadURL(t)
-	u, err := poolServer().newUpstream(addrs(dead, a.URL, b.URL), config.Health{}, "", false, config.TLSVerifyFull, false)
+	u, err := poolServer().newUpstream(addrs(dead, a.URL, b.URL), config.Health{}, "", false, config.TLSVerifyFull, false, config.Timeouts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestUpstreamSpreadsAndFailsOver(t *testing.T) {
 // It fails there, and the next one goes to an address that answers.
 func TestUpstreamNoSecondTryWithABody(t *testing.T) {
 	a := countedServer(t)
-	u, err := poolServer().newUpstream(addrs(deadURL(t), a.URL), config.Health{}, "", false, config.TLSVerifyFull, false)
+	u, err := poolServer().newUpstream(addrs(deadURL(t), a.URL), config.Health{}, "", false, config.TLSVerifyFull, false, config.Timeouts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestUpstreamNoSecondTryWithABody(t *testing.T) {
 // them comes back as the visitor's host.
 func TestUpstreamOwnHostPerAddress(t *testing.T) {
 	a, b := countedServer(t), countedServer(t)
-	u, err := poolServer().newUpstream(addrs(a.URL, b.URL), config.Health{}, "upstream", false, config.TLSVerifyFull, false)
+	u, err := poolServer().newUpstream(addrs(a.URL, b.URL), config.Health{}, "upstream", false, config.TLSVerifyFull, false, config.Timeouts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestUpstreamOwnHostPerAddress(t *testing.T) {
 func TestUpstreamPoolThroughTheEdge(t *testing.T) {
 	h := newHarness(t, "")
 	dead := deadURL(t)
-	u, err := h.srv.newUpstream(addrs(dead, h.upstream.URL), config.Health{}, "", false, config.TLSVerifyFull, false)
+	u, err := h.srv.newUpstream(addrs(dead, h.upstream.URL), config.Health{}, "", false, config.TLSVerifyFull, false, config.Timeouts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestUpstreamPoolThroughTheEdge(t *testing.T) {
 func TestUpstreamWeightsAndBackup(t *testing.T) {
 	a, b, c := countedServer(t), countedServer(t), countedServer(t)
 	up := config.Upstreams{{URL: a.URL, Weight: 3}, {URL: b.URL, Weight: 1}, {URL: c.URL, Weight: 1, Backup: true}}
-	u, err := poolServer().newUpstream(up, config.Health{}, "", false, config.TLSVerifyFull, false)
+	u, err := poolServer().newUpstream(up, config.Health{}, "", false, config.TLSVerifyFull, false, config.Timeouts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestUpstreamHealthCheck(t *testing.T) {
 	a, b := countedServer(t), countedServer(t)
 	h := config.Health{Path: "/healthz?full=1", Interval: time.Second, Timeout: time.Second, Host: "health.example.com", Port: p, Fall: 2, Rise: 2}
 	s := poolServer()
-	u, err := s.newUpstream(addrs(a.URL, b.URL), h, "", false, config.TLSVerifyFull, false)
+	u, err := s.newUpstream(addrs(a.URL, b.URL), h, "", false, config.TLSVerifyFull, false, config.Timeouts{})
 	if err != nil {
 		t.Fatal(err)
 	}

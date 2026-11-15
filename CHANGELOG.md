@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Timeouts per upstream, backend and route: `connect` (dial and TLS,
+  default 30s), `response` (the response headers, default 60s; now
+  timed per request, so a route waits longer than its backend on the same
+  addresses), `read` (the visitor's request and body, in place of
+  `limits.read_timeout`) and `idle`, which closes an upgraded connection
+  (a WebSocket) that carried nothing either way for that long. Until now
+  the wait for response headers was fixed at 60s and a silent WebSocket
+  stayed open for good. `upstream_timeout` sets them for the main
+  upstream, `timeout:` for a backend or a route.
 - `strip_prefix` on a route with a `path`: the upstream gets the path
   without it (`/api/orders` as `/orders`, after the path of its URL), with
   `X-Forwarded-Prefix`, while rules and decisions keep the visitor's. What

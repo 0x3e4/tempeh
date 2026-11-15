@@ -819,6 +819,9 @@ func printRoutes(w io.Writer, rep *api.RoutesReport) {
 		if r.When != "" {
 			picks = append(picks, "when "+r.When)
 		}
+		if r.Timeouts != "" {
+			picks = append(picks, "timeouts: "+r.Timeouts)
+		}
 		if len(picks) > 0 || r.Order > 1 || r.Name != "" {
 			host += fmt.Sprintf(" #%d", r.Order)
 			if r.Name != "" {
