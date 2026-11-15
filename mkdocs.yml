@@ -74,6 +74,7 @@ nav:
       - running-it-for-real.md
   - Deploy:
       - behind-your-reverse-proxy.md
+      - routes-and-backends.md
       - auth-requests-nginx-traefik-caddy.md
       - several-workers-updates-without-downtime.md
       - several-hosts-redis.md

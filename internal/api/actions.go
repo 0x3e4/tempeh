@@ -258,21 +258,39 @@ func (a *API) removeHost(w http.ResponseWriter, r *http.Request) {
 
 // ---- routes -----------------------------------------------------------------
 
-// RouteInfo is a route in tempeh.yaml.
+// RouteInfo is a route in tempeh.yaml. A host with a list has one per
+// route, in their order (Order, from 1).
 type RouteInfo struct {
-	Host        string `json:"host"`
-	Upstream    string `json:"upstream"`
-	SendHost    string `json:"send_host,omitempty"`
-	SNIFromHost bool   `json:"sni_from_host,omitempty"`
-	TLSVerify   string `json:"tls_verify,omitempty"`
+	Host        string   `json:"host"`
+	Order       int      `json:"order"`
+	Name        string   `json:"name,omitempty"`
+	Path        string   `json:"path,omitempty"`
+	Methods     []string `json:"methods,omitempty"`
+	When        string   `json:"when,omitempty"`
+	Backend     string   `json:"backend,omitempty"`
+	Upstream    string   `json:"upstream"`
+	SendHost    string   `json:"send_host,omitempty"`
+	SNIFromHost bool     `json:"sni_from_host,omitempty"`
+	TLSVerify   string   `json:"tls_verify,omitempty"`
 }
 
 // RoutesReport is the answer of GET /v1/routes: the hosts with an upstream
 // of their own, and where the rest go.
 type RoutesReport struct {
-	Main   string             `json:"main"`
-	Config []RouteInfo        `json:"config"` // routes in tempeh.yaml; changed there
-	Added  []state.RouteEntry `json:"added"`  // added here, by whom and when
+	Main     string             `json:"main"`
+	Config   []RouteInfo        `json:"config"`   // routes in tempeh.yaml; changed there
+	Backends []BackendInfo      `json:"backends"` // backends in tempeh.yaml that routes name
+	Added    []state.RouteEntry `json:"added"`    // added here, by whom and when
+}
+
+// BackendInfo is an entry of backends.
+type BackendInfo struct {
+	Name        string `json:"name"`
+	Upstream    string `json:"upstream"`
+	SendHost    string `json:"send_host,omitempty"`
+	SNIFromHost bool   `json:"sni_from_host,omitempty"`
+	TLSVerify   string `json:"tls_verify,omitempty"`
+	Health      string `json:"health,omitempty"` // the health check's path
 }
 
 // RouteRequest is the body of POST /v1/routes.
@@ -285,11 +303,30 @@ type RouteRequest struct {
 }
 
 func (a *API) listRoutes(w http.ResponseWriter, _ *http.Request) {
-	rep := RoutesReport{Main: a.Edge.MainUpstream(), Config: []RouteInfo{}, Added: a.Edge.Routes.List()}
-	for host, r := range a.Config().Routes {
-		rep.Config = append(rep.Config, RouteInfo{Host: host, Upstream: redactURLs(r.Upstream), SendHost: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify})
+	cfg := a.Config()
+	rep := RoutesReport{Main: a.Edge.MainUpstream(), Config: []RouteInfo{}, Backends: []BackendInfo{}, Added: a.Edge.Routes.List()}
+	for host, list := range cfg.Routes {
+		for i, r := range list {
+			info := RouteInfo{Host: host, Order: i + 1, Name: r.Name, Path: r.Path, Methods: r.Methods, When: r.When, Backend: r.Backend}
+			if r.Backend == "" {
+				info.Upstream, info.SendHost, info.SNIFromHost, info.TLSVerify = redactURLs(r.Upstream), r.Host, r.SNIFromHost, r.TLSVerify
+			} else {
+				info.Upstream = redactURLs(cfg.Backends[r.Backend].Upstream)
+			}
+			rep.Config = append(rep.Config, info)
+		}
 	}
-	slices.SortFunc(rep.Config, func(x, y RouteInfo) int { return strings.Compare(x.Host, y.Host) })
+	slices.SortFunc(rep.Config, func(x, y RouteInfo) int {
+		if c := strings.Compare(x.Host, y.Host); c != 0 {
+			return c
+		}
+		return x.Order - y.Order
+	})
+	for name, b := range cfg.Backends {
+		rep.Backends = append(rep.Backends, BackendInfo{Name: name, Upstream: redactURLs(b.Upstream), SendHost: b.Host,
+			SNIFromHost: b.SNIFromHost, TLSVerify: b.TLSVerify, Health: b.Health.Path})
+	}
+	slices.SortFunc(rep.Backends, func(x, y BackendInfo) int { return strings.Compare(x.Name, y.Name) })
 	for i := range rep.Added {
 		rep.Added[i].Upstream = redactURL(rep.Added[i].Upstream)
 	}

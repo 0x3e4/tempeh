@@ -386,6 +386,12 @@ func (c *ctl) status() error {
 			fmt.Fprintln(w, "UPSTREAM FOR\tADDRESS\tWEIGHT\tHEALTH CHECK\tSTATE")
 			for _, u := range st.Upstreams {
 				host, weight, check, state := cmp.Or(u.Host, "every other host"), strconv.Itoa(u.Weight), "none", "in use"
+				switch {
+				case u.Backend != "":
+					host = "backend " + u.Backend
+				case u.Route != "":
+					host += " (" + u.Route + ")"
+				}
 				if u.Backup {
 					weight = "backup"
 				}
@@ -637,7 +643,7 @@ func (c *ctl) routes(args []string) error {
 }
 
 func (c *ctl) share(args []string) error {
-	usage := fmt.Errorf("usage: tempeh ctl share <request-id> | -ip IP|CIDR|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME|-api NAME [-op OP] [-action block] [-verified no] [-category C] [-status 4xx] [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
+	usage := fmt.Errorf("usage: tempeh ctl share <request-id> | -ip IP|CIDR|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME|-api NAME [-op OP]|-backend NAME [-action block] [-verified no] [-category C] [-status 4xx] [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -647,7 +653,7 @@ func (c *ctl) share(args []string) error {
 	detail := fs.String("detail", "summary", "summary, or technical for someone debugging their client")
 	note := fs.String("note", "", "shown at the top of the report")
 	filter := map[string]*string{}
-	for _, k := range []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot", "api", "op", "action", "verified", "category", "status"} {
+	for _, k := range []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot", "api", "op", "backend", "action", "verified", "category", "status"} {
 		filter[k] = fs.String(k, "", "the decisions to share, as tempeh ctl events picks them")
 	}
 	limit := fs.Int("limit", 10000, "the newest this many, at most 10000; the same requests share a line")
@@ -799,7 +805,30 @@ func printKnownBots(w io.Writer, rep *api.BotsReport) {
 // printRoutes lists the routes, and where everything else goes.
 func printRoutes(w io.Writer, rep *api.RoutesReport) {
 	for _, r := range rep.Config {
-		fmt.Fprintf(w, "%s\t%s\ttempeh.yaml\n", clean(r.Host), clean(r.Upstream))
+		host, to := r.Host, r.Upstream
+		var picks []string
+		if r.Path != "" {
+			picks = append(picks, "path "+r.Path)
+		}
+		if len(r.Methods) > 0 {
+			picks = append(picks, strings.Join(r.Methods, ","))
+		}
+		if r.When != "" {
+			picks = append(picks, "when "+r.When)
+		}
+		if len(picks) > 0 || r.Order > 1 || r.Name != "" {
+			host += fmt.Sprintf(" #%d", r.Order)
+			if r.Name != "" {
+				host += " " + r.Name
+			}
+			if len(picks) > 0 {
+				host += " (" + strings.Join(picks, "; ") + ")"
+			}
+		}
+		if r.Backend != "" {
+			to = "backend " + r.Backend + ": " + to
+		}
+		fmt.Fprintf(w, "%s\t%s\ttempeh.yaml\n", clean(host), clean(to))
 	}
 	for _, e := range rep.Added {
 		fmt.Fprintf(w, "%s\t%s\tadded by %s, %s\n", clean(e.Host), clean(e.Upstream), clean(e.By), e.Added.Local().Format(time.DateTime))
@@ -958,9 +987,10 @@ func (c *ctl) events(args []string) error {
 	verified := fs.String("verified", "", "with -bot: yes, no (not verified) or unverifiable")
 	apiName := fs.String("api", "", "an API, as openapi.apis names it")
 	op := fs.String("op", "", "with -api: one of its operations (\"GET /items/{id}\"), or unknown for what its document lacks")
+	backend := fs.String("backend", "", "the route that took the requests (req.backend); - for the main upstream")
 	fs.Parse(args)
 	q := url.Values{"limit": {fmt.Sprint(*n)}, "action": {*action}, "ip": {*ip}, "rule": {*rule}, "q": {*search}}
-	for k, v := range map[string]string{"category": *category, "status": *status, "mcp": *mcp, "bot": *bot, "verified": *verified, "api": *apiName, "op": *op} {
+	for k, v := range map[string]string{"category": *category, "status": *status, "mcp": *mcp, "bot": *bot, "verified": *verified, "api": *apiName, "op": *op, "backend": *backend} {
 		if v != "" {
 			q.Set(k, v)
 		}

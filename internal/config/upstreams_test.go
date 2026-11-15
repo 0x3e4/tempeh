@@ -22,7 +22,7 @@ func TestUpstreams(t *testing.T) {
 	}
 	c, err = load("upstream: [https://10.0.0.1:443, https://10.0.0.2:443]\nupstream_fail_timeout: 30s\nupstream_sni_from_host: true\n" +
 		"routes:\n  shop.example.com:\n    upstream:\n      - http://a.internal:8080/app\n      - http://b.internal:8080/app/\n")
-	if err != nil || len(c.Upstream) != 2 || c.UpstreamFailTimeout.String() != "30s" || len(c.Routes["shop.example.com"].Upstream) != 2 {
+	if err != nil || len(c.Upstream) != 2 || c.UpstreamFailTimeout.String() != "30s" || len(c.Routes["shop.example.com"][0].Upstream) != 2 {
 		t.Fatalf("several: %v %v %v", c.Upstream, c.Routes, err)
 	}
 	t.Setenv("TEMPEH_UPSTREAM", "http://a:80, http://b:80")
@@ -75,7 +75,7 @@ routes:
 	if h := c.UpstreamHealth; h.Interval.String() != "5s" || h.Timeout.String() != "2s" || h.Fall != 3 || h.Rise != 2 {
 		t.Fatalf("health defaults %+v", h)
 	}
-	if h := c.Routes["shop.example.com"].Health; h.Port != 8082 || h.Fall != 2 || h.Rise != 1 || h.Timeout.String() != "3s" {
+	if h := c.Routes["shop.example.com"][0].Health; h.Port != 8082 || h.Fall != 2 || h.Rise != 1 || h.Timeout.String() != "3s" {
 		t.Fatalf("route health %+v", h)
 	}
 	for _, bad := range []string{

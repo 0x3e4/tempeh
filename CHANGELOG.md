@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Routes by path, method or condition, and named backends. A key of
+  `routes` takes one route, as before, or a list: the first route whose
+  `path` (a prefix at segment boundaries), `methods` and `when` (CEL over
+  the request as it arrived: `req.*`, `client.ip`, `country`, `asn`,
+  `as_org`, `hosting`, `onion`, `tls.*`) all hold takes the request, and
+  one that none takes is answered 404. `backends` are upstreams with a
+  name that routes share, with one health check per address. A path under
+  a route's as sent but not as normalized, or the other way round
+  (`/api/..%2fadmin`), is blocked. Rules see `req.backend`, the route that
+  took the request; decisions record it, and the dashboard, `/v1/events`,
+  `ctl events`, `ctl share` and shared links filter by it. robots.txt and
+  OpenAPI documents are fetched by the route a visitor's GET would take.
+  New: `tempeh_route_misses_total`, `tempeh_route_errors_total`; routes
+  and status list conditions and backends.
 - Onion services: `listen.onion` takes the visitors tor passes on with
   `HiddenServiceExportCircuitID haproxy`, each named by its circuit.
   Every circuit is a client of its own: counts, reputation and rate

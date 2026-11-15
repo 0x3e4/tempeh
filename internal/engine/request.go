@@ -50,8 +50,11 @@ type Request struct {
 	// Cost what the request is expected to cost the upstream, in typical
 	// requests of the host (package cost). CostSpent is what it did cost,
 	// once the upstream answered; the rules don't see it.
-	Route     string `json:"route,omitempty"`
-	Cost      int    `json:"cost,omitempty"`
+	Route string `json:"route,omitempty"`
+	Cost  int    `json:"cost,omitempty"`
+	// Backend is the route of routes: that took the request (its name,
+	// else its backend's); "" for the main upstream or an unnamed route.
+	Backend   string `json:"backend,omitempty"`
 	CostSpent int    `json:"cost_spent,omitempty"`
 
 	// Status is the upstream response status. It is 0 while the request
@@ -535,6 +538,49 @@ func (r *Request) Activation() map[string]any {
 	return r.memo.act
 }
 
+// RouteActivation is what a route's condition sees (policy.RouteFields):
+// the request as it arrived, before anything about it is counted.
+func (r *Request) RouteActivation() map[string]any {
+	names := make([]string, 0, len(r.Headers))
+	for k := range r.Headers {
+		names = append(names, k)
+	}
+	return map[string]any{
+		"req": map[string]any{
+			"ip":              r.ClientIP,
+			"method":          r.Method,
+			"scheme":          r.Scheme,
+			"host":            r.Host,
+			"host_normalized": NormalizeHost(r.Host),
+			"path":            r.Path,
+			"path_decoded":    decode(decode(r.Path, false), false),
+			"path_normalized": NormalizePath(r.Path),
+			"query":           r.Query,
+			"query_decoded":   Decode(Decode(r.Query)),
+			"uri":             r.URI(),
+			"proto":           r.Proto,
+			"ua":              r.Header("user-agent"),
+			"headers":         r.Headers,
+			"header_names":    names,
+		},
+		"client": map[string]any{
+			"ip":      r.ClientIP,
+			"country": r.Client.Country,
+			"asn":     int64(r.Client.ASN),
+			"as_org":  r.Client.ASOrg,
+			"hosting": r.Client.Hosting,
+			"onion":   r.Client.Onion,
+		},
+		"tls": map[string]any{
+			"present": r.TLS.Present,
+			"ja4":     r.TLS.JA4,
+			"version": r.TLS.Version,
+			"sni":     r.TLS.SNI,
+			"alpn":    r.TLS.ALPN,
+		},
+	}
+}
+
 func (r *Request) activation() map[string]any {
 	names := make([]string, 0, len(r.Headers))
 	for k := range r.Headers {
@@ -562,6 +608,7 @@ func (r *Request) activation() map[string]any {
 			"labyrinth":       r.Labyrinth,
 			"route":           r.Route,
 			"cost":            r.Cost,
+			"backend":         r.Backend,
 		},
 		"tls": map[string]any{
 			"present":      r.TLS.Present,

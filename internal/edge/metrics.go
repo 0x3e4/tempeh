@@ -82,6 +82,8 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	counter("tempeh_private_tokens_redeemed_total", "Privacy Pass tokens (Private Access Tokens) that cleared a client in place of a challenge.", c.TokensRedeemed.Load())
 	counter("tempeh_private_tokens_refused_total", "Privacy Pass tokens that did not verify, or came twice.", c.TokensRefused.Load())
 	counter("tempeh_untrusted_forwarded_total", "Requests with X-Forwarded-For/Forwarded from peers not in trusted_proxies.", c.UntrustedForwarded.Load())
+	counter("tempeh_route_misses_total", "Requests no route of their host took, answered 404.", c.RouteMisses.Load())
+	counter("tempeh_route_errors_total", "Route conditions (when) that failed to evaluate; the route did not take the request.", c.RouteErrors.Load())
 	counter("tempeh_offender_bans_skipped_total", "Repeat offenders left unbanned because state.offender_bans.max_active or per_minute was reached (their reputation still blocks them).", c.OffenderBansSkipped.Load())
 	counter("tempeh_onion_refused_total", "Connections to listen.onion closed for want of a PROXY header naming a Tor circuit.", c.OnionRefused.Load())
 	counter("tempeh_concurrency_limited_total", "Requests rejected by the per-client concurrency cap.", c.Limited.Load())

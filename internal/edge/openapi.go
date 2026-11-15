@@ -5,6 +5,7 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -117,7 +118,10 @@ func decoded(raw []byte, encoding string, max int64) ([]byte, bool) {
 // fetchDocument reads an API's OpenAPI document from the upstream that
 // serves host, the way that host's requests get there.
 func (s *Server) fetchDocument(ctx context.Context, host, p string) ([]byte, error) {
-	u := s.upstreamFor(host)
+	u := s.upstreamAt(host, p) // the route a visitor's GET for it takes
+	if u == nil {
+		return nil, errors.New("no route of " + host + " takes " + p)
+	}
 	target := *u.target
 	target.Path = strings.TrimSuffix(target.Path, "/") + p
 	target.RawPath, target.RawQuery = "", ""

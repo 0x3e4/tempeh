@@ -224,13 +224,10 @@ func (s *Server) checkUpstreams(ctx context.Context) {
 	}
 }
 
-// allUpstreams are the main upstream and the routes'.
+// allUpstreams are the main upstream, the backends routes name and the
+// routes' own.
 func (s *Server) allUpstreams() []*upstream {
-	out := []*upstream{s.upstream}
-	for _, u := range s.routes().m {
-		out = append(out, u)
-	}
-	return out
+	return append([]*upstream{s.upstream}, s.routes().routedUpstreams()...)
 }
 
 // check asks one address for the health check's path once, and takes it
@@ -312,7 +309,9 @@ type UpstreamTarget struct {
 	// Checked: it has a health check; Healthy says whether it passes.
 	Checked bool   `json:"checked,omitempty"`
 	Healthy bool   `json:"healthy,omitempty"`
-	Host    string `json:"host,omitempty"` // the route's host; "" for the main upstream
+	Host    string `json:"host,omitempty"`    // the route's host; "" for the main upstream or a backend
+	Backend string `json:"backend,omitempty"` // the entry of backends it belongs to
+	Route   string `json:"route,omitempty"`   // the name of the route of Host it belongs to
 	// Why says what left it out, while it is: a request's error or the
 	// health check's. Until is when a request may go there again after
 	// one failed.
@@ -325,10 +324,10 @@ type UpstreamTarget struct {
 func (s *Server) UpstreamTargets() []UpstreamTarget {
 	now := time.Now().UnixNano()
 	var out []UpstreamTarget
-	add := func(host string, u *upstream) {
+	add := func(host, backend, route string, u *upstream) {
 		for _, t := range u.targets {
 			x := UpstreamTarget{URL: redactedURL(t.url), Up: !t.out(now), Weight: t.weight, Backup: t.backup,
-				Checked: u.health.Path != "", Healthy: u.health.Path != "" && !t.sick.Load(), Host: host}
+				Checked: u.health.Path != "", Healthy: u.health.Path != "" && !t.sick.Load(), Host: host, Backend: backend, Route: route}
 			if !x.Up {
 				if w := t.why.Load(); w != nil {
 					x.Why = *w
@@ -340,10 +339,19 @@ func (s *Server) UpstreamTargets() []UpstreamTarget {
 			out = append(out, x)
 		}
 	}
-	add("", s.upstream)
-	m := s.routes().m
-	for _, host := range slices.Sorted(maps.Keys(m)) {
-		add(host, m[host])
+	add("", "", "", s.upstream)
+	rt := s.routes()
+	for _, name := range slices.Sorted(maps.Keys(rt.backends)) {
+		if u := rt.backends[name]; u != nil {
+			add("", name, "", u)
+		}
+	}
+	for _, host := range slices.Sorted(maps.Keys(rt.m)) {
+		for _, r := range rt.m[host] {
+			if r.backend == "" {
+				add(host, "", r.name, r.up)
+			}
+		}
 	}
 	return out
 }

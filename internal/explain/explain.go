@@ -93,6 +93,12 @@ func Write(w io.Writer, e *events.Event) {
 	if r.Robots != "" {
 		fmt.Fprintf(w, "  robots.txt: %s for %s\n", r.Robots, Clean(r.Client.Bot))
 	}
+	if r.Backend != "" {
+		fmt.Fprintf(w, "  route: %s\n", Clean(r.Backend))
+	}
+	if r.Client.Onion {
+		fmt.Fprintln(w, "  onion: through Tor; the address is the visitor's circuit")
+	}
 	if m := &r.MCP; m.Endpoint != "" {
 		fmt.Fprintf(w, "  mcp: %s, %s", Clean(m.Endpoint), Clean(m.Kind))
 		if len(m.Methods) > 0 {

@@ -61,7 +61,7 @@ upstream_sni_from_host: false
 # count, an expired certificate passes) or off (nothing: self-signed, any name).
 upstream_tls_verify: full
 # Hosts with an upstream of their own, such as a service hosted elsewhere. Keys
-# are host names or *.domain (the subdomains); read at startup.
+# are host names or *.domain (the subdomains); taken up on reload.
 # routes:
 #   status.example.com:
 #     upstream: "https://example.statuspage.example"   # or a list, as upstream
@@ -70,6 +70,19 @@ upstream_tls_verify: full
 #     sni_from_host: false    # upstream_sni_from_host for this route
 #     health: {path: /health} # upstream_health for this route
 #     tls_verify: full        # upstream_tls_verify for this route; empty inherits it
+#   shop.example.com:         # or a list: the first route that holds takes a
+#     - name: api             # request (path, methods and when all hold); one
+#       path: /api            # none takes gets 404. README "Routes and backends"
+#       methods: [GET, POST]
+#       backend: api          # an entry of backends, in place of upstream
+#     - when: '"x-beta" in req.headers && cidr("10.0.0.0/8").containsIP(req.ip)'
+#       upstream: http://beta:3000
+#     - backend: web          # everything else of the host
+# Named upstreams routes share (one health check per address, whatever the
+# number of routes); each takes upstream, health, host, sni_from_host, tls_verify.
+backends: {}
+#   api: {upstream: [http://api-a:8080, http://api-b:8080], health: {path: /healthz}}
+#   web: {upstream: http://web:3000}
 
 admin:
   # Never publish this port to the internet, but keep it on all interfaces:

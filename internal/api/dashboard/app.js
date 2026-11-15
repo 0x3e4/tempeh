@@ -18,7 +18,7 @@
   // The filters the decisions list takes besides action and host. PICKS
   // pick decisions on their own; the rest only narrow, as a shared link
   // needs one of PICKS.
-  const PICKS = ["ip", "rule", "country", "asn", "path", "q", "mcp", "bot", "api", "op"];
+  const PICKS = ["ip", "rule", "country", "asn", "path", "q", "mcp", "bot", "api", "op", "backend"];
   const FILTERS = [...PICKS, "verified", "category", "status"];
 
   const q = new URLSearchParams(location.search);
@@ -37,6 +37,7 @@
     bot: q.get("bot") || "", // the bot a client claims to be
     api: q.get("api") || "", // an API, as openapi.apis names it
     op: q.get("op") || "", // one of its operations, or unknown for what its document lacks
+    backend: q.get("backend") || "", // the route that took the request (req.backend), - for the main upstream
     verified: VERIFIED.includes(q.get("verified")) ? q.get("verified") : "", // and whether that held
     category: q.get("category") || "", // a client category, unknown for none
     status: /^[1-5](xx|\d\d)$/.test(q.get("status") || "") ? q.get("status") : "", // a response status or class
@@ -787,6 +788,7 @@
     if (state.api || state.op) {
       parts.push(["API", clean((state.api || "any") + (state.op === "unknown" ? ", not in its document" : state.op ? ": " + state.op : "")), () => { state.api = ""; state.op = ""; }]);
     }
+    if (state.backend) parts.push(["route", state.backend === "-" ? "main upstream" : clean(state.backend), () => { state.backend = ""; }]);
     if (state.category) parts.push(["category", clean(catName(state.category === "unknown" ? "" : state.category)), () => { state.category = ""; }]);
     if (state.status) parts.push(["response", clean(statusName(state.status)), () => { state.status = ""; }]);
     scope.hidden = parts.length === 0;
@@ -1033,6 +1035,7 @@
     }
     if (c.onion) facts.push(["onion service", "came through Tor: the address is the visitor's circuit, and a new circuit is a new client"]);
     if (c.asn) facts.push(["network", el("button", { type: "button", class: "link", title: "Show decisions from this network", onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "") + (c.hosting ? ", rents out servers" : "")))]);
+    if (r.backend) facts.push(["route", el("button", { type: "button", class: "link", title: "Show the decisions this route took", onclick: () => filterBy("backend", r.backend) }, clean(r.backend))]);
     if (c.feeds && c.feeds.length) facts.push(["on the lists", clean(c.feeds.join(", "))]);
     if (r.login && r.login.attempt) {
       const l = r.login;
@@ -1201,6 +1204,7 @@
       c.country ? ["country", "country " + c.country, "client.country == " + s(c.country)] : null,
       c.onion ? ["onion", "every visitor of the onion service", "client.onion"] : null,
       host ? ["host", "host " + host, "req.host_normalized == " + s(host)] : null,
+      r.backend ? ["backend", "route " + r.backend, "req.backend == " + s(r.backend)] : null,
       ["path", "path " + r.path, "req.path == " + s(r.path)],
       ["method", "method " + r.method, "req.method == " + s(r.method)],
       ua ? ["ua", "user-agent " + ua, "req.ua == " + s(ua)] : null,
@@ -1733,6 +1737,19 @@
       (d.https ? " over HTTPS. It is asked for " + asked + " and has to show " + check + ($("route-verify").value === "off" ? "." : " for " + cert + ".")
         : " over plain HTTP, unencrypted: keep that to a private network. It is asked for " + asked + ".");
   }
+  // What a route of a host's list takes, under the host: its order, name
+  // and conditions. A host with one route and no conditions shows none.
+  function routePicks(r) {
+    const parts = [];
+    if (r.path) parts.push("path " + r.path);
+    if (r.methods && r.methods.length) parts.push(r.methods.join(", "));
+    if (r.when) parts.push("when " + r.when);
+    if (!parts.length && !(r.order > 1) && !r.name) return null;
+    const head = (r.order ? r.order + ". " : "") + (r.name ? r.name + ": " : "");
+    return el("div", { class: "meta" }, el("span", { class: "clip", title: clean(head + parts.join(" · ")) },
+      clean(head + (parts.length ? parts.join(" · ") : "everything else"))));
+  }
+
   function renderUpstreams(rep) {
     $("upstreams-meta").textContent = "hosts without a route go to " + clean(rep.main || "the main upstream");
     const rows = [
@@ -1749,9 +1766,10 @@
         el("th", { scope: "col" }, "site"), el("th", { scope: "col" }, "server"), el("th", { scope: "col", class: "opt" }, "asked for"),
         el("th", { scope: "col", class: "opt" }, "certificate"), el("th", { scope: "col", class: "opt" }, "from"),
         allowed.admin ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
-      el("tbody", {}, rows.map((r) => el("tr", { key: r.host },
-        el("td", {}, hostCell(r.host)),
-        el("td", {}, el("span", { class: "clip wrap-url", title: clean(r.upstream) }, clean(r.upstream))),
+      el("tbody", {}, rows.map((r) => el("tr", { key: r.host + " " + (r.order || 0) },
+        el("td", {}, hostCell(r.host), routePicks(r)),
+        el("td", {}, r.backend ? el("span", { class: "meta" }, "backend " + clean(r.backend) + ": ") : null,
+          el("span", { class: "clip wrap-url", title: clean(r.upstream) }, clean(r.upstream))),
         el("td", { class: "meta opt" }, r.send_host === "upstream" ? "its own name" : r.send_host ? clean(r.send_host) : "the site’s name"),
         el("td", { class: "meta opt" }, (r.upstream || "").startsWith("https:")
           ? (VERIFY[r.tls_verify || ""] || clean(r.tls_verify)) + (r.tls_verify === "off" ? "" : r.sni_from_host ? ", for the site" : ", for the server")
@@ -2576,13 +2594,16 @@
       $("addresses").replaceChildren();
       return;
     }
-    const pool = (u) => list.filter((x) => x.host === u.host).length > 1;
+    const group = (u) => (u.backend ? "b:" + u.backend : (u.host || "") + " " + (u.route || ""));
+    const pool = (u) => list.filter((x) => group(x) === group(u)).length > 1;
+    const forCell = (u) => u.backend ? "backend " + clean(u.backend)
+      : u.host ? clean(u.host + (u.route ? " (" + u.route + ")" : "")) : el("span", { class: "meta" }, "every other host");
     full($("addresses"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "for"), el("th", { scope: "col" }, "address"), el("th", { scope: "col", class: "opt" }, "weight"),
         el("th", { scope: "col", class: "opt" }, "health check"), el("th", { scope: "col" }, "state"))),
-      el("tbody", {}, list.map((u) => el("tr", { key: (u.host || "") + " " + u.url },
-        el("td", { class: "nowrap" }, u.host ? clean(u.host) : el("span", { class: "meta" }, "every other host")),
+      el("tbody", {}, list.map((u) => el("tr", { key: group(u) + " " + u.url },
+        el("td", { class: "nowrap" }, forCell(u)),
         el("td", { class: "fill-wide" }, el("span", { class: "clip mono", title: clean(u.url) }, clean(u.url))),
         el("td", { class: "opt meta nowrap" }, u.backup ? "backup" : pool(u) ? String(u.weight) : ""),
         el("td", { class: "opt nowrap" + (u.checked && !u.healthy ? " flag-note" : " meta") }, !u.checked ? "none" : u.healthy ? "passes" : "fails"),

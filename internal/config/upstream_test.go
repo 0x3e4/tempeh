@@ -73,7 +73,7 @@ func TestRoutes(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "c.yaml")
 	os.WriteFile(f, []byte(`{upstream_tls_verify: ignore_expiry, routes: {"App.Example.com.": {upstream: "https://a"}}}`), 0o644)
 	c, err := Load(f)
-	if err != nil || c.Routes["app.example.com"].TLSVerify != TLSVerifyIgnoreExpiry {
+	if err != nil || c.Routes["app.example.com"][0].TLSVerify != TLSVerifyIgnoreExpiry {
 		t.Errorf("%+v %v", c, err)
 	}
 }

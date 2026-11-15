@@ -1,0 +1,233 @@
+package config
+
+import (
+	"bytes"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/0x3e4/tempeh/internal/policy"
+)
+
+// Backend is an upstream with a name: the addresses that serve the same
+// sites, how they are checked and asked. Routes send requests to it by
+// its name; every route naming it shares its health checks.
+type Backend struct {
+	Upstream Upstreams `yaml:"upstream"`
+	Health   Health    `yaml:"health"`
+	// Host, SNIFromHost and TLSVerify as for a route.
+	Host        string `yaml:"host"`
+	SNIFromHost bool   `yaml:"sni_from_host"`
+	TLSVerify   string `yaml:"tls_verify"`
+}
+
+// RouteList is a host's routes: in tempeh.yaml one route, or a list whose
+// first match takes a request.
+type RouteList []Route
+
+// UnmarshalYAML takes one route (a mapping) or a list of them. Keys a
+// route does not have are refused, as everywhere in tempeh.yaml: a typo
+// must not leave a condition out unnoticed.
+func (l *RouteList) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.MappingNode:
+		var r Route
+		if err := strictDecode(n, &r); err != nil {
+			return err
+		}
+		*l = RouteList{r}
+		return nil
+	case yaml.SequenceNode:
+		var list []Route
+		if err := strictDecode(n, &list); err != nil {
+			return err
+		}
+		*l = list
+		return nil
+	}
+	return fmt.Errorf("line %d: a route, or a list of routes", n.Line)
+}
+
+// strictDecode decodes n into v refusing unknown keys, which Node.Decode
+// does not: through a decoder of its own, naming the line n starts at.
+func strictDecode(n *yaml.Node, v any) error {
+	data, err := yaml.Marshal(n)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("routes, line %d: %w", n.Line, err)
+	}
+	return nil
+}
+
+// MaxRoutesPerHost bounds a host's list: every request for the host goes
+// through it in order.
+const MaxRoutesPerHost = 100
+
+var (
+	backendName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
+	methodName  = regexp.MustCompile(`^[A-Z][A-Z-]{0,31}$`)
+)
+
+// own is the route's own upstream, as a backend.
+func (r *Route) own() Backend {
+	return Backend{Upstream: r.Upstream, Health: r.Health, Host: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify}
+}
+
+// Conditional says the route picks requests: it has a path, methods or when.
+func (r *Route) Conditional() bool {
+	return r.Path != "" || len(r.Methods) > 0 || r.When != ""
+}
+
+// check validates a backend (of backends, or a route's own) and fills in
+// its defaults.
+func (b *Backend) check(key, defaultVerify string) error {
+	if err := b.Upstream.check(key+": upstream", false); err != nil {
+		return err
+	}
+	if b.SNIFromHost {
+		if err := b.Upstream.check(key+": sni_from_host needs an https:// upstream", true); err != nil {
+			return err
+		}
+	}
+	if err := b.Health.check(key+": health", b.SNIFromHost); err != nil {
+		return err
+	}
+	if b.TLSVerify == "" {
+		b.TLSVerify = defaultVerify
+	}
+	return checkTLSVerify(key+": tls_verify", b.TLSVerify)
+}
+
+func (c *Config) checkBackends() error {
+	for name, b := range c.Backends {
+		if !backendName.MatchString(name) {
+			return fmt.Errorf("backends: %q: a name of lowercase letters, digits, '.', '_' and '-', up to 63", name)
+		}
+		if err := b.check("backends: "+name, c.UpstreamTLSVerify); err != nil {
+			return err
+		}
+		c.Backends[name] = b
+	}
+	return nil
+}
+
+// RouteKey normalizes a routes key (a host name or *.domain).
+func RouteKey(host string) (string, error) {
+	key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if key == "" || strings.ContainsAny(key, ":/ ") || strings.Contains(key[1:], "*") || (strings.HasPrefix(key, "*") && !strings.HasPrefix(key, "*.")) {
+		return "", fmt.Errorf("%q: use a host name or *.domain", host)
+	}
+	return key, nil
+}
+
+// checkRouteList validates a host's routes and normalizes the host, the
+// key it is found under, and each route's path, methods and name.
+func (c *Config) checkRouteList(host string, list RouteList) (string, RouteList, error) {
+	key, err := RouteKey(host)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(list) == 0 || len(list) > MaxRoutesPerHost {
+		return "", nil, fmt.Errorf("%s: 1 to %d routes", key, MaxRoutesPerHost)
+	}
+	out := make(RouteList, len(list))
+	for i, r := range list {
+		at := key
+		if len(list) > 1 {
+			at = fmt.Sprintf("%s, route %d", key, i+1)
+		}
+		if r, err = c.checkRoute(at, r); err != nil {
+			return "", nil, err
+		}
+		out[i] = r
+	}
+	return key, out, nil
+}
+
+func (c *Config) checkRoute(at string, r Route) (Route, error) {
+	if r.Path != "" {
+		p, err := RoutePath(r.Path)
+		if err != nil {
+			return r, fmt.Errorf("%s: path: %w", at, err)
+		}
+		r.Path = p
+	}
+	for i, m := range r.Methods {
+		m = strings.ToUpper(strings.TrimSpace(m))
+		if !methodName.MatchString(m) {
+			return r, fmt.Errorf("%s: methods: %q is no HTTP method", at, r.Methods[i])
+		}
+		r.Methods[i] = m
+	}
+	if r.When != "" {
+		if _, err := policy.CompileCondition(r.When); err != nil {
+			return r, fmt.Errorf("%s: when: %w", at, err)
+		}
+	}
+	switch {
+	case r.Backend != "":
+		if r.own().Upstream != nil || r.Health.Path != "" || r.Host != "" || r.SNIFromHost || r.TLSVerify != "" {
+			return r, fmt.Errorf("%s: backend %q or an upstream of the route's own, not both (host, health, sni_from_host and tls_verify belong to the backend)", at, r.Backend)
+		}
+		if _, ok := c.Backends[r.Backend]; !ok {
+			return r, fmt.Errorf("%s: backend %q is not in backends", at, r.Backend)
+		}
+		if r.Name == "" {
+			r.Name = r.Backend
+		}
+	default:
+		b := r.own()
+		if err := b.check(at, c.UpstreamTLSVerify); err != nil {
+			return r, err
+		}
+		r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify = b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify
+	}
+	if r.Name != "" && !backendName.MatchString(r.Name) {
+		return r, fmt.Errorf("%s: name %q: lowercase letters, digits, '.', '_' and '-', up to 63", at, r.Name)
+	}
+	return r, nil
+}
+
+// RoutePath checks a route's path and returns it without a trailing
+// slash: a plain path, no query, escapes, or dot segments, since requests
+// are matched on their path both as sent and normalized.
+func RoutePath(p string) (string, error) {
+	switch {
+	case !strings.HasPrefix(p, "/"):
+		return "", fmt.Errorf("%q must start with /", p)
+	case strings.ContainsAny(p, "?#%\\;* \t\r\n"):
+		return "", fmt.Errorf("%q: a plain path (no ?, #, %%, \\, ;, * or spaces)", p)
+	case strings.Contains(p, "//"):
+		return "", fmt.Errorf("%q has an empty segment", p)
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return "", fmt.Errorf("%q has a dot segment", p)
+		}
+	}
+	if p != "/" {
+		p = strings.TrimSuffix(p, "/")
+	}
+	return p, nil
+}
+
+// CheckRoute validates a single route of a host's own upstream, as the
+// dashboard adds them, and normalizes the host.
+func CheckRoute(host string, r Route, defaultVerify string) (string, Route, error) {
+	key, err := RouteKey(host)
+	if err != nil {
+		return "", r, err
+	}
+	b := r.own()
+	if err := b.check(key, defaultVerify); err != nil {
+		return "", r, err
+	}
+	r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify = b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify
+	return key, r, nil
+}

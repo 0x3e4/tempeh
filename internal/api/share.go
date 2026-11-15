@@ -159,7 +159,7 @@ func (a *API) createShare(w http.ResponseWriter, r *http.Request) {
 // of them at least, so a link never shares everything. shareNarrows only
 // narrow what those picked: every 4xx or every browser would be anyone's.
 var (
-	shareFilters = []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot", "api", "op"}
+	shareFilters = []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot", "api", "op", "backend"}
 	shareNarrows = []string{"action", "category", "status", "verified"}
 )
 
@@ -266,6 +266,7 @@ func shareScope(q url.Values, detail string) string {
 	add("mcp", "MCP", same)
 	add("bot", "claiming to be", same)
 	add("api", "to the API", same)
+	add("backend", "taken by the route", same)
 	if op := q.Get("op"); op == "unknown" {
 		parts = append(parts, "for endpoints the API's document lacks")
 	} else {

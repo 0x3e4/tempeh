@@ -108,14 +108,15 @@ func TestRouteRobots(t *testing.T) {
 routes:
   app.example.com: {upstream: `+ext.URL+`, host: upstream}
 `)
-	f, err := h.srv.upstreamFor("app.example.com").robots(t.Context(), h.srv.upstreamFor("app.example.com").sendHost("app.example.com"))
+	u := h.srv.upstreamAt("app.example.com", "/robots.txt")
+	f, err := u.robots(t.Context(), u.sendHost("app.example.com"))
 	if err != nil || f == nil {
 		t.Fatalf("robots: %v %v", f, err)
 	}
 	if got := asked(); len(got) != 1 || got[0] != strings.TrimPrefix(ext.URL, "http://") {
 		t.Errorf("robots.txt asked as %v", got)
 	}
-	if h.srv.upstreamFor("other.example.com") != h.srv.upstream {
+	if h.srv.upstreamAt("other.example.com", "/robots.txt") != h.srv.upstream {
 		t.Error("another host left the main upstream")
 	}
 }

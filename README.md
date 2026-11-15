@@ -34,6 +34,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
 - [Behind your reverse proxy](#behind-your-reverse-proxy)
+- [Routes and backends](#routes-and-backends)
 - [Auth requests (nginx, Traefik, Caddy)](#auth-requests-nginx-traefik-caddy)
 - [Several workers, updates without downtime](#several-workers-updates-without-downtime)
 - [Several hosts (Redis)](#several-hosts-redis)
@@ -134,8 +135,8 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
-| **Next: content switching** | Routes chosen by path, method, header or country (CEL), not only by host; named backends with least-connections balancing, slow start, sticky sessions and timeouts of their own; servers drained or put in maintenance from the dashboard, so tempeh can take over what a load balancer's content switching does today. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
+| **Next: content switching** | Routes that strip a path prefix, timeouts per backend, least-connections balancing, slow start and sticky sessions, servers drained or put in maintenance from the dashboard, and routes with conditions added there: so tempeh can take over what a load balancer's content switching does today. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -153,6 +154,7 @@ does their story add up?"** Its design follows from that:
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Failed logins are told by status, redirect or answer, so identity providers that answer both alike count too: presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms, and nobody is locked out for good. |
+| **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, and rules see `req.backend`. |
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Onion services** | tor passes each visitor of a `.onion` site with its circuit, and every circuit is a client of its own: one visitor's ban or reputation takes nobody else along, and a solved challenge clears only its circuit. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
@@ -441,7 +443,9 @@ routes:
 Point the host's DNS at tempeh. Keys are host names or `*.domain`, which
 stands for the subdomains and not for the domain itself; a name of its own
 wins over `*.domain`, and the closest `*.domain` over a wider one. Hosts
-without a route go to `upstream`. A reload takes up changed routes.
+without a route go to `upstream`. A reload takes up changed routes. A host
+can also send its requests to several places by path, method or a
+condition: see [Routes and backends](#routes-and-backends).
 
 **From the dashboard.** With `dashboard.actions` on, *Settings* → *Upstreams*
 adds and removes routes, as do `POST /v1/routes` and `tempeh ctl routes`.
@@ -868,6 +872,107 @@ To run two workers in this layout, so updates don't interrupt the sites, see
 
 The internal `8081` blocks can stay as they are. Sites behind a CDN keep the
 layout above.
+
+---
+
+## Routes and backends
+
+`upstream` takes every request no route takes. A route takes the requests
+for a host, or of them those its conditions pick, to a *backend*: a set of
+addresses with a name, which several routes can share. Rules, bans,
+challenges and stats apply to every route like to any other site.
+
+```yaml
+backends:
+  api:
+    upstream: [http://api-a:8080, {url: http://api-b:8080, weight: 2}]
+    health: {path: /healthz}
+  web:
+    upstream: http://web:3000
+
+routes:
+  shop.example.com:
+    - name: api                # what req.backend says for what it takes
+      path: /api               # /api and below it, not /apiary
+      methods: [GET, POST]
+      backend: api
+    - name: beta
+      when: '"x-beta" in req.headers && req.headers["x-beta"] == "1" && cidr("10.0.0.0/8").containsIP(req.ip)'
+      upstream: http://beta:3000   # an upstream of its own, as before
+    - backend: web             # everything else of the host
+  docs.example.com:            # one route, as before
+    upstream: http://docs:80
+```
+
+**How a route is chosen.** First the host, as before: its own name, else
+the closest `*.domain`. Then the first route of the host whose `path`,
+`methods` and `when` all hold, in the order listed. A route without any
+of the three takes everything that reaches it.
+
+- **No route of the host holds:** tempeh answers 404, *Nothing is served
+  at this address*, and the request goes nowhere. It counts for the client
+  as an upstream's 404 would, and the decision's reason says
+  `no route of the host takes this request`. A host meant to send
+  everything somewhere ends its list with a route without conditions.
+  Hosts without a key in `routes` go to `upstream`.
+- **`path`** is a prefix at segment boundaries: `/api` takes `/api` and
+  `/api/orders`, not `/apiary`. It is compared with letter case, and has
+  to be a plain path: no query, escapes, `;`, `*` or dot segments.
+- **A path ambiguous for a route is refused.** tempeh picks the route by
+  the path normalized (escapes decoded, `//`, `./` and `../` resolved), and
+  the upstream gets the path as sent. A request under a route's path in the
+  one but not the other, such as `/api/..%2fadmin` or
+  `/static/..%2fapi/orders`, would be judged for one place and read by
+  another: it is blocked, with the reason `path ambiguous for the route at
+  /api`. Escapes below the route's path (`/api/caf%C3%A9`) are the
+  upstream's business.
+- **`methods`** lists the methods it takes, in any case.
+- **`when`** is CEL over the request as it arrived. It reads
+  `req.ip`, `method`, `scheme`, `host`, `host_normalized`, `path`,
+  `path_normalized`, `path_decoded`, `query`, `query_decoded`, `uri`,
+  `proto`, `ua`, `headers` and `header_names`; `client.ip`, `country`,
+  `asn`, `as_org`, `hosting` and `onion`; and `tls.present`, `ja4`,
+  `version`, `sni` and `alpn`. Nothing tempeh counts or judges: a client's
+  reputation or rate changes while it is served, and moving it to another
+  backend by it would make what happens impossible to follow. A condition
+  reading anything else fails to load.
+- **A header that may be missing** is asked for with `in` first, as
+  above: `req.headers["x-beta"]` alone fails to evaluate for a request
+  without it. A `when` that fails to evaluate takes nothing; the
+  decision's trace names it, and `tempeh_route_errors_total` counts it.
+- **What the client sends, the client chooses.** A header or a cookie is
+  no reason to trust anyone: a route to something internal needs more,
+  such as `cidr(…).containsIP(req.ip)` above.
+
+**Backends.** A route names a backend (`backend: api`) or has an upstream
+of its own (`upstream`, with `health`, `host`, `sni_from_host` and
+`tls_verify` as in [Services hosted elsewhere](#services-hosted-elsewhere)
+and [Several upstreams](#several-upstreams)), not both. A backend takes the
+same settings. Every route naming it shares its addresses, its health
+checks and what each address has been through: one check per address,
+however many routes. A route without a `name` is named after its backend.
+
+**What it gives the rest of tempeh.**
+- **`req.backend`** is the route's name (`""` for `upstream` and an
+  unnamed route of its own) for every rule, as for
+  `req.backend == "api" && req.method == "DELETE"`. The route is chosen
+  before the rules run.
+- **Decisions** record it. The dashboard's trace shows the route, and
+  clicking it filters the decisions by it; so do `backend=` on
+  `/v1/events` (`-` for `upstream`), `tempeh ctl events -backend api`, and
+  a shared link to the decisions of a route.
+- **tempeh's own requests** go where a visitor's GET would: robots.txt by
+  the route that takes `/robots.txt` (none: no rules, as a 404 means), and
+  an API's OpenAPI document by the route that takes its path.
+- *Settings* → *Upstreams* and `tempeh ctl routes` list each route with
+  its conditions; *Settings* → *Status* and `tempeh ctl status` list each
+  backend's addresses once.
+- `tempeh_route_misses_total` counts the requests no route took.
+
+**Limits.** At most 100 routes a host, read on reload. Routes added on the
+dashboard send a whole host to one address. Auth requests (nginx
+`auth_request` and its kind) are never forwarded by tempeh, so routes
+don't apply to them and `req.backend` stays empty.
 
 ---
 
@@ -1566,7 +1671,7 @@ rules:
 
 | Variable | Fields |
 |---|---|
-| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `labyrinth` (a link of the [labyrinth](#labyrinth) followed), `route`, `cost` (see [Costs](#costs)) |
+| `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `labyrinth` (a link of the [labyrinth](#labyrinth) followed), `route`, `cost` (see [Costs](#costs)), `backend` (the route that took it; see [Routes and backends](#routes-and-backends)) |
 | `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)), `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `onion` (a visitor of the [onion service](#onion-services-tor)), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty`, `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (IPv6; see [Swarms](#swarms)) |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
 | `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](#client-signals)) |
@@ -4204,12 +4309,12 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
-| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&api=&op=&q=&limit=&before=` | viewer | recent decisions, newest first. `ip=` is an address or a network (`203.0.113.0/24`, `2001:db8:1::/64`). `api=` is an API as `openapi.apis` names it, `op=` one of its operations as the trace names it (`GET /items/{id}`), or `unknown` for requests its document lacks. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&api=&op=&backend=&q=&limit=&before=` | viewer | recent decisions, newest first. `ip=` is an address or a network (`203.0.113.0/24`, `2001:db8:1::/64`). `backend=` is the route that took the request, as `req.backend` names it (`-` for the main upstream and unnamed routes; see [Routes and backends](#routes-and-backends)). `api=` is an API as `openapi.apis` names it, `op=` one of its operations as the trace names it (`GET /items/{id}`), or `unknown` for requests its document lacks. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/summary` | viewer | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | viewer | one decision with its trace |
 | `GET /v1/events/{id}/trace` | viewer | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
 | `POST /v1/events/{id}/share` | operator | a link that shows the decision to someone without the dashboard ([Sharing a decision](#sharing-a-decision)). Takes `{"ttl": "24h", "views": 1, "detail": "summary", "note": "..."}`, every field optional (`views: 0`: until it expires); answers 201 with the `url`, shown only then |
-| `POST /v1/shares` | operator | one link to several decisions: `{"filter": {"ip": "203.0.113.7", "action": "block"}, "limit": 10000}` and the settings of `/v1/events/{id}/share`. The answer counts the decisions (`count`) and the report's lines (`lines`). The filter takes `ip`, `asn`, `country`, `host`, `path`, `rule`, `q`, `mcp`, `bot` (one of them at least), and `action`, `verified`, `category` and `status`, which only narrow |
+| `POST /v1/shares` | operator | one link to several decisions: `{"filter": {"ip": "203.0.113.7", "action": "block"}, "limit": 10000}` and the settings of `/v1/events/{id}/share`. The answer counts the decisions (`count`) and the report's lines (`lines`). The filter takes `ip`, `asn`, `country`, `host`, `path`, `rule`, `q`, `mcp`, `bot`, `api`, `op`, `backend` (one of them at least), and `action`, `verified`, `category` and `status`, which only narrow |
 | `GET /v1/shares`, `DELETE /v1/shares/{id}` | viewer / operator | the shared links that still work, without their tokens; withdraw one |
 | `GET /v1/clients/{ip}` | viewer | a client's behaviour counters |
 | `GET /v1/swarms?host=&top=` | viewer | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
@@ -4218,7 +4323,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/openapi/endpoints?api=` | viewer | the endpoints the workers learned for an API from its traffic ([What clients use](#what-clients-use-discovery)) |
 | `GET /v1/openapi/draft?api=` | viewer | what was learned, as an OpenAPI 3.1 document to download |
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
-| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed) and those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
+| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed; a host with a list has one entry per route, in order, with its `name`, `path`, `methods`, `when` and `backend`), the `backends` they name, those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host`; at most 50,000 bans in effect (409 past that) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
@@ -4237,9 +4342,9 @@ tempeh sigma     sync | lint <paths>
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
-                 reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip IP|CIDR] [-api NAME [-op OP|unknown]] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text]
+                 reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip IP|CIDR] [-api NAME [-op OP|unknown]] [-backend NAME|-] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text]
                  why <request-id> | client <ip> | swarms [-host] | openapi [<api> [-draft]] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
-                 share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot … [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
+                 share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot|-api|-backend … [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
                  tokens [add <name> -role viewer|operator|admin [-ttl 90d] | rm <id>]
@@ -4286,13 +4391,15 @@ the dashboard's sign-in, `cluster` and `share.enabled`.
 
 | Section | What it controls |
 | --- | --- |
-| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go (one address or several, see [Several upstreams](#several-upstreams)), and `upstream_sni_from_host` for a proxy that keeps its own certificates |
+| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`), certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go (one address or several, with `upstream_fail_timeout` and `upstream_health`, see [Several upstreams](#several-upstreams)), `upstream_sni_from_host` for a proxy that keeps its own certificates and `upstream_tls_verify` for an expired or self-signed one |
+| **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](#routes-and-backends)) |
+| **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
-| **`policies`, `sigma`, `watch_rules`** | rule paths, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
+| **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
 | **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |

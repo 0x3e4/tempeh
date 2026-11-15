@@ -112,9 +112,14 @@ type Config struct {
 	UpstreamTLSVerify string `yaml:"upstream_tls_verify"`
 	// Routes send the requests for a host to an upstream of its own, such
 	// as a service hosted elsewhere. Keys are host names or *.domain, which
-	// stands for the subdomains. Read at startup.
-	Routes map[string]Route `yaml:"routes"`
-	Admin  struct {
+	// stands for the subdomains. A key holds one route, or a list whose
+	// first match takes the request: one that matches none is answered
+	// 404 (README "Routes and backends").
+	Routes map[string]RouteList `yaml:"routes"`
+	// Backends are upstreams with a name, which routes send requests to:
+	// one health check and one set of addresses for every route naming it.
+	Backends map[string]Backend `yaml:"backends"`
+	Admin    struct {
 		Listen    string `yaml:"listen"`
 		TokenFile string `yaml:"token_file"`
 		Token     string `yaml:"-"` // from TEMPEH_ADMIN_TOKEN or token_file
@@ -773,8 +778,23 @@ const (
 	TLSVerifyOff          = "off"           // nothing: self-signed certificates, any name
 )
 
-// Route is a host's own upstream.
+// Route takes a host's requests, or those of them its conditions pick (a
+// host may have a list of routes: the first that matches takes the
+// request), to a backend of backends or an upstream of its own.
 type Route struct {
+	// Name is what req.backend says for the requests it takes (default:
+	// the backend's name).
+	Name string `yaml:"name"`
+	// Path picks the requests at and below it (/api: /api and /api/…, not
+	// /apiary), compared with letter case; Methods those with one of them;
+	// When (CEL over policy.RouteFields) those it holds for. All must hold.
+	Path    string   `yaml:"path"`
+	Methods []string `yaml:"methods"`
+	When    string   `yaml:"when"`
+	// Backend names an entry of backends; else Upstream and the fields
+	// below are the route's own.
+	Backend string `yaml:"backend"`
+
 	Upstream Upstreams `yaml:"upstream"` // one URL, or several that serve the same sites
 	Health   Health    `yaml:"health"`   // the route's health check, as upstream_health
 	// Host is the Host header the upstream gets: empty keeps the visitor's,
@@ -806,46 +826,22 @@ func (c *Config) checkUpstreams() error {
 	if err := checkTLSVerify("upstream_tls_verify", c.UpstreamTLSVerify); err != nil {
 		return err
 	}
-	routes := make(map[string]Route, len(c.Routes))
-	for host, r := range c.Routes {
-		key, r, err := CheckRoute(host, r, c.UpstreamTLSVerify)
+	if err := c.checkBackends(); err != nil {
+		return err
+	}
+	routes := make(map[string]RouteList, len(c.Routes))
+	for host, list := range c.Routes {
+		key, list, err := c.checkRouteList(host, list)
 		if err != nil {
 			return fmt.Errorf("routes: %w", err)
 		}
 		if _, dup := routes[key]; dup {
 			return fmt.Errorf("routes: %q is listed twice", key)
 		}
-		routes[key] = r
+		routes[key] = list
 	}
 	c.Routes = routes
 	return nil
-}
-
-// CheckRoute validates a route for host and normalizes the host, the key it
-// is found under. An empty tls_verify takes defaultVerify.
-func CheckRoute(host string, r Route, defaultVerify string) (string, Route, error) {
-	key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if key == "" || strings.ContainsAny(key, ":/ ") || strings.Contains(key[1:], "*") || (strings.HasPrefix(key, "*") && !strings.HasPrefix(key, "*.")) {
-		return "", r, fmt.Errorf("%q: use a host name or *.domain", host)
-	}
-	if err := r.Upstream.check(key+": upstream", false); err != nil {
-		return "", r, err
-	}
-	if r.SNIFromHost {
-		if err := r.Upstream.check(key+": sni_from_host needs an https:// upstream", true); err != nil {
-			return "", r, err
-		}
-	}
-	if err := r.Health.check(key+": health", r.SNIFromHost); err != nil {
-		return "", r, err
-	}
-	if r.TLSVerify == "" {
-		r.TLSVerify = defaultVerify
-	}
-	if err := checkTLSVerify(key+": tls_verify", r.TLSVerify); err != nil {
-		return "", r, err
-	}
-	return key, r, nil
 }
 
 // Load reads a config file (if path is non-empty) on top of the defaults

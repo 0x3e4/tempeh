@@ -81,6 +81,10 @@ type Counters struct {
 	// OffenderBansSkipped counts repeat offenders left unbanned because
 	// state.offender_bans.max_active or per_minute was reached.
 	OffenderBansSkipped atomic.Uint64
+	// RouteMisses counts requests no route of their host took (404);
+	// RouteErrors the routes' when that failed to evaluate.
+	RouteMisses atomic.Uint64
+	RouteErrors atomic.Uint64
 }
 
 // Server is the inline proxy.
@@ -249,14 +253,28 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	if s.upstream, err = s.newUpstream(cfg.Upstream, cfg.UpstreamHealth, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, false); err != nil {
 		return nil, err
 	}
-	for host, r := range cfg.Routes { // checked now, so a bad one stops the start
-		if _, err = s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false); err != nil {
-			return nil, fmt.Errorf("routes: %s: %w", host, err)
+	// Checked now, so a bad one stops the start.
+	for name, b := range cfg.Backends {
+		if _, err = s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, false); err != nil {
+			return nil, fmt.Errorf("backends: %s: %w", name, err)
+		}
+	}
+	for host, list := range cfg.Routes {
+		for _, r := range list {
+			if r.Backend != "" {
+				continue
+			}
+			if _, err = s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false); err != nil {
+				return nil, fmt.Errorf("routes: %s: %w", host, err)
+			}
 		}
 	}
 	if cfg.Robots.Enabled {
 		s.robots = robots.NewCache(cfg.Robots.TTL, cfg.Robots.MaxHosts, func(ctx context.Context, host string) (*robots.File, error) {
-			u := s.upstreamFor(host)
+			u := s.upstreamAt(host, "/robots.txt")
+			if u == nil {
+				return &robots.File{}, nil // a visitor gets 404: no rules (RFC 9309)
+			}
 			return u.robots(ctx, u.sendHost(host))
 		})
 	}
@@ -331,6 +349,9 @@ type reqCtx struct {
 	apiResult    *openapi.Result
 	auth         bool // asked about by a reverse proxy (auth.enabled): answered, never forwarded
 	fixedCost    bool // req.Cost comes from costs.routes
+	// route is where the request goes: chosen before the rules, so they
+	// see req.backend.
+	route routeChoice
 	// upstreamStart is when the request went upstream; ttfb how long the
 	// upstream took to send the response headers.
 	upstreamStart time.Time
@@ -367,6 +388,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.apiBuffered.Add(-rc.apiReserved) }()
 	req := s.buildRequest(r, peer, rc.trustedPeer)
 	rc.req = req
+	if !auth { // a proxy's question is never forwarded: it has no route
+		rc.route = s.chooseRoute(req, false)
+		req.Backend = rc.route.backendName()
+	}
 	client, _ := netip.ParseAddr(req.ClientIP)
 	limited := !s.inflight.acquire(client)
 	if !limited {
@@ -429,6 +454,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The body would be read one way here and another way upstream.
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: "two " + h + " headers"}
+	} else if p := rc.route.ambiguous; p != "" {
+		// The path is under a route's as sent and not as normalized, or
+		// the other way round: tempeh would pick by the one and the
+		// upstream read the other.
+		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+			Reason: "path ambiguous for the route at " + p + ": under it as sent or as normalized, not both"}
 	} else if s.refuseMCPEarly(r, rc) {
 		// Refused on its headers: the body is never read.
 	} else if !s.reserveMCP(r, rc) {
@@ -454,7 +485,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.checkMCP(r, rc)
 	}
 	d := &rc.decision
-	if bypassed && !limited && !rc.misdirected { // the concurrency cap protects tempeh itself
+	d.Errors = append(d.Errors, rc.route.errs...) // a route's when that failed to evaluate
+	if bypassed && !limited && !rc.misdirected {  // the concurrency cap protects tempeh itself
 		waive(d, bypass)
 	}
 	intoLabyrinth(rc) // a link of the labyrinth's is no page of the upstream's
@@ -976,7 +1008,18 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 			rc.aborted = true
 		}
 	}()
-	s.upstreamFor(stats.Host(r.Host)).proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
+	u := rc.route.up
+	if u == nil {
+		// No route of the host takes it: what an upstream without the
+		// page would answer, held against the client as that would be.
+		s.Counters.RouteMisses.Add(1)
+		if rc.decision.Reason == "" {
+			rc.decision.Reason = ReasonNoRoute
+		}
+		s.showPage(w, r, rc.req, http.StatusNotFound, http.StatusNotFound, "Nothing is served at this address.")
+		return
+	}
+	u.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
 }
 
 // setByTempeh are the headers tempeh sets for the upstream, or takes out

@@ -1,0 +1,74 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func loadRoutes(t *testing.T, body string) (*Config, error) {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Load(f)
+}
+
+// A host takes one route or a list; paths, methods and names are
+// normalized, a route naming a backend is named after it by default.
+func TestRouteLists(t *testing.T) {
+	c, err := loadRoutes(t, `backends:
+  api: {upstream: [http://a:8080, {url: http://b:8080, weight: 2}], health: {path: /healthz}}
+routes:
+  Shop.Example.com:
+    - {path: /api/, methods: [get, post], backend: api}
+    - {name: beta, when: 'client.country == "AT"', upstream: http://beta:3000}
+    - {upstream: http://web:3000}
+  docs.example.com: {upstream: http://docs}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := c.Routes["shop.example.com"]
+	if len(l) != 3 || l[0].Path != "/api" || l[0].Methods[1] != "POST" || l[0].Name != "api" || l[1].Name != "beta" || l[2].Conditional() {
+		t.Errorf("routes: %+v", l)
+	}
+	if len(c.Routes["docs.example.com"]) != 1 || c.Backends["api"].Health.Interval == 0 || c.Backends["api"].TLSVerify != TLSVerifyFull {
+		t.Errorf("single route or backend defaults: %+v %+v", c.Routes["docs.example.com"], c.Backends["api"])
+	}
+}
+
+func TestRouteListsRefused(t *testing.T) {
+	for _, c := range []struct{ yaml, want string }{
+		{`routes: {a.example.com: [{backend: nope}]}`, "not in backends"},
+		{"backends: {api: {upstream: http://a}}\nroutes: {a.example.com: [{backend: api, upstream: http://b}]}", "not both"},
+		{"backends: {api: {upstream: http://a}}\nroutes: {a.example.com: [{backend: api, tls_verify: off}]}", "not both"},
+		{`routes: {a.example.com: [{path: api, upstream: http://a}]}`, "must start with /"},
+		{`routes: {a.example.com: [{path: /a/../b, upstream: http://a}]}`, "dot segment"},
+		{`routes: {a.example.com: [{path: "/a%2fb", upstream: http://a}]}`, "plain path"},
+		{`routes: {a.example.com: [{path: //a, upstream: http://a}]}`, "empty segment"},
+		{`routes: {a.example.com: [{methods: ["GET /"], upstream: http://a}]}`, "no HTTP method"},
+		{`routes: {a.example.com: [{name: Bad Name, upstream: http://a}]}`, "name"},
+		{`routes: {a.example.com: [{when: client.penalty > 10, upstream: http://a}]}`, "cannot read client.penalty"},
+		{`routes: {a.example.com: [{when: 'body.type == "json"', upstream: http://a}]}`, "undeclared reference"},
+		{`routes: {a.example.com: [{when: size(req) > 3, upstream: http://a}]}`, "by name"},
+		{`routes: {a.example.com: [{pth: /api, upstream: http://a}]}`, "pth"},
+		{`routes: {a.example.com: []}`, "1 to 100"},
+		{`backends: {"Bad": {upstream: http://a}}`, "backends"},
+		{`backends: {api: {}}`, "upstream"},
+	} {
+		if _, err := loadRoutes(t, c.yaml+"\n"); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.yaml, err, c.want)
+		}
+	}
+	var many strings.Builder
+	many.WriteString("routes:\n  a.example.com:\n")
+	for range MaxRoutesPerHost + 1 {
+		many.WriteString("    - {upstream: http://a}\n")
+	}
+	if _, err := loadRoutes(t, many.String()); err == nil {
+		t.Error("more than MaxRoutesPerHost routes accepted")
+	}
+}

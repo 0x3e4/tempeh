@@ -620,6 +620,9 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 	// api: the API as openapi.apis names it; op: one of its operations, as
 	// the trace names it, or "unknown" for what the document lacks.
 	apiName, op := q.Get("api"), q.Get("op")
+	// backend: the route that took the request (req.backend); "-" for the
+	// main upstream and unnamed routes.
+	backend := q.Get("backend")
 	var asn uint64
 	if s := q.Get("asn"); s != "" {
 		var err error
@@ -647,6 +650,9 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 			}
 		}
 		if apiName != "" && e.Request.API.Name != apiName {
+			return false
+		}
+		if backend == "-" && e.Request.Backend != "" || backend != "" && backend != "-" && e.Request.Backend != backend {
 			return false
 		}
 		switch {
