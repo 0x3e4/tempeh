@@ -254,6 +254,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	if s.upstream, err = s.newUpstream(cfg.Upstream, cfg.UpstreamHealth, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, false, cfg.UpstreamTimeout); err != nil {
 		return nil, err
 	}
+	s.upstream.setBalance(cfg.UpstreamBalance, "tempeh_srv")
 	// Checked now, so a bad one stops the start.
 	for name, b := range cfg.Backends {
 		if _, err = s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, false, b.Timeout); err != nil {
@@ -353,6 +354,8 @@ type reqCtx struct {
 	// route is where the request goes: chosen before the rules, so they
 	// see req.backend.
 	route routeChoice
+	// sticky is the address its sticky cookie names (balance.sticky: cookie).
+	sticky string
 	// upstreamStart is when the request went upstream; ttfb how long the
 	// upstream took to send the response headers.
 	upstreamStart time.Time
@@ -997,7 +1000,14 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	}
 	if c := r.Header.Values("Cookie"); len(c) > 0 {
 		lim := s.limits.Load()
-		if c = withoutOwnCookies(c, lim.clearanceName, lim.visitorName); len(c) > 0 {
+		names := []string{lim.clearanceName, lim.visitorName}
+		if u := rc.route.up; u != nil && u.sticky == config.StickyCookie {
+			if sc, err := r.Cookie(u.cookie); err == nil {
+				rc.sticky = sc.Value // read here: the upstream never sees it
+			}
+			names = append(names, u.cookie)
+		}
+		if c = withoutOwnCookies(c, names...); len(c) > 0 {
 			r.Header["Cookie"] = c
 		} else {
 			r.Header.Del("Cookie")

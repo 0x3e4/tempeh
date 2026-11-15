@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -420,20 +421,20 @@ func (s *Server) https(r *http.Request, rc *reqCtx) bool {
 	return r.TLS != nil || rc.trustedPeer && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-// withoutOwnCookies removes tempeh's cookies (the clearance and the visitor
-// cookie, by their configured names) from Cookie header lines, so the
-// upstream never sees them.
-func withoutOwnCookies(lines []string, clearance, visitor string) []string {
+// withoutOwnCookies removes tempeh's cookies (the clearance, the visitor
+// cookie and a sticky cookie, by their configured names) from Cookie header
+// lines, so the upstream never sees them.
+func withoutOwnCookies(lines []string, names ...string) []string {
 	var out []string
 	for _, line := range lines {
-		if !strings.Contains(line, clearance) && !strings.Contains(line, visitor) {
+		if !slices.ContainsFunc(names, func(n string) bool { return strings.Contains(line, n) }) {
 			out = append(out, line)
 			continue
 		}
 		var keep []string
 		for _, c := range strings.Split(line, ";") {
 			name, _, _ := strings.Cut(strings.TrimSpace(c), "=")
-			if name != clearance && name != visitor {
+			if !slices.Contains(names, name) {
 				keep = append(keep, strings.TrimSpace(c))
 			}
 		}

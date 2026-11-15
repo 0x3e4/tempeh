@@ -25,6 +25,8 @@ type Backend struct {
 	// Timeout bounds the waits for its addresses (connect) and for the
 	// requests that go there; a route can wait longer or less.
 	Timeout Timeouts `yaml:"timeout"`
+	// Balance spreads the requests over its addresses.
+	Balance Balance `yaml:"balance"`
 }
 
 // RouteList is a host's routes: in tempeh.yaml one route, or a list whose
@@ -80,7 +82,7 @@ var (
 
 // own is the route's own upstream, as a backend.
 func (r *Route) own() Backend {
-	return Backend{Upstream: r.Upstream, Health: r.Health, Host: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify, Timeout: r.Timeout}
+	return Backend{Upstream: r.Upstream, Health: r.Health, Host: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify, Timeout: r.Timeout, Balance: r.Balance}
 }
 
 // Conditional says the route picks requests: it has a path, methods or when.
@@ -103,6 +105,9 @@ func (b *Backend) check(key, defaultVerify string) error {
 		return err
 	}
 	if err := b.Timeout.check(key+": timeout", true); err != nil {
+		return err
+	}
+	if err := b.Balance.check(key + ": balance"); err != nil {
 		return err
 	}
 	if b.TLSVerify == "" {
@@ -185,8 +190,8 @@ func (c *Config) checkRoute(at string, r Route) (Route, error) {
 	}
 	switch {
 	case r.Backend != "":
-		if r.own().Upstream != nil || r.Health.Path != "" || r.Host != "" || r.SNIFromHost || r.TLSVerify != "" {
-			return r, fmt.Errorf("%s: backend %q or an upstream of the route's own, not both (host, health, sni_from_host and tls_verify belong to the backend)", at, r.Backend)
+		if r.own().Upstream != nil || r.Health.Path != "" || r.Host != "" || r.SNIFromHost || r.TLSVerify != "" || r.Balance != (Balance{}) {
+			return r, fmt.Errorf("%s: backend %q or an upstream of the route's own, not both (host, health, sni_from_host, tls_verify and balance belong to the backend)", at, r.Backend)
 		}
 		if _, ok := c.Backends[r.Backend]; !ok {
 			return r, fmt.Errorf("%s: backend %q is not in backends", at, r.Backend)
@@ -309,4 +314,73 @@ func shortDuration(d time.Duration) string {
 		s = s[:len(s)-2]
 	}
 	return s
+}
+
+// Balance says how requests are spread over an upstream's addresses
+// (README "Balancing").
+type Balance struct {
+	// Method is round_robin (the default: in turn, by weight) or
+	// least_conn (the address with the fewest requests in flight for its
+	// weight).
+	Method string `yaml:"method"`
+	// SlowStart gives an address that comes back (it failed, or failed
+	// its health check) a growing share over this long, from a twentieth
+	// to all of it; 0: all at once.
+	SlowStart time.Duration `yaml:"slow_start"`
+	// Sticky keeps a visitor on one address: cookie (tempeh sets one
+	// naming the address by a hash) or client (by the client's address);
+	// "": none.
+	Sticky string `yaml:"sticky"`
+	// Cookie names the cookie of sticky: cookie (default tempeh_srv, or
+	// tempeh_srv_ and the backend's name).
+	Cookie string `yaml:"cookie"`
+}
+
+// Balancing methods and sticky kinds.
+const (
+	BalanceRoundRobin = "round_robin"
+	BalanceLeastConn  = "least_conn"
+	StickyCookie      = "cookie"
+	StickyClient      = "client"
+)
+
+func (b Balance) check(key string) error {
+	switch b.Method {
+	case "", BalanceRoundRobin, BalanceLeastConn:
+	default:
+		return fmt.Errorf("%s: method must be %s or %s", key, BalanceRoundRobin, BalanceLeastConn)
+	}
+	if b.SlowStart != 0 && (b.SlowStart < time.Second || b.SlowStart > time.Hour) {
+		return fmt.Errorf("%s: slow_start must be 1s to 1h", key)
+	}
+	switch b.Sticky {
+	case "", StickyCookie, StickyClient:
+	default:
+		return fmt.Errorf("%s: sticky must be %s or %s", key, StickyCookie, StickyClient)
+	}
+	if b.Cookie != "" {
+		if b.Sticky != StickyCookie {
+			return fmt.Errorf("%s: cookie names the cookie of sticky: cookie", key)
+		}
+		if err := checkCookieName(key+": cookie", b.Cookie); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// String says how the balance differs from the default ("least_conn,
+// slow start 30s, sticky cookie"); "" for none.
+func (b Balance) String() string {
+	var parts []string
+	if b.Method != "" && b.Method != BalanceRoundRobin {
+		parts = append(parts, b.Method)
+	}
+	if b.SlowStart > 0 {
+		parts = append(parts, "slow start "+shortDuration(b.SlowStart))
+	}
+	if b.Sticky != "" {
+		parts = append(parts, "sticky "+b.Sticky)
+	}
+	return strings.Join(parts, ", ")
 }

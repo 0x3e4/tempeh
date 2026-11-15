@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Balancing per upstream and backend (`upstream_balance`, `balance:`):
+  `least_conn` sends a request to the address with the fewest in flight
+  for its weight (a response counts until it is done, a WebSocket until it
+  closes); `slow_start` gives an address that comes back a share growing
+  from a twentieth to all of it; `sticky: cookie` keeps a visitor on one
+  address with a cookie naming it by a hash, the same on every worker and
+  never forwarded, and `sticky: client` by the client's address with
+  rendezvous hashing, so an address leaving moves only its own clients.
+  Settings → Status and `ctl status` show each address's requests in
+  flight and its share during a slow start.
 - Timeouts per upstream, backend and route: `connect` (dial and TLS,
   default 30s), `response` (the response headers, default 60s; now
   timed per request, so a route waits longer than its backend on the same

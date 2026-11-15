@@ -104,6 +104,9 @@ type Config struct {
 	// UpstreamTimeout bounds the waits for the main upstream: connect,
 	// response and idle (README "Timeouts"); read is limits.read_timeout.
 	UpstreamTimeout Timeouts `yaml:"upstream_timeout"`
+	// UpstreamBalance spreads requests over the main upstream's addresses
+	// (README "Balancing").
+	UpstreamBalance Balance `yaml:"upstream_balance"`
 	// UpstreamSNIFromHost: with an https:// upstream, connect to its
 	// address but ask for the request's host name in the TLS handshake and
 	// check the certificate against that name. For a reverse proxy behind
@@ -802,6 +805,8 @@ type Route struct {
 	// Timeout for the requests it takes: response, read and idle over
 	// those of its backend; connect too for an upstream of its own.
 	Timeout Timeouts `yaml:"timeout"`
+	// Balance for an upstream of its own; a backend has its own.
+	Balance Balance `yaml:"balance"`
 	// Backend names an entry of backends; else Upstream and the fields
 	// below are the route's own.
 	Backend string `yaml:"backend"`
@@ -894,6 +899,9 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("upstream_timeout: read is limits.read_timeout for the main upstream")
 	}
 	if err := c.UpstreamTimeout.check("upstream_timeout", true); err != nil {
+		return nil, err
+	}
+	if err := c.UpstreamBalance.check("upstream_balance"); err != nil {
 		return nil, err
 	}
 	if err := c.checkUpstreams(); err != nil {

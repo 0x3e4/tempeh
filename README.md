@@ -135,8 +135,8 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
-| **Next: content switching** | Least-connections balancing, slow start and sticky sessions, servers drained or put in maintenance from the dashboard, and routes with conditions added there: so tempeh can take over what a load balancer's content switching does today. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, least-connections balancing, slow start and sticky visitors, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
+| **Next: content switching** | Servers drained or put in maintenance from the dashboard, and routes with conditions added there: so tempeh can take over what a load balancer's content switching does today. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -154,7 +154,7 @@ does their story add up?"** Its design follows from that:
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Failed logins are told by status, redirect or answer, so identity providers that answer both alike count too: presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms, and nobody is locked out for good. |
-| **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, a route can take its path prefix off (and put it back on redirects and cookies) and wait longer than its backend, and rules see `req.backend`. |
+| **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, a route can take its path prefix off (and put it back on redirects and cookies) and wait longer than its backend, addresses take requests by fewest in flight, with a slow start or sticky visitors, and rules see `req.backend`. |
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Onion services** | tor passes each visitor of a `.onion` site with its circuit, and every circuit is a client of its own: one visitor's ban or reputation takes nobody else along, and a solved challenge clears only its circuit. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
@@ -546,7 +546,9 @@ routes:
   other, `weight` (1 to 100, default 1) times each, spread out rather than
   in runs (weights 3 and 1 give a, a, b, a), each address keeping its own
   connections open. All of them need the same path, as a request keeps
-  its own whichever address it goes to.
+  its own whichever address it goes to. `upstream_balance` picks another
+  way, the fewest requests in flight, a slow start and sticky visitors:
+  see [Balancing](#balancing).
 - **Backups** (`backup: true`) take requests only while every other
   address is out, in the order listed. At least one address is no
   backup.
@@ -581,7 +583,8 @@ routes:
   https://, and the check needs a `host` to ask for), and `host: upstream`
   on a route, which sends each address its own name.
 - **Sessions** an app keeps in its own memory need the app to share them
-  (a database, Redis), as a visitor may reach either address.
+  (a database, Redis), as a visitor may reach either address, or a
+  visitor kept on one with `sticky` (see [Balancing](#balancing)).
 - `TEMPEH_UPSTREAM` takes several, comma separated (weight 1, no check).
   Routes added on the dashboard have one address.
 
@@ -1030,6 +1033,50 @@ routes:
   still waiting on a long `response` there is cut. Give `drain` as long
   as the longest request that must finish, or retry those in the client.
 - `upstream_timeout` is read at startup, like `upstream`; a backend's and
+  a route's on reload.
+
+### Balancing
+
+How requests spread over an upstream's addresses is set with `balance`
+on a backend or a route's own upstream, and `upstream_balance` for the
+main upstream:
+
+```yaml
+upstream_balance: {method: least_conn}
+
+backends:
+  app:
+    upstream: [http://app-a:8080, http://app-b:8080, {url: http://app-c:8080, weight: 2}]
+    health: {path: /healthz}
+    balance:
+      method: least_conn   # or round_robin, the default
+      slow_start: 30s      # an address that comes back takes over its share in 30s
+      sticky: cookie       # or client; none by default
+```
+
+| Setting | What it does |
+|---|---|
+| `method: round_robin` | In turn, by weight, as described in [Several upstreams](#several-upstreams). The default. |
+| `method: least_conn` | The address with the fewest requests in flight for its weight: three in flight at weight 3 count as one at weight 1. A request counts until its response is done, a download or a stream to its end and a WebSocket until it closes. Ties go in turn. |
+| `slow_start` | An address that comes back, from a failed request or a failed health check, takes a share of its weight that grows from a twentieth to all of it over this long (1s to 1h). In turn it takes its turn that often; by `least_conn` it takes that share of the others' requests in flight. Not at tempeh's start: every address is new then. |
+| `sticky: cookie` | A visitor's first answer sets a cookie that names the address that gave it, and the visitor's requests go there for as long as it is in use; once it is left out, another takes them and the cookie changes. The cookie holds a hash, not the address, the same on every worker: a visitor stays put across workers and restarts. It is `HttpOnly` and `SameSite=Lax`, ends with the browser session, and never reaches the upstream. |
+| `sticky: client` | The same by the client's address, an IPv6 client by its /64, for clients without cookies. Every address scores each client and the highest takes it (rendezvous hashing): an address that leaves moves its own clients and nobody else's, and weights count. |
+| `cookie` | The sticky cookie's name: `tempeh_srv` for the main upstream, `tempeh_srv_` and the backend's name for a backend, by default. Rename it if tempeh's name should not show. |
+
+- **Each worker counts its own** requests in flight, as nginx does:
+  behind a load balancer that spreads clients over workers, each spreads
+  its share. A count across workers would always be behind.
+- **Sticky takes precedence** over the method, and slow start does not
+  hold it back: a visitor whose cookie names an address that just came
+  back goes there. `sticky: client` sends a client to the address it
+  scores highest at once.
+- **Backups** stay backups: they take requests only while every other
+  address is out, sticky or not.
+- **A route naming a backend** takes the backend's balance; a route with
+  an upstream of its own has `balance` of its own.
+- *Settings* → *Status* and `tempeh ctl status` show each address's
+  requests in flight and, during a slow start, the share it takes.
+- `upstream_balance` is read at startup, like `upstream`; a backend's and
   a route's on reload.
 
 ### Taking a path prefix off
@@ -4399,7 +4446,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 |---|---|---|
 | `GET /healthz` | none | health |
 | `GET /metrics` | none, or viewer with `admin.metrics_auth` | Prometheus |
-| `GET /v1/status` | viewer | counters, loaded rules, the upstream addresses (`upstreams`: each with its weight, health check, whether it is in use, and why and until when one is left out), and where the data is kept (`storage`: files, Redis or memory, with the paths and keys) |
+| `GET /v1/status` | viewer | counters, loaded rules, the upstream addresses (`upstreams`: each with its backend or route, weight, health check, whether it is in use, its requests in flight, its share during a slow start, and why and until when one is left out), and where the data is kept (`storage`: files, Redis or memory, with the paths and keys) |
 | `GET /v1/stats?window=&step=&top=&host=` | viewer | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
 | `GET /v1/rules?source=` | viewer | rules with hit counters |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted) |
@@ -4492,7 +4539,7 @@ the dashboard's sign-in, `cluster` and `share.enabled`.
 
 | Section | What it controls |
 | --- | --- |
-| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`), certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go (one address or several, with `upstream_fail_timeout`, `upstream_health` and `upstream_timeout`, see [Several upstreams](#several-upstreams) and [Timeouts](#timeouts)), `upstream_sni_from_host` for a proxy that keeps its own certificates and `upstream_tls_verify` for an expired or self-signed one |
+| **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`), certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go (one address or several, with `upstream_fail_timeout`, `upstream_health`, `upstream_timeout` and `upstream_balance`, see [Several upstreams](#several-upstreams), [Timeouts](#timeouts) and [Balancing](#balancing)), `upstream_sni_from_host` for a proxy that keeps its own certificates and `upstream_tls_verify` for an expired or self-signed one |
 | **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](#routes-and-backends)) |
 | **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |

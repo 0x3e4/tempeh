@@ -108,7 +108,7 @@ func TestUpstreamSpreadsAndFailsOver(t *testing.T) {
 	for i, tg := range u.targets {
 		tg.down.Store(time.Now().Add(time.Duration(i+1) * time.Minute).UnixNano())
 	}
-	if i := u.pick(make([]bool, len(u.targets))); i != 0 {
+	if i := u.pick(make([]bool, len(u.targets)), nil); i != 0 {
 		t.Errorf("all out: picked %d, want the one out longest", i)
 	}
 }

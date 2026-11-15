@@ -109,3 +109,31 @@ func TestTimeoutsString(t *testing.T) {
 		t.Error("no timeouts named some")
 	}
 }
+
+func TestBalanceConfig(t *testing.T) {
+	c, err := loadRoutes(t, `upstream_balance: {method: least_conn, slow_start: 30s}
+backends:
+  app: {upstream: [http://a, http://b], balance: {sticky: cookie, cookie: app_srv}}
+routes:
+  x.example.com: {upstream: [http://c, http://d], balance: {sticky: client}}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.UpstreamBalance.String() != "least_conn, slow start 30s" || c.Backends["app"].Balance.Cookie != "app_srv" ||
+		c.Routes["x.example.com"][0].Balance.Sticky != StickyClient {
+		t.Errorf("%+v %+v %+v", c.UpstreamBalance, c.Backends["app"].Balance, c.Routes["x.example.com"])
+	}
+	for _, bad := range []struct{ yaml, want string }{
+		{`upstream_balance: {method: random}`, "method"},
+		{`upstream_balance: {slow_start: 500ms}`, "slow_start"},
+		{`upstream_balance: {sticky: ip}`, "sticky"},
+		{`upstream_balance: {cookie: x}`, "sticky: cookie"},
+		{`upstream_balance: {sticky: cookie, cookie: "a b"}`, "cookie name"},
+		{"backends: {app: {upstream: http://a}}\nroutes: {x.example.com: [{backend: app, balance: {sticky: client}}]}", "balance belong"},
+	} {
+		if _, err := loadRoutes(t, bad.yaml+"\n"); err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("%s: %v, want %q", bad.yaml, err, bad.want)
+		}
+	}
+}

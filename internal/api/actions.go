@@ -269,6 +269,7 @@ type RouteInfo struct {
 	When        string   `json:"when,omitempty"`
 	Strip       bool     `json:"strip_prefix,omitempty"`
 	Timeouts    string   `json:"timeouts,omitempty"`
+	Balance     string   `json:"balance,omitempty"`
 	Backend     string   `json:"backend,omitempty"`
 	Upstream    string   `json:"upstream"`
 	SendHost    string   `json:"send_host,omitempty"`
@@ -294,6 +295,7 @@ type BackendInfo struct {
 	TLSVerify   string `json:"tls_verify,omitempty"`
 	Health      string `json:"health,omitempty"` // the health check's path
 	Timeouts    string `json:"timeouts,omitempty"`
+	Balance     string `json:"balance,omitempty"`
 }
 
 // RouteRequest is the body of POST /v1/routes.
@@ -311,7 +313,7 @@ func (a *API) listRoutes(w http.ResponseWriter, _ *http.Request) {
 	for host, list := range cfg.Routes {
 		for i, r := range list {
 			info := RouteInfo{Host: host, Order: i + 1, Name: r.Name, Path: r.Path, Methods: r.Methods, When: r.When, Strip: r.StripPrefix,
-				Timeouts: r.Timeout.String(), Backend: r.Backend}
+				Timeouts: r.Timeout.String(), Balance: r.Balance.String(), Backend: r.Backend}
 			if r.Backend == "" {
 				info.Upstream, info.SendHost, info.SNIFromHost, info.TLSVerify = redactURLs(r.Upstream), r.Host, r.SNIFromHost, r.TLSVerify
 			} else {
@@ -328,7 +330,7 @@ func (a *API) listRoutes(w http.ResponseWriter, _ *http.Request) {
 	})
 	for name, b := range cfg.Backends {
 		rep.Backends = append(rep.Backends, BackendInfo{Name: name, Upstream: redactURLs(b.Upstream), SendHost: b.Host,
-			SNIFromHost: b.SNIFromHost, TLSVerify: b.TLSVerify, Health: b.Health.Path, Timeouts: b.Timeout.String()})
+			SNIFromHost: b.SNIFromHost, TLSVerify: b.TLSVerify, Health: b.Health.Path, Timeouts: b.Timeout.String(), Balance: b.Balance.String()})
 	}
 	slices.SortFunc(rep.Backends, func(x, y BackendInfo) int { return strings.Compare(x.Name, y.Name) })
 	for i := range rep.Added {

@@ -36,6 +36,9 @@ const (
 
 type upstream struct {
 	target *url.URL // the first address: the path every request keeps
+	// method, slowStart, sticky and cookie are its balance (setBalance).
+	method, sticky, cookie string
+	slowStart              time.Duration
 	// response, read and idle are its timeouts (config.Timeouts): response
 	// resolved, read and idle 0 for the defaults (limits.read_timeout,
 	// never).

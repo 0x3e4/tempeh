@@ -1745,6 +1745,7 @@
     if (r.methods && r.methods.length) parts.push(r.methods.join(", "));
     if (r.when) parts.push("when " + r.when);
     if (r.timeouts) parts.push("timeouts: " + r.timeouts);
+    if (r.balance) parts.push(r.balance);
     if (!parts.length && !(r.order > 1) && !r.name) return null;
     const head = (r.order ? r.order + ". " : "") + (r.name ? r.name + ": " : "");
     return el("div", { class: "meta" }, el("span", { class: "clip", title: clean(head + parts.join(" · ")) },
@@ -2608,7 +2609,7 @@
         el("td", { class: "fill-wide" }, el("span", { class: "clip mono", title: clean(u.url) }, clean(u.url))),
         el("td", { class: "opt meta nowrap" }, u.backup ? "backup" : pool(u) ? String(u.weight) : ""),
         el("td", { class: "opt nowrap" + (u.checked && !u.healthy ? " flag-note" : " meta") }, !u.checked ? "none" : u.healthy ? "passes" : "fails"),
-        el("td", { class: u.up ? "" : "flag-note" }, u.up ? "in use" : "left out",
+        el("td", { class: u.up ? "" : "flag-note" }, u.up ? "in use" + (u.warming ? ", warming up (" + u.warming + "%)" : "") + (u.in_flight ? ", " + fmt(u.in_flight) + " in flight" : "") : "left out",
           !u.up && (u.why || u.until) ? el("span", { class: "meta" }, " (" + clean([u.why, u.until ? "tried again " + relative(u.until) : ""].filter(Boolean).join(", ")) + ")") : null)))))));
   }
 

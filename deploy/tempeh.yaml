@@ -57,6 +57,13 @@ upstream_timeout:
   connect: 30s            # connecting and the TLS handshake
   response: 60s           # the response headers; what follows is not timed
   idle: 0s                # a WebSocket silent this long is closed; 0: never
+# How requests spread over the main upstream's addresses (README "Balancing");
+# backends and routes take balance: with the same keys. Read at startup.
+upstream_balance:
+  method: round_robin     # or least_conn: the fewest requests in flight for the weight
+  slow_start: 0s          # an address that comes back takes over its share this slowly
+  sticky: ""              # cookie or client: keep a visitor on one address
+  # cookie: tempeh_srv    # the sticky cookie's name
 # With an https:// upstream that keeps a certificate per site (nginx with its
 # listen 443 ssl blocks unchanged, behind tempeh): connect to the upstream's
 # address, ask for the request's host name in the handshake, and check the

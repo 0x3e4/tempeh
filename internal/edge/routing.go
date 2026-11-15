@@ -1,6 +1,9 @@
 package edge
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -66,13 +69,15 @@ func (s *Server) routes() *routeTable {
 		if err != nil {
 			s.log.Error("backend not used", "backend", name, "err", err)
 			u = nil
+		} else {
+			u.setBalance(b.Balance, "tempeh_srv_"+name)
 		}
 		rt.backends[name] = u
 		return u
 	}
 	for host, list := range hot.routes {
 		var out []*route
-		for _, r := range list {
+		for i, r := range list {
 			rr := &route{name: r.Name, backend: r.Backend, path: r.Path, methods: r.Methods}
 			if r.StripPrefix {
 				rr.strip = r.Path
@@ -92,6 +97,8 @@ func (s *Server) routes() *routeTable {
 				u, err := s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false, r.Timeout)
 				if err != nil {
 					s.log.Error("route not used", "host", host, "err", err)
+				} else {
+					u.setBalance(r.Balance, routeCookie(host, i))
 				}
 				rr.up = u
 			}
@@ -297,4 +304,12 @@ func (rt *routeTable) routedUpstreams() []*upstream {
 		}
 	}
 	return out
+}
+
+// routeCookie is the default name of the sticky cookie of a route's own
+// upstream: one per route, so two routes of a host keep apart whom they
+// stick to.
+func routeCookie(host string, i int) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d", host, i))
+	return "tempeh_srv_" + hex.EncodeToString(sum[:4])
 }

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/config"
 )
 
 // target is one address of an upstream.
@@ -38,6 +40,13 @@ type target struct {
 	checking  atomic.Bool
 	passes    int // in a row; only the check running changes them
 	fails     int
+
+	// id names it in a sticky cookie (setBalance); inflight counts its
+	// requests until their responses are done; upSince is when it came
+	// back, for slow_start (Unix nanoseconds; 0: at full weight).
+	id       string
+	inflight atomic.Int64
+	upSince  atomic.Int64
 }
 
 // out reports whether the address is left out at now (Unix nanoseconds):
@@ -86,13 +95,14 @@ func schedule(ts []*target) []int {
 // with a body the first may have read.
 func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 	d := u.responseTimeout(r)
+	rc, _ := r.Context().Value(reqKey{}).(*reqCtx)
 	if len(u.targets) == 1 {
-		return roundTripWithin(u.targets[0].rt, r, d)
+		return u.send(u.targets[0], r, d, rc)
 	}
 	tried := make([]bool, len(u.targets))
 	var err error
 	for range u.targets {
-		i := u.pick(tried)
+		i := u.pick(tried, rc)
 		tried[i] = true
 		t := u.targets[i]
 		out := *r
@@ -103,7 +113,7 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 			out.Host = t.url.Host
 		}
 		var resp *http.Response
-		if resp, err = roundTripWithin(t.rt, &out, d); err == nil {
+		if resp, err = u.send(t, &out, d, rc); err == nil {
 			u.answered(t)
 			return resp, nil
 		}
@@ -118,18 +128,43 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, err
 }
 
-// pick is the address a request goes to, of those not tried yet: the next
-// in turn that is not left out; else a backup that is not; else, all of
-// them out, the one that may be tried again soonest (a failed health check
-// counts as out the longest).
-func (u *upstream) pick(tried []bool) int {
+// send sends r to t, counting it in flight there until its response is
+// done, and makes a sticky visitor stay with t.
+func (u *upstream) send(t *target, r *http.Request, d time.Duration, rc *reqCtx) (*http.Response, error) {
+	t.inflight.Add(1)
+	resp, err := roundTripWithin(t.rt, r, d)
+	if err != nil {
+		t.inflight.Add(-1)
+		return nil, err
+	}
+	resp.Body = &inFlight{ReadCloser: resp.Body, done: func() { t.inflight.Add(-1) }}
+	u.stickTo(resp, rc, t)
+	return resp, nil
+}
+
+// pick is the address a request goes to, of those not tried yet and not
+// left out: the one its sticky cookie names; else by the client (sticky:
+// client), the fewest in flight (least_conn) or the next in turn (by
+// weight); else a backup that is not left out; else, all of them out, the
+// one that may be tried again soonest (a failed health check counts as
+// out the longest).
+func (u *upstream) pick(tried []bool, rc *reqCtx) int {
 	now := time.Now().UnixNano()
-	n := len(u.order)
-	start := int(u.next.Add(1) % uint64(n))
-	for k := range n {
-		if i := u.order[(start+k)%n]; !tried[i] && !u.targets[i].out(now) {
-			return i
-		}
+	if i := u.stuck(rc, tried, now); i >= 0 {
+		return i
+	}
+	i := -1
+	switch {
+	case u.sticky == config.StickyClient:
+		i = u.byClient(rc, tried, now)
+	case u.method == config.BalanceLeastConn:
+		i = u.leastConn(tried, now)
+	}
+	if i < 0 {
+		i = u.inTurn(tried, now)
+	}
+	if i >= 0 {
+		return i
 	}
 	for i, t := range u.targets {
 		if t.backup && !tried[i] && !t.out(now) {
@@ -162,6 +197,7 @@ func (u *upstream) failed(t *target, err error) {
 
 func (u *upstream) answered(t *target) {
 	if t.down.Load() != 0 && t.down.Swap(0) != 0 {
+		u.cameBack(t)
 		if !t.sick.Load() {
 			t.why.Store(nil)
 		}
@@ -247,6 +283,7 @@ func (u *upstream) check(ctx context.Context, t *target) {
 		t.fails, t.passes = 0, t.passes+1
 		if t.sick.Load() && t.passes >= h.Rise {
 			t.sick.Store(false)
+			u.cameBack(t)
 			t.down.Store(0)
 			t.why.Store(nil)
 			u.log.Info("upstream address passes its health check again", "upstream", redactedURL(t.url))
@@ -313,6 +350,11 @@ type UpstreamTarget struct {
 	Host    string `json:"host,omitempty"`    // the route's host; "" for the main upstream or a backend
 	Backend string `json:"backend,omitempty"` // the entry of backends it belongs to
 	Route   string `json:"route,omitempty"`   // the name of the route of Host it belongs to
+	// InFlight counts its requests whose responses are not done, on the
+	// worker answering; Warming is the share of its weight it takes during
+	// a slow start, in percent (0: all of it).
+	InFlight int64 `json:"in_flight"`
+	Warming  int   `json:"warming,omitempty"`
 	// Why says what left it out, while it is: a request's error or the
 	// health check's. Until is when a request may go there again after
 	// one failed.
@@ -328,7 +370,11 @@ func (s *Server) UpstreamTargets() []UpstreamTarget {
 	add := func(host, backend, route string, u *upstream) {
 		for _, t := range u.targets {
 			x := UpstreamTarget{URL: redactedURL(t.url), Up: !t.out(now), Weight: t.weight, Backup: t.backup,
-				Checked: u.health.Path != "", Healthy: u.health.Path != "" && !t.sick.Load(), Host: host, Backend: backend, Route: route}
+				Checked: u.health.Path != "", Healthy: u.health.Path != "" && !t.sick.Load(), Host: host, Backend: backend, Route: route,
+				InFlight: t.inflight.Load()}
+			if w := t.warmth(now, u.slowStart); w < 1 {
+				x.Warming = int(w * 100)
+			}
 			if !x.Up {
 				if w := t.why.Load(); w != nil {
 					x.Why = *w

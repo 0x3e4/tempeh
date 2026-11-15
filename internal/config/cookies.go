@@ -36,3 +36,14 @@ func notTchar(r rune) bool {
 	}
 	return !strings.ContainsRune("!#$%&'*+-.^_`|~", r)
 }
+
+// checkCookieName checks one cookie name tempeh sets, as cookieNames does.
+func checkCookieName(key, name string) error {
+	if name == "" || len(name) > 64 || strings.IndexFunc(name, notTchar) >= 0 {
+		return fmt.Errorf("%s must be a cookie name: 1 to 64 letters, digits or !#$%%&'*+-.^_`|~, got %q", key, name)
+	}
+	if l := strings.ToLower(name); strings.HasPrefix(l, "__host-") || strings.HasPrefix(l, "__secure-") {
+		return fmt.Errorf("%s: %q needs HTTPS, and browsers would drop it over plain HTTP", key, name)
+	}
+	return nil
+}

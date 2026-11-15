@@ -401,6 +401,12 @@ func (c *ctl) status() error {
 						check = "passes"
 					}
 				}
+				if u.Warming > 0 {
+					state += fmt.Sprintf(", warming up (%d%%)", u.Warming)
+				}
+				if u.InFlight > 0 {
+					state += fmt.Sprintf(", %d in flight", u.InFlight)
+				}
 				if !u.Up {
 					state = "left out"
 					if u.Why != "" {
@@ -821,6 +827,9 @@ func printRoutes(w io.Writer, rep *api.RoutesReport) {
 		}
 		if r.Timeouts != "" {
 			picks = append(picks, "timeouts: "+r.Timeouts)
+		}
+		if r.Balance != "" {
+			picks = append(picks, r.Balance)
 		}
 		if len(picks) > 0 || r.Order > 1 || r.Name != "" {
 			host += fmt.Sprintf(" #%d", r.Order)
