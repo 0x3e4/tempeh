@@ -120,6 +120,16 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 				// otherwise (br, zstd) would hide its failed logins.
 				h.Set("Accept-Encoding", "identity")
 			}
+			if r := rc.route.route; r != nil && r.strip != "" {
+				// Where the upstream is mounted, for an app that writes its
+				// own links (Spring, ASP.NET, many more read it). A trusted
+				// proxy in front may have taken a prefix off already.
+				prefix := r.strip
+				if in := pr.In.Header.Get("X-Forwarded-Prefix"); in != "" && rc.trustedPeer {
+					prefix = strings.TrimSuffix(in, "/") + prefix
+				}
+				h.Set("X-Forwarded-Prefix", prefix)
+			}
 			h.Set("X-Real-IP", rc.req.ClientIP)
 			h.Set("X-Tempeh-Request-Id", rc.req.ID)
 			h.Set("X-Tempeh-Score", strconv.Itoa(rc.decision.Score))
@@ -130,6 +140,8 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			u.keepRedirect(resp)
+			rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx)
+			restorePrefix(resp, rc) // after keepRedirect: the visitor's host is the site's
 			return s.checkResponse(resp)
 		},
 		ErrorHandler: s.upstreamError,

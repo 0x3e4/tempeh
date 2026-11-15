@@ -506,3 +506,20 @@ func mustUnescape(t *testing.T, s string) string {
 	}
 	return d
 }
+
+// A document fetched through a route that takes a prefix off counts its
+// paths from the prefix, unless its base names the prefix already.
+func TestMounted(t *testing.T) {
+	for _, c := range [][3]string{
+		{"", "/api", "/api"},
+		{"/v1", "/api", "/api/v1"},
+		{"/api", "/api", "/api"},
+		{"/api/v1", "/api", "/api/v1"},
+		{"/apiary", "/api", "/api/apiary"},
+		{"/v1", "", "/v1"},
+	} {
+		if got := mounted(c[0], c[1]); got != c[2] {
+			t.Errorf("mounted(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}

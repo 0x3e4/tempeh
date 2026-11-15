@@ -148,11 +148,26 @@ func readFile(name string) ([]byte, error) {
 // Fetch reads a path from the upstream that serves host.
 type Fetch func(ctx context.Context, host, path string) ([]byte, error)
 
+// mounted is base under mount: the path a document's paths are relative
+// to, as visitors see them, when the route to its upstream takes mount off
+// (strip_prefix). A base under mount already comes from an upstream that
+// knows where it is mounted, and stays.
+func mounted(base, mount string) string {
+	if mount == "" || base == mount || strings.HasPrefix(base, mount+"/") {
+		return base
+	}
+	return mount + base
+}
+
 // Set keeps the documents of the configured APIs, fetched the first time a
 // request needs one and again after refresh. It never holds up a request:
 // until a document is in, the API's requests are not checked.
 type Set struct {
 	upstream Fetch
+	// Mount, if set, says what the route to the upstream takes off a path
+	// on host before the upstream sees it: a document fetched there gets
+	// it in front of its base.
+	Mount    func(host, path string) string
 	client   *http.Client
 	log      *slog.Logger
 	now      func() time.Time
@@ -371,6 +386,7 @@ func (s *Set) fetch(ctx context.Context, a API, host, found string) (*Spec, stri
 			return nil, "", "", err
 		}
 		sp, err := Load(data)
+		s.mount(sp, host, a.Spec)
 		return sp, "upstream " + a.Spec, a.Spec, err
 	}
 	if s.upstream == nil {
@@ -392,6 +408,7 @@ func (s *Set) fetch(ctx context.Context, a API, host, found string) (*Spec, stri
 			}
 			continue
 		}
+		s.mount(sp, host, p)
 		return sp, "upstream " + p, p, nil
 	}
 	if firstErr != nil {
@@ -519,4 +536,15 @@ func (s *Set) Status() []Status {
 		}
 	}
 	return out
+}
+
+// mount puts what the route to the upstream takes off a path on host in
+// front of the base of sp, fetched from there.
+func (s *Set) mount(sp *Spec, host, p string) {
+	if sp == nil || s.Mount == nil {
+		return
+	}
+	if m := s.Mount(host, p); m != "" {
+		sp.Base = mounted(sp.Base, m)
+	}
 }

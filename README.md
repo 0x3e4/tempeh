@@ -135,8 +135,8 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
-| **Next: content switching** | Routes that strip a path prefix, timeouts per backend, least-connections balancing, slow start and sticky sessions, servers drained or put in maintenance from the dashboard, and routes with conditions added there: so tempeh can take over what a load balancer's content switching does today. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
+| **Next: content switching** | Timeouts per backend, least-connections balancing, slow start and sticky sessions, servers drained or put in maintenance from the dashboard, and routes with conditions added there: so tempeh can take over what a load balancer's content switching does today. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -154,7 +154,7 @@ does their story add up?"** Its design follows from that:
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Failed logins are told by status, redirect or answer, so identity providers that answer both alike count too: presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms, and nobody is locked out for good. |
-| **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, and rules see `req.backend`. |
+| **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, a route can take its path prefix off (and put it back on redirects and cookies), and rules see `req.backend`. |
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Onion services** | tor passes each visitor of a `.onion` site with its circuit, and every circuit is a client of its own: one visitor's ban or reputation takes nobody else along, and a solved challenge clears only its circuit. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
@@ -917,7 +917,9 @@ of the three takes everything that reaches it.
   Hosts without a key in `routes` go to `upstream`.
 - **`path`** is a prefix at segment boundaries: `/api` takes `/api` and
   `/api/orders`, not `/apiary`. It is compared with letter case, and has
-  to be a plain path: no query, escapes, `;`, `*` or dot segments.
+  to be a plain path: no query, escapes, `;`, `*` or dot segments. With
+  `strip_prefix` the upstream gets the path without it (see [Taking a path
+  prefix off](#taking-a-path-prefix-off)).
 - **A path ambiguous for a route is refused.** tempeh picks the route by
   the path normalized (escapes decoded, `//`, `./` and `../` resolved), and
   the upstream gets the path as sent. A request under a route's path in the
@@ -973,6 +975,49 @@ however many routes. A route without a `name` is named after its backend.
 dashboard send a whole host to one address. Auth requests (nginx
 `auth_request` and its kind) are never forwarded by tempeh, so routes
 don't apply to them and `req.backend` stays empty.
+
+### Taking a path prefix off
+
+An app that knows only its own paths (`/orders`, `/login`) can sit under
+a prefix of the site with `strip_prefix`: tempeh takes the route's `path`
+off before the request goes upstream, and puts it back on what comes back.
+
+```yaml
+routes:
+  shop.example.com:
+    - path: /api
+      strip_prefix: true
+      upstream: http://api:8080/v2   # /api/orders reaches it as /v2/orders
+    - upstream: http://web:3000
+```
+
+- **On the way up.** `/api/orders?page=2` reaches the upstream as
+  `/orders?page=2`, after the path of its URL if it has one (`/v2/orders`);
+  `/api` and `/api/` reach it as `/`. Escapes stay as the visitor sent
+  them. `X-Forwarded-Prefix: /api` tells an app that writes its own links
+  where it is mounted (Spring, ASP.NET and many others read it); a
+  visitor's own is dropped, a trusted proxy's comes first. The rules, the
+  decisions and the stats keep the visitor's path.
+- **On the way back.** A redirect to a path of the site gets the prefix
+  again: `Location: /welcome` becomes `/api/welcome`, and a redirect to
+  the site's own name the same (`Content-Location` too). A redirect to
+  another site stays as it is.
+- **Cookies stay with their route.** A cookie for `Path=/` would reach
+  every backend of the host, the app's session in another app's hands:
+  tempeh makes it `Path=/api`, and `Path=/cart` `Path=/api/cart`. A cookie
+  without a Path holds for where it came from already.
+- **An app that knows its prefix** (from `X-Forwarded-Prefix`) and sends
+  paths under it already is left alone: a redirect to `/api/known` stays
+  `/api/known`. An app whose own paths begin with the prefix
+  (`/api/api/…`) is the one case this guesses wrong.
+- **Not rewritten:** links in pages, scripts and styles. An app that
+  writes absolute links (`<a href="/orders">`) needs a base path of its
+  own, or `X-Forwarded-Prefix`; one with relative links works as it is.
+- **An API behind the route** has its OpenAPI document fetched without
+  the prefix (`/api/openapi.json` asks the upstream for `/openapi.json`),
+  and its paths counted from the prefix: a document whose server is `/`
+  covers `/api/orders` as `/orders`.
+- `strip_prefix` needs a `path` other than `/`.
 
 ---
 
@@ -4323,7 +4368,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/openapi/endpoints?api=` | viewer | the endpoints the workers learned for an API from its traffic ([What clients use](#what-clients-use-discovery)) |
 | `GET /v1/openapi/draft?api=` | viewer | what was learned, as an OpenAPI 3.1 document to download |
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
-| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed; a host with a list has one entry per route, in order, with its `name`, `path`, `methods`, `when` and `backend`), the `backends` they name, those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
+| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed; a host with a list has one entry per route, in order, with its `name`, `path`, `strip_prefix`, `methods`, `when` and `backend`), the `backends` they name, those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host`; at most 50,000 bans in effect (409 past that) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |

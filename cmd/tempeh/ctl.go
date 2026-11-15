@@ -809,6 +809,9 @@ func printRoutes(w io.Writer, rep *api.RoutesReport) {
 		var picks []string
 		if r.Path != "" {
 			picks = append(picks, "path "+r.Path)
+			if r.Strip {
+				picks[len(picks)-1] += ", stripped"
+			}
 		}
 		if len(r.Methods) > 0 {
 			picks = append(picks, strings.Join(r.Methods, ","))

@@ -49,6 +49,8 @@ func TestRouteListsRefused(t *testing.T) {
 		{`routes: {a.example.com: [{path: /a/../b, upstream: http://a}]}`, "dot segment"},
 		{`routes: {a.example.com: [{path: "/a%2fb", upstream: http://a}]}`, "plain path"},
 		{`routes: {a.example.com: [{path: //a, upstream: http://a}]}`, "empty segment"},
+		{`routes: {a.example.com: [{strip_prefix: true, upstream: http://a}]}`, "strip_prefix"},
+		{`routes: {a.example.com: [{path: /, strip_prefix: true, upstream: http://a}]}`, "strip_prefix"},
 		{`routes: {a.example.com: [{methods: ["GET /"], upstream: http://a}]}`, "no HTTP method"},
 		{`routes: {a.example.com: [{name: Bad Name, upstream: http://a}]}`, "name"},
 		{`routes: {a.example.com: [{when: client.penalty > 10, upstream: http://a}]}`, "cannot read client.penalty"},

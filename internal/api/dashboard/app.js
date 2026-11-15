@@ -1741,7 +1741,7 @@
   // and conditions. A host with one route and no conditions shows none.
   function routePicks(r) {
     const parts = [];
-    if (r.path) parts.push("path " + r.path);
+    if (r.path) parts.push("path " + r.path + (r.strip_prefix ? ", taken off" : ""));
     if (r.methods && r.methods.length) parts.push(r.methods.join(", "));
     if (r.when) parts.push("when " + r.when);
     if (!parts.length && !(r.order > 1) && !r.name) return null;

@@ -267,6 +267,7 @@ type RouteInfo struct {
 	Path        string   `json:"path,omitempty"`
 	Methods     []string `json:"methods,omitempty"`
 	When        string   `json:"when,omitempty"`
+	Strip       bool     `json:"strip_prefix,omitempty"`
 	Backend     string   `json:"backend,omitempty"`
 	Upstream    string   `json:"upstream"`
 	SendHost    string   `json:"send_host,omitempty"`
@@ -307,7 +308,7 @@ func (a *API) listRoutes(w http.ResponseWriter, _ *http.Request) {
 	rep := RoutesReport{Main: a.Edge.MainUpstream(), Config: []RouteInfo{}, Backends: []BackendInfo{}, Added: a.Edge.Routes.List()}
 	for host, list := range cfg.Routes {
 		for i, r := range list {
-			info := RouteInfo{Host: host, Order: i + 1, Name: r.Name, Path: r.Path, Methods: r.Methods, When: r.When, Backend: r.Backend}
+			info := RouteInfo{Host: host, Order: i + 1, Name: r.Name, Path: r.Path, Methods: r.Methods, When: r.When, Strip: r.StripPrefix, Backend: r.Backend}
 			if r.Backend == "" {
 				info.Upstream, info.SendHost, info.SNIFromHost, info.TLSVerify = redactURLs(r.Upstream), r.Host, r.SNIFromHost, r.TLSVerify
 			} else {

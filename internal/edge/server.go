@@ -229,6 +229,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		}
 	}
 	s.APIs = openapi.NewSet(s.fetchDocument, log)
+	s.APIs.Mount = s.mountOf
 	s.SetLimits(cfg)
 	if cfg.Listen.HTTPS != "" {
 		if s.Certs, err = s.certificates(); err != nil {
@@ -1019,7 +1020,16 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		s.showPage(w, r, rc.req, http.StatusNotFound, http.StatusNotFound, "Nothing is served at this address.")
 		return
 	}
-	u.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, rc)))
+	out := r.WithContext(context.WithValue(r.Context(), reqKey{}, rc))
+	if p := rc.route.route; p != nil && p.strip != "" {
+		to := *r.URL // the visitor's path stays the request's: rules and events saw it
+		if !stripPrefix(&to, p.strip) {
+			s.errorPage(w, r, rc.req, http.StatusBadRequest)
+			return
+		}
+		out.URL = &to
+	}
+	u.proxy.ServeHTTP(w, out)
 }
 
 // setByTempeh are the headers tempeh sets for the upstream, or takes out

@@ -158,6 +158,9 @@ func (c *Config) checkRoute(at string, r Route) (Route, error) {
 		}
 		r.Path = p
 	}
+	if r.StripPrefix && (r.Path == "" || r.Path == "/") {
+		return r, fmt.Errorf("%s: strip_prefix takes the route's path off: give it a path other than /", at)
+	}
 	for i, m := range r.Methods {
 		m = strings.ToUpper(strings.TrimSpace(m))
 		if !methodName.MatchString(m) {

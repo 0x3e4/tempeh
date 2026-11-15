@@ -791,6 +791,11 @@ type Route struct {
 	Path    string   `yaml:"path"`
 	Methods []string `yaml:"methods"`
 	When    string   `yaml:"when"`
+	// StripPrefix takes Path off the requests before they go upstream
+	// (/api/orders reaches it as /orders) and puts it back on the
+	// redirects and cookie paths that come back (README "Taking a path
+	// prefix off").
+	StripPrefix bool `yaml:"strip_prefix"`
 	// Backend names an entry of backends; else Upstream and the fields
 	// below are the route's own.
 	Backend string `yaml:"backend"`

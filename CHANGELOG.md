@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `strip_prefix` on a route with a `path`: the upstream gets the path
+  without it (`/api/orders` as `/orders`, after the path of its URL), with
+  `X-Forwarded-Prefix`, while rules and decisions keep the visitor's. What
+  comes back gets it again: redirects to the site's own paths, and cookie
+  paths (`Path=/` becomes `Path=/api`), so an app's cookies stay with its
+  route instead of reaching the host's other backends. An app that knows
+  its prefix is left alone. An API behind the route has its document
+  fetched without the prefix and its paths counted from it.
 - Routes by path, method or condition, and named backends. A key of
   `routes` takes one route, as before, or a list: the first route whose
   `path` (a prefix at segment boundaries), `methods` and `when` (CEL over

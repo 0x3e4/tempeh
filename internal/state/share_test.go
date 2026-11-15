@@ -53,7 +53,10 @@ func TestTrackerShare(t *testing.T) {
 	if st.Rate1m != 31 || st.Penalty != 40 || st.Errors1m != 1 {
 		t.Errorf("b sees %+v", st)
 	}
-	if st.DistinctPaths1m < 28 || st.DistinctPaths1m > 34 {
+	// Linear counting in 256 bits, with a seed of its own each run: for 31
+	// paths the estimate's standard error is about 1.4, so ±5 is 3.5σ
+	// (±3 failed about one run in thirty).
+	if st.DistinctPaths1m < 26 || st.DistinctPaths1m > 36 {
 		t.Errorf("distinct paths %d, want about 31", st.DistinctPaths1m)
 	}
 	// a asked the client to wait a minute: on b it is early too.

@@ -31,6 +31,9 @@ type route struct {
 	methods []string
 	when    *policy.Condition
 	up      *upstream
+	// strip is the path taken off what goes upstream and put back on what
+	// comes back (strip_prefix); "" for none.
+	strip string
 }
 
 // routes returns the routes in effect, building them again when a reload
@@ -67,6 +70,9 @@ func (s *Server) routes() *routeTable {
 		var out []*route
 		for _, r := range list {
 			rr := &route{name: r.Name, backend: r.Backend, path: r.Path, methods: r.Methods}
+			if r.StripPrefix {
+				rr.strip = r.Path
+			}
 			if r.When != "" {
 				c, err := policy.CompileCondition(r.When)
 				if err != nil { // config.Load checked it
@@ -233,8 +239,23 @@ func routeLabel(r *route) string {
 // an API's document): the route a visitor's request for it would take,
 // nil when none would.
 func (s *Server) upstreamAt(host, path string) *upstream {
+	return s.routeAt(host, path).up
+}
+
+// routeAt is the route a visitor's GET for path on host takes.
+func (s *Server) routeAt(host, path string) routeChoice {
 	req := &engine.Request{Method: "GET", Host: host, Path: path, Scheme: "https", Headers: map[string]string{}}
-	return s.chooseRoute(req, true).up
+	return s.chooseRoute(req, true)
+}
+
+// mountOf is the prefix a route takes off the path on host before its
+// upstream sees it (strip_prefix), "" for none: an API's document fetched
+// there names its paths without it.
+func (s *Server) mountOf(host, path string) string {
+	if c := s.routeAt(host, path); c.route != nil {
+		return c.route.strip
+	}
+	return ""
 }
 
 // Destination says where requests for host (a name or *.domain) go: the

@@ -73,6 +73,7 @@ upstream_tls_verify: full
 #   shop.example.com:         # or a list: the first route that holds takes a
 #     - name: api             # request (path, methods and when all hold); one
 #       path: /api            # none takes gets 404. README "Routes and backends"
+#       strip_prefix: false   # true: the upstream gets /orders for /api/orders
 #       methods: [GET, POST]
 #       backend: api          # an entry of backends, in place of upstream
 #     - when: '"x-beta" in req.headers && cidr("10.0.0.0/8").containsIP(req.ip)'

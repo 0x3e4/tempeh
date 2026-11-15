@@ -118,9 +118,17 @@ func decoded(raw []byte, encoding string, max int64) ([]byte, bool) {
 // fetchDocument reads an API's OpenAPI document from the upstream that
 // serves host, the way that host's requests get there.
 func (s *Server) fetchDocument(ctx context.Context, host, p string) ([]byte, error) {
-	u := s.upstreamAt(host, p) // the route a visitor's GET for it takes
+	c := s.routeAt(host, p) // the route a visitor's GET for it takes
+	u := c.up
 	if u == nil {
 		return nil, errors.New("no route of " + host + " takes " + p)
+	}
+	if c.route != nil && c.route.strip != "" { // the upstream knows it without its prefix
+		to := url.URL{Path: p}
+		if !stripPrefix(&to, c.route.strip) {
+			return nil, errors.New(p + " is not under " + c.route.strip)
+		}
+		p = to.Path
 	}
 	target := *u.target
 	target.Path = strings.TrimSuffix(target.Path, "/") + p
