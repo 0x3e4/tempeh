@@ -187,8 +187,8 @@ func TestUpstreamPoolThroughTheEdge(t *testing.T) {
 	var b strings.Builder
 	h.srv.WriteMetrics(&b)
 	m := b.String()
-	if !strings.Contains(m, `tempeh_upstream_up{upstream="`+dead+`",route=""} 0`) ||
-		!strings.Contains(m, `tempeh_upstream_up{upstream="`+h.upstream.URL+`",route=""} 1`) {
+	if !strings.Contains(m, `tempeh_upstream_up{upstream="`+dead+`",route="",backend=""} 0`) ||
+		!strings.Contains(m, `tempeh_upstream_up{upstream="`+h.upstream.URL+`",route="",backend=""} 1`) {
 		t.Errorf("metrics:\n%s", m)
 	}
 	if got := h.srv.MainUpstream(); got != dead+", "+h.upstream.URL {

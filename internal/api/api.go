@@ -167,6 +167,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/routes", read(a.listRoutes))
 	mux.HandleFunc("POST /v1/routes", write(a.addRoute))
 	mux.HandleFunc("DELETE /v1/routes/{host}", write(a.removeRoute))
+	mux.HandleFunc("GET /v1/servers", read(a.listServers))
+	mux.HandleFunc("POST /v1/servers", op(a.setServer))
 	mux.HandleFunc("GET /v1/bots", read(a.listBots))
 	mux.HandleFunc("PUT /v1/bots/{category}", write(a.setBotRule))
 	mux.HandleFunc("DELETE /v1/bots/{category}", write(a.removeBotRule))

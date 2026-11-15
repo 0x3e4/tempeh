@@ -66,8 +66,8 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 		out := []api.Storage{
 			settings("Bans and rule modes", []string{"bans", "rule_modes"}, cfg.State.BansFile, cfg.State.RuleModesFile),
 			settings("Repeat offenders (their count of bans)", []string{"offenders"}, stateFile(cfg, "offenders.json")),
-			settings("Hosts, routes, bot rules, bypasses", []string{"hosts", "routes", "bot_rules", "bypass"},
-				stateFile(cfg, "hosts.json"), stateFile(cfg, "routes.json"), stateFile(cfg, "bots.json"), bypassFile(cfg)),
+			settings("Hosts, routes, bot rules, bypasses, servers drained or in maintenance", []string{"hosts", "routes", "bot_rules", "bypass", "servers"},
+				stateFile(cfg, "hosts.json"), stateFile(cfg, "routes.json"), stateFile(cfg, "bots.json"), bypassFile(cfg), stateFile(cfg, "servers.json")),
 			settings("API tokens (their hashes)", []string{"api_tokens"}, stateFile(cfg, "tokens.json")),
 		}
 		if cfg.Share.Enabled {

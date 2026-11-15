@@ -22,6 +22,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/robots"
+	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
 
@@ -36,6 +37,8 @@ const (
 
 type upstream struct {
 	target *url.URL // the first address: the path every request keeps
+	// holdOf says what an address is held in (drain, maintenance, or "").
+	holdOf func(addr string) string
 	// method, slowStart, sticky and cookie are its balance (setBalance).
 	method, sticky, cookie string
 	slowStart              time.Duration
@@ -81,6 +84,7 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 		control = s.routeControl
 	}
 	u := &upstream{host: host, failFor: s.cfg.UpstreamFailTimeout, log: s.log, health: health,
+		holdOf:   s.heldState,
 		response: cmp.Or(timeout.Response, defaultResponseTimeout), read: timeout.Read, idle: timeout.Idle}
 	if u.failFor <= 0 {
 		u.failFor = 10 * time.Second
@@ -94,6 +98,7 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 			s.log.Warn("upstream certificates are not fully checked", "upstream", t.Host, "tls_verify", verify)
 		}
 		tg := &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, nil, control, timeout.Connect), weight: max(a.Weight, 1), backup: a.Backup}
+		tg.addr, _ = state.ServerAddress(a.URL)
 		tg.checkRT, tg.checkURL = tg.rt, t
 		if health.Path != "" && health.Port != 0 {
 			c := *t

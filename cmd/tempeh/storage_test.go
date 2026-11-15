@@ -18,11 +18,11 @@ func TestStorage(t *testing.T) {
 		got[s.What] = s.Where + " " + s.Detail
 	}
 	for what, want := range map[string]string{
-		"Bans and rule modes":                "file /data/bans.json, /data/rule-modes.json",
-		"Hosts, routes, bot rules, bypasses": "file /data/hosts.json",
-		"API tokens (their hashes)":          "file /data/tokens.json",
-		"Client counters and reputation":     "memory",
-		"Correlation counts":                 "memory",
+		"Bans and rule modes": "file /data/bans.json, /data/rule-modes.json",
+		"Hosts, routes, bot rules, bypasses, servers drained or in maintenance": "file /data/hosts.json",
+		"API tokens (their hashes)":      "file /data/tokens.json",
+		"Client counters and reputation": "memory",
+		"Correlation counts":             "memory",
 	} {
 		if !strings.HasPrefix(got[what], want) {
 			t.Errorf("%s: %q, want %q...", what, got[what], want)

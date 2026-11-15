@@ -69,6 +69,13 @@ Commands:
                                   its own; -host upstream sends it the
                                   upstream's name instead of the visitor's
   routes rm <host>                remove a route added at runtime
+  servers                         the upstream addresses drained or in
+                                  maintenance
+  servers drain|maintenance <address> [-reason text] [-for 2h] [-force]
+                                  drain: no new requests but those of visitors
+                                  stuck to it; maintenance: none at all; on
+                                  every worker, in every upstream that has it
+  servers ready <address>         let it take requests again
   tokens                          the API tokens made with a role
   tokens add <name> -role viewer|operator|admin [-ttl 90d]
                                   make one; it is shown once, here
@@ -98,14 +105,14 @@ Commands:
   allow <ip>                      let an address past every rule, for good
   events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP|CIDR] [-rule ID] [-q text]
          [-category C] [-status 4xx] [-mcp CALL] [-bot NAME [-verified yes|no|unverifiable]]
-         [-api NAME [-op OPERATION|unknown]]
+         [-api NAME [-op OPERATION|unknown]] [-backend NAME|-]
                                   recent decisions, newest first
   why <request-id>                explain one decision
   share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]
                                   a link that shows the decision to someone
                                   without the dashboard; -views 0 lets it be
                                   opened until it expires
-  share -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME [-action block] [...]
+  share -ip IP|-asn N|-country CC|-host H|-path P|-rule ID|-q text|-mcp CALL|-bot NAME|-api NAME|-backend NAME [-action block] [...]
                                   one link to several decisions, the newest
                                   that match, as one report
   shares                          the shared links that still work
@@ -163,6 +170,8 @@ func cmdCtl(args []string) error {
 		return c.hosts(rest)
 	case "routes":
 		return c.routes(rest)
+	case "servers":
+		return c.servers(rest)
 	case "tokens":
 		return c.tokens(rest)
 	case "bots":
@@ -1082,4 +1091,59 @@ func printTokens(w io.Writer, list []api.TokenView) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", t.ID, clean(t.Name), t.Role, until, clean(t.By))
 	}
 	tw.Flush()
+}
+
+// servers lists the upstream addresses drained or in maintenance, or
+// changes one.
+func (c *ctl) servers(args []string) error {
+	usage := fmt.Errorf("usage: tempeh ctl servers [drain|maintenance <address> [-reason text] [-for 2h] [-force] | ready <address>]")
+	if len(args) == 0 {
+		var list []state.ServerState
+		if err := c.do("GET", "/v1/servers", nil, &list); err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			fmt.Println("every upstream address takes requests")
+			return nil
+		}
+		w := table()
+		fmt.Fprintln(w, "ADDRESS\tSTATE\tSINCE\tUNTIL\tBY\tREASON")
+		for _, e := range list {
+			until := "set ready"
+			if !e.Until.IsZero() {
+				until = e.Until.Local().Format(time.DateTime)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", clean(e.Address), e.State, e.Since.Local().Format(time.DateTime), until, clean(e.By), clean(e.Reason))
+		}
+		return w.Flush()
+	}
+	if len(args) < 2 {
+		return usage
+	}
+	what, addr := args[0], args[1]
+	fs := flag.NewFlagSet("servers", flag.ExitOnError)
+	reason := fs.String("reason", "", "free text, kept with the state")
+	ttl := fs.String("for", "", "take requests again by itself after this, e.g. 2h; at most 7 days")
+	force := fs.Bool("force", false, "even the last address of an upstream that takes new requests")
+	fs.Parse(args[2:])
+	switch what {
+	case "ready":
+		if err := c.do("POST", "/v1/servers", api.ServerRequest{Address: addr, State: "ready"}, nil); err != nil {
+			return err
+		}
+		fmt.Println(addr + " takes requests again")
+		return nil
+	case state.ServerDrain, state.ServerMaintenance:
+		var e state.ServerState
+		if err := c.do("POST", "/v1/servers", api.ServerRequest{Address: addr, State: what, Reason: *reason, TTL: *ttl, Force: *force}, &e); err != nil {
+			return err
+		}
+		fmt.Printf("%s: %s", e.Address, e.State)
+		if !e.Until.IsZero() {
+			fmt.Printf(" until %s", e.Until.Local().Format(time.DateTime))
+		}
+		fmt.Println()
+		return nil
+	}
+	return usage
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // setBalance sets how u spreads requests (config.Balance). cookie is the
@@ -57,20 +58,37 @@ func (u *upstream) cameBack(t *target) {
 	}
 }
 
-// usable says the address may take a request now: not tried for it yet,
-// and not left out.
+// usable says the address may take a new request now: not tried for it
+// yet, not left out, and neither drained nor in maintenance.
 func (u *upstream) usable(i int, tried []bool, now int64) bool {
-	return !tried[i] && !u.targets[i].out(now)
+	return !tried[i] && !u.targets[i].out(now) && u.hold(u.targets[i]) == ""
+}
+
+// hold is what the address is held in (state.ServerDrain,
+// state.ServerMaintenance, or ""). An address that is let go starts a
+// slow start, as one that comes back after failing.
+func (u *upstream) hold(t *target) string {
+	h := ""
+	if u.holdOf != nil {
+		h = u.holdOf(t.addr)
+	}
+	if h != "" {
+		t.held.Store(true)
+	} else if t.held.CompareAndSwap(true, false) {
+		u.cameBack(t)
+	}
+	return h
 }
 
 // stuck is the address the request's sticky cookie names, if it may take
-// the request; -1 otherwise.
+// the request: a drained one still takes the visitors stuck to it, one in
+// maintenance does not. -1 otherwise.
 func (u *upstream) stuck(rc *reqCtx, tried []bool, now int64) int {
 	if u.sticky != config.StickyCookie || rc == nil || rc.sticky == "" {
 		return -1
 	}
 	for i, t := range u.targets {
-		if t.id == rc.sticky && u.usable(i, tried, now) {
+		if t.id == rc.sticky && !tried[i] && !t.out(now) && u.hold(t) != state.ServerMaintenance {
 			return i
 		}
 	}

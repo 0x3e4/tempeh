@@ -125,6 +125,8 @@ type Server struct {
 	Hosts *state.Hosts
 	// Routes are the routes added at runtime, next to those in tempeh.yaml.
 	Routes *state.Routes
+	// Servers are the upstream addresses drained or in maintenance.
+	Servers *state.Servers
 	// Bots say what happens to the bots of a category (the bots page).
 	Bots *state.Bots
 	// routeControl sees every connection of a route added at runtime
@@ -212,6 +214,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	s.Hosts, _ = state.NewHosts("") // in memory, until run gives it a file
 	s.Routes, _ = state.NewRoutes("")
 	s.Bypass, _ = state.NewBypasses("")
+	s.Servers, _ = state.NewServers("")
 	s.routeControl = routeDialControl(ownPorts(cfg))
 	s.Bots, _ = state.NewBots("")
 	s.operators = state.NewRates(10_000)
@@ -302,6 +305,11 @@ func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error
 	s.Counters.UpstreamErrs.Add(1)
 	if errors.Is(err, context.Canceled) {
 		w.WriteHeader(http.StatusBadGateway) // the client is gone
+		return
+	}
+	if errors.Is(err, errNoServer) {
+		w.Header().Set("Retry-After", "30")
+		s.errorPage(w, r, rc.req, http.StatusServiceUnavailable)
 		return
 	}
 	s.log.Warn("upstream error", "err", err)

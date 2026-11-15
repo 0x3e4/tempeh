@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Upstream addresses drained or put in maintenance, from Settings →
+  Status (operators), `tempeh ctl servers` or `POST /v1/servers`. A
+  drained address takes no new requests but those of visitors stuck to
+  it, and finishes what it has in flight; one in maintenance takes none.
+  An address is held in every upstream that has it, on every worker
+  (`servers.json`, or the `servers` hash in Redis), optionally for a time
+  after which it comes back with its slow start. Holding the last address
+  of an upstream that takes new requests needs `force`; every address in
+  maintenance answers 503. Status shows who holds it, since when, and how
+  many requests it still has in flight; new metrics
+  `tempeh_upstream_in_flight` and `tempeh_upstream_held`, and
+  `tempeh_upstream_up` has a `backend` label, so an address in two
+  backends is two series instead of one twice.
 - Balancing per upstream and backend (`upstream_balance`, `balance:`):
   `least_conn` sends a request to the address with the fewest in flight
   for its weight (a response counts until it is done, a WebSocket until it

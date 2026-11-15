@@ -2603,14 +2603,69 @@
     full($("addresses"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "for"), el("th", { scope: "col" }, "address"), el("th", { scope: "col", class: "opt" }, "weight"),
-        el("th", { scope: "col", class: "opt" }, "health check"), el("th", { scope: "col" }, "state"))),
+        el("th", { scope: "col", class: "opt" }, "health check"), el("th", { scope: "col" }, "state"),
+        allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
       el("tbody", {}, list.map((u) => el("tr", { key: group(u) + " " + u.url },
         el("td", { class: "nowrap" }, forCell(u)),
         el("td", { class: "fill-wide" }, el("span", { class: "clip mono", title: clean(u.url) }, clean(u.url))),
         el("td", { class: "opt meta nowrap" }, u.backup ? "backup" : pool(u) ? String(u.weight) : ""),
         el("td", { class: "opt nowrap" + (u.checked && !u.healthy ? " flag-note" : " meta") }, !u.checked ? "none" : u.healthy ? "passes" : "fails"),
-        el("td", { class: u.up ? "" : "flag-note" }, u.up ? "in use" + (u.warming ? ", warming up (" + u.warming + "%)" : "") + (u.in_flight ? ", " + fmt(u.in_flight) + " in flight" : "") : "left out",
-          !u.up && (u.why || u.until) ? el("span", { class: "meta" }, " (" + clean([u.why, u.until ? "tried again " + relative(u.until) : ""].filter(Boolean).join(", ")) + ")") : null)))))));
+        el("td", { class: u.up && !u.held ? "" : "flag-note" }, addressState(u)),
+        allowed.enabled ? el("td", { class: "nowrap" }, addressActions(u)) : null))))));
+  }
+
+  // What an address does now: in use (warming up, with requests in flight),
+  // drained or draining, in maintenance, or left out and why.
+  function addressState(u) {
+    const flight = u.in_flight ? ", " + fmt(u.in_flight) + " in flight" : "";
+    if (u.held) {
+      const h = u.held;
+      const what = h.state === "drain" ? (u.in_flight ? "draining" + flight : "drained") : "in maintenance" + flight;
+      const meta = [h.by ? "by " + h.by : "", since(h.since), h.until ? "until " + relative(h.until) : "", h.reason].filter(Boolean).join(", ");
+      return [what, meta ? el("span", { class: "meta" }, " (" + clean(meta) + ")") : null];
+    }
+    if (!u.up) {
+      return ["left out", u.why || u.until ? el("span", { class: "meta" }, " (" + clean([u.why, u.until ? "tried again " + relative(u.until) : ""].filter(Boolean).join(", ")) + ")") : null];
+    }
+    return "in use" + (u.warming ? ", warming up (" + u.warming + "%)" : "") + flight;
+  }
+
+  // Drain, maintenance and ready for an address, on every worker and in
+  // every upstream that has it.
+  function addressActions(u) {
+    const a = u.address;
+    if (!a) return null;
+    if (u.held) {
+      return [u.held.state === "drain" ? sureButton("maintenance", () => holdServer(a, "maintenance"), "srv:m:" + a) : null,
+        u.held.state === "drain" ? " " : null, sureButton("ready", () => holdServer(a, "ready"), "srv:r:" + a)];
+    }
+    return [sureButton("drain", () => holdServer(a, "drain"), "srv:d:" + a), " ",
+      sureButton("maintenance", () => holdServer(a, "maintenance"), "srv:m:" + a)];
+  }
+
+  // The last address of an upstream that takes new requests is held only
+  // when asked again: the answer says what it would leave, a second press
+  // within 15 seconds does it.
+  const forcing = new Map();
+  async function holdServer(address, state) {
+    const key = address + " " + state, force = (forcing.get(key) || 0) > Date.now();
+    forcing.delete(key);
+    const done = { drain: "drained: it takes no new requests but those of visitors stuck to it.", maintenance: "is in maintenance: it takes no requests.", ready: "takes requests again." }[state];
+    try {
+      await write("POST", "api/servers", JSON.stringify({ address, state, force,
+        reason: "from the dashboard" + (allowed.user ? ", " + allowed.user : "") }));
+    } catch (err) {
+      if (/send force/i.test(err.message)) {
+        forcing.set(key, Date.now() + 15000);
+        say(clean(err.message.replace(/Send force to hold it anyway\.?$/i, "Press it again within 15 seconds to do it anyway.")), true);
+        return false;
+      }
+      say(clean(err.message), true);
+      return false;
+    }
+    say(clean(address) + " " + done);
+    await refresh();
+    return true;
   }
 
   // Where this worker keeps each kind of state: files, Redis, memory.

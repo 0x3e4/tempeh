@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // target is one address of an upstream.
@@ -47,6 +48,11 @@ type target struct {
 	id       string
 	inflight atomic.Int64
 	upSince  atomic.Int64
+	// addr is the address it is drained or put in maintenance under
+	// (state.ServerAddress); held says it was, last it was asked, so its
+	// return starts a slow start.
+	addr string
+	held atomic.Bool
 }
 
 // out reports whether the address is left out at now (Unix nanoseconds):
@@ -97,12 +103,18 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 	d := u.responseTimeout(r)
 	rc, _ := r.Context().Value(reqKey{}).(*reqCtx)
 	if len(u.targets) == 1 {
+		if u.hold(u.targets[0]) == state.ServerMaintenance {
+			return nil, errNoServer
+		}
 		return u.send(u.targets[0], r, d, rc)
 	}
 	tried := make([]bool, len(u.targets))
-	var err error
+	err := errNoServer
 	for range u.targets {
 		i := u.pick(tried, rc)
+		if i < 0 {
+			break // the rest are in maintenance
+		}
 		tried[i] = true
 		t := u.targets[i]
 		out := *r
@@ -167,13 +179,15 @@ func (u *upstream) pick(tried []bool, rc *reqCtx) int {
 		return i
 	}
 	for i, t := range u.targets {
-		if t.backup && !tried[i] && !t.out(now) {
+		if t.backup && u.usable(i, tried, now) {
 			return i
 		}
 	}
+	// The last resort: an address left out, or drained, but never one in
+	// maintenance. -1 when every one is.
 	best, bestAt := -1, int64(0)
 	for i, t := range u.targets {
-		if tried[i] {
+		if tried[i] || u.hold(t) == state.ServerMaintenance {
 			continue
 		}
 		at := t.down.Load()
@@ -355,6 +369,11 @@ type UpstreamTarget struct {
 	// a slow start, in percent (0: all of it).
 	InFlight int64 `json:"in_flight"`
 	Warming  int   `json:"warming,omitempty"`
+	// Address is what it is drained or put in maintenance under
+	// (scheme://host:port).
+	Address string `json:"address"`
+	// Held says it is drained or in maintenance, by whom and why.
+	Held *state.ServerState `json:"held,omitempty"`
 	// Why says what left it out, while it is: a request's error or the
 	// health check's. Until is when a request may go there again after
 	// one failed.
@@ -371,9 +390,12 @@ func (s *Server) UpstreamTargets() []UpstreamTarget {
 		for _, t := range u.targets {
 			x := UpstreamTarget{URL: redactedURL(t.url), Up: !t.out(now), Weight: t.weight, Backup: t.backup,
 				Checked: u.health.Path != "", Healthy: u.health.Path != "" && !t.sick.Load(), Host: host, Backend: backend, Route: route,
-				InFlight: t.inflight.Load()}
+				InFlight: t.inflight.Load(), Address: t.addr}
 			if w := t.warmth(now, u.slowStart); w < 1 {
 				x.Warming = int(w * 100)
+			}
+			if e, ok := s.Servers.State(t.addr); ok {
+				x.Held = &e
 			}
 			if !x.Up {
 				if w := t.why.Load(); w != nil {
@@ -402,3 +424,7 @@ func (s *Server) UpstreamTargets() []UpstreamTarget {
 	}
 	return out
 }
+
+// errNoServer is an upstream whose every address is in maintenance (or,
+// with several, every one left is): tempeh answers 503.
+var errNoServer = errors.New("no address of the upstream is in service: every one is in maintenance")

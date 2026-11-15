@@ -132,6 +132,10 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	servers, err := state.NewServers(stateFile(cfg, "servers.json"))
+	if err != nil {
+		return err
+	}
 	botRules, err := state.NewBots(stateFile(cfg, "bots.json"))
 	if err != nil {
 		return err
@@ -180,6 +184,7 @@ func cmdRun(args []string) error {
 		bypass.Pend()
 		hosts.Pend()
 		routes.Pend()
+		servers.Pend()
 		botRules.Pend()
 		tokens.Pend()
 		offenders.Pend()
@@ -192,6 +197,7 @@ func cmdRun(args []string) error {
 			func() error { return bypass.Share(cl.Set("bypass")) },
 			func() error { return hosts.Share(cl.Set("hosts")) },
 			func() error { return routes.Share(cl.Set("routes")) },
+			func() error { return servers.Share(cl.Set("servers")) },
 			func() error { return botRules.Share(cl.Set("bot_rules")) },
 			func() error { return tokens.Share(cl.Set("api_tokens")) },
 			func() error { return offenders.Share(cl.Set("offenders")) },
@@ -293,6 +299,7 @@ func cmdRun(args []string) error {
 	srv.Bypass = bypass
 	srv.Hosts = hosts
 	srv.Routes = routes
+	srv.Servers = servers
 	srv.Offenders = offenders
 	srv.Privacy = pseudonyms
 	srv.Bots = botRules
@@ -563,6 +570,9 @@ func cmdRun(args []string) error {
 			}
 			if err := routes.Refresh(); err != nil {
 				log.Warn("routes not reloaded", "err", err)
+			}
+			if err := servers.Refresh(); err != nil {
+				log.Warn("server states not reloaded", "err", err)
 			}
 			if err := botRules.Refresh(); err != nil {
 				log.Warn("bot rules not reloaded", "err", err)

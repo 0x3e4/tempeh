@@ -135,8 +135,8 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, least-connections balancing, slow start and sticky visitors, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
-| **Next: content switching** | Servers drained or put in maintenance from the dashboard, and routes with conditions added there: so tempeh can take over what a load balancer's content switching does today. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, least-connections balancing, slow start and sticky visitors, servers drained or in maintenance, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
+| **Next: content switching from the dashboard** | Routes with conditions and backends added and changed on the dashboard, not only in tempeh.yaml. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -154,7 +154,7 @@ does their story add up?"** Its design follows from that:
 | **MCP servers** | Configured MCP endpoints get checks of their own instead of browser checks: OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, client addresses and a rate per session. |
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Failed logins are told by status, redirect or answer, so identity providers that answer both alike count too: presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms, and nobody is locked out for good. |
-| **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, a route can take its path prefix off (and put it back on redirects and cookies) and wait longer than its backend, addresses take requests by fewest in flight, with a slow start or sticky visitors, and rules see `req.backend`. |
+| **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, a route can take its path prefix off (and put it back on redirects and cookies) and wait longer than its backend, addresses take requests by fewest in flight, with a slow start or sticky visitors, and are drained or put in maintenance from the dashboard, and rules see `req.backend`. |
 | **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
 | **Onion services** | tor passes each visitor of a `.onion` site with its circuit, and every circuit is a client of its own: one visitor's ban or reputation takes nobody else along, and a solved challenge clears only its circuit. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
@@ -1079,6 +1079,48 @@ backends:
 - `upstream_balance` is read at startup, like `upstream`; a backend's and
   a route's on reload.
 
+### Draining and maintenance
+
+An address can be taken out of service before it is updated or rebooted,
+and put back after, from *Settings* → *Status*, `tempeh ctl servers` or
+`POST /v1/servers`, by an operator:
+
+```sh
+tempeh ctl servers drain http://app-a:8080 -reason "kernel update"
+tempeh ctl servers                       # what is held, by whom, since when
+tempeh ctl servers maintenance http://app-a:8080 -for 2h
+tempeh ctl servers ready http://app-a:8080
+```
+
+| State | New requests | Visitors stuck to it (`sticky: cookie`) | Requests in flight |
+|---|---|---|---|
+| `drain` | none, unless no other address of the upstream may take them | still go there | finish |
+| `maintenance` | none | go elsewhere, and their cookie changes | finish |
+| `ready` | as before, with a [slow start](#balancing) if it has one | as before | |
+
+- **An address is a machine and a port** (`http://app-a:8080`): held, it
+  is held in every upstream that has it, the main one, backends and
+  routes, on every worker (through the data volume, or Redis). Path and
+  credentials are no part of it; an address no upstream has is refused.
+- **Watching a drain.** *Settings* → *Status* shows *draining, 3 in
+  flight* until the last request is done, then *drained*: the address can
+  go. A WebSocket counts until it closes. `tempeh_upstream_in_flight`
+  says the same on `/metrics`, per worker.
+- **The last address is guarded.** Holding the last address of an upstream
+  that takes new requests (no backup, not held) is refused with 409 and
+  the upstreams it would leave without one, unless asked again (`-force`;
+  the dashboard asks for a second press). Backups take requests while
+  every other address is held. Every address in maintenance gets 503 with
+  `Retry-After: 30`; drained ones still take requests as the last resort.
+- **`-for`** (`ttl`, a minute to a week) ends the hold by itself: the
+  address takes requests again, with its slow start. Without it, it stays
+  held until someone sets it ready.
+- **Health checks go on** while it is held, so *Settings* → *Status* says
+  whether it passes before it is put back.
+- **On record.** Each change is in the audit log with who made it and
+  why, and the address shows who holds it, since when and until when.
+  `tempeh_upstream_held` is 1 for each address held.
+
 ### Taking a path prefix off
 
 An app that knows only its own paths (`/orders`, `/login`) can sit under
@@ -1530,6 +1572,7 @@ load balancer no longer has to keep a client on one worker:
 | **Verified operators and MCP sessions** | the per-minute rates in `client.operator_rate_1m` and `mcp.rate_1m` |
 | **Kernel blocklist** | a client one worker escalates is on every worker's list, so `tempeh enforce` on each host blocks it. `ctl unblock` on any worker removes it everywhere. |
 | **Bans, rule modes** | as with a shared volume, without the files. Hits add up. |
+| **Upstream addresses drained or in maintenance** | in the `servers` hash: an address held on one worker is held on every one |
 | **Repeat offenders** | how many bans in a row each client had, in the `offenders` hash: a client one worker banned is banned longer by every worker next time |
 | **Privacy key** | with `privacy.addresses: pseudonymize`, the day's key of the pseudonyms, in the `privacy` hash, so every worker gives a client the same one |
 | **Uploaded Sigma rules** | written to every worker's `sigma.custom_dir` |
@@ -4136,7 +4179,7 @@ Either way, roles say who may do what.
 | Role | May |
 | --- | --- |
 | `viewer` | read everything, test rules |
-| `operator` | also ban and unban, forgive or always allow a client, bypass and challenge everyone, set rule modes, share decisions |
+| `operator` | also ban and unban, forgive or always allow a client, bypass and challenge everyone, set rule modes, share decisions, drain an upstream address or put it in maintenance |
 | `admin` | also add and remove rules and Sigma rules, hosts, routes and bot rules, reload, fetch the Sigma rules |
 
 ```yaml
@@ -4211,6 +4254,7 @@ new tab: tempeh's README unless you host the documentation yourself
 it); `docs_url: ""` takes the link off.
 
 The page then offers a bypass, bans and unbans, of a client or a swarm,
+upstream addresses drained or put in maintenance,
 unblocking from the kernel list, a mode per rule, adding rules, reloading them
 and fetching the Sigma rules. Every change goes to the audit log.
 Only a page of the dashboard itself can make one: a form on another site is
@@ -4370,7 +4414,9 @@ everything ends up blocked.
 | `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
 | `tempeh_tls_certificate_expiry_seconds` | `name`, `path`: when each certificate served expires (Unix time) |
 | `tempeh_labyrinth_pages_total` | pages of the [labyrinth](#labyrinth) served: sent in by a rule, or a link of its pages followed |
-| `tempeh_upstream_up` | `upstream`, `route` (the host, empty for the main upstream): 1 while the address answers, 0 while it is left out after a failure |
+| `tempeh_upstream_up` | `upstream`, `route` (the host and route name, empty for the main upstream and a backend), `backend`: 1 while the address answers, 0 while it is left out after a failure |
+| `tempeh_upstream_in_flight` | the same labels: requests at the address whose responses are not done, on this worker |
+| `tempeh_upstream_held` | the same labels and `state` (`drain`, `maintenance`): 1 while the address is held ([Draining and maintenance](#draining-and-maintenance)) |
 | `tempeh_cluster_redis_up`, `tempeh_cluster_events_queued`, `tempeh_cluster_events_dropped_total` | with `cluster.redis`: the connection, and decisions waiting for or lost on the way to the shared stream |
 | `tempeh_top_requests` | `dimension` (clients, blocked_clients, rules, paths, blocked_paths, ja4), `key`: top N over the last 15 min |
 
@@ -4472,6 +4518,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/openapi/draft?api=` | viewer | what was learned, as an OpenAPI 3.1 document to download |
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
 | `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed; a host with a list has one entry per route, in order, with its `name`, `path`, `strip_prefix`, `methods`, `when`, `timeouts` and `backend`), the `backends` they name, those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
+| `GET/POST /v1/servers` | viewer / operator | the upstream addresses drained or in maintenance ([Draining and maintenance](#draining-and-maintenance)). `POST` takes `{"address": "http://app-a:8080", "state": "drain", "reason": "…", "ttl": "2h", "force": false}`, `state` `drain`, `maintenance` or `ready`; 404 for an address of no upstream, 409 for the last address of an upstream that takes new requests unless `force` |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host`; at most 50,000 bans in effect (409 past that) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
@@ -4495,6 +4542,7 @@ tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode e
                  share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot|-api|-backend … [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
+                 servers [drain|maintenance <address> [-reason text] [-for 2h] [-force] | ready <address>]
                  tokens [add <name> -role viewer|operator|admin [-ttl 90d] | rm <id>]
                  bots [<category> allow|verified|challenge|block|rules | known]
                  bypass|attack all|<host> -for 1h | bypass|attack off all|<host>

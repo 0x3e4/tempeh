@@ -119,12 +119,34 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	}
 	fmt.Fprintln(w, "# HELP tempeh_upstream_up Whether an upstream address answers (0 while it is left out after a failure).")
 	fmt.Fprintln(w, "# TYPE tempeh_upstream_up gauge")
-	for _, t := range s.UpstreamTargets() {
+	targets := s.UpstreamTargets()
+	// One series per address of each upstream: an address in two backends
+	// is two series, told apart by backend and route.
+	where := func(t UpstreamTarget) string {
+		route := t.Host
+		if t.Route != "" {
+			route += " " + t.Route
+		}
+		return fmt.Sprintf("upstream=%s,route=%s,backend=%s", label(t.URL), label(route), label(t.Backend))
+	}
+	for _, t := range targets {
 		up := 0
 		if t.Up {
 			up = 1
 		}
-		fmt.Fprintf(w, "tempeh_upstream_up{upstream=%s,route=%s} %d\n", label(t.URL), label(t.Host), up)
+		fmt.Fprintf(w, "tempeh_upstream_up{%s} %d\n", where(t), up)
+	}
+	fmt.Fprintln(w, "# HELP tempeh_upstream_in_flight Requests at an upstream address whose responses are not done, on this worker.")
+	fmt.Fprintln(w, "# TYPE tempeh_upstream_in_flight gauge")
+	for _, t := range targets {
+		fmt.Fprintf(w, "tempeh_upstream_in_flight{%s} %d\n", where(t), t.InFlight)
+	}
+	fmt.Fprintln(w, "# HELP tempeh_upstream_held Whether an upstream address is drained or in maintenance (1), by state.")
+	fmt.Fprintln(w, "# TYPE tempeh_upstream_held gauge")
+	for _, t := range targets {
+		if t.Held != nil {
+			fmt.Fprintf(w, "tempeh_upstream_held{%s,state=%s} 1\n", where(t), label(t.Held.State))
+		}
 	}
 	gauge("tempeh_tracked_clients", "Clients with behaviour counters in memory.", float64(s.Tracker.Len()))
 	if s.Swarms != nil {

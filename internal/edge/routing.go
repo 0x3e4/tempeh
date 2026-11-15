@@ -313,3 +313,73 @@ func routeCookie(host string, i int) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d", host, i))
 	return "tempeh_srv_" + hex.EncodeToString(sum[:4])
 }
+
+// heldState is what an upstream address is held in: state.ServerDrain,
+// state.ServerMaintenance, or "".
+func (s *Server) heldState(addr string) string {
+	if e, ok := s.Servers.State(addr); ok {
+		return e.State
+	}
+	return ""
+}
+
+// labeledUpstream is an upstream and what it is: the main upstream, a
+// backend, or a route's own.
+type labeledUpstream struct {
+	label string
+	u     *upstream
+}
+
+// labeledUpstreams are every upstream in effect, named for a person.
+func (s *Server) labeledUpstreams() []labeledUpstream {
+	out := []labeledUpstream{{"the main upstream", s.upstream}}
+	rt := s.routes()
+	for _, name := range slices.Sorted(maps.Keys(rt.backends)) {
+		if u := rt.backends[name]; u != nil {
+			out = append(out, labeledUpstream{"backend " + name, u})
+		}
+	}
+	for _, host := range slices.Sorted(maps.Keys(rt.m)) {
+		for i, r := range rt.m[host] {
+			if r.backend == "" {
+				out = append(out, labeledUpstream{fmt.Sprintf("route %d of %s", i+1, host), r.up})
+			}
+		}
+	}
+	return out
+}
+
+// ServerKnown says addr (state.ServerAddress) is an address of an upstream
+// in effect.
+func (s *Server) ServerKnown(addr string) bool {
+	for _, l := range s.labeledUpstreams() {
+		for _, t := range l.u.targets {
+			if t.addr == addr {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// WouldEmpty names the upstreams that holding addr would leave without an
+// address that takes new requests: it is the last of theirs that is no
+// backup and neither drained nor in maintenance.
+func (s *Server) WouldEmpty(addr string) []string {
+	var out []string
+	for _, l := range s.labeledUpstreams() {
+		has, others := false, 0
+		for _, t := range l.u.targets {
+			switch {
+			case t.addr == addr:
+				has = true
+			case !t.backup && s.heldState(t.addr) == "":
+				others++
+			}
+		}
+		if has && others == 0 {
+			out = append(out, l.label)
+		}
+	}
+	return out
+}
