@@ -3,6 +3,7 @@ package edge
 import (
 	"fmt"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -31,6 +32,17 @@ func (s *Server) banOffender(client netip.Addr, reputation float64, req *engine.
 	}
 	if s.Bans.Find(state.Identity{Addr: client}) != nil {
 		return // banned already: by an operator, or by another worker a moment ago
+	}
+	// Within bounds: per_minute new bans here, max_active in effect. The
+	// minute's budget is spent first, so counting the bans in effect
+	// happens at most per_minute times a minute however many clients ask.
+	if !s.banBudget.take(time.Now(), ob.PerMinute) {
+		s.offenderSkipped("per_minute", ob.PerMinute)
+		return
+	}
+	if s.Bans.CountActive(state.OffenderReason) >= ob.MaxActive {
+		s.offenderSkipped("max_active", ob.MaxActive)
+		return
 	}
 	p := state.OffenderKey(client)
 	before := s.Offenders.Count(p)
@@ -75,4 +87,44 @@ func offenderTTL(first, max time.Duration, before int) time.Duration {
 		ttl *= 2
 	}
 	return min(ttl, max)
+}
+
+// offenderBudget counts the repeat offenders' bans this worker made in the
+// current minute.
+type offenderBudget struct {
+	mu     sync.Mutex
+	minute int64
+	n      int
+	logged int64 // when offenderSkipped last logged (Unix seconds)
+}
+
+// take spends one of limit bans for the minute of now, if one is left.
+func (b *offenderBudget) take(now time.Time, limit int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if m := now.Unix() / 60; m != b.minute {
+		b.minute, b.n = m, 0
+	}
+	if b.n >= limit {
+		return false
+	}
+	b.n++
+	return true
+}
+
+// offenderSkipped counts a repeat offender left unbanned for a bound, and
+// says so at most once a minute.
+func (s *Server) offenderSkipped(bound string, limit int) {
+	s.Counters.OffenderBansSkipped.Add(1)
+	now := time.Now().Unix()
+	s.banBudget.mu.Lock()
+	quiet := now-s.banBudget.logged < 60
+	if !quiet {
+		s.banBudget.logged = now
+	}
+	s.banBudget.mu.Unlock()
+	if !quiet {
+		s.log.Warn("repeat offenders not banned: state.offender_bans."+bound+" reached; their reputation still blocks them",
+			"limit", limit, "skipped", s.Counters.OffenderBansSkipped.Load())
+	}
 }

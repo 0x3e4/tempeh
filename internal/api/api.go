@@ -458,6 +458,10 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 	}
 	ban, err := a.Edge.Bans.Add(req.Kind, req.Value, req.Reason, ttl)
 	note(r, "kind", req.Kind, "value", a.shown(req.Value), "ttl", req.TTL, "reason", req.Reason)
+	if errors.Is(err, state.ErrTooManyBans) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

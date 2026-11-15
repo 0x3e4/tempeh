@@ -451,6 +451,8 @@ state:
     first: 10m
     max: 24h
     forget: 168h
+    max_active: 5000   # bans in effect, all workers; past it the reputation alone blocks
+    per_minute: 60     # new bans per worker and minute
 
 events:
   path: /data/events.jsonl   # "-" for stdout, "" to disable

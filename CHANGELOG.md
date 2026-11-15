@@ -553,6 +553,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- An attacker with many addresses could slow every request down with
+  bans: each was checked against every ban, the expired ones included
+  until someone listed them, and repeat offenders' bans had no bound, so
+  enough IPv6 /64s made tens of thousands, each rewriting
+  `bans.json` whole. A request is now looked up in an index (the same
+  cost however many bans there are), expired bans leave the file within
+  half a minute, repeat offenders' bans stop at
+  `state.offender_bans.max_active` (5000) in effect and `per_minute` (60)
+  new ones per worker, past which the reputation alone blocks
+  (`tempeh_offender_bans_skipped_total`), and bans altogether at 50,000
+  (`POST /v1/bans` answers 409).
 - An MCP endpoint's checks could be skipped with a path below it that
   turns into an OAuth path once `;parameters` are dropped or `\` is read
   as `/`, such as `POST /mcp/..;/.well-known/oauth-protected-resource`.

@@ -122,3 +122,36 @@ func TestRepeatOffendersSpared(t *testing.T) {
 		t.Fatal("banned with offender_bans off")
 	}
 }
+
+// Past max_active or per_minute, a client that reaches the penalty is not
+// banned, and its reputation goes on blocking it; the skip is counted.
+func TestRepeatOffendersBounded(t *testing.T) {
+	for _, c := range []struct{ name, bounds string }{
+		{"max_active", "max_active: 1, per_minute: 60"},
+		{"per_minute", "max_active: 100, per_minute: 1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, "trusted_proxies: [127.0.0.1]\nstate: {offender_bans: {penalty: 100, first: 1m, max: 4m, "+c.bounds+"}}\n")
+			h.srv.Offenders, _ = state.NewOffenders("", time.Hour)
+			for i := 0; offenderBan(h, "198.51.100.1") == nil; i++ {
+				if i == 10 {
+					t.Fatal("the first client was never banned")
+				}
+				h.probe("198.51.100.1")
+			}
+			var last events.Event
+			for range 10 {
+				last = h.probe("198.51.100.2")
+			}
+			if offenderBan(h, "198.51.100.2") != nil {
+				t.Fatal("banned past the bound")
+			}
+			if last.Decision.Action != engine.ActionBlock {
+				t.Errorf("the client past the bound: %s", last.Decision.Action)
+			}
+			if h.srv.Counters.OffenderBansSkipped.Load() == 0 {
+				t.Error("the skip was not counted")
+			}
+		})
+	}
+}

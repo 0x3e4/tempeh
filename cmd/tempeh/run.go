@@ -852,8 +852,8 @@ func sharedSigma(cfg *config.Config) string {
 
 // syncShared picks up what other workers sharing the data directory
 // changed through their admin API: bans, rule modes, uploaded and synced Sigma
-// rules. It also writes the ban hits counted here every half minute. With
-// a single worker it finds nothing to do.
+// rules. It also writes the ban hits counted here and drops the expired
+// bans every half minute. With a single worker it finds little to do.
 func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, modes *state.RuleModes,
 	sigmaChanged func() bool, more func(report func(string, error)) bool, reload func() (*config.Diagnostics, error), log *slog.Logger) {
 	t := time.NewTicker(every)
@@ -878,6 +878,7 @@ func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, mode
 			return
 		case <-flush.C:
 			report("ban hits not written", bans.FlushHits())
+			report("expired bans not removed", bans.Prune())
 		case <-t.C:
 			report("bans not reloaded", bans.Refresh())
 			changed, err := modes.Refresh()

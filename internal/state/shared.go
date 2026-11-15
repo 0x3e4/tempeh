@@ -148,7 +148,7 @@ func (b *Bans) updateShared(fn func(m map[string]*Ban) bool) error {
 	}
 	b.mu.Lock()
 	changed := b.replace(list)
-	if fn(b.byID) {
+	if b.apply(fn) {
 		changed = true
 	}
 	var puts, dels []string

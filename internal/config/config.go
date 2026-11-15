@@ -414,6 +414,15 @@ type Config struct {
 			First   time.Duration `yaml:"first"`
 			Max     time.Duration `yaml:"max"`
 			Forget  time.Duration `yaml:"forget"`
+			// MaxActive bounds the repeat offenders' bans in effect (on
+			// every worker together), PerMinute the new ones each worker
+			// makes a minute. A client past either is not banned, and its
+			// reputation goes on blocking it: what it loses is only the
+			// longer ban next time. Every new ban rewrites bans.json (or
+			// reads the bans from Redis) whole, so an attacker with many
+			// addresses must not be able to make them without end.
+			MaxActive int `yaml:"max_active"`
+			PerMinute int `yaml:"per_minute"`
 		} `yaml:"offender_bans"`
 	} `yaml:"state"`
 	Events events.Options `yaml:"events"`
@@ -703,6 +712,8 @@ func Default() *Config {
 	c.State.OffenderBans.First = 10 * time.Minute
 	c.State.OffenderBans.Max = 24 * time.Hour
 	c.State.OffenderBans.Forget = 7 * 24 * time.Hour
+	c.State.OffenderBans.MaxActive = 5000
+	c.State.OffenderBans.PerMinute = 60
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
 		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token", "mcp-session-id"},
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
@@ -1079,6 +1090,9 @@ func Load(path string) (*Config, error) {
 	}
 	if ob := c.State.OffenderBans; ob.Penalty < 0 || ob.Penalty > 0 && (ob.First < time.Minute || ob.Max < ob.First || ob.Max > 30*24*time.Hour || ob.Forget < time.Hour) {
 		return nil, errors.New("state.offender_bans: penalty at least 0; first at least 1m, max from first to 720h (30 days), forget at least 1h")
+	}
+	if ob := c.State.OffenderBans; ob.Penalty > 0 && (ob.MaxActive < 1 || ob.MaxActive > 40000 || ob.PerMinute < 1 || ob.PerMinute > 6000) {
+		return nil, errors.New("state.offender_bans: max_active 1 to 40000 (bans altogether stop at 50000), per_minute 1 to 6000")
 	}
 	pt := &c.Challenge.PrivateTokens
 	if pt.MaxAge == 0 {

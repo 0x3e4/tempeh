@@ -1492,6 +1492,8 @@ state:
     first: 10m        # the first ban
     max: 24h          # twice as long each time, up to this (at most 30 days)
     forget: 168h      # clear of trouble this long after its last ban: it starts over
+    max_active: 5000  # repeat offenders banned at once, on every worker together
+    per_minute: 60    # new bans a worker makes a minute
 ```
 
 - **Twice as long each time.** The first ban lasts `first`, the next
@@ -1515,6 +1517,17 @@ state:
 - **Never banned:** private ranges (`kernel.never_escalate`, where load
   balancers live), `trusted_proxies` and verified crawlers, as for the
   kernel.
+- **Bounded.** An attacker with many addresses (an IPv6 /48 holds 65,536
+  /64s) must not be able to make bans without end: every new ban rewrites
+  `bans.json`, or reads the bans from Redis, whole. Past `max_active` bans
+  in effect, or `per_minute` new ones on a worker, a client that reaches
+  the penalty is not banned. Its reputation goes on blocking it while it
+  lasts; what it loses is only the longer ban next time. tempeh says so in
+  its log at most once a minute and counts it in
+  `tempeh_offender_bans_skipped_total`. Bans altogether, an operator's
+  included, stop at 50,000 (`POST /v1/bans` answers 409): ban a range in
+  place of its addresses. Looking a request up costs the same however many
+  there are, and expired bans leave the file within half a minute.
 - **Shared addresses.** Behind a carrier's NAT (CGNAT) or an office
   gateway many people share one address, and a ban holds for all of
   them. That is why `max` is a day, not a week; raise it where
@@ -4205,7 +4218,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
 | `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed) and those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
-| `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host` |
+| `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host`; at most 50,000 bans in effect (409 past that) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client and reset its reputation |
 | `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` | admin | the [tokens made with a role](#tokens-with-a-role), never their hashes. `POST` takes `{"name": "grafana", "role": "viewer", "ttl": "90d"}` (`ttl` empty: until taken back) and answers 201 with the `token`, shown only then |

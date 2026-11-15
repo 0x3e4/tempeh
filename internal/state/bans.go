@@ -48,6 +48,7 @@ type Bans struct {
 	saveMu sync.Mutex // one change at a time in this process
 	mu     sync.RWMutex
 	byID   map[string]*Ban
+	idx    banIndex // of byID; rebuilt under mu whenever byID changes
 	file   string
 	seen   os.FileInfo // the file as last read or written
 	now    func() time.Time
@@ -118,7 +119,18 @@ func (b *Bans) replace(list []*Ban) bool {
 		m[ban.ID] = ban
 	}
 	b.byID = m
+	b.idx = indexBans(m)
 	return changed
+}
+
+// apply runs fn on the bans and indexes them again if it changed them.
+// Caller holds mu.
+func (b *Bans) apply(fn func(m map[string]*Ban) bool) bool {
+	if !fn(b.byID) {
+		return false
+	}
+	b.idx = indexBans(b.byID)
+	return true
 }
 
 // sameFile reports whether the file is still the version described by
@@ -173,7 +185,7 @@ func (b *Bans) update(fn func(m map[string]*Ban) bool) error {
 	}
 	if b.file == "" {
 		b.mu.Lock()
-		changed := fn(b.byID)
+		changed := b.apply(fn)
 		b.mu.Unlock()
 		if changed {
 			b.changed()
@@ -191,7 +203,7 @@ func (b *Bans) update(fn func(m map[string]*Ban) bool) error {
 	}
 	b.mu.Lock()
 	changed := b.replace(list)
-	if fn(b.byID) {
+	if b.apply(fn) {
 		changed = true
 	}
 	out := make([]*Ban, 0, len(b.byID))
@@ -300,22 +312,44 @@ func (ban *Ban) init() error {
 
 var swarmID = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
+// MaxBans bounds the bans in effect, whoever makes them: every change
+// rewrites the file (or reads the store) whole.
+const MaxBans = 50000
+
+// ErrTooManyBans refuses a ban beyond MaxBans.
+var ErrTooManyBans = fmt.Errorf("too many bans (%d): lift some, or ban a range in place of its addresses", MaxBans)
+
 // Add creates a ban. ttl 0 means permanent.
 func (b *Bans) Add(kind, value, reason string, ttl time.Duration) (*Ban, error) {
 	id := make([]byte, 6)
 	_, _ = rand.Read(id)
-	ban := &Ban{ID: hex.EncodeToString(id), Kind: kind, Value: value, Reason: reason, Created: b.now().UTC()}
+	now := b.now()
+	ban := &Ban{ID: hex.EncodeToString(id), Kind: kind, Value: value, Reason: reason, Created: now.UTC()}
 	if ttl > 0 {
 		ban.Expires = ban.Created.Add(ttl)
 	}
 	if err := ban.init(); err != nil {
 		return nil, err
 	}
+	full := false
 	err := b.update(func(m map[string]*Ban) bool {
+		pruned := false
+		if len(m) >= MaxBans {
+			pruned = pruneExpired(m, now)
+		}
+		if full = len(m) >= MaxBans; full {
+			return pruned
+		}
 		m[ban.ID] = ban
 		return true
 	})
-	return ban, err
+	if err == nil && full {
+		err = ErrTooManyBans
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ban, nil
 }
 
 // Remove deletes a ban by id.
@@ -353,30 +387,60 @@ func (b *Bans) Match(who Identity) *Ban {
 	return ban
 }
 
-// Find is Match without counting the hit.
+// Find is Match without counting the hit. An address ban answers before a
+// ja4 or swarm ban, the narrowest address ban first. It looks the request
+// up in an index: its cost does not grow with the number of bans.
 func (b *Bans) Find(who Identity) *Ban {
 	now := b.now()
-	addr := who.Addr.Unmap()
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	return b.idx.find(who, func(ban *Ban) bool { return !ban.expired(now) })
+}
+
+// CountActive is how many bans in effect have a reason starting with
+// prefix ("" counts them all).
+func (b *Bans) CountActive(prefix string) int {
+	now := b.now()
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	n := 0
 	for _, ban := range b.byID {
-		if ban.expired(now) {
-			continue
-		}
-		hit := false
-		switch ban.Kind {
-		case "ip", "cidr":
-			hit = addr.IsValid() && ban.prefix.Contains(addr)
-		case "ja4":
-			hit = who.JA4 != "" && ban.Value == who.JA4
-		case "swarm":
-			hit = who.Swarm != "" && ban.swarm == who.Swarm && (ban.host == "" || ban.host == who.Host)
-		}
-		if hit {
-			return ban
+		if !ban.expired(now) && strings.HasPrefix(ban.Reason, prefix) {
+			n++
 		}
 	}
-	return nil
+	return n
+}
+
+// Prune drops the bans that have expired, here and in the file or store,
+// so they cost nothing more. The workers call it every half minute.
+func (b *Bans) Prune() error {
+	now := b.now()
+	expired := false
+	b.mu.RLock()
+	for _, ban := range b.byID {
+		if expired = ban.expired(now); expired {
+			break
+		}
+	}
+	b.mu.RUnlock()
+	if !expired {
+		return nil
+	}
+	return b.update(func(m map[string]*Ban) bool { return pruneExpired(m, now) })
+}
+
+// pruneExpired deletes the expired bans from m and reports whether there
+// were any.
+func pruneExpired(m map[string]*Ban, now time.Time) bool {
+	pruned := false
+	for id, ban := range m {
+		if ban.expired(now) {
+			delete(m, id)
+			pruned = true
+		}
+	}
+	return pruned
 }
 
 // List returns active bans, newest first, and drops expired ones.
@@ -398,16 +462,7 @@ func (b *Bans) List() []Ban {
 	}
 	b.mu.RUnlock()
 	if expired {
-		_ = b.update(func(m map[string]*Ban) bool {
-			pruned := false
-			for id, ban := range m {
-				if ban.expired(now) {
-					delete(m, id)
-					pruned = true
-				}
-			}
-			return pruned
-		})
+		_ = b.update(func(m map[string]*Ban) bool { return pruneExpired(m, now) })
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
 	return out

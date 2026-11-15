@@ -78,6 +78,9 @@ type Counters struct {
 	// OnionRefused counts connections to listen.onion closed for want of
 	// a PROXY header naming a Tor circuit.
 	OnionRefused atomic.Uint64
+	// OffenderBansSkipped counts repeat offenders left unbanned because
+	// state.offender_bans.max_active or per_minute was reached.
+	OffenderBansSkipped atomic.Uint64
 }
 
 // Server is the inline proxy.
@@ -182,7 +185,8 @@ type Server struct {
 
 	warnedPeers sync.Map // peers already reported by noteUntrustedForwarding
 	warned      atomic.Int64
-	onionWarned atomic.Int64 // when onionRefused last logged (Unix seconds)
+	onionWarned atomic.Int64   // when onionRefused last logged (Unix seconds)
+	banBudget   offenderBudget // the repeat offenders' bans made this minute
 	log         *slog.Logger
 }
 
