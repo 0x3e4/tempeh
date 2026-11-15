@@ -207,6 +207,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	}
 	s.Hosts, _ = state.NewHosts("") // in memory, until run gives it a file
 	s.Routes, _ = state.NewRoutes("")
+	s.Bypass, _ = state.NewBypasses("")
 	s.routeControl = routeDialControl(ownPorts(cfg))
 	s.Bots, _ = state.NewBots("")
 	s.operators = state.NewRates(10_000)

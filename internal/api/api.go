@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -49,6 +50,14 @@ func (a *API) refused(r *http.Request, hadToken bool) {
 	}
 	log.Warn("admin api: refused", logship.StreamKey, logship.StreamAudit, "action", r.Method+" "+r.URL.Path,
 		"status", http.StatusUnauthorized, "remote", r.RemoteAddr, "had_token", hadToken, "refused_since_last", n)
+}
+
+// auditLog is where audit records go.
+func (a *API) auditLog() *slog.Logger {
+	if a.Log != nil {
+		return a.Log
+	}
+	return slog.Default()
 }
 
 // API serves the admin endpoints.
@@ -201,18 +210,26 @@ func (a *API) audited(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		n := &auditNote{}
 		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+		// Written even when the handler panics: a change that broke
+		// half way is the one the log must not miss.
+		defer func() {
+			p := recover()
+			if p != nil {
+				sw.code = http.StatusInternalServerError
+				n.attrs = append(n.attrs, "panic", fmt.Sprint(p))
+			}
+			level := slog.LevelInfo
+			if sw.code >= 400 {
+				level = slog.LevelWarn
+			}
+			attrs := append([]any{logship.StreamKey, logship.StreamAudit, "action", r.Pattern, "status", sw.code,
+				"remote", r.RemoteAddr}, n.attrs...)
+			a.auditLog().Log(r.Context(), level, "admin api: "+r.Pattern, attrs...)
+			if p != nil {
+				panic(p) // net/http logs it and closes the connection, as before
+			}
+		}()
 		h(sw, r.WithContext(context.WithValue(r.Context(), auditKey{}, n)))
-		log := a.Log
-		if log == nil {
-			log = slog.Default()
-		}
-		level := slog.LevelInfo
-		if sw.code >= 400 {
-			level = slog.LevelWarn
-		}
-		attrs := append([]any{logship.StreamKey, logship.StreamAudit, "action", r.Pattern, "status", sw.code,
-			"remote", r.RemoteAddr}, n.attrs...)
-		log.Log(r.Context(), level, "admin api: "+r.Pattern, attrs...)
 	}
 }
 
@@ -353,11 +370,17 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 
 // testLogs sends every log output a test record and reports how each
 // fared within a few seconds.
-func (a *API) testLogs(w http.ResponseWriter, _ *http.Request) {
+func (a *API) testLogs(w http.ResponseWriter, r *http.Request) {
 	var out []logship.OutputStatus
 	if a.LogShipper != nil {
 		out = a.LogShipper.Test(a.Config().Cluster.Node, 3*time.Second)
 	}
+	// Each output sent a test record: which, and how it went.
+	results := make([]string, len(out))
+	for i, o := range out {
+		results[i] = o.Name + "=" + o.State
+	}
+	note(r, "outputs", strings.Join(results, ","))
 	if len(out) == 0 {
 		writeErr(w, http.StatusNotFound, "no logging.outputs are running: they are read at startup, so restart tempeh after adding one")
 		return

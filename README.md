@@ -167,7 +167,7 @@ does their story add up?"** Its design follows from that:
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
 | **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
 | **Reporting** | A built-in dashboard, read-only unless you turn on its actions, with its own OpenID Connect sign-in or behind your login proxy, and viewer, operator and admin roles by group, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
-| **Log shipping** | Decisions, an audit trail of every admin change and escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
+| **Log shipping** | Decisions, an audit trail of every change made through the admin API or the dashboard and every escalation, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
 | **Edge protection** | HTTP/3 as the first hop, with Retry under load and no replayable 0-RTT. Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
 | **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume, or through Redis when they run on different hosts, together with every client's counters and reputation. `scripts/rollout.sh` updates them one at a time. |
 | **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. With `privacy.addresses: pseudonymize` a keyed hash takes the place of every client address in what tempeh records, ships and shows, under a key that changes every day and cannot be taken back. |
@@ -3451,7 +3451,7 @@ collector in between. Each output picks the streams it wants:
 | Stream | What | Typical use |
 | --- | --- | --- |
 | `events` | one record per request decision: client, request, action, score, matched rules, JA4 | SIEM correlation, dashboards, hunting |
-| `audit` | every admin-token API call (bans, unbans, rule modes, Sigma uploads, reloads) with peer address and result, plus kernel escalations | who changed what, and when |
+| `audit` | every change through the admin API or the dashboard (bans, unbans, bypasses, rule modes, rules, Sigma uploads and syncs with the rules they changed, hosts, routes, tokens, shared links, reloads) with who made it (user or token, and role), peer address and result, even when the change failed or broke half way; refused attempts: a missing or wrong token, a role too small for the change; sign-ins and sign-outs; kernel escalations and repeat offenders banned | who changed what, and when |
 | `app` | tempeh's own log: startup, rule loading, reload failures, upstream errors | operations |
 
 ```yaml
@@ -4174,7 +4174,8 @@ The dashboard's *Settings* page does the same for admins.
   the token, which `tempeh ctl tokens rm` and the audit log name it by.
 - **`-ttl`** (`30d`, `720h`) makes it stop working by itself; without one it
   works until taken back. The dashboard offers 90 days.
-- **The audit log** names the token and its role for every change.
+- **The audit log** names the token and its role for every change. A
+  token that asks for more than its role is refused and recorded too.
 - The admin and read tokens stay as they are: the admin token is an admin,
   the read token a viewer.
 

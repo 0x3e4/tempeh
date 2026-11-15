@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -62,6 +63,10 @@ func (a *API) withRole(need Role, h http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, http.StatusUnauthorized, "missing or invalid token")
 			return
 		case c.role < need:
+			// A valid token asking for more than its role: no change, but
+			// the audit log has it, as the dashboard's refusals.
+			a.auditLog().Warn("admin api: refused", logship.StreamKey, logship.StreamAudit, "action", r.Method+" "+r.URL.Path,
+				"status", http.StatusForbidden, "token", c.name, "role", c.role.String(), "needs", need.String(), "remote", r.RemoteAddr)
 			writeErr(w, http.StatusForbidden, fmt.Sprintf("this takes the %s role; the %s has %s", need, c.name, c.role))
 			return
 		}

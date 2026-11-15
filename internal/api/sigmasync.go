@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -39,8 +40,26 @@ func (a *API) syncSigma(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.SigmaSync.Sync(r.Context())
 	if err != nil {
+		note(r, "err", err.Error())
 		writeErr(w, http.StatusBadGateway, "sync failed, the current rules stay: "+err.Error())
 		return
 	}
+	// What changed, for the audit log: the counts, and the ids of a few.
+	note(r, "version", res.Version, "changed", res.Changed, "new", len(res.New), "updated", len(res.Updated),
+		"removed", len(res.Removed), "refused", len(res.Refused), "new_mode", res.NewMode, "ids", firstIDs(res, 20))
 	writeJSON(w, http.StatusOK, res)
+}
+
+// firstIDs names up to n of the rules a sync added, changed or removed.
+func firstIDs(res *SigmaSync, n int) string {
+	var ids []string
+	for _, l := range [][]string{res.New, res.Updated, res.Removed} {
+		for _, id := range l {
+			if len(ids) == n {
+				return strings.Join(ids, ",") + ",…"
+			}
+			ids = append(ids, id)
+		}
+	}
+	return strings.Join(ids, ",")
 }

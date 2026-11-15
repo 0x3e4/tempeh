@@ -445,6 +445,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The audit log missed some changes. An admin API token asking for more
+  than its role (a viewer's token banning) was refused without a record,
+  where the dashboard recorded the same; a change whose handler panicked
+  left none; a SigmaHQ sync and a test of the log outputs recorded that
+  they ran but not what they did. Each now has its record: the refusal
+  with the token, its role and the role needed; a panic as a 500 with the
+  panic; a sync with the version, the counts of new, updated, removed and
+  refused rules and their ids; a test with each output's result. A test
+  now sends every route of the admin API and the dashboard that may
+  change something and fails for one that leaves no record. It found
+  `DELETE /v1/bypass/{host}` panicking in a server built without a bypass
+  store, which now starts with one in memory.
 - A path parameter with an encoded slash (`%2F`, as `encodeURIComponent`
   writes it) did not match its OpenAPI template: tempeh decoded the path
   before splitting it, so `/targets/ghcr.io%2Forg%2Fimage` had four

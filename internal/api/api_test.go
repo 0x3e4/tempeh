@@ -456,14 +456,18 @@ func TestAuditLog(t *testing.T) {
 	e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"ip","value":"203.0.113.9","ttl":"1h","reason":"abuse #42"}`), &ban)
 	e.call("GET", "/v1/bans", "reader", nil, nil)
 	e.call("DELETE", "/v1/bans/nope", "admin", nil, nil)
-	e.call("POST", "/v1/bans", "reader", []byte(`{"kind":"ip","value":"203.0.113.10"}`), nil) // refused: no change, but a trace
+	e.call("POST", "/v1/bans", "reader", []byte(`{"kind":"ip","value":"203.0.113.10"}`), nil) // refused for its role: no change, but a record
 	e.call("GET", "/v1/bans", "wrong", nil, nil)                                              // within the minute: counted, not logged
 
 	recs := buf.lines()
-	if len(recs) != 3 {
-		t.Fatalf("want 3 audit records, got %d: %v", len(recs), recs)
+	if len(recs) != 4 {
+		t.Fatalf("want 4 audit records, got %d: %v", len(recs), recs)
 	}
-	if r := recs[2]; r["stream"] != "audit" || r["msg"] != "admin api: refused" || r["status"] != 401.0 || r["had_token"] != true {
+	if r := recs[2]; r["stream"] != "audit" || r["msg"] != "admin api: refused" || r["status"] != 403.0 ||
+		r["role"] != "viewer" || r["needs"] != "operator" || r["action"] != "POST /v1/bans" {
+		t.Errorf("role refusal record: %v", r)
+	}
+	if r := recs[3]; r["stream"] != "audit" || r["msg"] != "admin api: refused" || r["status"] != 401.0 || r["had_token"] != true {
 		t.Errorf("refusal record: %v", r)
 	}
 	add, del := recs[0], recs[1]
