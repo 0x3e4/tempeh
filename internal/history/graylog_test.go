@@ -268,3 +268,41 @@ func TestGraylogTLSVerify(t *testing.T) {
 		}
 	}
 }
+
+// A millisecond holding more decisions than a cursor can carry ids of is
+// paged through by offset: each once, and paging ends.
+func TestGraylogOneMomentHoldsMany(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	f := &fakeGraylog{}
+	for i := range 1250 {
+		f.msgs = append(f.msgs, shipped(i, now.Add(-time.Second), "block"))
+	}
+	for i := range 30 {
+		f.msgs = append(f.msgs, shipped(2000+i, now.Add(-time.Minute-time.Duration(i)*time.Millisecond), "block"))
+	}
+	g := newTestSource(t, f, now)
+	seen := map[string]bool{}
+	q := Query{Before: now, Limit: 70}
+	for pages := 0; ; pages++ {
+		p, err := g.Search(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range p.Events {
+			if seen[ev.Request.ID] {
+				t.Fatalf("%s twice", ev.Request.ID)
+			}
+			seen[ev.Request.ID] = true
+		}
+		if p.Cursor == "" {
+			break
+		}
+		if pages > 100 {
+			t.Fatal("paging does not end")
+		}
+		q = Query{Cursor: p.Cursor, Limit: 70}
+	}
+	if len(seen) != 1280 {
+		t.Fatalf("read %d of 1280", len(seen))
+	}
+}

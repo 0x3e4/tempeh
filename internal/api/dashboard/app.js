@@ -32,7 +32,7 @@
     asn: /^\d+$/.test(q.get("asn") || "") ? q.get("asn") : "",
     path: q.get("path") || "",
     host: q.get("host") || "", // one host: stats, charts and decisions for it only
-    q: (q.get("q") || "").slice(0, 1000), // the query, as Graylog reads it (internal/search)
+    q: (q.get("q") || "").slice(0, 1000), // the query, in Lucene's syntax (internal/search)
     mcp: q.get("mcp") || "", // an MCP endpoint, or a call as the MCP calls list names it
     bot: q.get("bot") || "", // the bot a client claims to be
     api: q.get("api") || "", // an API, as openapi.apis names it
@@ -787,7 +787,10 @@
     return "api/events/history?" + p;
   }
 
-  const historyName = () => state.history === "graylog" ? "Graylog" : clean(state.history || "");
+  // The log system older decisions are read back from, by its own name.
+  const SOURCES = { graylog: "Graylog", loki: "Loki", opensearch: "OpenSearch", elasticsearch: "Elasticsearch" };
+  const sourceName = (s) => Object.hasOwn(SOURCES, s || "") ? SOURCES[s] : clean(s || "");
+  const historyName = () => sourceName(state.history);
   const backToMemory = () => el("button", { type: "button", class: "btn", onclick: () => { state.hist = null; afterPage(); } }, "back to the decisions in memory");
 
   // ---- the query -------------------------------------------------------------
@@ -1528,8 +1531,8 @@
     // longer holds it, so what needs the decision in memory is left out.
     const hist = !!e.history;
     const from = hist ? el("p", { class: "meta" },
-      "Read back from " + (e.history === "graylog" ? "Graylog" : clean(e.history)) +
-      (e.partial ? ": only the fields log shipping sends. With include_event on the GELF output, older decisions keep their whole trace. " : ". "),
+      "Read back from " + sourceName(e.history) +
+      (e.partial ? ": only the fields log shipping sends. With include_event on the output that sends them, older decisions keep their whole trace. " : ". "),
       e.link ? el("a", { href: e.link, target: "_blank", rel: "noopener noreferrer" }, "Open it there") : null) : null;
 
     const verdict = el("p", { class: "verdict" }, el("span", { class: "act-" + d.action }, d.action), ", score " + d.score,

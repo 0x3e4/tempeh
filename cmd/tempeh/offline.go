@@ -56,7 +56,7 @@ func cmdCheck(args []string) error {
 	printSigmaReport(d.Sigma, *verbose)
 	// events.history's token and CA file, as the environment given to
 	// check has them (docker run --env-file .env ... check): tempeh starts
-	// without it otherwise. Graylog itself is not asked.
+	// without it otherwise. The log system itself is not asked.
 	historyErr := error(nil)
 	if h := cfg.Events.History; h.From != "" {
 		if _, historyErr = history.New(h); historyErr != nil {

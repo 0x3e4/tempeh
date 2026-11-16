@@ -1014,7 +1014,7 @@ func (c *ctl) events(args []string) error {
 	action := fs.String("action", "", "allow, challenge, tarpit, block or shadow (shadow differs from enforced)")
 	ip := fs.String("ip", "", "client address, or a network: 203.0.113.0/24, 2001:db8:1::/64")
 	rule := fs.String("rule", "", "rule id")
-	search := fs.String("q", "", "a query, as Graylog takes it: sqlmap, action:block AND NOT country:AT, status:[400 TO 499]")
+	search := fs.String("q", "", "a query in Lucene's syntax: sqlmap, action:block AND NOT country:AT, status:[400 TO 499]")
 	category := fs.String("category", "", "client category: browser, tool, ai_crawler, ... (unknown for none)")
 	status := fs.String("status", "", "response status: 404, or a class: 4xx")
 	mcp := fs.String("mcp", "", "MCP endpoint, or a call as the MCP calls list names it (\"docs: tools/list\")")
@@ -1023,7 +1023,7 @@ func (c *ctl) events(args []string) error {
 	apiName := fs.String("api", "", "an API, as openapi.apis names it")
 	op := fs.String("op", "", "with -api: one of its operations (\"GET /items/{id}\"), or unknown for what its document lacks")
 	backend := fs.String("backend", "", "the route that took the requests (req.backend); - for the main upstream")
-	older := fs.Bool("older", false, "older than the decisions in memory, from events.history (Graylog)")
+	older := fs.Bool("older", false, "older than the decisions in memory, from events.history (Graylog, Loki, OpenSearch, Elasticsearch)")
 	cursor := fs.String("cursor", "", "with -older: go on where the last page said")
 	fs.Parse(args)
 	q := url.Values{"limit": {fmt.Sprint(*n)}, "action": {*action}, "ip": {*ip}, "rule": {*rule}, "q": {*search}}

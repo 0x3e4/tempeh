@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -852,26 +853,84 @@ func validHeaderName(h string) bool {
 	return h != "" && !strings.ContainsFunc(h, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune("()<>@,;:\\\"/[]?={}", r) })
 }
 
+// Names events.history takes: a Loki label, an index (or pattern, or a list
+// of them, or another cluster's), a field.
+var (
+	labelName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
+	indexName = regexp.MustCompile(`^[a-z0-9*][a-z0-9*._+:-]{0,254}$`)
+	fieldName = regexp.MustCompile(`^[a-zA-Z0-9_@][a-zA-Z0-9_@.-]{0,127}$`)
+)
+
 // checkHistory checks events.history and fills in its defaults. The token
 // itself is read when tempeh starts (history.New), not here.
 func checkHistory(h *events.HistoryOptions) error {
-	switch h.From {
-	case "":
+	what := map[string]string{
+		"graylog":       "Graylog's web interface",
+		"loki":          "Loki (or the gateway in front of it)",
+		"opensearch":    "OpenSearch",
+		"elasticsearch": "Elasticsearch",
+	}[h.From]
+	switch {
+	case h.From == "":
 		return nil
-	case "graylog":
-	default:
-		return fmt.Errorf("events.history.from must be graylog (or empty), not %q", h.From)
+	case what == "":
+		return fmt.Errorf("events.history.from must be graylog, loki, opensearch or elasticsearch (or empty), not %q", h.From)
 	}
 	u, err := url.Parse(h.URL)
-	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" {
-		return errors.New("events.history.url must be the http(s) URL of Graylog's web interface, without credentials or query")
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("events.history.url must be the http(s) URL of %s, without credentials or query", what)
 	}
-	if !strings.HasPrefix(h.Token, "env:") && !strings.HasPrefix(h.Token, "file:") || len(h.Token) < 5 {
+	secretRef := strings.HasPrefix(h.Token, "env:") || strings.HasPrefix(h.Token, "file:")
+	switch {
+	case h.Token != "" && (!secretRef || len(h.Token) < 5):
 		return errors.New("events.history.token must be env:NAME (or file:/path): the token itself stays out of tempeh.yaml")
+	case h.Token == "" && h.From == "graylog":
+		return errors.New("events.history.token is needed for Graylog: env:NAME (or file:/path) with an access token")
+	case h.User != "" && h.From == "graylog":
+		return errors.New("events.history.user: Graylog takes an access token (token) only")
+	case h.User != "" && h.Token == "":
+		return errors.New("events.history.user needs its password in token (env:NAME or file:/path)")
+	case strings.ContainsFunc(h.User, func(r rune) bool { return r < ' ' || r == ':' || r == 0x7f }):
+		return errors.New("events.history.user: no colon or control characters")
+	}
+	// What each log system is searched by, and nothing that would go unused.
+	only := func(key string, set bool, from ...string) error {
+		if set && !slices.Contains(from, h.From) {
+			return fmt.Errorf("events.history.%s is for %s only", key, strings.Join(from, " and "))
+		}
+		return nil
+	}
+	if err := errors.Join(only("streams", len(h.Streams) > 0, "graylog"), only("tenant", h.Tenant != "", "loki"),
+		only("labels", len(h.Labels) > 0, "loki"), only("index", h.Index != "", "opensearch", "elasticsearch"),
+		only("time_field", h.TimeField != "", "opensearch", "elasticsearch")); err != nil {
+		return err
 	}
 	for _, s := range h.Streams {
 		if s == "" || strings.ContainsAny(s, " \"\\") {
 			return fmt.Errorf("events.history.streams: %q is no stream id", s)
+		}
+	}
+	if h.Tenant != "" && (len(h.Tenant) > 256 || strings.ContainsFunc(h.Tenant, func(r rune) bool { return r <= ' ' || r >= 0x7f })) {
+		return errors.New("events.history.tenant: up to 256 characters, no spaces or control characters")
+	}
+	for k := range h.Labels {
+		switch {
+		case !labelName.MatchString(k):
+			return fmt.Errorf("events.history.labels: %q is no Loki label name", k)
+		case k == "app" || k == "stream" || k == "level" || k == "action":
+			return fmt.Errorf("events.history.labels: %s is the loki output's own label", k)
+		}
+	}
+	if h.From == "opensearch" || h.From == "elasticsearch" {
+		parts := strings.Split(h.Index, ",")
+		if h.Index == "" || len(parts) > 16 || slices.ContainsFunc(parts, func(p string) bool { return !indexName.MatchString(p) }) {
+			return errors.New("events.history.index must name the index (or pattern) holding tempeh's records: logs-tempeh-*")
+		}
+		if h.TimeField == "" {
+			h.TimeField = "@timestamp"
+		}
+		if !fieldName.MatchString(h.TimeField) {
+			return fmt.Errorf("events.history.time_field: %q is no field name", h.TimeField)
 		}
 	}
 	if h.MaxAge == 0 {

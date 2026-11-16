@@ -513,13 +513,19 @@ events:
   # parameter that holds a URL (to=, next=). [] disables.
   redact_query_params: [token, secret, password, passwd, pwd, signature, sig, apikey, api_key,
                         key, code, session, jwt, auth, otp, ticket, credential]
-  # Decisions older than the ring, read back from the Graylog a GELF output
+  # Decisions older than the ring, read back from the log system an output
   # sends them to, when someone pages past the ring. Read at startup.
   # history:
-  #   from: graylog                   # "" (default): off
-  #   url: https://graylog.example.com
-  #   token: env:TEMPEH_GRAYLOG_TOKEN # an access token of a user that may search tempeh's stream
-  #   streams: []                     # stream ids; none: every stream the token reads
+  #   from: graylog                   # graylog, loki, opensearch or elasticsearch; "" (default): off
+  #   url: https://graylog.example.com # http://loki:3100, https://opensearch:9200
+  #   token: env:TEMPEH_GRAYLOG_TOKEN # Graylog: an access token of a user that may search tempeh's stream;
+  #                                   # the others: a bearer token (an API key for Elasticsearch), or with user its password
+  #   user: ""                        # loki, opensearch, elasticsearch: basic auth with token as the password
+  #   streams: []                     # graylog: stream ids; none: every stream the token reads
+  #   tenant: ""                      # loki: the loki output's tenant (X-Scope-OrgID)
+  #   labels: {}                      # loki: the loki output's static labels ({env: prod})
+  #   index: ""                       # opensearch, elasticsearch: the index or pattern (logs-tempeh-*)
+  #   time_field: ""                  # opensearch, elasticsearch: the date field to sort by (@timestamp)
   #   max_age: 720h                   # how far back a search reaches
   #   timeout: 10s
   #   tls_verify: full                # ignore_expiry, or off (a self-signed certificate on an internal network)
@@ -629,7 +635,7 @@ logging:
   #   streams: [events, audit]
   #   events: blocked
   #   include_headers: true    # redacted request headers in event records
-  #   include_event: true      # gelf: the whole decision as full_message, for events.history's traces
+  #   include_event: true      # gelf, json, loki: the whole decision as full_message, for events.history's traces
   # - name: vector
   #   type: json               # JSON lines: udp://, tcp://, tls://, or http(s):// (NDJSON batches)
   #   url: https://vector.internal:8686/

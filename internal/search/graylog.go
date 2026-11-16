@@ -27,6 +27,7 @@ func (q *Query) Graylog() string {
 func (g *group) graylog() (string, bool) {
 	var musts, nots, shoulds []string
 	exact, required, optionalExact := true, false, true
+	optional := 0 // should clauses, said or not
 	for _, c := range g.clauses {
 		s, ok := render(c.node)
 		switch c.occur {
@@ -45,6 +46,7 @@ func (g *group) graylog() (string, bool) {
 				exact = false
 			}
 		case should:
+			optional++
 			if s == "" || !ok {
 				optionalExact = false
 			}
@@ -55,7 +57,7 @@ func (g *group) graylog() (string, bool) {
 	}
 	var parts []string
 	parts = append(parts, musts...)
-	if !required && len(shoulds) > 0 {
+	if !required && optional > 0 {
 		// One should clause Graylog cannot say could match anything: the
 		// others then narrow nothing.
 		switch {
@@ -83,7 +85,7 @@ func render(n node) (string, bool) {
 	}
 	t := n.(*term)
 	f := t.field
-	if f == nil || !f.graylog || t.glob || t.kind == exists {
+	if f == nil || !f.held || t.glob || t.kind == exists {
 		return "", false
 	}
 	if t.kind == rng {

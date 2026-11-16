@@ -27,14 +27,15 @@ const (
 
 // Field is a field a query can name.
 type Field struct {
-	// Name is the field as log shipping names it, and Graylog with it.
+	// Name is the field as log shipping names it, and log systems with it.
 	Name string
 	// Aliases are shorter names: ip for client_ip.
 	Aliases []string
 	kind    fieldKind
-	// graylog: Graylog holds the field as matched here, so a search of
-	// older decisions can ask it for the value (canon makes it so).
-	graylog bool
+	// held: log systems hold the field as matched here (a value of its
+	// own, compared whole), so a search of older decisions can ask them for
+	// the value (canon makes it so).
+	held bool
 	canon   func(string) string
 	text    func(*events.Event) []string
 	num     func(*events.Event) (float64, bool) // false: not set
@@ -48,7 +49,7 @@ func one(f func(*events.Event) string) func(*events.Event) []string {
 // names them.
 var fields = []*Field{
 	{Name: "request_id", Aliases: []string{"id"}, text: one(func(e *events.Event) string { return e.Request.ID })},
-	{Name: "client_ip", Aliases: []string{"ip"}, kind: addrField, graylog: true,
+	{Name: "client_ip", Aliases: []string{"ip"}, kind: addrField, held: true,
 		text: one(func(e *events.Event) string { return e.Request.ClientIP })},
 	{Name: "method", text: one(func(e *events.Event) string { return e.Request.Method })},
 	{Name: "scheme", text: one(func(e *events.Event) string { return e.Request.Scheme })},
@@ -60,18 +61,18 @@ var fields = []*Field{
 	}},
 	{Name: "query", text: one(func(e *events.Event) string { return e.Request.Query })},
 	{Name: "proto", text: one(func(e *events.Event) string { return e.Request.Proto })},
-	{Name: "status", kind: numberField, graylog: true, num: func(e *events.Event) (float64, bool) {
+	{Name: "status", kind: numberField, held: true, num: func(e *events.Event) (float64, bool) {
 		return float64(e.Request.Status), e.Request.Status != 0
 	}},
-	{Name: "action", graylog: true, canon: strings.ToLower,
+	{Name: "action", held: true, canon: strings.ToLower,
 		text: one(func(e *events.Event) string { return string(e.Decision.Action) })},
-	{Name: "score", kind: numberField, graylog: true, num: func(e *events.Event) (float64, bool) {
+	{Name: "score", kind: numberField, held: true, num: func(e *events.Event) (float64, bool) {
 		return float64(e.Decision.Score), true
 	}},
 	{Name: "reason", text: one(func(e *events.Event) string { return e.Decision.Reason })},
 	// What shadow rules would have done, where that differs: log shipping
 	// sends it then only.
-	{Name: "shadow_action", graylog: true, canon: strings.ToLower, text: one(func(e *events.Event) string {
+	{Name: "shadow_action", held: true, canon: strings.ToLower, text: one(func(e *events.Event) string {
 		if e.Decision.ShadowAction == e.Decision.Action {
 			return ""
 		}
@@ -92,15 +93,15 @@ var fields = []*Field{
 	{Name: "bot", text: one(func(e *events.Event) string { return e.Request.Client.Bot })},
 	// Whether a bot's claim held: set for bots only, as log shipping sends
 	// it.
-	{Name: "bot_verified", kind: boolField, graylog: true, text: one(func(e *events.Event) string {
+	{Name: "bot_verified", kind: boolField, held: true, text: one(func(e *events.Event) string {
 		if e.Request.Client.Bot == "" {
 			return ""
 		}
 		return strconv.FormatBool(e.Request.Client.BotVerified)
 	})},
-	{Name: "country", graylog: true, canon: strings.ToUpper,
+	{Name: "country", held: true, canon: strings.ToUpper,
 		text: one(func(e *events.Event) string { return e.Request.Client.Country })},
-	{Name: "asn", kind: numberField, graylog: true, num: func(e *events.Event) (float64, bool) {
+	{Name: "asn", kind: numberField, held: true, num: func(e *events.Event) (float64, bool) {
 		return float64(e.Request.Client.ASN), e.Request.Client.ASN != 0
 	}},
 	{Name: "backend", text: one(func(e *events.Event) string { return e.Request.Backend })},

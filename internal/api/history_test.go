@@ -88,6 +88,14 @@ func TestEventHistory(t *testing.T) {
 	if st.got.Match != `((country:"AT" OR country:"DE") AND NOT status:200)` {
 		t.Errorf("asked %q", st.got.Match)
 	}
+	// The other log systems get the same as conditions: the parameters'
+	// and what the query requires.
+	e.call("GET", "/v1/events/history?action=block&status=404&q="+url.QueryEscape("+wp* +country:(at OR de) -status:200"), "reader", nil, &page)
+	if got, _ := json.Marshal(st.got.Conds); string(got) != `[{"Field":"action","Values":["block"],"Number":false,"Range":false,"Lo":0,"Hi":0,"IncLo":false,"IncHi":false},`+
+		`{"Field":"status","Values":["404"],"Number":true,"Range":false,"Lo":0,"Hi":0,"IncLo":false,"IncHi":false},`+
+		`{"Field":"country","Values":["AT","DE"],"Number":false,"Range":false,"Lo":0,"Hi":0,"IncLo":false,"IncHi":false}]` {
+		t.Errorf("conditions %s", got)
+	}
 	if code := e.call("GET", "/v1/events/history?q="+url.QueryEscape("wp-login*"), "reader", nil, &page); code != http.StatusOK ||
 		len(page.Events) != 1 || page.Events[0].Request.ID != "old3" {
 		t.Errorf("the whole query runs on what comes back: %d %+v", code, page.Events)

@@ -1,6 +1,8 @@
 package search
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -301,8 +303,20 @@ func FuzzQuery(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if _, err := Parse(q.Rewrite(func(t Term) (string, bool) { return t.Value, !t.Pattern })); err != nil {
+		// Quoting can take a query near the limit past it: no fault of the rewrite.
+		if rw := q.Rewrite(func(t Term) (string, bool) { return t.Value, !t.Pattern }); len(rw) > MaxLen {
+			return
+		} else if _, err := Parse(rw); err != nil {
 			t.Fatalf("the rewrite of %q does not parse: %v", s, err)
+		}
+		for k, e := range evs {
+			if q.Match(e) {
+				for _, c := range q.Musts() {
+					if !holds(c, e) {
+						t.Fatalf("%q matches %s, which fails %+v", s, k, c)
+					}
+				}
+			}
 		}
 		g := q.Graylog()
 		gq, err := Parse(g)
@@ -315,4 +329,65 @@ func FuzzQuery(f *testing.F) {
 			}
 		}
 	})
+}
+
+// holds checks a condition against a decision as a log system would.
+func holds(c Cond, e *events.Event) bool {
+	f := lookup(c.Field)
+	if c.Number {
+		v, ok := f.num(e)
+		if !ok {
+			return false
+		}
+		if !c.Range {
+			for _, s := range c.Values {
+				if formatNumber(v) == s {
+					return true
+				}
+			}
+			return false
+		}
+		return (v > c.Lo || c.IncLo && v == c.Lo) && (v < c.Hi || c.IncHi && v == c.Hi)
+	}
+	for _, v := range f.text(e) {
+		if slices.ContainsFunc(c.Values, func(s string) bool { return strings.EqualFold(s, v) }) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestMusts(t *testing.T) {
+	for q, want := range map[string]string{
+		"":                                       "",
+		"sqlmap":                                 "",
+		"action:block":                           "action=[block]",
+		"action:block sqlmap":                    "", // either: nothing required
+		"action:block AND sqlmap":                "action=[block]",
+		"+action:BLOCK +country:cn -status:200":  "action=[block] country=[CN]",
+		"country:(CN OR RU) AND status:4xx":      "country=[CN RU] status=400..499",
+		"(country:CN OR asn:1) AND action:block": "action=[block]",
+		"ip:2001:DB8::5 AND ip:203.0.113.0/24":   "client_ip=[2001:db8::5]",
+		"status:403":                             "status=[403]",
+		"score:>=50 AND bot_verified:TRUE":       "score=50..+Inf bot_verified=[true]",
+		"((action:block))":                       "action=[block]",
+		"score:>=inf AND action:block":           "action=[block]", // no number: nothing to ask for
+		"score:<=-inf AND score:<-5":             "score=-Inf..-5",
+	} {
+		p, err := Parse(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, c := range p.Musts() {
+			if c.Range {
+				got = append(got, c.Field+"="+formatNumber(c.Lo)+".."+strings.Replace(formatNumber(c.Hi), "+Inf", "+Inf", 1))
+			} else {
+				got = append(got, c.Field+"="+fmt.Sprint(c.Values))
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%q: %s, want %s", q, strings.Join(got, " "), want)
+		}
+	}
 }

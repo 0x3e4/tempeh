@@ -419,7 +419,7 @@ func cmdRun(args []string) error {
 		return err
 	}
 
-	// Decisions older than the ring, read back from Graylog when someone
+	// Decisions older than the ring, read back from the log system when someone
 	// pages past it.
 	// A failing setup turns it off, not tempeh: it only reads back what is
 	// older, and the gateway may be what the way to a fixed image goes

@@ -315,7 +315,8 @@ type Status struct {
 	// pseudonymized with the day of the key in use.
 	Privacy string `json:"privacy,omitempty"`
 	// History names where decisions older than the ring are read back
-	// from (events.history): "graylog", or "".
+	// from (events.history): "graylog", "loki", "opensearch",
+	// "elasticsearch", or "".
 	History string `json:"history,omitempty"`
 	// HistoryOff says why events.history is set and off.
 	HistoryOff string `json:"history_off,omitempty"`
@@ -610,7 +611,7 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 // tables list it), ?category= (unknown for none), ?status= (404, or a class:
 // 4xx), ?mcp= (an endpoint, or a call as the MCP calls list names it),
 // ?bot= with ?verified= (yes, no: not verified, unverifiable) and ?q= (a query
-// in Lucene's syntax, as Graylog reads it: package search).
+// in Lucene's syntax: package search).
 func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 	action, ip, rule, country := q.Get("action"), q.Get("ip"), q.Get("rule"), strings.ToUpper(q.Get("country"))
 	host, path := stats.Host(q.Get("host")), q.Get("path")

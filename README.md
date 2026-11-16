@@ -135,7 +135,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, least-connections balancing, slow start and sticky visitors, servers drained or in maintenance, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, older decisions read back from Graylog, a decisions search in Lucene's query syntax, an audit log of who changed what that tempeh reads back, dashboard changes written into tempeh.yaml, pseudonyms in place of client addresses. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, least-connections balancing, slow start and sticky visitors, servers drained or in maintenance, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, older decisions read back from Graylog, Loki, OpenSearch or Elasticsearch, a decisions search in Lucene's query syntax, an audit log of who changed what that tempeh reads back, dashboard changes written into tempeh.yaml, pseudonyms in place of client addresses. |
 | **Next: content switching from the dashboard** | Routes with conditions and backends added and changed on the dashboard, not only in tempeh.yaml. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
@@ -169,7 +169,7 @@ does their story add up?"** Its design follows from that:
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
 | **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
 | **Reporting** | A built-in dashboard, read-only unless you turn on its actions, whose changes go into tempeh.yaml itself, with its own OpenID Connect sign-in or behind your login proxy, and viewer, operator and admin roles by group, a decisions search in Lucene's query syntax, an audit log of who changed what for its admins, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
-| **Log shipping** | Decisions, an audit trail of every change made through the admin API or the dashboard and every escalation, each record saying who acted and how it ended, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
+| **Log shipping** | Decisions, an audit trail of every change made through the admin API or the dashboard and every escalation, each record saying who acted and how it ended, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. Decisions older than those in memory are read back from Graylog, Loki, OpenSearch or Elasticsearch, with their whole trace when the output sends it. |
 | **Edge protection** | HTTP/3 as the first hop, with Retry under load and no replayable 0-RTT. Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
 | **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume, or through Redis when they run on different hosts, together with every client's counters and reputation. `scripts/rollout.sh` updates them one at a time. |
 | **Privacy** | Credentials in headers and secret-looking query parameters are redacted, only cookie names are kept, and there is no telemetry. With `privacy.addresses: pseudonymize` a keyed hash takes the place of every client address in what tempeh records, ships and shows, under a key that changes every day and cannot be taken back. |
@@ -3850,9 +3850,9 @@ that claims to be a bot, `backend` for the route that took it, `api`,
 - **Same privacy rules as the event log.** Records are built after
   redaction, so credentials in headers, cookie values and secret query
   parameters never leave tempeh. Request headers are only included with
-  `include_headers: true`, the whole decision (as GELF's `full_message`)
-  only with `include_event: true` on a GELF output, for [older decisions
-  from Graylog](#older-decisions-from-graylog). JSON encoding keeps client-controlled values
+  `include_headers: true`, the whole decision (as `full_message`)
+  only with `include_event: true` on a GELF, JSON or Loki output, for [older
+  decisions read back](#older-decisions-from-the-log-system). JSON encoding keeps client-controlled values
   from forging extra syslog lines or GELF messages.
 - **Secrets.** HTTP header values can be `env:NAME` or `file:/path`
   (`headers: {Authorization: "env:LOKI_TOKEN"}`), so tokens stay out of the
@@ -3929,13 +3929,25 @@ filtered there (a Graylog input of another type or port, a stream rule).
 `tempeh_log_records_total` and `tempeh_log_output_up` on `/metrics` say the
 same for alerting.
 
-### Older decisions from Graylog
+### Older decisions from the log system
 
 The dashboard, `/v1/events` and `ctl events` show the decisions in memory:
 the last `events.ring` (10 000) per worker, on a busy site minutes to
 hours. tempeh keeps no more than that, in memory or anywhere, however
 large the site. With `events.history` it reads older ones back from the
-Graylog its GELF output sends them to, when someone pages past the ring:
+log system an output sends them to, when someone pages past the ring.
+tempeh is no part of that system: it reads with the system's own search
+API, with credentials you give it for that and nothing else.
+
+| `from` | It searches | Sent there by | Signs in with |
+|---|---|---|---|
+| `graylog` | `POST /api/search/messages` (Graylog 6 and 7) | a `gelf` output | an access token |
+| `loki` | `GET /loki/api/v1/query_range` | a `loki` output | none, a bearer token, or `user` and its password; `tenant` for `X-Scope-OrgID` |
+| `opensearch` | `POST /{index}/_search` | a `json` output, through Vector, Fluent Bit, Logstash or Data Prepper; or Graylog's own index | none, `user` and its password, or a bearer token |
+| `elasticsearch` | `POST /{index}/_search` (7.10 and later) | the same | none, `user` and its password, or an API key |
+
+Vector, Fluent Bit, rsyslog and Logstash keep nothing themselves: tempeh
+reads the decisions back from where they write them, an index or Loki.
 
 ```yaml
 events:
@@ -3957,51 +3969,153 @@ logging:
       include_event: true                 # optional: the whole decision, so older ones keep their trace
 ```
 
+Loki, with the labels the `loki` output sets:
+
+```yaml
+events:
+  history:
+    from: loki
+    url: http://loki:3100                 # or the gateway in front of it, with a path
+    # token: env:LOKI_TOKEN               # a bearer token; with user: the password
+    # user: tempeh
+    # tenant: team-a                      # the loki output's tenant (X-Scope-OrgID)
+    labels: {env: prod}                   # the loki output's static labels, if it has any
+logging:
+  outputs:
+    - name: loki
+      type: loki
+      url: http://loki:3100
+      labels: {env: prod}
+      include_event: true
+```
+
+OpenSearch or Elasticsearch, with Vector writing the JSON lines into a
+daily index:
+
+```yaml
+events:
+  history:
+    from: opensearch                      # or elasticsearch
+    url: https://opensearch:9200
+    index: logs-tempeh-*                  # the index, a pattern or a list of them: logs-*,graylog_*
+    time_field: "@timestamp"              # the date field the decisions are sorted by (the default)
+    user: tempeh                          # with token: its password
+    token: env:OPENSEARCH_PASSWORD
+logging:
+  outputs:
+    - name: vector
+      type: json
+      url: http://vector:8687
+      events: all
+      include_event: true
+```
+
+```yaml
+# vector.yaml
+sources:
+  tempeh:
+    type: http_server
+    address: 0.0.0.0:8687
+    path_key: vector_path                 # Vector's own "path" would overwrite the decision's
+    decoding: {codec: json}
+    framing: {method: newline_delimited}
+transforms:
+  stamp:
+    type: remap
+    inputs: [tempeh]
+    source: |
+      ."@timestamp" = .time
+      del(.vector_path)
+      del(.timestamp)
+      del(.source_type)
+sinks:
+  opensearch:
+    type: elasticsearch
+    inputs: [stamp]
+    endpoints: [https://opensearch:9200]
+    api_version: v8
+    bulk: {index: "logs-tempeh-%Y.%m.%d"}
+```
+
 - **Where it shows.** Once the decisions in memory end, the dashboard
-  offers *older, from Graylog*, page by page, with the filters set; `tempeh
-  ctl events -older` does the same (`-cursor` goes on), and so does
-  `GET /v1/events/history`. A decision read back says so in its trace and
-  links to it in Graylog.
-- **What comes back.** By default the fields the GELF output sends: time,
+  offers *older, from Loki* (or Graylog, OpenSearch, Elasticsearch), page
+  by page, with the filters set; `tempeh ctl events -older` does the same
+  (`-cursor` goes on), and so does `GET /v1/events/history`. A decision
+  read back says where from in its trace, and links to it in Graylog.
+- **What comes back.** By default the fields the output sends: time,
   request, client, action, score, reason, matched rules, status, JA4, user
   agent, category, bot, country, network, route, API and MCP endpoint;
   the trace shows those and names the rules. With `include_event: true` on
-  the output, the whole decision goes along as GELF's `full_message` (a
-  text field, which Graylog indexes however long it is), and an older
-  decision comes back with its full trace. That costs a few KB more per
-  decision in Graylog.
-- **Filters.** Graylog matches the action, the client and an exact status
-  itself; tempeh then runs the whole filter of `/v1/events` on what comes
-  back, so every filter is exact. A filter that needs what the fields leave
-  out (an MCP call, `verified=no`) matches only decisions shipped with
-  `include_event`. Graylog has only what the output sent: `events:
-  notable` (the default) leaves out plain allows.
-- **Graylog's side.** tempeh asks `POST /api/search/messages` (Graylog 6
-  and 7) for its own messages (`app:tempeh AND stream:events`), newest
-  first, below the oldest decision in memory. Make an access token for a
-  user whose role may search the stream with tempeh's events, and nothing
-  else. Values from a filter are quoted, so none changes the query.
-- **Cost.** Nothing until someone pages back: then a page asks Graylog up
-  to five times for 200 decisions, within `timeout`, and at most two such
-  searches run at once (the next gets 429). Nothing is kept afterwards.
-- **Privacy.** With `privacy.addresses: pseudonymize`, Graylog holds only
-  pseudonyms, and `ip=` asks for today's.
-- **`tls_verify`** checks Graylog's certificate as `upstream_tls_verify`
-  checks an upstream's: `off` for a self-signed one on an internal network,
-  or `ca_file` for your own CA. Graylog's own container serves its API on
-  plain HTTP, port 9000: on the same Docker network that is
-  `url: http://graylog:9000` (the container's name), and `tls_verify` does
-  not apply.
-- **The token** comes from the environment: put it in `.env` and pass it
-  on in `compose.yml` (`environment: {TEMPEH_GRAYLOG_TOKEN:
-  ${TEMPEH_GRAYLOG_TOKEN}}` on every tempeh service); Compose does not hand
-  `.env` to the containers by itself. It is read once at the start;
-  changing `events.history` needs a restart. A missing token or CA file
-  turns `events.history` off, not tempeh: the log says why, and so do
-  `tempeh ctl status` and the dashboard. `tempeh check` (with
-  `--env-file .env` under Docker) finds it before a restart. A search that
-  fails says why on the dashboard and in `ctl events -older`, and in the
-  log.
+  a `gelf`, `json` or `loki` output, the whole decision goes along as
+  `full_message` (GELF's, and a field of that name in a JSON line), and an
+  older decision comes back with its full trace. That costs a few KB more
+  per decision in the log system. A JSON line shortened for UDP leaves it
+  out.
+- **Filters.** The log system matches the action, the client address, the
+  status, the score, the country, the network (ASN), the shadow action and
+  whether a bot was verified itself, as plain values and ranges, from the
+  filters and from what a [query](#searching-decisions) requires; tempeh
+  then runs the whole filter of `/v1/events` on what comes back, so every
+  filter is exact. A filter that needs what the fields leave out (an MCP
+  call, `verified=no`) matches only decisions shipped with `include_event`.
+  The log system has only what the output sent: `events: notable` (the
+  default) leaves out plain allows.
+- **Graylog's side.** tempeh asks for its own messages (`app:tempeh AND
+  stream:events`), newest first, below the oldest decision in memory. Make
+  an access token for a user whose role may search the stream with
+  tempeh's events, and nothing else. Values from a filter are quoted, so
+  none changes the query.
+- **Loki's side.** tempeh picks its streams by the labels the `loki`
+  output sets (`app="tempeh"`, `stream="events"`, the action, and the
+  output's static labels in `labels`), reads only the fields it compares
+  from the line (`| json status="status"`), and compares them there
+  (`| status>=400`). A field one of your static labels names too is left to
+  tempeh's filter. Loki refuses a range longer than `max_query_length`
+  (721h by default), so a search goes back 30 days at a time, as far as
+  `max_age`. With several tenants, `tenant` is the output's; the
+  credentials need nothing but queries.
+- **The index's side.** tempeh searches the documents with `stream:
+  events`, newest first by `time_field`, which must be a date field
+  (`@timestamp`; `timestamp` in an index Graylog writes) holding the
+  decision's own time, as the record's `time` says it: Vector, Logstash
+  and Fluent Bit set `@timestamp` to when the record arrived unless told
+  otherwise (the Vector example above copies it), and a decision that
+  arrived late, after an outage the spool bridged, would then be missing
+  from the first pages. A value is
+  matched exactly in a keyword, number, boolean or ip field and word by
+  word in a text field, so the dynamic mapping an index gets by itself
+  works; a range (`score:>50`) needs the number mapped as a number, which
+  the dynamic mapping does too. A search on which shards failed fails
+  rather than skipping what they hold. The user or key needs the read
+  privilege on the index and nothing else.
+- **Time.** The cursor goes by the time the log system sorts by, so a
+  system that holds milliseconds (Graylog, a date field) pages through a
+  millisecond that several decisions share without losing one, and shows
+  none of those still in memory twice.
+- **Cost.** Nothing until someone pages back: then a page asks the log
+  system up to five times for 200 decisions, within `timeout`, and at most
+  two such searches run at once (the next gets 429). Nothing is kept
+  afterwards.
+- **Privacy.** With `privacy.addresses: pseudonymize`, the log system
+  holds only pseudonyms, and `ip=` asks for today's.
+- **`tls_verify`** checks the log system's certificate as
+  `upstream_tls_verify` checks an upstream's: `off` for a self-signed one
+  on an internal network, or `ca_file` for your own CA. Graylog's own
+  container serves its API on plain HTTP, port 9000: on the same Docker
+  network that is `url: http://graylog:9000` (the container's name), and
+  `tls_verify` does not apply.
+- **The token** (or password) comes from the environment: put it in
+  `.env` and pass it on in `compose.yml` (`environment:
+  {TEMPEH_GRAYLOG_TOKEN: ${TEMPEH_GRAYLOG_TOKEN}}` on every tempeh
+  service); Compose does not hand `.env` to the containers by itself. It
+  is read once at the start; changing `events.history` needs a restart. A
+  missing token or CA file turns `events.history` off, not tempeh: the log
+  says why, and so do `tempeh ctl status` and the dashboard. `tempeh check`
+  (with `--env-file .env` under Docker) finds it before a restart. A search
+  that fails says why on the dashboard and in `ctl events -older`, and in
+  the log. tempeh refuses a key that only another log system reads
+  (`index` for Loki, `streams` for OpenSearch), so a setting that would go
+  unused does not look like it works.
 
 > [!TIP]
 > Docker's own `gelf` and `syslog` logging drivers can ship tempeh's stderr
@@ -4127,7 +4241,7 @@ not just the page shown; <kbd>/</kbd> jumps to it. As you type it offers the fie
 field's colon the values the page has seen (the top lists' clients, paths, rules, countries and
 the like); arrow keys and Enter pick one, and in an empty field it offers your last searches, kept
 in this browser. *syntax* under the field opens examples and the list of fields. Under the field
-stands how many decisions in memory match, with a button that searches [Graylog](#older-decisions-from-graylog)
+stands how many decisions in memory match, with a button that searches [the log system](#older-decisions-from-the-log-system)
 for older ones when `events.history` is set; a query that does not read says why there instead, one still being typed (`country:`, a trailing `AND`, an open quote) waits for Enter and says what it lacks,
 and the list waits for one that does. What the query found is underlined in the rows.
 
@@ -4197,12 +4311,15 @@ A query is at most 1000 characters, 32 terms and 8 levels of parentheses.
 
 With [pseudonyms](#privacy), an address in the query, as `ip:` or as a
 word, finds the client by its pseudonym, and a network or a pattern of
-addresses is refused, as with `ip=`. Searching [older decisions in
-Graylog](#older-decisions-from-graylog), tempeh passes Graylog the part of
+addresses is refused, as with `ip=`. Searching [older decisions in the log
+system](#older-decisions-from-the-log-system), tempeh passes it the part of
 the query it can match itself (`action`, `client_ip`, `status`, `score`,
 `country`, `asn`, `shadow_action`, `bot_verified`, as plain values and
-ranges), rebuilt from the parsed query rather than passed on as typed, and
-runs the whole query on what comes back. A [shared link](#sharing-a-decision)
+ranges): in Graylog's query syntax for Graylog, as a LogQL selector and
+label filters for Loki, and as a bool filter for OpenSearch and
+Elasticsearch. It is rebuilt from the parsed query rather than passed on
+as typed, finds every decision the query matches and maybe more, and
+tempeh runs the whole query on what comes back. A [shared link](#sharing-a-decision)
 picked by a query needs one that names decisions: `NOT bot:Googlebot` alone
 picks none. Its summary masks the addresses in the query as it masks `ip=`.
 
@@ -4864,7 +4981,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
 | `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&api=&op=&backend=&q=&limit=&before=` | viewer | recent decisions, newest first. `ip=` is an address or a network (`203.0.113.0/24`, `2001:db8:1::/64`). `backend=` is the route that took the request, as `req.backend` names it (`-` for the main upstream and unnamed routes; see [Routes and backends](#routes-and-backends)). `api=` is an API as `openapi.apis` names it, `op=` one of its operations as the trace names it (`GET /items/{id}`), or `unknown` for requests its document lacks. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` is a query in Lucene's syntax, as Graylog takes it ([Searching decisions](#searching-decisions)); one that does not parse is a 400 saying why. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
-| `GET /v1/events/history?cursor=&limit=` and the filters of `/v1/events` | viewer | decisions older than those in memory, read back from Graylog ([events.history](#older-decisions-from-graylog)): `{source, events, cursor}`, newest first; `cursor=` goes on to older ones. 404 without `events.history`, 502 when Graylog fails, 429 while two searches run |
+| `GET /v1/events/history?cursor=&limit=` and the filters of `/v1/events` | viewer | decisions older than those in memory, read back from the log system ([events.history](#older-decisions-from-the-log-system)): `{source, events, cursor}` (source: graylog, loki, opensearch or elasticsearch), newest first; `cursor=` goes on to older ones. 404 without `events.history`, 502 when the log system fails, 429 while two searches run |
 | `GET /v1/events/summary` | viewer | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | viewer | one decision with its trace |
 | `GET /v1/events/{id}/trace` | viewer | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
@@ -4964,7 +5081,7 @@ restart, such as `listen.https`, `upstream_timeout.response`,
 | **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files, and bans for [repeat offenders](#repeat-offenders) |
-| **`events`** | event log path, size, ring buffer, sampling, header and query redaction; `history`: where older decisions are read back from (see [Older decisions from Graylog](#older-decisions-from-graylog)) |
+| **`events`** | event log path, size, ring buffer, sampling, header and query redaction; `history`: where older decisions are read back from (Graylog, Loki, OpenSearch or Elasticsearch; see [Older decisions from the log system](#older-decisions-from-the-log-system)) |
 | **`audit`** | the audit file for `tempeh ctl audit` and `/v1/audit`: path (next to `events.path` by default) and `max_size_mb` (see [Audit log](#audit-log)) |
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
 | **`labyrinth`** | the pages `action: labyrinth` answers with: how long each is held, links per page, a corpus of one's own (see [Labyrinth](#labyrinth)) |
@@ -5095,7 +5212,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping), the Aho–Corasick prefilter, correlation rules |
 | `internal/state` | per-client counters (bounded), bans, hosts, routes, tokens and the other settings made at runtime |
 | `internal/events` | ring buffer and JSONL event log; reading the other workers' logs |
-| `internal/history` | decisions older than the ring, read back from Graylog |
+| `internal/history` | decisions older than the ring, read back from Graylog, Loki, OpenSearch or Elasticsearch: one pager over their search APIs, a cursor by the time each sorts by |
 | `internal/search` | the decisions search: Lucene's query syntax as Graylog reads it, matched against decisions and turned into the part Graylog can match itself |
 | `internal/audit` | the audit log: records normalized (who, kind, outcome), written per worker, read back newest first across workers |
 | `internal/flock` | file locks between workers that share `/data` |
@@ -5232,13 +5349,13 @@ rules, evaluation takes about 100 µs per request on one core
 | Language | Go 1.27, standard library HTTP server and `httputil.ReverseProxy`; HTTP/3 and QUIC from [quic-go](https://github.com/quic-go/quic-go) |
 | Policies | [cel-go](https://github.com/google/cel-go) with the strings, network, sets and lists extensions |
 | Detections | [Sigma](https://sigmahq.io) compiled by tempeh's own engine, with an Aho–Corasick prefilter and correlation rules; [SigmaHQ](https://github.com/SigmaHQ/sigma) web rules |
-| Search | Lucene's query syntax as Graylog reads it (the classic query parser's rules), parsed and matched by tempeh's own fuzzed parser |
+| Search | Lucene's query syntax as Graylog and Kibana read it (the classic query parser's rules), parsed and matched by tempeh's own fuzzed parser; for older decisions rendered as a Graylog query, a LogQL selector with label filters, or an OpenSearch/Elasticsearch bool filter |
 | Fingerprinting | [JA4](https://github.com/FoxIO-LLC/ja4) from the raw ClientHello (and for QUIC from crypto/tls's ClientHelloInfo); the HTTP/1.1 header order; HTTP/2 frames in Akamai's fingerprint format, header blocks read with [x/net/http2/hpack](https://pkg.go.dev/golang.org/x/net/http2/hpack); forward-confirmed reverse DNS |
 | Sign-in and tokens | OpenID Connect (code flow with PKCE) and Privacy Pass (RFC 9576 to 9578), both verified with the standard library only |
 | APIs | OpenAPI 3.0 and 3.1 documents, checked with tempeh's own JSON Schema validator (standard library only) |
 | Kernel | nftables (`nft -f`, interval sets with timeouts, prerouting at priority raw) |
 | Alerts | [apprise-api](https://github.com/caronc/apprise-api) |
-| Log shipping | syslog (RFC 5424, RFC 3164, RFC 5425 TLS, RFC 6587 framing), GELF 1.1, Loki push API, JSON lines |
+| Log shipping | syslog (RFC 5424, RFC 3164, RFC 5425 TLS, RFC 6587 framing), GELF 1.1, Loki push API, JSON lines; read back through Graylog's search API, Loki's query_range and the _search API of OpenSearch 2 and 3 and Elasticsearch 8 and 9 |
 | Reporting | Prometheus text exposition, Space-Saving top-N, Grafana 12 dashboard |
 | Container | distroless static (non-root, read-only); Alpine with nftables for the enforcer |
 | Deployment | Docker Compose |

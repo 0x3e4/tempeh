@@ -32,9 +32,10 @@ type Output struct {
 	Level   string   `yaml:"level"`   // minimum level of app records (default info)
 	// IncludeHeaders adds the (redacted) request headers to event records.
 	IncludeHeaders bool `yaml:"include_headers"`
-	// IncludeEvent (gelf only) adds the whole decision, as the event log
-	// holds it, as GELF's full_message: the dashboard can then show a
-	// decision it reads back from Graylog (events.history) with its trace.
+	// IncludeEvent (gelf, json, loki) adds the whole decision, as the event
+	// log holds it, as full_message (GELF's, and a field of that name in a
+	// JSON line): the dashboard can then show a decision it reads back
+	// (events.history) with its trace.
 	IncludeEvent bool `yaml:"include_event"`
 
 	// syslog
@@ -140,8 +141,8 @@ func Prepare(outs []Output) error {
 				return fmt.Errorf("%s: unknown stream %q (events, audit, app)", where, s)
 			}
 		}
-		if o.IncludeEvent && o.Type != "gelf" {
-			return fmt.Errorf("%s: include_event is for gelf outputs (it fills full_message)", where)
+		if o.IncludeEvent && o.Type == "syslog" {
+			return fmt.Errorf("%s: include_event is for gelf, json and loki outputs (it fills full_message)", where)
 		}
 		switch o.Events {
 		case "":

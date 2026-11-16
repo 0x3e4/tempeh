@@ -59,6 +59,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and shared links opened as `view`. A bot rule's record names its action
   `bot_action`: as `action` it hid the route in the log systems.
 
+- Older decisions read back from Loki, OpenSearch and Elasticsearch too,
+  not only Graylog: `events.history.from: loki` reads what a `loki` output
+  sent (the streams it labels, with `labels` for its static ones and
+  `tenant` for `X-Scope-OrgID`), and `opensearch` or `elasticsearch` the
+  index (`index`, a pattern or a list) that Vector, Fluent Bit, Logstash or
+  Data Prepper fill from a `json` output, newest first by `time_field`
+  (`@timestamp`). They sign in with nothing, a bearer token (an API key for
+  Elasticsearch) or `user` with its password in `token`. Each matches the
+  values of the fields it holds as tempeh does (action, address, status,
+  score, country, ASN, shadow action, bot verified) itself, from the
+  filters and from what a query requires: Loki in its stream selector and
+  label filters, the index in a bool filter; tempeh runs the whole filter
+  on what comes back. Loki is searched 30 days at a time, under its
+  `max_query_length`. Checked against Loki 3.5 and 3.7, OpenSearch 2.19,
+  3.8 and 3.9, and Elasticsearch 8.17, 9.5.3 and 9.5.6, with Vector
+  writing the index.
+  `include_event` now works on `json` and `loki` outputs as well, so those
+  decisions keep their trace too. tempeh refuses a key of
+  `events.history` that only another log system reads.
 - Decisions older than the ring, read back from Graylog: with
   `events.history` (`from: graylog`, the URL, an access token from
   `env:` or `file:`, `tls_verify` and `ca_file` for an internal one), the

@@ -39,9 +39,9 @@ type Event struct {
 	Saved      bool  `json:"saved,omitempty"`
 	SavedBytes int64 `json:"saved_bytes,omitempty"`
 	// History says where a decision older than the ring was read back from
-	// (events.history): "graylog". Partial: it holds only the fields log
-	// shipping sends, not the trace (the output's include_event was off).
-	// Link opens it there.
+	// (events.history): "graylog", "loki", "opensearch" or "elasticsearch".
+	// Partial: it holds only the fields log shipping sends, not the trace
+	// (the output's include_event was off). Link opens it there (Graylog).
 	History string `json:"history,omitempty"`
 	Partial bool   `json:"partial,omitempty"`
 	Link    string `json:"link,omitempty"`
@@ -50,10 +50,24 @@ type Event struct {
 // HistoryOptions say where decisions older than the ring are read back
 // from: the log system log shipping sends them to (events.history).
 type HistoryOptions struct {
-	From    string   `yaml:"from"`    // "" (off) or graylog
-	URL     string   `yaml:"url"`     // https://graylog.example.com
-	Token   string   `yaml:"token"`   // env:NAME (or file:/path): a Graylog access token
-	Streams []string `yaml:"streams"` // stream ids to search; none: every stream the token may read
+	From    string   `yaml:"from"`    // "" (off), graylog, loki, opensearch or elasticsearch
+	URL     string   `yaml:"url"`     // https://graylog.example.com, http://loki:3100, https://opensearch:9200
+	Token   string   `yaml:"token"`   // env:NAME (or file:/path): the token, or with User the password
+	Streams []string `yaml:"streams"` // graylog: stream ids to search; none: every stream the token may read
+	// User signs in with a password (Token) instead of a token: Loki behind
+	// a gateway, OpenSearch and Elasticsearch with basic auth.
+	User string `yaml:"user"`
+	// Tenant is Loki's X-Scope-OrgID, for a Loki with several tenants.
+	Tenant string `yaml:"tenant"`
+	// Labels pick tempeh's streams in Loki besides app and stream: the
+	// loki output's static labels ({env: prod}).
+	Labels map[string]string `yaml:"labels"`
+	// Index is the index (or pattern) of OpenSearch or Elasticsearch that
+	// holds tempeh's records: logs-tempeh-*, graylog_*.
+	Index string `yaml:"index"`
+	// TimeField is the field the records' time is in there (@timestamp;
+	// timestamp in a Graylog index).
+	TimeField string `yaml:"time_field"`
 	// MaxAge is how far back a search reaches (default 30 days).
 	MaxAge  time.Duration `yaml:"max_age"`
 	Timeout time.Duration `yaml:"timeout"` // per search (default 10s)
@@ -74,7 +88,8 @@ type Options struct {
 	// stored (reset tokens, OAuth codes, API keys in URLs). A name matches
 	// if it contains one of these words; nil means DefaultRedactQuery.
 	RedactQuery []string `yaml:"redact_query_params"`
-	// History reads decisions older than the ring back from Graylog.
+	// History reads decisions older than the ring back from the log system
+	// log shipping sends them to.
 	History HistoryOptions `yaml:"history"`
 
 	// Node names this worker when several share a data directory. Each

@@ -52,7 +52,8 @@ type Record struct {
 	Message string
 	Fields  []Field
 	// Full is the whole decision as JSON (include_event), for GELF's
-	// full_message: a text field, which Graylog indexes however long it is.
+	// full_message (a text field, which Graylog indexes however long it is)
+	// and the field of that name in a JSON line.
 	Full string
 }
 
@@ -126,7 +127,7 @@ func (r *Record) appendJSON(b []byte, extra ...Field) []byte {
 			b = appendValue(b, f.Value)
 		}
 	}
-	if r.Full != "" { // a GELF output's (include_event), kept through the spool
+	if r.Full != "" { // include_event's, kept through the spool
 		b = append(b, `,"full_message":`...)
 		b = appendValue(b, r.Full)
 	}
@@ -144,9 +145,11 @@ func appendValue(b []byte, v any) []byte {
 }
 
 // shrunk returns a copy with long string fields cut and maps dropped, for
-// transports with a size limit (syslog over UDP).
+// transports with a size limit (syslog over UDP), without the whole
+// decision.
 func (r *Record) shrunk(limit int) *Record {
 	c := *r
+	c.Full = ""
 	c.Message = cut(c.Message, limit)
 	c.Fields = make([]Field, 0, len(r.Fields))
 	for _, f := range r.Fields {

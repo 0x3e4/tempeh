@@ -58,7 +58,8 @@ func (a *API) eventHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.searching.Add(-1)
-	query := history.Query{Cursor: q.Get("cursor"), Limit: limit, Keep: filter, Match: graylogMatch(held)}
+	match, conds := narrow(held)
+	query := history.Query{Cursor: q.Get("cursor"), Limit: limit, Keep: filter, Match: match, Conds: conds}
 	if query.Cursor == "" {
 		query.Before, query.Skip = a.ringFloor()
 	}
@@ -99,12 +100,13 @@ func (a *API) ringFloor() (time.Time, []string) {
 	return oldest, at
 }
 
-// graylogMatch is what Graylog can match itself of the filters, as the
-// events hold them (asHeld), in its query syntax: action=, status=, ip=,
-// country= and asn=, and of the query what search.Query.Graylog says.
-// Each part finds every decision its filter takes, so the whole filter can
-// run on what comes back.
-func graylogMatch(q url.Values) string {
+// narrow is what the log system can match itself of the filters, as the
+// events hold them (asHeld): action=, status=, ip=, country= and asn=, and
+// of the query what package search says, in Graylog's query syntax
+// (search.Query.Graylog) and as conditions for the others
+// (search.Query.Musts). Each finds every decision the filters take, so the
+// whole filter can run on what comes back.
+func narrow(q url.Values) (match string, conds []search.Cond) {
 	var params []string
 	for _, f := range [][2]string{{"action", "action"}, {"status", "status"}, {"ip", "client_ip"}, {"country", "country"}, {"asn", "asn"}} {
 		if v := q.Get(f[0]); v != "" && !(f[0] == "action" && v == "shadow") {
@@ -117,7 +119,8 @@ func graylogMatch(q url.Values) string {
 			if m := p.Graylog(); m != "" {
 				parts = append(parts, m)
 			}
+			conds = append(conds, p.Musts()...)
 		}
 	}
-	return strings.Join(parts, " AND ")
+	return strings.Join(parts, " AND "), conds
 }

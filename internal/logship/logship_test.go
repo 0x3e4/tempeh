@@ -465,8 +465,23 @@ func TestFiltersAndLevels(t *testing.T) {
 	if eventRecord(ev, false, false).Full != "" {
 		t.Error("the whole event shipped without include_event")
 	}
-	if err := Prepare([]Output{{Type: "loki", URL: "http://loki:3100", IncludeEvent: true}}); err == nil {
-		t.Error("include_event taken for loki")
+	// In a JSON line (json and loki outputs) too, as the field
+	// full_message; never in a record shortened for a datagram.
+	var line map[string]any
+	if err := json.Unmarshal(r.appendJSON(nil), &line); err != nil || line["full_message"] != r.Full {
+		t.Fatalf("json full_message: %v %v", err, line["full_message"])
+	}
+	if r.shrunk(256).Full != "" {
+		t.Error("a shortened record keeps the whole event")
+	}
+	for typ, ok := range map[string]bool{"loki": true, "json": true, "gelf": true, "syslog": false} {
+		err := Prepare([]Output{{Type: typ, URL: "tcp://collector:5140", IncludeEvent: true}})
+		if typ == "loki" {
+			err = Prepare([]Output{{Type: typ, URL: "http://loki:3100", IncludeEvent: true}})
+		}
+		if (err == nil) != ok {
+			t.Errorf("include_event on %s: %v", typ, err)
+		}
 	}
 }
 

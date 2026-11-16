@@ -197,4 +197,9 @@ func globMatch(p []patPart, s string) bool {
 	return pi == len(p)
 }
 
-func formatNumber(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+func formatNumber(v float64) string {
+	if v == 0 {
+		v = 0 // -0 as 0, as a log system holds it
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
