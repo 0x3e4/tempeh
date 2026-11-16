@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -37,6 +38,10 @@ type Change struct {
 	Set, Delete, Append, Remove []string
 	Value, Item                 any
 	Match                       func(*yaml.Node) bool
+	// Unique appends Item only when the list holds no item Match takes
+	// (or, without Match, none equal to it): a change that may come twice
+	// is made once.
+	Unique bool
 }
 
 // Result says what a change did.
@@ -130,6 +135,9 @@ func (c Change) apply(d *Doc) error {
 	case c.Delete != nil:
 		return d.Delete(c.Delete)
 	case c.Append != nil:
+		if c.Unique && d.holds(c.Append, c.Item, c.Match) {
+			return nil
+		}
 		return d.Append(c.Append, c.Item)
 	case c.Remove != nil:
 		if c.Match == nil {
@@ -352,4 +360,32 @@ func (w *Writer) stamp() {
 	if f := w.versionFile(); f != "" {
 		_ = os.WriteFile(f, []byte(time.Now().UTC().Format(time.RFC3339Nano)), 0o640)
 	}
+}
+
+// holds reports whether the list at path has an item match takes, or
+// without match one equal to item.
+func (d *Doc) holds(path []string, item any, match func(*yaml.Node) bool) bool {
+	n, _ := d.at(path)
+	if n == nil || n.Kind != yaml.SequenceNode {
+		return false
+	}
+	want, err := normal(item)
+	if err != nil {
+		return false
+	}
+	for _, c := range n.Content {
+		if match != nil {
+			if match(c) {
+				return true
+			}
+			continue
+		}
+		var v any
+		if c.Decode(&v) == nil {
+			if got, err := normal(v); err == nil && reflect.DeepEqual(got, want) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/classify"
-	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -66,7 +65,7 @@ func (a *API) setBotRule(w http.ResponseWriter, r *http.Request) {
 	if yes, handled := a.toFile(w); handled {
 		return
 	} else if yes {
-		if !a.inFile(w, r, confedit.Change{Set: []string{"bots", "categories", cat}, Value: req.Action}) {
+		if !a.inFile(w, r, ConfigOp{Set: []string{"bots", "categories", cat}, Value: req.Action}) {
 			return
 		}
 		if _, err := a.Edge.Bots.Remove(cat); err != nil { // one kept here before is the file's now
@@ -97,7 +96,7 @@ func (a *API) removeBotRule(w http.ResponseWriter, r *http.Request) {
 		case !yes:
 			writeErr(w, http.StatusConflict, "the rule for "+cat+" is in bots.categories in tempeh.yaml, which tempeh does not write: remove it there")
 			return
-		case !a.inFile(w, r, confedit.Change{Delete: []string{"bots", "categories", cat}}):
+		case !a.inFile(w, r, ConfigOp{Delete: []string{"bots", "categories", cat}}):
 			return
 		}
 	}

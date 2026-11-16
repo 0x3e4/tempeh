@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
@@ -59,9 +58,9 @@ func (a *API) setRuleMode(w http.ResponseWriter, r *http.Request) {
 	if yes, handled := a.toFile(w); handled {
 		return
 	} else if yes {
-		change := confedit.Change{Set: []string{"rule_modes", id}, Value: req.Mode}
+		change := ConfigOp{Set: []string{"rule_modes", id}, Value: req.Mode}
 		if req.Mode == "" {
-			change = confedit.Change{Delete: []string{"rule_modes", id}}
+			change = ConfigOp{Delete: []string{"rule_modes", id}}
 		}
 		// An override kept here before would stand over the file's.
 		dropped := a.Modes.All()[id] != ""

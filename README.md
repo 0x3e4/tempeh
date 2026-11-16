@@ -1594,6 +1594,7 @@ load balancer no longer has to keep a client on one worker:
 | **Correlation counts** | what each worker counted for the [correlation rules](#correlation-rules), per group: every worker adds the others' counts to its own. |
 | **Decisions** | a stream of the last `cluster.redis.events` decisions (100 000). The dashboard, `ctl events`, `ctl why`, `sigma test -since` and the stats on every worker show every worker's decisions. Each worker still writes its own `events.<node>.jsonl` for your SIEM and for `simulate`. |
 | **Audit records** | a stream of the last 50 000, which the [audit log](#audit-log) reads, so it shows what was changed on every worker. Each worker still writes its own `audit.<node>.jsonl`. |
+| **Changes written into tempeh.yaml** | a stream of the last 1000 ([Written into tempeh.yaml](#written-into-tempehyaml)): each worker makes the others' changes in its own file. |
 | **Workers** | each announces itself every `cluster.sync`; `ctl status` lists who is running |
 
 ```yaml
@@ -4409,6 +4410,17 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 - **The other workers** on the data directory take a change up within
   `cluster.sync`. A change made by hand waits for a reload, as ever:
   `tempeh ctl reload`, SIGHUP, `watch_rules` or the dashboard's *reload rules*.
+- **Workers on other hosts** (`cluster.redis`) each have a tempeh.yaml of
+  their own: a change goes to them through Redis, and each makes it in its
+  own file, as the dashboard would there, so their own comments and
+  settings stay. A host written in capitals or quoted in one file is found
+  there as it is written. A change that comes twice is made once, a worker
+  that was down makes what it missed when it is back (Redis keeps the last
+  1000 changes), and one whose file cannot take a change (read-only,
+  changed by hand so it would not load) says so in the [audit
+  log](#audit-log), as each change made there does. Let every worker write
+  its file, or none: a worker that does not makes no change the others
+  wrote.
 - **Where tempeh may not write the file** (mounted read-only, owned by
   another user), changes are kept in the data directory as before, and what
   the file sets stays fixed on the dashboard; *Settings* → *Hosts* says which

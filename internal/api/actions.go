@@ -18,7 +18,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -231,9 +230,9 @@ func (a *API) addHosts(w http.ResponseWriter, r *http.Request) {
 	if yes, handled := a.toFile(w); handled {
 		return
 	} else if yes {
-		var changes []confedit.Change
+		var changes []ConfigOp
 		for _, n := range names {
-			changes = append(changes, confedit.Change{Append: []string{"hosts"}, Item: n})
+			changes = append(changes, ConfigOp{Append: []string{"hosts"}, Item: n, Host: n})
 		}
 		if len(changes) > 0 && !a.inFile(w, r, changes...) {
 			return
@@ -263,7 +262,7 @@ func (a *API) removeHost(w http.ResponseWriter, r *http.Request) {
 		case handled:
 		case !yes:
 			writeErr(w, http.StatusConflict, n+" is in hosts in tempeh.yaml, which tempeh does not write: remove it there")
-		case a.inFile(w, r, confedit.Change{Remove: []string{"hosts"}, Match: sameHost(n)}):
+		case a.inFile(w, r, ConfigOp{Remove: []string{"hosts"}, Host: n}):
 			w.WriteHeader(http.StatusNoContent)
 		}
 		return
@@ -448,13 +447,9 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 		if req.TLSVerify != "" {
 			route["tls_verify"] = req.TLSVerify
 		}
-		key := a.keyIn([]string{"routes"}, host, hostKey)
-		if key == "" {
-			key = host
-		}
-		changes := []confedit.Change{{Set: []string{"routes", key}, Value: route}}
+		changes := []ConfigOp{{Set: []string{"routes", host}, Value: route, KeyHost: true}}
 		if a.Edge.HostsListed() && !a.Edge.Serves(host) {
-			changes = append(changes, confedit.Change{Append: []string{"hosts"}, Item: host})
+			changes = append(changes, ConfigOp{Append: []string{"hosts"}, Item: host, Host: host})
 		}
 		if !a.inFile(w, r, changes...) {
 			return
@@ -498,7 +493,7 @@ func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusConflict, host+" has a route in tempeh.yaml, which tempeh does not write: change it there")
 		default:
 			// Every route of the host goes: they are one entry there.
-			if key := a.keyIn([]string{"routes"}, host, hostKey); key != "" && !a.inFile(w, r, confedit.Change{Delete: []string{"routes", key}}) {
+			if !a.inFile(w, r, ConfigOp{Delete: []string{"routes", host}, KeyHost: true}) {
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)

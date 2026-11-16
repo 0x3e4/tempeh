@@ -238,3 +238,53 @@ func TestConfigFilePages(t *testing.T) {
 		t.Errorf("without a file: %d", code)
 	}
 }
+
+// A change made in tempeh.yaml goes to the other workers as ops, which
+// each makes in its own file: host keys as that file writes them, and an
+// op that comes twice made once.
+func TestConfigFileShared(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	withAudit(t, e)
+	first, _ := os.ReadFile(path)
+	var sent [][]ConfigOp
+	e.a.ShareConfig = func(ops []ConfigOp) { sent = append(sent, ops) }
+	c := dashboardActions(t, e)
+	if code, _ := c.do("POST", "/api/routes", `{"host":"API.example.com","upstream":"http://192.0.2.10:8080"}`, nil); code != 200 {
+		t.Fatalf("route: %d", code)
+	}
+	if len(sent) != 1 || len(sent[0]) == 0 || sent[0][0].Set[1] != "api.example.com" || !sent[0][0].KeyHost {
+		t.Fatalf("sent %+v", sent)
+	}
+	// This worker's file writes the host in capitals and quoted.
+	os.WriteFile(path, append(first, []byte("\nroutes:\n  \"Shop.Example.com\":\n    upstream: http://192.0.2.1\nhosts: [Shop.Example.com]\n")...), 0o640)
+	ops := []ConfigOp{
+		{Set: []string{"routes", "shop.example.com"}, Value: map[string]any{"upstream": "http://192.0.2.2"}, KeyHost: true},
+		{Append: []string{"hosts"}, Item: "shop.example.com", Host: "shop.example.com"},
+		{Append: []string{"hosts"}, Item: "blog.example.com", Host: "blog.example.com"},
+	}
+	for range 2 { // twice: made once
+		if err := e.a.ApplyShared("tempeh-b", ops); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fileHas(t, path, "  \"Shop.Example.com\":\n    upstream: http://192.0.2.2\n")
+	fileHas(t, path, "hosts: [Shop.Example.com, blog.example.com]\n")
+	if !e.a.Edge.Serves("blog.example.com") {
+		t.Error("the change is not in effect")
+	}
+	var page audit.Page
+	e.call("GET", "/v1/audit?q=tempeh-b", "admin", nil, &page)
+	if page.Total != 1 || page.Entries[0].Kind != audit.KindAutomatic || page.Entries[0].Outcome != audit.OutcomeSuccess {
+		t.Errorf("audit: %+v", page.Entries)
+	}
+	// Where this worker does not write its file, it says so.
+	e.a.Config().WriteConfig = "off"
+	if err := e.a.ApplyShared("tempeh-b", ops); err == nil {
+		t.Error("written with write_config off")
+	}
+	e.call("GET", "/v1/audit?q=tempeh-b", "admin", nil, &page)
+	if page.Total != 2 || page.Entries[0].Outcome != audit.OutcomeFailure {
+		t.Errorf("audit of the failure: %+v", page.Entries)
+	}
+}

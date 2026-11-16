@@ -54,6 +54,7 @@ type Cluster struct {
 	up     atomic.Bool
 	events *Stream
 	audit  *Stream // the audit records, about the last 50 000
+	config *Stream // changes written into tempeh.yaml, the last 1000
 }
 
 // New connects to Redis. It does not fail when Redis is down: the worker
@@ -76,6 +77,7 @@ func New(opt Options, log *slog.Logger) (*Cluster, error) {
 		every: opt.Sync, started: time.Now(), log: log, secrets: map[string]*secret{}}
 	c.events = newStream(c, c.key("events"), opt.Events)
 	c.audit = newStream(c, c.key("audit"), 50_000)
+	c.config = newStream(c, c.key("config"), 1000)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := c.ping(ctx); err != nil {
@@ -105,6 +107,10 @@ func (c *Cluster) Events() *Stream { return c.events }
 
 // Audit is the stream of the workers' audit records.
 func (c *Cluster) Audit() *Stream { return c.audit }
+
+// Config is the stream of the changes the workers write into their
+// tempeh.yaml, which the others make in theirs.
+func (c *Cluster) Config() *Stream { return c.config }
 
 func (c *Cluster) key(name string) string { return c.prefix + name }
 
@@ -136,6 +142,7 @@ func (c *Cluster) Run(ctx context.Context) {
 	go func() {
 		var wg sync.WaitGroup
 		wg.Go(func() { c.audit.run(ctx) })
+		wg.Go(func() { c.config.run(ctx) })
 		c.events.run(ctx)
 		wg.Wait()
 		close(written)

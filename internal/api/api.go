@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/audit"
-	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/confedit"
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -112,6 +112,9 @@ type API struct {
 	// ConfigFile writes changes into tempeh.yaml (write_config); nil when
 	// tempeh runs without a config file.
 	ConfigFile *confedit.Writer
+	// ShareConfig passes a change made in tempeh.yaml on to the workers on
+	// other hosts (cluster.redis), which make it in their own; nil alone.
+	ShareConfig func([]ConfigOp)
 
 	testing   atomic.Bool  // a rule test is running
 	searching atomic.Int32 // history searches running

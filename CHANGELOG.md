@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rule_modes`. The pages editor saves to tempeh.yaml. Where tempeh may not
   write the file, changes stay in the data directory as before, and
   *Settings* says which it is.
+  With `cluster.redis` a change also goes to the workers on other hosts,
+  each of which makes it in its own tempeh.yaml (made once if it comes
+  twice, caught up after a restart), and says in the audit log whether it
+  could.
 - An audit log tempeh reads back: who changed what, who signed in, what
   was refused and what tempeh did by itself, for admins through
   the dashboard's *Audit* page, `tempeh ctl audit` and `GET /v1/audit`,

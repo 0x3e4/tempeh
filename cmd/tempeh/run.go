@@ -593,6 +593,12 @@ func cmdRun(args []string) error {
 		}
 		go cl.Run(ctx)
 	}
+	// Changes written into tempeh.yaml reach the workers on other hosts,
+	// which make them in their own files.
+	if cl != nil {
+		admin.ShareConfig = shareConfig(cl.Config())
+		go followConfig(ctx, cl.Config(), cl.Instance(), configFile, admin.ApplyShared, max(cfg.Cluster.Sync, time.Second), log)
+	}
 	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() bool { return sharedSigma(current.Load()) != shared.Load() },
 		more, admin.Reload, log)
 	go func() {

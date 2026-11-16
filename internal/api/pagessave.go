@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
 )
 
@@ -61,22 +60,18 @@ func (a *API) savePages(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "tempeh.yaml is not written ("+a.configFileState().Why+"): copy the YAML into it")
 		return
 	}
-	var changes []confedit.Change
+	var changes []ConfigOp
 	if host != "" {
-		key := a.keyIn([]string{"pages", "hosts"}, host, hostKey)
-		if key == "" {
-			key = host
-		}
-		changes = append(changes, confedit.Change{Set: []string{"pages", "hosts", key}, Value: req.Settings})
+		changes = append(changes, ConfigOp{Set: []string{"pages", "hosts", host}, Value: req.Settings, KeyHost: true})
 	} else {
 		for _, k := range sortedKeys(req.Settings) {
 			if sub, ok := req.Settings[k].(map[string]any); ok {
 				for _, s := range sortedKeys(sub) {
-					changes = append(changes, confedit.Change{Set: []string{"pages", k, s}, Value: sub[s]})
+					changes = append(changes, ConfigOp{Set: []string{"pages", k, s}, Value: sub[s]})
 				}
 				continue
 			}
-			changes = append(changes, confedit.Change{Set: []string{"pages", k}, Value: req.Settings[k]})
+			changes = append(changes, ConfigOp{Set: []string{"pages", k}, Value: req.Settings[k]})
 		}
 	}
 	if len(changes) > 0 && !a.inFile(w, r, changes...) {
