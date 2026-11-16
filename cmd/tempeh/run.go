@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	stdlog "log"
 	"log/slog"
 	"net"
@@ -77,7 +78,8 @@ func cmdRun(args []string) error {
 	// handshake and proxy errors) through the shipper. Those lines are
 	// triggered by clients at will: keep them on the console only.
 	stdlog.SetFlags(0)
-	stdlog.SetOutput(slog.NewLogLogger(console, slog.LevelWarn).Writer())
+	stdWriter := slog.NewLogLogger(console, slog.LevelWarn).Writer()
+	stdlog.SetOutput(stdWriter)
 	for _, o := range cfg.Logging.Outputs {
 		log.Info("shipping logs", "output", o.Name, "type", o.Type, "url", redactURL(o.URL), "streams", o.Streams, "events", o.Events)
 	}
@@ -164,6 +166,9 @@ func cmdRun(args []string) error {
 		}
 		offenders.KeepUnder(func(p netip.Prefix) string { return pseudonyms.Stable(p.String()) })
 		sigma.ClientGroup = pseudonyms.Of
+		// net/http names the client in its lines ("TLS handshake error
+		// from 203.0.113.7:51234"): tempeh's own log names it by pseudonym.
+		stdlog.SetOutput(pseudonymizedWriter{w: stdWriter, p: pseudonyms})
 		log.Info("client addresses are pseudonymized", "key_of", pseudonyms.Day())
 	}
 	var shares *state.Shares
@@ -719,6 +724,20 @@ func redactURL(s string) string {
 	}
 	u.User = url.User("***")
 	return u.String()
+}
+
+// pseudonymizedWriter writes the standard log package's lines with every
+// address in them as its pseudonym.
+type pseudonymizedWriter struct {
+	w io.Writer
+	p *privacy.Pseudonyms
+}
+
+func (pw pseudonymizedWriter) Write(b []byte) (int, error) {
+	if _, err := pw.w.Write([]byte(pw.p.Text(string(b)))); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 // loadToken returns value if set, else the content of file, creating the

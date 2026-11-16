@@ -807,6 +807,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scope now names the client by its pseudonym. And in a summary link, a
   network (`ip=203.0.113.7/32`) showed in full, where an address is
   masked; a network now shows no more than a masked address.
+- With `privacy.addresses: pseudonymize`, tempeh's own console log still
+  named clients by address in net/http's lines (*TLS handshake error from
+  203.0.113.7:51234*), which any client triggers at will. Those lines now
+  name the client by its pseudonym too.
 
 ## [0.8.0] - 2026-11-02
 

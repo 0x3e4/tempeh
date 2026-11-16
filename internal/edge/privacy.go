@@ -3,7 +3,6 @@ package edge
 import (
 	"maps"
 	"net/netip"
-	"strings"
 
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/privacy"
@@ -50,38 +49,7 @@ func (s *Server) pseudonymize(ev *events.Event) {
 // Forwarded header, an address with its port) with its pseudonym. These
 // addresses are not remembered for resolving: anyone can send thousands in
 // one X-Forwarded-For, and the client's own (ClientIP) is.
-func (s *Server) pseudonymizeText(v string) string {
-	var b strings.Builder
-	addrChar := func(c byte) bool {
-		return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c == ':' || c == '.'
-	}
-	for i := 0; i < len(v); {
-		if !addrChar(v[i]) {
-			b.WriteByte(v[i])
-			i++
-			continue
-		}
-		j := i
-		for j < len(v) && addrChar(v[j]) {
-			j++
-		}
-		run := v[i:j]
-		switch {
-		case !strings.ContainsAny(run, ".:"):
-			b.WriteString(run)
-		default:
-			if a, err := netip.ParseAddr(run); err == nil {
-				b.WriteString(s.Privacy.Name(a.String()))
-			} else if ap, err := netip.ParseAddrPort(run); err == nil {
-				b.WriteString(s.Privacy.Name(ap.Addr().String()))
-			} else {
-				b.WriteString(run)
-			}
-		}
-		i = j
-	}
-	return b.String()
-}
+func (s *Server) pseudonymizeText(v string) string { return s.Privacy.Text(v) }
 
 // clientName and clientOf are what the per-client counts are shared under
 // through Redis: the client's pseudonym, and back, for a client this

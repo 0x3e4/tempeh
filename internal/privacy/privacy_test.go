@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -122,6 +123,32 @@ func TestPseudonymsResolveTheLatest(t *testing.T) {
 	}
 	if _, ok := p.Address(early); ok {
 		t.Fatal("the bound holds nothing back")
+	}
+}
+
+// Text names every address in a line by its pseudonym: a list, a Forwarded
+// header, an address with its port, and net/http's log lines, where the
+// port runs on into the message.
+func TestPseudonymsText(t *testing.T) {
+	p, _ := New(nil)
+	for _, in := range []string{
+		"203.0.113.7, 2001:db8::1",
+		"for=203.0.113.7;proto=https, for=\"[2001:db8::1]:443\"",
+		"203.0.113.7:51234",
+		"http: TLS handshake error from 203.0.113.7:51234: tls: handshake message of length 6646892 bytes exceeds maximum",
+		"http: TLS handshake error from [2001:db8::1]:51234: EOF",
+	} {
+		got := p.Text(in)
+		if strings.Contains(got, "203.0.113") || strings.Contains(got, "2001:db8") || !strings.Contains(got, "ip-") {
+			t.Errorf("%q -> %q", in, got)
+		}
+	}
+	if got := p.Text("deadline 10:30 and version 1.2.3"); got != "deadline 10:30 and version 1.2.3" {
+		t.Errorf("text without an address changed: %q", got)
+	}
+	var none *Pseudonyms
+	if none.Text("203.0.113.7") != "203.0.113.7" {
+		t.Error("a nil Pseudonyms changes text")
 	}
 }
 

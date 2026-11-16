@@ -231,6 +231,56 @@ func (p *Pseudonyms) addr(a netip.Addr, remember bool) string {
 	return name
 }
 
+// Text replaces every address in a text (a header value with a list, a
+// Forwarded header, an address with its port, a log line) with its
+// pseudonym, without remembering the addresses: anyone can write thousands
+// into one header.
+func (p *Pseudonyms) Text(v string) string {
+	if p == nil {
+		return v
+	}
+	var b strings.Builder
+	addrChar := func(c byte) bool {
+		return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c == ':' || c == '.'
+	}
+	for i := 0; i < len(v); {
+		if !addrChar(v[i]) {
+			b.WriteByte(v[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(v) && addrChar(v[j]) {
+			j++
+		}
+		run := v[i:j]
+		switch {
+		case !strings.ContainsAny(run, ".:"):
+			b.WriteString(run)
+		default:
+			if a, err := netip.ParseAddr(run); err == nil {
+				b.WriteString(p.Name(a.String()))
+			} else if ap, err := netip.ParseAddrPort(run); err == nil {
+				b.WriteString(p.Name(ap.Addr().String()))
+			} else if k := strings.LastIndexByte(run, ':'); k > 0 {
+				// An address followed by a colon and more text ("from
+				// 192.0.2.1:443: tls: ..." reads as one run up to there).
+				if a, err := netip.ParseAddr(run[:k]); err == nil {
+					b.WriteString(p.Name(a.String()) + run[k:])
+				} else if ap, err := netip.ParseAddrPort(run[:k]); err == nil {
+					b.WriteString(p.Name(ap.Addr().String()) + run[k:])
+				} else {
+					b.WriteString(run)
+				}
+			} else {
+				b.WriteString(run)
+			}
+		}
+		i = j
+	}
+	return b.String()
+}
+
 // Stable is the pseudonym of an address or network under the key that
 // never changes: for what has to know a client again on later days.
 func (p *Pseudonyms) Stable(s string) string {
