@@ -3968,10 +3968,21 @@ logging:
 - **Privacy.** With `privacy.addresses: pseudonymize`, Graylog holds only
   pseudonyms, and `ip=` asks for today's.
 - **`tls_verify`** checks Graylog's certificate as `upstream_tls_verify`
-  checks an upstream's: `off` for a self-signed one on an internal network
-  (`https://graylog` in the same compose project), or `ca_file` for your
-  own CA. The token is read once at the start; changing `events.history`
-  needs a restart.
+  checks an upstream's: `off` for a self-signed one on an internal network,
+  or `ca_file` for your own CA. Graylog's own container serves its API on
+  plain HTTP, port 9000: on the same Docker network that is
+  `url: http://graylog:9000` (the container's name), and `tls_verify` does
+  not apply.
+- **The token** comes from the environment: put it in `.env` and pass it
+  on in `compose.yml` (`environment: {TEMPEH_GRAYLOG_TOKEN:
+  ${TEMPEH_GRAYLOG_TOKEN}}` on every tempeh service); Compose does not hand
+  `.env` to the containers by itself. It is read once at the start;
+  changing `events.history` needs a restart. A missing token or CA file
+  turns `events.history` off, not tempeh: the log says why, and so do
+  `tempeh ctl status` and the dashboard. `tempeh check` (with
+  `--env-file .env` under Docker) finds it before a restart. A search that
+  fails says why on the dashboard and in `ctl events -older`, and in the
+  log.
 
 > [!TIP]
 > Docker's own `gelf` and `syslog` logging drivers can ship tempeh's stderr

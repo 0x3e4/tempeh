@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/events"
@@ -21,6 +22,10 @@ type HistoryPage struct {
 	Events []events.Event `json:"events"`
 	// Cursor goes on to older decisions (?cursor=); "" when there are none.
 	Cursor string `json:"cursor,omitempty"`
+	// Error says why the search failed, on the dashboard's route: a proxy
+	// in front of the dashboard may put a page of its own in the place of
+	// a 502's body, and the reason is what helps.
+	Error string `json:"error,omitempty"`
 }
 
 // eventHistory pages back through the decisions older than the ring, in
@@ -54,6 +59,13 @@ func (a *API) eventHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := a.History.Search(r.Context(), query)
 	if err != nil && len(page.Events) == 0 {
+		if a.Log != nil && r.Context().Err() == nil {
+			a.Log.Warn("older decisions not read back", "from", a.History.Name(), "err", err)
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") { // the dashboard's
+			writeJSON(w, http.StatusOK, HistoryPage{Source: a.History.Name(), Events: []events.Event{}, Error: err.Error()})
+			return
+		}
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}

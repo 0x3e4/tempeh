@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -82,6 +84,22 @@ func TestEventHistory(t *testing.T) {
 	st.held, st.err = nil, errSearch
 	if code := e.call("GET", "/v1/events/history", "reader", nil, nil); code != http.StatusBadGateway {
 		t.Errorf("a failing search: %d", code)
+	}
+	// The dashboard's route says why in a 200: a proxy in front of the
+	// dashboard may put a page of its own in the place of a 502's body.
+	rec := httptest.NewRecorder()
+	e.a.eventHistory(rec, httptest.NewRequest("GET", "/api/events/history", nil))
+	var dash HistoryPage
+	json.Unmarshal(rec.Body.Bytes(), &dash)
+	if rec.Code != http.StatusOK || dash.Error != "graylog: 500 boom" {
+		t.Errorf("the dashboard's failing search: %d %+v", rec.Code, dash)
+	}
+	// Set and off (no token): the status says why.
+	e.a.History, e.a.HistoryOff = nil, "events.history.token: env:… is empty"
+	status = Status{}
+	e.call("GET", "/v1/status", "reader", nil, &status)
+	if status.History != "" || status.HistoryOff == "" {
+		t.Errorf("status of an events.history that is off: %+v", status.HistoryOff)
 	}
 }
 

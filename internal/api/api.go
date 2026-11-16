@@ -101,6 +101,9 @@ type API struct {
 	// History reads decisions older than the ring back (events.history;
 	// optional).
 	History history.Source
+	// HistoryOff says why events.history is set but off (its token, its CA
+	// file), for the status.
+	HistoryOff string
 
 	testing   atomic.Bool  // a rule test is running
 	searching atomic.Int32 // history searches running
@@ -301,6 +304,8 @@ type Status struct {
 	// History names where decisions older than the ring are read back
 	// from (events.history): "graylog", or "".
 	History string `json:"history,omitempty"`
+	// HistoryOff says why events.history is set and off.
+	HistoryOff string `json:"history_off,omitempty"`
 	// Upstreams are the addresses requests go to, the main upstream's and
 	// the routes', and whether this worker sends them requests.
 	Upstreams []edge.UpstreamTarget `json:"upstreams,omitempty"`
@@ -379,6 +384,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	if a.History != nil {
 		st.History = a.History.Name()
 	}
+	st.HistoryOff = a.HistoryOff
 	writeJSON(w, http.StatusOK, st)
 }
 

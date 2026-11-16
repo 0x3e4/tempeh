@@ -389,6 +389,12 @@ func (c *ctl) status() error {
 		if st.Privacy != "" {
 			fmt.Println("client addresses: " + clean(st.Privacy))
 		}
+		switch {
+		case st.History != "":
+			fmt.Println("older decisions: read back from " + clean(st.History))
+		case st.HistoryOff != "":
+			fmt.Println("older decisions: OFF, " + clean(st.HistoryOff) + " (events.history; fix it and restart)")
+		}
 		if len(st.Upstreams) > 0 {
 			fmt.Println()
 			w = table()

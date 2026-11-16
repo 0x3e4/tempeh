@@ -14,6 +14,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/history"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -53,8 +54,22 @@ func cmdCheck(args []string) error {
 		fmt.Println("  ERROR", e)
 	}
 	printSigmaReport(d.Sigma, *verbose)
+	// events.history's token and CA file, as the environment given to
+	// check has them (docker run --env-file .env ... check): tempeh starts
+	// without it otherwise. Graylog itself is not asked.
+	historyErr := error(nil)
+	if h := cfg.Events.History; h.From != "" {
+		if _, historyErr = history.New(h); historyErr != nil {
+			fmt.Println("events.history: ERROR", historyErr)
+		} else {
+			fmt.Printf("events.history: reads older decisions back from %s at %s\n", h.From, h.URL)
+		}
+	}
 	if !d.OK() {
 		return errors.New("some rules failed to load")
+	}
+	if historyErr != nil {
+		return errors.New("events.history would be off")
 	}
 	return nil
 }

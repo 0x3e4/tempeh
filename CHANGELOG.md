@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decision as `full_message`, so older ones keep their trace. Event records
   shipped to any output now also carry `country`, `asn`, `backend`, `api`,
   `api_operation`, `api_unknown`, `mcp_endpoint` and `bot_verifiable`.
+  A missing token or CA file turns `events.history` off rather than
+  stopping tempeh (the log, `ctl status` and the dashboard say why, and
+  `tempeh check` finds it first), and a failed search shows its reason on
+  the dashboard even behind a proxy that replaces 5xx pages.
 
 - `unchecked` in an entry of `openapi.apis`: paths the document is not
   about, with what is below them, such as the API's own documentation

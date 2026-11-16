@@ -305,6 +305,9 @@ func (g *Graylog) fetch(ctx context.Context, exact map[string]string, floor time
 		if errors.As(err, &ue) {
 			err = ue.Err // no URL: it is in the status, and it is the config's anyway
 		}
+		if strings.Contains(err.Error(), "server gave HTTP response to HTTPS client") {
+			return nil, fmt.Errorf("graylog: %w (events.history.url should start with http://)", err)
+		}
 		return nil, fmt.Errorf("graylog: %w", err)
 	}
 	defer resp.Body.Close()

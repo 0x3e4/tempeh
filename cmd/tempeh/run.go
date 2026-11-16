@@ -411,9 +411,14 @@ func cmdRun(args []string) error {
 
 	// Decisions older than the ring, read back from Graylog when someone
 	// pages past it.
+	// A failing setup turns it off, not tempeh: it only reads back what is
+	// older, and the gateway may be what the way to a fixed image goes
+	// through.
 	older, err := history.New(cfg.Events.History)
+	historyOff := ""
 	if err != nil {
-		return err
+		historyOff = err.Error()
+		log.Error("older decisions are not read back: events.history is off until it is fixed and tempeh restarted", "err", err)
 	}
 	if older != nil {
 		log.Info("decisions older than the ring are read back", "from", older.Name(), "url", redactURL(cfg.Events.History.URL))
@@ -441,6 +446,7 @@ func cmdRun(args []string) error {
 		Auth:        dashAuth,
 		Tokens:      tokens,
 		History:     older,
+		HistoryOff:  historyOff,
 		Storage:     storage(cfg, cl, &sharedNow),
 		Reload: func() (*config.Diagnostics, error) {
 			reloadMu.Lock()

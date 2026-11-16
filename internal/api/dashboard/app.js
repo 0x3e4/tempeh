@@ -941,6 +941,8 @@
         to >= state.total && state.history ? el("p", { class: "meta" }, "That is the oldest in memory. ",
           el("button", { type: "button", class: "btn", onclick: () => { state.hist = { cursor: "", stack: [], next: "" }; afterPage(); } },
             "older, from " + historyName())) : null,
+        to >= state.total && !state.history && state.historyOff ? el("p", { class: "flag-note" },
+          "Older decisions are not read back: " + clean(state.historyOff) + ". Fix events.history and restart tempeh.") : null,
       ]);
     fitColumns();
   }
@@ -968,6 +970,7 @@
       try {
         const { body } = await fetchJSON(historyPath());
         if (gen !== state.ledgerGen || !state.hist) return;
+        if (body && body.error) throw new Error(body.error);
         state.hist.next = (body && body.cursor) || "";
         const evs = (body && body.events) || [];
         showEvents({ events: evs, total: evs.length, offset: 0 }, false, new Set());
@@ -2639,6 +2642,7 @@
     $("uptime").textContent = "up " + s.uptime + (s.node ? " on worker " + clean(s.node) : "");
     state.servedHosts = s.hosts || [];
     state.history = s.history || "";
+    state.historyOff = s.history_off || "";
     state.challenges = s.thresholds.challenge > 0 || (s.counters && s.counters.challenged > 0);
     const rules = Object.entries(s.rules || {}).sort();
     const total = rules.reduce((a, [, n]) => a + n, 0);
