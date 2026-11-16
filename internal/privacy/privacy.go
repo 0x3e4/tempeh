@@ -13,7 +13,9 @@
 //
 // A second key, Stable, never changes: for what has to recognise a client
 // across days (how many bans in a row it had), and is kept as a pseudonym
-// too.
+// too. Whoever holds the key file can test addresses against those, so
+// what is kept under it is kept no longer than it is needed (the repeat
+// offenders, until forget has passed).
 package privacy
 
 import (

@@ -77,23 +77,33 @@ func (o *Offenders) Count(p netip.Prefix) int {
 }
 
 // Record remembers that p was banned for the count'th time in a row, until
-// until. When the table is full, the clients whose time to be forgotten
-// has come make room.
+// until. The clients whose time to be forgotten has come go first: kept
+// longer, they would say who was banned long after it mattered (with
+// pseudonyms, to whoever holds the key file).
 func (o *Offenders) Record(p netip.Prefix, count int, until time.Time) error {
-	entry := map[string]Offence{o.keyOf(p): {Count: count, Until: until.UTC()}}
-	err := o.r.Put(entry, false)
-	if err == nil || len(o.r.Snapshot()) < maxOffenders {
+	if err := o.Prune(); err != nil {
 		return err
 	}
-	if err := o.prune(); err != nil {
-		return err
-	}
-	return o.r.Put(entry, false)
+	return o.r.Put(map[string]Offence{o.keyOf(p): {Count: count, Until: until.UTC()}}, false)
 }
 
-// prune drops the clients whose time to be forgotten has come.
-func (o *Offenders) prune() error {
+// Prune drops the clients whose time to be forgotten has come; it writes
+// only when there are such.
+func (o *Offenders) Prune() error {
+	if o == nil {
+		return nil
+	}
 	now := o.now()
+	due := false
+	for _, e := range o.r.Snapshot() {
+		if now.Sub(e.Until) > o.forget {
+			due = true
+			break
+		}
+	}
+	if !due {
+		return nil
+	}
 	return o.r.change(func(m map[string]Offence) ([]string, []string, error) {
 		var del []string
 		for k, e := range m {

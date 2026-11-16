@@ -3918,7 +3918,7 @@ privacy:
 | The stats and past days (top clients) | the pseudonym |
 | The audit log, tempeh's own log, Apprise alerts | the pseudonym |
 | The counts shared through Redis (clients, networks, correlation groups, logins) | the pseudonym |
-| `offenders.json` ([repeat offenders](#repeat-offenders)) | a pseudonym that stays the same across days (it has to recognise a client for `forget`) |
+| `offenders.json` ([repeat offenders](#repeat-offenders)) | a pseudonym that stays the same across days (it has to recognise a client for `forget`), under a second key that does not change. A client is kept until `forget` has passed after its last ban, no longer; meanwhile whoever holds the key file can test addresses against it, and so tell which client a banned one was. |
 | Bans (`bans.json`) and the kernel blocklist | **the address.** Blocking needs it: nftables drops packets by address, and a CIDR ban matches by address. A repeat offender's ban ends after at most `max` (24 h), a kernel escalation after `kernel.escalate_ttl` (10 min); an operator's ban is that operator's decision. |
 | Rules made with *always allow* | the address in their condition, which is what they let through, as a ban holds it; their id and title, which the decisions record, a pseudonym |
 | What the rules see, countries and networks (ASN) | the address, in memory, for the request at hand; country and network are taken from it before it goes |
@@ -3930,7 +3930,9 @@ pseudonym for the day, on every worker (they share the key: through the
 data volume in `privacy-key.json`, or Redis), so a day's decisions still
 add up per client. From today's key yesterday's cannot be computed: once a
 day is over, its pseudonyms point to no address, not even for whoever has
-the key file. Without a data directory or Redis the key lives in memory,
+the key file. The one exception is the repeat offenders, kept under a key
+that does not change for as long as `forget` keeps them (see the table).
+Without a data directory or Redis the key lives in memory,
 and every start makes a new one.
 
 **What it does not do.** Whoever has today's key, an operator with access

@@ -817,6 +817,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   milliseconds) and learn where the upstream is, and compute the cookie for
   a backup or drained address. It is now a MAC under the key the workers
   share. Visitors stuck to an address move once after the update.
+- With `privacy.addresses: pseudonymize`, repeat offenders stayed in
+  `offenders.json` until it held 20,000, long after `forget`, under a
+  pseudonym from a key that never changes: whoever later held the key file
+  could recover their addresses, and through the ban's end time link them
+  to that day's pseudonyms in archived events, although the docs said a
+  finished day's pseudonyms point to no address even then. A client is now
+  dropped once `forget` has passed after its last ban, checked every
+  minute, and the docs and *Settings → Status* say what the second key
+  keeps until then.
 
 ## [0.8.0] - 2026-11-02
 

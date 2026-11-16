@@ -565,7 +565,16 @@ func cmdRun(args []string) error {
 	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() bool { return sharedSigma(current.Load()) != shared.Load() },
 		more, admin.Reload, log)
 	go func() {
+		var pruned time.Time
 		for range tickUntil(ctx, max(cfg.Cluster.Sync, time.Second)) {
+			// Repeat offenders go once forget has passed, not when the table
+			// is full: kept, they say who was banned long after it matters.
+			if time.Since(pruned) >= time.Minute {
+				pruned = time.Now()
+				if err := offenders.Prune(); err != nil && !errors.Is(err, state.ErrNotShared) {
+					log.Warn("forgotten repeat offenders not removed", "err", err)
+				}
+			}
 			if err := bypass.Refresh(); err != nil {
 				log.Warn("bypass not reloaded", "err", err)
 			}

@@ -84,6 +84,38 @@ func TestOffendersFull(t *testing.T) {
 	}
 }
 
+// Regression: a client is forgotten once forget has passed after its last
+// ban, not only when the table is full: a record kept longer says who was
+// banned long after it matters (with pseudonyms, to whoever holds the key
+// file, which can test addresses against it).
+func TestOffendersForgottenInTime(t *testing.T) {
+	o, _ := NewOffenders(filepath.Join(t.TempDir(), "offenders.json"), time.Hour)
+	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	o.now = func() time.Time { return now }
+	first := OffenderKey(netip.MustParseAddr("203.0.113.50"))
+	if err := o.Record(first, 1, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(30 * 24 * time.Hour)
+	if err := o.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	if o.Len() != 0 {
+		t.Fatalf("a client past forget is still kept: %d", o.Len())
+	}
+	again, _ := NewOffenders(o.r.file, time.Hour)
+	if again.Len() != 0 {
+		t.Fatal("the file still holds it")
+	}
+	// Recording another forgets the due ones too, without a Prune.
+	o.Record(first, 1, now.Add(time.Minute))
+	now = now.Add(2 * time.Hour)
+	o.Record(OffenderKey(netip.MustParseAddr("198.51.100.1")), 1, now.Add(time.Minute))
+	if o.Len() != 1 || o.Count(first) != 0 {
+		t.Fatalf("after recording another: %d kept", o.Len())
+	}
+}
+
 // Under a key of its own (privacy.addresses: pseudonymize), the file holds
 // pseudonyms, not addresses, and still counts.
 func TestOffendersKeptUnder(t *testing.T) {
