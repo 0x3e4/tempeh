@@ -158,7 +158,18 @@ func (b *Bypasses) change(host string, e *Bypass) error {
 		return ErrNotShared
 	}
 	if b.store != nil {
-		var err error
+		// The store lost its data since this worker last read it: give it
+		// the bypasses first, as a refresh would, or this change would be
+		// all it holds.
+		ver, err := b.store.Version()
+		if err != nil {
+			return err
+		}
+		if ver == 0 && b.ver != 0 {
+			if err := b.reloadShared(true); err != nil {
+				return err
+			}
+		}
 		if e == nil {
 			err = b.store.Delete(host)
 		} else {

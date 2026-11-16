@@ -257,7 +257,7 @@ func (r *RuleModes) Share(st Store) error {
 			return err
 		}
 	}
-	r.store = st
+	r.store, r.pending = st, false
 	_, err = r.reloadShared(true)
 	return err
 }

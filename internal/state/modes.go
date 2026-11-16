@@ -25,6 +25,20 @@ type RuleModes struct {
 	// version ver as last read.
 	store Store
 	ver   int64
+	// pending: a store is configured but has not answered (Pend); changes
+	// are refused until Share.
+	pending bool
+}
+
+// Pend marks the overrides as waiting for their store (cluster.redis is set
+// and Redis has not answered yet). Until Share, changes are refused with
+// ErrNotShared: made to this worker's file alone, an override would be
+// replaced by the store's when it is attached (an enforce someone chose
+// would be back in shadow), and the other workers would not see it.
+func (r *RuleModes) Pend() {
+	r.mu.Lock()
+	r.pending = r.store == nil
+	r.mu.Unlock()
 }
 
 // NewRuleModes loads overrides from file if it exists. An empty file name
@@ -78,8 +92,22 @@ func (r *RuleModes) Set(id string, mode engine.Mode) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.pending {
+		return ErrNotShared
+	}
 	if r.store != nil {
-		var err error
+		// The store lost its data since this worker last read it: give it
+		// the overrides first, as a refresh would, or this change would be
+		// all it holds, and every other override would be lifted.
+		ver, err := r.store.Version()
+		if err != nil {
+			return err
+		}
+		if ver == 0 && r.ver != 0 {
+			if _, err := r.reloadShared(true); err != nil {
+				return err
+			}
+		}
 		if mode == "" {
 			err = r.store.Delete(id)
 		} else {

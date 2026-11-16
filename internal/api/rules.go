@@ -51,7 +51,10 @@ func (a *API) setRuleMode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no loaded rule with id "+id)
 		return
 	}
-	if err := a.Modes.Set(id, engine.Mode(req.Mode)); err != nil {
+	if err := a.Modes.Set(id, engine.Mode(req.Mode)); errors.Is(err, state.ErrNotShared) {
+		failed(w, err)
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

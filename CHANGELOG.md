@@ -834,6 +834,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its first ban did not notice the loss before its next refresh, since it
   kept the version it read before writing; it now also counts an empty
   store as lost while it holds bans.
+- Rule modes had the gaps bans had with `cluster.redis`: a mode set on a
+  worker that started before Redis answered went into its file only and
+  was replaced by Redis's once it answered (an enforce someone chose back
+  in shadow), and after Redis lost its data the first mode set before a
+  refresh replaced every other override on every worker. Rule modes now
+  wait for Redis too (503 until it answers), and a change after a loss
+  gives Redis the worker's overrides first. Bypasses get the same check
+  after a loss.
 
 ## [0.8.0] - 2026-11-02
 

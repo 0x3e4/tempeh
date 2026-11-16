@@ -53,10 +53,7 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 				return api.Storage{What: what, Where: "redis", Detail: key(redisKeys...)}
 			case file(files...) != "":
 				s := api.Storage{What: what, Where: "file", Detail: file(files...)}
-				switch {
-				case redis && strings.HasPrefix(what, "Bans"):
-					s.Note = "Redis did not answer at the start; read from here, bans wait until it does, rule modes are taken there then"
-				case redis:
+				if redis {
 					s.Note = "Redis did not answer at the start; read from here, and changes wait until it does"
 				}
 				return s

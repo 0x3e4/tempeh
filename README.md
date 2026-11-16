@@ -1619,10 +1619,11 @@ so the others only read them when it changes.
 are not slowed down, `tempeh_cluster_redis_up` drops to 0, and the log
 says so once. Bans and rule changes need Redis. A worker that started
 before Redis answered serves from its files but refuses changes to bans,
-tokens, shares, bypasses, hosts, routes and bot rules (503, *not shared
-yet*) until Redis does: made to its file alone, a removal would come back
-when it joins, and a ban would be lost (repeat offenders are not banned
-meanwhile; their reputation still blocks them). When Redis comes back
+rule modes, tokens, shares, bypasses, hosts, routes and bot rules (503,
+*not shared yet*) until Redis does: made to its file alone, a removal
+would come back when it joins, and a ban or a rule mode would be lost
+(repeat offenders are not banned meanwhile, their reputation still blocks
+them; a Sigma sync that would start new rules in shadow waits). When Redis comes back
 without its data (no persistence), the workers give it their bans, rule
 modes, blocklist, keys and those tables again, as they have them, before
 the first change any of them makes; each worker also keeps its files as Redis has

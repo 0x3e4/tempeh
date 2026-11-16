@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
 )
 
 func bannedAt(b *Bans, addr string) bool {
@@ -85,6 +87,60 @@ func TestBansStoreLossThenChange(t *testing.T) {
 	for _, w := range []*Bans{a, b, fresh} {
 		if !bannedAt(w, "198.51.100.5") || !bannedAt(w, "203.0.113.77") || bannedAt(w, "192.0.2.50") {
 			t.Fatalf("bans after the loss and a removal: %d", len(w.List()))
+		}
+	}
+}
+
+// Rule modes wait for their store like bans, and a change after the store
+// lost its data keeps the other overrides: an enforce someone chose would
+// otherwise fall back to the rule's shadow mode on every worker.
+func TestRuleModesWaitAndSurviveLoss(t *testing.T) {
+	st := &memStore{m: map[string]string{}}
+	w, _ := NewRuleModes(filepath.Join(t.TempDir(), "modes.json"))
+	w.Pend()
+	if err := w.Set("r1", engine.ModeEnforce); !errors.Is(err, ErrNotShared) {
+		t.Fatalf("a mode before the store answered: %v", err)
+	}
+	if err := w.Share(st); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Set("r1", engine.ModeEnforce); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := NewRuleModes("")
+	other.Share(st)
+
+	st.m, st.ver = map[string]string{}, 0
+	if err := w.Set("r2", engine.ModeOff); err != nil {
+		t.Fatal(err)
+	}
+	other.Refresh()
+	for _, r := range []*RuleModes{w, other} {
+		if m := r.All(); m["r1"] != engine.ModeEnforce || m["r2"] != engine.ModeOff {
+			t.Fatalf("modes after the loss and a change: %v", m)
+		}
+	}
+}
+
+// The same for bypasses.
+func TestBypassStoreLossThenChange(t *testing.T) {
+	st := &memStore{m: map[string]string{}}
+	w, _ := NewBypasses("")
+	if err := w.Share(st); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour)
+	w.Set(Bypass{Host: "shop.example.com", Until: until})
+	st.m, st.ver = map[string]string{}, 0
+	if err := w.Set(Bypass{Host: "www.example.com", Until: until}); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"shop.example.com", "www.example.com"} {
+		if _, ok := w.Active(h); !ok {
+			t.Errorf("bypass for %s gone after the loss and a change", h)
+		}
+		if _, there := st.m[h]; !there {
+			t.Errorf("the store lacks the bypass for %s", h)
 		}
 	}
 }
