@@ -2093,7 +2093,9 @@ them: the archive is not signed, and the build takes it as it is, so one
 rule on SigmaHQ's master that day could otherwise block everyone in every
 image built from it. A rule the sync brings replaces the image's copy and
 runs in the mode its status gives (or shadow, if new or changed, see
-below); `sigma.overrides` or `tempeh ctl rule <id> -mode enforce`
+below). The first sync counts the image's copies as new even where they
+are unchanged, since nobody chose them: with `new_rules: shadow` they
+stay in shadow. `sigma.overrides` or `tempeh ctl rule <id> -mode enforce`
 enforces one before that. With `sigma.sync`, tempeh fetches new ones
 itself:
 

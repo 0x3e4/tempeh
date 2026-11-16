@@ -90,6 +90,29 @@ func (w *worker) rule(id string) *engine.Meta {
 	return nil
 }
 
+// An image SigmaHQ rule the first sync brings unchanged is still untried:
+// it ran in shadow only because it came with the image, so the sync starts
+// it in shadow like a new one, rather than enforcing its status at once.
+func TestSigmaSyncImageRuleUnchanged(t *testing.T) {
+	b := archive(t, map[string]string{"rules/web/same.yml": webRuleYAML("same", "Build day")})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(b) }))
+	defer srv.Close()
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "image", "sigmahq"), 0o755)
+	os.WriteFile(filepath.Join(dir, "image", "sigmahq", "same.yml"), []byte(webRuleYAML("same", "Build day")), 0o644)
+	w := newWorker(t, dir, srv)
+	if m := w.rule("same"); m == nil || m.Mode != engine.ModeShadow {
+		t.Fatalf("before the sync: %+v", m)
+	}
+	res, err := w.syncer.sync(context.Background(), false)
+	if err != nil || res == nil || !slices.Equal(res.New, []string{"same"}) || res.NewMode != "shadow" {
+		t.Fatalf("first sync: %+v, %v", res, err)
+	}
+	if m := w.rule("same"); m == nil || m.Mode != engine.ModeShadow {
+		t.Fatalf("after the sync: %+v", m)
+	}
+}
+
 func TestSigmaSync(t *testing.T) {
 	var body atomic.Pointer[[]byte]
 	set := func(files map[string]string) { b := archive(t, files); body.Store(&b) }

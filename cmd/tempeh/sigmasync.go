@@ -311,10 +311,17 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 		ids[r.Meta().ID] = true
 	}
 	running := map[string]string{} // id: its file
+	unchosen := map[string]bool{}  // the image's SigmaHQ copies, in shadow for that
 	res := api.SigmaSync{Refused: refused}
 	custom := cfg.Sigma.CustomDir
 	for _, r := range s.rules().Rules {
 		m := r.Meta()
+		if prev == "" && m.Mode != engine.ModeEnforce && slices.Contains(strings.Split(filepath.ToSlash(m.File), "/"), "sigmahq") {
+			// The image's SigmaHQ copy, in shadow since it came with the
+			// image unreviewed (config.shadowImageSigmaHQ): nobody chose
+			// it, so the first sync brings it as untried even unchanged.
+			unchosen[m.ID] = true
+		}
 		if custom != "" && strings.HasPrefix(m.File, filepath.Clean(custom)+string(filepath.Separator)) {
 			running[m.ID] = "" // an upload outranks the sync: a new copy changes nothing
 		} else {
@@ -335,6 +342,8 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 			// The same id, other content: as untried as a new rule. A
 			// rule that only scored before could now block everyone.
 			res.Updated = append(res.Updated, m.ID)
+		case unchosen[m.ID]:
+			res.New = append(res.New, m.ID)
 		default:
 			continue
 		}

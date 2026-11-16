@@ -747,6 +747,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   backups, and the status showed the address down. A body that ends on the
   client's side (refused by the body limits, or no longer sent) now leaves
   the address in use.
+- The image's SigmaHQ rules ran in shadow only until the first runtime
+  sync, which the shipped config runs at the start: a rule unchanged in
+  the archive since the build counted as running already, not as new, so
+  it went straight to the mode its status gives. The first sync now counts
+  the image's copies as new, so `new_rules: shadow` keeps them in shadow.
 
 ## [0.8.0] - 2026-11-02
 
