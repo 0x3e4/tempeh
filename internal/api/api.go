@@ -116,6 +116,13 @@ type API struct {
 	// ShareConfig passes a change made in tempeh.yaml on to the workers on
 	// other hosts (cluster.redis), which make it in their own; nil alone.
 	ShareConfig func([]ConfigOp)
+	// Cluster is this worker's link to the others through Redis
+	// (cluster.redis), for the status; nil without.
+	Cluster interface {
+		Up() bool
+		Every() time.Duration
+		Synced() time.Time
+	}
 
 	testing   atomic.Bool  // a rule test is running
 	searching atomic.Int32 // history searches running
@@ -324,6 +331,18 @@ type Status struct {
 	// Upstreams are the addresses requests go to, the main upstream's and
 	// the routes', and whether this worker sends them requests.
 	Upstreams []edge.UpstreamTarget `json:"upstreams,omitempty"`
+	// Cluster is how the workers share their state, with cluster.node.
+	Cluster *ClusterStatus `json:"cluster,omitempty"`
+}
+
+// ClusterStatus is how the workers share their state: through Redis
+// (cluster.redis), with how often and when this worker last did it whole,
+// or through the data directory they share.
+type ClusterStatus struct {
+	Via    string    `json:"via"`             // "redis" or "files"
+	Up     bool      `json:"up"`              // Redis answered the last exchange; true for files
+	Every  string    `json:"every,omitempty"` // cluster.sync
+	Synced time.Time `json:"synced,omitzero"` // the last exchange with Redis that worked
 }
 
 // Storage is where one kind of state lives: file, redis, memory (or a
@@ -371,7 +390,16 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		Threshold: rs.Thresholds,
 	}
 	if nodes := a.Edge.Events.Nodes(); nodes[0].Name != "" {
+		nodes[0].Version, nodes[0].Started = a.Version, a.Started.UTC() // this worker knows its own
 		st.Node, st.Nodes = nodes[0].Name, nodes
+		st.Cluster = &ClusterStatus{Via: "files", Up: true}
+		if c := a.Config(); c != nil && c.Cluster.Sync > 0 {
+			st.Cluster.Every = c.Cluster.Sync.String()
+		}
+		if a.Cluster != nil {
+			st.Cluster.Via, st.Cluster.Up, st.Cluster.Synced = "redis", a.Cluster.Up(), a.Cluster.Synced().UTC()
+			st.Cluster.Every = a.Cluster.Every().String()
+		}
 	}
 	if a.SigmaSync != nil {
 		st.SigmaSync = a.SigmaSync.Status()

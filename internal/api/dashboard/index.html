@@ -523,12 +523,18 @@
     <div class="head">
       <h2 id="h-status">Status</h2>
       <p class="meta"><span id="version"></span> <span id="uptime"></span></p>
+      <p class="sync" id="sync"></p>
     </div>
-    <dl class="facts" id="status"></dl>
+    <div class="workers region" id="workers" hidden></div>
+    <dl class="facts facts--grid" id="status"></dl>
+    <h3 class="storage-head" id="checks-head" hidden>Rules and lists</h3>
+    <div class="region" id="checks"></div>
     <h3 class="storage-head" id="addresses-head" hidden>Upstream addresses</h3>
     <div class="region" id="addresses"></div>
-    <h3 class="storage-head" id="storage-head" hidden>Where the data is kept</h3>
-    <div class="region" id="storage"></div>
+    <details class="storage" id="storage-head" hidden>
+      <summary class="storage-head">Where the data is kept</summary>
+      <div class="region" id="storage"></div>
+    </details>
   </section>
 
   </div>

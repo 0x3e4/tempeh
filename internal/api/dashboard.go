@@ -101,7 +101,8 @@ func (a *API) DashboardHandler() http.Handler {
 			a.signInPage(w, r, strings.Repeat("../", strings.Count(r.URL.Path, "/")-1))
 			return
 		case p.role == RoleNone && a.Auth != nil:
-			authPage(w, http.StatusForbidden, "No access", "You are signed in as "+p.user+", but no role in dashboard.roles names you or one of your groups.")
+			a.authPageAt(w, http.StatusForbidden, strings.Repeat("../", strings.Count(r.URL.Path, "/")-1),
+				"No access", "You are signed in as "+p.user+", but no role in dashboard.roles names you or one of your groups.")
 			return
 		case p.role == RoleNone:
 			http.Error(w, "no role in dashboard.roles names you or one of your groups", http.StatusForbidden)

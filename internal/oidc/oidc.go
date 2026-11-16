@@ -85,6 +85,17 @@ func New(cfg Config, client *http.Client) *Provider {
 	return &Provider{cfg: cfg, client: client, now: time.Now}
 }
 
+// Host is the provider's host name as the issuer names it (id.example.com),
+// for the sign-in page to say where it sends people; "" for an issuer that
+// is no URL.
+func (p *Provider) Host() string {
+	u, err := url.Parse(p.cfg.Issuer)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
 // Start is what a sign-in needs to remember until the provider sends the
 // person back: the state that ties the answer to this browser, the nonce
 // the ID token must carry and the PKCE verifier.

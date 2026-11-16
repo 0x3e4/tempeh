@@ -523,6 +523,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The dashboard's sign-in (`dashboard.auth: oidc`) is one panel in the
+  middle of the screen, with a filled button that names the provider's
+  host (*Sign in with id.example.com*); a sign-in that went wrong says so
+  on the same panel, with a red rule on top and the button again. The page
+  *No access* now finds its styles when the dashboard sits under a path.
+- *Settings* → *Status* says less and shows more: the workers each with a
+  dot and their state, the version they run (yellow when it differs from
+  the one you look at), when they started and their last heartbeat, with
+  how they sync beside the heading (*Redis connected*, the interval, when
+  this worker last synced; red when Redis does not answer). The rules and
+  lists tempeh loads (Sigma sync, address lists, the ASN database, log
+  outputs, older decisions) are a table with a state dot each, the
+  upstream addresses have dots for their state and health check, the
+  hosts served are a count that opens *hosts*, and where the data is kept
+  is folded away. Each worker's heartbeat in Redis carries its version and
+  start, and `/v1/status` lists them (`nodes`) with `cluster`; a worker on
+  an older version shows as *unknown* until it is updated.
 - The dashboard's *Settings* is in five parts, listed in a rail beside the
   one shown (a strip of tabs on a phone): *hosts* (served and refused),
   *upstreams*, *access* (shared links and API tokens), *pages* and

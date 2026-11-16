@@ -369,8 +369,13 @@ type Node struct {
 	Self bool   `json:"self,omitempty"`
 	// Up is whether the worker is running; nil if that cannot be told.
 	Up *bool `json:"up,omitempty"`
-	// LastEvent is when its log was last written.
+	// LastEvent is when its log was last written; with cluster.redis, its
+	// last heartbeat.
 	LastEvent time.Time `json:"last_event,omitzero"`
+	// Version and Started are what its heartbeat says (cluster.redis): the
+	// tempeh it runs, empty for one older than the field, and since when.
+	Version string    `json:"version,omitempty"`
+	Started time.Time `json:"started,omitzero"`
 }
 
 // Nodes lists this worker and the others whose log was written within the

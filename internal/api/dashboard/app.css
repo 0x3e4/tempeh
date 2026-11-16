@@ -4,6 +4,8 @@
  * decisions (redesign: full, 2026-11-16): the query bar as Kibana sets it, in Graylog's syntax, its note, its syntax table and the filters from clicks as pills under it; signature: its matches marked in the rows · states: loading, empty, query error, no match with Graylog, full, stale
  * audit (new, 2026-11-16): an admins' page, a hairline table of who, how it ended and what, filtered by window, kind (with counts), who, what and text; signature: each row opens in place to its whole record as JSON; colour: the tan is the refused outcome's alone, a person is a solid ink border, failure the error hue, always with the status word; states: loading, empty window, no match, error, shared stream failed, stale, full, a page further back
  * settings (redesign: full, 2026-11-16): five parts in a rail beside the one shown (hosts, upstreams, access, pages, status), ?sec= in the URL, a strip of tabs on a phone; each part fetches only what it lists; signature: the pages editor's page tabs lead both columns, the texts of that page on the left, its preview held beside them · states: loading, empty, error, full, stale; access goes when neither links nor tokens are allowed
+ * sign-in (redesign: full, 2026-11-16): one panel in the middle, the brand over the heading, one line, one filled button that names the provider (Sign in with id.example.com) and a line that says what happens; an error page wears a red rule on top · states: landing (on its way to the provider), unavailable, refused, expired, mismatch, failed, no access, signed out
+ * status (redesign: full, 2026-11-16): signature: the workers table, each with a dot and its state word, the version it runs (marked when it differs from this page's), started and its last heartbeat, with how they sync beside the heading; then five figures, rules and lists with their state, the upstream addresses with dots, where the data is kept folded away; colour: green ok, yellow look, red down, a hollow dot unknown, the word always beside it
  * axes: dark/mono/tan · posture: restrained · contrast: pass · data: live from the admin API · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H4 E4 S5 R4 V3 · weakest: V, the query bar is Kibana's on purpose, so what Graylog users know works here; the marks in the rows make it this ledger's, not a generic search box */
 /* Hallmark · waive 39b · button.link is inline text inside table rows, its ::before expands the hit area to 46px · a 32px control per ledger cell would double every decision row */
@@ -11,6 +13,10 @@
 /* Hallmark · finish-review: subagent · 8 findings · 7 resolved 1 dropped (the logo, which the owner makes) · gap: none */
 /* Hallmark · finish-review (decisions, 2026-11-16): subagent · fix · 7 findings · 7 resolved · gap: the loading, stale and Graylog states were not captured, the demo has no Graylog */
 /* Hallmark · finish-review (audit, 2026-11-16): subagent · fix · 8 findings · 8 resolved · gap: none; every state captured, loading to a page further back and the shared stream down */
+/* Hallmark · reworded "Sign in to see what tempeh decided." to "See what tempeh decided." · 69 names the echo of the heading and the button */
+/* Hallmark · finish-review (sign-in, status, 2026-11-16): subagent · fix · 8 findings · 7 resolved 1 partial (the upstream rows on a phone break at / . : and keep their words, but are not stacked, to stay a table) · gap: none */
+/* Hallmark · dismissed F23 · the sign-in's error and signed-out pages are noindex answers to one browser, never linked or previewed; the landing page, which chat apps preview, has its description */
+/* Hallmark · answered F4 (sign-in) · the sign-in's filled button and the guard's attack state are different things: the way in, and a state shown on an icon */
 /* Hallmark · dropped #pages-host, select · the host select left #pages-form: it moved to the pages editor's bar above both columns, as the page tabs did; its id, label and change handler are kept */
 /* Hallmark · dismissed kept (settings) · the figures the record misses are live clocks and counts, and the words each URL holds fell because settings now shows one part at a time; every section, heading and link is kept */
 /* Hallmark · finish-review (settings, 2026-11-16): subagent · fix · 8 findings · 7 resolved 1 partial (phone tables fit and wrap, rows not stacked, to keep them tables) · gap: the preview was blank in the 375 shot only because it loads 250ms late; live it renders */
@@ -688,7 +694,9 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
   }
   /* tables keep to the screen: less room between cells, long addresses break */
   th, td { padding-inline: var(--space-xs); }
-  td.addr-state { min-width: 0; }
+  td.addr-state { min-width: 8ch; }
+  .clip.url-breaks { max-width: none; white-space: normal; overflow-wrap: normal; } /* at its <wbr>s: after / . and :, never cut */
+  .ver--differs .meta { display: block; } /* under the version: the word stays, the table fits */
   .clip.wrap-url { white-space: normal; overflow-wrap: anywhere; }
   .clip--client { max-width: 13ch; }
   .ledger td[class^="act-"] .meta { display: none; } /* the trace says what shadow rules wanted */
@@ -718,12 +726,54 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 }
 
 /* The sign-in pages (dashboard.auth: oidc): a heading, a line, a button. */
-.auth-page { max-width: 40rem; padding-block: var(--space-2xl); display: grid; gap: var(--space-md); }
+.auth-body { min-height: 100dvh; }
+.auth { display: grid; place-items: center; min-height: 100dvh; padding: var(--space-xl) var(--space-md); }
+.auth__panel {
+  display: grid; gap: var(--space-md); width: min(100%, 27rem); padding: var(--space-xl) var(--space-lg);
+  border: var(--rule-hair) solid var(--color-rule-2); border-top: 2px solid var(--color-accent); background: var(--color-paper-2); color: var(--color-ink);
+}
+.auth--error .auth__panel { border-top-color: var(--color-error); }
+.auth__brand { display: flex; align-items: center; gap: var(--space-sm); margin: 0 0 var(--space-xs); color: var(--color-ink);
+  font-size: var(--text-lg); font-weight: 700; font-stretch: var(--stretch-display); letter-spacing: var(--tracking-display); }
+.auth__title { max-width: none; font-size: var(--text-2xl); }
+.auth__text { margin: 0; color: var(--color-ink-2); }
+.auth__go { justify-content: center; max-width: 100%; min-width: 0; height: 44px; margin-top: var(--space-xs); font-size: var(--text-sm); }
+.auth__go-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* a long provider host ends in an ellipsis; the note and the title have it whole */
+.auth__state { margin: 0; font-size: var(--text-xs); }
+.auth__note { overflow-wrap: anywhere; }
+.auth__note { margin: 0; color: var(--color-muted); font-size: var(--text-xs); }
+/* the one filled button: the way in */
+.btn--primary { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-accent-ink); font-weight: 600; }
+@media (hover: hover) { .btn--primary:hover { border-color: var(--color-ink); background: var(--color-ink); color: var(--color-paper); } }
+@media (max-width: 40rem) { .auth { place-items: start center; padding-top: var(--space-2xl); } .auth__panel { padding: var(--space-lg) var(--space-md); } }
 
 /* APIs: one after another, each its document, then what it learned */
 .api + .api { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
 .api h3 { margin-bottom: var(--space-2xs); font-size: var(--text-sm); }
 .api > p { margin: 0 0 var(--space-2xs); }
+
+/* state: a dot that repeats its word in colour */
+/* the dot keeps to its word: a long state wraps beside it, never under it */
+.mark { display: inline-flex; align-items: center; gap: var(--space-xs); white-space: normal; overflow-wrap: normal; vertical-align: top; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-muted); }
+.mark--ok .dot { background: var(--color-ok); }
+.mark--warn .dot { background: var(--color-warn); }
+.mark--bad .dot { background: var(--color-error); }
+.mark--bad { color: var(--color-error); }
+.mark--off .dot { background: transparent; box-shadow: inset 0 0 0 1px var(--color-muted); }
+.ver--differs { color: var(--color-warn); }
+/* status: the workers and how they share their state, then the figures */
+.sync { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-md); margin: 0; }
+.sync:empty { display: none; }
+.workers { margin-bottom: var(--space-xl); }
+.facts div { align-content: start; } /* a fact with a second line leaves the others' values where they are */
+/* the status's figures in columns both rows share; the rules, with their split, take two */
+.facts--grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--space-md) var(--space-xl); }
+@media (min-width: 60.01rem) { .facts--grid > :first-child { grid-column: span 2; } }
+.fact__sub { display: block; color: var(--color-muted); font-size: var(--text-xs); }
+.checks__detail { overflow-wrap: anywhere; }
+details.storage > summary { cursor: pointer; }
+details.storage > summary::marker { color: var(--color-muted); }
 
 /* status: where the data is kept, under the facts */
 .storage-head { max-width: none; margin: var(--space-xl) 0 var(--space-xs); padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-md); }
@@ -731,3 +781,4 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 td.paths { min-width: 24ch; overflow-wrap: anywhere; }
 .refused-help { margin-top: var(--space-sm); }
 .storage-head[hidden] { display: none; }
+summary.storage-head { display: list-item; margin-bottom: var(--space-sm); }

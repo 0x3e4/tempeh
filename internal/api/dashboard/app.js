@@ -3025,35 +3025,124 @@
         state.banPage < pages - 1 ? go(state.banPage + 1) : null) : null);
   }
 
+  // A state as a dot and its word: ok, warn, bad or off. The dot repeats
+  // the word in colour; the word is always there.
+  const mark = (kind, ...word) => el("span", { class: "mark mark--" + kind }, el("span", { class: "dot", "aria-hidden": "true" }), el("span", {}, word));
+  const versionName = (v) => /^\d/.test(v || "") ? "v" + v : clean(v || "");
+
   function renderStatus(s) {
-    $("version").textContent = /^\d/.test(s.version || "") ? "v" + s.version : clean(s.version || "");
-    $("uptime").textContent = "up " + s.uptime + (s.node ? " on worker " + clean(s.node) : "");
+    const nodes = s.nodes || [];
+    // With workers, each says its version and uptime in the workers table.
+    $("version").textContent = nodes.length ? "" : versionName(s.version);
+    $("uptime").textContent = nodes.length ? "" : "up " + s.uptime;
     state.servedHosts = s.hosts || [];
     state.history = s.history || "";
     state.historyOff = s.history_off || "";
     state.challenges = s.thresholds.challenge > 0 || (s.counters && s.counters.challenged > 0);
     const rules = Object.entries(s.rules || {}).sort();
     const total = rules.reduce((a, [, n]) => a + n, 0);
-    const item = (k, v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
+    const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
+    const hosts = s.hosts || [];
     full($("status"),
-      item("rules loaded", fmt(total) + (rules.length ? " (" + rules.map(([k, n]) => k + " " + n).join(", ") + ")" : "")),
+      item("rules loaded", fmt(total), rules.length ? el("span", { class: "fact__sub" }, rules.map(([k, n]) => k + " " + n).join(", ")) : null),
       item("thresholds", (s.thresholds.challenge ? "challenge at " + s.thresholds.challenge + ", " : "") +
         "tarpit at " + s.thresholds.tarpit + ", block at " + s.thresholds.block),
-      s.nodes ? item("workers", s.nodes.map(worker).join(", ")) : null,
       item(s.node ? "tracked clients on " + clean(s.node) : "tracked clients", fmt(s.tracked_clients)),
       item("active bans", fmt(s.bans)),
-      s.events_dropped ? item("events dropped", fmt(s.events_dropped)) : null,
-      s.networks ? item("networks", clean(s.networks)) : null,
-      item("client addresses", s.privacy ? clean(s.privacy) : "kept as they are (privacy.addresses: keep)"),
-      item("hosts served", s.hosts && s.hosts.length ? clean(s.hosts.join(", ")) : "any name (hosts is empty)"),
-      ...(s.feeds || []).map((f) => item("list " + clean(f.name), fmt(f.entries) + " entries" + (f.updated ? ", " + relative(f.updated) : "") + (f.error ? ", " + clean(f.error) : ""))),
-      s.bot_lists ? item("bot address lists", fmt(s.bot_lists.loaded) + " of " + fmt(s.bot_lists.sources) + " loaded" +
-        (s.bot_lists.updated ? ", " + relative(s.bot_lists.updated) : "") +
-        ((s.bot_lists.failed || []).length ? "; failed: " + clean(s.bot_lists.failed.join("; ")) : "")) : null,
-      s.sigma_sync ? item("sigma rules", fmt(s.sigma_sync.rules) + (s.sigma_sync.checked ? ", checked " + relative(s.sigma_sync.checked) : "") + (s.sigma_sync.error ? ", " + clean(s.sigma_sync.error) : "")) : null);
+      s.events_dropped ? item("events dropped", mark("warn", fmt(s.events_dropped))) : null,
+      item("client addresses", s.privacy ? clean(s.privacy) : "kept as they are", s.privacy ? null : el("span", { class: "fact__sub" }, "privacy.addresses: keep")),
+      item("hosts served", hosts.length
+        ? el("button", { type: "button", class: "link", title: "The names, under hosts", onclick: () => setSec("hosts") }, fmt(hosts.length) + (hosts.length === 1 ? " name" : " names"))
+        : "any name (hosts is empty)"));
     $("do-sync").hidden = !s.sigma_sync;
+    renderWorkers(nodes, s.cluster, s.version);
+    renderChecks(s);
     renderAddresses(s.upstreams || [], s.node);
     renderStorage(s.storage || []);
+  }
+
+  // A Go duration ("2s", "1m30s", "500ms") in milliseconds.
+  function goDuration(s) {
+    const unit = { h: 3600000, m: 60000, s: 1000, ms: 1, us: 0.001, "µs": 0.001, ns: 0.000001 };
+    let ms = 0;
+    for (const [, n, u] of String(s).matchAll(/([\d.]+)(ms|us|µs|ns|h|m|s)/g)) ms += parseFloat(n) * unit[u];
+    return ms;
+  }
+
+  // The workers: whether each runs, the version it runs, since when, and
+  // when the others last heard of it; above them how they share their state.
+  function renderWorkers(nodes, cl, mine) {
+    $("workers").hidden = !nodes.length;
+    if (!nodes.length) {
+      $("sync").replaceChildren();
+      return;
+    }
+    const redis = cl && cl.via === "redis";
+    // Connected, but the last round that went through is several rounds old.
+    const behind = redis && cl.up && cl.synced && cl.every && Date.now() - Date.parse(cl.synced) > 3 * goDuration(cl.every) + 5000;
+    $("sync").replaceChildren(...(!cl ? [] : redis
+      ? [!cl.up ? mark("bad", "Redis unreachable") : behind ? mark("warn", "sync behind") : mark("ok", "Redis connected"),
+        el("span", { class: "meta" }, [cl.every ? "sync every " + cl.every : "", cl.synced ? "synced " + relative(cl.synced) : "not synced yet"].filter(Boolean).join(", ") +
+          (cl.up ? "" : "; this worker goes on with its own state"))]
+      : [mark("ok", "shared through the data directory"), cl.every ? el("span", { class: "meta" }, "sync every " + cl.every) : null]));
+    full($("workers"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "worker"), el("th", { scope: "col" }, "state"), el("th", { scope: "col" }, "version"),
+        el("th", { scope: "col", class: "opt" }, "started"), el("th", { scope: "col" }, el("span", { class: "wide-only" }, "last "), redis ? "heartbeat" : "decision"))),
+      el("tbody", {}, nodes.map((n) => {
+        const differs = n.version && mine && n.version !== mine;
+        return el("tr", { key: n.name || "-" },
+          el("td", { class: "nowrap" }, n.self ? el("strong", {}, clean(n.name || "unnamed")) : clean(n.name || "unnamed"),
+            n.self ? el("span", { class: "meta wide-only" }, " this page") : null),
+          el("td", { class: "nowrap" }, n.up === true ? mark("ok", "running") : n.up === false ? mark("bad", "stopped") : mark("off", "unknown")),
+          el("td", { class: "nowrap" + (differs ? " ver--differs" : ""), title: differs ? "This page's worker runs " + versionName(mine) : null },
+            n.version ? [versionName(n.version), differs ? el("span", { class: "meta" }, " differs") : null] : el("span", { class: "meta" }, "unknown")),
+          el("td", { class: "opt nowrap meta" }, n.started ? el("time", { datetime: n.started, title: stamp(n.started) }, relative(n.started)) : ""),
+          // A clock a little ahead of this one's would say "in 0s".
+          el("td", { class: "nowrap meta" }, n.self ? "now" : n.last_event ? el("time", { datetime: n.last_event, title: stamp(n.last_event) },
+            Date.parse(n.last_event) > Date.now() ? "now" : relative(n.last_event)) : "never"));
+      })))));
+  }
+
+  // Rules and lists tempeh fetches or ships to: whether each is fine, what
+  // it holds, and how fresh.
+  function renderChecks(s) {
+    const rows = [];
+    const row = (what, state, detail, when) => rows.push({ what, state, detail, when });
+    const age = (t, word) => t ? el("time", { datetime: t, title: stamp(t) }, (word ? word + " " : "") + relative(t)) : "";
+    if (s.sigma_sync) {
+      const g = s.sigma_sync;
+      row("Sigma rules (SigmaHQ)", g.error ? mark("bad", "failed") : mark("ok", "current"), fmt(g.rules) + " rules" + (g.error ? ": " + clean(g.error) : ""), age(g.checked, "checked"));
+    }
+    for (const f of s.feeds || []) {
+      row("list " + clean(f.name), f.error ? mark(f.entries ? "warn" : "bad", f.entries ? "stale" : "failed") : mark("ok", "loaded"),
+        fmt(f.entries) + " entries" + (f.error ? ": " + clean(f.error) : ""), age(f.updated));
+    }
+    if (s.bot_lists) {
+      const b = s.bot_lists, failed = b.failed || [];
+      row("bot address lists", failed.length ? mark(b.loaded ? "warn" : "bad", b.loaded ? "partly" : "failed") : mark("ok", "loaded"),
+        fmt(b.loaded) + " of " + fmt(b.sources) + " lists" + (failed.length ? ": " + clean(failed.join("; ")) : ""), age(b.updated));
+    }
+    if (s.networks) row("networks (ASN)", mark("ok", "loaded"), clean(s.networks), "");
+    for (const o of s.log_outputs || []) {
+      const st = o.state === "up" ? mark("ok", "up") : o.state === "down" ? mark("bad", "down") : mark("off", "waiting");
+      row("log output " + clean(o.name), st, clean(o.type) + (o.spooled ? ", " + fmt(o.spooled) + " waiting in the spool" : "") +
+        (o.state === "down" && o.last_error ? ": " + clean(o.last_error) : ""), "");
+    }
+    if (s.history || s.history_off) {
+      row("older decisions", s.history ? mark("ok", "on") : mark("warn", "off"), s.history ? "read back from " + clean(s.history) : clean(s.history_off), "");
+    }
+    $("checks-head").hidden = !rows.length;
+    if (!rows.length) {
+      $("checks").replaceChildren();
+      return;
+    }
+    full($("checks"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "what"), el("th", { scope: "col" }, "state"),
+        el("th", { scope: "col", class: "opt" }, "holds"), el("th", { scope: "col" }, "when"))),
+      el("tbody", {}, rows.map((r) => el("tr", { key: r.what },
+        el("td", { class: "nowrap wrap-narrow" }, r.what), el("td", { class: "nowrap" }, r.state),
+        el("td", { class: "opt meta checks__detail" }, r.detail), el("td", { class: "nowrap meta" }, r.when)))))));
   }
 
   // Where requests go: each address of the main upstream and of the routes,
@@ -3071,17 +3160,23 @@
       : u.host ? [hostCell(u.host), u.route ? " (" + clean(u.route) + ")" : ""] : el("span", { class: "meta" }, "every other host");
     full($("addresses"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
       el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "for"), el("th", { scope: "col" }, "address"), el("th", { scope: "col", class: "opt" }, "weight"),
+        el("th", { scope: "col", class: "opt" }, "for"), el("th", { scope: "col" }, "address"), el("th", { scope: "col", class: "opt" }, "weight"),
         el("th", { scope: "col", class: "opt" }, "health check"), el("th", { scope: "col" }, "state"),
         allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
       el("tbody", {}, list.map((u) => el("tr", { key: group(u) + " " + u.url },
-        el("td", { class: "nowrap wrap-narrow" }, forCell(u)),
-        el("td", { class: "fill-wide" }, el("span", { class: "clip mono wrap-url", title: clean(u.url) }, clean(u.url))),
+        el("td", { class: "opt nowrap" }, forCell(u)),
+        // On a phone the "for" column goes, and says itself under the address.
+        el("td", { class: "fill-wide" }, el("span", { class: "clip mono url-breaks", title: clean(u.url) }, urlParts(u.url)),
+          el("span", { class: "narrow-only meta" }, forCell(u))),
         el("td", { class: "opt meta nowrap" }, u.backup ? "backup" : pool(u) ? String(u.weight) : ""),
-        el("td", { class: "opt nowrap" + (u.checked && !u.healthy ? " flag-note" : " meta") }, !u.checked ? "none" : u.healthy ? "passes" : "fails"),
-        el("td", { class: "addr-state" + (u.up && !u.held ? "" : " flag-note") }, addressState(u)),
+        el("td", { class: "opt nowrap" }, !u.checked ? el("span", { class: "meta" }, "none") : u.healthy ? mark("ok", "passes") : mark("bad", "fails")),
+        el("td", { class: "addr-state" }, mark(u.held ? "warn" : u.up ? "ok" : "bad", addressState(u))),
         allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, addressActions(u)) : null))))));
   }
+
+  // An address that may break after its / . and :, never inside a name.
+  const urlParts = (s) => clean(s).replace(/(:\/\/|[/.]|:(?!\/))/g, "$1\u0000").split("\u0000").filter(Boolean)
+    .flatMap((p, i, all) => (i < all.length - 1 ? [p, el("wbr")] : [p]));
 
   // What an address does now: in use (warming up, with requests in flight),
   // drained or draining, in maintenance, or left out and why.
@@ -3141,7 +3236,7 @@
   const WHERE = { file: "files", redis: "Redis", memory: "memory only", "memory+redis": "memory, shared through Redis",
     "file+redis": "files and Redis", "none+redis": "Redis", none: "nowhere" };
   function renderStorage(list) {
-    $("storage-head").hidden = !list.length;
+    $("storage-head").hidden = !list.length; // the fold around it
     if (!list.length) {
       $("storage").replaceChildren();
       return;
@@ -3174,14 +3269,6 @@
   }
 
   // One worker for the status list: its name and whether it runs.
-  function worker(n) {
-    const name = n.name ? clean(n.name) : "unnamed";
-    if (n.self) return name + " (this page)";
-    if (n.up === true) return name + " (running)";
-    if (n.up === false) return name + " (stopped, last decision " + relative(n.last_event) + ")";
-    return name;
-  }
-
   // ---- rule tester -----------------------------------------------------------
 
   // Evaluates a rule that is not loaded, or a pasted request, through the

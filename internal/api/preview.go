@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"html"
+	"html/template"
 	"io"
 	"net/http"
 	"strings"
@@ -74,27 +75,11 @@ func iconLinks(prefix string) string {
 // it is what a chat app shows for a link to the dashboard, which a
 // redirect would turn into the provider's sign-in page.
 func (a *API) signInPage(w http.ResponseWriter, r *http.Request, prefix string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<meta http-equiv="refresh" content="0; url=%[1]sauth/login">
-<title>Sign in - Tempeh</title>
+	head := fmt.Sprintf(`<meta http-equiv="refresh" content="0; url=%[1]sauth/login">
 <meta name="description" content="%[2]s">
 %[3]s
-%[4]s
-<link rel="stylesheet" href="%[1]sapp.css">
-</head>
-<body>
-<main class="container auth-page">
-<h1>Tempeh dashboard</h1>
-<p>Sign in to see what tempeh decided.</p>
-<p><a class="btn" href="%[1]sauth/login">Sign in</a></p>
-</main>
-</body>
-</html>
-`, prefix, html.EscapeString(previewDescription), previewTags(a.dashboardBase(r)), iconLinks(prefix))
+%[4]s`, prefix, html.EscapeString(previewDescription), previewTags(a.dashboardBase(r)), iconLinks(prefix))
+	writeSignIn(w, http.StatusOK, signInView{Prefix: prefix, Title: "Sign in",
+		Text: "See what tempeh decided.", Provider: a.providerHost(),
+		Head: template.HTML(head)}) // #nosec G203 -- made here: prefix is "../" repeated, the rest escaped or ours
 }

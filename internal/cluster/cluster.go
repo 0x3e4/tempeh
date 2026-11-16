@@ -34,6 +34,8 @@ type Options struct {
 	Sync   time.Duration
 	// Events is how many decisions the stream keeps (about).
 	Events int
+	// Version is the tempeh this worker runs, which its heartbeat names.
+	Version string
 }
 
 // Cluster is this worker's connection to the others.
@@ -44,7 +46,9 @@ type Cluster struct {
 	instance string // node and a random suffix: one per process
 	every    time.Duration
 	started  time.Time
+	version  string
 	log      *slog.Logger
+	synced   atomic.Int64 // unix nanoseconds of the last round Redis took whole
 
 	mu      sync.Mutex
 	tables  []*table
@@ -74,7 +78,7 @@ func New(opt Options, log *slog.Logger) (*Cluster, error) {
 		prefix = "tempeh"
 	}
 	c := &Cluster{rdb: rdb, prefix: prefix + ":", node: opt.Node, instance: opt.Node + "/" + hex.EncodeToString(b),
-		every: opt.Sync, started: time.Now(), log: log, secrets: map[string]*secret{}}
+		every: opt.Sync, started: time.Now(), version: opt.Version, log: log, secrets: map[string]*secret{}}
 	c.events = newStream(c, c.key("events"), opt.Events)
 	c.audit = newStream(c, c.key("audit"), 50_000)
 	c.config = newStream(c, c.key("config"), 1000)
@@ -101,6 +105,19 @@ func (c *Cluster) Addr() string { return c.rdb.Addr() }
 
 // Up reports whether the last exchange with Redis worked.
 func (c *Cluster) Up() bool { return c.up.Load() }
+
+// Every is how often the workers exchange counters and heartbeats
+// (cluster.sync).
+func (c *Cluster) Every() time.Duration { return c.every }
+
+// Synced is when this worker last exchanged its heartbeat and counters
+// with Redis whole; zero before the first time.
+func (c *Cluster) Synced() time.Time {
+	if n := c.synced.Load(); n != 0 {
+		return time.Unix(0, n)
+	}
+	return time.Time{}
+}
 
 // Events is the stream of decisions.
 func (c *Cluster) Events() *Stream { return c.events }
@@ -169,6 +186,9 @@ func (c *Cluster) round(parent context.Context) {
 	if err == nil {
 		err = c.exchange(ctx, time.Now())
 	}
+	if err == nil {
+		c.synced.Store(time.Now().UnixNano())
+	}
 	if parent.Err() == nil {
 		c.check(err)
 	}
@@ -180,10 +200,12 @@ type Worker struct {
 	Instance string    `json:"instance"`
 	Started  time.Time `json:"started"`
 	Beat     time.Time `json:"beat"`
+	// Version is the tempeh it runs; empty from one older than the field.
+	Version string `json:"version,omitempty"`
 }
 
 func (c *Cluster) beat(ctx context.Context) error {
-	w, _ := json.Marshal(Worker{Node: c.node, Instance: c.instance, Started: c.started, Beat: time.Now()})
+	w, _ := json.Marshal(Worker{Node: c.node, Instance: c.instance, Started: c.started, Beat: time.Now(), Version: c.version})
 	cmds := [][]any{{"HSET", c.key("workers"), c.node, w}}
 	// A Redis that restarted without its data gets the secrets back
 	// before a new worker makes up others; a worker that made up its own
@@ -248,7 +270,7 @@ func (c *Cluster) Watch(name string, fn func(string)) {
 func (c *Cluster) leave() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	w, _ := json.Marshal(Worker{Node: c.node, Instance: c.instance, Started: c.started})
+	w, _ := json.Marshal(Worker{Node: c.node, Instance: c.instance, Started: c.started, Version: c.version})
 	_, _ = c.rdb.Do(ctx, "HSET", c.key("workers"), c.node, w)
 }
 

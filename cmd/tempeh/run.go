@@ -110,7 +110,7 @@ func cmdRun(args []string) error {
 	var cl *cluster.Cluster
 	if r := cfg.Cluster.Redis; r.URL != "" {
 		cl, err = cluster.New(cluster.Options{Redis: redis.Options{URL: r.URL, CAFile: r.CAFile}, Prefix: r.Prefix,
-			Node: cfg.Cluster.Node, Sync: cfg.Cluster.Sync, Events: r.Events}, log)
+			Node: cfg.Cluster.Node, Sync: cfg.Cluster.Sync, Events: r.Events, Version: version}, log)
 		if err != nil {
 			return fmt.Errorf("cluster.redis: %w", err)
 		}
@@ -495,6 +495,7 @@ func cmdRun(args []string) error {
 	}
 	if cl != nil {
 		admin.PolicyStore = cl.Set("policy:custom")
+		admin.Cluster = cl
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

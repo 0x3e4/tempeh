@@ -39,7 +39,7 @@ func connect(t *testing.T, prefix, node string) *cluster.Cluster {
 	t.Helper()
 	url := os.Getenv("TEMPEH_TEST_REDIS")
 	c, err := cluster.New(cluster.Options{Redis: redis.Options{URL: url}, Prefix: prefix,
-		Node: node, Sync: 200 * time.Millisecond, Events: 1000}, nil)
+		Node: node, Sync: 200 * time.Millisecond, Events: 1000, Version: "1.2.3-" + node}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +262,17 @@ func TestEvents(t *testing.T) {
 	nodes := logs[1].Nodes()
 	if len(nodes) != 2 || nodes[1].Name != "a" || nodes[1].Up == nil || !*nodes[1].Up {
 		t.Errorf("nodes on b: %+v", nodes)
+	}
+	// Its heartbeat names the version a runs and since when; a says when it
+	// last synced.
+	if len(nodes) == 2 && (nodes[1].Version != "1.2.3-a" || nodes[1].Started.IsZero()) {
+		t.Errorf("a's heartbeat on b: version %q, started %v", nodes[1].Version, nodes[1].Started)
+	}
+	if s := ws[0].Synced(); s.IsZero() || time.Since(s) > 5*time.Second || ws[0].Every() != 200*time.Millisecond {
+		t.Errorf("a synced %v, every %v", s, ws[0].Every())
+	}
+	if !ws[1].Synced().IsZero() {
+		t.Errorf("b never ran, yet synced %v", ws[1].Synced())
 	}
 
 	// a is replaced on an empty disk: the new process finds the old one's

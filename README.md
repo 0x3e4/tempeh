@@ -1598,7 +1598,7 @@ load balancer no longer has to keep a client on one worker:
 | **Decisions** | a stream of the last `cluster.redis.events` decisions (100 000). The dashboard, `ctl events`, `ctl why`, `sigma test -since` and the stats on every worker show every worker's decisions. Each worker still writes its own `events.<node>.jsonl` for your SIEM and for `simulate`. |
 | **Audit records** | a stream of the last 50 000, which the [audit log](#audit-log) reads, so it shows what was changed on every worker. Each worker still writes its own `audit.<node>.jsonl`. |
 | **Changes written into tempeh.yaml** | a stream of the last 1000 ([Written into tempeh.yaml](#written-into-tempehyaml)): each worker makes the others' changes in its own file. |
-| **Workers** | each announces itself every `cluster.sync`; `ctl status` lists who is running |
+| **Workers** | each announces itself every `cluster.sync` with the version it runs and since when; `ctl status` lists who is running, and the dashboard's *Settings* → *Status* each worker's state, version (marked when it differs from the one you look at), start and last heartbeat |
 
 ```yaml
 cluster:
@@ -1627,8 +1627,10 @@ or a `Retry-After` running. Bans, modes and the blocklist carry a version,
 so the others only read them when it changes.
 
 **When Redis is down,** every worker goes on with what it has. Requests
-are not slowed down, `tempeh_cluster_redis_up` drops to 0, and the log
-says so once. Bans and rule changes need Redis. A worker that started
+are not slowed down, `tempeh_cluster_redis_up` drops to 0, the log says so
+once, and *Settings* → *Status* shows *Redis unreachable* in red beside
+when this worker last synced, where it shows *Redis connected* and the
+`cluster.sync` interval while all is well. Bans and rule changes need Redis. A worker that started
 before Redis answered serves from its files but refuses changes to bans,
 rule modes, tokens, shares, bypasses, hosts, routes and bot rules (503,
 *not shared yet*) until Redis does: made to its file alone, a removal
@@ -4205,8 +4207,12 @@ from its traffic; see [APIs (OpenAPI)](#apis-openapi)) and
 *settings*, in five parts listed beside the one shown: *hosts* (the names
 served, and those refused with 421), *upstreams* (the routes), *access*
 (shared links and API tokens, for those who may see them), *pages* (the
-pages editor) and *status* (the version, the upstream addresses and whether
-each is in use, and where the data is kept: files, Redis or memory). The part
+pages editor) and *status* (the workers with the version each runs and how
+they sync, the rules and lists tempeh loads, the upstream addresses and
+whether each is in use, and, folded away, where the data is kept: files,
+Redis or memory). Status shows state as a dot beside its word: green for
+fine, yellow for a look (a list that kept its last copy, a worker on
+another version), red for down. The part
 is in the address (`?page=settings&sec=pages`), so a link or a bookmark opens
 it, and each part fetches only what it lists. The shield at
 the top shows whether tempeh enforces (gold rim), has stopped (red) or
@@ -4655,7 +4661,12 @@ Some providers want a `groups` scope for it: add it to `oidc.scopes`
   other application; the next sign-in may not ask for a password.
 - **Without a sign-in,** the page is a short sign-in page that sends the
   browser on to the provider at once. A chat app that fetches a link to the
-  dashboard reads its preview there, not the provider's sign-in page.
+  dashboard reads its preview there, not the provider's sign-in page. Its
+  button names the provider's host (*Sign in with id.example.com*, from
+  `oidc.issuer`), so people see where they are sent. When a sign-in goes
+  wrong (the provider cannot be reached, refuses, or answers what does not
+  belong to this sign-in), the same page says what happened, with a red
+  rule on top, and offers the button again.
 - **The audit log** has every sign-in, refused ones with why, and every
   change with who and which role.
 - `dashboard.auth` and `dashboard.oidc` need a restart; `roles` and
@@ -5001,7 +5012,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 |---|---|---|
 | `GET /healthz` | none | health |
 | `GET /metrics` | none, or viewer with `admin.metrics_auth` | Prometheus |
-| `GET /v1/status` | viewer | counters, loaded rules, the upstream addresses (`upstreams`: each with its backend or route, weight, health check, whether it is in use, its requests in flight, its share during a slow start, and why and until when one is left out), and where the data is kept (`storage`: files, Redis or memory, with the paths and keys) |
+| `GET /v1/status` | viewer | counters, loaded rules, the workers with `cluster.node` (`nodes`: each with whether it runs, its `version`, `started` and last heartbeat or decision) and how they share their state (`cluster`: `via` `redis` or `files`, whether Redis answers, the `cluster.sync` interval, and when this worker last synced), the upstream addresses (`upstreams`: each with its backend or route, weight, health check, whether it is in use, its requests in flight, its share during a slow start, and why and until when one is left out), and where the data is kept (`storage`: files, Redis or memory, with the paths and keys) |
 | `GET /v1/stats?window=&step=&top=&host=` | viewer | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
 | `GET /v1/rules?source=` | viewer | rules with hit counters |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted): `rule_modes` in tempeh.yaml where it is [written](#written-into-tempehyaml), else the data directory; `""` goes back to the rule's own |

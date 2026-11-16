@@ -210,6 +210,44 @@ func TestStatusVersion(t *testing.T) {
 	}
 }
 
+// fakeCluster stands in for the link to Redis.
+type fakeCluster struct {
+	up     bool
+	synced time.Time
+}
+
+func (f fakeCluster) Up() bool             { return f.up }
+func (f fakeCluster) Every() time.Duration { return 2 * time.Second }
+func (f fakeCluster) Synced() time.Time    { return f.synced }
+
+// The status names how the workers share their state and what this one
+// runs; a worker on its own says nothing of a cluster.
+func TestStatusCluster(t *testing.T) {
+	var st Status
+	alone := setup(t)
+	if alone.call("GET", "/v1/status", "reader", nil, &st); st.Cluster != nil || st.Nodes != nil {
+		t.Fatalf("a worker on its own: cluster %+v, nodes %+v", st.Cluster, st.Nodes)
+	}
+
+	e := setupWith(t, "cluster: {node: a, sync: 5s}\n")
+	st = Status{}
+	e.call("GET", "/v1/status", "reader", nil, &st)
+	if st.Cluster == nil || st.Cluster.Via != "files" || !st.Cluster.Up || st.Cluster.Every != "5s" || !st.Cluster.Synced.IsZero() {
+		t.Fatalf("workers on a data directory: %+v", st.Cluster)
+	}
+	if len(st.Nodes) == 0 || !st.Nodes[0].Self || st.Nodes[0].Version != "1.2.3" || st.Nodes[0].Started.IsZero() {
+		t.Fatalf("this worker: %+v", st.Nodes)
+	}
+
+	synced := time.Now().Add(-time.Second).UTC().Round(time.Millisecond)
+	e.a.Cluster = fakeCluster{up: false, synced: synced}
+	st = Status{}
+	e.call("GET", "/v1/status", "reader", nil, &st)
+	if st.Cluster == nil || st.Cluster.Via != "redis" || st.Cluster.Up || st.Cluster.Every != "2s" || !st.Cluster.Synced.Equal(synced) {
+		t.Fatalf("through Redis, which stopped answering: %+v", st.Cluster)
+	}
+}
+
 func waitFor(ok func() bool) bool {
 	for range 100 {
 		if ok() {
