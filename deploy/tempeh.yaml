@@ -423,7 +423,7 @@ mcp:
   #   mode: enforce                # shadow: record what would be refused
   #   auth: bearer                 # 401 + OAuth resource metadata without a token; upstream: the server checks
   #   origins: []                  # browser origins allowed besides the endpoint's own (DNS rebinding)
-  #   clients: []                  # only these addresses, e.g. [10.0.0.0/8] for an internal server
+  #   clients: []                  # only these addresses, e.g. [10.0.0.0/8] for an internal server (onion visitors only by a range inside fc00:dead:beef:4dad::/96)
   #   methods: []                  # allowed JSON-RPC methods, e.g. [initialize, "notifications/*", "tools/*"]
   #   tools: {allow: [], deny: ["delete_*"]}
   #   max_body: 256K               # one message, read whole before the rules run; all messages being read share 64 MiB

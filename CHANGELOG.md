@@ -733,6 +733,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `events.jsonl`, the Redis stream, log shipping, shared links and the
   escalation alert, and linked that day's pseudonym to it. The reason now
   names the ban's address or network by its pseudonym.
+- With `listen.onion`, an MCP endpoint whose `clients` named the ULA range
+  `fc00::/7` (a common container network) let in every onion visitor,
+  since tor's circuit addresses lie in it: an internal MCP server with
+  `auth: upstream` was open to anyone on Tor. A circuit now matches only a
+  `clients` entry that names circuits, as `trusted_proxies` already never
+  trusted one.
 
 ## [0.8.0] - 2026-11-02
 

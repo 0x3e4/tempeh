@@ -135,11 +135,14 @@ func TestMatch(t *testing.T) {
 func TestCheck(t *testing.T) {
 	ep := Endpoint{Host: "mcp.example.com", Path: "/mcp", Origins: []string{"https://claude.ai"}, Rate: 10}
 	ep.Tools.Deny = []string{"delete_*"}
-	eps := []Endpoint{ep, {Host: "internal", Path: "/mcp", Auth: "upstream", Clients: []string{"10.0.0.0/8"}, Methods: []string{"initialize", "tools/*"}}}
+	eps := []Endpoint{ep, {Host: "internal", Path: "/mcp", Auth: "upstream", Clients: []string{"10.0.0.0/8"}, Methods: []string{"initialize", "tools/*"}},
+		{Host: "ula", Path: "/mcp", Auth: "upstream", Clients: []string{"fc00::/7"}},
+		{Host: "tor", Path: "/mcp", Auth: "upstream", Clients: []string{"fc00:dead:beef:4dad::/96"}}}
 	if err := Prepare(eps); err != nil {
 		t.Fatal(err)
 	}
-	pub, internal := &eps[0], &eps[1]
+	pub, internal, ula, tor := &eps[0], &eps[1], &eps[2], &eps[3]
+	circuit := netip.MustParseAddr("fc00:dead:beef:4dad::1:6")
 	ok := func() Request {
 		return Request{Method: "POST", Host: "mcp.example.com", Client: netip.MustParseAddr("203.0.113.9"), Auth: "Bearer abc",
 			ContentType: "application/json", Complete: true,
@@ -179,6 +182,11 @@ func TestCheck(t *testing.T) {
 		{"internal method", internal, func(r *Request) {
 			r.Client, r.Info.Methods = netip.MustParseAddr("10.1.2.3"), []string{"resources/read"}
 		}, "method", 403},
+		// A Tor circuit lies in fc00::/7 but is no container: only an entry
+		// that names circuits lets it in.
+		{"container network", ula, func(r *Request) { r.Client, r.Auth = netip.MustParseAddr("fd12::5"), "" }, "", 0},
+		{"circuit in the container range", ula, func(r *Request) { r.Client, r.Auth = circuit, "" }, "client", 403},
+		{"circuit listed as circuits", tor, func(r *Request) { r.Client, r.Auth = circuit, "" }, "", 0},
 	}
 	for _, c := range cases {
 		r := ok()

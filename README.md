@@ -1692,6 +1692,8 @@ as long as the header names a circuit.
 | TCP SYN and round trips (`tcp.*`, `tls.rtt_ms`) | none: the connection is tor's. The visitor's HTTP/1.1 header order (`h1.*`) is read, since tor passes it on unchanged. |
 | The kernel | never. nftables sees tor's packets, not circuits: no escalation, and `kernel.include_bans` leaves a circuit's ban out. |
 | `X-Forwarded-For` from a visitor | ignored, even when a range of `trusted_proxies` holds the circuit (`fc00::/7` for a container network) |
+| An MCP endpoint's `clients` | a circuit matches only an entry that names circuits (inside `fc00:dead:beef:4dad::/96`), never `fc00::/7` or a wider range |
+| Your own rules on the address | `cidr("fc00::/7").containsIP(...)` in a policy, or `\|cidr` in Sigma, matches circuits too: add `!client.onion` where the range means your own network |
 
 **What it cannot do.**
 - **A new circuit is a new client.** Tor Browser makes one with *New Tor
@@ -2535,7 +2537,10 @@ On an endpoint (the path and everything below it):
   Otherwise tempeh could check one tool while the server runs another.
 - **What may be called.** `methods` allows JSON-RPC methods; `tools.allow` and
   `tools.deny` filter `tools/call` by tool name (globs; deny wins).
-- **Who and how often.** `clients` restricts the endpoint to addresses;
+- **Who and how often.** `clients` restricts the endpoint to addresses.
+  A visitor of an [onion service](#onion-services-tor) is no internal
+  client even though its address lies in `fc00::/7`: it matches only an
+  entry inside `fc00:dead:beef:4dad::/96`, never a wider range around it.
   `rate` caps messages per minute per session with 429 and `Retry-After`.
   Only sessions the server started count as sessions; an `Mcp-Session-Id`
   tempeh hasn't seen the server hand out counts towards the client's

@@ -19,6 +19,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/onion"
 )
 
 // Endpoint is one MCP server (Streamable HTTP transport).
@@ -555,8 +556,12 @@ func globAny(globs []string, s string) bool {
 
 func containsAddr(ps []netip.Prefix, a netip.Addr) bool {
 	a = a.Unmap()
+	// A Tor circuit (listen.onion) lies in fc00::/7, the range a container
+	// network is often given, but it is an internet visitor, not an internal
+	// client: it matches only an entry that names circuits.
+	circuit := onion.Circuit(a)
 	for _, p := range ps {
-		if p.Contains(a) {
+		if p.Contains(a) && (!circuit || onion.Within(p)) {
 			return true
 		}
 	}
