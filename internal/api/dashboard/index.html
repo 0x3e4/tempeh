@@ -278,29 +278,6 @@
     <p class="meta block__note">Learned from the requests the upstream answered with 2xx or 3xx, by every worker (the others as of their last save, once a minute). An endpoint not in the document is one clients use that the document lacks: an API nobody wrote down, or a document behind the code. The draft is an OpenAPI document of what was learned, to check and fill in, then to give tempeh as the API's document.</p>
   </section>
 
-  <section class="block" data-pg="settings" aria-labelledby="h-hosts">
-    <div class="head">
-      <h2 id="h-hosts">Hosts</h2>
-      <p class="meta" id="hosts-meta"></p>
-    </div>
-    <p class="meta config-note" id="config-note" hidden></p>
-    <form class="field-row ban-form" id="hosts-form" novalidate hidden>
-      <label for="hosts-name" class="field__label">serve</label>
-      <input id="hosts-name" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
-      <button type="submit" class="btn" id="hosts-add">serve</button>
-    </form>
-    <p class="meta hosts-warning" id="hosts-warning" hidden></p>
-    <div class="region" id="hosts-list"></div>
-  </section>
-
-  <section class="block" id="refused-block" data-pg="settings" aria-labelledby="h-refused" hidden>
-    <div class="head">
-      <h2 id="h-refused">Hosts not served</h2>
-      <p class="meta" id="refused-meta">answered with 421 in the last 24 hours</p>
-    </div>
-    <div class="region" id="refused"></div>
-  </section>
-
   <section class="block" data-pg="rules" aria-labelledby="h-rules">
     <div class="head">
       <h2 id="h-rules">Rules</h2>
@@ -379,7 +356,42 @@
     </div>
   </section>
 
-  <section class="block" data-pg="settings" aria-labelledby="h-upstreams">
+  <div class="settings" data-pg="settings">
+  <div class="settings__side">
+  <nav class="settings__nav" aria-label="Settings">
+    <a class="snav nowrap" href="?page=settings" data-sec-nav="hosts"><span class="snav__name">hosts</span><span class="snav__desc">names served and refused</span></a>
+    <a class="snav nowrap" href="?page=settings&amp;sec=upstreams" data-sec-nav="upstreams"><span class="snav__name">upstreams</span><span class="snav__desc">where each site goes</span></a>
+    <a class="snav nowrap" href="?page=settings&amp;sec=access" data-sec-nav="access" id="access-nav"><span class="snav__name">access</span><span class="snav__desc">shared links, API tokens</span></a>
+    <a class="snav nowrap" href="?page=settings&amp;sec=pages" data-sec-nav="pages"><span class="snav__name">pages</span><span class="snav__desc">what visitors see</span></a>
+    <a class="snav nowrap" href="?page=settings&amp;sec=status" data-sec-nav="status"><span class="snav__name">status</span><span class="snav__desc">workers and storage</span></a>
+  </nav>
+  <p class="meta config-note" id="config-note" hidden></p>
+  </div>
+  <div class="settings__body">
+
+  <section class="block" data-pg="settings" data-sec="hosts" aria-labelledby="h-hosts">
+    <div class="head">
+      <h2 id="h-hosts">Hosts</h2>
+      <p class="meta" id="hosts-meta"></p>
+    </div>
+    <form class="field-row ban-form" id="hosts-form" novalidate hidden>
+      <label for="hosts-name" class="field__label">serve</label>
+      <input id="hosts-name" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
+      <button type="submit" class="btn" id="hosts-add">serve</button>
+    </form>
+    <p class="meta hosts-warning" id="hosts-warning" hidden></p>
+    <div class="region" id="hosts-list"></div>
+  </section>
+
+  <section class="block" id="refused-block" data-pg="settings" data-sec="hosts" aria-labelledby="h-refused" hidden>
+    <div class="head">
+      <h2 id="h-refused">Hosts not served</h2>
+      <p class="meta" id="refused-meta">answered with 421 in the last 24 hours</p>
+    </div>
+    <div class="region" id="refused"></div>
+  </section>
+
+  <section class="block" data-pg="settings" data-sec="upstreams" aria-labelledby="h-upstreams">
     <div class="head">
       <h2 id="h-upstreams">Upstreams</h2>
       <p class="meta" id="upstreams-meta"></p>
@@ -418,7 +430,7 @@
     <div class="region" id="upstreams"></div>
   </section>
 
-  <section class="block" id="shares-block" data-pg="settings" aria-labelledby="h-shares" hidden>
+  <section class="block" id="shares-block" data-pg="settings" data-sec="access" aria-labelledby="h-shares" hidden>
     <div class="head">
       <h2 id="h-shares">Shared links</h2>
       <p class="meta" id="shares-meta"></p>
@@ -426,7 +438,7 @@
     <div class="region" id="shares"></div>
   </section>
 
-  <section class="block" id="tokens-block" data-pg="settings" aria-labelledby="h-tokens" hidden>
+  <section class="block" id="tokens-block" data-pg="settings" data-sec="access" aria-labelledby="h-tokens" hidden>
     <div class="head">
       <h2 id="h-tokens">API tokens</h2>
       <p class="meta" id="tokens-meta">For scripts and companions: each may do on the admin API what its role may.</p>
@@ -453,36 +465,38 @@
     <div class="region" id="tokens"></div>
   </section>
 
-  <section class="block" data-pg="settings" aria-labelledby="h-pages">
+  <section class="block" data-pg="settings" data-sec="pages" aria-labelledby="h-pages">
     <div class="head">
       <h2 id="h-pages">Pages</h2>
-      <p class="meta">What visitors see when challenged or blocked. <em>save to tempeh.yaml</em> writes the YAML below into the file where tempeh may write it; otherwise copy it there and reload.</p>
+      <p class="meta head__lede">What visitors see when challenged or blocked. <em>save to tempeh.yaml</em> writes the YAML below into the file where tempeh may write it; otherwise copy it there and reload.</p>
     </div>
-    <div class="tester">
+    <div class="pages__bar">
+      <span class="field-row">
+        <label for="pages-host" class="field__label">for</label>
+        <select id="pages-host" class="select"></select>
+      </span>
+      <div class="filters" role="group" aria-label="Page" id="pages-tabs">
+        <button type="button" class="tab" data-page="challenge" aria-pressed="true">challenge</button>
+        <button type="button" class="tab" data-page="blocked" aria-pressed="false">blocked</button>
+        <button type="button" class="tab" data-page="error" aria-pressed="false">error</button>
+        <button type="button" class="tab" data-page="share" aria-pressed="false">shared link</button>
+        <button type="button" class="tab" data-page="report" aria-pressed="false">report</button>
+        <button type="button" class="tab" data-page="gone" aria-pressed="false">link gone</button>
+      </div>
+      <select id="pages-status" class="select" aria-label="Error page" hidden>
+        <option value="404">404 not found</option>
+        <option value="403">403 denied</option>
+        <option value="400">400 and other 4xx</option>
+        <option value="500">500 and other 5xx</option>
+        <option value="503">502, 503, 504 unavailable</option>
+      </select>
+    </div>
+    <div class="tester pages">
       <form class="tester__form" id="pages-form" novalidate>
-        <div class="field-row">
-          <label for="pages-host" class="field__label">for</label>
-          <select id="pages-host" class="select"></select>
-        </div>
         <div class="pages__fields" id="pages-fields"></div>
       </form>
       <div class="pages__out">
         <div class="field-row">
-          <div class="filters" role="group" aria-label="Page">
-            <button type="button" class="tab" data-page="challenge" aria-pressed="true">challenge</button>
-            <button type="button" class="tab" data-page="blocked" aria-pressed="false">blocked</button>
-            <button type="button" class="tab" data-page="error" aria-pressed="false">error</button>
-            <button type="button" class="tab" data-page="share" aria-pressed="false">shared link</button>
-            <button type="button" class="tab" data-page="report" aria-pressed="false">report</button>
-            <button type="button" class="tab" data-page="gone" aria-pressed="false">link gone</button>
-          </div>
-          <select id="pages-status" class="select" aria-label="Error page" hidden>
-            <option value="404">404 not found</option>
-            <option value="403">403 denied</option>
-            <option value="400">400 and other 4xx</option>
-            <option value="500">500 and other 5xx</option>
-            <option value="503">502, 503, 504 unavailable</option>
-          </select>
           <div class="filters" role="group" aria-label="Color scheme">
             <button type="button" class="tab" data-scheme="light" aria-pressed="true">light</button>
             <button type="button" class="tab" data-scheme="dark" aria-pressed="false">dark</button>
@@ -492,7 +506,7 @@
         <iframe name="page-preview" class="pages__frame" title="Preview of the page" sandbox></iframe>
         <div class="field">
           <label for="pages-yaml" class="field__label">tempeh.yaml</label>
-          <textarea id="pages-yaml" class="textarea" rows="10" readonly spellcheck="false"></textarea>
+          <textarea id="pages-yaml" class="textarea" rows="8" readonly spellcheck="false"></textarea>
         </div>
         <div class="field-row">
           <button type="button" class="btn" id="pages-save" hidden>save to tempeh.yaml</button>
@@ -505,7 +519,7 @@
     <form id="pages-preview" method="post" target="page-preview" hidden><input type="hidden" name="draft" id="pages-draft"></form>
   </section>
 
-  <section class="block" data-pg="settings" aria-labelledby="h-status">
+  <section class="block" data-pg="settings" data-sec="status" aria-labelledby="h-status">
     <div class="head">
       <h2 id="h-status">Status</h2>
       <p class="meta"><span id="version"></span> <span id="uptime"></span></p>
@@ -516,6 +530,9 @@
     <h3 class="storage-head" id="storage-head" hidden>Where the data is kept</h3>
     <div class="region" id="storage"></div>
   </section>
+
+  </div>
+  </div>
 
   <section class="block audit" data-pg="audit" aria-labelledby="h-audit">
     <div class="head">

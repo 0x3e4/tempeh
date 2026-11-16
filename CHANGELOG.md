@@ -523,6 +523,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The dashboard's *Settings* is in five parts, listed in a rail beside the
+  one shown (a strip of tabs on a phone): *hosts* (served and refused),
+  *upstreams*, *access* (shared links and API tokens), *pages* and
+  *status*. The part is in the address (`?page=settings&sec=...`), and each
+  part fetches only what it lists, where the page loaded everything before.
+  In the pages editor the page tabs lead both columns: the fields are the
+  texts of the page in the preview, then what every page shares, and the
+  preview stays beside them while you scroll.
 - The decisions search (`q=` of `/v1/events`, `/v1/events/history` and
   `/v1/events/summary`, the dashboard's search field, `tempeh ctl events
   -q`) takes Lucene's query syntax, the one many log systems read, with the

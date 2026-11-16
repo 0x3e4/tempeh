@@ -3093,16 +3093,20 @@ pages:
   - **In auth-request mode**, tempeh never sees the responses: the proxy's
     `error_page` stays in charge.
 
-**The dashboard** has an editor with a preview: pick a host, change the
-fields, see the challenge, the blocked page or an error page in light and dark and as a
-visitor asking for a language sees it, and *save to tempeh.yaml*, where tempeh
+**The dashboard** has an editor with a preview, under *Settings* → *Pages*:
+pick a host and a page (the challenge, the blocked page, an error page by its
+status, the shared link and its report, the link gone). The fields are that
+page's texts first, then what every page shares (name, language, font, colors
+and the links at the foot); the preview beside them shows it in light and dark
+and as a visitor asking for a language sees it. Texts of the other pages keep
+what you typed while you look at another. Then *save to tempeh.yaml*, where tempeh
 may [write its config file](#written-into-tempehyaml): for every host key by
 key, for one host its override whole. Elsewhere copy the YAML it writes:
 the drafts go through the same checks as the configuration, and nothing
 changes until the YAML is in `tempeh.yaml` and tempeh reloads.
 
 <p align="center">
-  <img src="./docs/dashboard-pages.png" alt="The page editor in the dashboard: fields for name, language, font, colors and texts, a preview of the challenge page, and the YAML it writes" width="100%" />
+  <img src="./docs/dashboard-pages.png" alt="The page editor in the dashboard: the page tabs over both columns, the challenge page's texts, then name, language, font, colors and links for every page, a preview of the challenge page, and the YAML it writes" width="100%" />
 </p>
 
 ---
@@ -3122,7 +3126,7 @@ tempeh ctl shares rm 7791c77099404489
 ```
 
 On the dashboard, the share button beside a trace's copy buttons does the
-same (with `dashboard.actions`), and *Settings* → *Shared links* lists the
+same (with `dashboard.actions`), and *Settings* → *Access* lists the
 links and withdraws them.
 
 **Several decisions in one link.** Filter the decisions (a client, a
@@ -4198,7 +4202,13 @@ logins and routes), *bots* (what happens to each category, the bots that
 came and the bot score; see [Bot management](#bot-management)), *rules* (the rules and the rule tester), *bans*,
 *apis* (with `openapi.apis`: each API's document and the endpoints learned
 from its traffic; see [APIs (OpenAPI)](#apis-openapi)) and
-*settings* (hosts, upstreams, tokens, shared links, the pages editor, the status, the upstream addresses and whether each is in use, and where the data is kept: files, Redis or memory). The shield at
+*settings*, in five parts listed beside the one shown: *hosts* (the names
+served, and those refused with 421), *upstreams* (the routes), *access*
+(shared links and API tokens, for those who may see them), *pages* (the
+pages editor) and *status* (the version, the upstream addresses and whether
+each is in use, and where the data is kept: files, Redis or memory). The part
+is in the address (`?page=settings&sec=pages`), so a link or a bookmark opens
+it, and each part fetches only what it lists. The shield at
 the top shows whether tempeh enforces (gold rim), has stopped (red) or
 challenges everyone (filled), and opens the bypass menu. It has an
 icon for tabs, bookmarks and home screens (`favicon.ico`, an SVG, and
@@ -4940,7 +4950,7 @@ tempeh ctl tokens                                     # id, name, role, until wh
 tempeh ctl tokens rm 3f9a1c07                         # take it back
 ```
 
-The dashboard's *Settings* page does the same for admins.
+The dashboard's *Settings* → *Access* does the same for admins.
 
 - **Only a hash is kept** (SHA-256, in `tokens.json` next to
   `state.bans_file`, or in Redis with `cluster.redis`), so the token is

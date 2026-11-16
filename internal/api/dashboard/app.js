@@ -8,6 +8,7 @@
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
   const PAGES = ["overview", "bots", "rules", "bans", "apis", "settings", "audit"];
+  const SECTIONS = ["hosts", "upstreams", "access", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25;
   const BAN_PAGE = 20;
@@ -24,6 +25,7 @@
   const q = new URLSearchParams(location.search);
   const state = {
     page: PAGES.includes(q.get("page")) ? q.get("page") : "overview",
+    sec: SECTIONS.includes(q.get("sec")) ? q.get("sec") : "hosts", // which part of settings shows
     window: WINDOWS.includes(q.get("window")) ? q.get("window") : "1h",
     action: ACTIONS.includes(q.get("action")) ? q.get("action") : "block",
     ip: q.get("ip") || "",
@@ -212,6 +214,7 @@
   function syncURL() {
     const p = new URLSearchParams();
     if (state.page !== "overview") p.set("page", state.page);
+    if (state.page === "settings" && state.sec !== "hosts") p.set("sec", state.sec);
     if (state.window !== "1h") p.set("window", state.window);
     if (state.host) p.set("host", state.host);
     if (state.off.size) p.set("off", [...state.off].join(","));
@@ -2069,11 +2072,11 @@
               el("button", { type: "button", class: "link", onclick: () => setHidden(r.key, !off) }, off ? "show" : "hide"))));
         })))),
       moreButton("refused", rows.length, FEW_REFUSED, again),
-      el("p", { class: "meta" }, "If one is yours, serve it", allowed.admin ? " here or add it to " : " by adding it to ", el("code", {}, "hosts"),
+      el("p", { class: "meta refused-help" }, "If one is yours, serve it", allowed.admin ? " here or add it to " : " by adding it to ", el("code", {}, "hosts"),
         " in tempeh.yaml; the rest are guesses, which you can hide."),
       toggleHidden,
       el("button", { type: "button", class: "link fold", "aria-expanded": String(!!folds.hostsLine), onclick: () => toggleFold("hostsLine", again) },
-        chevron(folds.hostsLine), "hosts: line for tempeh.yaml, with the names not hidden"),
+        chevron(folds.hostsLine), "hosts: line for tempeh.yaml", el("span", { class: "wide-only" }, ", with the names not hidden")),
       folds.hostsLine ? el("p", { class: "hosts-line" }, el("code", {}, clean(line)), " ", copyButton(line)) : null);
   }
 
@@ -2112,7 +2115,7 @@
           ? el("span", { class: "clip wrap-url goes goes--ext", title: "A route of its own: " + clean(via[r.name]) }, "→ " + clean(via[r.name]))
           : el("span", { class: "goes", title: clean(rep.main || "") }, "local proxy")),
         el("td", { class: "meta opt" }, clean(r.from)),
-        allowed.admin ? el("td", { class: "nowrap wrap-narrow" }, r.added || writesConfig()
+        allowed.admin ? el("td", { class: "nowrap" }, r.added || writesConfig()
           ? sureButton("stop serving", () => doing(removal("host:" + r.name, "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."), "host:" + r.name)
           : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))),
       moreButton("served", rows.length, FEW_SERVED, () => serving.rep && renderHostList(serving.rep)));
@@ -3065,19 +3068,19 @@
     const group = (u) => (u.backend ? "b:" + u.backend : (u.host || "") + " " + (u.route || ""));
     const pool = (u) => list.filter((x) => group(x) === group(u)).length > 1;
     const forCell = (u) => u.backend ? "backend " + clean(u.backend)
-      : u.host ? clean(u.host + (u.route ? " (" + u.route + ")" : "")) : el("span", { class: "meta" }, "every other host");
+      : u.host ? [hostCell(u.host), u.route ? " (" + clean(u.route) + ")" : ""] : el("span", { class: "meta" }, "every other host");
     full($("addresses"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "for"), el("th", { scope: "col" }, "address"), el("th", { scope: "col", class: "opt" }, "weight"),
         el("th", { scope: "col", class: "opt" }, "health check"), el("th", { scope: "col" }, "state"),
         allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
       el("tbody", {}, list.map((u) => el("tr", { key: group(u) + " " + u.url },
-        el("td", { class: "nowrap" }, forCell(u)),
-        el("td", { class: "fill-wide" }, el("span", { class: "clip mono", title: clean(u.url) }, clean(u.url))),
+        el("td", { class: "nowrap wrap-narrow" }, forCell(u)),
+        el("td", { class: "fill-wide" }, el("span", { class: "clip mono wrap-url", title: clean(u.url) }, clean(u.url))),
         el("td", { class: "opt meta nowrap" }, u.backup ? "backup" : pool(u) ? String(u.weight) : ""),
         el("td", { class: "opt nowrap" + (u.checked && !u.healthy ? " flag-note" : " meta") }, !u.checked ? "none" : u.healthy ? "passes" : "fails"),
-        el("td", { class: u.up && !u.held ? "" : "flag-note" }, addressState(u)),
-        allowed.enabled ? el("td", { class: "nowrap" }, addressActions(u)) : null))))));
+        el("td", { class: "addr-state" + (u.up && !u.held ? "" : " flag-note") }, addressState(u)),
+        allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, addressActions(u)) : null))))));
   }
 
   // What an address does now: in use (warming up, with requests in flight),
@@ -3148,9 +3151,10 @@
         el("th", { scope: "col" }, "what"), el("th", { scope: "col" }, "where"), el("th", { scope: "col", class: "opt" }, "path or key"))),
       el("tbody", {}, list.map((x) => el("tr", { key: x.what },
         el("td", {}, clean(x.what)),
-        el("td", { class: x.where === "memory" ? "flag-note" : "" }, WHERE[x.where] || clean(x.where),
+        el("td", { class: "nowrap wrap-narrow" + (x.where === "memory" ? " flag-note" : "") }, WHERE[x.where] || clean(x.where),
           x.note ? el("span", { class: "meta" }, " (" + clean(x.note) + ")") : null),
-        el("td", { class: "opt meta" }, el("span", { class: "clip", title: clean(x.detail || "") }, clean(x.detail || "")))))))));
+        // whole, wrapping between the paths: they are what an admin looks for here
+        el("td", { class: "opt meta paths" }, clean(x.detail || ""))))))));
   }
 
   const plural = (n, one, many) => fmt(n) + " " + (n === 1 ? one : many);
@@ -3365,32 +3369,36 @@
   // tempeh.yaml.
   const PAGE_COLORS = [["background", "background"], ["text", "text"], ["muted", "secondary text"],
     ["line", "progress track"], ["accent", "accent and links"], ["error", "error"]];
+  // Each text with the pages it is on, as the preview's tabs name them (an
+  // error page by its status), so the editor shows the texts of the page in
+  // the preview.
+  const ERRORS = ["error:404", "error:403", "error:400", "error:500", "error:503"];
   const PAGE_TEXTS = [
-    ["title", "challenge: heading", 1, 200],
-    ["message", "challenge: message (a blank line starts a paragraph)", 3, 2000],
-    ["blocked_title", "blocked: heading", 1, 200],
-    ["blocked_message", "blocked: message", 3, 2000],
-    ["reference", "label of the request id", 1, 50],
-    ["noscript", "challenge: JavaScript is off", 2, 500],
-    ["no_cookies", "challenge: the cookie did not stick", 2, 500],
-    ["failed", "challenge: the browser could not be verified", 2, 500],
-    ["unreachable", "challenge: the answer could not be sent", 2, 500],
-    ["not_found_title", "error 404, 410: heading", 1, 200],
-    ["not_found_message", "error 404, 410: message", 3, 2000],
-    ["denied_title", "error 403: heading", 1, 200],
-    ["denied_message", "error 403: message", 3, 2000],
-    ["unavailable_title", "error 502, 503, 504: heading", 1, 200],
-    ["unavailable_message", "error 502, 503, 504: message", 3, 2000],
-    ["server_error_title", "other 5xx errors: heading", 1, 200],
-    ["server_error_message", "other 5xx errors: message", 3, 2000],
-    ["error_title", "other 4xx errors: heading", 1, 200],
-    ["error_message", "other 4xx errors: message", 3, 2000],
-    ["home", "4xx errors: link to the start page", 1, 100],
-    ["share_title", "shared link: heading", 1, 200],
-    ["share_message", "shared link: message", 3, 2000],
-    ["share_button", "shared link: the button that opens the report", 1, 50],
-    ["share_gone_title", "shared link no longer valid: heading", 1, 200],
-    ["share_gone_message", "shared link no longer valid: message", 3, 2000],
+    ["title", "challenge: heading", 1, 200, ["challenge"]],
+    ["message", "challenge: message (a blank line starts a paragraph)", 3, 2000, ["challenge"]],
+    ["blocked_title", "blocked: heading", 1, 200, ["blocked"]],
+    ["blocked_message", "blocked: message", 3, 2000, ["blocked"]],
+    ["reference", "label of the request id", 1, 50, ["challenge", "blocked", ...ERRORS]],
+    ["noscript", "challenge: JavaScript is off", 2, 500, ["challenge"]],
+    ["no_cookies", "challenge: the cookie did not stick", 2, 500, ["challenge"]],
+    ["failed", "challenge: the browser could not be verified", 2, 500, ["challenge"]],
+    ["unreachable", "challenge: the answer could not be sent", 2, 500, ["challenge"]],
+    ["not_found_title", "error 404, 410: heading", 1, 200, ["error:404"]],
+    ["not_found_message", "error 404, 410: message", 3, 2000, ["error:404"]],
+    ["denied_title", "error 403: heading", 1, 200, ["error:403"]],
+    ["denied_message", "error 403: message", 3, 2000, ["error:403"]],
+    ["unavailable_title", "error 502, 503, 504: heading", 1, 200, ["error:503"]],
+    ["unavailable_message", "error 502, 503, 504: message", 3, 2000, ["error:503"]],
+    ["server_error_title", "other 5xx errors: heading", 1, 200, ["error:500"]],
+    ["server_error_message", "other 5xx errors: message", 3, 2000, ["error:500"]],
+    ["error_title", "other 4xx errors: heading", 1, 200, ["error:400"]],
+    ["error_message", "other 4xx errors: message", 3, 2000, ["error:400"]],
+    ["home", "4xx errors: link to the start page", 1, 100, ["error:404", "error:403", "error:400"]],
+    ["share_title", "shared link: heading", 1, 200, ["share"]],
+    ["share_message", "shared link: message", 3, 2000, ["share"]],
+    ["share_button", "shared link: the button that opens the report", 1, 50, ["share"]],
+    ["share_gone_title", "shared link no longer valid: heading", 1, 200, ["gone"]],
+    ["share_gone_message", "shared link no longer valid: message", 3, 2000, ["gone"]],
   ];
   const MAX_LINKS = 8;
   const pages = { host: "", rep: null, draft: null, page: "challenge", status: "404", scheme: "light", lang: "", timer: 0 };
@@ -3488,19 +3496,46 @@
       d.links.length < MAX_LINKS ? el("button", { type: "button", class: "btn", onclick: () => { d.links.push({ text: "", url: "" }); renderLinks(); } }, "add a link") : null);
     };
     renderLinks();
+    // The texts of the page in the preview first, then what all pages share.
+    const texts = PAGE_TEXTS.map(([k, label, rows, max, on]) => {
+      const f = pageField(label, text("pf-" + k, () => d.texts[k], (v) => { d.texts[k] = v; }, max, rows));
+      f.dataset.on = on.join(" ");
+      return f;
+    });
     $("pages-fields").replaceChildren(
-      el("div", { class: "field-row" },
-        pageField("site name", text("pf-site", () => d.site_name, (v) => { d.site_name = v; }, 100, 1)),
-        pageField("language", text("pf-lang", () => d.lang, (v) => { d.lang = v; }, 35, 1)),
-        pageField("font", font)),
-      pageField("translate", translate),
-      el("p", { class: "meta" }, "Texts left as they are come in tempeh's translations; texts you change stay as written. Your own translations: pages.translations in tempeh.yaml."),
-      el("p", { class: "meta" }, r.logo === "none" ? "No logo (pages.logo: none). Logos are files: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB)."
-        : r.logo ? ["Logo: ", el("code", {}, clean(r.logo)), ". Logos are files: set pages.logo in tempeh.yaml; none shows no logo."]
-        : "tempeh's logo. Your own is a file: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB); none shows no logo."),
-      colors,
-      ...PAGE_TEXTS.map(([k, label, rows, max]) => pageField(label, text("pf-" + k, () => d.texts[k], (v) => { d.texts[k] = v; }, max, rows))),
-      el("div", { class: "field" }, el("span", { class: "field__label" }, "links at the foot (http, https or mailto)"), links));
+      el("fieldset", { class: "pages__group" },
+        el("legend", { class: "pages__legend", id: "pages-texts-head" }, "texts"),
+        ...texts,
+        el("p", { class: "meta", id: "pages-no-texts", hidden: "" }, "The report has no texts to change: it shows the shared decision, in English.")),
+      el("fieldset", { class: "pages__group" },
+        el("legend", { class: "pages__legend" }, "on every page"),
+        el("div", { class: "field-row" },
+          pageField("site name", text("pf-site", () => d.site_name, (v) => { d.site_name = v; }, 100, 1)),
+          pageField("language", text("pf-lang", () => d.lang, (v) => { d.lang = v; }, 35, 1)),
+          pageField("font", font)),
+        pageField("translate", translate),
+        el("p", { class: "meta" }, "Texts left as they are come in tempeh's translations; texts you change stay as written. Your own translations: pages.translations in tempeh.yaml."),
+        el("p", { class: "meta" }, r.logo === "none" ? "No logo (pages.logo: none). Logos are files: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB)."
+          : r.logo ? ["Logo: ", el("code", {}, clean(r.logo)), ". Logos are files: set pages.logo in tempeh.yaml; none shows no logo."]
+          : "tempeh's logo. Your own is a file: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB); none shows no logo."),
+        colors,
+        el("div", { class: "field" }, el("span", { class: "field__label" }, "links at the foot (http, https or mailto)"), links)));
+    showPageTexts();
+  }
+
+  // Shows the texts of the page in the preview; the others keep their drafts.
+  function showPageTexts() {
+    const on = pages.page === "error" ? "error:" + pages.status : pages.page;
+    let shown = 0;
+    for (const f of $("pages-fields").querySelectorAll("[data-on]")) {
+      f.hidden = !f.dataset.on.split(" ").includes(on);
+      if (!f.hidden) shown++;
+    }
+    const none = $("pages-no-texts");
+    if (none) none.hidden = shown > 0;
+    const tab = document.querySelector("#pages-tabs [aria-pressed=true]");
+    const head = $("pages-texts-head");
+    if (head && tab) head.textContent = "texts: " + (pages.page === "error" ? $("pages-status").selectedOptions[0].textContent : tab.textContent);
   }
 
   function renderPageHosts() {
@@ -3531,14 +3566,15 @@
   function initPages() {
     $("pages-host").addEventListener("change", (ev) => loadPages(ev.target.value));
     $("pages-lang").addEventListener("change", (ev) => { pages.lang = ev.target.value; previewPages(); });
-    $("pages-status").addEventListener("change", (ev) => { pages.status = ev.target.value; previewPages(); });
-    // The preview's tabs only: <body> carries a data-page too, the dashboard's.
-    const tabs = document.querySelectorAll(".pages__out [data-page]");
+    $("pages-status").addEventListener("change", (ev) => { pages.status = ev.target.value; showPageTexts(); previewPages(); });
+    // The editor's page tabs only: <body> carries a data-page too, the dashboard's.
+    const tabs = document.querySelectorAll("#pages-tabs [data-page]");
     for (const b of tabs) {
       b.addEventListener("click", () => {
         pages.page = b.dataset.page;
         for (const x of tabs) x.setAttribute("aria-pressed", String(x === b));
         $("pages-status").hidden = pages.page !== "error";
+        showPageTexts();
         previewPages();
       });
     }
@@ -3794,9 +3830,9 @@
       api("api/routes"),
       api("api/bots"),
       state.page === "bots" ? api("api/stats?window=" + state.window + "&top=50" + (state.host ? "&host=" + encodeURIComponent(state.host) : "")) : null,
-      state.page === "settings" ? api("api/stats?window=24h&top=50") : null,
-      allowed.enabled && allowed.share && state.page === "settings" ? api("api/shares") : null,
-      allowed.admin && state.page === "settings" ? api("api/tokens") : null,
+      state.page === "settings" && state.sec === "hosts" ? api("api/stats?window=24h&top=50") : null,
+      allowed.enabled && allowed.share && state.page === "settings" && state.sec === "access" ? api("api/shares") : null,
+      allowed.admin && state.page === "settings" && state.sec === "access" ? api("api/tokens") : null,
       api("api/openapi"),
     ]);
     if (gen !== state.gen) return; // another host or window took over
@@ -3817,6 +3853,7 @@
     $("shares-block").hidden = !(allowed.enabled && allowed.share);
     if (shared.status === "fulfilled" && shared.value) renderShares(shared.value.filter((s) => !isGone("share:" + s.id)));
     $("tokens-block").hidden = !allowed.admin;
+    renderSections();
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));
     if (apiList.status === "fulfilled" && apiList.value) {
       $("apis-tab").hidden = !apiList.value.length && state.page !== "apis";
@@ -3880,8 +3917,13 @@
 
   function renderTabs() {
     document.body.dataset.page = state.page;
+    document.body.dataset.sec = state.sec;
     for (const a of document.querySelectorAll("[data-nav]")) {
       if (a.dataset.nav === state.page) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    }
+    for (const a of document.querySelectorAll("[data-sec-nav]")) {
+      if (a.dataset.secNav === state.sec) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");
     }
     for (const a of document.querySelectorAll("[data-window]")) {
@@ -3931,6 +3973,23 @@
       loadAudit();
     }
   }
+  // The parts of settings, as the pages are: only the one shown is in view,
+  // and what only it lists is fetched when it opens.
+  function setSec(sec, top = true) {
+    if (!SECTIONS.includes(sec)) return;
+    state.sec = sec;
+    syncURL();
+    renderTabs();
+    requestAnimationFrame(fitColumns);
+    if (top) window.scrollTo({ top: 0 });
+    if (sec === "hosts" || sec === "access") refresh();
+  }
+  // Access holds shared links and tokens; with neither allowed it goes.
+  function renderSections() {
+    const none = $("shares-block").hidden && $("tokens-block").hidden;
+    $("access-nav").hidden = none;
+    if (none && state.sec === "access") setSec("hosts", false);
+  }
   // Back to the top, on a phone, once the page is a screen or more down.
   const toTop = $("to-top");
   let topFrame = 0;
@@ -3952,6 +4011,14 @@
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return; // a new tab gets its own
       ev.preventDefault();
       setPage(a.dataset.nav);
+    });
+  }
+  for (const a of document.querySelectorAll("[data-sec-nav]")) {
+    a.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return;
+      ev.preventDefault();
+      if (state.page === "settings" && state.sec === a.dataset.secNav) return;
+      setSec(a.dataset.secNav);
     });
   }
 
