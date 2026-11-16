@@ -336,10 +336,10 @@ type reqCtx struct {
 	body         *body.Inspector // nil without a body
 	enforceBody  bool
 	bodyFailed   atomic.Bool // the streamed body ended on the client's side (inspected)
-	bypassed     bool // enforcement is suspended for this host
-	misdirected  bool // a host tempeh does not serve (hosts)
-	loginFull    bool // turned away: the login endpoint had no place
-	loginAnswer  bool // the upstream answered the login: loginFailed says how
+	bypassed     bool        // enforcement is suspended for this host
+	misdirected  bool        // a host tempeh does not serve (hosts)
+	loginFull    bool        // turned away: the login endpoint had no place
+	loginAnswer  bool        // the upstream answered the login: loginFailed says how
 	loginFailed  bool
 	attack       bool            // everyone on this host has to pass a challenge
 	cleared      bool            // solved a challenge earlier (clearance cookie)

@@ -121,7 +121,9 @@ func TestOffendersForgottenInTime(t *testing.T) {
 func TestOffendersKeptUnder(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "offenders.json")
 	o, _ := NewOffenders(file, time.Hour)
-	o.KeepUnder(func(p netip.Prefix) string { return "st-" + map[string]string{"203.0.113.7/32": "aaaaaaaaaaaa"}[p.String()] })
+	o.KeepUnder(func(p netip.Prefix) string {
+		return "st-" + map[string]string{"203.0.113.7/32": "aaaaaaaaaaaa"}[p.String()]
+	})
 	p := OffenderKey(netip.MustParseAddr("203.0.113.7"))
 	if err := o.Record(p, 2, time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
