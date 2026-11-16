@@ -114,12 +114,16 @@
           <button type="button" class="tab" data-action="all">all</button>
         </div>
       </div>
-      <div class="toolbar">
+      <div class="toolbar query" role="search">
         <div class="search">
           <label for="q" class="search__label">search</label>
-          <input id="q" class="input" type="search" name="q" autocomplete="off" spellcheck="false" placeholder="203.0.113.7, /wp-login.php, sqlmap">
+          <div class="search__field">
+            <input id="q" class="input" type="search" name="q" autocomplete="off" spellcheck="false" enterkeyhint="search"
+              role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="q-suggest" aria-describedby="q-note"
+              placeholder="sqlmap, or country:CN">
+            <ul class="suggest" id="q-suggest" role="listbox" aria-label="Fields and values" hidden></ul>
+          </div>
         </div>
-        <div class="scope" id="scope" hidden></div>
         <button type="button" class="btn" id="ledger-new" hidden></button>
         <button type="button" class="btn btn--icon" id="ledger-share" aria-pressed="false" aria-label="Share the decisions the list shows" title="Share the decisions the list shows" hidden>
           <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M12 1a3 3 0 1 1-2.8 4.1L6.9 6.4a3 3 0 0 1 0 3.2l2.3 1.3A3 3 0 1 1 8.8 13L6 11.4a3 3 0 1 1 0-6.8L8.8 3A3 3 0 0 1 12 1z"/></svg>
@@ -134,6 +138,30 @@
           </div>
         </details>
       </div>
+      <div class="query__foot">
+        <p class="query__note" id="q-note" aria-live="polite">Words, field:value, AND, OR and NOT, as Graylog reads them.</p>
+        <button type="button" class="link query__toggle" id="q-help-toggle" aria-expanded="false" aria-controls="q-help">syntax</button>
+      </div>
+      <div class="query__help" id="q-help" hidden>
+        <table class="query__examples">
+          <caption class="visually-hidden">Queries and what they find</caption>
+          <thead><tr><th scope="col">query</th><th scope="col">finds</th></tr></thead>
+          <tbody>
+            <tr><td><button type="button" class="link" data-q="sqlmap wp-login">sqlmap wp-login</button></td><td>either word, anywhere: OR is the default</td></tr>
+            <tr><td><button type="button" class="link" data-q="sqlmap AND country:CN">sqlmap AND country:CN</button></td><td>both</td></tr>
+            <tr><td><button type="button" class="link" data-q="action:block AND NOT bot:Googlebot">action:block AND NOT bot:Googlebot</button></td><td>NOT, or a - before a clause, leaves out</td></tr>
+            <tr><td><button type="button" class="link" data-q="&quot;python-requests/2.32&quot;">"python-requests/2.32"</button></td><td>a phrase</td></tr>
+            <tr><td><button type="button" class="link" data-q="country:(CN OR RU)">country:(CN OR RU)</button></td><td>a field over a group</td></tr>
+            <tr><td><button type="button" class="link" data-q="status:[400 TO 499] AND score:&gt;=50">status:[400 TO 499] AND score:&gt;=50</button></td><td>ranges of numbers</td></tr>
+            <tr><td><button type="button" class="link" data-q="path:/wp-*">path:/wp-*</button></td><td>* and ? within a value; a field takes the whole value</td></tr>
+            <tr><td><button type="button" class="link" data-q="_exists_:bot">_exists_:bot</button></td><td>the field is set</td></tr>
+          </tbody>
+        </table>
+        <p class="query__fields-head">Fields, a click adds one:</p>
+        <ul class="query__fields" id="q-fields"></ul>
+        <p class="meta">A word finds a part of anything a decision shows; a field's value is all of it. Case does not matter. <kbd>/</kbd> jumps here.</p>
+      </div>
+      <div class="scope" id="scope" role="group" aria-label="Filters from clicks" hidden></div>
       <div class="share-group" id="share-group" hidden></div>
       <div class="region" id="ledger"></div>
     </div>

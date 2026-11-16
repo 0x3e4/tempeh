@@ -1,13 +1,16 @@
 /* Hallmark · shape: app screen · genre: atmospheric · theme: brand · redesign: restyle
  * paper: oklch(15% 0.006 80) · accent: oklch(71.7% 0.098 73), the logo's tan, with one cool hue for tarpit · display: Martian Mono · body: Martian Mono
  * nav: kept, the top bar with the wordmark, time-window tabs and the live status · signature: kept, the figures as the chart's legend and readout, above the decision ledger beside its why trace · states: loading, empty, error, full, stale
+ * decisions (redesign: full, 2026-11-16): the query bar as Kibana sets it, in Graylog's syntax, its note, its syntax table and the filters from clicks as pills under it; signature: its matches marked in the rows · states: loading, empty, query error, no match with Graylog, full, stale
  * axes: dark/mono/tan · posture: restrained · contrast: pass · data: live from the admin API · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S5 R5 V4 · weakest: P, a stats page argues little; the figures now answer for the moment under the cursor, so the numbers and the lines read as one object */
+/* Hallmark · pre-emit critique: P5 H4 E4 S5 R4 V3 · weakest: V, the query bar is Kibana's on purpose, so what Graylog users know works here; the marks in the rows make it this ledger's, not a generic search box */
 /* Hallmark · waive 39b · button.link is inline text inside table rows, its ::before expands the hit area to 46px · a 32px control per ledger cell would double every decision row */
 /* Hallmark · waive 72 · the overflow is rule-title text clipped by overflow:hidden with an ellipsis, the full title in its tooltip · long Sigma rule titles in the why trace must stay on one line as buttons (49a) */
 /* Hallmark · finish-review: subagent · 8 findings · 7 resolved 1 dropped (the logo, which the owner makes) · gap: none */
+/* Hallmark · finish-review (decisions, 2026-11-16): subagent · fix · 7 findings · 7 resolved · gap: the loading, stale and Graylog states were not captured, the demo has no Graylog */
 /* Hallmark · answered F4 · the bypass menu's items are unfilled tabs in a list, not two filled buttons */
 /* Hallmark · dismissed kept · every figure the record misses is a live count or clock from the mock API that served the capture · the sections and labels are all kept */
+/* Hallmark · dismissed F1 · the straight quotes are query syntax a click puts in the field, "python-requests/2.32" as a phrase; curly ones would not parse */
 @import url("./tokens.css");
 @import url("./base.css");
 
@@ -258,6 +261,44 @@ button.stat .figure__note { text-decoration: underline dotted; text-underline-of
 #ledger-new { margin-left: auto; }
 .search { display: flex; align-items: center; gap: var(--space-xs); flex: 1 1 22rem; max-width: 34rem; }
 .search__label { color: var(--color-muted); font-size: var(--text-xs); }
+/* the decisions' query: the field takes the row, its note and the filters
+   from clicks sit right under it, as in Kibana */
+.query { gap: var(--space-sm); margin-bottom: var(--space-2xs); }
+.query .search { flex: 1 1 min(24rem, 100%); max-width: none; }
+.query .cols-menu { margin-left: 0; }
+.search__field { position: relative; flex: 1; min-width: 0; display: flex; }
+.input[aria-invalid="true"] { border-color: var(--color-error); }
+.query__foot { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2xs) var(--space-md); margin-bottom: var(--space-sm); }
+.query__note { flex: 1 1 0; min-width: 0; max-width: 65ch; min-height: 1lh; color: var(--color-muted); font-size: var(--text-xs); line-height: 1.5; }
+.query__note.is-error { color: var(--color-error); }
+/* a query being typed has not run: the list is the last one that did */
+#ledger.is-behind { opacity: 0.55; transition: opacity var(--dur-short) var(--ease-out); }
+.state__acts { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-sm); }
+.query__note .link { font-size: inherit; }
+.query__toggle { flex: none; font-size: var(--text-xs); }
+.query__toggle[aria-expanded="true"] { color: var(--color-ink); }
+.query__help { margin-bottom: var(--space-md); padding: var(--space-sm) var(--space-md); border: var(--rule-hair) solid var(--color-rule-2); background: var(--color-paper-2); font-size: var(--text-xs); }
+.query__help[hidden] { display: none; }
+.query__examples td { padding-block: var(--space-2xs); color: var(--color-ink-2); }
+.query__examples td:first-child { white-space: nowrap; }
+.query__examples .link { color: var(--color-ink); white-space: nowrap; }
+.query__fields-head { margin-block: var(--space-sm) var(--space-2xs); color: var(--color-ink-2); }
+.query__fields { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-md); margin: 0 0 var(--space-sm); padding: 0; list-style: none; }
+kbd { padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--color-rule-2); font-family: var(--font-body); font-size: inherit; }
+/* the combobox's listbox: under the field, over what follows */
+.suggest {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: var(--z-dropdown); max-height: 18rem; overflow-y: auto;
+  margin: 0; padding: var(--space-2xs) 0; list-style: none; border: var(--rule-hair) solid var(--color-rule-2); border-top: 0; background: var(--color-paper-2);
+}
+.suggest[hidden] { display: none; }
+.suggest__item { display: flex; align-items: baseline; gap: var(--space-sm); min-height: 32px; padding: var(--space-2xs) var(--space-sm); color: var(--color-ink); font-size: var(--text-xs); cursor: pointer; }
+.suggest__label { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggest__note { min-width: 0; overflow: hidden; color: var(--color-muted); text-overflow: ellipsis; white-space: nowrap; }
+.suggest__item--hint { cursor: default; }
+.suggest__item[aria-selected="true"] { background: var(--color-accent-wash); box-shadow: inset 2px 0 0 var(--color-accent); }
+@media (hover: hover) { .suggest__item:not(.suggest__item--hint):hover { background: var(--color-paper-3); } .suggest__item[aria-selected="true"]:hover { background: var(--color-accent-wash); } }
+/* what the query found, in the rows: the accent under it, so a selected row keeps it */
+mark { background: none; color: var(--color-ink); box-shadow: inset 0 -2px 0 var(--color-accent); }
 .input {
   flex: 1; min-width: 0; height: 36px; padding-inline: var(--space-sm); border: var(--rule-hair) solid var(--color-muted); border-radius: 0;
   background: var(--color-paper); color: var(--color-ink); font-size: var(--text-xs);
@@ -268,7 +309,8 @@ button.stat .figure__note { text-decoration: underline dotted; text-underline-of
 .input:focus-visible { outline-color: var(--color-focus); border-color: var(--color-ink-2); }
 .input:active { background: var(--color-paper-2); }
 .input:disabled { opacity: 0.55; cursor: not-allowed; }
-.scope { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); color: var(--color-ink-2); }
+.scope { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-sm); color: var(--color-ink-2); }
+.scope[hidden] { display: none; }
 /* relative: a visually hidden heading scrolls with its table, not the page */
 /* a table never scrolls down: what reaches past its last row (a hit area) is cut off */
 .table-wrap { position: relative; overflow-x: auto; overflow-y: hidden; }
@@ -338,8 +380,21 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 /* pagers */
 .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-md); padding-top: var(--space-sm); }
 .pager__buttons { display: flex; gap: var(--space-xs); }
-.scope__item { display: inline-flex; align-items: center; gap: var(--space-2xs); }
-.scope__item code { overflow-wrap: anywhere; }
+.scope__item {
+  display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 32px; max-width: 100%; padding-left: var(--space-xs);
+  border: var(--rule-hair) solid var(--color-rule-2); background: var(--color-paper-2); font-size: var(--text-xs);
+}
+.scope__kind { color: var(--color-muted); }
+.scope__item code { min-width: 0; color: var(--color-ink); overflow-wrap: anywhere; }
+.scope__clear {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px;
+  padding: 0; border: 0; background: transparent; color: var(--color-ink-2); cursor: pointer;
+  transition: background-color var(--dur-micro) steps(1), color var(--dur-micro) steps(1);
+}
+.scope__clear::before { content: ""; position: absolute; inset: -7px -4px; }
+@media (hover: hover) { .scope__clear:hover { background: var(--color-paper-3); color: var(--color-ink); } }
+.scope__clear:active { transform: translateY(1px); }
+.scope__clear:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .who { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-lg); margin-bottom: var(--space-lg); color: var(--color-ink-2); font-size: var(--text-sm); }
 .who[hidden] { display: none; }
 .who .clip { max-width: min(60ch, 100%); }
@@ -488,6 +543,11 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
   .host-pick { flex: 1 1 auto; min-width: 0; }
   .host-pick .select { width: 100%; max-width: none; }
   .input { font-size: var(--text-md); }
+  .query .search { flex-basis: 100%; }
+  .query__examples thead { display: none; }
+  .query__examples tr { display: grid; padding-block: var(--space-2xs); border-bottom: var(--rule-hair) solid var(--color-rule); }
+  .query__examples td { padding: 0; border: 0; }
+  .suggest__label { max-width: 70%; }
   .opt { display: none; }
   .bot-cat .meta { display: none; } /* the names say enough on a phone */
   /* full width, above the back-to-top button */
@@ -521,7 +581,9 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 @media (prefers-reduced-motion: reduce) {
   .toast { animation: none; }
   .tab, .btn, .link, .select, .input, .textarea { transition: none; }
-  .tab:active, .btn:active { transform: none; }
+  .scope__clear { transition: none; }
+  #ledger.is-behind { transition: none; }
+  .tab:active, .btn:active, .scope__clear:active { transform: none; }
   .region, .meter, .series, .stat .figure, .stat .figure__note { transition: none; }
 }
 

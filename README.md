@@ -4101,9 +4101,16 @@ front answers the chat app with its own page instead. What it shows:
 Clicking a client, a rule, a country, a network or a path filters the decisions,
 on the top lists as well as in a decision's trace. So do an AI bot (with
 whether its claim held), an MCP call, a client category and a response class:
-a click on *4xx* under *Responses* shows the decisions answered with one. The search field takes
+a click on *4xx* under *Responses* shows the decisions answered with one. Those filters stand as
+pills under the search field, each with its own button to take it away. The search field takes
 a query as Graylog and Kibana do ([below](#searching-decisions)), across everything in memory and
-not just the page shown.
+not just the page shown; <kbd>/</kbd> jumps to it. As you type it offers the fields, and after a
+field's colon the values the page has seen (the top lists' clients, paths, rules, countries and
+the like); arrow keys and Enter pick one, and in an empty field it offers your last searches, kept
+in this browser. *syntax* under the field opens examples and the list of fields. Under the field
+stands how many decisions in memory match, with a button that searches [Graylog](#older-decisions-from-graylog)
+for older ones when `events.history` is set; a query that does not read says why there instead, one still being typed (`country:`, a trailing `AND`, an open quote) waits for Enter and says what it lacks,
+and the list waits for one that does. What the query found is underlined in the rows.
 
 Any filter opens *This filter* below the list: what those decisions add up to,
 whichever tab the list is on. It shows a client's or a network's busiest and

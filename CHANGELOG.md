@@ -471,6 +471,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by its pseudonym, as `ip=` does; a shared link's summary masks the
   addresses in its query, and a query that only leaves decisions out no
   longer picks a link's decisions.
+- The dashboard's decisions search: the field takes the row, offers the
+  fields as you type and a field's values after its colon (from the top
+  lists and the decisions on the page), your last searches in an empty
+  field, and `/` jumps to it. Under it stands how many decisions in memory
+  match, with a button that searches Graylog for older ones, or why the
+  query does not read; a typo no longer shows as a failed load retried
+  every refresh, and a query still being typed (`country:`, a trailing
+  `AND`, an open quote) waits for Enter. *syntax* opens examples and the
+  fields, the filters from clicks are pills under the field, and the
+  matches are underlined in the rows. On a phone the field no longer runs
+  past the screen.
 - quic-go 0.65.0 (from 0.64.1), a week after its release, for HTTP/3 at
   the edge. govulncheck finds nothing tempeh reaches.
 - The documentation image serves the site with nginx 1.31.8 (from

@@ -32,7 +32,7 @@
     asn: /^\d+$/.test(q.get("asn") || "") ? q.get("asn") : "",
     path: q.get("path") || "",
     host: q.get("host") || "", // one host: stats, charts and decisions for it only
-    q: (q.get("q") || "").slice(0, 200), // text search over decisions
+    q: (q.get("q") || "").slice(0, 1000), // the query, as Graylog reads it (internal/search)
     mcp: q.get("mcp") || "", // an MCP endpoint, or a call as the MCP calls list names it
     bot: q.get("bot") || "", // the bot a client claims to be
     api: q.get("api") || "", // an API, as openapi.apis names it
@@ -789,6 +789,340 @@
   const historyName = () => state.history === "graylog" ? "Graylog" : clean(state.history || "");
   const backToMemory = () => el("button", { type: "button", class: "btn", onclick: () => { state.hist = null; afterPage(); } }, "back to the decisions in memory");
 
+  // ---- the query -------------------------------------------------------------
+
+  // The fields a query names, as internal/search reads them (a test keeps
+  // the two the same): the name log shipping and Graylog give it, a shorter
+  // one, and what it holds.
+  const QUERY_FIELDS = [
+    ["request_id", "id", "the request's id"],
+    ["client_ip", "ip", "an address, a network or a pattern"],
+    ["method", "", "GET, POST and the like"],
+    ["scheme", "", "http or https"],
+    ["http_host", "host", "the host asked for"],
+    ["path", "", "as sent, or as the top lists show it"],
+    ["query", "", "what follows the ?"],
+    ["proto", "", "HTTP/1.1, HTTP/2.0 or HTTP/3.0"],
+    ["status", "", "the response: 404, 4xx, [400 TO 499]"],
+    ["action", "", "allow, challenge, tarpit, labyrinth or block"],
+    ["score", "", "a number, or a range: >=50"],
+    ["reason", "", "why, as the list shows it"],
+    ["shadow_action", "", "what shadow rules would have done instead"],
+    ["rules", "rule", "a rule that matched, by its id"],
+    ["ban", "", "the ban the decision made"],
+    ["category", "", "browser, script, tool and the like"],
+    ["ua_family", "", "chrome, curl, python-requests and the like"],
+    ["bot", "", "the bot a client claims to be"],
+    ["bot_verified", "", "true or false: whether the claim held"],
+    ["country", "", "a two-letter code"],
+    ["asn", "", "a network: 24940 or AS24940"],
+    ["backend", "", "the route that took the request"],
+    ["user_agent", "ua", "the whole User-Agent"],
+    ["ja4", "", "the TLS fingerprint"],
+    ["sni", "", "the name in the TLS hello"],
+    ["api", "", "an API, as openapi.apis names it"],
+    ["api_operation", "op", "one of its operations"],
+    ["mcp_endpoint", "mcp", "an MCP endpoint, or a call"],
+    ["node", "worker", "the worker that decided"],
+    ["duration_ms", "", "how long it took, in milliseconds"],
+  ];
+  const fieldOf = (name) => {
+    const n = String(name).toLowerCase();
+    return QUERY_FIELDS.find(([f, a]) => f === n || a === n);
+  };
+  const KEYWORDS = ["AND", "OR", "NOT", "TO", "&&", "||"];
+
+  // A value as one value of a query: as it is when it can stand alone,
+  // else as a phrase (search.Quote).
+  function quoteQ(v) {
+    v = String(v ?? "");
+    if (v !== "" && !/[\s()":\\*?]/.test(v) && !KEYWORDS.includes(v) && !/^[-+!<>=[{]/.test(v)) return v;
+    return '"' + v.replace(/[\\"]/g, (c) => BS + c) + '"';
+  }
+
+  // What a field's values could be: what the top lists and the decisions
+  // on the page hold, nothing fetched for it.
+  const EVERY_ACTION = ["allow", "challenge", "tarpit", "labyrinth", "block"];
+  function fieldValues(name) {
+    const stats = state.lastStats || {}, top = stats.top || {}, evs = state.events;
+    const keys = (...dims) => dims.flatMap((d) => (top[d] || []).map((r) => r.key));
+    const of = (f) => evs.map(f);
+    const pick = {
+      request_id: () => of((e) => e.request.id),
+      client_ip: () => keys("blocked_clients", "clients").concat(of((e) => e.request.client_ip)),
+      method: () => of((e) => e.request.method),
+      scheme: () => ["https", "http"],
+      http_host: () => keys("hosts").concat(of((e) => e.request.host)),
+      path: () => keys("blocked_paths", "paths").concat(of((e) => e.request.path)),
+      proto: () => of((e) => e.request.proto),
+      status: () => ["4xx", "5xx", "2xx", "3xx"].concat(of((e) => e.request.status ? String(e.request.status) : "")),
+      action: () => EVERY_ACTION,
+      shadow_action: () => EVERY_ACTION,
+      reason: () => of((e) => e.decision.reason),
+      rules: () => keys("rules"),
+      category: () => (stats.categories || []).map((r) => r.key).concat(of((e) => (e.request.client || {}).category)),
+      ua_family: () => of((e) => (e.request.client || {}).ua_family),
+      bot: () => keys("ai_clients").map((v) => botOf(v).bot).concat(of((e) => (e.request.client || {}).bot)),
+      bot_verified: () => ["true", "false"],
+      country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
+      asn: () => keys("networks").map(asnOf),
+      backend: () => of((e) => e.request.backend),
+      user_agent: () => of((e) => (e.request.headers || {})["user-agent"]),
+      ja4: () => keys("ja4").concat(of((e) => (e.request.tls || {}).ja4)),
+      mcp_endpoint: () => keys("mcp_calls"),
+      node: () => of((e) => e.node),
+    }[name];
+    return pick ? [...new Set(pick().filter(Boolean).map(String))] : [];
+  }
+
+  // The searches that worked, newest first, in this browser only.
+  const RECENT_KEY = "tempeh-recent-queries";
+  function recentQueries() {
+    try {
+      const v = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+      return Array.isArray(v) ? v.filter((s) => typeof s === "string").slice(0, 6) : [];
+    } catch { return []; }
+  }
+  function rememberQuery(q) {
+    if (!q) return;
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify([q, ...recentQueries().filter((s) => s !== q)].slice(0, 6))); } catch { /* private window */ }
+  }
+
+  // A query still being typed waits for Enter, and says why: one that ends
+  // in a field's colon, in AND, OR or NOT, or in + - !, or leaves a quote,
+  // a group or a range open would only fail. "" for one that can run.
+  function unfinished(s) {
+    s = s.trimEnd();
+    const m = /(^|[\s(])(AND|OR|NOT|&&|\|\|)$/.exec(s);
+    if (m) return m[2] + " needs a clause after it";
+    if (/[A-Za-z_][\w.]*:$/.test(s)) return s.slice(s.search(/[A-Za-z_][\w.]*:$/)) + " needs a value";
+    if (/[+!<>=]$/.test(s) || /(^|[\s(])-$/.test(s)) return s.slice(-1) + " needs what follows it";
+    let quote = false, group = 0, range = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === BS) i++;
+      else if (c === '"') quote = !quote;
+      else if (quote) continue;
+      else if (c === "(") group++;
+      else if (c === ")") group--;
+      else if (c === "[" || c === "{") range++;
+      else if (c === "]" || c === "}") range--;
+    }
+    return quote ? "a quote is open" : group > 0 ? "a ( is open" : range > 0 ? "a range is open" : "";
+  }
+
+  // The query takes effect: the list, its URL and what it adds up to.
+  function setQuery(v) {
+    v = String(v).trim().slice(0, 1000);
+    state.draft = "";
+    if ($("q").value.trim() !== v) $("q").value = v;
+    if (v === state.q && !state.qError) {
+      renderNote();
+      return;
+    }
+    state.q = v;
+    state.event = "";
+    resetPaging();
+    syncURL();
+    pending($("ledger"), 8);
+    loadEvents();
+  }
+
+  // The suggestions, a combobox's listbox under the field: the fields as
+  // a word is typed, a field's values after its colon, the recent searches
+  // in an empty field.
+  const suggest = { items: [], active: -1 };
+  function suggestions() {
+    const input = $("q"), s = input.value, at = input.selectionStart ?? s.length;
+    if (input.selectionEnd !== at) return [];
+    if (!s.trim()) return recentQueries().map((q) => ({ label: q, note: "recent", apply: () => { input.value = q; setQuery(q); } }));
+    const before = s.slice(0, at);
+    if ((before.match(/(^|[^\\])"/g) || []).length % 2) return []; // inside a phrase
+    let start = at;
+    while (start > 0 && !/[\s(]/.test(s[start - 1])) start--;
+    const word = s.slice(start, at);
+    const m = /^([-+!]?)([A-Za-z_][\w.]*)(?::(.*))?$/.exec(word);
+    if (!m) return [];
+    const [, mod, name, value] = m;
+    const put = (text, done) => () => {
+      const after = s.slice(at).replace(/^[^\s()]*/, "");
+      input.value = s.slice(0, start) + text + (done && !after.startsWith(" ") ? " " : "") + after;
+      const caret = start + text.length + (done ? 1 : 0);
+      input.setSelectionRange(caret, caret);
+      if (done) setQuery(input.value);
+      openSuggest();
+    };
+    if (value === undefined) {
+      if (KEYWORDS.includes(name)) return [];
+      const n = name.toLowerCase();
+      return QUERY_FIELDS.filter(([f, a]) => f.startsWith(n) || a.startsWith(n) || n.length > 2 && f.includes(n))
+        .slice(0, 8).map(([f, a, note]) => ({ label: f + ":", note: a ? note + "; or " + a + ":" : note, apply: put(mod + f + ":", false) }));
+    }
+    const field = fieldOf(name);
+    if (!field || /^[([{"<>]/.test(value)) return [];
+    const v = value.toLowerCase();
+    const values = fieldValues(field[0])
+      .filter((x) => x.toLowerCase().includes(v) && x.toLowerCase() !== v)
+      .sort((a, b) => Number(b.toLowerCase().startsWith(v)) - Number(a.toLowerCase().startsWith(v)))
+      .slice(0, 8)
+      .map((x) => ({ label: name + ":" + quoteQ(x), note: field[0] === "rules" ? state.rules.get(x) || "" : "", apply: put(mod + name + ":" + quoteQ(x), true) }));
+    // None the page has seen: what the field holds, so the value can be typed.
+    return values.length || value ? values : [{ label: field[0] + ":", note: field[2], hint: true }];
+  }
+
+  function openSuggest() {
+    const input = $("q"), list = $("q-suggest");
+    const all = document.activeElement === input ? suggestions() : [];
+    suggest.items = all.filter((it) => !it.hint); // a hint is read, not picked
+    suggest.active = -1;
+    list.hidden = all.length === 0;
+    input.setAttribute("aria-expanded", String(!list.hidden));
+    input.removeAttribute("aria-activedescendant");
+    const row = (it, attrs) => el("li", { ...attrs, onmousedown: (ev) => ev.preventDefault() }, // the field keeps the focus
+      el("span", { class: "suggest__label" }, clean(it.label)), it.note ? el("span", { class: "suggest__note" }, clean(it.note)) : null);
+    list.replaceChildren(...all.map((it) => it.hint
+      ? row(it, { role: "option", class: "suggest__item suggest__item--hint", "aria-disabled": "true" })
+      : row(it, { id: "q-opt-" + suggest.items.indexOf(it), role: "option", class: "suggest__item", "aria-selected": "false", onclick: () => it.apply() })));
+  }
+
+  function closeSuggest() {
+    suggest.items = [];
+    $("q-suggest").hidden = true;
+    $("q").setAttribute("aria-expanded", "false");
+    $("q").removeAttribute("aria-activedescendant");
+  }
+
+  function moveSuggest(by) {
+    const n = suggest.items.length;
+    if (!n) return;
+    suggest.active = (suggest.active + 1 + by + n + 1) % (n + 1) - 1; // past either end: back in the field
+    const items = $("q-suggest").children;
+    for (let i = 0; i < n; i++) items[i].setAttribute("aria-selected", String(i === suggest.active));
+    if (suggest.active < 0) $("q").removeAttribute("aria-activedescendant");
+    else {
+      $("q").setAttribute("aria-activedescendant", "q-opt-" + suggest.active);
+      items[suggest.active].scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  // Under the field: how many match, why the query does not read, or how
+  // to write one.
+  function renderNote() {
+    const note = $("q-note"), input = $("q");
+    if (state.qError) input.setAttribute("aria-invalid", "true");
+    else input.removeAttribute("aria-invalid");
+    note.classList.toggle("is-error", !!state.qError && !state.draft);
+    // A query being typed has not run: the list is the last one that did.
+    $("ledger").classList.toggle("is-behind", !!state.draft);
+    const older = state.history && !state.hist ? el("button", { type: "button", class: "link", onclick: searchOlder }, "search " + historyName() + " for older ones") : null;
+    if (state.draft) {
+      note.replaceChildren("Not run yet: " + clean(state.draft) + ". Enter runs it.");
+    } else if (state.qError) {
+      // The reason alone; the fields are in the syntax list.
+      const [why, rest] = state.qError.split("; the fields: ");
+      note.replaceChildren("The query does not read: " + clean(why) + (rest ? ". " : ""),
+        rest ? el("button", { type: "button", class: "link", onclick: () => openHelp(true) }, "see the fields") : "");
+    } else if (state.hist) {
+      note.replaceChildren("Older than the decisions in memory, from " + historyName() + ".");
+    } else if (filtered()) {
+      const n = state.total || 0;
+      // None: the list says so, with the ways out.
+      note.replaceChildren(n ? fmt(n) + (n === 1 ? " decision" : " decisions") + " in memory " + (n === 1 ? "matches" : "match") + (older ? "; " : ".") : "", n ? older || "" : "");
+    } else {
+      note.replaceChildren("Words, field:value, AND, OR and NOT, as Graylog reads them.");
+    }
+  }
+
+  function openHelp(open) {
+    $("q-help-toggle").setAttribute("aria-expanded", String(open));
+    $("q-help").hidden = !open;
+    if (open) $("q-fields").scrollIntoView({ block: "nearest" });
+  }
+
+  function searchOlder() {
+    state.hist = { cursor: "", stack: [], next: "" };
+    afterPage();
+  }
+
+  // The query failed to parse: the field says why, and the list waits for
+  // a query that reads instead of trying the same one again.
+  function queryFailed(msg) {
+    state.qError = msg;
+    state.events = [];
+    state.total = 0;
+    state.event = "";
+    renderWhy();
+    renderNote();
+    renderGroupShare();
+    empty($("ledger"), "No decisions until the query reads.", "Change it above, or clear it.",
+      el("div", { class: "state__acts" }, el("button", { type: "button", class: "btn", onclick: () => { setQuery(""); $("q").focus(); } }, "clear the search")));
+    $("focus").hidden = true;
+  }
+
+  // What to mark in the rows: the query's words anywhere, a field's value
+  // in the column that shows it. Only what the query looks for: nothing
+  // after NOT or -, and of a pattern its longest literal part.
+  const MARK_COLS = {
+    client_ip: ["client"], http_host: ["request", "host"], path: ["request"], query: ["request"], method: ["request"],
+    reason: ["reason"], rules: ["reason"], ja4: ["ja4"],
+  };
+  function queryMarks(q) {
+    const any = [], cols = {};
+    let not = false;
+    for (let t of q.match(/[-+!]?(?:[A-Za-z_][\w.]*:)?(?:"(?:[^"\\]|\\.)*"|[^\s()"]+)/g) || []) {
+      if (["AND", "OR", "&&", "||"].includes(t)) continue;
+      if (t === "NOT") { not = true; continue; }
+      if (not || /^[-!]/.test(t)) { not = false; continue; }
+      t = t.replace(/^\+/, "");
+      let field = null;
+      const m = /^([A-Za-z_][\w.]*):(.*)$/.exec(t);
+      if (m && fieldOf(m[1])) [field, t] = [fieldOf(m[1])[0], m[2]];
+      if (/^[[{<>]/.test(t)) continue;
+      if (t.startsWith('"')) t = t.slice(1, -1).replace(/\\(.)/g, "$1");
+      const piece = t.split(/[*?]/).sort((a, b) => b.length - a.length)[0].toLowerCase();
+      if (piece.length < 2) continue;
+      if (!field) any.push(piece);
+      else for (const c of MARK_COLS[field] || []) (cols[c] ||= []).push(piece);
+    }
+    return (col) => any.concat(cols[col] || []);
+  }
+
+  // text with the words marked, as text nodes and <mark>s: nothing the
+  // decision holds is read as markup.
+  function marked(text, words) {
+    if (!text || !words.length) return text;
+    const low = text.toLowerCase(), out = [];
+    let i = 0;
+    while (i < text.length) {
+      let at = -1, len = 0;
+      for (const w of words) {
+        const j = low.indexOf(w, i);
+        if (j >= 0 && (at < 0 || j < at || j === at && w.length > len)) [at, len] = [j, w.length];
+      }
+      if (at < 0) break;
+      if (at > i) out.push(text.slice(i, at));
+      out.push(el("mark", {}, text.slice(at, at + len)));
+      i = at + len;
+    }
+    out.push(text.slice(i));
+    return out;
+  }
+
+  function renderQueryHelp() {
+    full($("q-fields"), QUERY_FIELDS.map(([f, a, note]) => el("li", {},
+      el("button", { type: "button", class: "link", title: note, onclick: () => insertField(f) }, f + ":"),
+      a ? el("span", { class: "meta" }, " " + a + ":") : null)));
+  }
+
+  // A field from the list goes at the end of the query, ready for its value.
+  function insertField(f) {
+    const input = $("q"), s = input.value.trimEnd();
+    input.value = (s ? s + " " : "") + f + ":";
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    openSuggest();
+  }
+
   function renderScope() {
     const scope = $("scope");
     const parts = [];
@@ -808,12 +1142,22 @@
     if (state.category) parts.push(["category", clean(catName(state.category === "unknown" ? "" : state.category)), () => { state.category = ""; }]);
     if (state.status) parts.push(["response", clean(statusName(state.status)), () => { state.status = ""; }]);
     scope.hidden = parts.length === 0;
-    morph(scope, parts.map(([kind, value, clear]) => el("span", { class: "scope__item" },
-      kind + " ", el("code", {}, value), " ",
-      el("button", {
-        type: "button", class: "link",
-        onclick: () => { clear(); resetPaging(); state.event = ""; syncURL(); renderScope(); loadEvents(); },
-      }, "clear"))));
+    // Beside the query, as Kibana sets its filters: each one a pill that
+    // goes with its button.
+    morph(scope, parts.map(([kind, value, clear]) => {
+      const code = el("code", {}, value);
+      return el("span", { class: "scope__item" },
+        el("span", { class: "scope__kind" }, kind), " ", code,
+        el("button", {
+          type: "button", class: "scope__clear", "aria-label": "Remove the filter " + kind + " " + code.textContent, title: "Remove this filter",
+          onclick: () => {
+            clear(); resetPaging(); state.event = ""; syncURL(); renderScope(); loadEvents();
+            const left = scope.querySelector(".scope__clear");
+            (left || $("q")).focus({ preventScroll: true });
+          },
+        }, svg("svg", { class: "icon", viewBox: "0 0 16 16", width: "12", height: "12", "aria-hidden": "true", focusable: "false" },
+          svg("path", { d: "M3.5 2.1 8 6.6l4.5-4.5 1.4 1.4L9.4 8l4.5 4.5-1.4 1.4L8 9.4l-4.5 4.5-1.4-1.4L6.6 8 2.1 3.5z" }))));
+    }));
   }
 
   // The decisions' columns: action always shows (without the request it
@@ -869,6 +1213,7 @@
   function renderLedger() {
     const list = state.events;
     renderGroupShare();
+    renderNote();
     if (!list.length && state.hist) {
       empty($("ledger"), "Nothing older in " + historyName() + (filtered() || state.action !== "all" ? " matches." : "."),
         "It reaches back events.history.max_age (30 days by default), and holds what log shipping sent.", backToMemory());
@@ -881,10 +1226,24 @@
         return;
       }
       const [title, hint] = ACTION_EMPTY[state.action];
-      empty($("ledger"), state.q ? "No decisions match “" + clean(state.q) + "”." : filtered() ? "No matching decisions." : title,
-        filtered() ? "The filter only searches the decisions still in memory." : hint);
+      if (!filtered()) {
+        empty($("ledger"), title, hint);
+        return;
+      }
+      const pills = FILTERS.some((k) => k !== "q" && state[k]);
+      const btn = (label, onclick) => el("button", { type: "button", class: "btn", onclick }, label);
+      empty($("ledger"), "No decision in memory matches.",
+        state.history ? "Older decisions are in " + historyName() + "." : "The search covers the decisions in memory, events.ring of them on each worker.",
+        el("div", { class: "state__acts" },
+          state.history ? btn("search " + historyName(), searchOlder) : null,
+          state.q ? btn("clear the search", () => { setQuery(""); $("q").focus(); }) : null,
+          pills ? btn("remove the filters", () => {
+            for (const k of FILTERS) if (k !== "q") state[k] = "";
+            resetPaging(); state.event = ""; syncURL(); renderScope(); pending($("ledger"), 8); loadEvents();
+          }) : null));
       return;
     }
+    const hl = queryMarks(state.q);
     const rows = list.map((e) => {
       const r = e.request, d = e.decision;
       const select = () => {
@@ -900,16 +1259,16 @@
         on.score ? el("td", { "data-col": "score", class: "num opt" }, String(d.score)) : null,
         on.status ? el("td", { "data-col": "status", class: "num nowrap", title: r.status ? statusName(r.status) : "no response" }, r.status ? String(r.status) : "–") : null,
         on.client ? el("td", { "data-col": "client" }, el("span", { class: "client" }, flag(c.country),
-          el("span", { class: "clip clip--client", title: clean(r.client_ip) }, clean(r.client_ip)))) : null,
+          el("span", { class: "clip clip--client", title: clean(r.client_ip) }, marked(clean(r.client_ip), hl("client"))))) : null,
         on.request ? el("td", { "data-col": "request", class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
-          onclick: (ev) => { ev.stopPropagation(); select(); } }, clean(r.method + " " + uri(r) + (state.host || on.host ? "" : "  " + r.host)))) : null,
-        on.host ? el("td", { "data-col": "host", class: "opt host-cell" }, el("span", { class: "clip", title: clean(r.host) }, clean(r.host))) : null,
+          onclick: (ev) => { ev.stopPropagation(); select(); } }, marked(clean(r.method + " " + uri(r) + (state.host || on.host ? "" : "  " + r.host)), hl("request")))) : null,
+        on.host ? el("td", { "data-col": "host", class: "opt host-cell" }, el("span", { class: "clip", title: clean(r.host) }, marked(clean(r.host), hl("host")))) : null,
         on.category ? el("td", { "data-col": "category", class: "opt nowrap meta" }, clean(c.category || "")) : null,
         on.bot_score ? el("td", { "data-col": "bot_score", class: "num opt" }, c.bot_score != null ? String(c.bot_score) : "") : null,
         on.cost ? el("td", { "data-col": "cost", class: "num opt" }, r.cost_spent || r.cost ? String(r.cost_spent || r.cost) : "") : null,
-        on.ja4 ? el("td", { "data-col": "ja4", class: "opt" }, el("span", { class: "clip clip--short", title: clean((r.tls || {}).ja4 || "") }, clean((r.tls || {}).ja4 || ""))) : null,
+        on.ja4 ? el("td", { "data-col": "ja4", class: "opt" }, el("span", { class: "clip clip--short", title: clean((r.tls || {}).ja4 || "") }, marked(clean((r.tls || {}).ja4 || ""), hl("ja4")))) : null,
         on.worker ? el("td", { "data-col": "worker", class: "opt nowrap meta" }, clean(e.node || "")) : null,
-        on.reason ? el("td", { "data-col": "reason", class: "opt opt--wide" }, el("span", { class: "clip clip--short", title: clean(d.reason) }, clean(d.reason))) : null);
+        on.reason ? el("td", { "data-col": "reason", class: "opt opt--wide" }, el("span", { class: "clip clip--short", title: clean(d.reason) }, marked(clean(d.reason), hl("reason")))) : null);
     });
     const on = ledgerCols;
     const from = state.offset + 1, to = state.offset + list.length;
@@ -976,6 +1335,7 @@
         showEvents({ events: evs, total: evs.length, offset: 0 }, false, new Set());
       } catch (err) {
         if (gen !== state.ledgerGen) return;
+        if (/^q: /.test(err.message)) { queryFailed(err.message.slice(3)); return; }
         empty($("ledger"), "Could not read the older decisions: " + clean(err.message),
           "events.history says where they are read from; the token needs search rights on the stream.", backToMemory());
       }
@@ -997,6 +1357,7 @@
       showEvents(next, live, known);
     } catch (err) {
       if (gen !== state.ledgerGen) return;
+      if (/^q: /.test(err.message)) { queryFailed(err.message.slice(3)); return; }
       if (live) stale($("ledger"), "api/events", err);
       else failed($("ledger"), "api/events", err);
       if ($("why").getAttribute("aria-busy")) empty($("why"), "No decision to explain yet.", "The trace appears once decisions load.");
@@ -1005,6 +1366,8 @@
 
   function showEvents(next, live, known) {
     state.held = null;
+    state.qError = "";
+    if (state.q && !live) rememberQuery(state.q);
     $("ledger-new").hidden = true;
     state.events = next.events;
     state.total = next.total;
@@ -1519,7 +1882,7 @@
     if (kind === "asn") state.asn = asnOf(value);
     else if (kind === "bot") ({ bot: state.bot, verified: state.verified } = botOf(value));
     else if (kind === "category") state.category = value || "unknown"; // as the list names clients without one
-    else if (kind === "q") state.q = value.toLowerCase();
+    else if (kind === "q") state.q = quoteQ(value); // a JA4, a swarm, a route: one value, whatever it holds
     else state[kind] = value;
   }
 
@@ -2073,6 +2436,7 @@
       if (gen === state.focusGen) renderFocus(body);
     } catch (err) {
       if (gen !== state.focusGen) return;
+      if (/^q: /.test(err.message)) { $("focus").hidden = true; return; }
       $("focus").hidden = false;
       stale($("focus-lists"), "api/events/summary", err);
     }
@@ -3391,18 +3755,44 @@
   const search = $("q");
   search.value = state.q;
   let typing = 0;
+  const commit = () => { clearTimeout(typing); setQuery(search.value); };
   search.addEventListener("input", () => {
     clearTimeout(typing);
-    typing = setTimeout(() => {
-      const v = search.value.trim().slice(0, 200);
-      if (v === state.q) return;
-      state.q = v;
-      state.event = "";
-      resetPaging();
-      syncURL();
-      pending($("ledger"), 8);
-      loadEvents();
-    }, 300);
+    state.draft = unfinished(search.value);
+    if (!state.draft) typing = setTimeout(commit, 400);
+    renderNote();
+    openSuggest();
+  });
+  search.addEventListener("keydown", (ev) => {
+    const open = !$("q-suggest").hidden;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      if (!open) openSuggest();
+      else moveSuggest(ev.key === "ArrowDown" ? 1 : -1);
+      ev.preventDefault();
+    } else if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (open && suggest.active >= 0) suggest.items[suggest.active].apply();
+      else { closeSuggest(); commit(); }
+    } else if (ev.key === "Escape" && open) {
+      ev.preventDefault(); // the field keeps its query: Escape again clears it
+      closeSuggest();
+    }
+  });
+  for (const ev of ["focus", "click"]) search.addEventListener(ev, openSuggest);
+  search.addEventListener("blur", closeSuggest);
+  search.addEventListener("search", commit); // the field's own clear button
+  $("q-help-toggle").addEventListener("click", (ev) => openHelp(ev.currentTarget.getAttribute("aria-expanded") !== "true"));
+  for (const b of $("q-help").querySelectorAll("button[data-q]")) {
+    b.addEventListener("click", () => { setQuery(b.dataset.q); search.focus(); });
+  }
+  renderQueryHelp();
+  // / goes to the search, as on most sites with one.
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented || state.page !== "overview") return;
+    if (ev.target instanceof Element && ev.target.closest("input, textarea, select, [contenteditable]")) return;
+    ev.preventDefault();
+    search.focus();
+    search.select();
   });
   document.addEventListener("pointerdown", (ev) => {
     for (const c of [traffic, saved]) if (c.target && !c.box.contains(ev.target)) moveCursor(c, null);
