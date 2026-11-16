@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   What the data directory kept before tempeh wrote its file goes into it
   once, at the start, and out of the data directory, with what was taken
   and who had made it in the audit log.
+  `./setup.sh` asks whether tempeh may write tempeh.yaml (yes by default):
+  it then puts the file in `config/tempeh/`, hands that folder to tempeh's
+  user with your group allowed to edit, and mounts it writable as
+  `/config` (`TEMPEH_CONFIG`), the rest of `config/` staying read-only; no
+  keeps the read-only file and sets `write_config: off`.
+  `compose.yml.example` says how to do the same by hand.
 - An audit log tempeh reads back: who changed what, who signed in, what
   was refused and what tempeh did by itself, for admins through
   the dashboard's *Audit* page, `tempeh ctl audit` and `GET /v1/audit`,

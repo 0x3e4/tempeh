@@ -234,10 +234,13 @@ It covers a single instance or a cluster of 2 to 9 workers, workers on several
 hosts sharing their state through Redis (Valkey), where TLS ends (at tempeh,
 at Caddy with automatic certificates, or at a proxy such as Cloudflare in
 front), the load balancer that follows from that, your upstream and the
-Docker network it is on, ports, site names, the dashboard, GeoIP, kernel
-blocking, alerts and this documentation as a site of its own. `./setup.sh --defaults` takes every default: two workers
-behind HAProxy, a self-signed certificate and a demo site. Run it again to
-change your answers; it keeps a backup of every file it replaces.
+Docker network it is on, ports, site names, the dashboard, whether tempeh
+writes the dashboard's changes into [tempeh.yaml](#written-into-tempehyaml)
+(`config/tempeh/`, by default), GeoIP, kernel blocking, alerts and this
+documentation as a site of its own. `./setup.sh --defaults` takes every
+default: two workers behind HAProxy, a self-signed certificate and a demo
+site. Run it again to change your answers; it keeps a backup of every file
+it replaces.
 
 **To try it as it is,** the example stack:
 
@@ -4424,10 +4427,25 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 - **Where tempeh may not write the file** (mounted read-only, owned by
   another user), changes are kept in the data directory as before, and what
   the file sets stays fixed on the dashboard; *Settings* → *Hosts* says which
-  it is. The image's own copy and the file `./setup.sh` mounts are read-only;
-  mount the file's directory writable for tempeh's user (65532) to let it
-  write. A file bind-mounted on its own is written in place, as it cannot be
+  it is. The image's own copy is read-only. `./setup.sh` asks: by default it
+  puts the file in `config/tempeh/`, a folder of its own that it hands to
+  tempeh's user (65532) with your group allowed to edit, and mounts that
+  writable, while the rest of `config/` stays read-only; answer no for a
+  read-only file and `write_config: off`. By hand:
+
+  ```yaml
+  environment:
+    TEMPEH_CONFIG: /config/tempeh.yaml
+  volumes:
+    - ./config/tempeh:/config   # sudo chown -R 65532:$(id -g) config/tempeh && sudo chmod 2770 config/tempeh
+  ```
+
+  A file bind-mounted on its own is written in place, as it cannot be
   replaced.
+- **Running `./setup.sh` again** writes tempeh.yaml anew from its answers,
+  which takes the changes made on the dashboard out of it; the version
+  before is kept beside it (`tempeh.yaml.bak-<time>`) and in
+  `config-history/`.
 - **What the data directory kept before** (hosts, routes, bot rules and rule
   modes changed on the dashboard while tempeh did not write its file) goes
   into tempeh.yaml once, when tempeh starts and may write it, and out of
@@ -5056,7 +5074,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 ├── mkdocs.yml            the documentation site's pages and theme
 ├── Dockerfile            build → distroless runtime, plus the enforcer and docs targets
 ├── compose.yml.example   HAProxy + two tempeh workers + nginx; profiles monitoring · kernel · notify · docs
-└── setup.sh              asks how tempeh should run here and writes compose.yml, config/ and .env
+└── setup.sh              asks how tempeh should run here and writes compose.yml, config/ (tempeh.yaml in config/tempeh/) and .env
 ```
 
 <details>

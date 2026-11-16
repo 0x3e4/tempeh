@@ -47,10 +47,18 @@ x-tempeh: &tempeh
     TEMPEH_DASHBOARD_DOCS_URL: ${TEMPEH_DASHBOARD_DOCS_URL:-} # the header's docs link, e.g. http://127.0.0.1:8000/ (the docs profile); empty: dashboard.docs_url
     TEMPEH_PROXY_PROTOCOL: "true"             # client addresses come from lb
     TEMPEH_TRUSTED_PROXIES: 192.168.231.10    # lb, and only lb
+    # To let the dashboard's changes go into tempeh.yaml (write_config), give
+    # tempeh a folder of its own with the file in it, writable for uid 65532:
+    #   mkdir -p config/tempeh && cp deploy/tempeh.yaml config/tempeh/
+    #   sudo chown -R 65532:$(id -g) config/tempeh && sudo chmod 2770 config/tempeh
+    # and uncomment these two lines; without them tempeh uses the image's
+    # copy, which it cannot write, and keeps such changes in tempeh-data.
+    # TEMPEH_CONFIG: /config/tempeh.yaml
   volumes:
     - ./policies:/etc/tempeh/policies:ro # edit, then `tempeh ctl reload`
     - ./rules/sigma/local:/etc/tempeh/rules/sigma/local:ro
     - tempeh-data:/data # events, bans, admin token: shared by the workers
+    # - ./config/tempeh:/config # tempeh.yaml, written by tempeh (see TEMPEH_CONFIG)
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]

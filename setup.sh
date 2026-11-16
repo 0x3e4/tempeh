@@ -1,6 +1,7 @@
 #!/bin/sh
 # setup.sh: asks how tempeh should run on this host and writes the files for
-# it: compose.yml, config/tempeh.yaml, the load balancer's configuration in
+# it: compose.yml, config/tempeh/tempeh.yaml (or config/tempeh.yaml), the load
+# balancer's configuration in
 # config/ and secrets in .env.
 #
 #   ./setup.sh             ask; Enter takes the answer in [brackets]
@@ -306,6 +307,11 @@ if [ "$dashboard" = y ]; then
     ask dash_user "Header your login proxy names the user in: X-authentik-username, X-Forwarded-User, ... (empty: none, changes are by \"dashboard\")" ""
   fi
 fi
+# What the dashboard and tempeh ctl change of what tempeh.yaml holds (hosts,
+# routes, bot rules, rule modes, the pages) goes into tempeh.yaml itself
+# when tempeh may write it: config/tempeh/ is then mounted writable for
+# tempeh alone, the rest of config/ stays read-only.
+yesno writecfg "Let tempeh write the changes made on the dashboard or with tempeh ctl into config/tempeh/tempeh.yaml?" y
 yesno geoip "Look up each client's country and network (free DB-IP databases)?" y
 enforcer=n
 if [ "$tlsmode" = 1 ] && [ "$(uname -s 2>/dev/null)" = Linux ]; then
@@ -364,6 +370,7 @@ fi
 say "Site names:    ${hosts:-any}"
 [ "$redis" = none ] || say "Redis:         $redis"
 say "Dashboard:     $dashboard$( [ "$dashboard" = y ] && echo " ($dash_host)")"
+say "tempeh.yaml:   $( [ "$writecfg" = y ] && echo "config/tempeh/tempeh.yaml, tempeh writes changes into it" || echo "config/tempeh.yaml, read-only for tempeh")"
 say "GeoIP:         $geoip   kernel: $enforcer   alerts: $notify   monitoring: $monitoring"
 [ "$docs" = n ] || say "Docs:          ${docs_host:-127.0.0.1:8000}"
 say "Image:         $image"
@@ -391,14 +398,17 @@ replace() {
   mv "$1.tmp" "$1"
 }
 
-# config/tempeh.yaml: the image's configuration with your answers.
-keep config/tempeh.yaml
+# tempeh.yaml: the image's configuration with your answers, in a folder of
+# its own when tempeh writes it (config/tempeh/), else config/tempeh.yaml.
+if [ "$writecfg" = y ]; then cfg=config/tempeh/tempeh.yaml; mkdir -p config/tempeh; else cfg=config/tempeh.yaml; fi
+keep $cfg
 {
   say "# Written by setup.sh on $(date '+%Y-%m-%d %H:%M') from deploy/tempeh.yaml. Change"
-  say "# it as you like; setup.sh writes it anew (keeping a backup) when run again."
+  say "# it as you like; setup.sh writes it anew (keeping a backup) when run again,"
+  say "# which takes the dashboard's changes in it back out: see the backup."
   cat deploy/tempeh.yaml
-} > config/tempeh.yaml
-cfg=config/tempeh.yaml
+} > $cfg
+[ "$writecfg" = y ] || replace $cfg 'write_config: auto' 'write_config: off           # setup.sh: tempeh.yaml is mounted read-only'
 if [ "$tlsmode" != 1 ]; then
   replace $cfg '  https: ":8443"' '  https: ""               # TLS ends in front of tempeh'
 elif [ -n "$certs" ]; then
@@ -447,6 +457,23 @@ case $lb in
 esac
 if [ -n "$trusted_ext" ]; then
   trusted=$(echo "${trusted:+$trusted,}$trusted_ext" | tr -d ' ')
+fi
+
+# tempeh.yaml is done: where tempeh writes it, hand its folder over. tempeh
+# runs as 65532 in the image: it owns the folder, your group may edit the
+# file, and the setgid bit keeps that group on the files tempeh writes in
+# place of it.
+if [ "$writecfg" = y ]; then
+  _g=$(id -g)
+  if [ "$(id -u)" = 0 ]; then _do=
+  elif ! command -v sudo >/dev/null 2>&1; then _do=none
+  elif [ -n "$defaults" ]; then _do="sudo -n" # no password prompt to wait on
+  else _do=sudo; fi
+  if [ "$_do" = none ] || ! $_do chown -R "65532:$_g" config/tempeh 2>/dev/null || ! $_do chmod 2770 config/tempeh || ! $_do chmod 0660 $cfg; then
+    say "setup: could not hand config/tempeh/ to tempeh (uid 65532). Run:"
+    say "  sudo chown -R 65532:$_g config/tempeh && sudo chmod 2770 config/tempeh && sudo chmod 0660 $cfg"
+    say "Until then tempeh keeps the dashboard's changes in its data volume."
+  fi
 fi
 
 # The load balancer's configuration.
@@ -606,6 +633,7 @@ keep compose.yml
     say "  image: $image"
   fi
   say "  environment: &tempeh-env"
+  [ "$writecfg" = n ] || say "    TEMPEH_CONFIG: /config/tempeh.yaml"
   say "    TEMPEH_UPSTREAM: ${upstream:-http://demo:80}"
   say "    TEMPEH_UPSTREAM_TLS_VERIFY: \"$verify\""
   say "    TEMPEH_PROXY_PROTOCOL: \"$proxy_protocol\""
@@ -614,7 +642,11 @@ keep compose.yml
   [ "$notify" = n ] || say "    TEMPEH_APPRISE_URL: http://apprise:8000"
   [ "$dashboard" = n ] || say "    TEMPEH_DASHBOARD_USER_HEADER: \${TEMPEH_DASHBOARD_USER_HEADER:-} # in .env; empty: changes are by \"dashboard\""
   say "  volumes:"
-  say "    - ./config/tempeh.yaml:/etc/tempeh/tempeh.yaml:ro"
+  if [ "$writecfg" = y ]; then
+    say "    - ./config/tempeh:/config # tempeh writes the dashboard's changes into tempeh.yaml here"
+  else
+    say "    - ./config/tempeh.yaml:/etc/tempeh/tempeh.yaml:ro"
+  fi
   say "    - ./policies:/etc/tempeh/policies:ro # edit, then \`tempeh ctl reload\`"
   say "    - ./rules/sigma/local:/etc/tempeh/rules/sigma/local:ro"
   say "    - tempeh-data:/data"
