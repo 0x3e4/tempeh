@@ -7,7 +7,7 @@
 (() => {
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
-  const PAGES = ["overview", "bots", "rules", "bans", "apis", "settings"];
+  const PAGES = ["overview", "bots", "rules", "bans", "apis", "settings", "audit"];
   const REFRESH_MS = 15000;
   const PAGE = 25;
   const BAN_PAGE = 20;
@@ -219,6 +219,7 @@
     filterParams(p);
     if (state.before) p.set("before", state.before);
     if (state.event) p.set("event", state.event);
+    if (state.page === "audit") auditParams(p);
     const s = p.toString();
     history.replaceState(null, "", s ? "?" + s : location.pathname);
   }
@@ -3546,6 +3547,181 @@
 
   // ---- refresh loop ----------------------------------------------------------
 
+  // ---- audit -------------------------------------------------------------------
+
+  // The audit page: what it shows lives in the URL (aw, ak, aa, ac, aq), as
+  // the decisions' filters do; it is read for admins only.
+  const AUDIT_WINDOWS = ["1h", "24h", "7d", "30d", "90d"];
+  const AUDIT_KINDS = ["", "change", "sign-in", "refused", "automatic", "view"];
+  const AUDIT_PAGE = 50;
+  const auditing = (() => {
+    const p = new URLSearchParams(location.search);
+    return {
+      window: AUDIT_WINDOWS.includes(p.get("aw")) ? p.get("aw") : "24h",
+      kind: AUDIT_KINDS.includes(p.get("ak")) ? p.get("ak") : "",
+      actor: (p.get("aa") || "").slice(0, 256),
+      action: (p.get("ac") || "").slice(0, 256),
+      q: (p.get("aq") || "").slice(0, 256),
+      offset: 0,
+      until: "", // while paging, the newest stays where it was
+      open: new Set(), // records whose details are open, by id
+      gen: 0,
+      last: null,
+    };
+  })();
+
+  function auditParams(p) {
+    const a = auditing;
+    if (a.window !== "24h") p.set("aw", a.window);
+    if (a.kind) p.set("ak", a.kind);
+    if (a.actor) p.set("aa", a.actor);
+    if (a.action) p.set("ac", a.action);
+    if (a.q) p.set("aq", a.q);
+  }
+
+  function auditPath() {
+    const a = auditing, p = new URLSearchParams({ since: a.window, limit: String(AUDIT_PAGE) });
+    if (a.kind) p.set("kind", a.kind);
+    if (a.actor) p.set("actor", a.actor);
+    if (a.action) p.set("action", a.action);
+    if (a.q) p.set("q", a.q);
+    if (a.offset) p.set("offset", String(a.offset));
+    if (a.until) p.set("until", a.until);
+    return "api/audit?" + p;
+  }
+
+  // A change of filter starts at the newest again.
+  function auditFilter(change) {
+    change(auditing);
+    auditing.offset = 0;
+    auditing.until = "";
+    syncURL();
+    pending($("audit"), 8);
+    loadAudit();
+  }
+
+  async function loadAudit(live) {
+    if (!allowed.audit) return;
+    if (live && auditing.offset) return; // a page further back stays as it is
+    const gen = ++auditing.gen;
+    renderAuditTabs();
+    try {
+      const page = await api(auditPath());
+      if (gen !== auditing.gen) return;
+      auditing.last = page;
+      renderAudit(page);
+    } catch (err) {
+      if (gen !== auditing.gen) return;
+      if (live) stale($("audit"), "api/audit", err);
+      else failed($("audit"), "api/audit", err);
+    }
+  }
+
+  function renderAuditTabs() {
+    const a = auditing, kinds = (a.last && a.last.kinds) || {};
+    for (const b of document.querySelectorAll("[data-audit-window]")) b.setAttribute("aria-pressed", String(b.dataset.auditWindow === a.window));
+    for (const b of document.querySelectorAll("[data-audit-kind]")) {
+      const k = b.dataset.auditKind;
+      b.setAttribute("aria-pressed", String(k === a.kind));
+      const n = k ? kinds[k] || 0 : Object.values(kinds).reduce((s, x) => s + x, 0);
+      b.dataset.count = a.last ? fmt(n) : "";
+      // Link views only where there are some, or picked.
+      if (k === "view") b.hidden = !n && a.kind !== "view";
+    }
+  }
+
+  // A picker of the values the window holds, with the one picked kept
+  // even when the window no longer has it.
+  function auditPicker(node, all, picked, label) {
+    const values = picked && !all.includes(picked) ? [picked, ...all] : all;
+    node.replaceChildren(el("option", { value: "" }, label), ...values.map((v) => el("option", { value: v }, clean(v))));
+    node.value = picked;
+  }
+
+  const AUDIT_QUIET = new Set(["user", "role", "token", "had_token", "refused_since_last"]);
+  // What a record changed, in a line: its fields as they came, those that
+  // say who it was left out (the who column has them).
+  function auditWhat(e) {
+    const f = e.fields || {};
+    return Object.entries(f).filter(([k, v]) => !AUDIT_QUIET.has(k) && v !== "" && v != null).map(([k, v]) =>
+      k.replace(/_/g, " ") + " " + (Array.isArray(v) ? v.join(", ") : v && typeof v === "object" ? JSON.stringify(v) : String(v))).join(", ");
+  }
+
+  const AUDIT_EMPTY_WINDOW = { "1h": "the last hour", "24h": "the last 24 hours", "7d": "the last 7 days", "30d": "the last 30 days", "90d": "the last 90 days" };
+
+  function renderAudit(page) {
+    const a = auditing, entries = page.entries || [];
+    renderAuditTabs();
+    auditPicker($("audit-actor"), page.actors || [], a.actor, "everyone");
+    auditPicker($("audit-action"), page.actions || [], a.action, "every action");
+    $("audit-meta").textContent = page.source === "cluster" ? "from every worker" : "from the workers on this host";
+    const filteredAudit = a.kind || a.actor || a.action || a.q;
+    // The note speaks only when it has more to say than the tabs: what a
+    // filter found, or why the shared stream was not read.
+    $("audit-note").classList.toggle("is-error", !!page.error);
+    $("audit-note").textContent = page.error
+      ? "The shared stream did not answer (" + clean(page.error) + "): these are this host's records only."
+      : filteredAudit && entries.length ? fmt(page.total) + (page.total === 1 ? " record matches." : " records match.") : "";
+    if (!entries.length) {
+      if (filteredAudit) {
+        empty($("audit"), "No record matches.", "Other filters, or a longer window, may find it.",
+          el("div", { class: "state__acts" }, el("button", { type: "button", class: "btn", onclick: () => {
+            auditFilter((x) => { x.kind = ""; x.actor = ""; x.action = ""; x.q = ""; });
+            $("audit-q").value = "";
+          } }, "clear the filters")));
+      } else {
+        empty($("audit"), "Nothing in " + AUDIT_EMPTY_WINDOW[a.window] + ".", "Changes, sign-ins and refused requests show up here as they happen.");
+      }
+      return;
+    }
+    // The worker column, where there is more than one.
+    const workers = new Set(entries.map((e) => e.node || "")).size > 1;
+    const rows = entries.flatMap((e) => {
+      const open = a.open.has(e.id), more = "audit-more-" + e.id;
+      const what = e.action || e.msg;
+      const detail = auditWhat(e);
+      const status = e.status ? String(e.status) : e.outcome;
+      const when = new Date(e.time);
+      // How it ended sits beside who acted: "alice 403", then what.
+      const row = el("tr", { key: e.id },
+        el("td", { class: "nowrap audit__time" }, el("time", { datetime: e.time, title: when.toString() },
+          when.toLocaleDateString("en", { month: "short", day: "numeric" }) + " " + clock(when))),
+        el("td", { class: "audit__who" }, el("span", { class: "badge badge--" + e.actor_type }, e.actor_type),
+          e.actor !== e.actor_type ? [" ", el("span", { class: "audit__actor" }, clean(e.actor))] : null),
+        el("td", { class: "nowrap audit__status" }, el("span", { class: "pill pill--" + e.outcome, title: e.outcome }, clean(status))),
+        el("td", { class: "audit__what" }, el("code", {}, clean(what)), detail ? el("span", { class: "audit__detail meta" }, clean(detail)) : null),
+        workers ? el("td", { class: "nowrap opt" }, clean(e.node || "")) : null,
+        el("td", { class: "nowrap audit__toggle" }, el("button", {
+          type: "button", class: "link", "aria-expanded": String(open), "aria-controls": more,
+          onclick: (ev) => {
+            if (a.open.has(e.id)) a.open.delete(e.id); else a.open.add(e.id);
+            const on = a.open.has(e.id);
+            ev.currentTarget.setAttribute("aria-expanded", String(on));
+            ev.currentTarget.textContent = on ? "hide" : "details";
+            $(more).hidden = !on;
+          },
+        }, open ? "hide" : "details")));
+      // Line by line: clean() would show the line breaks as escapes.
+      const json = JSON.stringify(e, null, 2).split("\n").map(clean).join("\n");
+      const extra = el("tr", { id: more, class: "audit__more", hidden: !open },
+        el("td", { colspan: workers ? "6" : "5" }, el("pre", { class: "audit__json" }, json)));
+      return [row, extra];
+    });
+    const from = a.offset + 1, to = a.offset + entries.length;
+    const newer = a.offset ? () => { a.offset = Math.max(0, a.offset - AUDIT_PAGE); if (!a.offset) a.until = ""; return loadAudit(); } : null;
+    const older = to < page.total && to < 10000 ? () => { if (!a.offset) a.until = new Date().toISOString().replace(/\.\d+Z$/, "Z"); a.offset += AUDIT_PAGE; return loadAudit(); } : null;
+    full($("audit"),
+      el("div", { class: "table-wrap" }, el("table", { class: "audit__table" },
+        el("caption", { class: "visually-hidden" }, "Audit records, newest first"),
+        el("thead", {}, el("tr", {},
+          el("th", { scope: "col" }, "time"), el("th", { scope: "col" }, "who"), el("th", { scope: "col" }, "status"),
+          el("th", { scope: "col" }, "what"), workers ? el("th", { scope: "col", class: "opt" }, "worker") : null,
+          el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "details")))),
+        el("tbody", {}, rows))),
+      // One page needs no pager.
+      newer || older ? pager("Audit pages", from, to, page.total, newer, older) : null);
+  }
+
   async function refresh() {
     clearTimeout(state.timer);
     const gen = ++state.gen;
@@ -3636,6 +3812,7 @@
     } else {
       stale($("bans"), "api/bans", bans.reason);
     }
+    if (state.page === "audit") await loadAudit(true);
     renderScope();
     await loadEvents(true);
     if (gen !== state.gen) return;
@@ -3699,6 +3876,10 @@
     requestAnimationFrame(fitColumns); // the table was laid out hidden
     if (top) window.scrollTo({ top: 0 });
     if (page === "bots" || page === "settings" || page === "apis") refresh(); // their lists are only fetched while shown
+    if (page === "audit") {
+      pending($("audit"), 8);
+      loadAudit();
+    }
   }
   // Back to the top, on a phone, once the page is a screen or more down.
   const toTop = $("to-top");
@@ -3786,6 +3967,21 @@
     b.addEventListener("click", () => { setQuery(b.dataset.q); search.focus(); });
   }
   renderQueryHelp();
+  for (const b of document.querySelectorAll("[data-audit-window]")) b.addEventListener("click", () => auditFilter((a) => { a.window = b.dataset.auditWindow; }));
+  for (const b of document.querySelectorAll("[data-audit-kind]")) b.addEventListener("click", () => auditFilter((a) => { a.kind = b.dataset.auditKind; }));
+  $("audit-actor").addEventListener("change", (ev) => auditFilter((a) => { a.actor = ev.target.value; }));
+  $("audit-action").addEventListener("change", (ev) => auditFilter((a) => { a.action = ev.target.value; }));
+  auditPicker($("audit-actor"), [], auditing.actor, "everyone");
+  auditPicker($("audit-action"), [], auditing.action, "every action");
+  $("audit-q").value = auditing.q;
+  let auditTyping = 0;
+  $("audit-q").addEventListener("input", (ev) => {
+    clearTimeout(auditTyping);
+    auditTyping = setTimeout(() => {
+      const v = ev.target.value.trim().slice(0, 256);
+      if (v !== auditing.q) auditFilter((a) => { a.q = v; });
+    }, 400);
+  });
   // / goes to the search, as on most sites with one.
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented || state.page !== "overview") return;
@@ -3900,6 +4096,12 @@
     $("route-form").hidden = !allowed.admin;
     $("test-add").hidden = !allowed.admin;
     $("admin").hidden = !allowed.admin;
+    $("audit-tab").hidden = !allowed.audit;
+    if (state.page === "audit" && !allowed.audit) setPage("overview", false);
+    else if (state.page === "audit") {
+      pending($("audit"), 8);
+      loadAudit();
+    }
     const who = allowed.user ? clean(allowed.user) + (allowed.role ? " (" + allowed.role + ")" : "") : "";
     const note = allowed.enabled ? "Every change made here goes to the audit log" + (who ? ", as " + who : "") + ". "
       : allowed.auth === "oidc" ? "Signed in as " + who + ": read-only. " : null;

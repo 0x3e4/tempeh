@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An audit log tempeh reads back: who changed what, who signed in, what
   was refused and what tempeh did by itself, for admins through
-  `tempeh ctl audit` and `GET /v1/audit` (the dashboard's `/api/audit`),
-  with filters for the window, the kind, who, the route and any text.
+  the dashboard's *Audit* page, `tempeh ctl audit` and `GET /v1/audit`,
+  with filters for the window, the kind (with counts), who, the route and
+  any text; each row on the page opens to the whole record, and the page
+  restacks its rows on a phone.
   Each worker writes its records at once to `audit.jsonl` next to
   `events.path` (`audit.path`, `audit.<node>.jsonl` with `cluster.node`),
   rotated at `audit.max_size_mb` (50) with one older file; a read takes

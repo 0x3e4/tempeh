@@ -4568,11 +4568,13 @@ server {
 ### Audit log
 
 Who changed what, who signed in, what was refused, and what tempeh did by
-itself. `tempeh ctl audit` and `GET /v1/audit` read it; [log shipping](#log-shipping-syslog-gelf-loki)
+itself. The dashboard's *Audit* page, `tempeh ctl audit` and
+`GET /v1/audit` read it; [log shipping](#log-shipping-syslog-gelf-loki)
 sends the same records to syslog, Graylog or Loki as the `audit` stream.
-Only admins read it: a token with the admin role, or the dashboard's
-admin role on `/api/audit`. It names people, tokens and the addresses they
-came from.
+Only admins read it: the dashboard's admin role (the page is not
+offered to anyone else, whether or not the dashboard may change things),
+or a token with the admin role. It names people, tokens and the addresses
+they came from.
 
 What is in it:
 
@@ -4614,6 +4616,16 @@ audit:
 - **Older than the files** is in the log system the `audit` stream goes to.
   50 MB holds roughly 100 000 records.
 - `audit` needs a restart.
+
+On the page: the window (1 h to 90 days), the kind with how many of each
+(all, changes, sign-ins, refused, automatic, and link views when there
+are some), who and what (both lists hold what the window has), and a
+search for any part of a record. Each row says when, who (a badge for a
+user, a token, tempeh itself or nobody known), what (the route and what
+it changed) and how it ended; *details* opens the whole record. It
+refreshes with the rest of the page while it shows the newest; a page
+further back stays as it is. The filters stay in the address, so a link
+shows the same view.
 
 ```sh
 tempeh ctl audit -since 7d -kind change

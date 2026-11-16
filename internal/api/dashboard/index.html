@@ -32,6 +32,7 @@
       <a class="tab" href="?page=bans" data-nav="bans">bans</a>
       <a class="tab" href="?page=apis" data-nav="apis" id="apis-tab" hidden>apis</a>
       <a class="tab" href="?page=settings" data-nav="settings">settings</a>
+      <a class="tab" href="?page=audit" data-nav="audit" id="audit-tab" hidden>audit</a>
       <a class="tab tab--out" id="docs-link" href="#" target="_blank" rel="noopener noreferrer" title="docs" hidden><span class="tab__label">docs</span><svg class="icon icon--out" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M9 2h5v5h-1.5V4.6L7.6 9.5 6.5 8.4l4.9-4.9H9zM2 4h5v1.5H3.5v7h7V9H12v5H2z"/></svg><span class="visually-hidden"> (opens in a new tab)</span></a>
     </nav>
     <div class="bar__status">
@@ -512,6 +513,43 @@
     <div class="region" id="addresses"></div>
     <h3 class="storage-head" id="storage-head" hidden>Where the data is kept</h3>
     <div class="region" id="storage"></div>
+  </section>
+
+  <section class="block audit" data-pg="audit" aria-labelledby="h-audit">
+    <div class="head">
+      <h2 id="h-audit">Audit log</h2>
+      <p class="meta" id="audit-meta"></p>
+    </div>
+    <p class="audit__lede">Who changed what, who signed in, what was refused, and what tempeh did by itself. The same records go to your log system as the audit stream.</p>
+    <div class="audit__filters">
+      <nav class="windows" aria-label="How far back" id="audit-windows">
+        <button type="button" class="tab" data-audit-window="1h">1h</button>
+        <button type="button" class="tab" data-audit-window="24h">24h</button>
+        <button type="button" class="tab" data-audit-window="7d">7d</button>
+        <button type="button" class="tab" data-audit-window="30d">30d</button>
+        <button type="button" class="tab" data-audit-window="90d">90d</button>
+      </nav>
+      <div class="filters" role="group" aria-label="Kind of record" id="audit-kinds">
+        <button type="button" class="tab" data-audit-kind="">all</button>
+        <button type="button" class="tab" data-audit-kind="change">changes</button>
+        <button type="button" class="tab" data-audit-kind="sign-in">sign-ins</button>
+        <button type="button" class="tab" data-audit-kind="refused">refused</button>
+        <button type="button" class="tab" data-audit-kind="automatic">automatic</button>
+        <button type="button" class="tab" data-audit-kind="view">link views</button>
+      </div>
+    </div>
+    <div class="audit__picks">
+      <label for="audit-actor" class="visually-hidden">Who</label>
+      <select id="audit-actor" class="select"></select>
+      <label for="audit-action" class="visually-hidden">What</label>
+      <select id="audit-action" class="select"></select>
+      <div class="search audit__search">
+        <label for="audit-q" class="search__label">search</label>
+        <input id="audit-q" class="input" type="search" autocomplete="off" spellcheck="false" placeholder="an address, a rule, a ban id">
+      </div>
+    </div>
+    <p class="query__note" id="audit-note" aria-live="polite"></p>
+    <div class="region" id="audit"></div>
   </section>
 </main>
 

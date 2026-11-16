@@ -2,12 +2,14 @@
  * paper: oklch(15% 0.006 80) · accent: oklch(71.7% 0.098 73), the logo's tan, with one cool hue for tarpit · display: Martian Mono · body: Martian Mono
  * nav: kept, the top bar with the wordmark, time-window tabs and the live status · signature: kept, the figures as the chart's legend and readout, above the decision ledger beside its why trace · states: loading, empty, error, full, stale
  * decisions (redesign: full, 2026-11-16): the query bar as Kibana sets it, in Graylog's syntax, its note, its syntax table and the filters from clicks as pills under it; signature: its matches marked in the rows · states: loading, empty, query error, no match with Graylog, full, stale
+ * audit (new, 2026-11-16): an admins' page, a hairline table of who, how it ended and what, filtered by window, kind (with counts), who, what and text; signature: each row opens in place to its whole record as JSON; colour: the tan is the refused outcome's alone, a person is a solid ink border, failure the error hue, always with the status word; states: loading, empty window, no match, error, shared stream failed, stale, full, a page further back
  * axes: dark/mono/tan · posture: restrained · contrast: pass · data: live from the admin API · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H4 E4 S5 R4 V3 · weakest: V, the query bar is Kibana's on purpose, so what Graylog users know works here; the marks in the rows make it this ledger's, not a generic search box */
 /* Hallmark · waive 39b · button.link is inline text inside table rows, its ::before expands the hit area to 46px · a 32px control per ledger cell would double every decision row */
 /* Hallmark · waive 72 · the overflow is rule-title text clipped by overflow:hidden with an ellipsis, the full title in its tooltip · long Sigma rule titles in the why trace must stay on one line as buttons (49a) */
 /* Hallmark · finish-review: subagent · 8 findings · 7 resolved 1 dropped (the logo, which the owner makes) · gap: none */
 /* Hallmark · finish-review (decisions, 2026-11-16): subagent · fix · 7 findings · 7 resolved · gap: the loading, stale and Graylog states were not captured, the demo has no Graylog */
+/* Hallmark · finish-review (audit, 2026-11-16): subagent · fix · 8 findings · 8 resolved · gap: none; every state captured, loading to a page further back and the shared stream down */
 /* Hallmark · answered F4 · the bypass menu's items are unfilled tabs in a list, not two filled buttons */
 /* Hallmark · dismissed kept · every figure the record misses is a live count or clock from the mock API that served the capture · the sections and labels are all kept */
 /* Hallmark · dismissed F1 · the straight quotes are query syntax a click puts in the field, "python-requests/2.32" as a phrase; curly ones would not parse */
@@ -49,7 +51,8 @@ body[data-page="bots"] main [data-pg]:not([data-pg~="bots"]),
 body[data-page="rules"] main [data-pg]:not([data-pg~="rules"]),
 body[data-page="bans"] main [data-pg]:not([data-pg~="bans"]),
 body[data-page="apis"] main [data-pg]:not([data-pg~="apis"]),
-body[data-page="settings"] main [data-pg]:not([data-pg~="settings"]) { display: none; }
+body[data-page="settings"] main [data-pg]:not([data-pg~="settings"]),
+body[data-page="audit"] main [data-pg]:not([data-pg~="audit"]) { display: none; }
 .pagebar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-lg); margin-top: var(--space-lg); }
 .pagebar + .block.traffic { margin-top: var(--space-md); }
 .admin { margin-bottom: var(--space-sm); }
@@ -376,6 +379,59 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .flag { display: inline-block; flex: none; width: 18px; height: 12px; outline: var(--rule-hair) solid var(--color-rule); outline-offset: 0; }
 .country, .client { display: inline-flex; align-items: center; gap: var(--space-xs); min-width: 0; max-width: 100%; }
 .top .link.clip .country, .top .clip .country { display: flex; }
+
+/* the audit log: who, what and how it ended, each row opening to the whole record */
+.audit__lede { max-width: 65ch; margin-bottom: var(--space-md); color: var(--color-ink-2); }
+.audit__filters .windows { flex-wrap: wrap; }
+.audit__filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); margin-bottom: var(--space-sm); }
+.audit__picks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-2xs); }
+.audit__picks .select { max-width: 24ch; }
+.audit .search.audit__search { flex: 1 1 min(20rem, 100%); max-width: none; }
+#audit-note { margin-bottom: var(--space-sm); }
+.tab[data-count]:not([data-count=""])::after { content: attr(data-count); margin-left: var(--space-2xs); color: var(--color-muted); }
+.tab[hidden] { display: none; }
+.audit__table td { vertical-align: baseline; }
+.audit__who { white-space: nowrap; }
+.audit__actor { color: var(--color-ink); }
+.audit__what { width: 100%; max-width: 0; }
+.audit__what code { color: var(--color-ink); white-space: nowrap; }
+.audit__detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audit__toggle { text-align: right; }
+.audit__more td { padding-top: 0; }
+@media (max-width: 40rem) {
+  .audit__picks .select { flex: 1 1 40%; max-width: none; }
+  /* the kinds keep one row, which scrolls sideways, so the records start sooner */
+  #audit-kinds { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  #audit-kinds .tab { flex: none; }
+  .audit__what code { white-space: normal; overflow-wrap: anywhere; }
+  /* each record a block: when and how it ended, who and its details, then what */
+  .audit__table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .audit__table tbody tr:not(.audit__more) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "time status" "who toggle" "what what";
+    gap: var(--space-3xs) var(--space-sm); padding-block: var(--space-xs); border-bottom: var(--rule-hair) solid var(--color-rule);
+  }
+  .audit__table tbody tr:not(.audit__more) > td { padding: 0; border: 0; }
+  .audit__time { grid-area: time; text-align: left; }
+  .audit__status { grid-area: status; }
+  .audit__who { grid-area: who; }
+  .audit__toggle { grid-area: toggle; }
+  .audit__what { grid-area: what; width: auto; max-width: none; }
+  .audit__detail { white-space: normal; overflow-wrap: anywhere; }
+  .audit__more td { display: block; padding: 0 0 var(--space-sm); }
+}
+.audit__json {
+  max-height: 24rem; margin: 0; padding: var(--space-sm) var(--space-md); overflow: auto; border-left: 2px solid var(--color-rule-2);
+  background: var(--color-paper-2); color: var(--color-ink-2); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* who acted: a person stands out from tokens and tempeh itself by a solid ink border and the word; the tan is the outcome's alone */
+.badge { display: inline-block; padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--color-rule-2); color: var(--color-ink-2); font-size: var(--text-xs); line-height: 1.5; }
+.badge--user { border-color: var(--color-ink); color: var(--color-ink); }
+.badge--system { color: var(--color-muted); }
+.badge--anonymous { border-style: dashed; }
+/* how it ended: the status, its outcome in the border and the colour, never the colour alone */
+.pill { display: inline-block; min-width: 3.5ch; padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--color-rule-2); color: var(--color-muted); font-size: var(--text-xs); line-height: 1.5; text-align: center; }
+.pill--denied { border-color: var(--color-accent); color: var(--color-accent); }
+.pill--failure { border-color: var(--color-error); color: var(--color-error); }
 
 /* pagers */
 .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-md); padding-top: var(--space-sm); }
