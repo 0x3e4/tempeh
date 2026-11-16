@@ -477,7 +477,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The decisions search (`q=` of `/v1/events`, `/v1/events/history` and
   `/v1/events/summary`, the dashboard's search field, `tempeh ctl events
-  -q`) takes Lucene's query syntax, as Graylog and Kibana do, with the
+  -q`) takes Lucene's query syntax, the one many log systems read, with the
   field names log shipping gives a decision: words, phrases, `AND`, `OR`,
   `NOT`, `+` and `-`, parentheses, `field:value` (`country:(CN OR RU)`,
   `ip:203.0.113.0/24`, `path:/wp-*`), ranges (`status:[400 TO 499]`,

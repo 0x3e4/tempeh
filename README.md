@@ -4104,7 +4104,7 @@ on the top lists as well as in a decision's trace. So do an AI bot (with
 whether its claim held), an MCP call, a client category and a response class:
 a click on *4xx* under *Responses* shows the decisions answered with one. Those filters stand as
 pills under the search field, each with its own button to take it away. The search field takes
-a query as Graylog and Kibana do ([below](#searching-decisions)), across everything in memory and
+a query in Lucene's syntax ([below](#searching-decisions)), across everything in memory and
 not just the page shown; <kbd>/</kbd> jumps to it. As you type it offers the fields, and after a
 field's colon the values the page has seen (the top lists' clients, paths, rules, countries and
 the like); arrow keys and Enter pick one, and in an empty field it offers your last searches, kept
@@ -4133,9 +4133,10 @@ header, or a country database that `tempeh geoip sync` downloads.
 #### Searching decisions
 
 The dashboard's search field, `q=` of [`GET /v1/events`](#admin-api-reference) and
-`tempeh ctl events -q` take Lucene's query syntax, as Graylog and Kibana
-read it, with the field names [log shipping](#log-shipping-syslog-gelf-loki) gives a
-decision. A query that finds something here finds the same in Graylog.
+`tempeh ctl events -q` take Lucene's query syntax, the one many log systems
+read (Graylog and Kibana among them), with the field names [log
+shipping](#log-shipping-syslog-gelf-loki) gives a decision: a query that
+finds something here finds the same where log shipping sends decisions.
 
 | Query | Finds |
 | --- | --- |

@@ -1030,7 +1030,7 @@
       // None: the list says so, with the ways out.
       note.replaceChildren(n ? fmt(n) + (n === 1 ? " decision" : " decisions") + " in memory " + (n === 1 ? "matches" : "match") + (older ? "; " : ".") : "", n ? older || "" : "");
     } else {
-      note.replaceChildren("Words, field:value, AND, OR and NOT, as Graylog reads them.");
+      note.replaceChildren("Words, field:value, AND, OR and NOT.");
     }
   }
 
