@@ -49,12 +49,14 @@ func (a *attackState) step(now time.Time, perMin uint64, summary func() []string
 
 // WatchAttacks samples blocked(), a cumulative counter, once a minute and
 // reports attacks starting and ending. summary adds context (top clients
-// and rules) to the start message.
+// and rules) to the start message. It reads the threshold every minute, so
+// turning attack alerts on or off, or another threshold, needs no restart;
+// while they are off it follows no attack.
 func (n *Notifier) WatchAttacks(ctx context.Context, blocked func() uint64, summary func() []string) {
-	if !n.Enabled(AttackStart) || n.opt.AttackBlocksPerMin <= 0 {
+	if n == nil {
 		return
 	}
-	st := &attackState{threshold: n.opt.AttackBlocksPerMin}
+	st := &attackState{}
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	last := blocked()
@@ -64,6 +66,13 @@ func (n *Notifier) WatchAttacks(ctx context.Context, blocked func() uint64, summ
 			return
 		case now := <-t.C:
 			cur := blocked()
+			th := n.opt.Load().AttackBlocksPerMin
+			if !n.Enabled(AttackStart) || th <= 0 {
+				*st = attackState{}
+				last = cur
+				continue
+			}
+			st.threshold = th
 			if ev := st.step(now, cur-last, summary); ev != nil {
 				n.Notify(*ev)
 			}

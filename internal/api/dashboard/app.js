@@ -3232,6 +3232,106 @@
     return true;
   }
 
+  // ---- integrations: alerts ---------------------------------------------------
+
+  // Where alerts go and which. The server, the destinations and the key are
+  // secrets: the page never gets them back, only whether they are set and
+  // where from. An empty field keeps what is set; "take out" removes what
+  // the dashboard set.
+  const alerting = { rep: null, take: new Set(), editing: false };
+  const FROM = { env: "set by the environment", dashboard: "set here", "tempeh.yaml": "set in tempeh.yaml" };
+  const ENV = { server: "TEMPEH_APPRISE_URL", dests: "TEMPEH_APPRISE_URLS" };
+
+  function renderAlerts(rep) {
+    alerting.rep = rep;
+    const failing = rep.last_failure && (!rep.last_sent || Date.parse(rep.last_failure.at) > Date.parse(rep.last_sent));
+    $("alerts-state").replaceChildren(!rep.on ? mark("off", "off: no Apprise server")
+      : failing ? mark("bad", "the last delivery failed") : mark("ok", "on"),
+    rep.on ? el("span", { class: "meta" }, "through " + clean(rep.server)) : null);
+    const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
+    full($("alerts-facts"),
+      item("sent", fmt(rep.sent), rep.last_sent ? el("span", { class: "fact__sub" }, "last " + relative(rep.last_sent)) : null),
+      item("failed", fmt(rep.failed), rep.last_failure ? el("span", { class: "fact__sub" }, clean(rep.last_failure.err)) : null),
+      rep.dropped ? item("dropped", mark("warn", fmt(rep.dropped))) : null,
+      item("to", rep.key_set ? "the server's configuration" + (rep.tag ? ", tag " + clean(rep.tag) : "")
+        : rep.destinations ? fmt(rep.destinations) + (rep.destinations === 1 ? " destination" : " destinations") : "the server's own destinations"));
+    // The form shows what is set, unless someone is typing in it.
+    if (alerting.editing) return;
+    const secret = (id, set, from, what, envName) => {
+      const input = $("alerts-" + id), clear = $("alerts-" + id + "-clear"), note = $("alerts-" + id + "-note");
+      const byEnv = from === "env";
+      input.disabled = byEnv;
+      input.value = "";
+      if (id === "server") input.placeholder = set ? clean(rep.server) : "http://apprise:8000";
+      if (id === "dests") input.placeholder = set ? what + ", kept secret: type to replace" : "ntfy://ntfy.sh/my-topic\ndiscord://webhook_id/webhook_token";
+      if (id === "key") input.placeholder = set ? "set, kept secret: type to replace" : "none";
+      clear.hidden = from !== "dashboard";
+      if (note) note.textContent = byEnv ? "Set by " + envName + ": change it there." : set ? FROM[from] || "" : "";
+    };
+    secret("server", rep.on, rep.server_from, "", ENV.server);
+    secret("dests", rep.destinations > 0, rep.destinations_from, fmt(rep.destinations) + (rep.destinations === 1 ? " destination" : " destinations"), ENV.dests);
+    secret("key", rep.key_set, rep.key_from, "", "");
+    $("alerts-tag").value = rep.tag || "";
+    $("alerts-events").replaceChildren(...rep.kinds.map((k) => el("label", { class: "alerts-event" },
+      el("input", { type: "checkbox", value: k.kind, checked: rep.events.includes(k.kind) }),
+      el("span", {}, k.kind.replace("_", " ")), el("span", { class: "meta" }, clean(k.means)))));
+    const batch = $("alerts-batch");
+    if (![...batch.options].some((o) => o.value === rep.batch)) batch.append(el("option", { value: rep.batch }, rep.batch));
+    batch.value = rep.batch;
+    $("alerts-attack").value = rep.attack_blocks_per_min;
+    // Events, tag, batch and threshold live in tempeh.yaml.
+    for (const n of [$("alerts-tag"), batch, $("alerts-attack"), ...$("alerts-events").querySelectorAll("input")]) n.disabled = !rep.writes;
+    $("alerts-file-note").hidden = rep.writes;
+    $("alerts-file-note").textContent = rep.writes ? "" : "tempeh.yaml is not written here (" + clean(rep.why || "") + "): which events, the tag, the gathering and the threshold are set there, under notify.";
+    $("alerts-test").disabled = !rep.on;
+    alerting.take.clear();
+  }
+
+  // Typing in the form keeps a refresh from writing over it.
+  $("alerts-form").addEventListener("input", () => { alerting.editing = true; });
+  for (const id of ["server", "dests", "key"]) {
+    $("alerts-" + id + "-clear").addEventListener("click", () => {
+      alerting.take.add(id);
+      $("alerts-" + id).value = "";
+      $("alerts-" + id).placeholder = "taken out when you save";
+      $("alerts-" + id + "-clear").hidden = true;
+      alerting.editing = true;
+    });
+  }
+  $("alerts-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const rep = alerting.rep;
+    if (!rep) return;
+    const body = {};
+    const server = $("alerts-server").value.trim(), dests = $("alerts-dests").value.trim(), key = $("alerts-key").value.trim();
+    if (server || alerting.take.has("server")) body.server = server;
+    if (dests || alerting.take.has("dests")) body.destinations = dests.split("\n").map((s) => s.trim()).filter(Boolean);
+    if (key || alerting.take.has("key")) body.key = key;
+    if (rep.writes) {
+      body.tag = $("alerts-tag").value.trim();
+      body.events = [...$("alerts-events").querySelectorAll("input:checked")].map((i) => i.value);
+      body.batch = $("alerts-batch").value;
+      body.attack_blocks_per_min = Number($("alerts-attack").value) || 0;
+    }
+    doing(async () => {
+      const saved = await write("PUT", "api/notify", JSON.stringify(body));
+      alerting.editing = false; // saved: the form shows what is set now
+      renderAlerts(saved);
+    }, "Alerts saved.");
+  });
+  $("alerts-test").addEventListener("click", async () => {
+    const b = $("alerts-test");
+    b.disabled = true;
+    try {
+      renderAlerts(await write("POST", "api/notify/test"));
+      say("Test sent: Apprise took it. Check the destinations.");
+    } catch (err) {
+      say("The test did not go through: " + clean(err.message), true);
+    } finally {
+      b.disabled = !(alerting.rep && alerting.rep.on);
+    }
+  });
+
   // ---- integrations: address lists ------------------------------------------
 
   // Lists many setups take, as the form offers them; the name is what rules
@@ -3975,7 +4075,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -3997,6 +4097,7 @@
       allowed.admin && state.page === "settings" && state.sec === "access" ? api("api/tokens") : null,
       api("api/openapi"),
       state.page === "settings" && state.sec === "integrations" ? api("api/feeds") : null,
+      allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/notify") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -4017,6 +4118,8 @@
     if (shared.status === "fulfilled" && shared.value) renderShares(shared.value.filter((s) => !isGone("share:" + s.id)));
     $("tokens-block").hidden = !allowed.admin;
     renderSections();
+    $("alerts-block").hidden = !allowed.admin;
+    if (alertRep.status === "fulfilled" && alertRep.value) renderAlerts(alertRep.value);
     if (feedList.status === "fulfilled" && feedList.value) renderFeeds(feedList.value);
     else if (feedList.status === "rejected") stale($("feeds"), "api/feeds", feedList.reason);
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));

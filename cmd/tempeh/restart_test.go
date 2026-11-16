@@ -22,6 +22,7 @@ func TestRestartOnly(t *testing.T) {
 	fresh.Admin.Listen = ":9000"
 	fresh.Routes = map[string]config.RouteList{"shop.example.com": nil} // a reload takes routes up
 	fresh.Feeds.Lists = []feed.Source{{Name: "tor"}}                    // and the address lists
+	fresh.Notify.AppriseURL = "http://apprise.example.com"              // and the notifications
 	if got := restartOnly(old, fresh); !slices.Equal(got, []string{"admin.listen", "logging.outputs"}) {
 		t.Fatalf("%v", got)
 	}
@@ -57,7 +58,6 @@ func TestRestartOnlyStartupSettings(t *testing.T) {
 		"costs.learn":                    func(c *config.Config) { c.Costs.Learn = true },
 		"upstream_timeout.response":      func(c *config.Config) { c.UpstreamTimeout.Response = time.Second },
 		"upstream_balance.method":        func(c *config.Config) { c.UpstreamBalance.Method = config.BalanceLeastConn },
-		"notify.apprise_url":             func(c *config.Config) { c.Notify.AppriseURL = "http://apprise.example.com" },
 		"admin.token_file":               func(c *config.Config) { c.Admin.Token = "secret" },
 	}
 	for want, change := range cases {

@@ -40,6 +40,7 @@ func withConfigFile(t *testing.T, e *env) string {
 		e.a.Edge.SetLimits(fresh)
 		e.a.Edge.Feeds.Update(fresh.Feeds.Lists)
 		cur.Store(fresh)
+		e.a.Edge.Notifier.Configure(NotifyOptions(fresh, e.a.Secrets.Values()))
 		return d, nil
 	}
 	e.a.ConfigFile = &confedit.Writer{Path: path, History: filepath.Join(e.dir, "config-history"),

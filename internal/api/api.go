@@ -116,6 +116,9 @@ type API struct {
 	// ShareConfig passes a change made in tempeh.yaml on to the workers on
 	// other hosts (cluster.redis), which make it in their own; nil alone.
 	ShareConfig func([]ConfigOp)
+	// Secrets are what the dashboard sets that holds credentials (the
+	// Apprise server, its destinations and key); nil keeps none.
+	Secrets *state.Secrets
 	// Cluster is this worker's link to the others through Redis
 	// (cluster.redis), for the status; nil without.
 	Cluster interface {

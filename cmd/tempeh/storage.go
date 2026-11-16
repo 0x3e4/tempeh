@@ -66,6 +66,7 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 			settings("Hosts, routes, bot rules, bypasses, servers drained or in maintenance", []string{"hosts", "routes", "bot_rules", "bypass", "servers"},
 				stateFile(cfg, "hosts.json"), stateFile(cfg, "routes.json"), stateFile(cfg, "bots.json"), bypassFile(cfg), stateFile(cfg, "servers.json")),
 			settings("API tokens (their hashes)", []string{"api_tokens"}, stateFile(cfg, "tokens.json")),
+			settings("Secrets set on the dashboard (Apprise)", []string{"secrets"}, stateFile(cfg, "secrets.json")),
 		}
 		if cfg.Share.Enabled {
 			out = append(out, settings("Shared links", []string{"shares"}, stateFile(cfg, "shares.json")))

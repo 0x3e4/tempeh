@@ -13,14 +13,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode"
+
+	"github.com/0x3e4/tempeh/internal/netguard"
 )
 
 // Event kinds; Options.Events selects which are sent.
@@ -65,9 +70,22 @@ type Options struct {
 	AttackBlocksPerMin int `yaml:"attack_blocks_per_min"`
 }
 
-// Notifier queues events and delivers them in batches.
+// Kinds are the kinds of events, in the order the dashboard offers them,
+// each with what it means.
+var Kinds = []struct{ Kind, Means string }{
+	{AttackStart, "blocked requests per minute crossed attack_blocks_per_min, and when it ended"},
+	{Escalation, "a client went to the kernel blocklist, or a repeat offender was banned"},
+	{Bypass, "protection was turned off or on, or everyone is challenged"},
+	{Ban, "a ban was added on the dashboard or through the admin API"},
+	{ReloadError, "rules or tempeh.yaml failed to load"},
+	{SigmaSync, "the Sigma sync brought new or changed rules"},
+}
+
+// Notifier queues events and delivers them in batches. Its options can be
+// changed while it runs (Configure); without an Apprise server it sends
+// nothing.
 type Notifier struct {
-	opt        Options
+	opt        atomic.Pointer[Options]
 	log        *slog.Logger
 	queue      chan Event
 	client     *http.Client
@@ -75,13 +93,37 @@ type Notifier struct {
 	Dropped    atomic.Uint64
 	Sent       atomic.Uint64
 	Failed     atomic.Uint64
+	lastSent   atomic.Int64 // unix nanoseconds of the last delivery that worked
+	lastErr    atomic.Pointer[DeliveryFailure]
 }
 
-// New returns nil when notifications are disabled; a nil *Notifier is safe
-// to use (Notify does nothing).
+// DeliveryFailure is the last delivery that did not work.
+type DeliveryFailure struct {
+	At  time.Time `json:"at"`
+	Err string    `json:"err"`
+}
+
+// New makes a notifier; with no apprise_url it sends nothing until
+// Configure gives it one.
 func New(opt Options, log *slog.Logger) *Notifier {
-	if opt.AppriseURL == "" {
-		return nil
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	// Its address can be set on the dashboard: never the cloud's metadata.
+	// Loopback stays, where an Apprise server on the same host listens.
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: netguard.MetadataControl}
+	t.DialContext = d.DialContext
+	n := &Notifier{log: log, queue: make(chan Event, 1024), retryDelay: 5 * time.Second,
+		client: &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	n.Configure(opt)
+	return n
+}
+
+// Configure takes up new options: the next batch goes out with them.
+func (n *Notifier) Configure(opt Options) {
+	if n == nil {
+		return
 	}
 	if opt.Batch <= 0 {
 		opt.Batch = 30 * time.Second
@@ -89,8 +131,17 @@ func New(opt Options, log *slog.Logger) *Notifier {
 	if opt.Timeout <= 0 {
 		opt.Timeout = 10 * time.Second
 	}
-	return &Notifier{opt: opt, log: log, queue: make(chan Event, 1024),
-		client: &http.Client{Timeout: opt.Timeout}, retryDelay: 5 * time.Second}
+	opt.URLs = slices.Clone(opt.URLs)
+	opt.Events = slices.Clone(opt.Events)
+	n.opt.Store(&opt)
+}
+
+// Options are the options in use.
+func (n *Notifier) Options() Options {
+	if n == nil {
+		return Options{}
+	}
+	return *n.opt.Load()
 }
 
 // Enabled reports whether events of this kind are sent.
@@ -101,7 +152,24 @@ func (n *Notifier) Enabled(kind string) bool {
 	if kind == AttackEnd {
 		kind = AttackStart
 	}
-	return slices.Contains(n.opt.Events, kind)
+	o := n.opt.Load()
+	return o.AppriseURL != "" && slices.Contains(o.Events, kind)
+}
+
+// LastSent is when a delivery last worked; zero before the first.
+func (n *Notifier) LastSent() time.Time {
+	if n == nil || n.lastSent.Load() == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, n.lastSent.Load())
+}
+
+// LastFailure is the last delivery that did not work, nil if none did.
+func (n *Notifier) LastFailure() *DeliveryFailure {
+	if n == nil {
+		return nil
+	}
+	return n.lastErr.Load()
 }
 
 // Notify queues an event without blocking; it is dropped if the queue is
@@ -129,20 +197,37 @@ func (n *Notifier) Run(ctx context.Context) {
 		case ev := <-n.queue:
 			batch = append(batch, ev)
 			if timer == nil {
-				timer = time.After(n.opt.Batch)
+				timer = time.After(n.opt.Load().Batch)
 			}
 		case <-timer:
 			n.deliver(ctx, batch)
 			batch, timer = nil, nil
 		case <-ctx.Done():
 			if len(batch) > 0 {
-				flushCtx, cancel := context.WithTimeout(context.Background(), n.opt.Timeout)
+				flushCtx, cancel := context.WithTimeout(context.Background(), n.opt.Load().Timeout)
 				n.deliver(flushCtx, batch)
 				cancel()
 			}
 			return
 		}
 	}
+}
+
+// Test sends one message now, outside any batch, and says whether Apprise
+// took it: for the dashboard's "send a test".
+func (n *Notifier) Test(ctx context.Context, by string) error {
+	if n == nil || n.opt.Load().AppriseURL == "" {
+		return errors.New("no Apprise server is set (notify.apprise_url)")
+	}
+	o := n.opt.Load()
+	line := "Sent from the dashboard. Alerts reach you this way."
+	if by != "" {
+		line = "Sent from the dashboard by " + Untrusted(by, 64) + ". Alerts reach you this way."
+	}
+	title, body, severity := compose([]Event{{Kind: "test", Severity: Info, Title: "test notification", Lines: []string{line}}})
+	_, err := n.post(ctx, o, n.request(o, title, body, severity))
+	n.record(err)
+	return err
 }
 
 const maxLines = 25
@@ -200,51 +285,85 @@ type payload struct {
 	Tag    string `json:"tag,omitempty"`
 }
 
+// request is what goes to apprise-api for one message: the path (a key's,
+// or the stateless one) and the body.
+type request struct {
+	path string
+	data []byte
+}
+
+func (n *Notifier) request(o *Options, title, body, severity string) request {
+	p := payload{Title: title, Body: body, Type: severity, Format: "text", Tag: o.Tag}
+	path := "/notify/"
+	if o.Key != "" {
+		path += url.PathEscape(o.Key)
+	} else {
+		p.URLs = strings.Join(o.URLs, " ")
+	}
+	data, _ := json.Marshal(p)
+	return request{path: path, data: data}
+}
+
 func (n *Notifier) deliver(ctx context.Context, batch []Event) {
 	if len(batch) == 0 {
 		return
 	}
-	title, body, severity := compose(batch)
-	p := payload{Title: title, Body: body, Type: severity, Format: "text", Tag: n.opt.Tag}
-	path := "/notify/"
-	if n.opt.Key != "" {
-		path += n.opt.Key
-	} else {
-		p.URLs = strings.Join(n.opt.URLs, " ")
+	o := n.opt.Load()
+	if o.AppriseURL == "" { // switched off while the batch filled
+		return
 	}
-	data, _ := json.Marshal(p)
+	title, body, severity := compose(batch)
+	req := n.request(o, title, body, severity)
 	for attempt := 1; ; attempt++ {
-		retry, err := n.post(ctx, strings.TrimRight(n.opt.AppriseURL, "/")+path, data)
+		retry, err := n.post(ctx, o, req)
 		if err == nil {
-			n.Sent.Add(1)
+			n.record(nil)
 			return
 		}
 		n.log.Warn("notification failed", "err", err, "attempt", attempt)
 		if !retry || attempt == 2 {
-			n.Failed.Add(1)
+			n.record(err)
 			return
 		}
 		select {
 		case <-ctx.Done():
-			n.Failed.Add(1)
+			n.record(ctx.Err())
 			return
 		case <-time.After(n.retryDelay):
 		}
 	}
 }
 
+// record counts a delivery that worked or did not.
+func (n *Notifier) record(err error) {
+	if err == nil {
+		n.Sent.Add(1)
+		n.lastSent.Store(time.Now().UnixNano())
+		return
+	}
+	n.Failed.Add(1)
+	n.lastErr.Store(&DeliveryFailure{At: time.Now().UTC(), Err: err.Error()})
+}
+
 // post sends one request. retry reports whether trying again could help:
 // network errors and 5xx, but not 424, where some destinations may already
-// have received the message and a retry would duplicate it.
-func (n *Notifier) post(ctx context.Context, url string, data []byte) (retry bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(data))
+// have received the message and a retry would duplicate it. Its errors
+// name no URL: the destinations and a key or password may be in it.
+func (n *Notifier) post(ctx context.Context, o *Options, r request) (retry bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(o.AppriseURL, "/")+r.path, bytes.NewReader(r.data))
 	if err != nil {
-		return false, err
+		return false, errors.New("apprise: not a URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := n.client.Do(req) // user:pass@ in apprise_url becomes Basic auth
 	if err != nil {
-		return true, err
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return true, fmt.Errorf("apprise: %w", err)
 	}
 	resp.Body.Close()
 	switch {

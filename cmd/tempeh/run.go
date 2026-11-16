@@ -155,6 +155,20 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	// What the dashboard set as a secret (the Apprise server, its
+	// destinations and key) takes effect at once, also when another worker
+	// set it: the notifier is told on every change.
+	var notifier atomic.Pointer[notify.Notifier]
+	var current atomic.Pointer[config.Config]
+	current.Store(cfg)
+	secrets, err := state.NewSecrets(stateFile(cfg, "secrets.json"), func(v map[string]string) {
+		if n := notifier.Load(); n != nil {
+			n.Configure(api.NotifyOptions(current.Load(), v))
+		}
+	})
+	if err != nil {
+		return err
+	}
 	offenders, err := state.NewOffenders(stateFile(cfg, "offenders.json"), cfg.State.OffenderBans.Forget)
 	if err != nil {
 		return err
@@ -203,6 +217,7 @@ func cmdRun(args []string) error {
 		servers.Pend()
 		botRules.Pend()
 		tokens.Pend()
+		secrets.Pend()
 		offenders.Pend()
 		if shares != nil {
 			shares.Pend()
@@ -216,6 +231,7 @@ func cmdRun(args []string) error {
 			func() error { return servers.Share(cl.Set("servers")) },
 			func() error { return botRules.Share(cl.Set("bot_rules")) },
 			func() error { return tokens.Share(cl.Set("api_tokens")) },
+			func() error { return secrets.Share(cl.Set("secrets")) },
 			func() error { return offenders.Share(cl.Set("offenders")) },
 		}
 		if shares != nil {
@@ -321,9 +337,10 @@ func cmdRun(args []string) error {
 	srv.Bots = botRules
 	srv.Shares = shares
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
-	srv.Notifier = notify.New(cfg.Notify, log)
-	if srv.Notifier != nil {
-		log.Info("notifications via apprise", "url", redactURL(cfg.Notify.AppriseURL), "events", cfg.Notify.Events)
+	srv.Notifier = notify.New(api.NotifyOptions(cfg, secrets.Values()), log)
+	notifier.Store(srv.Notifier)
+	if o := srv.Notifier.Options(); o.AppriseURL != "" {
+		log.Info("notifications via apprise", "url", redactURL(o.AppriseURL), "events", o.Events)
 	}
 	bans.OnChange = srv.Blocklist.Bump // bans are part of the kernel blocklist
 	if cl != nil {
@@ -433,8 +450,6 @@ func cmdRun(args []string) error {
 		log.Info("decisions older than the ring are read back", "from", older.Name(), "url", redactURL(cfg.Events.History.URL))
 	}
 
-	var current atomic.Pointer[config.Config]
-	current.Store(cfg)
 	var reloadMu sync.Mutex
 	// What the uploaded and synced Sigma rules looked like at the last
 	// reload; another worker uploading, removing or syncing changes it.
@@ -452,6 +467,7 @@ func cmdRun(args []string) error {
 		Log:         log,
 		LogShipper:  shipper,
 		Config:      current.Load,
+		Secrets:     secrets,
 		Started:     time.Now(),
 		Auth:        dashAuth,
 		Tokens:      tokens,
@@ -486,6 +502,7 @@ func cmdRun(args []string) error {
 			srv.SetLimits(fresh)
 			srv.Feeds.Update(fresh.Feeds.Lists)
 			current.Store(fresh)
+			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
 			shared.Store(sharedSigma(fresh))
 			logDiagnostics(log, diag)
 			notifyDiagnostics(srv.Notifier, diag)
@@ -653,6 +670,9 @@ func cmdRun(args []string) error {
 			}
 			if err := tokens.Refresh(); err != nil {
 				log.Warn("api tokens not reloaded", "err", err)
+			}
+			if err := secrets.Refresh(); err != nil {
+				log.Warn("dashboard secrets not reloaded", "err", err)
 			}
 			if err := offenders.Refresh(); err != nil {
 				log.Warn("repeat offenders not reloaded", "err", err)

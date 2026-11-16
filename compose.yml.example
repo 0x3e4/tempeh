@@ -23,12 +23,19 @@
 #   docker compose --profile kernel up -d --build
 #
 # With alerts through Apprise (Discord, Slack, Telegram, ntfy, email, ...),
-# put this in a .env file next to compose.yml:
+# start the apprise service below and point tempeh at it:
+#
+#   docker compose --profile notify up -d --build
+#
+# then, on the dashboard, Settings > integrations > Alerts: server
+# http://apprise:8000 and your destinations (kept secret, in the data
+# directory). Or put it in a .env file next to compose.yml instead:
 #
 #   TEMPEH_APPRISE_URL=http://apprise:8000
 #   APPRISE_URLS=discord://webhook_id/webhook_token ntfy://ntfy.sh/my-topic
 #
-#   docker compose --profile notify up -d --build
+# An Apprise server of your own (elsewhere, or already running) works the
+# same: leave the profile off and give tempeh its address.
 #
 # With the documentation at http://localhost:8000 (built from README.md; the
 # site loads nothing from elsewhere):
@@ -132,9 +139,10 @@ services:
     depends_on: [tempeh-a, tempeh-b]
 
   # apprise-api turns tempeh's alerts into messages for ~100 services. The
-  # destinations (and their credentials) live only here, not in tempeh.
+  # destinations come from APPRISE_URLS here, or from tempeh (the dashboard
+  # or TEMPEH_APPRISE_URLS), which sends them with each message.
   apprise:
-    image: caronc/apprise:1.5.4
+    image: caronc/apprise:2.0.2
     profiles: [notify]
     environment:
       APPRISE_STATELESS_URLS: ${APPRISE_URLS:-}

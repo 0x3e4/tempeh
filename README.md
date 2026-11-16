@@ -1598,6 +1598,7 @@ load balancer no longer has to keep a client on one worker:
 | **Decisions** | a stream of the last `cluster.redis.events` decisions (100 000). The dashboard, `ctl events`, `ctl why`, `sigma test -since` and the stats on every worker show every worker's decisions. Each worker still writes its own `events.<node>.jsonl` for your SIEM and for `simulate`. |
 | **Audit records** | a stream of the last 50 000, which the [audit log](#audit-log) reads, so it shows what was changed on every worker. Each worker still writes its own `audit.<node>.jsonl`. |
 | **Changes written into tempeh.yaml** | a stream of the last 1000 ([Written into tempeh.yaml](#written-into-tempehyaml)): each worker makes the others' changes in its own file. |
+| **Secrets set on the dashboard** | the Apprise server, its destinations and key ([Alerts](#alerts-apprise)), in the `secrets` table: a change on one worker reaches the others' notifiers within `cluster.sync`. Whoever reads tempeh's keys reads them too. |
 | **Workers** | each announces itself every `cluster.sync` with the version it runs and since when; `ctl status` lists who is running, and the dashboard's *Settings* → *Status* each worker's state, version (marked when it differs from the one you look at), start and last heartbeat |
 
 ```yaml
@@ -3790,16 +3791,53 @@ Without Docker, run `sudo tempeh enforce -ports 80,443 -token-file /path/read.to
 
 tempeh sends alerts through [Apprise](https://github.com/caronc/apprise-api),
 so any of its ~100 services works: Discord, Slack, Telegram, ntfy, Matrix,
-Gotify, Pushover, email and more. tempeh only talks to apprise-api over HTTP.
-The destinations and their credentials are configured there, never in tempeh.
+Gotify, Pushover, email and more. tempeh only talks to apprise-api over HTTP:
+the one in `compose.yml.example` (`caronc/apprise:2.0.2`, profile `notify`)
+or one of your own, elsewhere.
 
 ```sh
-# .env next to compose.yml
-TEMPEH_APPRISE_URL=http://apprise:8000
-APPRISE_URLS=discord://webhook_id/webhook_token ntfy://ntfy.sh/my-topic
-
 docker compose --profile notify up -d --build
 ```
+
+Then tell tempeh where it is and where messages go, in one of three places:
+
+- **On the dashboard** (admins): *Settings* → *integrations* → *Alerts*
+  takes the server (`http://apprise:8000`), the destinations (one Apprise
+  URL a line, such as `ntfy://ntfy.sh/my-topic`) or a saved configuration's
+  key and tag, which events to send, how long to gather them, and the attack
+  threshold; *send a test* sends one message at once and says whether
+  Apprise took it. The server, the destinations and the key can hold
+  passwords and tokens, so the dashboard keeps them as secrets: in
+  `secrets.json` in the data directory, readable by tempeh alone (0600), and
+  with `cluster.redis` in a table every worker reads; never in tempeh.yaml,
+  never shown again (the page says *set here* and how many destinations),
+  and never in the audit log (it names the fields changed and the server's
+  host). The rest goes into tempeh.yaml where tempeh may
+  [write it](#written-into-tempehyaml). A change takes effect at once, on
+  every worker.
+- **In the environment,** which wins over both, and the dashboard says so
+  and leaves it alone:
+
+  ```sh
+  # .env next to compose.yml
+  TEMPEH_APPRISE_URL=http://apprise:8000
+  APPRISE_URLS=discord://webhook_id/webhook_token ntfy://ntfy.sh/my-topic   # for the apprise service
+  # or TEMPEH_APPRISE_URLS=... to have tempeh send the destinations itself
+  ```
+- **In tempeh.yaml,** under `notify` (taken up on reload):
+
+  ```yaml
+  notify:
+    apprise_url: http://apprise:8000
+    urls: []                 # or the server's own (APPRISE_STATELESS_URLS)
+    events: [escalation, attack, bypass, reload_error, sigma_sync]   # also: ban
+    batch: 30s
+    attack_blocks_per_min: 300
+  ```
+
+tempeh never sends to the cloud's instance metadata or link-local
+addresses, whoever set the server; an Apprise server on the same host
+(loopback) is fine.
 
 | Event | When |
 |---|---|
@@ -3835,7 +3873,8 @@ tempeh: 1× escalation, 1× ban
 - **Delivery.** It never blocks request handling. A failed delivery is
   retried once on network errors and 5xx. It is not retried on 424 (partial
   delivery), so you don't get duplicates. Counts appear in
-  `tempeh_notifications_{sent,failed,dropped}_total`.
+  `tempeh_notifications_{sent,failed,dropped}_total`, and on the dashboard
+  with when the last message went out and why the last one failed.
 - **Saved configurations.** With a saved apprise-api configuration, set
   `notify.key` (and optionally `notify.tag`) instead of stateless URLs.
 
@@ -4260,7 +4299,8 @@ from its traffic; see [APIs (OpenAPI)](#apis-openapi)) and
 *settings*, in six parts listed beside the one shown: *hosts* (the names
 served, and those refused with 421), *upstreams* (the routes), *access*
 (shared links and API tokens, for those who may see them), *integrations*
-(the [address lists](#address-lists)), *pages* (the pages editor) and
+([alerts](#alerts-apprise) for admins, and the [address lists](#address-lists)),
+*pages* (the pages editor) and
 *status* (the workers with the version each runs and how
 they sync, the rules and lists tempeh loads, the upstream addresses and
 whether each is in use, and, folded away, where the data is kept: files,
@@ -5188,7 +5228,7 @@ restart, such as `listen.https`, `upstream_timeout.response`,
 | **`openapi`** | the APIs checked against their OpenAPI documents (found on the upstream, a URL or a file) and whose endpoints are learned |
 | **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
-| **`notify`** | apprise-api URL or key, events, batching, attack threshold |
+| **`notify`** | apprise-api URL or key, events, batching, attack threshold; taken up on reload, and set on the dashboard too, where the server, destinations and key are kept as secrets (see [Alerts](#alerts-apprise)) |
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
 | **`privacy`** | `addresses`: keep them, or pseudonymize them in what tempeh keeps, ships and shows (see [Privacy](#privacy)) |
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |

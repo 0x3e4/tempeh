@@ -590,7 +590,10 @@ kernel:
 # Alerts through Apprise (https://github.com/caronc/apprise-api): escalations
 # to the kernel, attacks starting/ending, rule reload failures, bans.
 # Destinations are configured on apprise-api (APPRISE_STATELESS_URLS or a
-# saved config key), so no service credentials live in this file.
+# saved config key), or on the dashboard (Settings > integrations > Alerts),
+# which keeps the server, the destinations and the key as secrets in the
+# data directory, never in this file; an environment variable wins over
+# both. Taken up on reload. The server is never the cloud's metadata.
 notify:
   apprise_url: ""            # e.g. http://apprise:8000, or TEMPEH_APPRISE_URL; empty disables
   key: ""                    # use a saved apprise-api configuration (POST /notify/<key>)

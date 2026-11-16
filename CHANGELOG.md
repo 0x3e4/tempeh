@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Alerts are set on the dashboard (*Settings* → *integrations* → *Alerts*,
+  admins): the Apprise server, the destinations or a saved configuration's
+  key and tag, which events, how long to gather them and the attack
+  threshold, with *send a test* and what was sent, failed and why. The
+  server, destinations and key can hold credentials, so what the dashboard
+  sets of them is kept as a secret in `secrets.json` in the data directory
+  (0600) and, with `cluster.redis`, in a `secrets` table: never in
+  tempeh.yaml, never shown again, never in the audit log. The rest goes
+  into tempeh.yaml. An environment variable (`TEMPEH_APPRISE_URL`,
+  `TEMPEH_APPRISE_URLS`) wins over both. `GET`/`PUT /api/notify`, `POST
+  /api/notify/test`.
+
 - *Settings* → *integrations* on the dashboard, starting with the address
   lists (`feeds.lists`): each with a dot for its state (loaded, stale,
   failed), its entries, when it was fetched and where from, and why one
@@ -532,6 +544,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `notify` is taken up on reload, and a change made on the dashboard at
+  once on every worker, where it needed a restart; the attack watch reads
+  its threshold every minute. tempeh never sends alerts to link-local or
+  cloud metadata addresses.
+- apprise-api 2.0.2 in `compose.yml.example` and `setup.sh` (was 1.5.4);
+  tempeh's requests work unchanged with it (checked: destinations sent with
+  the message, the server's own, and a saved configuration with a tag).
 - A reload takes up `feeds.lists`, which needed a restart: a list that
   stays keeps what it holds, a new one or one with another address is
   fetched at once, a removed one names no client from then on. tempeh no

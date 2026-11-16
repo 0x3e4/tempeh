@@ -29,6 +29,7 @@ type Records[T any] struct {
 	max     int
 	valid   func(key string, v T) bool  // what a file or the store may hold
 	hook    func(snapshot map[string]T) // after every change, with the lock held
+	perm    os.FileMode                 // of the file; 0 is 0o640, secrets take 0o600
 }
 
 func newRecords[T any](file string, max int, valid func(string, T) bool, hook func(map[string]T)) (*Records[T], error) {
@@ -212,7 +213,7 @@ func (r *Records[T]) change(edit func(map[string]T) (put, del []string, err erro
 	if err != nil {
 		return err
 	}
-	if err := WriteFileAtomic(r.file, data, 0o640); err != nil {
+	if err := WriteFileAtomic(r.file, data, r.mode()); err != nil {
 		return err
 	}
 	r.m = m
@@ -329,9 +330,17 @@ func (r *Records[T]) keepFile() {
 		return
 	}
 	defer unlock()
-	if data, err := json.MarshalIndent(r.m, "", "  "); err == nil && WriteFileAtomic(r.file, data, 0o640) == nil {
+	if data, err := json.MarshalIndent(r.m, "", "  "); err == nil && WriteFileAtomic(r.file, data, r.mode()) == nil {
 		if info, err := os.Stat(r.file); err == nil {
 			r.seen = info
 		}
 	}
+}
+
+// mode is the file's permission: 0o640, or what the table asked for.
+func (r *Records[T]) mode() os.FileMode {
+	if r.perm != 0 {
+		return r.perm
+	}
+	return 0o640
 }

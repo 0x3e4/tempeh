@@ -814,7 +814,7 @@ keep compose.yml
   if [ "$notify" = y ]; then
     say ""
     say "  apprise: # turns tempeh's alerts into messages"
-    say "    image: caronc/apprise:1.5.4"
+    say "    image: caronc/apprise:2.0.2"
     say "    environment:"
     say "      APPRISE_STATELESS_URLS: \${APPRISE_URLS}"
     say "      APPRISE_STATEFUL_MODE: disabled"

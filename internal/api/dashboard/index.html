@@ -362,7 +362,7 @@
     <a class="snav nowrap" href="?page=settings" data-sec-nav="hosts"><span class="snav__name">hosts</span><span class="snav__desc">names served and refused</span></a>
     <a class="snav nowrap" href="?page=settings&amp;sec=upstreams" data-sec-nav="upstreams"><span class="snav__name">upstreams</span><span class="snav__desc">where each site goes</span></a>
     <a class="snav nowrap" href="?page=settings&amp;sec=access" data-sec-nav="access" id="access-nav"><span class="snav__name">access</span><span class="snav__desc">shared links, API tokens</span></a>
-    <a class="snav nowrap" href="?page=settings&amp;sec=integrations" data-sec-nav="integrations"><span class="snav__name">integrations</span><span class="snav__desc">address lists</span></a>
+    <a class="snav nowrap" href="?page=settings&amp;sec=integrations" data-sec-nav="integrations"><span class="snav__name">integrations</span><span class="snav__desc">alerts, address lists</span></a>
     <a class="snav nowrap" href="?page=settings&amp;sec=pages" data-sec-nav="pages"><span class="snav__name">pages</span><span class="snav__desc">what visitors see</span></a>
     <a class="snav nowrap" href="?page=settings&amp;sec=status" data-sec-nav="status"><span class="snav__name">status</span><span class="snav__desc">workers and storage</span></a>
   </nav>
@@ -464,6 +464,67 @@
     </form>
     <div class="region" id="token-made" hidden></div>
     <div class="region" id="tokens"></div>
+  </section>
+
+  <section class="block" id="alerts-block" data-pg="settings" data-sec="integrations" aria-labelledby="h-alerts" hidden>
+    <div class="head">
+      <h2 id="h-alerts">Alerts</h2>
+      <p class="sync" id="alerts-state"></p>
+    </div>
+    <p class="meta block__lede">tempeh sends alerts through an Apprise server, which reaches about a hundred services: ntfy, Discord, Slack, Telegram, Matrix, email and more. What holds a password or a token is kept secret: it is never shown again.</p>
+    <dl class="facts facts--grid" id="alerts-facts"></dl>
+    <form class="alerts-form" id="alerts-form" novalidate>
+      <div class="field">
+        <label for="alerts-server" class="field__label">Apprise server</label>
+        <span class="field-row">
+          <input id="alerts-server" class="input input--wide" type="url" autocomplete="off" spellcheck="false" placeholder="http://apprise:8000">
+          <button type="button" class="link" id="alerts-server-clear" hidden>take out</button>
+        </span>
+        <span class="meta" id="alerts-server-note"></span>
+      </div>
+      <div class="field">
+        <label for="alerts-dests" class="field__label">destinations, one Apprise URL a line</label>
+        <textarea id="alerts-dests" class="textarea textarea--short" rows="3" spellcheck="false" autocomplete="off" placeholder="ntfy://ntfy.sh/my-topic&#10;discord://webhook_id/webhook_token"></textarea>
+        <span class="field-row"><span class="meta" id="alerts-dests-note"></span><button type="button" class="link" id="alerts-dests-clear" hidden>take out</button></span>
+      </div>
+      <div class="field-row alerts-pair">
+        <span class="field">
+          <label for="alerts-key" class="field__label">or a configuration key on the server</label>
+          <span class="field-row">
+            <input id="alerts-key" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="128" placeholder="none">
+            <button type="button" class="link" id="alerts-key-clear" hidden>take out</button>
+          </span>
+        </span>
+        <span class="field">
+          <label for="alerts-tag" class="field__label">its tag</label>
+          <input id="alerts-tag" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="128" placeholder="none">
+        </span>
+      </div>
+      <fieldset class="alerts-events">
+        <legend class="field__label">send</legend>
+        <div id="alerts-events"></div>
+      </fieldset>
+      <div class="field-row alerts-pair">
+        <span class="field">
+          <label for="alerts-batch" class="field__label">gather for</label>
+          <select id="alerts-batch" class="select">
+            <option value="10s">10 seconds</option>
+            <option value="30s">30 seconds</option>
+            <option value="1m0s">1 minute</option>
+            <option value="5m0s">5 minutes</option>
+          </select>
+        </span>
+        <span class="field">
+          <label for="alerts-attack" class="field__label">an attack: blocked requests a minute</label>
+          <input id="alerts-attack" class="input input--short" type="number" min="0" max="1000000" step="1" inputmode="numeric">
+        </span>
+      </div>
+      <p class="meta" id="alerts-file-note" hidden></p>
+      <div class="field-row">
+        <button type="submit" class="btn">save</button>
+        <button type="button" class="btn" id="alerts-test">send a test</button>
+      </div>
+    </form>
   </section>
 
   <section class="block" data-pg="settings" data-sec="integrations" aria-labelledby="h-feeds">

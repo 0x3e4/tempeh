@@ -21,10 +21,18 @@ var (
 // runtime, or "" if it may. In a container loopback is tempeh itself, with
 // its admin API and dashboard.
 func Refused(ip netip.Addr) string {
+	if ip.Unmap().IsLoopback() {
+		return "loopback (tempeh itself: its admin API and dashboard)"
+	}
+	return Metadata(ip)
+}
+
+// Metadata is Refused without loopback, for what may well sit on the same
+// host (an Apprise server): it refuses the cloud's instance metadata, which
+// hands out credentials, and what is no host at all.
+func Metadata(ip netip.Addr) string {
 	ip = ip.Unmap()
 	switch {
-	case ip.IsLoopback():
-		return "loopback (tempeh itself: its admin API and dashboard)"
 	case ip.IsLinkLocalUnicast() || ip == awsMetadataV6 || ip == alibabaMetadataV4:
 		return "link-local or cloud metadata"
 	case !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast():
@@ -36,7 +44,14 @@ func Refused(ip netip.Addr) string {
 // Control is a net.Dialer Control that refuses what Refused refuses, after
 // the name was resolved: a name that later resolves to something else (DNS
 // rebinding) is caught too.
-func Control(_, address string, _ syscall.RawConn) error {
+func Control(network, address string, c syscall.RawConn) error { return control(Refused, address) }
+
+// MetadataControl is Control for Metadata.
+func MetadataControl(network, address string, c syscall.RawConn) error {
+	return control(Metadata, address)
+}
+
+func control(refused func(netip.Addr) string, address string) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return err
@@ -45,7 +60,7 @@ func Control(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return err
 	}
-	if why := Refused(ip); why != "" {
+	if why := refused(ip); why != "" {
 		return &RefusedError{Addr: ip, Why: why}
 	}
 	return nil

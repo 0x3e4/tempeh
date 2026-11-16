@@ -30,4 +30,11 @@ func TestControl(t *testing.T) {
 	if err := Control("tcp", "not an address", nil); err == nil {
 		t.Error("an address that does not parse passed")
 	}
+	// An Apprise server may sit on the same host; the metadata never may.
+	if err := MetadataControl("tcp", "127.0.0.1:8000", nil); err != nil {
+		t.Errorf("loopback for an Apprise server: %v", err)
+	}
+	if err := MetadataControl("tcp", "[fd00:ec2::254]:80", nil); !errors.As(err, &re) {
+		t.Errorf("metadata for an Apprise server: %v", err)
+	}
 }

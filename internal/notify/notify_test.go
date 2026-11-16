@@ -158,6 +158,46 @@ func TestAttackDetection(t *testing.T) {
 	}
 }
 
+// The options change while it runs: off at first, on with a server, off
+// again; a test message goes out at once, and the last delivery and the
+// last failure are kept without the URL, which may hold credentials.
+func TestConfigureAndTest(t *testing.T) {
+	fa := &fakeApprise{}
+	srv := httptest.NewServer(fa)
+	defer srv.Close()
+	n := New(Options{Events: []string{Ban}}, quiet())
+	if n.Enabled(Ban) || n.Test(context.Background(), "") == nil {
+		t.Fatal("without a server: enabled, or a test sent")
+	}
+	n.Configure(Options{AppriseURL: srv.URL, URLs: []string{"ntfy://tempeh"}, Events: []string{Ban}})
+	if !n.Enabled(Ban) || n.Enabled(Escalation) {
+		t.Fatal("configured: the events chosen, and only those")
+	}
+	if err := n.Test(context.Background(), "alice"); err != nil || fa.count() != 1 || n.LastSent().IsZero() {
+		t.Fatalf("test: %v, %d sent, last %v", err, fa.count(), n.LastSent())
+	}
+	if body := fa.got[0]["body"].(string); !strings.Contains(body, "by alice") || fa.got[0]["urls"] != "ntfy://tempeh" {
+		t.Errorf("test message: %v", fa.got[0])
+	}
+
+	// A server that does not answer: the failure says why, without the
+	// password or the key the URL holds.
+	n.Configure(Options{AppriseURL: "http://user:hunter2@127.0.0.1:1", Key: "secretkey", Events: []string{Ban}, Timeout: time.Second})
+	err := n.Test(context.Background(), "")
+	if f := n.LastFailure(); err == nil || f == nil || strings.Contains(f.Err, "hunter2") || strings.Contains(f.Err, "secretkey") {
+		t.Errorf("failure: %v, %+v", err, f)
+	}
+	// Never the cloud's metadata, whatever the dashboard set.
+	n.Configure(Options{AppriseURL: "http://169.254.169.254/", Events: []string{Ban}})
+	if err := n.Test(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "metadata") {
+		t.Errorf("metadata: %v", err)
+	}
+	n.Configure(Options{Events: []string{Ban}})
+	if n.Enabled(Ban) {
+		t.Error("off again, yet enabled")
+	}
+}
+
 func TestRetriesServerErrors(t *testing.T) {
 	fa := &fakeApprise{code: 503}
 	srv := httptest.NewServer(fa)
