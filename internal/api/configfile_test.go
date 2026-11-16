@@ -38,6 +38,7 @@ func withConfigFile(t *testing.T, e *env) string {
 		rs, d := fresh.BuildRules(e.a.Modes.All())
 		e.a.Edge.Engine.Swap(rs)
 		e.a.Edge.SetLimits(fresh)
+		e.a.Edge.Feeds.Update(fresh.Feeds.Lists)
 		cur.Store(fresh)
 		return d, nil
 	}

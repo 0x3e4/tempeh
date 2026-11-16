@@ -23,6 +23,7 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/netguard"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -328,31 +329,12 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *
 	return siteNames{next: t, port: port}
 }
 
-// Cloud metadata addresses outside the link-local ranges: AWS's IPv6 one and
-// Alibaba Cloud's.
-var (
-	awsMetadataV6     = netip.MustParseAddr("fd00:ec2::254")
-	alibabaMetadataV4 = netip.MustParseAddr("100.100.100.200")
-)
-
 // RefusedRouteAddr says why a route added at runtime (the dashboard, the
-// admin API) may not connect to ip, or "" if it may. Whoever may change the
-// dashboard may publish what tempeh reaches, but not instance metadata and
-// the credentials it hands out, nor tempeh's own listeners: in a container
-// loopback is tempeh itself, with its admin API and dashboard. A route in
-// tempeh.yaml may go anywhere.
-func RefusedRouteAddr(ip netip.Addr) string {
-	ip = ip.Unmap()
-	switch {
-	case ip.IsLoopback():
-		return "loopback (tempeh itself: its admin API and dashboard)"
-	case ip.IsLinkLocalUnicast() || ip == awsMetadataV6 || ip == alibabaMetadataV4:
-		return "link-local or cloud metadata"
-	case !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast():
-		return "not the address of a host"
-	}
-	return ""
-}
+// admin API) may not connect to ip, or "" if it may: netguard.Refused.
+// Whoever may change the dashboard may publish what tempeh reaches, but not
+// instance metadata nor tempeh's own listeners. A route in tempeh.yaml may
+// go anywhere.
+func RefusedRouteAddr(ip netip.Addr) string { return netguard.Refused(ip) }
 
 // routeDialControl refuses, after the name was resolved (so a name that
 // resolves to something else later, DNS rebinding, is caught too), a

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- *Settings* → *integrations* on the dashboard, starting with the address
+  lists (`feeds.lists`): each with a dot for its state (loaded, stale,
+  failed), its entries, when it was fetched and where from, and why one
+  failed. Admins add one from a preset (Tor exits, Spamhaus DROP for IPv4
+  and IPv6) or their own `https://` URL, and remove one; the change goes
+  into tempeh.yaml and the list is fetched at once (`GET`, `POST
+  /api/feeds`, `DELETE /api/feeds/{name}`, in the audit log). The README
+  has a section *Address lists* with rules that use them.
+
 - Changes made on the dashboard or through the admin API to hosts, routes,
   bot rules, rule modes and the pages' look go into tempeh.yaml itself
   (`write_config: auto`, when tempeh may write the file), so the file is
@@ -523,6 +532,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A reload takes up `feeds.lists`, which needed a restart: a list that
+  stays keeps what it holds, a new one or one with another address is
+  fetched at once, a removed one names no client from then on. tempeh no
+  longer fetches a list from loopback, link-local or cloud metadata
+  addresses (a list's address can now come from the dashboard), as for
+  routes added there; such a list fails with why.
 - The dashboard's sign-in (`dashboard.auth: oidc`) is one panel in the
   middle of the screen, with a filled button that names the provider's
   host (*Sign in with id.example.com*); a sign-in that went wrong says so
@@ -654,6 +669,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In a decision's trace, pointing at the lower half of the country picked
+  the network below it, whose hit area reached over the country; and the
+  country was not underlined as a link. Links in the trace now reach only
+  half way to the next row.
 - The audit log named the proxy in front of the dashboard or the admin API
   as where a change came from, never the person behind it. With the proxy
   in `trusted_proxies`, `remote` is now the person's address, read from

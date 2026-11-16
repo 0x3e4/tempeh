@@ -79,6 +79,10 @@ type ConfigOp struct {
 	// KeyHost: the path's last key is a host, written in each file as
 	// that file writes it (Shop.Example.com, quoted).
 	KeyHost bool `json:"key_host,omitempty"`
+	// Named: as Host, for items that are mappings with a name (an address
+	// list): Append adds Item only when none has this name, Remove takes
+	// the one that does.
+	Named string `json:"named,omitempty"`
 }
 
 // changes makes ops changes to this file: host keys as it writes them.
@@ -88,6 +92,10 @@ func (a *API) changes(ops []ConfigOp) []confedit.Change {
 		c := confedit.Change{Set: o.Set, Delete: o.Delete, Append: o.Append, Remove: o.Remove, Value: o.Value, Item: o.Item}
 		if o.Host != "" {
 			c.Match = sameHost(o.Host)
+			c.Unique = o.Append != nil
+		}
+		if o.Named != "" {
+			c.Match = sameName(o.Named)
 			c.Unique = o.Append != nil
 		}
 		if o.KeyHost {
@@ -192,6 +200,21 @@ func sameHost(n string) func(*yaml.Node) bool {
 	return func(item *yaml.Node) bool {
 		h, ok := config.HostPattern(item.Value)
 		return item.Kind == yaml.ScalarNode && ok && h == n
+	}
+}
+
+// sameName matches a list item that is a mapping with name: n.
+func sameName(n string) func(*yaml.Node) bool {
+	return func(item *yaml.Node) bool {
+		if item.Kind != yaml.MappingNode {
+			return false
+		}
+		for i := 0; i+1 < len(item.Content); i += 2 {
+			if item.Content[i].Value == "name" {
+				return item.Content[i+1].Kind == yaml.ScalarNode && item.Content[i+1].Value == n
+			}
+		}
+		return false
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -24,6 +25,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/netguard"
 )
 
 // Source is a list: downloaded from URL, or read from File.
@@ -170,31 +173,115 @@ type Status struct {
 
 // Set holds the lists. Match is called for every request.
 type Set struct {
-	sources []Source
 	dir     string // keeps the last good copies across restarts
 	every   time.Duration
 	client  *http.Client
 	log     *slog.Logger
 	lists   atomic.Pointer[map[string]*list]
-	mu      sync.Mutex
+	changed chan struct{} // Update added a list to fetch now
+	mu      sync.Mutex    // sources and errs; and swapping lists
+	sources []Source
 	errs    map[string]string
 }
 
 // New loads the copies kept in dir, so the lists work from the first request.
 func New(sources []Source, every time.Duration, dir string, log *slog.Logger) *Set {
-	s := &Set{sources: sources, dir: dir, every: every, log: log, errs: map[string]string{},
-		client: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: httpsOnly}}
+	s := &Set{sources: slices.Clone(sources), dir: dir, every: every, log: log, errs: map[string]string{},
+		changed: make(chan struct{}, 1), client: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: httpsOnly, Transport: guarded()}}
 	m := map[string]*list{}
 	for _, src := range sources {
-		if data, err := os.ReadFile(s.cachePath(src)); err == nil {
-			if p, err := Parse(bytes.NewReader(data)); err == nil {
-				st, _ := os.Stat(s.cachePath(src))
-				m[src.Name] = build(p, st.ModTime())
-			}
+		if l := s.cached(src); l != nil {
+			m[src.Name] = l
 		}
 	}
 	s.lists.Store(&m)
 	return s
+}
+
+// guarded is the transport lists come through. A list's address can be set
+// on the dashboard, so it reaches no further than a route set there may
+// (netguard): not tempeh itself, not the cloud's instance metadata.
+func guarded() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: netguard.Control}
+	t.DialContext = d.DialContext
+	return t
+}
+
+// cached is the copy of src kept in dir; nil without one.
+func (s *Set) cached(src Source) *list {
+	path := s.cachePath(src)
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	p, err := Parse(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	return build(p, st.ModTime())
+}
+
+// Update takes up the lists as the configuration names them now (a
+// reload). A list that stays the same keeps what it holds; a new one starts
+// from the copy kept in dir, if any, and is fetched at once; one whose
+// address changed is fetched at once from the new one; a removed one is
+// gone, and no client is on it any more.
+func (s *Set) Update(sources []Source) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := map[string]Source{}
+	for _, src := range s.sources {
+		before[src.Name] = src
+	}
+	cur := *s.lists.Load()
+	m := map[string]*list{}
+	fetch := false
+	for _, src := range sources {
+		old, had := before[src.Name]
+		switch {
+		case had && old == src && cur[src.Name] != nil:
+			m[src.Name] = cur[src.Name]
+		case had && old == src:
+			fetch = true // not fetched yet: try again now
+		case had: // another address: what the old one said no longer counts
+			fetch = true
+		default:
+			if l := s.cached(src); l != nil {
+				m[src.Name] = l
+			}
+			fetch = true
+		}
+	}
+	keep := map[string]string{}
+	for _, src := range sources {
+		if e, ok := s.errs[src.Name]; ok && before[src.Name] == src {
+			keep[src.Name] = e
+		}
+	}
+	s.sources, s.errs = slices.Clone(sources), keep
+	s.lists.Store(&m)
+	if fetch {
+		select {
+		case s.changed <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// named reports whether src is still one of the lists, as it was.
+func (s *Set) named(src Source) bool {
+	return slices.Contains(s.sources, src)
 }
 
 func (s *Set) cachePath(src Source) string {
@@ -273,8 +360,14 @@ func (s *Set) refresh(ctx context.Context, src Source) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	if !s.named(src) { // taken out, or given another address, while it downloaded
+		s.mu.Unlock()
+		return nil
+	}
 	before := (*s.lists.Load())[src.Name]
 	if before != nil && src.URL != "" && 2*len(p) < before.entries {
+		s.mu.Unlock()
 		return fmt.Errorf("only %d entries, %d before: refused as broken", len(p), before.entries)
 	}
 	m := map[string]*list{}
@@ -282,6 +375,8 @@ func (s *Set) refresh(ctx context.Context, src Source) error {
 		m[k] = v
 	}
 	m[src.Name] = build(p, time.Now())
+	s.lists.Store(&m)
+	s.mu.Unlock()
 	if s.log != nil && (before == nil || before.entries != len(p)) {
 		was := 0
 		if before != nil {
@@ -289,7 +384,6 @@ func (s *Set) refresh(ctx context.Context, src Source) error {
 		}
 		s.log.Info("feed updated", "feed", src.Name, "entries", len(p), "before", was)
 	}
-	s.lists.Store(&m)
 	if path := s.cachePath(src); path != "" {
 		if err := os.MkdirAll(s.dir, 0o750); err != nil {
 			return err
@@ -337,10 +431,24 @@ func withoutURL(err error) error {
 }
 
 // Refresh updates every list once.
-func (s *Set) Refresh(ctx context.Context) {
-	for _, src := range s.sources {
+func (s *Set) Refresh(ctx context.Context) { s.refreshAll(ctx, false) }
+
+// refreshAll updates the lists, or with missing only those that hold
+// nothing yet (just added).
+func (s *Set) refreshAll(ctx context.Context, missing bool) {
+	s.mu.Lock()
+	sources := slices.Clone(s.sources)
+	s.mu.Unlock()
+	for _, src := range sources {
+		if missing && (*s.lists.Load())[src.Name] != nil {
+			continue
+		}
 		err := s.refresh(ctx, src)
 		s.mu.Lock()
+		if !s.named(src) {
+			s.mu.Unlock()
+			continue
+		}
 		if err != nil {
 			s.errs[src.Name] = err.Error()
 		} else {
@@ -353,7 +461,8 @@ func (s *Set) Refresh(ctx context.Context) {
 	}
 }
 
-// Run keeps the lists current until ctx ends.
+// Run keeps the lists current until ctx ends, and fetches a list Update
+// added at once.
 func (s *Set) Run(ctx context.Context) {
 	s.Refresh(ctx)
 	t := time.NewTicker(s.every)
@@ -364,6 +473,18 @@ func (s *Set) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			s.Refresh(ctx)
+		case <-s.changed:
+			s.refreshAll(ctx, true)
 		}
 	}
+}
+
+// Sources are the lists as configured, in their order.
+func (s *Set) Sources() []Source {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.sources)
 }

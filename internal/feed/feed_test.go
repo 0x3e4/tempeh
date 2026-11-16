@@ -153,6 +153,81 @@ func TestSet(t *testing.T) {
 	}
 }
 
+// A reload changes the lists in place: one that stays keeps what it holds,
+// a new one is fetched at once, a removed one names no client any more,
+// and one taken out while it downloads does not come back.
+func TestUpdate(t *testing.T) {
+	gate := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			<-gate
+		}
+		io.WriteString(w, map[string]string{"/a": "203.0.113.0/24\n", "/b": "198.51.100.0/24\n", "/c": "192.0.2.0/24\n", "/slow": "192.0.2.0/24\n"}[r.URL.Path])
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := New([]Source{{Name: "a", URL: srv.URL + "/a"}}, time.Hour, t.TempDir(), nil)
+	s.client.Transport = srv.Client().Transport
+	go s.Run(ctx)
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for range 200 {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal(what)
+	}
+	wait("a fetched", func() bool { return len(s.Match(addr("203.0.113.9"))) == 1 })
+
+	s.Update([]Source{{Name: "a", URL: srv.URL + "/a"}, {Name: "b", URL: srv.URL + "/b"}})
+	if len(s.Match(addr("203.0.113.9"))) != 1 {
+		t.Error("a, unchanged, lost what it held")
+	}
+	wait("b fetched at once", func() bool { return len(s.Match(addr("198.51.100.9"))) == 1 })
+
+	// b now comes from elsewhere: what the old address said no longer counts.
+	s.Update([]Source{{Name: "a", URL: srv.URL + "/a"}, {Name: "b", URL: srv.URL + "/c"}})
+	if len(s.Match(addr("198.51.100.9"))) != 0 {
+		t.Error("b kept the old address's entries")
+	}
+	wait("b fetched from its new address", func() bool { return len(s.Match(addr("192.0.2.9"))) == 1 })
+
+	s.Update([]Source{{Name: "a", URL: srv.URL + "/a"}})
+	if got := s.Match(addr("192.0.2.9")); got != nil {
+		t.Errorf("a removed list still names a client: %v", got)
+	}
+	if st := s.Status(); len(st) != 1 || st[0].Name != "a" {
+		t.Errorf("status after removing b: %+v", st)
+	}
+
+	// Taken out while it downloads: it does not come back when it arrives.
+	s.Update([]Source{{Name: "a", URL: srv.URL + "/a"}, {Name: "slow", URL: srv.URL + "/slow"}})
+	time.Sleep(50 * time.Millisecond) // the download is on its way
+	s.Update([]Source{{Name: "a", URL: srv.URL + "/a"}})
+	close(gate)
+	time.Sleep(100 * time.Millisecond)
+	if got := s.Match(addr("192.0.2.9")); got != nil {
+		t.Errorf("a list removed during its download came back: %v", got)
+	}
+	var none *Set
+	none.Update(nil) // a nil Set takes nothing up, and does not panic
+}
+
+// A list's address may come from the dashboard: it reaches no further than
+// a route set there, so not tempeh itself nor the cloud's metadata.
+func TestGuarded(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "203.0.113.0/24\n") }))
+	defer srv.Close()
+	s := New([]Source{{Name: "local", URL: srv.URL}}, time.Hour, "", nil) // the guarded transport: srv is on loopback
+	s.Refresh(context.Background())
+	if e := s.Status()[0].Error; !strings.Contains(e, "loopback") || s.Match(addr("203.0.113.9")) != nil {
+		t.Errorf("a list on loopback: %q", e)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	for s, ok := range map[Source]bool{
 		{Name: "tor", URL: "https://example.com/l"}: true,

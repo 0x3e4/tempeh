@@ -362,6 +362,7 @@
     <a class="snav nowrap" href="?page=settings" data-sec-nav="hosts"><span class="snav__name">hosts</span><span class="snav__desc">names served and refused</span></a>
     <a class="snav nowrap" href="?page=settings&amp;sec=upstreams" data-sec-nav="upstreams"><span class="snav__name">upstreams</span><span class="snav__desc">where each site goes</span></a>
     <a class="snav nowrap" href="?page=settings&amp;sec=access" data-sec-nav="access" id="access-nav"><span class="snav__name">access</span><span class="snav__desc">shared links, API tokens</span></a>
+    <a class="snav nowrap" href="?page=settings&amp;sec=integrations" data-sec-nav="integrations"><span class="snav__name">integrations</span><span class="snav__desc">address lists</span></a>
     <a class="snav nowrap" href="?page=settings&amp;sec=pages" data-sec-nav="pages"><span class="snav__name">pages</span><span class="snav__desc">what visitors see</span></a>
     <a class="snav nowrap" href="?page=settings&amp;sec=status" data-sec-nav="status"><span class="snav__name">status</span><span class="snav__desc">workers and storage</span></a>
   </nav>
@@ -463,6 +464,38 @@
     </form>
     <div class="region" id="token-made" hidden></div>
     <div class="region" id="tokens"></div>
+  </section>
+
+  <section class="block" data-pg="settings" data-sec="integrations" aria-labelledby="h-feeds">
+    <div class="head">
+      <h2 id="h-feeds">Address lists</h2>
+      <p class="meta" id="feeds-meta"></p>
+    </div>
+    <p class="meta block__lede">Lists of addresses others keep, such as the Tor exits or Spamhaus DROP. A list decides nothing by itself: a rule does, such as <code>"tor" in client.feeds</code>.</p>
+    <form class="route-form" id="feed-form" novalidate hidden>
+      <div class="field-row">
+        <span class="field">
+          <label for="feed-preset" class="field__label">list</label>
+          <select id="feed-preset" class="select">
+            <option value="tor">Tor exits</option>
+            <option value="spamhaus-drop">Spamhaus DROP, IPv4</option>
+            <option value="spamhaus-drop-v6">Spamhaus DROP, IPv6</option>
+            <option value="">your own</option>
+          </select>
+        </span>
+        <span class="field">
+          <label for="feed-name" class="field__label">name</label>
+          <input id="feed-name" class="input input--short" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="mine">
+        </span>
+        <span class="field field--grow">
+          <label for="feed-url" class="field__label">from</label>
+          <input id="feed-url" class="input" type="url" autocomplete="off" spellcheck="false" placeholder="https://lists.example.com/drop.txt">
+        </span>
+        <button type="submit" class="btn">add list</button>
+      </div>
+    </form>
+    <p class="meta" id="feeds-note" hidden></p>
+    <div class="region" id="feeds"></div>
   </section>
 
   <section class="block" data-pg="settings" data-sec="pages" aria-labelledby="h-pages">

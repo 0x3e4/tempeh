@@ -18,6 +18,7 @@ var reloaded = map[string]bool{
 	"routes":                   true,  // SetLimits rebuilds the routes and backends
 	"backends":                 true,
 	"hosts":                    true,
+	"feeds.lists":              true, // Feeds.Update; every and dir stay as started
 	"hide_response_headers":    true,
 	"policies":                 true, // BuildRules
 	"policies_dir":             true,

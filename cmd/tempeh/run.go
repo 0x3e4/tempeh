@@ -369,13 +369,12 @@ func cmdRun(args []string) error {
 			log.Warn("network database not found yet; `tempeh geoip sync` downloads it, and it is picked up within a minute", "path", db.Path())
 		}
 	}
-	if len(cfg.Feeds.Lists) > 0 {
-		dir := cfg.Feeds.Dir
-		if dir == "" && cfg.State.BansFile != "" {
-			dir = filepath.Join(filepath.Dir(cfg.State.BansFile), "feeds")
-		}
-		srv.Feeds = feed.New(cfg.Feeds.Lists, cfg.Feeds.Every, dir, log)
+	// Always, though empty: a reload or the dashboard may add a list.
+	feedDir := cfg.Feeds.Dir
+	if feedDir == "" && cfg.State.BansFile != "" {
+		feedDir = filepath.Join(filepath.Dir(cfg.State.BansFile), "feeds")
 	}
+	srv.Feeds = feed.New(cfg.Feeds.Lists, cfg.Feeds.Every, feedDir, log)
 	if cfg.GeoIP.Header != "" && len(cfg.TrustedProxies) == 0 {
 		log.Warn("geoip.header is only read from trusted_proxies, and none are set", "header", cfg.GeoIP.Header)
 	}
@@ -485,6 +484,7 @@ func cmdRun(args []string) error {
 			}
 			eng.Swap(rs)
 			srv.SetLimits(fresh)
+			srv.Feeds.Update(fresh.Feeds.Lists)
 			current.Store(fresh)
 			shared.Store(sharedSigma(fresh))
 			logDiagnostics(log, diag)

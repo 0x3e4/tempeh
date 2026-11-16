@@ -8,7 +8,7 @@
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
   const PAGES = ["overview", "bots", "rules", "bans", "apis", "settings", "audit"];
-  const SECTIONS = ["hosts", "upstreams", "access", "pages", "status"]; // the settings page's parts, hosts first
+  const SECTIONS = ["hosts", "upstreams", "access", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25;
   const BAN_PAGE = 20;
@@ -3232,6 +3232,81 @@
     return true;
   }
 
+  // ---- integrations: address lists ------------------------------------------
+
+  // Lists many setups take, as the form offers them; the name is what rules
+  // ask about ("tor" in client.feeds).
+  const FEED_PRESETS = {
+    tor: "https://check.torproject.org/torbulkexitlist",
+    "spamhaus-drop": "https://www.spamhaus.org/drop/drop_v4.json",
+    "spamhaus-drop-v6": "https://www.spamhaus.org/drop/drop_v6.json",
+  };
+  const feeding = { names: [] };
+
+  function renderFeeds(rep) {
+    const lists = (rep.lists || []).filter((f) => !isGone("feed:" + f.name));
+    feeding.names = lists.map((f) => f.name);
+    const may = allowed.admin && rep.writes;
+    $("feed-form").hidden = !may;
+    $("feeds-note").hidden = !allowed.admin || rep.writes;
+    $("feeds-note").textContent = rep.writes ? "" : "tempeh.yaml is not written here (" + clean(rep.why || "") + "): change feeds.lists there and reload.";
+    $("feeds-meta").textContent = lists.length ? fmt(lists.length) + (lists.length === 1 ? " list" : " lists") + (rep.every ? ", fetched every " + shortDuration(rep.every) : "") : "";
+    // A preset taken already is not offered again; the form moves on to the
+    // next one, or a list of your own.
+    const pick = $("feed-preset");
+    for (const o of pick.options) {
+      if (o.value) o.disabled = feeding.names.includes(o.value);
+    }
+    if (pick.selectedOptions[0] && pick.selectedOptions[0].disabled) {
+      pick.value = [...pick.options].find((o) => !o.disabled).value;
+      feedPreset();
+    }
+    if (!lists.length) {
+      empty($("feeds"), "No address lists.", may ? "Add the Tor exits or Spamhaus DROP above, or a list of your own." : "feeds.lists in tempeh.yaml names them.");
+      return;
+    }
+    const listState = (f) => f.error ? mark(f.entries ? "warn" : "bad", f.entries ? "stale" : "failed") : f.entries ? mark("ok", "loaded") : mark("off", "not fetched yet");
+    full($("feeds"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "state"), el("th", { scope: "col", class: "num opt" }, "entries"),
+        el("th", { scope: "col", class: "opt" }, "updated"), el("th", { scope: "col", class: "opt" }, "from"),
+        may ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
+      el("tbody", {}, lists.flatMap((f) => [el("tr", { key: f.name, class: f.error ? "has-sub" : null },
+        el("td", { class: "nowrap" }, el("code", {}, clean(f.name))),
+        el("td", { class: "nowrap" }, listState(f)),
+        el("td", { class: "num opt" }, f.entries ? fmt(f.entries) : ""),
+        el("td", { class: "opt nowrap meta" }, f.updated ? el("time", { datetime: f.updated, title: stamp(f.updated) }, relative(f.updated)) : ""),
+        el("td", { class: "opt meta" }, f.url ? el("span", { class: "clip mono url-breaks", title: clean(f.url) }, urlParts(f.url)) : clean(f.file || "")),
+        may ? el("td", { class: "nowrap" }, sureButton("remove", () => doing(removal("feed:" + f.name, "api/feeds/" + encodeURIComponent(f.name)),
+          "Removed the list " + clean(f.name) + "."), "feed:" + f.name)) : null),
+      // Why it failed, across the row: an error is longer than any column.
+      f.error ? el("tr", { key: f.name + ":why", class: "sub-row" }, el("td", { colspan: may ? 6 : 5, class: "meta" }, clean(f.error))) : null])))));
+  }
+
+  // A Go duration as people write it: 6h, 90m, 30s.
+  const shortDuration = (s) => String(s).replace(/(\d)h0m0s$/, "$1h").replace(/(\d)m0s$/, "$1m");
+
+  function feedPreset() {
+    const p = $("feed-preset").value;
+    $("feed-name").value = p;
+    $("feed-url").value = FEED_PRESETS[p] || "";
+    $("feed-name").readOnly = $("feed-url").readOnly = !!p;
+  }
+  $("feed-preset").addEventListener("change", feedPreset);
+  feedPreset();
+  $("feed-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = $("feed-name").value.trim(), url = $("feed-url").value.trim();
+    if (!name || !url) {
+      say(name ? "Give the address the list comes from: https:// only." : "Name the list: lowercase letters, digits, - and _.", true);
+      return;
+    }
+    gone.delete("feed:" + name);
+    doing(() => write("POST", "api/feeds", JSON.stringify({ name, url })), "Added the list " + clean(name) + "; it is fetched now.").then((ok) => {
+      if (ok) feedPreset();
+    });
+  });
+
   // Where this worker keeps each kind of state: files, Redis, memory.
   const WHERE = { file: "files", redis: "Redis", memory: "memory only", "memory+redis": "memory, shared through Redis",
     "file+redis": "files and Redis", "none+redis": "Redis", none: "nowhere" };
@@ -3900,7 +3975,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -3921,6 +3996,7 @@
       allowed.enabled && allowed.share && state.page === "settings" && state.sec === "access" ? api("api/shares") : null,
       allowed.admin && state.page === "settings" && state.sec === "access" ? api("api/tokens") : null,
       api("api/openapi"),
+      state.page === "settings" && state.sec === "integrations" ? api("api/feeds") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -3941,6 +4017,8 @@
     if (shared.status === "fulfilled" && shared.value) renderShares(shared.value.filter((s) => !isGone("share:" + s.id)));
     $("tokens-block").hidden = !allowed.admin;
     renderSections();
+    if (feedList.status === "fulfilled" && feedList.value) renderFeeds(feedList.value);
+    else if (feedList.status === "rejected") stale($("feeds"), "api/feeds", feedList.reason);
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));
     if (apiList.status === "fulfilled" && apiList.value) {
       $("apis-tab").hidden = !apiList.value.length && state.page !== "apis";
@@ -4069,7 +4147,7 @@
     renderTabs();
     requestAnimationFrame(fitColumns);
     if (top) window.scrollTo({ top: 0 });
-    if (sec === "hosts" || sec === "access") refresh();
+    if (sec === "hosts" || sec === "access" || sec === "integrations") refresh();
   }
   // Access holds shared links and tokens; with neither allowed it goes.
   function renderSections() {

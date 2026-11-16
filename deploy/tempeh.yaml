@@ -159,15 +159,19 @@ dashboard:
   hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding); empty: only an address or localhost
 
 # Address lists for rules: client.feeds names the ones a client is on. They
-# only mean something once a rule says so: '"tor" in client.feeds'. Read at
-# startup; the last good copy stays if a download fails, or if a list names
-# a range wider than /8 (IPv6 /16) or shrinks below half. url: https:// only.
+# only mean something once a rule says so: '"tor" in client.feeds'. The last
+# good copy stays if a download fails, or if a list names a range wider than
+# /8 (IPv6 /16) or shrinks below half. url: https:// only, never to loopback,
+# link-local or cloud metadata. lists is taken up on reload, and admins can
+# change it on the dashboard (Settings > integrations); every and dir need a
+# restart.
 feeds:
   every: 6h
   # dir: /data/feeds       # default: feeds next to state.bans_file
   lists: []
-  # - {name: spamhaus-drop, url: "https://www.spamhaus.org/drop/drop_v4.json"}
   # - {name: tor, url: "https://check.torproject.org/torbulkexitlist"}
+  # - {name: spamhaus-drop, url: "https://www.spamhaus.org/drop/drop_v4.json"}
+  # - {name: spamhaus-drop-v6, url: "https://www.spamhaus.org/drop/drop_v6.json"}
   # - {name: mine, file: /data/my-list.txt}
 
 # Login endpoints: rules see what happens there as login.*, before the upstream

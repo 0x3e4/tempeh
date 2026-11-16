@@ -21,6 +21,7 @@ func TestRestartOnly(t *testing.T) {
 	fresh.Logging.Outputs = []logship.Output{{Name: "graylog", Type: "gelf", URL: "tcp://logs.example.net:12201"}}
 	fresh.Admin.Listen = ":9000"
 	fresh.Routes = map[string]config.RouteList{"shop.example.com": nil} // a reload takes routes up
+	fresh.Feeds.Lists = []feed.Source{{Name: "tor"}}                    // and the address lists
 	if got := restartOnly(old, fresh); !slices.Equal(got, []string{"admin.listen", "logging.outputs"}) {
 		t.Fatalf("%v", got)
 	}
@@ -49,7 +50,7 @@ func TestRestartOnlyStartupSettings(t *testing.T) {
 		"limits.max_inflight_per_client": func(c *config.Config) { c.Limits.MaxInflightPerClient = 1 },
 		"login.endpoints":                func(c *config.Config) { c.Login.Endpoints = make([]login.Endpoint, 1) },
 		"login.window":                   func(c *config.Config) { c.Login.Window = time.Minute },
-		"feeds.lists":                    func(c *config.Config) { c.Feeds.Lists = make([]feed.Source, 1) },
+		"feeds.every":                    func(c *config.Config) { c.Feeds.Every = time.Minute },
 		"swarms.enabled":                 func(c *config.Config) { c.Swarms.Enabled = true },
 		"state.penalty_half_life":        func(c *config.Config) { c.State.PenaltyHalfLife = time.Minute },
 		"state.max_clients":              func(c *config.Config) { c.State.MaxClients = 1 },

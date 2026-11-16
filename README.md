@@ -2084,10 +2084,8 @@ tempeh ctl sigma rm <rule-id>
   Shadow mode and rule tests work as ever. Counts are per worker, and a load
   balancer that keeps a client on one worker makes that per client.
 - **Networks and lists:** `client.asn`, `client.as_org` and `client.hosting` come
-  from `geoip.asn_database`, and `client.feeds` names the `feeds` a client is on.
-  A list comes over `https://` (or from a `file`). One that names a range wider
-  than /8 (IPv6 /16), or shrinks below half, is refused and the last good copy
-  stays: a compromised source can't put everyone on it.
+  from `geoip.asn_database`, and `client.feeds` names the [address
+  lists](#address-lists) a client is on.
   `client.hosting` is a short list of clouds and hosts: a hint, not a verdict.
 - **A bonus:** `score` can be negative, to make up for points elsewhere, as for
   `client.country in ["DE", "AT", "CH"]`. It lowers the score only: a rule with
@@ -2103,6 +2101,61 @@ tempeh ctl sigma rm <rule-id>
 **2. Drop files into a rules directory.** With `watch_rules: 10s`, tempeh
 polls the policy, Sigma and config files and reloads when one changes.
 `tempeh ctl reload` and `SIGHUP` reload immediately.
+
+### Address lists
+
+Lists of addresses others keep, such as the Tor exits or Spamhaus DROP, for
+rules to ask about. A list decides nothing by itself: `client.feeds` names
+the lists a client is on, and a rule says what that means.
+
+```yaml
+feeds:
+  every: 6h          # how often each list is fetched; needs a restart
+  lists:             # taken up on reload
+    - {name: tor, url: "https://check.torproject.org/torbulkexitlist"}
+    - {name: spamhaus-drop, url: "https://www.spamhaus.org/drop/drop_v4.json"}
+    - {name: spamhaus-drop-v6, url: "https://www.spamhaus.org/drop/drop_v6.json"}
+    - {name: mine, file: /data/my-list.txt}
+```
+
+```yaml
+# policies/lists.yaml
+rules:
+  - id: spamhaus-drop
+    title: On Spamhaus DROP (hijacked or criminal networks)
+    when: '"spamhaus-drop" in client.feeds || "spamhaus-drop-v6" in client.feeds'
+    action: block
+    mode: shadow     # see what it would do first
+  - id: tor-challenge
+    title: A Tor exit
+    when: '"tor" in client.feeds'
+    action: challenge
+    mode: shadow
+```
+
+- **On the dashboard,** *Settings* → *integrations* lists each list with
+  its state (loaded, stale when the last download failed and the last good
+  copy stays, failed when there is none), its entries, when it was fetched
+  and where from. Admins add one there, from a preset (Tor exits, Spamhaus
+  DROP for IPv4 and IPv6) or their own URL, and remove one; the change goes
+  into tempeh.yaml where tempeh may [write it](#written-into-tempehyaml),
+  and is fetched at once. A list on disk (`file`) is set in tempeh.yaml:
+  the dashboard does not name files on the server for tempeh to read.
+- **What a list may be.** It comes over `https://` (or from a `file`): one
+  address or range a line, with `#` or `;` comments, as Spamhaus, FireHOL
+  and the Tor project write them, or lines of JSON with a `cidr`. One that
+  names a range wider than /8 (IPv6 /16), or shrinks below half, is refused
+  and the last good copy stays: a compromised source can't put everyone on
+  it. tempeh connects to no list on loopback (tempeh itself), link-local or
+  cloud metadata addresses, as for routes added on the dashboard.
+- **A reload** takes changes to `lists` up in place: a list that stays the
+  same keeps what it holds, a new one or one with another address is
+  fetched at once, and a removed one names no client from that moment.
+  The last good copy of each is kept in `feeds/` in the data directory, so
+  the lists work from the first request after a restart.
+- **Status:** *Settings* → *Status* shows each list with a dot among the
+  rules and lists, and `GET /api/feeds` (dashboard) lists them with the
+  address, without credentials and query.
 
 ### Keeping the SigmaHQ rules current
 
@@ -4204,10 +4257,11 @@ logins and routes), *bots* (what happens to each category, the bots that
 came and the bot score; see [Bot management](#bot-management)), *rules* (the rules and the rule tester), *bans*,
 *apis* (with `openapi.apis`: each API's document and the endpoints learned
 from its traffic; see [APIs (OpenAPI)](#apis-openapi)) and
-*settings*, in five parts listed beside the one shown: *hosts* (the names
+*settings*, in six parts listed beside the one shown: *hosts* (the names
 served, and those refused with 421), *upstreams* (the routes), *access*
-(shared links and API tokens, for those who may see them), *pages* (the
-pages editor) and *status* (the workers with the version each runs and how
+(shared links and API tokens, for those who may see them), *integrations*
+(the [address lists](#address-lists)), *pages* (the pages editor) and
+*status* (the workers with the version each runs and how
 they sync, the rules and lists tempeh loads, the upstream addresses and
 whether each is in use, and, folded away, where the data is kept: files,
 Redis or memory). Status shows state as a dot beside its word: green for
@@ -5118,6 +5172,7 @@ restart, such as `listen.https`, `upstream_timeout.response`,
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`, for the requests tempeh checks and for the addresses in the [audit log](#audit-log); JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
+| **`feeds`** | address lists for rules (`client.feeds`): Tor exits, Spamhaus DROP or your own, fetched every `every`; `lists` is taken up on reload and can be changed on the dashboard (see [Address lists](#address-lists)) |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
@@ -5270,7 +5325,8 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/confedit` | changes tempeh.yaml as a person would: the one key or list item rewritten, every comment and blank line around it kept, each edit checked as data, written under a lock with the version before kept |
 | `internal/cost` | what a route costs the upstream: fixed and learned |
 | `internal/explain` | the decision trace as text (`ctl why`, the dashboard) |
-| `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...) |
+| `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...), changed in place on reload |
+| `internal/netguard` | where tempeh does not connect on an admin's say-so: itself, link-local and cloud metadata (routes and lists set on the dashboard) |
 | `internal/geo` | countries and networks from MaxMind-format databases |
 | `internal/labyrinth` | the labyrinth's pages: a word chain from a corpus, pages made from a seed |
 | `internal/login` | login endpoints: attempts and failures per client, account and swarm |
