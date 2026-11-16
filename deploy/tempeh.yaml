@@ -510,6 +510,13 @@ events:
   #   tls_verify: full                # ignore_expiry, or off (a self-signed certificate on an internal network)
   #   ca_file: ""
 
+# Who changed what, who signed in, what was refused and what tempeh did by
+# itself, for tempeh ctl audit and /v1/audit. Log shipping sends the same
+# records as the audit stream. Needs a restart.
+audit:
+  path: /data/audit.jsonl   # default: audit.jsonl next to events.path; "-" keeps none
+  max_size_mb: 50           # rotates here, keeping one older file
+
 # Protect the upstream from clients that hold connections open, and from
 # bodies and responses no application should see.
 limits:

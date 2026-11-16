@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/edge"
@@ -105,9 +106,12 @@ type API struct {
 	// HistoryOff says why events.history is set but off (its token, its CA
 	// file), for the status.
 	HistoryOff string
+	// Audit reads the audit records back (audit.path); nil without one.
+	Audit *audit.Reader
 
 	testing   atomic.Bool  // a rule test is running
 	searching atomic.Int32 // history searches running
+	auditing  atomic.Int32 // audit reads running
 }
 
 func tokenMatches(got, want string) bool {
@@ -190,6 +194,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/policies", write(a.addPolicy))
 	mux.HandleFunc("DELETE /v1/policies/{id}", write(a.removePolicy))
 	mux.HandleFunc("GET /v1/tokens", a.withRole(RoleAdmin, a.listTokens))
+	mux.HandleFunc("GET /v1/audit", a.withRole(RoleAdmin, a.listAudit))
 	mux.HandleFunc("POST /v1/tokens", write(a.createToken))
 	mux.HandleFunc("DELETE /v1/tokens/{id}", write(a.removeToken))
 	return mux

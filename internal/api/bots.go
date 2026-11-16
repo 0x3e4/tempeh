@@ -54,7 +54,7 @@ func (a *API) setBotRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "action must be one of "+strings.Join(state.BotActions, ", "))
 		return
 	}
-	note(r, "category", cat, "action", req.Action)
+	note(r, "category", cat, "bot_action", req.Action)
 	if err := a.Edge.Bots.Set(state.BotRule{Category: cat, Action: req.Action, By: a.actor(r), Added: time.Now()}); err != nil {
 		failed(w, err)
 		return

@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An audit log tempeh reads back: who changed what, who signed in, what
+  was refused and what tempeh did by itself, for admins through
+  `tempeh ctl audit` and `GET /v1/audit` (the dashboard's `/api/audit`),
+  with filters for the window, the kind, who, the route and any text.
+  Each worker writes its records at once to `audit.jsonl` next to
+  `events.path` (`audit.path`, `audit.<node>.jsonl` with `cluster.node`),
+  rotated at `audit.max_size_mb` (50) with one older file; a read takes
+  every worker's file in the directory, newest first, and stops at the
+  window's start, so nothing of it stays in memory. With `cluster.redis`
+  the workers also share a stream of the last 50 000 records, so workers on
+  other hosts show up. Every audit record, also as log shipping sends it,
+  now says who acted (`actor`, `actor_type`: user, token, system,
+  anonymous), its kind (`audit_kind`: change, sign-in, refused, automatic,
+  view) and how it ended (`outcome`: success, denied, failure), whatever
+  the console's log level. Newly on the audit stream: the scheduled Sigma
+  sync when it changed the rules, reloads for `SIGHUP` or a changed file,
+  and shared links opened as `view`. A bot rule's record names its action
+  `bot_action`: as `action` it hid the route in the log systems.
+
 - Decisions older than the ring, read back from Graylog: with
   `events.history` (`from: graylog`, the URL, an access token from
   `env:` or `file:`, `tls_verify` and `ca_file` for an internal one), the

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/redis"
 )
 
 // Stream carries the workers' decisions: each worker adds its own, and
@@ -104,8 +106,35 @@ func (s *Stream) Range(ctx context.Context, start string, n int) ([]StreamEntry,
 	if err != nil {
 		return nil, err
 	}
+	return entries(v.Array()), nil
+}
+
+// Back reads the entries newest first, a page at a time, until fn returns
+// false or none are left.
+func (s *Stream) Back(ctx context.Context, fn func(StreamEntry) bool) error {
+	const page = 500
+	end := "+"
+	for {
+		v, err := s.c.rdb.Do(ctx, "XREVRANGE", s.key, end, "-", "COUNT", page)
+		if err != nil {
+			return err
+		}
+		es := entries(v.Array())
+		for _, e := range es {
+			if !fn(e) {
+				return nil
+			}
+		}
+		if len(es) < page {
+			return nil
+		}
+		end = "(" + es[len(es)-1].ID
+	}
+}
+
+func entries(items []redis.Value) []StreamEntry {
 	var out []StreamEntry
-	for _, item := range v.Array() {
+	for _, item := range items {
 		parts := item.Array()
 		if len(parts) != 2 {
 			continue
@@ -124,7 +153,7 @@ func (s *Stream) Range(ctx context.Context, start string, n int) ([]StreamEntry,
 		}
 		out = append(out, e)
 	}
-	return out, nil
+	return out
 }
 
 // Time is when the entry with id was added.

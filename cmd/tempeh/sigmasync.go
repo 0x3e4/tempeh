@@ -21,6 +21,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/flock"
+	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
@@ -191,7 +192,7 @@ func (s *sigmaSyncer) sync(ctx context.Context, force bool) (*api.SigmaSync, err
 		return st.api(), nil // another worker just checked
 	}
 
-	res, err := s.fetch(ctx, cfg, &st)
+	res, err := s.fetch(ctx, cfg, &st, force)
 	now := time.Now()
 	st.Checked, st.Error = now, ""
 	if sc.Every > 0 {
@@ -237,7 +238,7 @@ func (s *sigmaSyncer) localSigma(cfg *config.Config, prev string) map[string]str
 }
 
 // fetch downloads the rules, checks that they load and switches over.
-func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncState) (*api.SigmaSync, error) {
+func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncState, force bool) (*api.SigmaSync, error) {
 	sc := cfg.Sigma.Sync
 	prev := cfg.SyncedSigma()
 	tmp, err := os.MkdirTemp(sc.Dir, ".download-")
@@ -393,8 +394,13 @@ func (s *sigmaSyncer) fetch(ctx context.Context, cfg *config.Config, st *syncSta
 		}
 	}
 
-	s.log.Info("sigma rules synced", "version", version, "rules", loaded, "new", len(res.New),
-		"updated", len(res.Updated), "removed", len(res.Removed), "new_mode", res.NewMode)
+	attrs := []any{"version", version, "rules", loaded, "new", len(res.New), "updated", len(res.Updated), "removed", len(res.Removed), "new_mode", res.NewMode}
+	if !force {
+		// A sync someone asked for is in the audit log as their request;
+		// the scheduled one changes the rules in effect by itself.
+		attrs = append([]any{logship.StreamKey, logship.StreamAudit}, attrs...)
+	}
+	s.log.Info("sigma rules synced", attrs...)
 	if _, err := s.reload(); err != nil {
 		s.log.Error("reload after the sigma sync failed", "err", err)
 	}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/api"
+	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/explain"
@@ -107,6 +108,8 @@ Commands:
          [-category C] [-status 4xx] [-mcp CALL] [-bot NAME [-verified yes|no|unverifiable]]
          [-api NAME [-op OPERATION|unknown]] [-backend NAME|-] [-older [-cursor C]]
                                   recent decisions, newest first; -older: older than those in memory, from events.history
+  audit [-since 24h] [-kind change|sign-in|refused|automatic|view] [-actor NAME] [-action ROUTE] [-q text] [-n 50] [-offset N]
+                                  who changed what, signed in, was refused, and what tempeh did itself (admin token)
   why <request-id>                explain one decision
   share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]
                                   a link that shows the decision to someone
@@ -192,6 +195,8 @@ func cmdCtl(args []string) error {
 		return c.do("DELETE", "/v1/bans/"+url.PathEscape(rest[0]), nil, nil)
 	case "events":
 		return c.events(rest)
+	case "audit":
+		return c.audit(rest)
 	case "why":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl why <request-id>")
@@ -1172,4 +1177,49 @@ func (c *ctl) servers(args []string) error {
 		return nil
 	}
 	return usage
+}
+
+func (c *ctl) audit(args []string) error {
+	fs := flag.NewFlagSet("audit", flag.ExitOnError)
+	since := fs.String("since", "24h", "how far back (1h, 24h, 7d) or a time (2026-11-16T12:00:00Z); \"\" for all")
+	kind := fs.String("kind", "", "change, sign-in, refused, automatic or view")
+	actor := fs.String("actor", "", "who acted, as the list names them: a user, a token, tempeh, anonymous")
+	action := fs.String("action", "", "the route, as the list names it: \"POST /v1/bans\"")
+	search := fs.String("q", "", "a part of the record")
+	n := fs.Int("n", 50, "number of records")
+	offset := fs.Int("offset", 0, "skip this many, for the next page")
+	fs.Parse(args)
+	q := url.Values{"limit": {fmt.Sprint(*n)}}
+	for k, v := range map[string]string{"since": *since, "kind": *kind, "actor": *actor, "action": *action, "q": *search} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	if *offset > 0 {
+		q.Set("offset", fmt.Sprint(*offset))
+	}
+	var p audit.Page
+	return c.get("/v1/audit?"+q.Encode(), &p, func() {
+		w := table()
+		fmt.Fprintln(w, "TIME\tWORKER\tKIND\tACTOR\tWHAT\tSTATUS\tOUTCOME")
+		for _, e := range p.Entries {
+			what := e.Action
+			if what == "" {
+				what = e.Message
+			}
+			status := ""
+			if e.Status != 0 {
+				status = fmt.Sprint(e.Status)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s (%s)\t%s\t%s\t%s\n", e.Time.Local().Format("2006-01-02 15:04:05"), clean(e.Node), e.Kind,
+				short(e.Actor, 40), e.ActorType, short(what, 60), status, e.Outcome)
+		}
+		w.Flush()
+		if shown := *offset + len(p.Entries); shown < p.Total {
+			fmt.Printf("\n%d to %d of %d; more: tempeh ctl audit -offset %d (with the same filters)\n", *offset+1, shown, p.Total, shown)
+		}
+		if p.Error != "" {
+			fmt.Printf("\nthe shared stream could not be read (%s): this host's files only\n", clean(p.Error))
+		}
+	})
 }

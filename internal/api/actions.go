@@ -148,7 +148,8 @@ func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 		"docs":    cfg.DocsURL,
 		"user":    p.user,
 		"role":    p.role.String(),
-		"auth":    cfg.Auth, // oidc: the page offers to sign out
+		"auth":    cfg.Auth,                              // oidc: the page offers to sign out
+		"audit":   a.Audit != nil && p.role >= RoleAdmin, // the Audit page
 	})
 }
 
@@ -907,6 +908,7 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/shares", op(a.createShares))
 	mux.HandleFunc("DELETE /api/shares/{id}", op(a.removeShare))
 	mux.HandleFunc("GET /api/tokens", a.adminRead(a.listTokens))
+	mux.HandleFunc("GET /api/audit", a.adminOnly(a.listAudit))
 	mux.HandleFunc("POST /api/tokens", adm(a.createToken))
 	mux.HandleFunc("DELETE /api/tokens/{id}", adm(a.removeToken))
 }

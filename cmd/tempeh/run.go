@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/api"
+	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/edge"
@@ -70,7 +71,14 @@ func cmdRun(args []string) error {
 		defer cancel()
 		shipper.Close(ctx)
 	}()
-	log := slog.New(shipper.Handler(console))
+	// The audit records go to the audit file first, whatever the console's
+	// level and the outputs, and to both with who acted and how it ended.
+	auditLog, err := audit.Open(cfg.Audit)
+	if err != nil {
+		return err
+	}
+	defer auditLog.Close()
+	log := slog.New(audit.Handler(shipper.Handler(console), auditLog))
 	if cfg.Cluster.Node != "" {
 		log = log.With("node", cfg.Cluster.Node)
 	}
@@ -106,6 +114,7 @@ func cmdRun(args []string) error {
 			return fmt.Errorf("cluster.redis: %w", err)
 		}
 		log.Info("cluster via redis", "addr", cl.Addr(), "prefix", r.Prefix, "connected", cl.Up())
+		auditLog.ShareVia(cl.Audit())
 		if u, err := url.Parse(r.URL); err == nil && u.Scheme == "redis" && !loopback(u.Hostname()) {
 			log.Warn("cluster.redis.url is redis://, not rediss://: the password, the tokens and the challenge key cross the network unencrypted")
 		}
@@ -447,6 +456,7 @@ func cmdRun(args []string) error {
 		Tokens:      tokens,
 		History:     older,
 		HistoryOff:  historyOff,
+		Audit:       auditReader(cfg, cl),
 		Storage:     storage(cfg, cl, &sharedNow),
 		Reload: func() (*config.Diagnostics, error) {
 			reloadMu.Lock()
@@ -520,9 +530,8 @@ func cmdRun(args []string) error {
 		hup := make(chan os.Signal, 1)
 		signal.Notify(hup, syscall.SIGHUP)
 		for range hup {
-			if _, err := admin.Reload(); err != nil {
-				log.Error("reload failed", "err", err)
-			}
+			d, err := admin.Reload()
+			auditReload(log, "SIGHUP", d, err)
 		}
 	}()
 
@@ -918,8 +927,9 @@ func watchRules(ctx context.Context, every time.Duration, cfgPath string, cfg fu
 			continue
 		}
 		log.Info("rule files changed, reloading")
-		if _, err := reload(); err != nil {
-			log.Error("reload failed", "err", err)
+		d, err := reload()
+		auditReload(log, "file change", d, err)
+		if err != nil {
 			continue
 		}
 		// Recompute after the reload: the file list may have changed.
@@ -977,4 +987,39 @@ func tickUntil(ctx context.Context, d time.Duration) <-chan time.Time {
 		}
 	}()
 	return out
+}
+
+// auditReader reads the audit records back for the dashboard and the API:
+// with cluster.redis from the stream every worker writes to, else from the
+// files of the workers that share this data directory. Nil without an
+// audit file.
+func auditReader(cfg *config.Config, cl *cluster.Cluster) *audit.Reader {
+	if cfg.Audit.Path == "" {
+		return nil
+	}
+	r := &audit.Reader{Opt: cfg.Audit}
+	if cl != nil {
+		s := cl.Audit()
+		r.Shared = func(ctx context.Context, fn func([]byte) bool) error {
+			return s.Back(ctx, func(e cluster.StreamEntry) bool { return fn(e.Data) })
+		}
+	}
+	return r
+}
+
+// auditReload records a reload tempeh made by itself, for a signal or a
+// changed file, on the audit stream: who changed the files is not known,
+// but that the rules in effect changed is.
+func auditReload(log *slog.Logger, trigger string, d *config.Diagnostics, err error) {
+	if err != nil {
+		log.Error("config reload failed", logship.StreamKey, logship.StreamAudit, "trigger", trigger,
+			"outcome", audit.OutcomeFailure, "err", err)
+		return
+	}
+	attrs := []any{logship.StreamKey, logship.StreamAudit, "trigger", trigger,
+		"policies", d.Policies, "sigma", len(d.Sigma.Loaded), "failed", len(d.PolicyErrors) + len(d.Sigma.Failed)}
+	if len(d.Restart) > 0 {
+		attrs = append(attrs, "restart", d.Restart) // settings changed that only a restart takes up
+	}
+	log.Info("config reloaded", attrs...)
 }

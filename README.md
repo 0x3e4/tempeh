@@ -3771,7 +3771,7 @@ collector in between. Each output picks the streams it wants:
 | Stream | What | Typical use |
 | --- | --- | --- |
 | `events` | one record per request decision: client, request, action, score, matched rules, JA4 | SIEM correlation, dashboards, hunting |
-| `audit` | every change through the admin API or the dashboard (bans, unbans, bypasses, rule modes, rules, Sigma uploads and syncs with the rules they changed, hosts, routes, tokens, shared links, reloads) with who made it (user or token, and role), peer address and result, even when the change failed or broke half way; refused attempts: a missing or wrong token, a role too small for the change; sign-ins and sign-outs; kernel escalations and repeat offenders banned | who changed what, and when |
+| `audit` | every change through the admin API or the dashboard (bans, unbans, bypasses, rule modes, rules, Sigma uploads and syncs with the rules they changed, hosts, routes, tokens, shared links, reloads) with who made it (user or token, and role), peer address and result, even when the change failed or broke half way; refused attempts: a missing or wrong token, a role too small for the change; sign-ins and sign-outs; what tempeh did by itself (repeat offenders banned, kernel escalations, responses withheld, scheduled Sigma syncs that changed the rules, reloads for `SIGHUP` or a changed file); shared links opened. Each with `actor`, `actor_type`, `audit_kind` and `outcome` ([Audit log](#audit-log)) | who changed what, and when |
 | `app` | tempeh's own log: startup, rule loading, reload failures, upstream errors | operations |
 
 ```yaml
@@ -4565,6 +4565,61 @@ server {
 }
 ```
 
+### Audit log
+
+Who changed what, who signed in, what was refused, and what tempeh did by
+itself. `tempeh ctl audit` and `GET /v1/audit` read it; [log shipping](#log-shipping-syslog-gelf-loki)
+sends the same records to syslog, Graylog or Loki as the `audit` stream.
+Only admins read it: a token with the admin role, or the dashboard's
+admin role on `/api/audit`. It names people, tokens and the addresses they
+came from.
+
+What is in it:
+
+- **Changes** through the dashboard or the admin API, each with who (the
+  signed-in user, or the token and its role), the route, the result and
+  what was changed: bans and unbans, bypasses, rule modes, rules and Sigma
+  rules, hosts, routes, server states, bot rules, tokens, shared links,
+  reloads. A change that failed is there too.
+- **Sign-ins and sign-outs** to the dashboard, refused ones with why.
+- **Refused requests:** a missing or wrong token, a role too small.
+- **What tempeh did by itself:** repeat offenders banned, clients moved to
+  the kernel blocklist, a response withheld, the scheduled Sigma sync when
+  it changed the rules, a reload for `SIGHUP` or a changed file.
+- **Shared links opened.**
+
+Reads are not in it: a dashboard refreshes every 15 seconds, and that is
+no change.
+
+Every record says who acted (`actor`, and `actor_type`: `user`, `token`,
+`system` for tempeh itself, `anonymous` for nobody known), what kind it is
+(`audit_kind`: `change`, `sign-in`, `refused`, `automatic`, `view`) and how
+it ended (`outcome`: `success`, `denied`, `failure`). The log systems get
+these fields with it, so a Graylog search such as
+`stream:audit AND actor_type:user AND NOT outcome:success` works as well.
+
+```yaml
+audit:
+  path: /data/audit.jsonl   # default: audit.jsonl next to events.path; "-" keeps none
+  max_size_mb: 50           # rotates here, keeping one older file: 100 MB a worker at most
+```
+
+- **Where it is kept.** Each worker writes its own file
+  (`audit.<node>.jsonl` with `cluster.node`), at once and nowhere in
+  memory. A read takes the files of every worker in the directory, the
+  newest first, and stops at the start of the window asked for. With
+  `cluster.redis` the workers also share a stream of the last 50 000
+  records, which is read instead, so workers on other hosts show up;
+  when Redis does not answer, it reads this host's files and says so.
+- **Older than the files** is in the log system the `audit` stream goes to.
+  50 MB holds roughly 100 000 records.
+- `audit` needs a restart.
+
+```sh
+tempeh ctl audit -since 7d -kind change
+tempeh ctl audit -actor alice -q 203.0.113.7
+```
+
 ### Prometheus and Grafana
 
 ```sh
@@ -4707,6 +4762,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client and reset its reputation |
 | `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` | admin | the [tokens made with a role](#tokens-with-a-role), never their hashes. `POST` takes `{"name": "grafana", "role": "viewer", "ttl": "90d"}` (`ttl` empty: until taken back) and answers 201 with the `token`, shown only then |
+| `GET /v1/audit?since=&until=&kind=&actor=&action=&q=&offset=&limit=` | admin | the [audit log](#audit-log), newest first: `{entries, total, kinds, actors, actions, source}`. `since=` is a time (RFC 3339) or how far back (`24h`, `7d`), `kind=` `change`, `sign-in`, `refused`, `automatic` or `view`, `actor=` and `action=` as the records name them, `q=` a part of a record; `kinds` counts each kind under the other filters, `actors` and `actions` are those in the window. 404 without an audit file, 429 while two reads run |
 
 ---
 
@@ -4784,6 +4840,7 @@ restart, such as `listen.https`, `upstream_timeout.response`,
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files, and bans for [repeat offenders](#repeat-offenders) |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction; `history`: where older decisions are read back from (see [Older decisions from Graylog](#older-decisions-from-graylog)) |
+| **`audit`** | the audit file for `tempeh ctl audit` and `/v1/audit`: path (next to `events.path` by default) and `max_size_mb` (see [Audit log](#audit-log)) |
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
 | **`labyrinth`** | the pages `action: labyrinth` answers with: how long each is held, links per page, a corpus of one's own (see [Labyrinth](#labyrinth)) |
 | **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, counting IPv6 clients per network (the /48), and the visitor cookie that shows who comes back |

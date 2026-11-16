@@ -21,6 +21,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/classify"
@@ -437,6 +438,11 @@ type Config struct {
 		} `yaml:"offender_bans"`
 	} `yaml:"state"`
 	Events events.Options `yaml:"events"`
+	// Audit keeps the audit records (who changed what, who signed in, what
+	// was refused, what tempeh did by itself) for the dashboard's Audit
+	// page: audit.jsonl next to events.path by default, rotated at
+	// max_size_mb (50) with one older generation. Needs a restart.
+	Audit audit.Options `yaml:"audit"`
 
 	// Limits protect the upstream from clients that hold connections open
 	// and from bodies and responses no application should see. Body and
@@ -725,6 +731,7 @@ func Default() *Config {
 	c.State.OffenderBans.Forget = 7 * 24 * time.Hour
 	c.State.OffenderBans.MaxActive = 5000
 	c.State.OffenderBans.PerMinute = 60
+	c.Audit.MaxSizeMB = 50
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
 		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token", "mcp-session-id"},
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
@@ -1027,6 +1034,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	c.Events.Node = c.Cluster.Node
+	if err := c.auditPath(); err != nil {
+		return nil, err
+	}
 	if err := checkHistory(&c.Events.History); err != nil {
 		return nil, err
 	}
@@ -1481,4 +1491,26 @@ func Signature(files []string) string {
 		fmt.Fprintf(h, "%s|%d|%d\n", f, st.Size(), st.ModTime().UnixNano())
 	}
 	return fmt.Sprintf("%x", h.Sum64())
+}
+
+// auditPath puts the audit file next to the events when audit.path is not
+// set: "-" or an events log on stdout or nowhere keeps none.
+func (c *Config) auditPath() error {
+	a := &c.Audit
+	a.Node = c.Cluster.Node
+	if a.Path == "" {
+		if p := c.Events.Path; p != "" && p != "-" {
+			a.Path = filepath.Join(filepath.Dir(p), "audit.jsonl")
+		}
+	}
+	if a.Path == "-" {
+		a.Path = ""
+	}
+	if a.MaxSizeMB < 1 || a.MaxSizeMB > 10_000 {
+		return fmt.Errorf("audit.max_size_mb must be 1 to 10000, got %d", a.MaxSizeMB)
+	}
+	if a.Path != "" && a.Path == c.Events.Path {
+		return errors.New("audit.path must not be events.path")
+	}
+	return nil
 }

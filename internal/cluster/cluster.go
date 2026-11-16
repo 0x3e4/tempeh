@@ -53,6 +53,7 @@ type Cluster struct {
 
 	up     atomic.Bool
 	events *Stream
+	audit  *Stream // the audit records, about the last 50 000
 }
 
 // New connects to Redis. It does not fail when Redis is down: the worker
@@ -74,6 +75,7 @@ func New(opt Options, log *slog.Logger) (*Cluster, error) {
 	c := &Cluster{rdb: rdb, prefix: prefix + ":", node: opt.Node, instance: opt.Node + "/" + hex.EncodeToString(b),
 		every: opt.Sync, started: time.Now(), log: log, secrets: map[string]*secret{}}
 	c.events = newStream(c, c.key("events"), opt.Events)
+	c.audit = newStream(c, c.key("audit"), 50_000)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := c.ping(ctx); err != nil {
@@ -100,6 +102,9 @@ func (c *Cluster) Up() bool { return c.up.Load() }
 
 // Events is the stream of decisions.
 func (c *Cluster) Events() *Stream { return c.events }
+
+// Audit is the stream of the workers' audit records.
+func (c *Cluster) Audit() *Stream { return c.audit }
 
 func (c *Cluster) key(name string) string { return c.prefix + name }
 
@@ -129,7 +134,10 @@ func (c *Cluster) ctx() (context.Context, context.CancelFunc) {
 func (c *Cluster) Run(ctx context.Context) {
 	written := make(chan struct{})
 	go func() {
+		var wg sync.WaitGroup
+		wg.Go(func() { c.audit.run(ctx) })
 		c.events.run(ctx)
+		wg.Wait()
 		close(written)
 	}()
 	t := time.NewTicker(c.every)
