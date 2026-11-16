@@ -153,6 +153,18 @@ func (r *Records[T]) change(edit func(map[string]T) (put, del []string, err erro
 		return ErrNotShared
 	}
 	if r.store != nil {
+		// The store lost its data since this worker last read it: give it
+		// the table first, as a refresh would, or this change would be all
+		// the store holds once it raised the version.
+		ver, err := r.store.Version()
+		if err != nil {
+			return err
+		}
+		if ver == 0 && r.ver != 0 {
+			if err := r.reloadShared(true); err != nil {
+				return err
+			}
+		}
 		put, del, err := edit(maps.Clone(r.m))
 		if err != nil {
 			return err

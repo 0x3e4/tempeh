@@ -40,6 +40,16 @@ const (
 	hitsField = "hits:"
 )
 
+// Pend marks the bans as waiting for their store (cluster.redis is set and
+// Redis has not answered yet). Until Share, changes are refused with
+// ErrNotShared: a ban made in this worker's file alone would be dropped
+// when the store, holding the other workers' bans, is attached.
+func (b *Bans) Pend() {
+	b.saveMu.Lock()
+	b.pending = b.store == nil
+	b.saveMu.Unlock()
+}
+
 // Share keeps the bans in st from now on. A store never written gets the
 // bans this worker has (from its file), so a cluster moving to a store
 // keeps them.
@@ -61,7 +71,7 @@ func (b *Bans) Share(st Store) error {
 			return err
 		}
 	}
-	b.store = st
+	b.store, b.pending = st, false
 	return b.reloadShared(true)
 }
 
@@ -145,6 +155,17 @@ func (b *Bans) updateShared(fn func(m map[string]*Ban) bool) error {
 	list, before, ver, err := b.loadShared()
 	if err != nil {
 		return err
+	}
+	if ver == 0 && b.ver != 0 {
+		// The store lost its data since this worker last read it: give it
+		// ours first, as a refresh would, or this change would be all the
+		// store holds and every other ban would be lifted on every worker.
+		if err := b.reloadShared(true); err != nil {
+			return err
+		}
+		if list, before, ver, err = b.loadShared(); err != nil {
+			return err
+		}
 	}
 	b.mu.Lock()
 	changed := b.replace(list)

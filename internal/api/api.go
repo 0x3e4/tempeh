@@ -487,6 +487,10 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
+	if errors.Is(err, state.ErrNotShared) {
+		failed(w, err)
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

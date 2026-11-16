@@ -178,7 +178,8 @@ func cmdRun(args []string) error {
 	if cl != nil {
 		// Until a table is shared, changes to it are refused (503): made to
 		// this worker's file alone, a removed token, share, bypass, host or
-		// route would come back when Redis answers.
+		// route would come back when Redis answers, and a ban would be lost.
+		bans.Pend()
 		bypass.Pend()
 		hosts.Pend()
 		routes.Pend()

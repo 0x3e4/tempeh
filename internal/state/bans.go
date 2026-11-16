@@ -56,6 +56,9 @@ type Bans struct {
 	// ver as last read.
 	store Store
 	ver   int64
+	// pending: a store is configured but has not answered (Pend); changes
+	// are refused until Share. Guarded by saveMu.
+	pending bool
 
 	// OnChange, if set, is called after a ban is added or removed, here or
 	// by another worker.
@@ -180,6 +183,9 @@ func (b *Bans) Refresh() error {
 func (b *Bans) update(fn func(m map[string]*Ban) bool) error {
 	b.saveMu.Lock()
 	defer b.saveMu.Unlock()
+	if b.pending {
+		return ErrNotShared
+	}
 	if b.store != nil {
 		return b.updateShared(fn)
 	}
@@ -432,6 +438,12 @@ func (b *Bans) CountActive(prefix string) int {
 // Prune drops the bans that have expired, here and in the file or store,
 // so they cost nothing more. The workers call it every half minute.
 func (b *Bans) Prune() error {
+	b.saveMu.Lock()
+	pending := b.pending
+	b.saveMu.Unlock()
+	if pending {
+		return nil // expired bans match nothing; they go once the store answers
+	}
 	now := b.now()
 	expired := false
 	b.mu.RLock()

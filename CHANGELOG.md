@@ -780,6 +780,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   take up, by its path in `tempeh.yaml` (`state.max_clients`), and a test
   checks every setting of the configuration, so one added later counts as
   needing a restart until it is known to reload.
+- With `cluster.redis`, a ban made on a worker that started before Redis
+  answered (through the API, which answered 201, or for a repeat offender)
+  went into its file only and was dropped once Redis answered, on every
+  worker. Such a worker now refuses bans with 503 (*not shared yet*) until
+  Redis does, as it already refused changes to tokens and the other tables.
+- When Redis lost its data, the first ban (or token, bypass, host, route or
+  offender change) a worker made before the next refresh replaced what the
+  workers held: the store then held that one change, so every other ban,
+  permanent operator bans included, was lifted on every worker, and the
+  record tables and their files were cut down to it. A change after such a
+  loss now gives the store the worker's bans or table first, as a refresh
+  already did.
 
 ## [0.8.0] - 2026-11-02
 
