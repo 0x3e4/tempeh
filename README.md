@@ -1152,7 +1152,10 @@ routes:
 - **Cookies stay with their route.** A cookie for `Path=/` would reach
   every backend of the host, the app's session in another app's hands:
   tempeh makes it `Path=/api`, and `Path=/cart` `Path=/api/cart`. A cookie
-  without a Path holds for where it came from already.
+  without a Path holds for the directory of the request it came with:
+  `/api` for an answer to `/api/x`, already the route's, but `/` for an
+  answer to the bare `/api`, so there tempeh gives it `Path=/api` (an
+  empty or relative Path counts as none, as browsers read it).
 - **An app that knows its prefix** (from `X-Forwarded-Prefix`) and sends
   paths under it already is left alone: a redirect to `/api/known` stays
   `/api/known`. An app whose own paths begin with the prefix

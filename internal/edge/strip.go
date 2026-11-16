@@ -77,7 +77,7 @@ func restorePrefix(resp *http.Response, rc *reqCtx) {
 	if cookies := h.Values("Set-Cookie"); len(cookies) > 0 {
 		out := make([]string, len(cookies))
 		for i, c := range cookies {
-			out[i] = cookiePathWithPrefix(c, prefix)
+			out[i] = cookiePathWithPrefix(c, prefix, rc.req.Path)
 		}
 		h["Set-Cookie"] = out
 	}
@@ -85,17 +85,22 @@ func restorePrefix(resp *http.Response, rc *reqCtx) {
 
 // cookiePathWithPrefix puts prefix on a Set-Cookie line's Path, when it
 // has one that is not under prefix: Path=/ becomes Path=/api, Path=/cart
-// becomes Path=/api/cart. A cookie without a Path holds for the directory
-// of the request it came with, which is the visitor's already.
-func cookiePathWithPrefix(line, prefix string) string {
+// becomes Path=/api/cart. A cookie without a usable Path (none, empty, or
+// not starting with /) holds for the directory of the request it came
+// with (RFC 6265 5.1.4): for /api/x that is /api, inside the route, but
+// for the bare prefix /api it is /, every backend of the host, so it gets
+// Path=prefix then.
+func cookiePathWithPrefix(line, prefix, visitorPath string) string {
 	parts := strings.Split(line, ";")
 	changed := false
+	usable := false // the last Path, the one browsers take, starts with /
 	for i, a := range parts[1:] {
 		k, v, ok := strings.Cut(a, "=")
 		if !ok || !strings.EqualFold(strings.TrimSpace(k), "path") {
 			continue
 		}
 		v = strings.TrimSpace(v)
+		usable = strings.HasPrefix(v, "/")
 		nv := v
 		switch {
 		case v == "/":
@@ -108,8 +113,22 @@ func cookiePathWithPrefix(line, prefix string) string {
 			changed = true
 		}
 	}
+	if !usable && !underPath(defaultCookiePath(visitorPath), prefix) {
+		parts = append(parts, " Path="+prefix)
+		changed = true
+	}
 	if !changed {
 		return line
 	}
 	return strings.Join(parts, ";")
+}
+
+// defaultCookiePath is the Path a browser gives a cookie that names none
+// (RFC 6265 5.1.4): the request path up to its last slash.
+func defaultCookiePath(p string) string {
+	i := strings.LastIndex(p, "/")
+	if !strings.HasPrefix(p, "/") || i <= 0 {
+		return "/"
+	}
+	return p[:i]
 }

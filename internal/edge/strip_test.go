@@ -31,6 +31,8 @@ func prefixedApp(t *testing.T) (*httptest.Server, func() (string, http.Header)) 
 		case "/own":
 			w.Header().Set("Location", "http://"+r.Host+"/home")
 			w.WriteHeader(http.StatusSeeOther)
+		case "/": // the landing page, reached at the bare prefix
+			w.Header().Add("Set-Cookie", "landing=5; HttpOnly")
 		case "/cookies":
 			w.Header().Add("Set-Cookie", "sid=1; Path=/; HttpOnly")
 			w.Header().Add("Set-Cookie", "cart=2; path=/cart; Secure")
@@ -128,6 +130,11 @@ func TestStripPrefixResponse(t *testing.T) {
 	if strings.Join(got, " | ") != strings.Join(want, " | ") {
 		t.Errorf("cookies:\n%s\nwant\n%s", strings.Join(got, " | "), strings.Join(want, " | "))
 	}
+	// At the bare prefix, a cookie without a Path would hold for /, the
+	// whole host: it gets the prefix.
+	if got := get("/api").Header.Values("Set-Cookie"); len(got) != 1 || got[0] != "landing=5; HttpOnly; Path=/api" {
+		t.Errorf("cookie at the bare prefix: %q", got)
+	}
 }
 
 func TestStripPrefixHelpers(t *testing.T) {
@@ -152,8 +159,25 @@ func TestStripPrefixHelpers(t *testing.T) {
 		"a=1; Domain=example.com": "a=1; Domain=example.com",
 		"a=1; Path=relative":      "a=1; Path=relative",
 	} {
-		if got := cookiePathWithPrefix(in, "/api"); got != want {
+		if got := cookiePathWithPrefix(in, "/api", "/api/x"); got != want {
 			t.Errorf("cookie %q -> %q, want %q", in, got, want)
+		}
+	}
+	// Without a usable Path the browser takes the directory of the
+	// request: the prefix's parent when the visitor asked for the bare
+	// prefix.
+	for _, c := range []struct{ in, prefix, visitor, want string }{
+		{"a=1", "/api", "/api", "a=1; Path=/api"},
+		{"a=1; Path=", "/api", "/api", "a=1; Path=; Path=/api"},
+		{"a=1; Path=relative", "/api", "/api", "a=1; Path=relative; Path=/api"},
+		{"a=1; Path=/x; Path=", "/api", "/api", "a=1; Path=/api/x; Path=; Path=/api"},
+		{"a=1", "/team/api", "/team/api", "a=1; Path=/team/api"},
+		{"a=1", "/api", "/api/", "a=1"},
+		{"a=1", "/api", "/api/deep/x", "a=1"},
+		{"a=1; Path=/", "/api", "/api", "a=1; Path=/api"},
+	} {
+		if got := cookiePathWithPrefix(c.in, c.prefix, c.visitor); got != c.want {
+			t.Errorf("cookie %q at %s under %s -> %q, want %q", c.in, c.visitor, c.prefix, got, c.want)
 		}
 	}
 }

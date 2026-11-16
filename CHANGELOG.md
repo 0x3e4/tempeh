@@ -765,6 +765,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   up by their IPv4 address. It now bans its IPv4 network (`/24` here), as
   an `ip` ban already did for a mapped address; one shorter than `/96` is
   refused.
+- Behind a `strip_prefix` route, a cookie the app set without a Path (or
+  with an empty or relative one) on its answer to the bare prefix (`/api`,
+  no slash after it) held for `/`, the browser's default for that address,
+  and reached every other backend of the host: the app's session in
+  another app's hands, which the cookie rewrite is there to prevent. Such
+  a cookie now gets `Path=` the route's prefix.
 
 ## [0.8.0] - 2026-11-02
 
