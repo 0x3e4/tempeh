@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `unchecked` in an entry of `openapi.apis`: paths the document is not
+  about, with what is below them, such as the API's own documentation
+  pages (`[/api/docs, /api/redoc]`). Their requests are not checked against
+  the document, and they no longer show as endpoints the document lacks,
+  learned ones included. The dashboard's APIs page says so where an API has
+  such endpoints. Changing `unchecked` (or `refresh`, `max_body`) keeps what
+  tempeh learned of the API.
+
 - Upstream addresses drained or put in maintenance, from Settings →
   Status (operators), `tempeh ctl servers` or `POST /v1/servers`. A
   drained address takes no new requests but those of visitors stuck to

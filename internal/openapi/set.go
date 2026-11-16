@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -49,8 +50,37 @@ type API struct {
 	// MaxBody is how much of a request body is read to check it against
 	// its schema (default 1M); a larger body is not checked.
 	MaxBody body.Size `yaml:"max_body"`
+	// Unchecked are paths, as visitors request them, that the document is
+	// not about, each with what is below it: the pages of the API's own
+	// documentation (/api/docs, /api/redoc), say. Their requests are not
+	// checked against the document and not learned as missing from it;
+	// the rules still see them.
+	Unchecked []string `yaml:"unchecked"`
 
 	host string
+}
+
+// uncheckedTemplate reports whether a learned endpoint (its path relative
+// to the document's base) lies in one of the API's unchecked paths: it was
+// learned before the path was made unchecked. Caller holds the Set's mu.
+func (e *entry) uncheckedTemplate() func(string) bool {
+	base := e.api.Base
+	if base == "" && e.spec != nil {
+		base = e.spec.Base
+	}
+	base, a := strings.TrimSuffix(base, "/"), e.api
+	return func(t string) bool { return a.unchecked(base + t) }
+}
+
+// unchecked reports whether p, a normalized path, is one of a's unchecked
+// paths or below one.
+func (a *API) unchecked(p string) bool {
+	for _, u := range a.Unchecked {
+		if under(p, u) {
+			return true
+		}
+	}
+	return false
 }
 
 // AutoPaths are where Spec "auto" looks for the document, first below
@@ -131,6 +161,11 @@ func Prepare(apis []API) error {
 		}
 		if a.MaxBody < 0 || a.MaxBody > 64<<20 {
 			return fmt.Errorf("openapi %s: max_body must be up to 64M", a.Name)
+		}
+		for _, u := range a.Unchecked {
+			if !strings.HasPrefix(u, "/") || u == "/" || path.Clean(u) != u || strings.ContainsAny(u, "*?{}") {
+				return fmt.Errorf("openapi %s: unchecked %q must be a clean path other than / (it holds what is below it; no globs)", a.Name, u)
+			}
 		}
 	}
 	return nil
@@ -219,9 +254,19 @@ func (s *Set) Configure(apis []API) {
 	for _, a := range apis {
 		var e *entry
 		for _, o := range old {
-			if o.api == a {
+			if reflect.DeepEqual(o.api, a) {
 				e = o
 				break
+			}
+		}
+		if e == nil {
+			for _, o := range old {
+				if o.api.key() == a.key() {
+					// Only what does not change what was learned (unchecked,
+					// refresh, max_body): keep it, fetch the document anew.
+					e = &entry{api: a, lrn: o.lrn}
+					break
+				}
 			}
 		}
 		if e == nil {
@@ -291,8 +336,8 @@ func (s *Set) For(host, p string) *Bound {
 		if e.api.Path == "" && base != "" && !under(p, base) {
 			continue
 		}
-		if p == e.self {
-			return nil
+		if p == e.self || e.api.unchecked(p) {
+			return nil // the document itself, or what it is not about
 		}
 		b := &Bound{Name: e.api.Name, Spec: e.spec, MaxBody: int64(e.api.MaxBody), lrn: e.lrn, base: base}
 		rel, ok := strings.CutPrefix(p, base)
@@ -531,8 +576,11 @@ func (s *Set) Status() []Status {
 	}
 	s.mu.Unlock()
 	for i := range out {
-		if l, _, ok := s.view(out[i].Name); ok {
-			out[i].Learned, out[i].Undocumented, out[i].Dropped = l.counts()
+		if l, e, ok := s.view(out[i].Name); ok {
+			s.mu.Lock()
+			skip := e.uncheckedTemplate()
+			s.mu.Unlock()
+			out[i].Learned, out[i].Undocumented, out[i].Dropped = l.counts(skip)
 		}
 	}
 	return out

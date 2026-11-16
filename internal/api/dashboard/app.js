@@ -2187,6 +2187,8 @@
         a.error ? el("p", { class: "flag-note" }, clean("The last fetch failed: " + a.error)) : null,
         el("p", { class: "meta" }, learnedLine + ". ",
           a.learned ? el("a", { href: "api/openapi/draft?api=" + encodeURIComponent(a.name), download: "" }, "Download the draft") : null),
+        a.source !== "none" && a.undocumented ? el("p", { class: "meta" },
+          "Paths the document is not about, such as the API's own documentation pages, can be left unchecked: unchecked in its entry of openapi.apis.") : null,
         body);
     }));
   }

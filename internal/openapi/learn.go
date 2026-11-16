@@ -385,14 +385,20 @@ type Endpoint struct {
 
 // Endpoints lists what an API learned, by path and method.
 func (s *Set) Endpoints(name string) ([]Endpoint, bool) {
-	l, _, ok := s.learnerOf(name)
+	l, api, ok := s.learnerOf(name)
 	if !ok {
 		return nil, false
 	}
+	s.mu.Lock()
+	skip := api.uncheckedTemplate()
+	s.mu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := make([]Endpoint, 0, len(l.eps))
 	for _, e := range l.eps {
+		if skip(e.template) {
+			continue // learned before the path was made unchecked
+		}
 		ep := Endpoint{Method: e.method, Path: e.template, Operation: e.operation, InDocument: e.inDoc,
 			Calls: e.calls, Statuses: map[string]int64{}, First: e.first, Last: e.last}
 		for i, n := range e.status {
@@ -452,12 +458,16 @@ func (s *Set) Draft(name string, now time.Time) ([]byte, bool) {
 	if base == "" && e.spec != nil {
 		base = e.spec.Base
 	}
+	skip := e.uncheckedTemplate()
 	s.mu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var calls int64
 	paths := map[string]any{}
 	for _, e := range l.eps {
+		if skip(e.template) {
+			continue
+		}
 		calls += e.calls
 		item, _ := paths[e.template].(map[string]any)
 		if item == nil {
@@ -546,13 +556,17 @@ func (e *learned) operationDoc() map[string]any {
 
 // counts says how many endpoints were learned, how many of them are not
 // in the document, and how many requests went beyond maxEndpoints.
-func (l *learner) counts() (learned, undocumented int, dropped int64) {
+func (l *learner) counts(skip func(string) bool) (learned, undocumented int, dropped int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, e := range l.eps {
+		if skip(e.template) {
+			continue // learned before the path was made unchecked
+		}
+		learned++
 		if !e.inDoc {
 			undocumented++
 		}
 	}
-	return len(l.eps), undocumented, l.dropped
+	return learned, undocumented, l.dropped
 }

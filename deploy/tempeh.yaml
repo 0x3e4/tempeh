@@ -449,6 +449,8 @@ openapi:
   #                                # name the one document is fetched under, never the request's
   #   refresh: 10m                # fetched again this often; the last document stays when a fetch fails
   #   max_body: 1M                 # a body is read whole up to this to check it; all such bodies share 64 MiB
+  #   unchecked: []                # paths the document is not about, with what is below them, as visitors
+  #                                # request them: not checked or learned, e.g. [/api/docs, /api/redoc]
 
 tarpit:
   delay: 10s

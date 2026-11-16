@@ -347,6 +347,50 @@ func TestSetPath(t *testing.T) {
 	}
 }
 
+// Unchecked paths (the API's own documentation pages) and what is below
+// them are not checked against the document, and what was learned there
+// before no longer counts as missing from it.
+func TestUnchecked(t *testing.T) {
+	set := NewSet(func(context.Context, string, string) ([]byte, error) {
+		return []byte(`{"openapi":"3.0.0","paths":{"/v1/users":{"get":{}}}}`), nil
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	apis := []API{{Host: "example.com", Path: "/api", Base: "/api"}}
+	_ = Prepare(apis)
+	set.Configure(apis)
+	set.For("example.com", "/api/v1/users")
+	waitLoaded(t, set)
+	b := set.For("example.com", "/api/docs")
+	set.Learn(b, &Seen{Method: "GET", Path: b.Path, Route: b.Path, Status: 200, Time: time.Now()})
+	if st := set.Status(); st[0].Learned != 1 || st[0].Undocumented != 1 {
+		t.Fatalf("before: %+v", st[0])
+	}
+
+	apis[0].Unchecked = []string{"/api/docs", "/api/redoc"}
+	if err := Prepare(apis); err != nil {
+		t.Fatal(err)
+	}
+	set.Configure(apis)
+	set.For("example.com", "/api/v1/users")
+	waitLoaded(t, set)
+	for p, covered := range map[string]bool{"/api/docs": false, "/api/docs/oauth2-redirect": false, "/api/redoc": false,
+		"/api/docsx": true, "/api/v1/users": true} {
+		if got := set.For("example.com", p) != nil; got != covered {
+			t.Errorf("%s: covered %v, want %v", p, got, covered)
+		}
+	}
+	if st := set.Status(); st[0].Learned != 0 || st[0].Undocumented != 0 {
+		t.Errorf("after: %+v", st[0])
+	}
+	if eps, _ := set.Endpoints(apis[0].Name); len(eps) != 0 {
+		t.Errorf("endpoints after: %+v", eps)
+	}
+	for _, bad := range []string{"docs", "/", "/api/../docs", "/api/docs*", "/api/{id}"} {
+		if err := Prepare([]API{{Host: "example.com", Unchecked: []string{bad}}}); err == nil {
+			t.Errorf("unchecked %q taken", bad)
+		}
+	}
+}
+
 // Regression: a spec URL's credentials (user and password, a key in the
 // query) are not shown in the status that viewers read, loaded or not, nor
 // in the error net/http writes the URL into.

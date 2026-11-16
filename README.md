@@ -2607,6 +2607,9 @@ openapi:
     # One document for every subdomain, fetched under one name
     - host: "*.tenants.example.com"
       document_host: demo.tenants.example.com
+    # The API's own documentation pages are not in its document
+    - host: app.example.com
+      unchecked: [/docs, /redoc]
 ```
 
 - **Where the document is.** With `spec: auto` (the default) tempeh asks
@@ -2632,7 +2635,13 @@ openapi:
   the path of the document's first server, `/api` for `servers: [{url: /api}]`,
   or else the whole host). The document's paths are taken as relative to
   `base` (default: that same server path). The document itself is never
-  checked. The path and the method must be in the document; a literal
+  checked, nor what `unchecked` lists: paths, as visitors request them,
+  that the document is not about, each with what is below it, such as the
+  API's own documentation pages (`unchecked: [/api/docs, /api/redoc]` for
+  FastAPI's Swagger UI and ReDoc). Their requests are not checked and not
+  learned as missing from the document, and what was learned there before
+  no longer counts; the rules still see them. tempeh leaves no such page
+  out on its own: an app may serve endpoints under `/docs`. The path and the method must be in the document; a literal
   segment wins over a template (`/items/latest` before `/items/{id}`). HEAD
   counts as GET, OPTIONS on a known path as a CORS preflight, and a trailing
   slash is ignored. A path parameter is one segment, and an encoded slash
