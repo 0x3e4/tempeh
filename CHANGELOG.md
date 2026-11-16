@@ -760,6 +760,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   new visitor off an address, and the status and metrics showed requests
   that were long done. Such a 101 is now refused before the proxy sees it,
   which ends its count.
+- A `cidr` ban written IPv4-mapped (`::ffff:198.51.100.0/120`) was taken
+  and listed as in effect but matched no client, since clients are looked
+  up by their IPv4 address. It now bans its IPv4 network (`/24` here), as
+  an `ip` ban already did for a mapped address; one shorter than `/96` is
+  refused.
 
 ## [0.8.0] - 2026-11-02
 

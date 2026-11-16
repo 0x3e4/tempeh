@@ -11,7 +11,7 @@ import (
 
 // The index answers like going through every ban: the narrowest address
 // ban first, then ja4, then swarm; expired bans never; mapped IPv4 as
-// IPv4; a removed ban at once.
+// IPv4, in an address and in a network; a removed ban at once.
 func TestBanIndex(t *testing.T) {
 	b, _ := NewBans(filepath.Join(t.TempDir(), "bans.json"))
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
@@ -27,6 +27,10 @@ func TestBanIndex(t *testing.T) {
 	net24 := add("cidr", "198.51.100.0/24", 0)
 	one := add("ip", "198.51.100.9", 0)
 	mapped := add("ip", "::ffff:192.0.2.1", 0)
+	mappedNet := add("cidr", "::ffff:192.0.2.128/121", 0)
+	if _, err := b.Add("cidr", "::ffff:0.0.0.0/90", "", 0); err == nil {
+		t.Error("an IPv4-mapped network shorter than /96 was taken")
+	}
 	net48 := add("cidr", "2001:db8:1::/48", 0)
 	net64 := add("cidr", "2001:db8:1:2::/64", 0)
 	gone := add("ip", "203.0.113.5", time.Minute)
@@ -41,6 +45,9 @@ func TestBanIndex(t *testing.T) {
 		{Identity{Addr: netip.MustParseAddr("198.51.100.10")}, net24},
 		{Identity{Addr: netip.MustParseAddr("::ffff:198.51.100.9")}, one},
 		{Identity{Addr: netip.MustParseAddr("192.0.2.1")}, mapped},
+		{Identity{Addr: netip.MustParseAddr("192.0.2.200")}, mappedNet},
+		{Identity{Addr: netip.MustParseAddr("::ffff:192.0.2.200")}, mappedNet},
+		{Identity{Addr: netip.MustParseAddr("192.0.2.100")}, nil},
 		{Identity{Addr: netip.MustParseAddr("2001:db8:1:2::7")}, net64},
 		{Identity{Addr: netip.MustParseAddr("2001:db8:1:3::7")}, net48},
 		{Identity{Addr: netip.MustParseAddr("2001:db8:2::7")}, nil},

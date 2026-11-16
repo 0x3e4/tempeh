@@ -262,10 +262,27 @@ func (ban *Ban) Prefix() (netip.Prefix, bool) {
 		a = a.Unmap()
 		return netip.PrefixFrom(a, a.BitLen()), true
 	case "cidr":
-		p, err := netip.ParsePrefix(ban.Value)
-		return p.Masked(), err == nil
+		p, err := cidrOf(ban.Value)
+		return p, err == nil
 	}
 	return netip.Prefix{}, false
+}
+
+// cidrOf is the network a cidr ban names. One written IPv4-mapped
+// (::ffff:198.51.100.0/120) is its IPv4 network, as an ip ban's address
+// is: clients are looked up by their IPv4 address.
+func cidrOf(v string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(v)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	if p.Addr().Is4In6() {
+		if p.Bits() < 96 {
+			return netip.Prefix{}, errors.New("an IPv4-mapped network needs /96 or longer")
+		}
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+	}
+	return p.Masked(), nil
 }
 
 func (ban *Ban) init() error {
@@ -280,11 +297,11 @@ func (ban *Ban) init() error {
 		}
 		ban.prefix = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
 	case "cidr":
-		p, err := netip.ParsePrefix(ban.Value)
+		p, err := cidrOf(ban.Value)
 		if err != nil {
 			return err
 		}
-		ban.prefix = p.Masked()
+		ban.prefix = p
 	case "ja4":
 		if ban.Value == "" {
 			return errors.New("empty ja4")
