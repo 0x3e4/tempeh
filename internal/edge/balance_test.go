@@ -1,6 +1,8 @@
 package edge
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -249,14 +251,26 @@ func TestStickyCookie(t *testing.T) {
 	}
 	// The address it sticks to is left out: another takes it, and says so.
 	rt := h.srv.routes()
-	for _, tg := range rt.backends["app"].targets {
-		if "tempeh_srv_app="+tg.id == cookie {
+	app := rt.backends["app"]
+	for _, tg := range app.targets {
+		// The cookie names the address under the shared key, not by a
+		// plain hash of its URL, which anyone could try addresses against.
+		plain := sha256.Sum256([]byte(app.cookie + "\x00" + tg.url.String()))
+		if strings.Contains(cookie, hex.EncodeToString(plain[:6])) {
+			t.Fatalf("the cookie %q is an unkeyed hash of %s", cookie, tg.url)
+		}
+		if "tempeh_srv_app="+app.cookieID(tg) == cookie {
 			tg.down.Store(time.Now().Add(time.Minute).UnixNano())
 		}
 	}
 	got, set := send(cookie)
 	if got == first || set == "" || set == cookie {
 		t.Errorf("with its address left out: %s, set %q", got, set)
+	}
+	// Another key (another cluster) names the addresses otherwise.
+	h.srv.SetChallengeKey([]byte("another key, another cluster"))
+	if _, again := send(set); again == "" || again == set {
+		t.Errorf("a cookie under the old key still stuck: set %q", again)
 	}
 }
 

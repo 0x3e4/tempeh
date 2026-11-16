@@ -46,6 +46,7 @@ type target struct {
 	// requests until their responses are done; upSince is when it came
 	// back, for slow_start (Unix nanoseconds; 0: at full weight).
 	id       string
+	cookieID atomic.Pointer[keyedID] // its name in the sticky cookie, under the key it was made with
 	inflight atomic.Int64
 	upSince  atomic.Int64
 	// addr is the address it is drained or put in maintenance under

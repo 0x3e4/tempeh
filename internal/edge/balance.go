@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"hash/fnv"
@@ -17,8 +18,9 @@ import (
 
 // setBalance sets how u spreads requests (config.Balance). cookie is the
 // sticky cookie's name unless the balance names one. Every address gets
-// an id: a hash of the cookie's name and its URL, the same on every
-// worker, which names it in the sticky cookie without saying where it is.
+// an id, a hash of the cookie's name and its URL, the same on every
+// worker, which picks it for a client (sticky: client); the sticky cookie
+// names it by cookieID.
 func (u *upstream) setBalance(b config.Balance, cookie string) {
 	u.method, u.slowStart, u.sticky = b.Method, b.SlowStart, b.Sticky
 	u.cookie = cookie
@@ -29,6 +31,35 @@ func (u *upstream) setBalance(b config.Balance, cookie string) {
 		sum := sha256.Sum256([]byte(u.cookie + "\x00" + t.url.String()))
 		t.id = hex.EncodeToString(sum[:6])
 	}
+}
+
+// keyedID is an address's name in the sticky cookie under one key.
+type keyedID struct {
+	key *[]byte
+	id  string
+}
+
+// cookieID is the name of t in the sticky cookie: a MAC of the cookie's
+// name and t's URL under the key every worker shares (the challenge key),
+// so it is the same on every worker and says nothing about where t is.
+// An unkeyed hash would: internal addresses are few enough to try them all
+// (10.20.0.0/16 on port 8080 in milliseconds).
+func (u *upstream) cookieID(t *target) string {
+	var key *[]byte
+	if u.key != nil {
+		key = u.key()
+	}
+	if key == nil {
+		return t.id // no key yet (a hand-made Server)
+	}
+	if c := t.cookieID.Load(); c != nil && c.key == key {
+		return c.id
+	}
+	m := hmac.New(sha256.New, *key)
+	m.Write([]byte("sticky\x00" + u.cookie + "\x00" + t.url.String()))
+	id := hex.EncodeToString(m.Sum(nil)[:9])
+	t.cookieID.Store(&keyedID{key: key, id: id})
+	return id
 }
 
 // minWarmth is the share an address that just came back starts with.
@@ -88,7 +119,7 @@ func (u *upstream) stuck(rc *reqCtx, tried []bool, now int64) int {
 		return -1
 	}
 	for i, t := range u.targets {
-		if t.id == rc.sticky && !tried[i] && !t.out(now) && u.hold(t) != state.ServerMaintenance {
+		if u.cookieID(t) == rc.sticky && !tried[i] && !t.out(now) && u.hold(t) != state.ServerMaintenance {
 			return i
 		}
 	}
@@ -190,10 +221,11 @@ func (f *inFlight) Write(p []byte) (int, error) {
 // stickTo makes the visitor's next requests go to t (sticky: cookie),
 // unless its cookie names t already.
 func (u *upstream) stickTo(resp *http.Response, rc *reqCtx, t *target) {
-	if u.sticky != config.StickyCookie || rc == nil || rc.sticky == t.id {
+	id := u.cookieID(t)
+	if u.sticky != config.StickyCookie || rc == nil || rc.sticky == id {
 		return
 	}
-	c := &http.Cookie{Name: u.cookie, Value: t.id, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	c := &http.Cookie{Name: u.cookie, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		Secure: rc.req != nil && rc.req.Scheme == "https"}
 	resp.Header.Add("Set-Cookie", c.String())
 }

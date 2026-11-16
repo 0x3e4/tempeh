@@ -44,6 +44,9 @@ type upstream struct {
 	// method, slowStart, sticky and cookie are its balance (setBalance).
 	method, sticky, cookie string
 	slowStart              time.Duration
+	// key is the key the sticky cookie names addresses under (cookieID):
+	// the challenge key, which every worker shares.
+	key func() *[]byte
 	// response, read and idle are its timeouts (config.Timeouts): response
 	// resolved, read and idle 0 for the defaults (limits.read_timeout,
 	// never).
@@ -86,7 +89,7 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 		control = s.routeControl
 	}
 	u := &upstream{host: host, failFor: s.cfg.UpstreamFailTimeout, log: s.log, health: health,
-		holdOf:   s.heldState,
+		holdOf: s.heldState, key: s.challengeKey.Load,
 		response: cmp.Or(timeout.Response, defaultResponseTimeout), read: timeout.Read, idle: timeout.Idle}
 	if u.failFor <= 0 {
 		u.failFor = 10 * time.Second

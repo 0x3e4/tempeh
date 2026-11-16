@@ -811,6 +811,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named clients by address in net/http's lines (*TLS handshake error from
   203.0.113.7:51234*), which any client triggers at will. Those lines now
   name the client by its pseudonym too.
+- The sticky cookie (`sticky: cookie`) named an address by a hash of the
+  cookie's name and the address's URL, with no secret: a visitor could try
+  internal addresses against it (all of 10.20.0.0/16 on port 8080 in
+  milliseconds) and learn where the upstream is, and compute the cookie for
+  a backup or drained address. It is now a MAC under the key the workers
+  share. Visitors stuck to an address move once after the update.
 
 ## [0.8.0] - 2026-11-02
 
