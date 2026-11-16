@@ -555,7 +555,9 @@ routes:
 - **An address a request fails at is left out** for
   `upstream_fail_timeout` (10s): one that refuses the connection, breaks
   it or does not answer in time. Then it gets requests again, and an
-  answer brings it back. While every address is out, the one that may be
+  answer brings it back. A request whose body ends on the client's side
+  (the [body limits](#request-bodies) refuse the rest, or the client stops
+  sending) leaves no address out. While every address is out, the one that may be
   tried again soonest is tried rather than none.
 - **The next address takes over** a request the first never got (it could
   not connect), and a GET, HEAD or OPTIONS without a body that got no

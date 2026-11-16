@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/body"
@@ -108,7 +109,7 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 		r.Body = struct {
 			io.Reader
 			io.Closer
-		}{io.MultiReader(bytes.NewReader(data), &inspected{r.Body, in, rc.enforceBody}), r.Body}
+		}{io.MultiReader(bytes.NewReader(data), &inspected{r.Body, in, rc.enforceBody, &rc.bodyFailed}), r.Body}
 	}
 	rc.req.Body = in.Info()
 	return true
@@ -117,10 +118,14 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 // inspected feeds the streamed part of a body to its inspector. In enforce
 // mode a violation ends the body with an error, so the upstream never
 // receives the rest: the reverse proxy aborts the upstream request.
+// failed records that the body ended on the client's side (a violation,
+// the client gone, its read deadline): the upstream request fails then
+// for no fault of the address.
 type inspected struct {
 	r       io.Reader
 	in      *body.Inspector
 	enforce bool
+	failed  *atomic.Bool
 }
 
 func (b *inspected) Read(p []byte) (int, error) {
@@ -132,7 +137,11 @@ func (b *inspected) Read(p []byte) (int, error) {
 		}
 	}
 	if verr != nil && b.enforce {
+		b.failed.Store(true)
 		return 0, verr
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.failed.Store(true)
 	}
 	return n, err
 }

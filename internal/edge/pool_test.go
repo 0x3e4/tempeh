@@ -2,6 +2,7 @@ package edge
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -200,6 +201,57 @@ func TestUpstreamPoolThroughTheEdge(t *testing.T) {
 		t.Errorf("status %+v", st)
 	}
 }
+
+// A body that ends on the client's side, refused by the body limits in its
+// streamed part or cut off by the client, fails the upstream request for
+// no fault of the address: it stays in use, and a sticky visitor stays
+// with it.
+func TestUpstreamClientBodyNotChargedToAddress(t *testing.T) {
+	h := newHarness(t, "limits: {buffer_body: 1024}\n")
+	a, b := countedServer(t), countedServer(t)
+	u, err := h.srv.newUpstream(addrs(a.URL, b.URL), config.Health{}, "", false, config.TLSVerifyFull, false, config.Timeouts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.upstream = u
+	allUp := func(when string) {
+		t.Helper()
+		for _, st := range h.srv.UpstreamTargets() {
+			if !st.Up || st.Why != "" {
+				t.Fatalf("%s: %s left out: %q", when, st.URL, st.Why)
+			}
+		}
+	}
+	post := func(body io.Reader) int {
+		req := httptest.NewRequest("POST", "http://shop.example.com/upload", body)
+		for k, v := range aBrowser {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.srv.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	pad := "pad=" + strings.Repeat("p", 4000)
+	for range 2 { // one per address
+		if code := post(strings.NewReader(pad + "&__proto__=1")); code != http.StatusForbidden {
+			t.Fatalf("a denied field after the buffered part: status %d", code)
+		}
+	}
+	allUp("after the body limits refused the rest")
+	for range 2 {
+		post(io.MultiReader(strings.NewReader(pad), iotestErr{}))
+	}
+	allUp("after the client stopped sending")
+	if resp, _ := h.get("/", aBrowser); resp.StatusCode != 200 {
+		t.Fatalf("a request after them: status %d", resp.StatusCode)
+	}
+}
+
+// iotestErr is a body the client stops sending: its read deadline passed.
+type iotestErr struct{}
+
+func (iotestErr) Read([]byte) (int, error) { return 0, errors.New("i/o timeout") }
 
 // Weights share the requests out, spread rather than in runs, and a backup
 // takes requests only while the others are out.

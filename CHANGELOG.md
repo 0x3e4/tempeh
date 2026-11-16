@@ -739,6 +739,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `auth: upstream` was open to anyone on Tor. A circuit now matches only a
   `clients` entry that names circuits, as `trusted_proxies` already never
   trusted one.
+- Any client could leave an upstream address out for
+  `upstream_fail_timeout`, one request per address: a body whose denied
+  field (`__proto__` by default) came after the buffered part failed the
+  upstream request, and that failure counted against the address. Sticky
+  visitors were moved off it, traffic went to the others and then to
+  backups, and the status showed the address down. A body that ends on the
+  client's side (refused by the body limits, or no longer sent) now leaves
+  the address in use.
 
 ## [0.8.0] - 2026-11-02
 

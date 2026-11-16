@@ -129,8 +129,11 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 			u.answered(t)
 			return resp, nil
 		}
-		if r.Context().Err() != nil {
-			return nil, err // the client went away: not the address's fault
+		if r.Context().Err() != nil || rc != nil && rc.bodyFailed.Load() {
+			// The client went away, or its body ended on its side (tempeh
+			// refused the rest, or it stopped sending): not the address's
+			// fault, and no other address would fare better.
+			return nil, err
 		}
 		u.failed(t, err)
 		if !again(r, err) {
