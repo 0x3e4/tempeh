@@ -826,6 +826,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dropped once `forget` has passed after its last ban, checked every
   minute, and the docs and *Settings → Status* say what the second key
   keeps until then.
+- After Redis lost its data, the version of each shared table counted up
+  from 0 again, and a worker reloads a table only when its version is not
+  the one it read last: reaching that number exactly, a worker missed a
+  change (a ban, a removal) until the next one. A version now starts at a
+  random number where there is none. And a worker whose last change was
+  its first ban did not notice the loss before its next refresh, since it
+  kept the version it read before writing; it now also counts an empty
+  store as lost while it holds bans.
 
 ## [0.8.0] - 2026-11-02
 

@@ -3,6 +3,7 @@ package state
 import (
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"net/netip"
 	"testing"
 	"time"
@@ -170,7 +171,8 @@ func TestTrackerImportFuturePenalty(t *testing.T) {
 	}
 }
 
-// memStore is a Store in memory.
+// memStore is a Store in memory. Like cluster.Set, a version that is not
+// there yet (0) starts at a random number.
 type memStore struct {
 	m   map[string]string
 	ver int64
@@ -182,15 +184,21 @@ func (s *memStore) Put(p ...string) error {
 	for i := 0; i+1 < len(p); i += 2 {
 		s.m[p[i]] = p[i+1]
 	}
-	s.ver++
+	s.bump()
 	return nil
 }
 func (s *memStore) Delete(f ...string) error {
 	for _, k := range f {
 		delete(s.m, k)
 	}
-	s.ver++
+	s.bump()
 	return nil
+}
+func (s *memStore) bump() {
+	if s.ver == 0 {
+		s.ver = 1<<40 + rand.Int64N(1<<40)
+	}
+	s.ver++
 }
 func (s *memStore) IncrBy(string, int64) error { return nil }
 

@@ -406,6 +406,41 @@ func TestRedisLosesData(t *testing.T) {
 	}
 }
 
+// Regression: after Redis lost its data, a set's version starts again at a
+// random number, not at 0: counting up from 0, it could reach the version
+// a worker read last exactly, and that worker would miss the change.
+func TestVersionAfterLoss(t *testing.T) {
+	ws, prefix := workers(t, 2)
+	a, _ := state.NewBans("")
+	b, _ := state.NewBans("")
+	a.Share(ws[0].Set("bans"))
+	b.Share(ws[1].Set("bans"))
+	if _, err := a.Add("ip", "192.0.2.1", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	b.Refresh()
+	before, _ := ws[0].Set("bans").Version()
+
+	wipe(t, prefix)
+	if v, _ := ws[0].Set("bans").Version(); v != 0 {
+		t.Fatalf("a wiped set has version %d", v)
+	}
+	if _, err := a.Add("ip", "192.0.2.2", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := ws[0].Set("bans").Version()
+	if after == before || after < 1<<40 {
+		t.Fatalf("version %d before the loss, %d after: counted up from 0", before, after)
+	}
+	b.Refresh()
+	for _, ip := range []string{"192.0.2.1", "192.0.2.2"} {
+		if b.Find(state.Identity{Addr: netip.MustParseAddr(ip)}) == nil {
+			f, v, _ := ws[1].Set("bans").Load()
+			t.Errorf("the other worker lacks %s after the loss: b has %d, store %d at %d, a has %d", ip, len(b.List()), len(f), v, len(a.List()))
+		}
+	}
+}
+
 // A worker that made up its own secret (Redis was away when it started)
 // takes the cluster's once Redis answers, and tells whoever watches.
 func TestSecretAdopted(t *testing.T) {

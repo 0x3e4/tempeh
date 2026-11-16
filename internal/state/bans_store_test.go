@@ -79,9 +79,10 @@ func TestBansStoreLossThenChange(t *testing.T) {
 	if ok, err := a.Remove(keep.ID); !ok || err != nil {
 		t.Fatalf("remove: %v %v", ok, err)
 	}
+	b.Refresh() // the version starts anew at random: it does not meet b's old one
 	fresh, _ := NewBans("")
 	fresh.Share(st) // a worker that starts now sees what the store holds
-	for _, w := range []*Bans{a, fresh} {
+	for _, w := range []*Bans{a, b, fresh} {
 		if !bannedAt(w, "198.51.100.5") || !bannedAt(w, "203.0.113.77") || bannedAt(w, "192.0.2.50") {
 			t.Fatalf("bans after the loss and a removal: %d", len(w.List()))
 		}

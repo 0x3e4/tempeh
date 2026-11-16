@@ -11,11 +11,13 @@ package cluster
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -445,11 +447,24 @@ func (s *Set) Delete(fields ...string) error {
 func (s *Set) write(cmd []any) error {
 	ctx, cancel := s.ctx()
 	defer cancel()
-	vs, err := s.c.rdb.Pipeline(ctx, [][]any{cmd, {"INCR", s.ver}})
+	vs, err := s.c.rdb.Pipeline(ctx, [][]any{cmd, newVersion(s.ver), {"INCR", s.ver}})
 	if err != nil {
 		return err
 	}
-	return errors.Join(vs[0].Err(), vs[1].Err())
+	return errors.Join(vs[0].Err(), vs[1].Err(), vs[2].Err())
+}
+
+// newVersion starts a set's version, where there is none (the first write,
+// or the first after Redis lost its data), at a random number rather than
+// 0. Workers reload a set when its version is not the one they read last:
+// counting up from 0 again after a loss, it could reach a worker's old
+// version exactly, and that worker would miss the change. 0 still means a
+// set never written.
+func newVersion(key string) []any {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	base := 1<<40 + binary.BigEndian.Uint64(b[:])%(1<<61)
+	return []any{"SET", key, strconv.FormatUint(base, 10), "NX"}
 }
 
 // IncrBy adds n to an integer field without changing the version
@@ -484,7 +499,7 @@ func (s *Set) Replace(fields map[string]string) error {
 	} else {
 		cmds = append(cmds, []any{"DEL", s.key})
 	}
-	cmds = append(cmds, []any{"INCR", s.ver})
+	cmds = append(cmds, newVersion(s.ver), []any{"INCR", s.ver})
 	vs, err := s.c.rdb.Pipeline(ctx, cmds)
 	if err != nil {
 		return err

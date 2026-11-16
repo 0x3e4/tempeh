@@ -115,11 +115,25 @@ func (b *Bans) refreshShared(always bool) error {
 	return b.reloadShared(always)
 }
 
+// lost reports whether the store, at version ver, lost its data since this
+// worker shared it: it is at 0 (never written, or Redis started again
+// without its data) while this worker read it at another version, or
+// holds bans, which once shared it only has from the store. (b.ver alone
+// can be 0 still: updateShared keeps the version it read before writing.)
+func (b *Bans) lost(ver int64) bool {
+	if ver != 0 {
+		return false
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.ver != 0 || len(b.byID) > 0
+}
+
 // reloadShared does refreshShared; caller holds saveMu.
 func (b *Bans) reloadShared(always bool) error {
 	if !always {
 		ver, err := b.store.Version()
-		if err != nil || ver == b.ver {
+		if err != nil || ver == b.ver && !b.lost(ver) {
 			return err
 		}
 	}
@@ -127,7 +141,7 @@ func (b *Bans) reloadShared(always bool) error {
 	if err != nil {
 		return err
 	}
-	if ver == 0 && b.ver != 0 {
+	if b.lost(ver) {
 		// The store lost its data (Redis restarted without it): give it
 		// ours rather than lifting every ban.
 		var pairs []string
@@ -156,7 +170,7 @@ func (b *Bans) updateShared(fn func(m map[string]*Ban) bool) error {
 	if err != nil {
 		return err
 	}
-	if ver == 0 && b.ver != 0 {
+	if b.lost(ver) {
 		// The store lost its data since this worker last read it: give it
 		// ours first, as a refresh would, or this change would be all the
 		// store holds and every other ban would be lifted on every worker.
