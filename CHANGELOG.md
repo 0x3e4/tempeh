@@ -771,6 +771,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and reached every other backend of the host: the app's session in
   another app's hands, which the cookie rewrite is there to prevent. Such
   a cookie now gets `Path=` the route's prefix.
+- A reload still named nothing when it changed settings only a restart
+  takes up, such as `login.endpoints`, `feeds.lists`, `swarms.enabled`,
+  `state.max_clients`, `costs.learn`, `upstream_timeout`,
+  `upstream_balance`, `notify` or the admin token: an operator who added
+  login tracking or a blocklist feed was told nothing was pending while it
+  never ran. The restart list now covers every setting a reload does not
+  take up, by its path in `tempeh.yaml` (`state.max_clients`), and a test
+  checks every setting of the configuration, so one added later counts as
+  needing a restart until it is known to reload.
 
 ## [0.8.0] - 2026-11-02
 

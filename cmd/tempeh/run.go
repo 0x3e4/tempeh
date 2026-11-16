@@ -16,8 +16,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -778,73 +776,6 @@ func watchGeo(ctx context.Context, db *geo.DB, log *slog.Logger) {
 			reloadGeo(db, log)
 		}
 	}
-}
-
-// restartOnly names what changed between two configurations that only a
-// restart takes up.
-func restartOnly(old, fresh *config.Config) []string {
-	var out []string
-	if !reflect.DeepEqual(old.Logging, fresh.Logging) {
-		out = append(out, "logging (outputs, level, format)")
-	}
-	if old.Listen != fresh.Listen {
-		out = append(out, "listen")
-	}
-	if old.Admin.Listen != fresh.Admin.Listen {
-		out = append(out, "admin.listen")
-	}
-	if old.Dashboard.Listen != fresh.Dashboard.Listen {
-		out = append(out, "dashboard.listen")
-	}
-	if old.Dashboard.Auth != fresh.Dashboard.Auth || !reflect.DeepEqual(old.Dashboard.OIDC, fresh.Dashboard.OIDC) {
-		out = append(out, "dashboard.auth and dashboard.oidc")
-	}
-	if !reflect.DeepEqual(old.Cluster, fresh.Cluster) {
-		out = append(out, "cluster")
-	}
-	if !reflect.DeepEqual(old.Challenge.PrivateTokens, fresh.Challenge.PrivateTokens) {
-		out = append(out, "challenge.private_tokens")
-	}
-	if old.Swarms.NetworkPrefix != fresh.Swarms.NetworkPrefix || old.Swarms.MaxNetworks != fresh.Swarms.MaxNetworks {
-		out = append(out, "swarms.network_prefix and swarms.max_networks")
-	}
-	if old.Share.Enabled != fresh.Share.Enabled {
-		out = append(out, "share.enabled")
-	}
-	// What the edge, the admin API and the event log took at the start and
-	// keep: a reload changing it must say so, or the operator believes a
-	// trust they withdrew (a proxy, a scraper) or a redaction they added is
-	// in effect.
-	if !slices.Equal(old.TrustedProxies, fresh.TrustedProxies) || old.JA4Header != fresh.JA4Header || old.GeoIP.Header != fresh.GeoIP.Header {
-		out = append(out, "trusted_proxies, ja4_header and geoip.header")
-	}
-	if old.Auth.Enabled != fresh.Auth.Enabled {
-		out = append(out, "auth.enabled")
-	}
-	if old.Admin.MetricsAuth != fresh.Admin.MetricsAuth || old.Stats.PrometheusTop != fresh.Stats.PrometheusTop ||
-		old.Stats.PrometheusTopWindow != fresh.Stats.PrometheusTopWindow {
-		out = append(out, "admin.metrics_auth and stats.prometheus_top")
-	}
-	if !reflect.DeepEqual(old.Events, fresh.Events) {
-		out = append(out, "events (redaction, path)")
-	}
-	if old.Privacy != fresh.Privacy {
-		out = append(out, "privacy")
-	}
-	if !reflect.DeepEqual(old.Kernel, fresh.Kernel) || old.FailOpen != fresh.FailOpen || old.State.BlockPenalty != fresh.State.BlockPenalty || old.State.OffenderBans != fresh.State.OffenderBans {
-		out = append(out, "kernel, fail_open, state.block_penalty and state.offender_bans")
-	}
-	if old.VerifyCrawlers != fresh.VerifyCrawlers || !reflect.DeepEqual(old.Bots, fresh.Bots) {
-		out = append(out, "verify_crawlers and bots")
-	}
-	if !slices.Equal(old.Upstream, fresh.Upstream) || old.UpstreamFailTimeout != fresh.UpstreamFailTimeout || !reflect.DeepEqual(old.UpstreamHealth, fresh.UpstreamHealth) || old.UpstreamTLSVerify != fresh.UpstreamTLSVerify || old.UpstreamSNIFromHost != fresh.UpstreamSNIFromHost {
-		out = append(out, "upstream, upstream_fail_timeout, upstream_health, upstream_tls_verify and upstream_sni_from_host")
-	}
-	if old.Limits.BufferBody != fresh.Limits.BufferBody || old.Limits.MaxInflightPerClient != fresh.Limits.MaxInflightPerClient ||
-		old.Limits.ReadTimeout != fresh.Limits.ReadTimeout || !reflect.DeepEqual(old.Tarpit, fresh.Tarpit) || old.Labyrinth != fresh.Labyrinth || !reflect.DeepEqual(old.Robots, fresh.Robots) {
-		out = append(out, "limits (buffer_body, max_inflight_per_client, read_timeout), tarpit, labyrinth and robots")
-	}
-	return out
 }
 
 // sharedSigma summarizes the Sigma rules workers change for each other:
