@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/netip"
 	"strings"
 	"sync"
@@ -56,12 +57,15 @@ type Pseudonyms struct {
 	key     []byte
 	stable  []byte
 	shared  bool                  // the key came from the store, or went into it
-	known   map[string]netip.Addr // today's pseudonyms
+	known   map[string]netip.Addr // today's pseudonyms, the latest ones
+	older   map[string]netip.Addr // today's, before known filled up
 	before  map[string]netip.Addr // yesterday's
 	maxKeep int
 }
 
-// maxKnown bounds the pseudonyms remembered per day.
+// maxKnown bounds the pseudonyms remembered at a time: when known holds as
+// many, it becomes older and the one older held is forgotten, so a client
+// seen lately always resolves, however many came before it.
 const maxKnown = 200_000
 
 // New loads the key state from store (nil: in memory, a new key every
@@ -73,7 +77,7 @@ func New(store Store) (*Pseudonyms, error) {
 }
 
 func (p *Pseudonyms) init() (*Pseudonyms, error) {
-	p.known, p.before, p.maxKeep = map[string]netip.Addr{}, map[string]netip.Addr{}, maxKnown
+	p.known, p.older, p.before, p.maxKeep = map[string]netip.Addr{}, map[string]netip.Addr{}, map[string]netip.Addr{}, maxKnown
 	var st state
 	if p.store != nil {
 		raw, err := p.store.Load()
@@ -127,8 +131,9 @@ func (p *Pseudonyms) rotate(save bool) error {
 			clear(p.before)
 		} else {
 			p.before = p.known
+			maps.Copy(p.before, p.older)
 		}
-		p.known = map[string]netip.Addr{}
+		p.known, p.older = map[string]netip.Addr{}, map[string]netip.Addr{}
 		moved = true
 	}
 	if p.store == nil || !save && !moved {
@@ -166,7 +171,7 @@ func (p *Pseudonyms) Sync() error {
 	stable, err2 := hex.DecodeString(st.Stable)
 	if err1 == nil && err2 == nil && len(key) == 32 && len(stable) == 32 && (st.Day > p.day || !p.shared && st.Day >= p.day) {
 		if !hmac.Equal(key, p.key) {
-			p.before, p.known = p.known, map[string]netip.Addr{}
+			p.before, p.known, p.older = p.known, map[string]netip.Addr{}, map[string]netip.Addr{}
 		}
 		p.day, p.key, p.stable, p.shared = st.Day, key, stable, true
 	}
@@ -185,13 +190,22 @@ func encode(sum []byte) string { return strings.ToLower(lower32.EncodeToString(s
 
 // Of is the pseudonym of an address or a network (203.0.113.7,
 // 2001:db8::/48) for today: ip-…, or net-… for a network. Anything else
-// comes back as it is: a pseudonym already, or no address at all.
-func (p *Pseudonyms) Of(s string) string {
+// comes back as it is: a pseudonym already, or no address at all. The
+// address is remembered, so the pseudonym resolves on this worker
+// (Address): for clients, which operators act on.
+func (p *Pseudonyms) Of(s string) string { return p.of(s, true) }
+
+// Name is Of without remembering the address: for addresses a client wrote
+// itself (X-Forwarded-For from anyone), which would otherwise push the
+// clients out of what resolves.
+func (p *Pseudonyms) Name(s string) string { return p.of(s, false) }
+
+func (p *Pseudonyms) of(s string, remember bool) string {
 	if p == nil || s == "" || IsPseudonym(s) {
 		return s
 	}
 	if a, err := netip.ParseAddr(s); err == nil {
-		return p.addr(a.Unmap())
+		return p.addr(a.Unmap(), remember)
 	}
 	if n, err := netip.ParsePrefix(s); err == nil {
 		n = n.Masked()
@@ -203,12 +217,15 @@ func (p *Pseudonyms) Of(s string) string {
 	return s
 }
 
-func (p *Pseudonyms) addr(a netip.Addr) string {
+func (p *Pseudonyms) addr(a netip.Addr, remember bool) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	_ = p.rotate(false)
 	name := "ip-" + encode(mac(p.key, []byte("ip\x00"+a.String())))
-	if _, ok := p.known[name]; !ok && len(p.known) < p.maxKeep {
+	if _, ok := p.known[name]; remember && !ok {
+		if len(p.known) >= p.maxKeep {
+			p.older, p.known = p.known, map[string]netip.Addr{}
+		}
 		p.known[name] = a
 	}
 	return name
@@ -233,6 +250,9 @@ func (p *Pseudonyms) Address(name string) (netip.Addr, bool) {
 	defer p.mu.Unlock()
 	_ = p.rotate(false)
 	if a, ok := p.known[name]; ok {
+		return a, true
+	}
+	if a, ok := p.older[name]; ok {
 		return a, true
 	}
 	a, ok := p.before[name]

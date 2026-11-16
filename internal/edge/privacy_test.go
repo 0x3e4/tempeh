@@ -68,6 +68,29 @@ func TestPrivacyPseudonymizes(t *testing.T) {
 	}
 }
 
+// Regression: the addresses a client writes into X-Forwarded-For are
+// pseudonymized but not remembered for resolving, so one client cannot fill
+// what resolves with a long list and keep other clients from being acted
+// on by pseudonym.
+func TestPrivacyHeaderAddressesNotRemembered(t *testing.T) {
+	h := newHarness(t, "")
+	h.srv.Privacy, _ = privacy.New(nil)
+	xff := make([]string, 200)
+	for i := range xff {
+		xff[i] = netip.AddrFrom4([4]byte{10, 9, byte(i >> 8), byte(i)}).String()
+	}
+	_, ev := h.get("/page", map[string]string{"User-Agent": browserUA, "X-Forwarded-For": strings.Join(xff, ", ")})
+	if strings.Contains(ev.Request.Headers["x-forwarded-for"], "10.9.") {
+		t.Fatal("a header address was kept")
+	}
+	if _, ok := h.srv.Privacy.Address(h.srv.Privacy.Name("10.9.0.7")); ok {
+		t.Fatal("a header address resolves")
+	}
+	if _, ok := h.srv.Privacy.Address(ev.Request.ClientIP); !ok {
+		t.Fatal("the client does not resolve")
+	}
+}
+
 // The counts shared through Redis go under the client's pseudonym and come
 // back to the client; a pseudonym this worker never saw is no client.
 func TestPrivacySharedNames(t *testing.T) {

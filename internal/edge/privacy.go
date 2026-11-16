@@ -47,7 +47,9 @@ func (s *Server) pseudonymize(ev *events.Event) {
 }
 
 // pseudonymizeText replaces every address in a header value (a list, a
-// Forwarded header, an address with its port) with its pseudonym.
+// Forwarded header, an address with its port) with its pseudonym. These
+// addresses are not remembered for resolving: anyone can send thousands in
+// one X-Forwarded-For, and the client's own (ClientIP) is.
 func (s *Server) pseudonymizeText(v string) string {
 	var b strings.Builder
 	addrChar := func(c byte) bool {
@@ -69,9 +71,9 @@ func (s *Server) pseudonymizeText(v string) string {
 			b.WriteString(run)
 		default:
 			if a, err := netip.ParseAddr(run); err == nil {
-				b.WriteString(s.Privacy.Of(a.String()))
+				b.WriteString(s.Privacy.Name(a.String()))
 			} else if ap, err := netip.ParseAddrPort(run); err == nil {
-				b.WriteString(s.Privacy.Of(ap.Addr().String()))
+				b.WriteString(s.Privacy.Name(ap.Addr().String()))
 			} else {
 				b.WriteString(run)
 			}

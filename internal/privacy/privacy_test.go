@@ -94,6 +94,37 @@ func TestPseudonymsInMemory(t *testing.T) {
 	}
 }
 
+// Regression: what resolves is bounded, but never closed to new clients. A
+// client seen after the bound pushes the oldest out, not itself; addresses
+// named without remembering (from headers) push nothing out.
+func TestPseudonymsResolveTheLatest(t *testing.T) {
+	p, _ := New(nil)
+	p.maxKeep = 100
+	early := p.Of("198.51.100.1")
+	for i := range 150 {
+		p.Of(netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}).String())
+	}
+	late := p.Of("198.51.100.2")
+	if a, ok := p.Address(late); !ok || a.String() != "198.51.100.2" {
+		t.Fatalf("a client seen after the bound does not resolve: %v %v", a, ok)
+	}
+	for i := range 250 {
+		p.Name(netip.AddrFrom4([4]byte{172, 16, byte(i >> 8), byte(i)}).String())
+	}
+	if _, ok := p.Address(late); !ok {
+		t.Fatal("named addresses pushed a client out")
+	}
+	if p.Name("192.0.2.9") != p.Of("192.0.2.9") {
+		t.Fatal("Name and Of give different pseudonyms")
+	}
+	for i := range 250 {
+		p.Of(netip.AddrFrom4([4]byte{10, 1, byte(i >> 8), byte(i)}).String())
+	}
+	if _, ok := p.Address(early); ok {
+		t.Fatal("the bound holds nothing back")
+	}
+}
+
 func newAt(s Store, now func() time.Time) (*Pseudonyms, error) {
 	p := &Pseudonyms{store: s, now: now}
 	return p.init()

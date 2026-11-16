@@ -792,6 +792,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record tables and their files were cut down to it. A change after such a
   loss now gives the store the worker's bans or table first, as a refresh
   already did.
+- With `privacy.addresses: pseudonymize`, one client could stop operators
+  from acting on new clients by pseudonym for the rest of the day: every
+  address in its `X-Forwarded-For` (some 5,000 per request) was remembered
+  for resolving, and once 200,000 were, no client seen later resolved, so
+  ban and forgive by pseudonym answered 400 and the counts shared through
+  Redis were dropped for them. Header addresses are now pseudonymized
+  without being remembered, and a full table pushes out its oldest
+  entries instead of refusing new ones.
 
 ## [0.8.0] - 2026-11-02
 

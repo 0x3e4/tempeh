@@ -3947,8 +3947,11 @@ operator. Requests carry the address to your upstream as before
 - **Acting on a client.** *Ban*, *forgive* and *always allow* in a trace,
   and `POST /v1/bans` with `{"kind": "ip", "value": "ip-…"}`, take the
   pseudonym the dashboard shows: each worker remembers, in memory only and
-  for today and yesterday, which address a pseudonym stands for. For an
-  older one, or after a restart, give the address.
+  for today and yesterday, which address a pseudonym stands for, for the
+  last 200,000 to 400,000 clients it saw (the latest push the oldest out;
+  addresses in `X-Forwarded-For` and the other headers are not kept, so
+  no client fills it with a list). For an older one, or after a restart,
+  give the address.
 - **Rules** see the address as before. `client.net` is the network's
   pseudonym, since it is also what the network's counts are shared under.
   A rule test over recorded decisions, and `simulate`, replay pseudonyms:
