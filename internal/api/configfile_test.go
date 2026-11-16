@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,10 +11,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // withConfigFile makes the API write into the test's tempeh.yaml and take
@@ -287,4 +290,71 @@ func TestConfigFileShared(t *testing.T) {
 	if page.Total != 2 || page.Entries[0].Outcome != audit.OutcomeFailure {
 		t.Errorf("audit of the failure: %+v", page.Entries)
 	}
+}
+
+// What the dashboard kept in the data directory before tempeh wrote its
+// file goes into it once, and out of the stores; a route the file's own
+// stood over is dropped, as it never took a request.
+func TestTakeIntoFile(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	withAudit(t, e)
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, append(b, []byte("routes:\n  fixed.example.com:\n    upstream: http://192.0.2.1\n")...), 0o640)
+	if _, err := e.a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	// Kept as before tempeh wrote its file.
+	file := e.a.ConfigFile
+	e.a.ConfigFile = nil
+	c := dashboardActions(t, e)
+	id := e.a.Edge.Engine.Rules().Stats()[0].ID
+	for _, req := range [][3]string{
+		{"POST", "/api/hosts", `{"names":["shop.example.com"]}`},
+		{"POST", "/api/routes", `{"host":"api.example.com","upstream":"http://192.0.2.10:8080","send_host":"upstream"}`},
+		{"PUT", "/api/bots/ai_crawler", `{"action":"block"}`},
+		{"PATCH", "/api/rules/" + id, `{"mode":"shadow"}`},
+	} {
+		if code, body := c.do(req[0], req[1], req[2], nil); code != 200 {
+			t.Fatalf("%v: %d %s", req, code, body)
+		}
+	}
+	e.a.Edge.Routes.Set(stateRoute("fixed.example.com", "http://192.0.2.99"))
+	if len(e.a.Edge.Hosts.List()) == 0 || len(e.a.Edge.Routes.List()) != 2 || len(e.a.Modes.All()) != 1 {
+		t.Fatal("the stores were not filled")
+	}
+	e.a.ConfigFile = file
+	var sent []ConfigOp
+	e.a.ShareConfig = func(ops []ConfigOp) { sent = append(sent, ops...) }
+	n, err := e.a.TakeIntoFile()
+	if err != nil || n != 5 { // the host, api.example.com's added with its route, the route, the bot rule, the mode
+		t.Fatalf("%d %v", n, err)
+	}
+	fileHas(t, path, "  - shop.example.com\n")
+	fileHas(t, path, "  api.example.com:\n    host: upstream\n    upstream: http://192.0.2.10:8080\n")
+	fileHas(t, path, "bots:\n  categories:\n    ai_crawler: block\n")
+	fileHas(t, path, "rule_modes:\n  "+id+": shadow\n")
+	fileLacks(t, path, "192.0.2.99")
+	if len(e.a.Edge.Hosts.List())+len(e.a.Edge.Routes.List())+len(e.a.Edge.Bots.List())+len(e.a.Modes.All()) != 0 {
+		t.Errorf("left in the stores: %v %v %v %v", e.a.Edge.Hosts.List(), e.a.Edge.Routes.List(), e.a.Edge.Bots.List(), e.a.Modes.All())
+	}
+	if st, _ := e.a.findRule(id); st.Mode != "shadow" || !e.a.Edge.Serves("shop.example.com") {
+		t.Errorf("not in effect from the file: %s", st.Mode)
+	}
+	if len(sent) != 5 {
+		t.Errorf("passed on %d ops", len(sent))
+	}
+	var page audit.Page
+	e.call("GET", "/v1/audit?q=taken+into", "admin", nil, &page)
+	if page.Total != 1 || !strings.Contains(fmt.Sprint(page.Entries[0].Fields["dropped"]), "fixed.example.com") ||
+		!strings.Contains(fmt.Sprint(page.Entries[0].Fields["taken"]), "(by bob)") {
+		t.Errorf("audit: %+v", page.Entries)
+	}
+	if n, err := e.a.TakeIntoFile(); n != 0 || err != nil {
+		t.Errorf("again: %d %v", n, err)
+	}
+}
+
+func stateRoute(host, upstream string) state.RouteEntry {
+	return state.RouteEntry{Host: host, Upstream: upstream, Added: time.Now()}
 }

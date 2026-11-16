@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each of which makes it in its own tempeh.yaml (made once if it comes
   twice, caught up after a restart), and says in the audit log whether it
   could.
+  What the data directory kept before tempeh wrote its file goes into it
+  once, at the start, and out of the data directory, with what was taken
+  and who had made it in the audit log.
 - An audit log tempeh reads back: who changed what, who signed in, what
   was refused and what tempeh did by itself, for admins through
   the dashboard's *Audit* page, `tempeh ctl audit` and `GET /v1/audit`,

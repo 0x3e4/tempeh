@@ -63,7 +63,7 @@ func (f *fakeStream) Back(_ context.Context, fn func(cluster.StreamEntry) bool) 
 
 // The changes of workers on other hosts are made here in order, this
 // worker's own are not, a restart goes on where it read to, and the first
-// start begins at the newest.
+// start reads what the stream holds, from the oldest.
 func TestFollowConfig(t *testing.T) {
 	w := &confedit.Writer{History: t.TempDir()}
 	s := &fakeStream{}
@@ -95,7 +95,7 @@ func TestFollowConfig(t *testing.T) {
 		s.add("c/3333", []api.ConfigOp{{Value: 2}})
 	})
 	mu.Lock()
-	if strings.Join(got, " ") != "a:1 c:2" {
+	if strings.Join(got, " ") != "a:before this worker a:1 c:2" {
 		t.Fatalf("made %v", got)
 	}
 	got = nil

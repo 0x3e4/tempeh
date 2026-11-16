@@ -599,6 +599,20 @@ func cmdRun(args []string) error {
 		admin.ShareConfig = shareConfig(cl.Config())
 		go followConfig(ctx, cl.Config(), cl.Instance(), configFile, admin.ApplyShared, max(cfg.Cluster.Sync, time.Second), log)
 	}
+	// What the dashboard kept in the data directory before tempeh wrote its
+	// file goes into it, once; until it can, it stays in effect there.
+	go func() {
+		for {
+			if _, err := admin.TakeIntoFile(); err == nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Minute):
+			}
+		}
+	}()
 	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() bool { return sharedSigma(current.Load()) != shared.Load() },
 		more, admin.Reload, log)
 	go func() {

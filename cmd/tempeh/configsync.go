@@ -20,7 +20,6 @@ import (
 type configStream interface {
 	Add([]byte)
 	Range(ctx context.Context, start string, n int) ([]cluster.StreamEntry, error)
-	Back(ctx context.Context, fn func(cluster.StreamEntry) bool) error
 }
 
 // shareConfig sends a change to the other workers.
@@ -35,8 +34,10 @@ func shareConfig(s configStream) func([]api.ConfigOp) {
 // followConfig makes in this worker's tempeh.yaml the changes the workers
 // on other hosts wrote into theirs, every sync, in the order they made
 // them; its own (by instance) it has. Where it read to is kept in the
-// history directory, so a restart goes on from there; the first start
-// begins at the newest, not with what was changed before it.
+// history directory, so a restart goes on from there. A worker's first
+// start reads what the stream still holds, the oldest first: a worker
+// that joins makes the changes the others made, and what it has already
+// is made once, as every change.
 func followConfig(ctx context.Context, s configStream, instance string, w *confedit.Writer, apply func(from string, ops []api.ConfigOp) error,
 	every time.Duration, log *slog.Logger) {
 	mark := ""
@@ -52,15 +53,7 @@ func followConfig(ctx context.Context, s configStream, instance string, w *confe
 	failing := false
 	for range tickUntil(ctx, every) {
 		if last == "" {
-			// From the newest on: what came before this worker is in the
-			// files it was set up with.
-			err := s.Back(ctx, func(e cluster.StreamEntry) bool { last = e.ID; return false })
-			if err != nil {
-				continue
-			}
-			if last == "" {
-				last = "0-0"
-			}
+			last = "0-0"
 		}
 		entries, err := s.Range(ctx, cluster.After(last), 100)
 		if err != nil {

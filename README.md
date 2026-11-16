@@ -4415,8 +4415,8 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
   own file, as the dashboard would there, so their own comments and
   settings stay. A host written in capitals or quoted in one file is found
   there as it is written. A change that comes twice is made once, a worker
-  that was down makes what it missed when it is back (Redis keeps the last
-  1000 changes), and one whose file cannot take a change (read-only,
+  that was down makes what it missed when it is back, and one that joins
+  makes what the others changed (Redis keeps the last 1000 changes), and one whose file cannot take a change (read-only,
   changed by hand so it would not load) says so in the [audit
   log](#audit-log), as each change made there does. Let every worker write
   its file, or none: a worker that does not makes no change the others
@@ -4428,6 +4428,14 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
   mount the file's directory writable for tempeh's user (65532) to let it
   write. A file bind-mounted on its own is written in place, as it cannot be
   replaced.
+- **What the data directory kept before** (hosts, routes, bot rules and rule
+  modes changed on the dashboard while tempeh did not write its file) goes
+  into tempeh.yaml once, when tempeh starts and may write it, and out of
+  the data directory: the audit log lists what was taken and who had made
+  it. A route kept there for a host the file has a route for never took a
+  request, and is dropped, which the audit log says too. Until it can be
+  taken (Redis not answering, a file that would not load), it stays in
+  effect where it is, and tempeh tries again every minute.
 - **Upstreams with a user and password** in their URL are written as given,
   as they would be by hand: the file keeps its mode (0640 in the image).
 - A route the dashboard replaces or removes in the file is one route to one
