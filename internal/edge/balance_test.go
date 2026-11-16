@@ -73,6 +73,63 @@ func TestInFlightCounted(t *testing.T) {
 	}
 }
 
+// A 101 answer that switches to another protocol than asked (a server that
+// takes "websocket, x" and answers "websocket") is refused with 502, and
+// its request leaves the in-flight count like any other; one that switches
+// as asked still goes through.
+func TestInFlightRefusedUpgrade(t *testing.T) {
+	h := newHarness(t, "")
+	ws := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, brw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		brw.Flush()
+		go func() { time.Sleep(50 * time.Millisecond); conn.Close() }()
+	}))
+	t.Cleanup(ws.Close)
+	u, err := h.srv.newUpstream(addrs(ws.URL, ws.URL+"/"), config.Health{}, "", false, config.TLSVerifyFull, false, config.Timeouts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.upstream = u
+	upgrade := func(proto string) int {
+		req, _ := http.NewRequest("GET", h.front.URL+"/chat", nil)
+		for k, v := range aBrowser {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", proto)
+		resp, err := h.front.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for range 5 {
+		if code := upgrade("websocket, x"); code != http.StatusBadGateway {
+			t.Fatalf("a switch to another protocol: status %d", code)
+		}
+	}
+	if code := upgrade("websocket"); code != http.StatusSwitchingProtocols {
+		t.Fatalf("a switch as asked: status %d", code)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		n := u.targets[0].inflight.Load() + u.targets[1].inflight.Load()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still in flight after the refused switches: %d", n)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // An address that comes back takes a share that grows over slow_start; in
 // turn by how often it takes its turn, by least_conn by how many requests
 // it may have in flight against the others. Without slow_start, all of it.

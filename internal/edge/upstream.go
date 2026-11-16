@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/net/http/httpguts"
+
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -159,6 +161,11 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if err := switchedAsAsked(resp); err != nil {
+				// Refused here, the reverse proxy closes the body, which
+				// ends its in-flight count; refused later, it would not.
+				return err
+			}
 			u.keepRedirect(resp)
 			rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx)
 			restorePrefix(resp, rc) // after keepRedirect: the visitor's host is the site's
@@ -167,6 +174,43 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 		ErrorHandler: s.upstreamError,
 	}
 	return u, nil
+}
+
+// switchedAsAsked refuses a 101 answer the reverse proxy would refuse
+// itself: one that switches to no protocol, to one that is not printable
+// ASCII, or to another than the request asked for ("websocket, x" asked,
+// "websocket" answered). httputil refuses such an answer without closing
+// its body, so the address's in-flight count would never end.
+func switchedAsAsked(resp *http.Response) error {
+	if resp.StatusCode != http.StatusSwitchingProtocols || resp.Request == nil {
+		return nil
+	}
+	want, got := upgradeOf(resp.Request.Header), upgradeOf(resp.Header)
+	if got == "" || !printableASCII(got) || !printableASCII(want) || !strings.EqualFold(want, got) {
+		return fmt.Errorf("upstream switched to %q when %q was asked for", got, want)
+	}
+	return nil
+}
+
+// upgradeOf is the protocol a header asks for or switches to, as httputil
+// reads it.
+func upgradeOf(h http.Header) string {
+	if !httpguts.HeaderValuesContainsToken(h["Connection"], "Upgrade") {
+		return ""
+	}
+	return h.Get("Upgrade")
+}
+
+// printableASCII mirrors httputil's check. Checked first, it also keeps
+// strings.EqualFold to the ASCII folding httputil uses (no Kelvin sign as
+// k).
+func printableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // keepRedirect turns a redirect to the name the upstream was sent into one

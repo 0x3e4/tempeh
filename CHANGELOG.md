@@ -752,6 +752,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the archive since the build counted as running already, not as new, so
   it went straight to the mode its status gives. The first sync now counts
   the image's copies as new, so `new_rules: shadow` keeps them in shadow.
+- An upgrade the reverse proxy refused never left the in-flight count:
+  asked for `Upgrade: websocket, x`, a WebSocket server that takes a token
+  list answers `101` with `websocket`, the proxy refuses the mismatch with
+  502 without closing the answer, and the count stayed up until a restart.
+  With `least_conn`, a client pinned by its sticky cookie could steer every
+  new visitor off an address, and the status and metrics showed requests
+  that were long done. Such a 101 is now refused before the proxy sees it,
+  which ends its count.
 
 ## [0.8.0] - 2026-11-02
 
