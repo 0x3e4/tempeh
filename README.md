@@ -4995,6 +4995,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/notify` | alerts through Apprise (batching, attack detection) |
 | `internal/api` | admin API and the dashboard |
 | `internal/config` | tempeh.yaml: defaults, environment, checks |
+| `internal/confedit` | changes tempeh.yaml as a person would: the one key or list item rewritten, every comment and blank line around it kept, each edit checked as data, written under a lock with the version before kept |
 | `internal/cost` | what a route costs the upstream: fixed and learned |
 | `internal/explain` | the decision trace as text (`ctl why`, the dashboard) |
 | `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...) |

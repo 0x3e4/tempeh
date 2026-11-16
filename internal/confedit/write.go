@@ -1,0 +1,306 @@
+package confedit
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/0x3e4/tempeh/internal/flock"
+)
+
+// Writer changes the config file tempeh runs with: one change at a time,
+// under a lock, on the file as it is now (an edit made by hand a moment
+// ago is the base), checked as tempeh would load it, with the version
+// before kept.
+type Writer struct {
+	Path string // tempeh.yaml
+	// History is where earlier versions and the lock are kept: a directory
+	// tempeh may write (under /data); "" keeps no versions and locks next
+	// to the file.
+	History string
+	Keep    int // versions kept (20)
+	// Validate loads a candidate file as tempeh would (config.Load), and
+	// says why it would not start with it.
+	Validate func(path string) error
+}
+
+// Change is one edit: Set a path to Value, Delete a path, Append an Item
+// to the list at a path, or Remove the items of a list that Match.
+type Change struct {
+	Set, Delete, Append, Remove []string
+	Value, Item                 any
+	Match                       func(*yaml.Node) bool
+}
+
+// Result says what a change did.
+type Result struct {
+	Changed bool
+	Diff    string // the lines that changed, - and +, with two of context
+	Backup  string // the version before, in History
+}
+
+// ErrNotWritable means tempeh may not write the file: mounted read-only,
+// or owned by someone else. Nothing was changed.
+var ErrNotWritable = errors.New("tempeh.yaml is not writable")
+
+// Writable says whether the file can be changed, and if not, why.
+func (w *Writer) Writable() error {
+	st, err := os.Stat(w.Path)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNotWritable, err)
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s is not a regular file", ErrNotWritable, w.Path)
+	}
+	f, err := os.OpenFile(w.Path, os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNotWritable, err)
+	}
+	return f.Close()
+}
+
+func (w *Writer) lockPath() string {
+	if w.History != "" {
+		return filepath.Join(w.History, ".config.lock")
+	}
+	return filepath.Join(filepath.Dir(w.Path), "."+filepath.Base(w.Path)+".lock")
+}
+
+// Apply makes the changes, in order, as one: all of them or none.
+func (w *Writer) Apply(changes ...Change) (Result, error) {
+	if w.History != "" {
+		if err := os.MkdirAll(w.History, 0o750); err != nil {
+			return Result{}, err
+		}
+	}
+	unlock, err := flock.Lock(w.lockPath())
+	if err != nil {
+		return Result{}, fmt.Errorf("locking the config: %w", err)
+	}
+	defer unlock()
+	if err := w.Writable(); err != nil {
+		return Result{}, err
+	}
+	before, err := os.ReadFile(w.Path)
+	if err != nil {
+		return Result{}, err
+	}
+	d, err := Parse(before)
+	if err != nil {
+		return Result{}, fmt.Errorf("%s: %w", w.Path, err)
+	}
+	for _, c := range changes {
+		if err := c.apply(d); err != nil {
+			return Result{}, err
+		}
+	}
+	after := d.Bytes()
+	if bytes.Equal(before, after) {
+		return Result{}, nil
+	}
+	if w.Validate != nil {
+		if err := w.check(after); err != nil {
+			return Result{}, err
+		}
+	}
+	res := Result{Changed: true, Diff: Diff(before, after)}
+	if w.History != "" {
+		if res.Backup, err = w.backup(before); err != nil {
+			return Result{}, fmt.Errorf("keeping the version before: %w", err)
+		}
+	}
+	if err := w.write(after); err != nil {
+		return Result{}, err
+	}
+	return res, nil
+}
+
+func (c Change) apply(d *Doc) error {
+	switch {
+	case c.Set != nil:
+		return d.Set(c.Set, c.Value)
+	case c.Delete != nil:
+		return d.Delete(c.Delete)
+	case c.Append != nil:
+		return d.Append(c.Append, c.Item)
+	case c.Remove != nil:
+		if c.Match == nil {
+			return errors.New("a Remove without Match")
+		}
+		_, err := d.Remove(c.Remove, c.Match)
+		return err
+	}
+	return errors.New("an empty change")
+}
+
+// check loads the candidate as tempeh would, from a file beside the
+// versions (or the system's temporary directory).
+func (w *Writer) check(data []byte) error {
+	dir := w.History
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	f, err := os.CreateTemp(dir, ".candidate-*.yaml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := w.Validate(f.Name()); err != nil {
+		return fmt.Errorf("tempeh.yaml would not load: %w", err)
+	}
+	return nil
+}
+
+// backup keeps the version before as tempeh.yaml.<time>, and only the
+// newest Keep of them.
+func (w *Writer) backup(data []byte) (string, error) {
+	name := filepath.Join(w.History, filepath.Base(w.Path)+"."+time.Now().UTC().Format("20060102T150405.000000000Z"))
+	if err := os.WriteFile(name, data, 0o640); err != nil {
+		return "", err
+	}
+	keep := w.Keep
+	if keep <= 0 {
+		keep = 20
+	}
+	old, _ := filepath.Glob(filepath.Join(w.History, filepath.Base(w.Path)+".2*"))
+	sort.Strings(old) // the time sorts as text
+	for len(old) > keep {
+		os.Remove(old[0])
+		old = old[1:]
+	}
+	return name, nil
+}
+
+// rename is os.Rename; tests replace it.
+var rename = os.Rename
+
+// write replaces the file: a new file renamed over it, so a reader never
+// sees half of it; where that cannot work (a file bind-mounted on its
+// own, a directory tempeh may not write), the file is written over in
+// place, with the version before kept.
+func (w *Writer) write(data []byte) error {
+	mode := os.FileMode(0o640)
+	if st, err := os.Stat(w.Path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	if f, err := os.CreateTemp(filepath.Dir(w.Path), "."+filepath.Base(w.Path)+".*"); err == nil {
+		tmp := f.Name()
+		_, werr := f.Write(data)
+		if werr == nil {
+			werr = f.Sync()
+		}
+		cerr := f.Close()
+		if werr == nil && cerr == nil {
+			if err := os.Chmod(tmp, mode); err == nil {
+				if err := rename(tmp, w.Path); err == nil {
+					return nil
+				}
+			}
+		}
+		os.Remove(tmp)
+	}
+	f, err := os.OpenFile(w.Path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNotWritable, err)
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// Diff lists the lines that changed between two versions, - for one
+// that went and + for one that came, with two lines of context and @@
+// with the line number before each part; 200 lines at most.
+func Diff(before, after []byte) string {
+	a := strings.Split(strings.TrimSuffix(string(before), "\n"), "\n")
+	b := strings.Split(strings.TrimSuffix(string(after), "\n"), "\n")
+	// Shared head and tail first: an edit touches a few lines.
+	head := 0
+	for head < len(a) && head < len(b) && a[head] == b[head] {
+		head++
+	}
+	tail := 0
+	for tail < len(a)-head && tail < len(b)-head && a[len(a)-1-tail] == b[len(b)-1-tail] {
+		tail++
+	}
+	ops := diffLines(a[head:len(a)-tail], b[head:len(b)-tail])
+	var out []string
+	from := max(0, head-2)
+	out = append(out, fmt.Sprintf("@@ line %d", from+1))
+	for _, l := range a[from:head] {
+		out = append(out, " "+l)
+	}
+	out = append(out, ops...)
+	for _, l := range a[len(a)-tail : min(len(a), len(a)-tail+2)] {
+		out = append(out, " "+l)
+	}
+	if len(out) > 200 {
+		out = append(out[:200], fmt.Sprintf("... %d lines more", len(out)-200))
+	}
+	return strings.Join(out, "\n")
+}
+
+// diffLines is a line diff by longest common subsequence, for the few
+// lines between the shared head and tail.
+func diffLines(a, b []string) []string {
+	if len(a)*len(b) > 4_000_000 {
+		var out []string
+		for _, l := range a {
+			out = append(out, "-"+l)
+		}
+		for _, l := range b {
+			out = append(out, "+"+l)
+		}
+		return out
+	}
+	t := make([][]int, len(a)+1)
+	for i := range t {
+		t[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				t[i][j] = t[i+1][j+1] + 1
+			} else {
+				t[i][j] = max(t[i+1][j], t[i][j+1])
+			}
+		}
+	}
+	var out []string
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			out = append(out, " "+a[i])
+			i++
+			j++
+		case i < len(a) && (j == len(b) || t[i+1][j] >= t[i][j+1]):
+			out = append(out, "-"+a[i]) // what went before what came, as diff writes it
+			i++
+		default:
+			out = append(out, "+"+b[j])
+			j++
+		}
+	}
+	return out
+}
