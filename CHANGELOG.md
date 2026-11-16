@@ -454,6 +454,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The decisions search (`q=` of `/v1/events`, `/v1/events/history` and
+  `/v1/events/summary`, the dashboard's search field, `tempeh ctl events
+  -q`) takes Lucene's query syntax, as Graylog and Kibana do, with the
+  field names log shipping gives a decision: words, phrases, `AND`, `OR`,
+  `NOT`, `+` and `-`, parentheses, `field:value` (`country:(CN OR RU)`,
+  `ip:203.0.113.0/24`, `path:/wp-*`), ranges (`status:[400 TO 499]`,
+  `score:>=50`) and `_exists_:field`. Before, it was one piece of text
+  searched for as typed; now words are separate, and as in Graylog OR is
+  the default: `GET /admin` finds `GET` or `/admin`, `"GET /admin"` the
+  phrase. A query that does not parse is a 400 saying why, where a long one
+  used to be cut at 200 characters. Searching older decisions in Graylog,
+  the fields Graylog holds as matched here go to it with the query, rebuilt
+  from the parsed query, so a rare match no longer needs paging through
+  every decision. With pseudonyms an address in the query finds the client
+  by its pseudonym, as `ip=` does; a shared link's summary masks the
+  addresses in its query, and a query that only leaves decisions out no
+  longer picks a link's decisions.
 - quic-go 0.65.0 (from 0.64.1), a week after its release, for HTTP/3 at
   the edge. govulncheck finds nothing tempeh reaches.
 - The documentation image serves the site with nginx 1.31.8 (from

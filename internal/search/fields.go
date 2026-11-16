@@ -1,0 +1,217 @@
+package search
+
+import (
+	"fmt"
+	"math"
+	"net/netip"
+	"strconv"
+	"strings"
+
+	"github.com/0x3e4/tempeh/internal/edge"
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/privacy"
+	"github.com/0x3e4/tempeh/internal/stats"
+)
+
+var negInf, posInf = math.Inf(-1), math.Inf(1)
+
+type fieldKind uint8
+
+const (
+	textField fieldKind = iota
+	numberField
+	addrField
+	boolField
+)
+
+// Field is a field a query can name.
+type Field struct {
+	// Name is the field as log shipping names it, and Graylog with it.
+	Name string
+	// Aliases are shorter names: ip for client_ip.
+	Aliases []string
+	kind    fieldKind
+	// graylog: Graylog holds the field as matched here, so a search of
+	// older decisions can ask it for the value (canon makes it so).
+	graylog bool
+	canon   func(string) string
+	text    func(*events.Event) []string
+	num     func(*events.Event) (float64, bool) // false: not set
+}
+
+func one(f func(*events.Event) string) func(*events.Event) []string {
+	return func(e *events.Event) []string { return []string{f(e)} }
+}
+
+// fields are what a query can name, as log shipping (logship.eventRecord)
+// names them.
+var fields = []*Field{
+	{Name: "request_id", Aliases: []string{"id"}, text: one(func(e *events.Event) string { return e.Request.ID })},
+	{Name: "client_ip", Aliases: []string{"ip"}, kind: addrField, graylog: true,
+		text: one(func(e *events.Event) string { return e.Request.ClientIP })},
+	{Name: "method", text: one(func(e *events.Event) string { return e.Request.Method })},
+	{Name: "scheme", text: one(func(e *events.Event) string { return e.Request.Scheme })},
+	{Name: "http_host", Aliases: []string{"host"}, text: one(func(e *events.Event) string { return stats.Host(e.Request.Host) })},
+	// The path as sent, and as the stats list it (decoded, dot segments
+	// resolved): a path from the top lists finds its decisions.
+	{Name: "path", text: func(e *events.Event) []string {
+		return []string{e.Request.Path, stats.PathKey(e.Request.Path)}
+	}},
+	{Name: "query", text: one(func(e *events.Event) string { return e.Request.Query })},
+	{Name: "proto", text: one(func(e *events.Event) string { return e.Request.Proto })},
+	{Name: "status", kind: numberField, graylog: true, num: func(e *events.Event) (float64, bool) {
+		return float64(e.Request.Status), e.Request.Status != 0
+	}},
+	{Name: "action", graylog: true, canon: strings.ToLower,
+		text: one(func(e *events.Event) string { return string(e.Decision.Action) })},
+	{Name: "score", kind: numberField, graylog: true, num: func(e *events.Event) (float64, bool) {
+		return float64(e.Decision.Score), true
+	}},
+	{Name: "reason", text: one(func(e *events.Event) string { return e.Decision.Reason })},
+	// What shadow rules would have done, where that differs: log shipping
+	// sends it then only.
+	{Name: "shadow_action", graylog: true, canon: strings.ToLower, text: one(func(e *events.Event) string {
+		if e.Decision.ShadowAction == e.Decision.Action {
+			return ""
+		}
+		return string(e.Decision.ShadowAction)
+	})},
+	{Name: "rules", Aliases: []string{"rule"}, text: func(e *events.Event) []string {
+		var out []string
+		for _, ms := range [][]engine.Match{e.Decision.Matches, e.ResponseMatches} {
+			for _, m := range ms {
+				out = append(out, m.Rule)
+			}
+		}
+		return out
+	}},
+	{Name: "ban", text: one(func(e *events.Event) string { return e.Ban })},
+	{Name: "category", text: one(func(e *events.Event) string { return e.Request.Client.Category })},
+	{Name: "ua_family", text: one(func(e *events.Event) string { return e.Request.Client.UAFamily })},
+	{Name: "bot", text: one(func(e *events.Event) string { return e.Request.Client.Bot })},
+	// Whether a bot's claim held: set for bots only, as log shipping sends
+	// it.
+	{Name: "bot_verified", kind: boolField, graylog: true, text: one(func(e *events.Event) string {
+		if e.Request.Client.Bot == "" {
+			return ""
+		}
+		return strconv.FormatBool(e.Request.Client.BotVerified)
+	})},
+	{Name: "country", graylog: true, canon: strings.ToUpper,
+		text: one(func(e *events.Event) string { return e.Request.Client.Country })},
+	{Name: "asn", kind: numberField, graylog: true, num: func(e *events.Event) (float64, bool) {
+		return float64(e.Request.Client.ASN), e.Request.Client.ASN != 0
+	}},
+	{Name: "backend", text: one(func(e *events.Event) string { return e.Request.Backend })},
+	{Name: "user_agent", Aliases: []string{"ua"}, text: one(func(e *events.Event) string { return e.Request.Headers["user-agent"] })},
+	{Name: "ja4", text: one(func(e *events.Event) string { return e.Request.TLS.JA4 })},
+	{Name: "sni", text: one(func(e *events.Event) string { return e.Request.TLS.SNI })},
+	{Name: "api", text: one(func(e *events.Event) string { return e.Request.API.Name })},
+	{Name: "api_operation", Aliases: []string{"op"}, text: one(func(e *events.Event) string { return e.Request.API.Operation })},
+	// An endpoint, or a call as the MCP calls list names it.
+	{Name: "mcp_endpoint", Aliases: []string{"mcp"}, text: func(e *events.Event) []string {
+		return []string{e.Request.MCP.Endpoint, edge.MCPCall(&e.Request.MCP)}
+	}},
+	{Name: "node", Aliases: []string{"worker"}, text: one(func(e *events.Event) string { return e.Node })},
+	{Name: "duration_ms", kind: numberField, num: func(e *events.Event) (float64, bool) { return e.DurationMS, true }},
+}
+
+var byName = func() map[string]*Field {
+	m := map[string]*Field{}
+	for _, f := range fields {
+		for _, n := range append([]string{f.Name}, f.Aliases...) {
+			if m[n] != nil {
+				panic("search: two fields named " + n)
+			}
+			m[n] = f
+		}
+	}
+	return m
+}()
+
+// lookup finds a field by its name or an alias, ignoring case.
+func lookup(name string) *Field { return byName[strings.ToLower(name)] }
+
+// Names lists the fields' names.
+func Names() []string {
+	out := make([]string, len(fields))
+	for i, f := range fields {
+		out[i] = f.Name
+	}
+	return out
+}
+
+func numberNames() []string {
+	var out []string
+	for _, f := range fields {
+		if f.kind == numberField {
+			out = append(out, f.Name)
+		}
+	}
+	return out
+}
+
+// check reads a word's value as the field takes it.
+func (f *Field) check(t *term) error {
+	switch f.kind {
+	case numberField:
+		if t.glob {
+			return fmt.Errorf("%s: a number, or a range such as [400 TO 499]", f.Name)
+		}
+		// status:4xx, a class, as the API's status= takes it.
+		if f.Name == "status" && len(t.low) == 3 && t.low[1:] == "xx" && t.low[0] >= '1' && t.low[0] <= '5' {
+			lo := float64(t.low[0]-'0') * 100
+			t.kind, t.lo, t.hi, t.incLo, t.incHi = rng, lo, lo+99, true, true
+			return nil
+		}
+		v, err := f.number(t.text)
+		if err != nil {
+			return err
+		}
+		t.kind, t.lo, t.hi, t.incLo, t.incHi = rng, v, v, true, true
+	case boolField:
+		if t.low != "true" && t.low != "false" {
+			return fmt.Errorf("%s: true or false", f.Name)
+		}
+	case addrField:
+		switch {
+		case t.glob, privacy.IsPseudonym(t.low):
+		default:
+			p, err := netip.ParsePrefix(t.text)
+			if err != nil {
+				a, aerr := netip.ParseAddr(t.text)
+				if aerr != nil {
+					return fmt.Errorf("%s: an address, a network such as 203.0.113.0/24, or a pattern such as 203.0.113.*", f.Name)
+				}
+				p = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
+			}
+			t.addr = netip.PrefixFrom(p.Addr().Unmap(), min(p.Bits(), p.Addr().Unmap().BitLen())).Masked()
+		}
+	default:
+		if f.Name == "http_host" && !t.glob {
+			t.low = stats.Host(t.low)
+		}
+	}
+	return nil
+}
+
+// Network reports the network a client_ip value names, when it names more
+// than one address: privacy.addresses: pseudonymize keeps no address to
+// match it with.
+func (t Term) Network() bool {
+	if t.Field != "client_ip" {
+		return false
+	}
+	if t.Pattern {
+		return true
+	}
+	p, err := netip.ParsePrefix(t.Value)
+	return err == nil && p.Bits() < p.Addr().Unmap().BitLen()
+}
+
+// Address reports whether the value is one address.
+func (t Term) Address() bool {
+	_, err := netip.ParseAddr(t.Value)
+	return err == nil && !t.Pattern
+}

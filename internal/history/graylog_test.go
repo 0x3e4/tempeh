@@ -178,7 +178,7 @@ func TestGraylogFiltersAndStartsBelowTheRing(t *testing.T) {
 	g := newTestSource(t, f, now)
 	keep := func(e *events.Event) bool { return e.Request.Path != "/p4" }
 	p, err := g.Search(context.Background(), Query{Before: now.Add(-time.Second), Skip: []string{"r0002"}, Limit: 5,
-		Exact: map[string]string{"action": "block"}, Keep: keep})
+		Match: `action:"block"`, Keep: keep})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,24 +189,12 @@ func TestGraylogFiltersAndStartsBelowTheRing(t *testing.T) {
 	if strings.Join(ids, ",") != "r0006,r0008,r0010,r0012,r0014" || p.Cursor == "" {
 		t.Fatalf("page %v, cursor %q", ids, p.Cursor)
 	}
-	if q, _ := f.lastBody["query"].(string); q != `app:tempeh AND stream:events AND action:"block"` {
+	if q, _ := f.lastBody["query"].(string); q != `app:tempeh AND stream:events AND (action:"block")` {
 		t.Errorf("query %q", q)
 	}
-	p, _ = g.Search(context.Background(), Query{Cursor: p.Cursor, Limit: 5, Exact: map[string]string{"action": "block"}, Keep: keep})
+	p, _ = g.Search(context.Background(), Query{Cursor: p.Cursor, Limit: 5, Match: `action:"block"`, Keep: keep})
 	if len(p.Events) != 5 || p.Events[0].Request.ID != "r0016" {
 		t.Fatalf("next page: %+v", p.Events)
-	}
-}
-
-// A value from the dashboard is one phrase of the query: it cannot add
-// clauses or reach other apps' messages.
-func TestGraylogQuotesValues(t *testing.T) {
-	now := time.Now()
-	f := &fakeGraylog{}
-	g := newTestSource(t, f, now)
-	g.Search(context.Background(), Query{Before: now, Limit: 5, Exact: map[string]string{"client_ip": `x" OR app:* OR "`}})
-	if q, _ := f.lastBody["query"].(string); q != `app:tempeh AND stream:events AND client_ip:"x\" OR app:* OR \""` {
-		t.Errorf("query %q", q)
 	}
 }
 

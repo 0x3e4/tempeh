@@ -17,6 +17,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/explain"
+	"github.com/0x3e4/tempeh/internal/search"
 	"github.com/0x3e4/tempeh/internal/share"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -190,7 +191,16 @@ func (a *API) createShares(w http.ResponseWriter, r *http.Request) {
 			q.Set(k, v)
 		}
 	}
-	if !slices.ContainsFunc(shareFilters, q.Has) {
+	// A query that only leaves decisions out (NOT bot:Googlebot) picks
+	// none; one that does not parse fails below.
+	picks := func(k string) bool {
+		if k != "q" || !q.Has(k) {
+			return q.Has(k)
+		}
+		p, err := search.Parse(q.Get(k))
+		return err != nil || p.Picks()
+	}
+	if !slices.ContainsFunc(shareFilters, picks) {
 		writeErr(w, http.StatusBadRequest, "filter: pick the decisions by "+strings.Join(shareFilters, ", "))
 		return
 	}
@@ -245,19 +255,31 @@ func (a *API) createShares(w http.ResponseWriter, r *http.Request) {
 // name the client. The scope is kept with the link, listed to readers,
 // shown to whoever holds the link and written to the audit log.
 func (a *API) scopeValues(q url.Values) url.Values {
-	if a.Edge.Privacy == nil {
-		return q
-	}
-	c := url.Values{}
-	for k, v := range q {
-		c[k] = slices.Clone(v)
-	}
-	for _, k := range []string{"ip", "q"} {
-		if v := c.Get(k); v != "" {
-			c.Set(k, a.shown(v))
-		}
+	c, err := a.asHeld(q)
+	if err != nil {
+		return q // the filter took these values already: it does not happen
 	}
 	return c
+}
+
+// maskPattern cuts a pattern of addresses to what a masked address shows:
+// three groups of an IPv4 address (203.0.113.7* is 203.0.113.*), three of
+// an IPv6 one (a /48).
+func maskPattern(p string) string {
+	lit := p[:strings.IndexAny(p+"*", "*?")]
+	sep := "."
+	if strings.Contains(lit, ":") {
+		sep = ":"
+	}
+	groups := strings.Split(lit, sep)
+	groups = groups[:len(groups)-1] // the last is cut by the pattern, or empty
+	if len(groups) > 3 {
+		groups = groups[:3]
+	}
+	if len(groups) == 0 {
+		return "*"
+	}
+	return strings.Join(groups, sep) + sep + "*"
 }
 
 // shareScope says how a link's decisions were picked, as the report shows
@@ -294,7 +316,23 @@ func shareScope(q url.Values, detail string) string {
 	add("host", "to", same)
 	add("path", "for", same)
 	add("rule", "matched by", same)
-	add("q", "matching", func(v string) string { return "\"" + addr(v) + "\"" })
+	// The query with its addresses masked as ip= is, and its patterns of
+	// addresses cut to what a masked address shows.
+	add("q", "matching", func(v string) string {
+		p, err := search.Parse(v)
+		if err != nil || detail == share.Technical {
+			return "\"" + v + "\""
+		}
+		return "\"" + p.Rewrite(func(t search.Term) (string, bool) {
+			switch {
+			case t.Field == "client_ip" && t.Pattern:
+				return maskPattern(t.Value), true
+			case t.Field == "client_ip" || t.Field == "" && t.Address():
+				return addr(t.Value), true
+			}
+			return "", false
+		}) + "\""
+	})
 	add("mcp", "MCP", same)
 	add("bot", "claiming to be", same)
 	add("api", "to the API", same)

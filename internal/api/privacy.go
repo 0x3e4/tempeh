@@ -8,6 +8,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/privacy"
+	"github.com/0x3e4/tempeh/internal/search"
 )
 
 // With privacy.addresses: pseudonymize the dashboard shows clients by
@@ -47,20 +48,52 @@ func (a *API) clientAddr(w http.ResponseWriter, r *http.Request) (netip.Addr, bo
 // pseudonym.
 func (a *API) shown(s string) string { return a.Edge.Privacy.Of(s) }
 
-// eventFilter is eventFilter with ip= read as the events hold it: with
-// pseudonyms, an address becomes its pseudonym, and a network cannot be
-// matched (the events name no address).
+// eventFilter is eventFilter with the filters read as the events hold
+// them (asHeld).
 func (a *API) eventFilter(q url.Values) (func(*events.Event) bool, error) {
-	if ip := q.Get("ip"); ip != "" && a.Edge.Privacy != nil && !privacy.IsPseudonym(ip) {
-		if _, err := netip.ParsePrefix(ip); err == nil {
-			return nil, errors.New("ip: with privacy.addresses: pseudonymize the events name no address, so no network: give one address or its pseudonym")
-		}
-		c := url.Values{}
-		for k, v := range q {
-			c[k] = v
-		}
-		c.Set("ip", a.Edge.Privacy.Of(ip))
-		q = c
+	q, err := a.asHeld(q)
+	if err != nil {
+		return nil, err
 	}
 	return eventFilter(q)
+}
+
+var errNoNetworks = errors.New("with privacy.addresses: pseudonymize the events name no address, so no network: give one address or its pseudonym")
+
+// asHeld returns the filters as the events hold what they name: with
+// pseudonyms, an address in ip= or in the query (ip:203.0.113.7, or the
+// address as a word) becomes its pseudonym, and a network or a pattern of
+// addresses cannot be matched (the events name no address).
+func (a *API) asHeld(q url.Values) (url.Values, error) {
+	if a.Edge.Privacy == nil {
+		return q, nil
+	}
+	c := url.Values{}
+	for k, v := range q {
+		c[k] = v
+	}
+	if ip := q.Get("ip"); ip != "" && !privacy.IsPseudonym(ip) {
+		if _, err := netip.ParsePrefix(ip); err == nil {
+			return nil, errors.New("ip: " + errNoNetworks.Error())
+		}
+		c.Set("ip", a.Edge.Privacy.Of(ip))
+	}
+	if s := q.Get("q"); s != "" {
+		query, err := search.Parse(s)
+		if err != nil {
+			return nil, errors.New("q: " + err.Error())
+		}
+		for _, t := range query.Terms() {
+			if t.Network() {
+				return nil, errors.New("q: " + t.Field + ":" + t.Value + ": " + errNoNetworks.Error())
+			}
+		}
+		c.Set("q", query.Rewrite(func(t search.Term) (string, bool) {
+			if (t.Field == "client_ip" || t.Field == "") && t.Address() {
+				return a.Edge.Privacy.Of(t.Value), true
+			}
+			return "", false
+		}))
+	}
+	return c, nil
 }

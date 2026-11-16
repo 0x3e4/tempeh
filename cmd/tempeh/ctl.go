@@ -1009,7 +1009,7 @@ func (c *ctl) events(args []string) error {
 	action := fs.String("action", "", "allow, challenge, tarpit, block or shadow (shadow differs from enforced)")
 	ip := fs.String("ip", "", "client address, or a network: 203.0.113.0/24, 2001:db8:1::/64")
 	rule := fs.String("rule", "", "rule id")
-	search := fs.String("q", "", "text: a JA4, request id, path, user agent, rule, ...")
+	search := fs.String("q", "", "a query, as Graylog takes it: sqlmap, action:block AND NOT country:AT, status:[400 TO 499]")
 	category := fs.String("category", "", "client category: browser, tool, ai_crawler, ... (unknown for none)")
 	status := fs.String("status", "", "response status: 404, or a class: 4xx")
 	mcp := fs.String("mcp", "", "MCP endpoint, or a call as the MCP calls list names it (\"docs: tools/list\")")

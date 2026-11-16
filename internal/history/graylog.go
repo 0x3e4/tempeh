@@ -43,10 +43,11 @@ type Query struct {
 	Skip   []string
 	Cursor string
 	Limit  int
-	// Exact are fields Graylog can match itself (as log shipping names
-	// them: action, client_ip, status); Keep is the whole filter, applied
-	// to every decision read back.
-	Exact map[string]string
+	// Match narrows the search in Graylog's query syntax (package search
+	// renders it from a query): it finds every decision Keep takes, and
+	// maybe more. Keep is the whole filter, applied to every decision read
+	// back.
+	Match string
 	Keep  func(*events.Event) bool
 }
 
@@ -219,7 +220,7 @@ func (g *Graylog) Search(ctx context.Context, q Query) (Page, error) {
 		if !c.Before.After(floor) {
 			return Page{Events: out}, nil // as far back as max_age
 		}
-		rows, err := g.fetch(ctx, q.Exact, floor, c)
+		rows, err := g.fetch(ctx, q.Match, floor, c)
 		if err != nil {
 			return Page{Events: out}, err
 		}
@@ -279,12 +280,10 @@ type row map[string]any
 
 // fetch asks Graylog for one batch: tempeh's decisions up to the cursor's
 // time (inclusive, the cursor skips those it has), newest first.
-func (g *Graylog) fetch(ctx context.Context, exact map[string]string, floor time.Time, c cursor) ([]row, error) {
+func (g *Graylog) fetch(ctx context.Context, match string, floor time.Time, c cursor) ([]row, error) {
 	query := `app:tempeh AND stream:events`
-	for _, k := range []string{"action", "client_ip", "status"} {
-		if v, ok := exact[k]; ok && v != "" {
-			query += " AND " + k + ":" + quote(v)
-		}
+	if match != "" {
+		query += " AND (" + match + ")"
 	}
 	body, _ := json.Marshal(searchBody{Query: query, Streams: g.streams, Fields: fields, From: c.Offset, Size: batch,
 		Timerange: map[string]any{"type": "absolute", "from": stamp(floor), "to": stamp(c.Before.Add(time.Millisecond))},

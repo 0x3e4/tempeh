@@ -4101,9 +4101,9 @@ front answers the chat app with its own page instead. What it shows:
 Clicking a client, a rule, a country, a network or a path filters the decisions,
 on the top lists as well as in a decision's trace. So do an AI bot (with
 whether its claim held), an MCP call, a client category and a response class:
-a click on *4xx* under *Responses* shows the decisions answered with one. The search field finds
-decisions by request id, client, network, JA4, host, path, user agent, reason or rule, across
-everything in memory and not just the page shown.
+a click on *4xx* under *Responses* shows the decisions answered with one. The search field takes
+a query as Graylog and Kibana do ([below](#searching-decisions)), across everything in memory and
+not just the page shown.
 
 Any filter opens *This filter* below the list: what those decisions add up to,
 whichever tab the list is on. It shows a client's or a network's busiest and
@@ -4121,6 +4121,63 @@ page further back stays where it is while new decisions arrive.
 
 Flags and the countries list need [`geoip`](#countries-geoip): Cloudflare's
 header, or a country database that `tempeh geoip sync` downloads.
+
+#### Searching decisions
+
+The dashboard's search field, `q=` of [`GET /v1/events`](#admin-api-reference) and
+`tempeh ctl events -q` take Lucene's query syntax, as Graylog and Kibana
+read it, with the field names [log shipping](#log-shipping-syslog-gelf-loki) gives a
+decision. A query that finds something here finds the same in Graylog.
+
+| Query | Finds |
+| --- | --- |
+| `sqlmap wp-login` | either word: as in Graylog, OR is the default |
+| `sqlmap AND country:CN` | both |
+| `action:block AND NOT bot:Googlebot` | `NOT`, or `-` and `!` right before a clause, leaves out |
+| `+action:block wp-login` | `+` requires a clause; the others are then optional |
+| `"python-requests/2.32"` | a phrase |
+| `country:(CN OR RU)` | a field over a group |
+| `status:[400 TO 499]`, `status:4xx`, `score:>=50` | a range of numbers; `{ }` leave the ends out, `*` leaves one open |
+| `path:/wp-*`, `ua:*curl*` | `*` matches any run of characters within a value, `?` one |
+| `_exists_:bot` | the field is set |
+
+A word without a field is searched for as a part of the request id,
+client, network, JA4, host, path and query, user agent, bot and its
+operator, swarm, route, MCP endpoint and calls, reason, and the ids and
+titles of matched rules: `sqlmap` finds `sqlmap/1.8.2`. A field's value is
+the whole value, as Graylog matches fields: `path:/wp-login.php` is that
+path, `path:/wp-*` every path that starts so. Neither cares about case.
+
+The fields, with shorter names in brackets: `request_id` (`id`),
+`client_ip` (`ip`: an address, a network such as `203.0.113.0/24`, or a
+pattern), `method`, `scheme`, `http_host` (`host`), `path` (as sent, or as
+the top lists show it), `query`, `proto`, `status`, `action`, `score`,
+`reason`, `shadow_action` (where shadow rules would have done otherwise),
+`rules` (`rule`), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
+(`true` or `false`), `country`, `asn` (`24940` or `AS24940`), `backend`,
+`user_agent` (`ua`), `ja4`, `sni`, `api`, `api_operation` (`op`),
+`mcp_endpoint` (`mcp`), `node` (`worker`) and `duration_ms`. Ranges take
+`status`, `score`, `asn` and `duration_ms`.
+
+Where it parts from Lucene: a slash is a character like any other (there
+are no regular expressions), `~` and `^` are too (no fuzzy matches, no
+boosts), and a word that is an address or a URL (`2001:db8::1`,
+`https://example.com/`) is a word, not a field. A name that is no field
+(`contry:CN`) is an error that lists the fields. Mixing `AND` and `OR`
+without parentheses follows Lucene's rules, as in Graylog: `a AND b OR c`
+requires `a` and leaves `b` and `c` optional, so write `(a AND b) OR c`.
+A query is at most 1000 characters, 32 terms and 8 levels of parentheses.
+
+With [pseudonyms](#privacy), an address in the query, as `ip:` or as a
+word, finds the client by its pseudonym, and a network or a pattern of
+addresses is refused, as with `ip=`. Searching [older decisions in
+Graylog](#older-decisions-from-graylog), tempeh passes Graylog the part of
+the query it can match itself (`action`, `client_ip`, `status`, `score`,
+`country`, `asn`, `shadow_action`, `bot_verified`, as plain values and
+ranges), rebuilt from the parsed query rather than passed on as typed, and
+runs the whole query on what comes back. A [shared link](#sharing-a-decision)
+picked by a query needs one that names decisions: `NOT bot:Googlebot` alone
+picks none. Its summary masks the addresses in the query as it masks `ip=`.
 
 #### What tempeh saved
 
@@ -4621,7 +4678,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
-| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&api=&op=&backend=&q=&limit=&before=` | viewer | recent decisions, newest first. `ip=` is an address or a network (`203.0.113.0/24`, `2001:db8:1::/64`). `backend=` is the route that took the request, as `req.backend` names it (`-` for the main upstream and unnamed routes; see [Routes and backends](#routes-and-backends)). `api=` is an API as `openapi.apis` names it, `op=` one of its operations as the trace names it (`GET /items/{id}`), or `unknown` for requests its document lacks. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&api=&op=&backend=&q=&limit=&before=` | viewer | recent decisions, newest first. `ip=` is an address or a network (`203.0.113.0/24`, `2001:db8:1::/64`). `backend=` is the route that took the request, as `req.backend` names it (`-` for the main upstream and unnamed routes; see [Routes and backends](#routes-and-backends)). `api=` is an API as `openapi.apis` names it, `op=` one of its operations as the trace names it (`GET /items/{id}`), or `unknown` for requests its document lacks. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` is a query in Lucene's syntax, as Graylog takes it ([Searching decisions](#searching-decisions)); one that does not parse is a 400 saying why. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
 | `GET /v1/events/history?cursor=&limit=` and the filters of `/v1/events` | viewer | decisions older than those in memory, read back from Graylog ([events.history](#older-decisions-from-graylog)): `{source, events, cursor}`, newest first; `cursor=` goes on to older ones. 404 without `events.history`, 502 when Graylog fails, 429 while two searches run |
 | `GET /v1/events/summary` | viewer | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | viewer | one decision with its trace |

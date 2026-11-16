@@ -2,14 +2,14 @@ package api
 
 import (
 	"net/http"
-	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/history"
-	"github.com/0x3e4/tempeh/internal/privacy"
+	"github.com/0x3e4/tempeh/internal/search"
 )
 
 // maxSearches bounds the history searches running at once: each asks the
@@ -41,7 +41,12 @@ func (a *API) eventHistory(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	filter, err := a.eventFilter(q)
+	held, err := a.asHeld(q)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	filter, err := eventFilter(held)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -53,7 +58,7 @@ func (a *API) eventHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.searching.Add(-1)
-	query := history.Query{Cursor: q.Get("cursor"), Limit: limit, Keep: filter, Exact: a.exactFields(q)}
+	query := history.Query{Cursor: q.Get("cursor"), Limit: limit, Keep: filter, Match: graylogMatch(held)}
 	if query.Cursor == "" {
 		query.Before, query.Skip = a.ringFloor()
 	}
@@ -94,33 +99,25 @@ func (a *API) ringFloor() (time.Time, []string) {
 	return oldest, at
 }
 
-// exactFields are the filters the log system can match itself, as log
-// shipping names the fields; the whole filter runs on what it returns.
-func (a *API) exactFields(q map[string][]string) map[string]string {
-	get := func(k string) string {
-		if v := q[k]; len(v) > 0 {
-			return v[0]
-		}
-		return ""
-	}
-	out := map[string]string{}
-	if act := get("action"); act != "" && act != "shadow" {
-		out["action"] = act
-	}
-	if s := get("status"); len(s) == 3 {
-		if n, err := strconv.Atoi(s); err == nil && n >= 100 && n <= 599 {
-			out["status"] = s
+// graylogMatch is what Graylog can match itself of the filters, as the
+// events hold them (asHeld), in its query syntax: action=, status=, ip=,
+// country= and asn=, and of the query what search.Query.Graylog says.
+// Each part finds every decision its filter takes, so the whole filter can
+// run on what comes back.
+func graylogMatch(q url.Values) string {
+	var params []string
+	for _, f := range [][2]string{{"action", "action"}, {"status", "status"}, {"ip", "client_ip"}, {"country", "country"}, {"asn", "asn"}} {
+		if v := q.Get(f[0]); v != "" && !(f[0] == "action" && v == "shadow") {
+			params = append(params, "+"+f[1]+":"+search.Quote(v))
 		}
 	}
-	// One client, as the events name it: its pseudonym with
-	// privacy.addresses: pseudonymize.
-	switch ip := get("ip"); {
-	case privacy.IsPseudonym(ip):
-		out["client_ip"] = ip
-	case ip != "":
-		if addr, err := netip.ParseAddr(ip); err == nil {
-			out["client_ip"] = a.shown(addr.Unmap().String())
+	var parts []string
+	for _, s := range []string{strings.Join(params, " "), q.Get("q")} {
+		if p, err := search.Parse(s); err == nil {
+			if m := p.Graylog(); m != "" {
+				parts = append(parts, m)
+			}
 		}
 	}
-	return out
+	return strings.Join(parts, " AND ")
 }

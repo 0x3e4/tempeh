@@ -342,3 +342,48 @@ func TestSharePreviewSchemes(t *testing.T) {
 		}
 	}
 }
+
+// A link to the decisions a query picks: a query that only leaves some
+// out picks none, and the scope masks the addresses in it as it does ip=,
+// or names them by pseudonym.
+func TestShareManyLinkQuery(t *testing.T) {
+	e := setup(t)
+	e.a.Edge.Shares, _ = state.NewShares("")
+	for _, p := range []string{"/.env", "/.git/config"} {
+		req, _ := http.NewRequest("GET", e.front.URL+p, nil)
+		req.Host = "shop.example.com"
+		req.Header.Set("User-Agent", "curl/8.9.1")
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	for _, q := range []string{"NOT bot:x", "-a -b", "*", "a OR *", "(a"} {
+		body, _ := json.Marshal(map[string]any{"filter": map[string]string{"q": q}})
+		if code := e.call("POST", "/v1/shares", "admin", body, nil); code != http.StatusBadRequest {
+			t.Errorf("q=%s: %d", q, code)
+		}
+	}
+	for q, scope := range map[string]string{
+		"ip:127.0.0.1 AND curl":   `matching "ip:127.0.0.x AND curl"`,
+		"127.0.0.1 AND path:/.*":  `matching "127.0.0.x AND path:/.*"`,
+		"ip:127.0.0.1* AND curl":  `matching "ip:"127.0.0.*" AND curl"`,
+		"ip:127.0.0.0/30 AND env": `matching "ip:127.0.0.x AND env"`,
+	} {
+		body, _ := json.Marshal(map[string]any{"filter": map[string]string{"q": q}, "views": 0})
+		var link ShareLink
+		if code := e.call("POST", "/v1/shares", "admin", body, &link); code != http.StatusCreated || link.Scope != scope {
+			t.Errorf("q=%s: %d %q, want %q", q, code, link.Scope, scope)
+		}
+	}
+	e.a.Edge.Privacy, _ = privacy.New(nil)
+	req, _ := http.NewRequest("GET", e.front.URL+"/.env", nil)
+	req.Host = "shop.example.com"
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		resp.Body.Close()
+	}
+	var link ShareLink
+	if code := e.call("POST", "/v1/shares", "admin", []byte(`{"filter":{"q":"ip:127.0.0.1"},"detail":"technical","views":0}`), &link); code != http.StatusCreated ||
+		link.Scope != `matching "ip:`+e.a.Edge.Privacy.Of("127.0.0.1")+`"` {
+		t.Errorf("with pseudonyms: %d %+v", code, link)
+	}
+}

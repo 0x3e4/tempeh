@@ -3,6 +3,7 @@ package api
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -38,6 +39,22 @@ func TestPrivacyAPI(t *testing.T) {
 	}
 	if code := e.call("GET", "/v1/events?ip=127.0.0.0/8", "reader", nil, nil); code != http.StatusBadRequest {
 		t.Fatalf("by network: %d", code)
+	}
+	// The query names the client as ip= does: an address, as a field's
+	// value or a word, is its pseudonym; a network or a pattern is none.
+	for _, q := range []string{"ip:127.0.0.1", "client_ip:127.0.0.1 AND hello", "127.0.0.1", `ip:"127.0.0.1"`, "ip:" + name} {
+		evs = nil
+		if code := e.call("GET", "/v1/events?q="+url.QueryEscape(q), "reader", nil, &evs); code != 200 || len(evs) == 0 || evs[0].Request.ClientIP != name {
+			t.Errorf("q=%s: %d %d", q, code, len(evs))
+		}
+	}
+	if code := e.call("GET", "/v1/events?q="+url.QueryEscape("NOT ip:127.0.0.1"), "reader", nil, &evs); code != 200 || len(evs) != 0 {
+		t.Errorf("NOT ip:127.0.0.1: %d %d", code, len(evs))
+	}
+	for _, q := range []string{"ip:127.0.0.0/8", "ip:127.*", "hello OR -ip:127.0.0.?"} {
+		if code := e.call("GET", "/v1/events?q="+url.QueryEscape(q), "reader", nil, nil); code != http.StatusBadRequest {
+			t.Errorf("q=%s: %d", q, code)
+		}
 	}
 
 	var ban state.Ban

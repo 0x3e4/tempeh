@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -65,16 +66,42 @@ func TestEventHistory(t *testing.T) {
 	if page.Source != "graylog" || len(page.Events) != 1 || page.Events[0].Request.ID != "old1" || page.Cursor != "next" {
 		t.Fatalf("page %+v", page)
 	}
-	if !st.got.Before.Equal(oldest.Request.Time) || len(st.got.Skip) == 0 || st.got.Exact["action"] != "block" ||
-		st.got.Exact["client_ip"] != "203.0.113.7" || st.got.Limit != 10 {
+	if !st.got.Before.Equal(oldest.Request.Time) || len(st.got.Skip) == 0 ||
+		st.got.Match != `(action:"block" AND client_ip:"203.0.113.7")` || st.got.Limit != 10 {
 		t.Errorf("asked %+v", st.got)
 	}
 	e.call("GET", "/v1/events/history?cursor=abc&ip=203.0.113.0/24", "reader", nil, &page)
-	if st.got.Cursor != "abc" || !st.got.Before.IsZero() || st.got.Exact["client_ip"] != "" {
-		t.Errorf("a cursor goes on, a network is no exact field: %+v", st.got)
+	if st.got.Cursor != "abc" || !st.got.Before.IsZero() || st.got.Match != "" {
+		t.Errorf("a cursor goes on, a network is not matched in Graylog: %+v", st.got)
 	}
-	if code := e.call("GET", "/v1/events/history?status=nope", "reader", nil, nil); code != http.StatusBadRequest {
-		t.Errorf("a bad filter: %d", code)
+	// The query: what Graylog holds as matched here goes to it, with the
+	// parameters; the rest is left to the filter.
+	st.held = append(st.held, events.Event{Request: engine.Request{ID: "old3", Time: old, ClientIP: "203.0.113.7", Host: "shop.example.com",
+		Path: "/wp-login.php", Status: 404}, Decision: engine.Decision{Action: engine.ActionBlock}, History: "graylog", Partial: true})
+	if code := e.call("GET", "/v1/events/history?status=4xx&q="+url.QueryEscape("wp-login AND country:(AT OR DE) OR -ua:x"), "reader", nil, &page); code != http.StatusOK {
+		t.Fatalf("history with a query: %d", code)
+	}
+	if st.got.Match != `status:[400 TO 499]` {
+		t.Errorf("a query with no field Graylog can take asked %q", st.got.Match)
+	}
+	e.call("GET", "/v1/events/history?q="+url.QueryEscape("+wp* +country:(at OR de) -status:200"), "reader", nil, &page)
+	if st.got.Match != `((country:"AT" OR country:"DE") AND NOT status:200)` {
+		t.Errorf("asked %q", st.got.Match)
+	}
+	if code := e.call("GET", "/v1/events/history?q="+url.QueryEscape("wp-login*"), "reader", nil, &page); code != http.StatusOK ||
+		len(page.Events) != 1 || page.Events[0].Request.ID != "old3" {
+		t.Errorf("the whole query runs on what comes back: %d %+v", code, page.Events)
+	}
+	// A value cannot add clauses or reach other apps' messages: it is one
+	// phrase.
+	e.call("GET", "/v1/events/history?q="+url.QueryEscape(`country:"x\" OR app:* OR \""`), "reader", nil, &page)
+	if st.got.Match != `country:"X\" OR APP:* OR \""` {
+		t.Errorf("a value is one phrase: %q", st.got.Match)
+	}
+	for _, bad := range []string{"status=nope", "q=" + url.QueryEscape("contry:AT"), "q=" + url.QueryEscape("(a")} {
+		if code := e.call("GET", "/v1/events/history?"+bad, "reader", nil, nil); code != http.StatusBadRequest {
+			t.Errorf("a bad filter, %s: %d", bad, code)
+		}
 	}
 	var status Status
 	e.call("GET", "/v1/status", "reader", nil, &status)

@@ -29,6 +29,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/privacy"
+	"github.com/0x3e4/tempeh/internal/search"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/swarm"
@@ -596,14 +597,14 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 // ?rule=, ?country=, ?asn= (24940 or AS24940), ?host=, ?path= (as the top-N
 // tables list it), ?category= (unknown for none), ?status= (404, or a class:
 // 4xx), ?mcp= (an endpoint, or a call as the MCP calls list names it),
-// ?bot= with ?verified= (yes, no: not verified, unverifiable) and ?q= (text
-// search).
+// ?bot= with ?verified= (yes, no: not verified, unverifiable) and ?q= (a query
+// in Lucene's syntax, as Graylog reads it: package search).
 func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 	action, ip, rule, country := q.Get("action"), q.Get("ip"), q.Get("rule"), strings.ToUpper(q.Get("country"))
 	host, path := stats.Host(q.Get("host")), q.Get("path")
-	search := strings.ToLower(q.Get("q"))
-	if len(search) > 200 {
-		search = search[:200]
+	query, err := search.Parse(q.Get("q"))
+	if err != nil {
+		return nil, errors.New("q: " + err.Error())
 	}
 	category, mcpCall, bot, verified := q.Get("category"), q.Get("mcp"), q.Get("bot"), q.Get("verified")
 	if category == "unknown" {
@@ -732,35 +733,11 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 				return false
 			}
 		}
-		if search != "" && !contains(e, search) {
+		if !query.Match(e) {
 			return false
 		}
 		return true
 	}, nil
-}
-
-// contains reports whether the lowercase text occurs in what a person
-// would search a decision for: its request id, client and its network, JA4,
-// host, path and query, user agent, bot or agent and its operator, swarm
-// id, route, MCP endpoint, tools and methods, reason, and the ids and
-// titles of matched rules.
-func contains(e *events.Event, text string) bool {
-	r := &e.Request
-	for _, s := range []string{r.ID, r.ClientIP, edge.NetworkName(&r.Client), r.TLS.JA4, r.Host, r.Path, r.Query, r.Headers["user-agent"], e.Decision.Reason, r.Client.Country,
-		r.Client.Bot, r.Client.Operator, r.Client.SignatureAgent, r.Swarm.ID, r.Route, r.MCP.Endpoint, strings.Join(r.MCP.Tools, " "),
-		strings.Join(r.MCP.Methods, " ")} {
-		if strings.Contains(strings.ToLower(s), text) {
-			return true
-		}
-	}
-	for _, ms := range [][]engine.Match{e.Decision.Matches, e.ResponseMatches} {
-		for _, m := range ms {
-			if strings.Contains(strings.ToLower(m.Rule), text) || strings.Contains(strings.ToLower(m.Title), text) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func matched(e *events.Event, rule string) bool {
