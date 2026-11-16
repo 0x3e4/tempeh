@@ -857,7 +857,16 @@ func Observation(ev *events.Event) stats.Observation {
 		AIClient: AIClient(&r.Client), MCPCall: MCPCall(&r.MCP), Network: NetworkName(&r.Client),
 		Bot: BotName(&r.Client), BotBand: classify.ScoreBand(r.Client.BotScore),
 		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
+		Login: loginOf(&r.Login), LoginFailed: r.Login.Failed, LoginAccount: r.Login.Account,
 	}
+}
+
+// loginOf is the login endpoint a request tried, for the stats.
+func loginOf(l *engine.LoginInfo) string {
+	if !l.Attempt {
+		return ""
+	}
+	return l.Endpoint
 }
 
 // checkRobots sets req.Robots for clients that claim to be crawlers or AI

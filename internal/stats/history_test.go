@@ -91,6 +91,53 @@ func TestQueryAll(t *testing.T) {
 	}
 }
 
+// Logins add up per endpoint over any window and over the days, failed
+// ones and the accounts they tried with too; every endpoint is listed, not
+// only the top n.
+func TestLogins(t *testing.T) {
+	now := noon(0)
+	a := worker(t, t.TempDir(), nil, &now)
+	try := func(endpoint, account string, failed bool) {
+		a.Add(Observation{Time: now, Action: "allow", Host: "id.example.com", Path: "/login", Status: 200,
+			Login: endpoint, LoginFailed: failed, LoginAccount: account})
+	}
+	for i := range 6 {
+		try("id.example.com/login", "acct-victim", i < 5)
+	}
+	now = noon(1)
+	try("id.example.com/login", "acct-victim", true)
+	for i := range 4 {
+		try(fmt.Sprintf("id.example.com/sso%d", i), "acct-other", false)
+	}
+	a.Add(Observation{Time: now, Action: "allow", Host: "id.example.com", Path: "/", Status: 200})
+
+	recent := a.Query(time.Hour, time.Minute, 2)
+	if got := recent.Top[Logins]; len(got) != 5 {
+		t.Errorf("the last hour's login endpoints, all of them: %+v", got)
+	}
+	all, _ := a.QueryAll("", 2)
+	count := func(kv []KV, key string) uint64 {
+		for _, e := range kv {
+			if e.Key == key {
+				return e.Count
+			}
+		}
+		return 0
+	}
+	if n := count(all.Top[Logins], "id.example.com/login"); n != 7 {
+		t.Errorf("tries over the days: %d", n)
+	}
+	if n := count(all.Top[LoginFailures], "id.example.com/login"); n != 6 {
+		t.Errorf("failed tries over the days: %d", n)
+	}
+	if got := all.Top[LoginAccounts]; len(got) != 1 || got[0] != (KV{Key: "acct-victim", Count: 6}) {
+		t.Errorf("accounts of failed tries: %+v", got)
+	}
+	if len(all.Top[Logins]) != 5 {
+		t.Errorf("every endpoint over the days: %+v", all.Top[Logins])
+	}
+}
+
 func TestQueryAllWeeks(t *testing.T) {
 	now := noon(0)
 	a := worker(t, "", nil, &now)

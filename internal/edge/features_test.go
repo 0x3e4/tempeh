@@ -577,6 +577,10 @@ func TestLoginFailedByAnswer(t *testing.T) {
 		if !ev.Request.Login.Attempt || ev.Request.Login.Failed != tc.failed {
 			t.Errorf("%s %s: %d, login %+v", tc.path, tc.password, resp.StatusCode, ev.Request.Login)
 		}
+		// The stats count it too, for windows longer than login.window.
+		if o := Observation(&ev); o.Login != ev.Request.Login.Endpoint || o.LoginFailed != tc.failed || o.LoginAccount == "" {
+			t.Errorf("%s %s: stats observation %q failed %v account %q", tc.path, tc.password, o.Login, o.LoginFailed, o.LoginAccount)
+		}
 		if tc.path == "/idp/keycloak" && tc.password == "wrong" {
 			if !strings.HasSuffix(body, "</form>") || len(body) < 70<<10 {
 				t.Errorf("the page did not reach the client whole: %d bytes", len(body))

@@ -323,6 +323,11 @@ func (a *Aggregator) tallyDay(o *Observation, path string, hosted bool) {
 	add(MisdirectedHosts, o.RefusedHost)
 	add(Bots, o.Bot)
 	add(BotScores, o.BotBand)
+	add(Logins, o.Login)
+	if o.Login != "" && o.LoginFailed {
+		add(LoginFailures, o.Login)
+		add(LoginAccounts, o.LoginAccount)
+	}
 	if o.Action == "block" {
 		add(BlockedClients, o.Client)
 		add(BlockedPaths, path)
@@ -424,7 +429,11 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 	}
 	rep.Categories, rep.Statuses = Sorted(cats, 0), Sorted(statuses, 0)
 	for _, dim := range dims {
-		rep.Top[dim] = Sorted(top[dim], n)
+		if whole[dim] {
+			rep.Top[dim] = Sorted(top[dim], 0)
+		} else {
+			rep.Top[dim] = Sorted(top[dim], n)
+		}
 	}
 	return rep, ok || host == ""
 }

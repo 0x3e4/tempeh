@@ -38,6 +38,12 @@ type Observation struct {
 	BotBand       string   // the bot score's band: "80-100"
 	Rules         []string // ids of matched rules (enforced and shadow)
 	Status        int
+	// Login is the login endpoint the request tried (login.endpoints),
+	// LoginFailed says the upstream refused it, LoginAccount is the
+	// account's pseudonym.
+	Login        string
+	LoginFailed  bool
+	LoginAccount string
 }
 
 // Dimensions of the top-N tables.
@@ -60,9 +66,20 @@ const (
 	// the bot score (classify.ScoreBand).
 	Bots      = "bots"
 	BotScores = "bot_scores"
+	// Logins are the tries per login endpoint, LoginFailures the failed
+	// ones, LoginAccounts the accounts of failed tries (pseudonyms): over
+	// any window, where the login tracker sees only login.window.
+	Logins        = "logins"
+	LoginFailures = "login_failures"
+	LoginAccounts = "login_accounts"
 )
 
-var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts, Bots, BotScores}
+var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts, Bots, BotScores,
+	Logins, LoginFailures, LoginAccounts}
+
+// whole are the dimensions shown whole, never cut to the top n: their keys
+// are the configured login endpoints, few.
+var whole = map[string]bool{Logins: true, LoginFailures: true}
 
 // Host normalizes a Host header for stats and filters; see
 // engine.NormalizeHost.
@@ -269,6 +286,7 @@ func (a *Aggregator) Add(o Observation) {
 	o.MCPCall, o.AIClient, o.Network = cutPath(o.MCPCall), cutPath(o.AIClient), cutPath(o.Network)
 	o.Bot, o.BotBand = cutPath(o.Bot), cutPath(o.BotBand)
 	o.RefusedHost = cutPath(o.RefusedHost)
+	o.Login, o.LoginAccount = cutPath(o.Login), cutPath(o.LoginAccount)
 	blocked := o.Action == "block"
 	s := a.slot(o.Host, minute)
 	if s != nil {
@@ -321,6 +339,11 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[MisdirectedHosts].add(o.RefusedHost)
 	b.top[Bots].add(o.Bot)
 	b.top[BotScores].add(o.BotBand)
+	b.top[Logins].add(o.Login)
+	if o.Login != "" && o.LoginFailed {
+		b.top[LoginFailures].add(o.Login)
+		b.top[LoginAccounts].add(o.LoginAccount)
+	}
 	if blocked {
 		b.top[BlockedClients].add(o.Client)
 		b.top[BlockedPaths].add(path)
@@ -449,7 +472,11 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 	rep.Categories = Sorted(cats, 0)
 	rep.Statuses = Sorted(statuses, 0)
 	for _, d := range dims {
-		rep.Top[d] = Sorted(top[d], n)
+		if whole[d] {
+			rep.Top[d] = Sorted(top[d], 0)
+		} else {
+			rep.Top[d] = Sorted(top[d], n)
+		}
 	}
 	return rep
 }

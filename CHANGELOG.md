@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   learned ones included. The dashboard's APIs page says so where an API has
   such endpoints. Changing `unchecked` (or `refresh`, `max_body`) keeps what
   tempeh learned of the API.
+- Logins over more than `login.window`: the stats count each login
+  endpoint's tries and failed tries, and the accounts of failed tries
+  (pseudonyms), per minute and per day, as `logins`, `login_failures` and
+  `login_accounts` in `/v1/stats`. The dashboard's *Logins* panel follows
+  the window it shows (an hour, a day, all days) and names the accounts
+  with the most failed tries; its accounts column stays the tracker's own
+  window, which the rules judge by.
 
 - Upstream addresses drained or put in maintenance, from Settings →
   Status (operators), `tempeh ctl servers` or `POST /v1/servers`. A

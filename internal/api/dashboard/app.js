@@ -2368,17 +2368,31 @@
     for (const b of document.querySelectorAll("[data-guard]")) b.setAttribute("aria-pressed", String(b.dataset.guard === mode));
   }
 
-  function renderLogins(list) {
+  // The login endpoints over the window shown, from the stats; the accounts
+  // column is the login tracker's own window (login.window), which the
+  // rules judge by.
+  function renderLogins(list, rep) {
     $("logins-block").hidden = !list.length;
     if (!list.length) return;
-    $("logins-meta").textContent = "last " + list[0].window.replace("m0s", "m").replace("h0m", "h");
+    const top = (rep && rep.top) || {};
+    const counts = (dim) => new Map((top[dim] || []).map((kv) => [kv.key, kv.count]));
+    const tries = counts("logins"), failed = counts("login_failures");
+    const live = list[0].window.replace("m0s", "m").replace("h0m", "h");
+    $("logins-meta").textContent = rep ? (state.window === "all" ? "all days" : "last " + state.window) : "last " + live;
+    const accounts = (top.login_accounts || []).slice(0, 3);
     full($("logins"), el("div", { class: "table-wrap" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "endpoint"), el("th", { scope: "col", class: "num" }, "tries"), el("th", { scope: "col", class: "num" }, "failed"),
-        el("th", { scope: "col", class: "num" }, "share"), el("th", { scope: "col", class: "num opt", title: "Counted up to 256" }, "accounts"))),
-      el("tbody", {}, list.map((l) => el("tr", { key: l.endpoint },
-        el("td", {}, el("span", { class: "clip" }, clean(l.endpoint))),
-        el("td", { class: "num" }, fmt(l.attempts)), el("td", { class: "num" }, fmt(l.failures)),
-        el("td", { class: "num" }, pct(l.failures, l.attempts)), el("td", { class: "num opt" }, fmt(l.accounts))))))));
+        el("th", { scope: "col", class: "num" }, "share"),
+        el("th", { scope: "col", class: "num opt", title: "Different accounts in the last " + live + " (login.window, what the rules judge by), counted up to 256" }, "accounts " + live))),
+      el("tbody", {}, list.map((l) => {
+        const n = rep ? tries.get(l.endpoint) || 0 : l.attempts, f = rep ? failed.get(l.endpoint) || 0 : l.failures;
+        return el("tr", { key: l.endpoint },
+          el("td", {}, el("span", { class: "clip" }, clean(l.endpoint))),
+          el("td", { class: "num" }, fmt(n)), el("td", { class: "num" }, fmt(f)),
+          el("td", { class: "num" }, pct(f, n)), el("td", { class: "num opt" }, fmt(l.accounts)));
+      })))),
+      accounts.length ? el("p", { class: "meta" }, "Most failed accounts: " +
+        accounts.map((kv) => clean(kv.key) + " (" + fmt(kv.count) + ")").join(", ") + ".") : null);
   }
 
   function startBypass(choice) {
@@ -3141,7 +3155,7 @@
       renderRules();
     }
     if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
-    if (logins.status === "fulfilled") renderLogins(logins.value || []);
+    if (logins.status === "fulfilled") renderLogins(logins.value || [], stats.status === "fulfilled" ? stats.value : null);
     if (refusedStats.status === "fulfilled" && refusedStats.value) refusing.rows = (refusedStats.value.top || {}).misdirected_hosts || [];
     if (served.status === "fulfilled" && served.value) renderHostList(trimGone(served.value, "added", (e) => "host:" + e.name));
     if (upstreams.status === "fulfilled" && upstreams.value) renderUpstreams(trimGone(upstreams.value, "added", (e) => "route:" + e.host));

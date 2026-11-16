@@ -4123,6 +4123,13 @@ for a challenge. Watch them, then enforce them under *Rules*.
   `state.bans_file`. The name is not kept, in memory or in the event log, and
   the password is never looked at.
 - **Nobody is locked out for good:** counts fade with the window.
+- **Longer than the window:** the stats count each endpoint's tries and
+  failed tries, and the accounts of the failed ones (pseudonyms), per
+  minute for `stats.retention` and per day after that. The dashboard's
+  *Logins* panel shows them for the window it shows (an hour, a day, all
+  days), next to the accounts of the last `window`, which the rules judge
+  by; `/v1/stats` has them as `logins`, `login_failures` and
+  `login_accounts`.
 - **`concurrency`** bounds the logins at the upstream, because each costs a
   password hash. Those over it get 429, so a flood can't take the server down.
 - **Several workers** count each other's logins from the event logs.
@@ -4460,7 +4467,8 @@ scrapes with `authorization: {credentials_file: …}` containing the read token.
 **JSON (`GET /v1/stats?window=1h&step=5m&top=10`).**
 - **What it returns:** per-minute aggregates for the last
   `stats.retention` (24 h): totals, a time series by action, categories,
-  status classes and every top-N table. Without `host=` it also lists the
+  status classes and every top-N table (`logins` and `login_failures`
+  whole: every login endpoint, not only the top N). Without `host=` it also lists the
   hosts with stats of their own (`hosts`) and their requests in the window
   (`host_requests`).
 - **Grafana:** use it with the
