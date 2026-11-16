@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -253,6 +256,51 @@ func TestShareManyLink(t *testing.T) {
 	code, _, body = e.openShare("POST", link.URL)
 	if code != 200 || !strings.Contains(body, "83 requests") || !regexp.MustCompile(`[0-9]{2} times`).MatchString(body) || !strings.Contains(body, "(the newest)") {
 		t.Fatalf("grouped report: %d %s", code, body[strings.Index(body, "<main>"):])
+	}
+}
+
+// Regression: with pseudonyms, a link picked by an address names the
+// client by its pseudonym in its scope, which the link keeps, readers
+// list, its page shows and the audit log records, never by the address.
+func TestShareManyLinkPseudonymScope(t *testing.T) {
+	e := setup(t)
+	e.a.Edge.Shares, _ = state.NewShares("")
+	e.a.Edge.Privacy, _ = privacy.New(nil)
+	var audit bytes.Buffer
+	e.a.Log = slog.New(slog.NewJSONHandler(&audit, nil))
+	for _, p := range []string{"/.env", "/.git/config"} {
+		req, _ := http.NewRequest("GET", e.front.URL+p, nil)
+		req.Host = "shop.example.com"
+		req.Header.Set("User-Agent", "curl/8.9.1")
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	pseudonym := e.a.Edge.Privacy.Of("127.0.0.1")
+	for _, detail := range []string{"technical", "summary"} {
+		var link ShareLink
+		if code := e.call("POST", "/v1/shares", "admin", []byte(`{"filter":{"ip":"127.0.0.1"},"detail":"`+detail+`","views":0}`), &link); code != http.StatusCreated ||
+			link.Scope != "from "+pseudonym {
+			t.Fatalf("%s: %d %+v", detail, code, link)
+		}
+		if _, _, body := e.openShare("POST", link.URL); strings.Contains(body, "127.0.0.") {
+			t.Fatalf("%s: the page names the address", detail)
+		}
+	}
+	var list []state.ShareInfo
+	e.call("GET", "/v1/shares", "reader", nil, &list)
+	for _, s := range list {
+		if strings.Contains(s.Scope, "127.0.0.") {
+			t.Fatalf("listed scope %q", s.Scope)
+		}
+	}
+	// (remote is the operator's own address, not a visitor's.)
+	for _, line := range strings.Split(strings.TrimSpace(audit.String()), "\n") {
+		var rec map[string]any
+		json.Unmarshal([]byte(line), &rec)
+		if scope, _ := rec["scope"].(string); scope == "" || strings.Contains(scope, "127.0.0.") {
+			t.Fatalf("the audit log's scope: %s", line)
+		}
 	}
 }
 

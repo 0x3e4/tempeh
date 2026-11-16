@@ -236,8 +236,28 @@ func (a *API) createShares(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "none of the requests went to a site served here, so there is no site for the link")
 		return
 	}
-	scope := shareScope(q, o.detail)
+	scope := shareScope(a.scopeValues(q), o.detail)
 	a.addShare(w, r, o, host, state.ShareEntry{Count: many.Count(), Scope: scope, Report: many.Report(o.note, scope)})
+}
+
+// scopeValues are the filter values as a link's scope may name them: with
+// pseudonyms, an address the operator typed is its pseudonym, as the events
+// name the client. The scope is kept with the link, listed to readers,
+// shown to whoever holds the link and written to the audit log.
+func (a *API) scopeValues(q url.Values) url.Values {
+	if a.Edge.Privacy == nil {
+		return q
+	}
+	c := url.Values{}
+	for k, v := range q {
+		c[k] = slices.Clone(v)
+	}
+	for _, k := range []string{"ip", "q"} {
+		if v := c.Get(k); v != "" {
+			c.Set(k, a.shown(v))
+		}
+	}
+	return c
 }
 
 // shareScope says how a link's decisions were picked, as the report shows
@@ -250,8 +270,20 @@ func shareScope(q url.Values, detail string) string {
 		}
 	}
 	addr := func(v string) string {
-		if _, err := netip.ParseAddr(v); err == nil && detail != share.Technical {
+		if detail == share.Technical {
+			return v
+		}
+		if _, err := netip.ParseAddr(v); err == nil {
 			return share.Mask(v)
+		}
+		if p, err := netip.ParsePrefix(v); err == nil {
+			// A network names its clients as much as their address: no more
+			// of it than a masked address shows.
+			a := p.Addr().Unmap()
+			if a.Is4() && p.Bits() > 24 || !a.Is4() && p.Bits() > 48 {
+				return share.Mask(a.String())
+			}
+			return p.Masked().String()
 		}
 		return v
 	}

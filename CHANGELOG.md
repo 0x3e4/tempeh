@@ -800,6 +800,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Redis were dropped for them. Header addresses are now pseudonymized
   without being remembered, and a full table pushes out its oldest
   entries instead of refusing new ones.
+- A link to several decisions picked by an address named that address in
+  its scope (*from 203.0.113.7*) despite `privacy.addresses:
+  pseudonymize`: on the link's page, in `GET /v1/shares` for readers, in
+  `shares.json` and in the audit log, next to the client's pseudonym. The
+  scope now names the client by its pseudonym. And in a summary link, a
+  network (`ip=203.0.113.7/32`) showed in full, where an address is
+  masked; a network now shows no more than a masked address.
 
 ## [0.8.0] - 2026-11-02
 

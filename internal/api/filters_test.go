@@ -81,6 +81,11 @@ func TestShareScopeLists(t *testing.T) {
 		"bot=ClaudeBot&verified=no&action=block": "claiming to be ClaudeBot, not verified, refused",
 		"mcp=docs%3A+tools%2Flist&status=4xx":    "MCP docs: tools/list, status 4xx",
 		"ip=203.0.113.7&category=tool":           "from 203.0.113.x, category tool",
+		// A network shows no more of its clients than a masked address.
+		"ip=203.0.113.7/32":    "from 203.0.113.x",
+		"ip=203.0.113.0/24":    "from 203.0.113.0/24",
+		"ip=2001:db8:1:2::/64": "from 2001:db8:1::/48",
+		"ip=2001:db8::/32":     "from 2001:db8::/32",
 	} {
 		q, _ := url.ParseQuery(query)
 		if got := shareScope(q, "summary"); got != want {
