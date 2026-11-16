@@ -727,6 +727,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`rules/sigma/sigmahq`) now run in shadow mode until the runtime sync
   brings them; `sigma.overrides` or a mode set at runtime enforces one
   before that.
+- With `privacy.addresses: pseudonymize`, every request of a banned client
+  recorded the address the ban holds in its decision reason (`ban … (ip
+  203.0.113.50)`), next to the client's pseudonym, so the address reached
+  `events.jsonl`, the Redis stream, log shipping, shared links and the
+  escalation alert, and linked that day's pseudonym to it. The reason now
+  names the ban's address or network by its pseudonym.
 
 ## [0.8.0] - 2026-11-02
 

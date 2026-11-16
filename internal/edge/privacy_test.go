@@ -2,6 +2,7 @@ package edge
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/netip"
 	"strings"
@@ -54,9 +55,15 @@ func TestPrivacyPseudonymizes(t *testing.T) {
 	if h.srv.Offenders.Len() != 1 || h.srv.Offenders.Count(state.OffenderKey(netip.MustParseAddr("203.0.113.50"))) != 1 {
 		t.Fatal("the offender is not counted")
 	}
+	// Its requests while banned name the ban, not the address it holds.
+	_, ev = h.get("/page", map[string]string{"User-Agent": browserUA, "X-Forwarded-For": "203.0.113.50"})
+	if ev.Ban == "" || !strings.Contains(ev.Decision.Reason, "ip-") {
+		t.Fatalf("ban hit: ban %q, reason %q", ev.Ban, ev.Decision.Reason)
+	}
 	for _, ev := range h.srv.Events.Recent(50, nil) {
-		if strings.Contains(ev.Request.ClientIP, "203.0.113") || strings.Contains(ev.Request.ClientIP, "2001:db8") {
-			t.Fatalf("an event names an address: %+v", ev.Request.ClientIP)
+		data, _ := json.Marshal(ev)
+		if strings.Contains(string(data), "203.0.113") || strings.Contains(string(data), "2001:db8") {
+			t.Fatalf("an event names an address: %s", data)
 		}
 	}
 }

@@ -467,7 +467,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Counters.BannedHits.Add(1)
 		ev.Ban = ban.ID
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
-			Reason: "ban " + ban.ID + " (" + ban.Kind + " " + ban.Value + ")"}
+			Reason: "ban " + ban.ID + " (" + ban.Kind + " " + s.shown(ban.Value) + ")"}
 	} else if h := doubled(r.Header); h != "" {
 		// The body would be read one way here and another way upstream.
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
