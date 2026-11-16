@@ -135,7 +135,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, least-connections balancing, slow start and sticky visitors, servers drained or in maintenance, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, older decisions read back from Graylog, a decisions search in Graylog's query syntax, an audit log of who changed what that tempeh reads back, pseudonyms in place of client addresses. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, least-connections balancing, slow start and sticky visitors, servers drained or in maintenance, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, older decisions read back from Graylog, a decisions search in Lucene's query syntax, an audit log of who changed what that tempeh reads back, dashboard changes written into tempeh.yaml, pseudonyms in place of client addresses. |
 | **Next: content switching from the dashboard** | Routes with conditions and backends added and changed on the dashboard, not only in tempeh.yaml. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
@@ -168,7 +168,7 @@ does their story add up?"** Its design follows from that:
 | **Safe rollout** | Shadow mode, per-rule mode overrides (`enforce`/`shadow`/`off`), `simulate` replays and `sigma test` dry runs. |
 | **Kernel blocking** | A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops repeat offenders with nftables before the TCP handshake. Port-scoped, with expiring entries and incremental updates. |
 | **Alerts** | Escalations, attacks starting and ending, and reload failures go to ~100 services through Apprise. Batched, and safe with attacker-controlled text. |
-| **Reporting** | A built-in dashboard, read-only unless you turn on its actions, with its own OpenID Connect sign-in or behind your login proxy, and viewer, operator and admin roles by group, a decisions search in Graylog's query syntax, an audit log of who changed what for its admins, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
+| **Reporting** | A built-in dashboard, read-only unless you turn on its actions, whose changes go into tempeh.yaml itself, with its own OpenID Connect sign-in or behind your login proxy, and viewer, operator and admin roles by group, a decisions search in Lucene's query syntax, an audit log of who changed what for its admins, Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard, and a JSONL decision log for your SIEM. |
 | **Log shipping** | Decisions, an audit trail of every change made through the admin API or the dashboard and every escalation, each record saying who acted and how it ended, and tempeh's own log, sent to syslog (RFC 5424/3164 over UDP, TCP, TLS), Graylog (GELF), Loki or any JSON-lines collector. |
 | **Edge protection** | HTTP/3 as the first hop, with Retry under load and no replayable 0-RTT. Read timeout, buffering of small bodies, a per-client concurrency cap, a tarpit that holds connections instead of the upstream, and responses that would leak memory through a session cookie are withheld. |
 | **Updates without downtime** | Several workers share bans, rule changes and every decision through the data volume, or through Redis when they run on different hosts, together with every client's counters and reputation. `scripts/rollout.sh` updates them one at a time. |
@@ -449,9 +449,13 @@ condition: see [Routes and backends](#routes-and-backends).
 
 **From the dashboard.** With `dashboard.actions` on, *Settings* → *Upstreams*
 adds and removes routes, as do `POST /v1/routes` and `tempeh ctl routes`.
-They are kept in `routes.json` next to `state.bans_file`, shared by all
-workers, and take effect at once; a route in tempeh.yaml for the same host
-wins and stays fixed. Adding a route also serves its host when `hosts` lists
+Where tempeh may write its config file, they are [written into
+tempeh.yaml](#written-into-tempehyaml) as `routes.<host>` and take effect at
+once; a route there that the dashboard made can be replaced and removed
+there too, and one with conditions, a backend, a health check, timeouts
+or balancing stays the file's to change. Otherwise they are kept in
+`routes.json` next to `state.bans_file`, shared by all workers, and a
+route in tempeh.yaml for the same host wins and stays fixed. Adding a route also serves its host when `hosts` lists
 names. The *Hosts* list says where each name goes: the local proxy (`upstream`)
 or a route's upstream. A route added there can reach whatever tempeh can,
 but not:
@@ -711,9 +715,11 @@ hidden* brings them back). A name served since leaves the list at once.
 **Changing the list without a restart.** A reload (`tempeh ctl reload`, the
 dashboard's *reload rules*, SIGHUP or `watch_rules`) takes up a changed
 `hosts` in tempeh.yaml. With `dashboard.actions` on, the dashboard's *Hosts*
-section adds and removes names too, as does `POST /v1/hosts`: they are kept in
-`hosts.json` next to `state.bans_file`, shared by all workers (through Redis
-with `cluster.redis`), and served next to the ones in tempeh.yaml, which stay
+section adds and removes names too, as does `POST /v1/hosts`: where tempeh may
+write its config file they go [into `hosts` there](#written-into-tempehyaml),
+those already in it included; otherwise they are kept in `hosts.json` next to
+`state.bans_file`, shared by all workers (through Redis with
+`cluster.redis`), and served next to the ones in tempeh.yaml, which stay
 fixed there. Every refused name in *Hosts not served* has a *serve* button.
 Adding the first name to an empty list asks first: from then on only the
 listed names are served, so it takes along the names served in the window
@@ -2148,8 +2154,12 @@ through `tempeh ctl sigma add` is active on every worker within a second.
 
 **Changing any rule's mode.** `tempeh ctl rule <id> -mode enforce|shadow|off`
 works for every rule, CEL policies and SigmaHQ rules included, without
-editing files. `-mode default` removes the override. Overrides are kept in
-`state.rule_modes_file`, and `check` and `simulate` read the same file.
+editing files. `-mode default` removes the override. Overrides are
+`rule_modes` in tempeh.yaml (`sqlmap-scanner: shadow`), [written
+there](#written-into-tempehyaml) where tempeh may write its config file, else
+kept in `state.rule_modes_file`; `check` and `simulate` read both, and one
+in the data directory, made before tempeh wrote its file, stands over the
+file's.
 
 ---
 
@@ -2428,9 +2438,11 @@ published ranges or DNS, or a Web Bot Auth signature checked out (see
 [AI bots and agents](#ai-bots-and-agents)). Challenge and block never soften
 what the rules decided, and an enforced allow rule that matched still wins,
 as it does over attack mode. A bypass waives them like everything else. The
-decision lists the setting as `bots.<category>`. Settings are kept in
-`bots.json` next to `state.bans_file`, shared by all workers, and take
-effect at once.
+decision lists the setting as `bots.<category>`. Settings are
+`bots.categories` in tempeh.yaml (`ai_crawler: challenge`), [written
+there](#written-into-tempehyaml) where tempeh may write its config file,
+else kept in `bots.json` next to `state.bans_file`, shared by all workers;
+either way they take effect at once.
 
 The page also lists the bots that came, with their operator and how many of
 their requests were verified: many requests that are *not verified* under a
@@ -3079,9 +3091,11 @@ pages:
 
 **The dashboard** has an editor with a preview: pick a host, change the
 fields, see the challenge, the blocked page or an error page in light and dark and as a
-visitor asking for a language sees it, and copy the YAML it writes. It only previews: the drafts go through the same checks as
-the configuration, and nothing changes until the YAML is in `tempeh.yaml`
-and tempeh reloads.
+visitor asking for a language sees it, and *save to tempeh.yaml*, where tempeh
+may [write its config file](#written-into-tempehyaml): for every host key by
+key, for one host its override whole. Elsewhere copy the YAML it writes:
+the drafts go through the same checks as the configuration, and nothing
+changes until the YAML is in `tempeh.yaml` and tempeh reloads.
 
 <p align="center">
   <img src="./docs/dashboard-pages.png" alt="The page editor in the dashboard: fields for name, language, font, colors and texts, a preview of the challenge page, and the YAML it writes" width="100%" />
@@ -4352,6 +4366,63 @@ one, or when the proxy sends none, changes are by `default_user`. The header
 names, it does not authenticate: the proxy decides who gets in, and must
 replace whatever a client sent in that header.
 
+#### Written into tempeh.yaml
+
+What the dashboard and the admin API change of what tempeh.yaml holds goes
+into tempeh.yaml itself, so the file is what runs, and either side can
+change either: a host added on the dashboard is in `hosts`, and a host
+written there by hand can be taken out on the dashboard.
+
+| Changed on the dashboard | Written as |
+| --- | --- |
+| Hosts served | `hosts` |
+| Routes (*Upstreams*) | `routes.<host>`, with the host in `hosts` when it lists names |
+| Bot rules (*Bots*) | `bots.categories.<category>` |
+| Rule modes | `rule_modes.<rule id>` |
+| The pages' look and texts | `pages`, or `pages.hosts.<host>` |
+
+Bans, bypasses, upstream addresses drained or in maintenance, tokens and
+shared links are not settings of the file: they expire, or hold secrets,
+and stay in the data directory.
+
+```yaml
+write_config: auto   # auto (the default): when tempeh may write the file; on: refuse a change it cannot write; off: never
+```
+
+- **Only the setting changes.** tempeh finds the one key or list item in
+  the file and rewrites those lines. Every comment, blank line and other
+  setting stays as it was, a one-line list (`hosts: [a, b]`) stays one line
+  while it fits, and the comment at its end stays. It never writes the whole
+  configuration back, which holds values from the environment (tokens, the
+  Redis address).
+- **The file as it is now.** Each change reads the file again under a lock,
+  so an edit made by hand a moment ago is the base. The result is loaded as
+  tempeh would load it, and a change it would not start with is refused
+  before it reaches the file.
+- **Precise or refused.** After each edit the file must hold what it held
+  before with this one change made. YAML the edit cannot place safely
+  (tags, anchors, `?` keys) makes the dashboard say so, and the change is
+  made in the file by hand.
+- **The version before** is kept in `config-history/` next to
+  `state.bans_file`, the newest 20, and the [audit log](#audit-log) has what
+  changed, line by line (`config_diff`).
+- **The other workers** on the data directory take a change up within
+  `cluster.sync`. A change made by hand waits for a reload, as ever:
+  `tempeh ctl reload`, SIGHUP, `watch_rules` or the dashboard's *reload rules*.
+- **Where tempeh may not write the file** (mounted read-only, owned by
+  another user), changes are kept in the data directory as before, and what
+  the file sets stays fixed on the dashboard; *Settings* → *Hosts* says which
+  it is. The image's own copy and the file `./setup.sh` mounts are read-only;
+  mount the file's directory writable for tempeh's user (65532) to let it
+  write. A file bind-mounted on its own is written in place, as it cannot be
+  replaced.
+- **Upstreams with a user and password** in their URL are written as given,
+  as they would be by hand: the file keeps its mode (0640 in the image).
+- A route the dashboard replaces or removes in the file is one route to one
+  address. Routes with conditions, a backend, a health check, timeouts or
+  balancing are changed in the file; taking out a host on *Upstreams* takes
+  all of its routes out.
+
 #### Signing in and roles
 
 Two ways in: a login proxy in front decides (`auth: proxy`, the default),
@@ -4746,7 +4817,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/status` | viewer | counters, loaded rules, the upstream addresses (`upstreams`: each with its backend or route, weight, health check, whether it is in use, its requests in flight, its share during a slow start, and why and until when one is left out), and where the data is kept (`storage`: files, Redis or memory, with the paths and keys) |
 | `GET /v1/stats?window=&step=&top=&host=` | viewer | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
 | `GET /v1/rules?source=` | viewer | rules with hit counters |
-| `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted) |
+| `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted): `rule_modes` in tempeh.yaml where it is [written](#written-into-tempehyaml), else the data directory; `""` goes back to the rule's own |
 | `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up |
 | `POST /v1/logs/test` | admin | send every log output a test record; each output's state, counts and last error |
 | `GET /v1/sigma` | viewer | uploaded rules |
@@ -4768,10 +4839,10 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `GET /v1/openapi` | viewer | the APIs of `openapi.apis`: where each document was found, its title, version and operations, when it was loaded, the last error, and how many endpoints were learned and how many of them the document lacks ([APIs (OpenAPI)](#apis-openapi)) |
 | `GET /v1/openapi/endpoints?api=` | viewer | the endpoints the workers learned for an API from its traffic ([What clients use](#what-clients-use-discovery)) |
 | `GET /v1/openapi/draft?api=` | viewer | what was learned, as an OpenAPI 3.1 document to download |
-| `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules |
-| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (fixed; a host with a list has one entry per route, in order, with its `name`, `path`, `strip_prefix`, `methods`, `when`, `timeouts` and `backend`), the `backends` they name, those added at runtime, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}` |
+| `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows. `PUT` takes `{"action": "verified"}` (`allow`, `verified`, `challenge` or `block`); `DELETE` leaves the category to the rules. Rules come from `bots.categories` in tempeh.yaml (`by: tempeh.yaml`), [written there](#written-into-tempehyaml) where tempeh may, and the data directory |
+| `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go: routes from tempeh.yaml (a host with a list has one entry per route, in order, with its `name`, `path`, `strip_prefix`, `methods`, `when`, `timeouts` and `backend`), the `backends` they name, those kept in the data directory, and the main upstream. `POST` takes `{"host": "app.example.com", "upstream": "https://app.provider.example", "send_host": "upstream", "tls_verify": "full"}`; with tempeh.yaml [written](#written-into-tempehyaml) it sets `routes.<host>` there, replacing a route of one address, and `DELETE` takes the host's routes out of the file (409 for routes with conditions or a backend) |
 | `GET/POST /v1/servers` | viewer / operator | the upstream addresses drained or in maintenance ([Draining and maintenance](#draining-and-maintenance)). `POST` takes `{"address": "http://app-a:8080", "state": "drain", "reason": "…", "ttl": "2h", "force": false}`, `state` `drain`, `maintenance` or `ready`; 404 for an address of no upstream, 409 for the last address of an upstream that takes new requests unless `force` |
-| `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml (fixed) and those added at runtime. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}` |
+| `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served: `hosts` from tempeh.yaml and those kept in the data directory. `POST` takes `{"names": ["shop.example.com", "*.example.org"]}`; with tempeh.yaml [written](#written-into-tempehyaml), `POST` and `DELETE` change `hosts` there, otherwise its names are fixed (409) |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans. `POST` takes `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with `@host`; at most 50,000 bans in effect (409 past that) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client and reset its reputation |
@@ -4831,8 +4902,9 @@ the certificates (`tls`, but not `tls.reload`), the rules (`policies`,
 `hide_response_headers`, `challenge` (but not `key_file` and
 `private_tokens`), `pages`, `visitor_cookie`, `limits.body` and
 `limits.session_cookies`, `costs.default` and `costs.routes`, `mcp`,
-`openapi`, `kernel.include_bans`, `share.max_ttl` and the dashboard's
-roles, hosts and actions. Everything else is read once at the start and
+`openapi`, `kernel.include_bans`, `share.max_ttl`, `write_config`,
+`rule_modes`, `bots.categories` and the dashboard's roles, hosts and
+actions. Everything else is read once at the start and
 needs a restart: the reload names each such setting that changed (in the
 log, in `tempeh ctl reload`, on the dashboard), on every reload until the
 restart, such as `listen.https`, `upstream_timeout.response`,
@@ -4843,6 +4915,7 @@ restart, such as `listen.https`, `upstream_timeout.response`,
 | **`listen`, `tls`, `upstream`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`), certificates (one per site, picked by SNI, renewals picked up without a restart), where allowed requests go (one address or several, with `upstream_fail_timeout`, `upstream_health`, `upstream_timeout` and `upstream_balance`, see [Several upstreams](#several-upstreams), [Timeouts](#timeouts) and [Balancing](#balancing)), `upstream_sni_from_host` for a proxy that keeps its own certificates and `upstream_tls_verify` for an expired or self-signed one |
 | **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](#routes-and-backends)) |
 | **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
+| **`write_config`, `rule_modes`, `bots.categories`** | whether changes made on the dashboard or through the admin API go into this file; the modes of rules by id; what to do with each category of bots (see [Written into tempeh.yaml](#written-into-tempehyaml)) |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |

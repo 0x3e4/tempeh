@@ -250,6 +250,10 @@ bots:
     max_age: 1h                    # longest signature lifetime accepted (a signature can be replayed until it expires)
     agents:                        # keys are fetched from these origins only
       "https://chatgpt.com": {name: ChatGPT agent, operator: openai, purpose: agent}
+  # What to do with each category of bots: allow, verified (those whose
+  # claim held), challenge or block. The dashboard's Bots page writes here.
+  # categories:
+  #   ai_crawler: challenge
 
 policies:
   - /etc/tempeh/policies
@@ -257,6 +261,17 @@ policies:
 # Reload automatically when policy, Sigma or config files change (0: off).
 # Rules can also be reloaded with `tempeh ctl reload` or SIGHUP.
 watch_rules: 10s
+
+# Changes made on the dashboard or through the admin API to hosts, routes,
+# bot rules, rule modes and the pages go into this file: auto (when tempeh
+# may write it), on (refuse a change it cannot write) or off (keep them in
+# the data directory). Every comment and setting around them stays.
+write_config: auto
+
+# The mode of rules by id, over the one in their file: enforce, shadow or
+# off. The dashboard's mode picker and `tempeh ctl rule -mode` write here.
+# rule_modes:
+#   sqlmap-scanner: shadow
 
 sigma:
   paths:

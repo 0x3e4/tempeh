@@ -119,6 +119,7 @@ func (w *Writer) Apply(changes ...Change) (Result, error) {
 	if err := w.write(after); err != nil {
 		return Result{}, err
 	}
+	w.stamp()
 	return res, nil
 }
 
@@ -303,4 +304,52 @@ func diffLines(a, b []string) []string {
 		}
 	}
 	return out
+}
+
+// Keys lists the keys of the mapping at path as the file writes them now
+// (a host may be written in capitals there, or quoted): nil when there is
+// none.
+func (w *Writer) Keys(path []string) ([]string, error) {
+	data, err := os.ReadFile(w.Path)
+	if err != nil {
+		return nil, err
+	}
+	d, err := Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := d.at(path)
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	var out []string
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		out = append(out, n.Content[i].Value)
+	}
+	return out, nil
+}
+
+// versionFile is where a write leaves when it wrote, in History: the other
+// workers on the data directory read it to take the change up, which a
+// change made by hand does not ask of them.
+func (w *Writer) versionFile() string {
+	if w == nil || w.History == "" {
+		return ""
+	}
+	return filepath.Join(w.History, ".written")
+}
+
+// Version says when tempeh last wrote the file, "" before it did.
+func (w *Writer) Version() string {
+	if f := w.versionFile(); f != "" {
+		b, _ := os.ReadFile(f)
+		return string(b)
+	}
+	return ""
+}
+
+func (w *Writer) stamp() {
+	if f := w.versionFile(); f != "" {
+		_ = os.WriteFile(f, []byte(time.Now().UTC().Format(time.RFC3339Nano)), 0o640)
+	}
 }

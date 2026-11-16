@@ -26,6 +26,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/cluster"
+	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -440,6 +441,7 @@ func cmdRun(args []string) error {
 	// reload; another worker uploading, removing or syncing changes it.
 	var shared atomic.Value
 	shared.Store(sharedSigma(cfg))
+	configFile := configWriter(cfg, *cfgPath)
 	admin := &api.API{
 		Version:   version,
 		Edge:      srv,
@@ -457,6 +459,7 @@ func cmdRun(args []string) error {
 		History:     older,
 		HistoryOff:  historyOff,
 		Audit:       auditReader(cfg, cl),
+		ConfigFile:  configFile,
 		Storage:     storage(cfg, cl, &sharedNow),
 		Reload: func() (*config.Diagnostics, error) {
 			reloadMu.Lock()
@@ -594,7 +597,16 @@ func cmdRun(args []string) error {
 		more, admin.Reload, log)
 	go func() {
 		var pruned time.Time
+		written := configFile.Version()
 		for range tickUntil(ctx, max(cfg.Cluster.Sync, time.Second)) {
+			// Another worker wrote a change into tempeh.yaml: take it up. A
+			// change made by hand waits for a reload, as ever.
+			if v := configFile.Version(); v != written {
+				written = v
+				if _, err := admin.Reload(); err != nil {
+					log.Warn("tempeh.yaml changed by another worker, not reloaded", "err", err)
+				}
+			}
 			// Repeat offenders go once forget has passed, not when the table
 			// is full: kept, they say who was banned long after it matters.
 			if time.Since(pruned) >= time.Minute {
@@ -1022,4 +1034,15 @@ func auditReload(log *slog.Logger, trigger string, d *config.Diagnostics, err er
 		attrs = append(attrs, "restart", d.Restart) // settings changed that only a restart takes up
 	}
 	log.Info("config reloaded", attrs...)
+}
+
+// configWriter writes the changes made on the dashboard or through the
+// admin API into tempeh.yaml (write_config), keeping the versions before
+// in the data directory; nil without a config file.
+func configWriter(cfg *config.Config, path string) *confedit.Writer {
+	if path == "" {
+		return nil
+	}
+	return &confedit.Writer{Path: path, History: stateFile(cfg, "config-history"),
+		Validate: func(p string) error { _, err := config.Load(p); return err }}
 }

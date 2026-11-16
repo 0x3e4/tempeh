@@ -40,6 +40,9 @@ var reloaded = map[string]bool{
 	"dashboard.listen":         false,
 	"dashboard.auth":           false,
 	"dashboard.oidc":           false,
+	"write_config":             true, // the API reads the current config
+	"rule_modes":               true, // BuildRules
+	"bots.categories":          true, // SetLimits
 }
 
 // restartOnly names what changed between two configurations that only a

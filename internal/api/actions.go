@@ -18,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -150,6 +151,7 @@ func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 		"role":    p.role.String(),
 		"auth":    cfg.Auth,                              // oidc: the page offers to sign out
 		"audit":   a.Audit != nil && p.role >= RoleAdmin, // the Audit page
+		"config":  a.configFileState(),                   // where changes to what tempeh.yaml holds go
 	})
 }
 
@@ -226,6 +228,19 @@ func (a *API) addHosts(w http.ResponseWriter, r *http.Request) {
 		names = append(names, n)
 	}
 	note(r, "names", strings.Join(names, " "))
+	if yes, handled := a.toFile(w); handled {
+		return
+	} else if yes {
+		var changes []confedit.Change
+		for _, n := range names {
+			changes = append(changes, confedit.Change{Append: []string{"hosts"}, Item: n})
+		}
+		if len(changes) > 0 && !a.inFile(w, r, changes...) {
+			return
+		}
+		a.listHosts(w, r)
+		return
+	}
 	if len(entries) > 0 {
 		if err := a.Edge.Hosts.Add(entries...); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -243,7 +258,14 @@ func (a *API) removeHost(w http.ResponseWriter, r *http.Request) {
 	}
 	note(r, "name", n)
 	if fromConfig, _ := a.Edge.HostsList(); slices.Contains(fromConfig, n) {
-		writeErr(w, http.StatusConflict, n+" is in hosts in tempeh.yaml: remove it there")
+		yes, handled := a.toFile(w)
+		switch {
+		case handled:
+		case !yes:
+			writeErr(w, http.StatusConflict, n+" is in hosts in tempeh.yaml, which tempeh does not write: remove it there")
+		case a.inFile(w, r, confedit.Change{Remove: []string{"hosts"}, Match: sameHost(n)}):
+			w.WriteHeader(http.StatusNoContent)
+		}
 		return
 	}
 	found, err := a.Edge.Hosts.Remove(n)
@@ -409,6 +431,38 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	note(r, "host", host, "upstream", redactURL(req.Upstream), "send_host", req.SendHost, "tls_verify", req.TLSVerify)
+	if yes, handled := a.toFile(w); handled {
+		return
+	} else if yes {
+		if list, there := cfg.Routes[host]; there && !simpleRoute(list) {
+			writeErr(w, http.StatusConflict, host+" has routes with conditions or a backend in tempeh.yaml: change them there")
+			return
+		}
+		route := map[string]any{"upstream": req.Upstream}
+		if req.SendHost != "" {
+			route["host"] = req.SendHost
+		}
+		if req.SNIFromHost {
+			route["sni_from_host"] = true
+		}
+		if req.TLSVerify != "" {
+			route["tls_verify"] = req.TLSVerify
+		}
+		key := a.keyIn([]string{"routes"}, host, hostKey)
+		if key == "" {
+			key = host
+		}
+		changes := []confedit.Change{{Set: []string{"routes", key}, Value: route}}
+		if a.Edge.HostsListed() && !a.Edge.Serves(host) {
+			changes = append(changes, confedit.Change{Append: []string{"hosts"}, Item: host})
+		}
+		if !a.inFile(w, r, changes...) {
+			return
+		}
+		_, _ = a.Edge.Routes.Remove(host) // one kept here before is the file's now
+		a.listRoutes(w, r)
+		return
+	}
 	if _, fixed := cfg.Routes[host]; fixed {
 		writeErr(w, http.StatusConflict, host+" has a route in tempeh.yaml: change it there")
 		return
@@ -437,7 +491,18 @@ func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	note(r, "host", host)
 	if _, fixed := a.Config().Routes[host]; fixed {
-		writeErr(w, http.StatusConflict, host+" has a route in tempeh.yaml: change it there")
+		yes, handled := a.toFile(w)
+		switch {
+		case handled:
+		case !yes:
+			writeErr(w, http.StatusConflict, host+" has a route in tempeh.yaml, which tempeh does not write: change it there")
+		default:
+			// Every route of the host goes: they are one entry there.
+			if key := a.keyIn([]string{"routes"}, host, hostKey); key != "" && !a.inFile(w, r, confedit.Change{Delete: []string{"routes", key}}) {
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}
 		return
 	}
 	found, err := a.Edge.Routes.Remove(host)
@@ -909,6 +974,7 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/shares/{id}", op(a.removeShare))
 	mux.HandleFunc("GET /api/tokens", a.adminRead(a.listTokens))
 	mux.HandleFunc("GET /api/audit", a.adminOnly(a.listAudit))
+	mux.HandleFunc("POST /api/pages", adm(a.savePages))
 	mux.HandleFunc("POST /api/tokens", adm(a.createToken))
 	mux.HandleFunc("DELETE /api/tokens/{id}", adm(a.removeToken))
 }

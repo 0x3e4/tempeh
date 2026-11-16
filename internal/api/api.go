@@ -20,6 +20,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -108,6 +109,9 @@ type API struct {
 	HistoryOff string
 	// Audit reads the audit records back (audit.path); nil without one.
 	Audit *audit.Reader
+	// ConfigFile writes changes into tempeh.yaml (write_config); nil when
+	// tempeh runs without a config file.
+	ConfigFile *confedit.Writer
 
 	testing   atomic.Bool  // a rule test is running
 	searching atomic.Int32 // history searches running

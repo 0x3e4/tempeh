@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
@@ -49,6 +50,38 @@ func (a *API) setRuleMode(w http.ResponseWriter, r *http.Request) {
 	note(r, "rule", id, "mode", req.Mode)
 	if _, ok := a.findRule(id); !ok && req.Mode != "" {
 		writeErr(w, http.StatusNotFound, "no loaded rule with id "+id)
+		return
+	}
+	if req.Mode != "" && req.Mode != string(engine.ModeEnforce) && req.Mode != string(engine.ModeShadow) && req.Mode != string(engine.ModeOff) {
+		writeErr(w, http.StatusBadRequest, "mode: enforce, shadow or off, or empty for the rule's own")
+		return
+	}
+	if yes, handled := a.toFile(w); handled {
+		return
+	} else if yes {
+		change := confedit.Change{Set: []string{"rule_modes", id}, Value: req.Mode}
+		if req.Mode == "" {
+			change = confedit.Change{Delete: []string{"rule_modes", id}}
+		}
+		// An override kept here before would stand over the file's.
+		dropped := a.Modes.All()[id] != ""
+		if dropped {
+			if err := a.Modes.Set(id, ""); err != nil {
+				failed(w, err)
+				return
+			}
+		}
+		if !a.inFile(w, r, change) {
+			return
+		}
+		if dropped { // inFile reloads for the file; this is for the override that went
+			if _, err := a.Reload(); err != nil {
+				writeErr(w, http.StatusInternalServerError, "written to tempeh.yaml, but the reload failed: "+err.Error())
+				return
+			}
+		}
+		st, _ := a.findRule(id)
+		writeJSON(w, http.StatusOK, st)
 		return
 	}
 	if err := a.Modes.Set(id, engine.Mode(req.Mode)); errors.Is(err, state.ErrNotShared) {

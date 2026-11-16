@@ -748,7 +748,7 @@ func (s *Server) applyBots(rc *reqCtx) {
 	if c.Bot == "" {
 		return
 	}
-	rule, ok := s.Bots.Snapshot()[c.Category]
+	rule, ok := s.BotRule(c.Category)
 	if !ok {
 		return
 	}
@@ -1471,3 +1471,26 @@ func (s *statusRecorder) Flush() {
 
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// BotRule is what to do with a category of bots: bots.categories in
+// tempeh.yaml, or a rule kept in the data directory, which was made before
+// tempeh wrote its file and wins until it is taken into it.
+func (s *Server) BotRule(category string) (state.BotRule, bool) {
+	if r, ok := s.Bots.Snapshot()[category]; ok {
+		return r, true
+	}
+	if lim := s.limits.Load(); lim != nil {
+		if a, ok := lim.botCategories[category]; ok {
+			return state.BotRule{Category: category, Action: a, By: "tempeh.yaml"}, true
+		}
+	}
+	return state.BotRule{}, false
+}
+
+// BotRulesInConfig are the bot rules in tempeh.yaml.
+func (s *Server) BotRulesInConfig() map[string]string {
+	if lim := s.limits.Load(); lim != nil {
+		return lim.botCategories
+	}
+	return nil
+}

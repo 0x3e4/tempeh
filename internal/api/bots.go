@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/classify"
+	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -26,7 +27,14 @@ type BotRuleRequest struct {
 }
 
 func (a *API) listBots(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, BotsReport{Rules: a.Edge.Bots.List(), Categories: classify.BotCategories,
+	// Those kept here, then those in tempeh.yaml that none kept here hides.
+	rules := a.Edge.Bots.List()
+	for _, cat := range classify.BotCategories {
+		if action, ok := a.Edge.BotRulesInConfig()[cat]; ok && !slices.ContainsFunc(rules, func(r state.BotRule) bool { return r.Category == cat }) {
+			rules = append(rules, state.BotRule{Category: cat, Action: action, By: "tempeh.yaml"})
+		}
+	}
+	writeJSON(w, http.StatusOK, BotsReport{Rules: rules, Categories: classify.BotCategories,
 		Actions: state.BotActions, Catalog: classify.Catalog()})
 }
 
@@ -55,6 +63,19 @@ func (a *API) setBotRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	note(r, "category", cat, "bot_action", req.Action)
+	if yes, handled := a.toFile(w); handled {
+		return
+	} else if yes {
+		if !a.inFile(w, r, confedit.Change{Set: []string{"bots", "categories", cat}, Value: req.Action}) {
+			return
+		}
+		if _, err := a.Edge.Bots.Remove(cat); err != nil { // one kept here before is the file's now
+			failed(w, err)
+			return
+		}
+		a.listBots(w, r)
+		return
+	}
 	if err := a.Edge.Bots.Set(state.BotRule{Category: cat, Action: req.Action, By: a.actor(r), Added: time.Now()}); err != nil {
 		failed(w, err)
 		return
@@ -68,6 +89,18 @@ func (a *API) removeBotRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	note(r, "category", cat)
+	if _, inConfig := a.Edge.BotRulesInConfig()[cat]; inConfig {
+		yes, handled := a.toFile(w)
+		switch {
+		case handled:
+			return
+		case !yes:
+			writeErr(w, http.StatusConflict, "the rule for "+cat+" is in bots.categories in tempeh.yaml, which tempeh does not write: remove it there")
+			return
+		case !a.inFile(w, r, confedit.Change{Delete: []string{"bots", "categories", cat}}):
+			return
+		}
+	}
 	if _, err := a.Edge.Bots.Remove(cat); err != nil {
 		failed(w, err)
 		return

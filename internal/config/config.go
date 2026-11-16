@@ -38,6 +38,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/sigma"
+	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/verify"
 )
 
@@ -284,6 +285,11 @@ type Config struct {
 			// accepted; a signature can be replayed until it expires.
 			MaxAge time.Duration `yaml:"max_age"`
 		} `yaml:"web_bot_auth"`
+		// Categories say what to do with the clients of a category of bots
+		// (ai_crawler, search_engine, ...): allow, verified (only those
+		// whose claim held), challenge or block. The dashboard's bot rules
+		// write here when tempeh.yaml is writable. Applied on reload.
+		Categories map[string]string `yaml:"categories"`
 	} `yaml:"bots"`
 
 	Policies []string `yaml:"policies"`
@@ -316,6 +322,16 @@ type Config struct {
 	// WatchRules polls policy and Sigma files (and this config file) at
 	// this interval and reloads when they change. 0 disables watching.
 	WatchRules time.Duration `yaml:"watch_rules"`
+	// RuleModes override the mode of rules by id: enforce, shadow or off
+	// (the dashboard's mode picker writes here when tempeh.yaml is
+	// writable). Applied on reload.
+	RuleModes map[string]engine.Mode `yaml:"rule_modes"`
+	// WriteConfig says whether changes made on the dashboard or through
+	// the admin API go into this file (hosts, routes, bot rules, rule
+	// modes, pages): auto (the default) when tempeh may write it, on
+	// (refuse a change it cannot write), or off (keep them in the data
+	// directory, as before). Applied on reload.
+	WriteConfig string `yaml:"write_config"`
 
 	Thresholds engine.Thresholds `yaml:"thresholds"`
 	// Challenge is what a "challenge" decision asks of the client: a
@@ -732,6 +748,7 @@ func Default() *Config {
 	c.State.OffenderBans.MaxActive = 5000
 	c.State.OffenderBans.PerMinute = 60
 	c.Audit.MaxSizeMB = 50
+	c.WriteConfig = "auto"
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
 		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token", "mcp-session-id"},
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
@@ -1035,6 +1052,9 @@ func Load(path string) (*Config, error) {
 	}
 	c.Events.Node = c.Cluster.Node
 	if err := c.auditPath(); err != nil {
+		return nil, err
+	}
+	if err := c.checkWritten(); err != nil {
 		return nil, err
 	}
 	if err := checkHistory(&c.Events.History); err != nil {
@@ -1430,7 +1450,12 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 	if _, issues := sigma.Link(d.Sigma.Loaded); len(issues) > 0 {
 		d.Sigma.Failed = append(d.Sigma.Failed, issues...)
 	}
+	// rule_modes in tempeh.yaml, then the overrides kept in the data
+	// directory (or Redis), which were made before tempeh wrote its file.
 	for _, r := range rules {
+		if m, ok := c.RuleModes[r.Meta().ID]; ok {
+			r.Meta().Mode = m
+		}
 		if m, ok := modes[r.Meta().ID]; ok {
 			r.Meta().Mode = m
 		}
@@ -1511,6 +1536,30 @@ func (c *Config) auditPath() error {
 	}
 	if a.Path != "" && a.Path == c.Events.Path {
 		return errors.New("audit.path must not be events.path")
+	}
+	return nil
+}
+
+// checkWritten checks the settings the dashboard writes into this file:
+// write_config, bots.categories and rule_modes.
+func (c *Config) checkWritten() error {
+	switch c.WriteConfig {
+	case "auto", "on", "off":
+	default:
+		return fmt.Errorf("write_config %q: auto, on or off", c.WriteConfig)
+	}
+	for cat, action := range c.Bots.Categories {
+		if !slices.Contains(classify.BotCategories, cat) {
+			return fmt.Errorf("bots.categories: %q is not a category (%s)", cat, strings.Join(classify.BotCategories, ", "))
+		}
+		if !slices.Contains(state.BotActions, action) {
+			return fmt.Errorf("bots.categories.%s: %q is not one of %s", cat, action, strings.Join(state.BotActions, ", "))
+		}
+	}
+	for id, m := range c.RuleModes {
+		if m != engine.ModeEnforce && m != engine.ModeShadow && m != engine.ModeOff {
+			return fmt.Errorf("rule_modes.%s: %q is not enforce, shadow or off", id, m)
+		}
 	}
 	return nil
 }

@@ -2109,7 +2109,7 @@
           ? el("span", { class: "clip wrap-url goes goes--ext", title: "A route of its own: " + clean(via[r.name]) }, "→ " + clean(via[r.name]))
           : el("span", { class: "goes", title: clean(rep.main || "") }, "local proxy")),
         el("td", { class: "meta opt" }, clean(r.from)),
-        allowed.admin ? el("td", { class: "nowrap wrap-narrow" }, r.added
+        allowed.admin ? el("td", { class: "nowrap wrap-narrow" }, r.added || writesConfig()
           ? sureButton("stop serving", () => doing(removal("host:" + r.name, "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."), "host:" + r.name)
           : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))),
       moreButton("served", rows.length, FEW_SERVED, () => serving.rep && renderHostList(serving.rep)));
@@ -2179,6 +2179,22 @@
       clean(head + (parts.length ? parts.join(" · ") : "everything else"))));
   }
 
+  // Whether changes to what tempeh.yaml holds go into it (write_config).
+  const writesConfig = () => !!(allowed.config && allowed.config.writes);
+  // How many routes the file gives a host, when more than one.
+  const several = (list, host) => { const n = (list || []).filter((r) => r.host === host).length; return n > 1 ? n : 0; };
+
+  // Says once, under Hosts, where the changes made here go.
+  function renderConfigNote() {
+    const c = allowed.config, note = $("config-note");
+    $("pages-save").hidden = !allowed.admin || !writesConfig();
+    note.hidden = !allowed.admin || !c;
+    if (note.hidden) return;
+    note.textContent = c.writes
+      ? "Hosts, routes, bot rules, rule modes and pages changed here are written into " + clean(c.path) + ", the version before kept in the data directory."
+      : "Changes made here stay in the data directory: " + clean(c.why || "tempeh.yaml is not written") + ". What tempeh.yaml sets is changed there.";
+  }
+
   function renderUpstreams(rep) {
     $("upstreams-meta").textContent = "hosts without a route go to " + clean(rep.main || "the main upstream");
     const rows = [
@@ -2204,9 +2220,10 @@
           ? (VERIFY[r.tls_verify || ""] || clean(r.tls_verify)) + (r.tls_verify === "off" ? "" : r.sni_from_host ? ", for the site" : ", for the server")
           : "plain http"),
         el("td", { class: "meta opt" }, clean(r.from)),
-        allowed.admin ? el("td", { class: "nowrap" }, r.added
-          ? sureButton("remove", () => doing(removal("route:" + r.host, "api/routes/" + encodeURIComponent(r.host)), "Route for " + clean(r.host) + " removed."), "route:" + r.host)
-          : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))));
+        allowed.admin ? el("td", { class: "nowrap" }, r.added || writesConfig() && (r.order || 1) === 1
+          ? sureButton(r.added || !several(rep.config, r.host) ? "remove" : "remove all " + several(rep.config, r.host),
+            () => doing(removal("route:" + r.host, "api/routes/" + encodeURIComponent(r.host)), "Routes for " + clean(r.host) + " removed."), "route:" + r.host)
+          : writesConfig() ? null : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))));
   }
 
   // Adds names. From an empty list, the first press only says what will
@@ -3541,8 +3558,38 @@
       }
       setTimeout(() => { copy.textContent = "copy"; }, 1400);
     });
+    // Straight into tempeh.yaml, where tempeh writes it: what the YAML
+    // above shows, as data.
+    const save = $("pages-save");
+    save.hidden = !allowed.admin || !writesConfig();
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      try {
+        await write("POST", "api/pages", JSON.stringify({ host: pages.host || "", settings: pagesChanges() }));
+        await loadPages(pages.host || "");
+        $("pages-hint").textContent = "Written into tempeh.yaml, the version before kept.";
+      } catch (err) {
+        $("pages-hint").textContent = "Not saved: " + clean(err.message);
+      } finally {
+        save.disabled = false;
+      }
+    });
     skeleton($("pages-fields"), 6);
     loadPages("");
+  }
+
+  // What the draft changes, as pagesYAML writes it, as data for the save.
+  function pagesChanges() {
+    const d = sent(), base = draftOf(pages.rep.base), q = JSON.stringify, out = {};
+    for (const k of ["site_name", "lang", "font", "translate"]) if (d[k] !== base[k]) out[k] = d[k];
+    for (const scheme of ["light", "dark"]) {
+      const changed = PAGE_COLORS.filter(([k]) => d[scheme][k] !== base[scheme][k]);
+      if (changed.length) out[scheme] = Object.fromEntries(changed.map(([k]) => [k, d[scheme][k]]));
+    }
+    const texts = PAGE_TEXTS.filter(([k]) => d.texts[k] !== base.texts[k]);
+    if (texts.length) out.texts = Object.fromEntries(texts.map(([k]) => [k, d.texts[k]]));
+    if (q(d.links) !== q(base.links)) out.links = d.links.map((l) => ({ text: l.text, url: l.url }));
+    return out;
   }
 
   // ---- refresh loop ----------------------------------------------------------
@@ -4097,6 +4144,7 @@
     $("test-add").hidden = !allowed.admin;
     $("admin").hidden = !allowed.admin;
     $("audit-tab").hidden = !allowed.audit;
+    renderConfigNote();
     if (state.page === "audit" && !allowed.audit) setPage("overview", false);
     else if (state.page === "audit") {
       pending($("audit"), 8);

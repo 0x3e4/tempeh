@@ -283,6 +283,7 @@
       <h2 id="h-hosts">Hosts</h2>
       <p class="meta" id="hosts-meta"></p>
     </div>
+    <p class="meta config-note" id="config-note" hidden></p>
     <form class="field-row ban-form" id="hosts-form" novalidate hidden>
       <label for="hosts-name" class="field__label">serve</label>
       <input id="hosts-name" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
@@ -455,7 +456,7 @@
   <section class="block" data-pg="settings" aria-labelledby="h-pages">
     <div class="head">
       <h2 id="h-pages">Pages</h2>
-      <p class="meta">What visitors see when challenged or blocked. Nothing changes here: copy the YAML into <code>tempeh.yaml</code> and reload.</p>
+      <p class="meta">What visitors see when challenged or blocked. <em>save to tempeh.yaml</em> writes the YAML below into the file where tempeh may write it; otherwise copy it there and reload.</p>
     </div>
     <div class="tester">
       <form class="tester__form" id="pages-form" novalidate>
@@ -494,6 +495,7 @@
           <textarea id="pages-yaml" class="textarea" rows="10" readonly spellcheck="false"></textarea>
         </div>
         <div class="field-row">
+          <button type="button" class="btn" id="pages-save" hidden>save to tempeh.yaml</button>
           <button type="button" class="btn" id="pages-copy">copy</button>
           <button type="button" class="btn" id="pages-reset">reset</button>
           <span class="meta" id="pages-hint" role="status" aria-live="polite"></span>

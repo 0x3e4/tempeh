@@ -254,7 +254,7 @@ func TestShippedConfig(t *testing.T) {
 	}{
 		{"add a host", func(d *Doc) error { return d.Append([]string{"hosts"}, "shop.example.com") }},
 		{"add a route", func(d *Doc) error {
-			return d.Append([]string{"routes"}, map[string]any{"host": "api.example.com", "upstream": "http://10.0.0.5:8080"})
+			return d.Set([]string{"routes", "api.example.com"}, map[string]any{"upstream": "http://10.0.0.5:8080"})
 		}},
 		{"a bot category rule", func(d *Doc) error { return d.Set([]string{"bots", "categories", "ai_crawler"}, "challenge") }},
 		{"a rule mode", func(d *Doc) error { return d.Set([]string{"rule_modes", "sqlmap-scanner"}, "shadow") }},

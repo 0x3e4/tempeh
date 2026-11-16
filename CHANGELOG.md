@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Changes made on the dashboard or through the admin API to hosts, routes,
+  bot rules, rule modes and the pages' look go into tempeh.yaml itself
+  (`write_config: auto`, when tempeh may write the file), so the file is
+  what runs and either side can change either: a host written by hand can
+  be taken out on the dashboard. Only the one setting's lines change, every
+  comment, blank line and other setting stays, and the configuration is
+  never written back whole (it holds values from the environment). Each
+  change takes the file as it is now, under a lock, is loaded as tempeh
+  would load it before it reaches the file, keeps the version before in
+  `config-history/` (the newest 20) and puts what changed in the audit log
+  (`config_diff`); YAML the edit cannot place safely is refused, never
+  half written. The other workers on the data directory take a change up
+  within `cluster.sync`. New keys for what had none: `bots.categories` and
+  `rule_modes`. The pages editor saves to tempeh.yaml. Where tempeh may not
+  write the file, changes stay in the data directory as before, and
+  *Settings* says which it is.
 - An audit log tempeh reads back: who changed what, who signed in, what
   was refused and what tempeh did by itself, for admins through
   the dashboard's *Audit* page, `tempeh ctl audit` and `GET /v1/audit`,

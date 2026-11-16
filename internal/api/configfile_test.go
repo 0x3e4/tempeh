@@ -1,0 +1,240 @@
+package api
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/confedit"
+	"github.com/0x3e4/tempeh/internal/config"
+)
+
+// withConfigFile makes the API write into the test's tempeh.yaml and take
+// it up on reload, as run.go does; it returns the file's path.
+func withConfigFile(t *testing.T, e *env) string {
+	t.Helper()
+	path := filepath.Join(e.dir, "tempeh.yaml")
+	var cur atomic.Pointer[config.Config]
+	cfg := e.a.Config()
+	cur.Store(cfg)
+	e.a.Config = cur.Load
+	e.a.Reload = func() (*config.Diagnostics, error) {
+		fresh, err := config.Load(path)
+		if err != nil {
+			return nil, err
+		}
+		// What the test set on the dashboard stays.
+		fresh.Dashboard = cur.Load().Dashboard
+		rs, d := fresh.BuildRules(e.a.Modes.All())
+		e.a.Edge.Engine.Swap(rs)
+		e.a.Edge.SetLimits(fresh)
+		cur.Store(fresh)
+		return d, nil
+	}
+	e.a.ConfigFile = &confedit.Writer{Path: path, History: filepath.Join(e.dir, "config-history"),
+		Validate: func(p string) error { _, err := config.Load(p); return err }}
+	return path
+}
+
+func fileHas(t *testing.T, path, want string) {
+	t.Helper()
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), want) {
+		t.Errorf("tempeh.yaml lacks %q:\n%s", want, b)
+	}
+}
+
+func fileLacks(t *testing.T, path, unwanted string) {
+	t.Helper()
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), unwanted) {
+		t.Errorf("tempeh.yaml still has %q:\n%s", unwanted, b)
+	}
+}
+
+// With a file tempeh may write, the dashboard's hosts, routes, bot rules
+// and rule modes go into it, and the file's own can be changed there.
+func TestConfigFileWrites(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	withAudit(t, e)
+	c := dashboardActions(t, e)
+	do := func(method, p, body string) int {
+		code, b := c.do(method, p, body, nil)
+		if code >= 400 {
+			t.Logf("%s %s: %d %s", method, p, code, b)
+		}
+		return code
+	}
+
+	if code := do("POST", "/api/hosts", `{"names":["shop.example.com","Blog.Example.com"]}`); code != 200 {
+		t.Fatalf("hosts: %d", code)
+	}
+	fileHas(t, path, "hosts:\n  - shop.example.com\n  - blog.example.com\n")
+	if len(e.a.Edge.Hosts.List()) != 0 {
+		t.Errorf("hosts kept in the data directory too: %v", e.a.Edge.Hosts.List())
+	}
+	if !e.a.Edge.Serves("blog.example.com") {
+		t.Error("the host written is not served")
+	}
+	if code := do("DELETE", "/api/hosts/shop.example.com", ""); code != 204 {
+		t.Fatalf("remove a host of the file: %d", code)
+	}
+	fileLacks(t, path, "shop.example.com")
+
+	if code := do("POST", "/api/routes", `{"host":"api.example.com","upstream":"http://192.0.2.10:8080","send_host":"upstream"}`); code != 200 {
+		t.Fatalf("route: %d", code)
+	}
+	fileHas(t, path, "routes:\n  api.example.com:\n    host: upstream\n    upstream: http://192.0.2.10:8080\n")
+	fileHas(t, path, "  - api.example.com\n") // and its host is served
+	// A simple route is the dashboard's to replace, and to take out.
+	if code := do("POST", "/api/routes", `{"host":"api.example.com","upstream":"http://192.0.2.11:8080"}`); code != 200 {
+		t.Fatalf("replace the route: %d", code)
+	}
+	fileHas(t, path, "  api.example.com:\n    upstream: http://192.0.2.11:8080\n")
+	if code := do("DELETE", "/api/routes/api.example.com", ""); code != 204 {
+		t.Fatalf("remove the route: %d", code)
+	}
+	fileLacks(t, path, "192.0.2.11")
+
+	if code := do("PUT", "/api/bots/ai_crawler", `{"action":"challenge"}`); code != 200 {
+		t.Fatalf("bot rule: %d", code)
+	}
+	fileHas(t, path, "bots:\n  categories:\n    ai_crawler: challenge\n")
+	if r, ok := e.a.Edge.BotRule("ai_crawler"); !ok || r.Action != "challenge" || r.By != "tempeh.yaml" {
+		t.Errorf("the rule in effect: %+v %v", r, ok)
+	}
+	var bots BotsReport
+	_, b := c.do("GET", "/api/bots", "", nil)
+	json.Unmarshal([]byte(b), &bots)
+	if len(bots.Rules) != 1 || bots.Rules[0].By != "tempeh.yaml" {
+		t.Errorf("listed: %+v", bots.Rules)
+	}
+	if code := do("DELETE", "/api/bots/ai_crawler", ""); code != 200 {
+		t.Fatalf("remove the bot rule: %d", code)
+	}
+	if _, ok := e.a.Edge.BotRule("ai_crawler"); ok {
+		t.Error("the bot rule stays")
+	}
+
+	id := e.a.Edge.Engine.Rules().Stats()[0].ID
+	if code := do("PATCH", "/api/rules/"+id, `{"mode":"off"}`); code != 200 {
+		t.Fatalf("rule mode: %d", code)
+	}
+	fileHas(t, path, "rule_modes:\n  "+id+": \"off\"\n")
+	if st, _ := e.a.findRule(id); st.Mode != "off" {
+		t.Errorf("the mode in effect: %s", st.Mode)
+	}
+	if len(e.a.Modes.All()) != 0 {
+		t.Errorf("an override in the data directory too: %v", e.a.Modes.All())
+	}
+	if code := do("PATCH", "/api/rules/"+id, `{"mode":""}`); code != 200 {
+		t.Fatalf("clear the mode: %d", code)
+	}
+	fileLacks(t, path, id+":")
+
+	// Each change is in the audit log with what changed in the file.
+	var page audit.Page
+	e.call("GET", "/v1/audit?kind=change", "admin", nil, &page)
+	found := false
+	for _, en := range page.Entries {
+		if d, _ := en.Fields["config_diff"].(string); strings.Contains(d, "+    ai_crawler: challenge") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no audit record with the diff: %+v", page.Entries)
+	}
+	if old, _ := filepath.Glob(filepath.Join(e.dir, "config-history", "tempeh.yaml.2*")); len(old) < 8 {
+		t.Errorf("%d versions kept", len(old))
+	}
+}
+
+// What the file holds and the dashboard cannot place stays the file's.
+func TestConfigFileRefuses(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, append(b, []byte("routes:\n  shop.example.com:\n    - path: /api\n      upstream: http://192.0.2.5\n    - upstream: http://192.0.2.6\n")...), 0o640)
+	if _, err := e.a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	c := dashboardActions(t, e)
+	if code, body := c.do("POST", "/api/routes", `{"host":"shop.example.com","upstream":"http://192.0.2.9"}`, nil); code != http.StatusConflict ||
+		!strings.Contains(body, "conditions") {
+		t.Errorf("a route with conditions replaced: %d %s", code, body)
+	}
+	// A change tempeh would not start with never reaches the file.
+	before, _ := os.ReadFile(path)
+	if code, _ := c.do("PUT", "/api/bots/ai_crawler", `{"action":"challenge"}`, func(r *http.Request) {}); code != 200 {
+		t.Errorf("a good change: %d", code)
+	}
+	os.WriteFile(path, before, 0o640)
+
+	// Not writable (read-only, or not there for tempeh): as before, the
+	// data directory, and the file's own stay fixed.
+	e.a.ConfigFile.Path = filepath.Join(e.dir, "mounted-read-only", "tempeh.yaml")
+	if err := e.a.ConfigFile.Writable(); err == nil {
+		t.Fatal("a file that is not there is writable")
+	}
+	if code, _ := c.do("POST", "/api/hosts", `{"names":["new.example.com"]}`, nil); code != 200 || len(e.a.Edge.Hosts.List()) != 1 {
+		t.Errorf("a host when the file is read-only: %d %v", code, e.a.Edge.Hosts.List())
+	}
+	if st := e.a.configFileState(); st.Writes || st.Why == "" {
+		t.Errorf("state %+v", st)
+	}
+	e.a.Config().WriteConfig = "on"
+	if code, _ := c.do("POST", "/api/hosts", `{"names":["other.example.com"]}`, nil); code != http.StatusServiceUnavailable {
+		t.Errorf("write_config on and a read-only file: %d", code)
+	}
+}
+
+// write_config off keeps the changes in the data directory.
+func TestConfigFileOff(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	e.a.Config().WriteConfig = "off"
+	e.a.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	c := dashboardActions(t, e)
+	if code, _ := c.do("POST", "/api/hosts", `{"names":["shop.example.com"]}`, nil); code != 200 || len(e.a.Edge.Hosts.List()) != 1 {
+		t.Errorf("%d %v", code, e.a.Edge.Hosts.List())
+	}
+	fileLacks(t, path, "shop.example.com")
+}
+
+// The pages editor saves into tempeh.yaml: for every host key by key, for
+// one host its override; what tempeh would not load stays out.
+func TestConfigFilePages(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	c := dashboardActions(t, e)
+	if code, body := c.do("POST", "/api/pages", `{"settings":{"site_name":"Shop","light":{"accent":"#225588"}}}`, nil); code != 200 {
+		t.Fatalf("for every host: %d %s", code, body)
+	}
+	fileHas(t, path, "pages:\n  light:\n    accent: '#225588'\n  site_name: Shop\n")
+	if code, body := c.do("POST", "/api/pages", `{"host":"Blog.Example.com","settings":{"site_name":"Blog"}}`, nil); code != 200 {
+		t.Fatalf("for a host: %d %s", code, body)
+	}
+	fileHas(t, path, "  hosts:\n    blog.example.com:\n      site_name: Blog\n")
+	before, _ := os.ReadFile(path)
+	for _, body := range []string{`{"settings":{"light":{"accent":"red"}}}`, `{"settings":{"logo":"x"}}`, `{"settings":{"texts":"x"}}`} {
+		if code, _ := c.do("POST", "/api/pages", body, nil); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", body, code)
+		}
+	}
+	if now, _ := os.ReadFile(path); string(now) != string(before) {
+		t.Error("a refused change reached the file")
+	}
+	// Without a file to write there is nowhere to save.
+	e.a.ConfigFile = nil
+	if code, _ := c.do("POST", "/api/pages", `{"settings":{"site_name":"X"}}`, nil); code != http.StatusConflict {
+		t.Errorf("without a file: %d", code)
+	}
+}
