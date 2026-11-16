@@ -105,8 +105,8 @@ Commands:
   allow <ip>                      let an address past every rule, for good
   events [-n 20] [-action allow|challenge|tarpit|block|shadow] [-ip IP|CIDR] [-rule ID] [-q text]
          [-category C] [-status 4xx] [-mcp CALL] [-bot NAME [-verified yes|no|unverifiable]]
-         [-api NAME [-op OPERATION|unknown]] [-backend NAME|-]
-                                  recent decisions, newest first
+         [-api NAME [-op OPERATION|unknown]] [-backend NAME|-] [-older [-cursor C]]
+                                  recent decisions, newest first; -older: older than those in memory, from events.history
   why <request-id>                explain one decision
   share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]
                                   a link that shows the decision to someone
@@ -1012,28 +1012,48 @@ func (c *ctl) events(args []string) error {
 	apiName := fs.String("api", "", "an API, as openapi.apis names it")
 	op := fs.String("op", "", "with -api: one of its operations (\"GET /items/{id}\"), or unknown for what its document lacks")
 	backend := fs.String("backend", "", "the route that took the requests (req.backend); - for the main upstream")
+	older := fs.Bool("older", false, "older than the decisions in memory, from events.history (Graylog)")
+	cursor := fs.String("cursor", "", "with -older: go on where the last page said")
 	fs.Parse(args)
 	q := url.Values{"limit": {fmt.Sprint(*n)}, "action": {*action}, "ip": {*ip}, "rule": {*rule}, "q": {*search}}
-	for k, v := range map[string]string{"category": *category, "status": *status, "mcp": *mcp, "bot": *bot, "verified": *verified, "api": *apiName, "op": *op, "backend": *backend} {
+	for k, v := range map[string]string{"category": *category, "status": *status, "mcp": *mcp, "bot": *bot, "verified": *verified, "api": *apiName, "op": *op, "backend": *backend, "cursor": *cursor} {
 		if v != "" {
 			q.Set(k, v)
 		}
 	}
 	var evs []events.Event
-	return c.get("/v1/events?"+q.Encode(), &evs, func() {
-		w := table()
-		fmt.Fprintln(w, "TIME\tID\tACTION\tSCORE\tSTATUS\tCLIENT\tCATEGORY\tREQUEST\tREASON")
-		for _, e := range evs {
-			r := e.Request
-			act := string(e.Decision.Action)
-			if e.Decision.ShadowAction != e.Decision.Action {
-				act += " (shadow: " + string(e.Decision.ShadowAction) + ")"
+	if *older {
+		var page api.HistoryPage
+		return c.get("/v1/events/history?"+q.Encode(), &page, func() {
+			evs = page.Events
+			printEvents(evs)
+			if page.Cursor != "" {
+				fmt.Printf("\nolder: tempeh ctl events -older -cursor %s (with the same filters)\n", page.Cursor)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s %s\t%s\n", r.Time.Local().Format("15:04:05"), r.ID, act,
-				e.Decision.Score, r.Status, r.ClientIP, clean(r.Client.Category), short(r.Method, 16), short(r.URI(), 50), short(e.Decision.Reason, 40))
+		})
+	}
+	return c.get("/v1/events?"+q.Encode(), &evs, func() { printEvents(evs) })
+}
+
+// printEvents prints decisions as a table, newest first; older ones (read
+// back from events.history) with their date.
+func printEvents(evs []events.Event) {
+	w := table()
+	fmt.Fprintln(w, "TIME\tID\tACTION\tSCORE\tSTATUS\tCLIENT\tCATEGORY\tREQUEST\tREASON")
+	for _, e := range evs {
+		r := e.Request
+		act := string(e.Decision.Action)
+		if e.Decision.ShadowAction != e.Decision.Action {
+			act += " (shadow: " + string(e.Decision.ShadowAction) + ")"
 		}
-		w.Flush()
-	})
+		at := r.Time.Local().Format("15:04:05")
+		if e.History != "" {
+			at = r.Time.Local().Format("2006-01-02 15:04:05")
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s %s\t%s\n", at, clean(r.ID), act,
+			e.Decision.Score, r.Status, clean(r.ClientIP), clean(r.Client.Category), short(r.Method, 16), short(r.URI(), 50), short(e.Decision.Reason, 40))
+	}
+	w.Flush()
 }
 
 func (c *ctl) why(id string) error {

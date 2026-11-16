@@ -135,7 +135,7 @@ does their story add up?"** Its design follows from that:
 
 | | |
 | --- | --- |
-| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, least-connections balancing, slow start and sticky visitors, servers drained or in maintenance, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, pseudonyms in place of client addresses. |
+| **Today** | JA4 (also over QUIC), HTTP/2, HTTP/1.1 header order and TCP SYN identity, HTTP/3 at the edge, verified bots and AI agents (address lists, Web Bot Auth), behaviour and reputation per client and per swarm, CEL + Sigma scoring, proof-of-work challenges that grow with the score, Privacy Pass (Private Access Tokens) in place of them and no-JavaScript challenges in 11 languages, auth requests for nginx, Traefik and Caddy, request body checks, shadow mode and replay, runtime rule uploads and tests, Sigma correlation rules, SigmaHQ sync, API requests checked against their OpenAPI documents, several upstream addresses with failover, routes by path, method, header or country to named backends, path prefixes taken off, timeouts per backend and route, least-connections balancing, slow start and sticky visitors, servers drained or in maintenance, several workers with rolling updates, on one host or several through Redis, a labyrinth of generated pages for crawlers that take what they were refused, bans for repeat offenders that double, onion services with one client per circuit, nftables kernel blocking, Apprise alerts, Prometheus/Grafana reporting, log shipping to syslog, Graylog and Loki, older decisions read back from Graylog, pseudonyms in place of client addresses. |
 | **Next: content switching from the dashboard** | Routes with conditions and backends added and changed on the dashboard, not only in tempeh.yaml. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
@@ -3808,8 +3808,13 @@ An event record, as a JSON line:
  "http_host":"example.com","path":"/.env","proto":"HTTP/2.0","status":403,"action":"block",
  "score":90,"reason":"sensitive-files","rules":["sensitive-files"],"category":"tool",
  "ua_family":"curl","user_agent":"curl/8.5","ja4":"t13d1516h2_8daaf6152771_e5627efa2ab1",
- "tls_version":"1.3","reputation":25,"rate_1m":3,"duration_ms":0.22}
+ "tls_version":"1.3","country":"AT","asn":64500,"reputation":25,"rate_1m":3,"duration_ms":0.22}
 ```
+
+Besides these: `bot`, `bot_verified` and `bot_verifiable` for a client
+that claims to be a bot, `backend` for the route that took it, `api`,
+`api_operation` and `api_unknown` for an API, `mcp_endpoint`, `ban`,
+`shadow_action` and `shadow_score`, `node`.
 
 - **Levels.** Blocked and tarpitted requests are `warning`; requests that
   matched a rule but passed, or would be blocked by a shadow rule, are
@@ -3826,7 +3831,9 @@ An event record, as a JSON line:
 - **Same privacy rules as the event log.** Records are built after
   redaction, so credentials in headers, cookie values and secret query
   parameters never leave tempeh. Request headers are only included with
-  `include_headers: true`. JSON encoding keeps client-controlled values
+  `include_headers: true`, the whole decision (as GELF's `full_message`)
+  only with `include_event: true` on a GELF output, for [older decisions
+  from Graylog](#older-decisions-from-graylog). JSON encoding keeps client-controlled values
   from forging extra syslog lines or GELF messages.
 - **Secrets.** HTTP header values can be `env:NAME` or `file:/path`
   (`headers: {Authorization: "env:LOKI_TOKEN"}`), so tokens stay out of the
@@ -3902,6 +3909,69 @@ that is delivering but shows nothing in your log system most likely gets
 filtered there (a Graylog input of another type or port, a stream rule).
 `tempeh_log_records_total` and `tempeh_log_output_up` on `/metrics` say the
 same for alerting.
+
+### Older decisions from Graylog
+
+The dashboard, `/v1/events` and `ctl events` show the decisions in memory:
+the last `events.ring` (10 000) per worker, on a busy site minutes to
+hours. tempeh keeps no more than that, in memory or anywhere, however
+large the site. With `events.history` it reads older ones back from the
+Graylog its GELF output sends them to, when someone pages past the ring:
+
+```yaml
+events:
+  history:
+    from: graylog
+    url: https://graylog.example.com      # Graylog's web interface and API
+    token: env:TEMPEH_GRAYLOG_TOKEN       # or file:/path; never the token itself
+    # streams: [65a1f0c2e4b0a1b2c3d4e5f6] # the stream with tempeh's events; none: every one the token reads
+    # max_age: 720h                       # how far back a search reaches (30 days)
+    # timeout: 10s
+    # tls_verify: full                    # ignore_expiry, or off for https://graylog on an internal network
+    # ca_file: /etc/tempeh/graylog-ca.pem
+logging:
+  outputs:
+    - name: graylog
+      type: gelf
+      url: tcp://graylog:12201
+      events: notable
+      include_event: true                 # optional: the whole decision, so older ones keep their trace
+```
+
+- **Where it shows.** Once the decisions in memory end, the dashboard
+  offers *older, from Graylog*, page by page, with the filters set; `tempeh
+  ctl events -older` does the same (`-cursor` goes on), and so does
+  `GET /v1/events/history`. A decision read back says so in its trace and
+  links to it in Graylog.
+- **What comes back.** By default the fields the GELF output sends: time,
+  request, client, action, score, reason, matched rules, status, JA4, user
+  agent, category, bot, country, network, route, API and MCP endpoint;
+  the trace shows those and names the rules. With `include_event: true` on
+  the output, the whole decision goes along as GELF's `full_message` (a
+  text field, which Graylog indexes however long it is), and an older
+  decision comes back with its full trace. That costs a few KB more per
+  decision in Graylog.
+- **Filters.** Graylog matches the action, the client and an exact status
+  itself; tempeh then runs the whole filter of `/v1/events` on what comes
+  back, so every filter is exact. A filter that needs what the fields leave
+  out (an MCP call, `verified=no`) matches only decisions shipped with
+  `include_event`. Graylog has only what the output sent: `events:
+  notable` (the default) leaves out plain allows.
+- **Graylog's side.** tempeh asks `POST /api/search/messages` (Graylog 6
+  and 7) for its own messages (`app:tempeh AND stream:events`), newest
+  first, below the oldest decision in memory. Make an access token for a
+  user whose role may search the stream with tempeh's events, and nothing
+  else. Values from a filter are quoted, so none changes the query.
+- **Cost.** Nothing until someone pages back: then a page asks Graylog up
+  to five times for 200 decisions, within `timeout`, and at most two such
+  searches run at once (the next gets 429). Nothing is kept afterwards.
+- **Privacy.** With `privacy.addresses: pseudonymize`, Graylog holds only
+  pseudonyms, and `ip=` asks for today's.
+- **`tls_verify`** checks Graylog's certificate as `upstream_tls_verify`
+  checks an upstream's: `off` for a self-signed one on an internal network
+  (`https://graylog` in the same compose project), or `ca_file` for your
+  own CA. The token is read once at the start; changing `events.history`
+  needs a restart.
 
 > [!TIP]
 > Docker's own `gelf` and `syslog` logging drivers can ship tempeh's stderr
@@ -4541,6 +4611,7 @@ viewer. A token without it gets 403, a missing or wrong one 401.
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |
 | `GET /v1/events?action=&ip=&rule=&country=&asn=&host=&path=&category=&status=&mcp=&bot=&verified=&api=&op=&backend=&q=&limit=&before=` | viewer | recent decisions, newest first. `ip=` is an address or a network (`203.0.113.0/24`, `2001:db8:1::/64`). `backend=` is the route that took the request, as `req.backend` names it (`-` for the main upstream and unnamed routes; see [Routes and backends](#routes-and-backends)). `api=` is an API as `openapi.apis` names it, `op=` one of its operations as the trace names it (`GET /items/{id}`), or `unknown` for requests its document lacks. `category=` is a client category (`unknown` for none), `status=` a code (`404`) or a class (`4xx`), `mcp=` an endpoint or a call as *MCP calls* names it (`docs: tools/call search`), `bot=` the bot a client claims to be, `verified=` `yes`, `no` (the check failed) or `unverifiable`. `q=` searches the request id, client, network, JA4, host, path, user agent, reason and rules. `before=<request id>` returns the next page; `X-Total-Count` and `X-Offset` give the matches in memory and the page's position |
+| `GET /v1/events/history?cursor=&limit=` and the filters of `/v1/events` | viewer | decisions older than those in memory, read back from Graylog ([events.history](#older-decisions-from-graylog)): `{source, events, cursor}`, newest first; `cursor=` goes on to older ones. 404 without `events.history`, 502 when Graylog fails, 429 while two searches run |
 | `GET /v1/events/summary` | viewer | what the matching decisions in memory add up to, with the same filters: paths, blocked paths, rules, hosts, clients, networks, countries, user agents, JA4, actions and statuses |
 | `GET /v1/events/{id}` | viewer | one decision with its trace |
 | `GET /v1/events/{id}/trace` | viewer | the same as text, as `tempeh ctl why` prints it; the dashboard copies it |
@@ -4637,7 +4708,7 @@ restart, such as `listen.https`, `upstream_timeout.response`,
 | **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files, and bans for [repeat offenders](#repeat-offenders) |
-| **`events`** | event log path, size, ring buffer, sampling, header and query redaction |
+| **`events`** | event log path, size, ring buffer, sampling, header and query redaction; `history`: where older decisions are read back from (see [Older decisions from Graylog](#older-decisions-from-graylog)) |
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
 | **`labyrinth`** | the pages `action: labyrinth` answers with: how long each is held, links per page, a corpus of one's own (see [Labyrinth](#labyrinth)) |
 | **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, counting IPv6 clients per network (the /48), and the visitor cookie that shows who comes back |
@@ -4767,6 +4838,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping), the Aho–Corasick prefilter, correlation rules |
 | `internal/state` | per-client counters (bounded), bans, hosts, routes, tokens and the other settings made at runtime |
 | `internal/events` | ring buffer and JSONL event log; reading the other workers' logs |
+| `internal/history` | decisions older than the ring, read back from Graylog |
 | `internal/flock` | file locks between workers that share `/data` |
 | `internal/cluster` | state shared with workers on other hosts: counters, sets, secrets, the decision stream |
 | `internal/redis` | a small Redis/Valkey client (RESP2, TLS, ACL users, pipelining) |

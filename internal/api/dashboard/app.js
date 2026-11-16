@@ -771,7 +771,23 @@
   function resetPaging() {
     state.before = "";
     state.cursors = [];
+    state.hist = null;
   }
+
+  // Decisions older than the ring, read back from the log system
+  // (events.history): cursor is the page shown ("" the first, right below
+  // the ring), stack the ones before it, next the one after it.
+  function historyPath() {
+    const p = new URLSearchParams({ limit: String(PAGE) });
+    if (state.action !== "all") p.set("action", state.action);
+    filterParams(p);
+    if (state.host) p.set("host", state.host);
+    if (state.hist.cursor) p.set("cursor", state.hist.cursor);
+    return "api/events/history?" + p;
+  }
+
+  const historyName = () => state.history === "graylog" ? "Graylog" : clean(state.history || "");
+  const backToMemory = () => el("button", { type: "button", class: "btn", onclick: () => { state.hist = null; afterPage(); } }, "back to the decisions in memory");
 
   function renderScope() {
     const scope = $("scope");
@@ -853,6 +869,11 @@
   function renderLedger() {
     const list = state.events;
     renderGroupShare();
+    if (!list.length && state.hist) {
+      empty($("ledger"), "Nothing older in " + historyName() + (filtered() || state.action !== "all" ? " matches." : "."),
+        "It reaches back events.history.max_age (30 days by default), and holds what log shipping sent.", backToMemory());
+      return;
+    }
     if (!list.length) {
       if (state.before) {
         empty($("ledger"), "This page is no longer in memory.", "Newer decisions pushed it out of the ring buffer.",
@@ -908,9 +929,19 @@
           on.worker ? el("th", { "data-col": "worker", scope: "col", class: "opt" }, "worker") : null,
           on.reason ? el("th", { "data-col": "reason", scope: "col", class: "opt opt--wide" }, "reason") : null)),
         el("tbody", {}, rows))),
-      pager("Decision pages", from, to, state.total,
-        state.before ? () => { state.before = state.cursors.pop() || ""; afterPage(); } : null,
-        to < state.total ? () => { state.cursors.push(state.before); state.before = list[list.length - 1].request.id; afterPage(); } : null));
+      state.hist ? [
+        el("p", { class: "meta" }, "Older than the decisions in memory, read back from " + historyName() + ". ", backToMemory()),
+        pager("Decision pages", 0, 0, 0,
+          () => { if (state.hist.stack.length) state.hist.cursor = state.hist.stack.pop(); else state.hist = null; afterPage(); },
+          state.hist.next ? () => { state.hist.stack.push(state.hist.cursor); state.hist.cursor = state.hist.next; afterPage(); } : null),
+      ] : [
+        pager("Decision pages", from, to, state.total,
+          state.before ? () => { state.before = state.cursors.pop() || ""; afterPage(); } : null,
+          to < state.total ? () => { state.cursors.push(state.before); state.before = list[list.length - 1].request.id; afterPage(); } : null),
+        to >= state.total && state.history ? el("p", { class: "meta" }, "That is the oldest in memory. ",
+          el("button", { type: "button", class: "btn", onclick: () => { state.hist = { cursor: "", stack: [], next: "" }; afterPage(); } },
+            "older, from " + historyName())) : null,
+      ]);
     fitColumns();
   }
 
@@ -931,6 +962,22 @@
   }
 
   async function loadLedger(live) {
+    if (state.hist) {
+      if (live) return; // older decisions do not change: no search every refresh
+      const gen = ++state.ledgerGen;
+      try {
+        const { body } = await fetchJSON(historyPath());
+        if (gen !== state.ledgerGen || !state.hist) return;
+        state.hist.next = (body && body.cursor) || "";
+        const evs = (body && body.events) || [];
+        showEvents({ events: evs, total: evs.length, offset: 0 }, false, new Set());
+      } catch (err) {
+        if (gen !== state.ledgerGen) return;
+        empty($("ledger"), "Could not read the older decisions: " + clean(err.message),
+          "events.history says where they are read from; the token needs search rights on the stream.", backToMemory());
+      }
+      return;
+    }
     const gen = ++state.ledgerGen;
     try {
       const { body, headers } = await fetchJSON(eventsPath());
@@ -1104,8 +1151,19 @@
       facts.push(["cost", clean(r.cost + " expected" + (r.cost_spent ? ", " + r.cost_spent + " spent" : "") +
         (r.route ? " (route " + r.route + ")" : "") + "; " + fmt(c.cost_1m) + " for this client in the last minute")]);
     }
-    facts.push(["behaviour", c.rate_1m + " requests, " + c.not_found_1m + " not found, " + c.errors_1m + " errors, " +
-      c.distinct_paths_1m + " paths in the last minute; penalty " + (c.penalty || 0).toFixed(1)]);
+    if (!e.partial) {
+      facts.push(["behaviour", c.rate_1m + " requests, " + c.not_found_1m + " not found, " + c.errors_1m + " errors, " +
+        c.distinct_paths_1m + " paths in the last minute; penalty " + (c.penalty || 0).toFixed(1)]);
+    } else if (c.penalty || c.rate_1m) {
+      facts.push(["behaviour", fmt(c.rate_1m || 0) + " requests in the last minute; penalty " + (c.penalty || 0).toFixed(1)]);
+    }
+    // Read back from the log system (events.history): this worker no
+    // longer holds it, so what needs the decision in memory is left out.
+    const hist = !!e.history;
+    const from = hist ? el("p", { class: "meta" },
+      "Read back from " + (e.history === "graylog" ? "Graylog" : clean(e.history)) +
+      (e.partial ? ": only the fields log shipping sends. With include_event on the GELF output, older decisions keep their whole trace. " : ". "),
+      e.link ? el("a", { href: e.link, target: "_blank", rel: "noopener noreferrer" }, "Open it there") : null) : null;
 
     const verdict = el("p", { class: "verdict" }, el("span", { class: "act-" + d.action }, d.action), ", score " + d.score,
       d.reason ? ", reason " + clean(d.reason) : "");
@@ -1114,7 +1172,7 @@
       : null;
 
     return el("div", { class: "well", key: r.id },
-      el("div", { class: "prompt" },
+      hist ? null : el("div", { class: "prompt" },
         el("p", {}, el("span", { class: "prompt__sign", "aria-hidden": "true" }, "$ "), "tempeh ctl why ", el("span", { class: "prompt__arg" }, clean(r.id))),
         el("span", { class: "prompt__acts" },
           copyIcon("Copy the command", "copy", "tempeh ctl why " + r.id, "Copied the command."),
@@ -1124,8 +1182,9 @@
           allowed.enabled && allowed.share ? el("button", { type: "button", class: "btn btn--icon btn--copy", "aria-pressed": String(sharing.id === r.id),
             "aria-label": "Share this decision with someone without the dashboard", title: "Share this decision with someone without the dashboard",
             onclick: () => shareToggle(e) }, icon(ICONS.share)) : null)),
-      quickPanel(e),
-      sharePanel(e),
+      from,
+      hist ? null : quickPanel(e),
+      hist ? null : sharePanel(e),
       el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
       c.ua_tls_mismatch ? el("p", { class: "flag-note" }, "The user-agent claims a browser the TLS handshake does not match.") : null,
       c.browser_gaps && c.browser_gaps.length ? el("p", { class: "flag-note" }, "The user-agent claims a browser, but the request lacks what it always sends: " + clean(c.browser_gaps.join(", ")) + ".") : null,
@@ -1133,7 +1192,8 @@
       c.ua_h2_mismatch ? el("p", { class: "flag-note" }, "The user-agent names a browser whose HTTP/2 stack sends its pseudo-headers in another order.") : null,
       c.early_retries_1m ? el("p", { class: "flag-note" }, c.early_retries_1m + " requests in the last minute came before Retry-After had passed.") : null,
       verdict, shadow,
-      matchTable("Matched rules", d.matches),
+      e.partial ? (d.matches && d.matches.length ? el("p", {}, "Matched rules: " + clean(d.matches.map((m) => m.rule).join(", ")) + ".") : null)
+        : matchTable("Matched rules", d.matches),
       matchTable("Matched after the response, added to the client's reputation", e.response_matches),
       (d.errors || []).map((x) => el("p", { class: "meta" }, "Rule error: " + clean(x))),
       el("dl", { class: "trace" },
@@ -2578,6 +2638,7 @@
     $("version").textContent = /^\d/.test(s.version || "") ? "v" + s.version : clean(s.version || "");
     $("uptime").textContent = "up " + s.uptime + (s.node ? " on worker " + clean(s.node) : "");
     state.servedHosts = s.hosts || [];
+    state.history = s.history || "";
     state.challenges = s.thresholds.challenge > 0 || (s.counters && s.counters.challenged > 0);
     const rules = Object.entries(s.rules || {}).sort();
     const total = rules.reduce((a, [, n]) => a + n, 0);

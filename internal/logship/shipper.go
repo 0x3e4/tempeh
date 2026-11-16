@@ -200,20 +200,24 @@ func (s *Shipper) Event(ev *events.Event) {
 	if s == nil || !s.events {
 		return
 	}
-	var plain, withHeaders *Record
+	var made [2][2]*Record // by include_headers and include_event
 	for _, o := range s.outputs {
 		if !o.streams[StreamEvents] || !eventWanted(o.opt.Events, ev) {
 			continue
 		}
-		r := &plain
-		if o.opt.IncludeHeaders {
-			r = &withHeaders
+		h, f := b2i(o.opt.IncludeHeaders), b2i(o.opt.IncludeEvent)
+		if made[h][f] == nil {
+			made[h][f] = eventRecord(ev, o.opt.IncludeHeaders, o.opt.IncludeEvent)
 		}
-		if *r == nil {
-			*r = eventRecord(ev, o.opt.IncludeHeaders)
-		}
-		o.enqueue(*r)
+		o.enqueue(made[h][f])
 	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // Close delivers what is queued, waiting until ctx is done at most.

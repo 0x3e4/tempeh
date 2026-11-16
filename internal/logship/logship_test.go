@@ -93,7 +93,7 @@ func TestSyslogRFC3164AndCEE(t *testing.T) {
 // escaping removes newlines, NULs and other control characters.
 func TestLogInjection(t *testing.T) {
 	ev := blockedEvent("/x\n<13>1 2026-01-01T00:00:00Z evil tempeh - audit - {\"msg\":\"forged\"}\x00\r")
-	r := eventRecord(ev, true)
+	r := eventRecord(ev, true, false)
 	o := Output{Type: "syslog", URL: "udp://127.0.0.1:514", Facility: "local0", AppName: "tempeh"}
 	e, _ := newSyslogEncoder(&o)
 	for name, b := range map[string][]byte{
@@ -440,15 +440,33 @@ func TestFiltersAndLevels(t *testing.T) {
 			t.Errorf("%s: got %v", c.filter, got)
 		}
 	}
-	if eventRecord(notable, false).Level != LevelNotice || eventRecord(tarpit, false).Level != slog.LevelWarn ||
-		eventRecord(clean, false).Level != slog.LevelInfo {
+	if eventRecord(notable, false, false).Level != LevelNotice || eventRecord(tarpit, false, false).Level != slog.LevelWarn ||
+		eventRecord(clean, false, false).Level != slog.LevelInfo {
 		t.Error("event levels")
 	}
-	if r := eventRecord(blockedEvent("/"), false); hasField(r, "headers") {
+	if r := eventRecord(blockedEvent("/"), false, false); hasField(r, "headers") {
 		t.Error("headers included without include_headers")
 	}
-	if r := eventRecord(blockedEvent("/"), true); !hasField(r, "headers") {
+	if r := eventRecord(blockedEvent("/"), true, false); !hasField(r, "headers") {
 		t.Error("headers missing with include_headers")
+	}
+	// include_event: the whole decision, as GELF's full_message, so it
+	// can be read back (events.history) with its trace.
+	ev := blockedEvent("/x")
+	r := eventRecord(ev, false, true)
+	var back events.Event
+	if err := json.Unmarshal([]byte(r.Full), &back); err != nil || back.Request.ID != ev.Request.ID || back.Decision.Action != ev.Decision.Action {
+		t.Fatalf("full event: %v %+v", err, back.Request)
+	}
+	var gelf map[string]any
+	if err := json.Unmarshal(newGELFEncoder(&Output{Hostname: "w1"}).encode(r), &gelf); err != nil || gelf["full_message"] != r.Full {
+		t.Fatalf("gelf full_message: %v %v", err, gelf["full_message"])
+	}
+	if eventRecord(ev, false, false).Full != "" {
+		t.Error("the whole event shipped without include_event")
+	}
+	if err := Prepare([]Output{{Type: "loki", URL: "http://loki:3100", IncludeEvent: true}}); err == nil {
+		t.Error("include_event taken for loki")
 	}
 }
 

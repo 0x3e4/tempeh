@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Decisions older than the ring, read back from Graylog: with
+  `events.history` (`from: graylog`, the URL, an access token from
+  `env:` or `file:`, `tls_verify` and `ca_file` for an internal one), the
+  dashboard offers *older, from Graylog* once the decisions in memory end,
+  `tempeh ctl events -older` pages back, and `GET /v1/events/history`
+  answers with a cursor. tempeh keeps none of them: it asks Graylog's
+  search API when someone pages back, at most two searches at once, and
+  runs the filters of `/v1/events` on what comes back. A decision read back
+  says so and links to it in Graylog. By default it holds the fields the
+  GELF output sends; `include_event: true` on the output sends the whole
+  decision as `full_message`, so older ones keep their trace. Event records
+  shipped to any output now also carry `country`, `asn`, `backend`, `api`,
+  `api_operation`, `api_unknown`, `mcp_endpoint` and `bot_verifiable`.
+
 - `unchecked` in an entry of `openapi.apis`: paths the document is not
   about, with what is below them, such as the API's own documentation
   pages (`[/api/docs, /api/redoc]`). Their requests are not checked against

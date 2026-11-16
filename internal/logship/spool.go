@@ -410,6 +410,8 @@ func decodeRecord(line []byte) (*Record, error) {
 			r.Level, _ = ParseLevel(str)
 		case i == 3 && key == "msg":
 			json.Unmarshal(raw, &r.Message)
+		case key == "full_message" && !dec.More():
+			json.Unmarshal(raw, &r.Full) // written last
 		default:
 			r.Fields = append(r.Fields, Field{key, decodeValue(raw)})
 		}

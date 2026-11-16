@@ -1,0 +1,114 @@
+package api
+
+import (
+	"net/http"
+	"net/netip"
+	"strconv"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/history"
+	"github.com/0x3e4/tempeh/internal/privacy"
+)
+
+// maxSearches bounds the history searches running at once: each asks the
+// log system for up to a thousand decisions.
+const maxSearches = 2
+
+// HistoryPage is the answer of GET /v1/events/history.
+type HistoryPage struct {
+	Source string         `json:"source"`
+	Events []events.Event `json:"events"`
+	// Cursor goes on to older decisions (?cursor=); "" when there are none.
+	Cursor string `json:"cursor,omitempty"`
+}
+
+// eventHistory pages back through the decisions older than the ring, in
+// the log system events.history names, with the filters of /v1/events:
+// ?cursor= from the page before, or none to start below the ring.
+func (a *API) eventHistory(w http.ResponseWriter, r *http.Request) {
+	if a.History == nil {
+		writeErr(w, http.StatusNotFound, "events.history is not set: decisions older than the ring are not read back")
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	filter, err := a.eventFilter(q)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if a.searching.Add(1) > maxSearches {
+		a.searching.Add(-1)
+		w.Header().Set("Retry-After", "2")
+		writeErr(w, http.StatusTooManyRequests, "searches already running; try again")
+		return
+	}
+	defer a.searching.Add(-1)
+	query := history.Query{Cursor: q.Get("cursor"), Limit: limit, Keep: filter, Exact: a.exactFields(q)}
+	if query.Cursor == "" {
+		query.Before, query.Skip = a.ringFloor()
+	}
+	page, err := a.History.Search(r.Context(), query)
+	if err != nil && len(page.Events) == 0 {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if page.Events == nil {
+		page.Events = []events.Event{}
+	}
+	writeJSON(w, http.StatusOK, HistoryPage{Source: a.History.Name(), Events: page.Events, Cursor: page.Cursor})
+}
+
+// ringFloor is where the history starts: the oldest decision in the ring
+// (now when it is empty), and those at that moment, which it shows.
+func (a *API) ringFloor() (time.Time, []string) {
+	var oldest time.Time
+	var at []string
+	a.Edge.Events.Each(func(e *events.Event) {
+		switch t := e.Request.Time; {
+		case oldest.IsZero() || t.Before(oldest):
+			oldest, at = t, []string{e.Request.ID}
+		case t.Equal(oldest):
+			at = append(at, e.Request.ID)
+		}
+	})
+	if oldest.IsZero() {
+		oldest = time.Now()
+	}
+	return oldest, at
+}
+
+// exactFields are the filters the log system can match itself, as log
+// shipping names the fields; the whole filter runs on what it returns.
+func (a *API) exactFields(q map[string][]string) map[string]string {
+	get := func(k string) string {
+		if v := q[k]; len(v) > 0 {
+			return v[0]
+		}
+		return ""
+	}
+	out := map[string]string{}
+	if act := get("action"); act != "" && act != "shadow" {
+		out["action"] = act
+	}
+	if s := get("status"); len(s) == 3 {
+		if n, err := strconv.Atoi(s); err == nil && n >= 100 && n <= 599 {
+			out["status"] = s
+		}
+	}
+	// One client, as the events name it: its pseudonym with
+	// privacy.addresses: pseudonymize.
+	switch ip := get("ip"); {
+	case privacy.IsPseudonym(ip):
+		out["client_ip"] = ip
+	case ip != "":
+		if addr, err := netip.ParseAddr(ip); err == nil {
+			out["client_ip"] = a.shown(addr.Unmap().String())
+		}
+	}
+	return out
+}

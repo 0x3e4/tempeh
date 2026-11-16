@@ -30,6 +30,10 @@ func (e *gelfEncoder) encode(r *Record) []byte {
 	b = appendValue(b, e.host)
 	b = append(b, `,"short_message":`...)
 	b = appendValue(b, r.Message)
+	if r.Full != "" {
+		b = append(b, `,"full_message":`...)
+		b = appendValue(b, r.Full)
+	}
 	b = fmt.Appendf(b, `,"timestamp":%.6f,"level":%d,"_app":"tempeh","_stream":`,
 		float64(r.Time.UnixMicro())/1e6, severity(r.Level))
 	b = appendValue(b, r.Stream)

@@ -1,6 +1,7 @@
 package logship
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -29,9 +30,10 @@ func eventWanted(filter string, ev *events.Event) bool {
 	}
 }
 
-// eventRecord flattens an event into the fields log systems index well.
-// The event has already been redacted and bounded by the event log.
-func eventRecord(ev *events.Event, headers bool) *Record {
+// eventRecord flattens an event into the fields log systems index well,
+// and with full the whole event as JSON (Record.Full). The event has
+// already been redacted and bounded by the event log.
+func eventRecord(ev *events.Event, headers, full bool) *Record {
 	r, d, c := &ev.Request, &ev.Decision, &ev.Request.Client
 	level := slog.LevelInfo
 	switch {
@@ -91,6 +93,28 @@ func eventRecord(ev *events.Event, headers bool) *Record {
 	if c.Bot != "" {
 		add("bot", c.Bot)
 		add("bot_verified", c.BotVerified)
+		add("bot_verifiable", c.Verifiable)
+	}
+	if c.Country != "" {
+		add("country", c.Country)
+	}
+	if c.ASN != 0 {
+		add("asn", int64(c.ASN))
+	}
+	if r.Backend != "" {
+		add("backend", r.Backend)
+	}
+	if r.API.Name != "" {
+		add("api", r.API.Name)
+		if r.API.Operation != "" {
+			add("api_operation", r.API.Operation)
+		}
+		if r.API.Unknown != "" {
+			add("api_unknown", r.API.Unknown)
+		}
+	}
+	if r.MCP.Endpoint != "" {
+		add("mcp_endpoint", r.MCP.Endpoint)
 	}
 	if ua := r.Headers["user-agent"]; ua != "" {
 		add("user_agent", ua)
@@ -111,5 +135,11 @@ func eventRecord(ev *events.Event, headers bool) *Record {
 	if headers && len(r.Headers) > 0 {
 		add("headers", r.Headers)
 	}
-	return &Record{Time: r.Time, Stream: StreamEvents, Level: level, Message: msg, Fields: fs}
+	rec := &Record{Time: r.Time, Stream: StreamEvents, Level: level, Message: msg, Fields: fs}
+	if full {
+		if data, err := json.Marshal(ev); err == nil {
+			rec.Full = string(data)
+		}
+	}
+	return rec
 }

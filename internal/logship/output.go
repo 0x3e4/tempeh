@@ -32,6 +32,10 @@ type Output struct {
 	Level   string   `yaml:"level"`   // minimum level of app records (default info)
 	// IncludeHeaders adds the (redacted) request headers to event records.
 	IncludeHeaders bool `yaml:"include_headers"`
+	// IncludeEvent (gelf only) adds the whole decision, as the event log
+	// holds it, as GELF's full_message: the dashboard can then show a
+	// decision it reads back from Graylog (events.history) with its trace.
+	IncludeEvent bool `yaml:"include_event"`
 
 	// syslog
 	Format   string `yaml:"format"`   // rfc5424 (default) or rfc3164
@@ -135,6 +139,9 @@ func Prepare(outs []Output) error {
 			if s != StreamEvents && s != StreamAudit && s != StreamApp {
 				return fmt.Errorf("%s: unknown stream %q (events, audit, app)", where, s)
 			}
+		}
+		if o.IncludeEvent && o.Type != "gelf" {
+			return fmt.Errorf("%s: include_event is for gelf outputs (it fills full_message)", where)
 		}
 		switch o.Events {
 		case "":

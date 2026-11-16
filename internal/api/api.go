@@ -25,6 +25,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/explain"
 	"github.com/0x3e4/tempeh/internal/feed"
+	"github.com/0x3e4/tempeh/internal/history"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/privacy"
@@ -97,8 +98,12 @@ type API struct {
 	Auth *DashboardAuth
 	// Tokens are the API tokens made with a role (optional).
 	Tokens *state.Tokens
+	// History reads decisions older than the ring back (events.history;
+	// optional).
+	History history.Source
 
-	testing atomic.Bool // a rule test is running
+	testing   atomic.Bool  // a rule test is running
+	searching atomic.Int32 // history searches running
 }
 
 func tokenMatches(got, want string) bool {
@@ -145,6 +150,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/bans/{id}", op(a.removeBan))
 	mux.HandleFunc("GET /v1/events", read(a.listEvents))
 	mux.HandleFunc("GET /v1/events/summary", read(a.eventSummary))
+	mux.HandleFunc("GET /v1/events/history", read(a.eventHistory))
 	mux.HandleFunc("GET /v1/events/{id}", read(a.getEvent))
 	mux.HandleFunc("GET /v1/events/{id}/trace", read(a.eventTrace))
 	mux.HandleFunc("POST /v1/events/{id}/share", op(a.createShare))
@@ -292,6 +298,9 @@ type Status struct {
 	// Privacy says how client addresses are kept: "" as they are, or
 	// pseudonymized with the day of the key in use.
 	Privacy string `json:"privacy,omitempty"`
+	// History names where decisions older than the ring are read back
+	// from (events.history): "graylog", or "".
+	History string `json:"history,omitempty"`
 	// Upstreams are the addresses requests go to, the main upstream's and
 	// the routes', and whether this worker sends them requests.
 	Upstreams []edge.UpstreamTarget `json:"upstreams,omitempty"`
@@ -366,6 +375,9 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	st.Upstreams = a.Edge.UpstreamTargets()
 	if p := a.Edge.Privacy; p != nil {
 		st.Privacy = "pseudonymized, key of " + p.Day()
+	}
+	if a.History != nil {
+		st.History = a.History.Name()
 	}
 	writeJSON(w, http.StatusOK, st)
 }

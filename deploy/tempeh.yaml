@@ -498,6 +498,17 @@ events:
   # parameter that holds a URL (to=, next=). [] disables.
   redact_query_params: [token, secret, password, passwd, pwd, signature, sig, apikey, api_key,
                         key, code, session, jwt, auth, otp, ticket, credential]
+  # Decisions older than the ring, read back from the Graylog a GELF output
+  # sends them to, when someone pages past the ring. Read at startup.
+  # history:
+  #   from: graylog                   # "" (default): off
+  #   url: https://graylog.example.com
+  #   token: env:TEMPEH_GRAYLOG_TOKEN # an access token of a user that may search tempeh's stream
+  #   streams: []                     # stream ids; none: every stream the token reads
+  #   max_age: 720h                   # how far back a search reaches
+  #   timeout: 10s
+  #   tls_verify: full                # ignore_expiry, or off (a self-signed certificate on an internal network)
+  #   ca_file: ""
 
 # Protect the upstream from clients that hold connections open, and from
 # bodies and responses no application should see.
@@ -596,6 +607,7 @@ logging:
   #   streams: [events, audit]
   #   events: blocked
   #   include_headers: true    # redacted request headers in event records
+  #   include_event: true      # gelf: the whole decision as full_message, for events.history's traces
   # - name: vector
   #   type: json               # JSON lines: udp://, tcp://, tls://, or http(s):// (NDJSON batches)
   #   url: https://vector.internal:8686/

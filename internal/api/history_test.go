@@ -1,0 +1,92 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/history"
+)
+
+// stubHistory answers searches with the decisions it holds, as a log
+// system would, and says what it was asked.
+type stubHistory struct {
+	held []events.Event
+	got  history.Query
+	err  error
+}
+
+func (s *stubHistory) Name() string { return "graylog" }
+
+func (s *stubHistory) Search(_ context.Context, q history.Query) (history.Page, error) {
+	s.got = q
+	var out []events.Event
+	for _, ev := range s.held {
+		if q.Keep == nil || q.Keep(&ev) {
+			out = append(out, ev)
+		}
+	}
+	return history.Page{Events: out, Cursor: "next"}, s.err
+}
+
+// GET /v1/events/history starts below the ring, takes the filters of
+// /v1/events (the exact ones passed on, the whole one run on what comes
+// back), and says where the next page starts; viewers may read it.
+func TestEventHistory(t *testing.T) {
+	e := setup(t)
+	if code := e.call("GET", "/v1/events/history", "reader", nil, nil); code != http.StatusNotFound {
+		t.Fatalf("without events.history: %d", code)
+	}
+	for _, p := range []string{"/a", "/b"} {
+		req, _ := http.NewRequest("GET", e.front.URL+p, nil)
+		req.Host = "shop.example.com"
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	ring := e.a.Edge.Events.Recent(10, nil)
+	oldest := ring[len(ring)-1]
+
+	old := time.Now().Add(-48 * time.Hour)
+	st := &stubHistory{held: []events.Event{
+		{Request: engine.Request{ID: "old1", Time: old, ClientIP: "203.0.113.7", Host: "shop.example.com", Path: "/x"}, Decision: engine.Decision{Action: engine.ActionBlock}, History: "graylog", Partial: true},
+		{Request: engine.Request{ID: "old2", Time: old, ClientIP: "198.51.100.1", Host: "shop.example.com", Path: "/y"}, Decision: engine.Decision{Action: engine.ActionBlock}, History: "graylog", Partial: true},
+	}}
+	e.a.History = st
+	var page HistoryPage
+	if code := e.call("GET", "/v1/events/history?action=block&ip=203.0.113.7&limit=10", "reader", nil, &page); code != http.StatusOK {
+		t.Fatalf("history: %d", code)
+	}
+	if page.Source != "graylog" || len(page.Events) != 1 || page.Events[0].Request.ID != "old1" || page.Cursor != "next" {
+		t.Fatalf("page %+v", page)
+	}
+	if !st.got.Before.Equal(oldest.Request.Time) || len(st.got.Skip) == 0 || st.got.Exact["action"] != "block" ||
+		st.got.Exact["client_ip"] != "203.0.113.7" || st.got.Limit != 10 {
+		t.Errorf("asked %+v", st.got)
+	}
+	e.call("GET", "/v1/events/history?cursor=abc&ip=203.0.113.0/24", "reader", nil, &page)
+	if st.got.Cursor != "abc" || !st.got.Before.IsZero() || st.got.Exact["client_ip"] != "" {
+		t.Errorf("a cursor goes on, a network is no exact field: %+v", st.got)
+	}
+	if code := e.call("GET", "/v1/events/history?status=nope", "reader", nil, nil); code != http.StatusBadRequest {
+		t.Errorf("a bad filter: %d", code)
+	}
+	var status Status
+	e.call("GET", "/v1/status", "reader", nil, &status)
+	if status.History != "graylog" {
+		t.Errorf("status history %q", status.History)
+	}
+	st.held, st.err = nil, errSearch
+	if code := e.call("GET", "/v1/events/history", "reader", nil, nil); code != http.StatusBadGateway {
+		t.Errorf("a failing search: %d", code)
+	}
+}
+
+var errSearch = &searchErr{}
+
+type searchErr struct{}
+
+func (*searchErr) Error() string { return "graylog: 500 boom" }

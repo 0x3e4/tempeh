@@ -38,6 +38,29 @@ type Event struct {
 	// SavedBytes estimates what it would have sent (cost.Learner.Size).
 	Saved      bool  `json:"saved,omitempty"`
 	SavedBytes int64 `json:"saved_bytes,omitempty"`
+	// History says where a decision older than the ring was read back from
+	// (events.history): "graylog". Partial: it holds only the fields log
+	// shipping sends, not the trace (the output's include_event was off).
+	// Link opens it there.
+	History string `json:"history,omitempty"`
+	Partial bool   `json:"partial,omitempty"`
+	Link    string `json:"link,omitempty"`
+}
+
+// HistoryOptions say where decisions older than the ring are read back
+// from: the log system log shipping sends them to (events.history).
+type HistoryOptions struct {
+	From    string   `yaml:"from"`    // "" (off) or graylog
+	URL     string   `yaml:"url"`     // https://graylog.example.com
+	Token   string   `yaml:"token"`   // env:NAME (or file:/path): a Graylog access token
+	Streams []string `yaml:"streams"` // stream ids to search; none: every stream the token may read
+	// MaxAge is how far back a search reaches (default 30 days).
+	MaxAge  time.Duration `yaml:"max_age"`
+	Timeout time.Duration `yaml:"timeout"` // per search (default 10s)
+	// TLSVerify: full (default), ignore_expiry or off (a self-signed
+	// certificate on an internal network); CAFile adds a CA to trust.
+	TLSVerify string `yaml:"tls_verify"`
+	CAFile    string `yaml:"ca_file"`
 }
 
 // Options configure the event log.
@@ -51,6 +74,8 @@ type Options struct {
 	// stored (reset tokens, OAuth codes, API keys in URLs). A name matches
 	// if it contains one of these words; nil means DefaultRedactQuery.
 	RedactQuery []string `yaml:"redact_query_params"`
+	// History reads decisions older than the ring back from Graylog.
+	History HistoryOptions `yaml:"history"`
 
 	// Node names this worker when several share a data directory. Each
 	// writes its own log, <name>.<node>.jsonl next to Path, and reads the

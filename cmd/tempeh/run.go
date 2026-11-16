@@ -32,6 +32,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/flock"
 	"github.com/0x3e4/tempeh/internal/geo"
+	"github.com/0x3e4/tempeh/internal/history"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
@@ -408,6 +409,16 @@ func cmdRun(args []string) error {
 		return err
 	}
 
+	// Decisions older than the ring, read back from Graylog when someone
+	// pages past it.
+	older, err := history.New(cfg.Events.History)
+	if err != nil {
+		return err
+	}
+	if older != nil {
+		log.Info("decisions older than the ring are read back", "from", older.Name(), "url", redactURL(cfg.Events.History.URL))
+	}
+
 	var current atomic.Pointer[config.Config]
 	current.Store(cfg)
 	var reloadMu sync.Mutex
@@ -429,6 +440,7 @@ func cmdRun(args []string) error {
 		Started:     time.Now(),
 		Auth:        dashAuth,
 		Tokens:      tokens,
+		History:     older,
 		Storage:     storage(cfg, cl, &sharedNow),
 		Reload: func() (*config.Diagnostics, error) {
 			reloadMu.Lock()

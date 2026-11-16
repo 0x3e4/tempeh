@@ -51,6 +51,9 @@ type Record struct {
 	Level   slog.Level
 	Message string
 	Fields  []Field
+	// Full is the whole decision as JSON (include_event), for GELF's
+	// full_message: a text field, which Graylog indexes however long it is.
+	Full string
 }
 
 // levelName is the lowercase level name used in JSON and as a Loki label.
@@ -122,6 +125,10 @@ func (r *Record) appendJSON(b []byte, extra ...Field) []byte {
 			b = append(b, ':')
 			b = appendValue(b, f.Value)
 		}
+	}
+	if r.Full != "" { // a GELF output's (include_event), kept through the spool
+		b = append(b, `,"full_message":`...)
+		b = appendValue(b, r.Full)
 	}
 	return append(b, '}')
 }

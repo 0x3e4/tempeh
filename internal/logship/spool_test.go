@@ -23,14 +23,14 @@ import (
 // A record comes back from the spool as it went in.
 func TestSpoolRecordRoundTrip(t *testing.T) {
 	ev := blockedEvent("/.env")
-	in := eventRecord(ev, true)
+	in := eventRecord(ev, true, true) // the whole event too (include_event)
 	in.Fields = append(in.Fields, Field{"none", nil}, Field{"ratio", 0.25}, Field{"nested", json.RawMessage(`{"a":[1,2]}`)})
 	line := in.appendJSON(nil)
 	out, err := decodeRecord(append(line, '\n'))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !out.Time.Equal(in.Time) || out.Stream != in.Stream || out.Level != in.Level || out.Message != in.Message {
+	if !out.Time.Equal(in.Time) || out.Stream != in.Stream || out.Level != in.Level || out.Message != in.Message || out.Full == "" || out.Full != in.Full {
 		t.Fatalf("%+v\n%+v", in, out)
 	}
 	if got := out.appendJSON(nil); !bytes.Equal(got, line) {

@@ -828,6 +828,43 @@ func validHeaderName(h string) bool {
 	return h != "" && !strings.ContainsFunc(h, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune("()<>@,;:\\\"/[]?={}", r) })
 }
 
+// checkHistory checks events.history and fills in its defaults. The token
+// itself is read when tempeh starts (history.New), not here.
+func checkHistory(h *events.HistoryOptions) error {
+	switch h.From {
+	case "":
+		return nil
+	case "graylog":
+	default:
+		return fmt.Errorf("events.history.from must be graylog (or empty), not %q", h.From)
+	}
+	u, err := url.Parse(h.URL)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" {
+		return errors.New("events.history.url must be the http(s) URL of Graylog's web interface, without credentials or query")
+	}
+	if !strings.HasPrefix(h.Token, "env:") && !strings.HasPrefix(h.Token, "file:") || len(h.Token) < 5 {
+		return errors.New("events.history.token must be env:NAME (or file:/path): the token itself stays out of tempeh.yaml")
+	}
+	for _, s := range h.Streams {
+		if s == "" || strings.ContainsAny(s, " \"\\") {
+			return fmt.Errorf("events.history.streams: %q is no stream id", s)
+		}
+	}
+	if h.MaxAge == 0 {
+		h.MaxAge = 30 * 24 * time.Hour
+	}
+	if h.Timeout == 0 {
+		h.Timeout = 10 * time.Second
+	}
+	if h.MaxAge < time.Hour || h.Timeout < time.Second || h.Timeout > 2*time.Minute {
+		return errors.New("events.history: max_age at least 1h, timeout 1s to 2m")
+	}
+	if h.TLSVerify == "" {
+		h.TLSVerify = TLSVerifyFull
+	}
+	return checkTLSVerify("events.history.tls_verify", h.TLSVerify)
+}
+
 func checkTLSVerify(key, v string) error {
 	switch v {
 	case TLSVerifyFull, TLSVerifyIgnoreExpiry, TLSVerifyOff:
@@ -990,6 +1027,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	c.Events.Node = c.Cluster.Node
+	if err := checkHistory(&c.Events.History); err != nil {
+		return nil, err
+	}
 	if v := os.Getenv("TEMPEH_ADMIN_TOKEN"); v != "" {
 		c.Admin.Token = v
 	}
