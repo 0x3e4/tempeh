@@ -48,6 +48,25 @@ func (a *API) clientAddr(w http.ResponseWriter, r *http.Request) (netip.Addr, bo
 // pseudonym.
 func (a *API) shown(s string) string { return a.Edge.Privacy.Of(s) }
 
+// remote names where a request to the admin API or the dashboard came
+// from, for the audit log: "remote" is the client, and "peer" the proxy
+// that connected, when one in trusted_proxies said who the client is
+// (X-Forwarded-For). Both are shown as privacy.addresses keeps addresses,
+// without the port, which says nothing about who it was.
+func (a *API) remote(r *http.Request) []any {
+	if a.Edge == nil {
+		return []any{"remote", r.RemoteAddr}
+	}
+	client, peer := a.Edge.Forwarded(r)
+	switch {
+	case !client.IsValid(): // not an address (a pipe, a test): nothing to hide or to cut
+		return []any{"remote", r.RemoteAddr}
+	case client != peer:
+		return []any{"remote", a.shown(client.String()), "peer", a.shown(peer.String())}
+	}
+	return []any{"remote", a.shown(client.String())}
+}
+
 // eventFilter is eventFilter with the filters read as the events hold
 // them (asHeld).
 func (a *API) eventFilter(q url.Values) (func(*events.Event) bool, error) {

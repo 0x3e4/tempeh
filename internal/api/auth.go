@@ -315,7 +315,7 @@ func (a *API) logAuth(r *http.Request, level slog.Level, msg string, kv ...any) 
 	if log == nil {
 		log = slog.Default()
 	}
-	attrs := append([]any{logship.StreamKey, logship.StreamAudit, "remote", r.RemoteAddr}, kv...)
+	attrs := append(append([]any{logship.StreamKey, logship.StreamAudit}, a.remote(r)...), kv...)
 	log.Log(r.Context(), level, msg, attrs...)
 }
 

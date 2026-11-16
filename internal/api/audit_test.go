@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/0x3e4/tempeh/internal/privacy"
 )
 
 // changeRoutes are the routes that may change something, as the source
@@ -65,6 +68,53 @@ func TestEveryChangeAudited(t *testing.T) {
 		if !found {
 			t.Errorf("%s left no audit record", p)
 		}
+	}
+}
+
+// The audit record names the client behind a proxy in trusted_proxies, and
+// the proxy beside it; a peer not trusted cannot say who it is, and the
+// addresses follow privacy.addresses.
+func TestAuditNamesTheClient(t *testing.T) {
+	record := func(e *env, xff ...string) map[string]any {
+		t.Helper()
+		var buf syncBuffer
+		e.a.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+		h := e.a.audited(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		req := httptest.NewRequest("POST", "/v1/x", nil) // from 192.0.2.1:1234
+		req.Pattern = "POST /v1/x"
+		for _, v := range xff {
+			req.Header.Add("X-Forwarded-For", v)
+		}
+		h(httptest.NewRecorder(), req)
+		recs := buf.lines()
+		if len(recs) != 1 {
+			t.Fatalf("records: %v", recs)
+		}
+		return recs[0]
+	}
+	check := func(name string, rec map[string]any, remote, peer string) {
+		t.Helper()
+		got, _ := rec["peer"].(string)
+		if rec["remote"] != remote || got != peer {
+			t.Errorf("%s: remote %v, peer %v; want %q, %q", name, rec["remote"], rec["peer"], remote, peer)
+		}
+	}
+
+	plain := setup(t)
+	check("no trusted proxies", record(plain, "198.51.100.7"), "192.0.2.1", "")
+
+	e := setupWith(t, "trusted_proxies: [192.0.2.0/24]\n")
+	check("no header", record(e), "192.0.2.1", "")
+	check("a trusted proxy", record(e, "198.51.100.7"), "198.51.100.7", "192.0.2.1")
+	check("read from the right", record(e, "203.0.113.9, 198.51.100.7"), "198.51.100.7", "192.0.2.1")
+	check("several lines", record(e, "203.0.113.9", "198.51.100.7, 192.0.2.8"), "198.51.100.7", "192.0.2.1")
+	check("not an address", record(e, "unknown"), "192.0.2.1", "")
+
+	e.a.Edge.Privacy, _ = privacy.New(nil)
+	rec := record(e, "198.51.100.7")
+	check("pseudonymized", rec, e.a.Edge.Privacy.Of("198.51.100.7"), e.a.Edge.Privacy.Of("192.0.2.1"))
+	if line := fmt.Sprint(rec); strings.Contains(line, "198.51.100.7") || strings.Contains(line, "192.0.2.1") {
+		t.Errorf("an address in the pseudonymized record: %s", line)
 	}
 }
 

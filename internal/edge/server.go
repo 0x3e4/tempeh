@@ -1371,6 +1371,24 @@ func (s *Server) onionRefused(err error) {
 	s.log.Warn("onion connection closed", "err", err, "refused", s.Counters.OnionRefused.Load())
 }
 
+// Forwarded names who sent a request to one of tempeh's own listeners (the
+// admin API, the dashboard): the peer that connected, and the client, which
+// is the peer unless the peer is in trusted_proxies and says in
+// X-Forwarded-For who it forwards, read from the right as for the requests
+// the edge checks. It takes trusted_proxies as the edge does, from the
+// start: a reload does not change it. Neither is valid when RemoteAddr is
+// no address.
+func (s *Server) Forwarded(r *http.Request) (client, peer netip.Addr) {
+	peer = peerAddr(r.RemoteAddr)
+	client = peer
+	if peer.IsValid() && s.cfg.Trusted(peer) {
+		if ip := clientFromXFF(r.Header.Values("X-Forwarded-For"), s.cfg); ip.IsValid() {
+			client = ip
+		}
+	}
+	return client, peer
+}
+
 // clientFromXFF walks X-Forwarded-For from the right, skipping trusted
 // proxies; the first untrusted address is the real client. Taking the
 // leftmost entry instead would let any client spoof its address.

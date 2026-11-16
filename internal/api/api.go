@@ -52,8 +52,9 @@ func (a *API) refused(r *http.Request, hadToken bool) {
 	if log == nil {
 		log = slog.Default()
 	}
-	log.Warn("admin api: refused", logship.StreamKey, logship.StreamAudit, "action", r.Method+" "+r.URL.Path,
-		"status", http.StatusUnauthorized, "remote", r.RemoteAddr, "had_token", hadToken, "refused_since_last", n)
+	attrs := append([]any{logship.StreamKey, logship.StreamAudit, "action", r.Method + " " + r.URL.Path,
+		"status", http.StatusUnauthorized}, a.remote(r)...)
+	log.Warn("admin api: refused", append(attrs, "had_token", hadToken, "refused_since_last", n)...)
 }
 
 // auditLog is where audit records go.
@@ -246,8 +247,8 @@ func (a *API) audited(h http.HandlerFunc) http.HandlerFunc {
 			if sw.code >= 400 {
 				level = slog.LevelWarn
 			}
-			attrs := append([]any{logship.StreamKey, logship.StreamAudit, "action", r.Pattern, "status", sw.code,
-				"remote", r.RemoteAddr}, n.attrs...)
+			attrs := append(append([]any{logship.StreamKey, logship.StreamAudit, "action", r.Pattern, "status", sw.code},
+				a.remote(r)...), n.attrs...)
 			a.auditLog().Log(r.Context(), level, "admin api: "+r.Pattern, attrs...)
 			if p != nil {
 				panic(p) // net/http logs it and closes the connection, as before

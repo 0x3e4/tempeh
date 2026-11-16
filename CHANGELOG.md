@@ -637,6 +637,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The audit log named the proxy in front of the dashboard or the admin API
+  as where a change came from, never the person behind it. With the proxy
+  in `trusted_proxies`, `remote` is now the person's address, read from
+  `X-Forwarded-For` as the edge reads it, and the new `peer` the proxy. The
+  addresses lose the port (`remote` was `203.0.113.7:51234`), and with
+  `privacy.addresses: pseudonymize` they are pseudonyms, as the privacy
+  section always said: until now `remote` stayed the address.
 - The audit log missed some changes. An admin API token asking for more
   than its role (a viewer's token banning) was refused without a record,
   where the dashboard recorded the same; a change whose handler panicked

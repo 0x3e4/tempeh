@@ -41,6 +41,13 @@ type env struct {
 
 func setup(t *testing.T) *env {
 	t.Helper()
+	return setupWith(t, "")
+}
+
+// setupWith is setup with more of tempeh.yaml, for the settings the edge
+// takes at the start (trusted_proxies).
+func setupWith(t *testing.T, extra string) *env {
+	t.Helper()
 	e := &env{t: t, dir: t.TempDir()}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
 	t.Cleanup(upstream.Close)
@@ -49,7 +56,7 @@ func setup(t *testing.T) *env {
 	cfgFile := filepath.Join(e.dir, "tempeh.yaml")
 	yaml := "upstream: " + upstream.URL + "\npolicies: [../../policies]\n" +
 		"sigma: {paths: [../../rules/sigma/local], custom_dir: " + filepath.Join(e.dir, "custom") + "}\n" +
-		"state: {rule_modes_file: " + e.modeFile + "}\nevents: {path: \"\"}\nstats: {prometheus_top: 5}\n"
+		"state: {rule_modes_file: " + e.modeFile + "}\nevents: {path: \"\"}\nstats: {prometheus_top: 5}\n" + extra
 	if err := os.WriteFile(cfgFile, []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}

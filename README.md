@@ -4799,9 +4799,16 @@ server {
     location / {
         proxy_pass http://172.30.0.11:9100;   # tempeh on the shared network
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # who it is, for the audit log
     }
 }
 ```
+
+With nginx's address in `trusted_proxies`, the [audit log](#audit-log)
+names the person's address and nginx's beside it; without, it names
+nginx's. The same holds when tempeh itself forwards the dashboard's host to
+the dashboard's port: tempeh sets `X-Forwarded-For`, and the address it
+connects from (its own on that network) goes into `trusted_proxies`.
 
 ### Audit log
 
@@ -4837,6 +4844,21 @@ Every record says who acted (`actor`, and `actor_type`: `user`, `token`,
 it ended (`outcome`: `success`, `denied`, `failure`). The log systems get
 these fields with it, so a Graylog search such as
 `stream:audit AND actor_type:user AND NOT outcome:success` works as well.
+
+**Where a request came from.** `remote` is the address a change, a
+sign-in or a refused request came from. Behind a proxy (a login proxy, nginx,
+tempeh itself forwarding the dashboard's host), list the proxy in
+`trusted_proxies`: `remote` is then the person's address, taken from
+`X-Forwarded-For` as the edge takes it (from the right, past the proxies
+listed, so a client cannot write itself a different one), and `peer` the
+proxy that connected. A proxy not listed is `remote` itself, whatever it
+sends. Both are addresses without the port, and with
+`privacy.addresses: pseudonymize` their [pseudonyms](#privacy). Like the
+edge, the audit log takes `trusted_proxies` at the start.
+
+```json
+{"action": "POST /api/bans", "status": 201, "remote": "198.51.100.7", "peer": "172.30.0.10", "user": "alice", "...": "..."}
+```
 
 ```yaml
 audit:
@@ -5083,7 +5105,7 @@ restart, such as `listen.https`, `upstream_timeout.response`,
 | **`write_config`, `rule_modes`, `bots.categories`** | whether changes made on the dashboard or through the admin API go into this file; the modes of rules by id; what to do with each category of bots (see [Written into tempeh.yaml](#written-into-tempehyaml)) |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
-| **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`; JA4 from a TLS terminator in front |
+| **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`, for the requests tempeh checks and for the addresses in the [audit log](#audit-log); JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
