@@ -489,7 +489,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The page editor previews the shared link's pages, and their heading,
   message, button and expired-link texts are `pages.texts` (`share_*`),
   in every language tempeh speaks.
-- A *docs* link in the dashboard's header, to `dashboard.docs_url`
+- A *docs* link at the foot of the dashboard's sidebar, to `dashboard.docs_url`
   (`TEMPEH_DASHBOARD_DOCS_URL`): tempeh's README by default, the
   documentation you host once `setup.sh` sets it up.
 - Bot management: the dashboard's *bots* page, `/v1/bots` and
@@ -500,9 +500,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `client.bot_score`: how likely a request is automated, 0 to 100, for
   rules, the trace and `tempeh ctl why`; the bots page shows the requests by
   score band.
-- Dashboard pages: overview, bots, rules, bans and settings. The header keeps the
-  pages and two icons; the time window and the host picker sit on the
-  overview, the version and the status on settings.
+- Dashboard pages: overview, decisions, bots, rules, bans, apis, the parts of
+  the settings and audit, in a sidebar; the bar over the page keeps the two
+  icons; the time window and the host picker sit over the overview, the
+  decisions and the bots, the version and the status under *system*.
 - The protection shield: a gold rim while tempeh enforces, red while it
   doesn't, filled while everyone is challenged. Its menu says what is in
   effect and what each choice does.
@@ -575,6 +576,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The dashboard has a sidebar with its pages in four groups (monitor,
+  protect, configure, system) where it had tabs across the top, and a bar
+  over the page that says where you are beside the live status; on a phone
+  the sidebar is a bar with a menu. The decisions are a page of their own
+  (`?page=decisions`; a link with filters from before opens it), the swarms
+  moved to *bots*, and the parts of the settings are the sidebar's items.
+  Lists and two-column parts take their columns from the width beside the
+  sidebar.
 - The dashboard header's wordmark keeps its colour on hover.
 - `notify` is taken up on reload, and a change made on the dashboard at
   once on every worker, where it needed a restart; the attack watch reads
@@ -606,10 +615,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is folded away. Each worker's heartbeat in Redis carries its version and
   start, and `/v1/status` lists them (`nodes`) with `cluster`; a worker on
   an older version shows as *unknown* until it is updated.
-- The dashboard's *Settings* is in five parts, listed in a rail beside the
-  one shown (a strip of tabs on a phone): *hosts* (served and refused),
-  *upstreams*, *access* (shared links and API tokens), *pages* and
-  *status*. The part is in the address (`?page=settings&sec=...`), and each
+- The dashboard's settings are in parts, each its own item in the sidebar
+  (*configure*: *hosts* (served and refused), *upstreams*, *access* (shared
+  links and API tokens), *integrations*, *pages*; *system*: *status*). The
+  part is in the address (`?page=settings&sec=...`), and each
   part fetches only what it lists, where the page loaded everything before.
   In the pages editor the page tabs lead both columns: the fields are the
   texts of the page in the preview, then what every page shares, and the

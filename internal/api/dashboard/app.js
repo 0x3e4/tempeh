@@ -7,7 +7,7 @@
 (() => {
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
-  const PAGES = ["overview", "bots", "rules", "bans", "apis", "settings", "audit"];
+  const PAGES = ["overview", "decisions", "bots", "rules", "bans", "apis", "settings", "audit"];
   const SECTIONS = ["hosts", "upstreams", "access", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25;
@@ -24,7 +24,9 @@
 
   const q = new URLSearchParams(location.search);
   const state = {
-    page: PAGES.includes(q.get("page")) ? q.get("page") : "overview",
+    // A link from before the decisions had a page of their own (?ip=..., ?event=...) opens them.
+    page: PAGES.includes(q.get("page")) ? q.get("page")
+      : FILTERS.some((k) => q.get(k)) || q.get("event") || q.get("before") || ACTIONS.includes(q.get("action")) && q.get("action") !== "block" ? "decisions" : "overview",
     sec: SECTIONS.includes(q.get("sec")) ? q.get("sec") : "hosts", // which part of settings shows
     window: WINDOWS.includes(q.get("window")) ? q.get("window") : "1h",
     action: ACTIONS.includes(q.get("action")) ? q.get("action") : "block",
@@ -235,10 +237,12 @@
     if (state.window !== "1h") p.set("window", state.window);
     if (state.host) p.set("host", state.host);
     if (state.off.size) p.set("off", [...state.off].join(","));
-    if (state.action !== "block") p.set("action", state.action);
-    filterParams(p);
-    if (state.before) p.set("before", state.before);
-    if (state.event) p.set("event", state.event);
+    if (state.page === "decisions") { // the list's own: kept for when it is back, not written on the other pages
+      if (state.action !== "block") p.set("action", state.action);
+      filterParams(p);
+      if (state.before) p.set("before", state.before);
+      if (state.event) p.set("event", state.event);
+    }
     if (state.page === "audit") auditParams(p);
     const s = p.toString();
     history.replaceState(null, "", s ? "?" + s : location.pathname);
@@ -776,7 +780,8 @@
     all: ["No decisions recorded yet.", "Every request tempeh handles shows up here, newest first."],
   };
 
-  const stacked = matchMedia("(max-width: 75rem)"); // the why pane sits under the list
+  // stacked: the why pane sits under the list (the .work grid is one column, by the width it has)
+  const stacked = { get matches() { const w = document.querySelector(".work"); return !!w && getComputedStyle(w).gridTemplateColumns.trim().split(/\s+/).length < 2; } };
 
   const filtered = () => FILTERS.some((k) => state[k]);
 
@@ -1830,7 +1835,7 @@
         el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
       el("tbody", {}, list.map((s) => el("tr", { key: s.id },
         el("td", { class: "fill-wide" }, s.event
-          ? el("button", { type: "button", class: "link mono clip", title: "Show the decision", onclick: () => { setPage("overview", false); filterBy("q", s.event); } }, clean(s.event))
+          ? el("button", { type: "button", class: "link mono clip", title: "Show the decision", onclick: () => filterBy("q", s.event) }, clean(s.event))
           : el("span", { class: "clip", title: clean(s.scope || "") }, s.count + (s.count === 1 ? " decision" : " decisions") + (s.scope ? ", " + clean(s.scope) : ""))),
         el("td", { class: "opt--narrow nowrap" }, clean(s.host)),
         el("td", { class: "meta opt--mid nowrap" }, clean(s.detail)),
@@ -1942,7 +1947,7 @@
   }
 
   function showFiltered() {
-    if (state.page !== "overview") setPage("overview", false);
+    if (state.page !== "decisions") setPage("decisions", false);
     state.action = "all";
     state.event = "";
     resetPaging();
@@ -3668,7 +3673,7 @@
     const inMemory = res.source === "memory";
     const workers = (res.samples || []).some((m) => m.node);
     const when = (t) => inMemory ? clock(t) : new Date(t).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
-    const rows = (res.samples || []).map((m) => el("tr", inMemory ? { class: "pick", onclick: () => { setPage("overview", false); selectEvent(m.id); $("h-decisions").scrollIntoView({ block: "start" }); } } : {},
+    const rows = (res.samples || []).map((m) => el("tr", inMemory ? { class: "pick", onclick: () => { setPage("decisions", false); selectEvent(m.id); $("h-decisions").scrollIntoView({ block: "start" }); } } : {},
       el("td", { class: "nowrap num", title: stamp(m.time) }, when(m.time)),
       workers ? el("td", { class: "opt" }, clean(m.node || "")) : null,
       el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
@@ -4315,14 +4320,20 @@
   function renderTabs() {
     document.body.dataset.page = state.page;
     document.body.dataset.sec = state.sec;
+    // A settings part is its own item in the sidebar: it is current with
+    // its page and its part.
+    let here = null;
     for (const a of document.querySelectorAll("[data-nav]")) {
-      if (a.dataset.nav === state.page) a.setAttribute("aria-current", "page");
-      else a.removeAttribute("aria-current");
+      const on = a.dataset.nav === state.page && (!a.dataset.navSec || a.dataset.navSec === state.sec);
+      if (on) { a.setAttribute("aria-current", "page"); here = here || a; } else a.removeAttribute("aria-current");
     }
-    for (const a of document.querySelectorAll("[data-sec-nav]")) {
-      if (a.dataset.secNav === state.sec) a.setAttribute("aria-current", "page");
-      else a.removeAttribute("aria-current");
-    }
+    // The top bar says where this is: the group, then the page.
+    const group = here && here.closest("[data-group]");
+    $("where").replaceChildren(...[
+      group ? el("span", { class: "where__group" }, group.dataset.group) : null,
+      group ? el("span", { class: "where__sep", "aria-hidden": "true" }, "/") : null,
+      el("span", { class: "where__page" }, here ? here.textContent.trim() : state.page),
+    ].filter(Boolean));
     for (const a of document.querySelectorAll("[data-window]")) {
       const p = new URLSearchParams(location.search);
       p.set("window", a.dataset.window);
@@ -4399,25 +4410,44 @@
   }, { passive: true });
   toTop.addEventListener("click", () => {
     window.scrollTo({ top: 0, behavior: calm.matches ? "auto" : "smooth" });
+    // The current page's item, or on a phone, where it sits in the closed menu, the menu's button.
     const here = document.querySelector("[data-nav][aria-current=page]");
-    if (here) here.focus({ preventScroll: true });
+    (here && here.getClientRects().length ? here : $("side-menu")).focus({ preventScroll: true });
   });
 
   for (const a of document.querySelectorAll("[data-nav]")) {
     a.addEventListener("click", (ev) => {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return; // a new tab gets its own
       ev.preventDefault();
+      if (side.hasAttribute("data-open")) { openMenu(false); menuButton.focus(); } // the item picked goes with the menu
+      const sec = a.dataset.navSec;
+      if (state.page === a.dataset.nav && (!sec || state.sec === sec)) return;
+      if (sec && SECTIONS.includes(sec)) state.sec = sec;
       setPage(a.dataset.nav);
     });
   }
-  for (const a of document.querySelectorAll("[data-sec-nav]")) {
-    a.addEventListener("click", (ev) => {
-      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return;
-      ev.preventDefault();
-      if (state.page === "settings" && state.sec === a.dataset.secNav) return;
-      setSec(a.dataset.secNav);
-    });
+  // On a phone the sidebar is a bar, and its pages a menu that opens
+  // under it; a page picked, Escape, a click or the focus outside it, or a
+  // wide window closes it.
+  const side = $("side"), menuButton = $("side-menu");
+  function openMenu(open) {
+    if (!side.hasAttribute("data-open") === !open) return;
+    side.toggleAttribute("data-open", open);
+    menuButton.setAttribute("aria-expanded", String(open));
+    menuButton.title = open ? "Close the menu" : "Open the menu";
   }
+  menuButton.addEventListener("click", () => openMenu(!side.hasAttribute("data-open")));
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && side.hasAttribute("data-open")) { openMenu(false); menuButton.focus(); }
+  });
+  side.addEventListener("focusout", (ev) => {
+    // Tab out of it; a click on its own text (focus going nowhere) keeps it open
+    if (side.hasAttribute("data-open") && ev.relatedTarget instanceof Node && !side.contains(ev.relatedTarget)) openMenu(false);
+  });
+  document.addEventListener("pointerdown", (ev) => {
+    if (side.hasAttribute("data-open") && !side.contains(ev.target)) openMenu(false);
+  });
+  matchMedia("(min-width: 60.01rem)").addEventListener("change", (m) => { if (m.matches) openMenu(false); });
 
   for (const a of document.querySelectorAll("[data-window]")) {
     a.addEventListener("click", (ev) => {
@@ -4498,7 +4528,7 @@
   });
   // / goes to the search, as on most sites with one.
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented || state.page !== "overview") return;
+    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented || state.page !== "decisions") return;
     if (ev.target instanceof Element && ev.target.closest("input, textarea, select, [contenteditable]")) return;
     ev.preventDefault();
     search.focus();

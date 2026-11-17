@@ -450,7 +450,7 @@ without a route go to `upstream`. A reload takes up changed routes. A host
 can also send its requests to several places by path, method or a
 condition: see [Routes and backends](#routes-and-backends).
 
-**From the dashboard.** With `dashboard.actions` on, *Settings* → *Upstreams*
+**From the dashboard.** With `dashboard.actions` on, *configure* → *upstreams*
 adds and removes routes, as do `POST /v1/routes` and `tempeh ctl routes`.
 Where tempeh may write its config file, they are [written into
 tempeh.yaml](#written-into-tempehyaml) as `routes.<host>` and take effect at
@@ -583,7 +583,7 @@ routes:
   one a dead address is out before a visitor finds it.
 - **Watching it.** tempeh logs when an address is left out, fails or
   passes its check, and answers again. `tempeh_upstream_up` on `/metrics`
-  is 1 while an address is in use. *Settings* → *Status* and `tempeh ctl
+  is 1 while an address is in use. *system* → *status* and `tempeh ctl
   status` list every address with its weight, its health check and
   whether it is in use, and for one left out why and until when, as the
   worker answering sees it.
@@ -709,7 +709,7 @@ containers share the network.
 and never reaches nginx, whose default `server` would otherwise answer it. A
 browser sees the *page not found* page, in its language; a script a line of
 text. The request costs the client nothing: a name missing from `hosts` is as
-likely as a scanner's guess. The dashboard's settings page lists the names
+likely as a scanner's guess. The dashboard's *configure* → *hosts* lists the names
 refused in the last 24 hours under *Hosts not served*, busiest first, with a
 `hosts:` line to copy that adds them to what is served now. Add yours; the
 rest are guesses, which *hide* takes off the list in this browser (*show
@@ -982,8 +982,8 @@ however many routes. A route without a `name` is named after its backend.
 - **tempeh's own requests** go where a visitor's GET would: robots.txt by
   the route that takes `/robots.txt` (none: no rules, as a 404 means), and
   an API's OpenAPI document by the route that takes its path.
-- *Settings* → *Upstreams* and `tempeh ctl routes` list each route with
-  its conditions; *Settings* → *Status* and `tempeh ctl status` list each
+- *configure* → *upstreams* and `tempeh ctl routes` list each route with
+  its conditions; *system* → *status* and `tempeh ctl status` list each
   backend's addresses once.
 - `tempeh_route_misses_total` counts the requests no route took.
 
@@ -1085,7 +1085,7 @@ backends:
   address is out, sticky or not.
 - **A route naming a backend** takes the backend's balance; a route with
   an upstream of its own has `balance` of its own.
-- *Settings* → *Status* and `tempeh ctl status` show each address's
+- *system* → *status* and `tempeh ctl status` show each address's
   requests in flight and, during a slow start, the share it takes.
 - `upstream_balance` is read at startup, like `upstream`; a backend's and
   a route's on reload.
@@ -1093,7 +1093,7 @@ backends:
 ### Draining and maintenance
 
 An address can be taken out of service before it is updated or rebooted,
-and put back after, from *Settings* → *Status*, `tempeh ctl servers` or
+and put back after, from *system* → *status*, `tempeh ctl servers` or
 `POST /v1/servers`, by an operator:
 
 ```sh
@@ -1113,7 +1113,7 @@ tempeh ctl servers ready http://app-a:8080
   is held in every upstream that has it, the main one, backends and
   routes, on every worker (through the data volume, or Redis). Path and
   credentials are no part of it; an address no upstream has is refused.
-- **Watching a drain.** *Settings* → *Status* shows *draining, 3 in
+- **Watching a drain.** *system* → *status* shows *draining, 3 in
   flight* until the last request is done, then *drained*: the address can
   go. A WebSocket counts until it closes. `tempeh_upstream_in_flight`
   says the same on `/metrics`, per worker.
@@ -1126,7 +1126,7 @@ tempeh ctl servers ready http://app-a:8080
 - **`-for`** (`ttl`, a minute to a week) ends the hold by itself: the
   address takes requests again, with its slow start. Without it, it stays
   held until someone sets it ready.
-- **Health checks go on** while it is held, so *Settings* → *Status* says
+- **Health checks go on** while it is held, so *system* → *status* says
   whether it passes before it is put back.
 - **On record.** Each change is in the audit log with who made it and
   why, and the address shows who holds it, since when and until when.
@@ -1600,7 +1600,7 @@ load balancer no longer has to keep a client on one worker:
 | **Changes written into tempeh.yaml** | a stream of the last 1000 ([Written into tempeh.yaml](#written-into-tempehyaml)): each worker makes the others' changes in its own file. |
 | **Secrets set on the dashboard** | the Apprise server, its destinations and key ([Alerts](#alerts-apprise)) and GreyNoise's key, in the `secrets` table: a change on one worker reaches the others within `cluster.sync`. Whoever reads tempeh's keys reads them too. |
 | **GreyNoise** | its answers (`greynoise:<address>`, for `greynoise.cache`) and the day's count of lookups (`greynoise:day:<date>`): an address is asked about once between the workers, and `daily_limit` is theirs together ([GreyNoise](#greynoise)). |
-| **Workers** | each announces itself every `cluster.sync` with the version it runs and since when; `ctl status` lists who is running, and the dashboard's *Settings* → *Status* each worker's state, version (marked when it differs from the one you look at), start and last heartbeat |
+| **Workers** | each announces itself every `cluster.sync` with the version it runs and since when; `ctl status` lists who is running, and the dashboard's *system* → *status* each worker's state, version (marked when it differs from the one you look at), start and last heartbeat |
 
 ```yaml
 cluster:
@@ -1630,7 +1630,7 @@ so the others only read them when it changes.
 
 **When Redis is down,** every worker goes on with what it has. Requests
 are not slowed down, `tempeh_cluster_redis_up` drops to 0, the log says so
-once, and *Settings* → *Status* shows *Redis unreachable* in red beside
+once, and *system* → *status* shows *Redis unreachable* in red beside
 when this worker last synced, where it shows *Redis connected* and the
 `cluster.sync` interval while all is well. Bans and rule changes need Redis. A worker that started
 before Redis answered serves from its files but refuses changes to bans,
@@ -2136,7 +2136,7 @@ rules:
     mode: shadow
 ```
 
-- **On the dashboard,** *Settings* → *integrations* lists each list with
+- **On the dashboard,** *configure* → *integrations* lists each list with
   its state (loaded, stale when the last download failed and the last good
   copy stays, failed when there is none), its entries, when it was fetched
   and where from. Admins add one there, from a preset (Tor exits, Spamhaus
@@ -2163,7 +2163,7 @@ rules:
   fetched at once, and a removed one names no client from that moment.
   The last good copy of each is kept in `feeds/` in the data directory, so
   the lists work from the first request after a restart.
-- **Status:** *Settings* → *Status* shows each list with a dot among the
+- **Status:** *system* → *status* shows each list with a dot among the
   rules and lists, and `GET /api/feeds` (dashboard) lists them with the
   address, without credentials and query.
 
@@ -2226,10 +2226,10 @@ greynoise:
   tempeh.yaml, never shown again), or with `TEMPEH_GREYNOISE_KEY`, which
   wins. It is sent to GreyNoise only: the lookups go to `api.greynoise.io`,
   and a list with the key to a `greynoise.io` address.
-- **On the dashboard,** *Settings* → *integrations* → *GreyNoise* (admins)
+- **On the dashboard,** *configure* → *integrations* → *GreyNoise* (admins)
   turns it on and off, takes the key, the limit, the score and how long to
   keep an answer, and *check an address now* asks about one at once (it
-  counts against the limit). *Settings* → *Status* lists it with the day's
+  counts against the limit). *system* → *status* lists it with the day's
   lookups among the rules and lists. `GET`/`PUT /api/greynoise`, `POST
   /api/greynoise/check`; a reload takes `greynoise` up.
 
@@ -3224,7 +3224,7 @@ pages:
   - **In auth-request mode**, tempeh never sees the responses: the proxy's
     `error_page` stays in charge.
 
-**The dashboard** has an editor with a preview, under *Settings* → *Pages*:
+**The dashboard** has an editor with a preview, under *configure* → *pages*:
 pick a host and a page (the challenge, the blocked page, an error page by its
 status, the shared link and its report, the link gone). The fields are that
 page's texts first, then what every page shares (name, language, font, colors
@@ -3257,7 +3257,7 @@ tempeh ctl shares rm 7791c77099404489
 ```
 
 On the dashboard, the share button beside a trace's copy buttons does the
-same (with `dashboard.actions`), and *Settings* → *Access* lists the
+same (with `dashboard.actions`), and *configure* → *access* lists the
 links and withdraws them.
 
 **Several decisions in one link.** Filter the decisions (a client, a
@@ -3876,7 +3876,7 @@ docker compose --profile notify up -d --build
 
 Then tell tempeh where it is and where messages go, in one of three places:
 
-- **On the dashboard** (admins): *Settings* → *integrations* → *Alerts*
+- **On the dashboard** (admins): *configure* → *integrations* → *Alerts*
   takes the server (`http://apprise:8000`), the destinations (one Apprise
   URL a line, such as `ntfy://ntfy.sh/my-topic`) or a saved configuration's
   key and tag, which events to send, how long to gather them, and the attack
@@ -4355,7 +4355,7 @@ operator. Requests carry the address to your upstream as before
   pseudonym, since it is also what the network's counts are shared under.
   A rule test over recorded decisions, and `simulate`, replay pseudonyms:
   a rule on `req.ip` matches no recorded decision.
-- **Settings** → **Status** and `ctl status` say *client addresses:
+- **system** → **status** and `ctl status` say *client addresses:
   pseudonymized, key of 2026-11-14*. Switching the mode needs a restart;
   decisions recorded before keep what they had.
 
@@ -4366,25 +4366,36 @@ operator. Requests carry the address to your upstream as before
 ### Built-in dashboard
 
 tempeh can serve a read-only web page itself, with no Prometheus, Grafana or
-extra container. Its pages: *overview* (traffic, decisions, top lists, swarms,
-logins and routes), *bots* (what happens to each category, the bots that
-came and the bot score; see [Bot management](#bot-management)), *rules* (the rules and the rule tester), *bans*,
-*apis* (with `openapi.apis`: each API's document and the endpoints learned
-from its traffic; see [APIs (OpenAPI)](#apis-openapi)) and
-*settings*, in six parts listed beside the one shown: *hosts* (the names
-served, and those refused with 421), *upstreams* (the routes), *access*
-(shared links and API tokens, for those who may see them), *integrations*
-([alerts](#alerts-apprise) for admins, and the [address lists](#address-lists)),
-*pages* (the pages editor) and
-*status* (the workers with the version each runs and how
-they sync, the rules and lists tempeh loads, the upstream addresses and
-whether each is in use, and, folded away, where the data is kept: files,
-Redis or memory). Status shows state as a dot beside its word: green for
-fine, yellow for a look (a list that kept its last copy, a worker on
-another version), red for down. The part
-is in the address (`?page=settings&sec=pages`), so a link or a bookmark opens
-it, and each part fetches only what it lists. The shield at
-the top shows whether tempeh enforces (gold rim), has stopped (red) or
+extra container. A sidebar lists its pages in four groups:
+
+- **monitor:** *overview* (traffic, what was saved, the top lists, logins
+  and routes), *decisions* (the decisions, searched and filtered, each with
+  why beside it), *bots* (what happens to each category, the bots that came,
+  the bot score and the swarms; see [Bot management](#bot-management)) and
+  *bans*.
+- **protect:** *rules* (the rules and the rule tester) and *apis* (with
+  `openapi.apis`: each API's document and the endpoints learned from its
+  traffic; see [APIs (OpenAPI)](#apis-openapi)).
+- **configure:** *hosts* (the names served, and those refused with 421),
+  *upstreams* (the routes), *access* (shared links and API tokens, for those
+  who may see them), *integrations* (for admins [alerts](#alerts-apprise) and
+  [GreyNoise](#greynoise); the [address lists](#address-lists)) and
+  *pages* (the pages editor).
+- **system:** *status* (the workers with the version each runs and how they
+  sync, the rules and lists tempeh loads, the upstream addresses and whether
+  each is in use, and, folded away, where the data is kept: files, Redis or
+  memory) and *audit* (for admins; see [Audit log](#audit-log)).
+
+*status* shows state as a dot beside its word: green for fine, yellow for a
+look (a list that kept its last copy, a worker on another version), red for
+down.
+
+The bar over the page says where you are (*configure / hosts*) beside when
+it last updated, the shield and pause; on a phone the sidebar is a bar with
+a menu. The page is in the address (`?page=decisions`,
+`?page=settings&sec=pages`), so a link or a bookmark opens it, and each part
+of the settings fetches only what it lists. A link from before the
+decisions had their own page (`?ip=...`) opens them. The shield in the bar shows whether tempeh enforces (gold rim), has stopped (red) or
 challenges everyone (filled), and opens the bypass menu. It has an
 icon for tabs, bookmarks and home screens (`favicon.ico`, an SVG, and
 `apple-touch-icon.png`), and a link to it pasted into a chat shows a
@@ -4728,7 +4739,7 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
   wrote.
 - **Where tempeh may not write the file** (mounted read-only, owned by
   another user), changes are kept in the data directory as before, and what
-  the file sets stays fixed on the dashboard; *Settings* → *Hosts* says which
+  the file sets stays fixed on the dashboard; *configure* → *hosts* says which
   it is. The image's own copy is read-only. `./setup.sh` asks: by default it
   puts the file in `config/tempeh/`, a folder of its own that it hands to
   tempeh's user (65532) with your group allowed to edit, and mounts that
@@ -4867,7 +4878,8 @@ Some providers want a `groups` scope for it: add it to `oidc.scopes`
 `|` and `,` separate them) and `user_header` the user. As with the user,
 the proxy must replace whatever a client sent in it.
 
-The *docs* link in the dashboard's header opens `dashboard.docs_url` in a
+The *docs* link at the foot of the dashboard's sidebar (in the menu on a
+phone) opens `dashboard.docs_url` in a
 new tab: tempeh's README unless you host the documentation yourself
 (`TEMPEH_DASHBOARD_DOCS_URL`, or what `./setup.sh` writes when it hosts
 it); `docs_url: ""` takes the link off.
@@ -4916,8 +4928,9 @@ one edited by hand into a mistake, is at the top of *Rules* with why. CEL rules 
 there too; the rules in your own files stay read-only.
 
 **One app at a time.** When tempeh protects several sites, the host picker
-in the top bar switches the whole page to one of them: figures, charts,
-decisions and top lists. The "Hosts" list on the overview does the same.
+over the overview, the decisions and the bots switches them to one of them:
+figures, charts, decisions and top lists. The "Hosts" list on the overview
+does the same.
 
 - **Which hosts get their own stats:** the first `stats.max_hosts` (16)
   seen. A slot is freed after a retention period without traffic. The picker
@@ -5172,7 +5185,7 @@ tempeh ctl tokens                                     # id, name, role, until wh
 tempeh ctl tokens rm 3f9a1c07                         # take it back
 ```
 
-The dashboard's *Settings* → *Access* does the same for admins.
+The dashboard's *configure* → *access* does the same for admins.
 
 - **Only a hash is kept** (SHA-256, in `tokens.json` next to
   `state.bans_file`, or in Redis with `cluster.redis`), so the token is

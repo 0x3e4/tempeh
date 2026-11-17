@@ -13,9 +13,13 @@
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 </head>
-<body>
-<header class="bar">
-  <div class="container bar__inner">
+<body class="app">
+<header class="side" id="side">
+  <div class="side__head">
+    <button type="button" class="btn btn--icon side__menu" id="side-menu" aria-expanded="false" aria-controls="side-nav" title="Open the menu">
+      <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2 3h12v1.5H2zM2 7.25h12v1.5H2zM2 11.5h12V13H2z"/></svg>
+      <span class="visually-hidden">Pages</span>
+    </button>
     <h1 class="brand">
       <a href="./" aria-label="Tempeh dashboard, reload">
         <img class="logo" src="logo.svg" width="40" height="40" alt="">
@@ -25,51 +29,81 @@
         </span>
       </a>
     </h1>
-    <nav class="pages" aria-label="Pages">
-      <a class="tab" href="?page=overview" data-nav="overview">overview</a>
-      <a class="tab" href="?page=bots" data-nav="bots">bots</a>
-      <a class="tab" href="?page=rules" data-nav="rules">rules</a>
-      <a class="tab" href="?page=bans" data-nav="bans">bans</a>
-      <a class="tab" href="?page=apis" data-nav="apis" id="apis-tab" hidden>apis</a>
-      <a class="tab" href="?page=settings" data-nav="settings">settings</a>
-      <a class="tab" href="?page=audit" data-nav="audit" id="audit-tab" hidden>audit</a>
-      <a class="tab tab--out" id="docs-link" href="#" target="_blank" rel="noopener noreferrer" title="docs" hidden><span class="tab__label">docs</span><svg class="icon icon--out" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M9 2h5v5h-1.5V4.6L7.6 9.5 6.5 8.4l4.9-4.9H9zM2 4h5v1.5H3.5v7h7V9H12v5H2z"/></svg><span class="visually-hidden"> (opens in a new tab)</span></a>
-    </nav>
-    <div class="bar__status">
-      <p class="meta bar__updated" id="updated"></p>
-      <details class="menu" id="guard" data-state="enforcing" hidden>
-        <summary class="btn btn--icon btn--guard" id="guard-button" aria-label="Protection: enforcing" title="Protection: enforcing">
-          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 1l6 2.5v4C14 11.2 11.4 14 8 15 4.6 14 2 11.2 2 7.5v-4z"/></svg>
-        </summary>
-        <div class="menu__panel">
-          <p class="menu__state" id="guard-state">Enforcing on all hosts.</p>
-          <div class="choice" role="group" aria-label="What to do">
-            <div class="choice__item">
-              <button type="button" class="choice__title" data-guard="" aria-pressed="true" aria-describedby="guard-off-desc">Stop enforcing</button>
-              <p class="choice__desc" id="guard-off-desc">Rules keep running and show what they would have done.</p>
-            </div>
-            <div class="choice__item">
-              <button type="button" class="choice__title" data-guard="attack" aria-pressed="false" aria-describedby="guard-attack-desc">Challenge everyone</button>
-              <p class="choice__desc" id="guard-attack-desc">Whoever hasn’t passed a challenge gets one. Allow rules, verified bots and MCP clients are spared.</p>
-            </div>
-          </div>
-          <label for="guard-host" class="field__label">on</label>
-          <select id="guard-host" class="select"></select>
-          <div class="chips" role="group" aria-label="For how long">
-            <button type="button" class="chip" data-bypass="5m0s">5 min</button>
-            <button type="button" class="chip" data-bypass="30m0s">30 min</button>
-            <button type="button" class="chip" data-bypass="1h0m0s">1 hour</button>
-            <button type="button" class="chip" data-bypass="tomorrow">until tomorrow</button>
-          </div>
-          <p class="meta">It ends by itself, after at most 24 hours.</p>
-        </div>
-      </details>
-      <button type="button" class="btn btn--icon" id="live" aria-label="Live updates" aria-pressed="true" title="Pause live updates" hidden>
-        <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path id="live-icon" d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>
-      </button>
-    </div>
   </div>
+  <nav class="side__nav" id="side-nav" aria-label="Pages">
+    <div class="side__group" data-group="monitor">
+      <p class="side__label" id="g-monitor">monitor</p>
+      <ul class="side__list" aria-labelledby="g-monitor">
+        <li><a class="side__item" href="?page=overview" data-nav="overview">overview</a></li>
+        <li><a class="side__item" href="?page=decisions" data-nav="decisions">decisions</a></li>
+        <li><a class="side__item" href="?page=bots" data-nav="bots">bots</a></li>
+        <li><a class="side__item" href="?page=bans" data-nav="bans">bans</a></li>
+      </ul>
+    </div>
+    <div class="side__group" data-group="protect">
+      <p class="side__label" id="g-protect">protect</p>
+      <ul class="side__list" aria-labelledby="g-protect">
+        <li><a class="side__item" href="?page=rules" data-nav="rules">rules</a></li>
+        <li><a class="side__item" href="?page=apis" data-nav="apis" id="apis-tab" hidden>apis</a></li>
+      </ul>
+    </div>
+    <div class="side__group" data-group="configure">
+      <p class="side__label" id="g-configure">configure</p>
+      <ul class="side__list" aria-labelledby="g-configure">
+        <li><a class="side__item" href="?page=settings" data-nav="settings" data-nav-sec="hosts" title="names served and refused">hosts</a></li>
+        <li><a class="side__item" href="?page=settings&amp;sec=upstreams" data-nav="settings" data-nav-sec="upstreams" title="where each site goes">upstreams</a></li>
+        <li><a class="side__item" href="?page=settings&amp;sec=access" data-nav="settings" data-nav-sec="access" id="access-nav" title="shared links, API tokens">access</a></li>
+        <li><a class="side__item" href="?page=settings&amp;sec=integrations" data-nav="settings" data-nav-sec="integrations" title="alerts, GreyNoise, lists">integrations</a></li>
+        <li><a class="side__item" href="?page=settings&amp;sec=pages" data-nav="settings" data-nav-sec="pages" title="what visitors see">pages</a></li>
+      </ul>
+    </div>
+    <div class="side__group" data-group="system">
+      <p class="side__label" id="g-system">system</p>
+      <ul class="side__list" aria-labelledby="g-system">
+        <li><a class="side__item" href="?page=settings&amp;sec=status" data-nav="settings" data-nav-sec="status" title="workers and storage">status</a></li>
+        <li><a class="side__item" href="?page=audit" data-nav="audit" id="audit-tab" hidden>audit</a></li>
+      </ul>
+    </div>
+    <a class="side__item side__out" id="docs-link" href="#" target="_blank" rel="noopener noreferrer" title="docs" hidden><span class="side__out-label">docs</span><svg class="icon icon--out" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M9 2h5v5h-1.5V4.6L7.6 9.5 6.5 8.4l4.9-4.9H9zM2 4h5v1.5H3.5v7h7V9H12v5H2z"/></svg><span class="visually-hidden"> (opens in a new tab)</span></a>
+  </nav>
 </header>
+
+<div class="topbar" role="region" aria-label="Where you are and live status">
+  <p class="where" id="where"></p>
+  <div class="bar__status">
+    <p class="meta bar__updated" id="updated"></p>
+    <details class="menu" id="guard" data-state="enforcing" hidden>
+      <summary class="btn btn--icon btn--guard" id="guard-button" aria-label="Protection: enforcing" title="Protection: enforcing">
+        <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 1l6 2.5v4C14 11.2 11.4 14 8 15 4.6 14 2 11.2 2 7.5v-4z"/></svg>
+      </summary>
+      <div class="menu__panel">
+        <p class="menu__state" id="guard-state">Enforcing on all hosts.</p>
+        <div class="choice" role="group" aria-label="What to do">
+          <div class="choice__item">
+            <button type="button" class="choice__title" data-guard="" aria-pressed="true" aria-describedby="guard-off-desc">Stop enforcing</button>
+            <p class="choice__desc" id="guard-off-desc">Rules keep running and show what they would have done.</p>
+          </div>
+          <div class="choice__item">
+            <button type="button" class="choice__title" data-guard="attack" aria-pressed="false" aria-describedby="guard-attack-desc">Challenge everyone</button>
+            <p class="choice__desc" id="guard-attack-desc">Whoever hasn’t passed a challenge gets one. Allow rules, verified bots and MCP clients are spared.</p>
+          </div>
+        </div>
+        <label for="guard-host" class="field__label">on</label>
+        <select id="guard-host" class="select"></select>
+        <div class="chips" role="group" aria-label="For how long">
+          <button type="button" class="chip" data-bypass="5m0s">5 min</button>
+          <button type="button" class="chip" data-bypass="30m0s">30 min</button>
+          <button type="button" class="chip" data-bypass="1h0m0s">1 hour</button>
+          <button type="button" class="chip" data-bypass="tomorrow">until tomorrow</button>
+        </div>
+        <p class="meta">It ends by itself, after at most 24 hours.</p>
+      </div>
+    </details>
+    <button type="button" class="btn btn--icon" id="live" aria-label="Live updates" aria-pressed="true" title="Pause live updates" hidden>
+      <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path id="live-icon" d="M3 2h4v12H3zM9 2h4v12H9z"/></svg>
+    </button>
+  </div>
+</div>
 
 <main class="container">
   <div class="alarm" id="alarm" role="status" hidden></div>
@@ -78,8 +112,8 @@
     <p class="notice">This page reads tempeh’s API with JavaScript. Without it, <code>tempeh ctl status</code>, <code>stats</code> and <code>events</code> show the same data.</p>
   </noscript>
 
-  <div class="pagebar" data-pg="overview bots">
-    <nav class="windows" aria-label="Time window">
+  <div class="pagebar" data-pg="overview decisions bots">
+    <nav class="windows" aria-label="Time window" data-pg="overview bots">
       <a class="tab" href="?window=1h" data-window="1h">1h</a>
       <a class="tab" href="?window=6h" data-window="6h">6h</a>
       <a class="tab" href="?window=24h" data-window="24h">24h</a>
@@ -102,7 +136,7 @@
     </div>
   </section>
 
-  <section class="block work" data-pg="overview" aria-labelledby="h-decisions">
+  <section class="block work" data-pg="decisions" aria-labelledby="h-decisions">
     <div class="ledger">
       <div class="head">
         <h2 id="h-decisions">Decisions</h2>
@@ -172,7 +206,7 @@
     </aside>
   </section>
 
-  <section class="block" id="focus" data-pg="overview" aria-labelledby="h-focus" hidden>
+  <section class="block" id="focus" data-pg="decisions" aria-labelledby="h-focus" hidden>
     <div class="head">
       <h2 id="h-focus">This filter</h2>
       <p class="meta" id="focus-meta"></p>
@@ -198,14 +232,6 @@
       <p class="meta" id="top-window"></p>
     </div>
     <div class="tops region" id="tops"></div>
-  </section>
-
-  <section class="block" data-pg="overview" aria-labelledby="h-swarms">
-    <div class="head">
-      <h2 id="h-swarms">Swarms</h2>
-      <p class="meta" id="swarms-meta"></p>
-    </div>
-    <div class="region" id="swarms"></div>
   </section>
 
   <section class="block" id="logins-block" data-pg="overview" aria-labelledby="h-logins" hidden>
@@ -247,6 +273,14 @@
       <p class="meta">Rules see it as client.bot_score: 100 for a bot that says so, near 0 for a person in a browser who came back.</p>
     </div>
     <div class="tops region" id="bot-score"></div>
+  </section>
+
+  <section class="block" data-pg="bots" aria-labelledby="h-swarms">
+    <div class="head">
+      <h2 id="h-swarms">Swarms</h2>
+      <p class="meta" id="swarms-meta"></p>
+    </div>
+    <div class="region" id="swarms"></div>
   </section>
 
   <section class="block" data-pg="bans" aria-labelledby="h-bans">
@@ -357,17 +391,6 @@
   </section>
 
   <div class="settings" data-pg="settings">
-  <div class="settings__side">
-  <nav class="settings__nav" aria-label="Settings">
-    <a class="snav nowrap" href="?page=settings" data-sec-nav="hosts"><span class="snav__name">hosts</span><span class="snav__desc">names served and refused</span></a>
-    <a class="snav nowrap" href="?page=settings&amp;sec=upstreams" data-sec-nav="upstreams"><span class="snav__name">upstreams</span><span class="snav__desc">where each site goes</span></a>
-    <a class="snav nowrap" href="?page=settings&amp;sec=access" data-sec-nav="access" id="access-nav"><span class="snav__name">access</span><span class="snav__desc">shared links, API tokens</span></a>
-    <a class="snav nowrap" href="?page=settings&amp;sec=integrations" data-sec-nav="integrations"><span class="snav__name">integrations</span><span class="snav__desc">alerts, GreyNoise, lists</span></a>
-    <a class="snav nowrap" href="?page=settings&amp;sec=pages" data-sec-nav="pages"><span class="snav__name">pages</span><span class="snav__desc">what visitors see</span></a>
-    <a class="snav nowrap" href="?page=settings&amp;sec=status" data-sec-nav="status"><span class="snav__name">status</span><span class="snav__desc">workers and storage</span></a>
-  </nav>
-  <p class="meta config-note" id="config-note" hidden></p>
-  </div>
   <div class="settings__body">
 
   <section class="block" data-pg="settings" data-sec="hosts" aria-labelledby="h-hosts">
@@ -685,6 +708,7 @@
   </section>
 
   </div>
+  <p class="meta config-note" id="config-note" hidden></p>
   </div>
 
   <section class="block audit" data-pg="audit" aria-labelledby="h-audit">
