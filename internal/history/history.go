@@ -402,6 +402,15 @@ func (r row) event(source, at string, link func(id string, t time.Time) string) 
 	cl.Category, cl.UAFamily, cl.Bot = r.str("category"), r.str("ua_family"), r.str("bot")
 	cl.BotVerified, cl.Verifiable = r.str("bot_verified") == "true", r.str("bot_verifiable") == "true"
 	cl.Country, cl.ASN = r.str("country"), uint32(r.num("asn"))
+	// What GreyNoise said, when it was asked: logship ships its fields
+	// then only, and not_seen for an address it has not seen.
+	if v := r.str("greynoise"); v != "" {
+		g := &engine.GreyNoise{Seen: v != search.GreyNoiseNotSeen, Name: r.str("greynoise_name")}
+		if g.Seen {
+			g.Classification, g.Noise, g.RIOT = v, r.str("greynoise_noise") == "true", r.str("greynoise_riot") == "true"
+		}
+		cl.GreyNoise = g
+	}
 	cl.Penalty, cl.Rate1m = r.num("reputation"), int(r.num("rate_1m"))
 	q.API.Name, q.API.Operation, q.API.Unknown = r.str("api"), r.str("api_operation"), r.str("api_unknown")
 	q.MCP.Endpoint = r.str("mcp_endpoint")

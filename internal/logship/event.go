@@ -126,6 +126,24 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 			add("sni", r.TLS.SNI)
 		}
 	}
+	// GreyNoise's answer, when greynoise looked the client up: only then,
+	// so a tempeh without it ships no such fields.
+	if g := c.GreyNoise; g != nil {
+		if g.Seen {
+			class := g.Classification
+			if class == "" {
+				class = "unknown"
+			}
+			add("greynoise", class)
+			add("greynoise_noise", g.Noise)
+			add("greynoise_riot", g.RIOT)
+		} else {
+			add("greynoise", "not_seen")
+		}
+		if g.Name != "" {
+			add("greynoise_name", g.Name)
+		}
+	}
 	add("reputation", c.Penalty)
 	add("rate_1m", c.Rate1m)
 	add("duration_ms", ev.DurationMS)

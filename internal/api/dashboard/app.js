@@ -822,7 +822,8 @@
 
   // The fields a query names, as internal/search reads them (a test keeps
   // the two the same): the name log shipping and Graylog give it, a shorter
-  // one, and what it holds.
+  // one, what it holds, and the opt-in it needs: a field of one that is off
+  // is neither listed nor suggested (shown()), though a query still reads it.
   const QUERY_FIELDS = [
     ["request_id", "id", "the request's id"],
     ["client_ip", "ip", "an address, a network or a pattern"],
@@ -852,9 +853,15 @@
     ["api", "", "an API, as openapi.apis names it"],
     ["api_operation", "op", "one of its operations"],
     ["mcp_endpoint", "mcp", "an MCP endpoint, or a call"],
+    ["greynoise", "", "malicious, benign, unknown or not_seen (with greynoise)", "greynoise"],
+    ["greynoise_noise", "", "true or false: it scans the internet (with greynoise)", "greynoise"],
+    ["greynoise_riot", "", "true or false: a common business service (with greynoise)", "greynoise"],
+    ["greynoise_name", "", "who GreyNoise says it is (with greynoise)", "greynoise"],
     ["node", "worker", "the worker that decided"],
     ["duration_ms", "", "how long it took, in milliseconds"],
   ];
+  const optIn = { greynoise: false }; // set from api/status
+  const shownFields = () => QUERY_FIELDS.filter(([, , , need]) => !need || optIn[need]);
   const fieldOf = (name) => {
     const n = String(name).toLowerCase();
     return QUERY_FIELDS.find(([f, a]) => f === n || a === n);
@@ -894,6 +901,10 @@
       bot: () => keys("ai_clients").map((v) => botOf(v).bot).concat(of((e) => (e.request.client || {}).bot)),
       bot_verified: () => ["true", "false"],
       country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
+      greynoise: () => ["malicious", "benign", "unknown", "not_seen"],
+      greynoise_noise: () => ["true", "false"],
+      greynoise_riot: () => ["true", "false"],
+      greynoise_name: () => of((e) => ((e.request.client || {}).greynoise || {}).name),
       asn: () => keys("networks").map(asnOf),
       backend: () => of((e) => e.request.backend),
       user_agent: () => of((e) => (e.request.headers || {})["user-agent"]),
@@ -984,11 +995,11 @@
     if (value === undefined) {
       if (KEYWORDS.includes(name)) return [];
       const n = name.toLowerCase();
-      return QUERY_FIELDS.filter(([f, a]) => f.startsWith(n) || a.startsWith(n) || n.length > 2 && f.includes(n))
+      return shownFields().filter(([f, a]) => f.startsWith(n) || a.startsWith(n) || n.length > 2 && f.includes(n))
         .slice(0, 8).map(([f, a, note]) => ({ label: f + ":", note: a ? note + "; or " + a + ":" : note, apply: put(mod + f + ":", false) }));
     }
     const field = fieldOf(name);
-    if (!field || /^[([{"<>]/.test(value)) return [];
+    if (!field || field[3] && !optIn[field[3]] || /^[([{"<>]/.test(value)) return []; // an opt-in that is off offers nothing
     const v = value.toLowerCase();
     const values = fieldValues(field[0])
       .filter((x) => x.toLowerCase().includes(v) && x.toLowerCase() !== v)
@@ -1138,7 +1149,7 @@
   }
 
   function renderQueryHelp() {
-    full($("q-fields"), QUERY_FIELDS.map(([f, a, note]) => el("li", {},
+    full($("q-fields"), shownFields().map(([f, a, note]) => el("li", {},
       el("button", { type: "button", class: "link", title: note, onclick: () => insertField(f) }, f + ":"),
       a ? el("span", { class: "meta" }, " " + a + ":") : null)));
   }
@@ -2302,7 +2313,7 @@
     };
     if (mapUpdate) return show();
     mapLoading = mapLoading || import("./worldmap.js").then((m) => {
-      mapUpdate = m.worldMap($("worldmap"), { name: countryName, pick: (code) => filterBy("country", code) });
+      mapUpdate = m.worldMap($("worldmap"), { name: countryName, flag, pick: (code) => filterBy("country", code) });
     }).catch((err) => { mapLoading = null; failed($("worldmap"), "worldmap.js", err); });
     mapLoading.then(() => mapUpdate && show());
   }
@@ -3194,6 +3205,13 @@
       const st = o.state === "up" ? mark("ok", "up") : o.state === "down" ? mark("bad", "down") : mark("off", "waiting");
       row("log output " + clean(o.name), st, clean(o.type) + (o.spooled ? ", " + fmt(o.spooled) + " waiting in the spool" : "") +
         (o.state === "down" && o.last_error ? ": " + clean(o.last_error) : ""), "");
+    }
+    // GreyNoise's fields join the query's list while it looks addresses up,
+    // and leave it when it does not (off, or off for pseudonymized addresses).
+    const looksUp = !!(s.greynoise && s.greynoise.on);
+    if (looksUp !== optIn.greynoise) {
+      optIn.greynoise = looksUp;
+      renderQueryHelp();
     }
     if (s.greynoise) {
       const g = s.greynoise;

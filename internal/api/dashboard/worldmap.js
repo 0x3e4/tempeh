@@ -58,7 +58,7 @@ function fineGrid(m) {
 
 // worldMap draws into box (an empty element) and returns update(counts,
 // key) to give it the countries' counts: [{key, count}].
-export function worldMap(box, { name, pick }) {
+export function worldMap(box, { name, flag, pick }) {
   const css = getComputedStyle(document.documentElement);
   const token = (n) => css.getPropertyValue(n).trim();
   const ink = { steps: Array.from({ length: STEPS + 1 }, (_, i) => token(`--map-${i}`)), hot: token("--color-ink"), pulse: token("--color-accent") };
@@ -223,16 +223,25 @@ export function worldMap(box, { name, pick }) {
     return best || own;
   }
 
+  // showTip names the country under the pointer: its count first, then its
+  // flag and name. It is made again only when what it says changes; a move
+  // only moves it.
+  let said = "";
   function showTip(k, x, y) {
-    if (!k) { tip.hidden = true; return; }
+    if (!k) { tip.hidden = true; said = ""; return; }
     const code = CODES[k], n = counts.get(k) || 0;
-    const v = document.createElement("strong");
-    v.textContent = n ? n.toLocaleString() + (total ? ` (${Math.round((100 * n) / total) || "<1"}%)` : "") : "no requests";
-    const l = document.createElement("span");
-    l.textContent = name(code) + " " + code;
-    const more = touch && n ? document.createElement("span") : null;
-    if (more) { more.className = "worldmap__hint"; more.textContent = "tap again for its decisions"; }
-    tip.replaceChildren(...[v, l, more].filter(Boolean));
+    const now = `${k} ${n} ${total} ${touch}`;
+    if (now !== said || tip.hidden) {
+      said = now;
+      const v = document.createElement("strong");
+      v.textContent = n ? n.toLocaleString() + (total ? ` (${Math.round((100 * n) / total) || "<1"}%)` : "") : "no requests";
+      const l = document.createElement("span");
+      l.className = "worldmap__name";
+      l.append(...[flag ? flag(code) : null, name(code) + " " + code].filter(Boolean));
+      const more = touch && n ? document.createElement("span") : null;
+      if (more) { more.className = "worldmap__hint"; more.textContent = "tap again for its decisions"; }
+      tip.replaceChildren(...[v, l, more].filter(Boolean));
+    }
     tip.hidden = false;
     const tw = tip.offsetWidth, th = tip.offsetHeight;
     tip.style.transform = `translate(${Math.max(0, Math.min(x + 12, W - tw))}px, ${Math.max(0, y - th - 12)}px)`;

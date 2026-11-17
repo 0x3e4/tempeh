@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- GreyNoise in log shipping and the decisions search: a decision on a
+  client GreyNoise was asked about ships `greynoise` (its classification,
+  or `not_seen`), `greynoise_noise`, `greynoise_riot` and `greynoise_name`,
+  and the search takes the same fields, also over older decisions in a log
+  system. Without GreyNoise none of them are shipped, and the dashboard
+  neither lists nor suggests them.
+- The world map's readout shows the country's flag.
 - The dashboard's overview panels move: drag one by its grip, or lift it
   with space and move it with the arrow keys; each browser keeps its order,
   and a button puts the first order back.

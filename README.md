@@ -2232,6 +2232,12 @@ greynoise:
   counts against the limit). *system* → *status* lists it with the day's
   lookups among the rules and lists. `GET`/`PUT /api/greynoise`, `POST
   /api/greynoise/check`; a reload takes `greynoise` up.
+- **In your logs and the search:** a decision on a client it looked up
+  ships `greynoise`, `greynoise_noise`, `greynoise_riot` and
+  `greynoise_name` (see [Log shipping](#log-shipping-syslog-gelf-loki)),
+  and the decisions search takes them: `greynoise:malicious`, also over
+  older decisions in your log system. Without GreyNoise there are no such
+  fields, in the logs or among the search's suggestions.
 
 ### Keeping the SigmaHQ rules current
 
@@ -4007,7 +4013,12 @@ An event record, as a JSON line:
 Besides these: `bot`, `bot_verified` and `bot_verifiable` for a client
 that claims to be a bot, `backend` for the route that took it, `api`,
 `api_operation` and `api_unknown` for an API, `mcp_endpoint`, `ban`,
-`shadow_action` and `shadow_score`, `node`.
+`shadow_action` and `shadow_score`, `node`. With [GreyNoise](#greynoise),
+for a client it looked up (and only then, so a tempeh without it ships no
+such fields): `greynoise` (`malicious`, `benign`, `unknown`, or `not_seen`
+for an address GreyNoise has not seen), `greynoise_noise` and
+`greynoise_riot` (`true` or `false`, for one it has seen) and
+`greynoise_name` (who it says the address is).
 
 - **Levels.** Blocked and tarpitted requests are `warning`; requests that
   matched a rule but passed, or would be blocked by a shadow rule, are
@@ -4218,16 +4229,18 @@ sinks:
   read back says where from in its trace, and links to it in Graylog.
 - **What comes back.** By default the fields the output sends: time,
   request, client, action, score, reason, matched rules, status, JA4, user
-  agent, category, bot, country, network, route, API and MCP endpoint;
-  the trace shows those and names the rules. With `include_event: true` on
+  agent, category, bot, country, network, route, API and MCP endpoint,
+  and GreyNoise's answer where it was asked; the trace shows those and names the rules. With `include_event: true` on
   a `gelf`, `json` or `loki` output, the whole decision goes along as
   `full_message` (GELF's, and a field of that name in a JSON line), and an
   older decision comes back with its full trace. That costs a few KB more
   per decision in the log system. A JSON line shortened for UDP leaves it
   out.
 - **Filters.** The log system matches the action, the client address, the
-  status, the score, the country, the network (ASN), the shadow action and
-  whether a bot was verified itself, as plain values and ranges, from the
+  status, the score, the country, the network (ASN), the shadow action,
+  whether a bot was verified and, with [GreyNoise](#greynoise), what it
+  said (`greynoise`, `greynoise_noise`, `greynoise_riot`) itself, as plain
+  values and ranges, from the
   filters and from what a [query](#searching-decisions) requires; tempeh
   then runs the whole filter of `/v1/events` on what comes back, so every
   filter is exact. A filter that needs what the fields leave out (an MCP
@@ -4517,7 +4530,12 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `rules` (`rule`), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
 (`true` or `false`), `country`, `asn` (`24940` or `AS24940`), `backend`,
 `user_agent` (`ua`), `ja4`, `sni`, `api`, `api_operation` (`op`),
-`mcp_endpoint` (`mcp`), `node` (`worker`) and `duration_ms`. Ranges take
+`mcp_endpoint` (`mcp`), `node` (`worker`) and `duration_ms`. With
+[GreyNoise](#greynoise) there are `greynoise` (`malicious`, `benign`,
+`unknown` or `not_seen`), `greynoise_noise`, `greynoise_riot` (`true` or
+`false`) and `greynoise_name`, as log shipping sends them: the dashboard
+lists and suggests them only while GreyNoise looks addresses up (not while
+it is off, nor with `privacy.addresses: pseudonymize`). Ranges take
 `status`, `score`, `asn` and `duration_ms`.
 
 Where it parts from Lucene: a slash is a character like any other (there
@@ -4534,7 +4552,8 @@ word, finds the client by its pseudonym, and a network or a pattern of
 addresses is refused, as with `ip=`. Searching [older decisions in the log
 system](#older-decisions-from-the-log-system), tempeh passes it the part of
 the query it can match itself (`action`, `client_ip`, `status`, `score`,
-`country`, `asn`, `shadow_action`, `bot_verified`, as plain values and
+`country`, `asn`, `shadow_action`, `bot_verified`, and with GreyNoise
+`greynoise`, `greynoise_noise` and `greynoise_riot`, as plain values and
 ranges): in Graylog's query syntax for Graylog, as a LogQL selector and
 label filters for Loki, and as a bool filter for OpenSearch and
 Elasticsearch. It is rebuilt from the parsed query rather than passed on

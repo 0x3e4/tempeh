@@ -10,7 +10,8 @@ import (
 // and maybe more (the whole query runs on what Graylog returns), so a
 // search of older decisions does not page through every decision to find
 // a few: only fields Graylog holds as matched here go into it (action,
-// client_ip, status, score, country, asn, shadow_action, bot_verified),
+// client_ip, status, score, country, asn, shadow_action, bot_verified,
+// greynoise, greynoise_noise, greynoise_riot),
 // as plain values and ranges; words, patterns and the other fields are
 // left to the filter.
 func (q *Query) Graylog() string {
