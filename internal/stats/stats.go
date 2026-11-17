@@ -125,6 +125,7 @@ type bucket struct {
 	actions    map[string]uint64
 	categories map[string]uint64
 	statuses   map[string]uint64
+	countries  map[string]uint64 // exact, unlike top: see countCountry
 	top        map[string]*topK
 }
 
@@ -148,6 +149,23 @@ type Aggregator struct {
 type hostSlot struct {
 	agg  *Aggregator
 	last int64 // minute of the last observation
+}
+
+// maxCountries bounds the exact country counts: ISO 3166 has about 250
+// codes, and geo.Normalize lets only two letters or digits through, but a
+// trusted proxy that forwards whatever a client sent could still make up
+// a thousand. Past it, a new code is not counted.
+const maxCountries = 300
+
+// countCountry counts a request of country c exactly, as a map needs every
+// country and its true count, where the top tables keep the busiest.
+func countCountry(m map[string]uint64, c string) {
+	if c == "" {
+		return
+	}
+	if _, ok := m[c]; ok || len(m) < maxCountries {
+		m[c]++
+	}
 }
 
 // hostTopK keeps per-host top-N tables smaller than the global ones: their
@@ -306,7 +324,7 @@ func (a *Aggregator) Add(o Observation) {
 	}
 	if b.minute != minute {
 		*b = bucket{minute: minute, actions: map[string]uint64{}, categories: map[string]uint64{},
-			statuses: map[string]uint64{}, top: map[string]*topK{}}
+			statuses: map[string]uint64{}, countries: map[string]uint64{}, top: map[string]*topK{}}
 		for _, d := range dims {
 			b.top[d] = &topK{k: a.k}
 		}
@@ -332,6 +350,7 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[Paths].add(path)
 	b.top[JA4].add(o.JA4)
 	b.top[Countries].add(o.Country)
+	countCountry(b.countries, o.Country)
 	b.top[Hosts].add(o.Host)
 	b.top[AIClients].add(o.AIClient)
 	b.top[MCPCalls].add(o.MCPCall)
@@ -400,6 +419,10 @@ type Report struct {
 	Statuses   []KV              `json:"statuses"`
 	Series     []Point           `json:"series"`
 	Top        map[string][]KV   `json:"top"`
+	// Countries counts the requests of every country seen, exactly, not
+	// only the top ones: there are a few hundred codes at most
+	// (maxCountries), and a map needs them all.
+	Countries []KV `json:"countries"`
 	// Host is set on a per-host report; Hosts lists the hosts that have
 	// one and HostRequests counts their requests (on the overall report).
 	Host         string            `json:"host,omitempty"`
@@ -420,7 +443,7 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 		From: time.Unix(first*60, 0).UTC(), To: a.now().UTC(), Step: step.String(),
 		Totals: map[string]uint64{}, Top: map[string][]KV{},
 	}
-	cats, statuses := map[string]uint64{}, map[string]uint64{}
+	cats, statuses, countries := map[string]uint64{}, map[string]uint64{}, map[string]uint64{}
 	top := map[string]map[string]uint64{}
 	for _, d := range dims {
 		top[d] = map[string]uint64{}
@@ -459,6 +482,9 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			for k, v := range b.statuses {
 				statuses[k] += v
 			}
+			for k, v := range b.countries {
+				countries[k] += v
+			}
 			for _, d := range dims {
 				for k, v := range b.top[d].m {
 					top[d][k] += v
@@ -471,6 +497,7 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 
 	rep.Categories = Sorted(cats, 0)
 	rep.Statuses = Sorted(statuses, 0)
+	rep.Countries = Sorted(countries, 0)
 	for _, d := range dims {
 		if whole[d] {
 			rep.Top[d] = Sorted(top[d], 0)

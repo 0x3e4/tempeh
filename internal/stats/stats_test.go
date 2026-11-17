@@ -44,6 +44,58 @@ func TestQuery(t *testing.T) {
 	}
 }
 
+// Every country seen is in the report with its true count, whatever the
+// top-N and however small the top tables: the map needs them all. The top
+// tables would drop the rare ones and give their counts to others.
+func TestCountriesExact(t *testing.T) {
+	a := New(time.Hour, 4) // tables of 4: fewer than the countries
+	base := time.Unix(1_700_000_000-1_700_000_000%60, 0)
+	a.now = func() time.Time { return base.Add(30 * time.Second) }
+	a.TrackHosts([]string{"app.example"}, 4) // the host's aggregates take its clock
+	var codes []string
+	for c := 'A'; c <= 'T'; c++ { // AA..TT: 20 countries, more than hostTopK
+		codes = append(codes, string([]rune{c, c}))
+	}
+	for i, c := range codes {
+		for range i + 1 {
+			a.Add(Observation{Time: base, Host: "app.example", Action: "allow", Country: c, Path: "/"})
+		}
+	}
+	check := func(what string, got []KV) {
+		t.Helper()
+		if len(got) != len(codes) || got[0] != (KV{"TT", 20}) || got[len(got)-1] != (KV{"AA", 1}) {
+			t.Fatalf("%s: %+v", what, got)
+		}
+		var sum uint64
+		for _, kv := range got {
+			sum += kv.Count
+		}
+		if sum != 210 {
+			t.Fatalf("%s: %d requests, want 210", what, sum)
+		}
+	}
+	rep := a.Query(time.Minute, time.Minute, 3)
+	if len(rep.Top[Countries]) != 3 || rep.Top[Countries][0].Key != "TT" {
+		t.Errorf("top countries %+v", rep.Top[Countries])
+	}
+	check("all hosts", rep.Countries)
+	one, ok := a.QueryHost("app.example", time.Minute, time.Minute, 3)
+	if !ok {
+		t.Fatal("no host report")
+	}
+	check("one host", one.Countries)
+
+	// A proxy that forwards made-up codes gets no more than maxCountries.
+	b := New(time.Hour, 4)
+	b.now = a.now
+	for i := range 2000 {
+		b.Add(Observation{Time: base, Action: "allow", Country: fmt.Sprintf("%02d", i%1000), Path: "/"})
+	}
+	if got := b.Query(time.Minute, time.Minute, 3).Countries; len(got) != maxCountries {
+		t.Errorf("%d countries kept, want %d", len(got), maxCountries)
+	}
+}
+
 // Many distinct values must not grow memory, and a frequent key survives.
 func TestTopKBounded(t *testing.T) {
 	a := New(time.Minute, 16)

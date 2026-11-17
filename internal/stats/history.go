@@ -67,6 +67,9 @@ type Day struct {
 	Tally
 	Top   map[string]map[string]uint64 `json:"top,omitempty"`
 	Hosts map[string]*Tally            `json:"hosts,omitempty"`
+	// Countries counts every country exactly (countCountry), where Top
+	// keeps the busiest; a day written before it has only Top's.
+	Countries map[string]uint64 `json:"countries,omitempty"`
 }
 
 // HistoryStore is where workers on different hosts leave closed days: a
@@ -297,6 +300,10 @@ func (a *Aggregator) tallyDay(o *Observation, path string, hosted bool) {
 		d.Hosts = map[string]*Tally{}
 	}
 	d.add(o)
+	if d.Countries == nil {
+		d.Countries = map[string]uint64{}
+	}
+	countCountry(d.Countries, o.Country)
 	if hosted {
 		t := d.Hosts[o.Host]
 		if t == nil {
@@ -373,7 +380,7 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 	}
 	rep = Report{From: time.Unix(first*86400, 0).UTC(), To: a.now().UTC(), Step: (time.Duration(stepDays) * 24 * time.Hour).String(),
 		Totals: map[string]uint64{}, Top: map[string][]KV{}}
-	cats, statuses := map[string]uint64{}, map[string]uint64{}
+	cats, statuses, countries := map[string]uint64{}, map[string]uint64{}, map[string]uint64{}
 	top := map[string]map[string]uint64{}
 	for _, dim := range dims {
 		top[dim] = map[string]uint64{}
@@ -393,6 +400,13 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 				ok = true
 			} else {
 				ok = true
+				cs := d.Countries
+				if len(cs) == 0 {
+					cs = d.Top[Countries] // a day from before the exact counts
+				}
+				for k, v := range cs {
+					countries[k] += v
+				}
 				for dim, m := range d.Top {
 					if top[dim] != nil {
 						for k, v := range m {
@@ -428,6 +442,7 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 		rep.Series = append(rep.Series, p)
 	}
 	rep.Categories, rep.Statuses = Sorted(cats, 0), Sorted(statuses, 0)
+	rep.Countries = Sorted(countries, 0)
 	for _, dim := range dims {
 		if whole[dim] {
 			rep.Top[dim] = Sorted(top[dim], 0)

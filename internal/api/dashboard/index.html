@@ -215,6 +215,21 @@
     <div class="tops region" id="focus-lists"></div>
   </section>
 
+  <section class="block" data-pg="overview" aria-labelledby="h-map">
+    <div class="head">
+      <h2 id="h-map">Where requests come from</h2>
+      <p class="meta" id="map-meta"></p>
+    </div>
+    <div class="worldmap" id="worldmap"></div>
+    <p class="meta worldmap__unplaced" id="map-unplaced" hidden></p>
+    <details class="worldmap__all" id="map-all">
+      <summary class="link">every country, as a table</summary>
+      <div class="region" id="map-table"></div>
+    </details>
+    <p class="meta block__note" id="map-host-all" hidden>One host keeps its countries for the minutes it keeps, not for every day: pick a window up to 24h, or all hosts.</p>
+    <p class="meta block__note" id="map-empty" hidden>No countries yet. Set <code>geoip.header</code> (CF-IPCountry behind Cloudflare) or <code>geoip.database</code> in tempeh.yaml.</p>
+  </section>
+
   <section class="block" data-pg="overview" aria-labelledby="h-saved">
     <div class="head">
       <h2 id="h-saved">Saved</h2>

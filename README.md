@@ -3703,9 +3703,10 @@ alpha-2 code in `client.country`. It is used in four places:
 - **Policies:** see the examples below.
 - **Events:** the `?country=` filter of the events API.
 - **Stats:** a `countries` top-N table, also on `/metrics` as
-  `tempeh_top_requests{dimension="countries"}`.
-- **[Dashboard](#built-in-dashboard):** flags, and a list of countries you
-  can filter by.
+  `tempeh_top_requests{dimension="countries"}`, and every country seen in
+  `countries`.
+- **[Dashboard](#built-in-dashboard):** flags, a list of countries you can
+  filter by, and the overview's world map.
 
 There are two sources. Set either or both: when a trusted proxy sent the
 header, it wins, and the database covers the rest.
@@ -4368,8 +4369,8 @@ operator. Requests carry the address to your upstream as before
 tempeh can serve a read-only web page itself, with no Prometheus, Grafana or
 extra container. A sidebar lists its pages in four groups:
 
-- **monitor:** *overview* (traffic, what was saved, the top lists, logins
-  and routes), *decisions* (the decisions, searched and filtered, each with
+- **monitor:** *overview* (traffic, a world map of where requests come
+  from, what was saved, the top lists, logins and routes), *decisions* (the decisions, searched and filtered, each with
   why beside it), *bots* (what happens to each category, the bots that came,
   the bot score and the swarms; see [Bot management](#bot-management)) and
   *bans*.
@@ -4385,6 +4386,23 @@ extra container. A sidebar lists its pages in four groups:
   sync, the rules and lists tempeh loads, the upstream addresses and whether
   each is in use, and, folded away, where the data is kept: files, Redis or
   memory) and *audit* (for admins; see [Audit log](#audit-log)).
+
+The world map draws each country's dots in a shade of the gold by its
+requests in the window (with [GeoIP](#countries-geoip)), on a log scale with
+its steps under it. Pointing at a country names it with its count and its
+share of the requests with a country; a click shows its decisions (on a
+phone, a first tap names it, a second shows them). It zooms up to 8 times,
+with its buttons, ctrl and the wheel (a trackpad's pinch) or two fingers,
+and a drag moves it; zoomed in it draws finer grids, 1 and then half a
+degree a dot, so small countries get their shape. The wheel alone scrolls
+the page. A country that sent more
+since the last update pulses once: the real difference, every 15 seconds,
+and nothing moves for people who ask for reduced motion. *Every country, as
+a table* under it has all of them as text, each a link to its decisions,
+and a line names what the map cannot place (Tor, a code it does not know).
+The countries are Natural Earth's, overseas parts such as French Guiana
+their own, and a dot each where a country is too small for a cell. One host
+over *all* days has no countries: the days keep them for all hosts only.
 
 *status* shows state as a dot beside its word: green for fine, yellow for a
 look (a list that kept its last copy, a worker on another version), red for
@@ -5153,7 +5171,9 @@ scrapes with `authorization: {credentials_file: …}` containing the read token.
 - **What it returns:** per-minute aggregates for the last
   `stats.retention` (24 h): totals, a time series by action, categories,
   status classes and every top-N table (`logins` and `login_failures`
-  whole: every login endpoint, not only the top N). Without `host=` it also lists the
+  whole: every login endpoint, not only the top N), and `countries`: the
+  requests of every country seen, counted exactly, not only the top ones
+  (at most 300 codes; empty for one host with `window=all`). Without `host=` it also lists the
   hosts with stats of their own (`hosts`) and their requests in the window
   (`host_requests`).
 - **Grafana:** use it with the
@@ -5647,7 +5667,11 @@ keeps its own license:
   by way of [world-atlas](https://github.com/topojson/world-atlas) 2.0.2,
   reduced to a mask of 2-degree cells in
   [`internal/api/dashboard/map.js`](internal/api/dashboard/map.js) by
-  [`scripts/landmask.go`](scripts/landmask.go).
+  [`scripts/landmask.go`](scripts/landmask.go); its countries are Natural
+  Earth's too (v5.1.2), in
+  [`internal/api/dashboard/countries.js`](internal/api/dashboard/countries.js)
+  and, finer for zooming in, `world-1.js` and `world-05.js`, by
+  [`scripts/countrymask.go`](scripts/countrymask.go).
 - **GeoIP:** country lookups use
   [maxminddb-golang](https://github.com/oschwald/maxminddb-golang) (ISC). No
   database ships with tempeh; DB-IP's Lite databases require attribution

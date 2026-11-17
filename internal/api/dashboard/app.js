@@ -2278,6 +2278,49 @@
     return doing(() => write("POST", "api/hosts", JSON.stringify({ names })), "Serving " + clean(names.join(", ")) + ".");
   }
 
+  // The world map (worldmap.js, loaded once it is needed): each country's
+  // requests in the window, a click shows its decisions.
+  let mapUpdate = null, mapLoading = null;
+  let mapList = [];
+  function renderMap(stats) {
+    const list = mapList = stats.countries || [];
+    $("map-meta").textContent = list.length
+      ? fmt(list.length) + (list.length === 1 ? " country, " : " countries, ") + (state.window === "all" ? "all days" : "last " + state.window)
+      : "";
+    // One host over every day has no countries: the days keep them for all hosts only.
+    const hostAll = !!state.host && state.window === "all";
+    $("map-host-all").hidden = !hostAll;
+    $("map-empty").hidden = hostAll || list.length > 0 || !((stats.totals || {}).requests);
+    $("map-all").hidden = !list.length;
+    if ($("map-all").open) renderMapTable();
+    const show = () => {
+      const { unplaced } = mapUpdate(list, state.window + " " + state.host);
+      $("map-unplaced").hidden = !unplaced.length;
+      $("map-unplaced").replaceChildren(...(unplaced.length ? ["Not on the map: ",
+        ...unplaced.flatMap((u, i) => [i ? ", " : "", countryName(u.key) + " " + fmt(u.count)]), "."] : []));
+      $("worldmap").dataset.shown = "1"; // shown: a failed refresh keeps it
+    };
+    if (mapUpdate) return show();
+    mapLoading = mapLoading || import("./worldmap.js").then((m) => {
+      mapUpdate = m.worldMap($("worldmap"), { name: countryName, pick: (code) => filterBy("country", code) });
+    }).catch((err) => { mapLoading = null; failed($("worldmap"), "worldmap.js", err); });
+    mapLoading.then(() => mapUpdate && show());
+  }
+
+  // The map's counts as a table, for keyboards and screen readers, and for
+  // the countries too small to point at: every country, a click its decisions.
+  function renderMapTable() {
+    const all = mapList.reduce((a, c) => a + c.count, 0);
+    full($("map-table"), el("div", { class: "table-wrap" }, el("table", { class: "worldmap__table" },
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "country"), el("th", { scope: "col", class: "num" }, "requests"), el("th", { scope: "col", class: "num" }, "share"))),
+      el("tbody", {}, mapList.map((c) => el("tr", { key: c.key },
+        el("td", {}, el("button", { type: "button", class: "link", title: "Show its decisions", onclick: () => filterBy("country", c.key) }, country(c.key, true))),
+        el("td", { class: "num" }, fmt(c.count)),
+        el("td", { class: "num meta" }, all ? (Math.round((100 * c.count) / all) || "<1") + "%" : "")))))));
+  }
+  $("map-all").addEventListener("toggle", () => { if ($("map-all").open) renderMapTable(); });
+
   function renderTops(stats) {
     state.lastStats = stats;
     $("top-window").textContent = state.window === "all" ? "all days" : "last " + state.window;
@@ -4275,9 +4318,10 @@
       renderCharts(stats.value);
       renderTotals(true);
       renderTops(stats.value);
+      renderMap(stats.value);
       renderSaved(stats.value, all.status === "fulfilled" && all.value ? all.value.lifetime : null);
     } else {
-      for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart"]) stale($(id), "api/stats", stats.reason);
+      for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap"]) stale($(id), "api/stats", stats.reason);
     }
     if (swarms.status === "fulfilled") {
       renderSwarms(swarms.value);

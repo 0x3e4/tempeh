@@ -47,7 +47,7 @@ func worker(t *testing.T, dir string, store HistoryStore, now *time.Time) *Aggre
 
 func seen(at time.Time, action string, saved int64) Observation {
 	return Observation{Time: at, Action: action, ShadowAction: action, Host: "app.example", Client: "198.51.100.1", Path: "/x",
-		Category: "script", Status: 403, Rules: []string{"rule-1"}, Saved: action == "block", SavedBytes: saved, ResponseBytes: 10}
+		Category: "script", Status: 403, Rules: []string{"rule-1"}, Saved: action == "block", SavedBytes: saved, ResponseBytes: 10, Country: "AT"}
 }
 
 func noon(n int) time.Time { return time.Unix(int64(19000+n)*86400+12*3600, 0).UTC() }
@@ -67,6 +67,9 @@ func TestQueryAll(t *testing.T) {
 	}
 	if rep.Step != "24h0m0s" || len(rep.Series) != 4 || rep.Series[1].Requests != 0 || rep.Series[3].Block != 1 {
 		t.Errorf("series %s: %+v", rep.Step, rep.Series)
+	}
+	if len(rep.Countries) != 1 || rep.Countries[0] != (KV{"AT", 3}) { // every country, over the days
+		t.Errorf("countries %+v", rep.Countries)
 	}
 	if len(rep.Top[Rules]) != 1 || rep.Top[Rules][0].Count != 3 || len(rep.Categories) != 1 || len(rep.Statuses) != 1 {
 		t.Errorf("tables: %v %v %v", rep.Top[Rules], rep.Categories, rep.Statuses)
@@ -349,4 +352,30 @@ func TestDayTrim(t *testing.T) {
 		t.Errorf("closed day: %d", got)
 	}
 	_ = day
+}
+
+// A closed day keeps every country with its true count, though its tables
+// are trimmed to the busiest; a day written before the exact counts falls
+// back to its table.
+func TestDayCountriesExact(t *testing.T) {
+	now := noon(0)
+	dir := t.TempDir()
+	a := worker(t, dir, nil, &now) // tables of 8, 32 while the day is open
+	for i := range 50 {
+		o := seen(now, "allow", 0)
+		o.Country = fmt.Sprintf("C%d", i%10) + string(rune('A'+i/10)) // 50 codes, once each
+		a.Add(o)
+	}
+	now = noon(1) // the day closes and is trimmed
+	if err := a.ShareHistory(nil); err != nil {
+		t.Fatal(err)
+	}
+	rep, _ := a.QueryAll("", 5)
+	if len(rep.Countries) != 50 || len(rep.Top[Countries]) != 5 {
+		t.Fatalf("%d countries, top %d", len(rep.Countries), len(rep.Top[Countries]))
+	}
+	b := worker(t, dir, nil, &now) // read back from the file
+	if rep, _ := b.QueryAll("", 5); len(rep.Countries) != 50 {
+		t.Fatalf("read back: %d countries", len(rep.Countries))
+	}
 }
