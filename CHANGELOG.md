@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The dashboard's overview panels move: drag one by its grip, or lift it
+  with space and move it with the arrow keys; each browser keeps its order,
+  and a button puts the first order back.
 - A world map on the dashboard's overview: each country's dots in a shade
   of the gold by its requests in the window (with GeoIP), on a log scale; a
   hover names the country with its count and share, a click shows its
   decisions (a tap, then another, on a phone), it zooms up to 8 times with
-  finer grids (buttons, ctrl and the wheel, two fingers) and a drag moves
+  finer grids (buttons, the wheel, two fingers) and a drag moves
   it, a country that sent more
   since the last update pulses once, and every country is in a table under
   it. `/v1/stats` and `api/stats` have `countries`: every country seen,

@@ -1,7 +1,7 @@
 // The overview's world map: the world in dots (map.js), each country's
 // dots in a step of one hue by the requests it sent in the window, on a
 // log scale; a hover names the country and its count, a click shows its
-// decisions. It zooms (the buttons, ctrl and the wheel, a pinch) from the
+// decisions. It zooms (the buttons, the wheel, a pinch) from the
 // world to 8 times, where finer grids (world-1.js, world-05.js) load as
 // they are needed, and a drag moves it. Countries whose count grew since
 // the last update pulse once, from the real difference; nothing moves with
@@ -201,7 +201,7 @@ export function worldMap(box, { name, pick }) {
     head.textContent = "requests, at least";
     const how = document.createElement("span");
     how.className = "worldmap__how";
-    how.textContent = "ctrl and the wheel or two fingers zoom, a drag moves";
+    how.textContent = "the wheel or two fingers zoom, a drag moves";
     legend.replaceChildren(...(items.length ? [head, ...items] : []), how);
   }
 
@@ -269,14 +269,18 @@ export function worldMap(box, { name, pick }) {
     ev.preventDefault();
     panBy(d[0] * W * 0.1, d[1] * H * 0.1);
   });
-  // ctrl and the wheel (a trackpad's pinch is one) zoom where the pointer
-  // is; the wheel alone scrolls the page, as everywhere.
+  // The wheel zooms where the pointer is (a trackpad's pinch comes as the
+  // wheel with ctrl). Out at the whole world, or in at the closest, it lets
+  // the page scroll on, so the map never holds the page.
   live.addEventListener("wheel", (ev) => {
-    if (!ev.ctrlKey && !ev.metaKey) return;
+    const dy = ev.deltaY * (ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? H : 1); // lines and pages as pixels
+    if (!dy || (dy > 0 && zoom <= 1) || (dy < 0 && zoom >= MAX_ZOOM)) return;
     ev.preventDefault();
     const b = live.getBoundingClientRect();
-    zoomTo(zoom * Math.exp(-ev.deltaY * 0.01), ev.clientX - b.left, ev.clientY - b.top);
+    zoomTo(zoom * Math.exp(-dy * (ev.ctrlKey ? 0.01 : 0.002)), ev.clientX - b.left, ev.clientY - b.top);
   }, { passive: false });
+  // Safari's own pinch would zoom the page instead of the map.
+  for (const t of ["gesturestart", "gesturechange"]) stage.addEventListener(t, (ev) => ev.preventDefault());
 
   // Pointers: one drags a zoomed map once it moved a few pixels from where
   // it pressed, two pinch it with the world point between them held under
@@ -297,7 +301,7 @@ export function worldMap(box, { name, pick }) {
   live.addEventListener("pointerdown", (ev) => {
     touch = ev.pointerType === "touch" || ev.pointerType === "pen";
     const p = local(ev);
-    down.set(ev.pointerId, { start: p, last: p });
+    down.set(ev.pointerId, { start: p, last: p, screenY: ev.clientY, startScreenY: ev.clientY });
     dragged = false;
     live.setPointerCapture(ev.pointerId);
     repinch();
@@ -317,6 +321,15 @@ export function worldMap(box, { name, pick }) {
         vx = pinch.at[0] - mid[0] / zoom; vy = pinch.at[1] - mid[1] / zoom; // the point stays between the fingers
         dragged = true;
         moved();
+        return;
+      }
+      // The map takes every touch, so a pinch is its own from the first
+      // finger; one finger at the whole world still scrolls the page.
+      if (down.size === 1 && zoom <= 1 && touch) {
+        const by = p.screenY - ev.clientY;
+        p.screenY = ev.clientY;
+        // measured on the screen: the map moves with the page
+        if (dragged || Math.abs(ev.clientY - p.startScreenY) > 8) { dragged = true; tip.hidden = true; window.scrollBy(0, by); }
         return;
       }
       if (down.size === 1 && zoom > 1 && (dragged || Math.hypot(x - p.start[0], y - p.start[1]) > (touch ? 8 : 4))) {

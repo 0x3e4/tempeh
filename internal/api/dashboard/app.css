@@ -1,7 +1,8 @@
 /* Hallmark · shape: app screen · genre: atmospheric · theme: brand · redesign: restyle
  * paper: oklch(15% 0.006 80) · accent: oklch(71.7% 0.098 73), the logo's tan, with one cool hue for tarpit · display: Martian Mono · body: Martian Mono
  * nav (redesign: full, 2026-11-17): a sidebar on paper-2 with the wordmark and the pages in four groups (monitor: overview, decisions, bots, bans; protect: rules, apis; configure: hosts, upstreams, access, integrations, pages; system: status, audit), docs at its foot; a top bar over the page says where it is (group / page) beside the live status; on a phone the sidebar is a bar whose pages open as a sheet under it · signature: kept, the figures as the chart's legend and readout; the decision ledger beside its why trace, now a page of its own · states: loading, empty, error, full, stale
- * overview map (new, 2026-11-17): the world in dots under the traffic, each country's dots in a step of one hue (the tan, --map-1 to --map-5, dark to light on the dark paper; --map-0 none) by its requests in the window on a log scale, the steps under it as a legend; zoom to 8 times with finer grids (1 and 0.5 degree) loaded when needed, buttons over its corner (under it on a phone), ctrl and the wheel, two fingers, a drag; hover: the country in ink and a readout, the count first; click: its decisions; a country that sent more since the last update pulses once, from the real difference; signature: the map itself, the requests where they come from, live · states: no country yet (geoip off: a note), failed load, stale (kept), full
+ * overview panels (new, 2026-11-17): each panel a grip before its heading; a drag lifts it in the tan outline with a tan line where it will go, the page scrolling at the window's edge; space lifts it from the keyboard, the arrows move it, space puts it down, escape puts it back, each step said; the order kept in the browser, a button under them for the first order · states: first order, own order (the button shows), lifted, no storage (the first order)
+ * overview map (new, 2026-11-17): the world in dots under the traffic, each country's dots in a step of one hue (the tan, --map-1 to --map-5, dark to light on the dark paper; --map-0 none) by its requests in the window on a log scale, the steps under it as a legend; zoom to 8 times with finer grids (1 and 0.5 degree) loaded when needed, buttons over its corner (under it on a phone), the wheel (out at the world and in at the closest it lets the page scroll), two fingers (the map takes every touch; one finger at the world scrolls the page), a drag; hover: the country in ink and a readout, the count first; click: its decisions; a country that sent more since the last update pulses once, from the real difference; signature: the map itself, the requests where they come from, live · states: no country yet (geoip off: a note), failed load, stale (kept), full
  * decisions (redesign: full, 2026-11-16): the query bar as Kibana sets it, in Graylog's syntax, its note, its syntax table and the filters from clicks as pills under it; signature: its matches marked in the rows · states: loading, empty, query error, no match with Graylog, full, stale
  * audit (new, 2026-11-16): an admins' page, a hairline table of who, how it ended and what, filtered by window, kind (with counts), who, what and text; signature: each row opens in place to its whole record as JSON; colour: the tan is the refused outcome's alone, a person is a solid ink border, failure the error hue, always with the status word; states: loading, empty window, no match, error, shared stream failed, stale, full, a page further back
  * settings (redesign: full, 2026-11-16): five parts in a rail beside the one shown (hosts, upstreams, access, pages, status), ?sec= in the URL, a strip of tabs on a phone; each part fetches only what it lists; signature: the pages editor's page tabs lead both columns, the texts of that page on the left, its preview held beside them · states: loading, empty, error, full, stale; access goes when neither links nor tokens are allowed
@@ -22,6 +23,7 @@
 /* Hallmark · finish-review and verify (sidebar, 2026-11-17): subagent · fix · a Hallmark review and three lens reviews, each finding put to a skeptic · 18 confirmed (13 distinct), 13 resolved (focus kept on a phone after a pick, after back to the top and out of the menu; old ?action= and ?before= links open the decisions; the top bar a region; no empty list items for pages not offered; the menu button first in the tab order; the top lists two wide from a tablet; README and CHANGELOG brought to the sidebar) · 4 refuted · gap: none */
 /* Hallmark · finish-review and verify (overview map, 2026-11-17): subagent · fix · a Hallmark review and three lens reviews, each finding put to a skeptic · 18 confirmed (8 distinct), 8 resolved (countries counted exactly per minute and per day, not through the top tables; a spot takes no click from its neighbour's land, the nearest wins; every country in a table under the map; on a phone a first tap names, a second opens; overseas parts their own and what the map cannot place named under it, the share of all; the legend from the shading itself; the readout kept in the box; one host over all days says why it has no countries) · 2 refuted · gap: none */
 /* Hallmark · verify (map zoom, 2026-11-17): a lens review and a skeptic each · 8 confirmed, 8 resolved (a slow drag pans from the press point; every pointer captured, a release elsewhere ends it; a pinch holds its world point under the fingers; a failed grid waits 30 s; the zoom buttons say off with aria-disabled and keep the focus; a mouse after a touch hovers again; a third finger lifted starts the pinch again; no country stays inked after a zoom) · 0 refuted */
+/* Hallmark · finish-review and verify (overview panels, 2026-11-17): subagent · fix · a Hallmark review and an interaction review, each finding put to a skeptic · 6 confirmed (4 distinct), 4 resolved (traffic's old 24px gap gone, every panel 2xl apart; the drop line in the middle of the gap; the grip quiet until hovered, its cursor grab, over the .btn cascade; on a phone the heading beside its grip) and 2 refuted ones taken (escape calls a drag off; the ends say so) · 3 refuted · gap: none */
 /* Hallmark · dropped the settings rail (nav.settings__nav, its [data-sec-nav] links and their descriptions as text) · the sidebar's configure and system items replace it, the same hrefs, #access-nav kept, the descriptions kept as the items' titles; swarms moved from the overview to bots, the decisions and "This filter" to their own page */
 /* Hallmark · dropped https://viz.greynoise.io/ip/81.217.12.4, the figures of the before record · live data: another decision is open and other counts show between the two records; the link and the figures are drawn the same way */
 /* Hallmark · dismissed F23 · the sign-in's error and signed-out pages are noindex answers to one browser, never linked or previewed; the landing page, which chat apps preview, has its description */
@@ -154,7 +156,17 @@ tr.sub-row td { padding-top: 0; overflow-wrap: anywhere; }
 .route-form .input--short { width: 20ch; }
 .head:has(> .head__lede) h2 { flex-basis: 100%; max-width: none; } /* a sentence goes under its heading, not beside it as a figure would */
 .pagebar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-lg); margin-top: var(--space-lg); }
-.pagebar + .block.traffic { margin-top: var(--space-md); }
+/* the overview's panels (panels.js): the first sits close under the pagebar; a grip before each heading moves it */
+.panels { position: relative; margin-top: var(--space-md); }
+.panels > [data-panel]:first-child, .panels > [hidden]:first-child + [data-panel] { margin-top: 0; }
+.panels .head > h2 { flex: 1 1 0; min-width: 0; } /* beside its grip, wrapping its own words on a phone */
+.btn.panel-grip { flex: none; margin-right: var(--space-xs); border-color: transparent; color: var(--color-muted); cursor: grab; touch-action: none; }
+.btn.panel-grip[aria-pressed="true"] { border-color: var(--color-accent); color: var(--color-ink); }
+.panels.is-arranging, .panels.is-arranging .panel-grip { cursor: grabbing; user-select: none; }
+.panels > .is-lifted { outline: 2px solid var(--color-accent); outline-offset: var(--space-xs); }
+.panels__drop { position: absolute; top: 0; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--color-accent); pointer-events: none; }
+.panels__note { margin-top: var(--space-2xl); }
+@media (hover: hover) { .btn.panel-grip:hover { border-color: var(--color-rule-2); color: var(--color-ink); } }
 body[data-page="decisions"] .block.work { margin-top: var(--space-lg); }
 .admin { margin-bottom: var(--space-sm); }
 
@@ -290,7 +302,6 @@ td.addr-state { min-width: 18ch; }
 /* layout */
 main { padding-bottom: var(--space-2xl); }
 .block { margin-top: var(--space-2xl); }
-.block.traffic { margin-top: var(--space-lg); }
 .block[hidden] { display: none; }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-md); margin-bottom: var(--space-md); }
 .head h2 { max-width: none; }
@@ -860,8 +871,7 @@ summary.storage-head { display: list-item; margin-bottom: var(--space-sm); }
 .worldmap__table { max-width: 40rem; }
 /* zoom: the stage holds the canvases and the readout; the buttons sit over its corner, on paper so the dots don't run through them */
 .worldmap__stage { position: relative; overflow: hidden; }
-.worldmap canvas { touch-action: pan-y; } /* at the world, a finger scrolls the page; two pinch the map */
-.worldmap.is-zoomed canvas { touch-action: none; } /* zoomed in, a finger moves the map */
+.worldmap canvas { touch-action: none; } /* every touch is the map's: two fingers pinch it; one moves it, or at the whole world scrolls the page (worldmap.js) */
 .worldmap__zoom { position: absolute; top: var(--space-xs); right: var(--space-xs); display: grid; gap: var(--space-3xs); }
 .worldmap__zoom .btn { background: var(--color-paper-2); }
 .worldmap__zoom .btn[aria-disabled="true"] { border-color: var(--color-rule); background: var(--color-paper); color: var(--color-muted); cursor: not-allowed; }

@@ -4392,10 +4392,10 @@ requests in the window (with [GeoIP](#countries-geoip)), on a log scale with
 its steps under it. Pointing at a country names it with its count and its
 share of the requests with a country; a click shows its decisions (on a
 phone, a first tap names it, a second shows them). It zooms up to 8 times,
-with its buttons, ctrl and the wheel (a trackpad's pinch) or two fingers,
-and a drag moves it; zoomed in it draws finer grids, 1 and then half a
-degree a dot, so small countries get their shape. The wheel alone scrolls
-the page. A country that sent more
+with its buttons, the wheel (or a trackpad's pinch) or two fingers, and a
+drag moves it; zoomed in it draws finer grids, 1 and then half a degree a
+dot, so small countries get their shape. Out at the whole world, the wheel
+and one finger scroll the page on, so the map never holds it. A country that sent more
 since the last update pulses once: the real difference, every 15 seconds,
 and nothing moves for people who ask for reduced motion. *Every country, as
 a table* under it has all of them as text, each a link to its decisions,
@@ -4403,6 +4403,12 @@ and a line names what the map cannot place (Tor, a code it does not know).
 The countries are Natural Earth's, overseas parts such as French Guiana
 their own, and a dot each where a country is too small for a cell. One host
 over *all* days has no countries: the days keep them for all hosts only.
+
+The overview's panels (traffic, the map, saved, top, logins, routes) go in
+the order you put them: drag one by the grip before its heading, or from
+the keyboard, space on the grip lifts it, the arrow keys move it, space
+puts it down and escape puts it back. The order is kept in your browser,
+and *Put the panels back in their first order* under them undoes it.
 
 *status* shows state as a dot beside its word: green for fine, yellow for a
 look (a list that kept its last copy, a worker on another version), red for

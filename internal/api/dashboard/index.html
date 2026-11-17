@@ -12,6 +12,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
+<script type="module" src="panels.js"></script>
 </head>
 <body class="app">
 <header class="side" id="side">
@@ -125,17 +126,6 @@
     </div>
   </div>
 
-  <section class="block traffic" data-pg="overview" aria-labelledby="h-traffic">
-    <div class="head">
-      <h2 id="h-traffic">Traffic</h2>
-      <p class="meta" id="step"></p>
-    </div>
-    <div class="traffic__body">
-      <div class="figures region" id="totals" role="group" aria-label="Totals"></div>
-      <div class="charts region" id="charts"></div>
-    </div>
-  </section>
-
   <section class="block work" data-pg="decisions" aria-labelledby="h-decisions">
     <div class="ledger">
       <div class="head">
@@ -215,7 +205,19 @@
     <div class="tops region" id="focus-lists"></div>
   </section>
 
-  <section class="block" data-pg="overview" aria-labelledby="h-map">
+  <div class="panels" id="panels" data-pg="overview">
+  <section data-panel="traffic" class="block traffic" data-pg="overview" aria-labelledby="h-traffic">
+    <div class="head">
+      <h2 id="h-traffic">Traffic</h2>
+      <p class="meta" id="step"></p>
+    </div>
+    <div class="traffic__body">
+      <div class="figures region" id="totals" role="group" aria-label="Totals"></div>
+      <div class="charts region" id="charts"></div>
+    </div>
+  </section>
+
+  <section data-panel="map" class="block" data-pg="overview" aria-labelledby="h-map">
     <div class="head">
       <h2 id="h-map">Where requests come from</h2>
       <p class="meta" id="map-meta"></p>
@@ -230,7 +232,7 @@
     <p class="meta block__note" id="map-empty" hidden>No countries yet. Set <code>geoip.header</code> (CF-IPCountry behind Cloudflare) or <code>geoip.database</code> in tempeh.yaml.</p>
   </section>
 
-  <section class="block" data-pg="overview" aria-labelledby="h-saved">
+  <section data-panel="saved" class="block" data-pg="overview" aria-labelledby="h-saved">
     <div class="head">
       <h2 id="h-saved">Saved</h2>
       <p class="meta" id="saved-meta"></p>
@@ -241,7 +243,7 @@
     </div>
   </section>
 
-  <section class="block" data-pg="overview" aria-labelledby="h-top">
+  <section data-panel="top" class="block" data-pg="overview" aria-labelledby="h-top">
     <div class="head">
       <h2 id="h-top">Top</h2>
       <p class="meta" id="top-window"></p>
@@ -249,7 +251,7 @@
     <div class="tops region" id="tops"></div>
   </section>
 
-  <section class="block" id="logins-block" data-pg="overview" aria-labelledby="h-logins" hidden>
+  <section data-panel="logins" class="block" id="logins-block" data-pg="overview" aria-labelledby="h-logins" hidden>
     <div class="head">
       <h2 id="h-logins">Logins</h2>
       <p class="meta" id="logins-meta"></p>
@@ -257,13 +259,16 @@
     <div class="region" id="logins"></div>
   </section>
 
-  <section class="block" data-pg="overview" aria-labelledby="h-routes">
+  <section data-panel="routes" class="block" data-pg="overview" aria-labelledby="h-routes">
     <div class="head">
       <h2 id="h-routes">Expensive routes</h2>
       <p class="meta" id="routes-meta"></p>
     </div>
     <div class="region" id="routes"></div>
   </section>
+    <p class="meta panels__note" id="panels-note" hidden><button type="button" class="link" id="panels-reset">Put the panels back in their first order</button></p>
+    <p class="visually-hidden" id="panels-said" aria-live="assertive"></p>
+  </div>
 
   <section class="block" data-pg="bots" aria-labelledby="h-bots">
     <div class="head">
