@@ -34,6 +34,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/geo"
+	"github.com/0x3e4/tempeh/internal/greynoise"
 	"github.com/0x3e4/tempeh/internal/labyrinth"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -139,6 +140,9 @@ type Server struct {
 	Networks *geo.DB
 	// Feeds are the address lists rules can ask about (nil: none).
 	Feeds *feed.Set
+	// GreyNoise knows what GreyNoise said of the clients it looked up, and
+	// looks up the suspicious ones in the background (nil: off).
+	GreyNoise *greynoise.Client
 	// Logins counts what happens at login endpoints (nil: none).
 	Logins *login.Tracker
 	// Costs learns what routes cost the upstream (nil: costs.learn is
@@ -505,7 +509,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	d := &rc.decision
 	d.Errors = append(d.Errors, rc.route.errs...) // a route's when that failed to evaluate
-	if bypassed && !limited && !rc.misdirected {  // the concurrency cap protects tempeh itself
+	if s.GreyNoise != nil && req.Client.GreyNoise == nil {
+		// Suspicious, and not looked up yet: in the background, for its next request.
+		acted := d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit ||
+			d.Action == engine.ActionLabyrinth || d.ShadowAction == engine.ActionBlock
+		if ip, err := netip.ParseAddr(req.ClientIP); err == nil {
+			s.GreyNoise.Consider(ip, d.Score, acted)
+		}
+	}
+	if bypassed && !limited && !rc.misdirected { // the concurrency cap protects tempeh itself
 		waive(d, bypass)
 	}
 	intoLabyrinth(rc) // a link of the labyrinth's is no page of the upstream's
@@ -1289,6 +1301,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 		req.Client.ASN, req.Client.ASOrg = s.Networks.Network(ip)
 		req.Client.Hosting = geo.Hosting(req.Client.ASN)
 		req.Client.Feeds = s.Feeds.Match(ip)
+		req.Client.GreyNoise = s.GreyNoise.Known(ip) // what an earlier lookup found; never a network trip
 	}
 
 	if h := helloFrom(r.Context()); h != nil && !proxied {

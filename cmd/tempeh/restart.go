@@ -20,6 +20,7 @@ var reloaded = map[string]bool{
 	"hosts":                    true,
 	"feeds.lists":              true, // Feeds.Update; every and dir stay as started
 	"notify":                   true, // Notifier.Configure
+	"greynoise":                true, // GreyNoise.Configure
 	"hide_response_headers":    true,
 	"policies":                 true, // BuildRules
 	"policies_dir":             true,

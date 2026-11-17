@@ -34,6 +34,21 @@ type Source struct {
 	Name string `yaml:"name"`
 	URL  string `yaml:"url"`
 	File string `yaml:"file"`
+	// Key names a key tempeh holds that the list's server wants with each
+	// download, so the URL carries none: greynoise sends GreyNoise's key
+	// (TEMPEH_GREYNOISE_KEY, or the one set on the dashboard) as its key
+	// header, to a greynoise.io address only.
+	Key string `yaml:"key,omitempty"`
+}
+
+// KeyGreyNoise is the key of GreyNoise's lists (GreyNoise Block).
+const KeyGreyNoise = "greynoise"
+
+// greyNoiseHost reports whether host is GreyNoise's, the only one its key
+// goes to.
+func greyNoiseHost(host string) bool {
+	host = strings.ToLower(host)
+	return host == "greynoise.io" || strings.HasSuffix(host, ".greynoise.io")
 }
 
 // maxBytes and maxEntries bound what a list can cost. A list is
@@ -59,6 +74,21 @@ func (s Source) Check() error {
 	}
 	if s.URL != "" && !strings.HasPrefix(s.URL, "https://") {
 		return fmt.Errorf("feeds: %s: url must be https:// (a list decides about clients); use file for others", s.Name)
+	}
+	switch s.Key {
+	case "":
+	case KeyGreyNoise:
+		u, err := url.Parse(s.URL)
+		switch {
+		case s.URL == "" || err != nil:
+			return fmt.Errorf("feeds: %s: key: greynoise goes with a url", s.Name)
+		case !greyNoiseHost(u.Hostname()):
+			return fmt.Errorf("feeds: %s: key: greynoise is sent to greynoise.io only, not to %s", s.Name, u.Hostname())
+		case u.Query().Has("key") || u.User != nil:
+			return fmt.Errorf("feeds: %s: leave the key out of the url: with key: greynoise tempeh sends it", s.Name)
+		}
+	default:
+		return fmt.Errorf("feeds: %s: key: %q is no key tempeh holds (greynoise)", s.Name, s.Key)
 	}
 	return nil
 }
@@ -179,7 +209,11 @@ type Set struct {
 	log     *slog.Logger
 	lists   atomic.Pointer[map[string]*list]
 	changed chan struct{} // Update added a list to fetch now
-	mu      sync.Mutex    // sources and errs; and swapping lists
+	rekeyed chan string   // a key changed: fetch the lists that use it now
+	// Secret returns the value of a key a list names (Source.Key), "" if
+	// unset; set before Run.
+	Secret  func(name string) string
+	mu      sync.Mutex // sources and errs; and swapping lists
 	sources []Source
 	errs    map[string]string
 }
@@ -187,7 +221,8 @@ type Set struct {
 // New loads the copies kept in dir, so the lists work from the first request.
 func New(sources []Source, every time.Duration, dir string, log *slog.Logger) *Set {
 	s := &Set{sources: slices.Clone(sources), dir: dir, every: every, log: log, errs: map[string]string{},
-		changed: make(chan struct{}, 1), client: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: httpsOnly, Transport: guarded()}}
+		changed: make(chan struct{}, 1), rekeyed: make(chan string, 4),
+		client: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: httpsOnly, Transport: guarded()}}
 	m := map[string]*list{}
 	for _, src := range sources {
 		if l := s.cached(src); l != nil {
@@ -335,6 +370,19 @@ func (s *Set) fetch(ctx context.Context, src Source) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "tempeh feed")
+	if src.Key != "" {
+		if !greyNoiseHost(req.URL.Hostname()) { // Check refused it already; a key never leaves greynoise.io
+			return nil, fmt.Errorf("the %s key goes to greynoise.io only", src.Key)
+		}
+		var key string
+		if s.Secret != nil {
+			key = s.Secret(src.Key)
+		}
+		if key == "" {
+			return nil, fmt.Errorf("the %s key is not set: on the dashboard (Settings > integrations), or TEMPEH_GREYNOISE_KEY", src.Key)
+		}
+		req.Header.Set("key", key) // GreyNoise's header; Check keeps the URL on greynoise.io
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, withoutURL(err)
@@ -409,10 +457,14 @@ func (s *Set) refresh(ctx context.Context, src Source) error {
 	return nil
 }
 
-// httpsOnly refuses a redirect away from https.
+// httpsOnly refuses a redirect away from https, and one that would carry a
+// key to another host: Go sends a header such as key on with a redirect.
 func httpsOnly(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("redirected to %s, not https", req.URL.Scheme)
+	}
+	if req.Header.Get("key") != "" && !greyNoiseHost(req.URL.Hostname()) {
+		return fmt.Errorf("redirected to %s with the key: refused", req.URL.Hostname())
 	}
 	if len(via) >= 5 {
 		return errors.New("too many redirects")
@@ -475,7 +527,45 @@ func (s *Set) Run(ctx context.Context) {
 			s.Refresh(ctx)
 		case <-s.changed:
 			s.refreshAll(ctx, true)
+		case key := <-s.rekeyed:
+			s.refreshKeyed(ctx, key)
 		}
+	}
+}
+
+// Rekeyed says that the key name changed (set, replaced or taken out): the
+// lists that use it are fetched again at once, not at the next round.
+func (s *Set) Rekeyed(name string) {
+	if s == nil {
+		return
+	}
+	select {
+	case s.rekeyed <- name:
+	default:
+	}
+}
+
+// refreshKeyed updates the lists that use the key name.
+func (s *Set) refreshKeyed(ctx context.Context, name string) {
+	s.mu.Lock()
+	var keyed []Source
+	for _, src := range s.sources {
+		if src.Key == name {
+			keyed = append(keyed, src)
+		}
+	}
+	s.mu.Unlock()
+	for _, src := range keyed {
+		err := s.refresh(ctx, src)
+		s.mu.Lock()
+		if s.named(src) {
+			if err != nil {
+				s.errs[src.Name] = err.Error()
+			} else {
+				delete(s.errs, src.Name)
+			}
+		}
+		s.mu.Unlock()
 	}
 }
 

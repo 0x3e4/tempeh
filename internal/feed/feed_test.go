@@ -3,6 +3,7 @@ package feed
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -228,6 +231,100 @@ func TestGuarded(t *testing.T) {
 	}
 }
 
+// A GreyNoise list gets the key in a header, from tempeh's keys: never in
+// its URL, never to another host, not even through a redirect; a new key
+// fetches it again at once.
+func TestKeyedList(t *testing.T) {
+	var gotKey atomic.Value
+	gotKey.Store("")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey.Store(r.Header.Get("key"))
+		switch {
+		case r.URL.Path == "/away":
+			http.Redirect(w, r, "https://evil.example/steal", http.StatusFound)
+		case r.Header.Get("key") != "right":
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			io.WriteString(w, "203.0.113.7\n198.51.100.0/24\n")
+		}
+	}))
+	defer srv.Close()
+	// Every name dials the test server: block.greynoise.io stands in for GreyNoise.
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	tr.TLSClientConfig = tr.TLSClientConfig.Clone()
+	tr.TLSClientConfig.ServerName = "example.com" // the test certificate's name; still verified
+	key := "right"
+	var mu sync.Mutex
+	src := Source{Name: "greynoise", URL: "https://block.greynoise.io/v1/list/abc", Key: KeyGreyNoise}
+	s := New([]Source{src}, time.Hour, "", nil)
+	s.client.Transport = tr
+	s.Secret = func(name string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		if name != KeyGreyNoise {
+			return ""
+		}
+		return key
+	}
+	s.Refresh(context.Background())
+	if got := s.Match(addr("198.51.100.9")); len(got) != 1 || gotKey.Load() != "right" {
+		t.Fatalf("keyed list: %v, key sent %q, %+v", got, gotKey.Load(), s.Status())
+	}
+
+	// No key: it says so, and the last good list stays.
+	mu.Lock()
+	key = ""
+	mu.Unlock()
+	s.Refresh(context.Background())
+	if e := s.Status()[0].Error; !strings.Contains(e, "not set") || len(s.Match(addr("203.0.113.7"))) != 1 {
+		t.Errorf("without a key: %q", e)
+	}
+
+	// A redirect would carry the key elsewhere: refused.
+	away := New([]Source{{Name: "away", URL: "https://block.greynoise.io/away", Key: KeyGreyNoise}}, time.Hour, "", nil)
+	away.client.Transport = tr
+	away.Secret = func(string) string { return "right" }
+	away.Refresh(context.Background())
+	if e := away.Status()[0].Error; !strings.Contains(e, "with the key: refused") {
+		t.Errorf("redirect with the key: %q", e)
+	}
+
+	// Never to another host, whatever a hand-made Source says.
+	other := New([]Source{{Name: "other", URL: "https://lists.example.com/l", Key: KeyGreyNoise}}, time.Hour, "", nil)
+	other.client.Transport = tr
+	other.Secret = func(string) string { return "right" }
+	gotKey.Store("")
+	other.Refresh(context.Background())
+	if e := other.Status()[0].Error; !strings.Contains(e, "greynoise.io only") || gotKey.Load() != "" {
+		t.Errorf("another host: %q, key sent %q", e, gotKey.Load())
+	}
+
+	// A new key: the list is fetched again at once.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fresh := New([]Source{src}, time.Hour, "", nil)
+	fresh.client.Transport = tr
+	fresh.Secret = s.Secret
+	go fresh.Run(ctx)
+	time.Sleep(100 * time.Millisecond) // the first round, without a key
+	mu.Lock()
+	key = "right"
+	mu.Unlock()
+	fresh.Rekeyed(KeyGreyNoise)
+	for range 200 {
+		if len(fresh.Match(addr("203.0.113.7"))) == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(fresh.Match(addr("203.0.113.7"))) != 1 {
+		t.Errorf("not fetched again with the new key: %+v", fresh.Status())
+	}
+}
+
 func TestCheck(t *testing.T) {
 	for s, ok := range map[Source]bool{
 		{Name: "tor", URL: "https://example.com/l"}: true,
@@ -237,6 +334,12 @@ func TestCheck(t *testing.T) {
 		{Name: "none"}:                        false,
 		{Name: "ftp", URL: "ftp://a"}:         false,
 		{Name: "plain", URL: "http://a/list"}: false,
+		{Name: "gn", URL: "https://api.greynoise.io/v3/blocklist/x", Key: "greynoise"}: true,
+		{Name: "gn2", URL: "https://greynoise.io.example.com/l", Key: "greynoise"}:     false, // not GreyNoise's
+		{Name: "gn3", URL: "https://evilgreynoise.io/l", Key: "greynoise"}:             false,
+		{Name: "gn4", URL: "https://api.greynoise.io/l?key=sekrit", Key: "greynoise"}:  false, // the key goes in the header
+		{Name: "gn5", File: "/data/l", Key: "greynoise"}:                               false,
+		{Name: "gn6", URL: "https://api.greynoise.io/l", Key: "aws"}:                   false,
 	} {
 		if err := s.Check(); (err == nil) != ok {
 			t.Errorf("%+v: %v", s, err)

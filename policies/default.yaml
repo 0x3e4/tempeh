@@ -47,6 +47,24 @@ rules:
     score: 40
     mode: shadow
 
+  - id: greynoise-malicious
+    title: GreyNoise saw this address attack the internet
+    # With greynoise enabled: an address GreyNoise watched scanning and
+    # exploiting at large, looked up after tempeh first found it suspicious.
+    # A third party's word: watch what it would do, then enforce.
+    when: client.greynoise.classification == "malicious"
+    score: 30
+    mode: shadow
+
+  - id: greynoise-block-list
+    title: On a GreyNoise Block list
+    # A list named greynoise under feeds.lists (the dashboard's GreyNoise
+    # Block preset, fetched with GreyNoise's key). Matches nothing without
+    # one. Watch what it would block, then enforce.
+    when: '"greynoise" in client.feeds'
+    action: block
+    mode: shadow
+
   # --- bots and automation ---------------------------------------------------
   - id: ai-training-crawlers
     title: AI training crawlers (GPTBot, ClaudeBot, CCBot, ...)

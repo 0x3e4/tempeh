@@ -84,6 +84,23 @@
     return n;
   }
 
+  // A link out of the dashboard: a new tab, no referrer, the arrow that says
+  // so, and the words for screen readers. Only http and https; anything else
+  // is text.
+  // label is text; with url, an address that breaks only after / . and :.
+  // The arrow keeps to the last word, never alone on a line.
+  function outLink(href, label, url) {
+    const text = clean(label);
+    if (!/^https?:\/\//i.test(href || "")) return el("span", {}, text);
+    const parts = url ? urlParts(text) : (() => { const i = text.lastIndexOf(" "); return i < 0 ? [text] : [text.slice(0, i + 1), text.slice(i + 1)]; })();
+    const last = parts.pop();
+    return el("a", { class: "link link--out", href, target: "_blank", rel: "noopener noreferrer", title: url ? text : null }, parts,
+      el("span", { class: "nowrap" }, last,
+        svg("svg", { class: "icon icon--out", viewBox: "0 0 16 16", width: "12", height: "12", "aria-hidden": "true", focusable: "false" },
+          svg("path", { d: "M9 2h5v5h-1.5V4.6L7.6 9.5 6.5 8.4l4.9-4.9H9zM2 4h5v1.5H3.5v7h7V9H12v5H2z" }))),
+      el("span", { class: "visually-hidden" }, " (opens in a new tab)"));
+  }
+
   function svg(tag, attrs, ...kids) {
     const n = document.createElementNS(SVG_NS, tag);
     for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
@@ -1457,6 +1474,7 @@
     if (c.asn) facts.push(["network", el("button", { type: "button", class: "link", title: "Show decisions from this network", onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "") + (c.hosting ? ", rents out servers" : "")))]);
     if (r.backend) facts.push(["route", el("button", { type: "button", class: "link", title: "Show the decisions this route took", onclick: () => filterBy("backend", r.backend) }, clean(r.backend))]);
     if (c.feeds && c.feeds.length) facts.push(["on the lists", clean(c.feeds.join(", "))]);
+    if (c.greynoise) facts.push(["greynoise", greyNoiseSays(c.greynoise, r.client_ip)]);
     if (r.login && r.login.attempt) {
       const l = r.login;
       facts.push(["login", clean((l.account ? "account " + l.account + ", " : "") + (l.failed ? "failed" : "at " + l.endpoint) + "; this client " + l.client_attempts + " tries, " + (l.client_accounts || 0) + " accounts, " + (l.client_failures || 0) + " failures" +
@@ -3084,7 +3102,7 @@
       ? [!cl.up ? mark("bad", "Redis unreachable") : behind ? mark("warn", "sync behind") : mark("ok", "Redis connected"),
         el("span", { class: "meta" }, [cl.every ? "sync every " + cl.every : "", cl.synced ? "synced " + relative(cl.synced) : "not synced yet"].filter(Boolean).join(", ") +
           (cl.up ? "" : "; this worker goes on with its own state"))]
-      : [mark("ok", "shared through the data directory"), cl.every ? el("span", { class: "meta" }, "sync every " + cl.every) : null]));
+      : [mark("ok", "shared through the data directory"), cl.every ? el("span", { class: "meta" }, "sync every " + cl.every) : null]).filter(Boolean));
     full($("workers"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "worker"), el("th", { scope: "col" }, "state"), el("th", { scope: "col" }, "version"),
@@ -3128,6 +3146,13 @@
       const st = o.state === "up" ? mark("ok", "up") : o.state === "down" ? mark("bad", "down") : mark("off", "waiting");
       row("log output " + clean(o.name), st, clean(o.type) + (o.spooled ? ", " + fmt(o.spooled) + " waiting in the spool" : "") +
         (o.state === "down" && o.last_error ? ": " + clean(o.last_error) : ""), "");
+    }
+    if (s.greynoise) {
+      const g = s.greynoise;
+      row("GreyNoise", g.off_why ? mark("warn", "off (pseudonyms)") : !g.on ? mark("off", "off") : g.full ? mark("warn", "limit reached")
+        : g.last_failure && (!g.last_lookup) ? mark("bad", "failing") : mark("ok", "on"),
+      fmt(g.lookups_today) + " of " + fmt(g.daily_limit) + " lookups today, " + fmt(g.cached) + " known" + (g.last_failure ? ": " + clean(g.last_failure) : ""),
+      age(g.last_lookup, "last"));
     }
     if (s.history || s.history_off) {
       row("older decisions", s.history ? mark("ok", "on") : mark("warn", "off"), s.history ? "read back from " + clean(s.history) : clean(s.history_off), "");
@@ -3245,9 +3270,10 @@
   function renderAlerts(rep) {
     alerting.rep = rep;
     const failing = rep.last_failure && (!rep.last_sent || Date.parse(rep.last_failure.at) > Date.parse(rep.last_sent));
-    $("alerts-state").replaceChildren(!rep.on ? mark("off", "off: no Apprise server")
+    // replaceChildren writes a null as "null": only what is there.
+    $("alerts-state").replaceChildren(...[!rep.on ? mark("off", "off: no Apprise server")
       : failing ? mark("bad", "the last delivery failed") : mark("ok", "on"),
-    rep.on ? el("span", { class: "meta" }, "through " + clean(rep.server)) : null);
+    rep.on ? el("span", { class: "meta" }, "through ", outLink(rep.server, rep.server, true)) : null].filter(Boolean));
     const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
     full($("alerts-facts"),
       item("sent", fmt(rep.sent), rep.last_sent ? el("span", { class: "fact__sub" }, "last " + relative(rep.last_sent)) : null),
@@ -3332,6 +3358,101 @@
     }
   });
 
+  // ---- integrations: GreyNoise -------------------------------------------------
+
+  // Whether tempeh looks suspicious clients up, how many today, and the
+  // key: a secret, shown as set or not, as the alerts' are.
+  const greying = { rep: null, take: false, editing: false };
+
+  function gnState(rep) {
+    if (rep.off_why) return mark("warn", "off: privacy.addresses is pseudonymize");
+    if (!rep.enabled) return mark("off", "off");
+    if (rep.full) return mark("warn", "today's lookups are used up");
+    if (rep.last_failure && (!rep.last_lookup || Date.parse(rep.last_failure.at) > Date.parse(rep.last_lookup))) return mark("bad", "the last lookup failed");
+    return mark("ok", "on");
+  }
+
+  function renderGreyNoise(rep) {
+    greying.rep = rep;
+    $("gn-state").replaceChildren(gnState(rep));
+    const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
+    full($("gn-facts"),
+      item("today", fmt(rep.lookups_today) + " of " + fmt(rep.daily_limit), el("span", { class: "fact__sub" }, "lookups, all workers together with Redis")),
+      item("known", fmt(rep.cached), el("span", { class: "fact__sub" }, "addresses, for " + shortDuration(rep.cache))),
+      rep.waiting ? item("waiting", fmt(rep.waiting)) : null,
+      item("last", rep.last_lookup ? relative(rep.last_lookup) : "none yet",
+        rep.last_failure ? el("span", { class: "fact__sub" }, clean(rep.last_failure.err)) : null));
+    if (greying.editing) return;
+    $("gn-enabled").checked = rep.enabled;
+    const byEnv = rep.key_from === "env";
+    $("gn-key").disabled = byEnv;
+    $("gn-key").value = "";
+    $("gn-key").placeholder = rep.key_set ? "set, kept secret: type to replace" : "none";
+    $("gn-key-clear").hidden = rep.key_from !== "dashboard";
+    $("gn-key-note").replaceChildren(byEnv ? "Set by TEMPEH_GREYNOISE_KEY: change it there." : rep.key_set ? "Set here. " : "",
+      outLink("https://docs.greynoise.io/docs/using-the-greynoise-community-api", "GreyNoise's community API"));
+    $("gn-limit").value = rep.daily_limit;
+    $("gn-score").value = rep.min_score;
+    const cache = $("gn-cache");
+    if (![...cache.options].some((o) => o.value === rep.cache)) cache.append(el("option", { value: rep.cache }, shortDuration(rep.cache)));
+    cache.value = rep.cache;
+    for (const n of [$("gn-enabled"), $("gn-limit"), $("gn-score"), cache]) n.disabled = !rep.writes;
+    $("gn-file-note").hidden = rep.writes;
+    $("gn-file-note").textContent = rep.writes ? "" : "tempeh.yaml is not written here (" + clean(rep.why || "") + "): set greynoise there.";
+    greying.take = false;
+  }
+
+  $("gn-form").addEventListener("input", () => { greying.editing = true; });
+  $("gn-key-clear").addEventListener("click", () => {
+    greying.take = true;
+    greying.editing = true;
+    $("gn-key").value = "";
+    $("gn-key").placeholder = "taken out when you save";
+    $("gn-key-clear").hidden = true;
+  });
+  $("gn-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const rep = greying.rep;
+    if (!rep) return;
+    const body = {};
+    const key = $("gn-key").value.trim();
+    if (key || greying.take) body.key = key;
+    if (rep.writes) {
+      body.enabled = $("gn-enabled").checked;
+      body.daily_limit = Number($("gn-limit").value) || 0;
+      body.min_score = Number($("gn-score").value) || 0;
+      body.cache = $("gn-cache").value;
+    }
+    doing(async () => {
+      const saved = await write("PUT", "api/greynoise", JSON.stringify(body));
+      greying.editing = false;
+      renderGreyNoise(saved);
+    }, "GreyNoise saved.");
+  });
+  $("gn-check-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const ip = $("gn-check-ip").value.trim(), out = $("gn-checked");
+    if (!ip) return;
+    out.replaceChildren("asking…");
+    try {
+      const g = await write("POST", "api/greynoise/check", JSON.stringify({ ip }));
+      out.replaceChildren(greyNoiseSays(g, g.ip));
+    } catch (err) {
+      out.replaceChildren(mark("bad", clean(err.message)));
+    }
+  });
+
+  // What GreyNoise said of an address, in words, with a link to its page
+  // there (only for a real address: a pseudonym is nobody's).
+  function greyNoiseSays(g, ip) {
+    const kind = g.classification === "malicious" ? "bad" : g.classification === "benign" ? "ok" : g.seen ? "warn" : "off";
+    const word = !g.seen ? "not seen" : g.classification || "seen";
+    const what = [g.riot ? "a common business service" : "", g.noise ? "scans the internet" : ""].filter(Boolean).join(", ");
+    return el("span", { class: "acts" }, mark(kind, word), g.name && g.name !== "unknown" ? " " + clean(g.name) : null,
+      what ? el("span", { class: "meta" }, " " + what) : null,
+      /^[0-9a-f.:]+$/i.test(ip || "") ? [" ", outLink("https://viz.greynoise.io/ip/" + encodeURIComponent(ip), "on GreyNoise")] : null);
+  }
+
   // ---- integrations: address lists ------------------------------------------
 
   // Lists many setups take, as the form offers them; the name is what rules
@@ -3376,7 +3497,8 @@
         el("td", { class: "nowrap" }, listState(f)),
         el("td", { class: "num opt" }, f.entries ? fmt(f.entries) : ""),
         el("td", { class: "opt nowrap meta" }, f.updated ? el("time", { datetime: f.updated, title: stamp(f.updated) }, relative(f.updated)) : ""),
-        el("td", { class: "opt meta" }, f.url ? el("span", { class: "clip mono url-breaks", title: clean(f.url) }, urlParts(f.url)) : clean(f.file || "")),
+        el("td", { class: "opt meta" }, f.url ? outLink(f.url, f.url, true) : clean(f.file || ""),
+          f.key === "greynoise" ? el("span", { class: "fact__sub" }, "with the GreyNoise key") : null),
         may ? el("td", { class: "nowrap" }, sureButton("remove", () => doing(removal("feed:" + f.name, "api/feeds/" + encodeURIComponent(f.name)),
           "Removed the list " + clean(f.name) + "."), "feed:" + f.name)) : null),
       // Why it failed, across the row: an error is longer than any column.
@@ -3388,9 +3510,12 @@
 
   function feedPreset() {
     const p = $("feed-preset").value;
+    const keyed = p === "greynoise"; // the URL is the account's own; the key goes in a header
     $("feed-name").value = p;
     $("feed-url").value = FEED_PRESETS[p] || "";
-    $("feed-name").readOnly = $("feed-url").readOnly = !!p;
+    $("feed-name").readOnly = !!p;
+    $("feed-url").readOnly = !!p && !keyed;
+    $("feed-url").placeholder = keyed ? "your list's URL from GreyNoise Block, without the key" : "https://lists.example.com/drop.txt";
   }
   $("feed-preset").addEventListener("change", feedPreset);
   feedPreset();
@@ -3402,7 +3527,8 @@
       return;
     }
     gone.delete("feed:" + name);
-    doing(() => write("POST", "api/feeds", JSON.stringify({ name, url })), "Added the list " + clean(name) + "; it is fetched now.").then((ok) => {
+    const key = $("feed-preset").value === "greynoise" ? "greynoise" : "";
+    doing(() => write("POST", "api/feeds", JSON.stringify({ name, url, key })), "Added the list " + clean(name) + "; it is fetched now.").then((ok) => {
       if (ok) feedPreset();
     });
   });
@@ -4075,7 +4201,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -4098,6 +4224,7 @@
       api("api/openapi"),
       state.page === "settings" && state.sec === "integrations" ? api("api/feeds") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/notify") : null,
+      allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/greynoise") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -4120,6 +4247,8 @@
     renderSections();
     $("alerts-block").hidden = !allowed.admin;
     if (alertRep.status === "fulfilled" && alertRep.value) renderAlerts(alertRep.value);
+    $("greynoise-block").hidden = !allowed.admin;
+    if (gnRep.status === "fulfilled" && gnRep.value) renderGreyNoise(gnRep.value);
     if (feedList.status === "fulfilled" && feedList.value) renderFeeds(feedList.value);
     else if (feedList.status === "rejected") stale($("feeds"), "api/feeds", feedList.reason);
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));

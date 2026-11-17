@@ -7,7 +7,7 @@
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.14.0-informational)
+![Version](https://img.shields.io/badge/version-0.15.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
@@ -155,7 +155,7 @@ does their story add up?"** Its design follows from that:
 | **APIs** | Each request to an API checked against its OpenAPI document, which tempeh finds on the upstream by itself: unknown endpoints and methods, parameters and JSON or form bodies that don't match their schemas, fields the API never asked for. The endpoints clients use are learned from the traffic, those the document lacks marked, and written as a draft document for an API without one. |
 | **Logins** | Credential stuffing, seen across accounts, clients and swarms before the upstream hashes a password. Failed logins are told by status, redirect or answer, so identity providers that answer both alike count too: presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms, and nobody is locked out for good. |
 | **Routes** | A host's requests go to different backends by path, method, header or country, the first route that holds taking them; a request none takes gets 404. Named backends share their addresses and health checks, a path ambiguous for a route is refused, a route can take its path prefix off (and put it back on redirects and cookies) and wait longer than its backend, addresses take requests by fewest in flight, with a slow start or sticky visitors, and are drained or put in maintenance from the dashboard, and rules see `req.backend`. |
-| **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about. |
+| **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, for rules to ask about; and what GreyNoise says of the addresses tempeh finds suspicious, looked up in the background. |
 | **Onion services** | tor passes each visitor of a `.onion` site with its circuit, and every circuit is a client of its own: one visitor's ban or reputation takes nobody else along, and a solved challenge clears only its circuit. |
 | **Rate limits** | Any rule can count: `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says, with shadow mode and tests like any rule. |
 | **Bypass and under attack** | One click, or `tempeh ctl`, for a host or all of them: stop enforcing, or challenge everyone. Both end by themselves. |
@@ -1598,7 +1598,8 @@ load balancer no longer has to keep a client on one worker:
 | **Decisions** | a stream of the last `cluster.redis.events` decisions (100 000). The dashboard, `ctl events`, `ctl why`, `sigma test -since` and the stats on every worker show every worker's decisions. Each worker still writes its own `events.<node>.jsonl` for your SIEM and for `simulate`. |
 | **Audit records** | a stream of the last 50 000, which the [audit log](#audit-log) reads, so it shows what was changed on every worker. Each worker still writes its own `audit.<node>.jsonl`. |
 | **Changes written into tempeh.yaml** | a stream of the last 1000 ([Written into tempeh.yaml](#written-into-tempehyaml)): each worker makes the others' changes in its own file. |
-| **Secrets set on the dashboard** | the Apprise server, its destinations and key ([Alerts](#alerts-apprise)), in the `secrets` table: a change on one worker reaches the others' notifiers within `cluster.sync`. Whoever reads tempeh's keys reads them too. |
+| **Secrets set on the dashboard** | the Apprise server, its destinations and key ([Alerts](#alerts-apprise)) and GreyNoise's key, in the `secrets` table: a change on one worker reaches the others within `cluster.sync`. Whoever reads tempeh's keys reads them too. |
+| **GreyNoise** | its answers (`greynoise:<address>`, for `greynoise.cache`) and the day's count of lookups (`greynoise:day:<date>`): an address is asked about once between the workers, and `daily_limit` is theirs together ([GreyNoise](#greynoise)). |
 | **Workers** | each announces itself every `cluster.sync` with the version it runs and since when; `ctl status` lists who is running, and the dashboard's *Settings* → *Status* each worker's state, version (marked when it differs from the one you look at), start and last heartbeat |
 
 ```yaml
@@ -1710,7 +1711,7 @@ as long as the header names a circuit.
 | A solved challenge | clears its circuit only. Every Tor Browser sends the same User-Agent, so a clearance per /64 would clear them all. |
 | `client.onion` | `true` |
 | `client.country` | `T1`, Cloudflare's code for Tor: one rule covers Tor through Cloudflare and onion visitors |
-| Network (`client.asn`, `client.hosting`, `client.feeds`, `client.net_*`) | none. No list knows a circuit, and the circuits share no network anyone was given. |
+| Network (`client.asn`, `client.hosting`, `client.feeds`, `client.greynoise`, `client.net_*`) | none. No list knows a circuit, the circuits share no network anyone was given, and GreyNoise is not asked about one. |
 | TCP SYN and round trips (`tcp.*`, `tls.rtt_ms`) | none: the connection is tor's. The visitor's HTTP/1.1 header order (`h1.*`) is read, since tor passes it on unchanged. |
 | The kernel | never. nftables sees tor's packets, not circuits: no escalation, and `kernel.include_bans` leaves a circuit's ban out. |
 | `X-Forwarded-For` from a visitor | ignored, even when a range of `trusted_proxies` holds the circuit (`fc00::/7` for a container network) |
@@ -1887,7 +1888,7 @@ rules:
 | Variable | Fields |
 |---|---|
 | `req` | `id`, `ip`, `method`, `scheme`, `host`, `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names`, `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `labyrinth` (a link of the [labyrinth](#labyrinth) followed), `route`, `cost` (see [Costs](#costs)), `backend` (the route that took it; see [Routes and backends](#routes-and-backends)) |
-| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)), `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `onion` (a visitor of the [onion service](#onion-services-tor)), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty`, `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (IPv6; see [Swarms](#swarms)) |
+| `client` | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)), `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash`, `country` (see [Countries](#countries-geoip); `""` without), `asn`, `as_org`, `hosting`, `feeds` (list; see [Address lists](#address-lists)), `greynoise` (a map: `known`, `seen`, `classification` (`benign`, `malicious`, `unknown` or `""`), `noise`, `riot`, `name`; see [GreyNoise](#greynoise)), `onion` (a visitor of the [onion service](#onion-services-tor)), `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty`, `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (IPv6; see [Swarms](#swarms)) |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
 | `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](#client-signals)) |
 | `h2` | `present`, `fingerprint`, `settings`, `window_update`, `priorities`, `pseudo_order` (`m,a,s,p`), `header_order` (list) (HTTP/2 with TLS terminated by tempeh; see [Client signals](#client-signals)) |
@@ -2117,6 +2118,7 @@ feeds:
     - {name: spamhaus-drop, url: "https://www.spamhaus.org/drop/drop_v4.json"}
     - {name: spamhaus-drop-v6, url: "https://www.spamhaus.org/drop/drop_v6.json"}
     - {name: mine, file: /data/my-list.txt}
+    - {name: greynoise, url: "https://api.greynoise.io/...", key: greynoise}   # GreyNoise Block, see below
 ```
 
 ```yaml
@@ -2138,7 +2140,8 @@ rules:
   its state (loaded, stale when the last download failed and the last good
   copy stays, failed when there is none), its entries, when it was fetched
   and where from. Admins add one there, from a preset (Tor exits, Spamhaus
-  DROP for IPv4 and IPv6) or their own URL, and remove one; the change goes
+  DROP for IPv4 and IPv6, GreyNoise Block with your list's URL and without
+  the key) or their own URL, and remove one; the change goes
   into tempeh.yaml where tempeh may [write it](#written-into-tempehyaml),
   and is fetched at once. A list on disk (`file`) is set in tempeh.yaml:
   the dashboard does not name files on the server for tempeh to read.
@@ -2149,6 +2152,12 @@ rules:
   and the last good copy stays: a compromised source can't put everyone on
   it. tempeh connects to no list on loopback (tempeh itself), link-local or
   cloud metadata addresses, as for routes added on the dashboard.
+- **Lists that need a key.** `key: greynoise` fetches a list with
+  GreyNoise's key (a [GreyNoise Block](#greynoise) list), sent in its `key`
+  header, so neither the URL nor tempeh.yaml holds it. The key goes to
+  `greynoise.io` only: a list with `key: greynoise` elsewhere is refused,
+  so is a redirect that would carry it to another host, and so is a URL with
+  `key=` in it. A new key fetches such lists again at once.
 - **A reload** takes changes to `lists` up in place: a list that stays the
   same keeps what it holds, a new one or one with another address is
   fetched at once, and a removed one names no client from that moment.
@@ -2157,6 +2166,72 @@ rules:
 - **Status:** *Settings* → *Status* shows each list with a dot among the
   rules and lists, and `GET /api/feeds` (dashboard) lists them with the
   address, without credentials and query.
+
+### GreyNoise
+
+[GreyNoise](https://www.greynoise.io) watches who scans and attacks the
+internet at large. tempeh can ask it about the clients it finds suspicious,
+and rules see the answer as `client.greynoise`:
+
+```yaml
+greynoise:
+  enabled: true
+  daily_limit: 100   # lookups a day, all workers together with cluster.redis
+  min_score: 30      # also a client let through with this score; 0: only those tempeh acted on
+  cache: 24h         # how long an answer is kept
+```
+
+```yaml
+# policies/default.yaml ships this, in shadow mode
+- id: greynoise-malicious
+  title: GreyNoise saw this address attack the internet
+  when: client.greynoise.classification == "malicious"
+  score: 30
+  mode: shadow
+```
+
+- **Never on a request's path.** A client tempeh blocked, challenged or
+  tarpitted (or a shadow rule would have blocked), or scored `min_score`, is
+  queued; a worker looks it up in the background, at most once a second, and
+  keeps the answer for `cache`. The client's next request carries it, and its
+  trace shows it with a link to the address's page on GreyNoise. A full queue
+  drops an address rather than wait.
+- **What rules see.** `client.greynoise.known` is false until the address was
+  looked up. Then `seen` says whether GreyNoise knows it, `noise` that it
+  scans the internet, `riot` that it is a common business service (a CDN, a
+  cloud's crawler), `classification` is `benign`, `malicious` or `unknown`,
+  and `name` who it is, as GreyNoise says (Shodan.io). It is a third party's
+  word: the shipped rule only scores, and starts in shadow.
+- **Which addresses.** Public ones only: never a private, loopback,
+  carrier-grade NAT or link-local address, a Tor circuit or a pseudonym.
+  With `privacy.addresses: pseudonymize` GreyNoise stays off whatever
+  `enabled` says, and the dashboard says why: the lookups would send clients'
+  addresses to a third party. Otherwise their addresses do go to GreyNoise;
+  that is what a lookup is.
+- **The limit.** GreyNoise's free community API answers few lookups a day
+  without a key and more with a free one. `daily_limit` keeps tempeh within
+  yours (midnight UTC to midnight); a 429 from GreyNoise stops the lookups
+  for the rest of the day too. With `cluster.redis` the answers and the count
+  are shared, so the workers ask once between them.
+- **GreyNoise Block lists** (GreyNoise's paid plans: lists of addresses by a
+  query you define, rebuilt every hour) go under [Address lists](#address-lists),
+  fetched with the same key in a header: on the dashboard, *Address lists* →
+  *GreyNoise Block* takes the list's URL from GreyNoise without the key,
+  and tempeh.yaml gets `{name: greynoise, url: ..., key: greynoise}`.
+  `policies/default.yaml` ships `greynoise-block-list`, which blocks a
+  client on it, in shadow. A list sends no client's address, so it works
+  with pseudonyms too.
+- **The key** is set on the dashboard, where it is kept as a secret (as the
+  [alerts'](#alerts-apprise) are: in the data directory, never in
+  tempeh.yaml, never shown again), or with `TEMPEH_GREYNOISE_KEY`, which
+  wins. It is sent to GreyNoise only: the lookups go to `api.greynoise.io`,
+  and a list with the key to a `greynoise.io` address.
+- **On the dashboard,** *Settings* → *integrations* → *GreyNoise* (admins)
+  turns it on and off, takes the key, the limit, the score and how long to
+  keep an answer, and *check an address now* asks about one at once (it
+  counts against the limit). *Settings* → *Status* lists it with the day's
+  lookups among the rules and lists. `GET`/`PUT /api/greynoise`, `POST
+  /api/greynoise/check`; a reload takes `greynoise` up.
 
 ### Keeping the SigmaHQ rules current
 
@@ -5212,7 +5287,8 @@ restart, such as `listen.https`, `upstream_timeout.response`,
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`, for the requests tempeh checks and for the addresses in the [audit log](#audit-log); JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
-| **`feeds`** | address lists for rules (`client.feeds`): Tor exits, Spamhaus DROP or your own, fetched every `every`; `lists` is taken up on reload and can be changed on the dashboard (see [Address lists](#address-lists)) |
+| **`feeds`** | address lists for rules (`client.feeds`): Tor exits, Spamhaus DROP or your own, fetched every `every`; `lists` is taken up on reload and can be changed on the dashboard, and a list with `key: greynoise` is fetched with GreyNoise's key (see [Address lists](#address-lists)) |
+| **`greynoise`** | GreyNoise lookups of suspicious clients for rules (`client.greynoise`): `enabled`, `daily_limit`, `min_score`, `cache`; taken up on reload, set on the dashboard too; the key only from the dashboard or `TEMPEH_GREYNOISE_KEY` (see [GreyNoise](#greynoise)) |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
@@ -5248,6 +5324,7 @@ Environment variables override the file where secrets or per-deployment values b
 | `TEMPEH_ADMIN_TOKEN` | admin token (otherwise generated in `/data/admin.token`) |
 | `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
 | `TEMPEH_APPRISE_URL`, `TEMPEH_APPRISE_URLS` | apprise-api address and stateless Apprise URLs |
+| `TEMPEH_GREYNOISE_KEY` | GreyNoise's API key (`greynoise`); wins over one set on the dashboard |
 | `TEMPEH_DASHBOARD_USER_HEADER`, `TEMPEH_DASHBOARD_DEFAULT_USER` | `dashboard.user_header` (the header your login proxy names the user in) and `dashboard.default_user` |
 | `TEMPEH_DASHBOARD_AUTH`, `TEMPEH_DASHBOARD_GROUPS_HEADER` | `dashboard.auth` (`proxy` or `oidc`) and `dashboard.groups_header` (see [Signing in and roles](#signing-in-and-roles)) |
 | `TEMPEH_OIDC_ISSUER`, `TEMPEH_OIDC_CLIENT_ID`, `TEMPEH_OIDC_CLIENT_SECRET` | `dashboard.oidc.issuer`, `.client_id` and `.client_secret` |
@@ -5366,6 +5443,7 @@ All options are documented in [`deploy/tempeh.yaml`](deploy/tempeh.yaml).
 | `internal/cost` | what a route costs the upstream: fixed and learned |
 | `internal/explain` | the decision trace as text (`ctl why`, the dashboard) |
 | `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...), changed in place on reload |
+| `internal/greynoise` | GreyNoise lookups of suspicious clients: a queue, a daily limit and a cache, shared through Redis, never on a request's path |
 | `internal/netguard` | where tempeh does not connect on an admin's say-so: itself, link-local and cloud metadata (routes and lists set on the dashboard) |
 | `internal/geo` | countries and networks from MaxMind-format databases |
 | `internal/labyrinth` | the labyrinth's pages: a word chain from a corpus, pages made from a seed |

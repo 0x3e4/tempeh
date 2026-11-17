@@ -30,6 +30,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/feed"
+	"github.com/0x3e4/tempeh/internal/greynoise"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
@@ -569,6 +570,11 @@ type Config struct {
 	// Notify sends alerts through Apprise (apprise-api).
 	Notify notify.Options `yaml:"notify"`
 
+	// GreyNoise looks up what GreyNoise knows of the addresses tempeh finds
+	// suspicious, for rules (client.greynoise). Its key comes from the
+	// dashboard or TEMPEH_GREYNOISE_KEY, never from this file.
+	GreyNoise greynoise.Options `yaml:"greynoise"`
+
 	Stats struct {
 		Retention time.Duration `yaml:"retention"` // per-minute aggregates kept for /v1/stats
 		TopK      int           `yaml:"top_k"`     // keys tracked per minute and top-N table
@@ -771,6 +777,7 @@ func Default() *Config {
 	c.Notify.Batch = 30 * time.Second
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
+	c.GreyNoise = greynoise.Defaults()
 	c.VerifyCrawlers = true
 	c.Robots.Enabled = true
 	c.Robots.TTL = 10 * time.Minute
@@ -1132,6 +1139,15 @@ func Load(path string) (*Config, error) {
 	}
 	if v := os.Getenv("TEMPEH_APPRISE_URLS"); v != "" {
 		c.Notify.URLs = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })
+	}
+	c.GreyNoise.Key = os.Getenv("TEMPEH_GREYNOISE_KEY")
+	switch g := c.GreyNoise; {
+	case g.DailyLimit < 0 || g.DailyLimit > 1_000_000:
+		return nil, fmt.Errorf("greynoise.daily_limit: from 0 to 1000000, got %d", g.DailyLimit)
+	case g.Cache < time.Minute || g.Cache > 30*24*time.Hour:
+		return nil, fmt.Errorf("greynoise.cache: from 1m to 720h, got %s", g.Cache)
+	case g.MinScore < 0:
+		return nil, fmt.Errorf("greynoise.min_score: 0 or more, got %d", g.MinScore)
 	}
 	for _, e := range c.Notify.Events {
 		switch e {

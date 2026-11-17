@@ -173,6 +173,10 @@ feeds:
   # - {name: spamhaus-drop, url: "https://www.spamhaus.org/drop/drop_v4.json"}
   # - {name: spamhaus-drop-v6, url: "https://www.spamhaus.org/drop/drop_v6.json"}
   # - {name: mine, file: /data/my-list.txt}
+  # A GreyNoise Block list: the URL without the key; key: greynoise sends
+  # GreyNoise's key (dashboard or TEMPEH_GREYNOISE_KEY) in a header, to
+  # greynoise.io only. The shipped greynoise-block-list rule asks for it.
+  # - {name: greynoise, url: "https://api.greynoise.io/...", key: greynoise}
 
 # Login endpoints: rules see what happens there as login.*, before the upstream
 # hashes a password. policies/default.yaml has rules for it, in shadow. Read
@@ -602,6 +606,19 @@ notify:
   events: [escalation, attack, bypass, reload_error, sigma_sync]   # also: ban
   batch: 30s                 # one message per window, however many events
   attack_blocks_per_min: 300 # "attack started" above this; "ended" after 5 quiet minutes
+
+# GreyNoise (greynoise.io): what it says of the clients tempeh finds
+# suspicious, for rules as client.greynoise (the shipped greynoise-malicious
+# rule scores in shadow). Looked up in the background, never on a request's
+# path; public addresses only, and never with privacy.addresses: pseudonymize.
+# Their addresses go to GreyNoise. The key: on the dashboard (kept as a
+# secret in the data directory) or TEMPEH_GREYNOISE_KEY, never here. Taken up
+# on reload; Settings > integrations > GreyNoise sets it too.
+greynoise:
+  enabled: false
+  daily_limit: 100           # lookups a day (UTC), all workers together with cluster.redis
+  min_score: 30              # also a client let through with this score; 0: only blocked, challenged, tarpitted
+  cache: 24h                 # how long an answer is kept
 
 stats:
   retention: 24h             # per-minute aggregates for /v1/stats

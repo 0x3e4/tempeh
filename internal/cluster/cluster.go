@@ -397,6 +397,26 @@ func (c *Cluster) Put(ctx context.Context, name, value string) error {
 	return err
 }
 
+// PutFor sets key name to value for ttl.
+func (c *Cluster) PutFor(ctx context.Context, name, value string, ttl time.Duration) error {
+	_, err := c.rdb.Do(ctx, "SET", c.key(name), value, "PX", max(ttl.Milliseconds(), 1))
+	return err
+}
+
+// Incr adds one to the counter name and returns it; a new counter lives
+// for ttl. For what all workers count together, such as a daily quota.
+func (c *Cluster) Incr(ctx context.Context, name string, ttl time.Duration) (int64, error) {
+	v, err := c.rdb.Do(ctx, "INCR", c.key(name))
+	if err != nil {
+		return 0, err
+	}
+	n, err := v.Int()
+	if err == nil && n == 1 { // the first of it: it goes when ttl is over (Redis 6 has no PEXPIRE NX)
+		_, err = c.rdb.Do(ctx, "PEXPIRE", c.key(name), max(ttl.Milliseconds(), 1))
+	}
+	return n, err
+}
+
 // Delete removes key name.
 func (c *Cluster) Delete(ctx context.Context, name string) error {
 	_, err := c.rdb.Do(ctx, "DEL", c.key(name))

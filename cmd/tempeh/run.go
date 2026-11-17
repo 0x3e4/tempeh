@@ -34,6 +34,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/flock"
 	"github.com/0x3e4/tempeh/internal/geo"
+	"github.com/0x3e4/tempeh/internal/greynoise"
 	"github.com/0x3e4/tempeh/internal/history"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -159,11 +160,23 @@ func cmdRun(args []string) error {
 	// destinations and key) takes effect at once, also when another worker
 	// set it: the notifier is told on every change.
 	var notifier atomic.Pointer[notify.Notifier]
+	var greyNoise atomic.Pointer[greynoise.Client]
+	var feeds atomic.Pointer[feed.Set]
+	var greyNoiseKey atomic.Value // the key GreyNoise's lists were fetched with
+	greyNoiseKey.Store("")
 	var current atomic.Pointer[config.Config]
 	current.Store(cfg)
 	secrets, err := state.NewSecrets(stateFile(cfg, "secrets.json"), func(v map[string]string) {
 		if n := notifier.Load(); n != nil {
 			n.Configure(api.NotifyOptions(current.Load(), v))
+		}
+		o := api.GreyNoiseOptions(current.Load(), v)
+		if g := greyNoise.Load(); g != nil {
+			g.Configure(o)
+		}
+		// GreyNoise's lists (key: greynoise) again at once with a new key.
+		if f := feeds.Load(); f != nil && greyNoiseKey.Swap(o.Key) != o.Key {
+			f.Rekeyed(feed.KeyGreyNoise)
 		}
 	})
 	if err != nil {
@@ -342,6 +355,18 @@ func cmdRun(args []string) error {
 	if o := srv.Notifier.Options(); o.AppriseURL != "" {
 		log.Info("notifications via apprise", "url", redactURL(o.AppriseURL), "events", o.Events)
 	}
+	var gnShared greynoise.Shared // the answers and the daily count, with cluster.redis
+	if cl != nil {
+		gnShared = cl
+	}
+	srv.GreyNoise = greynoise.New(api.GreyNoiseOptions(cfg, secrets.Values()), gnShared, log)
+	greyNoise.Store(srv.GreyNoise)
+	switch o := srv.GreyNoise.Options(); {
+	case cfg.GreyNoise.Enabled && !o.Enabled:
+		log.Warn("greynoise is enabled but off: privacy.addresses is pseudonymize, and no address goes to GreyNoise")
+	case o.Enabled:
+		log.Info("greynoise lookups", "daily_limit", o.DailyLimit, "min_score", o.MinScore, "key", o.Key != "")
+	}
 	bans.OnChange = srv.Blocklist.Bump // bans are part of the kernel blocklist
 	if cl != nil {
 		// The distinct counts of clients and swarms are merged across
@@ -392,6 +417,17 @@ func cmdRun(args []string) error {
 		feedDir = filepath.Join(filepath.Dir(cfg.State.BansFile), "feeds")
 	}
 	srv.Feeds = feed.New(cfg.Feeds.Lists, cfg.Feeds.Every, feedDir, log)
+	// A list that names a key gets it from here: GreyNoise's, from the
+	// environment or the dashboard's secrets, as the lookups take it. A list
+	// sends no client's address, so pseudonyms do not keep it off.
+	srv.Feeds.Secret = func(name string) string {
+		if name == feed.KeyGreyNoise {
+			return api.GreyNoiseOptions(current.Load(), secrets.Values()).Key
+		}
+		return ""
+	}
+	greyNoiseKey.Store(api.GreyNoiseOptions(cfg, secrets.Values()).Key)
+	feeds.Store(srv.Feeds)
 	if cfg.GeoIP.Header != "" && len(cfg.TrustedProxies) == 0 {
 		log.Warn("geoip.header is only read from trusted_proxies, and none are set", "header", cfg.GeoIP.Header)
 	}
@@ -503,6 +539,7 @@ func cmdRun(args []string) error {
 			srv.Feeds.Update(fresh.Feeds.Lists)
 			current.Store(fresh)
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
+			srv.GreyNoise.Configure(api.GreyNoiseOptions(fresh, secrets.Values()))
 			shared.Store(sharedSigma(fresh))
 			logDiagnostics(log, diag)
 			notifyDiagnostics(srv.Notifier, diag)
@@ -557,6 +594,7 @@ func cmdRun(args []string) error {
 	}()
 
 	go srv.Notifier.Run(ctx)
+	go srv.GreyNoise.Run(ctx)
 	go srv.Notifier.WatchAttacks(ctx, srv.Counters.Blocked.Load, func() []string { return attackSummary(srv) })
 
 	if cfg.WatchRules > 0 {

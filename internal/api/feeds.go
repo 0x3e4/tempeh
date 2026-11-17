@@ -24,6 +24,8 @@ type FeedInfo struct {
 	// be in either. File is a list on disk.
 	URL  string `json:"url,omitempty"`
 	File string `json:"file,omitempty"`
+	// Key names the key it is fetched with (greynoise), never the key.
+	Key string `json:"key,omitempty"`
 	feed.Status
 }
 
@@ -54,7 +56,7 @@ func (a *API) listFeeds(w http.ResponseWriter, _ *http.Request) {
 	for _, src := range a.Edge.Feeds.Sources() {
 		st := status[src.Name]
 		st.Name = src.Name
-		rep.Lists = append(rep.Lists, FeedInfo{Name: src.Name, URL: shownURL(src.URL), File: src.File, Status: st})
+		rep.Lists = append(rep.Lists, FeedInfo{Name: src.Name, URL: shownURL(src.URL), File: src.File, Key: src.Key, Status: st})
 	}
 	if c := a.Config(); c != nil && c.Feeds.Every > 0 {
 		rep.Every = c.Feeds.Every.String()
@@ -69,6 +71,9 @@ func (a *API) listFeeds(w http.ResponseWriter, _ *http.Request) {
 type FeedRequest struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
+	// Key: greynoise fetches it with GreyNoise's key (a GreyNoise Block
+	// list), sent in a header to greynoise.io only.
+	Key string `json:"key"`
 }
 
 func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +82,7 @@ func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	src := feed.Source{Name: req.Name, URL: req.URL}
+	src := feed.Source{Name: req.Name, URL: req.URL, Key: req.Key}
 	if err := src.Check(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -95,6 +100,9 @@ func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	note(r, "name", req.Name, "url", shownURL(req.URL))
+	if req.Key != "" {
+		note(r, "key", req.Key) // which key it goes with, never the key
+	}
 	if slices.ContainsFunc(a.Edge.Feeds.Sources(), func(s feed.Source) bool { return s.Name == req.Name }) {
 		writeErr(w, http.StatusConflict, "a list named "+req.Name+" is there already")
 		return
@@ -102,7 +110,11 @@ func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
 	if !a.feedsInFile(w) {
 		return
 	}
-	if a.inFile(w, r, ConfigOp{Append: []string{"feeds", "lists"}, Item: map[string]string{"name": req.Name, "url": req.URL}, Named: req.Name}) {
+	item := map[string]string{"name": req.Name, "url": req.URL}
+	if req.Key != "" {
+		item["key"] = req.Key
+	}
+	if a.inFile(w, r, ConfigOp{Append: []string{"feeds", "lists"}, Item: item, Named: req.Name}) {
 		a.listFeeds(w, r)
 	}
 }

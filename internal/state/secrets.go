@@ -27,10 +27,11 @@ const (
 	SecretAppriseURL  = "notify.apprise_url"
 	SecretAppriseURLs = "notify.urls" // one per line
 	SecretAppriseKey  = "notify.key"
+	SecretGreyNoise   = "greynoise.key"
 )
 
 // SecretNames are the names a secret may have.
-var SecretNames = []string{SecretAppriseURL, SecretAppriseURLs, SecretAppriseKey}
+var SecretNames = []string{SecretAppriseURL, SecretAppriseURLs, SecretAppriseKey, SecretGreyNoise}
 
 const maxSecret = 16 << 10
 

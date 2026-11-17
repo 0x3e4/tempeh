@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- GreyNoise (`greynoise`): tempeh asks GreyNoise's community API about the
+  clients it blocked, challenged or tarpitted, or scored `min_score`, in the
+  background and never on a request's path, at most once a second within
+  `daily_limit`, and keeps the answer for `cache`; with `cluster.redis` the
+  answers and the day's count are shared. Rules see `client.greynoise`
+  (`known`, `seen`, `classification`, `noise`, `riot`, `name`), and
+  `policies/default.yaml` ships `greynoise-malicious`, which scores 30, in
+  shadow. Public addresses only; off with `privacy.addresses: pseudonymize`.
+  On the dashboard, *Settings* → *integrations* → *GreyNoise* (admins) sets it,
+  with the key kept as a secret (or `TEMPEH_GREYNOISE_KEY`) and *check an
+  address now*; a decision's trace shows the answer with a link to the
+  address on GreyNoise, and *Status* the day's lookups. `GET`/`PUT
+  /api/greynoise`, `POST /api/greynoise/check`.
+- GreyNoise Block lists as address lists: `key: greynoise` on a list fetches
+  it with GreyNoise's key in a header, so neither its URL nor tempeh.yaml
+  holds the key; it goes to `greynoise.io` only (another host, a redirect
+  away and a URL with `key=` are refused), and a new key fetches the list
+  again at once. The dashboard's address lists have a *GreyNoise Block*
+  preset, and `policies/default.yaml` ships `greynoise-block-list` (block,
+  in shadow).
+- Links to what was set on the dashboard: an address list's source and the
+  Apprise server open in a new tab, with the arrow that says so.
+
 - Alerts are set on the dashboard (*Settings* → *integrations* → *Alerts*,
   admins): the Apprise server, the destinations or a saved configuration's
   key and tag, which events, how long to gather them and the attack

@@ -302,6 +302,32 @@ func TestEvents(t *testing.T) {
 	}
 }
 
+// A value kept for a while, and a counter the workers share: what GreyNoise's
+// answers and its daily count use.
+func TestPutForAndIncr(t *testing.T) {
+	ws, _ := workers(t, 2)
+	ctx := context.Background()
+	if err := ws[0].PutFor(ctx, "gn:test", "kept", 200*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := ws[1].Get(ctx, "gn:test"); err != nil || v != "kept" {
+		t.Fatalf("the other worker reads %q %v", v, err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if v, _ := ws[1].Get(ctx, "gn:test"); v != "" {
+		t.Errorf("still there after its time: %q", v)
+	}
+	for i, w := range []*cluster.Cluster{ws[0], ws[1], ws[0]} {
+		if n, err := w.Incr(ctx, "gn:day", 200*time.Millisecond); err != nil || n != int64(i+1) {
+			t.Fatalf("count %d: %d %v", i+1, n, err)
+		}
+	}
+	time.Sleep(400 * time.Millisecond)
+	if n, _ := ws[1].Incr(ctx, "gn:day", time.Second); n != 1 {
+		t.Errorf("after its time the count starts over: %d", n)
+	}
+}
+
 func TestSecretAndLock(t *testing.T) {
 	ws, _ := workers(t, 2)
 	ctx := context.Background()
