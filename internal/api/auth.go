@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -221,6 +224,7 @@ func (d *DashboardAuth) cookie(name, value, path string, maxAge time.Duration) *
 // authRoutes adds the sign-in to the dashboard's mux.
 func (a *API) authRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/login", a.signIn)
+	mux.HandleFunc("POST /auth/login", a.signIn) // the name asked first, in the body: no history, no proxy log holds it
 	mux.HandleFunc("GET /auth/callback", a.signInDone)
 	mux.HandleFunc("POST /auth/logout", a.audited(a.signOut))
 	mux.HandleFunc("GET /auth/signed-out", func(w http.ResponseWriter, r *http.Request) {
@@ -228,17 +232,55 @@ func (a *API) authRoutes(mux *http.ServeMux) {
 	})
 }
 
-// signIn sends the browser to the provider.
+// signIn sends the browser to the provider. With dashboard.oidc.ask_name
+// it takes the name the sign-in page asked for, posted, and without one
+// goes back to that page. Whatever the name, the answer is the same
+// redirect: nothing here says whether a role names it.
 func (a *API) signIn(w http.ResponseWriter, r *http.Request) {
+	hint := ""
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+		if r.ParseForm() == nil {
+			hint = loginHint(r.PostForm.Get("user")) // the body's only, not the URL's
+		}
+	}
+	if hint == "" && a.Config().Dashboard.OIDC.AskName {
+		w.Header().Set("Location", "../") // the sign-in page, which asks
+		w.WriteHeader(http.StatusSeeOther)
+		return
+	}
 	s := start{Start: oidc.NewStart(), Exp: a.Auth.now().Add(startTTL).Unix()}
-	to, err := a.Auth.provider.AuthURL(r.Context(), s.Start)
+	to, err := a.Auth.provider.AuthURL(r.Context(), s.Start, hint)
 	if err != nil {
 		a.logAuth(r, slog.LevelWarn, "dashboard sign-in: provider unavailable", "err", err.Error())
 		a.authPage(w, http.StatusBadGateway, "Sign-in unavailable", "tempeh cannot reach the sign-in provider right now. Try again in a moment; the log says why.")
 		return
 	}
 	http.SetCookie(w, a.Auth.cookie(startCookie, a.Auth.seal("start", s), a.Auth.base+"auth/", startTTL))
-	http.Redirect(w, r, to, http.StatusFound)
+	if r.Method != http.MethodPost {
+		http.Redirect(w, r, to, http.StatusFound)
+		return
+	}
+	// A posted name goes on by a page that moves on, not a redirect: the
+	// dashboard's CSP has form-action 'self', and browsers hold a form's
+	// redirects to it, so a redirect to the provider would be refused. A
+	// refresh is a navigation of its own, which form-action leaves alone.
+	host := a.providerHost()
+	if u, err := url.Parse(to); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	writeSignIn(w, http.StatusOK, signInView{Prefix: "../", Title: "Signing in", Text: "On to " + host + ".", Provider: host, Go: to,
+		Head: template.HTML(`<meta http-equiv="refresh" content="0; url=` + html.EscapeString(to) + `">` + "\n" + iconLinks("../"))}) // #nosec G203 -- the URL escaped, the rest ours
+}
+
+// loginHint is the name someone typed, as the provider gets it: trimmed,
+// one line of at most 254 bytes (an email's limit), or "" for none.
+func loginHint(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 254 || !utf8.ValidString(s) || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return s
 }
 
 // signInDone takes the provider's answer: the code, for the browser that
@@ -327,6 +369,8 @@ type signInView struct {
 	Text     string        // the line under it
 	Error    string        // what went wrong, in a word or two ("not signed in"); "" when nothing did
 	Provider string        // the provider's host; "" names none
+	Ask      bool          // ask for the email or user name first (dashboard.oidc.ask_name)
+	Go       string        // where the page moves on to (the provider, after the name); "" stays
 	Head     template.HTML // more for <head>, made here: icons, the landing page's redirect and preview tags
 }
 
@@ -339,6 +383,7 @@ var signInTemplate = template.Must(template.New("sign-in").Parse(`<!doctype html
 <title>{{if .Tab}}{{.Tab}}{{else}}{{.Title}}{{end}} - Tempeh</title>
 {{.Head}}
 <link rel="stylesheet" href="{{.Prefix}}app.css">
+<script type="module" src="{{.Prefix}}signin.js"></script>
 </head>
 <body class="auth-body">
 <main class="auth{{if .Error}} auth--error{{end}}">
@@ -347,9 +392,16 @@ var signInTemplate = template.Must(template.New("sign-in").Parse(`<!doctype html
 {{if .Error}}<p class="auth__state"><span class="mark mark--bad"><span class="dot" aria-hidden="true"></span><span>{{.Error}}</span></span></p>
 {{end}}<h1 class="auth__title">{{.Title}}</h1>
 <p class="auth__text">{{.Text}}</p>
-<a class="btn btn--primary auth__go" href="{{.Prefix}}auth/login"{{if .Provider}} title="Sign in with {{.Provider}}"{{end}}><span class="auth__go-text">{{if .Provider}}Sign in with {{.Provider}}{{else}}Sign in{{end}}</span></a>
+{{if .Go}}<a class="btn btn--primary auth__go" href="{{.Go}}"><span class="auth__go-text">Continue to {{.Provider}}</span></a>
+{{else if .Ask}}<form class="auth__form" method="post" action="{{.Prefix}}auth/login">
+<label class="field__label" for="user">Email or user name</label>
+<input class="input auth__input" id="user" name="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required{{if not .Error}} autofocus{{end}}>
+<button class="btn btn--primary auth__go" type="submit">Continue</button>
+</form>
+{{if .Provider}}<p class="auth__note">{{.Provider}} asks for your password next. tempeh keeps none.</p>
+{{end}}{{else}}<a class="btn btn--primary auth__go" href="{{.Prefix}}auth/login"{{if .Provider}} title="Sign in with {{.Provider}}"{{end}}><span class="auth__go-text">{{if .Provider}}Sign in with {{.Provider}}{{else}}Sign in{{end}}</span></a>
 {{if .Provider}}<p class="auth__note">tempeh sends you to {{.Provider}} and back, and keeps no password.</p>
-{{end}}</div>
+{{end}}{{end}}</div>
 </main>
 </body>
 </html>
@@ -377,7 +429,12 @@ func (a *API) authPageAt(w http.ResponseWriter, code int, prefix, title, text st
 		outcome = "not signed in"
 	}
 	writeSignIn(w, code, signInView{Prefix: prefix, Title: title, Text: text, Error: outcome,
-		Provider: a.providerHost(), Head: template.HTML(iconLinks(prefix))}) // #nosec G203 -- made here; prefix is "../" repeated
+		Provider: a.providerHost(), Ask: a.askName(), Head: template.HTML(iconLinks(prefix))}) // #nosec G203 -- made here; prefix is "../" repeated
+}
+
+// askName reports whether the sign-in asks for a name before the provider.
+func (a *API) askName() bool {
+	return a.Auth != nil && a.Config().Dashboard.OIDC.AskName
 }
 
 // providerHost names the sign-in provider's host; "" behind a login proxy.

@@ -43,6 +43,7 @@ var reloaded = map[string]bool{
 	"dashboard.listen":         false,
 	"dashboard.auth":           false,
 	"dashboard.oidc":           false,
+	"dashboard.oidc.ask_name":  true, // the sign-in pages read the current config
 	"write_config":             true, // the API reads the current config
 	"rule_modes":               true, // BuildRules
 	"bots.categories":          true, // SetLimits

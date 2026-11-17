@@ -71,15 +71,19 @@ func iconLinks(prefix string) string {
 }
 
 // signInPage answers the dashboard's page when nobody is signed in: it
-// sends the browser on to the sign-in at once (prefix + "auth/login"), and
-// it is what a chat app shows for a link to the dashboard, which a
-// redirect would turn into the provider's sign-in page.
+// asks for an email or user name (dashboard.oidc.ask_name), or else sends
+// the browser on to the sign-in at once (prefix + "auth/login"), and it is
+// what a chat app shows for a link to the dashboard, which a redirect
+// would turn into the provider's sign-in page.
 func (a *API) signInPage(w http.ResponseWriter, r *http.Request, prefix string) {
-	head := fmt.Sprintf(`<meta http-equiv="refresh" content="0; url=%[1]sauth/login">
-<meta name="description" content="%[2]s">
-%[3]s
-%[4]s`, prefix, html.EscapeString(previewDescription), previewTags(a.dashboardBase(r)), iconLinks(prefix))
+	ask := a.askName()
+	head := fmt.Sprintf(`<meta name="description" content="%s">
+%s
+%s`, html.EscapeString(previewDescription), previewTags(a.dashboardBase(r)), iconLinks(prefix))
+	if !ask {
+		head = fmt.Sprintf(`<meta http-equiv="refresh" content="0; url=%sauth/login">`, prefix) + "\n" + head
+	}
 	writeSignIn(w, http.StatusOK, signInView{Prefix: prefix, Title: "Sign in",
-		Text: "See what tempeh decided.", Provider: a.providerHost(),
+		Text: "See what tempeh decided.", Provider: a.providerHost(), Ask: ask,
 		Head: template.HTML(head)}) // #nosec G203 -- made here: prefix is "../" repeated, the rest escaped or ours
 }

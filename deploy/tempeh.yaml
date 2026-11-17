@@ -155,6 +155,7 @@ dashboard:
   #   user_claim: ""            # default preferred_username, then email, then sub
   #   groups_claim: groups
   #   session: 8h               # how long a sign-in lasts
+  #   ask_name: true            # ask for an email or user name first, passed on as login_hint; false: straight to the provider
   docs_url: "https://github.com/0x3e4/tempeh#readme"  # the header's docs link: your own docs (TEMPEH_DASHBOARD_DOCS_URL); "" hides it
   hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding); empty: only an address or localhost
 

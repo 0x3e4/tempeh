@@ -108,8 +108,9 @@ func NewStart() Start {
 	return Start{State: random(), Nonce: random(), Verifier: random() + random()}
 }
 
-// AuthURL is where to send the browser to sign in.
-func (p *Provider) AuthURL(ctx context.Context, s Start) (string, error) {
+// AuthURL is where to send the browser to sign in; hint, when not "", is
+// the email or user name the person gave, for the provider to fill in.
+func (p *Provider) AuthURL(ctx context.Context, s Start, hint string) (string, error) {
 	m, err := p.metadata(ctx)
 	if err != nil {
 		return "", err
@@ -124,6 +125,9 @@ func (p *Provider) AuthURL(ctx context.Context, s Start) (string, error) {
 		"nonce":                 {s.Nonce},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
 		"code_challenge_method": {"S256"},
+	}
+	if hint != "" {
+		q.Set("login_hint", hint)
 	}
 	sep := "?"
 	if strings.Contains(m.AuthorizationEndpoint, "?") {

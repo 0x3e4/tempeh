@@ -4,7 +4,7 @@
  * decisions (redesign: full, 2026-11-16): the query bar as Kibana sets it, in Graylog's syntax, its note, its syntax table and the filters from clicks as pills under it; signature: its matches marked in the rows · states: loading, empty, query error, no match with Graylog, full, stale
  * audit (new, 2026-11-16): an admins' page, a hairline table of who, how it ended and what, filtered by window, kind (with counts), who, what and text; signature: each row opens in place to its whole record as JSON; colour: the tan is the refused outcome's alone, a person is a solid ink border, failure the error hue, always with the status word; states: loading, empty window, no match, error, shared stream failed, stale, full, a page further back
  * settings (redesign: full, 2026-11-16): five parts in a rail beside the one shown (hosts, upstreams, access, pages, status), ?sec= in the URL, a strip of tabs on a phone; each part fetches only what it lists; signature: the pages editor's page tabs lead both columns, the texts of that page on the left, its preview held beside them · states: loading, empty, error, full, stale; access goes when neither links nor tokens are allowed
- * sign-in (redesign: full, 2026-11-16): one panel in the middle, the brand over the heading, one line, one filled button that names the provider (Sign in with id.example.com) and a line that says what happens; an error page wears a red rule on top · states: landing (on its way to the provider), unavailable, refused, expired, mismatch, failed, no access, signed out
+ * sign-in (redesign: full, 2026-11-16; 2026-11-17): one panel in the middle, the brand over the heading, one line, then the name asked first (ask_name: a field and Continue, the provider named under it) or, without ask_name, one filled button that names the provider; an error page wears a red rule on top and asks again; signature (2026-11-17): the world in dots behind the panel, requests flying in to its edge, some refused there in red, an illustration made in the browser and captioned so, still with reduced motion · states: landing (on its way to the provider), unavailable, refused, expired, mismatch, failed, no access, signed out
  * status (redesign: full, 2026-11-16): signature: the workers table, each with a dot and its state word, the version it runs (marked when it differs from this page's), started and its last heartbeat, with how they sync beside the heading; then five figures, rules and lists with their state, the upstream addresses with dots, where the data is kept folded away; colour: green ok, yellow look, red down, a hollow dot unknown, the word always beside it
  * axes: dark/mono/tan · posture: restrained · contrast: pass · data: live from the admin API · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H4 E4 S5 R4 V3 · weakest: V, the query bar is Kibana's on purpose, so what Graylog users know works here; the marks in the rows make it this ledger's, not a generic search box */
@@ -15,6 +15,8 @@
 /* Hallmark · finish-review (audit, 2026-11-16): subagent · fix · 8 findings · 8 resolved · gap: none; every state captured, loading to a page further back and the shared stream down */
 /* Hallmark · reworded "Sign in to see what tempeh decided." to "See what tempeh decided." · 69 names the echo of the heading and the button */
 /* Hallmark · finish-review (sign-in, status, 2026-11-16): subagent · fix · 8 findings · 7 resolved 1 partial (the upstream rows on a phone break at / . : and keep their words, but are not stacked, to stay a table) · gap: none */
+/* Hallmark · finish-review (sign-in, 2026-11-17): subagent · fix · 6 findings · 6 resolved (the land mask's Arctic band, a ring across the antimeridian, fixed in scripts/landmask.go with a test; the phone's band under the panel; the still as arrivals; refused flights red from halfway and brighter; picture and caption go where the caption would cover the panel; housekeeping) · gap: none */
+/* Hallmark · verify (sign-in, 2026-11-17): three reviewers and a skeptic each · 7 confirmed, 7 resolved (the posted name went on by a redirect the page's own CSP form-action refused in Chromium, now a page that moves on; the Caspian Sea filled; the still re-drawn at random on scroll, now seeded; canvases made again on every scroll; innerWidth with a scrollbar; the caption read out without its picture) · 2 refuted */
 /* Hallmark · dismissed F23 · the sign-in's error and signed-out pages are noindex answers to one browser, never linked or previewed; the landing page, which chat apps preview, has its description */
 /* Hallmark · answered F4 (sign-in) · the sign-in's filled button and the guard's attack state are different things: the way in, and a state shown on an icon */
 /* Hallmark · dropped #pages-host, select · the host select left #pages-form: it moved to the pages editor's bar above both columns, as the page tabs did; its id, label and change handler are kept */
@@ -40,7 +42,6 @@ code { font-family: var(--font-body); color: var(--color-ink-2); }
 .brand__text { display: grid; gap: var(--space-2xs); }
 .brand__name { font-size: var(--text-xl); font-weight: 700; font-stretch: var(--stretch-display); letter-spacing: var(--tracking-display); color: var(--color-ink); }
 .brand__tag { font-size: var(--text-xs); font-weight: 400; font-stretch: var(--stretch-body); letter-spacing: 0; color: var(--color-muted); }
-@media (hover: hover) { .brand a:hover .brand__name { color: var(--color-accent); } }
 @media (min-width: 60.01rem) {
   .bar { position: sticky; top: 0; z-index: var(--z-sticky-nav); }
 }
@@ -753,7 +754,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
   .region, .meter, .series, .stat .figure, .stat .figure__note { transition: none; }
 }
 
-/* The sign-in pages (dashboard.auth: oidc): a heading, a line, a button. */
+/* The sign-in pages (dashboard.auth: oidc): a heading, a line, the name asked first (or a button), and the picture behind them. */
 .auth-body { min-height: 100dvh; }
 .auth { display: grid; place-items: center; min-height: 100dvh; padding: var(--space-xl) var(--space-md); }
 .auth__panel {
@@ -768,8 +769,19 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .auth__go { justify-content: center; max-width: 100%; min-width: 0; height: 44px; margin-top: var(--space-xs); font-size: var(--text-sm); }
 .auth__go-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* a long provider host ends in an ellipsis; the note and the title have it whole */
 .auth__state { margin: 0; font-size: var(--text-xs); }
-.auth__note { overflow-wrap: anywhere; }
-.auth__note { margin: 0; color: var(--color-muted); font-size: var(--text-xs); }
+.auth__note { margin: 0; overflow-wrap: anywhere; color: var(--color-muted); font-size: var(--text-xs); }
+.auth__form { display: grid; gap: var(--space-2xs); margin-top: var(--space-xs); }
+.auth__input { height: 44px; }
+.auth__form .auth__go { margin-top: var(--space-sm); }
+/* the picture behind the panel (signin.js): the world in dots, faded at its edges, made by the script, so absent without it */
+.auth { position: relative; z-index: var(--z-base); }
+.auth__map { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity var(--dur-long) var(--ease-out);
+  mask-image: radial-gradient(ellipse 75% 70% at 50% 50%, var(--color-ink) 55%, transparent 100%); }
+.auth__map.is-shown { opacity: 1; }
+.auth__map.is-band { mask-image: none; } /* a phone: the whole world in the band under the panel, unfaded */
+.auth__map canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.auth__caption { position: fixed; inset-inline-start: var(--space-md); bottom: var(--space-md); z-index: var(--z-base); margin: 0;
+  color: var(--color-muted); font-size: var(--text-xs); }
 /* the one filled button: the way in */
 .btn--primary { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-accent-ink); font-weight: 600; }
 @media (hover: hover) { .btn--primary:hover { border-color: var(--color-ink); background: var(--color-ink); color: var(--color-paper); } }

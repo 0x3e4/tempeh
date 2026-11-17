@@ -651,6 +651,11 @@ type OIDC struct {
 	GroupsClaim string   `yaml:"groups_claim"` // default groups
 	// Session is how long a sign-in lasts (8h).
 	Session time.Duration `yaml:"session"`
+	// AskName (on by default) asks for an email or user name before the
+	// provider, and hands it on as login_hint, so the provider's page
+	// opens with it. Every name goes on alike: who may in is decided
+	// after the sign-in. false sends people to the provider at once.
+	AskName bool `yaml:"ask_name"`
 }
 
 // BotAgent describes a signature agent.
@@ -737,6 +742,7 @@ func Default() *Config {
 	c.Dashboard.Auth = "proxy"
 	c.Dashboard.OIDC.Scopes = []string{"openid", "profile", "email"}
 	c.Dashboard.OIDC.Session = 8 * time.Hour
+	c.Dashboard.OIDC.AskName = true
 	c.Dashboard.DocsURL = "https://github.com/0x3e4/tempeh#readme"
 	c.Share.Enabled = true
 	c.Share.MaxTTL = 7 * 24 * time.Hour

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The dashboard's sign-in (`auth: oidc`) asks for an email address or user
+  name first and goes on to the provider only with one, handing it on as
+  `login_hint` (`dashboard.oidc.ask_name`, on by default; `false` goes to the
+  provider at once, as before). Every name goes on alike: nothing says
+  whether `roles` names it. Behind the panel the sign-in pages draw the
+  world in dots with requests flying in, an illustration made in the
+  browser and captioned so, still with reduced motion.
+
 - GreyNoise (`greynoise`): tempeh asks GreyNoise's community API about the
   clients it blocked, challenged or tarpitted, or scored `min_score`, in the
   background and never on a request's path, at most once a second within
@@ -567,6 +575,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The dashboard header's wordmark keeps its colour on hover.
 - `notify` is taken up on reload, and a change made on the dashboard at
   once on every worker, where it needed a restart; the attack watch reads
   its threshold every minute. tempeh never sends alerts to link-local or

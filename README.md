@@ -4828,18 +4828,38 @@ Some providers want a `groups` scope for it: add it to `oidc.scopes`
 - **Signing out** (in the footer) ends the sign-in at tempeh. The session at
   the provider stays, because ending it would sign the person out of every
   other application; the next sign-in may not ask for a password.
-- **Without a sign-in,** the page is a short sign-in page that sends the
-  browser on to the provider at once. A chat app that fetches a link to the
-  dashboard reads its preview there, not the provider's sign-in page. Its
-  button names the provider's host (*Sign in with id.example.com*, from
-  `oidc.issuer`), so people see where they are sent. When a sign-in goes
-  wrong (the provider cannot be reached, refuses, or answers what does not
-  belong to this sign-in), the same page says what happened, with a red
-  rule on top, and offers the button again.
+- **Without a sign-in,** the page is a short sign-in page that asks for an
+  email address or user name first and goes on to the provider only with
+  one (`oidc.ask_name`, on by default). The name goes along as
+  `login_hint`, so the provider's page opens with it filled in, where the
+  provider supports that (most do). It goes in a form's body, so it is in
+  no URL of the dashboard, its history or a proxy's log. tempeh answers the
+  form with a short *Signing in* page that moves on to the provider at
+  once, not with a redirect: the dashboard's CSP allows forms to send only
+  to the dashboard (`form-action 'self'`), and browsers hold a form's
+  redirects to that too. Every name goes on
+  alike: tempeh does not check it against `roles` first, which would tell
+  anyone which names may in (and groups are known only after the sign-in).
+  Who gets in is decided once the provider has said who signed in, as
+  ever. Under the provider's name the page says where people are sent
+  (*id.example.com asks for your password next*, from `oidc.issuer`).
+  `ask_name: false` sends the browser on to the provider at once instead,
+  with a button that names it. A chat app that fetches a link to the
+  dashboard reads its preview on this page either way, not the provider's
+  sign-in page. When a sign-in goes wrong (the provider cannot be reached,
+  refuses, or answers what does not belong to this sign-in), the same page
+  says what happened, with a red rule on top, and asks again.
+- **Behind the panel,** the sign-in pages draw the world in dots with
+  requests flying in to the panel, a few refused at its edge. It is an
+  illustration made up in the browser, and says so: before a sign-in the
+  page has no data, so it shows nothing an attacker could read their own
+  traffic from. It costs well under one percent of a core, rests while the
+  tab is hidden and stands still for people who ask for reduced motion;
+  without scripts the page is the same, without the picture.
 - **The audit log** has every sign-in, refused ones with why, and every
   change with who and which role.
-- `dashboard.auth` and `dashboard.oidc` need a restart; `roles` and
-  `groups_header` apply on reload.
+- `dashboard.auth` and `dashboard.oidc` need a restart; `roles`,
+  `groups_header` and `oidc.ask_name` apply on reload.
 
 **Behind a login proxy,** roles work the same with the groups it sends:
 `groups_header` names the header (`X-authentik-groups` for Authentik,
@@ -5609,6 +5629,12 @@ keeps its own license:
 - **Flags:** the dashboard's country flags are from
   [country-flag-icons](https://github.com/catamphetamine/country-flag-icons)
   (MIT, [`internal/api/dashboard/flags/LICENSE.txt`](internal/api/dashboard/flags/LICENSE.txt)).
+- **World map:** the dashboard's dotted world is
+  [Natural Earth](https://www.naturalearthdata.com/)'s land (public domain),
+  by way of [world-atlas](https://github.com/topojson/world-atlas) 2.0.2,
+  reduced to a mask of 2-degree cells in
+  [`internal/api/dashboard/map.js`](internal/api/dashboard/map.js) by
+  [`scripts/landmask.go`](scripts/landmask.go).
 - **GeoIP:** country lookups use
   [maxminddb-golang](https://github.com/oschwald/maxminddb-golang) (ISC). No
   database ships with tempeh; DB-IP's Lite databases require attribution

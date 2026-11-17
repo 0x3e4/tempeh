@@ -22,6 +22,7 @@ var notChanges = map[string]string{
 	"POST /api/rules/test":    "evaluates a rule or a pasted request without loading anything",
 	"POST /api/pages/preview": "renders a draft of the pages",
 	"POST /auth/logout":       "registered with OIDC only; audited where it is registered (auth.go)",
+	"POST /auth/login":        "starts a sign-in with the name asked for, as GET does without it; the sign-in itself is logged when it ends",
 }
 
 // Every route that may change something, in the admin API and on the

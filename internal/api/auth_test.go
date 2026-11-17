@@ -7,11 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -183,7 +185,7 @@ func TestOIDCSignIn(t *testing.T) {
 	// The sign-in: to the provider with state and nonce, back with a code.
 	r := get("/auth/login")
 	to, _ := url.Parse(r.Header.Get("Location"))
-	if r.StatusCode != 302 || !strings.HasPrefix(to.String(), f.srv.URL+"/authorize?") || to.Query().Get("redirect_uri") != d.OIDC.RedirectURL {
+	if r.StatusCode != 302 || to.Query().Has("login_hint") || !strings.HasPrefix(to.String(), f.srv.URL+"/authorize?") || to.Query().Get("redirect_uri") != d.OIDC.RedirectURL {
 		t.Fatalf("login: %d %s", r.StatusCode, to)
 	}
 	start := r.Cookies()[0]
@@ -297,6 +299,91 @@ func TestOIDCNoRole(t *testing.T) {
 	}
 	if r.StatusCode != 403 {
 		t.Fatalf("callback: %d", r.StatusCode)
+	}
+}
+
+// With ask_name the sign-in page asks for a name and does not leave on its
+// own; the name goes to the provider as login_hint, whoever it names, and
+// without one the sign-in goes back to the page that asks.
+func TestOIDCAskName(t *testing.T) {
+	e := setup(t)
+	f := newTestIdP(t)
+	d := &e.a.Config().Dashboard
+	d.Hosts, d.Auth = []string{dashHost}, "oidc"
+	d.Roles = config.Roles{Admin: []string{"admins"}}
+	d.OIDC = config.OIDC{Issuer: f.srv.URL, ClientID: "tempeh", RedirectURL: "https://" + dashHost + "/auth/callback", Session: time.Hour, AskName: true}
+	e.a.Auth = NewDashboardAuth(d.OIDC, f.srv.Client())
+	e.a.Auth.SetKey([]byte("k"))
+	srv := httptest.NewServer(e.a.DashboardHandler())
+	defer srv.Close()
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	do := func(method, path, form string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(form))
+		req.Host = dashHost
+		if form != "" {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		resp, err := noFollow.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(body)
+	}
+
+	// The page asks, and stays.
+	page, body := do("GET", "/", "")
+	for _, want := range []string{`<form class="auth__form" method="post" action="auth/login">`, `name="user"`, `autocomplete="username"`,
+		`<script type="module" src="signin.js"></script>`} {
+		if page.StatusCode != 200 || !strings.Contains(body, want) {
+			t.Fatalf("sign-in page: %d, no %s in\n%s", page.StatusCode, want, body)
+		}
+	}
+	if strings.Contains(body, `http-equiv="refresh"`) {
+		t.Fatalf("the page leaves on its own:\n%s", body)
+	}
+	// Its picture loads without a sign-in, as a module script.
+	for _, path := range []string{"/signin.js", "/map.js"} {
+		if r, _ := do("GET", path, ""); r.StatusCode != 200 || !strings.HasPrefix(r.Header.Get("Content-Type"), "text/javascript") {
+			t.Fatalf("%s: %d %s", path, r.StatusCode, r.Header.Get("Content-Type"))
+		}
+	}
+	// No name, a blank one, one too long or with a line break: back to the page.
+	for _, form := range []string{"", "user=", "user=+++", "user=" + strings.Repeat("a", 255), "user=a%0Ab"} {
+		method := "POST"
+		if form == "" {
+			method = "GET"
+		}
+		if r, _ := do(method, "/auth/login", form); r.StatusCode != 303 || r.Header.Get("Location") != "../" || len(r.Cookies()) != 0 {
+			t.Fatalf("%s %q: %d %s", method, form, r.StatusCode, r.Header.Get("Location"))
+		}
+	}
+	// Any name goes on alike, known to a role or not, by a page that moves
+	// on to the provider. Not a redirect: the page's own CSP has
+	// form-action 'self', and a browser refuses a form's redirect to
+	// another origin under it.
+	refresh := regexp.MustCompile(`<meta http-equiv="refresh" content="0; url=([^"]+)">`)
+	for _, name := range []string{"admins", "nobody@example.com"} {
+		r, body := do("POST", "/auth/login?user=from-the-url", "user="+url.QueryEscape(" "+name+" "))
+		m := refresh.FindStringSubmatch(body)
+		if r.StatusCode != 200 || r.Header.Get("Location") != "" || m == nil || r.Cookies()[0].Name != startCookie {
+			t.Fatalf("%s: %d %s\n%s", name, r.StatusCode, r.Header.Get("Location"), body)
+		}
+		if csp := r.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") {
+			t.Fatalf("csp %q", csp)
+		}
+		to, _ := url.Parse(html.UnescapeString(m[1]))
+		if !strings.HasPrefix(to.String(), f.srv.URL+"/authorize?") || to.Query().Get("login_hint") != name ||
+			!strings.Contains(body, `href="`+m[1]+`"`) || strings.Contains(body, "from-the-url") {
+			t.Fatalf("%s: on to %s\n%s", name, to, body)
+		}
+	}
+	// An error page asks again, without taking the focus from what it says.
+	_, body = do("GET", "/auth/callback?error=access_denied", "")
+	if !strings.Contains(body, `name="user"`) || strings.Contains(body, "autofocus") {
+		t.Fatalf("refused page:\n%s", body)
 	}
 }
 

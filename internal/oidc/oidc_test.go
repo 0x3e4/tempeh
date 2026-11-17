@@ -132,14 +132,14 @@ func TestSignIn(t *testing.T) {
 	f := newIdP(t)
 	p := f.provider("s3cr:et")
 	s := NewStart()
-	u, err := p.AuthURL(t.Context(), s)
+	u, err := p.AuthURL(t.Context(), s, "alice@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 	q, _ := url.Parse(u)
 	sum := sha256.Sum256([]byte(s.Verifier))
 	if q.Query().Get("code_challenge") != base64.RawURLEncoding.EncodeToString(sum[:]) || q.Query().Get("code_challenge_method") != "S256" ||
-		q.Query().Get("scope") != "openid email groups" || q.Query().Get("state") != s.State || q.Query().Get("nonce") != s.Nonce {
+		q.Query().Get("scope") != "openid email groups" || q.Query().Get("login_hint") != "alice@example.com" || q.Query().Get("state") != s.State || q.Query().Get("nonce") != s.Nonce {
 		t.Fatalf("auth url %s", u)
 	}
 	for _, alg := range []string{"RS256", "PS256", "ES256", "EdDSA"} {
@@ -230,7 +230,7 @@ func TestDiscoveryAndRotation(t *testing.T) {
 	f := newIdP(t)
 	s := NewStart()
 	f.says = "https://someone-else.example/"
-	if _, err := f.provider("").AuthURL(t.Context(), s); err == nil || !strings.Contains(err.Error(), "must match") {
+	if _, err := f.provider("").AuthURL(t.Context(), s, ""); err == nil || !strings.Contains(err.Error(), "must match") {
 		t.Fatalf("issuer mismatch: %v", err)
 	}
 	f.says = ""
