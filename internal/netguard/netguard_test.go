@@ -38,3 +38,30 @@ func TestControl(t *testing.T) {
 		t.Errorf("metadata for an Apprise server: %v", err)
 	}
 }
+
+// Public lets only hosts on the internet through: what a stranger's
+// metadata document URL may reach.
+func TestPublic(t *testing.T) {
+	for _, s := range []string{"8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "160.79.104.10"} {
+		if why := Public(netip.MustParseAddr(s)); why != "" {
+			t.Errorf("%s refused: %s", s, why)
+		}
+	}
+	for _, s := range []string{
+		"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
+		"0.0.0.0", "0.1.2.3", "192.0.0.8", "192.0.2.1", "198.18.0.1", "198.51.100.1", "203.0.113.1",
+		"240.0.0.1", "255.255.255.255", "224.0.0.1", "100.100.100.200",
+		"::1", "::", "fe80::1", "fc00::1", "fd00:ec2::254", "2001:db8::1", "2002:c0a8:101::1",
+		"64:ff9b::a00:1", "2001::1", "ff02::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1",
+	} {
+		if why := Public(netip.MustParseAddr(s)); why == "" {
+			t.Errorf("%s let through", s)
+		}
+	}
+	if err := PublicControl("tcp", "10.0.0.1:443", nil); err == nil {
+		t.Error("PublicControl let a private address through")
+	}
+	if err := PublicControl("tcp", "8.8.8.8:443", nil); err != nil {
+		t.Errorf("PublicControl: %v", err)
+	}
+}

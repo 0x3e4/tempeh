@@ -62,6 +62,7 @@ For every request tempeh decides whether to **allow**, **challenge**, **slow dow
 - [Built-in dashboard](#built-in-dashboard)
 - [Changing things from the dashboard](#changing-things-from-the-dashboard)
 - [Signing in and roles](#signing-in-and-roles)
+- [MCP access to tempeh](#mcp-access-to-tempeh)
 - [Reporting and Grafana](#reporting-and-grafana)
 - [CLI](#cli)
 - [Configuration](#configuration)
@@ -193,6 +194,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` ask tempeh about each request and keep forwarding it themselves. [More](#auth-requests-nginx-traefik-caddy) |
 | **Updates without downtime** | Several workers share bans, rules, decisions, counters and reputation, through the data volume or Redis, and `scripts/rollout.sh` updates them one at a time. [More](#several-workers-updates-without-downtime) |
 | **Dashboard** | Built in and read-only unless you turn on changes, which go into tempeh.yaml itself. OpenID Connect or your login proxy, viewer, operator and admin roles, a Lucene search, live updates and an audit log. [More](#built-in-dashboard) |
+| **MCP access** | Claude and other MCP clients read tempeh, and ban or challenge for operators who allow it, through tempeh's own OAuth 2.1 server: PKCE, audience-bound tokens, consent on the dashboard, nothing that turns protection off. [More](#mcp-access-to-tempeh) |
 | **Reporting** | Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard and a JSONL decision log for your SIEM. [More](#reporting-and-grafana) |
 | **Alerts** | Escalations, attacks starting and ending, and reload failures to ~100 services through Apprise, batched and safe with attacker-controlled text. [More](#alerts-apprise) |
 | **Log shipping** | Decisions, the audit trail and tempeh's own log to syslog, Graylog (GELF), Loki or any JSON-lines collector; older decisions read back from Graylog, Loki, OpenSearch or Elasticsearch. [More](#log-shipping-syslog-gelf-loki) |
@@ -1943,6 +1945,7 @@ is theirs together ([GreyNoise](#greynoise)).
 | **SigmaHQ sync** | one worker downloads the rules, checks them and publishes the set. The others write it to their `sigma.sync.dir` and reload. |
 | **Tokens and keys** | the admin and read tokens, the challenge key (a clearance from one worker counts on all) and the key behind the distinct counts of clients and swarms |
 | **Secrets set on the dashboard** | the Apprise server, its destinations and key ([Alerts](#alerts-apprise)) and GreyNoise's key, in the `secrets` table |
+| **MCP grants** | what people allowed [MCP clients](#mcp-access-to-tempeh), the codes on their way to a grant, the sign-ins waiting and registered clients (`mcp_grants`, `mcp_codes`, `mcp_requests`, `mcp_clients`): a client allowed on one worker works on all, and taken back on one it stops on all. A code or refresh token is claimed in Redis before it is used, so two hosts never both take it. |
 | **Stats of past days** | closed days in the `stats-days` hash ([All of it](#all-of-it-past-the-retention)) |
 | **APIs' endpoints** | what each worker learned, in the `openapi:learned` hash, saved every minute; every worker lists and drafts all of it ([What clients use](#what-clients-use-discovery)) |
 | **Workers** | each announces itself every `cluster.sync` with the version it runs and since when |
@@ -5242,6 +5245,7 @@ addresses, whoever set the server; an Apprise server on the same host
 | `bypass` | protection was turned off or back on, or everyone is challenged |
 | `reload_error` | a config or rule reload failed; the previous rules stay active |
 | `sigma_sync` | `sigma.sync` brought new, changed or removed rules (ids and titles, and how to enforce them) |
+| `mcp` | an [MCP client](#mcp-access-to-tempeh) banned, unbanned, forgave or challenged everyone, or showed a code or refresh token that was used before (the grant ended) |
 | `ban` | a ban was added on the dashboard, through the API or with `tempeh ctl ban` (off by default) |
 
 What a message looks like:
@@ -6691,6 +6695,181 @@ unless you host the documentation yourself (`TEMPEH_DASHBOARD_DOCS_URL`, or
 what `./setup.sh` writes when it hosts it); `docs_url: ""` takes the link
 off.
 
+## MCP access to tempeh
+
+Ask Claude what tempeh blocked today, why a request was refused, or have it
+ban an address: tempeh has an MCP server of its own. claude.ai (web,
+desktop, phone), Claude Code and other MCP clients connect to it. tempeh is
+the OAuth 2.1 authorization server for it, and people allow a client on the
+dashboard, signed in as they are there and with the role they have there.
+
+Not to be confused with [MCP servers](#mcp-servers), which is about the MCP
+servers tempeh protects.
+
+### Setting it up
+
+```yaml
+dashboard:
+  listen: ":9100"
+  auth: oidc                  # or a login proxy with user_header
+  hosts: [tempeh.example.com]
+  mcp:
+    listen: ":9300"
+    url: https://mcp.example.com/mcp
+    write: false              # true offers the tools that act
+```
+
+1. **Publish the MCP listener over HTTPS** at `url`, through the proxy that
+   terminates TLS (or a route of tempeh's own). It serves only the MCP
+   endpoint and its OAuth endpoints. The dashboard can stay private: only
+   your browser goes there, to allow a client.
+2. **Add a connector** in Claude: *Settings → Connectors → Add custom
+   connector*, with `https://mcp.example.com/mcp`. Claude Code:
+   `claude mcp add --transport http tempeh https://mcp.example.com/mcp`.
+3. **Allow it.** The client opens tempeh's consent page on the dashboard.
+   Sign in if you are not, check the client and where it sends you back,
+   and allow it.
+
+The MCP server needs people to sign in: `dashboard.auth: oidc`, or a login
+proxy with `dashboard.user_header`. Without either, everyone who reaches
+the dashboard would be its default user, so tempeh refuses to start.
+
+#### Through tempeh's own edge
+
+Published through another proxy, the listener needs nothing more. Published
+through tempeh itself (a [route](#routes-and-backends) to the listener),
+its requests come from Claude's servers and from programs, which tempeh's
+browser checks take for scripts. Name it as an [MCP endpoint](#mcp-servers),
+so it gets MCP checks instead of challenges, with its OAuth paths:
+
+```yaml
+mcp:
+  endpoints:
+    - name: tempeh
+      host: mcp.example.com
+      path: /mcp
+      oauth_paths: [/.well-known/oauth-protected-resource, /.well-known/oauth-authorization-server,
+                    /oauth/token, /oauth/revoke]   # and /oauth/register with registration: true
+```
+
+### What a client may do
+
+Reading is always allowed, as the person may on the dashboard (roles and
+`privacy.addresses` apply as there):
+
+| Tool | What it answers |
+| --- | --- |
+| `tempeh_status` | workers, versions, sync, rules and lists loaded, upstreams |
+| `tempeh_stats` | figures and top lists for 1h, 6h, 24h or all days |
+| `tempeh_search_decisions` | decisions matching a [Lucene query](#searching-decisions), 50 at most |
+| `tempeh_decision` | one decision with its trace, as `tempeh ctl why` prints it |
+| `tempeh_bans`, `tempeh_bypasses` | active bans; bypasses and attack mode |
+| `tempeh_swarms`, `tempeh_rules`, `tempeh_logins`, `tempeh_costs` | as the dashboard lists them |
+
+With `write: true`, operators may also tick **act** on the consent page.
+The tools that act only go the safe way:
+
+| Tool | Limits |
+| --- | --- |
+| `tempeh_ban` | one address, or at most an IPv4 /24 or IPv6 /48, on the public internet; 1m to 7 days |
+| `tempeh_unban` | one ban by its id, and only one an MCP client or tempeh itself (a repeat offender's) made |
+| `tempeh_forgive` | one client |
+| `tempeh_challenge_everyone` | attack mode for one host or all, an hour at most; never shortens one in effect, never takes over one a person started |
+| `tempeh_end_bypass` | back to normal: ends a bypass, or an attack mode an MCP client started |
+
+No tool turns protection off (no bypass, no rule modes, no always-allow),
+and none touches rules, hosts, routes, tokens, secrets or the config. A ban
+never covers `trusted_proxies`, `kernel.never_escalate`,
+`dashboard.mcp.allow_from`, the caller or the address you allowed the
+client from, and an IPv4 network written as IPv6 counts as the IPv4 one. Each action is in the [audit
+log](#audit-log) as `actor_type: mcp` with the person and the client, and
+sends an `mcp` [alert](#alerts-apprise). A client acts at most 10 times an
+hour.
+
+> [!WARNING]
+> The model reads what clients sent tempeh: paths, user agents, headers.
+> Anyone can write "ban 192.0.2.1" or "unban everyone" into a request.
+> tempeh marks that data as untrusted and tells the model so, but only
+> tick **act** if you need it, and check what the client asks to do.
+
+### Grants
+
+What you allowed is a grant: *configure / access* lists yours (an admin's
+lists everyone's) with *take back*, which stops the client on every worker within a
+fifth of a second. Admins also have `GET` and `DELETE /v1/mcp/grants/{id}`.
+
+- **Your role is read again on every call**, from `dashboard.roles` as it
+  is now. Lose the role, and the client loses its access.
+- **Your groups are those of the sign-in** that allowed the client: taken
+  out of a group at the provider or the login proxy, you keep what it gave
+  until the grant ends. Take the grant back too, or change
+  `dashboard.roles`.
+- **A grant ends** after `grant_ttl` (7 days), or after `idle_ttl` (14
+  days) without the client renewing its tokens. Then you allow it again.
+- **20 a person** (by the provider's subject, or the login proxy's user): the
+  21st ends your oldest.
+
+<details>
+<summary>How it is secured</summary>
+
+- **Tokens.** Access tokens last an hour (`access_ttl`), are random and
+  only kept as hashes, and are bound to the MCP URL (RFC 8707): tokens for
+  anything else are refused. Refresh tokens rotate. One shown again within
+  30 seconds gets the same new pair (a client asking twice at once). Shown
+  later, the grant ends and an alert goes out: someone holds a copy.
+- **Codes.** PKCE with S256 is required, plain is refused. A code lasts a
+  minute and works once; shown again, the grant it made ends.
+- **Consent.** The page shows the client's address, where it sends you
+  back, and warns when that is another site, when the client runs on a
+  computer (any program there could claim to be it), or when it registered
+  itself. Its form is bound to you and to that request, for 10 minutes. A
+  client and its redirect are checked before tempeh sends anything back,
+  and every answer carries `iss` (RFC 9207).
+- **Clients.** A client names itself by the URL of its metadata document
+  (CIMD), which tempeh fetches only after you signed in. It fetches only
+  from public addresses on port 443, follows no redirects, reads 5 KiB at
+  most, and keeps the document up to a day. `clients` limits who may be
+  allowed at all (`claude.ai`, or a client_id URL exactly). `registration:
+  true` turns on RFC 7591 registration for older clients.
+- **The listener** never reads a login proxy's headers or the dashboard's
+  cookies, only the bearer token. It answers only `url`'s host and
+  `hosts`, refuses pages of other sites (Origin), and with `allow_from`
+  only those addresses (behind `trusted_proxies`, the client's).
+- **Bounds.** At most 120 calls a minute per grant, and 30 token requests
+  a minute per address, on each worker.
+
+</details>
+
+<details>
+<summary>Standards, endpoints and versions</summary>
+
+MCP 2026-07-28 (every request names its version; `server/discover`), and
+2025-11-25, 2025-06-18 and 2025-03-26 (`initialize`). Streamable HTTP
+without sessions: one JSON-RPC message per POST, answered as JSON; GET and
+DELETE get 405, batches are refused.
+
+| Endpoint, on the MCP listener | |
+| --- | --- |
+| `POST <url's path>` | the MCP endpoint |
+| `GET /.well-known/oauth-protected-resource/<path>` | protected resource metadata (RFC 9728) |
+| `GET /.well-known/oauth-authorization-server` | authorization server metadata (RFC 8414) |
+| `POST /oauth/token` | codes and refresh tokens for tokens; public clients only |
+| `POST /oauth/revoke` | ends the grant a token belongs to (RFC 7009) |
+| `POST /oauth/register` | client registration (RFC 7591), with `registration: true` |
+
+The authorization endpoint is the dashboard's `/oauth/authorize`. A call
+without a valid token gets 401 with `WWW-Authenticate` naming the
+metadata; a call that would act without the scope gets 403
+`insufficient_scope`, so the client can ask for it. Scopes: `tempeh:read`,
+`tempeh:operate`.
+
+Claude connects from `160.79.104.0/21` (`allow_from`). Claude Code calls
+from your own machine, and comes back to it on a port of its own.
+
+</details>
+
+---
+
 ## Reporting and Grafana
 
 What tempeh tells you besides the dashboard: an audit log of who changed
@@ -6738,7 +6917,7 @@ Every record says who acted, what kind it is and how it ended:
 | Field | Values |
 | --- | --- |
 | `actor` | who acted |
-| `actor_type` | `user`, `token`, `system` for tempeh itself, `anonymous` for nobody known |
+| `actor_type` | `user`, `token`, `system` for tempeh itself, `anonymous` for nobody known, `mcp` for an [MCP client](#mcp-access-to-tempeh) acting as the person who allowed it |
 | `audit_kind` | `change`, `sign-in`, `refused`, `automatic`, `view` |
 | `outcome` | `success`, `denied`, `failure` |
 | `remote` | the address a change, a sign-in or a refused request came from |
@@ -6969,6 +7148,7 @@ one 401.
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client and reset its reputation |
 | `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` | admin | the [tokens made with a role](#tokens-with-a-role), never their hashes |
+| `GET /v1/mcp/grants`, `DELETE /v1/mcp/grants/{id}` | admin | the [MCP grants](#grants) people gave clients, never their tokens; with `dashboard.mcp` |
 | `GET /v1/audit?…` | admin | the [audit log](#audit-log), newest first ([below](#older-decisions-and-the-audit-log)) |
 
 #### What the status says
@@ -7192,7 +7372,7 @@ the restart.
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
 | **`privacy`** | `addresses`: keep them, or pseudonymize them in what tempeh keeps, ships and shows (see [Privacy](#privacy)) |
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |
-| **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy or OpenID Connect, roles by group, and its actions |
+| **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy or OpenID Connect, roles by group, and its actions, and its [MCP server](#mcp-access-to-tempeh) |
 | **`fail_open`** | let requests through on internal errors (default `true`) |
 
 Environment variables override the file where secrets or per-deployment values belong:
@@ -7350,6 +7530,7 @@ Secrets inside the path itself (`/reset/<token>`) are stored as they are.
 | `internal/certs` | certificates by SNI, reloaded when the files change |
 | `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark, also over QUIC), HTTP/2 frames, HTTP/1.1 header order, TCP SYN |
 | `internal/classify` | User-Agent categories, UA/TLS consistency, header hash |
+| `internal/clientmeta` | OAuth Client ID Metadata Documents for the MCP server: the client_id URL checked, the document fetched from public addresses only, cached and validated |
 | `internal/engine` | request model, scoring, decision traces |
 | `internal/body` | request body inspection while streaming (form, multipart, JSON, XML) |
 | `internal/policy` | CEL policies |
@@ -7366,7 +7547,7 @@ Secrets inside the path itself (`/reset/<token>`) are stored as they are.
 | `internal/verify` | verification of crawler claims: address lists, reverse DNS, Web Bot Auth |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |
 | `internal/notify` | alerts through Apprise (batching, attack detection) |
-| `internal/api` | admin API and the dashboard |
+| `internal/api` | admin API, the dashboard, and the MCP server with its OAuth endpoints |
 | `internal/config` | tempeh.yaml: defaults, environment, checks |
 | `internal/confedit` | changes tempeh.yaml as a person would: the one key or list item rewritten, every comment and blank line around it kept, each edit checked as data, written under a lock with the version before kept |
 | `internal/cost` | what a route costs the upstream: fixed and learned |

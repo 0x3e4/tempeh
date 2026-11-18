@@ -186,6 +186,9 @@ type Config struct {
 		// pointed at the dashboard (DNS rebinding) gets 421. Applied on
 		// reload.
 		Hosts []string `yaml:"hosts"`
+		// MCP is tempeh's own MCP server, with its OAuth endpoints; see
+		// MCPServer.
+		MCP MCPServer `yaml:"mcp"`
 	} `yaml:"dashboard"`
 
 	// Cluster runs several workers that share one data directory, for
@@ -743,6 +746,7 @@ func Default() *Config {
 	c.Dashboard.OIDC.Scopes = []string{"openid", "profile", "email"}
 	c.Dashboard.OIDC.Session = 8 * time.Hour
 	c.Dashboard.OIDC.AskName = true
+	c.defaultMCPServer()
 	c.Dashboard.DocsURL = "https://github.com/0x3e4/tempeh#readme"
 	c.Share.Enabled = true
 	c.Share.MaxTTL = 7 * 24 * time.Hour
@@ -779,7 +783,7 @@ func Default() *Config {
 	c.Kernel.MaxEntries = 100_000
 	c.Kernel.IncludeBans = true
 	c.Kernel.NeverEscalate = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"}
-	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.Bypass, notify.ReloadError, notify.SigmaSync}
+	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.Bypass, notify.ReloadError, notify.SigmaSync, notify.MCP}
 	c.Notify.Batch = 30 * time.Second
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
@@ -1088,6 +1092,9 @@ func Load(path string) (*Config, error) {
 	if err := c.checkDashboardAuth(); err != nil {
 		return nil, err
 	}
+	if err := c.checkMCPServer(); err != nil {
+		return nil, err
+	}
 	// For compose files that run the image's config unchanged.
 	if v := os.Getenv("TEMPEH_TRUSTED_PROXIES"); v != "" {
 		c.TrustedProxies = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' })
@@ -1157,9 +1164,9 @@ func Load(path string) (*Config, error) {
 	}
 	for _, e := range c.Notify.Events {
 		switch e {
-		case notify.Escalation, notify.AttackStart, notify.Bypass, notify.Ban, notify.ReloadError, notify.SigmaSync:
+		case notify.Escalation, notify.AttackStart, notify.Bypass, notify.Ban, notify.ReloadError, notify.SigmaSync, notify.MCP:
 		default:
-			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, bypass, ban, reload_error, sigma_sync)", e)
+			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, bypass, ban, reload_error, sigma_sync, mcp)", e)
 		}
 	}
 	if _, err := logship.ParseLevel(c.Logging.Level); err != nil {

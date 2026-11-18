@@ -103,6 +103,7 @@ nav:
       - built-in-dashboard.md
       - changing-things-from-the-dashboard.md
       - signing-in-and-roles.md
+      - mcp-access-to-tempeh.md
       - reporting-and-grafana.md
       - alerts-apprise.md
       - log-shipping-syslog-gelf-loki.md

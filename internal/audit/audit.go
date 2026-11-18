@@ -57,6 +57,7 @@ const (
 	ActorToken     = "token"     // the admin API, with a token
 	ActorSystem    = "system"    // tempeh itself
 	ActorAnonymous = "anonymous" // nobody known: no token, a link's reader
+	ActorMCP       = "mcp"       // an MCP client someone allowed, acting as them
 )
 
 // Outcomes.

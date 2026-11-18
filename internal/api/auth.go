@@ -71,8 +71,10 @@ func roleFor(roles config.Roles, auth string, names []string) Role {
 
 // who is the person a dashboard request comes from.
 type who struct {
-	user string
-	role Role
+	user  string
+	role  Role
+	auth  string   // "oidc" or "proxy": how role was read
+	names []string // what roles may name them by: an MCP grant keeps them, to read the role again on every call
 }
 
 type whoKey struct{}
@@ -96,6 +98,7 @@ func (a *API) identify(r *http.Request) (p who, signedIn bool) {
 		if d.GroupsHeader != "" {
 			names = append(names, splitGroups(r.Header.Values(d.GroupsHeader))...)
 		}
+		p.auth, p.names = "proxy", namedOnly(d.Roles, names)
 		p.role = roleFor(d.Roles, "proxy", names)
 		return p, true
 	}
@@ -104,7 +107,7 @@ func (a *API) identify(r *http.Request) (p who, signedIn bool) {
 	if err != nil || !a.Auth.open("session", c.Value, &s) || a.Auth.now().Unix() > s.Exp {
 		return who{}, false
 	}
-	return who{user: s.User, role: roleFor(d.Roles, "oidc", s.Names)}, true
+	return who{user: s.User, role: roleFor(d.Roles, "oidc", s.Names), auth: "oidc", names: s.Names}, true
 }
 
 // splitGroups reads a proxy's groups header: Authentik separates them
@@ -331,6 +334,15 @@ func (a *API) signInDone(w http.ResponseWriter, r *http.Request) {
 	sess := session{User: user, Names: names, Exp: a.Auth.now().Add(a.Auth.session).Unix()}
 	http.SetCookie(w, a.Auth.cookie(sessionCookie, a.Auth.seal("session", sess), a.Auth.base, a.Auth.session))
 	a.logAuth(r, slog.LevelInfo, "dashboard sign-in", "user", user, "role", role.String())
+	// An MCP client's sign-in that waited for this one goes on.
+	if c, err := r.Cookie(mcpNextCookie); err == nil && a.MCP != nil {
+		http.SetCookie(w, a.Auth.cookie(mcpNextCookie, "", a.Auth.base, 0))
+		if q, ok := a.MCP.Request(c.Value); ok {
+			w.Header().Set("Location", "../oauth/authorize?"+q)
+			w.WriteHeader(http.StatusSeeOther)
+			return
+		}
+	}
 	// Back to the dashboard: relative, so a path in front of it stays.
 	w.Header().Set("Location", "../")
 	w.WriteHeader(http.StatusSeeOther)
@@ -456,4 +468,31 @@ func clip(s string, n int) string {
 		s = s[:n]
 	}
 	return s
+}
+
+// namedOnly keeps of names the user's own (the first) and those a role
+// names now, at most maxNames: what an MCP grant keeps of a login proxy's
+// groups header, however long the proxy's list.
+func namedOnly(roles config.Roles, names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	all := config.Roles{Viewer: append(append(append([]string{}, roles.Admin...), roles.Operator...), roles.Viewer...)}
+	out := []string{names[0]}
+	for _, n := range names[1:] {
+		if len(out) < maxNames && !all.Empty() && roleFor(all, "proxy", []string{n}) == RoleViewer {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// owner names the person stably, for whose MCP grants are whose: the
+// provider's subject with OIDC (a user name or email may be edited at the
+// provider; the subject is not), the login proxy's user otherwise.
+func (p who) owner() string {
+	if p.auth == "oidc" && len(p.names) > 1 {
+		return "sub:" + p.names[1]
+	}
+	return "user:" + strings.ToLower(p.user)
 }

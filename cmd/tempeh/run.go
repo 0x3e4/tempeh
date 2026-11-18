@@ -25,6 +25,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/clientmeta"
 	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
@@ -234,6 +235,12 @@ func cmdRun(args []string) error {
 			return err
 		}
 	}
+	var mcpStore *state.MCP // the MCP server's grants (dashboard.mcp)
+	if cfg.Dashboard.MCP.Enabled() {
+		if mcpStore, err = state.NewMCP(func(name string) string { return stateFile(cfg, name) }); err != nil {
+			return err
+		}
+	}
 	shareState := func() error { return nil }
 	stateShared := true
 	var sharedNow atomic.Bool // stateShared, for Settings > Status
@@ -254,6 +261,9 @@ func cmdRun(args []string) error {
 		if shares != nil {
 			shares.Pend()
 		}
+		if mcpStore != nil {
+			mcpStore.Pend()
+		}
 		pending := []func() error{
 			func() error { return modes.Share(cl.Set("rule_modes")) },
 			func() error { return bans.Share(cl.Set("bans")) },
@@ -268,6 +278,16 @@ func cmdRun(args []string) error {
 		}
 		if shares != nil {
 			pending = append(pending, func() error { return shares.Share(cl.Set("shares")) })
+		}
+		if mcpStore != nil {
+			pending = append(pending, func() error { return mcpStore.Share(func(n string) state.Store { return cl.Set(n) }) })
+			// Codes and refresh tokens are claimed before they are used:
+			// changes to Redis are not atomic across hosts.
+			mcpStore.Claim = func(name string, until time.Time) (bool, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				return cl.Claim(ctx, name, until)
+			}
 		}
 		shareState = func() error {
 			for len(pending) > 0 {
@@ -529,6 +549,7 @@ func cmdRun(args []string) error {
 		Started:     time.Now(),
 		Auth:        dashAuth,
 		Tokens:      tokens,
+		MCP:         mcpStore,
 		History:     older,
 		HistoryOff:  historyOff,
 		Audit:       auditReader(cfg, cl),
@@ -747,6 +768,11 @@ func cmdRun(args []string) error {
 					log.Warn("shared links not reloaded", "err", err)
 				}
 			}
+			if mcpStore != nil {
+				if err := mcpStore.Refresh(); err != nil {
+					log.Warn("mcp grants not reloaded", "err", err)
+				}
+			}
 		}
 	}()
 	go evlog.Follow(ctx, cfg.Cluster.Sync, observe)
@@ -761,6 +787,37 @@ func cmdRun(args []string) error {
 		log.Info("cluster worker", "events", cfg.Events.File(), "running", others)
 	}
 
+	if m := cfg.Dashboard.MCP; m.Enabled() {
+		// The consent page's forms are signed with a key all workers share:
+		// the page may come from one and the answer go to another.
+		keyFile := ""
+		if cfg.State.BansFile != "" {
+			keyFile = filepath.Join(filepath.Dir(cfg.State.BansFile), "mcp.key")
+		}
+		key, err := sharedToken(cl, "mcp-key", "", keyFile, 0o600, true, log)
+		if err != nil {
+			return fmt.Errorf("mcp key: %w", err)
+		}
+		if key == "" {
+			key = randomToken()
+			log.Warn("the MCP consent key is this process's own: with several workers, set state.bans_file so they share it")
+		}
+		admin.MCPKey = []byte(key)
+		admin.ClientMeta = clientmeta.New(nil)
+		ln, err := edge.ListenTCP(m.Listen)
+		if err != nil {
+			return err
+		}
+		mcpSrv := &http.Server{Handler: admin.MCPHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+			WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
+		log.Info("mcp server listening", "addr", ln.Addr().String(), "url", m.URL, "write", m.Write, "registration", m.Registration)
+		go func() {
+			if err := mcpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("mcp server", "err", err)
+			}
+		}()
+		defer mcpSrv.Close()
+	}
 	if cfg.Admin.Listen != "" {
 		ln, err := edge.ListenTCP(cfg.Admin.Listen)
 		if err != nil {

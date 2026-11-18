@@ -75,3 +75,51 @@ type RefusedError struct {
 func (e *RefusedError) Error() string {
 	return "refused to connect to " + e.Addr.String() + ": " + e.Why
 }
+
+// Shared and special ranges that are no host on the internet, beyond what
+// netip's own predicates know: carrier-grade NAT, the IETF's protocol
+// assignments, benchmarking, the documentation ranges, NAT64 and 6to4
+// (which embed an address of any kind), Teredo, and ORCHID.
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),           // IPv4-compatible, deprecated: ::127.0.0.1
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated (SIIT)
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("fc00::/7"),
+}
+
+// Public says why ip is not a host on the public internet, or "" if it
+// is: for addresses a stranger names (a client's metadata document), which
+// may reach nothing of the network tempeh runs in.
+func Public(ip netip.Addr) string {
+	ip = ip.Unmap()
+	if why := Refused(ip); why != "" {
+		return why
+	}
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return "a private or non-unicast address"
+	}
+	for _, p := range notPublic {
+		if p.Contains(ip) {
+			return "a shared or special-purpose address (" + p.String() + ")"
+		}
+	}
+	return ""
+}
+
+// PublicControl is Control for Public.
+func PublicControl(network, address string, c syscall.RawConn) error {
+	return control(Public, address)
+}

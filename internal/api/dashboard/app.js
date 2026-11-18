@@ -1877,6 +1877,37 @@
           "Token " + clean(t.name) + " taken back: it no longer works."), "token:" + t.id))))))));
   }
 
+  const urlHost = (u) => { try { return new URL(u).host; } catch { return String(u || ""); } };
+
+  // The MCP clients people allowed (dashboard.mcp): an admin sees all of
+  // them, everyone else their own, and takes them back here.
+  function renderMCP(rep) {
+    $("mcp-block").hidden = !rep.enabled;
+    if (!rep.enabled) return;
+    $("mcp-meta").textContent = "Apps allowed to use tempeh at " + clean(rep.url) + ": they read" +
+      (rep.write ? ", and act where the person ticked it" : "") + ". Taken back, a client stops at once.";
+    const list = (rep.grants || []).filter((g) => !isGone("mcp:" + g.id));
+    if (!list.length) {
+      empty($("mcp-grants"), "No MCP client allowed.", "Add " + clean(rep.url) + " as a connector in Claude or another MCP client; you allow it on a page of this dashboard.");
+      return;
+    }
+    const others = list.some((g) => g.user !== list[0].user);
+    full($("mcp-grants"), el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "client"), others ? el("th", { scope: "col" }, "for") : null,
+        el("th", { scope: "col" }, "may"), el("th", { scope: "col", class: "opt" }, "last renewed"),
+        el("th", { scope: "col", class: "opt--mid" }, "until"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
+      el("tbody", {}, list.map((g) => el("tr", { key: g.id },
+        el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(g.client_id) + (g.redirect_host ? ", back to " + clean(g.redirect_host) : "") },
+          clean(g.client)), el("span", { class: "meta" }, " " + (g.registered ? "registered" : clean(urlHost(g.client_id))))),
+        others ? el("td", { class: "nowrap" }, el("span", { class: "clip clip--short", title: clean(g.user) }, clean(g.user))) : null,
+        el("td", { class: "nowrap" }, g.role === "none" ? "nothing (no role)" : g.role === "operator" ? "read, act" : "read"),
+        el("td", { class: "meta opt nowrap" }, stamp(g.refreshed)),
+        el("td", { class: "meta opt--mid nowrap" }, stamp(g.expires)),
+        el("td", { class: "nowrap" }, sureButton("take back", () => doing(removal("mcp:" + g.id, "api/mcp/grants/" + encodeURIComponent(g.id)),
+          clean(g.client) + " taken back: it can no longer use tempeh."), "mcp:" + g.id))))))));
+  }
+
   // The trace of a decision as text, fetched once it is shown so that a
   // click can copy it at once.
   const traces = new Map();
@@ -4312,7 +4343,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep, mcpRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -4336,6 +4367,7 @@
       state.page === "settings" && state.sec === "integrations" ? api("api/feeds") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/notify") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/greynoise") : null,
+      state.page === "settings" && state.sec === "access" ? api("api/mcp/grants") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -4363,6 +4395,8 @@
     if (feedList.status === "fulfilled" && feedList.value) renderFeeds(feedList.value);
     else if (feedList.status === "rejected") stale($("feeds"), "api/feeds", feedList.reason);
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));
+    if (mcpRep.status === "fulfilled" && mcpRep.value) renderMCP(mcpRep.value);
+    else if (state.page === "settings" && state.sec === "access") $("mcp-block").hidden = true;
     if (apiList.status === "fulfilled" && apiList.value) {
       $("apis-tab").hidden = !apiList.value.length && state.page !== "apis";
       if (state.page === "apis") await renderAPIs(apiList.value, gen);

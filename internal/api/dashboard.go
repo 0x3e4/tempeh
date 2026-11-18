@@ -87,6 +87,10 @@ func (a *API) DashboardHandler() http.Handler {
 			return
 		}
 		p, signedIn := a.identify(r)
+		if r.URL.Path == "/oauth/authorize" { // an MCP client asks: mcpconsent.go
+			a.oauthAuthorize(w, r, p, signedIn)
+			return
+		}
 		page := r.URL.Path == "/" || r.URL.Path == "/index.html"
 		switch {
 		case !signedIn && strings.HasPrefix(r.URL.Path, "/api/"):

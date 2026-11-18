@@ -977,6 +977,8 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/shares", op(a.createShares))
 	mux.HandleFunc("DELETE /api/shares/{id}", op(a.removeShare))
 	mux.HandleFunc("GET /api/tokens", a.adminRead(a.listTokens))
+	mux.HandleFunc("GET /api/mcp/grants", a.listMCPGrants) // enabled: false without dashboard.mcp
+	mux.HandleFunc("DELETE /api/mcp/grants/{id}", a.audited(a.endMCPGrant))
 	mux.HandleFunc("GET /api/audit", a.adminOnly(a.listAudit))
 	mux.HandleFunc("POST /api/pages", adm(a.savePages))
 	mux.HandleFunc("POST /api/tokens", adm(a.createToken))

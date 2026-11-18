@@ -158,6 +158,26 @@ dashboard:
   #   ask_name: true            # ask for an email or user name first, passed on as login_hint; false: straight to the provider
   docs_url: "https://github.com/0x3e4/tempeh#readme"  # the header's docs link: your own docs (TEMPEH_DASHBOARD_DOCS_URL); "" hides it
   hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding); empty: only an address or localhost
+  # tempeh's own MCP server: Claude (web, desktop, phone, Claude Code) and
+  # other MCP clients read tempeh and, for operators who tick it, act in
+  # the safe direction (ban, unban, forgive, challenge everyone, end a
+  # bypass). tempeh is the OAuth 2.1 authorization server for it; people
+  # allow a client on the dashboard, signed in as they are there, so it
+  # needs auth: oidc or user_header. The listener serves only the MCP
+  # endpoint and its OAuth endpoints, and is the only part that must be
+  # reachable from the internet. listen, url and hosts need a restart.
+  # mcp:
+  #   listen: ":9300"                    # empty: off
+  #   url: https://mcp.example.com/mcp   # the MCP endpoint as clients are given it; its origin is the issuer
+  #   dashboard_url: ""                  # where browsers reach the dashboard (the consent page); default from oidc.redirect_url or hosts
+  #   hosts: []                          # more Host headers the listener answers to
+  #   write: false                       # offer the tools that act, to operators who tick them
+  #   clients: []                        # only these clients: client_id URLs, or their hosts (claude.ai)
+  #   registration: false                # dynamic client registration (RFC 7591), for older clients only
+  #   allow_from: []                     # only these addresses: 160.79.104.0/21 for claude.ai (Claude Code calls from your machine)
+  #   access_ttl: 1h                     # an access token's life, 5m to 24h
+  #   grant_ttl: 168h                    # sign in again after this, 1h to 2160h
+  #   idle_ttl: 336h                     # a grant whose client renews nothing for this long ends; 0: never
 
 # Address lists for rules: client.feeds names the ones a client is on. They
 # only mean something once a rule says so: '"tor" in client.feeds'. The last

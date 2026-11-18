@@ -798,6 +798,16 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .auth__go-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* a long provider host ends in an ellipsis; the note and the title have it whole */
 .auth__state { margin: 0; font-size: var(--text-xs); }
 .auth__note { margin: 0; overflow-wrap: anywhere; color: var(--color-muted); font-size: var(--text-xs); }
+/* The consent page (dashboard.mcp): who asks, where it sends you back, what it may do. */
+.consent { width: min(100%, 32rem); }
+.consent__facts { display: grid; grid-template-columns: auto 1fr; gap: var(--space-2xs) var(--space-sm); margin: 0; font-size: var(--text-xs); }
+.consent__facts dt { color: var(--color-muted); }
+.consent__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.consent__warn { margin: 0; padding: var(--space-xs) var(--space-sm); border-inline-start: 2px solid var(--color-error); color: var(--color-ink); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.consent__scopes { display: grid; gap: var(--space-xs); margin: 0; padding: 0; border: 0; min-width: 0; }
+.consent__scope { display: grid; grid-template-columns: auto 1fr; gap: var(--space-xs); align-items: start; font-size: var(--text-sm); }
+.consent__scope input { margin-top: 0.2em; accent-color: var(--color-accent); }
+.consent__buttons { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-sm); }
 .auth__form { display: grid; gap: var(--space-2xs); margin-top: var(--space-xs); }
 .auth__input { height: 44px; }
 .auth__form .auth__go { margin-top: var(--space-sm); }

@@ -37,6 +37,7 @@ const (
 	Ban         = "ban"          // a ban was added through the admin API
 	ReloadError = "reload_error" // rules failed to (re)load
 	SigmaSync   = "sigma_sync"   // sigma.sync brought new rules
+	MCP         = "mcp"          // an MCP client acted, or one of its tokens turned up where it should not
 )
 
 // Severities, as Apprise names them.
@@ -79,6 +80,7 @@ var Kinds = []struct{ Kind, Means string }{
 	{Ban, "a ban was added on the dashboard or through the admin API"},
 	{ReloadError, "rules or tempeh.yaml failed to load"},
 	{SigmaSync, "the Sigma sync brought new or changed rules"},
+	{MCP, "an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"},
 }
 
 // Notifier queues events and delivers them in batches. Its options can be

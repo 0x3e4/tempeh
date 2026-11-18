@@ -15,10 +15,12 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/clientmeta"
 	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/cost"
@@ -127,7 +129,17 @@ type API struct {
 		Synced() time.Time
 	}
 
+	// MCP keeps the grants people gave MCP clients, and ClientMeta fetches
+	// the clients' metadata documents (dashboard.mcp); MCPKey signs the
+	// consent page's form. Nil without dashboard.mcp.
+	MCP        *state.MCP
+	ClientMeta *clientmeta.Fetcher
+	MCPKey     []byte
+
 	live      liveStreams  // the dashboard's live streams (live.go)
+	mcpLimit  mcpLimits    // the MCP server's rate limits (mcpauth.go)
+	mcpOnce   sync.Once
+	mcpReads  *http.ServeMux // what the MCP tools call in process (mcptools.go)
 	testing   atomic.Bool  // a rule test is running
 	searching atomic.Int32 // history searches running
 	auditing  atomic.Int32 // audit reads running
@@ -216,6 +228,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/audit", a.withRole(RoleAdmin, a.listAudit))
 	mux.HandleFunc("POST /v1/tokens", write(a.createToken))
 	mux.HandleFunc("DELETE /v1/tokens/{id}", write(a.removeToken))
+	mux.HandleFunc("GET /v1/mcp/grants", a.withRole(RoleAdmin, a.listMCPGrants))
+	mux.HandleFunc("DELETE /v1/mcp/grants/{id}", write(a.endMCPGrant))
 	return mux
 }
 

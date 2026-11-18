@@ -1,0 +1,346 @@
+package api
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"html"
+	"html/template"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/clientmeta"
+	"github.com/0x3e4/tempeh/internal/logship"
+	"github.com/0x3e4/tempeh/internal/state"
+)
+
+// The authorization endpoint, on the dashboard: people allow an MCP client
+// signed in as they are there, with the role they have there. Nothing goes
+// back to a client before its client_id and redirect_uri checked out; only
+// then do errors go to the client, with state and iss (RFC 9207).
+
+const (
+	maxAuthorizeQuery = 4 << 10
+	consentTTL        = 10 * time.Minute
+	mcpNextCookie     = "tempeh_mcp_next"
+)
+
+// authzRequest is an authorization request that checked out.
+type authzRequest struct {
+	client     clientmeta.Client
+	registered bool // dynamically registered: no URL vouches for it
+	redirect   string
+	state      string
+	challenge  string
+	scopes     []string
+	operate    bool // the scope to act may be offered: asked for, dashboard.mcp.write, an operator
+}
+
+// authzFail is why a request did not check out: shown on a page (before
+// the client and its redirect checked out), or sent back to the client.
+type authzFail struct {
+	page     string // shown; the client is not trusted with the answer
+	code     string // an RFC 6749 error for the client
+	desc     string
+	redirect string
+	state    string
+}
+
+func validChallenge(s string) bool { return len(s) == 43 && validVerifier(s) } // S256: 32 bytes, base64url
+
+// checkAuthz checks an authorization request for the person p.
+func (a *API) checkAuthz(r *http.Request, p who) (authzRequest, *authzFail) {
+	m := a.mcpConf()
+	raw := r.URL.RawQuery
+	q, err := url.ParseQuery(raw)
+	if len(raw) > maxAuthorizeQuery || err != nil {
+		return authzRequest{}, &authzFail{page: "This sign-in request is malformed or longer than 4 KiB."}
+	}
+	for _, v := range q {
+		if len(v) > 1 {
+			return authzRequest{}, &authzFail{page: "This sign-in request names a parameter twice."}
+		}
+	}
+	var req authzRequest
+	id := q.Get("client_id")
+	switch {
+	case id == "":
+		return req, &authzFail{page: "This sign-in request names no client (client_id)."}
+	case clientmeta.IsURL(id):
+		c, err := a.ClientMeta.Get(r.Context(), id, p.user)
+		if err != nil {
+			return req, &authzFail{page: "tempeh could not check the client " + clip(id, 255) + ": " + err.Error() + "."}
+		}
+		req.client = c
+	default:
+		c, ok := a.MCP.Client(id)
+		if !m.Registration || !ok {
+			return req, &authzFail{page: "tempeh does not know the client this sign-in request names. MCP clients name themselves by the address of their metadata document; registration (dashboard.mcp.registration) is off or has forgotten this one."}
+		}
+		req.client, req.registered = clientmeta.Client{ID: c.ID, Name: c.Name, Redirects: c.Redirects}, true
+	}
+	req.redirect = q.Get("redirect_uri")
+	if !clientmeta.RedirectAllowed(req.client.Redirects, req.redirect) {
+		return req, &authzFail{page: "The address this sign-in request would send you back to is not one the client lists (redirect_uri). tempeh sends nothing there."}
+	}
+	if !a.clientAllowed(req.client.ID, req.client.Redirects) {
+		return req, &authzFail{page: "dashboard.mcp.clients does not list this client, so nobody here may allow it."}
+	}
+	req.state = q.Get("state")
+	back := func(code, desc string) (authzRequest, *authzFail) {
+		return req, &authzFail{code: code, desc: desc, redirect: req.redirect, state: req.state}
+	}
+	switch {
+	case len(req.state) > 512:
+		req.state = ""
+		return back("invalid_request", "state is longer than 512 bytes")
+	case q.Has("request") || q.Has("request_uri"):
+		return back("request_not_supported", "request objects are not supported")
+	case q.Get("response_type") != "code":
+		return back("unsupported_response_type", "response_type must be code")
+	case q.Get("code_challenge_method") != "S256" || !validChallenge(q.Get("code_challenge")):
+		return back("invalid_request", "PKCE with code_challenge_method S256 is required")
+	case q.Has("resource") && !sameResource(q.Get("resource"), m.URL):
+		return back("invalid_target", "tempeh issues tokens for its MCP endpoint only")
+	case q.Get("prompt") == "none":
+		return back("consent_required", "tempeh asks before it allows a client")
+	case q.Has("response_mode") && q.Get("response_mode") != "query":
+		return back("invalid_request", "response_mode must be query")
+	}
+	req.challenge = q.Get("code_challenge")
+	req.scopes = scopes(q.Get("scope"))
+	req.operate = hasScope(strings.Join(req.scopes, " "), scopeOperate) && m.Write && p.role >= RoleOperator
+	return req, nil
+}
+
+// sendBack takes the browser to the client: with the code, or with an
+// error. A page that moves on rather than a redirect: the dashboard's CSP
+// has form-action 'self', and browsers hold a form's redirects to it.
+func (a *API) sendBack(w http.ResponseWriter, redirect string, params url.Values, name string) {
+	u, err := url.Parse(redirect)
+	if err != nil {
+		a.authPageAt(w, http.StatusBadRequest, "../", "Sign-in failed", "The client's address does not parse.")
+		return
+	}
+	q := u.Query()
+	for k, v := range params {
+		q[k] = v
+	}
+	q.Set("iss", issuer(a.mcpConf()))
+	u.RawQuery = q.Encode()
+	to := u.String()
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	writeSignIn(w, http.StatusOK, signInView{Prefix: "../", Tab: "Back to " + name, Title: "Back to " + name,
+		Text: "On to " + u.Host + ".", Provider: u.Host, Go: to,
+		Head: template.HTML(`<meta http-equiv="refresh" content="0; url=` + html.EscapeString(to) + `">` + "\n" + iconLinks("../"))}) // #nosec G203 -- the URL escaped, the rest ours
+}
+
+func (a *API) authzError(w http.ResponseWriter, f *authzFail, name string) {
+	if f.page != "" {
+		a.authPageAt(w, http.StatusBadRequest, "../", "Cannot allow this client", f.page)
+		return
+	}
+	v := url.Values{"error": {f.code}, "error_description": {f.desc}}
+	if f.state != "" {
+		v.Set("state", f.state)
+	}
+	a.sendBack(w, f.redirect, v, name)
+}
+
+// consentToken binds the consent form to the person and to this very
+// request, for consentTTL.
+func (a *API) consentToken(user, rawQuery string, exp int64) string {
+	m := hmac.New(sha256.New, a.MCPKey)
+	sum := sha256.Sum256([]byte(rawQuery))
+	m.Write([]byte("mcp consent\x00" + user + "\x00" + base64.RawURLEncoding.EncodeToString(sum[:]) + "\x00" + strconv.FormatInt(exp, 10)))
+	return strconv.FormatInt(exp, 10) + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func (a *API) consentValid(token, user, rawQuery string, now time.Time) bool {
+	e, _, ok := strings.Cut(token, ".")
+	exp, err := strconv.ParseInt(e, 10, 64)
+	if !ok || err != nil || now.Unix() > exp || exp > now.Add(consentTTL).Unix() || len(a.MCPKey) == 0 {
+		return false
+	}
+	return hmac.Equal([]byte(token), []byte(a.consentToken(user, rawQuery, exp)))
+}
+
+// oauthAuthorize serves GET and POST /oauth/authorize on the dashboard.
+func (a *API) oauthAuthorize(w http.ResponseWriter, r *http.Request, p who, signedIn bool) {
+	if a.MCP == nil || !a.mcpConf().Enabled() {
+		http.NotFound(w, r)
+		return
+	}
+	d := &a.Config().Dashboard
+	if !signedIn {
+		// Sign in first, then back here: the request waits on the server,
+		// the cookie carries only its id.
+		if r.Method != http.MethodGet || len(r.URL.RawQuery) > maxAuthorizeQuery {
+			a.authPageAt(w, http.StatusBadRequest, "../", "Sign in first", "Start the sign-in from the app again.")
+			return
+		}
+		if !a.mcpLimit.addrs.allow("wait:"+waitKey(a.mcpAddr(r)), tokenPerMinute, time.Minute, time.Now()) {
+			a.authPageAt(w, http.StatusTooManyRequests, "../", "Try again shortly", "Too many sign-ins from here this minute.")
+			return
+		}
+		id, err := a.MCP.AddRequest(r.URL.RawQuery, waitKey(a.mcpAddr(r)))
+		if err != nil {
+			a.authPageAt(w, http.StatusServiceUnavailable, "../", "Try again shortly", "Too many sign-ins are waiting. Start again in a few minutes.")
+			return
+		}
+		http.SetCookie(w, a.Auth.cookie(mcpNextCookie, id, a.Auth.base, state.MCPRequestTTL))
+		w.Header().Set("Location", "../")
+		w.WriteHeader(http.StatusSeeOther)
+		return
+	}
+	switch {
+	case p.role == RoleNone:
+		a.authPageAt(w, http.StatusForbidden, "../", "No access", "You are signed in as "+p.user+", but no role in dashboard.roles names you or one of your groups.")
+		return
+	case d.Auth != "oidc" && strings.TrimSpace(r.Header.Get(d.UserHeader)) == "":
+		a.authPageAt(w, http.StatusForbidden, "../", "Who are you?", "The login proxy did not say who you are ("+d.UserHeader+"), so nobody can allow a client for you.")
+		return
+	}
+	req, fail := a.checkAuthz(r, p)
+	if fail != nil {
+		a.authzError(w, fail, cmpOr(req.client.Name, "the app"))
+		return
+	}
+	if r.Method == http.MethodGet {
+		a.consentPage(w, r, p, req)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "GET or POST", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if err := r.ParseForm(); err != nil || !(fromThisPage(r) || sameOrigin(r, d.Hosts)) || !a.consentValid(r.PostForm.Get("consent"), p.user, r.URL.RawQuery, time.Now()) {
+		a.authPageAt(w, http.StatusForbidden, "../", "Start again", "This page was open too long, or did not come from this dashboard. Start the sign-in from the app again.")
+		return
+	}
+	if r.PostForm.Get("decision") != "allow" {
+		a.mcpLog(r, slog.LevelInfo, "mcp client refused", logship.StreamKey, logship.StreamAudit, "user", p.user, "client_id", clip(req.client.ID, 255))
+		v := url.Values{"error": {"access_denied"}, "error_description": {"the person did not allow it"}}
+		if req.state != "" {
+			v.Set("state", req.state)
+		}
+		a.sendBack(w, req.redirect, v, req.client.Name)
+		return
+	}
+	scope := scopeRead
+	if req.operate && r.PostForm.Get("operate") == "on" {
+		scope += " " + scopeOperate
+	}
+	m := a.mcpConf()
+	now := time.Now()
+	code := state.MCPSecret("", "")
+	redirectHost := ""
+	if u, err := url.Parse(req.redirect); err == nil {
+		redirectHost = u.Host
+	}
+	err := a.MCP.AddCode(state.TokenHash(code), state.MCPCode{
+		Grant: state.MCPGrant{User: p.user, Owner: p.owner(), ConsentAddr: a.mcpAddr(r).String(), Names: p.names, Auth: p.auth, ClientID: req.client.ID, ClientName: req.client.Name,
+			RedirectHost: redirectHost, Scope: scope, Resource: m.URL, Expires: now.Add(m.GrantTTL), Idle: int64(m.IdleTTL.Seconds())},
+		Redirect: req.redirect, Challenge: req.challenge, Expires: now.Add(mcpCodeTTL),
+	})
+	if err != nil {
+		a.authPageAt(w, http.StatusServiceUnavailable, "../", "Try again shortly", "tempeh could not keep the grant: "+err.Error())
+		return
+	}
+	if req.registered {
+		_ = a.MCP.Allowed(req.client.ID)
+	}
+	a.mcpLog(r, slog.LevelInfo, "mcp client allowed", logship.StreamKey, logship.StreamAudit, "user", p.user,
+		"client", req.client.Name, "client_id", clip(req.client.ID, 255), "redirect_host", redirectHost, "scope", scope)
+	v := url.Values{"code": {code}}
+	if req.state != "" {
+		v.Set("state", req.state)
+	}
+	a.sendBack(w, req.redirect, v, req.client.Name)
+}
+
+type consentView struct {
+	Name, ClientID, ClientHost, RedirectHost, User, Role, Consent string
+	Registered, LoopbackOnly, OtherSite, Operate, OperateAsked    bool
+	Write                                                         bool
+}
+
+var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Allow {{.Name}}? - Tempeh</title>
+{{.Icons}}
+<link rel="stylesheet" href="../app.css">
+</head>
+<body class="auth-body">
+<main class="auth">
+<div class="auth__panel consent">
+<p class="auth__brand"><img src="../logo.svg" width="40" height="40" alt=""><span>Tempeh</span></p>
+<h1 class="auth__title">Allow “{{.Name}}” to use tempeh?</h1>
+<p class="auth__text">An MCP client asks to read tempeh{{if .Operate}}, and to act on it,{{end}} as you, {{.User}} ({{.Role}}).</p>
+<dl class="consent__facts">
+<dt>Client</dt><dd>{{if .Registered}}registered without an address of its own ({{.ClientID}}){{else}}<code>{{.ClientID}}</code>{{end}}</dd>
+<dt>Sends you back to</dt><dd><code>{{.RedirectHost}}</code></dd>
+</dl>
+{{if .OtherSite}}<p class="consent__warn"><strong>The client sends you back to another site than its own.</strong> The name “{{.Name}}” is what it calls itself; only <code>{{.ClientHost}}</code> vouches for it.</p>
+{{end}}{{if .LoopbackOnly}}<p class="consent__warn"><strong>This client runs on a computer, not on a website.</strong> Any program on that computer could claim to be it.</p>
+{{end}}{{if .Registered}}<p class="consent__warn"><strong>This client registered itself.</strong> No address vouches for its name.</p>
+{{end}}<form class="auth__form consent__form" method="post">
+<input type="hidden" name="consent" value="{{.Consent}}">
+<fieldset class="consent__scopes">
+<legend class="field__label">It may</legend>
+<label class="consent__scope"><input type="checkbox" checked disabled> read: traffic, decisions and their traces, bans, rules, status</label>
+{{if .Operate}}<label class="consent__scope"><input type="checkbox" name="operate" value="on"> act: ban and unban addresses, forgive clients, challenge everyone, end a bypass. Text in requests can try to steer the app into these; tick only if you need them.</label>
+{{else if .OperateAsked}}<p class="auth__note">It also asked to act on tempeh. {{if .Write}}That takes the operator role.{{else}}dashboard.mcp.write is off.{{end}}</p>
+{{end}}</fieldset>
+<p class="auth__note">Only allow it if you started this yourself, just now, in that app. You can take it back on the dashboard under configure / access.</p>
+<div class="consent__buttons">
+<button class="btn btn--primary auth__go" type="submit" name="decision" value="allow">Allow</button>
+<button class="btn auth__go" type="submit" name="decision" value="deny">Deny</button>
+</div>
+</form>
+</div>
+</main>
+</body>
+</html>
+`))
+
+func (a *API) consentPage(w http.ResponseWriter, r *http.Request, p who, req authzRequest) {
+	host := req.client.Host()
+	rh := ""
+	if u, err := url.Parse(req.redirect); err == nil {
+		rh = u.Host
+	}
+	v := struct {
+		consentView
+		Icons template.HTML
+	}{consentView{
+		Name: req.client.Name, ClientID: req.client.ID, ClientHost: host, RedirectHost: rh,
+		User: p.user, Role: p.role.String(), Consent: a.consentToken(p.user, r.URL.RawQuery, time.Now().Add(consentTTL).Unix()),
+		Registered: req.registered, LoopbackOnly: req.client.LoopbackOnly(),
+		OtherSite:    !req.registered && !req.client.LoopbackOnly() && !clientmeta.SameSite(host, hostOnly(rh)),
+		Operate:      req.operate,
+		OperateAsked: !req.operate && hasScope(strings.Join(req.scopes, " "), scopeOperate),
+		Write:        a.mcpConf().Write,
+	}, template.HTML(iconLinks("../"))} // #nosec G203 -- made here
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = consentTemplate.Execute(w, v)
+}
+
+func hostOnly(hostport string) string {
+	if u, err := url.Parse("//" + hostport); err == nil {
+		return u.Hostname()
+	}
+	return hostport
+}

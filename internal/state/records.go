@@ -30,6 +30,7 @@ type Records[T any] struct {
 	valid   func(key string, v T) bool  // what a file or the store may hold
 	hook    func(snapshot map[string]T) // after every change, with the lock held
 	perm    os.FileMode                 // of the file; 0 is 0o640, secrets take 0o600
+	fresh   bool                        // with a store, read it before every change, never edit a stale copy (the MCP tables)
 }
 
 func newRecords[T any](file string, max int, valid func(string, T) bool, hook func(map[string]T)) (*Records[T], error) {
@@ -161,7 +162,7 @@ func (r *Records[T]) change(edit func(map[string]T) (put, del []string, err erro
 		if err != nil {
 			return err
 		}
-		if ver == 0 && r.ver != 0 {
+		if ver == 0 && r.ver != 0 || r.fresh {
 			if err := r.reloadShared(true); err != nil {
 				return err
 			}
@@ -343,4 +344,39 @@ func (r *Records[T]) mode() os.FileMode {
 		return r.perm
 	}
 	return 0o640
+}
+
+// Remove deletes key as it is in the file or the store now, not as this
+// worker last read it: a record another worker made a moment ago goes too.
+// It reports whether the record was there.
+func (r *Records[T]) Remove(key string) (bool, error) {
+	found := false
+	err := r.change(func(m map[string]T) ([]string, []string, error) {
+		_, found = m[key]
+		delete(m, key)
+		return nil, []string{key}, nil
+	}, nil)
+	return found, err
+}
+
+// Reload reads the file or the store whatever it looks like: two writes
+// within a moment can leave a file with the same inode number, size and
+// time, which Refresh takes for unchanged. For lookups that missed (an MCP
+// token another worker made a moment ago), which come at most once a second.
+func (r *Records[T]) Reload() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.store != nil {
+		return r.reloadShared(true)
+	}
+	if r.file == "" {
+		return nil
+	}
+	m, info, err := r.read()
+	if err != nil {
+		return err
+	}
+	r.m, r.seen = m, info
+	r.publish()
+	return nil
 }
