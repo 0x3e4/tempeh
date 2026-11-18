@@ -730,10 +730,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   past the screen.
 - quic-go 0.65.0 (from 0.64.1), a week after its release, for HTTP/3 at
   the edge. govulncheck finds nothing tempeh reaches.
-- The documentation image serves the site with nginx 1.31.8 (from
-  1.30.6), released three weeks ago; Trivy finds no critical or high
-  vulnerability in it. The nginx in the compose example and what setup.sh
-  writes stays on the stable 1.30.6.
+- The documentation image and the nginx setup.sh writes run nginx 1.31.9
+  on alpine-slim (from 1.30.6). It fixes nginx's HTTP/2 use-after-free
+  and window underflow (CVE-2026-123633, CVE-2026-123007), out today,
+  taken at once as they are critical. The slim image keeps what the
+  configs use: the HTTP core, HTTP/2, TLS, realip and stream are built in,
+  and both configs pass `nginx -t` in it.
 - Dependencies brought up to date, each released at least a week ago:
   cel-go 0.33.2, maxminddb-golang 2.9.0, and the indirect cel.dev/expr
   0.25.3, go.yaml.in/yaml 3.0.6 and protobuf 1.36.12; in the compose
