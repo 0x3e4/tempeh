@@ -10,8 +10,7 @@
   const PAGES = ["overview", "decisions", "bots", "rules", "bans", "apis", "settings", "audit"];
   const SECTIONS = ["hosts", "upstreams", "access", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
-  const PAGE = 25;
-  const BAN_PAGE = 20;
+  const PAGE = 25; // decisions a page, until one is picked (sizePick)
   const TWEEN_MS = 220; // --dur-short
   const LINES = ["block", "tarpit", "challenge", "shadow_block"]; // can be switched off
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -51,7 +50,6 @@
     cursors: [], // the cursors of the newer pages, to go back
     offset: 0,
     total: 0,
-    banPage: 0,
     bans: [],
     live: true,
     timer: 0,
@@ -343,8 +341,9 @@
     morph(node, content.flat(Infinity).filter(Boolean));
   }
 
-  // A pager: where the page sits and buttons to the newer and older pages.
-  function pager(label, from, to, total, newer, older) {
+  // A pager: where the page sits and buttons to the newer and older pages;
+  // size, the rows-a-page select (sizePick), beside where it sits.
+  function pager(label, from, to, total, newer, older, size) {
     // The next page starts at its top: the list's heading comes back into
     // view if it was above it, and the button pressed keeps the focus.
     const turn = (go, which) => go && (async (ev) => {
@@ -358,10 +357,111 @@
       if (again) again.focus({ preventScroll: true });
     });
     return el("nav", { class: "pager", "aria-label": label },
-      el("p", { class: "meta num" }, total ? fmt(from) + " to " + fmt(to) + " of " + fmt(total) : ""),
+      el("div", { class: "pager__where" },
+        el("p", { class: "meta num" }, total ? fmt(from) + " to " + fmt(to) + " of " + fmt(total) : ""), size || null),
       el("div", { class: "pager__buttons" },
         el("button", { type: "button", class: "btn", disabled: !newer, onclick: turn(newer, "newer") }, "newer"),
         el("button", { type: "button", class: "btn", disabled: !older, onclick: turn(older, "older") }, "older")));
+  }
+
+  // ---- tables ----------------------------------------------------------------
+
+  // How many rows a page shows and what a table is sorted by, picked per
+  // table and kept in this browser; the page each table is on, for this visit.
+  const SIZES = [10, 25, 50, 100];
+  const TABLES_KEY = "tempeh-tables";
+  const tablePrefs = (() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(TABLES_KEY) || "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch { return {}; }
+  })();
+  const tablePages = Object.create(null);
+  function tablePref(name, size) {
+    const p = (Object.hasOwn(tablePrefs, name) && tablePrefs[name]) || {};
+    return { size: SIZES.includes(p.size) ? p.size : size, sort: typeof p.sort === "string" ? p.sort : "", dir: p.dir === -1 ? -1 : 1 };
+  }
+  function setTablePref(name, p) {
+    tablePrefs[name] = p;
+    try { localStorage.setItem(TABLES_KEY, JSON.stringify(tablePrefs)); } catch { /* private window: for this visit */ }
+  }
+  const pageSize = (name, size) => tablePref(name, size).size;
+
+  // The rows-a-page select; change runs once the choice is kept, and the
+  // select keeps the focus through the table drawn again.
+  function sizePick(name, size, change) {
+    const now = pageSize(name, size);
+    return el("label", { class: "pager__size" }, el("span", { class: "visually-hidden" }, "Rows a page"),
+      el("select", { class: "select select--row", "data-size": name, onchange: (ev) => {
+        setTablePref(name, { ...tablePref(name, size), size: +ev.target.value });
+        change();
+        const pick = document.querySelector('[data-size="' + CSS.escape(name) + '"]');
+        if (pick && document.activeElement !== pick) pick.focus({ preventScroll: true });
+      } }, SIZES.map((n) => el("option", { value: String(n), selected: n === now }, n + " a page"))));
+  }
+
+  // Values compare as numbers, or as text the way people read it (2 before
+  // 10, no case); an empty value goes last whichever way.
+  const blank = (v) => v == null || v === "" || Number.isNaN(v);
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const compareValues = (a, b) => typeof a === "number" && typeof b === "number" ? a - b : collator.compare(String(a), String(b));
+  const sortMark = (dir) => svg("svg", { class: "sort-mark", viewBox: "0 0 10 10", width: "10", height: "10", "aria-hidden": "true", focusable: "false" },
+    svg("path", { d: dir > 0 ? "M5 2l3.5 5h-7z" : dir < 0 ? "M5 8 1.5 3h7z" : "M5 1l3 3.5H2zM5 9 2 5.5h6z" }));
+  // The head of a column of actions: no words on the screen, its name to screen readers.
+  const actionsCol = () => ({ key: "", label: el("span", { class: "visually-hidden" }, "Actions") });
+
+  // A table of rows held here. cols (null ones left out): key, label, cls
+  // and title for the head; sort, a row's value to sort by; first, the way a
+  // first click sorts (1 up, -1 the largest first, the default of a num
+  // column). row(r) builds a row. A click on a head sorts by it, a second
+  // the other way, a third back to the order the rows came in; a page is a
+  // slice of that, and from more rows than the smallest page, a pager with
+  // the page size sits under it. o: size (the default rows a page), cls (the
+  // table's), label (the pager's).
+  function grid(name, rows, cols, row, o = {}) {
+    const all = cols.filter(Boolean), size = o.size || 25, pref = tablePref(name, size);
+    const by = all.find((c) => c.sort && c.key === pref.sort);
+    let list = rows;
+    if (by) {
+      const vals = rows.map((r, i) => ({ v: by.sort(r), i, r }));
+      vals.sort((x, y) => (blank(x.v) - blank(y.v)) || (blank(x.v) ? 0 : pref.dir * compareValues(x.v, y.v)) || x.i - y.i);
+      list = vals.map((x) => x.r);
+    }
+    const pages = Math.max(1, Math.ceil(list.length / pref.size));
+    const page = Math.min(tablePages[name] || 0, pages - 1);
+    tablePages[name] = page;
+    const start = page * pref.size, shown = list.slice(start, start + pref.size);
+    // Drawn again in place: the focus stays on the head, button or select that was used.
+    const again = () => {
+      const live = document.querySelector('[data-grid="' + CSS.escape(name) + '"]');
+      if (live) update(live, grid(name, rows, cols, row, o));
+    };
+    const first = (c) => c.first || (/\bnum\b/.test(c.cls || "") ? -1 : 1);
+    const sortBy = (c) => {
+      const p = tablePref(name, size);
+      if (p.sort !== c.key) Object.assign(p, { sort: c.key, dir: first(c) });
+      else if (p.dir === first(c)) p.dir = -p.dir;
+      else Object.assign(p, { sort: "", dir: 1 });
+      setTablePref(name, p);
+      tablePages[name] = 0;
+      again();
+    };
+    // A label that is an element is copied: the table drawn again must not take it from the one on the screen.
+    const copy = (x) => Array.isArray(x) ? x.map(copy) : x instanceof Node ? x.cloneNode(true) : x;
+    const head = (c) => {
+      const on = by === c, label = copy(c.label);
+      const attrs = { scope: "col", class: c.cls || null, title: c.title || null, "aria-sort": on ? (pref.dir > 0 ? "ascending" : "descending") : null };
+      if (!c.sort) return el("th", attrs, label);
+      return el("th", attrs, el("button", { type: "button", class: "th-sort", onclick: () => sortBy(c) }, el("span", {}, label), sortMark(on ? pref.dir : 0)));
+    };
+    const turn = (n) => () => { tablePages[name] = n; again(); };
+    return el("div", { class: "grid", "data-grid": name },
+      el("div", { class: "table-wrap" }, el("table", { class: o.cls || null },
+        el("thead", {}, el("tr", {}, all.map(head))),
+        el("tbody", {}, shown.map(row)))),
+      list.length > SIZES[0] ? pager(o.label || "Pages", start + 1, start + shown.length, list.length,
+        page > 0 ? turn(page - 1) : null, page < pages - 1 ? turn(page + 1) : null,
+        sizePick(name, size, () => { tablePages[name] = 0; again(); })) : null);
   }
 
   // ---- charts ----------------------------------------------------------------
@@ -793,7 +893,7 @@
   const filtered = () => FILTERS.some((k) => state[k]);
 
   function eventsPath() {
-    const p = new URLSearchParams({ limit: String(PAGE) });
+    const p = new URLSearchParams({ limit: String(pageSize("decisions", PAGE)) });
     if (state.action !== "all") p.set("action", state.action);
     filterParams(p);
     if (state.host) p.set("host", state.host);
@@ -811,7 +911,7 @@
   // (events.history): cursor is the page shown ("" the first, right below
   // the ring), stack the ones before it, next the one after it.
   function historyPath() {
-    const p = new URLSearchParams({ limit: String(PAGE) });
+    const p = new URLSearchParams({ limit: String(pageSize("decisions", PAGE)) });
     if (state.action !== "all") p.set("action", state.action);
     filterParams(p);
     if (state.host) p.set("host", state.host);
@@ -1319,6 +1419,8 @@
     });
     const on = ledgerCols;
     const from = state.offset + 1, to = state.offset + list.length;
+    // Another page size starts at the newest again: the cursors are for pages of the old one.
+    const size = () => sizePick("decisions", PAGE, () => { resetPaging(); afterPage(); });
     full($("ledger"),
       el("div", { class: "table-wrap" }, el("table", {},
         el("thead", {}, el("tr", {},
@@ -1339,11 +1441,11 @@
         el("p", { class: "meta" }, "Older than the decisions in memory, read back from " + historyName() + ". ", backToMemory()),
         pager("Decision pages", 0, 0, 0,
           () => { if (state.hist.stack.length) state.hist.cursor = state.hist.stack.pop(); else state.hist = null; afterPage(); },
-          state.hist.next ? () => { state.hist.stack.push(state.hist.cursor); state.hist.cursor = state.hist.next; afterPage(); } : null),
+          state.hist.next ? () => { state.hist.stack.push(state.hist.cursor); state.hist.cursor = state.hist.next; afterPage(); } : null, size()),
       ] : [
         pager("Decision pages", from, to, state.total,
           state.before ? () => { state.before = state.cursors.pop() || ""; afterPage(); } : null,
-          to < state.total ? () => { state.cursors.push(state.before); state.before = list[list.length - 1].request.id; afterPage(); } : null),
+          to < state.total ? () => { state.cursors.push(state.before); state.before = list[list.length - 1].request.id; afterPage(); } : null, size()),
         to >= state.total && state.history ? el("p", { class: "meta" }, "That is the oldest in memory. ",
           el("button", { type: "button", class: "btn", onclick: () => { state.hist = { cursor: "", stack: [], next: "" }; afterPage(); } },
             "older, from " + historyName())) : null,
@@ -1846,12 +1948,15 @@
       return;
     }
     const opened = (s) => s.views ? s.viewed + " of " + s.views : String(s.viewed);
-    full($("shares"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "request"), el("th", { scope: "col", class: "opt--narrow" }, "site"), el("th", { scope: "col", class: "opt--mid" }, "detail"),
-        el("th", { scope: "col", class: "num" }, "opened"), el("th", { scope: "col", class: "opt" }, "until"), el("th", { scope: "col", class: "opt--mid" }, "by"),
-        el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
-      el("tbody", {}, list.map((s) => el("tr", { key: s.id },
+    full($("shares"), grid("shares", list, [
+      { key: "request", label: "request", sort: (s) => s.event || s.scope || "" },
+      { key: "site", label: "site", cls: "opt--narrow", sort: (s) => s.host },
+      { key: "detail", label: "detail", cls: "opt--mid", sort: (s) => s.detail },
+      { key: "opened", label: "opened", cls: "num", sort: (s) => s.viewed },
+      { key: "until", label: "until", cls: "opt", sort: (s) => Date.parse(s.expires) },
+      { key: "by", label: "by", cls: "opt--mid", sort: (s) => s.by },
+      actionsCol(),
+    ], (s) => el("tr", { key: s.id },
         el("td", { class: "fill-wide" }, s.event
           ? el("button", { type: "button", class: "link mono clip", title: "Show the decision", onclick: () => filterBy("q", s.event) }, clean(s.event))
           : el("span", { class: "clip", title: clean(s.scope || "") }, s.count + (s.count === 1 ? " decision" : " decisions") + (s.scope ? ", " + clean(s.scope) : ""))),
@@ -1861,7 +1966,7 @@
         el("td", { class: "meta opt nowrap" }, stamp(s.expires)),
         el("td", { class: "meta opt--mid nowrap" }, el("span", { class: "clip clip--short", title: clean(s.by || "") }, clean(s.by || ""))),
         el("td", { class: "nowrap" }, sureButton("withdraw", () => doing(removal("share:" + s.id, "api/shares/" + encodeURIComponent(s.id)),
-          "Link to " + clean(s.event) + " withdrawn: it no longer opens."), "share:" + s.id))))))));
+          "Link to " + clean(s.event) + " withdrawn: it no longer opens."), "share:" + s.id))), { label: "Shared link pages" }));
   }
 
   // The API tokens made with a role (admins only). A token is shown once,
@@ -1871,17 +1976,19 @@
       empty($("tokens"), "No tokens made with a role.", "The admin and read tokens in the data directory work as before; make one here for each script, with the role it needs.");
       return;
     }
-    full($("tokens"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "role"), el("th", { scope: "col", class: "opt" }, "until"),
-        el("th", { scope: "col", class: "opt--mid" }, "by"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
-      el("tbody", {}, list.map((t) => el("tr", { key: t.id },
+    full($("tokens"), grid("tokens", list, [
+      { key: "name", label: "name", sort: (t) => t.name },
+      { key: "role", label: "role", sort: (t) => t.role },
+      { key: "until", label: "until", cls: "opt", sort: (t) => t.expires ? Date.parse(t.expires) : Infinity },
+      { key: "by", label: "by", cls: "opt--mid", sort: (t) => t.by },
+      actionsCol(),
+    ], (t) => el("tr", { key: t.id },
         el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(t.id) }, clean(t.name))),
         el("td", { class: "nowrap" }, clean(t.role)),
         el("td", { class: "meta opt nowrap" }, t.expires ? stamp(t.expires) + (t.expired ? " (expired)" : "") : "until taken back"),
         el("td", { class: "meta opt--mid nowrap" }, el("span", { class: "clip clip--short", title: clean(t.by || "") }, clean(t.by || ""))),
         el("td", { class: "nowrap" }, sureButton("take back", () => doing(removal("token:" + t.id, "api/tokens/" + encodeURIComponent(t.id)),
-          "Token " + clean(t.name) + " taken back: it no longer works."), "token:" + t.id))))))));
+          "Token " + clean(t.name) + " taken back: it no longer works."), "token:" + t.id))), { label: "Token pages" }));
   }
 
   const urlHost = (u) => { try { return new URL(u).host; } catch { return String(u || ""); } };
@@ -1899,12 +2006,14 @@
       return;
     }
     const others = list.some((g) => g.user !== list[0].user);
-    full($("mcp-grants"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "client"), others ? el("th", { scope: "col" }, "for") : null,
-        el("th", { scope: "col" }, "may"), el("th", { scope: "col", class: "opt" }, "last renewed"),
-        el("th", { scope: "col", class: "opt--mid" }, "until"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
-      el("tbody", {}, list.map((g) => el("tr", { key: g.id },
+    full($("mcp-grants"), grid("mcp-grants", list, [
+      { key: "client", label: "client", sort: (g) => g.client },
+      others ? { key: "for", label: "for", sort: (g) => g.user } : null,
+      { key: "may", label: "may", sort: (g) => g.role },
+      { key: "renewed", label: "last renewed", cls: "opt", sort: (g) => Date.parse(g.refreshed) },
+      { key: "until", label: "until", cls: "opt--mid", sort: (g) => Date.parse(g.expires) },
+      actionsCol(),
+    ], (g) => el("tr", { key: g.id },
         el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(g.client_id) + (g.redirect_host ? ", back to " + clean(g.redirect_host) : "") },
           clean(g.client)), el("span", { class: "meta" }, " " + (g.registered ? "registered" : clean(urlHost(g.client_id))))),
         others ? el("td", { class: "nowrap" }, el("span", { class: "clip clip--short", title: clean(g.user) }, clean(g.user))) : null,
@@ -1912,7 +2021,7 @@
         el("td", { class: "meta opt nowrap" }, stamp(g.refreshed)),
         el("td", { class: "meta opt--mid nowrap" }, stamp(g.expires)),
         el("td", { class: "nowrap" }, sureButton("take back", () => doing(removal("mcp:" + g.id, "api/mcp/grants/" + encodeURIComponent(g.id)),
-          clean(g.client) + " taken back: it can no longer use tempeh."), "mcp:" + g.id))))))));
+          clean(g.client) + " taken back: it can no longer use tempeh."), "mcp:" + g.id))), { label: "MCP client pages" }));
   }
 
   // The trace of a decision as text, fetched once it is shown so that a
@@ -2081,15 +2190,6 @@
   const chevron = (open) => svg("svg", { class: "icon chevron" + (open ? " chevron--open" : ""), viewBox: "0 0 16 16", width: "12", height: "12", "aria-hidden": "true", focusable: "false" },
     svg("path", { d: "M5 3l6 5-6 5z" }));
 
-  // "show all 42" / "show fewer" under a list cut to few rows.
-  function moreButton(name, total, few, rerender) {
-    if (total <= few) return null;
-    return el("button", { type: "button", class: "link more", "aria-expanded": String(!!folds[name]), onclick: () => toggleFold(name, rerender) },
-      folds[name] ? "show fewer" : "show all " + fmt(total));
-  }
-
-  const FEW_REFUSED = 5, FEW_SERVED = 8;
-
   // Names tempeh refused (421) in the last day, on the settings page next
   // to the hosts served. A name served since drops out at once; names that
   // are only guesses can be hidden, in this browser.
@@ -2127,22 +2227,20 @@
     }
     const names = rows.filter((r) => !hiddenHosts.has(r.key)).map((r) => r.key);
     const line = "hosts: [" + [...servedList(), ...names].map((h) => /^[a-z0-9.-]+$/.test(h) ? h : JSON.stringify(h)).join(", ") + "]";
-    const shown = folds.refused ? rows : rows.slice(0, FEW_REFUSED);
     full($("refused"),
-      el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-        el("thead", {}, el("tr", {},
-          el("th", { scope: "col" }, "name"), el("th", { scope: "col", class: "num" }, "requests"),
-          el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
-        el("tbody", {}, shown.map((r) => {
-          const off = hiddenHosts.has(r.key);
-          return el("tr", { key: "m:" + r.key, class: off ? "is-hidden" : null },
-            el("td", {}, hostCell(r.key)),
-            el("td", { class: "num" }, fmt(r.count)),
-            el("td", { class: "nowrap wrap-narrow" }, el("span", { class: "acts" },
-              allowed.admin && !off ? el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, "serve") : null,
-              el("button", { type: "button", class: "link", onclick: () => setHidden(r.key, !off) }, off ? "show" : "hide"))));
-        })))),
-      moreButton("refused", rows.length, FEW_REFUSED, again),
+      grid("refused", rows, [
+        { key: "name", label: "name", sort: (r) => r.key },
+        { key: "requests", label: "requests", cls: "num", sort: (r) => r.count },
+        actionsCol(),
+      ], (r) => {
+        const off = hiddenHosts.has(r.key);
+        return el("tr", { key: "m:" + r.key, class: off ? "is-hidden" : null },
+          el("td", {}, hostCell(r.key)),
+          el("td", { class: "num" }, fmt(r.count)),
+          el("td", { class: "nowrap wrap-narrow" }, el("span", { class: "acts" },
+            allowed.admin && !off ? el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, "serve") : null,
+            el("button", { type: "button", class: "link", onclick: () => setHidden(r.key, !off) }, off ? "show" : "hide"))));
+      }, { cls: "compact", size: 10, label: "Refused name pages" }),
       el("p", { class: "meta refused-help" }, "If one is yours, serve it", allowed.admin ? " here or add it to " : " by adding it to ", el("code", {}, "hosts"),
         " in tempeh.yaml; the rest are guesses, which you can hide."),
       toggleHidden,
@@ -2189,12 +2287,12 @@
       empty($("hosts-list"), "No name served matches “" + clean(q) + "”.", allowed.admin ? "serve adds it, if it is yours." : "");
       return;
     }
-    const shown = q || folds.served ? found : found.slice(0, FEW_SERVED);
-    full($("hosts-list"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "goes to"), el("th", { scope: "col", class: "opt" }, "from"),
-        allowed.admin ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
-      el("tbody", {}, shown.map((r) => el("tr", { key: r.name },
+    full($("hosts-list"), grid("hosts", found, [
+      { key: "name", label: "name", sort: (r) => r.name },
+      { key: "goes", label: "goes to", sort: (r) => via[r.name] || "" },
+      { key: "from", label: "from", cls: "opt", sort: (r) => r.from },
+      allowed.admin ? actionsCol() : null,
+    ], (r) => el("tr", { key: r.name },
         el("td", {}, hostCell(r.name)),
         el("td", {}, via[r.name]
           ? el("span", { class: "clip wrap-url goes goes--ext", title: "A route of its own: " + clean(via[r.name]) }, "→ " + clean(via[r.name]))
@@ -2202,8 +2300,7 @@
         el("td", { class: "meta opt" }, clean(r.from)),
         allowed.admin ? el("td", { class: "nowrap" }, r.added || writesConfig()
           ? sureButton("stop serving", () => doing(removal("host:" + r.name, "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."), "host:" + r.name)
-          : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))),
-      q ? null : moreButton("served", rows.length, FEW_SERVED, () => serving.rep && renderHostList(serving.rep)));
+          : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null), { size: 10, label: "Host pages" }));
   }
 
   // Where hosts go: routes of their own, from tempeh.yaml (fixed) or added
@@ -2297,12 +2394,14 @@
         ? "" : "Add routes in tempeh.yaml, or turn on dashboard.actions to add them here.");
       return;
     }
-    full($("upstreams"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "site"), el("th", { scope: "col" }, "server"), el("th", { scope: "col", class: "opt" }, "asked for"),
-        el("th", { scope: "col", class: "opt" }, "certificate"), el("th", { scope: "col", class: "opt" }, "from"),
-        allowed.admin ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
-      el("tbody", {}, rows.map((r) => el("tr", { key: r.host + " " + (r.order || 0) },
+    full($("upstreams"), grid("upstreams", rows, [
+      { key: "site", label: "site", sort: (r) => r.host },
+      { key: "server", label: "server", sort: (r) => (r.backend ? r.backend + " " : "") + r.upstream },
+      { key: "asked", label: "asked for", cls: "opt", sort: (r) => r.send_host || "" },
+      { key: "certificate", label: "certificate", cls: "opt" },
+      { key: "from", label: "from", cls: "opt", sort: (r) => r.from },
+      allowed.admin ? actionsCol() : null,
+    ], (r) => el("tr", { key: r.host + " " + (r.order || 0) },
         el("td", {}, hostCell(r.host), routePicks(r)),
         el("td", {}, r.backend ? el("span", { class: "meta" }, "backend " + clean(r.backend) + ": ") : null,
           el("span", { class: "clip wrap-url", title: clean(r.upstream) }, clean(r.upstream))),
@@ -2314,7 +2413,7 @@
         allowed.admin ? el("td", { class: "nowrap" }, r.added || writesConfig() && (r.order || 1) === 1
           ? sureButton(r.added || !several(rep.config, r.host) ? "remove" : "remove all " + several(rep.config, r.host),
             () => doing(removal("route:" + r.host, "api/routes/" + encodeURIComponent(r.host)), "Routes for " + clean(r.host) + " removed."), "route:" + r.host)
-          : writesConfig() ? null : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))));
+          : writesConfig() ? null : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null), { label: "Route pages" }));
   }
 
   // Adds names. From an empty list, the first press only says what will
@@ -2402,13 +2501,14 @@
   // the countries too small to point at: every country, a click its decisions.
   function renderMapTable() {
     const all = mapList.reduce((a, c) => a + c.count, 0);
-    full($("map-table"), el("div", { class: "table-wrap" }, el("table", { class: "worldmap__table" },
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "country"), el("th", { scope: "col", class: "num" }, "requests"), el("th", { scope: "col", class: "num" }, "share"))),
-      el("tbody", {}, mapList.map((c) => el("tr", { key: c.key },
-        el("td", {}, el("button", { type: "button", class: "link", title: "Show its decisions", onclick: () => filterBy("country", c.key) }, country(c.key, true))),
-        el("td", { class: "num" }, fmt(c.count)),
-        el("td", { class: "num meta" }, all ? (Math.round((100 * c.count) / all) || "<1") + "%" : "")))))));
+    full($("map-table"), grid("countries", mapList, [
+      { key: "country", label: "country", sort: (c) => countryName(c.key) },
+      { key: "requests", label: "requests", cls: "num", sort: (c) => c.count },
+      { key: "share", label: "share", cls: "num", sort: (c) => c.count },
+    ], (c) => el("tr", { key: c.key },
+      el("td", {}, el("button", { type: "button", class: "link", title: "Show its decisions", onclick: () => filterBy("country", c.key) }, country(c.key, true))),
+      el("td", { class: "num" }, fmt(c.count)),
+      el("td", { class: "num meta" }, all ? (Math.round((100 * c.count) / all) || "<1") + "%" : "")), { cls: "worldmap__table", label: "Country pages" }));
   }
   $("map-all").addEventListener("toggle", () => { if ($("map-all").open) renderMapTable(); });
 
@@ -2476,18 +2576,20 @@
         } },
       BOT_ACTIONS.map(([v, label]) => el("option", { value: v, selected: v === now }, label)));
     };
-    full($("bot-rules"), el("div", { class: "table-wrap" }, el("table", { class: "compact bots-table" },
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "category"), el("th", { scope: "col", class: "num opt--tiny" }, "requests"),
-        el("th", { scope: "col" }, "what happens"), el("th", { scope: "col", class: "opt" }, "set"))),
-      el("tbody", {}, rep.categories.map((cat) => {
-        const r = rules.get(cat), desc = (BOT_CATEGORIES[cat] || [])[1] || "";
-        return el("tr", { key: cat },
-          el("td", { class: "bot-cat" }, el("span", {}, catName(cat)), el("span", { class: "meta" }, desc)),
-          el("td", { class: "num opt--tiny" }, bots.stats ? fmt(counts.get(cat) || 0) : ""),
-          el("td", {}, pick(cat)),
-          el("td", { class: "meta opt nowrap" }, r ? clean((r.by ? r.by + ", " : "") + since(r.added)) : ""));
-      })))));
+    const actionLabel = (cat) => BOT_ACTIONS.find(([v]) => v === ((rules.get(cat) || {}).action || ""))[1];
+    full($("bot-rules"), grid("bot-rules", rep.categories, [
+      { key: "category", label: "category", sort: catName },
+      { key: "requests", label: "requests", cls: "num opt--tiny", sort: (cat) => bots.stats ? counts.get(cat) || 0 : null },
+      { key: "happens", label: "what happens", sort: actionLabel },
+      { key: "set", label: "set", cls: "opt", sort: (cat) => (rules.get(cat) || {}).added ? Date.parse(rules.get(cat).added) : null },
+    ], (cat) => {
+      const r = rules.get(cat), desc = (BOT_CATEGORIES[cat] || [])[1] || "";
+      return el("tr", { key: cat },
+        el("td", { class: "bot-cat" }, el("span", {}, catName(cat)), el("span", { class: "meta" }, desc)),
+        el("td", { class: "num opt--tiny" }, bots.stats ? fmt(counts.get(cat) || 0) : ""),
+        el("td", {}, pick(cat)),
+        el("td", { class: "meta opt nowrap" }, r ? clean((r.by ? r.by + ", " : "") + since(r.added)) : ""));
+    }, { cls: "compact bots-table", label: "Category pages" }));
     renderBotDirectory();
     renderBotScore();
   }
@@ -2517,22 +2619,25 @@
       empty($("bot-dir"), "No bot " + inWindow() + ".", "Bots that name themselves in the user-agent show here, with whether the claim was confirmed.");
       return;
     }
-    full($("bot-dir"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "bot"), el("th", { scope: "col", class: "opt" }, "operator"), el("th", { scope: "col", class: "opt" }, "category"),
-        el("th", { scope: "col", class: "num", title: "Requests whose claim was confirmed" }, "verified"),
-        el("th", { scope: "col", class: "num", title: "Requests whose claim was not confirmed: an impostor where the operator documents a check; where it documents none, tempeh cannot tell" }, "not verified"))),
-      el("tbody", {}, rows.map((r) => {
-        const b = known.get(r.name) || {};
-        return el("tr", { key: r.name },
-          el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip", title: "Show this bot’s decisions", onclick: () => filterBy("bot", r.name) }, clean(r.name))),
-          el("td", { class: "meta opt" }, clean(b.operator || "–")),
-          el("td", { class: "meta opt nowrap" }, b.category ? catName(b.category) : "–"),
-          r.checkable
-            ? el("td", { class: "num" }, fmt(r.verified))
-            : el("td", { class: "num meta", title: "The operator documents no way to check this bot" }, "no check"),
-          el("td", { class: "num" }, fmt(r.unverified)));
-      })))));
+    const op = (r) => (known.get(r.name) || {}).operator || "", cat = (r) => (known.get(r.name) || {}).category;
+    full($("bot-dir"), grid("bots", rows, [
+      { key: "bot", label: "bot", sort: (r) => r.name },
+      { key: "operator", label: "operator", cls: "opt", sort: op },
+      { key: "category", label: "category", cls: "opt", sort: (r) => cat(r) ? catName(cat(r)) : "" },
+      { key: "verified", label: "verified", cls: "num", title: "Requests whose claim was confirmed", sort: (r) => r.checkable ? r.verified : null },
+      { key: "unverified", label: "not verified", cls: "num", sort: (r) => r.unverified,
+        title: "Requests whose claim was not confirmed: an impostor where the operator documents a check; where it documents none, tempeh cannot tell" },
+    ], (r) => {
+      const b = known.get(r.name) || {};
+      return el("tr", { key: r.name },
+        el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip", title: "Show this bot’s decisions", onclick: () => filterBy("bot", r.name) }, clean(r.name))),
+        el("td", { class: "meta opt" }, clean(b.operator || "–")),
+        el("td", { class: "meta opt nowrap" }, b.category ? catName(b.category) : "–"),
+        r.checkable
+          ? el("td", { class: "num" }, fmt(r.verified))
+          : el("td", { class: "num meta", title: "The operator documents no way to check this bot" }, "no check"),
+        el("td", { class: "num" }, fmt(r.unverified)));
+    }, { cls: "compact", label: "Bot pages" }));
   }
 
   function renderBotScore() {
@@ -2669,28 +2774,27 @@
   function renderSwarms(rep) {
     $("swarms-meta").textContent = "last minute on " + (rep.node ? "worker " + clean(rep.node) : "this worker") +
       ", " + fmt(rep.tracked) + " tracked";
-    const rows = (rep.swarms || []).filter((s) => s.ips_1m > 1).slice(0, 15);
+    const rows = (rep.swarms || []).filter((s) => s.ips_1m > 1);
     if (!rows.length) {
       empty($("swarms"), "No swarm with more than one client in the last minute.",
         "Requests whose clients look alike (same handshake, headers and browser) are grouped per host. Rules see swarm.ips_1m, swarm.spread, swarm.cookieless, swarm.returning and swarm.refererless.");
       return;
     }
-    full($("swarms"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "swarm"),
-        state.host ? null : el("th", { scope: "col", class: "opt" }, "host"),
-        el("th", { scope: "col", class: "num" }, "clients"),
-        el("th", { scope: "col", class: "num opt opt--narrow" }, "requests"),
-        el("th", { scope: "col", class: "num opt opt--mid" }, "per client"),
-        el("th", { scope: "col", class: "num opt", title: "Distinct paths per request: near 100% for a crawl" }, "spread"),
-        el("th", { scope: "col", class: "num opt" }, "no cookie"),
-        el("th", { scope: "col", class: "num opt opt--mid", title: "Requests with the visitor cookie tempeh gave that client" }, "returning"),
-        el("th", { scope: "col", class: "num opt opt--mid" }, "no referer"),
-        el("th", { scope: "col", class: "num opt opt--mid" }, "cleared"),
-        el("th", { scope: "col", class: "num opt", title: "Requests tempeh blocked or challenged in the last minute" }, "refused"),
-        el("th", { scope: "col", class: "num opt opt--narrow", title: "What its clients earned, decaying like a client's penalty" }, "penalty"),
-        allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
-      el("tbody", {}, rows.map((s) => el("tr", { key: s.id + "@" + s.host },
+    full($("swarms"), grid("swarms", rows, [
+      { key: "swarm", label: "swarm", sort: (s) => s.family || "" },
+      state.host ? null : { key: "host", label: "host", cls: "opt", sort: (s) => s.host },
+      { key: "clients", label: "clients", cls: "num", sort: (s) => s.ips_1m },
+      { key: "requests", label: "requests", cls: "num opt opt--narrow", sort: (s) => s.rate_1m },
+      { key: "per", label: "per client", cls: "num opt opt--mid", sort: (s) => s.per_ip || 0 },
+      { key: "spread", label: "spread", cls: "num opt", title: "Distinct paths per request: near 100% for a crawl", sort: (s) => s.spread || 0 },
+      { key: "cookieless", label: "no cookie", cls: "num opt", sort: (s) => s.cookieless || 0 },
+      { key: "returning", label: "returning", cls: "num opt opt--mid", title: "Requests with the visitor cookie tempeh gave that client", sort: (s) => s.returning || 0 },
+      { key: "refererless", label: "no referer", cls: "num opt opt--mid", sort: (s) => s.refererless || 0 },
+      { key: "cleared", label: "cleared", cls: "num opt opt--mid", sort: (s) => s.cleared || 0 },
+      { key: "refused", label: "refused", cls: "num opt", title: "Requests tempeh blocked or challenged in the last minute", sort: (s) => s.blocked || 0 },
+      { key: "penalty", label: "penalty", cls: "num opt opt--narrow", title: "What its clients earned, decaying like a client's penalty", sort: (s) => s.penalty || 0 },
+      allowed.enabled ? actionsCol() : null,
+    ], (s) => el("tr", { key: s.id + "@" + s.host },
         el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: clean(s.ua || ""), onclick: () => filterBy("q", s.id) }, s.id),
           el("span", { class: "meta clip" }, clean(s.family || "unknown")),
           s.ban ? el("span", { class: "meta act-block", title: "ban " + s.ban }, "banned") : null),
@@ -2705,7 +2809,7 @@
         el("td", { class: "num opt opt--mid" }, share(s.cleared)),
         el("td", { class: "num opt" }, share(s.blocked)),
         el("td", { class: "num opt opt--narrow" }, fmt(Math.round(s.penalty || 0))),
-        allowed.enabled ? el("td", { class: "nowrap" }, s.ban ? null : sureButton("ban 1h", () => banValue("swarm", s.id + "@" + s.host, "1h", "from the swarms table"), "swarm:" + s.id + "@" + s.host)) : null))))),
+        allowed.enabled ? el("td", { class: "nowrap" }, s.ban ? null : sureButton("ban 1h", () => banValue("swarm", s.id + "@" + s.host, "1h", "from the swarms table"), "swarm:" + s.id + "@" + s.host)) : null), { size: 10, label: "Swarm pages" }),
       el("p", { class: "meta" }, el("code", {}, "tempeh ctl ban <swarm>@<host> -ttl 1h"), " blocks a swarm on its host, without ", el("code", {}, "@<host>"), " on every host. People who share its fingerprint are blocked too."));
   }
 
@@ -2721,21 +2825,20 @@
         "A host needs 50 answers and a route 20 before tempeh says what they cost. costs.routes in tempeh.yaml sets fixed costs.");
       return;
     }
-    full($("routes"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "route"),
-        state.host ? null : el("th", { scope: "col", class: "opt" }, "host"),
-        el("th", { scope: "col", class: "num" }, "cost"),
-        el("th", { scope: "col", class: "num" }, "typical"),
-        el("th", { scope: "col", class: "num opt" }, "host typical"),
-        el("th", { scope: "col", class: "num opt" }, "answers"))),
-      el("tbody", {}, rows.map((r) => el("tr", { key: r.host + r.route },
+    full($("routes"), grid("costs", rows, [
+      { key: "route", label: "route", sort: (r) => r.route },
+      state.host ? null : { key: "host", label: "host", cls: "opt", sort: (r) => r.host },
+      { key: "cost", label: "cost", cls: "num", sort: (r) => r.cost },
+      { key: "typical", label: "typical", cls: "num", sort: (r) => r.ms },
+      { key: "host-typical", label: "host typical", cls: "num opt", sort: (r) => r.host_ms },
+      { key: "answers", label: "answers", cls: "num opt", sort: (r) => r.requests },
+    ], (r) => el("tr", { key: r.host + r.route },
         el("td", {}, el("button", { type: "button", class: "link clip", title: "Show this route's decisions", onclick: () => filterBy("q", r.route) }, clean(r.route))),
         state.host ? null : el("td", { class: "opt" }, el("span", { class: "clip" }, clean(r.host))),
         el("td", { class: "num" }, fmt(r.cost)),
         el("td", { class: "num nowrap" }, ms(r.ms)),
         el("td", { class: "num nowrap opt" }, ms(r.host_ms)),
-        el("td", { class: "num opt" }, fmt(r.requests))))))));
+        el("td", { class: "num opt" }, fmt(r.requests))), { size: 10, label: "Route cost pages" }));
   }
 
   // ---- APIs ------------------------------------------------------------------
@@ -2768,15 +2871,14 @@
         body = el("p", { class: "meta" }, "Nothing learned yet: only requests the upstream answered with 2xx or 3xx count.");
       } else {
         const rows = eps.slice().sort((x, y) => Number(x.in_document) - Number(y.in_document));
-        body = el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-          el("thead", {}, el("tr", {},
-            el("th", { scope: "col" }, "endpoint"),
-            a.source === "none" ? null : el("th", { scope: "col" }, "document"),
-            el("th", { scope: "col", class: "num" }, "calls"),
-            el("th", { scope: "col", class: "opt" }, "answers"),
-            el("th", { scope: "col", class: "opt" }, "sends"),
-            el("th", { scope: "col", class: "opt nowrap" }, "last"))),
-          el("tbody", {}, rows.map((e) => el("tr", { key: e.method + " " + e.path },
+        body = grid("api:" + a.name, rows, [
+          { key: "endpoint", label: "endpoint", sort: (e) => e.path + " " + e.method },
+          a.source === "none" ? null : { key: "document", label: "document", sort: (e) => Number(e.in_document) },
+          { key: "calls", label: "calls", cls: "num", sort: (e) => e.calls },
+          { key: "answers", label: "answers", cls: "opt" },
+          { key: "sends", label: "sends", cls: "opt" },
+          { key: "last", label: "last", cls: "opt nowrap", first: -1, sort: (e) => Date.parse(e.last) },
+        ], (e) => el("tr", { key: e.method + " " + e.path },
             el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip",
               title: clean(e.method + " " + e.path) + (e.operation ? " (" + clean(e.operation) + ")" : "") + ": " + (e.in_document ? "show its decisions" : "show the decisions its document lacks"),
               onclick: () => filterByAPI(a.name, a.source === "none" ? "" : e.in_document && e.operation ? e.operation : "unknown") }, clean(e.method + " " + e.path))),
@@ -2787,7 +2889,7 @@
               e.query && e.query.length ? "?" + e.query.join(", ") : "",
               e.fields && e.fields.length ? "{" + e.fields.join(", ") + "}" : e.types && e.types.length ? e.types.join(", ") : "",
             ].filter(Boolean).join(" ")))),
-            el("td", { class: "opt meta nowrap" }, since(e.last)))))));
+            el("td", { class: "opt meta nowrap" }, since(e.last))), { cls: "compact", label: "Endpoint pages" });
       }
       return el("div", { class: "api", key: a.name },
         el("h3", {}, clean(a.name)),
@@ -2994,17 +3096,18 @@
     const live = list[0].window.replace("m0s", "m").replace("h0m", "h");
     $("logins-meta").textContent = rep ? (state.window === "all" ? "all days" : "last " + state.window) : "last " + live;
     const accounts = (top.login_accounts || []).slice(0, 3);
-    full($("logins"), el("div", { class: "table-wrap" }, el("table", {},
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "endpoint"), el("th", { scope: "col", class: "num" }, "tries"), el("th", { scope: "col", class: "num" }, "failed"),
-        el("th", { scope: "col", class: "num" }, "share"),
-        el("th", { scope: "col", class: "num opt", title: "Different accounts in the last " + live + " (login.window, what the rules judge by), counted up to 256" }, "accounts " + live))),
-      el("tbody", {}, list.map((l) => {
-        const n = rep ? tries.get(l.endpoint) || 0 : l.attempts, f = rep ? failed.get(l.endpoint) || 0 : l.failures;
-        return el("tr", { key: l.endpoint },
-          el("td", {}, el("span", { class: "clip" }, clean(l.endpoint))),
-          el("td", { class: "num" }, fmt(n)), el("td", { class: "num" }, fmt(f)),
-          el("td", { class: "num" }, pct(f, n)), el("td", { class: "num opt" }, fmt(l.accounts)));
-      })))),
+    const n = (l) => rep ? tries.get(l.endpoint) || 0 : l.attempts, f = (l) => rep ? failed.get(l.endpoint) || 0 : l.failures;
+    full($("logins"), grid("logins", list, [
+      { key: "endpoint", label: "endpoint", sort: (l) => l.endpoint },
+      { key: "tries", label: "tries", cls: "num", sort: n },
+      { key: "failed", label: "failed", cls: "num", sort: f },
+      { key: "share", label: "share", cls: "num", sort: (l) => n(l) ? f(l) / n(l) : 0 },
+      { key: "accounts", label: "accounts " + live, cls: "num opt", sort: (l) => l.accounts,
+        title: "Different accounts in the last " + live + " (login.window, what the rules judge by), counted up to 256" },
+    ], (l) => el("tr", { key: l.endpoint },
+      el("td", {}, el("span", { class: "clip" }, clean(l.endpoint))),
+      el("td", { class: "num" }, fmt(n(l))), el("td", { class: "num" }, fmt(f(l))),
+      el("td", { class: "num" }, pct(f(l), n(l))), el("td", { class: "num opt" }, fmt(l.accounts))), { size: 10, label: "Login pages" }),
       accounts.length ? el("p", { class: "meta" }, "Most failed accounts: " +
         accounts.map((kv) => clean(kv.key) + " (" + fmt(kv.count) + ")").join(", ") + ".") : null);
   }
@@ -3028,20 +3131,22 @@
     }
     full($("blocklist"),
       el("h3", { class: "trace-head" }, "Dropped in the kernel, for their reputation"),
-      el("div", { class: "table-wrap" }, el("table", {},
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "prefix"), el("th", { scope: "col", class: "opt" }, "reason"), el("th", { scope: "col" }, "expires"),
-          el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
-        el("tbody", {}, rows.map((e) => el("tr", { key: e.prefix },
-          el("td", {}, clean(e.prefix)),
-          el("td", { class: "opt" }, clean(e.reason || "")),
-          el("td", { class: "nowrap" }, e.expires ? relative(e.expires) : "never"),
-          el("td", {}, sureButton("unblock", () => doing(removal("block:" + e.prefix, "api/blocklist?prefix=" + encodeURIComponent(e.prefix)), "Unblocked " + clean(e.prefix) + "."), "block:" + e.prefix))))))));
+      grid("blocklist", rows, [
+        { key: "prefix", label: "prefix", sort: (e) => e.prefix },
+        { key: "reason", label: "reason", cls: "opt", sort: (e) => e.reason || "" },
+        { key: "expires", label: "expires", sort: (e) => e.expires ? Date.parse(e.expires) : Infinity },
+        actionsCol(),
+      ], (e) => el("tr", { key: e.prefix },
+        el("td", {}, clean(e.prefix)),
+        el("td", { class: "opt" }, clean(e.reason || "")),
+        el("td", { class: "nowrap" }, e.expires ? relative(e.expires) : "never"),
+        el("td", {}, sureButton("unblock", () => doing(removal("block:" + e.prefix, "api/blocklist?prefix=" + encodeURIComponent(e.prefix)), "Unblocked " + clean(e.prefix) + "."), "block:" + e.prefix))),
+      { label: "Kernel block pages" }));
   }
 
   // ---- rules -----------------------------------------------------------------
 
-  const RULE_PAGE = 15;
-  const ruling = { all: [], added: new Map(), uploaded: new Set(), page: 0, q: "" };
+  const ruling = { all: [], added: new Map(), uploaded: new Set(), q: "" };
   const MODES = ["enforce", "shadow", "off"];
 
   function renderRules() {
@@ -3059,10 +3164,6 @@
       empty($("rules"), "No rule matches.", "Rules come from the policy files, the Sigma sources and what was added below.");
       return;
     }
-    const pages = Math.ceil(list.length / RULE_PAGE);
-    ruling.page = Math.min(ruling.page, pages - 1);
-    const start = ruling.page * RULE_PAGE, shown = list.slice(start, start + RULE_PAGE);
-    const go = (n) => () => { ruling.page = n; renderRules(); };
     const mode = (r) => r.failed ? el("span", { class: "rule-failed" }, "not loaded")
       : allowed.enabled
       ? el("select", { class: "select select--row", "aria-label": "Mode of " + clean(r.id),
@@ -3078,11 +3179,14 @@
         kind === "policies" ? el("button", { type: "button", class: "link", onclick: () => editRule(r.id) }, "edit") : null,
         sureButton("delete", () => doing(removal("rule:" + r.id, path), "Deleted " + clean(r.id) + "."), "rule:" + r.id));
     };
-    full($("rules"),
-      el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "rule"), el("th", { scope: "col", class: "opt" }, "source"), el("th", { scope: "col", class: "opt" }, "does"),
-          el("th", { scope: "col" }, "mode"), el("th", { scope: "col", class: "num opt", title: "On this worker since it started; a reload keeps them" }, "hits"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
-        el("tbody", {}, shown.map((r) => el("tr", { key: r.id },
+    full($("rules"), grid("rules", list, [
+      { key: "rule", label: "rule", sort: (r) => r.title || r.id },
+      { key: "source", label: "source", cls: "opt", sort: (r) => r.source },
+      { key: "does", label: "does", cls: "opt", sort: (r) => r.failed ? "" : effect(r) },
+      { key: "mode", label: "mode", sort: (r) => r.mode },
+      { key: "hits", label: "hits", cls: "num opt", title: "On this worker since it started; a reload keeps them", sort: (r) => r.hits },
+      actionsCol(),
+    ], (r) => el("tr", { key: r.id },
           el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: "Load into Test a rule: " + clean(r.title || r.id), onclick: () => loadRule(r) }, clean(r.title || r.id)),
             r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
             r.failed ? el("span", { class: "meta rule-failed" }, clean(r.failed))
@@ -3091,9 +3195,7 @@
           el("td", { class: "opt nowrap" }, r.failed ? "" : effect(r)),
           el("td", {}, mode(r)),
           el("td", { class: "num opt" }, fmt(r.hits)),
-          el("td", { class: "nowrap wrap-narrow" }, remove(r))))))),
-      pages > 1 ? pager("Rule pages", start + 1, start + shown.length, list.length,
-        ruling.page > 0 ? go(ruling.page - 1) : null, ruling.page < pages - 1 ? go(ruling.page + 1) : null) : null);
+          el("td", { class: "nowrap wrap-narrow" }, remove(r))), { cls: "compact", label: "Rule pages" }));
   }
 
   // A rule as written, into the tester: change it there and see what it
@@ -3162,18 +3264,15 @@
       empty($("bans"), "No active bans.", "tempeh ctl ban <ip|cidr|ja4|swarm> -ttl 1h -reason \"...\" adds one.");
       return;
     }
-    const pages = Math.ceil(bans.length / BAN_PAGE);
-    state.banPage = Math.min(state.banPage, pages - 1);
-    const start = state.banPage * BAN_PAGE;
-    const shown = bans.slice(start, start + BAN_PAGE);
-    const go = (n) => () => { state.banPage = n; renderBans(); };
-    full($("bans"),
-      el("div", { class: "table-wrap" }, el("table", {},
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "kind"), el("th", { scope: "col" }, "value"),
-          el("th", { scope: "col", class: "opt" }, "reason"), el("th", { scope: "col", class: "num" }, "hits"),
-          el("th", { scope: "col", class: "opt" }, "created"), el("th", { scope: "col" }, "expires"),
-          allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
-        el("tbody", {}, shown.map((b) => el("tr", { key: b.kind + ":" + b.value },
+    full($("bans"), grid("bans", bans, [
+      { key: "kind", label: "kind", sort: (b) => b.kind },
+      { key: "value", label: "value", sort: (b) => b.value },
+      { key: "reason", label: "reason", cls: "opt", sort: (b) => b.reason || "" },
+      { key: "hits", label: "hits", cls: "num", sort: (b) => b.hits },
+      { key: "created", label: "created", cls: "opt", first: -1, sort: (b) => Date.parse(b.created) },
+      { key: "expires", label: "expires", sort: (b) => b.expires ? Date.parse(b.expires) : Infinity },
+      allowed.enabled ? actionsCol() : null,
+    ], (b) => el("tr", { key: b.kind + ":" + b.value },
           el("td", { class: "nowrap" }, b.kind),
           el("td", { class: "fill" }, b.kind === "ip" ? el("button", { type: "button", class: "link clip", title: clean(b.value), onclick: () => filterBy("ip", b.value) }, clean(b.value))
             : b.kind === "swarm" ? el("button", { type: "button", class: "link clip", title: "Show the decisions of " + clean(b.value), onclick: () => filterBy("q", b.value.split("@")[0]) }, clean(b.value))
@@ -3182,10 +3281,7 @@
           el("td", { class: "num" }, fmt(b.hits)),
           el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
           el("td", { class: "nowrap" }, b.expires ? el("time", { datetime: b.expires, title: stamp(b.expires) }, relative(b.expires)) : "never"),
-          allowed.enabled ? el("td", {}, sureButton("unban", () => doing(removal("ban:" + b.id, "api/bans/" + encodeURIComponent(b.id)), "Unbanned " + clean(b.value) + "."), "ban:" + b.id)) : null))))),
-      pages > 1 ? pager("Ban pages", start + 1, start + shown.length, bans.length,
-        state.banPage > 0 ? go(state.banPage - 1) : null,
-        state.banPage < pages - 1 ? go(state.banPage + 1) : null) : null);
+          allowed.enabled ? el("td", {}, sureButton("unban", () => doing(removal("ban:" + b.id, "api/bans/" + encodeURIComponent(b.id)), "Unbanned " + clean(b.value) + "."), "ban:" + b.id)) : null), { label: "Ban pages" }));
   }
 
   // A state as a dot and its word: ok, warn, bad or off. The dot repeats
@@ -3250,11 +3346,14 @@
         el("span", { class: "meta" }, [cl.every ? "sync every " + cl.every : "", cl.synced ? "synced " + relative(cl.synced) : "not synced yet"].filter(Boolean).join(", ") +
           (cl.up ? "" : "; this worker goes on with its own state"))]
       : [mark("ok", "shared through the data directory"), cl.every ? el("span", { class: "meta" }, "sync every " + cl.every) : null]).filter(Boolean));
-    full($("workers"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "worker"), el("th", { scope: "col" }, "state"), el("th", { scope: "col" }, "version"),
-        el("th", { scope: "col", class: "opt" }, "started"), el("th", { scope: "col" }, el("span", { class: "wide-only" }, "last "), redis ? "heartbeat" : "decision"))),
-      el("tbody", {}, nodes.map((n) => {
+    full($("workers"), grid("workers", nodes, [
+      { key: "worker", label: "worker", sort: (n) => n.name || "" },
+      { key: "state", label: "state", sort: (n) => n.up === true ? 0 : n.up === false ? 2 : 1 },
+      { key: "version", label: "version", sort: (n) => n.version || "" },
+      { key: "started", label: "started", cls: "opt", first: -1, sort: (n) => n.started ? Date.parse(n.started) : null },
+      { key: "last", label: [el("span", { class: "wide-only" }, "last "), redis ? "heartbeat" : "decision"], first: -1,
+        sort: (n) => n.self ? Infinity : n.last_event ? Date.parse(n.last_event) : null },
+    ], (n) => {
         const differs = n.version && mine && n.version !== mine;
         return el("tr", { key: n.name || "-" },
           el("td", { class: "nowrap" }, n.self ? el("strong", {}, clean(n.name || "unnamed")) : clean(n.name || "unnamed"),
@@ -3266,7 +3365,7 @@
           // A clock a little ahead of this one's would say "in 0s".
           el("td", { class: "nowrap meta" }, n.self ? "now" : n.last_event ? el("time", { datetime: n.last_event, title: stamp(n.last_event) },
             Date.parse(n.last_event) > Date.now() ? "now" : relative(n.last_event)) : "never"));
-      })))));
+    }, { cls: "compact", label: "Worker pages" }));
   }
 
   // Rules and lists tempeh fetches or ships to: whether each is fine, what
@@ -3316,12 +3415,19 @@
       $("checks").replaceChildren();
       return;
     }
-    full($("checks"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "what"), el("th", { scope: "col" }, "state"),
-        el("th", { scope: "col", class: "opt" }, "holds"), el("th", { scope: "col" }, "when"))),
-      el("tbody", {}, rows.map((r) => el("tr", { key: r.what },
-        el("td", { class: "nowrap wrap-narrow" }, r.what), el("td", { class: "nowrap" }, r.state),
-        el("td", { class: "opt meta checks__detail" }, r.detail), el("td", { class: "nowrap meta" }, r.when)))))));
+    // The state and the age are elements: they sort by their words and their time.
+    const words = (n) => n && n.textContent ? n.textContent : String(n || "");
+    full($("checks"), grid("checks", rows, [
+      { key: "what", label: "what", sort: (r) => r.what },
+      { key: "state", label: "state", sort: (r) => words(r.state) },
+      { key: "holds", label: "holds", cls: "opt", sort: (r) => r.detail },
+      { key: "when", label: "when", first: -1, sort: (r) => r.when && r.when.getAttribute ? Date.parse(r.when.getAttribute("datetime")) : null },
+    ], (r) => {
+      const copy = (n) => n instanceof Node ? n.cloneNode(true) : n; // a row drawn again (a sort, a page) takes its own copy
+      return el("tr", { key: r.what },
+        el("td", { class: "nowrap wrap-narrow" }, r.what), el("td", { class: "nowrap" }, copy(r.state)),
+        el("td", { class: "opt meta checks__detail" }, r.detail), el("td", { class: "nowrap meta" }, copy(r.when)));
+    }, { cls: "compact", label: "Check pages" }));
   }
 
   // Where requests go: each address of the main upstream and of the routes,
@@ -3337,12 +3443,14 @@
     const pool = (u) => list.filter((x) => group(x) === group(u)).length > 1;
     const forCell = (u) => u.backend ? "backend " + clean(u.backend)
       : u.host ? [hostCell(u.host), u.route ? " (" + clean(u.route) + ")" : ""] : el("span", { class: "meta" }, "every other host");
-    full($("addresses"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col", class: "opt" }, "for"), el("th", { scope: "col" }, "address"), el("th", { scope: "col", class: "opt" }, "weight"),
-        el("th", { scope: "col", class: "opt" }, "health check"), el("th", { scope: "col" }, "state"),
-        allowed.enabled ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
-      el("tbody", {}, list.map((u) => el("tr", { key: group(u) + " " + u.url },
+    full($("addresses"), grid("addresses", list, [
+      { key: "for", label: "for", cls: "opt", sort: (u) => u.backend ? "backend " + u.backend : u.host ? u.host + " " + (u.route || "") : "" },
+      { key: "address", label: "address", sort: (u) => u.url },
+      { key: "weight", label: "weight", cls: "opt", sort: (u) => u.backup ? -1 : u.weight },
+      { key: "health", label: "health check", cls: "opt", sort: (u) => !u.checked ? null : u.healthy ? 0 : 1 },
+      { key: "state", label: "state", sort: (u) => u.held ? 1 : u.up ? 0 : 2 },
+      allowed.enabled ? actionsCol() : null,
+    ], (u) => el("tr", { key: group(u) + " " + u.url },
         el("td", { class: "opt nowrap" }, forCell(u)),
         // On a phone the "for" column goes, and says itself under the address.
         el("td", { class: "fill-wide" }, el("span", { class: "clip mono url-breaks", title: clean(u.url) }, urlParts(u.url)),
@@ -3350,7 +3458,7 @@
         el("td", { class: "opt meta nowrap" }, u.backup ? "backup" : pool(u) ? String(u.weight) : ""),
         el("td", { class: "opt nowrap" }, !u.checked ? el("span", { class: "meta" }, "none") : u.healthy ? mark("ok", "passes") : mark("bad", "fails")),
         el("td", { class: "addr-state" }, mark(u.held ? "warn" : u.up ? "ok" : "bad", addressState(u))),
-        allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, addressActions(u)) : null))))));
+        allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, addressActions(u)) : null), { cls: "compact", label: "Address pages" }));
   }
 
   // An address that may break after its / . and :, never inside a name.
@@ -3640,12 +3748,14 @@
       return;
     }
     const listState = (f) => f.error ? mark(f.entries ? "warn" : "bad", f.entries ? "stale" : "failed") : f.entries ? mark("ok", "loaded") : mark("off", "not fetched yet");
-    full($("feeds"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "state"), el("th", { scope: "col", class: "num opt" }, "entries"),
-        el("th", { scope: "col", class: "opt" }, "updated"), el("th", { scope: "col", class: "opt" }, "from"),
-        may ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")) : null)),
-      el("tbody", {}, lists.flatMap((f) => [el("tr", { key: f.name, class: f.error ? "has-sub" : null },
+    full($("feeds"), grid("feeds", lists, [
+      { key: "name", label: "name", sort: (f) => f.name },
+      { key: "state", label: "state", sort: (f) => f.error ? (f.entries ? 1 : 2) : f.entries ? 0 : 3 },
+      { key: "entries", label: "entries", cls: "num opt", sort: (f) => f.entries || 0 },
+      { key: "updated", label: "updated", cls: "opt", first: -1, sort: (f) => f.updated ? Date.parse(f.updated) : null },
+      { key: "from", label: "from", cls: "opt", sort: (f) => f.url || f.file || "" },
+      may ? actionsCol() : null,
+    ], (f) => [el("tr", { key: f.name, class: f.error ? "has-sub" : null },
         el("td", { class: "nowrap" }, el("code", {}, clean(f.name))),
         el("td", { class: "nowrap" }, listState(f)),
         el("td", { class: "num opt" }, f.entries ? fmt(f.entries) : ""),
@@ -3656,7 +3766,7 @@
         may ? el("td", { class: "nowrap" }, sureButton("remove", () => doing(removal("feed:" + f.name, "api/feeds/" + encodeURIComponent(f.name)),
           "Removed the list " + clean(f.name) + "."), "feed:" + f.name)) : null),
       // Why it failed, across the row: an error is longer than any column.
-      f.error ? el("tr", { key: f.name + ":why", class: "sub-row" }, el("td", { colspan: may ? 6 : 5, class: "meta" }, clean(f.error))) : null])))));
+      f.error ? el("tr", { key: f.name + ":why", class: "sub-row" }, el("td", { colspan: may ? 6 : 5, class: "meta" }, clean(f.error))) : null], { cls: "compact", label: "List pages" }));
   }
 
   // A Go duration as people write it: 6h, 90m, 30s.
@@ -3707,15 +3817,16 @@
       $("storage").replaceChildren();
       return;
     }
-    full($("storage"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-      el("thead", {}, el("tr", {},
-        el("th", { scope: "col" }, "what"), el("th", { scope: "col" }, "where"), el("th", { scope: "col", class: "opt" }, "path or key"))),
-      el("tbody", {}, list.map((x) => el("tr", { key: x.what },
+    full($("storage"), grid("storage", list, [
+      { key: "what", label: "what", sort: (x) => x.what },
+      { key: "where", label: "where", sort: (x) => WHERE[x.where] || x.where },
+      { key: "path", label: "path or key", cls: "opt", sort: (x) => x.detail || "" },
+    ], (x) => el("tr", { key: x.what },
         el("td", {}, clean(x.what)),
         el("td", { class: "nowrap wrap-narrow" + (x.where === "memory" ? " flag-note" : "") }, WHERE[x.where] || clean(x.where),
           x.note ? el("span", { class: "meta" }, " (" + clean(x.note) + ")") : null),
         // whole, wrapping between the paths: they are what an admin looks for here
-        el("td", { class: "opt meta paths" }, clean(x.detail || ""))))))));
+        el("td", { class: "opt meta paths" }, clean(x.detail || ""))), { cls: "compact", label: "Storage pages" }));
   }
 
   const plural = (n, one, many) => fmt(n) + " " + (n === 1 ? one : many);
@@ -3813,6 +3924,7 @@
       let body = null;
       try { body = await r.json(); } catch { /* not JSON */ }
       if (!r.ok) throw new Error((body && body.error) || r.status + " " + r.statusText);
+      tablePages.matches = 0; // a new test starts at its first matches
       full($("test-result"), body.probe ? probeResult(body.probe, !!payload.rule.trim()) : trafficResult(body));
     } catch (err) {
       $("test-result").removeAttribute("aria-busy");
@@ -3833,26 +3945,30 @@
     const inMemory = res.source === "memory";
     const workers = (res.samples || []).some((m) => m.node);
     const when = (t) => inMemory ? clock(t) : new Date(t).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
-    const rows = (res.samples || []).map((m) => el("tr", inMemory ? { class: "pick", onclick: () => { setPage("decisions", false); selectEvent(m.id); $("h-decisions").scrollIntoView({ block: "start" }); } } : {},
+    const samples = res.samples || [];
+    const row = (m) => el("tr", inMemory ? { key: m.id, class: "pick", onclick: () => { setPage("decisions", false); selectEvent(m.id); $("h-decisions").scrollIntoView({ block: "start" }); } } : { key: m.id },
       el("td", { class: "nowrap num", title: stamp(m.time) }, when(m.time)),
       workers ? el("td", { class: "opt" }, clean(m.node || "")) : null,
       el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
       el("td", { class: "req" }, el("span", { class: "clip", title: clean(m.method + " " + m.host + m.uri) }, clean(m.method + " " + m.uri))),
       el("td", { class: "opt nowrap" }, m.status ? statusName(m.status) : ""),
-      el("td", { class: "nowrap act-" + m.recorded_action }, m.recorded_action)));
+      el("td", { class: "nowrap act-" + m.recorded_action }, m.recorded_action));
     return el("div", { class: "well" },
       el("p", { class: "verdict" }, fmt(res.matched) + " of " + fmt(res.checked) + " requests match"),
       ruleLine(res.rule),
       el("p", { class: "meta" }, inMemory ? "From the requests in memory."
         : "From the event logs of every worker, " + $("test-since").selectedOptions[0].textContent.replace("logs: ", "") + "."),
       res.partial ? el("p", { class: "flag-note" }, "Only part of the logs could be read; the counts are a lower bound.") : null,
-      rows.length ? [
-        el("h3", { class: "trace-head" }, rows.length < res.matched ? "The newest " + rows.length : "Matching requests"),
-        el("div", { class: "table-wrap tester__matches" }, el("table", {},
-          el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "time"), workers ? el("th", { scope: "col", class: "opt" }, "worker") : null,
-            el("th", { scope: "col", class: "opt" }, "client"), el("th", { scope: "col" }, "request"), el("th", { scope: "col", class: "opt" }, "status"),
-            el("th", { scope: "col" }, "was"))),
-          el("tbody", {}, rows))),
+      samples.length ? [
+        el("h3", { class: "trace-head" }, samples.length < res.matched ? "The newest " + samples.length : "Matching requests"),
+        el("div", { class: "tester__matches" }, grid("matches", samples, [
+          { key: "time", label: "time", first: -1, sort: (m) => Date.parse(m.time) },
+          workers ? { key: "worker", label: "worker", cls: "opt", sort: (m) => m.node || "" } : null,
+          { key: "client", label: "client", cls: "opt", sort: (m) => m.client_ip },
+          { key: "request", label: "request", sort: (m) => m.method + " " + m.uri },
+          { key: "status", label: "status", cls: "opt", sort: (m) => m.status || null },
+          { key: "was", label: "was", sort: (m) => m.recorded_action },
+        ], row, { label: "Match pages" })),
         inMemory ? el("p", { class: "meta" }, "Pick one to see its trace beside the decisions.") : null,
       ] : null,
       el("p", { class: "meta tester__note" }, clean(res.note)));
@@ -4192,7 +4308,8 @@
   // the decisions' filters do; it is read for admins only.
   const AUDIT_WINDOWS = ["1h", "24h", "7d", "30d", "90d"];
   const AUDIT_KINDS = ["", "change", "sign-in", "refused", "automatic", "view"];
-  const AUDIT_PAGE = 50;
+  const AUDIT_PAGE = 50; // records a page, until one is picked (sizePick)
+  const auditSize = () => pageSize("audit", AUDIT_PAGE);
   const auditing = (() => {
     const p = new URLSearchParams(location.search);
     return {
@@ -4219,7 +4336,7 @@
   }
 
   function auditPath() {
-    const a = auditing, p = new URLSearchParams({ since: a.window, limit: String(AUDIT_PAGE) });
+    const a = auditing, p = new URLSearchParams({ since: a.window, limit: String(auditSize()) });
     if (a.kind) p.set("kind", a.kind);
     if (a.actor) p.set("actor", a.actor);
     if (a.action) p.set("action", a.action);
@@ -4347,8 +4464,8 @@
       return [row, extra];
     });
     const from = a.offset + 1, to = a.offset + entries.length;
-    const newer = a.offset ? () => { a.offset = Math.max(0, a.offset - AUDIT_PAGE); if (!a.offset) a.until = ""; return loadAudit(); } : null;
-    const older = to < page.total && to < 10000 ? () => { if (!a.offset) a.until = new Date().toISOString().replace(/\.\d+Z$/, "Z"); a.offset += AUDIT_PAGE; return loadAudit(); } : null;
+    const newer = a.offset ? () => { a.offset = Math.max(0, a.offset - auditSize()); if (!a.offset) a.until = ""; return loadAudit(); } : null;
+    const older = to < page.total && to < 10000 ? () => { if (!a.offset) a.until = new Date().toISOString().replace(/\.\d+Z$/, "Z"); a.offset += auditSize(); return loadAudit(); } : null;
     full($("audit"),
       el("div", { class: "table-wrap" }, el("table", { class: "audit__table" },
         el("caption", { class: "visually-hidden" }, "Audit records, newest first"),
@@ -4357,8 +4474,9 @@
           el("th", { scope: "col" }, "what"), workers ? el("th", { scope: "col", class: "opt" }, "worker") : null,
           el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "details")))),
         el("tbody", {}, rows))),
-      // One page needs no pager.
-      newer || older ? pager("Audit pages", from, to, page.total, newer, older) : null);
+      // Fewer than the smallest page needs no pager; another page size starts at the newest again.
+      newer || older || page.total > SIZES[0] ? pager("Audit pages", from, to, page.total, newer, older,
+        sizePick("audit", AUDIT_PAGE, () => { a.offset = 0; a.until = ""; loadAudit(); })) : null);
   }
 
   async function refresh() {
@@ -4788,7 +4906,7 @@
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("guard").open = false; });
   $("do-reload").addEventListener("click", reloadRules);
   $("do-sync").addEventListener("click", syncSigma);
-  $("rules-q").addEventListener("input", (ev) => { ruling.q = ev.target.value.trim(); ruling.page = 0; renderRules(); });
+  $("rules-q").addEventListener("input", (ev) => { ruling.q = ev.target.value.trim(); tablePages.rules = 0; renderRules(); });
   for (const id of ["route-host", "route-upstream", "route-send", "route-verify"]) $(id).addEventListener("input", sayRoute);
   $("route-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -4820,7 +4938,7 @@
     });
   });
   // What is typed finds the names served as it is typed.
-  $("hosts-name").addEventListener("input", () => { if (serving.rep) renderHostList(serving.rep); });
+  $("hosts-name").addEventListener("input", () => { tablePages.hosts = 0; if (serving.rep) renderHostList(serving.rep); });
 
   $("token-form").addEventListener("submit", (ev) => {
     ev.preventDefault();

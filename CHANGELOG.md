@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The dashboard's tables sort by a click on a column's head (up, down, and
+  back to their own order), and every one of them pages the same way: where
+  the page stands, *newer* and *older*, and 10, 25, 50 or 100 rows a page,
+  kept per table in the browser. The decisions and the audit log, paged by
+  the server newest first, get the page size. *Hosts* pages like the rest
+  instead of *show all*.
 - `req.bad_base64` names where a request carries Base64 with padding no
   encoder writes (more than two `=`, or a length short of a multiple of
   four, from 16 characters): a path segment, query value, cookie or

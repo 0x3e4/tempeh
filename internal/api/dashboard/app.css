@@ -2,6 +2,7 @@
  * paper: oklch(15% 0.006 80) · accent: oklch(71.7% 0.098 73), the logo's tan, with one cool hue for tarpit · display: Martian Mono · body: Martian Mono
  * nav (redesign: full, 2026-11-17): a sidebar on paper-2 with the wordmark and the pages in four groups (monitor: overview, decisions, bots, bans; protect: rules, apis; configure: hosts, upstreams, access, integrations, pages; system: status, audit), docs at its foot; a top bar over the page says where it is (group / page) beside the live status; on a phone the sidebar is a bar whose pages open as a sheet under it · signature: kept, the figures as the chart's legend and readout; the decision ledger beside its why trace, now a page of its own · states: loading, empty, error, full, stale
  * nav (2026-11-18): the name alone beside the logo, the line under both; each page an icon in 1.5px lines before its name; « folds the sidebar to a 60px rail of the logo, », the icons and a short rule for each group's name, the names in tooltips, kept per browser (side.js, before the first paint); on a phone the menu button at the bar's right end, ✕ while open, after the brand to the keyboard · tables: words whole (break-word, not anywhere), 16px a side between columns on a desktop, row actions flush right · hosts: the serve field finds as it is typed · the config note once, at status's foot
+ * tables (2026-11-18): grid() in app.js; a head is a button that sorts (up, down, the table's own order), aria-sort on the head, a faint mark that turns tan; under more than 10 rows the pager with its page size (10, 25, 50, 100), both kept per table in the browser; decisions and audit get the size only, the server pages them by time
  * overview panels (new, 2026-11-17): each panel a grip before its heading; a drag lifts it in the tan outline with a tan line where it will go, the page scrolling at the window's edge; space lifts it from the keyboard, the arrows move it, space puts it down, escape puts it back, each step said; the order kept in the browser, a button under them for the first order · states: first order, own order (the button shows), lifted, no storage (the first order)
  * live (2026-11-18): the bar says live, updated hh:mm:ss while the change stream is open; a change made anywhere fetches what it touched at once, the figures every 15 s as before
  * overview map (2026-11-18): on half the width, its busiest eight countries beside it as a top list (flag, count, share; a click their decisions, pointing inks the country on the map); the countries left the top lists
@@ -588,6 +589,22 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 /* pagers */
 .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-md); padding-top: var(--space-sm); }
 .pager__buttons { display: flex; gap: var(--space-xs); }
+/* where the page stands, and how many rows a page shows beside it */
+.pager__where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); }
+.pager__size .select { height: 30px; padding-inline: var(--space-xs); }
+
+/* a column's head sorts its table: the words, and a mark that says which way (faint while it does not) */
+.th-sort {
+  position: relative; display: inline-flex; align-items: center; gap: var(--space-2xs); padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; letter-spacing: inherit; white-space: nowrap; cursor: pointer;
+}
+.th-sort::before { content: ""; position: absolute; inset: -10px 0; } /* the head's height to hit; no wider, or the last one makes its table scroll */
+th.num .th-sort { flex-direction: row-reverse; } /* the words stay flush with the numbers under them */
+.sort-mark { flex: none; fill: currentColor; opacity: 0.4; }
+th[aria-sort] { color: var(--color-ink); }
+th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
+.th-sort:focus-visible { outline-offset: 2px; }
+@media (hover: hover) { .th-sort:hover { color: var(--color-ink); } .th-sort:hover .sort-mark { opacity: 0.8; } }
 .scope__item {
   display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 32px; max-width: 100%; padding-left: var(--space-xs);
   border: var(--rule-hair) solid var(--color-rule-2); background: var(--color-paper-2); font-size: var(--text-xs);
@@ -684,7 +701,6 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 #route-says { max-width: none; }
 .goes { color: var(--color-ink-2); }
 .goes--ext { color: var(--color-ink); }
-.link.more { margin-top: var(--space-xs); }
 .link.fold { display: flex; width: fit-content; align-items: center; gap: var(--space-2xs); margin-top: var(--space-xs); } /* one a line */
 .chevron { transition: transform var(--dur-short) var(--ease-out); }
 .chevron--open { transform: rotate(90deg); }

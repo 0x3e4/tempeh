@@ -5949,6 +5949,17 @@ at its right end opens the pages.
 | system | *status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads; the upstream addresses and whether each is in use; folded away, where the data is kept (files, Redis or memory) |
 | | *audit* | for admins: who changed what ([Audit log](#audit-log)) |
 
+#### Tables
+
+A click on a column's head sorts its table by it, a second click the other
+way, a third back to the table's own order. Under a table longer than ten
+rows, the pager says where the page stands (*1 to 25 of 137*), has *newer*
+and *older*, and picks how many rows a page shows: 10, 25, 50 or 100. The
+browser keeps each table's sort and page size.
+
+The decisions and the audit log come a page at a time from the server,
+newest first. They have the page size, not the sort.
+
 *status* shows state as a dot beside its word: green for fine, yellow for a
 look (a list that kept its last copy, a worker on another version), red for
 down.
