@@ -215,11 +215,14 @@ func Parse(id string, data []byte, registration bool) (Client, error) {
 	if m, there, err := str("token_endpoint_auth_method"); err != nil || there && m != "none" {
 		return Client{}, errors.New("token_endpoint_auth_method: none (a public client)")
 	}
-	if g, there, err := list("grant_types"); err != nil || there && slices.ContainsFunc(g, func(s string) bool { return s != "authorization_code" && s != "refresh_token" }) {
-		return Client{}, errors.New("grant_types: authorization_code and refresh_token only")
+	// What else a client lists, it may use with other servers: claude.ai
+	// names the JWT bearer grant too. It gets nothing here, as the token
+	// endpoint takes authorization_code and refresh_token only.
+	if g, there, err := list("grant_types"); err != nil || there && !slices.Contains(g, "authorization_code") {
+		return Client{}, errors.New("grant_types: authorization_code is the one tempeh takes")
 	}
-	if r, there, err := list("response_types"); err != nil || there && !slices.Equal(r, []string{"code"}) {
-		return Client{}, errors.New("response_types: code only")
+	if r, there, err := list("response_types"); err != nil || there && !slices.Contains(r, "code") {
+		return Client{}, errors.New("response_types: code is the one tempeh takes")
 	}
 	name, there, err := str("client_name")
 	if err != nil || !there {

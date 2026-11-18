@@ -6828,9 +6828,12 @@ fifth of a second. Admins also have `GET` and `DELETE /v1/mcp/grants/{id}`.
 - **Clients.** A client names itself by the URL of its metadata document
   (CIMD), which tempeh fetches only after you signed in. It fetches only
   from public addresses on port 443, follows no redirects, reads 5 KiB at
-  most, and keeps the document up to a day. `clients` limits who may be
-  allowed at all (`claude.ai`, or a client_id URL exactly). `registration:
-  true` turns on RFC 7591 registration for older clients.
+  most, and keeps the document up to a day. Grant types it lists besides
+  `authorization_code` (claude.ai names the JWT bearer grant) get it
+  nothing: tempeh hands out codes and refresh tokens only. `clients`
+  limits who may be allowed at all (`claude.ai`, or a client_id URL
+  exactly). `registration: true` turns on RFC 7591 registration for older
+  clients.
 - **The listener** never reads a login proxy's headers or the dashboard's
   cookies, only the bearer token. It answers only `url`'s host and
   `hosts`, refuses pages of other sites (Origin), and with `allow_from`

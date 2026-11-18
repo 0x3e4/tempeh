@@ -96,6 +96,8 @@ func TestParse(t *testing.T) {
 		"auth method":   `{"client_id":"` + id + `","client_name":"x","redirect_uris":["https://a.example/cb"],"token_endpoint_auth_method":"client_secret_basic"}`,
 		"grant":         `{"client_id":"` + id + `","client_name":"x","redirect_uris":["https://a.example/cb"],"grant_types":["client_credentials"]}`,
 		"implicit":      `{"client_id":"` + id + `","client_name":"x","redirect_uris":["https://a.example/cb"],"response_types":["token"]}`,
+		"no grants":     `{"client_id":"` + id + `","client_name":"x","redirect_uris":["https://a.example/cb"],"grant_types":[]}`,
+		"grants type":   `{"client_id":"` + id + `","client_name":"x","redirect_uris":["https://a.example/cb"],"grant_types":"authorization_code"}`,
 		"no name":       `{"client_id":"` + id + `","redirect_uris":["https://a.example/cb"]}`,
 		"blank name":    `{"client_id":"` + id + `","client_name":"  ","redirect_uris":["https://a.example/cb"]}`,
 		"bidi name":     `{"client_id":"` + id + `","client_name":"Claude‮","redirect_uris":["https://a.example/cb"]}`,
@@ -251,5 +253,25 @@ func TestClaudeCode(t *testing.T) {
 	}
 	if RedirectAllowed(c.Redirects, "https://evil.example/callback") {
 		t.Fatal("elsewhere")
+	}
+}
+
+// claude.ai's connector (web, desktop, phone) as it published itself: it
+// names the JWT bearer grant too, which tempeh never grants.
+func TestClaudeConnector(t *testing.T) {
+	const cid = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+	doc := `{"client_id":"https://claude.ai/oauth/mcp-oauth-client-metadata","client_name":"Claude","client_uri":"https://claude.ai",` +
+		`"redirect_uris":["https://claude.ai/api/mcp/auth_callback"],` +
+		`"grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"],` +
+		`"response_types":["code"],"token_endpoint_auth_method":"none"}`
+	if err := CheckID(cid); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Parse(cid, []byte(doc), false)
+	if err != nil || c.Name != "Claude" || c.LoopbackOnly() || c.Host() != "claude.ai" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if !RedirectAllowed(c.Redirects, "https://claude.ai/api/mcp/auth_callback") || RedirectAllowed(c.Redirects, "https://claude.ai/other") {
+		t.Fatal("redirects")
 	}
 }

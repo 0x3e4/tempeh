@@ -23,7 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can stay private. Grants are listed and taken back under *configure /
   access* and through `/v1/mcp/grants`, actions are audited as
   `actor_type: mcp` and alerted as `mcp`. MCP 2026-07-28 and the earlier
-  versions are spoken on the same endpoint.
+  versions are spoken on the same endpoint. A client's metadata may list
+  grant types tempeh does not hand out (claude.ai's names the JWT bearer
+  grant); it needs `authorization_code` among them. A client refused after
+  the sign-in gets a page that leads back to the dashboard, not into
+  another sign-in.
 - The dashboard is live: a change made anywhere (another dashboard, `tempeh
   ctl`, another worker, tempeh.yaml, tempeh itself) shows on every open
   dashboard at once, without a reload. `GET /api/stream` sends

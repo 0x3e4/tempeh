@@ -383,6 +383,7 @@ type signInView struct {
 	Provider string        // the provider's host; "" names none
 	Ask      bool          // ask for the email or user name first (dashboard.oidc.ask_name)
 	Go       string        // where the page moves on to (the provider, after the name); "" stays
+	Back     bool          // signed in already: a way back to the dashboard, no way in
 	Head     template.HTML // more for <head>, made here: icons, the landing page's redirect and preview tags
 }
 
@@ -405,6 +406,7 @@ var signInTemplate = template.Must(template.New("sign-in").Parse(`<!doctype html
 {{end}}<h1 class="auth__title">{{.Title}}</h1>
 <p class="auth__text">{{.Text}}</p>
 {{if .Go}}<a class="btn btn--primary auth__go" href="{{.Go}}"><span class="auth__go-text">Continue to {{.Provider}}</span></a>
+{{else if .Back}}<a class="btn auth__go" href="{{.Prefix}}"><span class="auth__go-text">Open the dashboard</span></a>
 {{else if .Ask}}<form class="auth__form" method="post" action="{{.Prefix}}auth/login">
 <label class="field__label" for="user">Email or user name</label>
 <input class="input auth__input" id="user" name="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required{{if not .Error}} autofocus{{end}}>
@@ -442,6 +444,13 @@ func (a *API) authPageAt(w http.ResponseWriter, code int, prefix, title, text st
 	}
 	writeSignIn(w, code, signInView{Prefix: prefix, Title: title, Text: text, Error: outcome,
 		Provider: a.providerHost(), Ask: a.askName(), Head: template.HTML(iconLinks(prefix))}) // #nosec G203 -- made here; prefix is "../" repeated
+}
+
+// signedInPage tells someone signed in what went wrong: no way to sign in
+// again, which would only lead to the dashboard and lose what they came for.
+func signedInPage(w http.ResponseWriter, code int, prefix, outcome, title, text string) {
+	writeSignIn(w, code, signInView{Prefix: prefix, Title: title, Text: text, Error: outcome, Back: true,
+		Head: template.HTML(iconLinks(prefix))}) // #nosec G203 -- made here; prefix is "../" repeated
 }
 
 // askName reports whether the sign-in asks for a name before the provider.

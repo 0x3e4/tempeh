@@ -123,7 +123,7 @@ func (a *API) checkAuthz(r *http.Request, p who) (authzRequest, *authzFail) {
 func (a *API) sendBack(w http.ResponseWriter, redirect string, params url.Values, name string) {
 	u, err := url.Parse(redirect)
 	if err != nil {
-		a.authPageAt(w, http.StatusBadRequest, "../", "Sign-in failed", "The client's address does not parse.")
+		signedInPage(w, http.StatusBadRequest, "../", "client refused", "Sign-in failed", "The client's address does not parse.")
 		return
 	}
 	q := u.Query()
@@ -142,7 +142,7 @@ func (a *API) sendBack(w http.ResponseWriter, redirect string, params url.Values
 
 func (a *API) authzError(w http.ResponseWriter, f *authzFail, name string) {
 	if f.page != "" {
-		a.authPageAt(w, http.StatusBadRequest, "../", "Cannot allow this client", f.page)
+		signedInPage(w, http.StatusBadRequest, "../", "client refused", "Cannot allow this client", f.page)
 		return
 	}
 	v := url.Values{"error": {f.code}, "error_description": {f.desc}}
@@ -222,7 +222,7 @@ func (a *API) oauthAuthorize(w http.ResponseWriter, r *http.Request, p who, sign
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if err := r.ParseForm(); err != nil || !(fromThisPage(r) || sameOrigin(r, d.Hosts)) || !a.consentValid(r.PostForm.Get("consent"), p.user, r.URL.RawQuery, time.Now()) {
-		a.authPageAt(w, http.StatusForbidden, "../", "Start again", "This page was open too long, or did not come from this dashboard. Start the sign-in from the app again.")
+		signedInPage(w, http.StatusForbidden, "../", "expired", "Start again", "This page was open too long, or did not come from this dashboard. Start the sign-in from the app again.")
 		return
 	}
 	if r.PostForm.Get("decision") != "allow" {
@@ -251,7 +251,7 @@ func (a *API) oauthAuthorize(w http.ResponseWriter, r *http.Request, p who, sign
 		Redirect: req.redirect, Challenge: req.challenge, Expires: now.Add(mcpCodeTTL),
 	})
 	if err != nil {
-		a.authPageAt(w, http.StatusServiceUnavailable, "../", "Try again shortly", "tempeh could not keep the grant: "+err.Error())
+		signedInPage(w, http.StatusServiceUnavailable, "../", "not kept", "Try again shortly", "tempeh could not keep the grant: "+err.Error())
 		return
 	}
 	if req.registered {
