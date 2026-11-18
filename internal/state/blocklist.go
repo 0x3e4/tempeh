@@ -154,3 +154,14 @@ func KernelPrefix(a netip.Addr) netip.Prefix {
 	}
 	return onion.Prefix(a, 64)
 }
+
+// Gen is the blocklist's version, grown with every change: the dashboard's
+// live stream watches it. A nil Blocklist has none.
+func (b *Blocklist) Gen() uint64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.version
+}

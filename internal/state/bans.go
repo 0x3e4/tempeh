@@ -63,6 +63,7 @@ type Bans struct {
 	// OnChange, if set, is called after a ban is added or removed, here or
 	// by another worker.
 	OnChange func()
+	gen      atomic.Uint64 // one more with every change: Gen
 }
 
 // NewBans loads bans from file (if it exists). An empty file name keeps bans
@@ -387,6 +388,7 @@ func (b *Bans) Remove(id string) (bool, error) {
 }
 
 func (b *Bans) changed() {
+	b.gen.Add(1)
 	if b.OnChange != nil {
 		b.OnChange()
 	}
@@ -519,4 +521,13 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// Gen grows with every ban added or removed, here or by another worker:
+// the dashboard's live stream watches it. A nil Bans has none.
+func (b *Bans) Gen() uint64 {
+	if b == nil {
+		return 0
+	}
+	return b.gen.Load()
 }

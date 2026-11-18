@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The dashboard is live: a change made anywhere (another dashboard, `tempeh
+  ctl`, another worker, tempeh.yaml, tempeh itself) shows on every open
+  dashboard at once, without a reload. `GET /api/stream` sends
+  Server-Sent Events that say what changed, never what it is; the page
+  fetches it as before. Bounded, kept open through proxies, ended with the
+  sign-in.
 - Address lists whose link signs itself in (a token in its path or query,
   as GreyNoise's token links have, or a user and password): added on the
   dashboard, the link is kept as a secret, and tempeh.yaml (`url_secret:
@@ -757,6 +763,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The alerts' state no longer repeats the Apprise server beside it; the form
+  shows it.
 - A button that asks *sure?* first (remove, unban, withdraw and the
   others) could act on the first click after the dashboard refreshed its
   list, without asking: its state now holds across a refresh.

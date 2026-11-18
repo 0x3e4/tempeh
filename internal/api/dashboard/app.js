@@ -3370,10 +3370,9 @@
   function renderAlerts(rep) {
     alerting.rep = rep;
     const failing = rep.last_failure && (!rep.last_sent || Date.parse(rep.last_failure.at) > Date.parse(rep.last_sent));
-    // replaceChildren writes a null as "null": only what is there.
-    $("alerts-state").replaceChildren(...[!rep.on ? mark("off", "off: no Apprise server")
-      : failing ? mark("bad", "the last delivery failed") : mark("ok", "on"),
-    rep.on ? el("span", { class: "meta" }, "through ", outLink(rep.server, rep.server, true)) : null].filter(Boolean));
+    // The state alone: the server is in the form below.
+    $("alerts-state").replaceChildren(!rep.on ? mark("off", "off: no Apprise server")
+      : failing ? mark("bad", "the last delivery failed") : mark("ok", "on"));
     const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
     full($("alerts-facts"),
       item("sent", fmt(rep.sent), rep.last_sent ? el("span", { class: "fact__sub" }, "last " + relative(rep.last_sent)) : null),
@@ -4414,8 +4413,9 @@
     await loadEvents(true);
     if (gen !== state.gen) return;
     if (!state.stale) state.fresh = Date.now();
-    $("updated").textContent = state.stale ? (state.fresh ? "not updated since " + clock(state.fresh) : "could not update") : "updated " + clock(state.fresh);
-    $("updated").title = clean(state.stale);
+    $("updated").textContent = state.stale ? (state.fresh ? "not updated since " + clock(state.fresh) : "could not update")
+      : (streaming ? "live, updated " : "updated ") + clock(state.fresh);
+    $("updated").title = state.stale ? clean(state.stale) : streaming ? "Changes show as they are made; the figures every 15 seconds" : "";
     $("updated").classList.toggle("is-stale", !!state.stale);
     schedule();
   }
@@ -4656,13 +4656,43 @@
     live.setAttribute("aria-pressed", String(state.live));
     live.title = state.live ? "Pause live updates" : "Resume live updates";
     $("live-icon").setAttribute("d", state.live ? "M3 2h4v12H3zM9 2h4v12H9z" : "M4 2l10 6-10 6z");
-    if (state.live) refresh();
-    else clearTimeout(state.timer);
+    if (state.live) { refresh(); openStream(); } else { clearTimeout(state.timer); closeStream(); }
   });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && state.live) refresh();
-    else clearTimeout(state.timer);
+    if (!document.hidden && state.live) { refresh(); openStream(); } else { clearTimeout(state.timer); closeStream(); }
   });
+
+  // ---- live: a change made anywhere shows at once (api/stream) -------------
+  // The stream says what changed, never what it is: the page fetches it
+  // from the endpoints it reads anyway. It stays open while the page is
+  // shown and live; when it is down (too many streams, a proxy that does
+  // not pass it), the 15 s poll goes on as before and the stream is tried
+  // again later.
+  let stream = null, streaming = false, streamTries = 0, streamRetry = 0, streamSoon = 0;
+  function openStream() {
+    if (stream || !state.live || document.hidden || !window.EventSource) return;
+    clearTimeout(streamRetry);
+    stream = new EventSource("api/stream");
+    stream.addEventListener("ready", () => { streamTries = 0; streaming = true; });
+    stream.addEventListener("change", () => { // a burst of changes is one fetch
+      clearTimeout(streamSoon);
+      streamSoon = setTimeout(() => { if (state.live) refresh(); }, 300);
+    });
+    stream.addEventListener("signed-out", () => { closeStream(); refresh(); }); // the fetch finds the sign-in gone
+    stream.onerror = () => {
+      streaming = false;
+      if (stream && stream.readyState === EventSource.CLOSED) { // refused (503, 401): later, less often
+        stream = null;
+        streamRetry = setTimeout(openStream, Math.min(300000, 15000 * 2 ** streamTries++));
+      }
+    };
+  }
+  function closeStream() {
+    clearTimeout(streamRetry);
+    if (stream) stream.close();
+    stream = null;
+    streaming = false;
+  }
 
   for (const b of document.querySelectorAll("[data-bypass]")) b.addEventListener("click", () => startBypass(b.dataset.bypass));
   for (const b of document.querySelectorAll("[data-guard]")) b.addEventListener("click", () => pickGuard(b.dataset.guard));
@@ -4764,6 +4794,7 @@
         : "");
     }
     refresh();
+    openStream();
   }
 
   renderTabs();

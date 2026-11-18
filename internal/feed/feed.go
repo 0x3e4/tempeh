@@ -259,6 +259,16 @@ type Set struct {
 	mu      sync.Mutex // sources and errs; and swapping lists
 	sources []Source
 	errs    map[string]string
+	gen     atomic.Uint64 // one more with every change to the lists or their state
+}
+
+// Gen grows with every change to the lists, their entries or their errors:
+// the dashboard's live stream watches it.
+func (s *Set) Gen() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.gen.Load()
 }
 
 // New loads the copies kept in dir, so the lists work from the first request.
@@ -318,6 +328,7 @@ func (s *Set) Update(sources []Source) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.gen.Add(1)
 	before := map[string]Source{}
 	for _, src := range s.sources {
 		before[src.Name] = src
@@ -561,6 +572,7 @@ func (s *Set) refreshAll(ctx context.Context, missing bool) {
 		} else {
 			delete(s.errs, src.Name)
 		}
+		s.gen.Add(1)
 		s.mu.Unlock()
 		if err != nil && s.log != nil {
 			s.log.Warn("feed not updated, the last good list stays", "feed", src.Name, "err", err)
@@ -619,6 +631,7 @@ func (s *Set) refreshKeyed(ctx context.Context, name string) {
 			} else {
 				delete(s.errs, src.Name)
 			}
+			s.gen.Add(1)
 		}
 		s.mu.Unlock()
 	}

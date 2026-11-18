@@ -197,3 +197,12 @@ func (s *Shares) Share(st Store) error { return s.r.Share(st) }
 
 // Pend refuses changes until Share; see Records.Pend.
 func (s *Shares) Pend() { s.r.Pend() }
+
+// Gen grows with every change, here or from another worker: the
+// dashboard's live stream watches it. A nil Shares has none.
+func (x *Shares) Gen() uint64 {
+	if x == nil {
+		return 0
+	}
+	return x.r.Gen()
+}

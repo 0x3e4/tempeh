@@ -41,6 +41,7 @@ func (a *API) DashboardHandler() http.Handler {
 		files.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /api/status", a.status)
+	mux.HandleFunc("GET /api/stream", a.stream) // what changed, as it changes (live.go)
 	mux.HandleFunc("GET /api/stats", a.stats)
 	mux.HandleFunc("GET /api/rules", a.rules)
 	mux.HandleFunc("GET /api/rules/{id}/source", a.ruleSource)

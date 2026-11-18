@@ -45,6 +45,7 @@ type Bypasses struct {
 	wait   bool // a store is configured and not attached yet
 	ver    int64
 	now    func() time.Time
+	gen    atomic.Uint64 // one more with every change: Gen
 }
 
 // Pend marks the bypasses as waiting for their store; see Records.Pend.
@@ -88,6 +89,16 @@ func readBypasses(file string) (map[string]Bypass, os.FileInfo, error) {
 func (b *Bypasses) publish() {
 	m := maps.Clone(b.m)
 	b.active.Store(&m)
+	b.gen.Add(1)
+}
+
+// Gen grows with every change, here or from another worker: the
+// dashboard's live stream watches it. A nil Bypasses has none.
+func (b *Bypasses) Gen() uint64 {
+	if b == nil {
+		return 0
+	}
+	return b.gen.Load()
 }
 
 // Active returns what is in effect for host (normalized, as stats.Host

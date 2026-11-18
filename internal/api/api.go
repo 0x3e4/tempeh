@@ -127,6 +127,7 @@ type API struct {
 		Synced() time.Time
 	}
 
+	live      liveStreams  // the dashboard's live streams (live.go)
 	testing   atomic.Bool  // a rule test is running
 	searching atomic.Int32 // history searches running
 	auditing  atomic.Int32 // audit reads running

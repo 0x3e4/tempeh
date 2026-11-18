@@ -4443,6 +4443,23 @@ and *Put the panels back in their first order* under them undoes it.
 look (a list that kept its last copy, a worker on another version), red for
 down.
 
+**Live.** A change shows on every open dashboard at once, without a
+reload: one made on another dashboard, by `tempeh ctl` or the admin API,
+on another worker (through Redis or the files), in tempeh.yaml, or by
+tempeh itself (a repeat offender banned, a list fetched). The page holds
+`GET /api/stream` open, Server-Sent Events that say only what changed
+(`config`, `rules`, `bans`, `hosts`, `lists`, ...), never what it is: the
+page fetches that from the endpoints it reads anyway, where roles and
+`privacy.addresses` apply as ever, and only admins hear of `tokens` and
+`secrets`. tempeh looks for changes once a second while a dashboard
+listens, so a burst (bans during an attack) is one fetch a second at
+most. Traffic, decisions and figures keep coming every 15 seconds. The
+streams are bounded (64 in all, 16 a person; past that the page just
+polls), send a comment line every 25 seconds so proxies keep them open,
+and end with their sign-in. A proxy in front needs to pass them through
+unbuffered; tempeh asks nginx with `X-Accel-Buffering: no`. *Pause* closes
+the stream too, and the bar says *live* while it is open.
+
 The bar over the page says where you are (*configure / hosts*) beside when
 it last updated, the shield and pause; on a phone the sidebar is a bar with
 a menu. The page is in the address (`?page=decisions`,
