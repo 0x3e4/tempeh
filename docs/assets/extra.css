@@ -1,5 +1,7 @@
-/* The documentation in the dashboard's colours and typeface (Martian Mono,
-   served with the site: nothing loads from elsewhere). */
+/* The documentation in the dashboard's colours. Martian Mono (served with
+   the site: nothing loads from elsewhere) for headings, code and the
+   brand; the prose in the reader's own system face, which reads faster
+   than a monospace and downloads nothing. */
 @font-face { font-family: "Martian Mono"; font-style: normal; font-display: swap; font-weight: 100 800; font-stretch: 75% 112.5%;
   src: url("fonts/martian-mono-latin.woff2") format("woff2-variations");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
@@ -8,9 +10,11 @@
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 
 :root {
-  --md-text-font: "Martian Mono";
+  --md-text-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
   --md-code-font: "Martian Mono";
+  --prose: 40em; /* a line the eye can follow: about 80 characters (em: the root is 20px here) */
 }
+body, input { font-family: var(--md-text-font); } /* Material sets it with quotes around the variable */
 
 [data-md-color-scheme="slate"] {
   --md-hue: 80;
@@ -33,9 +37,32 @@
 .md-grid { max-width: 76rem; }
 @media screen and (min-width: 100em) { .md-grid { max-width: 90rem; } }
 
-.md-typeset { font-size: 0.74rem; line-height: 1.7; }
-.md-typeset h1, .md-typeset h2, .md-typeset h3 { color: oklch(93% 0.012 85); font-weight: 700; letter-spacing: -0.01em; }
-.md-typeset table:not([class]) { font-size: 0.68rem; }
+.md-typeset { font-size: 0.8rem; line-height: 1.65; }
+.md-typeset h1, .md-typeset h2, .md-typeset h3, .md-typeset h4 {
+  font-family: "Martian Mono", ui-monospace, monospace; font-stretch: 100%; color: oklch(93% 0.012 85);
+  font-weight: 600; letter-spacing: -0.02em; line-height: 1.25;
+}
+.md-typeset h1 { font-size: 1.6rem; margin-bottom: 1rem; }
+.md-typeset h2 { font-size: 1.15rem; margin-top: 2.4rem; }
+.md-typeset h3 { font-size: 0.95rem; margin-top: 1.8rem; }
+.md-typeset h4 { font-size: 0.85rem; }
+/* Prose keeps its measure; tables, code and diagrams take the width. */
+.md-typeset > p, .md-typeset > ul, .md-typeset > ol, .md-typeset > blockquote, .md-typeset > .admonition, .md-typeset > details { max-width: var(--prose); }
+.md-typeset > p:has(> img) { max-width: none; } /* a screenshot takes the width */
+.md-typeset ul li, .md-typeset ol li { margin-bottom: 0.35em; }
+.md-typeset li > p { margin: 0.3em 0; }
+.md-typeset strong { color: oklch(96% 0.01 85); font-weight: 600; }
+.md-typeset code { font-size: 0.82em; font-stretch: 87.5%; padding: 0.05em 0.22em; }
+.md-typeset :not(pre) > code { background-color: oklch(22% 0.008 80); } /* inline: set off from the page, not spaced out */
+.md-typeset pre > code { font-size: 0.72rem; line-height: 1.55; }
+.md-typeset table:not([class]) { font-size: 0.72rem; line-height: 1.5; }
+.md-typeset table:not([class]) th { font-weight: 600; }
+.md-typeset table:not([class]) thead:not(:has(th:not(:empty))) { display: none; } /* | | | tables have no header */
+.md-typeset table:not([class]) td, .md-typeset table:not([class]) th { padding: 0.6em 0.9em; vertical-align: top; }
+.md-typeset table:not([class]) td:first-child { white-space: nowrap; } /* a name stays on its line */
+.md-nav, .md-tabs, .md-header { font-family: var(--md-text-font); }
+.md-header__title { font-family: "Martian Mono", ui-monospace, monospace; font-weight: 600; }
+.md-nav { font-size: 0.72rem; }
 .md-header, .md-tabs { background-color: oklch(19% 0.007 80); }
 /* Diagrams (assets/diagrams.js) and screenshots open larger on a click. */
 .md-typeset .diagram { background: oklch(19% 0.007 80); padding: 1rem; text-align: center; white-space: pre; overflow-x: auto; }
@@ -53,3 +80,20 @@ dialog.zoom::backdrop { background: transparent; }
 dialog.zoom > * { margin: auto; }
 dialog.zoom img { max-width: 100%; height: auto; }
 dialog.zoom svg { width: 100%; height: 100%; background: #151310; }
+/* Admonitions in the site's colours, not Material's blue and green: a rule
+   of colour and a tinted title, quiet enough that a note reads as a note. */
+.md-typeset .admonition, .md-typeset details { font-size: 0.76rem; border-width: 0 0 0 0.2rem; border-radius: 0.15rem;
+  background-color: oklch(18% 0.007 80); box-shadow: none; }
+.md-typeset .admonition-title, .md-typeset summary { font-weight: 600; }
+.md-typeset .admonition.note, .md-typeset .admonition.tip, .md-typeset .admonition.info, .md-typeset details.abstract {
+  border-color: oklch(71.7% 0.098 73); }
+.md-typeset .note > .admonition-title, .md-typeset .tip > .admonition-title, .md-typeset .info > .admonition-title, .md-typeset .abstract > summary {
+  background-color: oklch(71.7% 0.098 73 / 0.1); }
+.md-typeset .note > .admonition-title::before, .md-typeset .tip > .admonition-title::before, .md-typeset .info > .admonition-title::before, .md-typeset .abstract > summary::before {
+  background-color: oklch(71.7% 0.098 73); }
+.md-typeset .admonition.warning { border-color: oklch(78% 0.13 85); }
+.md-typeset .warning > .admonition-title { background-color: oklch(78% 0.13 85 / 0.1); }
+.md-typeset .warning > .admonition-title::before { background-color: oklch(78% 0.13 85); }
+.md-typeset .admonition.danger { border-color: oklch(65% 0.17 30); }
+.md-typeset .danger > .admonition-title { background-color: oklch(65% 0.17 30 / 0.1); }
+.md-typeset .danger > .admonition-title::before { background-color: oklch(65% 0.17 30); }

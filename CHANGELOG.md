@@ -610,6 +610,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The documentation reads easier: the prose in the reader's own system face at
+  16 px on a line of about 80 characters, Martian Mono kept for headings
+  and code, notes and screenshots in the site's colours and width. Long
+  lists and paragraphs became short sections, tables and notes, with
+  rarely needed detail folded away; the highlights come in four short
+  tables, each row linking to its page. The dashboard has three pages
+  (the dashboard, changing things, signing in and roles), logins one of
+  their own, and the screenshots show the dashboard as it is now.
 - The dashboard has a sidebar with its pages in four groups (monitor,
   protect, configure, system) where it had tabs across the top, and a bar
   over the page that says where you are beside the live status; on a phone
@@ -763,6 +771,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The dashboard's bar no longer says *live* after *pause* closed the
+  stream.
 - The alerts' state no longer repeats the Apprise server beside it; the form
   shows it.
 - A button that asks *sure?* first (remove, unban, withdraw and the

@@ -87,6 +87,7 @@ nav:
       - request-bodies.md
       - client-signals.md
       - swarms.md
+      - logins.md
       - costs.md
       - countries-geoip.md
   - Bots and AI:
@@ -99,6 +100,9 @@ nav:
       - pages.md
       - sharing-a-decision.md
   - Operations:
+      - built-in-dashboard.md
+      - changing-things-from-the-dashboard.md
+      - signing-in-and-roles.md
       - reporting-and-grafana.md
       - alerts-apprise.md
       - log-shipping-syslog-gelf-loki.md

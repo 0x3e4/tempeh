@@ -4692,6 +4692,8 @@
     if (stream) stream.close();
     stream = null;
     streaming = false;
+    const u = $("updated"); // no longer live: say so now, not at the next fetch
+    if (u.textContent.startsWith("live, ")) { u.textContent = u.textContent.slice(6); u.title = ""; }
   }
 
   for (const b of document.querySelectorAll("[data-bypass]")) b.addEventListener("click", () => startBypass(b.dataset.bypass));
