@@ -11,25 +11,29 @@
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="app.css">
+<script src="side.js"></script>
 <script src="app.js" defer></script>
 <script type="module" src="panels.js"></script>
 </head>
 <body class="app">
 <header class="side" id="side">
   <div class="side__head">
-    <button type="button" class="btn btn--icon side__menu" id="side-menu" aria-expanded="false" aria-controls="side-nav" title="Open the menu">
-      <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2 3h12v1.5H2zM2 7.25h12v1.5H2zM2 11.5h12V13H2z"/></svg>
-      <span class="visually-hidden">Pages</span>
-    </button>
     <h1 class="brand">
       <a href="./" aria-label="Tempeh dashboard, reload">
         <img class="logo" src="logo.svg" width="40" height="40" alt="">
-        <span class="brand__text">
-          <span class="brand__name">Tempeh</span>
-          <span class="brand__tag">Identity-aware security gateway</span>
-        </span>
+        <span class="brand__name">Tempeh</span>
       </a>
     </h1>
+    <!-- a desktop folds the sidebar to a rail; a phone opens the pages as a sheet. The menu button sits at the bar's right end, after the live controls, but comes right after the brand to the keyboard, before the sheet it opens. -->
+    <button type="button" class="btn btn--icon side__fold" id="side-fold" aria-expanded="true" aria-controls="side-nav" title="Fold the sidebar">
+      <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M7.5 3.5 3 8l4.5 4.5 1.06-1.06L5.12 8l3.44-3.44zM12.5 3.5 8 8l4.5 4.5 1.06-1.06L10.12 8l3.44-3.44z"/></svg>
+      <span class="visually-hidden">Sidebar</span>
+    </button>
+    <button type="button" class="btn btn--icon side__menu" id="side-menu" aria-expanded="false" aria-controls="side-nav" title="Open the menu">
+      <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path class="side__menu-open" d="M2 3h12v1.5H2zM2 7.25h12v1.5H2zM2 11.5h12V13H2z"/><path class="side__menu-close" d="M3.47 2.4 8 6.94l4.53-4.54 1.07 1.07L9.06 8l4.54 4.53-1.07 1.07L8 9.06 3.47 13.6 2.4 12.53 6.94 8 2.4 3.47z"/></svg>
+      <span class="visually-hidden">Pages</span>
+    </button>
+    <p class="brand__tag side__tag">Identity-aware security gateway</p>
   </div>
   <nav class="side__nav" id="side-nav" aria-label="Pages">
     <div class="side__group" data-group="monitor">
@@ -424,11 +428,12 @@
       <h2 id="h-hosts">Hosts</h2>
       <p class="meta" id="hosts-meta"></p>
     </div>
-    <form class="field-row ban-form" id="hosts-form" novalidate hidden>
-      <label for="hosts-name" class="field__label">serve</label>
-      <input id="hosts-name" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
-      <button type="submit" class="btn" id="hosts-add">serve</button>
+    <form class="field-row ban-form" id="hosts-form" role="search" novalidate>
+      <label for="hosts-name" class="field__label" id="hosts-label">find</label>
+      <input id="hosts-name" class="input" type="search" autocomplete="off" spellcheck="false" placeholder="a name served" aria-describedby="hosts-found">
+      <button type="submit" class="btn" id="hosts-add" hidden>serve</button>
     </form>
+    <p class="meta hosts-found" id="hosts-found" aria-live="polite"></p>
     <p class="meta hosts-warning" id="hosts-warning" hidden></p>
     <div class="region" id="hosts-list"></div>
   </section>
@@ -739,10 +744,10 @@
       <summary class="storage-head">Where the data is kept</summary>
       <div class="region" id="storage"></div>
     </details>
+    <p class="meta config-note" id="config-note" hidden></p>
   </section>
 
   </div>
-  <p class="meta config-note" id="config-note" hidden></p>
   </div>
 
   <section class="block audit" data-pg="audit" aria-labelledby="h-audit">

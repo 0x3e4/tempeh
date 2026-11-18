@@ -932,6 +932,11 @@ Adding the first name to an empty list asks first: from then on only the
 listed names are served, so it takes along the names served in the window
 shown.
 
+The field over the list finds names as you type: any part of one, or a full
+name such as `a.apps.example.com`, which also finds the `*.apps.example.com`
+that serves it. For admins, *serve* adds what is typed. Viewers get the
+search alone.
+
 ### 2. nginx
 
 Once, at `http` level in `nginx.conf` (WebSocket upgrades):
@@ -5922,7 +5927,10 @@ decide who sees and does what.
 
 ### The pages
 
-A sidebar lists the pages in four groups. On a phone it is a bar with a menu.
+A sidebar lists the pages in four groups. Its « button folds it to a rail
+with the logo, leaving wide tables the room; the browser keeps it folded
+until » opens it again. On a phone the sidebar is a bar, and the menu button
+at its right end opens the pages.
 
 | Group | Page | What it shows |
 | --- | --- | --- |
@@ -6398,6 +6406,9 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 Bans, bypasses, upstream addresses drained or in maintenance, tokens and
 shared links are not settings of the file: they expire, or hold secrets,
 and stay in the data directory.
+
+The dashboard tells admins where their changes go once, at the foot of
+*status*: the file, or why it is not written.
 
 #### How a change is written
 

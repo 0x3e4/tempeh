@@ -645,6 +645,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The dashboard's sidebar folds to a rail with the logo (« and »), kept so
+  in the browser, and its name stands alone beside the logo with the line
+  under it. On a phone the menu button moved to the bar's right end and
+  turns into ✕ while the pages are open.
+- *Hosts* finds names as they are typed in its field, a `*.domain` by a
+  name it serves too; admins still add what is typed with *serve*.
+- The note on where the dashboard's changes go stands once, at the foot of
+  *status*, across its width, not under every part of the settings.
+- The dashboard's tables keep words whole (a short column no longer breaks
+  "microsoft" into a letter a line), set their columns further apart on a
+  desktop, and end rows with their actions flush right.
 - The documentation reads easier: the prose in the reader's own system face at
   16 px on a line of about 80 characters, Martian Mono kept for headings
   and code, notes and screenshots in the site's colours and width. Long

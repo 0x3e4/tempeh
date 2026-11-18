@@ -2164,7 +2164,11 @@
     renderRefused();
     const n = (rep.config || []).length + (rep.added || []).length;
     $("hosts-meta").textContent = rep.any ? "any name is served: hosts is empty" : fmt(n) + (n === 1 ? " name" : " names") + " served, others get 421";
+    // With nothing listed there is nothing to find: the field is only for serving.
+    $("hosts-form").hidden = rep.any && !allowed.admin;
+    const q = rep.any ? "" : $("hosts-name").value.trim().toLowerCase();
     if (rep.any) {
+      $("hosts-found").textContent = "";
       empty($("hosts-list"), "Every name is served.", allowed.admin
         ? "Add the first, and only the names listed are served from then on. The names served lately are added with it."
         : "Set hosts in tempeh.yaml, or turn on dashboard.actions to add them here.");
@@ -2175,7 +2179,17 @@
       ...(rep.config || []).map((name) => ({ name, from: "tempeh.yaml" })),
       ...(rep.added || []).map((e) => ({ name: e.name, from: "added" + (e.by ? " by " + e.by : "") + (e.added ? ", " + since(e.added) : ""), added: true })),
     ];
-    const shown = folds.served ? rows : rows.slice(0, FEW_SERVED);
+    // A name typed finds the names that hold it, and the *.domain that serves it.
+    const found = q ? rows.filter((r) => {
+      const h = r.name.toLowerCase();
+      return h.includes(q) || h.startsWith("*.") && q.endsWith(h.slice(1));
+    }) : rows;
+    $("hosts-found").textContent = q && found.length ? fmt(found.length) + " of " + fmt(rows.length) + " match" : ""; // none: the list says so
+    if (!found.length) {
+      empty($("hosts-list"), "No name served matches “" + clean(q) + "”.", allowed.admin ? "serve adds it, if it is yours." : "");
+      return;
+    }
+    const shown = q || folds.served ? found : found.slice(0, FEW_SERVED);
     full($("hosts-list"), el("div", { class: "table-wrap" }, el("table", {},
       el("thead", {}, el("tr", {},
         el("th", { scope: "col" }, "name"), el("th", { scope: "col" }, "goes to"), el("th", { scope: "col", class: "opt" }, "from"),
@@ -2189,7 +2203,7 @@
         allowed.admin ? el("td", { class: "nowrap" }, r.added || writesConfig()
           ? sureButton("stop serving", () => doing(removal("host:" + r.name, "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."), "host:" + r.name)
           : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null))))),
-      moreButton("served", rows.length, FEW_SERVED, () => serving.rep && renderHostList(serving.rep)));
+      q ? null : moreButton("served", rows.length, FEW_SERVED, () => serving.rep && renderHostList(serving.rep)));
   }
 
   // Where hosts go: routes of their own, from tempeh.yaml (fixed) or added
@@ -2261,7 +2275,7 @@
   // How many routes the file gives a host, when more than one.
   const several = (list, host) => { const n = (list || []).filter((r) => r.host === host).length; return n > 1 ? n : 0; };
 
-  // Says once, under Hosts, where the changes made here go.
+  // Says once, at the foot of status, where the changes made here go.
   function renderConfigNote() {
     const c = allowed.config, note = $("config-note");
     $("pages-save").hidden = !allowed.admin || !writesConfig();
@@ -4561,9 +4575,11 @@
   }, { passive: true });
   toTop.addEventListener("click", () => {
     window.scrollTo({ top: 0, behavior: calm.matches ? "auto" : "smooth" });
-    // The current page's item, or on a phone, where it sits in the closed menu, the menu's button.
+    // The current page's item, or where it sits in the closed menu (a phone)
+    // or the folded rail (a desktop), the button that shows it.
     const here = document.querySelector("[data-nav][aria-current=page]");
-    (here && here.getClientRects().length ? here : $("side-menu")).focus({ preventScroll: true });
+    const to = [here, $("side-menu"), $("side-fold")].find((n) => n && n.getClientRects().length);
+    if (to) to.focus({ preventScroll: true });
   });
 
   for (const a of document.querySelectorAll("[data-nav]")) {
@@ -4599,6 +4615,24 @@
     if (side.hasAttribute("data-open") && !side.contains(ev.target)) openMenu(false);
   });
   matchMedia("(min-width: 60.01rem)").addEventListener("change", (m) => { if (m.matches) openMenu(false); });
+  // On a desktop the sidebar folds to a rail with the logo and this button,
+  // as this browser last left it; side.js folds it before the page is drawn.
+  const fold = $("side-fold"), root = document.documentElement;
+  function showFold() {
+    const folded = root.dataset.side === "folded";
+    fold.setAttribute("aria-expanded", String(!folded));
+    fold.title = folded ? "Unfold the sidebar" : "Fold the sidebar";
+  }
+  showFold();
+  fold.addEventListener("click", () => {
+    const folded = root.dataset.side !== "folded";
+    if (folded) root.dataset.side = "folded"; else delete root.dataset.side;
+    try {
+      if (folded) localStorage.setItem("tempeh-side", "folded"); else localStorage.removeItem("tempeh-side");
+    } catch { /* private window: for this page only */ }
+    showFold();
+    requestAnimationFrame(fitColumns); // the ledger has another width; the chart and the map see it themselves
+  });
 
   for (const a of document.querySelectorAll("[data-window]")) {
     a.addEventListener("click", (ev) => {
@@ -4770,8 +4804,15 @@
 
   $("hosts-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
-    serveNames([$("hosts-name").value]).then(() => { if (!serving.pending) $("hosts-name").value = ""; });
+    if (!allowed.admin) return; // the field only finds
+    serveNames([$("hosts-name").value]).then((ok) => {
+      if (ok !== true) return; // asked first, or it failed: the name stays to fix
+      $("hosts-name").value = "";
+      if (serving.rep) renderHostList(serving.rep);
+    });
   });
+  // What is typed finds the names served as it is typed.
+  $("hosts-name").addEventListener("input", () => { if (serving.rep) renderHostList(serving.rep); });
 
   $("token-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -4819,7 +4860,10 @@
     } catch { /* an older server: read only */ }
     $("guard").hidden = !allowed.enabled;
     $("ban-form").hidden = !allowed.enabled;
-    $("hosts-form").hidden = !allowed.admin;
+    // One field finds a name served and, for admins, serves a new one.
+    $("hosts-add").hidden = !allowed.admin;
+    $("hosts-label").textContent = allowed.admin ? "find or serve" : "find";
+    $("hosts-name").placeholder = allowed.admin ? "shop.example.com or *.example.com" : "a name served";
     $("route-form").hidden = !allowed.admin;
     $("test-add").hidden = !allowed.admin;
     $("admin").hidden = !allowed.admin;

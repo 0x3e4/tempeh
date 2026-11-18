@@ -293,7 +293,7 @@ func TestDashboard(t *testing.T) {
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe") {
 		t.Errorf("csp: %q", csp)
 	}
-	for _, p := range []string{"/app.js", "/app.css", "/tokens.css", "/base.css", "/fonts/martian-mono-latin.woff2"} {
+	for _, p := range []string{"/app.js", "/side.js", "/app.css", "/tokens.css", "/base.css", "/fonts/martian-mono-latin.woff2"} {
 		if resp, _ := do("GET", p); resp.StatusCode != 200 {
 			t.Errorf("%s: %d", p, resp.StatusCode)
 		}

@@ -1,6 +1,7 @@
 /* Hallmark · shape: app screen · genre: atmospheric · theme: brand · redesign: restyle
  * paper: oklch(15% 0.006 80) · accent: oklch(71.7% 0.098 73), the logo's tan, with one cool hue for tarpit · display: Martian Mono · body: Martian Mono
  * nav (redesign: full, 2026-11-17): a sidebar on paper-2 with the wordmark and the pages in four groups (monitor: overview, decisions, bots, bans; protect: rules, apis; configure: hosts, upstreams, access, integrations, pages; system: status, audit), docs at its foot; a top bar over the page says where it is (group / page) beside the live status; on a phone the sidebar is a bar whose pages open as a sheet under it · signature: kept, the figures as the chart's legend and readout; the decision ledger beside its why trace, now a page of its own · states: loading, empty, error, full, stale
+ * nav (2026-11-18): the name alone beside the logo, the line under both; « folds the sidebar to a 60px rail with the logo and », kept per browser (side.js, before the first paint); on a phone the menu button at the bar's right end, ✕ while open, after the brand to the keyboard · tables: words whole (break-word, not anywhere), 16px a side between columns on a desktop, row actions flush right · hosts: the serve field finds as it is typed · the config note once, at status's foot
  * overview panels (new, 2026-11-17): each panel a grip before its heading; a drag lifts it in the tan outline with a tan line where it will go, the page scrolling at the window's edge; space lifts it from the keyboard, the arrows move it, space puts it down, escape puts it back, each step said; the order kept in the browser, a button under them for the first order · states: first order, own order (the button shows), lifted, no storage (the first order)
  * live (2026-11-18): the bar says live, updated hh:mm:ss while the change stream is open; a change made anywhere fetches what it touched at once, the figures every 15 s as before
  * overview map (2026-11-18): on half the width, its busiest eight countries beside it as a top list (flag, count, share; a click their decisions, pointing inks the country on the map); the countries left the top lists
@@ -26,7 +27,7 @@
 /* Hallmark · finish-review and verify (overview map, 2026-11-17): subagent · fix · a Hallmark review and three lens reviews, each finding put to a skeptic · 18 confirmed (8 distinct), 8 resolved (countries counted exactly per minute and per day, not through the top tables; a spot takes no click from its neighbour's land, the nearest wins; every country in a table under the map; on a phone a first tap names, a second opens; overseas parts their own and what the map cannot place named under it, the share of all; the legend from the shading itself; the readout kept in the box; one host over all days says why it has no countries) · 2 refuted · gap: none */
 /* Hallmark · verify (map zoom, 2026-11-17): a lens review and a skeptic each · 8 confirmed, 8 resolved (a slow drag pans from the press point; every pointer captured, a release elsewhere ends it; a pinch holds its world point under the fingers; a failed grid waits 30 s; the zoom buttons say off with aria-disabled and keep the focus; a mouse after a touch hovers again; a third finger lifted starts the pinch again; no country stays inked after a zoom) · 0 refuted */
 /* Hallmark · finish-review and verify (overview panels, 2026-11-17): subagent · fix · a Hallmark review and an interaction review, each finding put to a skeptic · 6 confirmed (4 distinct), 4 resolved (traffic's old 24px gap gone, every panel 2xl apart; the drop line in the middle of the gap; the grip quiet until hovered, its cursor grab, over the .btn cascade; on a phone the heading beside its grip) and 2 refuted ones taken (escape calls a drag off; the ends say so) · 3 refuted · gap: none */
-/* Hallmark · waive 25 · .settings__body p and .config-note at 110ch, about 94 characters a line at 1440 · the owner asked for it: at 75ch the settings' text looked cut off on a desktop; it is reference text an admin scans, not running prose */
+/* Hallmark · waive 25 · .settings__body p at 110ch (the config note at status's foot across the width, the owner's call, 2026-11-18), about 94 characters a line at 1440 · the owner asked for it: at 75ch the settings' text looked cut off on a desktop; it is reference text an admin scans, not running prose */
 /* Hallmark · dropped the settings rail (nav.settings__nav, its [data-sec-nav] links and their descriptions as text) · the sidebar's configure and system items replace it, the same hrefs, #access-nav kept, the descriptions kept as the items' titles; swarms moved from the overview to bots, the decisions and "This filter" to their own page */
 /* Hallmark · dropped https://viz.greynoise.io/ip/81.217.12.4, the figures of the before record · live data: another decision is open and other counts show between the two records; the link and the figures are drawn the same way */
 /* Hallmark · dismissed F23 · the sign-in's error and signed-out pages are noindex answers to one browser, never linked or previewed; the landing page, which chat apps preview, has its description */
@@ -64,8 +65,25 @@ body.app > .foot { grid-area: foot; }
   overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--space-sm) var(--space-lg);
   border-right: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-2); scrollbar-width: thin;
 }
-.side__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); min-height: var(--bar-h); padding: var(--space-md) var(--space-2xs) 0; }
+/* the name alone beside the logo, level with the top bar; the line under it across the sidebar */
+.side__head {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-xs);
+  padding: calc((var(--bar-h) - 36px) / 2) 0 0 var(--space-sm);
+}
+.side .brand a { min-height: 36px; }
+.side__tag { grid-column: 1 / -1; margin: 0; color: var(--color-muted); font-size: var(--text-xs); line-height: 1.35; }
 .side .side__menu { display: none; }
+.side__menu[aria-expanded="false"] .side__menu-close, .side__menu[aria-expanded="true"] .side__menu-open { display: none; }
+/* the fold button stays quiet beside the name until pointed at */
+.btn.side__fold { border-color: transparent; color: var(--color-muted); }
+@media (hover: hover) { .btn.side__fold:hover { border-color: var(--color-rule-2); color: var(--color-ink); } }
+/* folded (side.js, kept in this browser): a rail with the logo and the button that unfolds it */
+@media (min-width: 60.01rem) {
+  :root[data-side="folded"] { --side-w: 3.75rem; }
+  [data-side="folded"] .side__head { grid-template-columns: minmax(0, 1fr); justify-items: center; row-gap: var(--space-sm); padding-left: 0; }
+  [data-side="folded"] .brand__name, [data-side="folded"] .side__tag, [data-side="folded"] .side__nav { display: none; }
+  [data-side="folded"] .side__fold .icon { transform: scaleX(-1); }
+}
 .side__nav { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--space-lg); }
 .side__group { display: grid; gap: var(--space-2xs); }
 .side__label { margin: 0; padding-inline: var(--space-sm); color: var(--color-muted); font-size: var(--text-xs); }
@@ -97,12 +115,9 @@ body.app > .foot { grid-area: foot; }
 .where__page { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand { max-width: none; font-size: inherit; line-height: 1; }
 .brand a { display: inline-flex; align-items: center; gap: var(--space-sm); text-decoration: none; }
-.brand__text { display: grid; gap: var(--space-2xs); }
 .brand__name { font-size: var(--text-xl); font-weight: 700; font-stretch: var(--stretch-display); letter-spacing: var(--tracking-display); color: var(--color-ink); }
-.brand__tag { font-size: var(--text-xs); font-weight: 400; font-stretch: var(--stretch-body); letter-spacing: 0; color: var(--color-muted); }
 .side .logo { width: 32px; height: 32px; }
 .side .brand__name { font-size: var(--text-lg); }
-.side .brand__tag { max-width: 11rem; white-space: normal; line-height: 1.3; }
 .logo { flex: none; }
 .windows, .filters { display: flex; gap: var(--space-3xs); }
 .filters { flex-wrap: wrap; }
@@ -133,8 +148,8 @@ body[data-sec="status"] .settings__body [data-sec]:not([data-sec~="status"]) { d
 /* the parts' blocks keep their gap between them */
 .settings__body { display: flex; flex-direction: column; row-gap: var(--space-2xl); min-width: 0; }
 .settings__body > .block { margin-top: 0; }
-/* where the changes go: under the part shown */
-.settings > .config-note { max-width: 110ch; margin: var(--space-2xl) 0 0; padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
+/* where the changes go: once, at the foot of status, across its width */
+.settings__body p.config-note { max-width: none; margin: var(--space-xl) 0 0; padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
 /* prose keeps a measure; the tables take the width */
 .settings__body p { max-width: 110ch; } /* wide enough for a desktop, still a line to read */
 .block__lede { margin: 0 0 var(--space-md); }
@@ -436,12 +451,20 @@ mark { background: none; color: var(--color-ink); box-shadow: inset 0 -2px 0 var
 /* a table never scrolls down: what reaches past its last row (a hit area) is cut off */
 .table-wrap { position: relative; overflow-x: auto; overflow-y: hidden; }
 table { width: 100%; border-collapse: collapse; }
-th, td { padding: var(--space-xs) var(--space-sm); text-align: left; vertical-align: top; border-bottom: var(--rule-hair) solid var(--color-rule); }
+/* columns apart by 2 x 16px on a desktop, less on smaller screens (below) */
+th, td { padding: var(--space-xs) var(--space-md); text-align: left; vertical-align: top; border-bottom: var(--rule-hair) solid var(--color-rule); }
 th:first-child, td:first-child { padding-left: 0; }
 th:last-child, td:last-child { padding-right: 0; }
-th { font-weight: 500; color: var(--color-muted); font-size: var(--text-xs); white-space: nowrap; border-bottom-color: var(--color-rule-2); }
-td.num, th.num { text-align: right; }
-td { overflow-wrap: anywhere; }
+th { font-weight: 500; color: var(--color-muted); font-size: var(--text-xs); white-space: nowrap; vertical-align: bottom; border-bottom-color: var(--color-rule-2); }
+td.num, th.num { text-align: right; white-space: nowrap; }
+/* a word stays whole: a column is never narrower than its longest word ("anywhere"
+   let a short column shrink to a letter a line); a URL or an agent string breaks
+   in the cells made for it (.clip, .wrap-url, td.paths) */
+td { overflow-wrap: break-word; }
+/* the actions at a row's end hug their words, flush right */
+@media (min-width: 40.01rem) {
+  td:last-child:has(> [data-sure], > .acts, > button.link:only-child) { width: 1%; white-space: nowrap; text-align: right; }
+}
 .nowrap { white-space: nowrap; }
 .clip { display: block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clip--short { max-width: 16ch; }
@@ -503,7 +526,6 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .top .link.clip .country, .top .clip .country { display: flex; }
 
 /* the audit log: who, what and how it ended, each row opening to the whole record */
-.config-note { max-width: 75ch; margin-bottom: var(--space-sm); }
 .audit__lede { max-width: 65ch; margin-bottom: var(--space-md); color: var(--color-ink-2); }
 .audit__filters .windows { flex-wrap: wrap; }
 .audit__filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); margin-bottom: var(--space-sm); }
@@ -644,6 +666,8 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 /* top lists and mixes */
 .top--wide { grid-column: 1 / -1; }
 .hosts-warning { margin-block: var(--space-sm); color: var(--color-ink); }
+.hosts-found { margin: calc(-1 * var(--space-2xs)) 0 var(--space-xs); }
+.hosts-found:empty { display: none; }
 .route-form { display: grid; gap: var(--space-xs); margin-bottom: var(--space-md); }
 .route-form .field { display: inline-flex; align-items: center; gap: var(--space-xs); min-width: 0; }
 .route-form .field--grow { flex: 1 1 18rem; max-width: 30rem; }
@@ -707,16 +731,17 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
     position: static; width: auto; flex-direction: row; overflow: visible; padding: 0 0 0 var(--gutter);
     border-right: 0; border-bottom: var(--rule-hair) solid var(--color-rule); background: var(--color-paper);
   }
-  .side__head { flex: 1 1 auto; min-width: 0; justify-content: flex-start; padding-inline: 0; padding-top: 0; }
-  .side .side__menu { display: inline-flex; }
+  .side__head { display: flex; flex: 1 1 auto; align-items: center; min-width: 0; min-height: var(--bar-h); padding: 0; }
+  .side .side__fold, .side__tag { display: none; }
+  /* the menu button at the bar's right end, after the live controls; the top bar leaves it the room */
+  .side .side__menu { display: inline-flex; position: absolute; top: calc((var(--bar-h) - 36px) / 2); right: var(--gutter); z-index: calc(var(--z-sticky-nav) + 1); } /* over the bar, a grid item whose z-index counts unpositioned */
   .side__nav { display: none; }
   .side[data-open] .side__nav {
     display: flex; position: absolute; inset: var(--bar-h) 0 auto 0; min-height: calc(100dvh - var(--bar-h)); z-index: var(--z-dropdown);
     padding: var(--space-lg) var(--gutter) var(--space-2xl); border-top: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-2);
   }
   .side .side__item { min-height: 44px; }
-  .side .brand__tag { display: none; }
-  .topbar { position: static; padding-inline: var(--space-sm) var(--gutter); }
+  .topbar { position: static; padding-inline: var(--space-sm) calc(var(--gutter) + 36px + var(--space-sm)); }
   .where { display: none; }
   /* the guard's menu spans the screen, under the bar */
   .menu { position: static; }
@@ -731,6 +756,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
   .figures[data-n="4"] > :nth-child(2), .figures[data-n="5"] > :nth-child(2) { border-top: var(--rule-hair) solid var(--color-rule); }
   .figures[data-n="4"] > :nth-child(2), .figures[data-n="6"] > :nth-child(2) { border-top: 0; }
   .tab, .btn { font-size: var(--text-sm); }
+  th, td { padding-inline: var(--space-sm); }
 }
 @media (max-width: 40rem) {
   .bar__updated { display: none; }
