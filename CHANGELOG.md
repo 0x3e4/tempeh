@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kept per table in the browser. The decisions and the audit log, paged by
   the server newest first, get the page size. *Hosts* pages like the rest
   instead of *show all*.
+- Rules you added or uploaded are edited in place: *edit* in *Rules* (now
+  for uploaded Sigma rules too) opens one in *Test a rule*, and *save* puts
+  it back with its mode, so a rule in enforce stays in enforce; *save in
+  shadow* sets it to shadow. A new id makes a new rule. Behind it,
+  `POST /v1/policies` and `POST /v1/sigma` take `?mode=keep`, as does
+  `tempeh ctl sigma add -mode keep`.
 - `req.bad_base64` names where a request carries Base64 with padding no
   encoder writes (more than two `=`, or a length short of a multiple of
   four, from 16 characters): a path segment, query value, cookie or

@@ -216,6 +216,32 @@ func TestDashboardPolicies(t *testing.T) {
 	if st, _ := e.a.findRule("geo-only-shop"); st.Mode != "enforce" {
 		t.Errorf("mode: %+v", st)
 	}
+	// An edit saved with mode=keep stays in enforce; one saved without goes back to shadow.
+	if code, body := c.do("POST", "/api/policies?mode=keep", countryRule, nil); code != 201 {
+		t.Fatalf("edit, keep: %d %s", code, body)
+	}
+	if st, _ := e.a.findRule("geo-only-shop"); st.Mode != "enforce" || st.Action != "block" {
+		t.Errorf("keep: %+v", st)
+	}
+	if code, body := c.do("POST", "/api/policies", countryRule, nil); code != 201 {
+		t.Fatalf("edit, shadow: %d %s", code, body)
+	}
+	if st, _ := e.a.findRule("geo-only-shop"); st.Mode != "shadow" {
+		t.Errorf("an edit without keep: %+v", st)
+	}
+	// keep on a new id: a new rule, in shadow.
+	if code, body := c.do("POST", "/api/policies?mode=keep", strings.ReplaceAll(countryRule, "geo-only-shop", "geo-only-shop-2"), nil); code != 201 {
+		t.Fatalf("new, keep: %d %s", code, body)
+	}
+	if st, _ := e.a.findRule("geo-only-shop-2"); st.Mode != "shadow" {
+		t.Errorf("a new rule with keep: %+v", st)
+	}
+	if code, _ := c.do("DELETE", "/api/policies/geo-only-shop-2", "", nil); code != 204 {
+		t.Errorf("delete the second: %d", code)
+	}
+	if code, body := c.do("POST", "/api/policies?mode=maybe", countryRule, nil); code != 400 {
+		t.Errorf("a mode that is none: %d %s", code, body)
+	}
 	if code, _ := c.do("DELETE", "/api/policies/geo-only-shop", "", nil); code != 204 {
 		t.Errorf("delete: %d", code)
 	}

@@ -107,7 +107,7 @@ func (c *ctl) sigma(args []string) error {
 	case "add", "test":
 		file, args := splitArg(args)
 		fs := flag.NewFlagSet("sigma "+sub, flag.ExitOnError)
-		mode := fs.String("mode", "shadow", "initial mode: shadow, enforce, off, or rule (from the rule's status)")
+		mode := fs.String("mode", "shadow", "initial mode: shadow, enforce, off, rule (from the rule's status), or keep (an upload that replaces one keeps its mode; a new one starts in shadow)")
 		samples := fs.Int("samples", 20, "matching requests to show (test)")
 		since := fs.String("since", "", "test against the event logs of every worker for this long, e.g. 24h (test; default: the requests in memory)")
 		fs.Parse(args)

@@ -653,6 +653,8 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 .tester__matches td.req { width: 100%; max-width: 0; }
 .tester__matches td.req .clip { max-width: 100%; }
 .tester__note { margin-top: var(--space-md); }
+/* which rule of your own the draft edits: a tan rule beside it, as the rule it will replace */
+.tester__editing { padding: var(--space-xs) var(--space-sm); border-left: 2px solid var(--color-accent); background: var(--color-accent-wash); color: var(--color-ink); font-size: var(--text-xs); line-height: 1.5; }
 .well > .verdict:first-child { margin-top: 0; }
 
 /* pages: the theme's fields on the left, the preview and its YAML on the right */

@@ -2610,6 +2610,8 @@ tempeh ctl sigma rm <rule-id>
   customary.
 - **Mode:** uploads start in shadow mode whatever their `status` says. Pass
   `-mode enforce`, or `-mode rule` to use the mode the rule's status implies.
+  `-mode keep` keeps the mode of the upload it replaces, the same id
+  uploaded before; a new one starts in shadow.
 
 **Testing first.** The dashboard's *Test a rule* does the same as
 `sigma test`, for Sigma and CEL rules, and also takes a raw request pasted
@@ -6375,6 +6377,18 @@ A ban is neither: `allow` doesn't lift it, because bans are checked first.
 shadow, and *Rules* switches it to enforce. A CEL rule can be pasted with or
 without `rules:` around it.
 
+#### Editing your own rules
+
+A rule you added or uploaded has *edit* in *Rules*. It opens in *Test a
+rule*, marked with its id and mode, and *save* puts it back in its place:
+a rule in enforce stays in enforce. *save in shadow* sets it to shadow
+instead, to watch the change first. Test the draft before you save a rule
+that enforces.
+
+A new id makes the draft a new rule, and the one you edited stays. The rules
+in tempeh's own files can't be edited here: load one into *Test a rule*,
+give it an id of its own, and turn the original off.
+
 A rule that does not load, such as one edited by hand into a mistake, is at
 the top of *Rules* with why. CEL rules go to `policies` next to
 `state.bans_file`, or `policies_dir`, and can be edited there too; the rules
@@ -7161,11 +7175,11 @@ one 401.
 | `GET /v1/rules?source=` | viewer | rules with hit counters |
 | `GET /v1/rules/{id}/source` | viewer | a loaded rule as its file has it, comments kept: a Sigma rule's file, a policy's entry; 404 for a built-in rule |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted): `rule_modes` in tempeh.yaml where it is [written](#written-into-tempehyaml), else the data directory; `""` goes back to the rule's own |
-| `GET/POST /v1/policies`, `DELETE /v1/policies/{id}` | viewer / admin | the CEL rules added at runtime, with their source and why one does not load. `POST` takes one rule's YAML, `?mode=` `shadow` (default), `enforce`, `off` or `rule` |
+| `GET/POST /v1/policies`, `DELETE /v1/policies/{id}` | viewer / admin | the CEL rules added at runtime, with their source and why one does not load. `POST` takes one rule's YAML, `?mode=` `shadow` (default), `enforce`, `off`, `rule`, or `keep` (the mode of the rule it replaces; shadow if new). The same id replaces the rule |
 | `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up |
 | `POST /v1/logs/test` | admin | send every log output a test record; each output's state, counts and last error |
 | `GET /v1/sigma` | viewer | uploaded rules |
-| `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule |
+| `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule, or replace the upload with its id; `?mode=` as for policies, `keep` included |
 | `POST /v1/sigma/test?since=24h` (YAML body) | admin | dry-run a rule against recent traffic, or with `since` the event logs of every worker (up to 168h) |
 | `DELETE /v1/sigma/{id}` | admin | delete an uploaded rule |
 | `POST /v1/sigma/sync` | admin | fetch the newest SigmaHQ rules now (`sigma.sync`); the state is in `/v1/status` |

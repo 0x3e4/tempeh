@@ -185,6 +185,15 @@ func TestUploadTestEnforceRemove(t *testing.T) {
 		t.Errorf("enforced critical rule should block, got %d", resp.StatusCode)
 	}
 
+	// Edited and uploaded again with mode=keep, it stays in enforce.
+	edited := strings.Replace(customRule, "'/debug/'", "'/debug'", 1)
+	if code := e.call("POST", "/v1/sigma?mode=keep", "admin", []byte(edited), &st); code != 201 || st.Mode != engine.ModeEnforce {
+		t.Fatalf("edit, keep: %d %+v", code, st)
+	}
+	if code := e.call("POST", "/v1/sigma?mode=keep&x=1", "reader", []byte(edited), nil); code != 403 {
+		t.Errorf("a read token edits: %d", code)
+	}
+
 	if code := e.call("DELETE", "/v1/sigma/"+st.ID, "admin", nil, nil); code != 204 {
 		t.Fatalf("delete: %d", code)
 	}

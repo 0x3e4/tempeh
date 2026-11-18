@@ -166,22 +166,16 @@ func readRule(w http.ResponseWriter, r *http.Request, opt sigma.Options) ([]byte
 }
 
 // addSigma stores an uploaded rule in the custom directory and reloads.
-// ?mode= sets its initial mode: shadow (default), enforce, off, or "rule"
-// to use the mode derived from the rule's status.
+// Its id decides whether it is new or replaces one uploaded earlier. ?mode=
+// sets its mode (addMode): shadow (default), enforce, off, "rule" for the
+// mode its status gives, or keep.
 func (a *API) addSigma(w http.ResponseWriter, r *http.Request) {
 	dir, cfg, ok := a.customDir(w)
 	if !ok {
 		return
 	}
-	mode := r.URL.Query().Get("mode")
-	switch mode {
-	case "":
-		mode = string(engine.ModeShadow)
-	case "rule":
-		mode = ""
-	case string(engine.ModeShadow), string(engine.ModeEnforce), string(engine.ModeOff):
-	default:
-		writeErr(w, http.StatusBadRequest, "mode must be shadow, enforce, off or rule")
+	mode, ok := addMode(w, r)
+	if !ok {
 		return
 	}
 	data, rule, ok := readRule(w, r, cfg.Sigma.Options)
@@ -203,6 +197,7 @@ func (a *API) addSigma(w http.ResponseWriter, r *http.Request) {
 		failed(w, err)
 		return
 	}
+	replaced := fileThere(path)
 	if err := state.WriteFileAtomic(path, data, 0o640); err != nil {
 		failed(w, err)
 		return
@@ -213,7 +208,7 @@ func (a *API) addSigma(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := a.Modes.Set(id, engine.Mode(mode)); err != nil {
+	if err := a.setAddedMode(id, mode, replaced); err != nil {
 		failed(w, err)
 		return
 	}

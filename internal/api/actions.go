@@ -708,24 +708,57 @@ func (a *API) listPolicies(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// modeKeep, as ?mode= of a rule added, keeps the mode of the added rule it
+// replaces: an edit of a rule in enforce stays in enforce. A new rule
+// starts in shadow, as without it.
+const modeKeep = "keep"
+
+// addMode reads ?mode= of a rule being added: shadow (the default) shows
+// what it would do first; enforce or off; rule, what the rule itself says
+// (returned as ""); keep, see modeKeep.
+func addMode(w http.ResponseWriter, r *http.Request) (string, bool) {
+	switch mode := r.URL.Query().Get("mode"); mode {
+	case "":
+		return string(engine.ModeShadow), true
+	case "rule":
+		return "", true
+	case modeKeep, string(engine.ModeShadow), string(engine.ModeEnforce), string(engine.ModeOff):
+		return mode, true
+	}
+	writeErr(w, http.StatusBadRequest, "mode must be shadow, enforce, off, rule or keep")
+	return "", false
+}
+
+// setAddedMode sets the mode of a rule just written. replaced says whether
+// its file was there before: keep then leaves the mode as it is, and puts a
+// new rule in shadow.
+func (a *API) setAddedMode(id, mode string, replaced bool) error {
+	if mode == modeKeep {
+		if replaced {
+			return nil
+		}
+		mode = string(engine.ModeShadow)
+	}
+	return a.Modes.Set(id, engine.Mode(mode))
+}
+
+// fileThere reports whether a file is there (anything but "not there" counts:
+// a rule whose file cannot be read is not taken for a new one).
+func fileThere(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 // addPolicy stores a CEL rule, in the YAML of a rule file's entry, and
 // reloads. Its id decides whether it is new or replaces one added earlier.
-// ?mode= sets its mode: shadow (default) shows what it would do first,
-// enforce, off, or "rule" for what the rule itself says.
+// ?mode= sets its mode (addMode).
 func (a *API) addPolicy(w http.ResponseWriter, r *http.Request) {
 	dir, ok := a.policyDir(w)
 	if !ok {
 		return
 	}
-	mode := r.URL.Query().Get("mode")
-	switch mode {
-	case "":
-		mode = string(engine.ModeShadow)
-	case "rule":
-		mode = ""
-	case string(engine.ModeShadow), string(engine.ModeEnforce), string(engine.ModeOff):
-	default:
-		writeErr(w, http.StatusBadRequest, "mode must be shadow, enforce, off or rule")
+	mode, ok := addMode(w, r)
+	if !ok {
 		return
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRuleBytes))
@@ -766,6 +799,7 @@ func (a *API) storePolicy(w http.ResponseWriter, r *http.Request, dir, src, mode
 		failed(w, err)
 		return
 	}
+	replaced := fileThere(path)
 	file := wrapRule(src)
 	if err := state.WriteFileAtomic(path, []byte(file), 0o640); err != nil {
 		failed(w, err)
@@ -777,7 +811,7 @@ func (a *API) storePolicy(w http.ResponseWriter, r *http.Request, dir, src, mode
 			return
 		}
 	}
-	if err := a.Modes.Set(id, engine.Mode(mode)); err != nil {
+	if err := a.setAddedMode(id, mode, replaced); err != nil {
 		failed(w, err)
 		return
 	}

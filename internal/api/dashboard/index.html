@@ -381,6 +381,8 @@
             <option value="hosting">a bonus, but not for rented servers</option>
           </select>
         </div>
+        <!-- editing one of your own rules: which, its mode, and the way back to a new one -->
+        <p class="tester__editing" id="test-editing" role="status" hidden></p>
         <div class="field">
           <label for="test-rule" class="field__label">rule</label>
           <textarea id="test-rule" class="textarea" rows="13" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
@@ -412,6 +414,7 @@
         </div>
         <div class="field-row">
           <button type="submit" class="btn" id="test-run">test</button>
+          <button type="button" class="btn" id="test-save" hidden>save</button>
           <button type="button" class="btn" id="test-add" hidden>add in shadow</button>
           <span class="meta" id="test-hint" role="status" aria-live="polite"></span>
         </div>

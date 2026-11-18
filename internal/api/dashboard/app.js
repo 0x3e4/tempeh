@@ -3176,7 +3176,7 @@
       if (!kind) return null;
       const path = "api/" + kind + "/" + encodeURIComponent(r.id);
       return el("span", { class: "acts" },
-        kind === "policies" ? el("button", { type: "button", class: "link", onclick: () => editRule(r.id) }, "edit") : null,
+        el("button", { type: "button", class: "link", onclick: () => editRule(r) }, "edit"),
         sureButton("delete", () => doing(removal("rule:" + r.id, path), "Deleted " + clean(r.id) + "."), "rule:" + r.id));
     };
     full($("rules"), grid("rules", list, [
@@ -3199,13 +3199,15 @@
   }
 
   // A rule as written, into the tester: change it there and see what it
-  // would match, or add it as a rule of your own.
+  // would match, or add it as a rule of your own. One of your own is edited
+  // in its place.
   async function loadRule(r) {
-    if (ruling.added.has(r.id)) return editRule(r.id);
+    if (ruling.added.has(r.id) || ruling.uploaded.has(r.id)) return editRule(r);
     try {
       const src = await api("api/rules/" + encodeURIComponent(r.id) + "/source");
       tester.kind = src.kind === "policy" ? "policy" : "sigma";
       tester.drafts[tester.kind] = src.source;
+      tester.editing = null; // a rule of the files: saved, it is a new one with an id of its own
       renderTester();
       say("Loaded " + clean(r.id) + " from " + clean(src.file) + ". Changes here change nothing until you add the rule.");
       $("h-test").scrollIntoView({ block: "start" });
@@ -3215,13 +3217,77 @@
     }
   }
 
-  function editRule(id) {
-    const p = ruling.added.get(id);
-    tester.kind = "policy";
-    tester.drafts.policy = p.source;
+  // One of your own rules (an added CEL rule, an uploaded Sigma rule) into
+  // the tester to edit: save puts it in its place and keeps its mode.
+  async function editRule(r) {
+    const id = r.id, kind = ruling.added.has(id) ? "policy" : "sigma";
+    let source = kind === "policy" ? ruling.added.get(id).source : null;
+    if (source == null) {
+      try {
+        source = (await api("api/rules/" + encodeURIComponent(id) + "/source")).source;
+      } catch (err) {
+        say("Could not load " + clean(id) + ": " + clean(err.message), true);
+        return;
+      }
+    }
+    tester.kind = kind;
+    tester.drafts[kind] = source;
+    tester.editing = { id, kind, mode: r.mode };
     renderTester();
+    saveDrafts();
     $("h-test").scrollIntoView({ block: "start" });
-    $("test-rule").focus();
+    $("test-rule").focus({ preventScroll: true });
+  }
+
+  // The id a draft gives itself: a Sigma rule's top-level id, a CEL rule's
+  // also as the item of a rules: list; "" when there is none to read.
+  function draftID(src, kind) {
+    const re = kind === "sigma" ? /^id:[ \t]*["']?([^\s"'#]+)/m : /^(?:[ \t]*-[ \t]*)?id:[ \t]*["']?([^\s"'#]+)/m;
+    const m = re.exec(src || "");
+    return m ? m[1] : "";
+  }
+
+  // While a rule of your own is edited: which, its mode, and save while the
+  // draft keeps its id. With another id, the draft is a new rule and the
+  // one edited stays.
+  function renderEditing() {
+    const ed = tester.editing, note = $("test-editing");
+    const id = ed ? draftID($("test-rule").value, ed.kind) : "";
+    const same = !!ed && (!id || id === ed.id);
+    note.hidden = !ed;
+    $("test-save").hidden = !allowed.admin || !same;
+    $("test-add").textContent = same ? "save in shadow" : "add in shadow";
+    if (!ed) return;
+    const mode = MODES.includes(ed.mode) ? ", in " + ed.mode : ", which does not load";
+    note.replaceChildren(...(same
+      ? ["Editing ", el("code", {}, clean(ed.id)), mode + ". save puts it in its place and keeps its mode; save in shadow sets it to shadow."]
+      : ["The id is no longer ", el("code", {}, clean(ed.id)), ": add makes a new rule, and the one edited stays."]),
+    " ", el("button", { type: "button", class: "link", onclick: () => { tester.editing = null; renderEditing(); } }, "stop editing"));
+  }
+
+  // The rules came again: the mode of the one edited follows them, and a
+  // rule deleted is no longer edited.
+  function syncEditing() {
+    const ed = tester.editing;
+    if (!ed) return;
+    if (!ruling.added.has(ed.id) && !ruling.uploaded.has(ed.id)) tester.editing = null;
+    else {
+      const r = ruling.all.find((x) => x.id === ed.id);
+      if (r) ed.mode = r.mode;
+    }
+    renderEditing();
+  }
+
+  async function saveRule() {
+    const ed = tester.editing;
+    if (!ed) return;
+    saveDrafts();
+    let st = null;
+    await doing(async () => {
+      st = await write("POST", "api/" + (ed.kind === "policy" ? "policies" : "sigma") + "?mode=keep", $("test-rule").value, "text/plain");
+    }, () => st && st.id !== ed.id
+      ? "Added " + clean(st.id) + " as a new rule, in " + clean(st.mode) + "; " + clean(ed.id) + " stays as it was."
+      : "Saved " + clean(ed.id) + " in its place" + (st && st.mode ? ", in " + clean(st.mode) : "") + ".");
   }
 
   const TEMPLATES = {
@@ -3244,16 +3310,20 @@
     if (!t) return;
     tester.kind = "policy";
     tester.drafts.policy = t.join("\n") + "\n";
+    tester.editing = null;
     renderTester();
     saveDrafts();
     $("test-rule").focus();
   }
 
+  // Adds the draft in shadow; while a rule of your own is edited under the
+  // same id, it puts it in its place in shadow.
   async function addRule() {
     saveDrafts();
-    const kind = tester.kind === "policy" ? "policies" : "sigma";
+    const kind = tester.kind === "policy" ? "policies" : "sigma", ed = tester.editing;
+    const over = !!ed && $("test-save").hidden === false;
     await doing(() => write("POST", "api/" + kind, $("test-rule").value, "text/plain"),
-      "Added in shadow. It shows what it would do; switch it to enforce under Rules.");
+      over ? "Saved " + clean(ed.id) + " in its place, in shadow." : "Added in shadow. It shows what it would do; switch it to enforce under Rules.");
   }
 
   // ---- bans and status -------------------------------------------------------
@@ -3863,7 +3933,8 @@
   const REQUEST_HINT = ["POST /upload.php HTTP/1.1", "Host: shop.example.com", "User-Agent: python-requests/2.32",
     "Content-Type: multipart/form-data; boundary=x", "", "--x", "Content-Disposition: form-data; name=\"PHP_SESSION_UPLOAD_PROGRESS\"",
     "", "1", "--x--"].join("\n");
-  const tester = { kind: "sigma", against: "traffic", busy: false, drafts: { sigma: "", policy: "" }, request: "" };
+  // editing: the rule of your own the draft came from ({ id, kind, mode }), for this visit only
+  const tester = { kind: "sigma", against: "traffic", busy: false, drafts: { sigma: "", policy: "" }, request: "", editing: null };
 
   function loadDrafts() {
     try {
@@ -3890,6 +3961,7 @@
     $("against-traffic").hidden = tester.against !== "traffic";
     $("against-request").hidden = tester.against !== "request";
     $("test-hint").textContent = tester.against === "request" ? "the rule is optional: without one, see what the loaded rules do" : "";
+    renderEditing();
   }
 
   async function runTest(ev) {
@@ -4006,6 +4078,7 @@
         if (tester.kind === b.dataset.kind) return;
         saveDrafts();
         tester.kind = b.dataset.kind;
+        tester.editing = null; // the other kind's draft is not the rule edited
         renderTester();
         saveDrafts();
       });
@@ -4020,9 +4093,11 @@
     for (const id of ["test-rule", "test-request"]) {
       $(id).addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(saveDrafts, 500); });
     }
+    $("test-rule").addEventListener("input", renderEditing); // a new id makes it a new rule
     $("test-form").addEventListener("submit", runTest);
     $("test-template").addEventListener("change", useTemplate);
     $("test-add").addEventListener("click", addRule);
+    $("test-save").addEventListener("click", saveRule);
     renderTester();
     empty($("test-result"), "Test a rule before you load it.",
       "Against the requests in memory, the event logs of up to a week, or one request you paste, such as an advisory's proof of concept. Ctrl+Enter runs it.");
@@ -4519,6 +4594,7 @@
       ruling.added = new Map((added.status === "fulfilled" && added.value || []).map((p) => [p.id, p]));
       ruling.uploaded = new Set((uploaded.status === "fulfilled" && uploaded.value || []).map((s) => s.id));
       renderRules();
+      if (added.status === "fulfilled" && uploaded.status === "fulfilled") syncEditing(); // a list that failed to come says nothing of what was deleted
     }
     if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
     if (logins.status === "fulfilled") renderLogins(logins.value || [], stats.status === "fulfilled" ? stats.value : null);

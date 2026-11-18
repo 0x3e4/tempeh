@@ -136,13 +136,13 @@ type API struct {
 	ClientMeta *clientmeta.Fetcher
 	MCPKey     []byte
 
-	live      liveStreams  // the dashboard's live streams (live.go)
-	mcpLimit  mcpLimits    // the MCP server's rate limits (mcpauth.go)
+	live      liveStreams // the dashboard's live streams (live.go)
+	mcpLimit  mcpLimits   // the MCP server's rate limits (mcpauth.go)
 	mcpOnce   sync.Once
 	mcpReads  *http.ServeMux // what the MCP tools call in process (mcptools.go)
-	testing   atomic.Bool  // a rule test is running
-	searching atomic.Int32 // history searches running
-	auditing  atomic.Int32 // audit reads running
+	testing   atomic.Bool    // a rule test is running
+	searching atomic.Int32   // history searches running
+	auditing  atomic.Int32   // audit reads running
 }
 
 func tokenMatches(got, want string) bool {
