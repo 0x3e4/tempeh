@@ -2906,7 +2906,12 @@ limits:
 | `deny_fields` | `PHP_SESSION_UPLOAD_PROGRESS`, `__proto__` | names never accepted: form fields and their `[ ]` or `.` segments, JSON keys at any level, XML elements |
 
 A limit set to 0 is off. `deny_fields` matches names without regard to
-case.
+case, and replaces the list: keep `PHP_SESSION_UPLOAD_PROGRESS` in yours.
+
+Against PHP2Shell (CVE-2026-109618, CVE-2026-109619), two default rules
+go with it. `php-session-id-in-upload` blocks `PHPSESSID` sent as a part
+of an upload, and `php-session-id-malformed` a `PHPSESSID` cookie or query
+value PHP never issues (NUL, `%00`, more than 256 characters).
 
 #### What a body violation does
 
@@ -2948,6 +2953,11 @@ every key after it.
 gzip and deflate bodies are decompressed for inspection, up to `max_size`
 and at least 64 MiB. Express, for one, decompresses request bodies by
 default. Other encodings of form, JSON or XML bodies are refused.
+
+Brotli bodies of any type are blocked by the default rule
+`brotli-request-body`. Browsers send none, and a crafted one overflows the
+Brotli decoder in apps that decompress it (CVE-2026-111497, Broccoli2Shell:
+Node.js, Bun, Envoy, Python).
 
 A body that grows to more than 100 times its compressed size (past the
 first MiB) is a decompression bomb and refused (`limits.body.compression`).
@@ -7005,7 +7015,7 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | Metric | Labels / meaning |
 |---|---|
 | `tempeh_requests_total` | `action` (allow, challenge, tarpit, block), `category` (browser, ai_crawler, scanner, …) |
-| `tempeh_rule_hits_total` | `rule`, `title`, `source`, `mode` |
+| `tempeh_rule_hits_total` | `rule`, `title`, `source`, `mode`: since the worker started; a reload keeps a rule's count by its id |
 | `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total`, `tempeh_concurrency_limited_total`, `tempeh_challenges_solved_total`, `tempeh_challenges_failed_total`, `tempeh_challenges_automated_total`, `tempeh_challenges_harder_total`, `tempeh_private_tokens_redeemed_total`, `tempeh_private_tokens_refused_total` | counters |
 | `tempeh_responses_total` | `class` (2xx … 5xx) |
 | `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |

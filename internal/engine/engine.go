@@ -98,18 +98,50 @@ type RuleSet struct {
 	// too large for its cost limit, a header it reads left out) to get past
 	// it. Without it, such a rule is skipped (fail_open).
 	FailClosed bool
-	hits       []atomic.Uint64
-	errs       []atomic.Uint64
+	// Counters per rule, shared by rule ID with the set this one replaced
+	// (Engine.Swap): a reload keeps the counts, and requests still on the
+	// old set count towards them too.
+	hits []*atomic.Uint64
+	errs []*atomic.Uint64
 }
 
 // NewRuleSet wraps compiled rules.
 func NewRuleSet(rules []Rule, th Thresholds) *RuleSet {
-	return &RuleSet{
+	s := &RuleSet{
 		Rules:      rules,
 		Thresholds: th,
 		MaxPenalty: float64(th.Block),
-		hits:       make([]atomic.Uint64, len(rules)),
-		errs:       make([]atomic.Uint64, len(rules)),
+		hits:       make([]*atomic.Uint64, len(rules)),
+		errs:       make([]*atomic.Uint64, len(rules)),
+	}
+	for i := range rules {
+		s.hits[i], s.errs[i] = new(atomic.Uint64), new(atomic.Uint64)
+	}
+	return s
+}
+
+// inherit takes over old's counters for the rules with the same ID. A rule
+// whose ID comes twice keeps one counter of its own per place: the first
+// takes the old one.
+func (s *RuleSet) inherit(old *RuleSet) {
+	if old == nil {
+		return
+	}
+	type counters struct{ hits, errs *atomic.Uint64 }
+	prev := make(map[string]counters, len(old.Rules))
+	for i, r := range old.Rules {
+		if id := r.Meta().ID; id != "" {
+			if _, seen := prev[id]; !seen {
+				prev[id] = counters{old.hits[i], old.errs[i]}
+			}
+		}
+	}
+	for i, r := range s.Rules {
+		id := r.Meta().ID
+		if c, ok := prev[id]; ok {
+			s.hits[i], s.errs[i] = c.hits, c.errs
+			delete(prev, id)
+		}
 	}
 }
 
@@ -334,5 +366,10 @@ func New(rs *RuleSet) *Engine {
 // the request and the response phase of one request.
 func (e *Engine) Rules() *RuleSet { return e.set.Load() }
 
-// Swap atomically replaces the active rule set.
-func (e *Engine) Swap(rs *RuleSet) { e.set.Store(rs) }
+// Swap atomically replaces the active rule set. The new set keeps the hit
+// and error counts of the rules it shares IDs with. Swaps must not run
+// concurrently (reloads hold a lock).
+func (e *Engine) Swap(rs *RuleSet) {
+	rs.inherit(e.set.Load())
+	e.set.Store(rs)
+}

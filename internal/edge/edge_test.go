@@ -254,6 +254,102 @@ func TestBlocks(t *testing.T) {
 	}
 }
 
+// A Brotli body never reaches the upstream, whatever its type; gzip and
+// encodings that only look like br pass.
+func TestBrotliRequestBody(t *testing.T) {
+	h := newHarness(t, "")
+	for _, c := range []struct {
+		ctype, enc string
+		blocked    bool
+	}{
+		{"application/octet-stream", "br", true},
+		{"", "BR", true},
+		{"text/plain", "gzip, br", true},
+		{"application/octet-stream", "br ,identity", true},
+		{"application/json", "br", true}, // refused by limits.body.encoding too
+		{"application/octet-stream", "gzip", false},
+		{"application/octet-stream", "x-br", false},
+		{"application/octet-stream", "brotli2", false},
+	} {
+		req, _ := http.NewRequest("POST", h.front.URL+"/upload", strings.NewReader("\x1b\x00\x00\x00"))
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		if c.ctype != "" {
+			req.Header.Set("Content-Type", c.ctype)
+		}
+		req.Header.Set("Content-Encoding", c.enc)
+		resp, ev := h.do(h.front.Client(), req)
+		matched := false
+		for _, m := range ev.Decision.Matches {
+			matched = matched || m.Rule == "brotli-request-body"
+		}
+		if matched != c.blocked || c.blocked && resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%q %q: status %d, matched %v, want blocked %v", c.ctype, c.enc, resp.StatusCode, matched, c.blocked)
+		}
+	}
+}
+
+// PHP2Shell's session id: as an upload part, and in a form PHP never
+// issues, in a cookie or the query. Real session ids pass.
+func TestPHPSessionRules(t *testing.T) {
+	h := newHarness(t, "")
+	part := func(name string) string { return `Content-Disposition: form-data; name="` + name + `"` + "\r\n\r\nx" }
+	for _, c := range []struct {
+		name    string
+		blocked bool
+	}{
+		{"PHPSESSID", true},
+		{"phpsessid", true},
+		{"  PHPSESSID", true},
+		{"PHPSESSID[]", true},
+		{"PHPSESSID\x00x", true},
+		{"PHPSESSID_old", false},
+		{"my_PHPSESSID", false},
+	} {
+		resp, ev := h.post("", mpType, multipartBody(part("title"), part(c.name)), false)
+		if m := findMatch(ev, "php-session-id-in-upload"); (m != nil) != c.blocked || c.blocked && resp.StatusCode != http.StatusForbidden {
+			t.Errorf("upload field %q: status %d, matched %v", c.name, resp.StatusCode, m != nil)
+		}
+	}
+	form := "application/x-www-form-urlencoded"
+	if _, ev := h.post("", form, []byte("PHPSESSID=abc&a=1"), false); findMatch(ev, "php-session-id-in-upload") != nil {
+		t.Error("a urlencoded form (session.use_trans_sid) is not an upload")
+	}
+
+	sid := "k3vdo1q8m0lsb2hn9e7c4a6fpt"
+	for _, c := range []struct {
+		cookie, query string
+		blocked       bool
+	}{
+		{"PHPSESSID=" + sid, "", false},
+		{"theme=dark; PHPSESSID=" + sid + "; lang=de", "", false},
+		{"PHPSESSID=" + sid + ", lang=de", "", false}, // HTTP/2 cookies, joined
+		{"PHPSESSID=a,b-c", "", false},                // sid_bits_per_character 6
+		{"PHPSESSID=", "", false},
+		{"", "PHPSESSID=" + sid + "&page=2", false},
+		{"PHPSESSID=%00", "", true},
+		{"PHPSESSID=a<b", "", true},
+		{"lang=de; phpsessid=abc'", "", true},
+		{"PHPSESSID=" + strings.Repeat("a", 257), "", true},
+		{"", "PHPSESSID=%00", true},
+		{"", "page=2&PHPSESSID=a%2500", true},
+		{"", "PHPSESSID=" + strings.Repeat("b", 300), true},
+	} {
+		req, _ := http.NewRequest("GET", h.front.URL+"/index.php?"+c.query, nil)
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		if c.cookie != "" {
+			req.Header.Set("Cookie", c.cookie)
+		}
+		resp, ev := h.do(h.front.Client(), req)
+		if m := findMatch(ev, "php-session-id-malformed"); (m != nil) != c.blocked || c.blocked && resp.StatusCode != http.StatusForbidden {
+			t.Errorf("cookie %q query %q: status %d, matched %v", c.cookie, c.query, resp.StatusCode, m != nil)
+		}
+	}
+}
+
 func TestReputationEscalates(t *testing.T) {
 	h := newHarness(t, "")
 	// A webshell hit that succeeds is only known after the response ...

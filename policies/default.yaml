@@ -47,6 +47,41 @@ rules:
     score: 40
     mode: shadow
 
+  - id: brotli-request-body
+    title: Request body compressed with Brotli (Broccoli2Shell)
+    # Browsers do not compress what they send. A Brotli body goes to the
+    # decoder of the app behind tempeh: libbrotli 1.0.3 to 1.2.0 writes out
+    # of bounds on a crafted one (CVE-2026-111497; Node.js, Bun, Envoy,
+    # Python). tempeh refuses Brotli forms, JSON and XML anyway
+    # (limits.body.encoding); this covers every other body.
+    when: >
+      "content-encoding" in req.headers
+      && req.headers["content-encoding"].matches('(?i)(^|,)[ \t]*br[ \t]*(,|$)')
+    action: block
+
+  - id: php-session-id-in-upload
+    title: PHP session id sent as a part of an upload (PHP2Shell)
+    # PHP2Shell (CVE-2026-109618, CVE-2026-109619) sends PHPSESSID as a
+    # multipart field next to PHP_SESSION_UPLOAD_PROGRESS, which
+    # limits.body.deny_fields refuses. Browsers carry the session id in a
+    # cookie; only session.use_trans_sid pages, off since PHP 7.1, put it
+    # in a form. PHP drops leading spaces and what follows a NUL.
+    when: >
+      body.type == "multipart"
+      && body.fields.exists(f, f.matches('(?i)^\\s*phpsessid(\\[|\\x00|$)'))
+    action: block
+
+  - id: php-session-id-malformed
+    title: PHP session id PHP never issues (PHP2Shell)
+    # PHP's session ids are letters, digits, "," and "-", 256 at most.
+    # Anything else (NUL, %00, bytes of a heap leak) is an attack on the
+    # session code. Cookies may come joined by "; " or ", " (HTTP/2).
+    when: >
+      ("cookie" in req.headers
+        && req.headers["cookie"].matches('(?i)(^|[;,])[ \t]*phpsessid=([A-Za-z0-9,-]*[^A-Za-z0-9,; \t-]|[A-Za-z0-9,-]{257})'))
+      || req.query.matches('(?i)(^|[&;])phpsessid=([A-Za-z0-9,-]*[^A-Za-z0-9,&;-]|[A-Za-z0-9,-]{257})')
+    action: block
+
   - id: greynoise-malicious
     title: GreyNoise saw this address attack the internet
     # With greynoise enabled: an address GreyNoise watched scanning and

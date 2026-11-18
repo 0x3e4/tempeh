@@ -186,3 +186,30 @@ func TestDryRunCountsNothing(t *testing.T) {
 		}
 	}
 }
+
+// A reload keeps the counts of the rules that stay, also those of requests
+// still on the old set; a new rule starts at 0, and an ID twice counts apart.
+func TestSwapKeepsCounts(t *testing.T) {
+	th := Thresholds{Block: 80}
+	old := NewRuleSet([]Rule{rule("a", ActionScore, 10, ModeEnforce, True), rule("gone", ActionScore, 10, ModeEnforce, True)}, th)
+	e := New(old)
+	old.Evaluate(&Request{})
+	old.Evaluate(&Request{})
+	fresh := NewRuleSet([]Rule{rule("a", ActionScore, 20, ModeShadow, True), rule("new", ActionScore, 10, ModeEnforce, True),
+		rule("a", ActionScore, 10, ModeEnforce, True)}, th)
+	e.Swap(fresh)
+	old.Evaluate(&Request{}) // in flight when the set changed
+	e.Rules().Evaluate(&Request{})
+	got := map[int]uint64{}
+	for i, st := range e.Rules().Stats() {
+		got[i] = st.Hits
+	}
+	if got[0] != 4 || got[1] != 1 || got[2] != 1 {
+		t.Fatalf("hits after the swap: %v, want a=4, new=1, second a=1", got)
+	}
+	again := NewRuleSet([]Rule{rule("gone", ActionScore, 10, ModeEnforce, True)}, th)
+	e.Swap(again)
+	if st := e.Rules().Stats()[0]; st.Hits != 0 {
+		t.Fatalf("a rule removed and added again: %d hits, want 0", st.Hits)
+	}
+}

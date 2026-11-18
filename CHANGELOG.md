@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The default rule `brotli-request-body` blocks request bodies compressed
+  with Brotli, of any type. Browsers send none, and a crafted one overflows
+  the Brotli decoder of the app behind tempeh (CVE-2026-111497,
+  Broccoli2Shell: libbrotli 1.0.3 to 1.2.0 in Node.js, Bun, Envoy and
+  Python). Forms, JSON and XML in Brotli were refused already.
+- Two default rules against PHP2Shell (CVE-2026-109618, CVE-2026-109619)
+  next to `limits.body.deny_fields`: `php-session-id-in-upload` blocks
+  `PHPSESSID` sent as a part of an upload, and `php-session-id-malformed`
+  a `PHPSESSID` cookie or query value PHP never issues (anything but
+  letters, digits, `,` and `-`, or more than 256 characters).
 - tempeh has an MCP server of its own (`dashboard.mcp`): Claude (web,
   desktop, phone, Claude Code) and other MCP clients read traffic,
   decisions, traces, bans and status, and, for operators who tick it, ban,
@@ -790,6 +800,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rule hits no longer go back to 0 on every reload (a rule edited or
+  switched, Sigma fetched, tempeh.yaml changed, another worker's change):
+  a rule keeps its count by its id, on *Rules* and in
+  `tempeh_rule_hits_total`. Counts are a worker's, since it started; the
+  page says so.
 - The dashboard's bar no longer says *live* after *pause* closed the
   stream.
 - The alerts' state no longer repeats the Apprise server beside it; the form

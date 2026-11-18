@@ -3033,7 +3033,7 @@
     const list = ruling.all.concat(failed).filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + r.source).toLowerCase().includes(q))
       .sort((a, b) => (!!b.failed - !!a.failed) || (mine(b) - mine(a)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
     $("rules-meta").textContent = fmt(ruling.all.length) + " loaded, " + fmt(ruling.all.filter((r) => r.mode === "shadow").length) + " in shadow" +
-      (failed.length ? ", " + fmt(failed.length) + " not loaded" : "");
+      (failed.length ? ", " + fmt(failed.length) + " not loaded" : "") + ". Hits count on this worker since it started.";
     if (!list.length) {
       empty($("rules"), "No rule matches.", "Rules come from the policy files, the Sigma sources and what was added below.");
       return;
@@ -3060,7 +3060,7 @@
     full($("rules"),
       el("div", { class: "table-wrap" }, el("table", { class: "compact" },
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "rule"), el("th", { scope: "col", class: "opt" }, "source"), el("th", { scope: "col", class: "opt" }, "does"),
-          el("th", { scope: "col" }, "mode"), el("th", { scope: "col", class: "num opt" }, "hits"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
+          el("th", { scope: "col" }, "mode"), el("th", { scope: "col", class: "num opt", title: "On this worker since it started; a reload keeps them" }, "hits"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Actions")))),
         el("tbody", {}, shown.map((r) => el("tr", { key: r.id },
           el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: "Load into Test a rule: " + clean(r.title || r.id), onclick: () => loadRule(r) }, clean(r.title || r.id)),
             r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
