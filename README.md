@@ -2321,7 +2321,7 @@ load. A rule whose `id` is used by another is refused.
 | Variable | Fields |
 |---|---|
 | `req` | `id`, `ip`, `method`, `scheme`, `host` (the raw header), `host_normalized` (lowercase, without port and trailing dot), `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names` |
-| `req`, set by tempeh | `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `labyrinth` (a link of the [labyrinth](#labyrinth) followed), `route`, `cost` (see [Costs](#costs)), `backend` (the route that took it; see [Routes and backends](#routes-and-backends)) |
+| `req`, set by tempeh | `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `labyrinth` (a link of the [labyrinth](#labyrinth) followed), `route`, `cost` (see [Costs](#costs)), `backend` (the route that took it; see [Routes and backends](#routes-and-backends)), `bad_base64` (list of where Base64 has impossible padding: `path`, `query:<name>`, `cookie:<name>`, `header:<name>`) |
 | `client`: who | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)) |
 | `client`: signals | `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash` |
 | `client`: where from | `country` (see [Countries](#countries-geoip); `""` without), `asn`, `as_org`, `hosting`, `feeds` (list; see [Address lists](#address-lists)), `greynoise` (a map, see below), `onion` (a visitor of the [onion service](#onion-services-tor)) |
@@ -2347,6 +2347,14 @@ without a body. `body.length` is -1 without Content-Length. `body.fields`
 holds form field names, JSON keys or XML elements, the first 32. Rules see
 the first `limits.buffer_body` bytes (64 KiB); see
 [Request bodies](#request-bodies).
+
+**Base64 padding.** `req.bad_base64` names the path, query values, cookies
+and headers that hold Base64 (16 characters or more) with more than two
+`=`, or with `=` that leave the length short of a multiple of four. No
+encoder writes that; Java's AVX-512 decoder overflows on it
+(CVE-2026-114938, Java4Shell), and the default rule `base64-bad-padding`
+blocks it. Body values are not checked: patch, or run Java with
+`-XX:-UseBASE64Intrinsics`.
 
 **Networks and lists.** `client.asn`, `client.as_org` and `client.hosting`
 come from `geoip.asn_database`, and `client.feeds` names the
@@ -3252,7 +3260,9 @@ A page is a few kilobytes made in well under a millisecond. `delay` holds
 each one in a place of the tarpit's (`tarpit.max_concurrent`); when they
 are all taken, pages go out at once.
 
-The dashboard gets a *labyrinth* figure and tab once a page went out.
+The dashboard offers a *labyrinth* filter on its decisions once a rule
+that sends there is loaded (enforce or shadow) or a page went out, and a
+figure once the window counts a page.
 `tempeh ctl events -action labyrinth`, `ctl stats`, and
 `tempeh_labyrinth_pages_total` on `/metrics` count them.
 

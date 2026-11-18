@@ -350,6 +350,36 @@ func TestPHPSessionRules(t *testing.T) {
 	}
 }
 
+// Java4Shell's Base64: blocked where a Java app decodes it, real tokens and
+// long names with empty values pass.
+func TestBase64BadPadding(t *testing.T) {
+	h := newHarness(t, "")
+	bad := strings.Repeat("A", 64) + "="
+	for _, c := range []struct {
+		path    string
+		hdr     map[string]string
+		blocked bool
+	}{
+		{"/rest/api?token=" + bad, nil, true},
+		{"/rest/api", map[string]string{"Authorization": "Basic " + bad}, true},
+		{"/rest/api", map[string]string{"Cookie": "JSESSIONID=" + bad}, true},
+		{"/rest/api", map[string]string{"Authorization": "Basic dXNlcjpwYXNzd29yZDEyMw=="}, false},
+		{"/search?search_query_text=&page_number_selected=&q=" + strings.Repeat("A", 63) + "=", nil, false},
+	} {
+		hdr := map[string]string{}
+		for k, v := range browserHeaders {
+			hdr[k] = v
+		}
+		for k, v := range c.hdr {
+			hdr[k] = v
+		}
+		resp, ev := h.get(c.path, hdr)
+		if m := findMatch(ev, "base64-bad-padding"); (m != nil) != c.blocked || c.blocked && resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s %v: status %d, matched %v", c.path, c.hdr, resp.StatusCode, m != nil)
+		}
+	}
+}
+
 func TestReputationEscalates(t *testing.T) {
 	h := newHarness(t, "")
 	// A webshell hit that succeeds is only known after the response ...

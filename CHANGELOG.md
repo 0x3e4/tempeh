@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `req.bad_base64` names where a request carries Base64 with padding no
+  encoder writes (more than two `=`, or a length short of a multiple of
+  four, from 16 characters): a path segment, query value, cookie or
+  header. The default rule `base64-bad-padding` blocks it: Java's AVX-512
+  Base64 decoder writes out of bounds on such input (CVE-2026-114938,
+  Java4Shell). Body values are not checked.
 - The default rule `brotli-request-body` blocks request bodies compressed
   with Brotli, of any type. Browsers send none, and a crafted one overflows
   the Brotli decoder of the app behind tempeh (CVE-2026-111497,
@@ -800,6 +806,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The decisions' *labyrinth* filter shows once a rule that sends there is
+  loaded (enforce or shadow) or a page of it went out, on the decisions
+  page too; it showed only while the overview's window counted a page.
+  The status has `labyrinth` and a `labyrinth` counter for it.
 - Rule hits no longer go back to 0 on every reload (a rule edited or
   switched, Sigma fetched, tempeh.yaml changed, another worker's change):
   a rule keeps its count by its id, on *Rules* and in

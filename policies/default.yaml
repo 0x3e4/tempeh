@@ -82,6 +82,17 @@ rules:
       || req.query.matches('(?i)(^|[&;])phpsessid=([A-Za-z0-9,-]*[^A-Za-z0-9,&;-]|[A-Za-z0-9,-]{257})')
     action: block
 
+  - id: base64-bad-padding
+    title: Base64 with padding no encoder writes (Java4Shell)
+    # More than two "=", or "=" that do not make the length a multiple of
+    # four, after 16 characters or more: in a path segment, query value,
+    # cookie or header (req.bad_base64 names where). Java's AVX-512 Base64
+    # intrinsic writes out of bounds on it (CVE-2026-114938); every other
+    # decoder refuses it. Body values are not seen: patch, or run Java
+    # with -XX:-UseBASE64Intrinsics.
+    when: size(req.bad_base64) > 0
+    action: block
+
   - id: greynoise-malicious
     title: GreyNoise saw this address attack the internet
     # With greynoise enabled: an address GreyNoise watched scanning and

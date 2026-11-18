@@ -638,6 +638,12 @@
 
   const inUse = () => state.challenges || ((traffic.report || {}).totals || {}).challenge > 0;
 
+  // The labyrinth's tab shows once it is in use: a rule may send requests
+  // there, this worker served a page of it, or the window counts one.
+  function showMazeTab() {
+    $("tab-labyrinth").hidden = !state.maze && !state.mazeSeen && state.action !== "labyrinth";
+  }
+
   function renderTotals(count) {
     const at = point(traffic), t = at || traffic.report.totals || {}, req = t.requests || 0;
     const cell = (key, value, note) => {
@@ -653,10 +659,11 @@
     const was = new Map([...$("totals").querySelectorAll("[data-n]")].map((n) => [n.parentNode.dataset.key, +n.dataset.n]));
     cancelAnimationFrame(counting);
     // Challenges get a figure once they are in use, the labyrinth once it
-    // served a page; so does its tab.
+    // served a page in the window.
     const maze = ((traffic.report || {}).totals || {}).labyrinth > 0;
     $("totals").dataset.n = String(4 + (inUse() ? 1 : 0) + (maze ? 1 : 0));
-    $("tab-labyrinth").hidden = !maze && state.action !== "labyrinth";
+    state.mazeSeen = maze;
+    showMazeTab();
     full($("totals"),
       cell("requests", req, "# requests" + (state.host ? " to " + state.host : "") + (at ? ", " + stepLabel(traffic, traffic.cursor) : " " + inWindow())),
       cell("block", t.block, "# blocked, " + pct(t.block, req)),
@@ -3181,6 +3188,8 @@
     state.history = s.history || "";
     state.historyOff = s.history_off || "";
     state.challenges = s.thresholds.challenge > 0 || (s.counters && s.counters.challenged > 0);
+    state.maze = !!s.labyrinth;
+    showMazeTab();
     const rules = Object.entries(s.rules || {}).sort();
     const total = rules.reduce((a, [, n]) => a + n, 0);
     const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));

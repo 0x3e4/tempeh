@@ -629,6 +629,7 @@ func (r *Request) activation() map[string]any {
 			"ua":              r.Header("user-agent"),
 			"headers":         r.Headers,
 			"header_names":    names,
+			"bad_base64":      append([]string{}, badBase64(r)...),
 			"robots":          r.Robots,
 			"labyrinth":       r.Labyrinth,
 			"route":           r.Route,

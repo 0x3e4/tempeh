@@ -317,6 +317,9 @@ type Status struct {
 	Bans      int               `json:"bans"`
 	Dropped   uint64            `json:"events_dropped"`
 	Threshold engine.Thresholds `json:"thresholds"`
+	// Labyrinth: a rule loaded (in enforce or shadow) may send requests into
+	// the labyrinth, so the dashboard offers its filter.
+	Labyrinth bool `json:"labyrinth,omitempty"`
 	// Node is this worker's name and Nodes every worker sharing its data
 	// directory, this one first (only with cluster.node). Counters,
 	// tracked clients and uptime are this worker's own.
@@ -395,6 +398,7 @@ func (a *API) counters() map[string]uint64 {
 		"blocked":       c.Blocked.Load(),
 		"tarpitted":     c.Tarpitted.Load(),
 		"challenged":    c.Challenged.Load(),
+		"labyrinth":     c.Labyrinth.Load(),
 		"solved":        c.ChallengesSolved.Load(),
 		"tokens":        c.TokensRedeemed.Load(),
 		"ban_hits":      c.BannedHits.Load(),
@@ -408,9 +412,11 @@ func (a *API) counters() map[string]uint64 {
 func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	rs := a.Edge.Engine.Rules()
 	rules := map[string]int{}
+	maze := false
 	for _, r := range rs.Rules {
 		m := r.Meta()
 		rules[m.Source+"/"+string(m.Mode)]++
+		maze = maze || m.Action == engine.ActionLabyrinth && m.Mode != engine.ModeOff
 	}
 	st := Status{
 		Version:   a.Version,
@@ -421,6 +427,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		Bans:      len(a.Edge.Bans.List()),
 		Dropped:   a.Edge.Events.Dropped.Load(),
 		Threshold: rs.Thresholds,
+		Labyrinth: maze || a.Edge.Counters.Labyrinth.Load() > 0,
 	}
 	if nodes := a.Edge.Events.Nodes(); nodes[0].Name != "" {
 		nodes[0].Version, nodes[0].Started = a.Version, a.Started.UTC() // this worker knows its own
