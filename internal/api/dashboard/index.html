@@ -222,12 +222,18 @@
       <h2 id="h-map">Where requests come from</h2>
       <p class="meta" id="map-meta"></p>
     </div>
-    <div class="worldmap" id="worldmap"></div>
-    <p class="meta worldmap__unplaced" id="map-unplaced" hidden></p>
-    <details class="worldmap__all" id="map-all">
-      <summary class="link">every country, as a table</summary>
-      <div class="region" id="map-table"></div>
-    </details>
+    <div class="worldmap-row">
+      <div class="worldmap" id="worldmap"></div>
+      <div class="map-side top">
+        <h3>Countries</h3>
+        <div class="region" id="map-side"></div>
+        <p class="meta worldmap__unplaced" id="map-unplaced" hidden></p>
+        <details class="worldmap__all" id="map-all">
+          <summary class="link">every country, as a table</summary>
+          <div class="region" id="map-table"></div>
+        </details>
+      </div>
+    </div>
     <p class="meta block__note" id="map-host-all" hidden>One host keeps its countries for the minutes it keeps, not for every day: pick a window up to 24h, or all hosts.</p>
     <p class="meta block__note" id="map-empty" hidden>No countries yet. Set <code>geoip.header</code> (CF-IPCountry behind Cloudflare) or <code>geoip.database</code> in tempeh.yaml.</p>
   </section>
@@ -575,7 +581,7 @@
       <h2 id="h-greynoise">GreyNoise</h2>
       <p class="sync" id="gn-state"></p>
     </div>
-    <p class="meta block__lede">GreyNoise watches who scans and attacks the internet at large. tempeh asks it about clients it found suspicious, in the background, never on their request; their next request carries the answer, and rules see it as <code>client.greynoise</code>. Their addresses go to GreyNoise. Your GreyNoise Block lists go under address lists below, fetched with the same key.</p>
+    <p class="meta block__lede">GreyNoise watches who scans and attacks the internet at large. tempeh asks it about clients it found suspicious, in the background, never on their request; their next request carries the answer, and rules see it as <code>client.greynoise</code>. Their addresses go to GreyNoise. Your GreyNoise Block lists go under address lists below: a token link fetches itself, any other with this key.</p>
     <dl class="facts facts--grid" id="gn-facts"></dl>
     <form class="alerts-form" id="gn-form" novalidate>
       <label class="alerts-event">

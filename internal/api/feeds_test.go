@@ -2,11 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/feed"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // Address lists added and removed on the dashboard go into tempeh.yaml and
@@ -14,7 +16,10 @@ import (
 // list's address goes nowhere a route set there may not.
 func TestFeedsOnTheDashboard(t *testing.T) {
 	e := setup(t)
+	var audit syncBuffer
+	e.a.Log = slog.New(slog.NewJSONHandler(&audit, nil))
 	e.a.Edge.Feeds = feed.New(nil, time.Hour, "", nil)
+	e.a.Secrets, _ = state.NewSecrets("", nil)
 	path := withConfigFile(t, e)
 	c := dashboardActions(t, e)
 	names := func() []string {
@@ -48,9 +53,15 @@ func TestFeedsOnTheDashboard(t *testing.T) {
 		}
 	}
 
-	// The list as shown: without a key in its address.
+	// A link with a key of its own in it: the link is a secret, and the
+	// list as tempeh.yaml, the list and the audit log have it is without.
 	if code, b := c.do("POST", "/api/feeds", `{"name":"paid","url":"https://lists.example.com/drop.txt?key=hunter2"}`, nil); code != 200 {
 		t.Fatalf("add with a key: %d %s", code, b)
+	}
+	fileLacks(t, path, "hunter2")
+	fileHas(t, path, "url_secret: true")
+	if got := e.a.Secrets.Values()[state.SecretFeedURL+"paid"]; got != "https://lists.example.com/drop.txt?key=hunter2" {
+		t.Fatalf("the secret: %q", got)
 	}
 	code, b := c.do("GET", "/api/feeds", "", nil)
 	var rep FeedsReport
@@ -63,6 +74,9 @@ func TestFeedsOnTheDashboard(t *testing.T) {
 		t.Fatalf("remove: %d", code)
 	}
 	fileLacks(t, path, "lists.example.com")
+	if _, ok := e.a.Secrets.Values()[state.SecretFeedURL+"paid"]; ok {
+		t.Error("the link stayed after the list went")
+	}
 	if got := names(); len(got) != 1 || got[0] != "tor" {
 		t.Errorf("after removing paid: %v", got)
 	}
@@ -77,7 +91,7 @@ func TestFeedsOnTheDashboard(t *testing.T) {
 	}
 	for body, want := range map[string]string{
 		`{"name":"gn-other","url":"https://lists.example.com/l","key":"greynoise"}`:           "greynoise.io only",
-		`{"name":"gn-inurl","url":"https://api.greynoise.io/l?key=sekrit","key":"greynoise"}`: "leave the key out",
+		`{"name":"gn-inurl","url":"https://api.greynoise.io/l?key=sekrit","key":"greynoise"}`: "without a key",
 		`{"name":"gn-what","url":"https://api.greynoise.io/l","key":"aws"}`:                   "no key tempeh holds",
 	} {
 		if code, b := c.do("POST", "/api/feeds", body, nil); code != 400 || !strings.Contains(b, want) {
@@ -87,6 +101,20 @@ func TestFeedsOnTheDashboard(t *testing.T) {
 	fileLacks(t, path, "sekrit")
 	if code, _ := c.do("DELETE", "/api/feeds/greynoise", "", nil); code != 204 {
 		t.Errorf("remove the greynoise list: %d", code)
+	}
+
+	// GreyNoise's other kind of link: its token in the path, no key.
+	tokened := "https://api.greynoise.io/v3/workspaces/0b5c1a2e/blocklists/token/c2VrcmV0LXRva2Vu"
+	if code, b := c.do("POST", "/api/feeds", `{"name":"gn-token","url":"`+tokened+`"}`, nil); code != 200 || strings.Contains(b, "c2VrcmV0") ||
+		!strings.Contains(b, `"secret": true`) || !strings.Contains(b, "/blocklists/token/…") {
+		t.Fatalf("a tokenized link: %d %s", code, b)
+	}
+	fileLacks(t, path, "c2VrcmV0")
+	if src := e.a.Edge.Feeds.Sources(); src[len(src)-1].Name != "gn-token" || !src[len(src)-1].URLSecret || src[len(src)-1].Key != "" {
+		t.Fatalf("taken up as %+v", src[len(src)-1])
+	}
+	if strings.Contains(audit.String(), "c2VrcmV0") || strings.Contains(audit.String(), "hunter2") {
+		t.Errorf("a token in the audit log:\n%s", audit.String())
 	}
 
 	if code, _ := c.do("DELETE", "/api/feeds/nope", "", nil); code != 404 {

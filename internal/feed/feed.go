@@ -39,6 +39,49 @@ type Source struct {
 	// (TEMPEH_GREYNOISE_KEY, or the one set on the dashboard) as its key
 	// header, to a greynoise.io address only.
 	Key string `yaml:"key,omitempty"`
+	// URLSecret: the link holds a token of its own (a GreyNoise Block
+	// list's tokenized URL), so it is kept as a secret (feeds.url.<name>,
+	// set on the dashboard), never in tempeh.yaml; url holds it without the
+	// token, for people to read (Shown).
+	URLSecret bool `yaml:"url_secret,omitempty"`
+}
+
+// TokenURL reports whether a list's link carries a secret of its own: a
+// user and password, a query (?token=, ?key=), or a path segment after
+// token (GreyNoise's /blocklists/token/<token>).
+func TokenURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	if u.User != nil || u.RawQuery != "" {
+		return true
+	}
+	parts := strings.Split(u.Path, "/")
+	for i := 1; i < len(parts); i++ {
+		if p := strings.ToLower(parts[i-1]); (p == "token" || p == "tokens") && parts[i] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Shown is a list's link as it may be shown and logged: without a user,
+// a query or a fragment, and with "…" for the segment after token.
+func Shown(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	parts := strings.Split(u.Path, "/")
+	for i := 1; i < len(parts); i++ {
+		if p := strings.ToLower(parts[i-1]); (p == "token" || p == "tokens") && parts[i] != "" {
+			parts[i] = "…"
+		}
+	}
+	u.Path, u.RawPath = strings.Join(parts, "/"), ""
+	return strings.ReplaceAll(u.String(), "%E2%80%A6", "…") // the ellipsis as itself, not escaped
 }
 
 // KeyGreyNoise is the key of GreyNoise's lists (GreyNoise Block).
@@ -365,9 +408,21 @@ func (s *Set) fetch(ctx context.Context, src Source) ([]byte, error) {
 	if src.File != "" {
 		return os.ReadFile(src.File)
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", src.URL, nil)
+	target := src.URL
+	if src.URLSecret { // the whole link, its token in it, is a secret
+		if s.Secret != nil {
+			target = s.Secret("url:" + src.Name)
+		}
+		switch {
+		case target == "" || target == src.URL:
+			return nil, fmt.Errorf("its link is kept as a secret, and none is set: add the list again on the dashboard")
+		case !strings.HasPrefix(target, "https://"):
+			return nil, fmt.Errorf("its link must be https://")
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
 	if err != nil {
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	req.Header.Set("User-Agent", "tempeh feed")
 	if src.Key != "" {
@@ -550,7 +605,7 @@ func (s *Set) refreshKeyed(ctx context.Context, name string) {
 	s.mu.Lock()
 	var keyed []Source
 	for _, src := range s.sources {
-		if src.Key == name {
+		if src.Key == name || src.URLSecret && name == "url:"+src.Name {
 			keyed = append(keyed, src)
 		}
 	}

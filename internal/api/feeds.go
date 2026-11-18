@@ -10,6 +10,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/netguard"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // Address lists (feeds.lists) on the dashboard: what each holds and how it
@@ -26,6 +27,8 @@ type FeedInfo struct {
 	File string `json:"file,omitempty"`
 	// Key names the key it is fetched with (greynoise), never the key.
 	Key string `json:"key,omitempty"`
+	// Secret: its link holds a token, kept as a secret; URL is without it.
+	Secret bool `json:"secret,omitempty"`
 	feed.Status
 }
 
@@ -37,16 +40,6 @@ type FeedsReport struct {
 	Why    string     `json:"why,omitempty"`   // why not
 }
 
-// shownURL is a list's address as the dashboard shows it.
-func shownURL(s string) string {
-	u, err := url.Parse(s)
-	if err != nil {
-		return ""
-	}
-	u.User, u.RawQuery, u.Fragment = nil, "", ""
-	return u.String()
-}
-
 func (a *API) listFeeds(w http.ResponseWriter, _ *http.Request) {
 	status := map[string]feed.Status{}
 	for _, st := range a.Edge.Feeds.Status() {
@@ -56,7 +49,7 @@ func (a *API) listFeeds(w http.ResponseWriter, _ *http.Request) {
 	for _, src := range a.Edge.Feeds.Sources() {
 		st := status[src.Name]
 		st.Name = src.Name
-		rep.Lists = append(rep.Lists, FeedInfo{Name: src.Name, URL: shownURL(src.URL), File: src.File, Key: src.Key, Status: st})
+		rep.Lists = append(rep.Lists, FeedInfo{Name: src.Name, URL: feed.Shown(src.URL), File: src.File, Key: src.Key, Secret: src.URLSecret, Status: st})
 	}
 	if c := a.Config(); c != nil && c.Feeds.Every > 0 {
 		rep.Every = c.Feeds.Every.String()
@@ -67,7 +60,10 @@ func (a *API) listFeeds(w http.ResponseWriter, _ *http.Request) {
 }
 
 // FeedRequest adds a list from a URL. A file list is set in tempeh.yaml:
-// the dashboard does not name files on the server for tempeh to read.
+// the dashboard does not name files on the server for tempeh to read. A
+// URL with a token of its own (feed.TokenURL: a GreyNoise Block list's
+// tokenized link) is kept as a secret, as the alerts' are: tempeh.yaml,
+// the audit log and the dashboard see it without the token.
 type FeedRequest struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
@@ -80,6 +76,12 @@ func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
 	var req FeedRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	tokened := feed.TokenURL(req.URL)
+	if tokened && req.Key != "" {
+		// The token in the link is what the server asks for: no key with it.
+		writeErr(w, http.StatusBadRequest, "feeds: "+req.Name+": a link with its own token goes without a key")
 		return
 	}
 	src := feed.Source{Name: req.Name, URL: req.URL, Key: req.Key}
@@ -99,7 +101,10 @@ func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	note(r, "name", req.Name, "url", shownURL(req.URL))
+	note(r, "name", req.Name, "url", feed.Shown(req.URL))
+	if tokened {
+		note(r, "token", "kept as a secret")
+	}
 	if req.Key != "" {
 		note(r, "key", req.Key) // which key it goes with, never the key
 	}
@@ -110,12 +115,27 @@ func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
 	if !a.feedsInFile(w) {
 		return
 	}
-	item := map[string]string{"name": req.Name, "url": req.URL}
+	item := map[string]any{"name": req.Name, "url": req.URL}
 	if req.Key != "" {
 		item["key"] = req.Key
 	}
+	secret := state.SecretFeedURL + req.Name
+	if tokened {
+		if a.Secrets == nil {
+			writeErr(w, http.StatusConflict, "no secrets are kept here: set this list in tempeh.yaml")
+			return
+		}
+		// The secret first: the reload that the change brings fetches it.
+		if err := a.Secrets.Set(secret, req.URL, a.actor(r)); err != nil {
+			failed(w, err)
+			return
+		}
+		item["url"], item["url_secret"] = feed.Shown(req.URL), true
+	}
 	if a.inFile(w, r, ConfigOp{Append: []string{"feeds", "lists"}, Item: item, Named: req.Name}) {
 		a.listFeeds(w, r)
+	} else if tokened {
+		_ = a.Secrets.Set(secret, "", a.actor(r)) // the list did not come: nor does its link stay
 	}
 }
 
@@ -130,6 +150,9 @@ func (a *API) removeFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.inFile(w, r, ConfigOp{Remove: []string{"feeds", "lists"}, Named: name}) {
+		if a.Secrets != nil {
+			_ = a.Secrets.Set(state.SecretFeedURL+name, "", a.actor(r)) // its link, if it was a secret
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

@@ -1478,9 +1478,9 @@
       ["client", el("span", { class: "acts" },
         el("button", { type: "button", class: "link clip", title: "Show this client's decisions", onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip)),
         allowed.enabled ? [
-          sureButton("ban 1h", () => banValue("ip", r.client_ip, "1h", "from the decision " + r.id)),
-          sureButton("forgive", () => clientAction(r.client_ip, "forgive", "Forgave " + clean(r.client_ip) + ": its reputation starts over.")),
-          sureButton("always allow", () => clientAction(r.client_ip, "allow", "Added a rule that lets " + clean(r.client_ip) + " past every rule. Bans still apply.")),
+          sureButton("ban 1h", () => banValue("ip", r.client_ip, "1h", "from the decision " + r.id), "why-ban:" + r.id),
+          sureButton("forgive", () => clientAction(r.client_ip, "forgive", "Forgave " + clean(r.client_ip) + ": its reputation starts over."), "why-forgive:" + r.id),
+          sureButton("always allow", () => clientAction(r.client_ip, "allow", "Added a rule that lets " + clean(r.client_ip) + " past every rule. Bans still apply."), "why-allow:" + r.id),
         ] : null)],
     ];
     if (c.country) {
@@ -1896,7 +1896,6 @@
     ["blocked_clients", "Blocked clients", "ip"],
     ["blocked_paths", "Blocked paths", "path"],
     ["rules", "Rules that matched", "rule"],
-    ["countries", "Countries", "country"],
     ["networks", "Networks (ASN)", "asn"],
     ["hosts", "Hosts", "host"],
     ["clients", "Busiest clients", "ip"],
@@ -2303,6 +2302,7 @@
     $("map-host-all").hidden = !hostAll;
     $("map-empty").hidden = hostAll || list.length > 0 || !((stats.totals || {}).requests);
     $("map-all").hidden = !list.length;
+    renderMapSide(list, hostAll);
     if ($("map-all").open) renderMapTable();
     const show = () => {
       const { unplaced } = mapUpdate(list, state.window + " " + state.host);
@@ -2316,6 +2316,34 @@
       mapUpdate = m.worldMap($("worldmap"), { name: countryName, flag, pick: (code) => filterBy("country", code) });
     }).catch((err) => { mapLoading = null; failed($("worldmap"), "worldmap.js", err); });
     mapLoading.then(() => mapUpdate && show());
+  }
+
+  // Beside the map, its busiest countries as a list: flag, name, count and
+  // share, a click their decisions; pointing at one (or its focus) inks it
+  // on the map.
+  function renderMapSide(list, hostAll) {
+    const rows = list.slice(0, 8), all = list.reduce((a, c) => a + c.count, 0); // about the map's height
+    if (!rows.length) {
+      full($("map-side"), el("p", { class: "meta" }, hostAll ? "One host keeps its countries for the minutes it keeps." : "No country " + inWindow() + "."));
+      return;
+    }
+    const max = rows[0].count;
+    full($("map-side"), el("table", {}, el("tbody", {}, rows.map((c) => {
+      const meter = el("span", { class: "meter", "aria-hidden": "true" });
+      meter.style.transform = "scaleX(" + (c.count / max).toFixed(3) + ")";
+      return el("tr", { key: c.key },
+        el("td", {}, el("button", { type: "button", class: "link clip", title: "Show its decisions", onclick: () => filterBy("country", c.key) }, country(c.key, true)), meter),
+        el("td", { class: "num" }, fmt(c.count)),
+        el("td", { class: "num meta" }, all ? (Math.round((100 * c.count) / all) || "<1") + "%" : ""));
+    }))));
+  }
+  {
+    const side = $("map-side");
+    const ink = (ev) => { const tr = ev.target.closest && ev.target.closest("tr[data-key]"); if (mapUpdate) mapUpdate.highlight(tr ? tr.dataset.key : ""); };
+    side.addEventListener("pointerover", ink);
+    side.addEventListener("focusin", ink);
+    side.addEventListener("pointerleave", () => mapUpdate && mapUpdate.highlight(""));
+    side.addEventListener("focusout", (ev) => { if (!side.contains(ev.relatedTarget)) mapUpdate && mapUpdate.highlight(""); });
   }
 
   // The map's counts as a table, for keyboards and screen readers, and for
@@ -2777,31 +2805,37 @@
 
   // A button that asks once more before it does something hard to undo.
   // With a key, the question outlives a refresh that draws the row anew.
-  const asking = { key: "", until: 0 };
+  const asking = { key: "", until: 0, timer: 0 };
+  // sureButton asks once more before it acts: a first click says sure?, a
+  // second within 4 s acts. Its state is the key's (asking), not the
+  // button's: a refresh renders the lists again and morph() keeps the
+  // button on the screen but gives it the new one's handler, so the state
+  // must be found by key and the text changed on the button clicked.
   function sureButton(label, run, key) {
-    const b = el("button", { type: "button", class: "link" }, label);
-    let armed = 0;
-    const disarm = () => {
-      clearTimeout(armed);
-      armed = 0;
-      b.textContent = label;
-      if (key && asking.key === key) asking.key = "";
-    };
-    const arm = (ms) => {
-      b.textContent = "sure?";
-      armed = setTimeout(disarm, ms);
-    };
-    if (key && asking.key === key && asking.until > Date.now()) arm(asking.until - Date.now());
-    b.onclick = () => {
-      if (armed) {
-        disarm();
+    const live = () => asking.key === key && asking.until > Date.now();
+    const b = el("button", { type: "button", class: "link", "data-sure": key, "data-label": label }, live() ? "sure?" : label);
+    b.onclick = (ev) => {
+      const t = ev.currentTarget;
+      if (live()) {
+        asking.key = "";
+        t.textContent = label;
         run();
         return;
       }
-      if (key) Object.assign(asking, { key, until: Date.now() + 4000 });
-      arm(4000);
+      settle(); // another one asking stops asking
+      Object.assign(asking, { key, until: Date.now() + 4000 });
+      t.textContent = "sure?";
+      clearTimeout(asking.timer);
+      asking.timer = setTimeout(settle, 4000);
     };
     return b;
+  }
+  // settle puts back the label of a button that asked and is no longer asked.
+  function settle() {
+    for (const b of document.querySelectorAll("[data-sure]")) {
+      if (b.textContent === "sure?" && !(asking.key === b.dataset.sure && asking.until > Date.now())) b.textContent = b.dataset.label;
+    }
+    if (asking.until <= Date.now()) asking.key = "";
   }
 
   // What was just removed stays off the lists for a minute: another worker
@@ -3433,7 +3467,7 @@
   function gnState(rep) {
     if (rep.off_why) return mark("warn", "off: privacy.addresses is pseudonymize");
     if (!rep.enabled) return mark("off", "off");
-    if (rep.full) return mark("warn", "today's lookups are used up");
+    if (rep.full) return mark("warn", "on, today's lookups used up"); // on: it goes on tomorrow
     if (rep.last_failure && (!rep.last_lookup || Date.parse(rep.last_failure.at) > Date.parse(rep.last_lookup))) return mark("bad", "the last lookup failed");
     return mark("ok", "on");
   }
@@ -3563,8 +3597,9 @@
         el("td", { class: "nowrap" }, listState(f)),
         el("td", { class: "num opt" }, f.entries ? fmt(f.entries) : ""),
         el("td", { class: "opt nowrap meta" }, f.updated ? el("time", { datetime: f.updated, title: stamp(f.updated) }, relative(f.updated)) : ""),
-        el("td", { class: "opt meta" }, f.url ? outLink(f.url, f.url, true) : clean(f.file || ""),
-          f.key === "greynoise" ? el("span", { class: "fact__sub" }, "with the GreyNoise key") : null),
+        el("td", { class: "opt meta" }, f.url ? (f.secret ? el("span", { class: "url-breaks" }, clean(f.url)) : outLink(f.url, f.url, true)) : clean(f.file || ""),
+          f.key === "greynoise" ? el("span", { class: "fact__sub" }, "with the GreyNoise key") : null,
+          f.secret ? el("span", { class: "fact__sub" }, "its token kept secret") : null),
         may ? el("td", { class: "nowrap" }, sureButton("remove", () => doing(removal("feed:" + f.name, "api/feeds/" + encodeURIComponent(f.name)),
           "Removed the list " + clean(f.name) + "."), "feed:" + f.name)) : null),
       // Why it failed, across the row: an error is longer than any column.
@@ -3581,7 +3616,16 @@
     $("feed-url").value = FEED_PRESETS[p] || "";
     $("feed-name").readOnly = !!p;
     $("feed-url").readOnly = !!p && !keyed;
-    $("feed-url").placeholder = keyed ? "your list's URL from GreyNoise Block, without the key" : "https://lists.example.com/drop.txt";
+    $("feed-url").placeholder = keyed ? "your list's URL from GreyNoise Block: its token link, or the one for the key" : "https://lists.example.com/drop.txt";
+  }
+  // tokenURL is feed.TokenURL: a link with a secret of its own (a user, a
+  // query, a segment after token), which tempeh keeps as a secret and
+  // fetches without a key.
+  function tokenURL(u) {
+    try {
+      const x = new URL(u);
+      return !!(x.username || x.password || x.search || /\/tokens?\/[^/]+/i.test(x.pathname));
+    } catch { return false; }
   }
   $("feed-preset").addEventListener("change", feedPreset);
   feedPreset();
@@ -3593,7 +3637,9 @@
       return;
     }
     gone.delete("feed:" + name);
-    const key = $("feed-preset").value === "greynoise" ? "greynoise" : "";
+    // GreyNoise's lists come two ways: a token link (it signs itself in),
+    // or a link fetched with the GreyNoise key in a header.
+    const key = $("feed-preset").value === "greynoise" && !tokenURL(url) ? "greynoise" : "";
     doing(() => write("POST", "api/feeds", JSON.stringify({ name, url, key })), "Added the list " + clean(name) + "; it is fetched now.").then((ok) => {
       if (ok) feedPreset();
     });

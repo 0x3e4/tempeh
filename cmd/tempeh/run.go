@@ -164,6 +164,8 @@ func cmdRun(args []string) error {
 	var feeds atomic.Pointer[feed.Set]
 	var greyNoiseKey atomic.Value // the key GreyNoise's lists were fetched with
 	greyNoiseKey.Store("")
+	var feedLinksMu sync.Mutex
+	feedLinks := map[string]string{} // the lists' links kept as secrets, as last seen
 	var current atomic.Pointer[config.Config]
 	current.Store(cfg)
 	secrets, err := state.NewSecrets(stateFile(cfg, "secrets.json"), func(v map[string]string) {
@@ -174,9 +176,26 @@ func cmdRun(args []string) error {
 		if g := greyNoise.Load(); g != nil {
 			g.Configure(o)
 		}
-		// GreyNoise's lists (key: greynoise) again at once with a new key.
-		if f := feeds.Load(); f != nil && greyNoiseKey.Swap(o.Key) != o.Key {
-			f.Rekeyed(feed.KeyGreyNoise)
+		// GreyNoise's lists (key: greynoise) again at once with a new key,
+		// and a list whose link is a secret once the link is set or changed
+		// (it may come after the list, from another worker).
+		if f := feeds.Load(); f != nil {
+			if greyNoiseKey.Swap(o.Key) != o.Key {
+				f.Rekeyed(feed.KeyGreyNoise)
+			}
+			feedLinksMu.Lock()
+			for name, link := range v {
+				if list, ok := strings.CutPrefix(name, state.SecretFeedURL); ok && feedLinks[list] != link {
+					f.Rekeyed("url:" + list)
+				}
+			}
+			feedLinks = map[string]string{}
+			for name, link := range v {
+				if list, ok := strings.CutPrefix(name, state.SecretFeedURL); ok {
+					feedLinks[list] = link
+				}
+			}
+			feedLinksMu.Unlock()
 		}
 	})
 	if err != nil {
@@ -423,6 +442,9 @@ func cmdRun(args []string) error {
 	srv.Feeds.Secret = func(name string) string {
 		if name == feed.KeyGreyNoise {
 			return api.GreyNoiseOptions(current.Load(), secrets.Values()).Key
+		}
+		if list, ok := strings.CutPrefix(name, "url:"); ok { // a list's link with its token
+			return secrets.Values()[state.SecretFeedURL+list]
 		}
 		return ""
 	}

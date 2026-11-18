@@ -2140,8 +2140,8 @@ rules:
   its state (loaded, stale when the last download failed and the last good
   copy stays, failed when there is none), its entries, when it was fetched
   and where from. Admins add one there, from a preset (Tor exits, Spamhaus
-  DROP for IPv4 and IPv6, GreyNoise Block with your list's URL and without
-  the key) or their own URL, and remove one; the change goes
+  DROP for IPv4 and IPv6, GreyNoise Block with either of your list's links)
+  or their own URL, and remove one; the change goes
   into tempeh.yaml where tempeh may [write it](#written-into-tempehyaml),
   and is fetched at once. A list on disk (`file`) is set in tempeh.yaml:
   the dashboard does not name files on the server for tempeh to read.
@@ -2158,6 +2158,15 @@ rules:
   `greynoise.io` only: a list with `key: greynoise` elsewhere is refused,
   so is a redirect that would carry it to another host, and so is a URL with
   `key=` in it. A new key fetches such lists again at once.
+- **Links with a token of their own.** A link that signs itself in (a
+  user and password, a query such as `?token=`, or a path segment after
+  `token`, as GreyNoise's token links have) is a secret: added on the
+  dashboard, it is kept as one (in the data directory, as the
+  [alerts'](#alerts-apprise) are, shared through Redis), and tempeh.yaml,
+  the audit log and the dashboard see it without the token
+  (`.../blocklists/token/…`), with `url_secret: true` beside it. It is
+  fetched as it is, with no key. Set by hand in tempeh.yaml, a link with its
+  token stays there; the dashboard still shows it without the token.
 - **A reload** takes changes to `lists` up in place: a list that stays the
   same keeps what it holds, a new one or one with another address is
   fetched at once, and a removed one names no client from that moment.
@@ -2215,9 +2224,14 @@ greynoise:
   are shared, so the workers ask once between them.
 - **GreyNoise Block lists** (GreyNoise's paid plans: lists of addresses by a
   query you define, rebuilt every hour) go under [Address lists](#address-lists),
-  fetched with the same key in a header: on the dashboard, *Address lists* →
-  *GreyNoise Block* takes the list's URL from GreyNoise without the key,
-  and tempeh.yaml gets `{name: greynoise, url: ..., key: greynoise}`.
+  in either of the two ways GreyNoise offers a list: its token link, which
+  signs itself in and is kept as a secret (see [Address
+  lists](#address-lists)), or its link for the key, fetched with the same
+  key in a header. On the dashboard, *Address lists* → *GreyNoise Block*
+  takes either and tells them apart: tempeh.yaml gets
+  `{name: greynoise, url: ".../blocklists/token/…", url_secret: true}` or
+  `{name: greynoise, url: ..., key: greynoise}`. A token link needs no API
+  key.
   `policies/default.yaml` ships `greynoise-block-list`, which blocks a
   client on it, in shadow. A list sends no client's address, so it works
   with pseudonyms too.
@@ -4400,7 +4414,9 @@ extra container. A sidebar lists its pages in four groups:
   each is in use, and, folded away, where the data is kept: files, Redis or
   memory) and *audit* (for admins; see [Audit log](#audit-log)).
 
-The world map draws each country's dots in a shade of the gold by its
+The world map, on half the width with its busiest countries beside it
+(flag, count and share, a click their decisions, pointing at one inks it on
+the map), draws each country's dots in a shade of the gold by its
 requests in the window (with [GeoIP](#countries-geoip)), on a log scale with
 its steps under it. Pointing at a country names it with its count and its
 share of the requests with a country; a click shows its decisions (on a

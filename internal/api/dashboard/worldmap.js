@@ -422,7 +422,7 @@ export function worldMap(box, { name, flag, pick }) {
   // window and host), so a change of either redraws without a pulse. A
   // share is of every request with a country, those the map cannot place
   // (Tor, a code it does not know) included; it returns those.
-  return function update(list, key) {
+  const update = function (list, key) {
     const next = new Map(), unplaced = [];
     let all = 0;
     for (const { key: code, count } of list || []) {
@@ -445,4 +445,13 @@ export function worldMap(box, { name, flag, pick }) {
     pulse(grew);
     return { unplaced };
   };
+  // highlight inks a country, as a hover on the map does: for the list
+  // beside it (app.js); none takes it off.
+  update.highlight = (code) => {
+    const k = code ? CODES.indexOf(code) : 0;
+    if (k < 0 || k === hover) return;
+    hover = k;
+    draw();
+  };
+  return update;
 }

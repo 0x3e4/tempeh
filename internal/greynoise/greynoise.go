@@ -361,7 +361,10 @@ func (c *Client) ask(ctx context.Context, addr netip.Addr, o *Options) (*engine.
 			Noise:          a.Noise, RIOT: a.RIOT, Name: clip(a.Name, 100)}, nil
 	case http.StatusTooManyRequests:
 		c.full.Store(true) // GreyNoise's own limit: until tomorrow
-		return nil, errors.New("greynoise: GreyNoise's own limit is reached (HTTP 429); a free key allows more")
+		if o.Key != "" {   // the key's own allowance, lower than daily_limit
+			return nil, errors.New("greynoise: GreyNoise's limit for this key is reached (HTTP 429); lookups start again tomorrow, and a daily_limit at the key's allowance keeps tempeh under it")
+		}
+		return nil, errors.New("greynoise: GreyNoise's limit without a key is reached (HTTP 429); a free key allows more")
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return nil, fmt.Errorf("greynoise: the key was refused (HTTP %d)", resp.StatusCode)
 	}

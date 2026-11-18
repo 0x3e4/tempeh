@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Address lists whose link signs itself in (a token in its path or query,
+  as GreyNoise's token links have, or a user and password): added on the
+  dashboard, the link is kept as a secret, and tempeh.yaml (`url_secret:
+  true`), the audit log and the dashboard see it without the token. The
+  *GreyNoise Block* preset takes either of GreyNoise's links; a token link
+  needs no API key.
+- The overview's world map takes half the width, its busiest countries
+  beside it; pointing at one inks it on the map. The countries left the top
+  lists.
 - GreyNoise in log shipping and the decisions search: a decision on a
   client GreyNoise was asked about ships `greynoise` (its classification,
   or `not_seen`), `greynoise_noise`, `greynoise_riot` and `greynoise_name`,
@@ -748,6 +757,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A button that asks *sure?* first (remove, unban, withdraw and the
+  others) could act on the first click after the dashboard refreshed its
+  list, without asking: its state now holds across a refresh.
+- The dashboard showed a GreyNoise token link whole, token and all; it shows
+  links without their token now.
+- Counts in the overview's top lists broke across lines on wide screens;
+  a count keeps its digits together.
+- No blue tap flash or autofill colour on the dashboard's buttons and
+  fields (the sign-in's *Continue* among them).
+- GreyNoise's HTTP 429 with a key set no longer suggests getting a key; it
+  says the key's own limit is reached until tomorrow.
 - In a decision's trace, pointing at the lower half of the country picked
   the network below it, whose hit area reached over the country; and the
   country was not underlined as a link. Links in the trace now reach only

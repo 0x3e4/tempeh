@@ -2,6 +2,7 @@ package state
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -30,7 +31,15 @@ const (
 	SecretGreyNoise   = "greynoise.key"
 )
 
-// SecretNames are the names a secret may have.
+// SecretFeedURL is the start of the name of a list's link kept as a
+// secret, its token in it: feeds.url.<the list's name>.
+const SecretFeedURL = "feeds.url."
+
+// maxFeedSecrets bounds the lists' links kept as secrets.
+const maxFeedSecrets = 64
+
+// SecretNames are the names a secret may have, besides the lists' links
+// (SecretFeedURL).
 var SecretNames = []string{SecretAppriseURL, SecretAppriseURLs, SecretAppriseKey, SecretGreyNoise}
 
 const maxSecret = 16 << 10
@@ -44,8 +53,9 @@ func NewSecrets(file string, onChange func(map[string]string)) (*Secrets, error)
 	if onChange != nil {
 		hook = func(m map[string]SecretEntry) { onChange(values(m)) }
 	}
-	r, err := newRecords(file, len(SecretNames), func(name string, e SecretEntry) bool {
-		return slices.Contains(SecretNames, name) && e.Value != "" && len(e.Value) <= maxSecret
+	r, err := newRecords(file, len(SecretNames)+maxFeedSecrets, func(name string, e SecretEntry) bool {
+		named := slices.Contains(SecretNames, name) || strings.HasPrefix(name, SecretFeedURL) && len(name) <= len(SecretFeedURL)+64
+		return named && e.Value != "" && len(e.Value) <= maxSecret
 	}, hook)
 	if err != nil {
 		return nil, err

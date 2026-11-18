@@ -2,6 +2,7 @@
  * paper: oklch(15% 0.006 80) · accent: oklch(71.7% 0.098 73), the logo's tan, with one cool hue for tarpit · display: Martian Mono · body: Martian Mono
  * nav (redesign: full, 2026-11-17): a sidebar on paper-2 with the wordmark and the pages in four groups (monitor: overview, decisions, bots, bans; protect: rules, apis; configure: hosts, upstreams, access, integrations, pages; system: status, audit), docs at its foot; a top bar over the page says where it is (group / page) beside the live status; on a phone the sidebar is a bar whose pages open as a sheet under it · signature: kept, the figures as the chart's legend and readout; the decision ledger beside its why trace, now a page of its own · states: loading, empty, error, full, stale
  * overview panels (new, 2026-11-17): each panel a grip before its heading; a drag lifts it in the tan outline with a tan line where it will go, the page scrolling at the window's edge; space lifts it from the keyboard, the arrows move it, space puts it down, escape puts it back, each step said; the order kept in the browser, a button under them for the first order · states: first order, own order (the button shows), lifted, no storage (the first order)
+ * overview map (2026-11-18): on half the width, its busiest eight countries beside it as a top list (flag, count, share; a click their decisions, pointing inks the country on the map); the countries left the top lists
  * overview map (new, 2026-11-17): the world in dots under the traffic, each country's dots in a step of one hue (the tan, --map-1 to --map-5, dark to light on the dark paper; --map-0 none) by its requests in the window on a log scale, the steps under it as a legend; zoom to 8 times with finer grids (1 and 0.5 degree) loaded when needed, buttons over its corner (under it on a phone), the wheel (out at the world and in at the closest it lets the page scroll), two fingers (the map takes every touch; one finger at the world scrolls the page), a drag; hover: the country in ink and a readout, the count first; click: its decisions; a country that sent more since the last update pulses once, from the real difference; signature: the map itself, the requests where they come from, live · states: no country yet (geoip off: a note), failed load, stale (kept), full
  * decisions (redesign: full, 2026-11-16): the query bar as Kibana sets it, in Graylog's syntax, its note, its syntax table and the filters from clicks as pills under it; signature: its matches marked in the rows · states: loading, empty, query error, no match with Graylog, full, stale
  * audit (new, 2026-11-16): an admins' page, a hairline table of who, how it ended and what, filtered by window, kind (with counts), who, what and text; signature: each row opens in place to its whole record as JSON; colour: the tan is the refused outcome's alone, a person is a solid ink border, failure the error hue, always with the status word; states: loading, empty window, no match, error, shared stream failed, stale, full, a page further back
@@ -24,6 +25,7 @@
 /* Hallmark · finish-review and verify (overview map, 2026-11-17): subagent · fix · a Hallmark review and three lens reviews, each finding put to a skeptic · 18 confirmed (8 distinct), 8 resolved (countries counted exactly per minute and per day, not through the top tables; a spot takes no click from its neighbour's land, the nearest wins; every country in a table under the map; on a phone a first tap names, a second opens; overseas parts their own and what the map cannot place named under it, the share of all; the legend from the shading itself; the readout kept in the box; one host over all days says why it has no countries) · 2 refuted · gap: none */
 /* Hallmark · verify (map zoom, 2026-11-17): a lens review and a skeptic each · 8 confirmed, 8 resolved (a slow drag pans from the press point; every pointer captured, a release elsewhere ends it; a pinch holds its world point under the fingers; a failed grid waits 30 s; the zoom buttons say off with aria-disabled and keep the focus; a mouse after a touch hovers again; a third finger lifted starts the pinch again; no country stays inked after a zoom) · 0 refuted */
 /* Hallmark · finish-review and verify (overview panels, 2026-11-17): subagent · fix · a Hallmark review and an interaction review, each finding put to a skeptic · 6 confirmed (4 distinct), 4 resolved (traffic's old 24px gap gone, every panel 2xl apart; the drop line in the middle of the gap; the grip quiet until hovered, its cursor grab, over the .btn cascade; on a phone the heading beside its grip) and 2 refuted ones taken (escape calls a drag off; the ends say so) · 3 refuted · gap: none */
+/* Hallmark · waive 25 · .settings__body p and .config-note at 110ch, about 94 characters a line at 1440 · the owner asked for it: at 75ch the settings' text looked cut off on a desktop; it is reference text an admin scans, not running prose */
 /* Hallmark · dropped the settings rail (nav.settings__nav, its [data-sec-nav] links and their descriptions as text) · the sidebar's configure and system items replace it, the same hrefs, #access-nav kept, the descriptions kept as the items' titles; swarms moved from the overview to bots, the decisions and "This filter" to their own page */
 /* Hallmark · dropped https://viz.greynoise.io/ip/81.217.12.4, the figures of the before record · live data: another decision is open and other counts show between the two records; the link and the figures are drawn the same way */
 /* Hallmark · dismissed F23 · the sign-in's error and signed-out pages are noindex answers to one browser, never linked or previewed; the landing page, which chat apps preview, has its description */
@@ -131,9 +133,9 @@ body[data-sec="status"] .settings__body [data-sec]:not([data-sec~="status"]) { d
 .settings__body { display: flex; flex-direction: column; row-gap: var(--space-2xl); min-width: 0; }
 .settings__body > .block { margin-top: 0; }
 /* where the changes go: under the part shown */
-.settings > .config-note { max-width: 75ch; margin: var(--space-2xl) 0 0; padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
+.settings > .config-note { max-width: 110ch; margin: var(--space-2xl) 0 0; padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
 /* prose keeps a measure; the tables take the width */
-.settings__body p { max-width: 75ch; }
+.settings__body p { max-width: 110ch; } /* wide enough for a desktop, still a line to read */
 .block__lede { margin: 0 0 var(--space-md); }
 /* alerts: one column of fields, the facts above */
 .alerts-form { display: grid; gap: var(--space-md); max-width: 46rem; margin-top: var(--space-lg); }
@@ -655,7 +657,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .chevron { transition: transform var(--dur-short) var(--ease-out); }
 .chevron--open { transform: rotate(90deg); }
 .hosts-line { margin-top: var(--space-xs); overflow-wrap: anywhere; }
-.tops { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: var(--space-xl) var(--gap-columns); } /* as many as the width holds: two from a tablet */
+.tops { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); gap: var(--space-xl) var(--gap-columns); } /* as many as the width holds: two from a tablet */
 .top h3 { margin-bottom: var(--space-xs); font-size: var(--text-sm); }
 .top td { border-bottom: 0; padding-block: var(--space-2xs) var(--space-xs); }
 .top tr + tr td { border-top: var(--rule-hair) solid var(--color-rule); }
@@ -880,3 +882,21 @@ summary.storage-head { display: list-item; margin-bottom: var(--space-sm); }
 @media (max-width: 40rem) {
   .worldmap__zoom { position: static; display: flex; justify-content: flex-end; margin-top: var(--space-xs); } /* a phone's map is short: the buttons under it, not over it */
 }
+
+/* the map on half the width, its busiest countries beside it as a top list; one over the other where main is narrow */
+.worldmap-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-lg) var(--gap-columns); align-items: start; margin-top: var(--space-sm); }
+.worldmap-row > .worldmap { margin-top: 0; }
+.map-side { min-width: 0; }
+.map-side .country { display: inline-flex; align-items: center; gap: var(--space-2xs); }
+@container main (max-width: 60rem) { .worldmap-row { grid-template-columns: minmax(0, 1fr); } }
+/* a count keeps its digits together, however narrow its list */
+.top td.num, .map-side td.num { width: 1%; padding-left: var(--space-sm); white-space: nowrap; }
+/* the browser's own colours stay out: no system look on buttons and fields, no blue flash on a tap
+   (the :active states say it), and a field the browser filled in keeps the page's colours */
+button, .btn, .tab, .input, .textarea { -webkit-appearance: none; appearance: none; } /* selects keep their arrow */
+a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color: transparent; }
+.input:-webkit-autofill, .input:-webkit-autofill:hover, .input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--color-ink); caret-color: var(--color-accent);
+  box-shadow: 0 0 0 1000px var(--color-paper) inset; transition: background-color 600000s 0s; /* Chrome's own fill never shows */
+}
+.btn--primary:focus-visible { outline-color: var(--color-ink); } /* the ring stands off the tan fill */

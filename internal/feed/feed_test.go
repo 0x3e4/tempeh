@@ -325,6 +325,71 @@ func TestKeyedList(t *testing.T) {
 	}
 }
 
+// A link with a token of its own (GreyNoise's tokenized lists) is known by
+// its token, shown without it, and fetched from the secret that holds it,
+// with no key sent.
+func TestTokenURL(t *testing.T) {
+	for u, want := range map[string]bool{
+		"https://api.greynoise.io/v3/workspaces/w1/blocklists/token/c2VjcmV0": true,
+		"https://lists.example.com/drop.txt?key=hunter2":                      true,
+		"https://user:pass@lists.example.com/drop.txt":                        true,
+		"https://check.torproject.org/torbulkexitlist":                        false,
+		"https://api.greynoise.io/v3/blocklist/abc":                           false,
+		"https://example.com/tokens/":                                         false,
+	} {
+		if got := TokenURL(u); got != want {
+			t.Errorf("TokenURL(%s) = %v", u, got)
+		}
+	}
+	for u, want := range map[string]string{
+		"https://api.greynoise.io/v3/workspaces/w1/blocklists/token/c2VjcmV0": "https://api.greynoise.io/v3/workspaces/w1/blocklists/token/…",
+		"https://user:pass@lists.example.com/drop.txt?key=hunter2#x":          "https://lists.example.com/drop.txt",
+	} {
+		if got := Shown(u); got != want {
+			t.Errorf("Shown(%s) = %s", u, got)
+		}
+	}
+
+	var gotKey, gotPath atomic.Value
+	gotKey.Store("")
+	gotPath.Store("")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey.Store(r.Header.Get("key"))
+		gotPath.Store(r.URL.Path)
+		io.WriteString(w, "203.0.113.7\n")
+	}))
+	defer srv.Close()
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	tr.TLSClientConfig = tr.TLSClientConfig.Clone()
+	tr.TLSClientConfig.ServerName = "example.com"
+	link := "https://api.greynoise.io/v3/workspaces/w1/blocklists/token/c2VjcmV0"
+	src := Source{Name: "gn", URL: Shown(link), URLSecret: true}
+	if err := src.Check(); err != nil {
+		t.Fatal(err)
+	}
+	s := New([]Source{src}, time.Hour, "", nil)
+	s.client.Transport = tr
+	secret := ""
+	s.Secret = func(name string) string {
+		if name == "url:gn" {
+			return secret
+		}
+		return "a key that must not be sent"
+	}
+	s.Refresh(context.Background())
+	if e := s.Status()[0].Error; !strings.Contains(e, "kept as a secret") || strings.Contains(e, "c2VjcmV0") {
+		t.Fatalf("no secret yet: %q", e)
+	}
+	secret = link
+	s.Refresh(context.Background())
+	if len(s.Match(addr("203.0.113.7"))) != 1 || gotPath.Load() != "/v3/workspaces/w1/blocklists/token/c2VjcmV0" || gotKey.Load() != "" {
+		t.Fatalf("fetched %q with key %q: %+v", gotPath.Load(), gotKey.Load(), s.Status())
+	}
+}
+
 func TestCheck(t *testing.T) {
 	for s, ok := range map[Source]bool{
 		{Name: "tor", URL: "https://example.com/l"}: true,

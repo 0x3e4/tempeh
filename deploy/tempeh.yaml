@@ -178,6 +178,10 @@ feeds:
   # GreyNoise's key (dashboard or TEMPEH_GREYNOISE_KEY) in a header, to
   # greynoise.io only. The shipped greynoise-block-list rule asks for it.
   # - {name: greynoise, url: "https://api.greynoise.io/...", key: greynoise}
+  # Or its token link, which signs itself in and needs no key. Added on the
+  # dashboard it is kept as a secret, and the file gets it without the
+  # token: url: "https://api.greynoise.io/v3/workspaces/.../blocklists/token/…",
+  # url_secret: true.
 
 # Login endpoints: rules see what happens there as login.*, before the upstream
 # hashes a password. policies/default.yaml has rules for it, in shadow. Read
