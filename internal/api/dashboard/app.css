@@ -1,7 +1,7 @@
 /* Hallmark · shape: app screen · genre: atmospheric · theme: brand · redesign: restyle
  * paper: oklch(15% 0.006 80) · accent: oklch(71.7% 0.098 73), the logo's tan, with one cool hue for tarpit · display: Martian Mono · body: Martian Mono
  * nav (redesign: full, 2026-11-17): a sidebar on paper-2 with the wordmark and the pages in four groups (monitor: overview, decisions, bots, bans; protect: rules, apis; configure: hosts, upstreams, access, integrations, pages; system: status, audit), docs at its foot; a top bar over the page says where it is (group / page) beside the live status; on a phone the sidebar is a bar whose pages open as a sheet under it · signature: kept, the figures as the chart's legend and readout; the decision ledger beside its why trace, now a page of its own · states: loading, empty, error, full, stale
- * nav (2026-11-18): the name alone beside the logo, the line under both; « folds the sidebar to a 60px rail with the logo and », kept per browser (side.js, before the first paint); on a phone the menu button at the bar's right end, ✕ while open, after the brand to the keyboard · tables: words whole (break-word, not anywhere), 16px a side between columns on a desktop, row actions flush right · hosts: the serve field finds as it is typed · the config note once, at status's foot
+ * nav (2026-11-18): the name alone beside the logo, the line under both; each page an icon in 1.5px lines before its name; « folds the sidebar to a 60px rail of the logo, », the icons and a short rule for each group's name, the names in tooltips, kept per browser (side.js, before the first paint); on a phone the menu button at the bar's right end, ✕ while open, after the brand to the keyboard · tables: words whole (break-word, not anywhere), 16px a side between columns on a desktop, row actions flush right · hosts: the serve field finds as it is typed · the config note once, at status's foot
  * overview panels (new, 2026-11-17): each panel a grip before its heading; a drag lifts it in the tan outline with a tan line where it will go, the page scrolling at the window's edge; space lifts it from the keyboard, the arrows move it, space puts it down, escape puts it back, each step said; the order kept in the browser, a button under them for the first order · states: first order, own order (the button shows), lifted, no storage (the first order)
  * live (2026-11-18): the bar says live, updated hh:mm:ss while the change stream is open; a change made anywhere fetches what it touched at once, the figures every 15 s as before
  * overview map (2026-11-18): on half the width, its busiest eight countries beside it as a top list (flag, count, share; a click their decisions, pointing inks the country on the map); the countries left the top lists
@@ -81,8 +81,13 @@ body.app > .foot { grid-area: foot; }
 @media (min-width: 60.01rem) {
   :root[data-side="folded"] { --side-w: 3.75rem; }
   [data-side="folded"] .side__head { grid-template-columns: minmax(0, 1fr); justify-items: center; row-gap: var(--space-sm); padding-left: 0; }
-  [data-side="folded"] .brand__name, [data-side="folded"] .side__tag, [data-side="folded"] .side__nav { display: none; }
+  [data-side="folded"] .brand__name, [data-side="folded"] .side__tag, [data-side="folded"] .side__out .icon--out { display: none; }
   [data-side="folded"] .side__fold .icon { transform: scaleX(-1); }
+  /* the pages by their icons alone; the names stay to screen readers and in each item's tooltip (app.js) */
+  [data-side="folded"] .side__item { justify-content: center; padding-inline: 0; }
+  [data-side="folded"] .side__text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* a group's name becomes a short rule between the groups, still naming its list */
+  [data-side="folded"] .side__label { width: var(--space-lg); height: var(--rule-hair); margin-inline: auto; padding: 0; overflow: hidden; background: var(--color-rule-2); color: transparent; font-size: 0; }
 }
 .side__nav { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--space-lg); }
 .side__group { display: grid; gap: var(--space-2xs); }
@@ -90,7 +95,7 @@ body.app > .foot { grid-area: foot; }
 .side__list { display: grid; gap: var(--space-3xs); margin: 0; padding: 0; list-style: none; }
 .side__list li:has(> [hidden]) { display: none; } /* an item not offered (apis, audit, access) leaves no empty entry to the screen reader */
 .side__item {
-  position: relative; display: flex; align-items: center; gap: var(--space-2xs); min-height: 36px; padding: 0 var(--space-sm);
+  position: relative; display: flex; align-items: center; gap: var(--space-sm); min-height: 36px; padding: 0 var(--space-sm);
   border-left: 2px solid transparent; color: var(--color-ink-2); text-decoration: none; white-space: nowrap;
   transition: background-color var(--dur-micro) steps(1), color var(--dur-micro) steps(1);
 }
@@ -104,7 +109,9 @@ body.app > .foot { grid-area: foot; }
   .side__item[aria-current="page"]:hover { background: var(--color-accent-wash); }
 }
 .side__out { margin-top: auto; }
-.side__out .icon--out { fill: currentColor; }
+.side__out .icon--out { margin-left: calc(var(--space-2xs) - var(--space-sm)); fill: currentColor; }
+/* each page's icon: a line drawing in the item's colour, before its name */
+.side__icon { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .topbar {
   position: sticky; top: 0; z-index: var(--z-sticky-nav); display: flex; align-items: center; gap: var(--space-md); min-height: var(--bar-h);
   padding-inline: max(var(--gutter), (100% - var(--container)) / 2 + var(--gutter)); /* level with main's container */

@@ -5927,9 +5927,10 @@ decide who sees and does what.
 
 ### The pages
 
-A sidebar lists the pages in four groups. Its « button folds it to a rail
-with the logo, leaving wide tables the room; the browser keeps it folded
-until » opens it again. On a phone the sidebar is a bar, and the menu button
+A sidebar lists the pages in four groups, each with its icon. Its « button
+folds it to a rail of the icons alone, leaving wide tables the room; a
+tooltip names each page, and the browser keeps it folded until » opens it
+again. On a phone the sidebar is a bar, and the menu button
 at its right end opens the pages.
 
 | Group | Page | What it shows |

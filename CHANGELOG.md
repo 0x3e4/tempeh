@@ -645,9 +645,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The dashboard's sidebar folds to a rail with the logo (« and »), kept so
-  in the browser, and its name stands alone beside the logo with the line
-  under it. On a phone the menu button moved to the bar's right end and
+- The dashboard's sidebar has an icon for each page and folds to a rail of
+  the icons alone (« and »), kept so in the browser, a tooltip naming each
+  page. Its name stands alone beside the logo with the line under it. On a phone the menu button moved to the bar's right end and
   turns into ✕ while the pages are open.
 - *Hosts* finds names as they are typed in its field, a `*.domain` by a
   name it serves too; admins still add what is typed with *serve*.

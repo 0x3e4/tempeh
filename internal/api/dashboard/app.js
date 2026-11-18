@@ -4622,6 +4622,14 @@
     const folded = root.dataset.side === "folded";
     fold.setAttribute("aria-expanded", String(!folded));
     fold.title = folded ? "Unfold the sidebar" : "Fold the sidebar";
+    // Folded, an item shows its icon alone: its tooltip names it, before what it holds.
+    for (const a of side.querySelectorAll(".side__item")) {
+      const name = a.querySelector(".side__text").textContent.trim();
+      if (!("desc" in a.dataset)) a.dataset.desc = a.title === name ? "" : a.title; // docs' title is its name
+      const desc = a.dataset.desc;
+      const title = folded ? name + (desc ? ": " + desc : "") : desc;
+      if (title) a.title = title; else a.removeAttribute("title");
+    }
   }
   showFold();
   fold.addEventListener("click", () => {
