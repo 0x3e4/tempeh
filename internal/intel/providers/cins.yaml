@@ -1,0 +1,9 @@
+id: cins
+title: CINS Army
+site: https://cinsscore.com
+license: free to use as you see fit
+lists:
+  - name: cins
+    title: CINS Army bad guys
+    url: https://cinsscore.com/list/ci-badguys.txt
+    note: addresses Sentinel IPS saw attacking, up to 15000

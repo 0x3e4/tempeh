@@ -1,6 +1,7 @@
 package state
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -38,6 +39,12 @@ const SecretFeedURL = "feeds.url."
 // maxFeedSecrets bounds the lists' links kept as secrets.
 const maxFeedSecrets = 64
 
+// SecretIntelKey names a service's key (an integrations definition):
+// intel.<id>.key. maxIntelSecrets bounds them.
+var SecretIntelKey = regexp.MustCompile(`^intel\.[a-z0-9][a-z0-9-]{0,31}\.key$`)
+
+const maxIntelSecrets = 32
+
 // SecretNames are the names a secret may have, besides the lists' links
 // (SecretFeedURL).
 var SecretNames = []string{SecretAppriseURL, SecretAppriseURLs, SecretAppriseKey, SecretGreyNoise}
@@ -53,8 +60,9 @@ func NewSecrets(file string, onChange func(map[string]string)) (*Secrets, error)
 	if onChange != nil {
 		hook = func(m map[string]SecretEntry) { onChange(values(m)) }
 	}
-	r, err := newRecords(file, len(SecretNames)+maxFeedSecrets, func(name string, e SecretEntry) bool {
-		named := slices.Contains(SecretNames, name) || strings.HasPrefix(name, SecretFeedURL) && len(name) <= len(SecretFeedURL)+64
+	r, err := newRecords(file, len(SecretNames)+maxFeedSecrets+maxIntelSecrets, func(name string, e SecretEntry) bool {
+		named := slices.Contains(SecretNames, name) || strings.HasPrefix(name, SecretFeedURL) && len(name) <= len(SecretFeedURL)+64 ||
+			SecretIntelKey.MatchString(name)
 		return named && e.Value != "" && len(e.Value) <= maxSecret
 	}, hook)
 	if err != nil {

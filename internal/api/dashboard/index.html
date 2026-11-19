@@ -644,6 +644,15 @@
     </form>
   </section>
 
+  <section class="block" id="keys-block" data-pg="settings" data-sec="integrations" aria-labelledby="h-keys" hidden>
+    <div class="head">
+      <h2 id="h-keys">Service keys</h2>
+      <p class="meta" id="keys-meta"></p>
+    </div>
+    <p class="meta block__lede">Keys of the services whose lists tempeh fetches. Each goes to its service's hosts only, and is kept as a secret: never shown again, never in tempeh.yaml. Its variable, such as <code>TEMPEH_ABUSECH_KEY</code>, wins over the one set here.</p>
+    <div class="region" id="keys"></div>
+  </section>
+
   <section class="block" data-pg="settings" data-sec="integrations" aria-labelledby="h-feeds">
     <div class="head">
       <h2 id="h-feeds">Address lists</h2>
@@ -655,10 +664,6 @@
         <span class="field">
           <label for="feed-preset" class="field__label">list</label>
           <select id="feed-preset" class="select">
-            <option value="tor">Tor exits</option>
-            <option value="spamhaus-drop">Spamhaus DROP, IPv4</option>
-            <option value="spamhaus-drop-v6">Spamhaus DROP, IPv6</option>
-            <option value="greynoise">GreyNoise Block (with the GreyNoise key)</option>
             <option value="">your own</option>
           </select>
         </span>
@@ -673,6 +678,7 @@
         <button type="submit" class="btn">add list</button>
       </div>
     </form>
+    <p class="meta" id="feed-about" hidden></p>
     <p class="meta" id="feeds-note" hidden></p>
     <div class="region" id="feeds"></div>
   </section>

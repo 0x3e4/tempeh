@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Services as definition files (`integrations`): who a service is, the
+  key it takes and the hosts that key may go to, and the address lists it
+  offers. tempeh ships Tor, Spamhaus, abuse.ch (ThreatFox, URLhaus, Feodo
+  Tracker), IPsum, FireHOL (levels 2 and 3), CINS Army, blocklist.de,
+  Emerging Threats, GreyNoise and CrowdSec; `integrations.dir` adds more
+  or replaces one, so a new list or service needs no new tempeh.
+  `feeds.lists` takes `preset: <service>/<list>`, and the definition
+  brings the address, key and format at every load. Keys are set under
+  *service keys* on the dashboard (kept as secrets) or with
+  `TEMPEH_<SERVICE>_KEY`, and go to their service's hosts only, in a
+  header or the URL's path (`{key}`), redirects included.
+- Address lists in CSV (a column by its header, also one in a `#`
+  comment, or its number) and JSON (a field of an array of objects), with
+  `where` for the rows to keep. Values may carry a port or be a URL whose
+  host is an address.
 - The dashboard's tables sort by a click on a column's head (up, down, and
   back to their own order), and every one of them pages the same way: where
   the page stands, *newer* and *older*, and 10, 25, 50 or 100 rows a page,

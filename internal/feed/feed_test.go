@@ -344,6 +344,7 @@ func TestTokenURL(t *testing.T) {
 	for u, want := range map[string]string{
 		"https://api.greynoise.io/v3/workspaces/w1/blocklists/token/c2VjcmV0": "https://api.greynoise.io/v3/workspaces/w1/blocklists/token/…",
 		"https://user:pass@lists.example.com/drop.txt?key=hunter2#x":          "https://lists.example.com/drop.txt",
+		"https://threatfox-api.abuse.ch/v2/files/exports/{key}/recent.csv":    "https://threatfox-api.abuse.ch/v2/files/exports/{key}/recent.csv",
 	} {
 		if got := Shown(u); got != want {
 			t.Errorf("Shown(%s) = %s", u, got)
@@ -391,21 +392,38 @@ func TestTokenURL(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	for s, ok := range map[Source]bool{
-		{Name: "tor", URL: "https://example.com/l"}: true,
-		{Name: "mine", File: "/data/l"}:             true,
-		{Name: "Bad Name", URL: "https://a"}:        false,
-		{Name: "both", URL: "https://a", File: "b"}: false,
-		{Name: "none"}:                        false,
-		{Name: "ftp", URL: "ftp://a"}:         false,
-		{Name: "plain", URL: "http://a/list"}: false,
-		{Name: "gn", URL: "https://api.greynoise.io/v3/blocklist/x", Key: "greynoise"}: true,
-		{Name: "gn2", URL: "https://greynoise.io.example.com/l", Key: "greynoise"}:     false, // not GreyNoise's
-		{Name: "gn3", URL: "https://evilgreynoise.io/l", Key: "greynoise"}:             false,
-		{Name: "gn4", URL: "https://api.greynoise.io/l?key=sekrit", Key: "greynoise"}:  false, // the key goes in the header
-		{Name: "gn5", File: "/data/l", Key: "greynoise"}:                               false,
-		{Name: "gn6", URL: "https://api.greynoise.io/l", Key: "aws"}:                   false,
+	abusech := &KeyRule{Header: "Auth-Key", InPath: true, Hosts: []string{"abuse.ch"}}
+	pathOnly := &KeyRule{InPath: true, Hosts: []string{"example.com"}}
+	for _, c := range []struct {
+		s  Source
+		ok bool
+	}{
+		{Source{Name: "tor", URL: "https://example.com/l"}, true},
+		{Source{Name: "mine", File: "/data/l"}, true},
+		{Source{Name: "Bad Name", URL: "https://a"}, false},
+		{Source{Name: "both", URL: "https://a", File: "b"}, false},
+		{Source{Name: "none"}, false},
+		{Source{Name: "ftp", URL: "ftp://a"}, false},
+		{Source{Name: "plain", URL: "http://a/list"}, false},
+		{Source{Name: "gn", URL: "https://api.greynoise.io/v3/blocklist/x", Key: "greynoise"}, true},
+		{Source{Name: "gn2", URL: "https://greynoise.io.example.com/l", Key: "greynoise"}, false}, // not GreyNoise's
+		{Source{Name: "gn3", URL: "https://evilgreynoise.io/l", Key: "greynoise"}, false},
+		{Source{Name: "gn4", URL: "https://api.greynoise.io/l?key=sekrit", Key: "greynoise"}, false}, // the key goes in the header
+		{Source{Name: "gn5", File: "/data/l", Key: "greynoise"}, false},
+		{Source{Name: "gn6", URL: "https://api.greynoise.io/l", Key: "aws"}, false},
+		{Source{Name: "tf", URL: "https://threatfox-api.abuse.ch/v2/files/exports/{key}/recent.csv", Key: "abusech", Rule: abusech, Format: "csv", Column: "ioc_value"}, true},
+		{Source{Name: "tf2", URL: "https://threatfox-api.abuse.ch/x?k={key}", Key: "abusech", Rule: abusech}, false}, // in the path only
+		{Source{Name: "tf3", URL: "https://abuse.ch.example.com/{key}", Key: "abusech", Rule: abusech}, false},
+		{Source{Name: "tf4", URL: "https://lists.example.com/{key}/l"}, false},              // {key} without a key
+		{Source{Name: "po", URL: "https://example.com/l", Key: "p", Rule: pathOnly}, false}, // that key goes in the path
+		{Source{Name: "po2", URL: "https://example.com/{key}", Key: "p", Rule: pathOnly}, true},
+		{Source{Name: "unk", URL: "https://example.com/l", Key: "nobody"}, false},
+		{Source{Name: "csv", URL: "https://example.com/l", Format: "csv"}, false}, // no column
+		{Source{Name: "col", URL: "https://example.com/l", Column: "ip"}, false},  // a column for lines
+		{Source{Name: "xml", URL: "https://example.com/l", Format: "xml", Column: "ip"}, false},
+		{Source{Name: "itm", URL: "https://example.com/l", Format: "csv", Column: "ip", Items: "data"}, false},
 	} {
+		s, ok := c.s, c.ok
 		if err := s.Check(); (err == nil) != ok {
 			t.Errorf("%+v: %v", s, err)
 		}

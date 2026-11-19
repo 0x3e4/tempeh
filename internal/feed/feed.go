@@ -6,7 +6,6 @@ package feed
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -44,7 +44,63 @@ type Source struct {
 	// set on the dashboard), never in tempeh.yaml; url holds it without the
 	// token, for people to read (Shown).
 	URLSecret bool `yaml:"url_secret,omitempty"`
+	// Preset names a list a service's definition offers (intel), as
+	// <service>/<list>: its URL, key and format come from there, so a
+	// definition that changes brings its lists along. Fields set here win.
+	Preset string `yaml:"preset,omitempty"`
+	// How to read it: lines (the default), csv or json (see Format).
+	Format string            `yaml:"format,omitempty"`
+	Column string            `yaml:"column,omitempty"`
+	Items  string            `yaml:"items,omitempty"`
+	Where  map[string]string `yaml:"where,omitempty"`
+	// Rule is what the configuration found for Key in the service's
+	// definition: where the key goes and how. Never from a file.
+	Rule *KeyRule `yaml:"-"`
 }
+
+// KeyRule is how a service takes its key: in a header, or in the URL's
+// path ({key}), and to which hosts only.
+type KeyRule struct {
+	Header string
+	InPath bool
+	Hosts  []string
+	Env    string // the variable that sets it, for the error that it is not set
+	Title  string // the service's name, for people
+}
+
+// builtinKeys are the rules for a Source made without a configuration
+// (tests, tools): GreyNoise's, as its definition has it.
+var builtinKeys = map[string]KeyRule{KeyGreyNoise: {Header: "key", Hosts: []string{"greynoise.io"}, Env: "TEMPEH_GREYNOISE_KEY", Title: "GreyNoise"}}
+
+func (s Source) rule() *KeyRule {
+	if s.Rule != nil {
+		return s.Rule
+	}
+	if r, ok := builtinKeys[s.Key]; ok {
+		return &r
+	}
+	return nil
+}
+
+// Allows reports whether the key may go to host.
+func (r *KeyRule) Allows(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, h := range r.Hosts {
+		if host == h || strings.HasSuffix(host, "."+h) {
+			return true
+		}
+	}
+	return false
+}
+
+// format is how the list is read.
+func (s Source) format() Format {
+	return Format{Kind: s.Format, Column: s.Column, Items: s.Items, Where: s.Where}
+}
+
+// same reports whether two sources are the same list, fetched and read the
+// same way.
+func (s Source) same(o Source) bool { return reflect.DeepEqual(s, o) }
 
 // TokenURL reports whether a list's link carries a secret of its own: a
 // user and password, a query (?token=, ?key=), or a path segment after
@@ -81,18 +137,12 @@ func Shown(s string) string {
 		}
 	}
 	u.Path, u.RawPath = strings.Join(parts, "/"), ""
-	return strings.ReplaceAll(u.String(), "%E2%80%A6", "…") // the ellipsis as itself, not escaped
+	// The ellipsis and {key} (where a service's key goes) as themselves, not escaped.
+	return strings.NewReplacer("%E2%80%A6", "…", "%7Bkey%7D", "{key}").Replace(u.String())
 }
 
 // KeyGreyNoise is the key of GreyNoise's lists (GreyNoise Block).
 const KeyGreyNoise = "greynoise"
-
-// greyNoiseHost reports whether host is GreyNoise's, the only one its key
-// goes to.
-func greyNoiseHost(host string) bool {
-	host = strings.ToLower(host)
-	return host == "greynoise.io" || strings.HasSuffix(host, ".greynoise.io")
-}
 
 // maxBytes and maxEntries bound what a list can cost. A list is
 // attacker-shaped if its source is compromised: minBits refuses entries
@@ -118,20 +168,33 @@ func (s Source) Check() error {
 	if s.URL != "" && !strings.HasPrefix(s.URL, "https://") {
 		return fmt.Errorf("feeds: %s: url must be https:// (a list decides about clients); use file for others", s.Name)
 	}
-	switch s.Key {
-	case "":
-	case KeyGreyNoise:
-		u, err := url.Parse(s.URL)
-		switch {
-		case s.URL == "" || err != nil:
-			return fmt.Errorf("feeds: %s: key: greynoise goes with a url", s.Name)
-		case !greyNoiseHost(u.Hostname()):
-			return fmt.Errorf("feeds: %s: key: greynoise is sent to greynoise.io only, not to %s", s.Name, u.Hostname())
-		case u.Query().Has("key") || u.User != nil:
-			return fmt.Errorf("feeds: %s: leave the key out of the url: with key: greynoise tempeh sends it", s.Name)
+	inPath := strings.Contains(s.URL, "{key}")
+	if s.Key == "" {
+		if inPath {
+			return fmt.Errorf("feeds: %s: {key} in the url, but no key: name the service's (key: ...)", s.Name)
 		}
-	default:
-		return fmt.Errorf("feeds: %s: key: %q is no key tempeh holds (greynoise)", s.Name, s.Key)
+	} else {
+		r := s.rule()
+		u, err := url.Parse(strings.ReplaceAll(s.URL, "{key}", "KEY"))
+		switch {
+		case r == nil:
+			return fmt.Errorf("feeds: %s: key: %q: no service of that name takes a key (integrations)", s.Name, s.Key)
+		case s.URL == "" || err != nil:
+			return fmt.Errorf("feeds: %s: key: %s goes with a url", s.Name, s.Key)
+		case !r.Allows(u.Hostname()):
+			return fmt.Errorf("feeds: %s: key: %s is sent to %s only, not to %s", s.Name, s.Key, strings.Join(r.Hosts, ", "), u.Hostname())
+		case u.Query().Has("key") || u.User != nil:
+			return fmt.Errorf("feeds: %s: leave the key out of the url: with key: %s tempeh sends it", s.Name, s.Key)
+		case inPath && !r.InPath:
+			return fmt.Errorf("feeds: %s: %s takes its key in a header, not in the url ({key})", s.Name, s.Key)
+		case inPath && strings.Contains(u.RawQuery+u.Fragment, "KEY"):
+			return fmt.Errorf("feeds: %s: {key} goes in the url's path only", s.Name)
+		case !inPath && r.Header == "":
+			return fmt.Errorf("feeds: %s: %s takes its key in the url: put {key} in its path", s.Name, s.Key)
+		}
+	}
+	if err := s.format().Check(); err != nil {
+		return fmt.Errorf("feeds: %s: %w", s.Name, err)
 	}
 	return nil
 }
@@ -306,7 +369,7 @@ func (s *Set) cached(src Source) *list {
 	if err != nil {
 		return nil
 	}
-	p, err := Parse(bytes.NewReader(data))
+	p, err := ParseFormat(data, src.format())
 	if err != nil {
 		return nil
 	}
@@ -339,9 +402,9 @@ func (s *Set) Update(sources []Source) {
 	for _, src := range sources {
 		old, had := before[src.Name]
 		switch {
-		case had && old == src && cur[src.Name] != nil:
+		case had && old.same(src) && cur[src.Name] != nil:
 			m[src.Name] = cur[src.Name]
-		case had && old == src:
+		case had && old.same(src):
 			fetch = true // not fetched yet: try again now
 		case had: // another address: what the old one said no longer counts
 			fetch = true
@@ -354,7 +417,7 @@ func (s *Set) Update(sources []Source) {
 	}
 	keep := map[string]string{}
 	for _, src := range sources {
-		if e, ok := s.errs[src.Name]; ok && before[src.Name] == src {
+		if e, ok := s.errs[src.Name]; ok && before[src.Name].same(src) {
 			keep[src.Name] = e
 		}
 	}
@@ -370,7 +433,7 @@ func (s *Set) Update(sources []Source) {
 
 // named reports whether src is still one of the lists, as it was.
 func (s *Set) named(src Source) bool {
-	return slices.Contains(s.sources, src)
+	return slices.ContainsFunc(s.sources, src.same)
 }
 
 func (s *Set) cachePath(src Source) string {
@@ -431,23 +494,46 @@ func (s *Set) fetch(ctx context.Context, src Source) ([]byte, error) {
 			return nil, fmt.Errorf("its link must be https://")
 		}
 	}
+	var key string
+	var rule *KeyRule
+	if src.Key != "" {
+		if rule = src.rule(); rule == nil {
+			return nil, fmt.Errorf("no service named %s takes a key", src.Key)
+		}
+		if s.Secret != nil {
+			key = s.Secret(src.Key)
+		}
+		if key == "" {
+			env, name := rule.Env, rule.Title
+			if env == "" {
+				env = "its variable"
+			}
+			if name == "" {
+				name = src.Key
+			}
+			return nil, fmt.Errorf("%s's key is not set: under service keys on the dashboard (configure > integrations), or %s", name, env)
+		}
+		if strings.Contains(target, "{key}") {
+			if !rule.InPath { // Check refused it already
+				return nil, fmt.Errorf("%s takes no key in its url", src.Key)
+			}
+			target = strings.ReplaceAll(target, "{key}", url.PathEscape(key))
+		}
+		// The key goes along with every redirect, so each is checked too.
+		ctx = context.WithValue(ctx, keyHosts{}, rule)
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
 	if err != nil {
 		return nil, withoutURL(err)
 	}
 	req.Header.Set("User-Agent", "tempeh feed")
-	if src.Key != "" {
-		if !greyNoiseHost(req.URL.Hostname()) { // Check refused it already; a key never leaves greynoise.io
-			return nil, fmt.Errorf("the %s key goes to greynoise.io only", src.Key)
+	if rule != nil {
+		if !rule.Allows(req.URL.Hostname()) { // Check refused it already; a key never leaves its hosts
+			return nil, fmt.Errorf("the %s key goes to %s only", src.Key, strings.Join(rule.Hosts, ", "))
 		}
-		var key string
-		if s.Secret != nil {
-			key = s.Secret(src.Key)
+		if rule.Header != "" && !strings.Contains(src.URL, "{key}") {
+			req.Header.Set(rule.Header, key)
 		}
-		if key == "" {
-			return nil, fmt.Errorf("the %s key is not set: on the dashboard (Settings > integrations), or TEMPEH_GREYNOISE_KEY", src.Key)
-		}
-		req.Header.Set("key", key) // GreyNoise's header; Check keeps the URL on greynoise.io
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -470,7 +556,7 @@ func (s *Set) refresh(ctx context.Context, src Source) error {
 	if err != nil {
 		return err
 	}
-	p, err := Parse(bytes.NewReader(data))
+	p, err := ParseFormat(data, src.format())
 	if err != nil {
 		return err
 	}
@@ -523,13 +609,16 @@ func (s *Set) refresh(ctx context.Context, src Source) error {
 	return nil
 }
 
+// keyHosts carries a request's key rule to its redirects.
+type keyHosts struct{}
+
 // httpsOnly refuses a redirect away from https, and one that would carry a
 // key to another host: Go sends a header such as key on with a redirect.
 func httpsOnly(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("redirected to %s, not https", req.URL.Scheme)
 	}
-	if req.Header.Get("key") != "" && !greyNoiseHost(req.URL.Hostname()) {
+	if r, ok := req.Context().Value(keyHosts{}).(*KeyRule); ok && !r.Allows(req.URL.Hostname()) {
 		return fmt.Errorf("redirected to %s with the key: refused", req.URL.Hostname())
 	}
 	if len(via) >= 5 {

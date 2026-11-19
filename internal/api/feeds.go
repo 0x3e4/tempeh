@@ -7,7 +7,9 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strings"
 
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/netguard"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -29,6 +31,8 @@ type FeedInfo struct {
 	Key string `json:"key,omitempty"`
 	// Secret: its link holds a token, kept as a secret; URL is without it.
 	Secret bool `json:"secret,omitempty"`
+	// Preset is the service's list it is (<service>/<list>).
+	Preset string `json:"preset,omitempty"`
 	feed.Status
 }
 
@@ -49,7 +53,7 @@ func (a *API) listFeeds(w http.ResponseWriter, _ *http.Request) {
 	for _, src := range a.Edge.Feeds.Sources() {
 		st := status[src.Name]
 		st.Name = src.Name
-		rep.Lists = append(rep.Lists, FeedInfo{Name: src.Name, URL: feed.Shown(src.URL), File: src.File, Key: src.Key, Secret: src.URLSecret, Status: st})
+		rep.Lists = append(rep.Lists, FeedInfo{Name: src.Name, URL: feed.Shown(src.URL), File: src.File, Key: src.Key, Secret: src.URLSecret, Preset: src.Preset, Status: st})
 	}
 	if c := a.Config(); c != nil && c.Feeds.Every > 0 {
 		rep.Every = c.Feeds.Every.String()
@@ -67,9 +71,12 @@ func (a *API) listFeeds(w http.ResponseWriter, _ *http.Request) {
 type FeedRequest struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
-	// Key: greynoise fetches it with GreyNoise's key (a GreyNoise Block
-	// list), sent in a header to greynoise.io only.
+	// Key names the service whose key it is fetched with (greynoise for a
+	// GreyNoise Block list), sent only to that service's hosts.
 	Key string `json:"key"`
+	// Preset adds a list a service offers (<service>/<list>): tempeh.yaml
+	// gets the preset, and the URL only for a list of the account's own.
+	Preset string `json:"preset"`
 }
 
 func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
@@ -84,12 +91,40 @@ func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "feeds: "+req.Name+": a link with its own token goes without a key")
 		return
 	}
-	src := feed.Source{Name: req.Name, URL: req.URL, Key: req.Key}
+	reg := a.Config().Services()
+	var src feed.Source
+	var item map[string]any
+	if req.Preset != "" {
+		if req.Key != "" {
+			writeErr(w, http.StatusBadRequest, "feeds: a preset brings its key: leave key out")
+			return
+		}
+		s, it, err := presetFeed(reg, req)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		src, item = s, it
+		req.Name = src.Name
+		if _, ok := item["url"]; !ok {
+			tokened = false // the definition's URL, not a link of the account's own
+		}
+	} else {
+		src = feed.Source{Name: req.Name, URL: req.URL, Key: req.Key}
+		if err := config.ResolveFeed(&src, reg); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		item = map[string]any{"name": req.Name, "url": req.URL}
+		if req.Key != "" {
+			item["key"] = req.Key
+		}
+	}
 	if err := src.Check(); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	u, err := url.Parse(req.URL)
+	u, err := url.Parse(strings.ReplaceAll(src.URL, "{key}", "KEY"))
 	if err != nil || u.Hostname() == "" {
 		writeErr(w, http.StatusBadRequest, "feeds: "+req.Name+": not a URL")
 		return
@@ -101,12 +136,15 @@ func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	note(r, "name", req.Name, "url", feed.Shown(req.URL))
+	note(r, "name", req.Name, "url", feed.Shown(src.URL))
+	if req.Preset != "" {
+		note(r, "preset", src.Preset)
+	}
 	if tokened {
 		note(r, "token", "kept as a secret")
 	}
-	if req.Key != "" {
-		note(r, "key", req.Key) // which key it goes with, never the key
+	if src.Key != "" {
+		note(r, "key", src.Key) // which key it goes with, never the key
 	}
 	if slices.ContainsFunc(a.Edge.Feeds.Sources(), func(s feed.Source) bool { return s.Name == req.Name }) {
 		writeErr(w, http.StatusConflict, "a list named "+req.Name+" is there already")
@@ -114,10 +152,6 @@ func (a *API) addFeed(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.feedsInFile(w) {
 		return
-	}
-	item := map[string]any{"name": req.Name, "url": req.URL}
-	if req.Key != "" {
-		item["key"] = req.Key
 	}
 	secret := state.SecretFeedURL + req.Name
 	if tokened {

@@ -1,0 +1,10 @@
+id: crowdsec
+title: CrowdSec
+site: https://www.crowdsec.net
+license: free account, three blocklists; see CrowdSec's terms
+lists:
+  - name: crowdsec
+    title: CrowdSec blocklist (Raw IP List)
+    own: true   # the Raw IP List integration's link, with its user and password
+    hosts: [crowdsec.net]
+    note: the blocklists you subscribed to; the link signs itself in and is kept as a secret

@@ -1,0 +1,9 @@
+id: emergingthreats
+title: Proofpoint Emerging Threats
+site: https://rules.emergingthreats.net
+license: free
+lists:
+  - name: et-compromised
+    title: Emerging Threats, compromised hosts
+    url: https://rules.emergingthreats.net/blockrules/compromised-ips.txt
+    note: hosts known to be compromised, a few hundred

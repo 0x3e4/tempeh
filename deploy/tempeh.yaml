@@ -190,10 +190,16 @@ feeds:
   every: 6h
   # dir: /data/feeds       # default: feeds next to state.bans_file
   lists: []
-  # - {name: tor, url: "https://check.torproject.org/torbulkexitlist"}
-  # - {name: spamhaus-drop, url: "https://www.spamhaus.org/drop/drop_v4.json"}
-  # - {name: spamhaus-drop-v6, url: "https://www.spamhaus.org/drop/drop_v6.json"}
+  # A list a service offers, by preset: <service>/<list> (see integrations
+  # below). Its address, key and format come from the definition.
+  # - {preset: tor/tor}
+  # - {preset: spamhaus/spamhaus-drop}
+  # - {preset: spamhaus/spamhaus-drop-v6}
+  # - {preset: ipsum/ipsum}                  # on 3 public lists or more
+  # - {preset: abusech/threatfox}           # abuse.ch's key: dashboard or TEMPEH_ABUSECH_KEY
   # - {name: mine, file: /data/my-list.txt}
+  # Your own: one address a line, or a column of a CSV or JSON list.
+  # - {name: theirs, url: "https://lists.example.com/bad.csv", format: csv, column: ip, where: {type: attack}}
   # A GreyNoise Block list: the URL without the key; key: greynoise sends
   # GreyNoise's key (dashboard or TEMPEH_GREYNOISE_KEY) in a header, to
   # greynoise.io only. The shipped greynoise-block-list rule asks for it.
@@ -202,6 +208,14 @@ feeds:
   # dashboard it is kept as a secret, and the file gets it without the
   # token: url: "https://api.greynoise.io/v3/workspaces/.../blocklists/token/…",
   # url_secret: true.
+
+# Services tempeh may ask about clients, as definition files: their key and
+# the hosts it goes to, and the lists they offer (presets). Built in: Tor,
+# Spamhaus, abuse.ch, IPsum, FireHOL, CINS, blocklist.de, Emerging Threats,
+# GreyNoise, CrowdSec. dir adds definitions of your own, or replaces a
+# built-in one by its id; taken up on reload.
+integrations:
+  # dir: /etc/tempeh/integrations
 
 # Login endpoints: rules see what happens there as login.*, before the upstream
 # hashes a password. policies/default.yaml has rules for it, in shadow. Read

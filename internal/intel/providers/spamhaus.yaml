@@ -1,0 +1,13 @@
+id: spamhaus
+title: Spamhaus
+site: https://www.spamhaus.org/blocklists/do-not-route-or-peer/
+license: free for most uses; see Spamhaus's terms
+lists:
+  - name: spamhaus-drop
+    title: Spamhaus DROP, IPv4
+    url: https://www.spamhaus.org/drop/drop_v4.json
+    note: hijacked and criminal networks; few false positives
+  - name: spamhaus-drop-v6
+    title: Spamhaus DROP, IPv6
+    url: https://www.spamhaus.org/drop/drop_v6.json
+    note: hijacked and criminal networks; few false positives

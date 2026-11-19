@@ -31,6 +31,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/greynoise"
+	"github.com/0x3e4/tempeh/internal/intel"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/mcp"
@@ -269,6 +270,15 @@ type Config struct {
 		Dir   string        `yaml:"dir"`
 		Lists []feed.Source `yaml:"lists"`
 	} `yaml:"feeds"`
+
+	// Integrations are the services tempeh may ask about clients, as
+	// definition files (intel): those built in, and Dir's, which add one or
+	// replace a built-in one by its id. Read at startup and on reload.
+	Integrations struct {
+		Dir string `yaml:"dir"`
+	} `yaml:"integrations"`
+	// Intel is the definitions loaded: built in and from Integrations.Dir.
+	Intel *intel.Registry `yaml:"-"`
 
 	// VerifyCrawlers checks what bots claim to be: with the address lists
 	// their operators publish, reverse DNS, and Web Bot Auth signatures
@@ -1052,8 +1062,17 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	reg, ierr := intel.Load(c.Integrations.Dir)
+	if ierr != nil {
+		return nil, ierr
+	}
+	c.Intel = reg
 	names := map[string]bool{}
-	for _, s := range c.Feeds.Lists {
+	for i := range c.Feeds.Lists {
+		if err := ResolveFeed(&c.Feeds.Lists[i], reg); err != nil {
+			return nil, err
+		}
+		s := c.Feeds.Lists[i]
 		if err := s.Check(); err != nil {
 			return nil, err
 		}

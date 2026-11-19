@@ -1,0 +1,9 @@
+id: ipsum
+title: IPsum
+site: https://github.com/stamparm/ipsum
+license: Unlicense
+lists:
+  - name: ipsum
+    title: IPsum, on 3 lists or more
+    url: https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt
+    note: addresses at least 3 of 30-odd public lists name, daily

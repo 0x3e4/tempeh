@@ -1,0 +1,13 @@
+id: firehol
+title: FireHOL
+site: https://iplists.firehol.org
+license: each source's own (FireHOL combines them)
+lists:
+  - name: firehol-level2
+    title: FireHOL level 2, attacks of the last 48 hours
+    url: https://iplists.firehol.org/files/firehol_level2.netset
+    note: blocklist.de, DShield and others, the last two days
+  - name: firehol-level3
+    title: FireHOL level 3, attacks of the last 30 days
+    url: https://iplists.firehol.org/files/firehol_level3.netset
+    note: broader, more false positives than level 2

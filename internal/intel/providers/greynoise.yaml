@@ -1,0 +1,18 @@
+# GreyNoise: who scans and attacks the internet at large. Its lookups are
+# tempeh's greynoise section; its paid GreyNoise Block lists come here.
+id: greynoise
+title: GreyNoise
+site: https://www.greynoise.io
+license: Community API free with limits; GreyNoise Block is a paid plan
+key:
+  header: key
+  hosts: [greynoise.io]
+  get: https://viz.greynoise.io/account/api-key
+  secret: greynoise.key
+  env: TEMPEH_GREYNOISE_KEY
+lists:
+  - name: greynoise
+    title: GreyNoise Block
+    own: true    # your list's link: its token link, or the one for the key
+    keyed: true  # the key goes along unless the link signs itself in
+    note: addresses by a query of yours, rebuilt every hour

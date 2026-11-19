@@ -1,0 +1,9 @@
+id: tor
+title: Tor Project
+site: https://www.torproject.org
+license: public
+lists:
+  - name: tor
+    title: Tor exits
+    url: https://check.torproject.org/torbulkexitlist
+    note: every Tor exit; people use Tor for privacy, so challenge rather than block

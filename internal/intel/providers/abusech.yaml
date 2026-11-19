@@ -1,0 +1,32 @@
+# abuse.ch: malware and botnet infrastructure, run with Spamhaus. Its
+# exports need a free key (auth.abuse.ch), sent in their path; Feodo
+# Tracker needs none.
+id: abusech
+title: abuse.ch
+site: https://abuse.ch
+license: Feodo Tracker CC0; ThreatFox and URLhaus free for non-commercial use, commercial use needs a Spamhaus licence; no bulk harvesting, no AI training
+key:
+  header: Auth-Key
+  in_path: true
+  hosts: [abuse.ch]
+  get: https://auth.abuse.ch/
+lists:
+  - name: threatfox
+    title: ThreatFox, botnet and malware servers (48 hours)
+    url: https://threatfox-api.abuse.ch/v2/files/exports/{key}/recent.csv
+    keyed: true
+    format: csv
+    column: ioc_value
+    where: {ioc_type: "ip:port"}
+    note: mostly servers malware talks to, seldom clients; score or challenge, do not block on it alone
+  - name: urlhaus
+    title: URLhaus, hosts serving malware now
+    url: https://urlhaus-api.abuse.ch/v2/files/exports/{key}/online.csv
+    keyed: true
+    format: csv
+    column: url
+    note: the addresses in malware download links that are online, often hacked routers and IoT devices that also scan
+  - name: feodo
+    title: Feodo Tracker, botnet servers (recommended)
+    url: https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt
+    note: active botnet command servers; few false positives, though often near empty

@@ -1,0 +1,90 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/0x3e4/tempeh/internal/feed"
+	"github.com/0x3e4/tempeh/internal/intel"
+)
+
+// A preset fills in what the list leaves out, from its definition; a key
+// brings the hosts it may go to.
+func TestResolveFeed(t *testing.T) {
+	reg := intel.MustBuiltIn()
+	resolve := func(s feed.Source) (feed.Source, error) {
+		err := ResolveFeed(&s, reg)
+		if err == nil {
+			err = s.Check()
+		}
+		return s, err
+	}
+	tor, err := resolve(feed.Source{Preset: "tor/tor"})
+	if err != nil || tor.Name != "tor" || tor.URL != "https://check.torproject.org/torbulkexitlist" || tor.Key != "" {
+		t.Fatalf("tor: %+v %v", tor, err)
+	}
+	tf, err := resolve(feed.Source{Name: "tf", Preset: "abusech/threatfox"})
+	if err != nil || tf.Key != "abusech" || tf.Rule == nil || !tf.Rule.InPath || tf.Rule.Header != "Auth-Key" ||
+		tf.Rule.Env != "TEMPEH_ABUSECH_KEY" || tf.Format != "csv" || tf.Where["ioc_type"] != "ip:port" || !strings.Contains(tf.URL, "/{key}/") {
+		t.Fatalf("threatfox: %+v %+v %v", tf, tf.Rule, err)
+	}
+	// What the list says itself wins.
+	if own, err := resolve(feed.Source{Name: "u", Preset: "abusech/urlhaus", Format: "csv", Column: "url", Where: map[string]string{"url_status": "online"}}); err != nil || own.Where["url_status"] != "online" {
+		t.Errorf("own format: %+v %v", own, err)
+	}
+	// GreyNoise Block: a token link signs itself in, any other takes the key.
+	tok, err := resolve(feed.Source{Name: "gn", Preset: "greynoise/greynoise", URL: "https://api.greynoise.io/v3/workspaces/w/blocklists/token/abc"})
+	if err != nil || tok.Key != "" {
+		t.Errorf("token link: %+v %v", tok, err)
+	}
+	keyed, err := resolve(feed.Source{Name: "gn", Preset: "greynoise/greynoise", URL: "https://api.greynoise.io/v3/blocklist/abc"})
+	if err != nil || keyed.Key != "greynoise" || keyed.Rule == nil || keyed.Rule.Header != "key" {
+		t.Errorf("key link: %+v %v", keyed, err)
+	}
+	for name, s := range map[string]feed.Source{
+		"own, no link":        {Name: "cs", Preset: "crowdsec/crowdsec"},
+		"own, elsewhere":      {Name: "cs", Preset: "crowdsec/crowdsec", URL: "https://user:pw@lists.example.com/x"},
+		"no such preset":      {Name: "x", Preset: "tor/nope"},
+		"no such key":         {Name: "x", URL: "https://example.com/l", Key: "nobody"},
+		"a key without hosts": {Name: "x", URL: "https://example.com/l", Key: "tor"}, // tor takes no key
+	} {
+		if _, err := resolve(s); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+}
+
+// integrations.dir in tempeh.yaml: its definitions load with the
+// configuration, and a broken one stops it, as a broken rule file does.
+func TestIntegrationsDir(t *testing.T) {
+	dir := t.TempDir()
+	defs := filepath.Join(dir, "integrations")
+	if err := os.Mkdir(defs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(defs, "mine.yaml"), []byte("id: mine\ntitle: Mine\nlists:\n  - {name: mine-bad, title: Bad, url: \"https://lists.example.com/bad.txt\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(dir, "tempeh.yaml")
+	write := func(s string) {
+		if err := os.WriteFile(cfgFile, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("upstream: http://127.0.0.1:8080\nintegrations: {dir: " + defs + "}\nfeeds:\n  every: 1h\n  lists:\n    - {preset: mine/mine-bad}\n")
+	c, err := Load(cfgFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := c.Feeds.Lists; len(l) != 1 || l[0].Name != "mine-bad" || l[0].URL != "https://lists.example.com/bad.txt" || c.Services().Provider("mine") == nil {
+		t.Fatalf("lists %+v", l)
+	}
+	if err := os.WriteFile(filepath.Join(defs, "broken.yaml"), []byte("id: broken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(cfgFile); err == nil || !strings.Contains(err.Error(), "broken.yaml") {
+		t.Errorf("a broken definition: %v", err)
+	}
+}

@@ -92,7 +92,7 @@ func TestFeedsOnTheDashboard(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"name":"gn-other","url":"https://lists.example.com/l","key":"greynoise"}`:           "greynoise.io only",
 		`{"name":"gn-inurl","url":"https://api.greynoise.io/l?key=sekrit","key":"greynoise"}`: "without a key",
-		`{"name":"gn-what","url":"https://api.greynoise.io/l","key":"aws"}`:                   "no key tempeh holds",
+		`{"name":"gn-what","url":"https://api.greynoise.io/l","key":"aws"}`:                   "no service of that name takes a key",
 	} {
 		if code, b := c.do("POST", "/api/feeds", body, nil); code != 400 || !strings.Contains(b, want) {
 			t.Errorf("%s: %d %s", body, code, b)

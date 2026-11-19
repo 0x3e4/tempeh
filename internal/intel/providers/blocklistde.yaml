@@ -1,0 +1,13 @@
+id: blocklistde
+title: blocklist.de
+site: https://www.blocklist.de
+license: free, at your own risk
+lists:
+  - name: blocklist-de-apache
+    title: blocklist.de, attacks on web servers
+    url: https://lists.blocklist.de/lists/apache.txt
+    note: reported for attacks on Apache, RFI, DDoS and the like, the last 48 hours
+  - name: blocklist-de-bots
+    title: blocklist.de, bad bots
+    url: https://lists.blocklist.de/lists/bots.txt
+    note: reported for form spam and bad crawling, the last 48 hours

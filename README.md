@@ -144,6 +144,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | --- | --- |
 | **Next: content switching from the dashboard** | Routes with conditions and backends added and changed on the dashboard, not only in tempeh.yaml. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
+| **Next: lookups as definitions** | Per-address lookups (AbuseIPDB, ipapi.is, Shodan InternetDB) described like the lists, GreyNoise among them, and reporting to AbuseIPDB for those who want it. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
 
@@ -158,7 +159,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **Client identity** | JA4 from the raw ClientHello (verified against Wireshark, also over QUIC), the HTTP/2 fingerprint, HTTP/1.1 header order and case, the header set, the TCP SYN, and the User-Agent in 9 categories. A User-Agent its stacks contradict is caught, and the TCP and TLS round trips give away proxies that relay TCP. [More](#client-signals) |
 | **Verified bots and AI agents** | Claims checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, reverse DNS and Web Bot Auth signatures. Training, search, user fetches and agents are told apart, borrowed names challenged, robots.txt enforced. [More](#ai-bots-and-agents) |
 | **Behaviour & reputation** | Counters for the last minute and a decaying reputation per IPv4 address or IPv6 /64, per swarm and per IPv6 /48, in bounded memory, so rotating addresses doesn't start clean. A visitor cookie without an id tells people who come back from scrapers. [More](#swarms) |
-| **Networks and lists** | `client.asn`, `client.hosting` and address lists such as Spamhaus DROP or the Tor exits, and what GreyNoise says of suspicious addresses, looked up in the background. [More](#address-lists) |
+| **Networks and lists** | `client.asn`, `client.hosting`, address lists from Spamhaus, abuse.ch, FireHOL and others by preset, and what GreyNoise says of suspicious addresses, looked up in the background. [More](#address-lists) |
 | **Onion services** | Every tor circuit is a client of its own: one visitor's ban, reputation or solved challenge takes nobody else along. [More](#onion-services-tor) |
 
 ### What tempeh checks
@@ -1929,13 +1930,14 @@ ACL SETUSER tempeh on >secret ~tempeh:* resetchannels +@all -@admin -@dangerous
 | **Per swarm** | every count and share, the distinct clients and URIs, and the swarm's reputation. The same for each IPv6 network (`client.net_*`). |
 | **Verified operators and MCP sessions** | the per-minute rates in `client.operator_rate_1m` and `mcp.rate_1m` |
 | **Correlation counts** | what each worker counted for the [correlation rules](#correlation-rules), per group: every worker adds the others' counts to its own |
-| **GreyNoise** | its answers (`greynoise:<address>`, for `greynoise.cache`) and the day's count of lookups (`greynoise:day:<date>`) |
+| **GreyNoise** | its answers (`greynoise:<address>`, for `greynoise.cache`), the day's count of lookups (`greynoise:day:<date>`), and per key what GreyNoise said it has left, a pause till it renews and the pace's next turn (`greynoise:allowance:…`, `greynoise:paused:…`, `greynoise:next:…`) |
 
 A worker that is replaced, even on an empty disk, finds its predecessor's
 numbers. Distinct clients and URIs are merged, so a client seen by two
 workers counts once, and `ctl swarms` on any worker lists every swarm.
-GreyNoise asks about an address once between the workers, and `daily_limit`
-is theirs together ([GreyNoise](#greynoise)).
+GreyNoise asks about an address once between the workers, `daily_limit` is
+theirs together, and one worker takes each turn of the pace
+([GreyNoise](#greynoise)).
 
 **State.**
 
@@ -1949,7 +1951,7 @@ is theirs together ([GreyNoise](#greynoise)).
 | **Uploaded Sigma rules** | written to every worker's `sigma.custom_dir` |
 | **SigmaHQ sync** | one worker downloads the rules, checks them and publishes the set. The others write it to their `sigma.sync.dir` and reload. |
 | **Tokens and keys** | the admin and read tokens, the challenge key (a clearance from one worker counts on all) and the key behind the distinct counts of clients and swarms |
-| **Secrets set on the dashboard** | the Apprise server, its destinations and key ([Alerts](#alerts-apprise)) and GreyNoise's key, in the `secrets` table |
+| **Secrets set on the dashboard** | the Apprise server, its destinations and key ([Alerts](#alerts-apprise)), the services' keys (GreyNoise, abuse.ch, ...) and lists' links with a token, in the `secrets` table |
 | **MCP grants** | what people allowed [MCP clients](#mcp-access-to-tempeh), the codes on their way to a grant, the sign-ins waiting and registered clients (`mcp_grants`, `mcp_codes`, `mcp_requests`, `mcp_clients`): a client allowed on one worker works on all, and taken back on one it stops on all. A code or refresh token is claimed in Redis before it is used, so two hosts never both take it. |
 | **Stats of past days** | closed days in the `stats-days` hash ([All of it](#all-of-it-past-the-retention)) |
 | **APIs' endpoints** | what each worker learned, in the `openapi:learned` hash, saved every minute; every worker lists and drafts all of it ([What clients use](#what-clients-use-discovery)) |
@@ -2632,11 +2634,11 @@ the lists a client is on, and a rule says what that means.
 feeds:
   every: 6h          # how often each list is fetched; needs a restart
   lists:             # taken up on reload
-    - {name: tor, url: "https://check.torproject.org/torbulkexitlist"}
-    - {name: spamhaus-drop, url: "https://www.spamhaus.org/drop/drop_v4.json"}
-    - {name: spamhaus-drop-v6, url: "https://www.spamhaus.org/drop/drop_v6.json"}
+    - {preset: tor/tor}                       # a list a service offers (Integrations)
+    - {preset: spamhaus/spamhaus-drop}
+    - {preset: abusech/threatfox}             # needs abuse.ch's key
     - {name: mine, file: /data/my-list.txt}
-    - {name: greynoise, url: "https://api.greynoise.io/...", key: greynoise}   # GreyNoise Block, see below
+    - {name: theirs, url: "https://lists.example.com/bad.csv", format: csv, column: ip}
 ```
 
 ```yaml
@@ -2654,21 +2656,53 @@ rules:
     mode: shadow
 ```
 
+**Presets.** `preset: <service>/<list>` takes a list a service's
+[definition](#integrations) offers: its address, key and format come from
+there at every load, so a definition that changes brings its lists along.
+The name defaults to the list's (`tor`, `threatfox`); what a list sets
+itself wins over the preset.
+
+| Service | Lists | Key |
+| --- | --- | --- |
+| Tor Project | `tor` | |
+| Spamhaus | `spamhaus-drop`, `spamhaus-drop-v6` | |
+| abuse.ch | `threatfox`, `urlhaus`, `feodo` | free, for the first two |
+| IPsum | `ipsum` (on 3 lists or more) | |
+| FireHOL | `firehol-level2`, `firehol-level3` | |
+| CINS Army | `cins` | |
+| blocklist.de | `blocklist-de-apache`, `blocklist-de-bots` | |
+| Emerging Threats | `et-compromised` | |
+| GreyNoise | `greynoise` (GreyNoise Block) | your list's link |
+| CrowdSec | `crowdsec` (Raw IP List) | your list's link |
+
+Third parties' lists name shared addresses too: VPN exits, carrier-grade
+NAT, a home router behind which one device is infected. Let them score or
+challenge rather than block, and start in shadow. ThreatFox holds mostly
+servers malware talks to, seldom clients.
+
 **On the dashboard,** *configure* → *integrations* lists each list with its
 state, its entries, when it was fetched and where from. The state is
 *loaded*, *stale* (the last download failed and the last good copy stays)
 or *failed* (there is none).
 
-Admins add a list there, from a preset (Tor exits, Spamhaus DROP for IPv4
-and IPv6, GreyNoise Block with either of your list's links) or their own
-URL, and remove one. The change goes into tempeh.yaml where tempeh may
-[write it](#written-into-tempehyaml), and the list is fetched at once. A
-list on disk (`file`) is set in tempeh.yaml: the dashboard does not name
-files on the server for tempeh to read.
+Admins add a list there from a preset, with what to know about it (what it
+holds, its license, a key it needs), or from their own URL, and remove one.
+The change goes into tempeh.yaml where tempeh may
+[write it](#written-into-tempehyaml), as the preset, and the list is
+fetched at once. A list on disk (`file`) is set in tempeh.yaml: the
+dashboard does not name files on the server for tempeh to read.
 
 **What a list may be.** It comes over `https://` (or from a `file`): one
 address or range a line, with `#` or `;` comments, as Spamhaus, FireHOL and
 the Tor project write them, or lines of JSON with a `cidr`.
+
+Other lists say how to read them. `format: csv` takes the `column` named
+in a header (also one in a `#` comment, as abuse.ch writes it) or by its
+number from 1. `format: json` takes a field of an array of objects (`a.b`
+for one inside), or of the array under `items`. `where` keeps the rows
+whose columns hold certain values (`{ioc_type: "ip:port"}`). A value may be
+an address, a range, an address with a port, or a URL whose host is an
+address; a domain is skipped.
 
 A list that names a range wider than /8 (IPv6 /16), or shrinks below half,
 is refused and the last good copy stays: a compromised source can't put
@@ -2676,14 +2710,21 @@ everyone on it. tempeh connects to no list on loopback (tempeh itself),
 link-local or cloud metadata addresses, as for routes added on the
 dashboard.
 
-**Lists that need a key.** `key: greynoise` fetches a list with GreyNoise's
-key (a [GreyNoise Block](#greynoise) list), sent in its `key` header, so
-neither the URL nor tempeh.yaml holds it. A new key fetches such lists again
-at once.
+**Lists that need a key.** `key: <service>` fetches a list with that
+service's key, in its header or, where the definition says so, in the
+URL's path (`{key}`, as abuse.ch takes it). Neither the URL nor tempeh.yaml
+holds the key. A new key fetches the service's lists again at once.
 
-The key goes to `greynoise.io` only. Refused are: a list with
-`key: greynoise` elsewhere, a redirect that would carry the key to another
-host, and a URL with `key=` in it.
+The key goes to its definition's hosts only. Refused are: a list with the
+key elsewhere, a redirect that would carry it to another host, a URL with
+`key=` in it, and `{key}` outside the path.
+
+**Service keys.** *configure* → *integrations* → *service keys* (admins)
+sets each service's key, kept as a secret as the
+[alerts'](#alerts-apprise) are: never shown again, never in tempeh.yaml.
+Its variable wins (`TEMPEH_ABUSECH_KEY`, `TEMPEH_GREYNOISE_KEY`: the
+service's id, upper case). The API behind it is `GET /api/services` and
+`PUT /api/services/{id}/key`.
 
 **Links with a token of their own.** A link that signs itself in is a
 secret: one with a user and password, a query such as `?token=`, or a path
@@ -2706,6 +2747,52 @@ from the first request after a restart.
 **Status.** *system* → *status* shows each list with a dot among the rules
 and lists, and `GET /api/feeds` (dashboard) lists them with the address,
 without credentials and query.
+
+### Integrations
+
+A service tempeh asks about clients is a definition file, not code: who it
+is, the key it takes and where that key may go, and the lists it offers.
+tempeh ships the services above; `integrations.dir` adds yours, or
+replaces a built-in one by its id. A new list or service then needs no new
+tempeh.
+
+```yaml
+integrations:
+  dir: /etc/tempeh/integrations   # *.yaml; taken up on reload
+```
+
+```yaml
+# /etc/tempeh/integrations/mine.yaml
+id: mine
+title: My provider
+site: https://provider.example.com
+license: free for your own sites
+key:
+  header: X-Api-Key        # or in_path: true, for {key} in the URL's path
+  hosts: [provider.example.com]
+  get: https://provider.example.com/account
+lists:
+  - name: mine-bad
+    title: Addresses that attacked us
+    url: https://lists.provider.example.com/bad.csv
+    keyed: true
+    format: csv
+    column: ip
+    where: {confidence: high}
+    note: what people should know before they take it
+```
+
+`preset: mine/mine-bad` in `feeds.lists` takes it, and *service keys* on
+the dashboard takes its key (or `TEMPEH_MINE_KEY`). A list of each
+account's own (GreyNoise Block, CrowdSec) has `own: true` and the hosts its
+link may be on (`hosts`, or the key's with `keyed`).
+
+**What tempeh enforces itself,** whatever a definition says: lists over
+`https://` only; a key to the definition's hosts only, never in a query; a
+link of one's own on its hosts only; and every check a list gets anyway
+(ranges, size, shrinking, no loopback or metadata addresses). A definition
+with an unknown field, or one that breaks a rule, stops tempeh from
+starting, as a broken rule file does; on reload the last good ones stay.
 
 ### GreyNoise
 
@@ -7402,7 +7489,7 @@ A reload takes up:
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `bots.categories` |
 | Where requests go | `routes`, `backends`, `hosts`, `hide_response_headers` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
-| Lists and alerts | `feeds.lists`, `greynoise`, `notify`, `kernel.include_bans`, `share.max_ttl` |
+| Lists and alerts | `feeds.lists`, `integrations`, `greynoise`, `notify`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth` and `oidc`, except `oidc.ask_name`), `write_config` |
 
 Everything else is read once at the start and needs a restart, such as
@@ -7423,7 +7510,8 @@ the restart.
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`, for the requests tempeh checks and for the addresses in the [audit log](#audit-log); JA4 from a TLS terminator in front |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
-| **`feeds`** | address lists for rules (`client.feeds`): Tor exits, Spamhaus DROP or your own, fetched every `every`; `lists` can be changed on the dashboard, and a list with `key: greynoise` is fetched with GreyNoise's key (see [Address lists](#address-lists)) |
+| **`feeds`** | address lists for rules (`client.feeds`): a service's by `preset` or your own, fetched every `every`; `lists` can be changed on the dashboard, and a list with `key: <service>` is fetched with that service's key (see [Address lists](#address-lists)) |
+| **`integrations`** | `dir`: definition files of services (their keys, the hosts those go to, their lists), besides the built-in ones (see [Integrations](#integrations)) |
 | **`greynoise`** | GreyNoise lookups of suspicious clients for rules (`client.greynoise`): `enabled`, `daily_limit`, `min_score`, `cache`; set on the dashboard too; the key only from the dashboard or `TEMPEH_GREYNOISE_KEY` (see [GreyNoise](#greynoise)) |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
@@ -7624,8 +7712,9 @@ Secrets inside the path itself (`/reset/<token>`) are stored as they are.
 | `internal/confedit` | changes tempeh.yaml as a person would: the one key or list item rewritten, every comment and blank line around it kept, each edit checked as data, written under a lock with the version before kept |
 | `internal/cost` | what a route costs the upstream: fixed and learned |
 | `internal/explain` | the decision trace as text (`ctl why`, the dashboard) |
-| `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...), changed in place on reload |
-| `internal/greynoise` | GreyNoise lookups of suspicious clients: a queue, a daily limit and a cache, shared through Redis, never on a request's path |
+| `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...): lines, CSV and JSON, a service's key in a header or the path, changed in place on reload |
+| `internal/intel` | the services tempeh asks about clients, as definition files (built in, and `integrations.dir`): their keys, the hosts those may go to, their lists |
+| `internal/greynoise` | GreyNoise lookups of suspicious clients: a queue, most suspicious first, a daily limit, GreyNoise's allowance spread over its time, and a cache, shared through Redis, never on a request's path |
 | `internal/netguard` | where tempeh does not connect on an admin's say-so: itself, link-local and cloud metadata (routes and lists set on the dashboard) |
 | `internal/geo` | countries and networks from MaxMind-format databases |
 | `internal/labyrinth` | the labyrinth's pages: a word chain from a corpus, pages made from a seed |

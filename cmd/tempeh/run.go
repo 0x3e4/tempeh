@@ -163,8 +163,8 @@ func cmdRun(args []string) error {
 	var notifier atomic.Pointer[notify.Notifier]
 	var greyNoise atomic.Pointer[greynoise.Client]
 	var feeds atomic.Pointer[feed.Set]
-	var greyNoiseKey atomic.Value // the key GreyNoise's lists were fetched with
-	greyNoiseKey.Store("")
+	var serviceKeysMu sync.Mutex
+	serviceKeys := map[string]string{} // each service's key its lists were fetched with
 	var feedLinksMu sync.Mutex
 	feedLinks := map[string]string{} // the lists' links kept as secrets, as last seen
 	var current atomic.Pointer[config.Config]
@@ -177,13 +177,18 @@ func cmdRun(args []string) error {
 		if g := greyNoise.Load(); g != nil {
 			g.Configure(o)
 		}
-		// GreyNoise's lists (key: greynoise) again at once with a new key,
+		// A service's lists (key: <service>) again at once with a new key,
 		// and a list whose link is a secret once the link is set or changed
 		// (it may come after the list, from another worker).
 		if f := feeds.Load(); f != nil {
-			if greyNoiseKey.Swap(o.Key) != o.Key {
-				f.Rekeyed(feed.KeyGreyNoise)
+			serviceKeysMu.Lock()
+			for id, key := range api.ServiceKeys(current.Load(), v) {
+				if serviceKeys[id] != key {
+					serviceKeys[id] = key
+					f.Rekeyed(id)
+				}
 			}
+			serviceKeysMu.Unlock()
 			feedLinksMu.Lock()
 			for name, link := range v {
 				if list, ok := strings.CutPrefix(name, state.SecretFeedURL); ok && feedLinks[list] != link {
@@ -456,19 +461,20 @@ func cmdRun(args []string) error {
 		feedDir = filepath.Join(filepath.Dir(cfg.State.BansFile), "feeds")
 	}
 	srv.Feeds = feed.New(cfg.Feeds.Lists, cfg.Feeds.Every, feedDir, log)
-	// A list that names a key gets it from here: GreyNoise's, from the
-	// environment or the dashboard's secrets, as the lookups take it. A list
-	// sends no client's address, so pseudonyms do not keep it off.
+	// A list that names a key gets it from here: the service's, from its
+	// environment variable or the dashboard's secrets (GreyNoise's as its
+	// lookups take it). A list sends no client's address, so pseudonyms do
+	// not keep it off.
 	srv.Feeds.Secret = func(name string) string {
-		if name == feed.KeyGreyNoise {
-			return api.GreyNoiseOptions(current.Load(), secrets.Values()).Key
-		}
 		if list, ok := strings.CutPrefix(name, "url:"); ok { // a list's link with its token
 			return secrets.Values()[state.SecretFeedURL+list]
 		}
-		return ""
+		key, _ := api.ServiceKey(current.Load(), secrets.Values(), name)
+		return key
 	}
-	greyNoiseKey.Store(api.GreyNoiseOptions(cfg, secrets.Values()).Key)
+	serviceKeysMu.Lock()
+	serviceKeys = api.ServiceKeys(cfg, secrets.Values())
+	serviceKeysMu.Unlock()
 	feeds.Store(srv.Feeds)
 	if cfg.GeoIP.Header != "" && len(cfg.TrustedProxies) == 0 {
 		log.Warn("geoip.header is only read from trusted_proxies, and none are set", "header", cfg.GeoIP.Header)

@@ -3793,14 +3793,58 @@
 
   // ---- integrations: address lists ------------------------------------------
 
-  // Lists many setups take, as the form offers them; the name is what rules
-  // ask about ("tor" in client.feeds).
-  const FEED_PRESETS = {
-    tor: "https://check.torproject.org/torbulkexitlist",
-    "spamhaus-drop": "https://www.spamhaus.org/drop/drop_v4.json",
-    "spamhaus-drop-v6": "https://www.spamhaus.org/drop/drop_v6.json",
-  };
-  const feeding = { names: [] };
+  // The lists the services' definitions offer (api/services), as the form
+  // offers them: <service>/<list> to its list and its service. The list's
+  // name is what rules ask about ("tor" in client.feeds).
+  const feeding = { names: [], presets: new Map(), services: new Map() };
+
+  // ---- integrations: services and their keys ---------------------------------
+
+  function renderServices(rep) {
+    feeding.services = new Map((rep.services || []).map((s) => [s.id, s]));
+    feeding.presets = new Map();
+    for (const s of rep.services || []) for (const l of s.lists || []) feeding.presets.set(l.ref, { list: l, service: s });
+    // The form's choices: each service's lists, then a list of your own.
+    const pick = $("feed-preset"), was = pick.value;
+    const groups = (rep.services || []).filter((s) => (s.lists || []).length).map((s) =>
+      el("optgroup", { label: s.title }, s.lists.map((l) => el("option", { value: l.ref, disabled: feeding.names.includes(l.name) }, l.title))));
+    pick.replaceChildren(...groups, el("option", { value: "" }, "your own"));
+    pick.value = [...pick.options].some((o) => o.value === was && !o.disabled) ? was : ([...pick.options].find((o) => !o.disabled) || {}).value || "";
+    feedPreset();
+    renderKeys(rep);
+  }
+
+  function keyState(k) {
+    if (!k.set) return mark("off", "none");
+    return k.from === "env" ? mark("ok", "set by " + k.env) : mark("ok", "set here");
+  }
+
+  function renderKeys(rep) {
+    const keyed = (rep.services || []).filter((s) => s.key);
+    $("keys-meta").textContent = keyed.length ? fmt(keyed.filter((s) => s.key.set).length) + " of " + fmt(keyed.length) + " set" : "";
+    if (!keyed.length) {
+      empty($("keys"), "No service takes a key.", "A definition in integrations.dir may add one.");
+      return;
+    }
+    const row = (s) => {
+      const input = el("input", { class: "input input--wide", type: "password", autocomplete: "off", spellcheck: "false", maxlength: "512",
+        placeholder: s.key.set ? "set, kept secret: type to replace" : "the key", "aria-label": s.title + "'s key", disabled: s.key.from === "env" || !rep.secrets });
+      const save = (value) => doing(() => write("PUT", "api/services/" + encodeURIComponent(s.id) + "/key", JSON.stringify({ key: value })),
+        value ? s.title + "'s key is set; its lists are fetched again." : s.title + "'s key is taken out.");
+      const form = el("form", { class: "field-row key-form", novalidate: true, onsubmit: (ev) => { ev.preventDefault(); if (input.value.trim()) save(input.value.trim()); } },
+        input, el("button", { type: "submit", class: "btn", disabled: input.disabled }, "save"),
+        s.key.from === "dashboard" ? sureButton("take out", () => save(""), "key:" + s.id) : null);
+      return el("tr", { key: s.id },
+        el("td", {}, s.site ? outLink(s.site, s.title) : clean(s.title), s.license ? el("span", { class: "fact__sub" }, clean(s.license)) : null),
+        el("td", { class: "nowrap" }, keyState(s.key)),
+        el("td", { class: "opt meta" }, (s.key.hosts || []).map(clean).join(", ")),
+        el("td", {}, form, s.key.get ? el("span", { class: "fact__sub" }, outLink(s.key.get, "get a key")) : null));
+    };
+    full($("keys"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "service"), el("th", { scope: "col" }, "key"),
+        el("th", { scope: "col", class: "opt" }, "goes to"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Set it")))),
+      el("tbody", {}, keyed.map(row)))));
+  }
 
   function renderFeeds(rep) {
     const lists = (rep.lists || []).filter((f) => !isGone("feed:" + f.name));
@@ -3814,7 +3858,8 @@
     // next one, or a list of your own.
     const pick = $("feed-preset");
     for (const o of pick.options) {
-      if (o.value) o.disabled = feeding.names.includes(o.value);
+      const p = feeding.presets.get(o.value);
+      if (p) o.disabled = feeding.names.includes(p.list.name);
     }
     if (pick.selectedOptions[0] && pick.selectedOptions[0].disabled) {
       pick.value = [...pick.options].find((o) => !o.disabled).value;
@@ -3837,8 +3882,9 @@
         el("td", { class: "nowrap" }, listState(f)),
         el("td", { class: "num opt" }, f.entries ? fmt(f.entries) : ""),
         el("td", { class: "opt nowrap meta" }, f.updated ? el("time", { datetime: f.updated, title: stamp(f.updated) }, relative(f.updated)) : ""),
-        el("td", { class: "opt meta" }, f.url ? (f.secret ? el("span", { class: "url-breaks" }, clean(f.url)) : outLink(f.url, f.url, true)) : clean(f.file || ""),
-          f.key === "greynoise" ? el("span", { class: "fact__sub" }, "with the GreyNoise key") : null,
+        el("td", { class: "opt meta" }, f.url ? (f.secret || f.url.includes("{key}") ? el("span", { class: "url-breaks" }, clean(f.url)) : outLink(f.url, f.url, true)) : clean(f.file || ""),
+          f.key ? el("span", { class: "fact__sub" }, "with the " + clean((feeding.services.get(f.key) || { title: f.key }).title) + " key") : null,
+          f.preset ? el("span", { class: "fact__sub" }, "from " + clean(f.preset)) : null,
           f.secret ? el("span", { class: "fact__sub" }, "its token kept secret") : null),
         may ? el("td", { class: "nowrap" }, sureButton("remove", () => doing(removal("feed:" + f.name, "api/feeds/" + encodeURIComponent(f.name)),
           "Removed the list " + clean(f.name) + "."), "feed:" + f.name)) : null),
@@ -3849,38 +3895,52 @@
   // A Go duration as people write it: 6h, 90m, 30s.
   const shortDuration = (s) => String(s).replace(/(\d)h0m0s$/, "$1h").replace(/(\d)m0s$/, "$1m");
 
+  // The form for the list chosen: a preset's name and URL as its definition
+  // has them ({key} is the service's key, filled in when fetched), a field
+  // for a link of the account's own, and what to know before taking it.
   function feedPreset() {
-    const p = $("feed-preset").value;
-    const keyed = p === "greynoise"; // the URL is the account's own; the key goes in a header
-    $("feed-name").value = p;
-    $("feed-url").value = FEED_PRESETS[p] || "";
-    $("feed-name").readOnly = !!p;
-    $("feed-url").readOnly = !!p && !keyed;
-    $("feed-url").placeholder = keyed ? "your list's URL from GreyNoise Block: its token link, or the one for the key" : "https://lists.example.com/drop.txt";
-  }
-  // tokenURL is feed.TokenURL: a link with a secret of its own (a user, a
-  // query, a segment after token), which tempeh keeps as a secret and
-  // fetches without a key.
-  function tokenURL(u) {
-    try {
-      const x = new URL(u);
-      return !!(x.username || x.password || x.search || /\/tokens?\/[^/]+/i.test(x.pathname));
-    } catch { return false; }
+    const ref = $("feed-preset").value, p = feeding.presets.get(ref);
+    const l = p && p.list, s = p && p.service;
+    $("feed-name").value = l ? l.name : "";
+    $("feed-name").readOnly = !!l;
+    $("feed-url").value = l && !l.own ? l.url : "";
+    $("feed-url").readOnly = !!l && !l.own;
+    $("feed-url").placeholder = l && l.own ? "your list's link from " + s.title : "https://lists.example.com/drop.txt";
+    const about = [];
+    if (l && l.note) about.push(l.note);
+    if (s && s.license) about.push(s.license);
+    if (l && l.keyed && s.key && !s.key.set) about.push(l.own ? "a link that does not sign itself in needs " + s.title + "'s key, under service keys" : "needs " + s.title + "'s key: set it under service keys first");
+    $("feed-about").hidden = !about.length;
+    $("feed-about").textContent = about.map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(". ") + (about.length ? "." : "");
   }
   $("feed-preset").addEventListener("change", feedPreset);
   feedPreset();
+  // A preset goes as itself: tempeh.yaml names it, and its URL, key and
+  // format come from the definition. tempeh tells a link of the account's
+  // own that signs itself in (kept as a secret) from one that needs the
+  // service's key.
   $("feed-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
+    const ref = $("feed-preset").value, p = feeding.presets.get(ref);
     const name = $("feed-name").value.trim(), url = $("feed-url").value.trim();
+    if (p) {
+      if (p.list.own && !url) {
+        say("Give your list's link from " + clean(p.service.title) + ".", true);
+        return;
+      }
+      gone.delete("feed:" + p.list.name);
+      const body = p.list.own ? { preset: ref, url } : { preset: ref };
+      doing(() => write("POST", "api/feeds", JSON.stringify(body)), "Added the list " + clean(p.list.name) + "; it is fetched now.").then((ok) => {
+        if (ok) feedPreset();
+      });
+      return;
+    }
     if (!name || !url) {
       say(name ? "Give the address the list comes from: https:// only." : "Name the list: lowercase letters, digits, - and _.", true);
       return;
     }
     gone.delete("feed:" + name);
-    // GreyNoise's lists come two ways: a token link (it signs itself in),
-    // or a link fetched with the GreyNoise key in a header.
-    const key = $("feed-preset").value === "greynoise" && !tokenURL(url) ? "greynoise" : "";
-    doing(() => write("POST", "api/feeds", JSON.stringify({ name, url, key })), "Added the list " + clean(name) + "; it is fetched now.").then((ok) => {
+    doing(() => write("POST", "api/feeds", JSON.stringify({ name, url })), "Added the list " + clean(name) + "; it is fetched now.").then((ok) => {
       if (ok) feedPreset();
     });
   });
@@ -4566,7 +4626,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep, mcpRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep, mcpRep, serviceRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -4591,6 +4651,7 @@
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/notify") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/greynoise") : null,
       state.page === "settings" && state.sec === "access" ? api("api/mcp/grants") : null,
+      allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/services") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -4616,6 +4677,8 @@
     if (alertRep.status === "fulfilled" && alertRep.value) renderAlerts(alertRep.value);
     $("greynoise-block").hidden = !allowed.admin;
     if (gnRep.status === "fulfilled" && gnRep.value) renderGreyNoise(gnRep.value);
+    $("keys-block").hidden = !allowed.admin;
+    if (serviceRep.status === "fulfilled" && serviceRep.value) renderServices(serviceRep.value);
     if (feedList.status === "fulfilled" && feedList.value) renderFeeds(feedList.value);
     else if (feedList.status === "rejected") stale($("feeds"), "api/feeds", feedList.reason);
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));

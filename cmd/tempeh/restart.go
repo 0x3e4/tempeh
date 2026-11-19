@@ -19,6 +19,7 @@ var reloaded = map[string]bool{
 	"backends":                 true,
 	"hosts":                    true,
 	"feeds.lists":              true, // Feeds.Update; every and dir stay as started
+	"integrations":             true, // config.Load reads the definitions; the lists and the API take the new ones
 	"notify":                   true, // Notifier.Configure
 	"greynoise":                true, // GreyNoise.Configure
 	"hide_response_headers":    true,
