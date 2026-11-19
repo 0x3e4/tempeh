@@ -514,7 +514,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		acted := d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit ||
 			d.Action == engine.ActionLabyrinth || d.ShadowAction == engine.ActionBlock
 		if ip, err := netip.ParseAddr(req.ClientIP); err == nil {
-			s.GreyNoise.Consider(ip, d.Score, acted)
+			if greyNoiseSettled(ev.Ban != "", req, d) {
+				s.GreyNoise.Skip() // the answer would change nothing: no lookup spent on it
+			} else {
+				s.GreyNoise.Consider(ip, d.Score, acted)
+			}
 		}
 	}
 	if bypassed && !limited && !rc.misdirected { // the concurrency cap protects tempeh itself
@@ -731,6 +735,29 @@ func ClientKey(ip string) string {
 		return ip
 	}
 	return state.Key(a).String()
+}
+
+// greyNoiseSettled reports whether GreyNoise's answer about the client
+// could change nothing, so no lookup is spent on it: it is banned, an
+// enforced rule blocks it outright (not its score), it is on a GreyNoise
+// list already (GreyNoise Block), or a bot whose identity was confirmed.
+func greyNoiseSettled(banned bool, req *engine.Request, d *engine.Decision) bool {
+	if banned || req.Client.BotVerified {
+		return true
+	}
+	for _, f := range req.Client.Feeds {
+		if strings.HasPrefix(f, "greynoise") {
+			return true
+		}
+	}
+	if d.Action == engine.ActionBlock {
+		for _, m := range d.Matches {
+			if m.Action == engine.ActionBlock && m.Mode == engine.ModeEnforce {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // underAttack challenges whoever would have been let through. Those a rule

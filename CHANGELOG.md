@@ -831,6 +831,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- GreyNoise's free allowance (50 lookups a week with a key) no longer runs
+  out in an hour. tempeh reads what the key has left from GreyNoise's
+  `X-RateLimit-*` headers and spreads it over the time until it renews,
+  shared between workers; with none left, or after a 429, it stops until
+  then rather than until midnight. Clients whose answer would change
+  nothing (banned, blocked outright, on a GreyNoise list, confirmed bots)
+  are not looked up, and the queue takes the most suspicious first. The
+  dashboard shows what is left, until when, and how many were spared.
 - The decisions' *labyrinth* filter shows once a rule that sends there is
   loaded (enforce or shadow) or a page of it went out, on the decisions
   page too; it showed only while the overview's window counted a page.

@@ -641,7 +641,8 @@ notify:
 # on reload; Settings > integrations > GreyNoise sets it too.
 greynoise:
   enabled: false
-  daily_limit: 100           # lookups a day (UTC), all workers together with cluster.redis
+  daily_limit: 100           # lookups a day (UTC), all workers together with cluster.redis; GreyNoise's own
+                             # allowance (a free key: 50 a week), which its answers tell, is spread out too
   min_score: 30              # also a client let through with this score; 0: only blocked, challenged, tarpitted
   cache: 24h                 # how long an answer is kept
 

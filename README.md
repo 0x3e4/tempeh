@@ -7,7 +7,7 @@
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.15.0-informational)
+![Version](https://img.shields.io/badge/version-0.16.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
@@ -2732,9 +2732,16 @@ greynoise:
 
 **Never on a request's path.** A client is queued when tempeh blocked,
 challenged or tarpitted it (or a shadow rule would have blocked it), or when
-it scored `min_score`. A worker looks it up in the background, at most once
-a second, and keeps the answer for `cache`. A full queue drops an address
-rather than wait.
+it scored `min_score`. A worker looks it up in the background, the most
+suspicious first, at most once a second, and keeps the answer for `cache`.
+A full queue keeps the most suspicious clients; one that waited an hour went
+quiet and is dropped.
+
+**Only where the answer can matter.** No lookup goes to a client that is
+banned, blocked outright by an enforced rule (not by its score), on a list
+named `greynoise…` (your [GreyNoise Block](#address-lists) list already says
+so), or a bot whose identity was confirmed. The dashboard counts them as
+*spared*.
 
 The client's next request carries the answer, and its trace shows it with a
 link to the address's page on GreyNoise.
@@ -2762,11 +2769,16 @@ Otherwise clients' addresses do go to GreyNoise; that is what a lookup is.
 > `enabled` says, and the dashboard says why: the lookups would send
 > clients' addresses to a third party.
 
-**The limit.** GreyNoise's free community API answers few lookups a day
-without a key and more with a free one. `daily_limit` keeps tempeh within
-yours (midnight UTC to midnight); a 429 from GreyNoise stops the lookups for
-the rest of the day too. With `cluster.redis` the answers and the count are
-shared, so the workers ask once between them.
+**The limit.** GreyNoise's free community API answers few lookups: 25 a
+week without a key, 50 with a free one, and an address it never saw counts
+too. Each answer says what the key has left and when that renews
+(`X-RateLimit-*`). tempeh spreads what is left over the time until then, one
+lookup per share, so a busy hour does not spend the week. With none left, or
+after a 429, it stops until the renewal, and the dashboard says until when.
+
+`daily_limit` is tempeh's own cap on top (midnight UTC to midnight). With
+`cluster.redis` the answers, the counts and the pace are shared, so the
+workers ask once between them.
 
 **GreyNoise Block lists** are GreyNoise's paid plans: lists of addresses by
 a query you define, rebuilt every hour. They go under

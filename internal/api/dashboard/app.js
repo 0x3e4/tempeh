@@ -161,6 +161,9 @@
 
   const stamp = (t) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "medium", hour12: false });
 
+  // A moment ahead, short: "Mon 23 Nov, 14:00", and how far off.
+  const whenShort = (t) => new Date(t).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) + " (" + relative(t) + ")";
+
   // A moment in the past; one a clock a little ahead makes future is now.
   const since = (t) => Date.now() - new Date(t).getTime() < 60000 ? "just now" : relative(t);
 
@@ -3698,6 +3701,7 @@
   function gnState(rep) {
     if (rep.off_why) return mark("warn", "off: privacy.addresses is pseudonymize");
     if (!rep.enabled) return mark("off", "off");
+    if (rep.paused_until) return mark("warn", "on, GreyNoise's allowance used up until " + whenShort(rep.paused_until));
     if (rep.full) return mark("warn", "on, today's lookups used up"); // on: it goes on tomorrow
     if (rep.last_failure && (!rep.last_lookup || Date.parse(rep.last_failure.at) > Date.parse(rep.last_lookup))) return mark("bad", "the last lookup failed");
     return mark("ok", "on");
@@ -3709,8 +3713,11 @@
     const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
     full($("gn-facts"),
       item("today", fmt(rep.lookups_today) + " of " + fmt(rep.daily_limit), el("span", { class: "fact__sub" }, "lookups, all workers together with Redis")),
+      rep.allowance ? item("left at GreyNoise", fmt(rep.allowance.remaining) + " of " + fmt(rep.allowance.limit),
+        el("span", { class: "fact__sub" }, "until " + whenShort(rep.allowance.reset) + ", spread over that time")) : null,
       item("known", fmt(rep.cached), el("span", { class: "fact__sub" }, "addresses, for " + shortDuration(rep.cache))),
       rep.waiting ? item("waiting", fmt(rep.waiting)) : null,
+      rep.skipped ? item("spared", fmt(rep.skipped), el("span", { class: "fact__sub" }, "suspicious clients not looked up: blocked outright, banned, on a GreyNoise list or a confirmed bot")) : null,
       item("last", rep.last_lookup ? relative(rep.last_lookup) : "none yet",
         rep.last_failure ? el("span", { class: "fact__sub" }, clean(rep.last_failure.err)) : null));
     if (greying.editing) return;
