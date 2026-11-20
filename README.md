@@ -1365,7 +1365,9 @@ the upstream never sees half of it. HTTP/3 holds `read` and
 upstream pauses while tempeh waits for the next part of the body, so a
 slow upload within `read` gets its answer and counts against no address.
 An upstream that stops taking the body, or does not answer once it has
-it, is given `response`.
+it, is given `response`. An upstream that gives a slow body only so long itself
+(nginx's `client_body_timeout`, Apache's `mod_reqtimeout`) and closes is
+not counted against either.
 
 **`idle`** closes a WebSocket on which neither side sent anything for that
 long; a byte either way starts it over. Without it, as before, a silent
@@ -8026,7 +8028,7 @@ tarpits or challenges, so a client can't make it fail on purpose.
 | Limit | Default | What it bounds |
 | --- | --- | --- |
 | `limits.buffer_body` | 64 KiB | request bodies up to this are received completely before anything goes upstream; of larger ones, this much is read first |
-| `limits.read_timeout` | 60 s | every request must arrive within it |
+| `limits.read_timeout` | 60 s | every request must arrive within it; 0 sets no bound, also not on a visitor that stops sending its body |
 | `limits.max_inflight_per_client` | 256 | requests in flight for one client; beyond that it gets 429 |
 
 Raise the timeout if you accept large uploads over slow links. Raise the cap

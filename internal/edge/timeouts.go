@@ -23,6 +23,17 @@ func (errResponseTimeout) Temporary() bool { return true }
 
 var _ net.Error = errResponseTimeout{}
 
+// errVisitorSlow is an upstream request that failed while tempeh waited
+// for the visitor's body: an upstream that gives a slow upload only so
+// long (nginx's client_body_timeout, Apache's mod_reqtimeout) closed it.
+// The visitor's slowness, not the address's fault.
+type errVisitorSlow struct{ err error }
+
+func (e errVisitorSlow) Error() string {
+	return e.err.Error() + " (while the visitor's body was awaited)"
+}
+func (e errVisitorSlow) Unwrap() error { return e.err }
+
 // roundTripWithin sends r with rt, and gives up when the upstream keeps
 // it waiting for d: for its response headers, or to take the next part of
 // the request body. What follows the headers (a long download, a stream)
@@ -45,7 +56,8 @@ func roundTripWithin(rt http.RoundTripper, r *http.Request, d time.Duration) (*h
 		out.Body = &waitedBody{ReadCloser: r.Body, w: w}
 	}
 	resp, err := rt.RoundTrip(out)
-	if w.finish() { // it fired: whatever came, it came too late
+	fired, awaiting := w.finish()
+	if fired { // it fired: whatever came, it came too late
 		if err == nil {
 			resp.Body.Close()
 		}
@@ -57,6 +69,11 @@ func roundTripWithin(rt http.RoundTripper, r *http.Request, d time.Duration) (*h
 	}
 	if err != nil {
 		cancel()
+		if awaiting {
+			// The upstream gave up while tempeh waited for the visitor's
+			// body (its own body timeout): the visitor's slowness.
+			return nil, errVisitorSlow{err}
+		}
 		return nil, err
 	}
 	resp.Body = &cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
@@ -71,12 +88,14 @@ type headerWait struct {
 	cancel      context.CancelFunc
 	d           time.Duration
 	done, fired bool
+	awaiting    bool // a read of the visitor's body is pending
 }
 
 // pause stops the wait while the visitor is to send.
 func (w *headerWait) pause() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.awaiting = true
 	if !w.done && !w.fired {
 		w.timer.Stop()
 	}
@@ -87,6 +106,7 @@ func (w *headerWait) pause() {
 func (w *headerWait) resume() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.awaiting = false
 	if !w.done && !w.fired {
 		w.timer.Reset(w.d)
 	}
@@ -103,13 +123,14 @@ func (w *headerWait) fire() {
 	w.cancel()
 }
 
-// finish ends the wait and reports whether it ran out first.
-func (w *headerWait) finish() bool {
+// finish ends the wait and reports whether it ran out first, and whether
+// tempeh was waiting for the visitor's body then.
+func (w *headerWait) finish() (fired, awaiting bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.done = true
 	w.timer.Stop()
-	return w.fired
+	return w.fired, w.awaiting
 }
 
 // waitedBody pauses the wait on the upstream while a read of the

@@ -130,7 +130,7 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 			u.answered(t)
 			return resp, nil
 		}
-		if r.Context().Err() != nil || rc != nil && rc.bodyFailed.Load() {
+		if r.Context().Err() != nil || rc != nil && rc.bodyFailed.Load() || errors.As(err, new(errVisitorSlow)) {
 			// The client went away, or its body ended on its side (tempeh
 			// refused the rest, or it stopped sending): not the address's
 			// fault, and no other address would fare better.

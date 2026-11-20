@@ -2,6 +2,7 @@ package edge
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -228,3 +229,24 @@ func TestResponseWaitPausesForTheBody(t *testing.T) {
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// An upstream that closes while tempeh waits for the visitor's body (its
+// own body timeout) failed for the visitor's slowness: errVisitorSlow,
+// which no address is charged for.
+func TestUpstreamGivesUpOnSlowBody(t *testing.T) {
+	gaveUp := errors.New("connection reset by peer")
+	rt := rtFunc(func(r *http.Request) (*http.Response, error) {
+		go io.Copy(io.Discard, r.Body)
+		time.Sleep(100 * time.Millisecond) // the visitor's next bytes are 400ms away
+		return nil, gaveUp
+	})
+	slow := io.MultiReader(strings.NewReader("a"), readerFunc(func([]byte) (int, error) {
+		time.Sleep(400 * time.Millisecond)
+		return 0, io.EOF
+	}))
+	r := httptest.NewRequest("POST", "http://shop.example.com/upload", slow)
+	_, err := roundTripWithin(rt, r, time.Second)
+	if !errors.As(err, new(errVisitorSlow)) || !errors.Is(err, gaveUp) {
+		t.Errorf("got %v", err)
+	}
+}

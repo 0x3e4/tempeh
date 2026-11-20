@@ -1152,7 +1152,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address. It now pauses while tempeh waits for the visitor's next bytes,
   so a slow upload within `read` also gets its answer instead of a 504; an
   upstream that stops taking the body, or does not answer once it has it,
-  is still given `response`. HTTP/3 had no read deadline at all:
+  is still given `response`. An upstream that closes a slow upload itself
+  (nginx's `client_body_timeout`) is not counted against either.
+  `limits.read_timeout: 0` now sets no bound at all, as it says. HTTP/3
+  had no read deadline at all:
   `limits.read_timeout` and a route's `read` now hold there too.
 - Dependencies brought up to date, each released at least a week ago. Go
   1.27.4 (its net/http `MaxBytesReader` fix) builds the image, which now
