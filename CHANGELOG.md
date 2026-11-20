@@ -682,6 +682,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- GreyNoise's lookups run on an engine of their own (`internal/lookup`),
+  which other services' lookups will share. Nothing changes for GreyNoise:
+  the same queue, pace, limits and cache, and the same names in Redis, so
+  workers of two versions keep sharing answers.
 - The dashboard's sidebar has an icon for each page and folds to a rail of
   the icons alone (« and »), kept so in the browser, a tooltip naming each
   page. Its name stands alone beside the logo with the line under it. On a phone the menu button moved to the bar's right end and

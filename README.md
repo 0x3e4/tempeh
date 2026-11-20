@@ -7731,7 +7731,8 @@ Secrets inside the path itself (`/reset/<token>`) are stored as they are.
 | `internal/explain` | the decision trace as text (`ctl why`, the dashboard) |
 | `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...): lines, CSV and JSON, a service's key in a header or the path, changed in place on reload |
 | `internal/intel` | the services tempeh asks about clients, as definition files (built in, and `integrations.dir`): their keys, the hosts those may go to, their lists |
-| `internal/greynoise` | GreyNoise lookups of suspicious clients: a queue, most suspicious first, a daily limit, GreyNoise's allowance spread over its time, and a cache, shared through Redis, never on a request's path |
+| `internal/greynoise` | how to ask GreyNoise about a client and read its answer; the lookups run on `internal/lookup` |
+| `internal/lookup` | lookups of suspicious clients at a service: a queue, most suspicious first, a daily limit, the service's allowance spread over its time, and a cache, shared through Redis, never on a request's path |
 | `internal/netguard` | where tempeh does not connect on an admin's say-so: itself, link-local and cloud metadata (routes and lists set on the dashboard) |
 | `internal/geo` | countries and networks from MaxMind-format databases |
 | `internal/labyrinth` | the labyrinth's pages: a word chain from a corpus, pages made from a seed |

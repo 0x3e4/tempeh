@@ -97,12 +97,12 @@ func TestLookups(t *testing.T) {
 		t.Errorf("past GreyNoise's limit: %v, %d asked", err, hits.Load()-before)
 	}
 	// A day later it starts again.
-	c.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	c.SetNow(func() time.Time { return time.Now().Add(25 * time.Hour) })
 	if _, err := c.Lookup(ctx, addr("192.0.2.66")); err != nil {
 		t.Errorf("the next day: %v", err)
 	}
 	// An answer older than the cache keeps is not known any more.
-	c.now = func() time.Time { return time.Now().Add(50 * time.Hour) }
+	c.SetNow(func() time.Time { return time.Now().Add(50 * time.Hour) })
 	if c.Known(addr("203.0.113.7")) != nil {
 		t.Error("an old answer is still known")
 	}
@@ -198,5 +198,15 @@ func TestShared(t *testing.T) {
 	}
 	if _, err := a.Lookup(ctx, addr("192.0.2.77")); !errors.Is(err, ErrFull) {
 		t.Errorf("the third lookup of the two workers: %v", err)
+	}
+}
+
+// Used up, the error names GreyNoise, as the dashboard's check shows it,
+// and is still ErrFull.
+func TestErrFullNamesGreyNoise(t *testing.T) {
+	c := New(Options{Enabled: true, DailyLimit: 0}, nil, nil)
+	_, err := c.Lookup(context.Background(), addr("203.0.113.7"))
+	if !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "GreyNoise's allowance") {
+		t.Fatalf("%v", err)
 	}
 }

@@ -1,4 +1,4 @@
-package greynoise
+package lookup
 
 import (
 	"context"
@@ -99,9 +99,9 @@ func contains(s, sub string) bool {
 func TestPace(t *testing.T) {
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	for _, sh := range []Shared{nil, &memShared{m: map[string]string{}, n: map[string]int64{}}} {
-		a := New(Options{Enabled: true, DailyLimit: 100}, sh, nil)
-		b := New(Options{Enabled: true, DailyLimit: 100}, sh, nil)
-		for _, c := range []*Client{a, b} {
+		a := newTest(Options{Enabled: true, DailyLimit: 100}, sh, nil)
+		b := newTest(Options{Enabled: true, DailyLimit: 100}, sh, nil)
+		for _, c := range []*Client[answer]{a, b} {
 			c.now = func() time.Time { return now }
 			// 10 left for 10 hours: one an hour.
 			c.allowance.Store(&Allowance{Limit: 50, Remaining: 10, Reset: now.Add(10 * time.Hour), Seen: now})
@@ -121,7 +121,7 @@ func TestPace(t *testing.T) {
 		}
 	}
 	// Without word from GreyNoise there is no pace, only the daily limit.
-	c := New(Options{Enabled: true, DailyLimit: 100}, nil, nil)
+	c := newTest(Options{Enabled: true, DailyLimit: 100}, nil, nil)
 	if !c.takePace(context.Background(), now) || !c.takePace(context.Background(), now) {
 		t.Error("paced without an allowance")
 	}
@@ -130,7 +130,7 @@ func TestPace(t *testing.T) {
 // The most suspicious client goes first; a full queue keeps the most
 // suspicious ones and refuses the least in O(1).
 func TestQueueOrder(t *testing.T) {
-	c := New(Options{Enabled: true, DailyLimit: 100, MinScore: 30}, nil, nil)
+	c := newTest(Options{Enabled: true, DailyLimit: 100, MinScore: 30}, nil, nil)
 	c.Consider(addr("198.51.100.1"), 40, false)
 	c.Consider(addr("198.51.100.2"), 90, true)
 	c.Consider(addr("198.51.100.3"), 40, false)
@@ -148,7 +148,7 @@ func TestQueueOrder(t *testing.T) {
 	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 		t.Fatalf("order %v, want %v", got, want)
 	}
-	full := New(Options{Enabled: true, DailyLimit: 100}, nil, nil)
+	full := newTest(Options{Enabled: true, DailyLimit: 100}, nil, nil)
 	base := addr("2001:db8::1")
 	for range maxQueue {
 		full.Consider(base, 50, true)
@@ -163,10 +163,10 @@ func TestQueueOrder(t *testing.T) {
 		t.Fatalf("a full queue refused a more suspicious client: %d waiting, dropped %d", len(full.pending), full.Dropped.Load())
 	}
 	// A client waiting longer than maxWait went quiet: dropped.
-	if _, _, ok := New(Options{Enabled: true}, nil, nil).pop(time.Now()); ok {
+	if _, _, ok := newTest(Options{Enabled: true}, nil, nil).pop(time.Now()); ok {
 		t.Fatal("pop from nothing")
 	}
-	old := New(Options{Enabled: true, MinScore: 1}, nil, nil)
+	old := newTest(Options{Enabled: true, MinScore: 1}, nil, nil)
 	old.Consider(addr("198.51.100.9"), 5, false)
 	if _, _, ok := old.pop(time.Now().Add(maxWait + time.Minute)); ok {
 		t.Fatal("a stale client was looked up")
@@ -175,7 +175,7 @@ func TestQueueOrder(t *testing.T) {
 
 // Paused: nothing is queued, nothing waits for a lookup that cannot go.
 func TestNoQueueWhilePaused(t *testing.T) {
-	c := New(Options{Enabled: true, DailyLimit: 100}, nil, nil)
+	c := newTest(Options{Enabled: true, DailyLimit: 100}, nil, nil)
 	c.pause(context.Background(), time.Now().Add(time.Hour))
 	c.Consider(addr("198.51.100.1"), 99, true)
 	if c.Status().Waiting != 0 {
