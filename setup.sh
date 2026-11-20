@@ -705,7 +705,7 @@ keep compose.yml
     say "  lb:"
     case $lb in
       haproxy)
-        say "    image: haproxy:3.4.7-alpine"
+        say "    image: haproxy:3.4.8-alpine"
         say "    volumes: [\"./config/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro\"]"
         ;;
       nginx)
@@ -755,7 +755,7 @@ keep compose.yml
   if [ "$redis" = here ] || [ "$redis" = local ]; then
     say ""
     say "  valkey: # the state the workers share"
-    say "    image: valkey/valkey:9.1.3-alpine"
+    say "    image: valkey/valkey:9.1.4-alpine"
     say "    command: [\"valkey-server\", \"--requirepass\", \"\${VALKEY_PASSWORD}\", \"--save\", \"60\", \"1\"]"
     say "    volumes: [\"valkey-data:/data\"]"
     [ "$redis" != here ] || say "    ports: [\"$redis_bind:6379:6379\"] # for the workers on the other hosts"

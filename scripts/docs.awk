@@ -101,6 +101,10 @@ BEGIN {
   map["WARNING"] = "warning"; map["CAUTION"] = "danger"
 }
 
+# A checkout with CRLF line ends (git's core.autocrlf on Windows) reads as
+# the same README: "## Table of contents\r" must still be the table.
+{ sub(/\r$/, "") }
+
 FNR == NR { # pass 1
   if (isfence($0)) { infence = !infence; next }
   if (infence) next

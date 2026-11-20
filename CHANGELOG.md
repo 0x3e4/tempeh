@@ -944,6 +944,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The documentation did not build from a checkout with CRLF line ends
+  (git's `core.autocrlf` on Windows): the table of contents became a page
+  that the nav lacked.
 - The README gave the image as ~29 MB, long out of date: it is about
   15 MB to pull, 60 MB unpacked with the documentation.
 - A reload no longer resets every upstream: one whose settings did not
@@ -1216,10 +1219,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   open to a YAML alias bomb in configs), Grafana 12.4.15 (eight CVEs),
   Prometheus 3.16.0, Caddy 2.11.9 and Traefik 3.7.19 (both fix advisories,
   none reachable from the configs setup.sh writes). govulncheck finds
-  nothing. Waiting until a week old: cel-go 0.33.4, x/net 0.63.0,
-  maxminddb-golang 2.9.1 (no security fixes), mkdocs-material 9.8.2 (a
-  fix for its privacy plugin, which tempeh's docs do not use), haproxy
-  3.4.8, valkey 9.1.4 and nginx 1.30.7.
+  nothing. Then also, ahead of the week: cel-go 0.33.4 (cost estimates of
+  index, bind and distinct), x/net 0.63.0, maxminddb-golang 2.9.1,
+  mkdocs-material 9.8.2 (a fix for its privacy plugin, which tempeh's docs
+  do not use), and in the compose example and setup.sh haproxy 3.4.8,
+  valkey 9.1.4 and nginx 1.30.7.
 - The audit log's `config_diff` of a dashboard change in tempeh.yaml no
   longer carries the user, password or query of a URL in it (an upstream,
   a list, an Apprise URL); they stay in the file only.

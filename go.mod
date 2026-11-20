@@ -8,10 +8,10 @@ go 1.27.0
 godebug multipathtcp=0
 
 require (
-	cel.dev/cel-go v0.33.2
-	github.com/oschwald/maxminddb-golang/v2 v2.9.0
+	cel.dev/cel-go v0.33.4
+	github.com/oschwald/maxminddb-golang/v2 v2.9.1
 	github.com/quic-go/quic-go v0.65.0
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1

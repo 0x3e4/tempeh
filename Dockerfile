@@ -43,7 +43,7 @@ ENTRYPOINT ["tempeh", "enforce"]
 # by nginx; nothing on it loads from elsewhere. setup.sh offers to host it.
 # Material for MkDocs reaches its end of life in May 2027; Zensical, its
 # successor, reads the same mkdocs.yml.
-FROM squidfunk/mkdocs-material:9.8.1 AS docs-build
+FROM squidfunk/mkdocs-material:9.8.2 AS docs-build
 ENV NO_MKDOCS_2_WARNING=1
 # Where the site is served, when that is under a path:
 # --build-arg DOCS_SITE_URL=https://example.com/docs/
