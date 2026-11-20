@@ -193,6 +193,7 @@ func (r *Records[T]) change(edit func(map[string]T) (put, del []string, err erro
 			pairs = append(pairs, k, string(data))
 		}
 		if len(pairs) > 0 {
+			r.tombs.forget(put...)
 			if err := r.store.Put(pairs...); err != nil {
 				return err
 			}

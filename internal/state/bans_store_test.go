@@ -276,3 +276,24 @@ func TestStoreLossOtherWriterFirst(t *testing.T) {
 		}
 	})
 }
+
+// A mode reset right after a loss and then set back to the same value is
+// set on purpose: the tomb of the reset does not take it out again.
+func TestTombForgottenOnSetAgain(t *testing.T) {
+	st := &memStore{m: map[string]string{}}
+	a, _ := NewRuleModes("")
+	a.Share(st)
+	a.Set("r1", engine.ModeOff)
+	st.m, st.ver = map[string]string{}, 0
+	a.Refresh() // finds the loss
+	if err := a.Set("r1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Set("r1", engine.ModeOff); err != nil {
+		t.Fatal(err)
+	}
+	a.Refresh()
+	if a.All()["r1"] != engine.ModeOff || st.m["r1"] != string(engine.ModeOff) {
+		t.Errorf("set back after a reset: %v, store %v", a.All(), st.m)
+	}
+}

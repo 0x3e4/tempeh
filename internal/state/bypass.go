@@ -194,6 +194,7 @@ func (b *Bypasses) change(host string, e *Bypass) error {
 			if jerr != nil {
 				return jerr
 			}
+			b.tombs.forget(host)
 			err = b.store.Put(host, string(data))
 		}
 		if err != nil {

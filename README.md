@@ -2119,7 +2119,8 @@ newer value is overwritten with an older one and nobody drops what the
 first did not have. A removal made in the first minute after a worker saw
 the loss (an unban, a revoked token, a bypass ended) holds: when a worker
 that sees the loss later gives the entry back, the worker that removed it
-takes it out again at its next sync, unless it was set again since. Each
+takes it out again at its next sync, unless it was set again since. This
+holds while `cluster.sync` stays well below a minute. Each
 worker also keeps its files as Redis has them, so a worker that restarts
 later brings back nothing that was removed.
 

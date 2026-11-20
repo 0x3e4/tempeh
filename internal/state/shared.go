@@ -175,6 +175,17 @@ func (t *tombs) removed(key, value string) {
 	t.m[key] = tomb{value, now.Add(tombLife)}
 }
 
+// forget drops the tombs of keys this worker sets again: an entry set on
+// purpose is no removal to defend, even with the value removed (a rule
+// mode set back).
+func (t *tombs) forget(keys ...string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, k := range keys {
+		delete(t.m, k)
+	}
+}
+
 // sweep takes out of fields, as the store holds them, what this worker
 // removed and another gave back, still with the value removed (one set
 // again since is a new entry), and returns those pairs for DeleteIf.
@@ -297,6 +308,9 @@ func (b *Bans) updateShared(fn func(m map[string]*Ban) bool) error {
 	}
 	b.mu.Unlock()
 	b.ver = ver
+	for i := 0; i < len(puts); i += 2 {
+		b.tombs.forget(puts[i])
+	}
 	if err := b.store.Put(puts...); err != nil {
 		return err
 	}

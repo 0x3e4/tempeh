@@ -115,6 +115,7 @@ func (r *RuleModes) Set(id string, mode engine.Mode) error {
 			}
 			err = r.store.Delete(id)
 		} else {
+			r.tombs.forget(id)
 			err = r.store.Put(id, string(mode))
 		}
 		if err != nil {
