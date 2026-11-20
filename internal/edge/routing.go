@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -258,6 +259,9 @@ type routeChoice struct {
 	// sent but not normalized, or the other way round.
 	ambiguous string
 	errs      []string // conditions that failed to evaluate
+	// tooLarge names the route whose condition the request went past the
+	// cost limit of: refused, not tried on the routes after it.
+	tooLarge string
 }
 
 // backendName is what req.backend says for the request.
@@ -279,11 +283,11 @@ func (s *Server) chooseRoute(req *engine.Request, background bool) routeChoice {
 	if !ok {
 		return routeChoice{up: s.upstream}
 	}
-	i, ambiguous, errs := pickRoute(list, req)
+	i, ambiguous, errs, tooLarge := pickRoute(list, req)
 	if !background && len(errs) > 0 {
 		s.Counters.RouteErrors.Add(uint64(len(errs)))
 	}
-	c := routeChoice{ambiguous: ambiguous, errs: errs}
+	c := routeChoice{ambiguous: ambiguous, errs: errs, tooLarge: tooLarge}
 	if len(c.errs) > 5 {
 		c.errs = c.errs[:5]
 	}
@@ -297,16 +301,17 @@ func (s *Server) chooseRoute(req *engine.Request, background bool) routeChoice {
 // methods and condition hold, -1 for none. ambiguous names the path of a
 // route the request is under as sent and not as normalized (or the other
 // way round): such a request is refused, not guessed. errs are the
-// conditions that failed to evaluate, which count as not holding.
-func pickRoute(list []*route, req *engine.Request) (int, string, []string) {
+// conditions that failed to evaluate, which count as not holding; but a
+// request past a condition's cost limit is refused too (tooLarge names
+// the route): padding must not push it onto a later route.
+func pickRoute(list []*route, req *engine.Request) (i int, ambiguous string, errs []string, tooLarge string) {
 	raw, norm := req.Path, engine.NormalizePath(req.Path)
 	var act map[string]any
-	var errs []string
 	for i, r := range list {
 		if r.path != "" {
 			sent, normal := underPath(raw, r.path), underPath(norm, r.path)
 			if sent != normal {
-				return -1, r.path, errs
+				return -1, r.path, errs, ""
 			}
 			if !sent {
 				continue
@@ -322,14 +327,17 @@ func pickRoute(list []*route, req *engine.Request) (int, string, []string) {
 			match, err := r.when.Match(act)
 			if err != nil {
 				errs = append(errs, "route "+routeLabel(r)+": "+err.Error())
+				if errors.Is(err, engine.ErrCostLimit) {
+					return -1, "", errs, routeLabel(r)
+				}
 			}
 			if !match {
 				continue
 			}
 		}
-		return i, "", errs
+		return i, "", errs, ""
 	}
-	return -1, "", errs
+	return -1, "", errs, ""
 }
 
 // RouteTrier tries requests on a host's routes as config has them (those
@@ -348,6 +356,9 @@ type RouteTrial struct {
 	Name      string   `json:"name,omitempty"`
 	Ambiguous string   `json:"ambiguous,omitempty"`
 	Errors    []string `json:"errors,omitempty"`
+	// TooLarge names the route whose condition the request went past the
+	// cost limit of: refused.
+	TooLarge string `json:"too_large,omitempty"`
 	// Dest is where the route sends it (its backend, or its addresses), ""
 	// for none: a request that keeps its destination has not moved.
 	Dest string `json:"-"`
@@ -381,8 +392,8 @@ func NewRouteTrier(list config.RouteList) (*RouteTrier, error) {
 
 // Try says which route takes req.
 func (t *RouteTrier) Try(req *engine.Request) RouteTrial {
-	i, ambiguous, errs := pickRoute(t.list, req)
-	tr := RouteTrial{Index: i, Ambiguous: ambiguous, Errors: errs}
+	i, ambiguous, errs, tooLarge := pickRoute(t.list, req)
+	tr := RouteTrial{Index: i, Ambiguous: ambiguous, Errors: errs, TooLarge: tooLarge}
 	if i >= 0 {
 		tr.Name = t.list[i].name
 		tr.Dest = t.dests[i]

@@ -487,6 +487,9 @@ func (c *ctl) reload() error {
 	for _, f := range res.SigmaFailed {
 		fmt.Printf("  sigma failed: %s: %s\n", f.File, f.Reason)
 	}
+	for _, w := range res.Warnings {
+		fmt.Println("  warning:", w)
+	}
 	for _, what := range res.Restart {
 		fmt.Printf("  changed, but needs a restart: %s\n", what)
 	}

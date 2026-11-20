@@ -53,6 +53,9 @@ func cmdCheck(args []string) error {
 	for _, e := range d.PolicyErrors {
 		fmt.Println("  ERROR", e)
 	}
+	for _, w := range d.PolicyWarnings {
+		fmt.Println("  WARNING", w)
+	}
 	printSigmaReport(d.Sigma, *verbose)
 	// events.history's token and CA file, as the environment given to
 	// check has them (docker run --env-file .env ... check): tempeh starts

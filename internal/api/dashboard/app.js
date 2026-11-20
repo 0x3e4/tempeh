@@ -2612,6 +2612,7 @@
     const req = routing.tryReq ||= { method: "GET", path: "/", headers: "", client_ip: "", country: "" };
     const out = el("p", { class: "meta", role: "status", "aria-live": "polite" });
     const tried = (t) => !t ? "the main upstream" : t.ambiguous ? "refused (" + clean(t.ambiguous) + " as sent or decoded)"
+      : t.too_large ? "refused (too large for the condition of route " + clean(t.too_large) + ")"
       : t.index < 0 ? "no route (404)" : "route " + (t.index + 1) + (t.name ? " (" + clean(t.name) + ")" : "");
     const run = (ev) => {
       ev.preventDefault();
@@ -3425,6 +3426,8 @@
       const bad = (r.errors || []).length + (r.sigma_failed || []).length;
       reloaded = "Reloaded " + fmt(r.policies) + " policy rules and " + fmt(r.sigma) + " Sigma rules" + (bad ? ", " + fmt(bad) + " failed; see the log." : ".");
       if ((r.restart || []).length) reloaded += " Changed, but only a restart takes it up: " + clean(r.restart.join(", ")) + ".";
+      if ((r.warnings || []).length) reloaded += " " + fmt(r.warnings.length) + " rule" + (r.warnings.length > 1 ? "s" : "") +
+        " would refuse ordinary large requests for their cost: " + clean(r.warnings.join("; "));
     }, () => reloaded);
   }
   let reloaded = "";

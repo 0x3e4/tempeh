@@ -319,7 +319,18 @@ func matches(rule engine.Rule, ev events.Event) bool {
 		q.Status = status
 		res, err = rule.Eval(&q, engine.PhaseResponse)
 	}
-	return err == nil && res == engine.True
+	return tested(rule, res, err)
+}
+
+// tested reports whether a rule tried on a request matched, as the engine
+// counts it: a request past the cost limit of a rule that decides (not
+// one that scores or allows) is a match.
+func tested(rule engine.Rule, res engine.Tri, err error) bool {
+	if err != nil {
+		a := rule.Meta().Action
+		return errors.Is(err, engine.ErrCostLimit) && a != engine.ActionScore && a != engine.ActionAllow
+	}
+	return res == engine.True
 }
 
 func (a *API) stats(w http.ResponseWriter, r *http.Request) {

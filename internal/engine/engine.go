@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sync/atomic"
@@ -80,6 +81,17 @@ type Meta struct {
 	ThirdParty bool     `json:"third_party,omitempty"`
 }
 
+// ErrCostLimit is a rule that went past its cost limit on a request. An
+// enforced rule that decides counts it as a match whatever fail_open says
+// (RuleSet.FailClosed).
+var ErrCostLimit = errors.New("cost limit exceeded: the request is too large for this rule")
+
+// closedOn reports whether a rule's error err counts as a match, for an
+// enforced rule that decides.
+func (s *RuleSet) closedOn(err error) bool {
+	return s.FailClosed || errors.Is(err, ErrCostLimit)
+}
+
 // Rule is implemented by every rule source.
 type Rule interface {
 	Meta() *Meta
@@ -100,9 +112,11 @@ type RuleSet struct {
 	Thresholds Thresholds
 	MaxPenalty float64
 	// FailClosed counts a rule that errors as matched, if it is enforced
-	// and decides: a client could make a rule error on purpose (a request
-	// too large for its cost limit, a header it reads left out) to get past
-	// it. Without it, such a rule is skipped (fail_open).
+	// and decides: a client could make a rule error on purpose (a header
+	// it reads left out) to get past it. Without it, such a rule is
+	// skipped (fail_open). A rule past its cost limit (ErrCostLimit)
+	// counts as matched either way: the client sizes the request, and a
+	// few kilobytes of padding would switch the rule off.
 	FailClosed bool
 	// Counters per rule, shared by rule ID with the set this one replaced
 	// (Engine.Swap): a reload keeps the counts, and requests still on the
@@ -269,7 +283,9 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 			if len(d.Errors) < maxErrors {
 				d.Errors = append(d.Errors, m.ID+": "+err.Error())
 			}
-			if !s.FailClosed || m.Mode != ModeEnforce || m.Action == ActionScore || m.Action == ActionAllow {
+			// A shadow rule's counts in the shadow tally only: what
+			// enforcing it would do.
+			if !s.closedOn(err) || m.Action == ActionScore || m.Action == ActionAllow {
 				continue
 			}
 			res = True
@@ -282,7 +298,7 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 				s.hits[i].Add(1)
 			}
 			mt := matchOf(m, PhaseRequest)
-			mt.Errored = err != nil // fail_open: false took an error for a match
+			mt.Errored = err != nil // an error taken for a match (a cost overrun, or fail_open: false)
 			d.Matches = append(d.Matches, mt)
 			shadow.add(m)
 			if m.Mode == ModeEnforce {
@@ -313,7 +329,7 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 			if !req.DryRun {
 				s.errs[i].Add(1)
 			}
-			if !s.FailClosed || m.Mode != ModeEnforce || m.Action == ActionScore || m.Action == ActionAllow {
+			if !s.closedOn(err) || m.Action == ActionScore || m.Action == ActionAllow {
 				continue
 			}
 			res = True // as in the request phase

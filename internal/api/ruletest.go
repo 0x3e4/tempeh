@@ -331,7 +331,7 @@ func (a *API) probe(raw string, rule engine.Rule, status int) (*Probe, error) {
 				res, err = rule.Eval(req, engine.PhaseResponse)
 			}
 		}
-		m := err == nil && res == engine.True
+		m := tested(rule, res, err)
 		p.Matched = &m
 	}
 	p.Request = req.Snapshot()

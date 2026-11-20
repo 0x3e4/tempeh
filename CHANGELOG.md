@@ -1114,6 +1114,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- About 45 KB of padding in the path, or 51 KB in an unrelated cookie,
+  took a request past a rule's CEL cost limit, and under the default
+  `fail_open: true` the rule was skipped: `sensitive-files` and the
+  PHP2Shell patch let such attacks through. A request past a rule's cost
+  limit now counts as matched by it whatever `fail_open` says, if the
+  rule blocks, tarpits, challenges or sends to the labyrinth (in shadow
+  mode, towards what enforcing would do); the rule tester counts it the
+  same way. A route's `when` past its cost limit refuses the request
+  instead of letting it fall to the route after it. When the rules load,
+  the log, `tempeh check` and the answer to a reload name your own rules
+  that would refuse an ordinary large request that way (8 KB in path,
+  query and cookie).
 - With `privacy.addresses: pseudonymize` and `cluster.redis`, the MCP rate
   of a client without a session was shared under the client's address
   (in Redis, its replicas and backups): now under its pseudonym, the same

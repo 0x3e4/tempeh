@@ -1,6 +1,9 @@
 package engine
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 type fixed struct {
 	meta Meta
@@ -211,5 +214,44 @@ func TestSwapKeepsCounts(t *testing.T) {
 	e.Swap(again)
 	if st := e.Rules().Stats()[0]; st.Hits != 0 {
 		t.Fatalf("a rule removed and added again: %d hits, want 0", st.Hits)
+	}
+}
+
+// costly goes past its cost limit.
+type costly struct{ meta Meta }
+
+func (c *costly) Meta() *Meta { return &c.meta }
+func (c *costly) Eval(*Request, Phase) (Tri, error) {
+	return False, fmt.Errorf("%w (test)", ErrCostLimit)
+}
+
+// A rule past its cost limit counts as matched if it decides and is
+// enforced, whatever fail_open says: the client sizes the request. One
+// that allows, scores or runs in shadow is still skipped: matching an
+// allow rule would let the padded request in.
+func TestCostLimitFailsClosed(t *testing.T) {
+	th := Thresholds{Tarpit: 50, Block: 80}
+	for _, c := range []struct {
+		rule Rule
+		want Action
+	}{
+		{&costly{Meta{ID: "b", Action: ActionBlock, Mode: ModeEnforce}}, ActionBlock},
+		{&costly{Meta{ID: "t", Action: ActionTarpit, Mode: ModeEnforce}}, ActionTarpit},
+		{&costly{Meta{ID: "a", Action: ActionAllow, Mode: ModeEnforce}}, ActionAllow},
+		{&costly{Meta{ID: "s", Action: ActionScore, Score: 90, Mode: ModeEnforce}}, ActionAllow},
+		{&costly{Meta{ID: "w", Action: ActionBlock, Mode: ModeShadow}}, ActionAllow},
+	} {
+		rs := NewRuleSet([]Rule{c.rule}, th) // fail_open: FailClosed is false
+		d := rs.Evaluate(&Request{})
+		if d.Action != c.want || len(d.Errors) != 1 {
+			t.Errorf("%s: %s, errors %v", c.rule.Meta().ID, d.Action, d.Errors)
+		}
+		if c.want == ActionBlock && (len(d.Matches) != 1 || !d.Matches[0].Errored) {
+			t.Errorf("%s: the match is not marked as errored: %+v", c.rule.Meta().ID, d.Matches)
+		}
+		// Shadow mode shows what enforcing the rule would do.
+		if c.rule.Meta().Mode == ModeShadow && d.ShadowAction != ActionBlock {
+			t.Errorf("%s: shadow action %s, want block", c.rule.Meta().ID, d.ShadowAction)
+		}
 	}
 }

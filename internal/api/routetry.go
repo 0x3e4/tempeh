@@ -98,6 +98,8 @@ func trialName(t edge.RouteTrial) string {
 	switch {
 	case t.Ambiguous != "":
 		return "refused (" + t.Ambiguous + " as sent or decoded)"
+	case t.TooLarge != "":
+		return "refused (too large for the condition of route " + t.TooLarge + ")"
 	case t.Index < 0:
 		return "no route (404)"
 	case t.Name != "":
@@ -213,7 +215,7 @@ func (a *API) moves(host string, draft config.RouteList) *Moves {
 		}
 		m.Moved++
 		switch {
-		case after.Ambiguous != "":
+		case after.Ambiguous != "", after.TooLarge != "":
 			m.Ambiguous++
 		case after.Index < 0:
 			m.ToNone++
@@ -229,7 +231,7 @@ func (a *API) moves(host string, draft config.RouteList) *Moves {
 // addresses, none (404), or refused.
 func destOf(t edge.RouteTrial) string {
 	switch {
-	case t.Ambiguous != "":
+	case t.Ambiguous != "", t.TooLarge != "":
 		return "refused"
 	case t.Index < 0:
 		return "none"

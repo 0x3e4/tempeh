@@ -1512,8 +1512,11 @@ func (c *Config) Trusted(a netip.Addr) bool {
 // Diagnostics lists problems found while loading rules.
 type Diagnostics struct {
 	PolicyErrors []error
-	Sigma        *sigma.Report
-	Policies     int
+	// PolicyWarnings names rules that would refuse ordinary large requests
+	// (policy.CostWarnings).
+	PolicyWarnings []string
+	Sigma          *sigma.Report
+	Policies       int
 	// Restart names changes a reload cannot take up (set by the caller).
 	Restart []string
 }
@@ -1633,6 +1636,8 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 			r.Meta().Mode = m
 		}
 	}
+	// Measured on the modes the rules run with.
+	d.PolicyWarnings = policy.CostWarnings(rules)
 	rs := engine.NewRuleSet(rules, c.Thresholds)
 	rs.FailClosed = !c.FailOpen
 	return rs, d

@@ -930,6 +930,9 @@ func logDiagnostics(log *slog.Logger, d *config.Diagnostics) {
 	for _, err := range d.PolicyErrors {
 		log.Error("policy rule not loaded", "err", err)
 	}
+	for _, w := range d.PolicyWarnings {
+		log.Warn("policy rule too costly for large requests", "rule", w)
+	}
 	for _, f := range d.Sigma.Failed {
 		log.Warn("sigma rule not loaded", "file", f.File, "reason", f.Reason)
 	}

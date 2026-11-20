@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -90,5 +91,27 @@ func TestSwarmVariables(t *testing.T) {
 	}
 	if got, err := r.Eval(&engine.Request{Headers: map[string]string{}}, engine.PhaseRequest); err != nil || got != engine.False {
 		t.Fatalf("without a swarm: %v, %v", got, err)
+	}
+}
+
+// The rules shipped refuse no ordinary large request for their cost; a
+// rule that runs a long regex over the whole path does.
+func TestCostWarnings(t *testing.T) {
+	rules, errs := LoadPaths([]string{"../../policies"})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if w := CostWarnings(rules); len(w) != 0 {
+		t.Errorf("shipped rules too costly for an ordinary large request: %v", w)
+	}
+	long := `req.path.matches("(` + strings.Repeat("abcdefghij|", 60) + `z)+$")`
+	costly, err := Compile(Spec{ID: "long-regex", When: long, Action: "block"}, "mine.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoring, _ := Compile(Spec{ID: "long-regex-score", When: long, Score: 10}, "mine.yaml")
+	w := CostWarnings([]engine.Rule{costly, scoring})
+	if len(w) != 1 || !strings.Contains(w[0], "long-regex (mine.yaml)") {
+		t.Errorf("warnings: %v", w)
 	}
 }

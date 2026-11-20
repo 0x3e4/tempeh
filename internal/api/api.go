@@ -551,6 +551,9 @@ type ReloadResult struct {
 	SigmaSkipped int          `json:"sigma_skipped"`
 	Errors       []string     `json:"errors,omitempty"`
 	SigmaFailed  []sigmaIssue `json:"sigma_failed,omitempty"`
+	// Warnings names rules that would refuse ordinary large requests for
+	// their cost (policy.CostWarnings).
+	Warnings []string `json:"warnings,omitempty"`
 	// Restart names what changed in tempeh.yaml that only a restart takes up.
 	Restart []string `json:"restart,omitempty"`
 }
@@ -566,7 +569,8 @@ func (a *API) reload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res := ReloadResult{Policies: d.Policies, Sigma: len(d.Sigma.Loaded), SigmaSkipped: len(d.Sigma.Skipped), Restart: d.Restart}
+	res := ReloadResult{Policies: d.Policies, Sigma: len(d.Sigma.Loaded), SigmaSkipped: len(d.Sigma.Skipped), Restart: d.Restart,
+		Warnings: d.PolicyWarnings}
 	note(r, "policies", res.Policies, "sigma", res.Sigma, "failed", len(d.PolicyErrors)+len(d.Sigma.Failed))
 	for _, e := range d.PolicyErrors {
 		res.Errors = append(res.Errors, e.Error())

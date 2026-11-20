@@ -189,6 +189,27 @@ func TestRouteConditionError(t *testing.T) {
 	}
 }
 
+// A request past the cost limit of a route's condition is refused: it
+// would otherwise count as not holding, and padding would push it onto the
+// route after it.
+func TestRouteConditionTooLarge(t *testing.T) {
+	admin, adminHits := namedService(t, "admin")
+	open, openHits := namedService(t, "open")
+	h := newHarness(t, `routes:
+  shop.example.com:
+    - when: '!req.path.matches("^/(`+strings.Repeat("abcdefghij|", 60)+`z)+$")'
+      upstream: `+admin.URL+`
+    - upstream: `+open.URL+`
+`)
+	code, _, ev := h.sendAs("GET", "shop.example.com", "/"+strings.Repeat("a", 40000), nil)
+	if code != http.StatusForbidden || adminHits.Load()+openHits.Load() != 0 || !strings.Contains(ev.Decision.Reason, "too large for the condition") {
+		t.Errorf("%d %q, hits %d %d", code, ev.Decision.Reason, adminHits.Load(), openHits.Load())
+	}
+	if code, _, _ := h.sendAs("GET", "shop.example.com", "/x", nil); code != 200 || adminHits.Load() != 1 {
+		t.Errorf("an ordinary request: %d", code)
+	}
+}
+
 // Rules see req.backend.
 func TestRulesSeeBackend(t *testing.T) {
 	api, _ := namedService(t, "api")
@@ -264,7 +285,7 @@ func TestRouteTrierAgrees(t *testing.T) {
 	} {
 		req := &engine.Request{Method: c.method, Host: "shop.example.com", Path: c.path, Headers: map[string]string{}, ClientIP: "203.0.113.5"}
 		got := tr.Try(req)
-		i, ambiguous, _ := pickRoute(live, req)
+		i, ambiguous, _, _ := pickRoute(live, req)
 		if got.Index != i || got.Ambiguous != ambiguous {
 			t.Errorf("%s %s: tester %+v, edge %d %q", c.method, c.path, got, i, ambiguous)
 		}

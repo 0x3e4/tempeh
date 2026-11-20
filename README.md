@@ -2402,7 +2402,8 @@ within half a minute.
 Policies live in `policies/*.yaml` and are written in
 [CEL](https://cel.dev), Google's expression language (also used by
 Kubernetes). Expressions are type-checked when loaded, and each one has a
-cost limit per request.
+cost limit per request; a request past it counts as matched by a rule
+that decides ([Fail-open](#fail-open)).
 
 ```yaml
 rules:
@@ -7673,7 +7674,7 @@ one 401.
 | `GET /v1/rules/{id}/source` | viewer | a loaded rule as its file has it, comments kept: a Sigma rule's file, a policy's entry; 404 for a built-in rule |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted): `rule_modes` in tempeh.yaml where it is [written](#written-into-tempehyaml), else the data directory; `""` goes back to the rule's own |
 | `GET/POST /v1/policies`, `DELETE /v1/policies/{id}` | viewer / admin | the CEL rules added at runtime, with their source and why one does not load. `POST` takes one rule's YAML, `?mode=` `shadow` (default), `enforce`, `off`, `rule`, or `keep` (the mode of the rule it replaces; shadow if new). The same id replaces the rule |
-| `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up |
+| `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up, `warnings` rules too costly for ordinary large requests |
 | `POST /v1/logs/test` | admin | send every log output a test record; each output's state, counts and last error |
 | `GET /v1/sigma` | viewer | uploaded rules |
 | `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule, or replace the upload with its id; `?mode=` as for policies, `keep` included |
@@ -8017,11 +8018,27 @@ households.
 
 With `fail_open: true` (the default), an internal error lets the request
 through rather than taking your site down, and a rule that errors (a
-request too large for its cost limit, a header it reads left out) is
-skipped.
+header it reads left out) is skipped.
 
 With `false`, such a rule counts as matched if it is enforced and blocks,
 tarpits or challenges, so a client can't make it fail on purpose.
+
+**A request too large for a rule's cost limit** counts as matched by it
+either way, if the rule blocks, tarpits, challenges or sends to the
+labyrinth: the client sizes the request, and a few dozen kilobytes of
+padding in a cookie would otherwise switch the rule off. In shadow mode
+it counts towards what enforcing would do. A rule that scores or allows
+is skipped then. The trace names the rule and its cost limit, and the
+rule tester counts such a request as matched. A route's `when` past its
+cost limit refuses the request rather than letting it fall to the route
+after it.
+
+The shipped rules stay within their limits for a request of 8 KB in its
+path, query and cookie each, more than common proxies take in a line.
+One of your own that would not (a long regex over the whole path) is
+named when the rules load: in the log, in `tempeh check`, in the answer
+to a reload (`ctl reload`, the dashboard): make its costly part wait
+behind a cheap condition.
 
 ### Slow clients
 

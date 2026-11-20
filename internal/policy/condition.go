@@ -138,7 +138,7 @@ func fieldList() string {
 func (c *Condition) Match(act map[string]any) (bool, error) {
 	out, _, err := c.prg.Eval(act)
 	if err != nil {
-		return false, err
+		return false, evalErr(err) // engine.ErrCostLimit past its cost limit
 	}
 	b, ok := out.Value().(bool)
 	return ok && b, nil

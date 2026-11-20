@@ -13,6 +13,7 @@ import (
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/ext"
+	"cel.dev/cel-go/interpreter"
 	"gopkg.in/yaml.v3"
 
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -85,17 +86,28 @@ func (r *rule) Meta() *engine.Meta { return &r.meta }
 func (r *rule) Eval(req *engine.Request, _ engine.Phase) (engine.Tri, error) {
 	out, _, err := r.prg.Eval(req.Activation())
 	if err != nil {
-		return engine.False, err
+		return engine.False, evalErr(err)
 	}
 	if b, ok := out.Value().(bool); !ok || !b {
 		return engine.False, nil
 	}
 	if r.rate != nil {
 		if over, err := r.rate.over(req); err != nil || !over {
-			return engine.False, err
+			return engine.False, evalErr(err)
 		}
 	}
 	return engine.True, nil
+}
+
+// evalErr is err, as engine.ErrCostLimit where the expression went past
+// its cost limit: the engine counts that as a match for a rule that
+// decides, whatever fail_open says.
+func evalErr(err error) error {
+	var c interpreter.EvalCancelledError
+	if errors.As(err, &c) && c.Cause == interpreter.CostLimitExceeded {
+		return fmt.Errorf("%w (%s)", engine.ErrCostLimit, c.Message)
+	}
+	return err
 }
 
 // Compile turns one spec into an engine rule.

@@ -500,6 +500,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// upstream read the other.
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: "path ambiguous for the route at " + p + ": under it as sent or as normalized, not both"}
+	} else if l := rc.route.tooLarge; l != "" {
+		// Past the cost limit of a route's condition: padding must not
+		// push a request onto a route after it.
+		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+			Reason: "request too large for the condition of route " + l}
 	} else if s.refuseMCPEarly(r, rc) {
 		// Refused on its headers: the body is never read.
 	} else if !s.reserveMCP(r, rc) {
