@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/lookup"
 )
 
 // Write prints a human-readable decision trace. Every value a client could
@@ -26,6 +28,7 @@ func Write(w io.Writer, e *events.Event) {
 		fmt.Fprintf(w, " bot=%s", Clean(r.Client.Bot))
 	}
 	fmt.Fprintf(w, "\n  user-agent: %q\n", r.Headers["user-agent"])
+	lookedUp(w, &r.Client)
 	if c := &r.Client; c.Operator != "" {
 		fmt.Fprintf(w, "  operator: %s", Clean(c.Operator))
 		if c.AIPurpose != "" {
@@ -233,4 +236,120 @@ func Short(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// lookedUp prints what GreyNoise and the other lookups said of the client,
+// for those that were asked: a third party's words, cleaned and cut.
+func lookedUp(w io.Writer, c *engine.ClientInfo) {
+	if g := c.GreyNoise; g != nil {
+		fmt.Fprintf(w, "  greynoise: ")
+		switch {
+		case !g.Seen:
+			fmt.Fprintf(w, "not seen")
+		default:
+			fmt.Fprintf(w, "%s", cmp.Or(Clean(g.Classification), "unknown"))
+			if g.Noise {
+				fmt.Fprintf(w, ", scans the internet")
+			}
+			if g.RIOT {
+				fmt.Fprintf(w, ", a common business service")
+			}
+		}
+		if g.Name != "" {
+			fmt.Fprintf(w, " (%s)", Short(Clean(g.Name), 64))
+		}
+		fmt.Fprintln(w)
+	}
+	if len(c.Lookups) == 0 {
+		return
+	}
+	// The definitions say the services' titles and their fields' order and
+	// types; where there are none (tempeh ctl why, which loads no
+	// configuration), the answer is printed as it came, by name.
+	defs := map[string]engine.LookupDef{}
+	for _, d := range engine.LookupDefs() {
+		defs[d.ID] = d
+	}
+	ids := make([]string, 0, len(c.Lookups))
+	for id := range c.Lookups {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		l, d := c.Lookups[id], defs[id]
+		title := cmp.Or(d.Title, id)
+		if !l.Found {
+			fmt.Fprintf(w, "  %s: knows nothing of the address\n", Clean(title))
+			continue
+		}
+		var parts []string
+		if d.ID != "" {
+			for _, f := range d.Fields {
+				v, ok := lookup.Retype(f, l.Values[f.Name]) // as it came: typed, or through JSON
+				if s := lookupWords(v); ok && s != "" {
+					parts = append(parts, f.Name+"="+s)
+				}
+			}
+		} else {
+			names := make([]string, 0, len(l.Values))
+			for n := range l.Values {
+				names = append(names, n)
+			}
+			slices.Sort(names)
+			for _, n := range names {
+				if s := lookupWords(l.Values[n]); s != "" {
+					parts = append(parts, Short(Clean(n), 32)+"="+s)
+				}
+			}
+		}
+		fmt.Fprintf(w, "  %s: found %s\n", Clean(title), strings.Join(parts, " "))
+	}
+}
+
+// lookupWords is a lookup field's value in a few words; "" for one that
+// holds nothing.
+func lookupWords(v any) string {
+	switch x := v.(type) {
+	case []any: // through JSON, without a definition to say its type
+		out := make([]string, 0, len(x))
+		for _, e := range x {
+			out = append(out, fmt.Sprint(e))
+		}
+		return lookupWords(out)
+	case bool:
+		return fmt.Sprint(x)
+	case int64, float64:
+		return fmt.Sprint(x)
+	case string:
+		return strings.ReplaceAll(Short(Clean(x), 64), " ", "_")
+	case []string:
+		if len(x) == 0 {
+			return ""
+		}
+		items := x[:min(len(x), 8)]
+		out := make([]string, len(items))
+		for i, s := range items {
+			out[i] = strings.ReplaceAll(Short(Clean(s), 32), " ", "_")
+		}
+		s := strings.Join(out, ",")
+		if len(x) > 8 {
+			s += fmt.Sprintf(",+%d", len(x)-8)
+		}
+		return s
+	case []int64:
+		if len(x) == 0 {
+			return ""
+		}
+		items := x[:min(len(x), 8)]
+		out := make([]string, len(items))
+		for i, n := range items {
+			out[i] = fmt.Sprint(n)
+		}
+		s := strings.Join(out, ",")
+		if len(x) > 8 {
+			s += fmt.Sprintf(",+%d", len(x)-8)
+		}
+		return s
+	}
+	return ""
 }

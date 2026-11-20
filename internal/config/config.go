@@ -1544,7 +1544,7 @@ func (c *Config) SyncedSigma() string {
 func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Diagnostics) {
 	d := &Diagnostics{}
 	// Rules read client.lookups.<id> for every service with a lookup.
-	engine.SetLookups(lookup.Zeros(c.Services()))
+	engine.SetLookups(lookup.Defs(c.Services()))
 	rules, errs := policy.LoadPaths(c.policyPaths())
 	d.PolicyErrors = errs
 	d.Policies = len(rules)

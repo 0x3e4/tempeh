@@ -399,7 +399,7 @@ func (p *parser) clause(depth int, field *Field) (node, error) {
 	if field == nil {
 		if f, name, ok := p.fieldAhead(); ok {
 			if f == nil && name != "_exists_" {
-				return nil, fmt.Errorf("%s is not a field; the fields: %s", name, strings.Join(Names(), ", "))
+				return nil, notAField(name)
 			}
 			p.i += len(name) + 1
 			if name == "_exists_" {

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -144,6 +146,28 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 			add("greynoise_name", g.Name)
 		}
 	}
+	// Other services' answers, for each service that looked the client up:
+	// lookup_<id> is found or not_found, and only a found answer ships its
+	// fields (0 and false are answers; an empty string or list is left
+	// out). A client none asked ships none of them.
+	if len(c.Lookups) > 0 {
+		for _, def := range engine.LookupDefs() {
+			l, ok := c.Lookups[def.ID]
+			if !ok {
+				continue
+			}
+			if !l.Found {
+				add(def.Key, "not_found")
+				continue
+			}
+			add(def.Key, "found")
+			for _, f := range def.Fields {
+				if v, ok := lookupValue(f, l.Values[f.Name]); ok {
+					add(f.Key, v)
+				}
+			}
+		}
+	}
 	add("reputation", c.Penalty)
 	add("rate_1m", c.Rate1m)
 	add("duration_ms", ev.DurationMS)
@@ -160,4 +184,47 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 		}
 	}
 	return rec
+}
+
+// lookupValue is a field of a lookup's answer as it ships: in its type
+// only (an answer is the service's, kept as its definition says), floats
+// with a decimal point so a log system maps the field as one, and no empty
+// string or list.
+func lookupValue(f engine.LookupField, v any) (any, bool) {
+	switch x := v.(type) {
+	case bool:
+		return x, f.Type == "bool"
+	case int64:
+		return x, f.Type == "int" || f.Type == "count"
+	case float64:
+		// Beyond a 32-bit float an index that mapped the field as one
+		// (Elasticsearch's default for a JSON float) refuses the record.
+		if f.Type != "float" || math.IsNaN(x) || math.IsInf(x, 0) || math.Abs(x) > math.MaxFloat32 {
+			return nil, false
+		}
+		return floatNumber(x), true
+	case string:
+		return x, f.Type == "string" && x != ""
+	case []string:
+		return x, f.Type == "list" && f.Items != "int" && len(x) > 0
+	case []int64:
+		return x, f.Type == "list" && f.Items == "int" && len(x) > 0
+	}
+	return nil, false
+}
+
+// floatNumber writes x as encoding/json does (an exponent below 1e-6 and
+// from 1e21), with ".0" if it is whole: a log system that maps a field by
+// the first value it sees then maps it as a float, not as an integer that
+// later fractions do not fit.
+func floatNumber(x float64) json.Number {
+	format := byte('f')
+	if a := math.Abs(x); a != 0 && (a < 1e-6 || a >= 1e21) {
+		format = 'e'
+	}
+	s := strconv.FormatFloat(x, format, -1, 64)
+	if !strings.ContainsAny(s, ".eE") {
+		s += ".0"
+	}
+	return json.Number(s)
 }

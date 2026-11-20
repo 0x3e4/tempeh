@@ -39,6 +39,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   public addresses only, without a proxy; ipapi.is gets its key in the
   POST body. *configure* → *integrations* → *Lookups* turns each on, sets
   its limits and checks an address now.
+  A decision on a client a service asked about ships `lookup_<service>`
+  (`found` or `not_found`) and, when found, `lookup_<service>_<field>`; the
+  decisions search takes them, in memory and over older decisions in the
+  log system, which matches the marker, bools, whole numbers and fixed
+  words itself. What comes back from a log record is held to the
+  definitions.
+  The decision's page and `tempeh ctl why` show each answer, GreyNoise's
+  too, and *system* → *status* lists the lookups turned on. A service with
+  a lookup has an id of letters and digits, and fields that ship at most
+  4 KiB per decision.
 - Address lists in CSV (a column by its header, also one in a `#`
   comment, or its number) and JSON (a field of an array of objects, read
   as a stream), with `where` for the rows to keep. Values may carry a port

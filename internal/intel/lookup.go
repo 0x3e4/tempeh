@@ -68,11 +68,15 @@ const (
 	defaultCache   = 24 * time.Hour
 	minLookupCache = time.Minute
 	maxLookupCache = 30 * 24 * time.Hour
+	// maxShipped bounds what a decision ships of one service's answer (see
+	// shipped), for log systems' line and message limits.
+	maxShipped = 4096
 )
 
 var (
-	validField   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-	validPathKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	validField    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	validLookupID = regexp.MustCompile(`^[a-z][a-z0-9]{0,31}$`)
+	validPathKey  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	// fieldsTaken are names rules find on every service's answer.
 	fieldsTaken = []string{"known", "found"}
 	// headersTaken are headers a definition does not set: tempeh's, the
@@ -89,6 +93,12 @@ func (p *Provider) checkLookup() error {
 		// GreyNoise has its own lookups (greynoise: in tempeh.yaml), under the
 		// same names in Redis: a second would read the first's answers.
 		return fmt.Errorf("greynoise is looked up by tempeh's own GreyNoise lookups (greynoise:), not by a lookup block")
+	}
+	if !validLookupID.MatchString(p.ID) {
+		// Its answers ship and are searched as lookup_<id>_<field>: an id
+		// without - or _ keeps each name a plain identifier and one
+		// service's names apart from another's.
+		return fmt.Errorf("a service with a lookup has an id of lowercase letters and digits, starting with a letter, not %q", p.ID)
 	}
 	switch l.Method {
 	case "":
@@ -208,6 +218,9 @@ func (p *Provider) checkLookup() error {
 		}
 		names[f.Name] = true
 	}
+	if n := shipped(l.Fields); n > maxShipped {
+		return fmt.Errorf("fields: a decision would ship up to %d bytes of them, %d at most: lower max_len or max_items", n, maxShipped)
+	}
 	return nil
 }
 
@@ -262,4 +275,25 @@ func (f *Field) check() error {
 		return fmt.Errorf("field %s: max_items from 1 to %d", f.Name, maxMaxItems)
 	}
 	return nil
+}
+
+// shipped is the most a decision ships of an answer with these fields:
+// each string and list item at its limit, numbers and bools at 24 bytes,
+// besides the names.
+func shipped(fields []Field) int {
+	n := 0
+	for _, f := range fields {
+		n += len(f.Name) + 16
+		switch {
+		case f.Type == "string":
+			n += f.MaxLen
+		case f.Type == "list" && f.Items == "int":
+			n += f.MaxItems * 20
+		case f.Type == "list":
+			n += f.MaxItems * (f.MaxLen + 3)
+		default:
+			n += 24
+		}
+	}
+	return n
 }

@@ -439,6 +439,10 @@ func decodeValue(raw json.RawMessage) any {
 		if json.Unmarshal(raw, &ss) == nil {
 			return ss
 		}
+		var ns []int64 // a lookup's list of ports
+		if json.Unmarshal(raw, &ns) == nil {
+			return ns
+		}
 	case '{':
 		var m map[string]string
 		if json.Unmarshal(raw, &m) == nil {
@@ -446,6 +450,11 @@ func decodeValue(raw json.RawMessage) any {
 		}
 	default:
 		n := json.Number(raw)
+		if bytes.ContainsAny(raw, ".eE") {
+			if _, err := n.Float64(); err == nil {
+				return n // a float stays as it was written (3.0 is not 3)
+			}
+		}
 		if i, err := n.Int64(); err == nil {
 			return i
 		}

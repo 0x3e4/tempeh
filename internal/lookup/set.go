@@ -35,18 +35,6 @@ func NewSet(shared Shared, log *slog.Logger) *Set {
 	return s
 }
 
-// Zeros are each lookup's fields at their zero values, for rules
-// (engine.SetLookups).
-func Zeros(reg *intel.Registry) map[string]map[string]any {
-	out := map[string]map[string]any{}
-	for _, p := range reg.Providers() {
-		if p.Lookup != nil {
-			out[p.ID] = Zero(p.Lookup.Fields).Values
-		}
-	}
-	return out
-}
-
 // Update takes up the definitions and options as the configuration has
 // them now (a start or a reload). A service whose lookup is the same keeps
 // its client, its queue and its answers, and takes its new options; one

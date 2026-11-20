@@ -137,9 +137,9 @@ func TestSetUpdate(t *testing.T) {
 	if s.Client("internetdb") != c || s.Client("internetdb").Options().Enabled {
 		t.Error("a reload replaced the client, or kept its old options")
 	}
-	z := Zeros(reg)
-	if z["abuseipdb"]["score"] != int64(0) || z["internetdb"]["tags"] == nil {
-		t.Errorf("zeros: %v", z)
+	defs := Defs(reg)
+	if len(defs) != 3 || defs[0].ID != "abuseipdb" || defs[0].Key != "lookup_abuseipdb" || defs[0].Fields[0].Key != "lookup_abuseipdb_score" || defs[0].Fields[0].Zero() != int64(0) {
+		t.Errorf("defs: %+v", defs)
 	}
 	s.Update(intel.MustBuiltIn(), on) // the same definitions, loaded again: the same client
 	if s.Client("internetdb") != c {

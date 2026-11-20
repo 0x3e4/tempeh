@@ -41,3 +41,52 @@ func TestWriteLogin(t *testing.T) {
 		t.Fatalf("trace:\n%s", b.String())
 	}
 }
+
+// The trace says what GreyNoise and the lookups said, cleaned: a third
+// party's words.
+func TestWriteLookups(t *testing.T) {
+	prev := engine.LookupDefs()
+	engine.SetLookups([]engine.LookupDef{
+		{ID: "abuseipdb", Title: "AbuseIPDB", Fields: []engine.LookupField{{Name: "score", Type: "int"}, {Name: "usage", Type: "string"}}},
+		{ID: "internetdb", Title: "Shodan InternetDB", Fields: []engine.LookupField{{Name: "ports", Type: "list", Items: "int"}}},
+	})
+	t.Cleanup(func() { engine.SetLookups(prev) })
+	var e events.Event
+	e.Request.ID = "1"
+	e.Request.Client.GreyNoise = &engine.GreyNoise{Seen: true, Classification: "malicious", Noise: true, Name: "Evil\x1b[31m Corp"}
+	e.Request.Client.Lookups = map[string]engine.Looked{
+		"abuseipdb":  {Found: true, Values: map[string]any{"score": int64(87), "usage": "Data Center\nX"}},
+		"internetdb": {Found: false},
+	}
+	var b strings.Builder
+	Write(&b, &e)
+	for _, want := range []string{`  greynoise: malicious, scans the internet (Evil\x1b[31m Corp)` + "\n", "  AbuseIPDB: found score=87 usage=Data_CenterX\n",
+		"  Shodan InternetDB: knows nothing of the address\n"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+}
+
+// Without definitions (tempeh ctl why loads no configuration) the answer
+// is printed as it came, by name; with them, also one that came through
+// JSON, its lists as []any.
+func TestWriteLookupsAsTheyCame(t *testing.T) {
+	prev := engine.LookupDefs()
+	engine.SetLookups(nil)
+	t.Cleanup(func() { engine.SetLookups(prev) })
+	var e events.Event
+	e.Request.ID = "1"
+	e.Request.Client.Lookups = map[string]engine.Looked{"internetdb": {Found: true, Values: map[string]any{"ports": []any{float64(22), float64(80)}, "vulns": float64(2)}}}
+	var b strings.Builder
+	Write(&b, &e)
+	if !strings.Contains(b.String(), "  internetdb: found ports=22,80 vulns=2\n") {
+		t.Fatalf("without definitions:\n%s", b.String())
+	}
+	engine.SetLookups([]engine.LookupDef{{ID: "internetdb", Title: "Shodan InternetDB", Fields: []engine.LookupField{{Name: "ports", Type: "list", Items: "int"}}}})
+	b.Reset()
+	Write(&b, &e)
+	if !strings.Contains(b.String(), "  Shodan InternetDB: found ports=22,80\n") {
+		t.Fatalf("with definitions:\n%s", b.String())
+	}
+}

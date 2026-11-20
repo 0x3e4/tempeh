@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/intel"
 	"github.com/0x3e4/tempeh/internal/netguard"
 )
@@ -129,56 +130,9 @@ func request(ctx context.Context, p *intel.Provider, addr netip.Addr, o *Options
 // through Redis) back into the types its fields have: numbers as int64,
 // lists as []string or []int64, and zero values for what is missing.
 func normalize(fields []intel.Field, a *Answer) {
-	if a.Values == nil {
-		a.Values = map[string]any{}
+	defs := make([]engine.LookupField, len(fields))
+	for i, f := range fields {
+		defs[i] = fieldOf(f)
 	}
-	for _, f := range fields {
-		v, ok := a.Values[f.Name]
-		var out any
-		switch f.Type {
-		case "bool":
-			out, ok = v.(bool)
-		case "int", "count":
-			x, isNum := v.(float64)
-			out, ok = int64(x), isNum && x == float64(int64(x))
-		case "float":
-			out, ok = v.(float64)
-		case "string":
-			s, isStr := v.(string)
-			out, ok = clean(s, f.MaxLen, ""), isStr
-		case "list":
-			l, isList := v.([]any)
-			ok = isList
-			if f.Items == "int" {
-				xs := []int64{}
-				for _, e := range l {
-					if x, isNum := e.(float64); isNum && len(xs) < f.MaxItems {
-						xs = append(xs, int64(x))
-					}
-				}
-				out = xs
-			} else {
-				xs := []string{}
-				for _, e := range l {
-					if s, isStr := e.(string); isStr && len(xs) < f.MaxItems {
-						xs = append(xs, clean(s, f.MaxLen, ""))
-					}
-				}
-				out = xs
-			}
-		}
-		if !ok {
-			out = zeroOf(f)
-		}
-		a.Values[f.Name] = out
-	}
-	for k := range a.Values {
-		known := false
-		for _, f := range fields {
-			known = known || f.Name == k
-		}
-		if !known {
-			delete(a.Values, k) // only what the definition names
-		}
-	}
+	a.Values = Normalize(defs, a.Values)
 }

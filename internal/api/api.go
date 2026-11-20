@@ -356,6 +356,9 @@ type Status struct {
 	Cluster *ClusterStatus `json:"cluster,omitempty"`
 	// GreyNoise is how the lookups stand, when greynoise is enabled.
 	GreyNoise *GreyNoiseState `json:"greynoise,omitempty"`
+	// Lookups are the other services' lookups turned on in tempeh.yaml: how
+	// each stands, and the fields the search takes of it.
+	Lookups []LookupState `json:"lookups,omitempty"`
 }
 
 // GreyNoiseState is GreyNoise in the status: whether it looks up, and how
@@ -469,6 +472,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 			st.GreyNoise.LastFailure = g.LastFailure.Err
 		}
 	}
+	st.Lookups = a.lookupStates()
 	if p := a.Edge.Privacy; p != nil {
 		st.Privacy = "pseudonymized, key of " + p.Day()
 	}

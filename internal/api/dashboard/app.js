@@ -971,10 +971,15 @@
     ["duration_ms", "", "how long it took, in milliseconds"],
   ];
   const optIn = { greynoise: false }; // set from api/status
-  const shownFields = () => QUERY_FIELDS.filter(([, , , need]) => !need || optIn[need]);
+  // The lookups' fields (lookup_<service>_<field>), as api/status names
+  // them for the lookups turned on: rows as QUERY_FIELDS's, each needing
+  // its service's opt-in ("lookup:<id>"), and the definitions by id.
+  const looked = { rows: [], defs: new Map() };
+  const allFields = () => QUERY_FIELDS.concat(looked.rows);
+  const shownFields = () => allFields().filter(([, , , need]) => !need || optIn[need]);
   const fieldOf = (name) => {
     const n = String(name).toLowerCase();
-    return QUERY_FIELDS.find(([f, a]) => f === n || a === n);
+    return allFields().find(([f, a]) => f === n || a === n);
   };
   const KEYWORDS = ["AND", "OR", "NOT", "TO", "&&", "||"];
 
@@ -1021,8 +1026,26 @@
       ja4: () => keys("ja4").concat(of((e) => (e.request.tls || {}).ja4)),
       mcp_endpoint: () => keys("mcp_calls"),
       node: () => of((e) => e.node),
-    }[name];
+    }[name] || lookupValues(name, of);
     return pick ? [...new Set(pick().filter(Boolean).map(String))] : [];
+  }
+
+  // A lookup field's values: found or not_found for its service's marker,
+  // true or false, the definition's words, else what the decisions on the
+  // page say.
+  function lookupValues(name, of) {
+    for (const d of looked.defs.values()) {
+      if (name === d.key) return () => ["found", "not_found"];
+      const f = (d.fields || []).find((x) => x.key === name);
+      if (!f) continue;
+      if (f.type === "bool") return () => ["true", "false"];
+      if (f.enum && f.enum.length) return () => f.enum;
+      return () => of((e) => {
+        const l = ((e.request.client || {}).lookups || {})[d.id];
+        return l && l.found && l.values ? l.values[f.name] : null;
+      }).flat();
+    }
+    return null;
   }
 
   // The searches that worked, newest first, in this browser only.
@@ -1603,6 +1626,9 @@
     if (r.backend) facts.push(["route", el("button", { type: "button", class: "link", title: "Show the decisions this route took", onclick: () => filterBy("backend", r.backend) }, clean(r.backend))]);
     if (c.feeds && c.feeds.length) facts.push(["on the lists", clean(c.feeds.join(", "))]);
     if (c.greynoise) facts.push(["greynoise", greyNoiseSays(c.greynoise, r.client_ip)]);
+    for (const id of Object.keys(c.lookups || {}).sort()) {
+      facts.push([clean((looked.defs.get(id) || {}).title || id), lookupSays(id, c.lookups[id], r.client_ip)]);
+    }
     if (r.login && r.login.attempt) {
       const l = r.login;
       facts.push(["login", clean((l.account ? "account " + l.account + ", " : "") + (l.failed ? "failed" : "at " + l.endpoint) + "; this client " + l.client_attempts + " tries, " + (l.client_accounts || 0) + " accounts, " + (l.client_failures || 0) + " failures" +
@@ -2083,6 +2109,14 @@
     }
     for (const k of FILTERS) state[k] = "";
     setFilter(kind, value);
+    $("q").value = state.q;
+    showFiltered();
+  }
+
+  // The decisions a query finds, and no other filter.
+  function filterQuery(q) {
+    for (const k of FILTERS) state[k] = "";
+    state.q = q;
     $("q").value = state.q;
     showFiltered();
   }
@@ -3480,6 +3514,21 @@
       fmt(g.lookups_today) + " of " + fmt(g.daily_limit) + " lookups today, " + fmt(g.cached) + " known" + (g.last_failure ? ": " + clean(g.last_failure) : ""),
       age(g.last_lookup, "last"));
     }
+    // The lookups turned on: their fields join the query's list while each
+    // looks addresses up, as GreyNoise's do.
+    looked.defs = new Map((s.lookups || []).map((l) => [l.id, l]));
+    looked.rows = (s.lookups || []).flatMap((l) => [[l.key, "", "found or not_found: whether " + l.title + " knew the address", "lookup:" + l.id]]
+      .concat((l.fields || []).map((f) => [f.key, "", (f.note || f.type) + " (" + l.title + ")", "lookup:" + l.id])));
+    for (const l of s.lookups || []) optIn["lookup:" + l.id] = !!l.on;
+    const sig = JSON.stringify([looked.rows, (s.lookups || []).map((l) => !!l.on)]);
+    if (sig !== looked.sig) {
+      looked.sig = sig;
+      renderQueryHelp();
+    }
+    for (const l of s.lookups || []) {
+      row(l.title, l.off_why ? mark("warn", "off") : !l.on ? mark("off", "off") : l.full ? mark("warn", "limit reached") : mark("ok", "on"),
+        l.off_why ? clean(l.off_why) : fmt(l.lookups_today) + " of " + fmt(l.daily_limit) + " lookups today", age(l.last_lookup, "last"));
+    }
     if (s.history || s.history_off) {
       row("older decisions", s.history ? mark("ok", "on") : mark("warn", "off"), s.history ? "read back from " + clean(s.history) : clean(s.history_off), "");
     }
@@ -3789,6 +3838,28 @@
     return el("span", { class: "acts" }, mark(kind, word), g.name && g.name !== "unknown" ? " " + clean(g.name) : null,
       what ? el("span", { class: "meta" }, " " + what) : null,
       /^[0-9a-f.:]+$/i.test(ip || "") ? [" ", outLink("https://viz.greynoise.io/ip/" + encodeURIComponent(ip), "on GreyNoise")] : null);
+  }
+
+  // What a lookup said of an address, in words: not found, or its fields
+  // that hold something (a list's first 8), each a filter where the log
+  // system holds the field whole; with a link to the address's page at the
+  // service (only for a real address: a pseudonym is nobody's).
+  function lookupSays(id, l, ip) {
+    const d = looked.defs.get(id);
+    const link = d && d.page && /^[0-9a-f.:]+$/i.test(ip || "") ? [" ", outLink(d.page.replace("{ip}", encodeURIComponent(ip)), "at " + d.title)] : null;
+    if (!l.found) return el("span", { class: "acts" }, mark("off", "knows nothing of the address"), link);
+    const parts = [];
+    for (const f of (d && d.fields) || Object.keys(l.values || {}).map((name) => ({ name }))) {
+      let v = (l.values || {})[f.name];
+      if (v == null || v === "" || (Array.isArray(v) && !v.length)) continue;
+      if (Array.isArray(v)) v = v.slice(0, 8).join(", ") + (v.length > 8 ? " +" + (v.length - 8) + " more" : "");
+      const text = clean(f.name + " " + (v === true ? "yes" : v === false ? "no" : String(v)));
+      const filterable = f.key && (f.type === "bool" || f.type === "int" || f.type === "count" || f.type === "float" || (f.type === "string" && f.enum && f.enum.length));
+      parts.push(parts.length ? ", " : null, filterable
+        ? el("button", { type: "button", class: "link", title: "Show decisions with this answer", onclick: () => filterQuery(f.key + ":" + quoteQ(String(l.values[f.name]))) }, text)
+        : text);
+    }
+    return el("span", { class: "acts" }, parts.length ? parts : "found, nothing more to say", link);
   }
 
   // ---- integrations: address lists ------------------------------------------

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/lookup"
 )
 
@@ -258,4 +259,56 @@ func (a *API) checkLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, LookupCheck{IP: ip.Unmap().String(), Found: res.Found, Values: res.Values})
+}
+
+// LookupState is a lookup in the status, for every role: whether it looks
+// up, today's count, and what the search takes of its answers (names from
+// its definition; nothing of its key but whether one is missing).
+type LookupState struct {
+	ID         string            `json:"id"`
+	Title      string            `json:"title"`
+	On         bool              `json:"on"`
+	OffWhy     string            `json:"off_why,omitempty"`
+	Lookups    int64             `json:"lookups_today"`
+	DailyLimit int               `json:"daily_limit"`
+	Full       bool              `json:"full,omitempty"`
+	LastLookup time.Time         `json:"last_lookup,omitzero"`
+	Key        string            `json:"key"`            // the marker's name in logs and the search
+	Page       string            `json:"page,omitempty"` // with {ip}
+	Fields     []LookupFieldName `json:"fields"`
+}
+
+// LookupFieldName is a lookup field as the search names it.
+type LookupFieldName struct {
+	Key  string   `json:"key"`
+	Name string   `json:"name"`
+	Type string   `json:"type"`
+	Enum []string `json:"enum,omitempty"`
+	Note string   `json:"note,omitempty"`
+}
+
+func (a *API) lookupStates() []LookupState {
+	cfg := a.Config()
+	if cfg == nil {
+		return nil
+	}
+	sec := a.secretValues()
+	var out []LookupState
+	for _, d := range engine.LookupDefs() {
+		if !cfg.Lookups[d.ID].Enabled {
+			continue
+		}
+		o := LookupOptions(cfg, sec, d.ID)
+		s := LookupState{ID: d.ID, Title: d.Title, OffWhy: LookupOffWhy(cfg, sec, d.ID), DailyLimit: o.DailyLimit, Key: d.Key, Page: d.Page,
+			Fields: []LookupFieldName{}}
+		for _, f := range d.Fields {
+			s.Fields = append(s.Fields, LookupFieldName{Key: f.Key, Name: f.Name, Type: f.Type, Enum: f.Enum, Note: f.Note})
+		}
+		if c := a.Edge.Lookups.Client(d.ID); c != nil {
+			st := c.Status()
+			s.On, s.Lookups, s.Full, s.LastLookup = c.Options().Enabled, st.Lookups, st.Full, st.LastLookup
+		}
+		out = append(out, s)
+	}
+	return out
 }

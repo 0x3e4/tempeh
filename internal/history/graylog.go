@@ -55,7 +55,7 @@ func (g *Graylog) fetch(ctx context.Context, q Query, floor time.Time, c cursor)
 	if q.Match != "" {
 		query += " AND (" + q.Match + ")"
 	}
-	body, _ := json.Marshal(searchBody{Query: query, Streams: g.streams, Fields: fields, From: c.Offset, Size: batch,
+	body, _ := json.Marshal(searchBody{Query: query, Streams: g.streams, Fields: wanted(), From: c.Offset, Size: batch,
 		Timerange: map[string]any{"type": "absolute", "from": stamp(floor), "to": stamp(c.Before.Add(time.Millisecond))},
 		Sort:      "timestamp", SortOrder: "desc"})
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)

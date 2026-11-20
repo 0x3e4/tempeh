@@ -51,7 +51,7 @@ func (e *Elastic) Body(conds []search.Cond, floor, before time.Time, offset int)
 	for _, c := range conds {
 		filter = append(filter, esCond(c))
 	}
-	source := slices.Clone(fields)
+	source := wanted()
 	for _, f := range []string{"time", e.timeField} {
 		if !slices.Contains(source, f) {
 			source = append(source, f)

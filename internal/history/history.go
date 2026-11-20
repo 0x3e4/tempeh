@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/search"
 )
 
@@ -384,6 +386,7 @@ func (r row) event(source, at string, link func(id string, t time.Time) string) 
 	}
 	var ev events.Event
 	if full := r.str("full_message"); full != "" && json.Unmarshal([]byte(full), &ev) == nil && ev.Request.ID != "" {
+		normalizeLookups(&ev.Request.Client)
 		ev.History, ev.Link = source, link(ev.Request.ID, ev.Request.Time)
 		return ev
 	}
@@ -411,6 +414,7 @@ func (r row) event(source, at string, link func(id string, t time.Time) string) 
 		}
 		cl.GreyNoise = g
 	}
+	cl.Lookups = r.lookups()
 	cl.Penalty, cl.Rate1m = r.num("reputation"), int(r.num("rate_1m"))
 	q.API.Name, q.API.Operation, q.API.Unknown = r.str("api"), r.str("api_operation"), r.str("api_unknown")
 	q.MCP.Endpoint = r.str("mcp_endpoint")
@@ -471,4 +475,72 @@ func (r row) time(k string) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// wanted are the fields a search asks a log system for: what log shipping
+// always sends, and the lookups' of the definitions in effect.
+func wanted() []string {
+	out := slices.Clone(fields)
+	for _, d := range engine.LookupDefs() {
+		out = append(out, d.Key)
+		for _, f := range d.Fields {
+			out = append(out, f.Key)
+		}
+	}
+	return out
+}
+
+// lookups is what the services said, as the record's lookup_ fields have
+// it: for each service of the definitions in effect whose marker is there,
+// its fields in their types, cleaned and cut as the definition says
+// (whatever wrote the record); a field it lacks, or holds in another type,
+// is left out (lookup.Present).
+func (r row) lookups() map[string]engine.Looked {
+	var out map[string]engine.Looked
+	for _, d := range engine.LookupDefs() {
+		var l engine.Looked
+		switch r.str(d.Key) {
+		case "found":
+			vals := make(map[string]any, len(d.Fields))
+			for _, f := range d.Fields {
+				if v, ok := r[f.Key]; ok {
+					vals[f.Name] = v
+				}
+			}
+			l = engine.Looked{Found: true, Values: lookup.Present(d.Fields, vals)}
+		case "not_found":
+			l = engine.Looked{Values: map[string]any{}}
+		default:
+			continue
+		}
+		if out == nil {
+			out = map[string]engine.Looked{}
+		}
+		out[d.ID] = l
+	}
+	return out
+}
+
+// normalizeLookups holds a whole decision read back from a log record to
+// what the definitions in effect say: their services only, each field in
+// its type and limits. A record is what its writer made it; the dashboard
+// and the MCP show it.
+func normalizeLookups(c *engine.ClientInfo) {
+	if len(c.Lookups) == 0 {
+		return
+	}
+	defs := map[string]engine.LookupDef{}
+	for _, d := range engine.LookupDefs() {
+		defs[d.ID] = d
+	}
+	out := map[string]engine.Looked{}
+	for id, l := range c.Lookups {
+		if d, ok := defs[id]; ok {
+			out[id] = engine.Looked{Found: l.Found, Values: lookup.Present(d.Fields, l.Values)}
+		}
+	}
+	c.Lookups = out
+	if len(out) == 0 {
+		c.Lookups = nil
+	}
 }

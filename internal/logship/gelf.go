@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -68,6 +69,8 @@ func gelfValue(v any) any {
 	switch x := v.(type) {
 	case string, int, int64, uint64, float64:
 		return x
+	case json.Number:
+		return x // a number, written as it is (3.0 stays a float)
 	case bool:
 		if x {
 			return "true"
@@ -75,6 +78,12 @@ func gelfValue(v any) any {
 		return "false"
 	case []string:
 		return strings.Join(x, ",")
+	case []int64:
+		parts := make([]string, len(x))
+		for i, n := range x {
+			parts[i] = strconv.FormatInt(n, 10)
+		}
+		return strings.Join(parts, ",")
 	default:
 		b, err := json.Marshal(x)
 		if err != nil {

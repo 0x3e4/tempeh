@@ -6,7 +6,7 @@ import "testing"
 // known: false before, the answer's fields after; nothing the definition
 // does not name.
 func TestLookupVars(t *testing.T) {
-	SetLookups(map[string]map[string]any{"abuseipdb": {"score": int64(0), "tor": false}})
+	SetLookups([]LookupDef{{ID: "abuseipdb", Fields: []LookupField{{Name: "score", Type: "int"}, {Name: "tor", Type: "bool"}}}})
 	t.Cleanup(func() { SetLookups(nil) })
 	v := lookupVars(nil)
 	a := v["abuseipdb"].(map[string]any)

@@ -13,43 +13,105 @@ type Looked struct {
 	Values map[string]any `json:"values"`
 }
 
-// lookupZeros holds, for every service with a lookup, its fields at their
-// zero values: what rules see of a service before it was asked.
-var lookupZeros atomic.Pointer[map[string]map[string]any]
+// LookupDef is a service's lookup as everything after the answer sees it:
+// rules, shipped logs, the search and older decisions read back from a log
+// system. internal/lookup makes them from the definitions (lookup.Defs).
+type LookupDef struct {
+	ID    string
+	Title string
+	// Key is the name its marker ships under: lookup_<id>, found or
+	// not_found.
+	Key    string
+	Page   string // the address's page at the service, with {ip}
+	Fields []LookupField
+}
 
-// SetLookups names the services rules may ask about, with each field's
-// zero value (lookup.Zero). Rules read client.lookups.<id>.<field>, with
-// known (looked up) and found (the service knew the address); a service
-// not asked yet is there too, all zero, so a rule never fails on it.
-func SetLookups(zeros map[string]map[string]any) {
-	m := make(map[string]map[string]any, len(zeros))
-	for id, z := range zeros {
-		v := maps.Clone(z)
-		v["known"], v["found"] = false, false
-		m[id] = v
+// LookupField is one field of a lookup's answer.
+type LookupField struct {
+	Name string
+	// Key is the name it ships and is searched under: lookup_<id>_<name>.
+	Key      string
+	Type     string // bool, int, float, string, list or count
+	Items    string // a list's: "" (strings) or int
+	Enum     []string
+	MaxLen   int
+	MaxItems int
+	Note     string
+}
+
+// Zero is the field's value before the service was asked.
+func (f LookupField) Zero() any {
+	switch f.Type {
+	case "bool":
+		return false
+	case "int", "count":
+		return int64(0)
+	case "float":
+		return float64(0)
+	case "list":
+		if f.Items == "int" {
+			return []int64{}
+		}
+		return []string{}
 	}
-	lookupZeros.Store(&m)
+	return ""
+}
+
+// lookups is the definitions in effect, sorted by id, and for rules each
+// service's fields at their zero values.
+type lookups struct {
+	defs  []LookupDef
+	zeros map[string]map[string]any
+}
+
+var lookupDefs atomic.Pointer[lookups]
+
+// SetLookups names the services with a lookup, as the configuration has
+// them now (a start or a reload). Rules read client.lookups.<id>.<field>,
+// with known (looked up) and found (the service knew the address); a
+// service not asked yet is there too, all zero, so a rule never fails on
+// it.
+func SetLookups(defs []LookupDef) {
+	l := &lookups{defs: defs, zeros: make(map[string]map[string]any, len(defs))}
+	for _, d := range defs {
+		z := make(map[string]any, len(d.Fields)+2)
+		for _, f := range d.Fields {
+			z[f.Name] = f.Zero()
+		}
+		z["known"], z["found"] = false, false
+		l.zeros[d.ID] = z
+	}
+	lookupDefs.Store(l)
+}
+
+// LookupDefs are the lookups in effect, sorted by id. The slice is shared:
+// read it, never change it.
+func LookupDefs() []LookupDef {
+	if l := lookupDefs.Load(); l != nil {
+		return l.defs
+	}
+	return nil
 }
 
 func lookupVars(have map[string]Looked) map[string]any {
-	zp := lookupZeros.Load()
-	if zp == nil {
+	l := lookupDefs.Load()
+	if l == nil {
 		return map[string]any{}
 	}
-	out := make(map[string]any, len(*zp))
-	for id, z := range *zp {
-		l, ok := have[id]
+	out := make(map[string]any, len(l.zeros))
+	for id, z := range l.zeros {
+		lk, ok := have[id]
 		if !ok {
 			out[id] = z
 			continue
 		}
 		m := maps.Clone(z)
-		for k, v := range l.Values {
+		for k, v := range lk.Values {
 			if _, defined := z[k]; defined && k != "known" && k != "found" {
 				m[k] = v
 			}
 		}
-		m["known"], m["found"] = true, l.Found
+		m["known"], m["found"] = true, lk.Found
 		out[id] = m
 	}
 	return out

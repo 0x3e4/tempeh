@@ -237,3 +237,20 @@ func TestSetLookupWritesChangesOnly(t *testing.T) {
 		t.Errorf("a zone: %d %s", code, b)
 	}
 }
+
+// The status names the lookups turned on, with the fields the search takes
+// of them, for every role.
+func TestStatusLookups(t *testing.T) {
+	e := setupWith(t, "lookups:\n  internetdb: {enabled: true}\n")
+	e.a.Secrets, _ = state.NewSecrets("", nil)
+	e.a.Edge.Lookups = lookup.NewSet(nil, nil)
+	e.a.Edge.Lookups.Update(intel.MustBuiltIn(), func(id string) lookup.Options {
+		return LookupOptions(e.a.Config(), e.a.Secrets.Values(), id)
+	})
+	var st Status
+	e.call("GET", "/v1/status", "reader", nil, &st)
+	if len(st.Lookups) != 1 || st.Lookups[0].ID != "internetdb" || !st.Lookups[0].On || st.Lookups[0].Key != "lookup_internetdb" ||
+		len(st.Lookups[0].Fields) == 0 || st.Lookups[0].Fields[0].Key != "lookup_internetdb_tags" {
+		t.Fatalf("status: %+v", st.Lookups)
+	}
+}

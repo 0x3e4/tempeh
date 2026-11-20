@@ -168,8 +168,15 @@ var byName = func() map[string]*Field {
 	return m
 }()
 
-// lookup finds a field by its name or an alias, ignoring case.
-func lookup(name string) *Field { return byName[strings.ToLower(name)] }
+// lookup finds a field by its name or an alias, ignoring case: one log
+// shipping always names, or a lookup field of the definitions in effect.
+func lookup(name string) *Field {
+	name = strings.ToLower(name)
+	if f := byName[name]; f != nil {
+		return f
+	}
+	return lookupTableNow().byName[name]
+}
 
 // Names lists the fields' names.
 func Names() []string {
@@ -187,7 +194,7 @@ func numberNames() []string {
 			out = append(out, f.Name)
 		}
 	}
-	return out
+	return append(out, lookupTableNow().nums...)
 }
 
 // check reads a word's value as the field takes it.

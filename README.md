@@ -2855,8 +2855,8 @@ so), or a bot whose identity was confirmed. The dashboard counts them as
 trusted proxy's own address, or for a challenge that only
 [under attack](#bypass-and-under-attack) set; these are not counted.
 
-The client's next request carries the answer, and its trace shows it with a
-link to the address's page on GreyNoise.
+The client's next request carries the answer. The decision's page shows it
+with a link to the address's page on GreyNoise, and its trace prints it.
 
 **What rules see.** `client.greynoise.known` is false until the address was
 looked up. Then:
@@ -3007,12 +3007,29 @@ over public addresses only, without a proxy, so a definition cannot point
 it at your own network. The id `greynoise` takes no lookup block: GreyNoise
 has its own.
 
+A service with a lookup has an id of lowercase letters and digits,
+starting with a letter, since its log fields are named after it. Its
+fields may ship at most 4 KiB per decision, every text and list at its
+limit (`max_len`, `max_items`); a definition that could ship more does not
+load.
+
 **On the dashboard,** *configure* → *integrations* → *Lookups* (admins)
 shows a card per service: whether it is on, the day's lookups, what the
 service has left, and the fields rules read. It takes the limits, and
 *check an address now* asks at once. The API is `GET /api/lookups`,
 `PUT /api/lookups/{id}` and `POST /api/lookups/{id}/check`. A reload takes
 `lookups` up.
+
+**In your logs and the search.** A decision on a client a service asked
+about ships `lookup_<service>`, `found` or `not_found`, and for a found one
+the fields, as `lookup_<service>_<field>` (see
+[Log shipping](#log-shipping-syslog-gelf-loki)). The decisions search takes
+them, `lookup_abuseipdb_score:>=75`, also over older decisions in your log
+system. A client none asked has none of them, so `lookup_abuseipdb_score:0`
+never finds one AbuseIPDB was not asked about, and `NOT
+lookup_abuseipdb:found` finds those too. The decision's page shows each
+answer, with a link to the address at the service, and `tempeh ctl why`
+prints it. *system* → *status* lists each lookup turned on.
 
 ### Keeping the SigmaHQ rules current
 
@@ -5657,12 +5674,31 @@ Besides these, where they apply:
 | `node` | the worker |
 | `headers` | with `include_headers: true` |
 | `greynoise`, `greynoise_noise`, `greynoise_riot`, `greynoise_name` | a client [GreyNoise](#greynoise) looked up (below) |
+| `lookup_<service>`, `lookup_<service>_<field>` | a client a service's [lookup](#lookups) asked about (below) |
 
 GreyNoise's fields appear only for a client it looked up, so a tempeh
 without it ships no such fields. `greynoise` is `malicious`, `benign`,
 `unknown`, or `not_seen` for an address GreyNoise has not seen.
 `greynoise_noise` and `greynoise_riot` are `true` or `false`, for one it
 has seen. `greynoise_name` is who it says the address is.
+
+A lookup's fields appear the same way: only for a client that service
+asked about. `lookup_abuseipdb` is `found` or `not_found`, and only a found
+address brings the fields, such as `lookup_abuseipdb_score` or
+`lookup_internetdb_ports`. A 0 or `false` is shipped, being an answer; an
+empty text or list is left out. JSON lines and Loki keep the types, lists
+as arrays. GELF sends bools as `true` or `false` and lists joined by
+commas, so read back without `full_message` an item holding a comma comes
+back as two. A float is written with a decimal point (`3.0`), so a log
+system that maps a field by its first value maps it as a float; one beyond
+what a 32-bit float holds is left out, as an index that mapped the field
+so would refuse the record.
+
+> [!TIP]
+> With Elasticsearch or OpenSearch, map `lookup_*` text as `keyword` with a
+> dynamic template. A date-like text (`lookup_abuseipdb_last_reported`) is
+> otherwise taken for a date, and a record with another value in it is
+> refused whole.
 
 **Levels.** Requests blocked, tarpitted or sent into the labyrinth are
 `warning`. Requests that matched a rule but passed, or would be blocked by
@@ -5923,7 +5959,9 @@ trace, and links to it in Graylog.
 **What comes back.** By default, the fields the output sends: time,
 request, client, action, score, reason, matched rules, status, JA4, user
 agent, category, bot, country, network, route, API and MCP endpoint, and
-GreyNoise's answer where it was asked. The trace shows those and names the
+what GreyNoise and the [lookups](#lookups) said where they were asked. A
+lookup's answer comes back as its definition says: its fields only, in
+their types and limits, whatever the record holds. The trace shows those and names the
 rules.
 
 With `include_event: true` on a `gelf`, `json` or `loki` output, the whole
@@ -5937,7 +5975,8 @@ ranges, from the filters and from what a [query](#searching-decisions)
 requires: the action, the client address, the status, the score, the
 country, the network (ASN), the shadow action, whether a bot was verified
 and, with [GreyNoise](#greynoise), what it said (`greynoise`,
-`greynoise_noise`, `greynoise_riot`). tempeh then runs the whole filter of
+`greynoise_noise`, `greynoise_riot`). A lookup's marker, bools, whole numbers and texts of
+a fixed set of words go along too. tempeh then runs the whole filter of
 `/v1/events` on what comes back, so every filter is exact.
 
 > [!NOTE]
@@ -6423,8 +6462,11 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `unknown` or `not_seen`), `greynoise_noise`, `greynoise_riot` (`true` or
 `false`) and `greynoise_name`, as log shipping sends them: the dashboard
 lists and suggests them only while GreyNoise looks addresses up (not while
-it is off, nor with `privacy.addresses: pseudonymize`). Ranges take
-`status`, `score`, `asn` and `duration_ms`.
+it is off, nor with `privacy.addresses: pseudonymize`). Each
+[lookup](#lookups) turned on adds `lookup_<service>` (`found` or
+`not_found`) and `lookup_<service>_<field>`, listed while it looks up.
+Ranges take `status`, `score`, `asn`, `duration_ms` and a lookup's
+numbers.
 
 Where it parts from Lucene: a slash is a character like any other (there
 are no regular expressions), `~` and `^` are too (no fuzzy matches, no
@@ -6440,8 +6482,9 @@ word, finds the client by its pseudonym, and a network or a pattern of
 addresses is refused, as with `ip=`. Searching [older decisions in the log
 system](#older-decisions-from-the-log-system), tempeh passes it the part of
 the query it can match itself (`action`, `client_ip`, `status`, `score`,
-`country`, `asn`, `shadow_action`, `bot_verified`, and with GreyNoise
-`greynoise`, `greynoise_noise` and `greynoise_riot`, as plain values and
+`country`, `asn`, `shadow_action`, `bot_verified`, with GreyNoise
+`greynoise`, `greynoise_noise` and `greynoise_riot`, and a lookup's marker,
+bools, whole numbers and fixed words, as plain values and
 ranges): in Graylog's query syntax for Graylog, as a LogQL selector and
 label filters for Loki, and as a bool filter for OpenSearch and
 Elasticsearch. It is rebuilt from the parsed query rather than passed on
@@ -7433,7 +7476,10 @@ one 401.
   weight, health check, whether it is in use, its requests in flight, its
   share during a slow start, and why and until when one is left out;
 - `storage`: where the data is kept (files, Redis or memory, with the paths
-  and keys).
+  and keys);
+- `greynoise` and `lookups`: each lookup turned on, whether it looks up
+  (and why not), today's count and limit, and for a lookup the names the
+  search takes of its answers.
 
 #### Decision filters
 

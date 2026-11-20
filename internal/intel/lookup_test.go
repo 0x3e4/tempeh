@@ -85,3 +85,38 @@ func TestNoLookupOnGreyNoise(t *testing.T) {
 		t.Fatalf("a lookup on greynoise: %v", err)
 	}
 }
+
+// A service with a lookup has an id its log fields can be named after
+// (lookup_<id>_<field>), and fields that keep a decision's record small.
+func TestLookupIDAndSize(t *testing.T) {
+	load := func(body string) error {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "x.yaml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(d)
+		return err
+	}
+	lk := "lookup:\n  url: https://api.example.net/{ip}\n"
+	if err := load("id: my-svc\ntitle: X\n" + lk + "  fields: [{name: a, from: a, type: bool}]\n"); err == nil || !strings.Contains(err.Error(), "letters and digits") {
+		t.Errorf("an id with -: %v", err)
+	}
+	if err := load("id: 9svc\ntitle: X\n" + lk + "  fields: [{name: a, from: a, type: bool}]\n"); err == nil {
+		t.Error("an id starting with a digit")
+	}
+	if err := load("id: my-list\ntitle: X\n"); err != nil {
+		t.Errorf("an id with - and no lookup: %v", err)
+	}
+	big := "  fields:\n"
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		big += "    - {name: " + n + ", from: " + n + ", type: list, max_items: 32, max_len: 64}\n"
+	}
+	if err := load("id: svc\ntitle: X\n" + lk + big); err == nil || !strings.Contains(err.Error(), "bytes") {
+		t.Errorf("too much to ship: %v", err)
+	}
+	for _, p := range MustBuiltIn().Providers() {
+		if p.Lookup != nil && shipped(p.Lookup.Fields) > maxShipped/2 {
+			t.Errorf("%s ships up to %d bytes", p.ID, shipped(p.Lookup.Fields))
+		}
+	}
+}
