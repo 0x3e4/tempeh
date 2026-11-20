@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -169,5 +170,29 @@ func TestCrossSiteBurstBansNobody(t *testing.T) {
 	}
 	if st, _ := h.srv.Tracker.Lookup(netip.MustParseAddr(client)); st.Penalty >= 80 {
 		t.Errorf("reputation %v after a burst of embeds", st.Penalty)
+	}
+}
+
+// A page elsewhere that makes its visitor's browser fire requests in the
+// background (fetch no-cors, more than flood allows) trips flood on those
+// requests, not on the visitor's own page views; and bans no one.
+func TestCrossSiteFloodSparesOwnRequests(t *testing.T) {
+	h := crossSiteHarness(t)
+	const office = "203.0.113.40"
+	fetch := imgEmbed(office)
+	fetch["Accept"], fetch["Sec-Fetch-Dest"], fetch["Sec-Fetch-Mode"] = "*/*", "empty", "no-cors"
+	var last events.Event
+	for i := range 1300 {
+		_, last = h.get(fmt.Sprintf("/?n=%d", i), fetch)
+	}
+	if findMatch(last, "flood") == nil {
+		t.Errorf("the background flood itself is not refused: %s", rules(last))
+	}
+	resp, ev := h.get("/", ownPage(office))
+	if resp.StatusCode != http.StatusOK || ev.Request.Client.Rate1m > 5 {
+		t.Errorf("the visitor's own page: %d, rate %d, %q", resp.StatusCode, ev.Request.Client.Rate1m, ev.Decision.Reason)
+	}
+	if b := offenderBan(h, office); b != nil {
+		t.Errorf("banned: %+v", b)
 	}
 }

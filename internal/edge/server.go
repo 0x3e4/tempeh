@@ -358,6 +358,7 @@ type reqCtx struct {
 	body         *body.Inspector // nil without a body
 	enforceBody  bool
 	bodyFailed   atomic.Bool // the streamed body ended on the client's side (inspected)
+	cross        bool        // a browser's request another site's page made (crossSite)
 	bypassed     bool        // enforcement is suspended for this host
 	misdirected  bool        // a host tempeh does not serve (hosts)
 	loginFull    bool        // turned away: the login endpoint had no place
@@ -443,11 +444,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rc.login = s.Logins.Match(stats.Host(req.Host), req.Method, engine.NormalizePath(req.Path))
 
 	s.priceRequest(req, rc)
-	st := s.Tracker.ObserveRequest(client, req.Path, req.Cost)
+	// Classified before it is counted: a browser's request another site's
+	// page made counts apart (crossSite), so such a page cannot run up
+	// the counts its visitor's own requests are judged by.
+	classify.Apply(req, s.verifier)
+	rc.cross = crossSite(req)
+	st := s.Tracker.ObserveRequestSite(client, req.Path, req.Cost, rc.cross)
 	req.Client.Rate1m, req.Client.Errors1m, req.Client.NotFound1m = st.Rate1m, st.Errors1m, st.NotFound1m
 	req.Client.DistinctPaths1m, req.Client.Cost1m, req.Client.Penalty = st.DistinctPaths1m, st.Cost1m, st.Penalty
 	req.Client.EarlyRetries1m = st.EarlyRetries1m
-	classify.Apply(req, s.verifier)
 	req.Client.Returning = s.returning(r, req, time.Now())
 	rc.cleared = s.cleared(r, req)
 	if !rc.cleared && !auth && s.redeemToken(r, req, time.Now()) {
@@ -641,7 +646,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// reputation only to below the block threshold, and no network,
 	// swarm, kernel or repeat-offender penalty. A scanner that forges the
 	// headers is still refused on every rule it meets.
-	cross := crossSite(req)
+	cross := rc.cross
 	ceiling := math.Inf(1)
 	if cross && rs.Thresholds.Block > 0 {
 		ceiling = float64(rs.Thresholds.Block - 1) // taken under the tracker's lock: no burst gets past it
@@ -673,7 +678,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		penalty, extra = 0, 0 // nothing done during a bypass is held against anyone
 	}
 	wait := retryAfter(req.Status, rec.Header().Get("Retry-After"), time.Now())
-	reputation := s.Tracker.ObserveResponseUpTo(client, upstreamStatus, penalty, extra, wait, ceiling)
+	reputation := s.Tracker.ObserveResponseUpTo(client, upstreamStatus, penalty, extra, wait, ceiling, cross)
 	if !cross {
 		s.escalate(client, rc.trustedPeer, reputation, req, d)
 		s.banOffender(client, reputation, req, d)

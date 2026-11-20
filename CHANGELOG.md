@@ -1114,6 +1114,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A page elsewhere that made its visitors' browsers fire requests in the
+  background could still get them refused and banned: the requests ran up
+  the client's counts (`client.rate_1m` past `flood`), and the visitor's
+  own page views were then blocked by a rule, with full penalty. Requests
+  another site's page made now count apart: the client's own requests are
+  judged without them, a cross-site one with everything, and a
+  Retry-After given to a cross-site request makes only cross-site
+  requests early. With `cluster.redis`, update all workers together: one
+  from before this release ignores everything an updated worker shares of
+  its clients (counts and reputation), until it is updated too.
 - `sensitive-files` missed a backup or dump with path parameters after its
   name (`/db.sql;x`), which Tomcat, Jetty and Spring drop before they
   serve `/db.sql`.

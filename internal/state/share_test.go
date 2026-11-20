@@ -3,6 +3,7 @@ package state
 import (
 	"fmt"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"net/netip"
 	"sync"
@@ -267,5 +268,73 @@ func TestBlocklistImportOnlyEscalations(t *testing.T) {
 	}
 	if fmt.Sprint(got) != "[198.51.100.7/32 2001:db8:1::/64]" {
 		t.Errorf("imported %v", got)
+	}
+}
+
+// Requests another site's page made count apart: the client's own
+// requests are judged without them, a cross-site one with everything, and
+// the other workers keep them apart too.
+func TestTrackerCrossSiteApart(t *testing.T) {
+	now := time.Unix(1_700_000_010, 0)
+	a, b := sharedTracker(&now), sharedTracker(&now)
+	ip := netip.MustParseAddr("192.0.2.8")
+	for i := range 50 {
+		a.ObserveRequestSite(ip, fmt.Sprintf("/x%d", i), 1, true)
+		a.ObserveResponseUpTo(ip, 404, 0, 0, 0, math.Inf(1), true)
+	}
+	if st := a.ObserveRequest(ip, "/", 1); st.Rate1m != 1 || st.NotFound1m != 0 || st.DistinctPaths1m > 2 {
+		t.Errorf("own request sees the cross-site ones: %+v", st)
+	}
+	if st := a.ObserveRequestSite(ip, "/y", 1, true); st.Rate1m != 52 || st.NotFound1m != 50 {
+		t.Errorf("a cross-site request: %+v", st)
+	}
+	exchange(a, b, now)
+	if st := b.ObserveRequest(ip, "/", 1); st.Rate1m != 2 || st.NotFound1m != 0 {
+		t.Errorf("another worker's own view: %+v", st)
+	}
+	if st, _ := b.Lookup(ip); st.Rate1m != 53 {
+		t.Errorf("Lookup shows everything: %+v", st)
+	}
+}
+
+// A worker that predates the cross-site counts sends a client without
+// them: still read.
+func TestDecodeClientV1(t *testing.T) {
+	c := client{penalty: 5}
+	c.minute = 28_333_333
+	c.cur.requests = 7
+	enc := encodeClient(&c)
+	var d client
+	if !decodeClient(enc[:clientSizeV1], &d) || d.cur.requests != 7 || d.penalty != 5 {
+		t.Errorf("v1: %+v", d)
+	}
+	c.cross.cur.requests = 3
+	if !decodeClient(encodeClient(&c), &d) || d.cross.cur.requests != 3 {
+		t.Errorf("v2: %+v", d)
+	}
+}
+
+// A Retry-After given to a cross-site request makes only cross-site
+// requests early, not the client's own.
+func TestTrackerCrossRetryAfterApart(t *testing.T) {
+	now := time.Unix(1_700_000_010, 0)
+	a, b := sharedTracker(&now), sharedTracker(&now)
+	ip := netip.MustParseAddr("192.0.2.9")
+	a.ObserveRequestSite(ip, "/x", 1, true)
+	a.ObserveResponseUpTo(ip, 429, 0, 0, time.Minute, math.Inf(1), true)
+	for range 5 {
+		if st := a.ObserveRequest(ip, "/", 1); st.EarlyRetries1m != 0 {
+			t.Fatalf("own request early for a cross-site Retry-After: %+v", st)
+		}
+	}
+	if st := a.ObserveRequestSite(ip, "/x", 1, true); st.EarlyRetries1m != 1 {
+		t.Errorf("a cross-site request after it: %+v", st)
+	}
+	exchange(a, b, now)
+	if st := b.ObserveRequest(ip, "/", 1); st.EarlyRetries1m != 0 {
+		t.Errorf("another worker's own request: %+v", st)
+	}
+	if st := b.ObserveRequestSite(ip, "/x", 1, true); st.EarlyRetries1m < 1 {
+		t.Errorf("another worker's cross-site request: %+v", st)
 	}
 }

@@ -2379,6 +2379,13 @@ everyone behind the visitor's address. A scanner that sends these headers
 is still refused by every rule it meets; it only builds no reputation
 (above the block threshold) and earns no ban.
 
+Such requests also count apart from the client's own: `client.rate_1m`,
+`not_found_1m`, `distinct_paths_1m` and the others leave them out when the
+client's own requests are judged, and hold everything when a cross-site
+one is. A page that fires requests in the background (more than `flood`
+allows) gets those refused, while its visitor's own page views go on; a
+`Retry-After` such a request gets makes only cross-site requests early.
+
 **Not for its own reputation.** A request blocked only because of what
 the client earned before (no rule refused it, its own score is below the
 block threshold) earns nothing more: the client's ordinary requests do
