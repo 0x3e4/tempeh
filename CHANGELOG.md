@@ -26,6 +26,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   built-in service sends the key to that service's hosts or fewer. No
   error, log line or status shows a key, and a link of one's own stays
   on its hosts, redirects included, without a `Referer`.
+- Lookups at other services besides GreyNoise (`lookups`): AbuseIPDB,
+  ipapi.is and Shodan InternetDB ship, each off until enabled, and a
+  definition's `lookup:` block adds one of your own. As GreyNoise's, they
+  ask only about suspicious clients, in the background, within a daily
+  limit and the allowance the service's answers tell, and spare clients
+  the answer would not change. Rules read
+  `client.lookups.<service>.<field>` (with `known` and `found`); the
+  shipped `abuseipdb-reported` and `internetdb-compromised` rules only
+  score, in shadow. An answer is read into the definition's fields and
+  types only, strings and lists cut to their limits; it goes out over
+  public addresses only, without a proxy; ipapi.is gets its key in the
+  POST body. *configure* → *integrations* → *Lookups* turns each on, sets
+  its limits and checks an address now.
 - Address lists in CSV (a column by its header, also one in a `#`
   comment, or its number) and JSON (a field of an array of objects, read
   as a stream), with `where` for the rows to keep. Values may carry a port
@@ -686,6 +699,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which other services' lookups will share. Nothing changes for GreyNoise:
   the same queue, pace, limits and cache, and the same names in Redis, so
   workers of two versions keep sharing answers.
+- GreyNoise looks up no client of a host under a bypass, no trusted
+  proxy's own address, and no client challenged only because the host is
+  under attack; it counts as *spared* only a client it would have looked
+  up. A daily limit raised on the dashboard lets lookups go on the same
+  day, and an address with an IPv6 zone is never looked up.
 - The dashboard's sidebar has an icon for each page and folds to a rail of
   the icons alone (« and »), kept so in the browser, a tooltip naming each
   page. Its name stands alone beside the logo with the line under it. On a phone the menu button moved to the bar's right end and

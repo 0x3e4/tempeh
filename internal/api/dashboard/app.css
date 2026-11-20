@@ -176,6 +176,12 @@ body[data-sec="status"] .settings__body [data-sec]:not([data-sec~="status"]) { d
 .alerts-form [disabled] { opacity: 0.55; cursor: not-allowed; }
 .gn-check { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); max-width: 46rem; }
 .gn-check .input--short { width: 22ch; }
+/* a lookup service: a card each, ruled off from the one before */
+.lookup { max-width: 46rem; }
+.lookup + .lookup { margin-top: var(--space-xl); padding-top: var(--space-lg); border-top: var(--rule-hair) solid var(--color-rule); }
+.lookup .head { margin-bottom: var(--space-xs); }
+.lookup .head h3 { margin: 0; }
+.lookup > .meta { margin-top: var(--space-2xs); }
 /* a row's note across the table, under it: no rule between the two */
 tr.has-sub td { border-bottom: 0; }
 tr.sub-row td { padding-top: 0; overflow-wrap: anywhere; }

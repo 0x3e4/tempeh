@@ -39,6 +39,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/history"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
+	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/privacy"
@@ -162,6 +163,7 @@ func cmdRun(args []string) error {
 	// set it: the notifier is told on every change.
 	var notifier atomic.Pointer[notify.Notifier]
 	var greyNoise atomic.Pointer[greynoise.Client]
+	var lookups atomic.Pointer[lookup.Set]
 	var feeds atomic.Pointer[feed.Set]
 	var serviceKeysMu sync.Mutex
 	serviceKeys := map[string]string{} // each service's key its lists were fetched with
@@ -176,6 +178,10 @@ func cmdRun(args []string) error {
 		o := api.GreyNoiseOptions(current.Load(), v)
 		if g := greyNoise.Load(); g != nil {
 			g.Configure(o)
+		}
+		if l := lookups.Load(); l != nil { // a key set or taken out takes effect at once
+			cfg := current.Load()
+			l.Update(cfg.Services(), func(id string) lookup.Options { return api.LookupOptions(cfg, v, id) })
 		}
 		// A service's lists (key: <service>) again at once with a new key,
 		// and a list whose link is a secret once the link is set or changed
@@ -405,6 +411,16 @@ func cmdRun(args []string) error {
 	}
 	srv.GreyNoise = greynoise.New(api.GreyNoiseOptions(cfg, secrets.Values()), gnShared, log)
 	greyNoise.Store(srv.GreyNoise)
+	srv.Lookups = lookup.NewSet(gnShared, log) // the services' lookups (integrations), as GreyNoise's are shared
+	srv.Lookups.Update(cfg.Services(), func(id string) lookup.Options { return api.LookupOptions(cfg, secrets.Values(), id) })
+	lookups.Store(srv.Lookups)
+	for _, id := range srv.Lookups.IDs() {
+		if o := srv.Lookups.Client(id).Options(); o.Enabled {
+			log.Info("lookups", "service", id, "daily_limit", o.DailyLimit, "min_score", o.MinScore, "key", o.Key != "")
+		} else if cfg.Lookups[id].Enabled {
+			log.Warn("a lookup is enabled but off", "service", id, "why", api.LookupOffWhy(cfg, secrets.Values(), id))
+		}
+	}
 	switch o := srv.GreyNoise.Options(); {
 	case cfg.GreyNoise.Enabled && !o.Enabled:
 		log.Warn("greynoise is enabled but off: privacy.addresses is pseudonymize, and no address goes to GreyNoise")
@@ -589,6 +605,7 @@ func cmdRun(args []string) error {
 			current.Store(fresh)
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
 			srv.GreyNoise.Configure(api.GreyNoiseOptions(fresh, secrets.Values()))
+			srv.Lookups.Update(fresh.Services(), func(id string) lookup.Options { return api.LookupOptions(fresh, secrets.Values(), id) })
 			shared.Store(sharedSigma(fresh))
 			logDiagnostics(log, diag)
 			notifyDiagnostics(srv.Notifier, diag)
@@ -644,6 +661,7 @@ func cmdRun(args []string) error {
 
 	go srv.Notifier.Run(ctx)
 	go srv.GreyNoise.Run(ctx)
+	srv.Lookups.Start(ctx)
 	go srv.Notifier.WatchAttacks(ctx, srv.Counters.Blocked.Load, func() []string { return attackSummary(srv) })
 
 	if cfg.WatchRules > 0 {

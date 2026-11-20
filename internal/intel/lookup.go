@@ -85,6 +85,11 @@ const ipSpot = "tempeh-ip-placeholder-7c1e"
 
 func (p *Provider) checkLookup() error {
 	l := p.Lookup
+	if p.ID == "greynoise" {
+		// GreyNoise has its own lookups (greynoise: in tempeh.yaml), under the
+		// same names in Redis: a second would read the first's answers.
+		return fmt.Errorf("greynoise is looked up by tempeh's own GreyNoise lookups (greynoise:), not by a lookup block")
+	}
 	switch l.Method {
 	case "":
 		l.Method = "GET"

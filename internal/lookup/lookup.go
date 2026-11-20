@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -67,9 +68,31 @@ type Service[A any] struct {
 	Cache time.Duration
 	// Request is the request for addr, with the key from o if any.
 	Request func(ctx context.Context, addr netip.Addr, o *Options) (*http.Request, error)
-	// Read reads an answer: status is 200, or 404 for an address the
-	// service never saw (which counts against its allowance too).
-	Read func(status int, body []byte) (*A, error)
+	// Read reads an answer: status is 200, or one of NotFound (404 when it
+	// names none) for an address the service never saw, which counts
+	// against its allowance too. o carries the key, which an answer must
+	// not echo.
+	Read     func(status int, body []byte, o *Options) (*A, error)
+	NotFound []int
+	// IPv4Only: the service knows no IPv6 address; none is asked about.
+	IPv4Only bool
+	// Transport carries the requests; nil is Go's default.
+	Transport http.RoundTripper
+	// Decoded puts an answer another worker shared (JSON, through Redis)
+	// back into its types; nil leaves it as decoded.
+	Decoded func(*A)
+}
+
+// lookable reports whether addr may go to this service.
+func (s Service[A]) lookable(addr netip.Addr) bool {
+	return Lookable(addr) && (!s.IPv4Only || addr.Unmap().Is4())
+}
+
+func (s Service[A]) notFound(status int) bool {
+	if len(s.NotFound) == 0 {
+		return status == http.StatusNotFound
+	}
+	return slices.Contains(s.NotFound, status)
 }
 
 const (
@@ -158,7 +181,7 @@ func New[A any](svc Service[A], opt Options, shared Shared, log *slog.Logger) *C
 		log = slog.New(slog.DiscardHandler)
 	}
 	c := &Client[A]{svc: svc, shared: shared, log: log, now: time.Now,
-		http: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		http: &http.Client{Timeout: 15 * time.Second, Transport: svc.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		wake: make(chan struct{}, 1), cache: map[netip.Addr]entry[A]{}, pending: map[netip.Addr]want{}}
 	c.day.Store("")
 	c.Configure(opt)
@@ -179,10 +202,16 @@ func (c *Client[A]) Configure(opt Options) {
 	if opt.Cache <= 0 {
 		opt.Cache = c.svc.Cache
 	}
+	if opt.Endpoint != "" {
+		c.http.Transport = http.DefaultTransport // tests: a server on this machine, which a public-only dialer refuses
+	}
 	if old := c.opt.Load(); old != nil && old.Key != opt.Key {
 		// Another key has another allowance.
 		c.allowance.Store(nil)
 		c.paused.Store(0)
+	}
+	if old := c.opt.Load(); old != nil && old.DailyLimit != opt.DailyLimit {
+		c.full.Store(false) // count() weighs today's lookups against the new limit
 	}
 	c.opt.Store(&opt)
 }
@@ -196,10 +225,11 @@ func (c *Client[A]) Options() Options {
 }
 
 // Lookable reports whether addr is one a service may be asked about: a
-// public unicast address, not a Tor circuit.
+// public unicast address, not a Tor circuit, without a zone (one would
+// go into the request as written).
 func Lookable(addr netip.Addr) bool {
 	addr = addr.Unmap()
-	return addr.IsValid() && addr.IsGlobalUnicast() && !addr.IsPrivate() && !onion.Circuit(addr) &&
+	return addr.IsValid() && addr.Zone() == "" && addr.IsGlobalUnicast() && !addr.IsPrivate() && !onion.Circuit(addr) &&
 		!netip.MustParsePrefix("100.64.0.0/10").Contains(addr) // carrier-grade NAT
 }
 
@@ -220,9 +250,34 @@ func (c *Client[A]) Known(addr netip.Addr) *A {
 	return &r
 }
 
+// Wants reports whether Consider would queue addr: the service is on, the
+// client is suspicious enough, the address is one it may be asked about,
+// the allowance is not used up and no fresh answer is kept. It takes no
+// network trip; the edge asks it first, so a request that would not be
+// looked up costs no more than this.
+func (c *Client[A]) Wants(addr netip.Addr, score int, acted bool) bool {
+	if c == nil {
+		return false
+	}
+	o := c.opt.Load()
+	if !o.Enabled || (!acted && (o.MinScore <= 0 || score < o.MinScore)) || !c.svc.lookable(addr) {
+		return false
+	}
+	now := c.now()
+	if now.UnixNano() < c.paused.Load() {
+		return false
+	}
+	addr = addr.Unmap()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.cache[addr]
+	return !(ok && now.Sub(e.At) <= o.Cache) && addr != c.busy
+}
+
 // Skip counts a suspicious client left out because its answer would change
 // nothing: it was blocked outright, banned, is on the service's list
-// already, or is a bot whose identity was confirmed.
+// already, or is a bot whose identity was confirmed. Callers count only
+// a client Wants.
 func (c *Client[A]) Skip() {
 	if c != nil && c.opt.Load().Enabled {
 		c.Skipped.Add(1)
@@ -237,7 +292,7 @@ func (c *Client[A]) Consider(addr netip.Addr, score int, acted bool) {
 		return
 	}
 	o := c.opt.Load()
-	if !o.Enabled || (!acted && (o.MinScore <= 0 || score < o.MinScore)) || !Lookable(addr) {
+	if !o.Enabled || (!acted && (o.MinScore <= 0 || score < o.MinScore)) || !c.svc.lookable(addr) {
 		return
 	}
 	addr = addr.Unmap()
@@ -407,13 +462,16 @@ func (c *Client[A]) Lookup(ctx context.Context, addr netip.Addr) (*A, error) {
 	if !Lookable(addr) {
 		return nil, fmt.Errorf("%s is not a public address: %s is not asked about it", addr, c.svc.Title)
 	}
+	if !c.svc.lookable(addr) {
+		return nil, fmt.Errorf("%s knows no IPv6 address: it is not asked about %s", c.svc.Title, addr)
+	}
 	if r := c.sharedAnswer(ctx, addr, o.Cache); r != nil {
 		return r, nil
 	}
 	if c.pausedAt(ctx, c.now()) {
 		return nil, c.errFull()
 	}
-	if err := c.count(ctx, o.DailyLimit); err != nil {
+	if err := c.count(ctx); err != nil {
 		return nil, err
 	}
 	r, err := c.ask(ctx, addr, o)
@@ -445,13 +503,19 @@ func (c *Client[A]) sharedAnswer(ctx context.Context, addr netip.Addr, ttl time.
 	if json.Unmarshal([]byte(v), &e) != nil || c.now().Sub(e.At) > ttl {
 		return nil
 	}
+	if c.svc.Decoded != nil {
+		c.svc.Decoded(&e.R)
+	}
 	c.keep(addr, e)
 	r := e.R
 	return &r
 }
 
-// count takes one of today's lookups, and refuses past the limit.
-func (c *Client[A]) count(ctx context.Context, limit int) error {
+// count takes one of today's lookups, and refuses past the limit. The
+// limit is the one in effect now, not the one a lookup started with: a
+// limit raised meanwhile is not marked full by the old one.
+func (c *Client[A]) count(ctx context.Context) error {
+	limit := c.opt.Load().DailyLimit
 	today := c.now().UTC().Format("2006-01-02")
 	if c.day.Load().(string) != today {
 		c.day.Store(today)
@@ -633,10 +697,11 @@ func (c *Client[A]) ask(ctx context.Context, addr netip.Addr, o *Options) (*A, e
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusNotFound: // 404: never seen; it counts at the service too
+	if resp.StatusCode == http.StatusOK || c.svc.notFound(resp.StatusCode) { // not found: never seen; it counts at the service too
 		c.learn(ctx, resp.Header)
-		return c.svc.Read(resp.StatusCode, body)
+		return c.svc.Read(resp.StatusCode, body, o)
+	}
+	switch resp.StatusCode {
 	case http.StatusTooManyRequests:
 		until := c.until429(resp.Header)
 		c.pause(ctx, until)

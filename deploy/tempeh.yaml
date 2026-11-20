@@ -660,6 +660,21 @@ greynoise:
   min_score: 30              # also a client let through with this score; 0: only blocked, challenged, tarpitted
   cache: 24h                 # how long an answer is kept
 
+# Other services' lookups, as GreyNoise's, by service id: abuseipdb (a free
+# key), ipapi (a free key), internetdb (Shodan, no key, IPv4 only), or a
+# lookup in a definition of integrations.dir. Rules read
+# client.lookups.<id>.<field>; the shipped abuseipdb-reported and
+# internetdb-compromised rules score in shadow. Each is off until enabled;
+# keys under service keys on the dashboard or TEMPEH_<ID>_KEY. Taken up on
+# reload; Settings > integrations > Lookups sets them too.
+lookups: {}
+#  internetdb: {enabled: true}
+#  abuseipdb:
+#    enabled: true
+#    daily_limit: 100        # the default; AbuseIPDB's free plan allows 1000
+#    min_score: 30           # also a client let through with this score; 0: only those tempeh acted on
+#    cache: 24h              # the definition's unless set
+
 stats:
   retention: 24h             # per-minute aggregates for /v1/stats
   # A file per day, for window=all and the total of what was saved. Default:

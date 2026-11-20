@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/feed"
+	"github.com/0x3e4/tempeh/internal/intel"
+	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -172,5 +174,66 @@ func TestRemoveFromFlowStyle(t *testing.T) {
 	c := dashboardActions(t, e)
 	if code, b := c.do("DELETE", "/api/feeds/tor", "", nil); code != 409 || !strings.Contains(b, "still in tempeh.yaml") {
 		t.Fatalf("remove from flow style: %d %s", code, b)
+	}
+}
+
+// A lookup's options: tempeh.yaml's, defaults where it leaves a limit out,
+// the key from the service keys; off without a required key, and off with
+// pseudonyms whatever tempeh.yaml says.
+func TestLookupOptions(t *testing.T) {
+	zero := 0
+	e := setupWith(t, "lookups:\n  internetdb: {enabled: true}\n  abuseipdb: {enabled: true, daily_limit: 0, cache: 2h}\n")
+	cfg := e.a.Config()
+	sec := map[string]string{}
+	o := LookupOptions(cfg, sec, "internetdb")
+	if !o.Enabled || o.DailyLimit != 100 || o.MinScore != 30 || o.Cache != 168*time.Hour || o.Key != "" {
+		t.Fatalf("internetdb: %+v", o)
+	}
+	o = LookupOptions(cfg, sec, "abuseipdb")
+	if o.Enabled || LookupOffWhy(cfg, sec, "abuseipdb") == "" {
+		t.Fatalf("abuseipdb without its key: %+v", o)
+	}
+	sec["intel.abuseipdb.key"] = "k1"
+	o = LookupOptions(cfg, sec, "abuseipdb")
+	if !o.Enabled || o.Key != "k1" || o.DailyLimit != zero || o.Cache != 2*time.Hour {
+		t.Fatalf("abuseipdb with its key: %+v", o)
+	}
+	cfg.Privacy.Addresses = "pseudonymize"
+	if LookupOptions(cfg, sec, "internetdb").Enabled {
+		t.Fatal("on with pseudonyms")
+	}
+}
+
+// The dashboard writes only what changed: a value already in effect stays
+// out of tempeh.yaml, and one set back to its default comes out again.
+func TestSetLookupWritesChangesOnly(t *testing.T) {
+	e := setup(t)
+	e.a.Edge.Lookups = lookup.NewSet(nil, nil)
+	e.a.Edge.Lookups.Update(intel.MustBuiltIn(), func(string) lookup.Options { return lookup.Options{} })
+	e.a.Secrets, _ = state.NewSecrets("", nil)
+	path := withConfigFile(t, e)
+	c := dashboardActions(t, e)
+	if code, b := c.do("PUT", "/api/lookups/internetdb", `{"enabled":true,"daily_limit":100,"min_score":30,"cache":"168h"}`, nil); code != 200 {
+		t.Fatalf("turn on: %d %s", code, b)
+	}
+	fileHas(t, path, "enabled: true")
+	fileLacks(t, path, "daily_limit")
+	fileLacks(t, path, "min_score")
+	fileLacks(t, path, "cache")
+	if code, b := c.do("PUT", "/api/lookups/internetdb", `{"daily_limit":500,"cache":"24h"}`, nil); code != 200 {
+		t.Fatalf("change: %d %s", code, b)
+	}
+	fileHas(t, path, "daily_limit: 500")
+	fileHas(t, path, "cache: 24h0m0s")
+	if code, b := c.do("PUT", "/api/lookups/internetdb", `{"daily_limit":100,"cache":"168h"}`, nil); code != 200 {
+		t.Fatalf("back to the defaults: %d %s", code, b)
+	}
+	fileLacks(t, path, "daily_limit")
+	fileLacks(t, path, "cache")
+	if o := LookupOptions(e.a.Config(), e.a.Secrets.Values(), "internetdb"); !o.Enabled || o.DailyLimit != 100 || o.Cache != 168*time.Hour {
+		t.Fatalf("in effect: %+v", o)
+	}
+	if code, b := c.do("POST", "/api/lookups/internetdb/check", `{"ip":"2606:4700:4700::1111%x"}`, nil); code != 400 {
+		t.Errorf("a zone: %d %s", code, b)
 	}
 }

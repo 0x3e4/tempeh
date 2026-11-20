@@ -34,6 +34,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/intel"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
+	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/onion"
@@ -587,6 +588,11 @@ type Config struct {
 	// suspicious, for rules (client.greynoise). Its key comes from the
 	// dashboard or TEMPEH_GREYNOISE_KEY, never from this file.
 	GreyNoise greynoise.Options `yaml:"greynoise"`
+	// Lookups turn on the lookups of the services whose definitions have one
+	// (integrations), by id: AbuseIPDB, ipapi.is, Shodan InternetDB and those
+	// of integrations.dir. Rules read their answers as
+	// client.lookups.<id>.<field>.
+	Lookups map[string]LookupSetting `yaml:"lookups"`
 
 	Stats struct {
 		Retention time.Duration `yaml:"retention"` // per-minute aggregates kept for /v1/stats
@@ -1067,6 +1073,9 @@ func Load(path string) (*Config, error) {
 		return nil, ierr
 	}
 	c.Intel = reg
+	if err := checkLookups(c.Lookups, reg); err != nil {
+		return nil, err
+	}
 	names := map[string]bool{}
 	for i := range c.Feeds.Lists {
 		if err := ResolveFeed(&c.Feeds.Lists[i], reg); err != nil {
@@ -1534,6 +1543,8 @@ func (c *Config) SyncedSigma() string {
 // overrides the mode of individual rules by id (nil for none).
 func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Diagnostics) {
 	d := &Diagnostics{}
+	// Rules read client.lookups.<id> for every service with a lookup.
+	engine.SetLookups(lookup.Zeros(c.Services()))
 	rules, errs := policy.LoadPaths(c.policyPaths())
 	d.PolicyErrors = errs
 	d.Policies = len(rules)

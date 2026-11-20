@@ -92,7 +92,7 @@ type community struct {
 }
 
 // read reads GreyNoise's answer; 404 is an address it never saw.
-func read(status int, body []byte) (*engine.GreyNoise, error) {
+func read(status int, body []byte, _ *Options) (*engine.GreyNoise, error) {
 	var a community
 	if err := json.Unmarshal(body, &a); err != nil && status == http.StatusOK {
 		return nil, errors.New("greynoise: an answer that is not JSON")

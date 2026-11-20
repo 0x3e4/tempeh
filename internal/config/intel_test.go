@@ -129,3 +129,25 @@ lists:
 		t.Errorf("own link hosts: %+v %v", own, err)
 	}
 }
+
+// lookups: names services with a lookup only, within bounds.
+func TestLookupsSection(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "tempeh.yaml")
+	for body, ok := range map[string]bool{
+		"lookups: {internetdb: {enabled: true}}":                true,
+		"lookups: {abuseipdb: {enabled: true, daily_limit: 0}}": true,
+		"lookups: {tor: {enabled: true}}":                       false, // no lookup
+		"lookups: {nobody: {enabled: true}}":                    false,
+		"lookups: {ipapi: {daily_limit: -1}}":                   false,
+		"lookups: {ipapi: {cache: 1s}}":                         false,
+		"lookups: {internetdb: {enabled: true, typo: 1}}":       false,
+	} {
+		if err := os.WriteFile(f, []byte("upstream: http://127.0.0.1:8080\n"+body+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(f); (err == nil) != ok {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}

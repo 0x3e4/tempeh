@@ -343,6 +343,9 @@ type ClientInfo struct {
 	// GreyNoise is what GreyNoise says of the client's address, once looked
 	// up (greynoise); nil before.
 	GreyNoise *GreyNoise `json:"greynoise,omitempty"`
+	// Lookups are what the services of the definitions with a lookup said of
+	// the client's address, by service id, once looked up.
+	Lookups map[string]Looked `json:"lookups,omitempty"`
 
 	Rate1m          int `json:"rate_1m"`
 	Errors1m        int `json:"errors_1m"`
@@ -698,6 +701,7 @@ func (r *Request) activation() map[string]any {
 			"hosting":              r.Client.Hosting,
 			"feeds":                append([]string{}, r.Client.Feeds...),
 			"greynoise":            greyNoiseVars(r.Client.GreyNoise),
+			"lookups":              lookupVars(r.Client.Lookups),
 			"rate_1m":              r.Client.Rate1m,
 			"errors_1m":            r.Client.Errors1m,
 			"not_found_1m":         r.Client.NotFound1m,

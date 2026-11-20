@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/intel"
@@ -90,4 +91,39 @@ func (c *Config) Services() *intel.Registry {
 		return c.Intel
 	}
 	return intel.MustBuiltIn()
+}
+
+// LookupSetting is one service's lookups in tempeh.yaml. Left out, a limit
+// takes its default (100 a day, from a score of 30, the definition's
+// cache).
+type LookupSetting struct {
+	Enabled    bool          `yaml:"enabled"`
+	DailyLimit *int          `yaml:"daily_limit"`
+	MinScore   *int          `yaml:"min_score"`
+	Cache      time.Duration `yaml:"cache"`
+}
+
+// Lookup defaults.
+const (
+	DefaultLookupLimit = 100
+	DefaultLookupScore = 30
+)
+
+func checkLookups(set map[string]LookupSetting, reg *intel.Registry) error {
+	for id, s := range set {
+		p := reg.Provider(id)
+		if p == nil || p.Lookup == nil {
+			return fmt.Errorf("lookups: %s: no service of that name has a lookup (integrations)", id)
+		}
+		if s.DailyLimit != nil && (*s.DailyLimit < 0 || *s.DailyLimit > 1_000_000) {
+			return fmt.Errorf("lookups: %s: daily_limit from 0 to 1000000", id)
+		}
+		if s.MinScore != nil && (*s.MinScore < 0 || *s.MinScore > 1000) {
+			return fmt.Errorf("lookups: %s: min_score from 0 to 1000", id)
+		}
+		if s.Cache != 0 && (s.Cache < time.Minute || s.Cache > 30*24*time.Hour) {
+			return fmt.Errorf("lookups: %s: cache from 1m to 720h", id)
+		}
+	}
+	return nil
 }

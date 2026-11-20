@@ -111,6 +111,30 @@ rules:
     action: block
     mode: shadow
 
+  - id: abuseipdb-reported
+    title: AbuseIPDB is sure this address is abusive
+    # With lookups.abuseipdb enabled (it needs a key): people reported the
+    # address in the last 30 days, and AbuseIPDB puts its confidence at 75
+    # or more. Addresses it knows as benign are left out. A third party's
+    # word: it adds to the score only; watch it, then enforce.
+    when: >-
+      "abuseipdb" in client.lookups
+      && client.lookups.abuseipdb.score >= 75
+      && !client.lookups.abuseipdb.whitelisted
+    score: 30
+    mode: shadow
+
+  - id: internetdb-compromised
+    title: Shodan tags this address as compromised
+    # With lookups.internetdb enabled (no key; IPv4 only): Shodan saw
+    # something on the address that marks it as hacked, such as a router
+    # turned into a proxy. A third party's word: score only, in shadow.
+    when: >-
+      "internetdb" in client.lookups
+      && "compromised" in client.lookups.internetdb.tags
+    score: 20
+    mode: shadow
+
   # --- bots and automation ---------------------------------------------------
   - id: ai-training-crawlers
     title: AI training crawlers (GPTBot, ClaudeBot, CCBot, ...)

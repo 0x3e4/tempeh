@@ -32,7 +32,7 @@ var testService = Service[answer]{
 		}
 		return req, nil
 	},
-	Read: func(status int, body []byte) (*answer, error) {
+	Read: func(status int, body []byte, _ *Options) (*answer, error) {
 		var a answer
 		if err := json.Unmarshal(body, &a); err != nil && status == http.StatusOK {
 			return nil, errors.New("test: not JSON")

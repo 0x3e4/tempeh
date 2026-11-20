@@ -3798,6 +3798,129 @@
   // name is what rules ask about ("tor" in client.feeds).
   const feeding = { names: [], presets: new Map(), services: new Map() };
 
+  // ---- integrations: lookups ----------------------------------------------------
+
+  // A card for each service whose definition has a lookup: how it stands,
+  // turning it on, its limits, what rules read, and checking one address.
+  // While someone is in a card, a refresh renews only its figures.
+  function lookupState(l) {
+    if (l.off_why) return mark("warn", "off: " + l.off_why);
+    if (!l.enabled) return mark("off", "off");
+    if (l.paused_until) return mark("warn", "on, " + l.title + "'s allowance used up until " + whenShort(l.paused_until));
+    if (l.full) return mark("warn", "on, today's lookups used up");
+    if (l.last_failure && (!l.last_lookup || Date.parse(l.last_failure.at) > Date.parse(l.last_lookup))) return mark("bad", "the last lookup failed");
+    return mark("ok", "on");
+  }
+
+  function lookupFacts(l) {
+    const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
+    return [
+      item("today", fmt(l.lookups_today || 0) + " of " + fmt(l.daily_limit), el("span", { class: "fact__sub" }, "lookups, all workers together with Redis")),
+      l.allowance ? item("left at " + l.title, fmt(l.allowance.remaining) + " of " + fmt(l.allowance.limit), el("span", { class: "fact__sub" }, "until " + whenShort(l.allowance.reset))) : null,
+      item("known", fmt(l.cached || 0), el("span", { class: "fact__sub" }, "addresses, for " + shortDuration(l.cache))),
+      l.waiting ? item("waiting", fmt(l.waiting)) : null,
+      l.skipped ? item("spared", fmt(l.skipped), el("span", { class: "fact__sub" }, "suspicious clients not looked up: the answer would change nothing")) : null,
+      item("last", l.last_lookup ? relative(l.last_lookup) : "none yet", l.last_failure ? el("span", { class: "fact__sub" }, clean(l.last_failure.err)) : null),
+    ];
+  }
+
+  // Cards someone changed and has not saved, what each card's last check
+  // found (a function, so a new rendering builds its own nodes), and the
+  // latest report per service. A card's handlers are its first rendering's
+  // (morph() keeps the form and its onsubmit), so they read the settings
+  // from now, never from the report they were made with.
+  const lookingUp = { editing: new Set(), said: new Map(), now: new Map() };
+
+  function renderLookups(rep) {
+    const list = rep.lookups || [];
+    lookingUp.now = new Map(list.map((l) => [l.id, l]));
+    if (!rep.writes) lookingUp.editing.clear(); // nothing to save: the cards say where to set it
+    $("lookups-meta").textContent = list.length ? fmt(list.filter((l) => l.on).length) + " of " + fmt(list.length) + " on" : "";
+    const box = $("lookups");
+    if (box.contains(document.activeElement) || list.some((l) => lookingUp.editing.has(l.id))) {
+      for (const l of list) {
+        const s = $("lk-state-" + l.id), f = $("lk-facts-" + l.id);
+        if (s) s.replaceChildren(lookupState(l));
+        if (f) f.replaceChildren(...lookupFacts(l).filter(Boolean));
+      }
+      return;
+    }
+    if (!list.length) {
+      empty(box, "No service has a lookup.", "A definition in integrations.dir may add one.");
+      return;
+    }
+    full(box, ...list.map((l) => {
+      const enabled = el("input", { type: "checkbox", checked: l.enabled, disabled: !rep.writes });
+      const limit = el("input", { class: "input input--short", type: "number", min: "0", max: "1000000", step: "1", inputmode: "numeric", value: String(l.daily_limit), disabled: !rep.writes, "aria-label": "lookups a day" });
+      const score = el("input", { class: "input input--short", type: "number", min: "0", max: "1000", step: "1", inputmode: "numeric", value: String(l.min_score), disabled: !rep.writes, "aria-label": "or from a score of" });
+      const cache = el("select", { class: "select", disabled: !rep.writes, "aria-label": "keep an answer" },
+        [["6h0m0s", "6 hours"], ["24h0m0s", "1 day"], ["168h0m0s", "1 week"]].concat([["6h0m0s", "24h0m0s", "168h0m0s"].includes(l.cache) ? [] : [[l.cache, shortDuration(l.cache)]]])
+          .map(([v, t]) => el("option", { value: v, selected: v === l.cache }, t)));
+      // Only what was changed goes, so a default left alone stays out of
+      // tempeh.yaml; an emptied number field is left as it was.
+      const changes = () => {
+        const cur = lookingUp.now.get(l.id) || l, body = {};
+        if (enabled.checked !== cur.enabled) body.enabled = enabled.checked;
+        if (limit.value !== "" && +limit.value !== cur.daily_limit) body.daily_limit = +limit.value;
+        if (score.value !== "" && +score.value !== cur.min_score) body.min_score = +score.value;
+        if (cache.value !== cur.cache) body.cache = cache.value;
+        return body;
+      };
+      // Editing ends with a save, or when the form says what tempeh has again.
+      const edited = () => {
+        if (Object.keys(changes()).length) lookingUp.editing.add(l.id);
+        else lookingUp.editing.delete(l.id);
+      };
+      const save = (ev) => {
+        ev.preventDefault();
+        const body = changes();
+        doing(async () => {
+          await write("PUT", "api/lookups/" + encodeURIComponent(l.id), JSON.stringify(body));
+          lookingUp.editing.delete(l.id);
+        }, l.title + "'s lookups are saved.");
+      };
+      const ip = el("input", { class: "input input--short", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "203.0.113.7", "aria-label": "an address to check" });
+      const said = lookingUp.said.get(l.id);
+      const out = el("span", { class: "meta", role: "status", "aria-live": "polite" }, said ? said() : null);
+      const tell = (build) => {
+        lookingUp.said.set(l.id, build);
+        out.replaceChildren(...[build()].flat(Infinity).filter(Boolean));
+      };
+      const check = async (ev) => {
+        ev.preventDefault();
+        out.textContent = "asking…";
+        try {
+          const r = await write("POST", "api/lookups/" + encodeURIComponent(l.id) + "/check", JSON.stringify({ ip: ip.value.trim() }));
+          const vals = Object.entries(r.values || {}).map(([k, v]) => k + " " + (Array.isArray(v) ? "[" + v.join(", ") + "]" : String(v)));
+          tell(() => [r.found ? clean(vals.join(", ")) : "nothing known of " + clean(r.ip),
+            l.page ? [" ", outLink(l.page.replace("{ip}", encodeURIComponent(r.ip)), "at " + l.title)] : null]);
+        } catch (err) {
+          const msg = clean(err.message);
+          tell(() => msg);
+        }
+      };
+      return el("article", { class: "lookup", key: l.id },
+        el("div", { class: "head" }, el("h3", {}, l.site ? outLink(l.site, l.title) : clean(l.title)), el("p", { class: "sync", id: "lk-state-" + l.id }, lookupState(l))),
+        l.note ? el("p", { class: "meta" }, clean(l.note)) : null,
+        l.license ? el("p", { class: "meta" }, clean(l.license)) : null,
+        el("dl", { class: "facts facts--grid", id: "lk-facts-" + l.id }, lookupFacts(l)),
+        el("form", { class: "alerts-form", novalidate: true, onsubmit: save, oninput: edited },
+          el("label", { class: "alerts-event" }, enabled, el("span", {}, "look suspicious clients up"),
+            el("span", { class: "meta" }, (l.needs_key && !l.key_set ? "needs " + l.title + "'s key: set it under service keys. " : "") +
+              "Their addresses go to " + l.title + (l.ipv4_only ? " (IPv4 ones only)." : "."))),
+          el("div", { class: "field-row alerts-pair" },
+            el("span", { class: "field" }, el("span", { class: "field__label" }, "lookups a day"), limit),
+            el("span", { class: "field" }, el("span", { class: "field__label" }, "or from a score of"), score),
+            el("span", { class: "field" }, el("span", { class: "field__label" }, "keep an answer"), cache)),
+          rep.writes ? el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, "save"))
+            : el("p", { class: "meta" }, "tempeh.yaml is not written here (" + clean(rep.why || "") + "): set lookups." + clean(l.id) + " there.")),
+        el("p", { class: "meta" }, "Rules read ", el("code", {}, "client.lookups." + l.id + ".known"), ", ",
+          ...l.fields.flatMap((f, i) => [i ? ", " : "", el("code", { title: f.type + (f.note ? ": " + f.note : "") }, f.name)])),
+        el("form", { class: "field-row gn-check", novalidate: true, onsubmit: check },
+          el("span", { class: "field__label" }, "check an address now"), ip, el("button", { type: "submit", class: "btn" }, "check"), out));
+    }));
+  }
+
   // ---- integrations: services and their keys ---------------------------------
 
   function renderServices(rep) {
@@ -4629,7 +4752,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep, mcpRep, serviceRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep, mcpRep, serviceRep, lookupRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -4655,6 +4778,7 @@
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/greynoise") : null,
       state.page === "settings" && state.sec === "access" ? api("api/mcp/grants") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/services") : null,
+      allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/lookups") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -4681,6 +4805,9 @@
     $("greynoise-block").hidden = !allowed.admin;
     if (gnRep.status === "fulfilled" && gnRep.value) renderGreyNoise(gnRep.value);
     $("keys-block").hidden = !allowed.admin;
+    $("lookups-block").hidden = !allowed.admin;
+    if (lookupRep.status === "fulfilled" && lookupRep.value) renderLookups(lookupRep.value);
+    else if (lookupRep.status === "rejected") stale($("lookups"), "api/lookups", lookupRep.reason);
     if (serviceRep.status === "fulfilled" && serviceRep.value) renderServices(serviceRep.value);
     else if (serviceRep.status === "rejected") stale($("keys"), "api/services", serviceRep.reason);
     if (feedList.status === "fulfilled" && feedList.value) renderFeeds(feedList.value);

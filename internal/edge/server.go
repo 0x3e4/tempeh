@@ -38,6 +38,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/labyrinth"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
+	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/onion"
@@ -143,6 +144,9 @@ type Server struct {
 	// GreyNoise knows what GreyNoise said of the clients it looked up, and
 	// looks up the suspicious ones in the background (nil: off).
 	GreyNoise *greynoise.Client
+	// Lookups are the other services' lookups (integrations), as GreyNoise's
+	// (nil: none).
+	Lookups *lookup.Set
 	// Logins counts what happens at login endpoints (nil: none).
 	Logins *login.Tracker
 	// Costs learns what routes cost the upstream (nil: costs.learn is
@@ -509,21 +513,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	d := &rc.decision
 	d.Errors = append(d.Errors, rc.route.errs...) // a route's when that failed to evaluate
-	if s.GreyNoise != nil && req.Client.GreyNoise == nil {
-		// Suspicious, and not looked up yet: in the background, for its next request.
-		acted := d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit ||
-			d.Action == engine.ActionLabyrinth || d.ShadowAction == engine.ActionBlock
-		if ip, err := netip.ParseAddr(req.ClientIP); err == nil {
-			if greyNoiseSettled(ev.Ban != "", req, d) {
-				s.GreyNoise.Skip() // the answer would change nothing: no lookup spent on it
-			} else {
-				s.GreyNoise.Consider(ip, d.Score, acted)
-			}
-		}
-	}
-	if bypassed && !limited && !rc.misdirected { // the concurrency cap protects tempeh itself
+	if bypassed && !limited && !rc.misdirected {  // the concurrency cap protects tempeh itself
 		waive(d, bypass)
 	}
+	s.considerLookups(rc, d, ev.Ban != "", bypassed)
 	intoLabyrinth(rc) // a link of the labyrinth's is no page of the upstream's
 	if d.ShadowAction == engine.ActionBlock && d.Action != engine.ActionBlock {
 		s.Counters.ShadowBlocks.Add(1)
@@ -735,6 +728,77 @@ func ClientKey(ip string) string {
 		return ip
 	}
 	return state.Key(a).String()
+}
+
+// considerLookups queues a suspicious client, not looked up yet, with
+// GreyNoise and the other services, in the background, for its next
+// request. Not a client of a host with a bypass (nothing of it should go
+// out then), not one only attack mode challenged (that is everyone), never
+// a trusted proxy's own address; and not where the answer would change
+// nothing (settled).
+func (s *Server) considerLookups(rc *reqCtx, d *engine.Decision, banned, bypassed bool) {
+	if s.GreyNoise == nil && s.Lookups == nil || bypassed {
+		return
+	}
+	req := rc.req
+	ip, err := netip.ParseAddr(req.ClientIP)
+	if err != nil || s.cfg.Trusted(ip) {
+		return
+	}
+	attackOnly := d.Action == engine.ActionChallenge && d.Reason == "under attack"
+	acted := !attackOnly && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit ||
+		d.Action == engine.ActionLabyrinth) || d.ShadowAction == engine.ActionBlock
+	if s.GreyNoise != nil && req.Client.GreyNoise == nil && s.GreyNoise.Wants(ip, d.Score, acted) {
+		if greyNoiseSettled(banned, req, d) {
+			s.GreyNoise.Skip() // the answer would change nothing: no lookup spent on it
+		} else {
+			s.GreyNoise.Consider(ip, d.Score, acted)
+		}
+	}
+	if s.Lookups != nil {
+		var lists map[string]string // list name -> the service it comes from, read once if needed
+		s.Lookups.Consider(ip, d.Score, acted, func(id string) bool {
+			if lookupSettled(banned, req, d) {
+				return true
+			}
+			if len(req.Client.Feeds) == 0 {
+				return false
+			}
+			if lists == nil {
+				lists = map[string]string{}
+				for _, src := range s.Feeds.Sources() {
+					if svc, _, ok := strings.Cut(src.Preset, "/"); ok {
+						lists[src.Name] = svc
+					} else if src.Key != "" {
+						lists[src.Name] = src.Key
+					}
+				}
+			}
+			for _, f := range req.Client.Feeds {
+				if lists[f] == id {
+					return true // on the service's own list already
+				}
+			}
+			return false
+		})
+	}
+}
+
+// lookupSettled is greyNoiseSettled without GreyNoise's lists: banned,
+// blocked outright by an enforced rule, or a bot whose identity was
+// confirmed.
+func lookupSettled(banned bool, req *engine.Request, d *engine.Decision) bool {
+	if banned || req.Client.BotVerified {
+		return true
+	}
+	if d.Action == engine.ActionBlock {
+		for _, m := range d.Matches {
+			if m.Action == engine.ActionBlock && m.Mode == engine.ModeEnforce {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // greyNoiseSettled reports whether GreyNoise's answer about the client
@@ -1329,6 +1393,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 		req.Client.Hosting = geo.Hosting(req.Client.ASN)
 		req.Client.Feeds = s.Feeds.Match(ip)
 		req.Client.GreyNoise = s.GreyNoise.Known(ip) // what an earlier lookup found; never a network trip
+		req.Client.Lookups = s.Lookups.Known(ip)
 	}
 
 	if h := helloFrom(r.Context()); h != nil && !proxied {
