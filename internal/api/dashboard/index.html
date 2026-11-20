@@ -486,6 +486,31 @@
       <p class="meta" id="route-says" aria-live="polite"></p>
     </form>
     <div class="region" id="upstreams"></div>
+    <form class="field-row route-edit-start" id="route-edit-start" novalidate hidden>
+      <span class="field field--grow">
+        <label for="route-edit-host" class="field__label">routes of a site, by path, method or a condition</label>
+        <input id="route-edit-host" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
+      </span>
+      <button type="submit" class="btn">edit its routes</button>
+    </form>
+    <div class="route-editor" id="route-editor" hidden></div>
+  </section>
+
+  <section class="block" id="backends-block" data-pg="settings" data-sec="upstreams" aria-labelledby="h-backends" hidden>
+    <div class="head">
+      <h2 id="h-backends">Backends</h2>
+      <p class="meta" id="backends-meta"></p>
+    </div>
+    <p class="meta block__lede">Addresses with a name, which routes send requests to: one health check and one set of servers for every route that names them.</p>
+    <div class="region" id="backends"></div>
+    <form class="field-row route-edit-start" id="backend-new" novalidate hidden>
+      <span class="field">
+        <label for="backend-new-name" class="field__label">a new backend</label>
+        <input id="backend-new-name" class="input input--short" type="text" autocomplete="off" spellcheck="false" placeholder="api">
+      </span>
+      <button type="submit" class="btn">set it up</button>
+    </form>
+    <div class="route-editor" id="backend-editor" hidden></div>
   </section>
 
   <section class="block" id="shares-block" data-pg="settings" data-sec="access" aria-labelledby="h-shares" hidden>

@@ -19,10 +19,12 @@ var changeRoutes = regexp.MustCompile(`HandleFunc\("((?:POST|PUT|PATCH|DELETE) [
 
 // notChanges are POSTs that change nothing, and why.
 var notChanges = map[string]string{
-	"POST /api/rules/test":    "evaluates a rule or a pasted request without loading anything",
-	"POST /api/pages/preview": "renders a draft of the pages",
-	"POST /auth/logout":       "registered with OIDC only; audited where it is registered (auth.go)",
-	"POST /auth/login":        "starts a sign-in with the name asked for, as GET does without it; the sign-in itself is logged when it ends",
+	"POST /api/rules/test":           "evaluates a rule or a pasted request without loading anything",
+	"POST /api/pages/preview":        "renders a draft of the pages",
+	"POST /api/routes/{host}/plan":   "says what saving a host's routes would do, writes nothing",
+	"POST /api/backends/{name}/plan": "says what saving a backend would do, writes nothing",
+	"POST /auth/logout":              "registered with OIDC only; audited where it is registered (auth.go)",
+	"POST /auth/login":               "starts a sign-in with the name asked for, as GET does without it; the sign-in itself is logged when it ends",
 }
 
 // Every route that may change something, in the admin API and on the

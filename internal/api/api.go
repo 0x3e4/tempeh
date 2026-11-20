@@ -70,6 +70,7 @@ func (a *API) auditLog() *slog.Logger {
 // API serves the admin endpoints.
 type API struct {
 	refusals  atomic.Int64 // requests refused for their token, since the last log line
+	reverts   reverts      // route changes to the dashboard's own host, undone unless confirmed (routing.go)
 	refusedAt atomic.Int64 // unix seconds of that line
 	Version   string       // of this binary
 	Edge      *edge.Server
@@ -121,6 +122,12 @@ type API struct {
 	// Secrets are what the dashboard sets that holds credentials (the
 	// Apprise server, its destinations and key); nil keeps none.
 	Secrets *state.Secrets
+	// Shared is what workers keep in Redis (cluster.redis), nil without: a
+	// route change confirmed on another worker than the one that made it.
+	Shared interface {
+		Get(ctx context.Context, name string) (string, error)
+		PutFor(ctx context.Context, name, value string, ttl time.Duration) error
+	}
 	// Cluster is this worker's link to the others through Redis
 	// (cluster.redis), for the status; nil without.
 	Cluster interface {

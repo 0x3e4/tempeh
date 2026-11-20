@@ -636,6 +636,7 @@ func cmdRun(args []string) error {
 	if cl != nil {
 		admin.PolicyStore = cl.Set("policy:custom")
 		admin.Cluster = cl
+		admin.Shared = cl
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

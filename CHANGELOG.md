@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A host's routes, by path, method or a condition, and the backends, are
+  edited on the dashboard (*configure* → *upstreams*): a card per route in
+  the order they are tried, checked before a save (the lines of
+  tempeh.yaml that change, the YAML, warnings about routes never reached
+  or requests no route takes), and saved on what the editor read, so a
+  change someone made meanwhile is not overwritten. Addresses the
+  dashboard gives are `guarded`, URL passwords stay hidden and kept, and a
+  change to the site the dashboard is opened under needs its name typed
+  and is undone within a minute unless the page confirms it through the
+  new route. Where tempeh.yaml is not written, the editor gives the YAML
+  to paste. The other workers get the change in the same YAML.
 - Services as definition files (`integrations`): who a service is, the
   key it takes and the hosts that key may go to, and the address lists it
   offers. tempeh ships Tor, Spamhaus, abuse.ch (ThreatFox, URLhaus, Feodo
@@ -1081,6 +1092,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The audit log's `config_diff` of a dashboard change in tempeh.yaml no
+  longer carries the user, password or query of a URL in it (an upstream,
+  a list, an Apprise URL); they stay in the file only.
 - A route the dashboard wrote into tempeh.yaml lost the checks of every
   connection it had in the data directory: now it carries `guarded: true`
   there, and the edge checks it again (no loopback, link-local or

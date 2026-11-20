@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/logship"
 )
 
@@ -67,7 +68,11 @@ func (a *API) TakeIntoFile() (int, error) {
 		taken = append(taken, "rule mode "+id+" "+string(modes[id]))
 	}
 	log := a.auditLog().With(logship.StreamKey, logship.StreamAudit)
-	res, err := a.ConfigFile.Apply(a.changes(copyOps(ops))...)
+	changes, err := a.changes(copyOps(ops))
+	var res confedit.Result
+	if err == nil {
+		res, err = a.ConfigFile.Apply(changes...)
+	}
 	if err != nil {
 		log.Warn("settings kept in the data directory not taken into tempeh.yaml", "outcome", "failure", "err", err)
 		return 0, err
@@ -98,7 +103,7 @@ func (a *API) TakeIntoFile() (int, error) {
 	}
 	attrs := []any{"taken", strings.Join(taken, "; "), "config_file", a.ConfigFile.Path}
 	if res.Changed {
-		attrs = append(attrs, "config_diff", res.Diff)
+		attrs = append(attrs, "config_diff", redactSecrets(res.Diff))
 	}
 	if len(dropped) > 0 {
 		attrs = append(attrs, "dropped", strings.Join(dropped, "; "))

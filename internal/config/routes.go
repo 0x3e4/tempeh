@@ -496,3 +496,6 @@ func (c *Config) checkStickyCookies() error {
 // Key says what a guarded upstream may reach: two of the same key reach
 // the same, so one built for an older upstream_allow is not kept.
 func (a Allow) Key() string { return fmt.Sprint(a.Nets, a.Ports) }
+
+// BackendNameOK reports whether name may name a backend (or a route).
+func BackendNameOK(name string) bool { return backendName.MatchString(name) }

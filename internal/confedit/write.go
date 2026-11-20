@@ -2,6 +2,9 @@ package confedit
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -42,6 +45,11 @@ type Change struct {
 	// (or, without Match, none equal to it): a change that may come twice
 	// is made once.
 	Unique bool
+	// Expect, when set, is the version (ValueVersion) the value at Set or
+	// Delete must have now: an editor's change made on what it read, which
+	// someone changed since (by hand, another admin), fails with
+	// ErrChanged and changes nothing.
+	Expect string
 }
 
 // Result says what a change did.
@@ -49,6 +57,10 @@ type Result struct {
 	Changed bool
 	Diff    string // the lines that changed, - and +, with two of context
 	Backup  string // the version before, in History
+	// Versions are those of the values the changes Set or Deleted, as they
+	// are now (ValueVersion), one per change, "" for the others: read under
+	// the lock, so no later change is in them.
+	Versions []string
 }
 
 // ErrNotWritable means tempeh may not write the file: mounted read-only,
@@ -101,21 +113,10 @@ func (w *Writer) Apply(changes ...Change) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("%s: %w", w.Path, err)
 	}
-	for _, c := range changes {
-		if err := c.apply(d); err != nil {
-			return Result{}, err
-		}
+	res, after, err := w.plan(before, d, changes)
+	if err != nil || !res.Changed {
+		return res, err // unchanged: still the versions
 	}
-	after := d.Bytes()
-	if bytes.Equal(before, after) {
-		return Result{}, nil
-	}
-	if w.Validate != nil {
-		if err := w.check(after); err != nil {
-			return Result{}, err
-		}
-	}
-	res := Result{Changed: true, Diff: Diff(before, after)}
 	if w.History != "" {
 		if res.Backup, err = w.backup(before); err != nil {
 			return Result{}, fmt.Errorf("keeping the version before: %w", err)
@@ -388,4 +389,97 @@ func (d *Doc) holds(path []string, item any, match func(*yaml.Node) bool) bool {
 		}
 	}
 	return false
+}
+
+// ErrChanged means the value a change expected (Change.Expect) is not
+// what the file holds now: someone changed it since it was read. Nothing
+// was changed.
+var ErrChanged = errors.New("tempeh.yaml changed since it was read")
+
+// plan makes the changes on d, a parse of before, and checks the outcome
+// as tempeh would load it: what Apply writes, and Plan shows.
+func (w *Writer) plan(before []byte, d *Doc, changes []Change) (Result, []byte, error) {
+	for _, c := range changes {
+		if c.Expect != "" {
+			path := c.Set
+			if path == nil {
+				path = c.Delete
+			}
+			if v := ValueVersion(d, path); v != c.Expect {
+				return Result{}, nil, fmt.Errorf("%w: %s", ErrChanged, strings.Join(path, "."))
+			}
+		}
+		if err := c.apply(d); err != nil {
+			return Result{}, nil, err
+		}
+	}
+	versions := make([]string, len(changes))
+	for i, c := range changes {
+		switch {
+		case c.Set != nil:
+			versions[i] = ValueVersion(d, c.Set)
+		case c.Delete != nil:
+			versions[i] = ValueVersion(d, c.Delete)
+		}
+	}
+	after := d.Bytes()
+	if bytes.Equal(before, after) {
+		return Result{Versions: versions}, after, nil
+	}
+	if w.Validate != nil {
+		if err := w.check(after); err != nil {
+			return Result{}, nil, err
+		}
+	}
+	return Result{Changed: true, Diff: Diff(before, after), Versions: versions}, after, nil
+}
+
+// Plan says what Apply would do, without writing: the diff, and the file
+// as it would be, checked as tempeh would load it.
+func (w *Writer) Plan(changes ...Change) (Result, []byte, error) {
+	if w.History != "" {
+		if err := os.MkdirAll(w.History, 0o750); err != nil {
+			return Result{}, nil, err
+		}
+	}
+	before, err := os.ReadFile(w.Path)
+	if err != nil {
+		return Result{}, nil, err
+	}
+	d, err := Parse(before)
+	if err != nil {
+		return Result{}, nil, fmt.Errorf("%s: %w", w.Path, err)
+	}
+	return w.plan(before, d, changes)
+}
+
+// Get decodes the value at path into out, and says its version
+// (ValueVersion): what an editor sends back as Change.Expect.
+func (w *Writer) Get(path []string, out any) (found bool, version string, err error) {
+	data, err := os.ReadFile(w.Path)
+	if err != nil {
+		return false, "", err
+	}
+	d, err := Parse(data)
+	if err != nil {
+		return false, "", fmt.Errorf("%s: %w", w.Path, err)
+	}
+	found, err = d.Get(path, out)
+	return found, ValueVersion(d, path), err
+}
+
+// ValueVersion is a short hash of the value at path as it decodes (its
+// keys sorted, comments and layout aside), or "absent".
+func ValueVersion(d *Doc, path []string) string {
+	var v any
+	found, err := d.Get(path, &v)
+	if err != nil || !found {
+		return "absent"
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "odd"
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
 }

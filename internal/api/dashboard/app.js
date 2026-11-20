@@ -2416,12 +2416,14 @@
     note.hidden = !allowed.admin || !c;
     if (note.hidden) return;
     note.textContent = c.writes
-      ? "Hosts, routes, bot rules, rule modes and pages changed here are written into " + clean(c.path) + ", the version before kept in the data directory."
+      ? "Hosts, routes, backends, bot rules, rule modes and pages changed here are written into " + clean(c.path) + ", the version before kept in the data directory."
       : "Changes made here stay in the data directory: " + clean(c.why || "tempeh.yaml is not written") + ". What tempeh.yaml sets is changed there.";
   }
 
   function renderUpstreams(rep) {
     $("upstreams-meta").textContent = "hosts without a route go to " + clean(rep.main || "the main upstream");
+    renderBackends(rep);
+    $("route-edit-start").hidden = !allowed.admin;
     const rows = [
       ...(rep.config || []).map((r) => ({ ...r, from: "tempeh.yaml" })),
       ...(rep.added || []).map((r) => ({ ...r, from: "added" + (r.by ? " by " + r.by : "") + (r.added ? ", " + since(r.added) : ""), added: true })),
@@ -2447,10 +2449,284 @@
           ? (VERIFY[r.tls_verify || ""] || clean(r.tls_verify)) + (r.tls_verify === "off" ? "" : r.sni_from_host ? ", for the site" : ", for the server")
           : "plain http"),
         el("td", { class: "meta opt" }, clean(r.from)),
-        allowed.admin ? el("td", { class: "nowrap" }, r.added || writesConfig() && (r.order || 1) === 1
+        allowed.admin ? el("td", { class: "nowrap" }, !r.added && (r.order || 1) === 1 ? el("button", { type: "button", class: "link", onclick: () => openRoutes(r.host) }, "edit") : null, " ", r.added || writesConfig() && (r.order || 1) === 1
           ? sureButton(r.added || !several(rep.config, r.host) ? "remove" : "remove all " + several(rep.config, r.host),
             () => doing(removal("route:" + r.host, "api/routes/" + encodeURIComponent(r.host)), "Routes for " + clean(r.host) + " removed."), "route:" + r.host)
           : writesConfig() ? null : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null), { label: "Route pages" }));
+  }
+
+  // ---- routes and backends, edited ------------------------------------------
+
+  // The editor of one site's routes or one backend: a draft of what
+  // tempeh.yaml has (api/routes/{host}/source), checked (plan) and saved
+  // as a whole on the version it was read at. A change to the host the
+  // dashboard is opened under needs the host typed, and the page confirms
+  // it through the new route; without that it is undone within a minute.
+  const routing = { backends: [], host: null, routes: null, version: "", protectedHost: false, confirm: "",
+    backend: null, backendDoc: null, backendVersion: "", usedBy: [] };
+
+  // send is write, keeping what the server answered on a refusal: the YAML
+  // to paste, the host to confirm.
+  async function send(method, path, body) {
+    const headers = { "Tempeh-Action": "1", Accept: "application/json" };
+    if (body != null) headers["Content-Type"] = "application/json";
+    const r = await fetch(path, { method, headers, cache: "no-store", body });
+    signedOut(r);
+    let out = null;
+    try { out = await r.json(); } catch { /* 204 */ }
+    return { ok: r.ok, status: r.status, out: out || {} };
+  }
+
+  // Addresses, one a line: the URL, then weight=3 and backup where set. A
+  // URL shown without what it carries (secret) comes back so when its line
+  // is left as it was.
+  const addrLines = (up) => (up || []).map((a) => a.url + (a.weight > 1 ? " weight=" + a.weight : "") + (a.backup ? " backup" : "")).join("\n");
+  function parseAddrs(text, shown) {
+    return text.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [url, ...rest] = l.split(/\s+/);
+      const a = { url };
+      for (const t of rest) {
+        if (t === "backup") a.backup = true;
+        else if (/^weight=\d+$/.test(t)) a.weight = +t.slice(7);
+      }
+      const kept = (shown || []).find((s) => s.secret && s.url === url);
+      if (kept) a.secret = kept.secret; // the token that stands for its URL in tempeh.yaml
+      return a;
+    });
+  }
+
+  const field = (label, input, note) => el("label", { class: "field" }, el("span", { class: "field__label" }, label), input, note ? el("span", { class: "meta" }, note) : null);
+  function textIn(value, set, attrs) {
+    return el("input", { class: "input", type: "text", autocomplete: "off", spellcheck: "false", value: value || "", oninput: (ev) => set(ev.target.value.trim()), ...(attrs || {}) });
+  }
+  function choose(value, options, set, label) {
+    return el("select", { class: "select", "aria-label": label, onchange: (ev) => set(ev.target.value) },
+      options.map(([v, t]) => el("option", { value: v, selected: (value || "") === v }, t)));
+  }
+
+  // The fields of an upstream of its own (a route's or a backend's).
+  function upstreamFields(doc, connect) {
+    const shown = doc.upstream ? doc.upstream.slice() : [];
+    doc.health ||= {};
+    doc.timeout ||= {};
+    doc.balance ||= {};
+    return [
+      field("servers, one a line", el("textarea", { class: "input input--area", rows: "3", spellcheck: "false", placeholder: "http://10.0.0.11:8080\nhttp://10.0.0.12:8080 weight=3\nhttp://10.0.0.13:8080 backup",
+        oninput: (ev) => { doc.upstream = parseAddrs(ev.target.value, shown); } }, addrLines(shown)),
+      shown.some((a) => a.secret) ? "a URL shown without its password or query keeps them while its line stays as it is" : null),
+      el("div", { class: "field-row" },
+        field("ask the servers for", choose(doc.host === "upstream" ? "upstream" : doc.host ? "other" : "", [["", "the site’s name"], ["upstream", "their own name"], ["other", "another name…"]],
+          (v) => { doc._otherHost = v === "other"; doc.host = v === "other" ? (doc.host && doc.host !== "upstream" ? doc.host : "") : v; renderEditors(); }, "host")),
+        doc.host && doc.host !== "upstream" || doc._otherHost ? field("name", textIn(doc.host, (v) => { doc.host = v; })) : null,
+        field("certificate", choose(doc.tls_verify, [["", "as upstream_tls_verify"], ["full", "must be valid"], ["ignore_expiry", "may have expired"], ["off", "is not checked"]], (v) => { doc.tls_verify = v; }, "tls_verify"))),
+      el("details", { class: "route-more" }, el("summary", {}, "health check, timeouts, balancing"),
+        el("div", { class: "field-row" },
+          field("health check path", textIn(doc.health.path, (v) => { doc.health.path = v; }, { placeholder: "/healthz" })),
+          field("every", textIn(doc.health.interval, (v) => { doc.health.interval = v; }, { placeholder: "5s", class: "input input--short" }))),
+        el("div", { class: "field-row" },
+          connect ? field("connect within", textIn(doc.timeout.connect, (v) => { doc.timeout.connect = v; }, { placeholder: "30s", class: "input input--short" })) : null,
+          field("answer within", textIn(doc.timeout.response, (v) => { doc.timeout.response = v; }, { placeholder: "60s", class: "input input--short" }))),
+        el("div", { class: "field-row" },
+          field("spread by", choose(doc.balance.method, [["", "turns, by weight"], ["least_conn", "fewest in flight"]], (v) => { doc.balance.method = v; }, "balance")),
+          field("keep a visitor on one server", choose(doc.balance.sticky, [["", "no"], ["cookie", "by a cookie"], ["client", "by the client’s address"]], (v) => { doc.balance.sticky = v; }, "sticky")),
+          field("slow start", textIn(doc.balance.slow_start, (v) => { doc.balance.slow_start = v; }, { placeholder: "30s", class: "input input--short" })))),
+    ];
+  }
+
+  // A draft as it is sent: no empty maps or strings, durations as typed.
+  function tidy(o) {
+    if (Array.isArray(o)) return o.map(tidy);
+    if (!o || typeof o !== "object") return o;
+    const out = {};
+    for (const [k, v] of Object.entries(o)) {
+      if (k.startsWith("_")) continue;
+      const t = tidy(v);
+      if (t === "" || t === false || t == null || Array.isArray(t) && !t.length || typeof t === "object" && !Array.isArray(t) && !Object.keys(t).length) continue;
+      out[k] = t;
+    }
+    return out;
+  }
+
+  function routeCard(rt, i, list) {
+    const own = !rt.backend;
+    const move = (d) => { const j = i + d; [list[i], list[j]] = [list[j], list[i]]; renderEditors(); };
+    return el("fieldset", { class: "route-card", key: "r" + i },
+      el("legend", {}, "route " + (i + 1), rt.name ? " · " + clean(rt.name) : ""),
+      el("div", { class: "field-row" },
+        field("name (req.backend)", textIn(rt.name, (v) => { rt.name = v; }, { placeholder: "api", class: "input input--short" })),
+        field("path", textIn(rt.path, (v) => { rt.path = v; }, { placeholder: "/api (empty: all)" })),
+        field("methods", textIn((rt.methods || []).join(", "), (v) => { rt.methods = v.split(/[\s,]+/).filter(Boolean); }, { placeholder: "GET, POST (empty: all)" }))),
+      field("when (a condition in CEL, optional)", el("textarea", { class: "input input--area", rows: "2", spellcheck: "false", placeholder: "\"x-beta\" in req.headers",
+        oninput: (ev) => { rt.when = ev.target.value; } }, rt.when || "")),
+      el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!rt.strip_prefix, onchange: (ev) => { rt.strip_prefix = ev.target.checked; } }),
+        " take the path off before it goes on (/api/orders reaches it as /orders)"),
+      field("goes to", choose(own ? "" : rt.backend, [["", "servers of its own"], ...routing.backends.map((b) => [b, "backend " + b])], (v) => {
+        rt.backend = v;
+        if (v) {
+          // What belongs to the backend goes from the route.
+          delete rt.upstream; delete rt.host; delete rt.tls_verify; delete rt.sni_from_host; delete rt.health; delete rt.balance;
+          if (rt.timeout) delete rt.timeout.connect;
+        }
+        renderEditors();
+      }, "goes to")),
+      own ? upstreamFields(rt, true) : el("div", { class: "field-row" },
+        field("answer within", textIn((rt.timeout || {}).response, (v) => { (rt.timeout ||= {}).response = v; }, { placeholder: "the backend’s", class: "input input--short" }))),
+      el("div", { class: "field-row route-card__acts" },
+        el("button", { type: "button", class: "link", disabled: i === 0, onclick: () => move(-1) }, "up"),
+        el("button", { type: "button", class: "link", disabled: i === list.length - 1, onclick: () => move(1) }, "down"),
+        el("button", { type: "button", class: "link", disabled: list.length === 1, onclick: () => { list.splice(i, 1); renderEditors(); } }, "remove this route")));
+  }
+
+  // What a check or a save said: warnings, the error, the diff, the YAML.
+  function planView(p, box) {
+    const pre = (s) => el("pre", { class: "route-yaml" }, s);
+    box.replaceChildren(
+      p.error ? el("p", { class: "route-said" }, mark("bad", clean(p.error))) : null,
+      (p.warnings || []).length ? el("ul", { class: "route-warnings" }, p.warnings.map((w) => el("li", {}, mark("warn", clean(w))))) : null,
+      p.diff ? el("details", { open: true }, el("summary", {}, "what changes in tempeh.yaml"), pre(p.diff)) : p.changed === false && !p.error ? el("p", { class: "meta" }, "Nothing changes.") : null,
+      p.yaml ? el("details", { open: p.writes === false }, el("summary", {}, p.writes === false ? "paste this into tempeh.yaml, then reload" : "the YAML"),
+        pre(p.yaml), el("button", { type: "button", class: "link", onclick: () => navigator.clipboard && navigator.clipboard.writeText(p.yaml).then(() => say("Copied.")) }, "copy")) : null);
+  }
+
+  async function openRoutes(host) {
+    host = String(host || "").trim().toLowerCase();
+    if (!host) return;
+    const src = await api("api/routes/" + encodeURIComponent(host) + "/source").catch((err) => { say(clean(err.message), true); return null; });
+    if (!src) return;
+    Object.assign(routing, { host: src.host, routes: src.routes.length ? src.routes : [{ upstream: [] }], version: src.version, protectedHost: !!src.protected, confirm: "", writes: src.writes, why: src.why });
+    renderEditors();
+    $("route-editor").scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
+  }
+
+  async function openBackend(name) {
+    name = String(name || "").trim().toLowerCase();
+    if (!name) return;
+    const src = await api("api/backends/" + encodeURIComponent(name) + "/source").catch((err) => { say(clean(err.message), true); return null; });
+    if (!src) return;
+    Object.assign(routing, { backend: src.name, backendDoc: src.exists ? src.backend : { upstream: [] }, backendVersion: src.version, usedBy: src.used_by || [], backendExists: src.exists, backendWrites: src.writes });
+    renderEditors();
+    $("backend-editor").scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
+  }
+
+  async function saveRoutes(said) {
+    const body = JSON.stringify({ routes: tidy(routing.routes), version: routing.version, confirm: routing.confirm });
+    const r = await send("PUT", "api/routes/" + encodeURIComponent(routing.host), body);
+    if (r.status === 428) {
+      routing.askConfirm = true;
+      routing.said = { error: r.out.error };
+      renderEditors(); // draws the field to type the host in, and the message
+      return;
+    }
+    if (!r.ok) {
+      planView({ error: r.out.error || r.status + "", yaml: r.out.yaml, writes: r.out.yaml ? false : undefined }, said);
+      return;
+    }
+    if (r.out.revert) {
+      // Through the new route: if it does not lead back here, the change is undone.
+      const c = await send("POST", "api/routing/confirm/" + encodeURIComponent(r.out.revert)).catch(() => ({ ok: false }));
+      say(c.ok ? "Saved, and confirmed through the new route." : "Saved, but the page could not confirm it through the new route: it is undone within a minute.", !c.ok);
+    } else {
+      say("The routes of " + clean(routing.host) + " are saved.");
+    }
+    routing.host = null;
+    renderEditors();
+    await refresh();
+  }
+
+  function renderEditors() {
+    const box = $("route-editor");
+    box.hidden = !routing.host;
+    if (routing.host) {
+      const said = el("div", { class: "route-plan", "aria-live": "polite" });
+      const list = routing.routes;
+      box.replaceChildren(
+        el("div", { class: "head" }, el("h3", {}, "Routes of " + clean(routing.host)),
+          el("p", { class: "meta" }, routing.writes ? "the first route whose path, methods and condition hold takes a request" : "tempeh.yaml is not written here (" + clean(routing.why || "") + "): a check gives the YAML to paste")),
+        list.map((rt, i) => routeCard(rt, i, list)),
+        routing.askConfirm || routing.protectedHost ? field("the dashboard is opened under this site: type " + routing.host + " to confirm",
+          textIn(routing.confirm, (v) => { routing.confirm = v; }, { class: "input input--short" }), "the page then confirms the change through the new route; if it cannot, the change is undone within a minute") : null,
+        el("div", { class: "field-row" },
+          el("button", { type: "button", class: "link", disabled: list.length >= 100, onclick: () => { list.push({ upstream: [] }); renderEditors(); } }, "add a route"),
+          el("button", { type: "button", class: "btn", onclick: () => doing(async () => {
+            const r = await send("POST", "api/routes/" + encodeURIComponent(routing.host) + "/plan", JSON.stringify({ routes: tidy(list), version: routing.version }));
+            planView(r.ok ? r.out : { error: r.out.error || r.status + "" }, said);
+          }) }, "check"),
+          routing.writes ? el("button", { type: "button", class: "btn", onclick: () => doing(() => saveRoutes(said)) }, "save") : null,
+          el("button", { type: "button", class: "link", onclick: () => { routing.host = null; renderEditors(); } }, "close")),
+        said);
+      if (routing.said) {
+        planView(routing.said, said);
+        routing.said = null;
+      }
+    }
+    const bbox = $("backend-editor");
+    bbox.hidden = !routing.backend;
+    if (routing.backend) {
+      const said = el("div", { class: "route-plan", "aria-live": "polite" });
+      const doc = routing.backendDoc;
+      const path = "api/backends/" + encodeURIComponent(routing.backend);
+      bbox.replaceChildren(
+        el("div", { class: "head" }, el("h3", {}, "Backend " + clean(routing.backend)),
+          el("p", { class: "meta" }, routing.usedBy.length ? "routes of " + clean(routing.usedBy.join(", ")) + " name it" : "no route names it yet")),
+        el("fieldset", { class: "route-card" }, upstreamFields(doc, true)),
+        routing.backendConfirm ? field("the dashboard’s own site goes to this backend: type " + routing.backend + " to confirm",
+          textIn(routing.backendTyped, (v) => { routing.backendTyped = v; }, { class: "input input--short" }), "the page then confirms the change through the new servers; if it cannot, the change is undone within a minute") : null,
+        el("div", { class: "field-row" },
+          el("button", { type: "button", class: "btn", onclick: () => doing(async () => {
+            const r = await send("POST", path + "/plan", JSON.stringify({ backend: tidy(doc), version: routing.backendVersion }));
+            planView(r.ok ? r.out : { error: r.out.error || r.status + "" }, said);
+          }) }, "check"),
+          routing.backendWrites ? el("button", { type: "button", class: "btn", onclick: () => doing(async () => {
+            const r = await send("PUT", path, JSON.stringify({ backend: tidy(doc), version: routing.backendVersion, confirm: routing.backendTyped || "" }));
+            if (r.status === 428) {
+              routing.backendConfirm = true;
+              renderEditors();
+              planView({ error: r.out.error }, bbox.querySelector(".route-plan"));
+              return;
+            }
+            if (!r.ok) { planView({ error: r.out.error || r.status + "", yaml: r.out.yaml, writes: r.out.yaml ? false : undefined }, said); return; }
+            if (r.out.revert) {
+              const c = await send("POST", "api/routing/confirm/" + encodeURIComponent(r.out.revert)).catch(() => ({ ok: false }));
+              if (!c.ok) say("Saved, but the page could not confirm it through the new servers: it is undone within a minute.", true);
+            }
+            routing.backendConfirm = false;
+            routing.backendTyped = "";
+            say("Backend " + clean(routing.backend) + " is saved.");
+            routing.backend = null;
+            renderEditors();
+            await refresh();
+          }) }, "save") : null,
+          routing.backendWrites && routing.backendExists && !routing.usedBy.length ? sureButton("remove the backend", () => doing(async () => {
+            const r = await send("DELETE", path + "?version=" + encodeURIComponent(routing.backendVersion));
+            if (!r.ok) { planView({ error: r.out.error || r.status + "" }, said); return; }
+            say("Backend " + clean(routing.backend) + " removed.");
+            routing.backend = null;
+            renderEditors();
+            await refresh();
+          }), "backend:" + routing.backend) : null,
+          el("button", { type: "button", class: "link", onclick: () => { routing.backend = null; renderEditors(); } }, "close")),
+        said);
+    }
+  }
+
+  function renderBackends(rep) {
+    const list = rep.backends || [];
+    routing.backends = list.map((b) => b.name);
+    $("backends-block").hidden = !allowed.admin && !list.length;
+    $("backend-new").hidden = !allowed.admin;
+    $("backends-meta").textContent = list.length ? fmt(list.length) + (list.length === 1 ? " backend" : " backends") : "";
+    if (!list.length) {
+      empty($("backends"), "No backends.", allowed.admin ? "Set one up below, then let routes name it." : "");
+      return;
+    }
+    full($("backends"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "backend"), el("th", { scope: "col" }, "servers"), el("th", { scope: "col", class: "opt" }, "health check"),
+        allowed.admin ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Edit")) : null)),
+      el("tbody", {}, list.map((b) => el("tr", { key: b.name },
+        el("td", {}, clean(b.name)),
+        el("td", {}, el("span", { class: "clip wrap-url", title: clean(b.upstream) }, clean(b.upstream))),
+        el("td", { class: "meta opt" }, b.health ? clean(b.health) : "none"),
+        allowed.admin ? el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", onclick: () => openBackend(b.name) }, "edit")) : null))))));
   }
 
   // Adds names. From an empty list, the first press only says what will
@@ -5350,6 +5626,8 @@
   $("do-sync").addEventListener("click", syncSigma);
   $("rules-q").addEventListener("input", (ev) => { ruling.q = ev.target.value.trim(); tablePages.rules = 0; renderRules(); });
   for (const id of ["route-host", "route-upstream", "route-send", "route-verify"]) $(id).addEventListener("input", sayRoute);
+  $("route-edit-start").addEventListener("submit", (ev) => { ev.preventDefault(); openRoutes($("route-edit-host").value); });
+  $("backend-new").addEventListener("submit", (ev) => { ev.preventDefault(); openBackend($("backend-new-name").value); });
   $("route-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const d = routeDraft();

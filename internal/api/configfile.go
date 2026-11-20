@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -83,13 +84,27 @@ type ConfigOp struct {
 	// list): Append adds Item only when none has this name, Remove takes
 	// the one that does.
 	Named string `json:"named,omitempty"`
+	// Shape: Value is a route list or a backend (routedoc.go), decoded back
+	// into that form from the JSON it came in, so every file writes it alike.
+	Shape string `json:"shape,omitempty"`
+	// Expect: the version (confedit.ValueVersion) the value at Set or Delete
+	// must have in this worker's file, as an editor read it; never passed
+	// on, as the other files may differ.
+	Expect string `json:"-"`
 }
 
 // changes makes ops changes to this file: host keys as it writes them.
-func (a *API) changes(ops []ConfigOp) []confedit.Change {
+func (a *API) changes(ops []ConfigOp) ([]confedit.Change, error) {
 	out := make([]confedit.Change, 0, len(ops))
 	for _, o := range ops {
-		c := confedit.Change{Set: o.Set, Delete: o.Delete, Append: o.Append, Remove: o.Remove, Value: o.Value, Item: o.Item}
+		c := confedit.Change{Set: o.Set, Delete: o.Delete, Append: o.Append, Remove: o.Remove, Value: o.Value, Item: o.Item, Expect: o.Expect}
+		if o.Shape != "" {
+			v, err := reshape(o.Shape, o.Value)
+			if err != nil {
+				return nil, err
+			}
+			c.Value = v
+		}
 		if o.Host != "" {
 			c.Match = sameHost(o.Host)
 			c.Unique = o.Append != nil
@@ -109,7 +124,7 @@ func (a *API) changes(ops []ConfigOp) []confedit.Change {
 		}
 		out = append(out, c)
 	}
-	return out
+	return out, nil
 }
 
 // copyOps copies ops, so resolving keys for this file leaves them as they
@@ -127,34 +142,50 @@ func copyOps(ops []ConfigOp) []ConfigOp {
 // on to the other workers: the audit record gets what changed in the file.
 // It answers the request itself and reports false when that fails.
 func (a *API) inFile(w http.ResponseWriter, r *http.Request, ops ...ConfigOp) bool {
-	res, err := a.ConfigFile.Apply(a.changes(copyOps(ops))...)
-	switch {
-	case errors.Is(err, confedit.ErrOddFile):
-		writeErr(w, http.StatusConflict, err.Error())
-		return false
-	case errors.Is(err, confedit.ErrNotWritable):
-		writeErr(w, http.StatusServiceUnavailable, err.Error())
-		return false
-	case err != nil:
+	_, ok := a.inFileResult(w, r, ops...)
+	return ok
+}
+
+// inFileResult is inFile, with what the write did (the versions of what it
+// set, read under the file's lock).
+func (a *API) inFileResult(w http.ResponseWriter, r *http.Request, ops ...ConfigOp) (confedit.Result, bool) {
+	changes, err := a.changes(copyOps(ops))
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
-		return false
+		return confedit.Result{}, false
+	}
+	res, err := a.ConfigFile.Apply(changes...)
+	// What would not load may quote a URL it holds: not its password.
+	switch {
+	case errors.Is(err, confedit.ErrChanged):
+		writeErr(w, http.StatusConflict, redactSecrets(err.Error())+": open it again to see what changed")
+		return res, false
+	case errors.Is(err, confedit.ErrOddFile):
+		writeErr(w, http.StatusConflict, redactSecrets(err.Error()))
+		return res, false
+	case errors.Is(err, confedit.ErrNotWritable):
+		writeErr(w, http.StatusServiceUnavailable, redactSecrets(err.Error()))
+		return res, false
+	case err != nil:
+		writeErr(w, http.StatusBadRequest, redactSecrets(err.Error()))
+		return res, false
 	}
 	if a.ShareConfig != nil {
 		// Even when this file had it already: another may not.
 		a.ShareConfig(ops)
 	}
 	if !res.Changed {
-		return true
+		return res, true
 	}
-	note(r, "config_file", a.ConfigFile.Path, "config_diff", res.Diff)
+	note(r, "config_file", a.ConfigFile.Path, "config_diff", redactSecrets(res.Diff))
 	if res.Backup != "" {
 		note(r, "config_before", filepath.Base(res.Backup))
 	}
 	if _, err := a.Reload(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "written to tempeh.yaml, but the reload failed: "+err.Error())
-		return false
+		writeErr(w, http.StatusInternalServerError, "written to tempeh.yaml, but the reload failed: "+redactSecrets(err.Error()))
+		return res, false
 	}
-	return true
+	return res, true
 }
 
 // ApplyShared makes in this worker's tempeh.yaml the changes another
@@ -167,20 +198,50 @@ func (a *API) ApplyShared(from string, ops []ConfigOp) error {
 		log.Warn("config change from another worker not written", "outcome", "failure", "err", err)
 		return err
 	}
-	res, err := a.ConfigFile.Apply(a.changes(copyOps(ops))...)
+	var res confedit.Result
+	changes, err := a.changes(copyOps(ops))
+	if err == nil {
+		res, err = a.ConfigFile.Apply(changes...)
+	}
 	if err != nil {
-		log.Warn("config change from another worker not written", "outcome", "failure", "err", err)
+		log.Warn("config change from another worker not written", "outcome", "failure", "err", redactSecrets(err.Error()))
 		return err
 	}
 	if !res.Changed {
 		return nil
 	}
+	diff := redactSecrets(res.Diff)
 	if _, err := a.Reload(); err != nil {
-		log.Warn("config change from another worker written, not reloaded", "outcome", "failure", "config_diff", res.Diff, "err", err)
+		log.Warn("config change from another worker written, not reloaded", "outcome", "failure", "config_diff", diff, "err", redactSecrets(err.Error()))
 		return err
 	}
-	log.Info("config change from another worker written", "config_file", a.ConfigFile.Path, "config_diff", res.Diff)
+	log.Info("config change from another worker written", "config_file", a.ConfigFile.Path, "config_diff", diff)
 	return nil
+}
+
+// secretInURL finds what a URL in a config diff may carry that is nobody
+// else's: a user and password before the host, a query after the path.
+var (
+	anyURL   = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*)://[^\s"']+`)
+	urlUser  = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/]*@`) // up to the last @ before the path
+	urlQuery = regexp.MustCompile(`[?#].*$`)
+)
+
+// redactSecrets takes what URLs carry that is nobody else's out of a
+// config diff or an error, which the audit log keeps and ships: an http
+// URL keeps its host and path, without a user, password, query or
+// fragment; any other (an Apprise URL keeps its tokens in its path, such
+// as discord://id/token) keeps its scheme only.
+func redactSecrets(s string) string {
+	return anyURL.ReplaceAllStringFunc(s, func(u string) string {
+		scheme, _, _ := strings.Cut(u, "://")
+		switch strings.ToLower(scheme) {
+		case "http", "https":
+			u = urlUser.ReplaceAllString(u, "${1}…@")
+			return urlQuery.ReplaceAllString(u, "?…")
+		}
+		return scheme + "://…"
+	})
 }
 
 // keyIn is the key under path in tempeh.yaml that stands for name (as

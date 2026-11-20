@@ -1,0 +1,94 @@
+package api
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// A host's routes read from tempeh.yaml are written back as people write
+// them: one route as a mapping, one plain address as that address, the
+// fields in reading order, nothing that is not set; the JSON the other
+// workers get comes back to the same YAML.
+func TestRouteDocForms(t *testing.T) {
+	src := `- name: api
+  path: /api
+  methods: [GET, POST]
+  backend: api
+  timeout: {response: 10m}
+- when: |-
+    "x-beta" in req.headers
+    && cidr("10.0.0.0/8").containsIP(req.ip)
+  upstream:
+    - http://beta-a:3000
+    - {url: "http://beta-b:3000", weight: 3}
+    - {url: "http://beta-c:3000", backup: true}
+  health: {path: /healthz, interval: 5s}
+  guarded: true
+- upstream: http://web:3000
+`
+	var l RouteListDoc
+	if err := yaml.Unmarshal([]byte(src), &l); err != nil {
+		t.Fatal(err)
+	}
+	if len(l) != 3 || l[1].Upstream[1].Weight != 3 || !l[1].Upstream[2].Backup || l[0].Timeout.Response != "10m" || !l[1].Guarded {
+		t.Fatalf("read: %+v", l)
+	}
+	out, err := yaml.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"- name: api\n  path: /api\n  methods:\n", "  backend: api\n  timeout:\n    response: 10m\n",
+		"  upstream:\n    - http://beta-a:3000\n    - url: http://beta-b:3000\n      weight: 3\n", "- upstream: http://web:3000\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(string(out), "strip_prefix") || strings.Contains(string(out), "guarded: false") {
+		t.Errorf("unset fields written:\n%s", out)
+	}
+
+	// Through JSON, as another worker gets it: the same YAML.
+	b, _ := json.Marshal(l)
+	var v any
+	_ = json.Unmarshal(b, &v)
+	back, err := reshape(ShapeRoutes, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out2, _ := yaml.Marshal(back)
+	if string(out2) != string(out) {
+		t.Errorf("after JSON:\n%s\nbefore:\n%s", out2, out)
+	}
+
+	// One route is a mapping.
+	one, _ := yaml.Marshal(RouteListDoc{{Upstream: UpstreamDoc{{URL: "http://a:1"}}, Guarded: true}})
+	if string(one) != "upstream: http://a:1\nguarded: true\n" {
+		t.Errorf("one route:\n%s", one)
+	}
+	var single RouteListDoc
+	if err := yaml.Unmarshal([]byte("upstream: http://a:1\nhost: upstream\n"), &single); err != nil || len(single) != 1 || single[0].Host != "upstream" {
+		t.Errorf("one route read: %+v %v", single, err)
+	}
+	if _, err := reshape("nope", 1); err == nil {
+		t.Error("an unknown shape")
+	}
+}
+
+// What a URL in a config diff carries that is nobody else's comes out.
+func TestRedactSecrets(t *testing.T) {
+	in := "+    upstream: https://user:pw@origin.example.net:8443/app?token=abc\n-  - apprise://x?key=1 # note\n+ url: http://plain.example/\n"
+	out := redactSecrets(in)
+	for _, gone := range []string{"user:pw", "token=abc", "key=1"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("%q left in:\n%s", gone, out)
+		}
+	}
+	for _, kept := range []string{"https://…@origin.example.net:8443/app?…", "http://plain.example/", "# note"} {
+		if !strings.Contains(out, kept) {
+			t.Errorf("%q lost:\n%s", kept, out)
+		}
+	}
+}

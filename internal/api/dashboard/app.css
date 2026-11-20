@@ -968,3 +968,18 @@ a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color
   box-shadow: 0 0 0 1000px var(--color-paper) inset; transition: background-color 600000s 0s; /* Chrome's own fill never shows */
 }
 .btn--primary:focus-visible { outline-color: var(--color-ink); } /* the ring stands off the tan fill */
+/* the editor of a site's routes or a backend: a card per route */
+.route-edit-start { margin-top: var(--space-md); align-items: end; }
+.route-editor { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); max-width: 52rem; }
+.route-editor .head h3 { margin: 0; }
+.route-card { display: grid; gap: var(--space-sm); margin: 0 0 var(--space-md); padding: var(--space-md); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); min-width: 0; }
+.route-card legend { padding: 0 var(--space-2xs); font-size: var(--text-sm); }
+.route-card .field-row { align-items: end; }
+.route-card .field { min-width: 0; }
+.route-card .input--area, .route-editor .input--area { width: 100%; min-height: 3.5rem; resize: vertical; font-family: var(--font-body); }
+.route-more summary { cursor: pointer; font-size: var(--text-sm); }
+.route-more[open] { display: grid; gap: var(--space-sm); }
+.route-card__acts { gap: var(--space-md); }
+.route-plan { display: grid; gap: var(--space-sm); margin-top: var(--space-md); }
+.route-warnings { margin: 0; padding-left: 1.2em; display: grid; gap: var(--space-2xs); }
+.route-yaml { margin: var(--space-xs) 0; padding: var(--space-sm); overflow-x: auto; max-height: 24rem; background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); white-space: pre; }

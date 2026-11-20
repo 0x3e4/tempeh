@@ -142,7 +142,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 
 | | |
 | --- | --- |
-| **Next: content switching from the dashboard** | Routes with conditions and backends added and changed on the dashboard, not only in tempeh.yaml. |
+| **Next: routes, checked before they go live** | A route tester that says which route a pasted request takes, a preview of which recorded requests would move, versions of a host's routes to restore, and which workers have a change in force. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -190,7 +190,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 
 | | |
 | --- | --- |
-| **Routes** | A host's requests go to named backends by path, method, header or country, with health checks and failover, least-connections, slow start and sticky visitors, prefixes taken off, timeouts per route, and addresses drained from the dashboard. [More](#routes-and-backends) |
+| **Routes** | A host's requests go to named backends by path, method, header or country, with health checks and failover, least-connections, slow start and sticky visitors, prefixes taken off, timeouts per route, and addresses drained from the dashboard. Edited on the dashboard too, checked before they are saved. [More](#routes-and-backends) |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` ask tempeh about each request and keep forwarding it themselves. [More](#auth-requests-nginx-traefik-caddy) |
 | **Updates without downtime** | Several workers share bans, rules, decisions, counters and reputation, through the data volume or Redis, and `scripts/rollout.sh` updates them one at a time. [More](#several-workers-updates-without-downtime) |
 | **Dashboard** | Built in and read-only unless you turn on changes, which go into tempeh.yaml itself. OpenID Connect or your login proxy, viewer, operator and admin roles, a Lucene search, live updates and an audit log. [More](#built-in-dashboard) |
@@ -595,9 +595,9 @@ Where they are kept:
 
 - **Where tempeh may write its config file,** they are
   [written into tempeh.yaml](#written-into-tempehyaml) as `routes.<host>`
-  and take effect at once. A route there that the dashboard made can be
-  replaced and removed there too. One with conditions, a backend, a health
-  check, timeouts or balancing stays the file's to change.
+  and take effect at once. The form there replaces a host's single route;
+  a host's routes by path, method or condition, and backends, are edited
+  in the [editor](#editing-routes-and-backends-on-the-dashboard).
 - **Otherwise** they are kept in `routes.json` next to `state.bans_file`,
   shared by all workers. A route in tempeh.yaml for the same host wins and
   stays fixed.
@@ -644,6 +644,42 @@ A reload takes it up, and guarded upstreams then connect afresh.
 ```yaml
 upstream_allow: ["127.0.0.1:3000", "[::1]:3000"]
 ```
+
+#### Editing routes and backends on the dashboard
+
+Admins edit a host's routes, by path, method or a condition, and the
+backends, on *configure* → *upstreams*: *edit* beside a site, *edit its
+routes* for a new one, and *Backends* below. The editor shows the routes
+as tempeh.yaml has them, one card each, in the order they are tried.
+
+- **Check** says what a save would do, changing nothing: the lines of
+  tempeh.yaml that change, the YAML, and warnings about a route that is
+  never reached, requests no route takes (404), a backend no route names.
+  What tempeh would not load is refused with why, as at a reload.
+- **Save** writes the host's routes, or the backend, as a whole, on what the
+  editor read: one someone changed meanwhile, by hand or on another page,
+  is refused, and opening it again shows it as it is now. Comments inside
+  that entry of tempeh.yaml do not survive the save; the rest of the file
+  stays as it was.
+- **Addresses the dashboard gives** carry `guarded: true`, so every
+  connection to them is checked (see above). A route keeps the file's flag
+  while its addresses stay exactly as they were.
+- **A URL with a password or a query** is shown without them, and keeps
+  them while its line is left as it is.
+- **The site the dashboard is opened under** asks for its name typed
+  before a save, and a backend its routes name for the backend's. The page
+  then confirms the change through the new route; if that does not come
+  back to tempeh within a minute (the dashboard is no longer reachable
+  through it), the change is undone. The confirmation may reach any
+  worker: with `cluster.redis`, or a data volume they share, the one that
+  saved finds it. `tempeh ctl` over the admin port stays the way back in.
+
+Where tempeh does not write tempeh.yaml, the editor still checks, and
+gives the YAML to paste into the file. A `…` in it stands for a password, token or
+query a URL has in the file: keep those lines from the file. The API is
+`GET /api/routes/{host}/source`, `POST /api/routes/{host}/plan`,
+`PUT /api/routes/{host}`, and the same under `/api/backends/{name}`, with
+`DELETE` for a backend no route names.
 
 ### When an upstream's certificate is expired
 
@@ -6807,14 +6843,19 @@ The dashboard tells admins where their changes go once, at the foot of
   made in the file by hand.
 - **The version before** is kept in `config-history/` next to
   `state.bans_file`, the newest 20. The [audit log](#audit-log) has what
-  changed, line by line (`config_diff`).
+  changed, line by line (`config_diff`), without the user, password, query
+  or fragment of an http URL in it, and of any other URL (an Apprise one)
+  without what follows its scheme.
 - **Upstreams with a user and password** in their URL are written as given,
   as they would be by hand: the file keeps its mode (0640 in the image).
+- **A change made on what the dashboard showed** goes in only while the
+  file still holds that: one someone changed meanwhile (by hand, another
+  admin) is refused, and the page shows it as it is now.
 
-A route the dashboard replaces or removes in the file is one route to one
-address. Routes with conditions, a backend, a health check, timeouts or
-balancing are changed in the file. Taking out a host on *Upstreams* takes
-all of its routes out.
+The quick route form replaces or removes a host's single route to one
+address; the [route editor](#editing-routes-and-backends-on-the-dashboard)
+changes any host's routes and the backends. Taking out a host on
+*Upstreams* takes all of its routes out.
 
 #### Other workers and hosts
 
