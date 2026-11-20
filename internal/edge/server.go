@@ -2,6 +2,7 @@ package edge
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -422,11 +423,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !auth { // a proxy's question is never forwarded: it has no route
 		rc.route = s.chooseRoute(req, false)
 		req.Backend = rc.route.backendName()
-		if d := rc.route.readTimeout(); d > 0 {
-			// The route's own time for the request to arrive, an upload,
-			// in place of limits.read_timeout. Not on HTTP/3, which has no
-			// such deadline: there limits.read_timeout holds.
-			_ = http.NewResponseController(w).SetReadDeadline(start.Add(d))
+		// The time for the request to arrive, body included: the route's
+		// own (an upload) in place of limits.read_timeout. HTTP/1.1 and
+		// HTTP/2 hold limits.read_timeout themselves (http.Server); an
+		// HTTP/3 stream has no deadline unless it is set here.
+		d := rc.route.readTimeout()
+		if d > 0 || r.ProtoMajor == 3 && s.cfg.Limits.ReadTimeout > 0 {
+			_ = http.NewResponseController(w).SetReadDeadline(start.Add(cmp.Or(d, s.cfg.Limits.ReadTimeout)))
 		}
 	}
 	client, _ := netip.ParseAddr(req.ClientIP)

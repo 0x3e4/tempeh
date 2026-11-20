@@ -1333,7 +1333,7 @@ routes:
 | Timeout | What it bounds | Default | Range |
 |---|---|---|---|
 | `connect` | connecting to an address, and the TLS handshake | 30 s | 100ms to 5m |
-| `response` | the wait for the upstream's response headers; a download or a stream after them takes as long as it takes | 60 s | 1s to 24h |
+| `response` | waiting on the upstream: its headers, or taking the body (paused while the visitor sends); not what follows the headers | 60 s | 1s to 24h |
 | `read` | the visitor's request, from its first byte to the last of its body | `limits.read_timeout` (60 s) | 1s to 24h |
 | `idle` | an upgraded connection (a WebSocket) carrying nothing either way | none | 1s to 24h |
 
@@ -1358,8 +1358,14 @@ request goes to no second address, which would wait as long. Set it for the
 slowest request that is still right, not lower.
 
 **Past `read`** the request is not taken: a body that stalls is cut off, and
-the upstream never sees half of it. On HTTP/3 a route's `read` does not
-apply; `limits.read_timeout` holds there.
+the upstream never sees half of it. HTTP/3 holds `read` and
+`limits.read_timeout` like HTTP/1.1 and HTTP/2.
+
+**An upload slower than `response`** is the visitor's time: the wait on the
+upstream pauses while tempeh waits for the next part of the body, so a
+slow upload within `read` gets its answer and counts against no address.
+An upstream that stops taking the body, or does not answer once it has
+it, is given `response`.
 
 **`idle`** closes a WebSocket on which neither side sent anything for that
 long; a byte either way starts it over. Without it, as before, a silent

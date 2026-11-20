@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -22,18 +23,29 @@ func (errResponseTimeout) Temporary() bool { return true }
 
 var _ net.Error = errResponseTimeout{}
 
-// roundTripWithin sends r with rt, and gives up when the response headers
-// do not come within d. What follows them (a long download, a stream)
+// roundTripWithin sends r with rt, and gives up when the upstream keeps
+// it waiting for d: for its response headers, or to take the next part of
+// the request body. What follows the headers (a long download, a stream)
 // takes as long as it takes: the wait is per request, so a route may wait
 // longer than its backend, where the transport's would hold for all.
+//
+// The wait does not run while tempeh waits for the visitor to send the
+// next part of the body: an upload as slow as its read timeout allows is
+// the visitor's time, not the upstream's, and must neither end in a 504
+// nor count against the address.
 func roundTripWithin(rt http.RoundTripper, r *http.Request, d time.Duration) (*http.Response, error) {
 	if d <= 0 {
 		return rt.RoundTrip(r)
 	}
 	ctx, cancel := context.WithCancel(r.Context())
-	timer := time.AfterFunc(d, cancel)
-	resp, err := rt.RoundTrip(r.WithContext(ctx))
-	if !timer.Stop() { // it fired: whatever came, it came too late
+	w := &headerWait{cancel: cancel, d: d}
+	w.timer = time.AfterFunc(d, w.fire)
+	out := r.WithContext(ctx)
+	if r.Body != nil && r.Body != http.NoBody {
+		out.Body = &waitedBody{ReadCloser: r.Body, w: w}
+	}
+	resp, err := rt.RoundTrip(out)
+	if w.finish() { // it fired: whatever came, it came too late
 		if err == nil {
 			resp.Body.Close()
 		}
@@ -49,6 +61,69 @@ func roundTripWithin(rt http.RoundTripper, r *http.Request, d time.Duration) (*h
 	}
 	resp.Body = &cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
+}
+
+// headerWait is roundTripWithin's wait on the upstream: d at a time,
+// paused while the visitor's body is awaited, over once the headers came.
+type headerWait struct {
+	mu          sync.Mutex
+	timer       *time.Timer
+	cancel      context.CancelFunc
+	d           time.Duration
+	done, fired bool
+}
+
+// pause stops the wait while the visitor is to send.
+func (w *headerWait) pause() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.done && !w.fired {
+		w.timer.Stop()
+	}
+}
+
+// resume starts the wait over: the upstream is to take what came, or, at
+// the body's end, to answer.
+func (w *headerWait) resume() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.done && !w.fired {
+		w.timer.Reset(w.d)
+	}
+}
+
+func (w *headerWait) fire() {
+	w.mu.Lock()
+	if w.done {
+		w.mu.Unlock()
+		return
+	}
+	w.fired = true
+	w.mu.Unlock()
+	w.cancel()
+}
+
+// finish ends the wait and reports whether it ran out first.
+func (w *headerWait) finish() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.done = true
+	w.timer.Stop()
+	return w.fired
+}
+
+// waitedBody pauses the wait on the upstream while a read of the
+// visitor's body is pending.
+type waitedBody struct {
+	io.ReadCloser
+	w *headerWait
+}
+
+func (b *waitedBody) Read(p []byte) (int, error) {
+	b.w.pause()
+	n, err := b.ReadCloser.Read(p)
+	b.w.resume()
+	return n, err
 }
 
 // cancelOnClose ends a response's context once its body is closed.

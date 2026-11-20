@@ -1146,6 +1146,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escalated, or banned as a repeat offender, with its whole /64 when that
   /64 holds the range, taking the protected hosts along. Neither happens
   now.
+- A client could mark healthy upstream addresses down by sending a body
+  slowly: the wait for the response headers (`timeout.response`) ran
+  while the body was still arriving, and its end counted against the
+  address. It now pauses while tempeh waits for the visitor's next bytes,
+  so a slow upload within `read` also gets its answer instead of a 504; an
+  upstream that stops taking the body, or does not answer once it has it,
+  is still given `response`. HTTP/3 had no read deadline at all:
+  `limits.read_timeout` and a route's `read` now hold there too.
 - Dependencies brought up to date, each released at least a week ago. Go
   1.27.4 (its net/http `MaxBytesReader` fix) builds the image, which now
   runs on distroless `static-debian13`: the debian12 images are frozen and

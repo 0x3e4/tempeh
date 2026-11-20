@@ -173,3 +173,58 @@ func TestConnectTimeout(t *testing.T) {
 		t.Errorf("default: %s", tr.TLSHandshakeTimeout)
 	}
 }
+
+// rtFunc is a RoundTripper from a function.
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The wait on the upstream does not run while the visitor's body is
+// awaited: an upload slower than timeout.response is the visitor's time.
+// An upstream that does not take the body, or does not answer once it
+// has it, is given d.
+func TestResponseWaitPausesForTheBody(t *testing.T) {
+	const d = 200 * time.Millisecond
+	reads := rtFunc(func(r *http.Request) (*http.Response, error) {
+		io.Copy(io.Discard, r.Body) // the upload takes 500ms
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	slow := io.MultiReader(strings.NewReader("a"), readerFunc(func([]byte) (int, error) {
+		time.Sleep(500 * time.Millisecond)
+		return 0, io.EOF
+	}))
+	r := httptest.NewRequest("POST", "http://shop.example.com/upload", slow)
+	if resp, err := roundTripWithin(reads, r, d); err != nil {
+		t.Fatalf("a slow upload: %v", err)
+	} else {
+		resp.Body.Close()
+	}
+
+	for name, rt := range map[string]rtFunc{
+		"takes no body": func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		},
+		"stops taking it": func(r *http.Request) (*http.Response, error) {
+			r.Body.Read(make([]byte, 1))
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		},
+		"does not answer": func(r *http.Request) (*http.Response, error) {
+			io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		},
+	} {
+		r := httptest.NewRequest("POST", "http://shop.example.com/upload", strings.NewReader("body"))
+		start := time.Now()
+		_, err := roundTripWithin(rt, r, d)
+		if _, ok := err.(errResponseTimeout); !ok || time.Since(start) > 2*time.Second {
+			t.Errorf("an upstream that %s: %v after %v", name, err, time.Since(start))
+		}
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
