@@ -142,7 +142,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 
 | | |
 | --- | --- |
-| **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
+| **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
 
@@ -156,7 +156,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | --- | --- |
 | **Client identity** | JA4 from the raw ClientHello (verified against Wireshark, also over QUIC), the HTTP/2 fingerprint, HTTP/1.1 header order and case, the header set, the TCP SYN, and the User-Agent in 9 categories. A User-Agent its stacks contradict is caught, and the TCP and TLS round trips give away proxies that relay TCP. [More](#client-signals) |
 | **Verified bots and AI agents** | Claims checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, reverse DNS and Web Bot Auth signatures. Training, search, user fetches and agents are told apart, borrowed names challenged, robots.txt enforced. [More](#ai-bots-and-agents) |
-| **Behaviour & reputation** | Counters for the last minute and a decaying reputation per IPv4 address or IPv6 /64, per swarm and per IPv6 /48, in bounded memory, so rotating addresses doesn't start clean. A visitor cookie without an id tells people who come back from scrapers. [More](#swarms) |
+| **Behaviour & reputation** | Counters for the last minute and a decaying reputation per IPv4 address or IPv6 /64, per swarm, per IPv6 /48 and per /24 of a cloud, in bounded memory, so rotating addresses doesn't start clean. A visitor cookie without an id tells people who come back from scrapers. [More](#swarms) |
 | **Networks and lists** | `client.asn`, `client.hosting`, address lists from Spamhaus, abuse.ch, FireHOL and others by preset, and what GreyNoise, AbuseIPDB, ipapi.is or Shodan say of suspicious addresses, looked up in the background. For those who want it, attacks it blocked go to AbuseIPDB. [More](#address-lists) |
 | **Onion services** | Every tor circuit is a client of its own: one visitor's ban, reputation or solved challenge takes nobody else along. [More](#onion-services-tor) |
 
@@ -2021,7 +2021,7 @@ ACL SETUSER tempeh on >secret ~tempeh:* resetchannels +@all -@admin -@dangerous
 | | Shared through Redis |
 | --- | --- |
 | **Per client** | requests, errors, 404s, distinct paths and cost per minute, early retries after a `Retry-After`, and reputation |
-| **Per swarm** | every count and share, the distinct clients and URIs, and the swarm's reputation. The same for each IPv6 network (`client.net_*`). |
+| **Per swarm** | every count and share, the distinct clients and URIs, and the swarm's reputation. The same for each network (`client.net_*`). |
 | **Verified operators and MCP sessions** | the per-minute rates in `client.operator_rate_1m` and `mcp.rate_1m` |
 | **Correlation counts** | what each worker counted for the [correlation rules](#correlation-rules), per group: every worker adds the others' counts to its own |
 | **GreyNoise** | its answers (`greynoise:<address>`, for `greynoise.cache`), the day's count of lookups (`greynoise:day:<date>`), and per key what GreyNoise said it has left, a pause till it renews and the pace's next turn (`greynoise:allowance:…`, `greynoise:paused:…`, `greynoise:next:…`) |
@@ -2430,7 +2430,7 @@ load. A rule whose `id` is used by another is refused.
 | `client`: signals | `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash` |
 | `client`: where from | `country` (see [Countries](#countries-geoip); `""` without), `asn`, `as_org`, `hosting`, `feeds` (list; see [Address lists](#address-lists)), `greynoise` and `lookups` (maps, see below), `onion` (a visitor of the [onion service](#onion-services-tor)) |
 | `client`: last minute | `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty` |
-| `client`: IPv6 network | `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (see [Swarms](#swarms)) |
+| `client`: network | `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (see [Swarms](#swarms)) |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
 | `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](#client-signals)) |
 | `h2` | `present`, `fingerprint`, `settings`, `window_update`, `priorities`, `pseudo_order` (`m,a,s,p`), `header_order` (list) (HTTP/2 with TLS terminated by tempeh; see [Client signals](#client-signals)) |
@@ -2661,7 +2661,7 @@ A temporal rule needs no condition: all of them.
 **Groups.** `group-by` takes any field Sigma rules can use; none means one
 count for everything. `c-ip` counts an IPv6 client per /64, so a client
 rotating its address within it stays one group (and see
-[IPv6 networks](#swarms) for wider rotation).
+[networks](#swarms) for wider rotation).
 
 **The rules counted** stay quiet unless the correlation says
 `generate: true`. Sigma's default is `false`, and then they score nothing
@@ -5065,37 +5065,66 @@ while it is idle, so a scraper that pauses doesn't come back clean either.
     mode: shadow
 ```
 
-### IPv6 networks
+### Networks
 
 tempeh tracks an IPv6 client per /64, the unit a customer gets. But a
 hosted server or a tunnel broker's customer often has a /48, which is
-65 536 /64s, and each of them starts clean. A scraper that looks like an
-ordinary Chrome hides in that browser's big swarm. So tempeh also counts
-each client's network (`swarms.network_prefix`, the /48), on every host:
+65 536 /64s, and each of them starts clean. A cloud does the same with
+IPv4: it rents out addresses side by side, and a scraper that is refused
+takes the next one. A scraper that looks like an ordinary Chrome hides in
+that browser's big swarm. So tempeh also counts each client's network, on
+every host:
+
+| Client | Network |
+|---|---|
+| IPv6 | its /48 (`swarms.network_prefix`) |
+| IPv4, in a hosting network | its /24 (`swarms.network_prefix_v4`) |
+| IPv4, anywhere else | none: the address is the unit |
 
 | Field | What |
 |---|---|
-| `client.net` | the network (`2001:db8:7::/48`; `""` for IPv4, where an address is already the unit) |
-| `client.net_rate_1m`, `client.net_clients_1m` | its requests and its /64s in the last minute |
-| `client.net_alike_rate_1m`, `client.net_alike_clients_1m` | the same for the /64s that look like this client (the same swarm id) |
-| `client.net_penalty` | what the network's /64s earned, decaying like a client's own penalty. The next /64 a scraper takes meets it |
+| `client.net` | the network (`2001:db8:7::/48`, `192.0.2.0/24`), `""` for none |
+| `client.net_rate_1m`, `client.net_clients_1m` | its requests and its clients (/64s, or addresses) in the last minute |
+| `client.net_alike_rate_1m`, `client.net_alike_clients_1m` | the same for the clients that look like this one (the same swarm id) |
+| `client.net_penalty` | what the network's clients earned, decaying like a client's own penalty. The next address a scraper takes meets it |
 
 Two default rules, in shadow mode:
 
 | Rule | When | Does |
 |---|---|---|
-| `network-rotation` | 8 or more /64s of the network that look alike in a minute, in a hosting network or from a client that never came back | scores 30 |
-| `network-reputation` | the network earned a penalty of 250 or more (ten blocked requests) across 3 or more /64s, and the client is new | challenge |
+| `network-rotation` | 8 or more clients of the network that look alike in a minute, in a hosting network or from a client that never came back | scores 30 |
+| `network-reputation` | the network earned a penalty of 250 or more (ten blocked requests), 3 or more of its clients came in the last minute, and the client is new | challenge |
 
-A /48 is a tier for abuse, not one customer: a company's network can have
-many /64s with the same browser on every desk, and some providers give
-each customer only a /64 out of a shared /48. That is why
+A network is a tier for abuse, not one customer. A company's network can
+have many /64s with the same browser on every desk, and some providers
+give each customer only a /64 out of a shared /48. That is why
 `network-rotation` asks for a hosting network or a client without the
 visitor cookie, and why both watch first.
 
+**Why IPv4 only in hosting networks.** An internet provider's /24 is
+hundreds of households, and behind carrier-grade NAT one address is many
+of them already: counting them together would hold a neighbour's malware
+against everyone. A cloud's /24 is servers. Which networks rent out
+servers is `client.hosting`, from the ASN database (`geoip.asn_database`):
+without it, no IPv4 client is counted in a network.
+
+A cloud's /24 is still many customers, and VPN providers and cloud
+desktops rent there too. Both rules can reach people:
+
+| Rule | Who it can reach in a cloud's /24 |
+|---|---|
+| `network-reputation` | a new client in a range where one rented server probed for `.env` ten times: the 250 can come from one address, the 3 clients are any that came in the last minute |
+| `network-rotation` | people who come back too, since every IPv4 network counted is a hosting one: eight users of one VPN exit or one company's cloud desktops with the same browser. It scores 30, below the tarpit's 50 on its own |
+
+Verified bots are counted in no network: Googlebot neither lends Google's
+ranges clients nor passes them a penalty. Watch both rules' hits in shadow
+mode before you enforce them, and set `network_prefix_v4: 0` to count no
+IPv4 network.
+
 `swarms.network_prefix` takes 32 to 64 (`56` is closer to one home
-customer). Each network takes about 2 KB, up to `swarms.max_networks`
-(10 000). With `cluster.redis` the workers count together.
+customer), `network_prefix_v4` 16 to 31, or 0. Each network takes about
+2 KB, up to `swarms.max_networks` (10 000, IPv6 and IPv4 together). With
+`cluster.redis` the workers count together.
 
 ### Watching and banning swarms
 
@@ -5147,8 +5176,8 @@ visitor_cookie:
   name: tempeh_visit        # its name; not the clearance's (challenge.cookie)
 ```
 
-`swarms` is read at startup, with `network_prefix` (48) and `max_networks`
-(10000) beside the keys above; `visitor_cookie` applies on reload.
+`swarms` is read at startup, with `network_prefix` (48), `network_prefix_v4`
+(24) and `max_networks` (10000) beside the keys above; `visitor_cookie` applies on reload.
 
 ---
 
@@ -6257,7 +6286,7 @@ privacy:
 
 | Where | With `pseudonymize` |
 |---|---|
-| The decisions: `events.jsonl`, the dashboard, `ctl events` and `ctl why`, the Redis stream, log shipping, shared links | the pseudonym, in the client and in `X-Forwarded-For`, `Forwarded`, `X-Real-IP` and the CDN headers; an IPv6 network as `net-…` |
+| The decisions: `events.jsonl`, the dashboard, `ctl events` and `ctl why`, the Redis stream, log shipping, shared links | the pseudonym, in the client and in `X-Forwarded-For`, `Forwarded`, `X-Real-IP` and the CDN headers; a network as `net-…` |
 | The stats and past days (top clients) | the pseudonym |
 | The audit log, tempeh's own log, Apprise alerts | the pseudonym |
 | The counts shared through Redis (clients, networks, correlation groups, logins) | the pseudonym |
@@ -7867,7 +7896,7 @@ the restart.
 | **`audit`** | the audit file for `tempeh ctl audit` and `/v1/audit`: path (next to `events.path` by default) and `max_size_mb` (see [Audit log](#audit-log)) |
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
 | **`labyrinth`** | the pages `action: labyrinth` answers with: how long each is held, links per page, a corpus of one's own (see [Labyrinth](#labyrinth)) |
-| **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, counting IPv6 clients per network (the /48), and the visitor cookie that shows who comes back |
+| **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, counting clients per network (the IPv6 /48, the /24 of a cloud), and the visitor cookie that shows who comes back |
 | **`mcp`** | MCP endpoints: auth, origins, clients, methods, tools, message size and rate |
 | **`openapi`** | the APIs checked against their OpenAPI documents (found on the upstream, a URL or a file) and whose endpoints are learned |
 | **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |
@@ -7945,11 +7974,13 @@ behind one NAT share a reputation, so keep `block_penalty` moderate if that
 applies to you.
 
 Someone holding a large IPv6 allocation (a /48) can rotate through many
-/64s. tempeh also counts each client's network (`swarms.network_prefix`)
-and the [swarms](#swarms) of clients that look alike, so the next /64 meets
-what the others earned; the default rules that act on it
-(`network-rotation`, `network-reputation`) start in shadow mode. The same
-for IPv4 ranges is on the [roadmap](#where-its-going).
+/64s, and a scraper in a cloud through its IPv4 addresses. tempeh also
+counts each client's network (the /48, and the /24 of a hosting network,
+see [Networks](#networks)) and the [swarms](#swarms) of clients that look
+alike, so the next address meets what the others earned; the default rules
+that act on it (`network-rotation`, `network-reputation`) start in shadow
+mode. An internet provider's IPv4 range is not counted: it is many
+households.
 
 ### Fail-open
 
@@ -8076,7 +8107,7 @@ Secrets inside the path itself (`/reset/<token>`) are stored as they are.
 | `internal/privacypass` | Privacy Pass tokens (RFC 9576 to 9578): challenges, verification, issuer keys |
 | `internal/robots` | each host's robots.txt, for the crawlers that claim to honour it |
 | `internal/share` | shared links to decisions |
-| `internal/swarm` | swarms of clients that look alike, and IPv6 networks |
+| `internal/swarm` | swarms of clients that look alike, and the networks clients rotate through |
 | `internal/bench` | the evaluation benchmark (`make bench`) |
 
 </details>

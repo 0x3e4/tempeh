@@ -1689,7 +1689,7 @@
         (s.cost_1m ? ", cost " + fmt(s.cost_1m) : ""))]);
     }
     if (c.net) {
-      facts.push(["network", clean(c.net) + ", " + fmt(c.net_rate_1m) + " requests from " + fmt(c.net_clients_1m) + " /64s in the last minute; " +
+      facts.push(["network", clean(c.net) + ", " + fmt(c.net_rate_1m) + " requests from " + fmt(c.net_clients_1m) + " clients in the last minute; " +
         fmt(c.net_alike_rate_1m) + " from " + fmt(c.net_alike_clients_1m) + " that look alike" + (c.net_penalty ? ", penalty " + fmt(c.net_penalty) : "")]);
     }
     if (r.cost) {

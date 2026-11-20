@@ -63,6 +63,31 @@ func TestChallengeConfig(t *testing.T) {
 	}
 }
 
+func TestNetworkPrefixConfig(t *testing.T) {
+	cases := map[string]int{ // what network_prefix_v4 becomes; -1: refused
+		"":                                 24,
+		"swarms: {network_prefix_v4: 0}":   0,
+		"swarms: {network_prefix_v4: 16}":  16,
+		"swarms: {network_prefix_v4: 31}":  31,
+		"swarms: {network_prefix_v4: 15}":  -1,
+		"swarms: {network_prefix_v4: 32}":  -1,
+		"swarms: {network_prefix_v4: -24}": -1,
+	}
+	for yaml, want := range cases {
+		f := filepath.Join(t.TempDir(), "c.yaml")
+		os.WriteFile(f, []byte(yaml+"\n"), 0o644)
+		c, err := Load(f)
+		switch {
+		case want < 0 && err == nil:
+			t.Errorf("%q accepted", yaml)
+		case want >= 0 && err != nil:
+			t.Errorf("%q: %v", yaml, err)
+		case want >= 0 && c.Swarms.NetworkPrefixV4 != want:
+			t.Errorf("%q: %d", yaml, c.Swarms.NetworkPrefixV4)
+		}
+	}
+}
+
 func TestMayEscalate(t *testing.T) {
 	c, err := Load("")
 	if err != nil {

@@ -118,7 +118,8 @@ type Server struct {
 	// Swarms counts requests by fingerprint and host (nil: swarms.enabled
 	// is off).
 	Swarms *swarm.Tracker
-	// Nets counts the IPv6 networks clients are in (swarms.network_prefix):
+	// Nets counts the networks clients are in (swarms.network_prefix, and
+	// network_prefix_v4 for IPv4 clients in hosting networks):
 	// each network, and each look-alike group in it, as a swarm of its own
 	// across all hosts (nil: swarms.enabled is off).
 	Nets *swarm.Tracker

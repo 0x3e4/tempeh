@@ -35,13 +35,26 @@ func (s *Server) observeSwarm(req *engine.Request, client netip.Addr, cleared bo
 	}
 }
 
-// netOf is the IPv6 network a client is in (swarms.network_prefix), or ""
-// for IPv4: an IPv4 address is already the unit a client is tracked by. A
-// Tor circuit is in none: its prefix holds every onion visitor, no network
-// anyone was given.
-func (s *Server) netOf(client netip.Addr) string {
+// netOf is the network a client is counted in, or "" for none: an IPv6
+// client's (swarms.network_prefix, the /48), and an IPv4 client's in a
+// hosting network (swarms.network_prefix_v4, the /24). Elsewhere an IPv4
+// range is no tier anyone rotates through: a provider's /24 is hundreds
+// of households, and behind carrier-grade NAT one address is many of them
+// already. A Tor circuit is in none: its prefix holds every onion visitor,
+// no network anyone was given.
+func (s *Server) netOf(client netip.Addr, hosting bool) string {
+	if s.Nets == nil || !client.IsValid() || onion.Circuit(client) {
+		return ""
+	}
+	client = client.Unmap()
 	bits := s.cfg.Swarms.NetworkPrefix
-	if s.Nets == nil || bits <= 0 || !client.Is6() || client.Is4In6() || onion.Circuit(client) {
+	if client.Is4() {
+		bits = s.cfg.Swarms.NetworkPrefixV4
+		if !hosting {
+			return ""
+		}
+	}
+	if bits <= 0 {
 		return ""
 	}
 	p, err := client.Prefix(bits)
@@ -51,11 +64,17 @@ func (s *Server) netOf(client netip.Addr) string {
 	return s.shown(p.String()) // its pseudonym with privacy.addresses: pseudonymize
 }
 
-// observeNet counts the request towards the client's IPv6 network, on all
+// observeNet counts the request towards the client's network, on all
 // hosts, and towards the clients in it that look like this one (the same
-// swarm id), and sets client.net_*. A client counts once per /64.
+// swarm id), and sets client.net_*. A client counts once per /64, or per
+// IPv4 address. A verified bot counts in none: Googlebot's addresses sit in
+// Google's ranges beside anyone's server, and must neither lend a network
+// clients nor pass it a penalty (judgeNet skips a request without Net).
 func (s *Server) observeNet(req *engine.Request, client netip.Addr, cleared bool) {
-	net := s.netOf(client)
+	if req.Client.BotVerified {
+		return
+	}
+	net := s.netOf(client, req.Client.Hosting)
 	if net == "" {
 		return
 	}

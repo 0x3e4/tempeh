@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- IPv4 clients in a hosting network are counted in their /24
+  (`swarms.network_prefix_v4`, 0 for none), as IPv6 clients are in their
+  /48: a scraper that takes the next address of a cloud meets what the
+  others earned (`client.net_*`, `network-rotation`,
+  `network-reputation`, both still in shadow mode). An internet provider's
+  ranges are not counted: they are households, often behind
+  carrier-grade NAT. Verified bots are counted in no network, IPv6 ones
+  included, so Googlebot lends Google's ranges neither clients nor a
+  penalty. The rules, the trace and the dashboard say "clients" of a
+  network now, not "/64s".
+
 - A host's routes, by path, method or a condition, and the backends, are
   edited on the dashboard (*configure* → *upstreams*): a card per route in
   the order they are tried, checked before a save (the lines of

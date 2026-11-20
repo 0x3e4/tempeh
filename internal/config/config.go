@@ -553,7 +553,11 @@ type Config struct {
 		// /48 by default), so one that rotates through its /64s shows up:
 		// client.net_*. MaxNetworks bounds the networks tracked, 2 KB each.
 		NetworkPrefix int `yaml:"network_prefix"`
-		MaxNetworks   int `yaml:"max_networks"`
+		// NetworkPrefixV4 does the same for IPv4 clients in a hosting
+		// network (client.hosting), the /24 by default; 0 turns it off.
+		// Elsewhere an IPv4 range is many unrelated customers.
+		NetworkPrefixV4 int `yaml:"network_prefix_v4"`
+		MaxNetworks     int `yaml:"max_networks"`
 	} `yaml:"swarms"`
 
 	// VisitorCookie is a cookie tempeh gives browsers that load a page, to
@@ -831,6 +835,7 @@ func Default() *Config {
 	c.Challenge.Cookie = "tempeh_clearance"
 	c.Swarms.MaxTracked = 10_000
 	c.Swarms.NetworkPrefix = 48
+	c.Swarms.NetworkPrefixV4 = 24
 	c.Swarms.MaxNetworks = 10_000
 	c.Costs.Default = 1
 	c.Costs.Learn = true
@@ -1388,6 +1393,9 @@ func Load(path string) (*Config, error) {
 	}
 	if p := c.Swarms.NetworkPrefix; p < 32 || p > 64 {
 		return nil, errors.New("swarms.network_prefix must be 32 to 64 (the IPv6 network a client's /64 is counted in)")
+	}
+	if p := c.Swarms.NetworkPrefixV4; p != 0 && (p < 16 || p > 31) {
+		return nil, errors.New("swarms.network_prefix_v4 must be 16 to 31 (the IPv4 range a client in a hosting network is counted in), or 0 for none")
 	}
 	if c.Swarms.MaxNetworks < 100 {
 		return nil, errors.New("swarms.max_networks must be at least 100")

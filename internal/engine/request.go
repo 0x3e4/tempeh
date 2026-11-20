@@ -357,12 +357,14 @@ type ClientInfo struct {
 	EarlyRetries1m int     `json:"early_retries_1m,omitempty"`
 	Penalty        float64 `json:"penalty"`
 
-	// Net is the IPv6 network the client is in (swarms.network_prefix,
-	// the /48 by default; "" for IPv4). In the last minute, on every
-	// worker: its requests and its /64s (NetClients1m), those of its
-	// clients that look like this one (the same swarm id), and the
+	// Net is the network the client is in: its IPv6 network
+	// (swarms.network_prefix, the /48 by default), or for an IPv4 client
+	// in a hosting network its range (swarms.network_prefix_v4, the /24);
+	// "" for other IPv4 clients. In the last minute, on every worker: its
+	// requests and its clients, /64s or addresses (NetClients1m), those of
+	// its clients that look like this one (the same swarm id), and the
 	// penalty its clients earned, decaying like theirs. A client that
-	// rotates through its network's /64s starts each one clean; its
+	// rotates through its network's addresses starts each one clean; its
 	// network does not.
 	Net               string  `json:"net,omitempty"`
 	NetRate1m         int     `json:"net_rate_1m,omitempty"`

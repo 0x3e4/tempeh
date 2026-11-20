@@ -92,7 +92,7 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 		}
 		out = append(out,
 			counters("Client counters and reputation", "clients", "this worker's own"),
-			counters("Swarms and IPv6 networks", "swarms, "+prefix+"networks", "this worker's own"),
+			counters("Swarms and networks", "swarms, "+prefix+"networks", "this worker's own"),
 			counters("Correlation counts", "correlations", "this worker's own"),
 		)
 		ev := api.Storage{What: "Decisions (event log)", Where: "memory", Detail: "the last events.ring", Note: "events.path is empty"}

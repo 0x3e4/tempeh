@@ -146,7 +146,7 @@ func Write(w io.Writer, e *events.Event) {
 			sw.ID, sw.Rate1m, sw.IPs1m, sw.Spread, sw.Cookieless*100, sw.Returning*100, sw.Refererless*100, sw.Blocked*100, sw.Penalty, sw.Cost1m)
 	}
 	if c := &r.Client; c.Net != "" {
-		fmt.Fprintf(w, "  network %s: %d requests from %d /64s in the last minute, %d requests from %d /64s that look alike, penalty %.0f\n",
+		fmt.Fprintf(w, "  network %s: %d requests from %d clients in the last minute, %d requests from %d clients that look alike, penalty %.0f\n",
 			c.Net, c.NetRate1m, c.NetClients1m, c.NetAlikeRate1m, c.NetAlikeClients1m, c.NetPenalty)
 	}
 	if r.Cost > 0 {
