@@ -184,6 +184,12 @@ func (a *API) removeFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.inFile(w, r, ConfigOp{Remove: []string{"feeds", "lists"}, Named: name}) {
+		// The reload the change brought says whether it went: a list the
+		// file names in a way the change did not find stays, and says so.
+		if slices.ContainsFunc(a.Edge.Feeds.Sources(), func(s feed.Source) bool { return s.Name == name }) {
+			writeErr(w, http.StatusConflict, "the list "+name+" is still in tempeh.yaml: take it out there")
+			return
+		}
 		if a.Secrets != nil {
 			_ = a.Secrets.Set(state.SecretFeedURL+name, "", a.actor(r)) // its link, if it was a secret
 		}

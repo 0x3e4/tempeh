@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -117,10 +118,79 @@ func TestJSON(t *testing.T) {
 	if got := prefixes(t, nested, Format{Kind: "json", Column: "ioc.value", Items: "data", Where: map[string]string{"port": "443"}}); strings.Join(got, " ") != "198.51.100.40/32" {
 		t.Errorf("nested: %v", got)
 	}
-	for name, data := range map[string]string{"not JSON": "{", "no array": `{"a":1}`, "nothing": `[]`} {
+	for name, data := range map[string]string{"not JSON": "{", "no array": `{"a":1}`, "cut off": `[{"ip":"192.0.2.1"},`,
+		"only domains": `[{"ip":"evil.example.com"}]`, "no such field": `[{"addr":"192.0.2.1"}]`} {
 		if _, err := ParseFormat([]byte(data), Format{Kind: "json", Column: "ip"}); err == nil {
 			t.Errorf("%s passed", name)
 		}
+	}
+	if _, err := ParseFormat([]byte(`{"a":[1,2],"other":{}}`), Format{Kind: "json", Column: "ip", Items: "data"}); err == nil {
+		t.Error("items that are not there passed")
+	}
+	// An empty array, or one where keeps nothing of, is an empty list.
+	for _, data := range []string{`[]`, `{"data":[]}`, `[{"ip":"192.0.2.1","kind":"other"}]`} {
+		f := Format{Kind: "json", Column: "ip", Where: map[string]string{"kind": "c2"}}
+		if strings.HasPrefix(data, "{") {
+			f.Items = "data"
+		}
+		if got, err := ParseFormat([]byte(data), f); err != nil || len(got) != 0 {
+			t.Errorf("empty %s: %v %v", data, got, err)
+		}
+	}
+	// Numbers compare as the list writes them, also large ones; members
+	// before items are skipped however large they are.
+	big := `{"meta":{"note":"` + strings.Repeat("x", 1<<16) + `","n":[1,2,3]},"data":[{"ip":"192.0.2.30","asn":1000000},{"ip":"192.0.2.31","asn":64500}]}`
+	if got := prefixes(t, big, Format{Kind: "json", Column: "ip", Items: "data", Where: map[string]string{"asn": "1000000"}}); strings.Join(got, " ") != "192.0.2.30/32" {
+		t.Errorf("a large number: %v", got)
+	}
+}
+
+// A JSON list is read one object at a time: many objects cost about the
+// list's size, not many times it.
+func TestJSONStream(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("[")
+	for i := range 100000 {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"ip":"` + netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}).String() + `","note":"some text that is not kept"}`)
+	}
+	b.WriteString("]")
+	data := []byte(b.String())
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got, err := ParseFormat(data, Format{Kind: "json", Column: "ip"})
+	runtime.ReadMemStats(&after)
+	if err != nil || len(got) != 100000 {
+		t.Fatalf("%d entries, %v", len(got), err)
+	}
+	// Decoding all of it into one value took some ten times the list's size.
+	if grown := after.HeapAlloc - min(after.HeapAlloc, before.HeapAlloc); grown > 6*uint64(len(data)) {
+		t.Errorf("parsing %d KiB grew the heap by %d KiB", len(data)>>10, grown>>10)
+	}
+}
+
+// CSV: the header after a banner and rows before it, a quoted field over
+// two lines, rows where keeps nothing of, and a column that holds no
+// addresses.
+func TestCSVShapes(t *testing.T) {
+	data := "Report of the day\n# a banner\nip,kind,note\n192.0.2.1,c2,\"two\nlines\"\n192.0.2.2,scanner,x\n"
+	if got := prefixes(t, data, Format{Kind: "csv", Column: "ip", Where: map[string]string{"kind": "c2"}}); strings.Join(got, " ") != "192.0.2.1/32" {
+		t.Errorf("shapes: %v", got)
+	}
+	if got, err := ParseFormat([]byte("ip,kind\n192.0.2.2,scanner\n"), Format{Kind: "csv", Column: "ip", Where: map[string]string{"kind": "c2"}}); err != nil || len(got) != 0 {
+		t.Errorf("none kept: %v %v", got, err)
+	}
+	if got, err := ParseFormat([]byte("# ip,kind\n"), Format{Kind: "csv", Column: "ip"}); err != nil || len(got) != 0 {
+		t.Errorf("a header alone: %v %v", got, err)
+	}
+	if _, err := ParseFormat([]byte("ip,kind\nevil.example.com,c2\n"), Format{Kind: "csv", Column: "ip"}); err == nil {
+		t.Error("a column of domains passed")
+	}
+	if _, err := ParseFormat([]byte(""), Format{Kind: "csv", Column: "2"}); err == nil {
+		t.Error("nothing, by column number, passed")
 	}
 }
 

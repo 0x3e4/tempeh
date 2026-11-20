@@ -19,11 +19,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   brings the address, key and format at every load. Keys are set under
   *service keys* on the dashboard (kept as secrets) or with
   `TEMPEH_<SERVICE>_KEY`, and go to their service's hosts only, in a
-  header or the URL's path (`{key}`), redirects included.
+  header or the URL's path (`{key}`, never the host), redirects included;
+  a host that is not plain ASCII is never one of them. A file of one's
+  own names no secret or variable for its key (tempeh names them after
+  the id), so it can claim no other credential, and one that replaces a
+  built-in service sends the key to that service's hosts or fewer. No
+  error, log line or status shows a key, and a link of one's own stays
+  on its hosts, redirects included, without a `Referer`.
 - Address lists in CSV (a column by its header, also one in a `#`
-  comment, or its number) and JSON (a field of an array of objects), with
-  `where` for the rows to keep. Values may carry a port or be a URL whose
-  host is an address.
+  comment, or its number) and JSON (a field of an array of objects, read
+  as a stream), with `where` for the rows to keep. Values may carry a port
+  or be a URL whose host is an address. A small list (under 100 entries)
+  may shrink, and comments only, a header without rows or an empty array
+  make an empty list, as Feodo Tracker's is at times. The last good copy
+  on disk belongs to its source: a list added again under the same name
+  from elsewhere starts afresh.
 - The dashboard's tables sort by a click on a column's head (up, down, and
   back to their own order), and every one of them pages the same way: where
   the page stands, *newer* and *older*, and 10, 25, 50 or 100 rows a page,

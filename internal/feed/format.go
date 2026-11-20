@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"net/url"
@@ -57,6 +58,11 @@ func (f Format) Check() error {
 }
 
 // ParseFormat reads data as f says.
+//
+// A list may be empty when it is one by its shape: comments only, a header
+// with no rows (or none that where keeps), an empty array. Anything else
+// without a single address is refused (an error page, a wrong column), and
+// the last good copy stays.
 func ParseFormat(data []byte, f Format) ([]netip.Prefix, error) {
 	switch f.Kind {
 	case "csv":
@@ -70,10 +76,12 @@ func ParseFormat(data []byte, f Format) ([]netip.Prefix, error) {
 // collector checks and gathers the addresses of a structured list.
 type collector struct {
 	out     []netip.Prefix
-	skipped int
+	matched int // rows where kept
+	skipped int // of those, values that are no address
 }
 
 func (c *collector) add(v string) error {
+	c.matched++
 	p, ok := Value(v)
 	if !ok {
 		c.skipped++
@@ -90,11 +98,8 @@ func (c *collector) add(v string) error {
 }
 
 func (c *collector) done() ([]netip.Prefix, error) {
-	if len(c.out) == 0 {
-		if c.skipped > 0 {
-			return nil, fmt.Errorf("no addresses in it (%d values that are none: domains, perhaps)", c.skipped)
-		}
-		return nil, errors.New("no addresses in it")
+	if len(c.out) == 0 && c.matched > 0 {
+		return nil, fmt.Errorf("no addresses in it (%d values that are none: domains, perhaps, or the wrong column)", c.skipped)
 	}
 	return c.out, nil
 }
@@ -116,12 +121,12 @@ func Value(v string) (netip.Prefix, bool) {
 	if p, err := netip.ParsePrefix(v); err == nil {
 		return p, true
 	}
-	if a, err := netip.ParseAddr(v); err == nil {
+	if a, err := netip.ParseAddr(v); err == nil && a.Zone() == "" {
 		a = a.Unmap()
 		return netip.PrefixFrom(a, a.BitLen()), true
 	}
 	if h, _, err := net.SplitHostPort(v); err == nil {
-		if a, err := netip.ParseAddr(h); err == nil {
+		if a, err := netip.ParseAddr(h); err == nil && a.Zone() == "" {
 			a = a.Unmap()
 			return netip.PrefixFrom(a, a.BitLen()), true
 		}
@@ -144,67 +149,88 @@ func index(header []string, name string) int {
 	return -1
 }
 
+// maxHeaderLines bounds how far down a CSV list its header is looked for.
+const maxHeaderLines = 100
+
 // parseCSV reads a CSV list. The header may be the first row or a comment
 // above the data (abuse.ch writes "# "first_seen_utc","ioc_id",..."); a
-// column given as a number needs none.
+// column given as a number needs none. The header is looked for line by
+// line; the rows after it go through one reader, as one stream.
 func parseCSV(data []byte, f Format) ([]netip.Prefix, error) {
 	col := -1
-	if n, err := strconv.Atoi(f.Column); err == nil {
+	if n, err := strconv.Atoi(strings.TrimSpace(f.Column)); err == nil {
 		if n < 1 {
 			return nil, errors.New("column: a number from 1")
 		}
 		col = n - 1
 	}
-	var header []string
 	where := map[int]string{}
-	resolve := func(h []string) bool {
-		if col < 0 && index(h, f.Column) < 0 {
-			return false
-		}
-		for k := range f.Where {
-			if index(h, k) < 0 {
-				return false
+	rest := data
+	headed := col < 0 || len(f.Where) > 0 // a header names the columns
+	if headed {
+		var header []string
+		for lines := 0; len(rest) > 0 && header == nil; lines++ {
+			if lines == maxHeaderLines {
+				break
+			}
+			line := rest
+			if i := bytes.IndexByte(rest, '\n'); i >= 0 {
+				line, rest = rest[:i], rest[i+1:]
+			} else {
+				rest = nil
+			}
+			t := strings.TrimSpace(string(line))
+			if t = strings.TrimSpace(strings.TrimLeft(t, "#")); t == "" {
+				continue
+			}
+			fields, err := csvFields(t)
+			if err != nil || col < 0 && index(fields, f.Column) < 0 {
+				continue // a banner, a comment, or a row before the header
+			}
+			ok := true
+			for k := range f.Where {
+				ok = ok && index(fields, k) >= 0
+			}
+			if ok {
+				header = fields
 			}
 		}
-		header = h
-		return true
+		if header == nil {
+			return nil, fmt.Errorf("no header names the column %s and those of where", f.Column)
+		}
+		if col < 0 {
+			col = index(header, f.Column)
+		}
+		for k, v := range f.Where {
+			where[index(header, k)] = strings.TrimSpace(v)
+		}
 	}
+	r := csv.NewReader(bytes.NewReader(rest))
+	r.Comment, r.LazyQuotes, r.FieldsPerRecord, r.TrimLeadingSpace, r.ReuseRecord = '#', true, -1, true, true
 	c := &collector{}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+	rows, bad := 0, 0
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
 		}
-		comment := strings.HasPrefix(line, "#")
-		if comment {
-			line = strings.TrimSpace(strings.TrimLeft(line, "#"))
-		}
-		fields, err := csvFields(line)
-		if err != nil || len(fields) == 0 {
-			continue
-		}
-		if header == nil && (col < 0 || len(f.Where) > 0) {
-			if resolve(fields) {
-				if col < 0 {
-					col = index(header, f.Column)
-				}
-				for k, v := range f.Where {
-					where[index(header, k)] = strings.TrimSpace(v)
-				}
+		var pe *csv.ParseError
+		if errors.As(err, &pe) {
+			if bad++; bad > 1000 {
+				return nil, fmt.Errorf("not CSV: %w", err)
 			}
-			continue // a header, or a comment or row before one
-		}
-		if comment {
 			continue
 		}
-		if col >= len(fields) {
+		if err != nil {
+			return nil, err
+		}
+		rows++
+		if col >= len(rec) {
 			continue
 		}
 		ok := true
 		for i, v := range where {
-			if i >= len(fields) || !strings.EqualFold(strings.TrimSpace(fields[i]), v) {
+			if i >= len(rec) || !strings.EqualFold(strings.TrimSpace(rec[i]), v) {
 				ok = false
 				break
 			}
@@ -212,20 +238,18 @@ func parseCSV(data []byte, f Format) ([]netip.Prefix, error) {
 		if !ok {
 			continue
 		}
-		if err := c.add(fields[col]); err != nil {
+		if err := c.add(rec[col]); err != nil {
 			return nil, err
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return nil, err
-	}
-	if col < 0 || len(f.Where) > 0 && header == nil {
-		return nil, fmt.Errorf("no header names the column %s and those of where", f.Column)
+	if !headed && rows == 0 {
+		return nil, errors.New("no rows in it") // without a header, nothing says it is a list
 	}
 	return c.done()
 }
 
-// field is v's field at path (a.b), as a string.
+// field is v's field at path (a.b), as a string: a number as the list
+// writes it, so where compares 1000000 as 1000000.
 func field(v any, path string) (string, bool) {
 	for _, part := range strings.Split(path, ".") {
 		m, ok := v.(map[string]any)
@@ -239,35 +263,65 @@ func field(v any, path string) (string, bool) {
 	switch x := v.(type) {
 	case string:
 		return x, true
-	case float64, bool:
-		return fmt.Sprint(x), true
+	case json.Number:
+		return x.String(), true
+	case bool:
+		return strconv.FormatBool(x), true
 	}
 	return "", false
 }
 
-// parseJSON reads a JSON list: an array of objects, or an object holding
-// one under items.
+// maxItems bounds the objects of a JSON list, kept or not.
+const maxItems = 2 * maxEntries
+
+// parseJSON reads a JSON list as a stream: an array of objects, or an
+// object holding one under items. One object at a time is decoded, so a
+// large list costs about its own size, not many times it.
 func parseJSON(data []byte, f Format) ([]netip.Prefix, error) {
-	var doc any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil {
+	tok, err := dec.Token()
+	if err != nil {
 		return nil, fmt.Errorf("not JSON: %w", err)
 	}
-	doc = numbers(doc)
 	if f.Items != "" {
-		m, ok := doc.(map[string]any)
-		if !ok {
+		if d, ok := tok.(json.Delim); !ok || d != '{' {
 			return nil, fmt.Errorf("items %s: the list is no object", f.Items)
 		}
-		doc = m[f.Items]
+		found := false
+		for dec.More() {
+			k, err := dec.Token()
+			if err != nil {
+				return nil, fmt.Errorf("not JSON: %w", err)
+			}
+			if name, _ := k.(string); name == f.Items {
+				found = true
+				break
+			}
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return nil, fmt.Errorf("not JSON: %w", err)
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("items %s: no such field", f.Items)
+		}
+		if tok, err = dec.Token(); err != nil {
+			return nil, fmt.Errorf("not JSON: %w", err)
+		}
 	}
-	items, ok := doc.([]any)
-	if !ok {
+	if d, ok := tok.(json.Delim); !ok || d != '[' {
 		return nil, errors.New("no array of objects in it (items names the field that holds one)")
 	}
 	c := &collector{}
-	for _, it := range items {
+	for n := 0; dec.More(); n++ {
+		if n == maxItems {
+			return nil, fmt.Errorf("more than %d items", maxItems)
+		}
+		var it any
+		if err := dec.Decode(&it); err != nil {
+			return nil, fmt.Errorf("not JSON: %w", err)
+		}
 		ok := true
 		for k, want := range f.Where {
 			got, has := field(it, k)
@@ -283,25 +337,20 @@ func parseJSON(data []byte, f Format) ([]netip.Prefix, error) {
 			if err := c.add(v); err != nil {
 				return nil, err
 			}
+		} else {
+			c.matched++
+			c.skipped++
 		}
+	}
+	if _, err := dec.Token(); err != nil { // the array's end
+		return nil, fmt.Errorf("not JSON: %w", err)
 	}
 	return c.done()
 }
 
-// numbers turns json.Number into float64 for field, deep.
-func numbers(v any) any {
-	switch x := v.(type) {
-	case json.Number:
-		f, _ := x.Float64()
-		return f
-	case map[string]any:
-		for k, e := range x {
-			x[k] = numbers(e)
-		}
-	case []any:
-		for i, e := range x {
-			x[i] = numbers(e)
-		}
-	}
-	return v
+// lineScanner is the scanner the line format reads with: lines up to 1 MiB.
+func lineScanner(r io.Reader) *bufio.Scanner {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	return sc
 }

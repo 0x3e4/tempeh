@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/0x3e4/tempeh/internal/feed"
@@ -33,17 +34,41 @@ func ResolveFeed(src *feed.Source, reg *intel.Registry) error {
 		case src.URL == "":
 			src.URL = l.URL
 		}
-		if src.Key == "" && l.Keyed && !src.URLSecret && !feed.TokenURL(src.URL) {
-			src.Key = p.ID // a link that signs itself in needs no key
+		// A link of the account's own that signs itself in (a token in it)
+		// needs no key; the definition's own URL always takes it, whatever
+		// query it has.
+		if src.Key == "" && l.Keyed && !src.URLSecret && !(l.Own && feed.TokenURL(src.URL)) {
+			src.Key = p.ID
 		}
-		if src.Format == "" && src.Column == "" && src.Items == "" && len(src.Where) == 0 {
-			src.Format, src.Column, src.Items, src.Where = l.Format, l.Column, l.Items, l.Where
+		if l.Own {
+			src.Hosts = p.OwnHosts(l) // where the link, and its redirects, may lead
+		}
+		// What the list leaves out of the format comes from the preset,
+		// field by field, unless the list reads it another way altogether.
+		if src.Format == "" || src.Format == l.Format {
+			if src.Format == "" {
+				src.Format = l.Format
+			}
+			if src.Column == "" {
+				src.Column = l.Column
+			}
+			if src.Items == "" {
+				src.Items = l.Items
+			}
+			if src.Where == nil {
+				src.Where = l.Where
+			}
 		}
 	}
 	if reg == nil {
 		reg = intel.MustBuiltIn()
 	}
 	if src.Key != "" {
+		if !serviceID.MatchString(src.Key) {
+			// Perhaps the key itself, pasted here: never quoted, as the error
+			// goes to the log, the audit log and alerts.
+			return fmt.Errorf("feeds: %s: key: names the service whose key tempeh sends (such as abusech), not the key itself: set that under service keys or its variable", src.Name)
+		}
 		p := reg.Provider(src.Key)
 		if p == nil || p.Key == nil {
 			return fmt.Errorf("feeds: %s: key: %q: no service of that name takes a key", src.Name, src.Key)
@@ -53,13 +78,10 @@ func ResolveFeed(src *feed.Source, reg *intel.Registry) error {
 	return nil
 }
 
-func ownHosts(p *intel.Provider, l *intel.List) string {
-	hosts := append([]string{}, l.Hosts...)
-	if l.Keyed && p.Key != nil {
-		hosts = append(hosts, p.Key.Hosts...)
-	}
-	return strings.Join(hosts, ", ")
-}
+// serviceID is how a service's id looks (intel).
+var serviceID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+func ownHosts(p *intel.Provider, l *intel.List) string { return strings.Join(p.OwnHosts(l), ", ") }
 
 // Services is the service definitions in effect: those loaded with the
 // configuration, or the built-in ones for a configuration made by hand.

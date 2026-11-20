@@ -88,3 +88,44 @@ func TestIntegrationsDir(t *testing.T) {
 		t.Errorf("a broken definition: %v", err)
 	}
 }
+
+// A definition's own URL takes its key whatever query it has; what a list
+// leaves out of the format comes from the preset field by field; a key
+// pasted into key: is never quoted; a link of one's own carries its hosts.
+func TestResolveFeedDetails(t *testing.T) {
+	d := t.TempDir()
+	if err := os.WriteFile(filepath.Join(d, "q.yaml"), []byte(`id: queried
+title: Q
+key: {header: X-Api-Key, hosts: [lists.example.net]}
+lists:
+  - {name: q, title: Q, url: "https://lists.example.net/export?format=csv&days=1", keyed: true, format: csv, column: ip, where: {kind: c2}}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := intel.Load(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := feed.Source{Preset: "queried/q"}
+	if err := ResolveFeed(&q, reg); err != nil || q.Key != "queried" || q.Rule == nil || q.Rule.Header != "X-Api-Key" {
+		t.Fatalf("a definition URL with a query lost its key: %+v %v", q, err)
+	}
+	// One field of the format set: the rest from the preset.
+	part := feed.Source{Preset: "queried/q", Column: "address"}
+	if err := ResolveFeed(&part, reg); err != nil || part.Format != "csv" || part.Column != "address" || part.Where["kind"] != "c2" {
+		t.Fatalf("a partial format: %+v %v", part, err)
+	}
+	// Another way of reading it altogether: nothing from the preset.
+	lines := feed.Source{Preset: "queried/q", Format: "lines"}
+	if err := ResolveFeed(&lines, reg); err != nil || lines.Column != "" || lines.Where != nil {
+		t.Fatalf("lines: %+v %v", lines, err)
+	}
+	pasted := feed.Source{Name: "x", URL: "https://lists.example.net/l", Key: "9f8E7d6C5b4A-sekrit"}
+	if err := ResolveFeed(&pasted, reg); err == nil || strings.Contains(err.Error(), "sekrit") {
+		t.Errorf("a pasted key: %v", err)
+	}
+	own := feed.Source{Name: "cs", Preset: "crowdsec/crowdsec", URL: "https://user:pw@admin.api.crowdsec.net/x"}
+	if err := ResolveFeed(&own, reg); err != nil || strings.Join(own.Hosts, " ") != "crowdsec.net" {
+		t.Errorf("own link hosts: %+v %v", own, err)
+	}
+}

@@ -9,7 +9,6 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/intel"
-	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // The services tempeh may ask about clients (integrations): their
@@ -18,29 +17,27 @@ import (
 // GreyNoise's is; a list is added from a preset under /api/feeds.
 
 // ServiceKey is a service's key and where it comes from: its environment
-// variable, which wins, or the secret the dashboard kept. GreyNoise's is
-// what its lookups take too.
+// variable, which wins, or the secret the dashboard kept, both as its
+// definition names them (GreyNoise's are TEMPEH_GREYNOISE_KEY and
+// greynoise.key, which its lookups read too). A value that is not one word
+// counts as none: a key never holds a space or a control character.
 func ServiceKey(cfg *config.Config, secrets map[string]string, id string) (key, from string) {
-	if id == feed.KeyGreyNoise {
-		switch {
-		case os.Getenv("TEMPEH_GREYNOISE_KEY") != "":
-			return GreyNoiseOptions(cfg, secrets).Key, fromEnv
-		case secrets[state.SecretGreyNoise] != "":
-			return secrets[state.SecretGreyNoise], fromDashboard
-		}
-		return GreyNoiseOptions(cfg, secrets).Key, ""
-	}
 	p := cfg.Services().Provider(id)
 	if p == nil || p.Key == nil {
 		return "", ""
 	}
-	if v := strings.TrimSpace(os.Getenv(p.Key.Env)); v != "" {
+	if v := strings.TrimSpace(os.Getenv(p.Key.Env)); v != "" && oneWord(v) {
 		return v, fromEnv
 	}
-	if v := secrets[p.Key.Secret]; v != "" {
+	if v := secrets[p.Key.Secret]; v != "" && oneWord(v) {
 		return v, fromDashboard
 	}
 	return "", ""
+}
+
+// oneWord reports whether a key is one word of printable characters.
+func oneWord(s string) bool {
+	return !strings.ContainsFunc(s, func(c rune) bool { return c <= ' ' || c == 0x7f || c > 0x7e })
 }
 
 // ServiceKeys are the keys of every service that takes one, by id: what
@@ -106,7 +103,7 @@ func (a *API) servicesReport() ServicesReport {
 	rep := ServicesReport{Services: []ServiceInfo{}, Dir: cfg.Integrations.Dir, Secrets: a.Secrets != nil}
 	for _, p := range cfg.Services().Providers() {
 		si := ServiceInfo{ID: p.ID, Title: p.Title, Site: p.Site, License: p.License, From: p.From, Lists: []ServiceList{}}
-		if p.From != "built in" {
+		if !p.BuiltIn() {
 			si.From = "integrations.dir" // not the server's paths
 		}
 		if p.Key != nil {
@@ -115,7 +112,7 @@ func (a *API) servicesReport() ServicesReport {
 		}
 		for _, l := range p.Lists {
 			si.Lists = append(si.Lists, ServiceList{Ref: p.ID + "/" + l.Name, Name: l.Name, Title: l.Title, Note: l.Note,
-				URL: l.URL, Own: l.Own, Keyed: l.Keyed, Format: l.Format, Taken: taken[l.Name]})
+				URL: feed.Shown(l.URL), Own: l.Own, Keyed: l.Keyed, Format: l.Format, Taken: taken[l.Name]})
 		}
 		rep.Services = append(rep.Services, si)
 	}

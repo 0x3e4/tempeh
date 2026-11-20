@@ -3810,7 +3810,10 @@
       el("optgroup", { label: s.title }, s.lists.map((l) => el("option", { value: l.ref, disabled: feeding.names.includes(l.name) }, l.title))));
     pick.replaceChildren(...groups, el("option", { value: "" }, "your own"));
     pick.value = [...pick.options].some((o) => o.value === was && !o.disabled) ? was : ([...pick.options].find((o) => !o.disabled) || {}).value || "";
-    feedPreset();
+    // The form is filled in anew only when the choice changed, or on the
+    // first load: a refresh keeps what someone is typing.
+    if (!feeding.loaded || pick.value !== was) feedPreset();
+    feeding.loaded = true;
     renderKeys(rep);
   }
 
@@ -4679,6 +4682,7 @@
     if (gnRep.status === "fulfilled" && gnRep.value) renderGreyNoise(gnRep.value);
     $("keys-block").hidden = !allowed.admin;
     if (serviceRep.status === "fulfilled" && serviceRep.value) renderServices(serviceRep.value);
+    else if (serviceRep.status === "rejected") stale($("keys"), "api/services", serviceRep.reason);
     if (feedList.status === "fulfilled" && feedList.value) renderFeeds(feedList.value);
     else if (feedList.status === "rejected") stale($("feeds"), "api/feeds", feedList.reason);
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));

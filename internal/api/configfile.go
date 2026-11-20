@@ -209,12 +209,20 @@ func sameName(n string) func(*yaml.Node) bool {
 		if item.Kind != yaml.MappingNode {
 			return false
 		}
+		preset := ""
 		for i := 0; i+1 < len(item.Content); i += 2 {
-			if item.Content[i].Value == "name" {
-				return item.Content[i+1].Kind == yaml.ScalarNode && item.Content[i+1].Value == n
+			k, v := item.Content[i].Value, item.Content[i+1]
+			if k == "name" {
+				return v.Kind == yaml.ScalarNode && v.Value == n
+			}
+			if k == "preset" && v.Kind == yaml.ScalarNode {
+				preset = v.Value
 			}
 		}
-		return false
+		// A list by preset without a name of its own is named after the
+		// preset's list (abusech/threatfox is threatfox).
+		_, list, ok := strings.Cut(preset, "/")
+		return ok && list == n
 	}
 }
 

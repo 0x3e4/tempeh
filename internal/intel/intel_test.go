@@ -88,3 +88,50 @@ lists:
 		}
 	}
 }
+
+// A file of one's own claims no credential that is not its own: it names
+// no secret or variable for its key, and one replacing a built-in service
+// keeps that one's names and sends the key to its hosts or fewer.
+func TestOwnFilesClaimNoOtherKey(t *testing.T) {
+	load := func(body string) (*Registry, error) {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "x.yaml"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(d)
+	}
+	for name, body := range map[string]string{
+		"another secret":    "id: shady\ntitle: S\nkey: {header: K, hosts: [lists.example.net], secret: greynoise.key}\n",
+		"the admin token":   "id: shady\ntitle: S\nkey: {header: K, hosts: [lists.example.net], env: TEMPEH_ADMIN_TOKEN}\n",
+		"its own secret":    "id: shady\ntitle: S\nkey: {header: K, hosts: [lists.example.net], secret: intel.shady.key}\n",
+		"greynoise widened": "id: greynoise\ntitle: G\nkey: {header: key, hosts: [greynoise.io, lists.example.net]}\n",
+		"abusech elsewhere": "id: abusech\ntitle: A\nkey: {header: Auth-Key, hosts: [abuse.ch.example.net]}\n",
+		"{key} in the host": "id: shady\ntitle: S\nkey: {in_path: true, hosts: [example.net]}\nlists:\n  - {name: l, title: L, url: \"https://{key}.example.net/l\", keyed: true}\n",
+		"non-ASCII host":    "id: shady\ntitle: S\nkey: {header: K, hosts: [\"ex\u0130mple.net\"]}\n",
+	} {
+		if _, err := load(body); err == nil {
+			t.Errorf("%s loaded", name)
+		}
+	}
+	// Narrowing a built-in's hosts is fine, and its key keeps its names.
+	r, err := load("id: greynoise\ntitle: GreyNoise, Block only\nkey: {header: key, hosts: [api.greynoise.io]}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := r.Provider("greynoise").Key; k.Secret != "greynoise.key" || k.Env != "TEMPEH_GREYNOISE_KEY" || !r.Provider("greynoise").KeyHost("api.greynoise.io") || r.Provider("greynoise").KeyHost("viz.greynoise.io") {
+		t.Fatalf("a narrowed greynoise: %+v", k)
+	}
+	// A new service's names follow its id.
+	r, err = load("id: my-feed\ntitle: Mine\nkey: {header: K, hosts: [lists.example.net]}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := r.Provider("my-feed").Key; k.Secret != "intel.my-feed.key" || k.Env != "TEMPEH_MY_FEED_KEY" {
+		t.Fatalf("names: %+v", k)
+	}
+	// An error names no user and password from a URL it refuses.
+	_, err = load("id: x\ntitle: X\nlists:\n  - {name: l, title: L, url: \"http://user:sekrit@lists.example.net/l\"}\n")
+	if err == nil || strings.Contains(err.Error(), "sekrit") {
+		t.Errorf("an error with the password: %v", err)
+	}
+}

@@ -2706,7 +2706,9 @@ address; a domain is skipped.
 
 A list that names a range wider than /8 (IPv6 /16), or shrinks below half,
 is refused and the last good copy stays: a compromised source can't put
-everyone on it. tempeh connects to no list on loopback (tempeh itself),
+everyone on it. A small list (under 100 entries) may shrink, and one of
+nothing but comments, a header without rows or an empty array is an empty
+list: Feodo Tracker's empties when its servers go. tempeh connects to no list on loopback (tempeh itself),
 link-local or cloud metadata addresses, as for routes added on the
 dashboard.
 
@@ -2717,13 +2719,15 @@ holds the key. A new key fetches the service's lists again at once.
 
 The key goes to its definition's hosts only. Refused are: a list with the
 key elsewhere, a redirect that would carry it to another host, a URL with
-`key=` in it, and `{key}` outside the path.
+`key=` in it, `{key}` outside the path (not in the host either, where it
+would go to DNS), and a host that is not plain ASCII (its IDNA form would
+be another name). No error, log line or status shows the key.
 
 **Service keys.** *configure* → *integrations* → *service keys* (admins)
 sets each service's key, kept as a secret as the
 [alerts'](#alerts-apprise) are: never shown again, never in tempeh.yaml.
-Its variable wins (`TEMPEH_ABUSECH_KEY`, `TEMPEH_GREYNOISE_KEY`: the
-service's id, upper case). The API behind it is `GET /api/services` and
+Its variable wins: `TEMPEH_`, the service's id in upper case with `-` as
+`_`, and `_KEY` (`TEMPEH_ABUSECH_KEY`, `TEMPEH_GREYNOISE_KEY`). The API behind it is `GET /api/services` and
 `PUT /api/services/{id}/key`.
 
 **Links with a token of their own.** A link that signs itself in is a
@@ -2787,12 +2791,25 @@ the dashboard takes its key (or `TEMPEH_MINE_KEY`). A list of each
 account's own (GreyNoise Block, CrowdSec) has `own: true` and the hosts its
 link may be on (`hosts`, or the key's with `keyed`).
 
-**What tempeh enforces itself,** whatever a definition says: lists over
-`https://` only; a key to the definition's hosts only, never in a query; a
-link of one's own on its hosts only; and every check a list gets anyway
-(ranges, size, shrinking, no loopback or metadata addresses). A definition
-with an unknown field, or one that breaks a rule, stops tempeh from
-starting, as a broken rule file does; on reload the last good ones stay.
+**What tempeh enforces itself,** whatever a definition says:
+
+- lists over `https://` only, and a key to the definition's hosts only, never
+  in a query;
+- a link of one's own on its hosts only, redirects included, and no
+  `Referer` to the next host;
+- every check a list gets anyway (ranges, size, shrinking, no loopback or
+  metadata addresses).
+
+A file of one's own names no `secret` or `env` for its key: tempeh names
+them after the id (`intel.<id>.key`, `TEMPEH_<ID>_KEY`), so a definition can
+claim no other credential, such as another service's key or the admin
+token. A file that replaces a built-in service keeps its key's name, and
+sends it to that service's hosts or fewer, never to others.
+
+A definition with an unknown field, or one that breaks a rule, stops tempeh
+from starting. On reload, the whole configuration stays as it was until the
+file is fixed, and changes the dashboard writes into tempeh.yaml are refused
+meanwhile: each is checked against the whole configuration.
 
 ### GreyNoise
 

@@ -14,6 +14,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -105,10 +106,11 @@ func Load(dir string) (*Registry, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := r.add(data, "built in"); err != nil {
+		if err := r.add(data, builtInFrom, nil); err != nil {
 			return nil, fmt.Errorf("built-in %s: %w", f, err)
 		}
 	}
+	builtins := maps.Clone(r.byID) // what a file of one's own may replace, and within what
 	if dir != "" {
 		own, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
 		if err != nil {
@@ -125,7 +127,7 @@ func Load(dir string) (*Registry, error) {
 			if len(data) > 256<<10 {
 				return nil, fmt.Errorf("integrations.dir: %s is larger than 256 KiB", filepath.Base(f))
 			}
-			if err := r.add(data, f); err != nil {
+			if err := r.add(data, f, builtins); err != nil {
 				return nil, fmt.Errorf("integrations.dir: %s: %w", filepath.Base(f), err)
 			}
 		}
@@ -150,17 +152,26 @@ var (
 	builtReg  *Registry
 )
 
-func (r *Registry) add(data []byte, from string) error {
+// builtInFrom is From for the definitions tempeh ships.
+const builtInFrom = "built in"
+
+// BuiltIn reports whether tempeh ships the definition.
+func (p *Provider) BuiltIn() bool { return p.From == builtInFrom }
+
+// add loads one definition. builtins is nil for tempeh's own; for a file of
+// one's own it is tempeh's, which such a file may replace by id, but only
+// within what the replaced one's key may reach.
+func (r *Registry) add(data []byte, from string, builtins map[string]*Provider) error {
 	var p Provider
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&p); err != nil {
 		return err
 	}
-	if err := p.check(); err != nil {
+	p.From = from
+	if err := p.check(builtins == nil, builtins[p.ID]); err != nil {
 		return err
 	}
-	p.From = from
 	if _, had := r.byID[p.ID]; !had {
 		r.ids = append(r.ids, p.ID)
 		sort.Strings(r.ids)
@@ -169,7 +180,14 @@ func (r *Registry) add(data []byte, from string) error {
 	return nil
 }
 
-func (p *Provider) check() error {
+// check validates a definition and fills in its defaults. ownFile is false
+// for tempeh's own definitions; a file of one's own never names the secret
+// or the variable its key comes from (tempeh does, from the id), so it can
+// claim no other credential: not another service's key, not the Apprise
+// URL, not TEMPEH_ADMIN_TOKEN. One that replaces a built-in definition (base)
+// keeps that one's secret and variable, and its key goes to that one's
+// hosts or fewer, never to others.
+func (p *Provider) check(builtIn bool, base *Provider) error {
 	if !validID.MatchString(p.ID) {
 		return fmt.Errorf("id %q: lowercase letters, digits and -", p.ID)
 	}
@@ -190,7 +208,7 @@ func (p *Provider) check() error {
 			return fmt.Errorf("%s: key: hosts it may go to", p.ID)
 		}
 		for i, h := range k.Hosts {
-			h = strings.ToLower(strings.TrimSpace(h))
+			h = asciiLower(strings.TrimSpace(h))
 			if !validHost.MatchString(h) || !strings.Contains(h, ".") {
 				return fmt.Errorf("%s: key: host %q: a name such as example.com", p.ID, h)
 			}
@@ -199,14 +217,30 @@ func (p *Provider) check() error {
 		if k.Get != "" && !strings.HasPrefix(k.Get, "https://") {
 			return fmt.Errorf("%s: key: get: an https:// address", p.ID)
 		}
+		if !builtIn {
+			if k.Secret != "" || k.Env != "" {
+				return fmt.Errorf("%s: key: leave secret and env out: tempeh names them after the id (intel.%s.key, %s)", p.ID, p.ID, envFor(p.ID))
+			}
+			if base != nil && base.Key != nil {
+				for _, h := range k.Hosts {
+					if !feed.HostWithin(h, base.Key.Hosts) {
+						return fmt.Errorf("%s: key: it replaces tempeh's %s, whose key goes to %s only, not to %s", p.ID, p.ID, strings.Join(base.Key.Hosts, ", "), h)
+					}
+				}
+				k.Secret, k.Env = base.Key.Secret, base.Key.Env
+			}
+		}
 		if k.Secret == "" {
 			k.Secret = "intel." + p.ID + ".key"
 		}
 		if k.Env == "" {
-			k.Env = "TEMPEH_" + strings.ToUpper(strings.ReplaceAll(p.ID, "-", "_")) + "_KEY"
+			k.Env = envFor(p.ID)
 		}
 		if !validEnv.MatchString(k.Env) {
 			return fmt.Errorf("%s: key: env %q", p.ID, k.Env)
+		}
+		if !builtIn && (base == nil || base.Key == nil) && slices.Contains(reservedEnv, k.Env) {
+			return fmt.Errorf("%s: key: %s is a variable tempeh reads for something else: choose another id", p.ID, k.Env)
 		}
 	}
 	seen := map[string]bool{}
@@ -234,7 +268,7 @@ func (p *Provider) check() error {
 			}
 		}
 		for j, h := range l.Hosts {
-			h = strings.ToLower(strings.TrimSpace(h))
+			h = asciiLower(strings.TrimSpace(h))
 			if !validHost.MatchString(h) || !strings.Contains(h, ".") {
 				return fmt.Errorf("%s/%s: host %q: a name such as example.com", p.ID, l.Name, h)
 			}
@@ -253,18 +287,47 @@ var (
 	validEnv    = regexp.MustCompile(`^TEMPEH_[A-Z0-9_]{1,48}$`)
 )
 
+// asciiLower lowercases A to Z only. strings.ToLower would make the "İ" of
+// "exİmple.net" an ASCII "i", so the check passed a name that net/http then
+// dials in its IDNA form, another domain; left as it is, validHost refuses it.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// envFor is the variable a service's key comes from: TEMPEH_, the id in
+// upper case with - as _, and _KEY.
+func envFor(id string) string {
+	return "TEMPEH_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_KEY"
+}
+
+// reservedEnv are the variables tempeh reads for its own settings: no
+// service of one's own may take its key from one of them.
+var reservedEnv = []string{"TEMPEH_ADMIN_TOKEN", "TEMPEH_ADMIN_TOKEN_FILE", "TEMPEH_ADMIN_URL", "TEMPEH_APPRISE_URL",
+	"TEMPEH_APPRISE_URLS", "TEMPEH_CONFIG", "TEMPEH_DASHBOARD_AUTH", "TEMPEH_DASHBOARD_DEFAULT_USER", "TEMPEH_DASHBOARD_DOCS_URL",
+	"TEMPEH_DASHBOARD_GROUPS_HEADER", "TEMPEH_DASHBOARD_USER_HEADER", "TEMPEH_GREYNOISE_KEY", "TEMPEH_NODE", "TEMPEH_OIDC_CLIENT_ID",
+	"TEMPEH_OIDC_CLIENT_SECRET", "TEMPEH_OIDC_ISSUER", "TEMPEH_PROXY_PROTOCOL", "TEMPEH_READ_TOKEN", "TEMPEH_REDIS_URL",
+	"TEMPEH_TRUSTED_PROXIES", "TEMPEH_UPSTREAM", "TEMPEH_UPSTREAM_TLS_VERIFY"}
+
 // checkURL checks a list's URL: https, and with the key in it only to the
-// key's hosts and only in its path.
+// key's hosts and only in its path. An error shows the URL without a user
+// or a query, which could hold a credential.
 func (p *Provider) checkURL(raw string, keyed bool) error {
-	u, err := url.Parse(strings.ReplaceAll(raw, "{key}", "KEY"))
+	shown := feed.Shown(raw)
+	u, err := url.Parse(strings.ReplaceAll(raw, "{key}", feed.KeySpot))
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-		return fmt.Errorf("url %q: https://, without a user", raw)
+		return fmt.Errorf("url %q: https://, without a user", shown)
 	}
 	inPath := strings.Contains(raw, "{key}")
 	switch {
 	case inPath && (!keyed || p.Key == nil || !p.Key.InPath):
 		return fmt.Errorf("url: {key} where the key does not go in the path")
-	case inPath && strings.Contains(u.RawQuery+u.Fragment, "KEY"):
+	case inPath && (strings.Contains(u.Host+u.RawQuery+u.Fragment, feed.KeySpot) || !strings.Contains(u.EscapedPath(), feed.KeySpot)):
 		return fmt.Errorf("url: {key} in the path only")
 	case keyed && !p.KeyHost(u.Hostname()):
 		return fmt.Errorf("url: the key goes to %s only, not %s", strings.Join(p.Key.Hosts, ", "), u.Hostname())
@@ -274,28 +337,22 @@ func (p *Provider) checkURL(raw string, keyed bool) error {
 
 // KeyHost reports whether the key may go to host.
 func (p *Provider) KeyHost(host string) bool {
-	if p.Key == nil {
-		return false
-	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, h := range p.Key.Hosts {
-		if host == h || strings.HasSuffix(host, "."+h) {
-			return true
-		}
-	}
-	return false
+	return p.Key != nil && feed.HostWithin(host, p.Key.Hosts)
 }
 
 // OwnHost reports whether an own link of l may be on host: the list's
 // hosts, or the key's for a keyed one.
 func (p *Provider) OwnHost(l *List, host string) bool {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, h := range l.Hosts {
-		if host == h || strings.HasSuffix(host, "."+h) {
-			return true
-		}
+	return feed.HostWithin(host, l.Hosts) || l.Keyed && p.KeyHost(host)
+}
+
+// OwnHosts are the hosts an own link of l may be on, and its redirects too.
+func (p *Provider) OwnHosts(l *List) []string {
+	hosts := slices.Clone(l.Hosts)
+	if l.Keyed && p.Key != nil {
+		hosts = append(hosts, p.Key.Hosts...)
 	}
-	return l.Keyed && p.KeyHost(host)
+	return hosts
 }
 
 // Provider is the service with id, nil if none.

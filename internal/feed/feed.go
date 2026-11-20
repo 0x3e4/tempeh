@@ -5,19 +5,20 @@
 package feed
 
 import (
-	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -56,6 +57,9 @@ type Source struct {
 	// Rule is what the configuration found for Key in the service's
 	// definition: where the key goes and how. Never from a file.
 	Rule *KeyRule `yaml:"-"`
+	// Hosts are where a link of the account's own (a preset's own list) may
+	// lead, redirects included; from the definition, never from a file.
+	Hosts []string `yaml:"-"`
 }
 
 // KeyRule is how a service takes its key: in a header, or in the URL's
@@ -83,10 +87,24 @@ func (s Source) rule() *KeyRule {
 }
 
 // Allows reports whether the key may go to host.
-func (r *KeyRule) Allows(host string) bool {
+func (r *KeyRule) Allows(host string) bool { return HostWithin(host, r.Hosts) }
+
+// HostWithin reports whether host is one of hosts or below one. A host
+// that is not plain ASCII is never within: Go lowercases "İ" to an ASCII
+// "i" for the comparison, but net/http dials the name's IDNA form, which
+// is another domain. A trailing dot is the same name.
+func HostWithin(host string, hosts []string) bool {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= 0x80 || host[i] <= ' ' {
+			return false
+		}
+	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, h := range r.Hosts {
-		if host == h || strings.HasSuffix(host, "."+h) {
+	if host == "" {
+		return false
+	}
+	for _, h := range hosts {
+		if h != "" && (host == h || strings.HasSuffix(host, "."+h)) {
 			return true
 		}
 	}
@@ -99,8 +117,33 @@ func (s Source) format() Format {
 }
 
 // same reports whether two sources are the same list, fetched and read the
-// same way.
-func (s Source) same(o Source) bool { return reflect.DeepEqual(s, o) }
+// same way: what decides the fetch and the parse, not the service's title
+// or the variable its key comes from, so that a reload changing only those
+// keeps the list as it is.
+func (s Source) same(o Source) bool {
+	rule := func(r *KeyRule) any {
+		if r == nil {
+			return nil
+		}
+		return [3]any{r.Header, r.InPath, strings.Join(r.Hosts, " ")}
+	}
+	return s.Name == o.Name && s.URL == o.URL && s.File == o.File && s.Key == o.Key && s.URLSecret == o.URLSecret &&
+		s.Preset == o.Preset && s.Format == o.Format && s.Column == o.Column && s.Items == o.Items &&
+		maps.Equal(s.Where, o.Where) && rule(s.Rule) == rule(o.Rule) && slices.Equal(s.Hosts, o.Hosts)
+}
+
+// identity names the list as fetched and read, for its copy on disk: a list
+// added again under the same name but from elsewhere does not take the old
+// one's copy.
+func (s Source) identity() string {
+	where := make([]string, 0, len(s.Where))
+	for k, v := range s.Where {
+		where = append(where, k+"="+v)
+	}
+	slices.Sort(where)
+	sum := sha256.Sum256([]byte(strings.Join([]string{s.URL, s.File, s.Key, s.Format, s.Column, s.Items, strings.Join(where, "&")}, "\x00")))
+	return hex.EncodeToString(sum[:6])
+}
 
 // TokenURL reports whether a list's link carries a secret of its own: a
 // user and password, a query (?token=, ?key=), or a path segment after
@@ -153,9 +196,18 @@ const (
 	maxEntries = 2_000_000
 	minBits4   = 8
 	minBits6   = 16
+	// minShrinkCheck: a list with fewer entries may shrink below half.
+	minShrinkCheck = 100
 )
 
-var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var (
+	validName    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	validService = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`) // a service's id, as intel takes it
+)
+
+// KeySpot stands in for {key} while a URL is checked: a word no real URL
+// has, so that where it lands (path, host, query) is known for certain.
+const KeySpot = "tempeh-key-placeholder-4d9b"
 
 // Check validates a source.
 func (s Source) Check() error {
@@ -175,8 +227,12 @@ func (s Source) Check() error {
 		}
 	} else {
 		r := s.rule()
-		u, err := url.Parse(strings.ReplaceAll(s.URL, "{key}", "KEY"))
+		u, err := url.Parse(strings.ReplaceAll(s.URL, "{key}", KeySpot))
 		switch {
+		case r == nil && !validService.MatchString(s.Key):
+			// Not a service's name: perhaps the key itself, pasted here. The
+			// error goes to the log, the audit log and alerts: never quote it.
+			return fmt.Errorf("feeds: %s: key: names the service whose key tempeh sends (such as abusech), not the key itself: set that under service keys or its variable", s.Name)
 		case r == nil:
 			return fmt.Errorf("feeds: %s: key: %q: no service of that name takes a key (integrations)", s.Name, s.Key)
 		case s.URL == "" || err != nil:
@@ -187,7 +243,9 @@ func (s Source) Check() error {
 			return fmt.Errorf("feeds: %s: leave the key out of the url: with key: %s tempeh sends it", s.Name, s.Key)
 		case inPath && !r.InPath:
 			return fmt.Errorf("feeds: %s: %s takes its key in a header, not in the url ({key})", s.Name, s.Key)
-		case inPath && strings.Contains(u.RawQuery+u.Fragment, "KEY"):
+		case inPath && (strings.Contains(u.Host+u.RawQuery+u.Fragment, KeySpot) || !strings.Contains(u.EscapedPath(), KeySpot)):
+			// In the host it would go to DNS, into the TLS handshake and into
+			// every error that names the address.
 			return fmt.Errorf("feeds: %s: {key} goes in the url's path only", s.Name)
 		case !inPath && r.Header == "":
 			return fmt.Errorf("feeds: %s: %s takes its key in the url: put {key} in its path", s.Name, s.Key)
@@ -256,14 +314,18 @@ var jsonCIDR = regexp.MustCompile(`"cidr"\s*:\s*"([^"]+)"`)
 // Parse reads a list: one address or prefix per line, with # or ; comments
 // and anything after the first word ignored, as Spamhaus, FireHOL and the
 // Tor project write them, or lines of JSON with a "cidr" field, as Spamhaus
-// also does. A file without one address is not a list, whatever else it is:
-// an error page, usually.
+// also does. A file without one address is not a list, whatever else it is
+// (an error page, usually), unless it holds nothing but comments.
 func Parse(r io.Reader) ([]netip.Prefix, error) {
 	var out []netip.Prefix
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	comments, others := 0, 0
+	sc := lineScanner(r)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			comments++
+			continue
+		}
 		if m := jsonCIDR.FindStringSubmatch(line); m != nil {
 			line = m[1]
 		}
@@ -276,7 +338,8 @@ func Parse(r io.Reader) ([]netip.Prefix, error) {
 		p, err := netip.ParsePrefix(line)
 		if err != nil {
 			a, aerr := netip.ParseAddr(line)
-			if aerr != nil {
+			if aerr != nil || a.Zone() != "" {
+				others++
 				continue
 			}
 			a = a.Unmap()
@@ -293,7 +356,9 @@ func Parse(r io.Reader) ([]netip.Prefix, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	if len(out) == 0 {
+	// Nothing but comments is an empty list (Feodo Tracker's, at times);
+	// lines that are no address, and no comments either, an error page.
+	if len(out) == 0 && (others > 0 || comments == 0) {
 		return nil, errors.New("no addresses in it")
 	}
 	return out, nil
@@ -366,6 +431,12 @@ func (s *Set) cached(src Source) *list {
 		return nil
 	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		// A copy from before copies were named after their source; the next
+		// download writes the new one and takes this one out.
+		path = filepath.Join(s.dir, src.Name+".txt")
+		data, err = os.ReadFile(path)
+	}
 	if err != nil {
 		return nil
 	}
@@ -407,6 +478,9 @@ func (s *Set) Update(sources []Source) {
 		case had && old.same(src):
 			fetch = true // not fetched yet: try again now
 		case had: // another address: what the old one said no longer counts
+			if l := s.cached(src); l != nil && old.identity() != src.identity() {
+				m[src.Name] = l // one fetched under this identity before
+			}
 			fetch = true
 		default:
 			if l := s.cached(src); l != nil {
@@ -419,6 +493,18 @@ func (s *Set) Update(sources []Source) {
 	for _, src := range sources {
 		if e, ok := s.errs[src.Name]; ok && before[src.Name].same(src) {
 			keep[src.Name] = e
+		}
+	}
+	// The copies of lists taken out, or now fetched from elsewhere, go: a
+	// list added again later under the same name starts afresh.
+	now := map[string]string{}
+	for _, src := range sources {
+		now[src.Name] = s.cachePath(src)
+	}
+	for name, src := range before {
+		if p := s.cachePath(src); p != "" && now[name] != p {
+			_ = os.Remove(p)
+			_ = os.Remove(filepath.Join(s.dir, name+".txt"))
 		}
 	}
 	s.sources, s.errs = slices.Clone(sources), keep
@@ -436,11 +522,13 @@ func (s *Set) named(src Source) bool {
 	return slices.ContainsFunc(s.sources, src.same)
 }
 
+// cachePath is where the last good copy of src is kept: by its name and
+// what it is fetched from and how it is read (identity).
 func (s *Set) cachePath(src Source) string {
 	if s.dir == "" {
 		return ""
 	}
-	return filepath.Join(s.dir, src.Name+".txt")
+	return filepath.Join(s.dir, src.Name+"."+src.identity()+".txt")
 }
 
 // Match names the lists addr is on. A nil Set names none.
@@ -522,11 +610,26 @@ func (s *Set) fetch(ctx context.Context, src Source) ([]byte, error) {
 		// The key goes along with every redirect, so each is checked too.
 		ctx = context.WithValue(ctx, keyHosts{}, rule)
 	}
+	if len(src.Hosts) > 0 {
+		// A link of the account's own: there, and its redirects, too.
+		ctx = context.WithValue(ctx, linkHosts{}, src.Hosts)
+	}
+	// Whatever goes wrong, the error is shown and logged: never with the key.
+	scrub := func(err error) error {
+		if err == nil || key == "" {
+			return err
+		}
+		msg := strings.NewReplacer(url.PathEscape(key), "{key}", key, "{key}").Replace(err.Error())
+		return errors.New(msg)
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
 	if err != nil {
-		return nil, withoutURL(err)
+		return nil, scrub(withoutURL(err))
 	}
 	req.Header.Set("User-Agent", "tempeh feed")
+	if len(src.Hosts) > 0 && !HostWithin(req.URL.Hostname(), src.Hosts) {
+		return nil, fmt.Errorf("its link must lead to %s", strings.Join(src.Hosts, ", "))
+	}
 	if rule != nil {
 		if !rule.Allows(req.URL.Hostname()) { // Check refused it already; a key never leaves its hosts
 			return nil, fmt.Errorf("the %s key goes to %s only", src.Key, strings.Join(rule.Hosts, ", "))
@@ -537,7 +640,7 @@ func (s *Set) fetch(ctx context.Context, src Source) ([]byte, error) {
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, withoutURL(err)
+		return nil, scrub(withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -547,7 +650,7 @@ func (s *Set) fetch(ctx context.Context, src Source) ([]byte, error) {
 	if err == nil && len(data) > maxBytes {
 		err = fmt.Errorf("larger than %d MB", maxBytes>>20)
 	}
-	return data, err
+	return data, scrub(err)
 }
 
 // refresh updates one list. On any failure the last good one stays.
@@ -566,7 +669,9 @@ func (s *Set) refresh(ctx context.Context, src Source) error {
 		return nil
 	}
 	before := (*s.lists.Load())[src.Name]
-	if before != nil && src.URL != "" && 2*len(p) < before.entries {
+	// A list that shrinks below half is taken for broken, unless it is a
+	// small one: Feodo Tracker holds a handful, and empties when they go.
+	if before != nil && src.URL != "" && before.entries >= minShrinkCheck && 2*len(p) < before.entries {
 		s.mu.Unlock()
 		return fmt.Errorf("only %d entries, %d before: refused as broken", len(p), before.entries)
 	}
@@ -604,22 +709,35 @@ func (s *Set) refresh(ctx context.Context, src Source) error {
 			os.Remove(f.Name())
 			return werr
 		}
-		return os.Rename(f.Name(), path)
+		if err := os.Rename(f.Name(), path); err != nil {
+			return err
+		}
+		_ = os.Remove(filepath.Join(s.dir, src.Name+".txt")) // a copy named the old way
 	}
 	return nil
 }
 
-// keyHosts carries a request's key rule to its redirects.
-type keyHosts struct{}
+// keyHosts carries a request's key rule to its redirects, linkHosts the
+// hosts a link of the account's own may lead to.
+type (
+	keyHosts  struct{}
+	linkHosts struct{}
+)
 
 // httpsOnly refuses a redirect away from https, and one that would carry a
 // key to another host: Go sends a header such as key on with a redirect.
+// A link of the account's own (a token in it) stays on its hosts, and no
+// redirect tells the next host where it came from (Referer).
 func httpsOnly(req *http.Request, via []*http.Request) error {
+	req.Header.Del("Referer")
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("redirected to %s, not https", req.URL.Scheme)
 	}
 	if r, ok := req.Context().Value(keyHosts{}).(*KeyRule); ok && !r.Allows(req.URL.Hostname()) {
 		return fmt.Errorf("redirected to %s with the key: refused", req.URL.Hostname())
+	}
+	if hosts, ok := req.Context().Value(linkHosts{}).([]string); ok && !HostWithin(req.URL.Hostname(), hosts) {
+		return fmt.Errorf("redirected to %s, away from the list's own: refused", req.URL.Hostname())
 	}
 	if len(via) >= 5 {
 		return errors.New("too many redirects")

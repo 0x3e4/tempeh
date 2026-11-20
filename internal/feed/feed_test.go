@@ -43,10 +43,14 @@ not an address
 			t.Errorf("%d: %s, want %s", i, got[i], want[i])
 		}
 	}
-	for _, bad := range []string{"", "<html><body>503</body></html>", "# only comments\n"} {
+	for _, bad := range []string{"", "<html><body>503</body></html>", "# a banner\n<html>503</html>\n", "fe80::1%eth0\n"} {
 		if _, err := Parse(strings.NewReader(bad)); err == nil {
 			t.Errorf("%q passed as a list", bad)
 		}
+	}
+	// Nothing but comments is a list with nothing on it (Feodo Tracker's, at times).
+	if got, err := Parse(strings.NewReader("# Feodo Tracker\n# no entries\n")); err != nil || len(got) != 0 {
+		t.Errorf("comments only: %v %v", got, err)
 	}
 }
 
@@ -128,12 +132,16 @@ func TestSet(t *testing.T) {
 	if len(s.Match(addr("192.0.2.1"))) != 0 || !strings.Contains(s.Status()[0].Error, "wider") {
 		t.Errorf("0.0.0.0/0 taken: %+v", s.Status()[0])
 	}
-	body = "203.0.113.0/24\n198.51.100.0/24\n192.0.2.0/24\n"
+	var big strings.Builder
+	for i := range 120 {
+		big.WriteString(netip.AddrFrom4([4]byte{198, 18, byte(i), 0}).String() + "/24\n")
+	}
+	body = big.String() + "203.0.113.0/24\n"
 	s.Refresh(context.Background())
 	body = "192.0.2.7\n"
 	s.Refresh(context.Background())
 	if len(s.Match(addr("203.0.113.9"))) != 1 || !strings.Contains(s.Status()[0].Error, "refused as broken") {
-		t.Errorf("a list that shrank to a third: %+v", s.Status()[0])
+		t.Errorf("a list that shrank to a hundredth: %+v", s.Status()[0])
 	}
 	body = "203.0.113.0/24\n"
 
