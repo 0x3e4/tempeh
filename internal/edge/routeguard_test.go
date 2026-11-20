@@ -49,7 +49,7 @@ func TestRuntimeRoutesRefuse(t *testing.T) {
 			t.Errorf("RefusedRouteAddr(%s) = %v", addr, got)
 		}
 	}
-	if err := routeDialControl([]string{"9100"})("tcp", "10.0.0.5:9100", nil); err != nil {
+	if err := routeDialControl([]string{"9100"}, nil)("tcp", "10.0.0.5:9100", nil); err != nil {
 		t.Errorf("a port of tempeh's on another host: %v", err)
 	}
 }

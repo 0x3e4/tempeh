@@ -227,7 +227,12 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	s.Routes, _ = state.NewRoutes("")
 	s.Bypass, _ = state.NewBypasses("")
 	s.Servers, _ = state.NewServers("")
-	s.routeControl = routeDialControl(ownPorts(cfg))
+	s.routeControl = routeDialControl(ownPorts(cfg), func() config.Allow {
+		if l := s.limits.Load(); l != nil {
+			return l.upstreamAllow
+		}
+		return config.Allow{}
+	})
 	s.Bots, _ = state.NewBots("")
 	s.operators = state.NewRates(10_000)
 	s.mcpRates = state.NewRates(100_000)

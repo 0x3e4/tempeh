@@ -563,6 +563,7 @@ routes:
 | `host` | The `Host` the upstream gets. Empty keeps the visitor's, `upstream` sends the upstream's own name, and anything else is sent as it is. |
 | `sni_from_host` | Asks for the `Host` above in the handshake and checks the certificate against it, instead of the name in `upstream`. |
 | `tls_verify` | `upstream_tls_verify` for this route. |
+| `guarded` | Every connection to its addresses is checked, as for a route added on the dashboard (below), which writes it. |
 
 Point the host's DNS at tempeh. Keys are host names or `*.domain`, which
 stands for the subdomains and not for the domain itself. A name of its own
@@ -625,9 +626,24 @@ A route added there can reach whatever tempeh can, but not:
 - multicast and unspecified addresses.
 
 A name is checked for every address it resolves to when the route is added,
-and every connection is checked again when it is made, so a name that
-resolves to something else later is caught too. A route in `tempeh.yaml`
+and every connection is checked again when it is made, its health check's
+too, so a name that resolves to something else later is caught too. The
+route carries `guarded: true` in tempeh.yaml for that, and keeps it when
+the dashboard changes it. A route or backend written by hand without it
 may go anywhere, loopback included.
+
+`upstream_allow` lets guarded routes reach an address anyway, such as an
+app beside tempeh. It takes an address with a port, an address (all its
+ports) or a network, no names, since the check comes after a name is
+resolved. One of tempeh's own ports opens only to an entry with that very
+address and port, never to an address or a network, and a network of
+everything (`0.0.0.0/0`) is refused. Only tempeh.yaml sets it, by hand; the
+dashboard never writes it, but takes it into account when a route is added.
+A reload takes it up, and guarded upstreams then connect afresh.
+
+```yaml
+upstream_allow: ["127.0.0.1:3000", "[::1]:3000"]
+```
 
 ### When an upstream's certificate is expired
 
@@ -748,6 +764,12 @@ serve, and is cheap:
 
 A check through a proxy says the proxy is up, not the app behind it; a
 path the proxy passes on (an app's health endpoint) says both.
+
+**Across a reload,** an upstream whose settings did not change keeps what
+it knows: the addresses that are out or warming up, the requests in
+flight, its connections. A reload that changes one route, or only rules,
+resets no other. One that changed gets a fresh start, and the one it
+replaces closes its idle connections.
 
 #### What every address shares
 
@@ -1303,7 +1325,7 @@ backends:
 | `slow_start` | an address that comes back takes its share over this long, 1s to 1h | 0: all at once |
 | `sticky: cookie` | keeps a visitor on one address by a cookie | none |
 | `sticky: client` | the same by the client's address, for clients without cookies | none |
-| `cookie` | the sticky cookie's name | `tempeh_srv`; `tempeh_srv_` and the backend's name for a backend |
+| `cookie` | the sticky cookie's name, not one of tempeh's own | `tempeh_srv`; `tempeh_srv_` and the backend's name for a backend; for a route of its own, one named after the host and the route's `name` when no other route of the host has it (a route naming a backend counts by the backend's name), else its place in the list |
 
 `upstream_balance` is read at startup, like `upstream`; a backend's and a
 route's on reload. A route naming a backend takes the backend's balance; a
@@ -7729,7 +7751,7 @@ A reload takes up:
 | --- | --- |
 | Certificates | `tls` (but not `tls.reload`) |
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `bots.categories` |
-| Where requests go | `routes`, `backends`, `hosts`, `hide_response_headers` |
+| Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
 | Lists and alerts | `feeds.lists`, `integrations`, `greynoise`, `lookups`, `reports`, `notify`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth` and `oidc`, except `oidc.ask_name`), `write_config` |
@@ -7745,7 +7767,7 @@ the restart.
 | **`listen`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`) |
 | **`tls`** | certificates: one per site, picked by SNI, renewals picked up without a restart |
 | **`upstream`** | where allowed requests go: one address or several, with `upstream_fail_timeout`, `upstream_health`, `upstream_timeout` and `upstream_balance` (see [Several upstreams](#several-upstreams), [Timeouts](#timeouts) and [Balancing](#balancing)); `upstream_sni_from_host` for a proxy that keeps its own certificates, `upstream_tls_verify` for an expired or self-signed one |
-| **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](#routes-and-backends)) |
+| **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](#routes-and-backends)); `guarded` on what the dashboard writes, and `upstream_allow` for what those may reach anyway |
 | **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
 | **`write_config`, `rule_modes`, `bots.categories`** | whether changes made on the dashboard or through the admin API go into this file; the modes of rules by id; what to do with each category of bots (see [Written into tempeh.yaml](#written-into-tempehyaml)) |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |

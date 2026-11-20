@@ -152,6 +152,11 @@ type Health struct {
 	Rise int `yaml:"rise"` // passes in a row to take it back, default 2
 }
 
+// set reports whether any of the health check is set.
+func (h Health) set() bool {
+	return h.Path != "" || h.Interval != 0 || h.Timeout != 0 || len(h.Status) > 0 || h.Host != "" || h.Port != 0 || h.Fall != 0 || h.Rise != 0
+}
+
 // check validates the health check and fills in its defaults.
 func (h *Health) check(key string, sniFromHost bool) error {
 	if h.Path == "" {

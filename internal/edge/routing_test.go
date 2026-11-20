@@ -2,6 +2,7 @@ package edge
 
 import (
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +10,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 )
@@ -213,5 +216,36 @@ func TestBackgroundFetchesFollowRoutes(t *testing.T) {
 	}
 	if u := h.srv.upstreamAt("plain.example.com", "/robots.txt"); u != h.srv.upstream {
 		t.Error("a host without routes left the main upstream")
+	}
+}
+
+// A reload keeps the upstreams whose settings did not change, and what
+// they know (here an address taken out after a failure); a changed one is
+// built again, and the one dropped lets go of its connections.
+func TestReloadKeepsUpstreams(t *testing.T) {
+	h, _ := routingHarness(t)
+	rt := h.srv.routes()
+	api, beta := rt.backends["api"], rt.m["shop.example.com"][1].up
+	api.targets[0].down.Store(time.Now().Add(time.Hour).UnixNano())
+
+	h.srv.SetLimits(h.srv.cfg) // a reload that changes no route, as a rule edit makes
+	rt2 := h.srv.routes()
+	if rt2 == rt || rt2.backends["api"] != api || rt2.m["shop.example.com"][1].up != beta {
+		t.Fatal("a reload that changed no route built the upstreams again")
+	}
+	if api.targets[0].down.Load() == 0 {
+		t.Fatal("the address taken out came back with the reload")
+	}
+
+	other, _ := namedService(t, "other")
+	c := *h.srv.cfg
+	c.Backends = maps.Clone(c.Backends)
+	b := c.Backends["api"]
+	b.Upstream = config.Upstreams{{URL: other.URL, Weight: 1}}
+	c.Backends["api"] = b
+	h.srv.SetLimits(&c)
+	rt3 := h.srv.routes()
+	if rt3.backends["api"] == api || rt3.m["shop.example.com"][1].up != beta || rt3.backends["web"] != rt.backends["web"] {
+		t.Fatal("a changed backend was kept, or an unchanged one built again")
 	}
 }

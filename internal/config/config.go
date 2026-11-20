@@ -131,7 +131,12 @@ type Config struct {
 	// Backends are upstreams with a name, which routes send requests to:
 	// one health check and one set of addresses for every route naming it.
 	Backends map[string]Backend `yaml:"backends"`
-	Admin    struct {
+	// UpstreamAllow are addresses a guarded route or backend may still
+	// connect to (a local app on 127.0.0.1:3000): an address with a port,
+	// or a network (all its ports). Only in tempeh.yaml by hand: the
+	// dashboard never writes it. Applied on reload.
+	UpstreamAllow []string `yaml:"upstream_allow"`
+	Admin         struct {
 		Listen    string `yaml:"listen"`
 		TokenFile string `yaml:"token_file"`
 		Token     string `yaml:"-"` // from TEMPEH_ADMIN_TOKEN or token_file
@@ -644,6 +649,7 @@ type Config struct {
 
 	trusted       []netip.Prefix
 	neverEscalate []netip.Prefix
+	upstreamAllow Allow
 }
 
 // Roles list who has each role on the dashboard: group names, user names
@@ -889,6 +895,11 @@ type Route struct {
 	SNIFromHost bool `yaml:"sni_from_host"`
 	// TLSVerify is upstream_tls_verify for this route; empty inherits it.
 	TLSVerify string `yaml:"tls_verify"`
+	// Guarded: every connection to its addresses (and its health check's)
+	// is refused to loopback, link-local and metadata addresses and to
+	// tempeh's own ports, after the name was resolved, unless
+	// upstream_allow names it. The dashboard writes it on what it adds.
+	Guarded bool `yaml:"guarded"`
 }
 
 // validHeaderName reports whether h is an HTTP header name (a token).
@@ -1002,6 +1013,11 @@ func checkTLSVerify(key, v string) error {
 // checkUpstreams validates the routes and normalizes their keys and
 // defaults.
 func (c *Config) checkUpstreams() error {
+	allow, err := parseAllow(c.UpstreamAllow)
+	if err != nil {
+		return err
+	}
+	c.upstreamAllow = allow
 	if err := checkTLSVerify("upstream_tls_verify", c.UpstreamTLSVerify); err != nil {
 		return err
 	}
@@ -1362,6 +1378,9 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("visitor_cookie.max_age must be 1h to 9600h (400 days)")
 	}
 	if err := cookieNames(c.VisitorCookie.Name, c.Challenge.Cookie); err != nil {
+		return nil, err
+	}
+	if err := c.checkStickyCookies(); err != nil {
 		return nil, err
 	}
 	if c.Swarms.MaxTracked < 100 {

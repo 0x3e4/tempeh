@@ -83,6 +83,8 @@ upstream_tls_verify: full
 #     sni_from_host: false    # upstream_sni_from_host for this route
 #     health: {path: /health} # upstream_health for this route
 #     tls_verify: full        # upstream_tls_verify for this route; empty inherits it
+#     guarded: false          # true: every connection is checked (no loopback,
+#                             # metadata or own ports); the dashboard writes it
 #   shop.example.com:         # or a list: the first route that holds takes a
 #     - name: api             # request (path, methods and when all hold); one
 #       path: /api            # none takes gets 404. README "Routes and backends"
@@ -98,6 +100,10 @@ upstream_tls_verify: full
 backends: {}
 #   api: {upstream: [http://api-a:8080, http://api-b:8080], health: {path: /healthz}}
 #   web: {upstream: http://web:3000}
+# What routes and backends with guarded: true may still reach: an address with
+# a port, an address or a network, no names (README "Routes added on the
+# dashboard"). Only here, by hand: the dashboard never writes it. On reload.
+upstream_allow: []           # e.g. ["127.0.0.1:3000", "[::1]:3000"]; tempeh's own ports only by address:port
 
 admin:
   # Never publish this port to the internet, but keep it on all interfaces:

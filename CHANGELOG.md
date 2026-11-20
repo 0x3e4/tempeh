@@ -724,6 +724,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A route of its own with a `name` unique in its host's list gets a sticky
+  cookie named after the name, not its place, so adding or moving routes
+  keeps its visitors where they are; such routes with `sticky: cookie`
+  start over once. A sent `host` must be a name (no path or spaces), a
+  route naming a backend may not set health keys or `guarded` (the
+  backend's), and a sticky cookie may not take the name of tempeh's own.
 - GreyNoise's lookups run on an engine of their own (`internal/lookup`),
   which other services' lookups will share. Nothing changes for GreyNoise:
   the same queue, pace, limits and cache, and the same names in Redis, so
@@ -907,6 +913,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A reload no longer resets every upstream: one whose settings did not
+  change keeps which addresses are out or warming up, its requests in
+  flight and its connections, so a dead address does not get requests
+  again after a rule or route edit. One dropped closes its idle
+  connections.
 - GreyNoise's free allowance (50 lookups a week with a key) no longer runs
   out in an hour. tempeh reads what the key has left from GreyNoise's
   `X-RateLimit-*` headers and spreads it over the time until it renews,
@@ -1070,6 +1081,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A route the dashboard wrote into tempeh.yaml lost the checks of every
+  connection it had in the data directory: now it carries `guarded: true`
+  there, and the edge checks it again (no loopback, link-local or
+  metadata address, not tempeh's own ports, after DNS, health checks
+  too). Routes written into the file before this need `guarded: true`
+  added by hand. `upstream_allow` (by hand only) lets guarded routes
+  reach an address anyway, such as an app beside tempeh; tempeh's own
+  ports only through an entry with that address and port.
 - An attacker with many addresses could slow every request down with
   bans: each was checked against every ban, the expired ones included
   until someone listed them, and repeat offenders' bans had no bound, so

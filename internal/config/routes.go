@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"strings"
 	"time"
@@ -27,6 +28,8 @@ type Backend struct {
 	Timeout Timeouts `yaml:"timeout"`
 	// Balance spreads the requests over its addresses.
 	Balance Balance `yaml:"balance"`
+	// Guarded as for a route.
+	Guarded bool `yaml:"guarded"`
 }
 
 // RouteList is a host's routes: in tempeh.yaml one route, or a list whose
@@ -110,6 +113,9 @@ func (b *Backend) check(key, defaultVerify string) error {
 	if err := b.Balance.check(key + ": balance"); err != nil {
 		return err
 	}
+	if err := checkSendHost(key+": host", b.Host); err != nil {
+		return err
+	}
 	if b.TLSVerify == "" {
 		b.TLSVerify = defaultVerify
 	}
@@ -190,8 +196,8 @@ func (c *Config) checkRoute(at string, r Route) (Route, error) {
 	}
 	switch {
 	case r.Backend != "":
-		if r.own().Upstream != nil || r.Health.Path != "" || r.Host != "" || r.SNIFromHost || r.TLSVerify != "" || r.Balance != (Balance{}) {
-			return r, fmt.Errorf("%s: backend %q or an upstream of the route's own, not both (host, health, sni_from_host, tls_verify and balance belong to the backend)", at, r.Backend)
+		if r.own().Upstream != nil || r.Health.set() || r.Host != "" || r.SNIFromHost || r.TLSVerify != "" || r.Balance != (Balance{}) || r.Guarded {
+			return r, fmt.Errorf("%s: backend %q or an upstream of the route's own, not both (host, health, sni_from_host, tls_verify, balance and guarded belong to the backend)", at, r.Backend)
 		}
 		if _, ok := c.Backends[r.Backend]; !ok {
 			return r, fmt.Errorf("%s: backend %q is not in backends", at, r.Backend)
@@ -384,3 +390,109 @@ func (b Balance) String() string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// checkSendHost checks the Host an upstream is sent: empty, "upstream", or
+// a name (with a port) on one line, no path.
+func checkSendHost(key, h string) error {
+	if h == "" || h == "upstream" {
+		return nil
+	}
+	if len(h) > 255 || strings.ContainsAny(h, "/?#@\\") || strings.IndexFunc(h, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
+		return fmt.Errorf("%s: %q: a host name (with a port), \"upstream\", or nothing", key, h)
+	}
+	return nil
+}
+
+// Allow is upstream_allow: what a guarded route may connect to anyway.
+type Allow struct {
+	Nets  []netip.Prefix
+	Ports []netip.AddrPort
+}
+
+// AllowsExactly reports whether an entry names ap, address and port.
+func (a Allow) AllowsExactly(ap netip.AddrPort) bool {
+	ip := ap.Addr().Unmap()
+	for _, p := range a.Ports {
+		if p.Addr().Unmap() == ip && p.Port() == ap.Port() {
+			return true
+		}
+	}
+	return false
+}
+
+// Allows reports whether a guarded connection to ap is let through: an
+// entry names it, or its address, or a network that holds it.
+func (a Allow) Allows(ap netip.AddrPort) bool {
+	ip := ap.Addr().Unmap()
+	if a.AllowsExactly(ap) {
+		return true
+	}
+	for _, n := range a.Nets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// UpstreamAllowed is upstream_allow, read.
+func (c *Config) UpstreamAllowed() Allow { return c.upstreamAllow }
+
+func parseAllow(list []string) (Allow, error) {
+	var a Allow
+	for _, s := range list {
+		s = strings.TrimSpace(s)
+		if ap, err := netip.ParseAddrPort(s); err == nil && ap.Port() != 0 {
+			a.Ports = append(a.Ports, netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()))
+			continue
+		}
+		if p, err := netip.ParsePrefix(s); err == nil {
+			if p.Bits() == 0 {
+				return Allow{}, fmt.Errorf("upstream_allow: %q would let guarded routes reach everything: name the addresses", s)
+			}
+			a.Nets = append(a.Nets, p.Masked())
+			continue
+		}
+		if ip, err := netip.ParseAddr(s); err == nil {
+			a.Nets = append(a.Nets, netip.PrefixFrom(ip.Unmap(), ip.Unmap().BitLen()))
+			continue
+		}
+		return Allow{}, fmt.Errorf("upstream_allow: %q: an address with a port (127.0.0.1:3000, [::1]:3000), an address, or a network (10.0.0.0/8); names are not taken, as the check comes after they are resolved", s)
+	}
+	return a, nil
+}
+
+// checkStickyCookies refuses a sticky cookie named as one of tempeh's own:
+// tempeh takes the sticky cookie off what goes upstream, so the visitor or
+// clearance cookie would be lost.
+func (c *Config) checkStickyCookies() error {
+	own := []string{c.VisitorCookie.Name, c.Challenge.Cookie}
+	check := func(at, name string) error {
+		for _, o := range own {
+			if name != "" && strings.EqualFold(name, o) {
+				return fmt.Errorf("%s: balance.cookie %q is tempeh's own cookie", at, name)
+			}
+		}
+		return nil
+	}
+	if err := check("upstream_balance", c.UpstreamBalance.Cookie); err != nil {
+		return err
+	}
+	for name, b := range c.Backends {
+		if err := check("backends: "+name, b.Balance.Cookie); err != nil {
+			return err
+		}
+	}
+	for host, list := range c.Routes {
+		for i, r := range list {
+			if err := check(fmt.Sprintf("routes: %s: route %d", host, i+1), r.Balance.Cookie); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Key says what a guarded upstream may reach: two of the same key reach
+// the same, so one built for an older upstream_allow is not kept.
+func (a Allow) Key() string { return fmt.Sprint(a.Nets, a.Ports) }

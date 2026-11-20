@@ -97,13 +97,13 @@ func TestConfigFileWrites(t *testing.T) {
 	if code := do("POST", "/api/routes", `{"host":"api.example.com","upstream":"http://192.0.2.10:8080","send_host":"upstream"}`); code != 200 {
 		t.Fatalf("route: %d", code)
 	}
-	fileHas(t, path, "routes:\n  api.example.com:\n    host: upstream\n    upstream: http://192.0.2.10:8080\n")
+	fileHas(t, path, "routes:\n  api.example.com:\n    guarded: true\n    host: upstream\n    upstream: http://192.0.2.10:8080\n")
 	fileHas(t, path, "  - api.example.com\n") // and its host is served
 	// A simple route is the dashboard's to replace, and to take out.
 	if code := do("POST", "/api/routes", `{"host":"api.example.com","upstream":"http://192.0.2.11:8080"}`); code != 200 {
 		t.Fatalf("replace the route: %d", code)
 	}
-	fileHas(t, path, "  api.example.com:\n    upstream: http://192.0.2.11:8080\n")
+	fileHas(t, path, "  api.example.com:\n    guarded: true\n    upstream: http://192.0.2.11:8080\n")
 	if code := do("DELETE", "/api/routes/api.example.com", ""); code != 204 {
 		t.Fatalf("remove the route: %d", code)
 	}
@@ -333,7 +333,7 @@ func TestTakeIntoFile(t *testing.T) {
 		t.Fatalf("%d %v", n, err)
 	}
 	fileHas(t, path, "  - shop.example.com\n")
-	fileHas(t, path, "  api.example.com:\n    host: upstream\n    upstream: http://192.0.2.10:8080\n")
+	fileHas(t, path, "  api.example.com:\n    guarded: true\n    host: upstream\n    upstream: http://192.0.2.10:8080\n")
 	fileHas(t, path, "bots:\n  categories:\n    ai_crawler: block\n")
 	fileHas(t, path, "rule_modes:\n  "+id+": shadow\n")
 	fileLacks(t, path, "192.0.2.99")

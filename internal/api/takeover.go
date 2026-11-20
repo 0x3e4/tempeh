@@ -45,7 +45,7 @@ func (a *API) TakeIntoFile() (int, error) {
 			dropped = append(dropped, "route "+r.Host+": tempeh.yaml has one")
 			continue
 		}
-		route := map[string]any{"upstream": r.Upstream}
+		route := map[string]any{"upstream": r.Upstream, "guarded": true} // guarded as it was in the data directory
 		if r.SendHost != "" {
 			route["host"] = r.SendHost
 		}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,10 +131,52 @@ routes:
 		{`upstream_balance: {sticky: ip}`, "sticky"},
 		{`upstream_balance: {cookie: x}`, "sticky: cookie"},
 		{`upstream_balance: {sticky: cookie, cookie: "a b"}`, "cookie name"},
-		{"backends: {app: {upstream: http://a}}\nroutes: {x.example.com: [{backend: app, balance: {sticky: client}}]}", "balance belong"},
+		{"backends: {app: {upstream: http://a}}\nroutes: {x.example.com: [{backend: app, balance: {sticky: client}}]}", "belong to the backend"},
 	} {
 		if _, err := loadRoutes(t, bad.yaml+"\n"); err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Errorf("%s: %v, want %q", bad.yaml, err, bad.want)
+		}
+	}
+}
+
+// guarded belongs to the backend a route names; a send Host is a name;
+// upstream_allow takes addresses with ports, addresses and networks, no
+// names; a sticky cookie is not one of tempeh's own.
+func TestGuardedAndAllow(t *testing.T) {
+	c, err := loadRoutes(t, "upstream_allow: [\"127.0.0.1:3000\", \"10.0.0.0/8\", \"::1\"]\n"+
+		"backends:\n  app: {upstream: http://a, guarded: true}\n"+
+		"routes:\n  x.example.com: {upstream: http://b, guarded: true, host: upstream}\n  y.example.com: {backend: app}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Backends["app"].Guarded || !c.Routes["x.example.com"][0].Guarded {
+		t.Error("guarded not read")
+	}
+	a := c.UpstreamAllowed()
+	for ap, want := range map[string]bool{"127.0.0.1:3000": true, "127.0.0.1:3001": false, "10.1.2.3:80": true, "[::1]:9": true, "[::2]:9": false} {
+		if got := a.Allows(netip.MustParseAddrPort(ap)); got != want {
+			t.Errorf("allows %s: %v", ap, got)
+		}
+	}
+	for _, bad := range []struct{ yaml, want string }{
+		{"backends: {app: {upstream: http://a}}\nroutes: {x.example.com: {backend: app, guarded: true}}", "belong to the backend"},
+		{"backends: {app: {upstream: http://a}}\nroutes: {x.example.com: {backend: app, health: {interval: 5s}}}", "belong to the backend"},
+		{"routes: {x.example.com: {upstream: http://a, host: \"a/b\"}}", "host"},
+		{"routes: {x.example.com: {upstream: http://a, host: \"a b\"}}", "host"},
+		{"upstream_allow: [app.internal:3000]", "upstream_allow"},
+		{"routes: {x.example.com: {upstream: http://a, balance: {sticky: cookie, cookie: tempeh_visit}}}", "tempeh's own cookie"},
+	} {
+		if _, err := loadRoutes(t, bad.yaml+"\n"); err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("%s: %v, want %q", bad.yaml, err, bad.want)
+		}
+	}
+}
+
+// A network of everything in upstream_allow is refused.
+func TestAllowEverythingRefused(t *testing.T) {
+	for _, s := range []string{"0.0.0.0/0", "::/0"} {
+		if _, err := loadRoutes(t, "upstream_allow: [\""+s+"\"]\n"); err == nil {
+			t.Errorf("%s taken", s)
 		}
 	}
 }

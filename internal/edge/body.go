@@ -36,6 +36,7 @@ type hotLimits struct {
 	backends       map[string]config.Backend
 	botCategories  map[string]string // bots.categories: the bot rules in tempeh.yaml
 	tlsVerify      string            // upstream_tls_verify, for routes added at runtime
+	upstreamAllow  config.Allow      // upstream_allow: what guarded routes may reach anyway
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -66,7 +67,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
-		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, hideHeaders: cfg.HideResponseHeaders,
+		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
 		botCategories: cfg.Bots.Categories})
 }
 

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -366,10 +367,24 @@ func (a *API) listRoutes(w http.ResponseWriter, _ *http.Request) {
 // the name resolves to now. A name that does not resolve yet is let
 // through; the edge checks every address it connects to as well, which
 // also catches a name that resolves to something else later.
-func refusedUpstream(ctx context.Context, host string) string {
-	host = strings.Trim(host, "[]")
+func refusedUpstream(ctx context.Context, u *url.URL, allow config.Allow) string {
+	host := u.Hostname()
+	port, _ := strconv.Atoi(u.Port())
+	if port == 0 {
+		port = 80
+		if u.Scheme == "https" {
+			port = 443
+		}
+	}
+	// upstream_allow lets an address through, as at every connection.
+	refused := func(ip netip.Addr) string {
+		if allow.Allows(netip.AddrPortFrom(ip.Unmap(), uint16(port))) {
+			return ""
+		}
+		return edge.RefusedRouteAddr(ip)
+	}
 	if ip, err := netip.ParseAddr(host); err == nil {
-		if why := edge.RefusedRouteAddr(ip); why != "" {
+		if why := refused(ip); why != "" {
 			return host + " is " + why
 		}
 		return ""
@@ -378,7 +393,7 @@ func refusedUpstream(ctx context.Context, host string) string {
 	defer cancel()
 	ips, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	for _, ip := range ips {
-		if why := edge.RefusedRouteAddr(ip); why != "" {
+		if why := refused(ip); why != "" {
 			return host + " resolves to " + ip.String() + ", " + why
 		}
 	}
@@ -421,7 +436,7 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, _ := url.Parse(req.Upstream)
-	if why := refusedUpstream(r.Context(), u.Hostname()); why != "" {
+	if why := refusedUpstream(r.Context(), u, cfg.UpstreamAllowed()); why != "" {
 		writeErr(w, http.StatusBadRequest, "upstream: "+why)
 		return
 	}
@@ -437,7 +452,10 @@ func (a *API) addRoute(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusConflict, host+" has routes with conditions or a backend in tempeh.yaml: change them there")
 			return
 		}
-		route := map[string]any{"upstream": req.Upstream}
+		// guarded: the edge checks every connection of it, as of a route kept
+		// in the data directory (whoever may change the dashboard may not
+		// point tempeh at its own ports or at instance metadata).
+		route := map[string]any{"upstream": req.Upstream, "guarded": true}
 		if req.SendHost != "" {
 			route["host"] = req.SendHost
 		}

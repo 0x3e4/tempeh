@@ -329,33 +329,43 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *
 	return siteNames{next: t, port: port}
 }
 
-// RefusedRouteAddr says why a route added at runtime (the dashboard, the
-// admin API) may not connect to ip, or "" if it may: netguard.Refused.
-// Whoever may change the dashboard may publish what tempeh reaches, but not
-// instance metadata nor tempeh's own listeners. A route in tempeh.yaml may
-// go anywhere.
+// RefusedRouteAddr says why a guarded route (one the dashboard or the admin
+// API added: guarded: true in tempeh.yaml, or kept in the data directory)
+// may not connect to ip, or "" if it may: netguard.Refused. Whoever may
+// change the dashboard may publish what tempeh reaches, but not instance
+// metadata nor tempeh's own listeners. A route written by hand without
+// guarded may go anywhere.
 func RefusedRouteAddr(ip netip.Addr) string { return netguard.Refused(ip) }
 
 // routeDialControl refuses, after the name was resolved (so a name that
 // resolves to something else later, DNS rebinding, is caught too), a
 // connection RefusedRouteAddr refuses, and one to own: tempeh's listen,
 // admin and dashboard ports on any address of this host, where the
-// dashboard answers without a login.
-func routeDialControl(own []string) func(string, string, syscall.RawConn) error {
+// dashboard answers without a login. What allowed (upstream_allow, as in
+// effect now) names goes through; one of tempeh's own ports only where an
+// entry names that address and port, never by an address or a network.
+func routeDialControl(own []string, allowed func() config.Allow) func(string, string, syscall.RawConn) error {
 	return func(_, address string, _ syscall.RawConn) error {
-		host, port, err := net.SplitHostPort(address)
+		ap, err := netip.ParseAddrPort(address)
 		if err != nil {
 			return err
 		}
-		ip, err := netip.ParseAddr(host)
-		if err != nil {
-			return err
+		var allow config.Allow
+		if allowed != nil {
+			allow = allowed()
+		}
+		ip, port := ap.Addr().Unmap(), strconv.Itoa(int(ap.Port()))
+		if slices.Contains(own, port) && localAddr(ip) {
+			if allow.AllowsExactly(ap) {
+				return nil
+			}
+			return fmt.Errorf("route refused: %s is tempeh's own port on this host", address)
+		}
+		if allow.Allows(ap) {
+			return nil
 		}
 		if why := RefusedRouteAddr(ip); why != "" {
 			return fmt.Errorf("route refused: %s is %s", ip, why)
-		}
-		if slices.Contains(own, port) && localAddr(ip) {
-			return fmt.Errorf("route refused: %s is tempeh's own port on this host", address)
 		}
 		return nil
 	}
@@ -433,4 +443,27 @@ func (s siteNames) RoundTrip(r *http.Request) (*http.Response, error) {
 	out := r.WithContext(r.Context())
 	out.URL = &u
 	return s.next.RoundTrip(out)
+}
+
+// closeIdle closes the idle connections of an upstream no route uses any
+// more; requests on their way finish on theirs.
+func (u *upstream) closeIdle() {
+	if u == nil {
+		return
+	}
+	type idler interface{ CloseIdleConnections() }
+	for _, t := range u.targets {
+		for _, rt := range []http.RoundTripper{t.rt, t.checkRT} {
+			if c, ok := rt.(idler); ok {
+				c.CloseIdleConnections()
+			}
+		}
+	}
+}
+
+// CloseIdleConnections closes those of the transport underneath (closeIdle).
+func (s siteNames) CloseIdleConnections() {
+	if c, ok := s.next.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
 }

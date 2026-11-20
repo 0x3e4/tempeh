@@ -3,6 +3,7 @@ package edge
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -25,6 +26,9 @@ type routeTable struct {
 	// for every route that names it.
 	backends map[string]*upstream
 	added    map[string]bool // hosts whose route was added at runtime
+	// byKey are its upstreams by what they are made of (upstreamKey), for
+	// the next table to keep those whose settings did not change.
+	byKey map[string]*upstream
 }
 
 // route is one route of a host: what it picks, and where it sends it.
@@ -45,7 +49,10 @@ type route struct {
 
 // routes returns the routes in effect, building them again when a reload
 // or a change at runtime made them old. A route in tempeh.yaml wins over
-// one added for the same host.
+// one added for the same host. An upstream whose settings did not change
+// is kept from the table before, with what it knows: which addresses are
+// down or warming up, the requests in flight, its connections. A reload
+// that changes one route, or only rules, so resets nothing else.
 func (s *Server) routes() *routeTable {
 	hot, gen := s.limits.Load(), s.Routes.Gen()
 	if rt := s.routing.Load(); rt != nil && rt.limits == hot && rt.gen == gen {
@@ -53,10 +60,39 @@ func (s *Server) routes() *routeTable {
 	}
 	s.routingMu.Lock()
 	defer s.routingMu.Unlock()
-	if rt := s.routing.Load(); rt != nil && rt.limits == hot && rt.gen == gen {
-		return rt
+	prev := s.routing.Load()
+	if prev != nil && prev.limits == hot && prev.gen == gen {
+		return prev
 	}
-	rt := &routeTable{limits: hot, gen: gen, m: map[string][]*route{}, backends: map[string]*upstream{}, added: map[string]bool{}}
+	rt := &routeTable{limits: hot, gen: gen, m: map[string][]*route{}, backends: map[string]*upstream{}, added: map[string]bool{},
+		byKey: map[string]*upstream{}}
+	// upstreamFor is the upstream of these settings: the table before's if
+	// it had one, else a new one.
+	upstreamFor := func(key string, build func() (*upstream, error)) (*upstream, error) {
+		if u, ok := rt.byKey[key]; ok {
+			return u, nil // another route of the same settings built it already
+		}
+		if prev != nil {
+			if u, ok := prev.byKey[key]; ok {
+				rt.byKey[key] = u
+				return u, nil
+			}
+		}
+		u, err := build()
+		if err == nil {
+			rt.byKey[key] = u
+		}
+		return u, err
+	}
+	// guard is what a guarded upstream may reach (upstream_allow), in its
+	// key: a changed list builds it again, so no connection kept from
+	// before goes where the list no longer lets it.
+	guard := func(guarded bool) string {
+		if !guarded {
+			return ""
+		}
+		return "guarded " + hot.upstreamAllow.Key()
+	}
 	backend := func(name string) *upstream {
 		if u, ok := rt.backends[name]; ok {
 			return u
@@ -65,18 +101,28 @@ func (s *Server) routes() *routeTable {
 		if !ok {
 			return nil
 		}
-		u, err := s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, false, b.Timeout)
+		cookie := "tempeh_srv_" + name
+		key := upstreamKey("backend "+name, b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, guard(b.Guarded), b.Timeout, b.Balance, cookie)
+		u, err := upstreamFor(key, func() (*upstream, error) {
+			u, err := s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, b.Guarded, b.Timeout)
+			if err == nil {
+				u.setBalance(b.Balance, cookie)
+			}
+			return u, err
+		})
 		if err != nil {
 			s.log.Error("backend not used", "backend", name, "err", err)
 			u = nil
-		} else {
-			u.setBalance(b.Balance, "tempeh_srv_"+name)
 		}
 		rt.backends[name] = u
 		return u
 	}
 	for host, list := range hot.routes {
 		var out []*route
+		named := map[string]int{}
+		for _, r := range list {
+			named[r.Name]++
+		}
 		for i, r := range list {
 			rr := &route{name: r.Name, backend: r.Backend, path: r.Path, methods: r.Methods}
 			if r.StripPrefix {
@@ -94,11 +140,25 @@ func (s *Server) routes() *routeTable {
 			if r.Backend != "" {
 				rr.up = backend(r.Backend)
 			} else {
-				u, err := s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false, r.Timeout)
+				// A route with a name of its own in the list keeps its sticky
+				// cookie when routes before it come or go; one without, by
+				// its place.
+				cookie := routeCookie(host, fmt.Sprint(i))
+				if r.Name != "" && named[r.Name] == 1 {
+					cookie = routeCookie(host, "name "+r.Name)
+				}
+				// Two routes of a host with the same settings share one
+				// upstream: the same addresses, checked once.
+				key := upstreamKey("route "+host, r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, guard(r.Guarded), r.Timeout, r.Balance, cookie)
+				u, err := upstreamFor(key, func() (*upstream, error) {
+					u, err := s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, r.Guarded, r.Timeout)
+					if err == nil {
+						u.setBalance(r.Balance, cookie)
+					}
+					return u, err
+				})
 				if err != nil {
 					s.log.Error("route not used", "host", host, "err", err)
-				} else {
-					u.setBalance(r.Balance, routeCookie(host, i))
 				}
 				rr.up = u
 			}
@@ -117,7 +177,11 @@ func (s *Server) routes() *routeTable {
 		if verify == "" {
 			verify = hot.tlsVerify
 		}
-		u, err := s.newUpstream(config.Upstreams{{URL: e.Upstream, Weight: 1}}, config.Health{}, e.SendHost, e.SNIFromHost, verify, true, config.Timeouts{})
+		addrs := config.Upstreams{{URL: e.Upstream, Weight: 1}}
+		key := upstreamKey("added "+host, addrs, config.Health{}, e.SendHost, e.SNIFromHost, verify, guard(true), config.Timeouts{}, config.Balance{}, "")
+		u, err := upstreamFor(key, func() (*upstream, error) {
+			return s.newUpstream(addrs, config.Health{}, e.SendHost, e.SNIFromHost, verify, true, config.Timeouts{})
+		})
 		if err != nil {
 			s.log.Error("route not used", "host", host, "err", err)
 			continue
@@ -125,7 +189,39 @@ func (s *Server) routes() *routeTable {
 		rt.m[host], rt.added[host] = []*route{{up: u}}, true
 	}
 	s.routing.Store(rt)
+	if prev != nil {
+		for key, u := range prev.byKey {
+			if _, kept := rt.byKey[key]; !kept {
+				u.closeIdle() // requests on their way finish; nothing new comes
+			}
+		}
+	}
 	return rt
+}
+
+// upstreamKey says what an upstream is made of: two with the same key are
+// the same upstream. owner keeps apart the upstreams of different backends
+// and hosts.
+func upstreamKey(owner string, addrs config.Upstreams, health config.Health, host string, sni bool, verify string, guarded string,
+	timeout config.Timeouts, balance config.Balance, cookie string) string {
+	if balance.Sticky != "cookie" {
+		cookie = "" // unused: a route's place in its list changes nothing
+	} else if balance.Cookie != "" {
+		cookie = balance.Cookie
+	}
+	b, _ := json.Marshal(struct {
+		Owner   string
+		Addrs   config.Upstreams
+		Health  config.Health
+		Host    string
+		SNI     bool
+		Verify  string
+		Guarded string
+		Timeout config.Timeouts
+		Balance config.Balance
+		Cookie  string
+	}{owner, addrs, health, host, sni, verify, guarded, timeout, balance, cookie})
+	return string(b)
 }
 
 // routesOf are the routes a host (normalized, as stats.Host makes it)
@@ -308,9 +404,10 @@ func (rt *routeTable) routedUpstreams() []*upstream {
 
 // routeCookie is the default name of the sticky cookie of a route's own
 // upstream: one per route, so two routes of a host keep apart whom they
-// stick to.
-func routeCookie(host string, i int) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d", host, i))
+// stick to. which is the route's place in the list ("3", the name it had
+// before names counted) or "name " and its name.
+func routeCookie(host, which string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s", host, which))
 	return "tempeh_srv_" + hex.EncodeToString(sum[:4])
 }
 
