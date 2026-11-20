@@ -145,7 +145,7 @@ func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 		"enabled": on && p.role >= RoleOperator, // bans, bypass, rule modes, shared links
 		"admin":   on && p.role >= RoleAdmin,    // rules, Sigma, hosts, routes, bot rules, reloads
 		"share":   a.Edge.Shares != nil,
-		"docs":    cfg.DocsURL,
+		"docs":    a.docsLink(),
 		"user":    p.user,
 		"role":    p.role.String(),
 		"auth":    cfg.Auth,                              // oidc: the page offers to sign out

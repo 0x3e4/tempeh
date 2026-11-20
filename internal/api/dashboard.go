@@ -91,7 +91,8 @@ func (a *API) DashboardHandler() http.Handler {
 			a.oauthAuthorize(w, r, p, signedIn)
 			return
 		}
-		page := r.URL.Path == "/" || r.URL.Path == "/index.html"
+		docs := r.URL.Path == "/docs" || strings.HasPrefix(r.URL.Path, "/docs/") // the documentation (docs.go), for those signed in
+		page := r.URL.Path == "/" || r.URL.Path == "/index.html" || docs
 		switch {
 		case !signedIn && strings.HasPrefix(r.URL.Path, "/api/"):
 			writeErr(w, http.StatusUnauthorized, "sign in first")
@@ -111,6 +112,10 @@ func (a *API) DashboardHandler() http.Handler {
 			return
 		case p.role == RoleNone:
 			http.Error(w, "no role in dashboard.roles names you or one of your groups", http.StatusForbidden)
+			return
+		}
+		if docs {
+			a.serveDocs(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), whoKey{}, p)))

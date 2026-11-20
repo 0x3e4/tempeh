@@ -5421,7 +5421,8 @@
     renderColChooser();
     try {
       Object.assign(allowed, await api("api/actions"));
-      if (["https:", "http:"].some((s) => String(allowed.docs || "").startsWith(s + "//"))) {
+      // An address of its own, or docs/: the documentation tempeh serves.
+      if (allowed.docs === "docs/" || ["https:", "http:"].some((s) => String(allowed.docs || "").startsWith(s + "//"))) {
         $("docs-link").href = allowed.docs;
         $("docs-link").hidden = false;
       }

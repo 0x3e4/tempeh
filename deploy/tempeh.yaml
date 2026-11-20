@@ -156,7 +156,8 @@ dashboard:
   #   groups_claim: groups
   #   session: 8h               # how long a sign-in lasts
   #   ask_name: true            # ask for an email or user name first, passed on as login_hint; false: straight to the provider
-  docs_url: "https://github.com/0x3e4/tempeh#readme"  # the header's docs link: your own docs (TEMPEH_DASHBOARD_DOCS_URL); "" hides it
+  docs_url: "https://github.com/0x3e4/tempeh#readme"  # the header's docs link (TEMPEH_DASHBOARD_DOCS_URL); left so: docs/, when docs_dir holds them; "" hides it
+  docs_dir: /usr/share/tempeh/docs  # the documentation the dashboard serves under docs/, to those signed in (the image brings it); "": none
   hosts: []               # e.g. [tempeh.example.com]: only answer to these Host headers (against DNS rebinding); empty: only an address or localhost
   # tempeh's own MCP server: Claude (web, desktop, phone, Claude Code) and
   # other MCP clients read tempeh and, for operators who tick it, act in

@@ -182,7 +182,13 @@ type Config struct {
 		// DocsURL is where the header's docs link goes: the documentation
 		// you host (scripts/docs.sh), or TEMPEH_DASHBOARD_DOCS_URL; "" in
 		// tempeh.yaml hides the link.
+		// Left at DefaultDocsURL, it goes to the documentation tempeh serves
+		// itself under docs/ when DocsDir holds it.
 		DocsURL string `yaml:"docs_url"`
+		// DocsDir holds the documentation site tempeh serves under docs/ to
+		// those signed in (the image brings it along); "" or a folder without
+		// an index.html serves none.
+		DocsDir string `yaml:"docs_dir"`
 		// Hosts, if set, are the only Host headers it answers to (the
 		// name the authenticating proxy forwards). A page whose name was
 		// pointed at the dashboard (DNS rebinding) gets 421. Applied on
@@ -766,7 +772,8 @@ func Default() *Config {
 	c.Dashboard.OIDC.Session = 8 * time.Hour
 	c.Dashboard.OIDC.AskName = true
 	c.defaultMCPServer()
-	c.Dashboard.DocsURL = "https://github.com/0x3e4/tempeh#readme"
+	c.Dashboard.DocsURL = DefaultDocsURL
+	c.Dashboard.DocsDir = DefaultDocsDir
 	c.Share.Enabled = true
 	c.Share.MaxTTL = 7 * 24 * time.Hour
 	c.Tarpit.Delay = 10 * time.Second
@@ -1687,3 +1694,11 @@ func (c *Config) checkWritten() error {
 	}
 	return nil
 }
+
+// DefaultDocsURL is where the dashboard's docs link goes without the
+// documentation served by tempeh, and DefaultDocsDir where the image puts
+// that documentation.
+const (
+	DefaultDocsURL = "https://github.com/0x3e4/tempeh#readme"
+	DefaultDocsDir = "/usr/share/tempeh/docs"
+)

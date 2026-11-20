@@ -298,8 +298,9 @@ scripts/rollout.sh --build       # later: rebuild and update the workers one at 
 [Optional profiles](#optional-profiles) adds monitoring, kernel blocking,
 alerts and these docs.
 
-The image build downloads the SigmaHQ web rules (`--build-arg SIGMA_SYNC=false`
-for an offline build). They run in shadow mode until the runtime sync brings
+The image build downloads the SigmaHQ web rules and builds this
+documentation, which the dashboard serves (`--build-arg SIGMA_SYNC=false
+--build-arg DOCS=off` for an offline build). They run in shadow mode until the runtime sync brings
 them ([Keeping the SigmaHQ rules current](#keeping-the-sigmahq-rules-current)).
 State (events, bans, the admin token) lives in the `/data` volume, which both
 workers share.
@@ -352,7 +353,7 @@ in [How a decision is made](#how-a-decision-is-made), and every key is in
 | `monitoring` | Prometheus and Grafana with the tempeh dashboard | `docker compose --profile monitoring up -d` |
 | `kernel` | the nftables enforcer (Linux host) | `docker compose --profile kernel up -d` |
 | `notify` | apprise-api for alerts | `docker compose --profile notify up -d` |
-| `docs` | this documentation at http://127.0.0.1:8000 | `docker compose --profile docs up -d --build` |
+| `docs` | this documentation as a site of its own, at http://127.0.0.1:8000 (the dashboard has it under `docs/` anyway) | `docker compose --profile docs up -d --build` |
 
 ### Default endpoints
 
@@ -7074,11 +7075,20 @@ nginx's. The same holds when tempeh itself forwards the dashboard's host to
 the dashboard's port: tempeh sets `X-Forwarded-For`, and the address it
 connects from (its own on that network) goes into `trusted_proxies`.
 
-The *docs* link at the foot of the dashboard's sidebar (in the menu on a
-phone) opens `dashboard.docs_url` in a new tab. That is tempeh's README
-unless you host the documentation yourself (`TEMPEH_DASHBOARD_DOCS_URL`, or
-what `./setup.sh` writes when it hosts it); `docs_url: ""` takes the link
-off.
+The dashboard serves this documentation itself under `docs/`, to those
+signed in: the image brings the site along in `/usr/share/tempeh/docs`
+(`dashboard.docs_dir`). It loads nothing from elsewhere, so it works on a
+host without internet too, and no other container is needed for it, behind
+HAProxy as behind nginx.
+
+The *docs* link at the foot of the sidebar (in the menu on a phone) opens
+it in a new tab. `dashboard.docs_url` sends the link elsewhere: to the
+documentation as a site of its own (`TEMPEH_DASHBOARD_DOCS_URL`, or what
+`./setup.sh` writes when it publishes one); `docs_url: ""` takes the link
+off. Left at its default, the link goes to `docs/`, or to tempeh's README
+for an image built without the documentation (`--build-arg DOCS=off`). Signing
+in with OpenID Connect from a docs page lands on the dashboard; the link
+takes you back.
 
 ## MCP access to tempeh
 
@@ -7766,7 +7776,7 @@ the restart.
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
 | **`privacy`** | `addresses`: keep them, or pseudonymize them in what tempeh keeps, ships and shows (see [Privacy](#privacy)) |
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |
-| **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy or OpenID Connect, roles by group, and its actions, and its [MCP server](#mcp-access-to-tempeh) |
+| **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy or OpenID Connect, roles by group, and its actions, and its [MCP server](#mcp-access-to-tempeh), and the documentation it serves under `docs/` (`docs_dir`, `docs_url`) |
 | **`fail_open`** | let requests through on internal errors (default `true`) |
 
 Environment variables override the file where secrets or per-deployment values belong:
@@ -8051,6 +8061,7 @@ the pages in order.
 scripts/docs.sh serve                          # preview at http://127.0.0.1:8000, in Docker
 scripts/docs.sh build                          # the site in build/site
 docker build --target docs -t tempeh-docs .    # the site served by nginx on port 80
+docker build --build-arg DOCS=off .             # the image without the site the dashboard serves
 ```
 
 A new `##` section in this README needs its page in `mkdocs.yml`'s nav;

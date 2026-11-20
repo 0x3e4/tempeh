@@ -318,11 +318,17 @@ if [ "$tlsmode" = 1 ] && [ "$(uname -s 2>/dev/null)" = Linux ]; then
   yesno enforcer "Drop escalated clients in the kernel too (nftables on this host)?" n
 fi
 yesno monitoring "Run Prometheus and Grafana with tempeh's dashboard (on this host only)?" n
-yesno docs "Host tempeh's documentation too (built from this folder; it loads nothing from elsewhere)?" n
+# The dashboard serves the documentation under docs/ itself (the image
+# brings it). A site of its own needs the docs service, served by tempeh.
+yesno docs "Also publish tempeh's documentation as a site of its own (the dashboard has it under docs/ anyway)?" n
 docs_host=
 if [ "$docs" = y ]; then
-  ask docs_host "A site name tempeh serves it under (empty: on this host only, 127.0.0.1:8000)" ""
-  [ -z "$docs_host" ] || [ -z "$hosts" ] || hosts="$hosts, $docs_host"
+  ask docs_host "The site name tempeh serves it under (empty: none)" ""
+  if [ -z "$docs_host" ]; then
+    docs=n
+  elif [ -n "$hosts" ]; then
+    hosts="$hosts, $docs_host"
+  fi
 fi
 yesno notify "Send alerts (Discord, Slack, Telegram, ntfy, email, ...) through Apprise?" n
 apprise_urls=
@@ -372,7 +378,10 @@ say "Site names:    ${hosts:-any}"
 say "Dashboard:     $dashboard$( [ "$dashboard" = y ] && echo " ($dash_host)")"
 say "tempeh.yaml:   $( [ "$writecfg" = y ] && echo "config/tempeh/tempeh.yaml, tempeh writes changes into it" || echo "config/tempeh.yaml, read-only for tempeh")"
 say "GeoIP:         $geoip   kernel: $enforcer   alerts: $notify   monitoring: $monitoring"
-[ "$docs" = n ] || say "Docs:          ${docs_host:-127.0.0.1:8000}"
+docs_where=
+[ "$dashboard" = n ] || docs_where="in the dashboard under docs/"
+[ "$docs" = n ] || docs_where="${docs_where:+$docs_where, and }https://$docs_host"
+say "Docs:          ${docs_where:-none (no dashboard)}"
 say "Image:         $image"
 say ""
 yesno go "Write compose.yml, config/ and .env?" y
@@ -432,10 +441,10 @@ if [ "$geoip" = y ]; then
   replace $cfg '  # asn_database: /data/dbip-asn-lite.mmdb' '  asn_database: /data/dbip-asn-lite.mmdb'
 fi
 [ "$cloudflare" = n ] || replace $cfg '  header: ""' '  header: CF-IPCountry'
-# The dashboard's docs link goes to the documentation hosted here.
+# The dashboard's docs link goes to the documentation site of its own,
+# when there is one; else to what the dashboard serves under docs/.
 if [ "$docs" = y ]; then
-  docs_url="http://127.0.0.1:8000/"
-  [ -z "$docs_host" ] || docs_url="https://$docs_host/"
+  docs_url="https://$docs_host/"
   replace $cfg '  docs_url: "https://github.com/0x3e4/tempeh#readme"' "  docs_url: \"$docs_url\"  # the header's docs link (TEMPEH_DASHBOARD_DOCS_URL); \"\" hides it"
 fi
 if [ -n "$docs_host" ]; then
@@ -803,12 +812,7 @@ keep compose.yml
     say "  docs: # the documentation, built from README.md; see scripts/docs.sh"
     say "    build: {context: ., target: docs}"
     say "    image: tempeh-docs:local"
-    if [ -n "$docs_host" ]; then
-      say "    networks: [tempeh] # served through tempeh as $docs_host"
-    else
-      say "    ports: [\"127.0.0.1:8000:80\"]"
-      say "    networks: [tempeh]"
-    fi
+    say "    networks: [tempeh] # served through tempeh as $docs_host"
     say "    restart: unless-stopped"
   fi
   if [ "$notify" = y ]; then
@@ -865,7 +869,7 @@ fi
 [ "$geoip" = n ] || next "Get the GeoIP databases: docker compose exec $first tempeh geoip sync   (then monthly)"
 next "Watch the decisions:     docker compose exec $first tempeh ctl events"
 [ "$monitoring" = n ] || next "Grafana:                 http://127.0.0.1:3000 (admin / admin; change it at the first login)"
-[ "$docs" = n ] || next "Documentation:           $( [ -n "$docs_host" ] && echo "https://$docs_host (point its DNS at this host)" || echo "http://127.0.0.1:8000")"
+[ "$docs" = n ] || next "Documentation:           https://$docs_host (point its DNS at this host)"
 if [ "$dashboard" = y ]; then
   next "Point your login proxy for $dash_host at 127.0.0.1:9100 (the dashboard of $first),"
   say "   or at http://$first:9100 from a container on $( [ -n "$extnet" ] && echo "$extnet" || echo "tempeh's network")."

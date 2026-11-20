@@ -1,5 +1,9 @@
 # syntax=docker/dockerfile:1
 
+# The documentation the dashboard serves under docs/ is built into the
+# image; --build-arg DOCS=off leaves it out (no MkDocs, nothing fetched).
+ARG DOCS=on
+
 # --- build -------------------------------------------------------------------
 FROM golang:1.27.3-alpine AS build
 WORKDIR /src
@@ -10,11 +14,11 @@ COPY . .
 ARG VERSION
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w ${VERSION:+-X main.version=${VERSION}}" -o /out/tempeh ./cmd/tempeh
 
-# Bundle the SigmaHQ webserver/proxy rules. Set SIGMA_SYNC=false for an
-# offline build; the local example rules are always included. The archive
-# is not signed, so the rules in sigmahq/ run in shadow mode until the
-# runtime sync (sigma.sync) brings them, or a mode set for them enforces
-# them; the dir name sigmahq is what marks them.
+# Bundle the SigmaHQ webserver/proxy rules. Set SIGMA_SYNC=false (and
+# DOCS=off) for an offline build; the local example rules are always
+# included. The archive is not signed, so the rules in sigmahq/ run in
+# shadow mode until the runtime sync (sigma.sync) brings them, or a mode
+# set for them enforces them; the dir name sigmahq is what marks them.
 ARG SIGMA_SYNC=true
 ARG SIGMA_URL=https://github.com/SigmaHQ/sigma/archive/refs/heads/master.tar.gz
 RUN mkdir -p /out/rules/sigma /out/data \
@@ -57,6 +61,12 @@ FROM nginx:1.31.9-alpine-slim AS docs
 COPY deploy/docs-nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=docs-build /src/build/site /usr/share/nginx/html
 
+# The site for the runtime image, or an empty folder with DOCS=off.
+FROM docs-build AS docs-on
+FROM alpine:3.22 AS docs-off
+RUN mkdir -p /src/build/site
+FROM docs-${DOCS} AS docs-site
+
 # --- runtime (default target) -----------------------------------------------
 # distroless/static: no shell, no package manager, runs as uid 65532.
 FROM gcr.io/distroless/static-debian12:nonroot
@@ -64,6 +74,7 @@ COPY --from=build /out/tempeh /usr/local/bin/tempeh
 COPY --from=build /out/rules /etc/tempeh/rules
 COPY policies /etc/tempeh/policies
 COPY deploy/tempeh.yaml /etc/tempeh/tempeh.yaml
+COPY --from=docs-site /src/build/site /usr/share/tempeh/docs
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 
 ENV TEMPEH_CONFIG=/etc/tempeh/tempeh.yaml

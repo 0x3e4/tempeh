@@ -62,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sensitive-files` and the PHP2Shell rules name their categories.
   *configure* → *integrations* shows the rules it reports and the latest
   outcomes.
+- The dashboard serves this documentation itself under `docs/`, to those
+  signed in: the image brings the site along (`dashboard.docs_dir`,
+  `/usr/share/tempeh/docs`; `--build-arg DOCS=off` leaves it out), and the
+  docs link goes there while `docs_url` is left at its default. No docs
+  container is needed for it; `./setup.sh` adds one only for a site of its
+  own.
 - Address lists in CSV (a column by its header, also one in a `#`
   comment, or its number) and JSON (a field of an array of objects, read
   as a stream), with `where` for the rows to keep. Values may carry a port

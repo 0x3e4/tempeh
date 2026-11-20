@@ -37,8 +37,9 @@
 # An Apprise server of your own (elsewhere, or already running) works the
 # same: leave the profile off and give tempeh its address.
 #
-# With the documentation at http://localhost:8000 (built from README.md; the
-# site loads nothing from elsewhere):
+# The dashboard serves the documentation under docs/ itself. As a site of
+# its own, at http://localhost:8000 (built from README.md; the site loads
+# nothing from elsewhere):
 #
 #   docker compose --profile docs up -d --build
 
@@ -51,7 +52,7 @@ x-tempeh: &tempeh
     TEMPEH_UPSTREAM_TLS_VERIFY: ${TEMPEH_UPSTREAM_TLS_VERIFY:-} # empty: upstream_tls_verify in tempeh.yaml
     TEMPEH_APPRISE_URL: ${TEMPEH_APPRISE_URL:-} # empty: no notifications
     TEMPEH_DASHBOARD_USER_HEADER: ${TEMPEH_DASHBOARD_USER_HEADER:-} # e.g. X-authentik-username; empty: dashboard.user_header
-    TEMPEH_DASHBOARD_DOCS_URL: ${TEMPEH_DASHBOARD_DOCS_URL:-} # the header's docs link, e.g. http://127.0.0.1:8000/ (the docs profile); empty: dashboard.docs_url
+    TEMPEH_DASHBOARD_DOCS_URL: ${TEMPEH_DASHBOARD_DOCS_URL:-} # the header's docs link, e.g. https://docs.example.com/ (the docs profile); empty: dashboard.docs_url (docs/ by default)
     TEMPEH_PROXY_PROTOCOL: "true"             # client addresses come from lb
     TEMPEH_TRUSTED_PROXIES: 192.168.231.10    # lb, and only lb
     # To let the dashboard's changes go into tempeh.yaml (write_config), give
@@ -153,8 +154,9 @@ services:
     restart: unless-stopped
 
   # The documentation, built from README.md (scripts/docs.sh) and served by
-  # nginx. To serve it through tempeh under a name of its own, drop the port
-  # and add a route to tempeh.yaml:
+  # nginx, for a site of its own: the dashboard has it under docs/ anyway.
+  # To serve it through tempeh under a name of its own, drop the port and
+  # add a route to tempeh.yaml:
   #   routes:
   #     docs.example.com:
   #       upstream: "http://docs:80"
