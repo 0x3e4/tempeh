@@ -151,3 +151,33 @@ func TestLookupsSection(t *testing.T) {
 		}
 	}
 }
+
+// reports.abuseipdb: dry run unless it says otherwise, limits within
+// AbuseIPDB's, categories by name or number, patterns and tags.
+func TestReportsSection(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "tempeh.yaml")
+	for body, ok := range map[string]bool{
+		"reports: {abuseipdb: {enabled: true}}":                                                         true,
+		"reports: {abuseipdb: {enabled: true, dry_run: false, daily_limit: 0}}":                         true,
+		"reports: {abuseipdb: {rules: {sigma-*: [web_app_attack], tag:attack.t1190: [21], quiet: []}}}": true,
+		"reports: {abuseipdb: {daily_limit: 60000}}":                                                    false,
+		"reports: {abuseipdb: {cooldown: 1m}}":                                                          false,
+		"reports: {abuseipdb: {rules: {x: [evil]}}}":                                                    false,
+		"reports: {abuseipdb: {rules: {\"[\": [hacking]}}}":                                             false,
+		"reports: {abuseipdb: {rules: {\"tag:\": [hacking]}}}":                                          false,
+		"reports: {abuseipdb: {comment: \"a\\tb\"}}":                                                    false,
+		"reports: {abuseipdb: {typo: 1}}":                                                               false,
+	} {
+		if err := os.WriteFile(f, []byte("upstream: http://127.0.0.1:8080\n"+body+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(f)
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", body, err)
+		}
+		if err == nil && body == "reports: {abuseipdb: {enabled: true}}" && (!c.Reports.AbuseIPDB.Dry() || c.Reports.AbuseIPDB.Limit() != 50) {
+			t.Errorf("defaults: %+v", c.Reports.AbuseIPDB)
+		}
+	}
+}

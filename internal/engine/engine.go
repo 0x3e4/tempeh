@@ -72,6 +72,12 @@ type Meta struct {
 	Mode   Mode     `json:"mode"`
 	Phase  Phase    `json:"-"`
 	Rate   string   `json:"rate,omitempty"` // "10 per 1m0s": it only matches past that
+	// Report names what to report a client blocked by the rule as
+	// (AbuseIPDB's categories, internal/report); ThirdParty: the rule reads
+	// what others say of the client (lists, GreyNoise, lookups), so a block
+	// by it is never reported.
+	Report     []string `json:"report,omitempty"`
+	ThirdParty bool     `json:"third_party,omitempty"`
 }
 
 // Rule is implemented by every rule source.
@@ -154,6 +160,13 @@ type Match struct {
 	Action Action `json:"action"`
 	Score  int    `json:"score,omitempty"`
 	Phase  string `json:"phase"`
+	// What reporting needs of the rule, on a live decision only.
+	Report     []string `json:"-"`
+	Tags       []string `json:"-"`
+	ThirdParty bool     `json:"-"`
+	// Errored: the rule failed to evaluate and fail_open: false took that
+	// for a match. Nothing an attack was shown to do: never reported.
+	Errored bool `json:"-"`
 }
 
 // Decision is the outcome of evaluating a request, including a full trace of
@@ -268,7 +281,9 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 			if !req.DryRun {
 				s.hits[i].Add(1)
 			}
-			d.Matches = append(d.Matches, matchOf(m, PhaseRequest))
+			mt := matchOf(m, PhaseRequest)
+			mt.Errored = err != nil // fail_open: false took an error for a match
+			d.Matches = append(d.Matches, mt)
 			shadow.add(m)
 			if m.Mode == ModeEnforce {
 				enforced.add(m)
@@ -309,7 +324,9 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 		if !req.DryRun {
 			s.hits[i].Add(1)
 		}
-		matches = append(matches, matchOf(m, PhaseResponse))
+		mt := matchOf(m, PhaseResponse)
+		mt.Errored = err != nil
+		matches = append(matches, mt)
 		if m.Mode != ModeEnforce {
 			continue
 		}
@@ -329,7 +346,7 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 
 func matchOf(m *Meta, p Phase) Match {
 	return Match{Rule: m.ID, Title: m.Title, Source: m.Source, Mode: m.Mode,
-		Action: m.Action, Score: m.Score, Phase: p.String()}
+		Action: m.Action, Score: m.Score, Phase: p.String(), Report: m.Report, Tags: m.Tags, ThirdParty: m.ThirdParty}
 }
 
 // RuleStat is a rule's metadata plus counters, for the admin API.

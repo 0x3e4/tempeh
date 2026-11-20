@@ -44,6 +44,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/redis"
+	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -164,6 +165,7 @@ func cmdRun(args []string) error {
 	var notifier atomic.Pointer[notify.Notifier]
 	var greyNoise atomic.Pointer[greynoise.Client]
 	var lookups atomic.Pointer[lookup.Set]
+	var reporter atomic.Pointer[report.Reporter]
 	var feeds atomic.Pointer[feed.Set]
 	var serviceKeysMu sync.Mutex
 	serviceKeys := map[string]string{} // each service's key its lists were fetched with
@@ -182,6 +184,9 @@ func cmdRun(args []string) error {
 		if l := lookups.Load(); l != nil { // a key set or taken out takes effect at once
 			cfg := current.Load()
 			l.Update(cfg.Services(), func(id string) lookup.Options { return api.LookupOptions(cfg, v, id) })
+		}
+		if r := reporter.Load(); r != nil {
+			r.Configure(api.ReportOptions(current.Load(), v))
 		}
 		// A service's lists (key: <service>) again at once with a new key,
 		// and a list whose link is a secret once the link is set or changed
@@ -414,6 +419,20 @@ func cmdRun(args []string) error {
 	srv.Lookups = lookup.NewSet(gnShared, log) // the services' lookups (integrations), as GreyNoise's are shared
 	srv.Lookups.Update(cfg.Services(), func(id string) lookup.Options { return api.LookupOptions(cfg, secrets.Values(), id) })
 	lookups.Store(srv.Lookups)
+	// Reports to AbuseIPDB (reports.abuseipdb), checked first at its lookups;
+	// the cooldown and the day's count shared as the lookups' are.
+	var repShared report.Shared
+	if cl != nil {
+		repShared = cl
+	}
+	srv.Reporter = report.New(api.ReportOptions(cfg, secrets.Values()), repShared, api.ReportCheck(srv.Lookups), lookup.PublicOnly(), log)
+	reporter.Store(srv.Reporter)
+	switch o := srv.Reporter.Options(); {
+	case o.Enabled:
+		log.Info("reports to abuseipdb", "dry_run", o.DryRun, "daily_limit", o.DailyLimit, "cooldown", o.Cooldown)
+	case cfg.Reports.AbuseIPDB.Enabled:
+		log.Warn("reports to abuseipdb are enabled but off", "why", api.ReportOffWhy(cfg, secrets.Values()))
+	}
 	for _, id := range srv.Lookups.IDs() {
 		if o := srv.Lookups.Client(id).Options(); o.Enabled {
 			log.Info("lookups", "service", id, "daily_limit", o.DailyLimit, "min_score", o.MinScore, "key", o.Key != "")
@@ -606,6 +625,7 @@ func cmdRun(args []string) error {
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
 			srv.GreyNoise.Configure(api.GreyNoiseOptions(fresh, secrets.Values()))
 			srv.Lookups.Update(fresh.Services(), func(id string) lookup.Options { return api.LookupOptions(fresh, secrets.Values(), id) })
+			srv.Reporter.Configure(api.ReportOptions(fresh, secrets.Values()))
 			shared.Store(sharedSigma(fresh))
 			logDiagnostics(log, diag)
 			notifyDiagnostics(srv.Notifier, diag)
@@ -662,6 +682,7 @@ func cmdRun(args []string) error {
 	go srv.Notifier.Run(ctx)
 	go srv.GreyNoise.Run(ctx)
 	srv.Lookups.Start(ctx)
+	go srv.Reporter.Run(ctx)
 	go srv.Notifier.WatchAttacks(ctx, srv.Counters.Blocked.Load, func() []string { return attackSummary(srv) })
 
 	if cfg.WatchRules > 0 {

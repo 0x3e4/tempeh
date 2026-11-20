@@ -144,7 +144,6 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | --- | --- |
 | **Next: content switching from the dashboard** | Routes with conditions and backends added and changed on the dashboard, not only in tempeh.yaml. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
-| **Next: reporting back** | Reporting the addresses tempeh blocked to AbuseIPDB, for those who want it, and GreyNoise described by its definition as the other lookups are. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
 
@@ -159,7 +158,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **Client identity** | JA4 from the raw ClientHello (verified against Wireshark, also over QUIC), the HTTP/2 fingerprint, HTTP/1.1 header order and case, the header set, the TCP SYN, and the User-Agent in 9 categories. A User-Agent its stacks contradict is caught, and the TCP and TLS round trips give away proxies that relay TCP. [More](#client-signals) |
 | **Verified bots and AI agents** | Claims checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, reverse DNS and Web Bot Auth signatures. Training, search, user fetches and agents are told apart, borrowed names challenged, robots.txt enforced. [More](#ai-bots-and-agents) |
 | **Behaviour & reputation** | Counters for the last minute and a decaying reputation per IPv4 address or IPv6 /64, per swarm and per IPv6 /48, in bounded memory, so rotating addresses doesn't start clean. A visitor cookie without an id tells people who come back from scrapers. [More](#swarms) |
-| **Networks and lists** | `client.asn`, `client.hosting`, address lists from Spamhaus, abuse.ch, FireHOL and others by preset, and what GreyNoise, AbuseIPDB, ipapi.is or Shodan say of suspicious addresses, looked up in the background. [More](#address-lists) |
+| **Networks and lists** | `client.asn`, `client.hosting`, address lists from Spamhaus, abuse.ch, FireHOL and others by preset, and what GreyNoise, AbuseIPDB, ipapi.is or Shodan say of suspicious addresses, looked up in the background. For those who want it, attacks it blocked go to AbuseIPDB. [More](#address-lists) |
 | **Onion services** | Every tor circuit is a client of its own: one visitor's ban, reputation or solved challenge takes nobody else along. [More](#onion-services-tor) |
 
 ### What tempeh checks
@@ -1932,6 +1931,7 @@ ACL SETUSER tempeh on >secret ~tempeh:* resetchannels +@all -@admin -@dangerous
 | **Correlation counts** | what each worker counted for the [correlation rules](#correlation-rules), per group: every worker adds the others' counts to its own |
 | **GreyNoise** | its answers (`greynoise:<address>`, for `greynoise.cache`), the day's count of lookups (`greynoise:day:<date>`), and per key what GreyNoise said it has left, a pause till it renews and the pace's next turn (`greynoise:allowance:…`, `greynoise:paused:…`, `greynoise:next:…`) |
 | **Lookups** | per service as for GreyNoise, under its id: its answers (`<id>:<address>`), the day's count (`<id>:day:<date>`), what it has left, its pause and its pace (`<id>:allowance:…`, `<id>:paused:…`, `<id>:next:…`) |
+| **Reports to AbuseIPDB** | an address reported within the cooldown, and the day's count (`report:abuseipdb:ip:<address>`, `report:abuseipdb:day:<date>`; with `dry:` after `abuseipdb:` in a dry run) |
 
 A worker that is replaced, even on an empty disk, finds its predecessor's
 numbers. Distinct clients and URIs are merged, so a client seen by two
@@ -2320,6 +2320,7 @@ rules:
 | `phase` | `request`, or `response` for rules on `resp.status` (these cannot `allow`) | `request` |
 | `tags` | a list of labels | |
 | `rate` | match only past a count ([below](#counting-with-rate)) | |
+| `report` | what to tell AbuseIPDB a block by it was, such as `[web_app_attack]` ([Reports to AbuseIPDB](#reports-to-abuseipdb)) | |
 
 A file that fails to load reports every broken rule, and the others still
 load. A rule whose `id` is used by another is refused.
@@ -3030,6 +3031,82 @@ never finds one AbuseIPDB was not asked about, and `NOT
 lookup_abuseipdb:found` finds those too. The decision's page shows each
 answer, with a link to the address at the service, and `tempeh ctl why`
 prints it. *system* → *status* lists each lookup turned on.
+
+### Reports to AbuseIPDB
+
+tempeh can tell [AbuseIPDB](https://www.abuseipdb.com) of the addresses it
+blocked for an attack, so others see them coming. It is off until you turn
+it on, and starts as a dry run:
+
+```yaml
+reports:
+  abuseipdb:
+    enabled: true
+    dry_run: true        # the default: decide, check and count, send nothing
+    daily_limit: 50      # the default; AbuseIPDB's free plan takes 1000
+    cooldown: 24h        # one report per address in this time (15m at least)
+    comment: ""          # plain text after the rule's title, such as a contact
+    rules:               # what to report a rule's block as, over its own report:
+      tag:attack.t1190: [web_app_attack, hacking]   # Sigma rules by their tags
+      my-*: [web_app_attack]                         # rules by a pattern of ids
+      sensitive-files: []                            # [] reports none
+```
+
+**What is reported.** Only a block by an enforced rule that says what the
+attack was, with `report:` in the rule or under `rules` here (a rule id, a
+pattern of ids, or `tag:` and a Sigma tag). Categories are AbuseIPDB's, by
+name (`web_app_attack`, `sql_injection`, `brute_force`, `bad_web_bot`,
+`hacking`, `port_scan`) or number. A rule's id here wins over a pattern or a
+tag; of those that fit, a `[]` wins, else the longest pattern, then the
+tags. Sigma rules score by default: one reports only where
+`sigma.overrides` makes it block. `policies/default.yaml` names them for
+`sensitive-files` and the two PHP2Shell rules, attacks no browser makes.
+A block by its score alone, a shadow rule, a challenge, a response-phase
+rule, or a rule that failed to evaluate (`fail_open: false` blocks then)
+is not reported, nor what tempeh blocks of its own limits.
+
+**What never is.** An address of `trusted_proxies` or
+`kernel.never_escalate`, an onion circuit, a bot whose identity was
+confirmed, and any request a browser sent (it carries `Sec-Fetch-Site`): a
+page, a link from a mail or chat app, or an image on a forum can make a
+victim's browser ask for `/.env`. Tools that attack send no such header;
+one that fakes it is only not reported. Nor a block by a
+rule that reads what others say of the client (`client.feeds`,
+`client.greynoise`, `client.lookups`): AbuseIPDB does not take reports on
+its own score, and a list's word is not tempeh's. Nothing goes out for a
+host under a bypass, or with `privacy.addresses: pseudonymize`.
+
+**The check first.** Before each report tempeh asks AbuseIPDB about the
+address, through its [lookup](#lookups) (an answer kept, or a lookup that
+counts against `lookups.abuseipdb.daily_limit`). An address AbuseIPDB knows
+as benign, a CDN's, a mobile network's or a search engine's crawler is left
+out: many clients share it, or it is not what tempeh took it for. A check
+that fails, or an answer that cannot tell (no usage type), sends nothing.
+
+**What a report says.** The categories, the time of the block, and the
+rule's title with a fixed sentence: `Probing for secrets, backups and VCS
+metadata: request blocked by a self-hosted web application gateway
+(tempeh)`, then your `comment`. Nothing of the request goes along: a path,
+query or header can hold what is nobody else's.
+
+**The limits.** One report per address in `cooldown`, and `daily_limit` a
+day (midnight UTC to midnight), shared between the workers with
+`cluster.redis`. AbuseIPDB takes one report per address in 15 minutes; one
+it already had counts as left out, not as a failure. After its 429 for the
+day, tempeh stops until it says. With the day's reports used up, or reporting paused, a block
+is not even checked, so no lookup is spent on it.
+
+**The key** is AbuseIPDB's, the one its lookups take: under *service keys*
+on the dashboard, or `TEMPEH_ABUSEIPDB_KEY`. Without it, reporting stays off
+and the dashboard says why.
+
+**On the dashboard,** *configure* → *integrations* → *Reports to AbuseIPDB*
+(admins) turns it on, the dry run off, and sets the daily limit. It lists
+the rules it reports and as what (a shadow rule is marked: reported once
+enforced), shows what a report says, and the latest outcomes with why one
+was left out. Each report, dry or sent, is also an app log line. The API is
+`GET /api/reports` and `PUT /api/reports/abuseipdb`; a reload takes
+`reports` up.
 
 ### Keeping the SigmaHQ rules current
 
@@ -7644,7 +7721,7 @@ A reload takes up:
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `bots.categories` |
 | Where requests go | `routes`, `backends`, `hosts`, `hide_response_headers` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
-| Lists and alerts | `feeds.lists`, `integrations`, `greynoise`, `lookups`, `notify`, `kernel.include_bans`, `share.max_ttl` |
+| Lists and alerts | `feeds.lists`, `integrations`, `greynoise`, `lookups`, `reports`, `notify`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth` and `oidc`, except `oidc.ask_name`), `write_config` |
 
 Everything else is read once at the start and needs a restart, such as
@@ -7669,6 +7746,7 @@ the restart.
 | **`integrations`** | `dir`: definition files of services (their keys, the hosts those go to, their lists), besides the built-in ones (see [Integrations](#integrations)) |
 | **`greynoise`** | GreyNoise lookups of suspicious clients for rules (`client.greynoise`): `enabled`, `daily_limit`, `min_score`, `cache`; set on the dashboard too; the key only from the dashboard or `TEMPEH_GREYNOISE_KEY` (see [GreyNoise](#greynoise)) |
 | **`lookups`** | other services' lookups for rules (`client.lookups`), per service id: `enabled`, `daily_limit`, `min_score`, `cache`; all off by default; set on the dashboard too (see [Lookups](#lookups)) |
+| **`reports`** | `abuseipdb`: reports of enforced blocks for an attack (`enabled`, `dry_run`, `daily_limit`, `cooldown`, `comment`, `rules`); off, and a dry run, by default; set on the dashboard too (see [Reports to AbuseIPDB](#reports-to-abuseipdb)) |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
@@ -7873,6 +7951,7 @@ Secrets inside the path itself (`/reset/<token>`) are stored as they are.
 | `internal/intel` | the services tempeh asks about clients, as definition files (built in, and `integrations.dir`): their keys, the hosts those may go to, their lists |
 | `internal/greynoise` | how to ask GreyNoise about a client and read its answer; the lookups run on `internal/lookup` |
 | `internal/lookup` | lookups of suspicious clients at a service: any service with a lookup in its definition (reading its answer into typed fields), a queue, most suspicious first, a daily limit, the service's allowance spread over its time, and a cache, shared through Redis, never on a request's path |
+| `internal/report` | reports to AbuseIPDB of enforced blocks for an attack: the categories rules name, a queue, the check before each report, a cooldown per address and a daily limit shared through Redis, a dry run |
 | `internal/netguard` | where tempeh does not connect on an admin's say-so: itself, link-local and cloud metadata (routes and lists set on the dashboard) |
 | `internal/geo` | countries and networks from MaxMind-format databases |
 | `internal/labyrinth` | the labyrinth's pages: a word chain from a corpus, pages made from a seed |

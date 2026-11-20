@@ -49,6 +49,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   too, and *system* → *status* lists the lookups turned on. A service with
   a lookup has an id of letters and digits, and fields that ship at most
   4 KiB per decision.
+- Reports to AbuseIPDB (`reports.abuseipdb`), off and a dry run until
+  turned on: only enforced blocks by rules that say what the attack was
+  (`report:` in a policy rule, or `rules` by id, pattern or Sigma tag),
+  never a trusted proxy, an address never escalated, a confirmed bot, a
+  request a browser sent (Sec-Fetch-Site), a rule that only failed to
+  evaluate, or a rule on others' word (lists, GreyNoise, lookups).
+  AbuseIPDB is asked about the address first, and a CDN's, a mobile
+  network's, a crawler's or one it knows as benign is left out. One report
+  per address a day and 50 a day by default, shared through Redis; a
+  report carries the rule's title and the time, nothing of the request.
+  `sensitive-files` and the PHP2Shell rules name their categories.
+  *configure* → *integrations* shows the rules it reports and the latest
+  outcomes.
 - Address lists in CSV (a column by its header, also one in a `#`
   comment, or its number) and JSON (a field of an array of objects, read
   as a stream), with `where` for the rows to keep. Values may carry a port

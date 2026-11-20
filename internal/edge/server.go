@@ -46,6 +46,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/privacypass"
+	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -147,6 +148,9 @@ type Server struct {
 	// Lookups are the other services' lookups (integrations), as GreyNoise's
 	// (nil: none).
 	Lookups *lookup.Set
+	// Reporter tells AbuseIPDB of enforced blocks for an attack (reports), nil
+	// for none.
+	Reporter *report.Reporter
 	// Logins counts what happens at login endpoints (nil: none).
 	Logins *login.Tracker
 	// Costs learns what routes cost the upstream (nil: costs.learn is
@@ -517,6 +521,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		waive(d, bypass)
 	}
 	s.considerLookups(rc, d, ev.Ban != "", bypassed)
+	s.considerReport(rc, d, bypassed)
 	intoLabyrinth(rc) // a link of the labyrinth's is no page of the upstream's
 	if d.ShadowAction == engine.ActionBlock && d.Action != engine.ActionBlock {
 		s.Counters.ShadowBlocks.Add(1)
@@ -1616,4 +1621,27 @@ func (s *Server) BotRulesInConfig() map[string]string {
 		return lim.botCategories
 	}
 	return nil
+}
+
+// considerReport hands an enforced block to the reporter, which reports it
+// if a rule that blocked it names what the attack was. Never reported: a
+// host under bypass, a trusted proxy's address or one never escalated
+// (private networks, onion circuits), a bot whose identity was confirmed,
+// and any request a browser sent (Sec-Fetch-Site): a page, a link from a
+// mail or chat app, an image on a forum can make a victim's browser ask
+// for /.env. Tools that attack send no such header; one that fakes it is
+// only not reported.
+func (s *Server) considerReport(rc *reqCtx, d *engine.Decision, bypassed bool) {
+	if s.Reporter == nil || bypassed || d.Action != engine.ActionBlock {
+		return
+	}
+	req := rc.req
+	ip, err := netip.ParseAddr(req.ClientIP)
+	if err != nil || s.cfg.Trusted(ip) || !s.cfg.MayEscalate(ip) || !lookup.Lookable(ip) || req.Client.BotVerified {
+		return
+	}
+	if _, browser := req.Headers["sec-fetch-site"]; browser {
+		return
+	}
+	s.Reporter.Consider(ip, d, req.Time)
 }

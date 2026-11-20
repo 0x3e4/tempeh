@@ -593,6 +593,9 @@ type Config struct {
 	// of integrations.dir. Rules read their answers as
 	// client.lookups.<id>.<field>.
 	Lookups map[string]LookupSetting `yaml:"lookups"`
+	// Reports tell AbuseIPDB of the addresses tempeh blocked for an attack
+	// (see Reports).
+	Reports Reports `yaml:"reports"`
 
 	Stats struct {
 		Retention time.Duration `yaml:"retention"` // per-minute aggregates kept for /v1/stats
@@ -1073,6 +1076,9 @@ func Load(path string) (*Config, error) {
 		return nil, ierr
 	}
 	c.Intel = reg
+	if err := checkReports(&c.Reports); err != nil {
+		return nil, err
+	}
 	if err := checkLookups(c.Lookups, reg); err != nil {
 		return nil, err
 	}

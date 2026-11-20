@@ -25,7 +25,7 @@ func ServiceFrom(p *intel.Provider) Service[Answer] {
 	l := p.Lookup
 	return Service[Answer]{
 		ID: p.ID, Title: p.Title, Cache: l.Cache, NotFound: l.NotFound, IPv4Only: l.IPv4Only,
-		Transport: publicOnly(),
+		Transport: PublicOnly(),
 		Request: func(ctx context.Context, addr netip.Addr, o *Options) (*http.Request, error) {
 			return request(ctx, p, addr, o)
 		},
@@ -44,9 +44,10 @@ func ServiceFrom(p *intel.Provider) Service[Answer] {
 	}
 }
 
-// publicOnly is a transport that dials public addresses only, and no proxy
-// (whose own address the check would refuse or wave through).
-func publicOnly() http.RoundTripper {
+// PublicOnly is a transport that dials public addresses only, and no
+// proxy (whose own address the check would refuse or wave through): what a
+// definition names cannot point it at tempeh's own network.
+func PublicOnly() http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
 	d := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: netguard.PublicControl}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/report"
 )
 
 // File is the on-disk format of a policy file.
@@ -34,6 +36,9 @@ type Spec struct {
 	Phase       string   `yaml:"phase"` // request (default) | response
 	Tags        []string `yaml:"tags"`
 	Rate        *Rate    `yaml:"rate"`
+	// Report: what to report a client the rule blocked as, to AbuseIPDB
+	// with reports.abuseipdb (category names, internal/report).
+	Report []string `yaml:"report"`
 }
 
 // costLimit caps the work a single expression may do per request, so a
@@ -144,6 +149,16 @@ func Compile(s Spec, file string) (engine.Rule, error) {
 	if m.Title == "" {
 		m.Title = s.Description
 	}
+	if len(s.Report) > 0 {
+		if m.Phase == engine.PhaseResponse {
+			return nil, fmt.Errorf("%s: report: a response-phase rule blocks nothing to report", s.ID)
+		}
+		if _, err := report.ParseCategories(s.Report); err != nil {
+			return nil, fmt.Errorf("%s: report: %w", s.ID, err)
+		}
+		m.Report = s.Report
+	}
+	m.ThirdParty = ThirdParty(s.When)
 	out := &rule{meta: m, prg: prg}
 	if s.Rate != nil {
 		if out.rate, err = compileRate(&s, file); err != nil {
@@ -225,4 +240,19 @@ func isYAML(p string) bool {
 func Expand(paths []string) ([]string, []error) {
 	var errs []error
 	return expand(paths, &errs), errs
+}
+
+// thirdParty finds client.feeds, client.greynoise, client.lookups, or the
+// client map indexed (client["..."]), outside string literals.
+var (
+	thirdParty = regexp.MustCompile(`\bclient\s*(\.\s*(feeds|greynoise|lookups)\b|\[)`)
+	literals   = regexp.MustCompile(`(?s)[rRbB]*("""(?:\\.|[^\\])*?"""|'''(?:\\.|[^\\])*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')`)
+)
+
+// ThirdParty reports whether a condition reads what others say of the
+// client: address lists, GreyNoise, other services' lookups. A block by
+// such a rule is never reported to AbuseIPDB: it would pass on a third
+// party's word (AbuseIPDB's own, for a rule on its score) as tempeh's.
+func ThirdParty(when string) bool {
+	return thirdParty.MatchString(literals.ReplaceAllString(when, `""`))
 }

@@ -675,6 +675,20 @@ lookups: {}
 #    min_score: 30           # also a client let through with this score; 0: only those tempeh acted on
 #    cache: 24h              # the definition's unless set
 
+# Reports to AbuseIPDB of the addresses tempeh blocked for an attack: only
+# enforced blocks by rules that say what the attack was (report: in the rule,
+# or rules: here), checked at AbuseIPDB first, once per address in cooldown,
+# never with privacy.addresses: pseudonymize. AbuseIPDB's key as for its
+# lookups. Taken up on reload; Settings > integrations sets it too.
+reports:
+  abuseipdb:
+    enabled: false
+    dry_run: true            # decide, check and count, send nothing; false sends reports
+    daily_limit: 50          # AbuseIPDB's free plan takes 1000 a day
+    cooldown: 24h            # one report per address in this time (15m at least)
+    comment: ""              # plain text after the rule's title, such as a contact
+    rules: {}                # e.g. {tag:attack.t1190: [hacking], my-*: [web_app_attack], sensitive-files: []}
+
 stats:
   retention: 24h             # per-minute aggregates for /v1/stats
   # A file per day, for window=all and the total of what was saved. Default:

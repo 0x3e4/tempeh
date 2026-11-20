@@ -653,6 +653,15 @@
     <div id="lookups"></div>
   </section>
 
+  <section class="block" id="reports-block" data-pg="settings" data-sec="integrations" aria-labelledby="h-reports" hidden>
+    <div class="head">
+      <h2 id="h-reports">Reports to AbuseIPDB</h2>
+      <p class="sync" id="reports-state"></p>
+    </div>
+    <p class="meta block__lede">tempeh can tell AbuseIPDB of the addresses it blocked for an attack: only enforced blocks by rules that say what the attack was, after AbuseIPDB's check that the address is no CDN, mobile network or one it knows as benign, once a day per address. A report carries the rule's title and the time, nothing of the request. Dry run first: it decides as for a report and sends none.</p>
+    <div id="reports"></div>
+  </section>
+
   <section class="block" id="keys-block" data-pg="settings" data-sec="integrations" aria-labelledby="h-keys" hidden>
     <div class="head">
       <h2 id="h-keys">Service keys</h2>

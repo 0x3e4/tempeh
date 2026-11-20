@@ -21,6 +21,7 @@ var reloaded = map[string]bool{
 	"feeds.lists":              true, // Feeds.Update; every and dir stay as started
 	"integrations":             true, // config.Load reads the definitions; the lists and the API take the new ones
 	"lookups":                  true, // Lookups.Update
+	"reports":                  true, // Reporter.Configure
 	"notify":                   true, // Notifier.Configure
 	"greynoise":                true, // GreyNoise.Configure
 	"hide_response_headers":    true,

@@ -3992,6 +3992,96 @@
     }));
   }
 
+  // ---- integrations: reports to AbuseIPDB ------------------------------------
+
+  // How reporting stands, its settings, the rules it reports and the latest
+  // outcomes. Saving sends only what changed; while someone is in the form
+  // (or changed it and did not save), a refresh renews only the figures.
+  const reporting = { editing: false, rep: null };
+
+  function reportState(r) {
+    if (r.off_why) return mark("warn", "off: " + r.off_why);
+    if (!r.enabled) return mark("off", "off");
+    const st = r.status || {};
+    if (st.paused_until) return mark("warn", "paused until " + whenShort(st.paused_until));
+    if (st.full) return mark("warn", "today's reports used up");
+    return r.dry_run ? mark("warn", "dry run: nothing sent") : mark("ok", "reporting");
+  }
+
+  function reportFacts(r) {
+    const st = r.status || {}, item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
+    return [
+      item(r.dry_run ? "would have reported today" : "reported today", fmt(st.today || 0) + " of " + fmt(r.daily_limit)),
+      item("since this worker started", fmt(st.reported || 0) + " reported, " + fmt(st.skipped || 0) + " left out, " + fmt(st.failed || 0) + " failed"),
+      item("per address", "once in " + shortDuration(r.cooldown)),
+    ];
+  }
+
+  const RESULT_MARK = { reported: "ok", dry_run: "warn", skipped: "off", failed: "bad" };
+
+  function renderReports(r) {
+    reporting.rep = r;
+    $("reports-state").replaceChildren(reportState(r));
+    const box = $("reports");
+    if (reporting.editing || box.contains(document.activeElement)) {
+      const f = $("rp-facts");
+      if (f) f.replaceChildren(...reportFacts(r));
+      return;
+    }
+    const enabled = el("input", { type: "checkbox", checked: r.enabled, disabled: !r.writes });
+    const dry = el("input", { type: "checkbox", checked: r.dry_run, disabled: !r.writes });
+    const limit = el("input", { class: "input input--short", type: "number", min: "0", max: "50000", step: "1", inputmode: "numeric", value: String(r.daily_limit), disabled: !r.writes, "aria-label": "reports a day" });
+    const changes = () => {
+      const cur = reporting.rep || r, body = {};
+      if (enabled.checked !== cur.enabled) body.enabled = enabled.checked;
+      if (dry.checked !== cur.dry_run) body.dry_run = dry.checked;
+      if (limit.value !== "" && +limit.value !== cur.daily_limit) body.daily_limit = +limit.value;
+      return body;
+    };
+    const save = (ev) => {
+      ev.preventDefault();
+      const body = changes();
+      doing(async () => {
+        await write("PUT", "api/reports/abuseipdb", JSON.stringify(body));
+        reporting.editing = false;
+      }, body.dry_run === false ? "Reports to AbuseIPDB are sent from now on." : "Reporting saved.");
+    };
+    const rules = r.rules || [];
+    const recent = (r.status || {}).recent || [];
+    full(box,
+      el("dl", { class: "facts facts--grid", id: "rp-facts" }, reportFacts(r)),
+      el("form", { class: "alerts-form", novalidate: true, onsubmit: save, oninput: () => { reporting.editing = Object.keys(changes()).length > 0; } },
+        el("label", { class: "alerts-event" }, enabled, el("span", {}, "report enforced blocks for an attack"),
+          el("span", { class: "meta" }, "Needs AbuseIPDB's key under service keys: the same one its lookups take.")),
+        el("label", { class: "alerts-event" }, dry, el("span", {}, "dry run"),
+          el("span", { class: "meta" }, "Decide as for a report, check the address, count it, and send nothing: watch what it would report first.")),
+        el("div", { class: "field-row alerts-pair" },
+          el("span", { class: "field" }, el("span", { class: "field__label" }, "reports a day"), limit)),
+        r.writes ? el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, "save"))
+          : el("p", { class: "meta" }, "tempeh.yaml is not written here (" + clean(r.why || "") + "): set reports.abuseipdb there.")),
+      el("p", { class: "meta" }, "A report says: ", el("q", {}, clean(r.comment || ""))),
+      el("h3", {}, "Rules it reports"),
+      rules.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "rule"), el("th", { scope: "col" }, "as"), el("th", { scope: "col", class: "opt" }, "from"))),
+        el("tbody", {}, rules.map((x) => el("tr", { key: x.id },
+          el("td", {}, clean(x.id), x.title ? el("span", { class: "fact__sub" }, clean(x.title)) : null,
+            x.mode !== "enforce" || x.action !== "block" ? el("span", { class: "fact__sub" }, mark("off", x.mode !== "enforce" ? "in " + x.mode + ": reported once enforced" : "does not block: not reported")) : null),
+          el("td", {}, clean((x.categories || []).join(", "))),
+          el("td", { class: "opt meta" }, clean(x.from)))))))
+        : el("p", { class: "meta" }, "No rule says what to report its block as: give a rule report: [web_app_attack], or map rules under reports.abuseipdb.rules."),
+      el("h3", {}, "Latest"),
+      recent.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "when"), el("th", { scope: "col" }, "address"), el("th", { scope: "col" }, "rule"),
+          el("th", { scope: "col" }, "result"), el("th", { scope: "col", class: "opt" }, "detail"))),
+        el("tbody", {}, recent.slice(0, 25).map((o) => el("tr", { key: o.at + o.ip },
+          el("td", { class: "nowrap" }, relative(o.at)),
+          el("td", {}, el("button", { type: "button", class: "link clip", title: "Show this client's decisions", onclick: () => filterBy("ip", o.ip) }, clean(o.ip))),
+          el("td", {}, clean(o.rule), el("span", { class: "fact__sub" }, clean((o.categories || []).join(", ")))),
+          el("td", { class: "nowrap" }, mark(RESULT_MARK[o.result] || "off", clean(o.result.replace("_", " ")) + (o.score ? ", score " + o.score : ""))),
+          el("td", { class: "opt meta" }, clean(o.detail || "")))))))
+        : el("p", { class: "meta" }, "Nothing yet."));
+  }
+
   // ---- integrations: services and their keys ---------------------------------
 
   function renderServices(rep) {
@@ -4823,7 +4913,7 @@
     const gen = ++state.gen;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep, mcpRep, serviceRep, lookupRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep, mcpRep, serviceRep, lookupRep, reportRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -4850,6 +4940,7 @@
       state.page === "settings" && state.sec === "access" ? api("api/mcp/grants") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/services") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/lookups") : null,
+      allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/reports") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -4879,6 +4970,9 @@
     $("lookups-block").hidden = !allowed.admin;
     if (lookupRep.status === "fulfilled" && lookupRep.value) renderLookups(lookupRep.value);
     else if (lookupRep.status === "rejected") stale($("lookups"), "api/lookups", lookupRep.reason);
+    $("reports-block").hidden = !allowed.admin;
+    if (reportRep.status === "fulfilled" && reportRep.value) renderReports(reportRep.value);
+    else if (reportRep.status === "rejected") stale($("reports"), "api/reports", reportRep.reason);
     if (serviceRep.status === "fulfilled" && serviceRep.value) renderServices(serviceRep.value);
     else if (serviceRep.status === "rejected") stale($("keys"), "api/services", serviceRep.reason);
     if (feedList.status === "fulfilled" && feedList.value) renderFeeds(feedList.value);
