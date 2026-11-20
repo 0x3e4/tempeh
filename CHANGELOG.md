@@ -1114,6 +1114,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `sensitive-files` missed a backup or dump with path parameters after its
+  name (`/db.sql;x`), which Tomcat, Jetty and Spring drop before they
+  serve `/db.sql`.
 - With `privacy.addresses: pseudonymize`, a Sigma correlation grouped by a
   field mapped to a header that carries an address (`x-real-ip` through
   `sigma.field_map`) kept the address in the counts shared through

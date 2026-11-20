@@ -30,7 +30,9 @@ rules:
     when: >
       [req.path_normalized, req.path_decoded].exists(p,
         p.matches('(?i)/(\\.env|\\.git/|\\.svn/|\\.hg/|\\.ds_store|\\.htpasswd|wp-config\\.php|id_rsa|\\.aws/|\\.ssh/)')
-        || p.matches('(?i)\\.(bak|old|sql|swp)$'))
+        || p.matches('(?i)\\.(bak|old|sql|swp)(;[^/]*)?$'))
+    # ";x" after the name: Tomcat, Jetty and Spring drop such path
+    # parameters and serve /db.sql for /db.sql;x.
     action: block
     report: [web_app_attack] # with reports.abuseipdb: what AbuseIPDB is told it was
 

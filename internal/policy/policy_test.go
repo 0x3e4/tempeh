@@ -115,3 +115,27 @@ func TestCostWarnings(t *testing.T) {
 		t.Errorf("warnings: %v", w)
 	}
 }
+
+// sensitive-files catches a backup or dump with path parameters after its
+// name, which Tomcat, Jetty and Spring drop before they serve the file.
+func TestSensitiveFilesWithPathParams(t *testing.T) {
+	rules, _ := LoadPaths([]string{"../../policies"})
+	var sf engine.Rule
+	for _, r := range rules {
+		if r.Meta().ID == "sensitive-files" {
+			sf = r
+		}
+	}
+	if sf == nil {
+		t.Fatal("no sensitive-files")
+	}
+	for p, want := range map[string]bool{
+		"/db.sql": true, "/db.sql;x": true, "/backup/site.BAK;jsessionid=1": true, "/.env;x": true,
+		"/sql/list": false, "/db.sql/page": false, "/docs;v=2": false,
+	} {
+		got, err := sf.Eval(&engine.Request{Method: "GET", Path: p, Headers: map[string]string{}}, engine.PhaseRequest)
+		if err != nil || (got == engine.True) != want {
+			t.Errorf("%s: %v %v", p, got, err)
+		}
+	}
+}
