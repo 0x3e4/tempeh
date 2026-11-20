@@ -126,9 +126,14 @@ type Log struct {
 	// Tap, if set before the first Record, receives every event after
 	// redaction (log shipping). It must not block or keep the pointer.
 	Tap func(*Event)
+	// Quiet, if set before the first Record, names events that do not move
+	// Gen: the dashboard's own requests, when tempeh forwards its host,
+	// would otherwise make the dashboard fetch again, and again.
+	Quiet func(*Event) bool
 
 	queue   chan []byte
-	queued  atomic.Int64 // bytes waiting in queue
+	queued  atomic.Int64  // bytes waiting in queue
+	gen     atomic.Uint64 // one more with every event kept (Gen)
 	done    chan struct{}
 	Dropped atomic.Uint64
 
@@ -582,6 +587,9 @@ func (l *Log) Get(id string) (Event, bool) {
 
 // keep puts an event into the ring buffer.
 func (l *Log) keep(ev Event) {
+	if l.Quiet == nil || !l.Quiet(&ev) {
+		defer l.gen.Add(1)
+	}
 	l.mu.Lock()
 	l.ring[l.next] = ev
 	l.next = (l.next + 1) % len(l.ring)
@@ -612,4 +620,13 @@ func ReadFile(path string, fn func(Event) error) error {
 		}
 	}
 	return sc.Err()
+}
+
+// Gen is one more with every event the ring keeps, this worker's or
+// another's: the dashboard's live stream says when it moved.
+func (l *Log) Gen() uint64 {
+	if l == nil {
+		return 0
+	}
+	return l.gen.Load()
 }

@@ -333,6 +333,8 @@ func cmdRun(args []string) error {
 	if shipper != nil {
 		evlog.Tap = shipper.Event
 	}
+	// The dashboard's own requests through the edge are no news to it.
+	evlog.Quiet = func(e *events.Event) bool { return api.DashboardHost(current.Load(), e.Request.Host) }
 	if cl != nil {
 		evlog.ShareVia(cl)
 	}

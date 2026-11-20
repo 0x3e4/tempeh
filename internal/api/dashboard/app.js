@@ -56,6 +56,8 @@
     gen: 0, // the newest refresh; an older one still in flight is dropped
     ledgerGen: 0, // the same for the decisions, which also load on their own
     focusGen: 0, // and for what they add up to
+    statsSeq: 0, // the newest stats fetch started, by either refresh
+    statsShown: 0, // the one on screen: an older one that comes later is not drawn
     stale: "", // what failed in this refresh
     fresh: 0, // when a refresh last worked
     held: null, // decisions waiting for the pointer to leave the list
@@ -5284,6 +5286,8 @@
   async function refresh() {
     clearTimeout(state.timer);
     const gen = ++state.gen;
+    state.ledgerGen++; state.focusGen++; // a quick refresh in flight is for what was shown before
+    const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
     const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep, mcpRep, serviceRep, lookupRep, reportRep] = await Promise.allSettled([
@@ -5368,10 +5372,13 @@
     }
     if (status.status === "fulfilled") renderStatus(status.value);
     if (stats.status === "fulfilled") {
-      renderCharts(stats.value);
-      renderTotals(true);
-      renderTops(stats.value);
-      renderMap(stats.value);
+      if (statsSeq > state.statsShown) { // not over newer figures a quick refresh drew
+        state.statsShown = statsSeq;
+        renderCharts(stats.value);
+        renderTotals(true);
+        renderTops(stats.value);
+        renderMap(stats.value);
+      }
       renderSaved(stats.value, all.status === "fulfilled" && all.value ? all.value.lifetime : null);
     } else {
       for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap"]) stale($(id), "api/stats", stats.reason);
@@ -5402,17 +5409,54 @@
     renderScope();
     await loadEvents(true);
     if (gen !== state.gen) return;
-    if (!state.stale) state.fresh = Date.now();
-    $("updated").textContent = state.stale ? (state.fresh ? "not updated since " + clock(state.fresh) : "could not update")
-      : (streaming ? "live, updated " : "updated ") + clock(state.fresh);
-    $("updated").title = state.stale ? clean(state.stale) : streaming ? "Changes show as they are made; the figures every 15 seconds" : "";
-    $("updated").classList.toggle("is-stale", !!state.stale);
+    markUpdated();
     schedule();
   }
 
   function schedule() {
     clearTimeout(state.timer);
     if (state.live && !document.hidden) state.timer = setTimeout(refresh, REFRESH_MS);
+  }
+
+  // New decisions (the stream says so, once a second at most): the list
+  // and the figures they move, not the rest of the page, which the 15 s
+  // refresh keeps. One at a time; one that comes meanwhile runs after it.
+  let quickBusy = false, quickAgain = false;
+  async function quickRefresh() {
+    if (!state.live || document.hidden) return;
+    if (quickBusy) { quickAgain = true; return; }
+    quickBusy = true;
+    try {
+      const gen = state.gen, statsSeq = ++state.statsSeq;
+      const statsPath = "api/stats?window=" + state.window + "&top=10" + (state.host ? "&host=" + encodeURIComponent(state.host) : "");
+      const [stats] = await Promise.allSettled([api(statsPath), loadEvents(true)]);
+      if (gen !== state.gen) return; // a full refresh started meanwhile: it draws everything
+      if (stats.status === "fulfilled") {
+        if (statsSeq > state.statsShown) {
+          state.statsShown = statsSeq;
+          renderCharts(stats.value);
+          renderTotals(true);
+          renderTops(stats.value);
+          renderMap(stats.value);
+        }
+      } else {
+        for (const id of ["totals", "charts", "tops", "worldmap"]) stale($(id), "api/stats", stats.reason);
+      }
+      markUpdated();
+    } finally {
+      quickBusy = false;
+      if (quickAgain) { quickAgain = false; quickRefresh(); }
+    }
+  }
+
+  // markUpdated says in the bar when the page last got what it shows, or
+  // what failed since the last full refresh.
+  function markUpdated() {
+    if (!state.stale) state.fresh = Date.now();
+    $("updated").textContent = state.stale ? (state.fresh ? "not updated since " + clock(state.fresh) : "could not update")
+      : (streaming ? "live, updated " : "updated ") + clock(state.fresh);
+    $("updated").title = state.stale ? clean(state.stale) : streaming ? "Decisions, their figures and changes show as they come; the rest of the page every 15 seconds" : "";
+    $("updated").classList.toggle("is-stale", !!state.stale);
   }
 
   function renderTabs() {
@@ -5692,7 +5736,10 @@
     clearTimeout(streamRetry);
     stream = new EventSource("api/stream");
     stream.addEventListener("ready", () => { streamTries = 0; streaming = true; });
-    stream.addEventListener("change", () => { // a burst of changes is one fetch
+    stream.addEventListener("change", (ev) => { // a burst of changes is one fetch
+      let kinds = [];
+      try { kinds = JSON.parse(ev.data).kinds || []; } catch { /* a change all the same */ }
+      if (kinds.length && kinds.every((k) => k === "decisions")) { quickRefresh(); return; } // new decisions only
       clearTimeout(streamSoon);
       streamSoon = setTimeout(() => { if (state.live) refresh(); }, 300);
     });

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New decisions show on the dashboard within a second instead of with the
+  next 15 s refresh: the live stream says when the event log moved
+  (`decisions`), and the page then fetches only the list and the figures
+  (totals, charts, tops, the map). The rest of the page keeps its 15 s
+  refresh.
+
 - IPv4 clients in a hosting network are counted in their /24
   (`swarms.network_prefix_v4`, 0 for none), as IPv6 clients are in their
   /48: a scraper that takes the next address of a cloud meets what the

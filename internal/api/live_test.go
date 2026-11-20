@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/engine"
+	evlog "github.com/0x3e4/tempeh/internal/events"
 )
 
 // streamOf opens the dashboard's live stream and returns its events as
@@ -91,6 +93,12 @@ func TestLiveStream(t *testing.T) {
 	}
 	if ev := next(t, events, "change"); !strings.Contains(ev, `"bans"`) || strings.Contains(ev, "198.51.100.77") {
 		t.Fatalf("after a ban: %s", ev)
+	}
+	// A new decision: the stream says so, and names no request.
+	rec := evlog.Event{Request: engine.Request{ID: "live-1", Time: time.Now(), Path: "/secret-path", Headers: map[string]string{}}}
+	e.a.Edge.Events.Record(rec)
+	if ev := next(t, events, "change"); !strings.Contains(ev, `"decisions"`) || strings.Contains(ev, "secret-path") {
+		t.Fatalf("after a decision: %s", ev)
 	}
 	cfg := *e.a.Config() // a reload makes a new config
 	cur.Store(&cfg)

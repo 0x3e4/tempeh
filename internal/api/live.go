@@ -37,7 +37,7 @@ var liveBeat = 25 * time.Second
 var adminKinds = map[string]bool{"tokens": true, "secrets": true}
 
 // liveKinds are what the stream names, besides config and rules.
-var liveKinds = []string{"bans", "bypass", "blocklist", "hosts", "routes", "servers", "bots", "shares", "tokens", "secrets", "lists", "mcp"}
+var liveKinds = []string{"bans", "bypass", "blocklist", "hosts", "routes", "servers", "bots", "shares", "tokens", "secrets", "lists", "mcp", "decisions"}
 
 type liveStreams struct {
 	mu   sync.Mutex
@@ -130,6 +130,7 @@ func (a *API) gens() map[string]uint64 {
 		"bans": e.Bans.Gen(), "bypass": e.Bypass.Gen(), "blocklist": e.Blocklist.Gen(), "hosts": e.Hosts.Gen(),
 		"routes": e.Routes.Gen(), "servers": e.Servers.Gen(), "bots": e.Bots.Gen(), "shares": e.Shares.Gen(),
 		"tokens": a.Tokens.Gen(), "secrets": a.Secrets.Gen(), "lists": e.Feeds.Gen(), "mcp": a.MCP.Gen(),
+		"decisions": e.Events.Gen(),
 	}
 }
 

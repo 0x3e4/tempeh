@@ -190,3 +190,22 @@ func TestRecordBoundsErrors(t *testing.T) {
 		t.Fatalf("%d errors, %d bytes", len(got.Decision.Errors), len(b))
 	}
 }
+
+// Gen moves with every event kept, except those Quiet names (the
+// dashboard's own requests through the edge).
+func TestGenQuiet(t *testing.T) {
+	l, err := Open(Options{Ring: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	l.Quiet = func(e *Event) bool { return e.Request.Host == "dash.example.com" }
+	l.Record(Event{Request: engine.Request{ID: "a", Host: "shop.example.com", Headers: map[string]string{}}})
+	if l.Gen() != 1 {
+		t.Fatalf("gen %d after a decision", l.Gen())
+	}
+	l.Record(Event{Request: engine.Request{ID: "b", Host: "dash.example.com", Headers: map[string]string{}}})
+	if l.Gen() != 1 || len(l.Recent(10, nil)) != 2 {
+		t.Errorf("gen %d after the dashboard's own request (kept %d)", l.Gen(), len(l.Recent(10, nil)))
+	}
+}

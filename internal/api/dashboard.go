@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/0x3e4/tempeh/internal/config"
 )
 
 //go:embed dashboard
@@ -137,6 +139,12 @@ func localName(host string) bool {
 
 // hostAllowed reports whether the Host header names one of the hosts,
 // ignoring case and port.
+// DashboardHost reports whether host is one the dashboard is served under
+// (dashboard.hosts), for requests tempeh forwards there itself.
+func DashboardHost(cfg *config.Config, host string) bool {
+	return cfg != nil && len(cfg.Dashboard.Hosts) > 0 && hostAllowed(host, cfg.Dashboard.Hosts)
+}
+
 func hostAllowed(host string, hosts []string) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h

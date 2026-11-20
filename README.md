@@ -6517,7 +6517,8 @@ shows its decisions.
   half a degree a dot), so small countries keep their shape. Out at the whole
   world, the wheel and one finger scroll the page, so the map never traps it.
 - **Changes:** a country that sent more since the last update pulses once,
-  every 15 seconds. Nothing moves for people who ask for reduced motion.
+  spread until the next update. Nothing moves for people who ask for
+  reduced motion.
 
 *Every country, as a table* under the map lists all of them as text, each a
 link to its decisions, and a line names what the map cannot place (Tor, a
@@ -6617,8 +6618,10 @@ time, use the top lists.
 
 #### Refreshing
 
-The page refreshes every 15 seconds, in place: lines and figures move to
-the new values, and new decisions slide in. While the pointer is on the list
+New decisions slide in as they come, within a second, while the page
+holds its live stream ([Live updates](#live-updates)); the rest of it
+refreshes every 15 seconds. Everything changes in place: lines and figures
+move to the new values. While the pointer is on the list
 they wait behind a button, so a row does not move under it. A page further
 back stays where it is.
 
@@ -6627,17 +6630,21 @@ back stays where it is.
 A change shows on every open dashboard at once, without a reload: one made
 on another dashboard, by `tempeh ctl` or the admin API, on another worker
 (through Redis or the files), in tempeh.yaml, or by tempeh itself (a repeat
-offender banned, a list fetched). Traffic, decisions and figures keep coming
-every 15 seconds.
+offender banned, a list fetched). So do new decisions: the list, the
+totals, the charts, the tops and the map follow within a second. The rest
+of the page (swarms, costs, the settings) refreshes every 15 seconds.
 
 The page holds `GET /api/stream` open: Server-Sent Events that say only
-*what* changed (`config`, `rules`, `bans`, `hosts`, `lists`, ...), never what
-it is now. The page then fetches it from the endpoints it reads anyway, where
+*what* changed (`config`, `rules`, `bans`, `hosts`, `lists`, `decisions`,
+...), never what it is now. The page then fetches it from the endpoints it reads anyway, where
 roles and `privacy.addresses` apply as ever. Only admins hear of `tokens`
 and `secrets`.
 
 - tempeh looks for changes once a second while a dashboard listens, so a
-  burst (bans during an attack) is one fetch a second at most.
+  burst (bans during an attack, a flood of decisions) is one fetch a second
+  at most. New decisions alone fetch only the list (with what a filtered
+  list adds up to) and the figures. The dashboard's own requests, when
+  tempeh forwards its host, are no news to it.
 - The streams are bounded: 64 in all, 16 a person. Past that the page polls.
 - A stream sends a comment line every 25 seconds, so proxies keep it open,
   and ends with its sign-in.

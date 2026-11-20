@@ -373,20 +373,27 @@ export function worldMap(box, { name, flag, pick }) {
   });
 
   // pulse rings a dot of each country that sent more since the last update,
-  // spread over the next ten seconds; a few at most per country. A pulse
-  // keeps its place in the world while the map zooms and moves.
+  // spread over the time until the next one (as long as the last gap, ten
+  // seconds at most: live updates come every second, the full refresh
+  // every fifteen); a few at most per country, and none for a country
+  // whose rings are still to come, so a busy one does not crowd out a new
+  // one. A pulse keeps its place in the world while the map zooms and moves.
+  let lastPulse = 0;
   function pulse(grew) {
     if (still.matches || !W) return;
     const now = performance.now(), grid = gridFor(zoom), p1 = W / grid.cols;
+    const spread = lastPulse ? Math.min(10000, Math.max(300, now - lastPulse)) : 10000;
+    lastPulse = now;
+    const waiting = new Set(pulses.filter((q) => q.t0 > now).map((q) => q.k));
     for (const [k, d] of grew) {
       const cells = grid.cellsOf.get(k);
       const spot = grid.spots.get(k);
-      if (!cells && !spot) continue;
+      if ((!cells && !spot) || waiting.has(k)) continue;
       const n = Math.min(3, 1 + Math.floor(Math.log10(d)));
       for (let i = 0; i < n && pulses.length < 60; i++) {
         const c = cells ? cells[Math.floor(Math.random() * cells.length)] : -1;
         const x = cells ? ((c % grid.cols) + 0.5) * p1 : spot[0] * p1, y = cells ? (((c / grid.cols) | 0) + 0.5) * p1 : spot[1] * p1;
-        pulses.push({ x: x / W, y: y / W, t0: now + Math.random() * 10000 }); // as fractions of the width: a resize keeps them
+        pulses.push({ k, x: x / W, y: y / W, t0: now + Math.random() * spread }); // as fractions of the width: a resize keeps them
       }
     }
     if (pulses.length && !frame) frame = requestAnimationFrame(tick);
