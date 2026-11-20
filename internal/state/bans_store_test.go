@@ -76,12 +76,19 @@ func TestBansStoreLossThenChange(t *testing.T) {
 		}
 	}
 
-	// A removal as the first change after a loss lifts that ban only.
+	// A removal as the first change after a loss lifts that ban only. b,
+	// which finds the loss after it, gives the ban back with the rest; a
+	// takes it out again.
 	st.m, st.ver = map[string]string{}, 0
 	if ok, err := a.Remove(keep.ID); !ok || err != nil {
 		t.Fatalf("remove: %v %v", ok, err)
 	}
-	b.Refresh() // the version starts anew at random: it does not meet b's old one
+	b.Refresh() // the version starts anew at random: b finds the loss too
+	if _, back := st.m[banField+keep.ID]; !back {
+		t.Fatal("b did not give the ban back: the test shows nothing")
+	}
+	a.Refresh()
+	b.Refresh()
 	fresh, _ := NewBans("")
 	fresh.Share(st) // a worker that starts now sees what the store holds
 	for _, w := range []*Bans{a, b, fresh} {
@@ -172,4 +179,100 @@ func TestRecordsStoreLossThenChange(t *testing.T) {
 	if _, there := st.m[id1]; !there {
 		t.Error("the store did not get the other token back")
 	}
+}
+
+// Every table sees a loss for itself, whoever writes first after it: the
+// worker that writes first gives the store its table, the others give it
+// what it lacks of theirs (not their older values), and nobody drops what
+// the first writer did not have.
+func TestStoreLossOtherWriterFirst(t *testing.T) {
+	t.Run("bans", func(t *testing.T) {
+		st := &memStore{m: map[string]string{}}
+		a, _ := NewBans("")
+		b, _ := NewBans("")
+		a.Share(st)
+		b.Share(st)
+		a.Add("ip", "192.0.2.1", "operator", 0)
+		b.Refresh()
+		b.Add("ip", "192.0.2.2", "operator", 0) // a has not read it yet
+		st.m, st.ver = map[string]string{}, 0
+		a.Add("ip", "192.0.2.3", "operator", 0) // a writes first
+		b.Refresh()
+		a.Refresh()
+		for i, w := range []*Bans{a, b} {
+			for _, ip := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"} {
+				if !bannedAt(w, ip) {
+					t.Errorf("worker %d lacks the ban of %s", i, ip)
+				}
+			}
+		}
+	})
+	t.Run("modes", func(t *testing.T) {
+		st := &memStore{m: map[string]string{}}
+		a, _ := NewRuleModes("")
+		b, _ := NewRuleModes("")
+		a.Share(st)
+		b.Share(st)
+		a.Set("r1", engine.ModeEnforce)
+		b.Refresh()
+		b.Set("r2", engine.ModeOff)
+		st.m, st.ver = map[string]string{}, 0
+		a.Set("r1", engine.ModeShadow) // a writes first, and changes r1
+		b.Refresh()
+		a.Refresh()
+		for i, w := range []*RuleModes{a, b} {
+			if m := w.All(); m["r1"] != engine.ModeShadow || m["r2"] != engine.ModeOff {
+				t.Errorf("worker %d: %v", i, m)
+			}
+		}
+	})
+	t.Run("records", func(t *testing.T) {
+		st := &memStore{m: map[string]string{}}
+		a, _ := NewTokens("")
+		b, _ := NewTokens("")
+		a.Share(st)
+		b.Share(st)
+		now := time.Now()
+		_, id1, h1 := NewToken()
+		a.Add(TokenEntry{ID: id1, Name: "grafana", Role: "viewer", Hash: h1, Added: now})
+		b.Refresh()
+		_, id2, h2 := NewToken()
+		b.Add(TokenEntry{ID: id2, Name: "ci", Role: "operator", Hash: h2, Added: now})
+		st.m, st.ver = map[string]string{}, 0
+		_, id3, h3 := NewToken()
+		a.Add(TokenEntry{ID: id3, Name: "backup", Role: "viewer", Hash: h3, Added: now})
+		b.Refresh()
+		a.Refresh()
+		for i, w := range []*Tokens{a, b} {
+			if n := len(w.List()); n != 3 {
+				t.Errorf("worker %d holds %d tokens, want 3", i, n)
+			}
+		}
+		// A revocation right after a loss holds, even when a worker that
+		// finds the loss later gives the token back.
+		st.m, st.ver = map[string]string{}, 0
+		if ok, err := a.Remove(id1); !ok || err != nil {
+			t.Fatalf("revoke: %v %v", ok, err)
+		}
+		b.Refresh()
+		if _, back := st.m[id1]; !back {
+			t.Fatal("b did not give the token back: the test shows nothing")
+		}
+		a.Refresh()
+		b.Refresh()
+		for i, w := range []*Tokens{a, b} {
+			for _, e := range w.List() {
+				if e.ID == id1 {
+					t.Errorf("worker %d still holds the revoked token", i)
+				}
+			}
+		}
+		// A token set again with another value is a new entry: kept.
+		_, id4, h4 := NewToken()
+		a.Add(TokenEntry{ID: id4, Name: "new", Role: "viewer", Hash: h4, Added: now})
+		a.Refresh()
+		if n := len(a.List()); n != 3 {
+			t.Errorf("a holds %d tokens, want 3", n)
+		}
+	})
 }

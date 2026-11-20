@@ -18,6 +18,7 @@ import (
 // survive a restart.
 type Records[T any] struct {
 	mu      sync.Mutex
+	tombs   tombs // what it removed just after its store lost its data
 	m       map[string]T
 	snap    atomic.Pointer[map[string]T]
 	gen     atomic.Uint64 // one more with every change
@@ -162,7 +163,7 @@ func (r *Records[T]) change(edit func(map[string]T) (put, del []string, err erro
 		if err != nil {
 			return err
 		}
-		if ver == 0 && r.ver != 0 || r.fresh {
+		if storeLost(r.ver, ver, false) || r.fresh {
 			if err := r.reloadShared(true); err != nil {
 				return err
 			}
@@ -172,6 +173,13 @@ func (r *Records[T]) change(edit func(map[string]T) (put, del []string, err erro
 			return err
 		}
 		if len(del) > 0 {
+			for _, k := range del {
+				if old, ok := r.m[k]; ok {
+					if data, err := json.Marshal(old); err == nil {
+						r.tombs.removed(k, string(data))
+					}
+				}
+			}
 			if err := r.store.Delete(del...); err != nil {
 				return err
 			}
@@ -287,24 +295,32 @@ func (r *Records[T]) reloadShared(always bool) error {
 	if err != nil {
 		return err
 	}
-	if ver == 0 && r.ver != 0 && len(r.m) > 0 {
+	if storeLost(r.ver, ver, false) {
+		r.tombs.lost()
+	}
+	if storeLost(r.ver, ver, false) && len(r.m) > 0 {
 		// The store lost its data (Redis restarted without it): give it
 		// ours, which has every removal, rather than empty the table or
-		// leave it to a worker that starts later with an older file.
-		var pairs []string
+		// leave it to a worker that starts later with an older file. If
+		// another worker wrote first after the loss, only what the store
+		// lacks: that worker gave it its table, whose values may be newer.
+		mine := map[string]string{}
 		for k, v := range r.m {
 			data, err := json.Marshal(v)
 			if err != nil {
 				return err
 			}
-			pairs = append(pairs, k, string(data))
+			mine[k] = string(data)
 		}
-		if err := r.store.Put(pairs...); err != nil {
+		if err := r.store.Put(lostPairs(fields, mine)...); err != nil {
 			return err
 		}
 		if fields, ver, err = r.store.Load(); err != nil {
 			return err
 		}
+	}
+	if pairs := r.tombs.sweep(fields); len(pairs) > 0 {
+		_ = r.store.DeleteIf(pairs...) // removed here, given back by a worker that found the loss later
 	}
 	raw := map[string]T{}
 	for k, s := range fields {

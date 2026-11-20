@@ -37,6 +37,7 @@ type Bypass struct {
 // workers share them through the file or the store.
 type Bypasses struct {
 	mu     sync.Mutex
+	tombs  tombs // what it removed just after its store lost its data
 	m      map[string]Bypass
 	active atomic.Pointer[map[string]Bypass]
 	file   string
@@ -176,12 +177,17 @@ func (b *Bypasses) change(host string, e *Bypass) error {
 		if err != nil {
 			return err
 		}
-		if ver == 0 && b.ver != 0 {
+		if storeLost(b.ver, ver, false) {
 			if err := b.reloadShared(true); err != nil {
 				return err
 			}
 		}
 		if e == nil {
+			if old, ok := b.m[host]; ok {
+				if data, jerr := json.Marshal(old); jerr == nil {
+					b.tombs.removed(host, string(data))
+				}
+			}
 			err = b.store.Delete(host)
 		} else {
 			data, jerr := json.Marshal(e)
@@ -300,22 +306,29 @@ func (b *Bypasses) reloadShared(always bool) error {
 	if err != nil {
 		return err
 	}
-	if ver == 0 && b.ver != 0 && len(b.m) > 0 {
-		// The store lost its data: give it ours, which has every removal.
-		var pairs []string
+	if storeLost(b.ver, ver, false) {
+		b.tombs.lost()
+	}
+	if storeLost(b.ver, ver, false) && len(b.m) > 0 {
+		// The store lost its data: give it ours, which has every removal,
+		// or what it lacks of ours if another worker wrote first.
+		mine := map[string]string{}
 		for host, e := range b.m {
 			data, err := json.Marshal(e)
 			if err != nil {
 				return err
 			}
-			pairs = append(pairs, host, string(data))
+			mine[host] = string(data)
 		}
-		if err := b.store.Put(pairs...); err != nil {
+		if err := b.store.Put(lostPairs(fields, mine)...); err != nil {
 			return err
 		}
 		if fields, ver, err = b.store.Load(); err != nil {
 			return err
 		}
+	}
+	if pairs := b.tombs.sweep(fields); len(pairs) > 0 {
+		_ = b.store.DeleteIf(pairs...) // removed here, given back by a worker that found the loss later
 	}
 	m := map[string]Bypass{}
 	for host, v := range fields {

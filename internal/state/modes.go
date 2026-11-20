@@ -17,10 +17,11 @@ import (
 // rule files say and are persisted so they survive restarts. Workers that
 // share the file share the overrides, like Bans.
 type RuleModes struct {
-	mu   sync.Mutex
-	m    map[string]engine.Mode
-	file string
-	seen os.FileInfo
+	mu    sync.Mutex
+	tombs tombs // what it removed just after its store lost its data
+	m     map[string]engine.Mode
+	file  string
+	seen  os.FileInfo
 	// store, with Share, holds the overrides instead of the file, at
 	// version ver as last read.
 	store Store
@@ -103,12 +104,15 @@ func (r *RuleModes) Set(id string, mode engine.Mode) error {
 		if err != nil {
 			return err
 		}
-		if ver == 0 && r.ver != 0 {
+		if storeLost(r.ver, ver, false) {
 			if _, err := r.reloadShared(true); err != nil {
 				return err
 			}
 		}
 		if mode == "" {
+			if old, ok := r.m[id]; ok {
+				r.tombs.removed(id, string(old))
+			}
 			err = r.store.Delete(id)
 		} else {
 			err = r.store.Put(id, string(mode))

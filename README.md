@@ -2111,15 +2111,26 @@ rules in shadow waits.
 
 **When Redis comes back without its data** (no persistence), the workers
 give it their bans, rule modes, blocklist, keys and those tables again, as
-they have them, before the first change any of them makes. Each worker also
-keeps its files as Redis has them, so a worker that restarts later brings
-back nothing that was removed.
+they have them. Each worker sees the loss for itself, whoever writes first:
+a set that starts again has a version far from the one the worker read
+(it starts at a random number, and a write only adds one). The first gives
+the set all it holds, the others what the set lacks of theirs, so nobody's
+newer value is overwritten with an older one and nobody drops what the
+first did not have. A removal made in the first minute after a worker saw
+the loss (an unban, a revoked token, a bypass ended) holds: when a worker
+that sees the loss later gives the entry back, the worker that removed it
+takes it out again at its next sync, unless it was set again since. Each
+worker also keeps its files as Redis has them, so a worker that restarts
+later brings back nothing that was removed.
 
 > [!TIP]
 > Turn on persistence (RDB or AOF) anyway: the decision stream and the
 > counters are not restored. And a removal made in the few seconds before
 > Redis lost its data can still come back from a worker that had not picked
-> it up yet (`cluster.sync`).
+> it up yet (`cluster.sync`), and so can a removal made for longer than a
+> minute while a worker could not reach Redis. Deleting an uploaded Sigma
+> rule or policy right after a loss can bring it back from a worker that
+> still has its file; delete it again.
 
 **Coming from a shared volume:** add `cluster.redis` to every worker and
 restart them one at a time. The first one to reach Redis brings the bans,

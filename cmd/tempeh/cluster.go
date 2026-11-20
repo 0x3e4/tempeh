@@ -102,6 +102,16 @@ func (m *sigmaMirror) sync(dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if state.StoreLost(m.ver, ver) && len(local) > 0 {
+		// Redis lost its data and another worker wrote first: give it
+		// the rules it lacks rather than removing them here.
+		if err := m.set.Put(state.LostPairs(fields, local)...); err != nil {
+			return false, err
+		}
+		if fields, ver, err = m.set.Load(); err != nil {
+			return false, err
+		}
+	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return false, err
 	}

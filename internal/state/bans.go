@@ -46,6 +46,7 @@ func (b *Ban) expired(now time.Time) bool {
 // the changes of the others.
 type Bans struct {
 	saveMu sync.Mutex // one change at a time in this process
+	tombs  tombs      // what it removed just after its store lost its data
 	mu     sync.RWMutex
 	byID   map[string]*Ban
 	idx    banIndex // of byID; rebuilt under mu whenever byID changes

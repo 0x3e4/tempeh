@@ -1132,6 +1132,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of lifting the others' escalations. Entries from other workers
   are left out when they overlap this worker's `kernel.never_escalate` or
   expire later than 24 hours (or twice `escalate_ttl`).
+- The same for bans, rule modes, bypasses, the record tables (tokens,
+  shares, hosts, routes, offenders and the others) and the uploaded rules:
+  after Redis lost its data, only the worker that wrote first saw it, and
+  the others replaced their tables with what that worker had, dropping
+  bans, tokens or routes it lacked. Every worker now sees the loss and
+  gives the store what it lacks of its own, not its older values of what
+  is there. A removal made in the minute after a worker saw a loss (a
+  revoked token, a lifted ban, an ended bypass) holds: when a worker that
+  sees the loss later gives the entry back, the worker that removed it
+  takes it out again, as long as it still holds the value removed.
 - An IPv6 client outside a `kernel.never_escalate` range could still be
   escalated, or banned as a repeat offender, with its whole /64 when that
   /64 holds the range, taking the protected hosts along. Neither happens

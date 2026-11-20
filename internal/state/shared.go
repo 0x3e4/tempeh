@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -93,6 +94,9 @@ func (b *Bans) loadShared() ([]*Ban, map[string]string, int64, error) {
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	if pairs := b.tombs.sweep(fields); len(pairs) > 0 {
+		_ = b.store.DeleteIf(pairs...) // removed here, given back by a worker that found the loss later
+	}
 	records := map[string]string{}
 	var list []*Ban
 	for f, v := range fields {
@@ -120,17 +124,97 @@ func (b *Bans) refreshShared(always bool) error {
 }
 
 // lost reports whether the store, at version ver, lost its data since this
-// worker shared it: it is at 0 (never written, or Redis started again
-// without its data) while this worker read it at another version, or
-// holds bans, which once shared it only has from the store. (b.ver alone
-// can be 0 still: updateShared keeps the version it read before writing.)
+// worker shared it (storeLost): it is at 0 while this worker read it at
+// another version, or holds bans, which once shared it only has from the
+// store (b.ver alone can be 0 still: updateShared keeps the version it
+// read before writing); or another worker wrote it first after the loss.
 func (b *Bans) lost(ver int64) bool {
-	if ver != 0 {
-		return false
-	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return b.ver != 0 || len(b.byID) > 0
+	return storeLost(b.ver, ver, len(b.byID) > 0)
+}
+
+// tombLife is how long a table remembers what it removed after it found
+// its store lost. The workers that find the loss after it, within a sync
+// or a few, give the store what it lacks of theirs, a removed entry with
+// it; the worker that removed it takes it out again.
+const tombLife = time.Minute
+
+// tombs are the removals a table made within tombLife of finding its
+// store lost: key and the value it removed, until when.
+type tombs struct {
+	mu     sync.Mutex
+	lostAt time.Time
+	m      map[string]tomb
+}
+
+type tomb struct {
+	value string
+	until time.Time
+}
+
+// lost records that the table found its store lost.
+func (t *tombs) lost() {
+	t.mu.Lock()
+	t.lostAt = time.Now()
+	t.mu.Unlock()
+}
+
+// removed records a removal of key, which held value, if the store was
+// found lost within tombLife.
+func (t *tombs) removed(key, value string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	if t.lostAt.IsZero() || now.Sub(t.lostAt) > tombLife {
+		return
+	}
+	if t.m == nil {
+		t.m = map[string]tomb{}
+	}
+	t.m[key] = tomb{value, now.Add(tombLife)}
+}
+
+// sweep takes out of fields, as the store holds them, what this worker
+// removed and another gave back, still with the value removed (one set
+// again since is a new entry), and returns those pairs for DeleteIf.
+func (t *tombs) sweep(fields map[string]string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var pairs []string
+	now := time.Now()
+	for k, tb := range t.m {
+		if now.After(tb.until) {
+			delete(t.m, k)
+			continue
+		}
+		if v, ok := fields[k]; ok && v == tb.value {
+			pairs = append(pairs, k, v)
+			delete(fields, k)
+		}
+	}
+	return pairs
+}
+
+// StoreLost reports whether a Store read at version last is, at version
+// ver, one that lost its data since, for tables kept outside this package.
+func StoreLost(last, ver int64) bool { return storeLost(last, ver, false) }
+
+// LostPairs is lostPairs, for tables kept outside this package.
+func LostPairs(have, mine map[string]string) []string { return lostPairs(have, mine) }
+
+// lostPairs is what a worker gives a store that lost its data, from its
+// own table (key: stored value): what the store lacks. That is all of it
+// when the store is empty; when another worker wrote first after the
+// loss, it gave the store its own table, whose values may be newer.
+func lostPairs(have, mine map[string]string) []string {
+	var pairs []string
+	for k, v := range mine {
+		if _, ok := have[k]; !ok {
+			pairs = append(pairs, k, v)
+		}
+	}
+	return pairs
 }
 
 // reloadShared does refreshShared; caller holds saveMu.
@@ -141,21 +225,30 @@ func (b *Bans) reloadShared(always bool) error {
 			return err
 		}
 	}
-	list, _, ver, err := b.loadShared()
+	list, records, ver, err := b.loadShared()
 	if err != nil {
 		return err
 	}
 	if b.lost(ver) {
 		// The store lost its data (Redis restarted without it): give it
-		// ours rather than lifting every ban.
-		var pairs []string
+		// what it lacks of ours rather than lifting every ban, and take
+		// what the others gave it.
+		b.tombs.lost()
+		have, mine := map[string]string{}, map[string]string{}
+		for id, r := range records {
+			have[banField+id] = r
+		}
 		b.mu.RLock()
 		for id, ban := range b.byID {
-			pairs = append(pairs, banField+id, banRecord(ban))
+			mine[banField+id] = banRecord(ban)
 		}
 		b.mu.RUnlock()
-		b.ver = 0
-		return b.store.Put(pairs...)
+		if err := b.store.Put(lostPairs(have, mine)...); err != nil {
+			return err
+		}
+		if list, _, ver, err = b.loadShared(); err != nil {
+			return err
+		}
 	}
 	b.mu.Lock()
 	changed := b.replace(list)
@@ -196,9 +289,10 @@ func (b *Bans) updateShared(fn func(m map[string]*Ban) bool) error {
 			puts = append(puts, banField+id, r)
 		}
 	}
-	for id := range before {
+	for id, r := range before {
 		if _, ok := b.byID[id]; !ok {
 			dels = append(dels, banField+id, hitsField+id)
+			b.tombs.removed(banField+id, r)
 		}
 	}
 	b.mu.Unlock()
@@ -279,14 +373,23 @@ func (r *RuleModes) reloadShared(always bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if ver == 0 && r.ver != 0 {
-		// The store lost its data: give it ours.
-		var pairs []string
+	if storeLost(r.ver, ver, false) {
+		// The store lost its data: give it what it lacks of ours, and
+		// take what the others gave it.
+		r.tombs.lost()
+		mine := map[string]string{}
 		for id, mode := range r.m {
-			pairs = append(pairs, id, string(mode))
+			mine[id] = string(mode)
 		}
-		r.ver = 0
-		return false, r.store.Put(pairs...)
+		if err := r.store.Put(lostPairs(fields, mine)...); err != nil {
+			return false, err
+		}
+		if fields, ver, err = r.store.Load(); err != nil {
+			return false, err
+		}
+	}
+	if pairs := r.tombs.sweep(fields); len(pairs) > 0 {
+		_ = r.store.DeleteIf(pairs...) // removed here, given back by a worker that found the loss later
 	}
 	m := map[string]engine.Mode{}
 	for id, mode := range fields {
