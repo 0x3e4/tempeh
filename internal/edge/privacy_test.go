@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/state"
 )
@@ -72,6 +73,34 @@ func TestPrivacyPseudonymizes(t *testing.T) {
 // pseudonymized but not remembered for resolving, so one client cannot fill
 // what resolves with a long list and keep other clients from being acted
 // on by pseudonym.
+// The MCP rate of a client without a session is shared through Redis: with
+// pseudonyms its key names the pseudonym, not the address, and still
+// counts the client's messages together.
+func TestPrivacyMCPRateKeys(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\nmcp:\n  endpoints:\n    - {host: 127.0.0.1, path: /mcp}\n")
+	h.srv.Privacy, _ = privacy.New(nil)
+	h.srv.mcpRates.Share()
+	for _, addr := range []string{"203.0.113.77", "2001:db8:5:6::7"} {
+		hdr := map[string]string{"X-Forwarded-For": addr}
+		for k, v := range sdk {
+			hdr[k] = v
+		}
+		var ev events.Event
+		for range 2 {
+			_, ev = h.mcp("/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, hdr, "Mcp-Session-Id")
+		}
+		if ev.Request.MCP.Rate1m != 2 {
+			t.Errorf("%s: rate %d, want 2", addr, ev.Request.MCP.Rate1m)
+		}
+	}
+	for _, e := range h.srv.mcpRates.Export(time.Now()) {
+		if strings.Contains(e.Key, "203.0.113") || strings.Contains(e.Key, "2001:db8") ||
+			!strings.Contains(e.Key, "\x00ip-") && !strings.Contains(e.Key, "\x00net-") {
+			t.Errorf("shared key %q", e.Key)
+		}
+	}
+}
+
 func TestPrivacyHeaderAddressesNotRemembered(t *testing.T) {
 	h := newHarness(t, "")
 	h.srv.Privacy, _ = privacy.New(nil)

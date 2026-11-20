@@ -44,8 +44,11 @@ func (s *Server) parseMCP(rc *reqCtx) {
 	// address (/64 for IPv6), so a client can't escape the rate by making
 	// up a new Mcp-Session-Id for every message. Session ids stay in
 	// memory only: the rate is kept under a hash of the id, which is what
-	// other workers see (cluster.redis).
-	key := rc.mcp.Name + "\x00a\x00" + clientKey(rc.req.ClientIP)
+	// other workers see (cluster.redis). The address is kept under its
+	// pseudonym with privacy.addresses: pseudonymize, the same on every
+	// worker, since the table is shared; Name does not remember it, as
+	// nothing resolves these keys back.
+	key := rc.mcp.Name + "\x00a\x00" + s.Privacy.Name(clientKey(rc.req.ClientIP))
 	if id := rc.req.Headers["mcp-session-id"]; id != "" && s.mcpSessions.has(rc.mcp.Name+"\x00"+id) {
 		sum := sha256.Sum256([]byte(id))
 		key = rc.mcp.Name + "\x00s\x00" + hex.EncodeToString(sum[:16])

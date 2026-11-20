@@ -6290,7 +6290,7 @@ privacy:
 | The decisions: `events.jsonl`, the dashboard, `ctl events` and `ctl why`, the Redis stream, log shipping, shared links | the pseudonym, in the client and in `X-Forwarded-For`, `Forwarded`, `X-Real-IP` and the CDN headers; a network as `net-…` |
 | The stats and past days (top clients) | the pseudonym |
 | The audit log, tempeh's own log, Apprise alerts | the pseudonym |
-| The counts shared through Redis (clients, networks, correlation groups, logins) | the pseudonym |
+| The counts shared through Redis (clients, networks, correlation groups, logins, MCP rates) | the pseudonym |
 | `offenders.json` ([repeat offenders](#repeat-offenders)) | a pseudonym that stays the same across days (below) |
 | Bans (`bans.json`) and the kernel blocklist | **the address** (below) |
 | Rules made with *always allow* | the address in their condition; their id and title a pseudonym |

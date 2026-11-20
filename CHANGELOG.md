@@ -1114,6 +1114,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- With `privacy.addresses: pseudonymize` and `cluster.redis`, the MCP rate
+  of a client without a session was shared under the client's address
+  (in Redis, its replicas and backups): now under its pseudonym, the same
+  on every worker.
 - Dependencies brought up to date, each released at least a week ago. Go
   1.27.4 (its net/http `MaxBytesReader` fix) builds the image, which now
   runs on distroless `static-debian13`: the debian12 images are frozen and
