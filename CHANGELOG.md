@@ -1114,6 +1114,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- On a host with several routes, `spec: auto` could take an API's
+  document from another route's backend (the one at the root), and every
+  request of the API was then judged by another API's endpoints;
+  robots.txt was read along the route a visitor's GET takes, not the
+  crawler's, so a route for some user agents had its crawlers judged by a
+  robots.txt they are never served. `auto` now takes a document only from
+  the route that serves the API's path, robots.txt comes from the route
+  the crawler's own GET of it takes, and the log, `tempeh check` and the
+  answer to a reload name APIs whose requests can go to several routes.
 - A page anywhere could get its visitors banned: a dozen `<img>` tags
   pointing at blocked URLs (`/.env`) gave each visitor's address, and
   everyone behind it, a repeat-offender ban, and four were enough for the

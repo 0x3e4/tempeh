@@ -1513,7 +1513,8 @@ func (c *Config) Trusted(a netip.Addr) bool {
 type Diagnostics struct {
 	PolicyErrors []error
 	// PolicyWarnings names rules that would refuse ordinary large requests
-	// (policy.CostWarnings).
+	// (policy.CostWarnings) and APIs whose requests can go to several
+	// routes (APIRouteWarnings).
 	PolicyWarnings []string
 	Sigma          *sigma.Report
 	Policies       int
@@ -1637,7 +1638,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 		}
 	}
 	// Measured on the modes the rules run with.
-	d.PolicyWarnings = policy.CostWarnings(rules)
+	d.PolicyWarnings = append(policy.CostWarnings(rules), c.APIRouteWarnings()...)
 	rs := engine.NewRuleSet(rules, c.Thresholds)
 	rs.FailClosed = !c.FailOpen
 	return rs, d

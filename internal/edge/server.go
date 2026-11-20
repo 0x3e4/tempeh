@@ -19,6 +19,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -253,6 +254,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	}
 	s.APIs = openapi.NewSet(s.fetchDocument, log)
 	s.APIs.Mount = s.mountOf
+	s.APIs.SameRoute = s.sameRoute
 	s.SetLimits(cfg)
 	if cfg.Listen.HTTPS != "" {
 		if s.Certs, err = s.certificates(); err != nil {
@@ -295,8 +297,8 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		}
 	}
 	if cfg.Robots.Enabled {
-		s.robots = robots.NewCache(cfg.Robots.TTL, cfg.Robots.MaxHosts, func(ctx context.Context, host string) (*robots.File, error) {
-			u := s.upstreamAt(host, "/robots.txt")
+		s.robots = robots.NewCache(cfg.Robots.TTL, cfg.Robots.MaxHosts, func(ctx context.Context, key string) (*robots.File, error) {
+			host, u := s.robotsUpstream(key)
 			if u == nil {
 				return &robots.File{}, nil // a visitor gets 404: no rules (RFC 9309)
 			}
@@ -1028,8 +1030,39 @@ func (s *Server) checkRobots(req *engine.Request) {
 		return
 	}
 	if host := stats.Host(req.Host); host != "" {
-		req.Robots = s.robots.Check(host, c.Bot, req.URI())
+		req.Robots = s.robots.Check(s.robotsKey(host, req), c.Bot, req.URI())
 	}
+}
+
+// robotsKey is what a bot's robots.txt is kept under: its host, and the
+// route the bot's own GET of /robots.txt takes where the host has several
+// (a route for some user agents may serve another robots.txt).
+func (s *Server) robotsKey(host string, req *engine.Request) string {
+	list, ok := s.routes().routesOf(host)
+	if !ok || len(list) == 1 && list[0].when == nil && len(list[0].methods) == 0 {
+		return host // one route takes every GET: the one a visitor's takes
+	}
+	probe := *req
+	probe.Method, probe.Path, probe.Query = http.MethodGet, "/robots.txt", ""
+	i, _, _, _ := pickRoute(list, &probe)
+	return host + "\x00" + strconv.Itoa(i)
+}
+
+// robotsUpstream is where robots.txt under key (robotsKey) is fetched
+// from: the route it names, or the route a visitor's GET takes.
+func (s *Server) robotsUpstream(key string) (host string, u *upstream) {
+	host, idx, routed := strings.Cut(key, "\x00")
+	if routed {
+		if i, err := strconv.Atoi(idx); err == nil {
+			if list, ok := s.routes().routesOf(host); ok && i >= 0 && i < len(list) {
+				return host, list[i].up
+			}
+			if i < 0 {
+				return host, nil // no route takes it: no rules
+			}
+		}
+	}
+	return host, s.upstreamAt(host, "/robots.txt")
 }
 
 // mcpCall names what a message asked of an MCP endpoint: the tool it

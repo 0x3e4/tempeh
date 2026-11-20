@@ -1292,7 +1292,8 @@ out unnoticed.
   `/v1/events` (`-` for `upstream`), `tempeh ctl events -backend api`, and
   a shared link to the decisions of a route.
 - **tempeh's own requests** go where a visitor's GET would: robots.txt by
-  the route that takes `/robots.txt` (none: no rules, as a 404 means), and
+  the route the crawler's own GET of `/robots.txt` takes (a route for
+  some user agents may serve another; none: no rules, as a 404 means), and
   an API's OpenAPI document by the route that takes its path.
 - *configure* → *upstreams* and `tempeh ctl routes` list each route with
   its conditions; *system* → *status* and `tempeh ctl status` list each
@@ -4045,7 +4046,19 @@ Settings apply on reload.
 
 With `spec: auto` (the default) tempeh asks the upstream that serves the
 host for the usual paths, first below `path` and then from the root, the
-same way requests get there. It uses the first OpenAPI 3 document it finds.
+same way requests get there. It uses the first OpenAPI 3 document it finds
+that reaches the same backend as `path`: one at the root that another
+route sends elsewhere describes another API, and is left alone. Without a
+`path`, the document's own base says what it covers, wherever it is found.
+
+**One document per API.** Every request under an API's `path` is checked
+against its one document, whichever route takes it. Where routes send
+parts of that path to different backends (`/api/v2` to a second one, a
+`when` on a version header, GET and POST to different services), give
+each backend's API an entry with its own `path`, or point `spec` or `file`
+at one document that holds them all. tempeh names such APIs (with a
+`path`, their document fetched from the upstream) when the config loads,
+in the log, in `tempeh check` and in the answer to a reload.
 
 `spec` can also be a path on the upstream, or an `http(s)://` URL. A user
 and password or a key in its query are kept out of the status, the

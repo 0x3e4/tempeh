@@ -202,11 +202,15 @@ type Set struct {
 	// Mount, if set, says what the route to the upstream takes off a path
 	// on host before the upstream sees it: a document fetched there gets
 	// it in front of its base.
-	Mount    func(host, path string) string
-	client   *http.Client
-	log      *slog.Logger
-	now      func() time.Time
-	inflight chan struct{}
+	Mount func(host, path string) string
+	// SameRoute, if set, says whether two paths on host go to the same
+	// route: spec auto takes no document from a path another route
+	// serves, which describes another backend.
+	SameRoute func(host, a, b string) bool
+	client    *http.Client
+	log       *slog.Logger
+	now       func() time.Time
+	inflight  chan struct{}
 
 	mu      sync.Mutex
 	entries []*entry
@@ -438,7 +442,16 @@ func (s *Set) fetch(ctx context.Context, a API, host, found string) (*Spec, stri
 		return nil, "", "", errors.New("no upstream to look on")
 	}
 	var firstErr error
+	var tried, skipped []string
 	for _, p := range candidates(a.Path, found) {
+		// With a path, the document must come from the route that serves
+		// it: one another route serves describes another backend's API.
+		// Without one, the document's own base says what it covers.
+		if a.Path != "" && s.SameRoute != nil && !s.SameRoute(host, a.Path, p) {
+			skipped = append(skipped, p)
+			continue
+		}
+		tried = append(tried, p)
 		data, err := s.upstream(ctx, host, p)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -456,10 +469,14 @@ func (s *Set) fetch(ctx context.Context, a API, host, found string) (*Spec, stri
 		s.mount(sp, host, p)
 		return sp, "upstream " + p, p, nil
 	}
-	if firstErr != nil {
-		return nil, "", "", fmt.Errorf("no OpenAPI 3 document found on the upstream (%w)", firstErr)
+	note := ""
+	if len(skipped) > 0 {
+		note = "; not tried, another route serves them: " + strings.Join(skipped, ", ")
 	}
-	return nil, "", "", fmt.Errorf("no OpenAPI document found on the upstream at %s", strings.Join(candidates(a.Path, ""), ", "))
+	if firstErr != nil {
+		return nil, "", "", fmt.Errorf("no OpenAPI 3 document found on the upstream (%w)%s", firstErr, note)
+	}
+	return nil, "", "", fmt.Errorf("no OpenAPI document found on the upstream at %s%s", strings.Join(tried, ", "), note)
 }
 
 // candidates are the paths auto tries, the one found last time first.

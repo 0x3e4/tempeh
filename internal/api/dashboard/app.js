@@ -3426,8 +3426,7 @@
       const bad = (r.errors || []).length + (r.sigma_failed || []).length;
       reloaded = "Reloaded " + fmt(r.policies) + " policy rules and " + fmt(r.sigma) + " Sigma rules" + (bad ? ", " + fmt(bad) + " failed; see the log." : ".");
       if ((r.restart || []).length) reloaded += " Changed, but only a restart takes it up: " + clean(r.restart.join(", ")) + ".";
-      if ((r.warnings || []).length) reloaded += " " + fmt(r.warnings.length) + " rule" + (r.warnings.length > 1 ? "s" : "") +
-        " would refuse ordinary large requests for their cost: " + clean(r.warnings.join("; "));
+      if ((r.warnings || []).length) reloaded += " Check: " + clean(r.warnings.join("; "));
     }, () => reloaded);
   }
   let reloaded = "";

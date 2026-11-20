@@ -441,6 +441,20 @@ func (s *Server) routeAt(host, path string) routeChoice {
 	return s.chooseRoute(req, true)
 }
 
+// sameRoute reports whether a visitor's GETs of a and b on host reach the
+// same place: the same upstream (a backend's routes share one), with the
+// same prefix taken off.
+func (s *Server) sameRoute(host, a, b string) bool {
+	ca, cb := s.routeAt(host, a), s.routeAt(host, b)
+	strip := func(c routeChoice) string {
+		if c.route == nil {
+			return ""
+		}
+		return c.route.strip
+	}
+	return ca.up != nil && ca.up == cb.up && strip(ca) == strip(cb)
+}
+
 // mountOf is the prefix a route takes off the path on host before its
 // upstream sees it (strip_prefix), "" for none: an API's document fetched
 // there names its paths without it.
