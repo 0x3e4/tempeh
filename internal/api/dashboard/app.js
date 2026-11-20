@@ -2577,12 +2577,75 @@
         el("button", { type: "button", class: "link", disabled: list.length === 1, onclick: () => { list.splice(i, 1); renderEditors(); } }, "remove this route")));
   }
 
+  // Which of the recent requests for the site the draft sends elsewhere.
+  function movesView(m) {
+    if (!m || !m.seen) return el("p", { class: "meta" }, "No recent request for this site in memory to try the draft on.");
+    if (!m.moved) return el("p", { class: "meta" }, "Of the last " + fmt(m.seen) + " requests for this site, none would go elsewhere.");
+    return el("details", { open: true }, el("summary", {}, fmt(m.moved) + " of the last " + fmt(m.seen) + " requests would go elsewhere" +
+        (m.to_none ? ", " + fmt(m.to_none) + " to no route (404)" : "") + (m.ambiguous ? ", " + fmt(m.ambiguous) + " refused" : "")),
+      el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "request"), el("th", { scope: "col" }, "now"), el("th", { scope: "col" }, "with the draft"))),
+        el("tbody", {}, (m.samples || []).map((s, i) => el("tr", { key: "m" + i },
+          el("td", {}, el("span", { class: "clip wrap-url" }, clean(s.method + " " + s.path))),
+          el("td", { class: "meta" }, clean(s.from)), el("td", {}, mark(/404|refused/.test(s.to) ? "warn" : "off", clean(s.to)))))))),
+      m.errors ? el("p", { class: "meta" }, fmt(m.errors) + " of them made a condition fail to evaluate.") : null);
+  }
+
+  // Earlier versions of what the editor holds, from tempeh.yaml's config
+  // history, loaded when the fold is opened: one taken becomes the draft,
+  // checked and saved as any other.
+  function versionsView(path, take, summary) {
+    const list = el("div", { class: "route-versions" }, el("p", { class: "meta" }, "…"));
+    return el("details", { class: "route-more", ontoggle: (ev) => {
+      if (!ev.target.open) return;
+      api(path).then((vs) => {
+        if (!vs.length) { list.replaceChildren(el("p", { class: "meta" }, "No earlier version kept.")); return; }
+        list.replaceChildren(el("ul", { class: "route-warnings" }, vs.map((v) => el("li", {},
+          el("span", { class: "meta" }, "before " + whenShort(v.at) + ": "), clean(summary(v)), " ",
+          el("button", { type: "button", class: "link", onclick: () => { take(v); renderEditors(); say("Taken as the draft: check it, then save."); } }, "take as draft")))));
+      }).catch((err) => list.replaceChildren(mark("bad", clean(err.message))));
+    } }, el("summary", {}, "earlier versions"), list);
+  }
+
+  // The route tester: a request, as pasted, tried now and on the draft.
+  function testerView(list) {
+    const req = routing.tryReq ||= { method: "GET", path: "/", headers: "", client_ip: "", country: "" };
+    const out = el("p", { class: "meta", role: "status", "aria-live": "polite" });
+    const tried = (t) => !t ? "the main upstream" : t.ambiguous ? "refused (" + clean(t.ambiguous) + " as sent or decoded)"
+      : t.index < 0 ? "no route (404)" : "route " + (t.index + 1) + (t.name ? " (" + clean(t.name) + ")" : "");
+    const run = (ev) => {
+      ev.preventDefault();
+      const headers = {};
+      for (const l of req.headers.split("\n")) {
+        const i = l.indexOf(":");
+        if (i > 0) headers[l.slice(0, i).trim()] = l.slice(i + 1).trim();
+      }
+      send("POST", "api/routes/" + encodeURIComponent(routing.host) + "/try", JSON.stringify({ routes: tidy(list),
+        request: { method: req.method, path: req.path, headers, client_ip: req.client_ip, country: req.country } })).then((r) => {
+        if (!r.ok) { out.replaceChildren(mark("bad", clean(r.out.error || r.status + ""))); return; }
+        out.replaceChildren("Now: ", tried(r.out.now), " · with the draft: ", el("strong", {}, tried(r.out.draft)),
+          (r.out.draft.errors || []).length ? el("span", { class: "meta" }, " (" + clean(r.out.draft.errors.join("; ")) + ")") : null);
+      });
+    };
+    return el("details", { class: "route-more" }, el("summary", {}, "try a request"),
+      el("form", { class: "field-row", novalidate: true, onsubmit: run },
+        field("method", choose(req.method, ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((m) => [m, m]), (v) => { req.method = v; }, "method")),
+        field("path", textIn(req.path, (v) => { req.path = v; }, { placeholder: "/api/orders?x=1" })),
+        field("client", textIn(req.client_ip, (v) => { req.client_ip = v; }, { placeholder: "203.0.113.7", class: "input input--short" })),
+        field("country", textIn(req.country, (v) => { req.country = v; }, { placeholder: "AT", class: "input input--short" })),
+        el("button", { type: "submit", class: "btn" }, "try")),
+      field("headers, one a line", el("textarea", { class: "input input--area", rows: "2", spellcheck: "false", placeholder: "X-Beta: 1",
+        oninput: (ev) => { req.headers = ev.target.value; } }, req.headers)),
+      out);
+  }
+
   // What a check or a save said: warnings, the error, the diff, the YAML.
   function planView(p, box) {
     const pre = (s) => el("pre", { class: "route-yaml" }, s);
     box.replaceChildren(
       p.error ? el("p", { class: "route-said" }, mark("bad", clean(p.error))) : null,
       (p.warnings || []).length ? el("ul", { class: "route-warnings" }, p.warnings.map((w) => el("li", {}, mark("warn", clean(w))))) : null,
+      p.moves ? movesView(p.moves) : null,
       p.diff ? el("details", { open: true }, el("summary", {}, "what changes in tempeh.yaml"), pre(p.diff)) : p.changed === false && !p.error ? el("p", { class: "meta" }, "Nothing changes.") : null,
       p.yaml ? el("details", { open: p.writes === false }, el("summary", {}, p.writes === false ? "paste this into tempeh.yaml, then reload" : "the YAML"),
         pre(p.yaml), el("button", { type: "button", class: "link", onclick: () => navigator.clipboard && navigator.clipboard.writeText(p.yaml).then(() => say("Copied.")) }, "copy")) : null);
@@ -2593,7 +2656,7 @@
     if (!host) return;
     const src = await api("api/routes/" + encodeURIComponent(host) + "/source").catch((err) => { say(clean(err.message), true); return null; });
     if (!src) return;
-    Object.assign(routing, { host: src.host, routes: src.routes.length ? src.routes : [{ upstream: [] }], version: src.version, protectedHost: !!src.protected, confirm: "", writes: src.writes, why: src.why });
+    Object.assign(routing, { host: src.host, routes: src.routes.length ? src.routes : [{ upstream: [] }], version: src.version, protectedHost: !!src.protected, confirm: "", from: "", writes: src.writes, why: src.why });
     renderEditors();
     $("route-editor").scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
   }
@@ -2603,13 +2666,13 @@
     if (!name) return;
     const src = await api("api/backends/" + encodeURIComponent(name) + "/source").catch((err) => { say(clean(err.message), true); return null; });
     if (!src) return;
-    Object.assign(routing, { backend: src.name, backendDoc: src.exists ? src.backend : { upstream: [] }, backendVersion: src.version, usedBy: src.used_by || [], backendExists: src.exists, backendWrites: src.writes });
+    Object.assign(routing, { backend: src.name, backendDoc: src.exists ? src.backend : { upstream: [] }, backendVersion: src.version, usedBy: src.used_by || [], backendExists: src.exists, backendWrites: src.writes, backendFrom: "" });
     renderEditors();
     $("backend-editor").scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
   }
 
   async function saveRoutes(said) {
-    const body = JSON.stringify({ routes: tidy(routing.routes), version: routing.version, confirm: routing.confirm });
+    const body = JSON.stringify({ routes: tidy(routing.routes), version: routing.version, confirm: routing.confirm, from: routing.from || "" });
     const r = await send("PUT", "api/routes/" + encodeURIComponent(routing.host), body);
     if (r.status === 428) {
       routing.askConfirm = true;
@@ -2631,6 +2694,27 @@
     routing.host = null;
     renderEditors();
     await refresh();
+    watchWorkers();
+  }
+
+  // After a save: on how many workers the change is in force, from their
+  // heartbeats (cluster.redis), asked a few times while they take it up.
+  function watchWorkers(tries = 3) {
+    setTimeout(async () => {
+      // Workers that are not running take nothing up: they are left out.
+      const ws = ((await api("api/routing/workers").catch(() => null)) || []).filter((w) => w.up || w.self);
+      if (ws.length < 2) return; // one worker: nothing to tell
+      const known = ws.filter((w) => w.same != null);
+      const behind = ws.filter((w) => w.same === false).map((w) => w.name || "unnamed");
+      if (behind.length && tries > 1) { watchWorkers(tries - 1); return; }
+      if (known.length < ws.length) {
+        say("In force here; " + fmt(ws.length - known.length) + " of " + fmt(ws.length) + " workers do not say which routes they run with (without cluster.redis, or an older tempeh).");
+      } else if (behind.length) {
+        say("In force on " + fmt(ws.length - behind.length) + " of " + fmt(ws.length) + " workers; not yet on " + clean(behind.join(", ")) + ": see the audit log for why.", true);
+      } else {
+        say("In force on all " + fmt(ws.length) + " workers.");
+      }
+    }, 4000);
   }
 
   function renderEditors() {
@@ -2643,12 +2727,18 @@
         el("div", { class: "head" }, el("h3", {}, "Routes of " + clean(routing.host)),
           el("p", { class: "meta" }, routing.writes ? "the first route whose path, methods and condition hold takes a request" : "tempeh.yaml is not written here (" + clean(routing.why || "") + "): a check gives the YAML to paste")),
         list.map((rt, i) => routeCard(rt, i, list)),
+        testerView(list),
+        versionsView("api/routes/" + encodeURIComponent(routing.host) + "/versions", (v) => {
+          routing.routes = v.routes.length ? structuredClone(v.routes) : [{ upstream: [] }];
+          routing.from = v.name;
+        }, (v) => !v.exists ? "no routes" : v.routes.length + (v.routes.length === 1 ? " route" : " routes") + ": " +
+          v.routes.map((r) => (r.path || "/") + " → " + (r.backend || (r.upstream || []).map((a) => a.url).join(", "))).join("; ")),
         routing.askConfirm || routing.protectedHost ? field("the dashboard is opened under this site: type " + routing.host + " to confirm",
           textIn(routing.confirm, (v) => { routing.confirm = v; }, { class: "input input--short" }), "the page then confirms the change through the new route; if it cannot, the change is undone within a minute") : null,
         el("div", { class: "field-row" },
           el("button", { type: "button", class: "link", disabled: list.length >= 100, onclick: () => { list.push({ upstream: [] }); renderEditors(); } }, "add a route"),
           el("button", { type: "button", class: "btn", onclick: () => doing(async () => {
-            const r = await send("POST", "api/routes/" + encodeURIComponent(routing.host) + "/plan", JSON.stringify({ routes: tidy(list), version: routing.version }));
+            const r = await send("POST", "api/routes/" + encodeURIComponent(routing.host) + "/plan", JSON.stringify({ routes: tidy(list), version: routing.version, from: routing.from || "" }));
             planView(r.ok ? r.out : { error: r.out.error || r.status + "" }, said);
           }) }, "check"),
           routing.writes ? el("button", { type: "button", class: "btn", onclick: () => doing(() => saveRoutes(said)) }, "save") : null,
@@ -2669,15 +2759,19 @@
         el("div", { class: "head" }, el("h3", {}, "Backend " + clean(routing.backend)),
           el("p", { class: "meta" }, routing.usedBy.length ? "routes of " + clean(routing.usedBy.join(", ")) + " name it" : "no route names it yet")),
         el("fieldset", { class: "route-card" }, upstreamFields(doc, true)),
+        versionsView(path + "/versions", (v) => {
+          routing.backendDoc = v.exists ? structuredClone(v.backend) : { upstream: [] };
+          routing.backendFrom = v.name;
+        }, (v) => !v.exists ? "not there" : (v.backend.upstream || []).map((a) => a.url).join(", ")),
         routing.backendConfirm ? field("the dashboard’s own site goes to this backend: type " + routing.backend + " to confirm",
           textIn(routing.backendTyped, (v) => { routing.backendTyped = v; }, { class: "input input--short" }), "the page then confirms the change through the new servers; if it cannot, the change is undone within a minute") : null,
         el("div", { class: "field-row" },
           el("button", { type: "button", class: "btn", onclick: () => doing(async () => {
-            const r = await send("POST", path + "/plan", JSON.stringify({ backend: tidy(doc), version: routing.backendVersion }));
+            const r = await send("POST", path + "/plan", JSON.stringify({ backend: tidy(doc), version: routing.backendVersion, from: routing.backendFrom || "" }));
             planView(r.ok ? r.out : { error: r.out.error || r.status + "" }, said);
           }) }, "check"),
           routing.backendWrites ? el("button", { type: "button", class: "btn", onclick: () => doing(async () => {
-            const r = await send("PUT", path, JSON.stringify({ backend: tidy(doc), version: routing.backendVersion, confirm: routing.backendTyped || "" }));
+            const r = await send("PUT", path, JSON.stringify({ backend: tidy(doc), version: routing.backendVersion, confirm: routing.backendTyped || "", from: routing.backendFrom || "" }));
             if (r.status === 428) {
               routing.backendConfirm = true;
               renderEditors();
@@ -2695,6 +2789,7 @@
             routing.backend = null;
             renderEditors();
             await refresh();
+            watchWorkers();
           }) }, "save") : null,
           routing.backendWrites && routing.backendExists && !routing.usedBy.length ? sureButton("remove the backend", () => doing(async () => {
             const r = await send("DELETE", path + "?version=" + encodeURIComponent(routing.backendVersion));

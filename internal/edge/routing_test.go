@@ -249,3 +249,24 @@ func TestReloadKeepsUpstreams(t *testing.T) {
 		t.Fatal("a changed backend was kept, or an unchanged one built again")
 	}
 }
+
+// The route tester picks as the edge does: the same route for the same
+// request, the same refusal of an ambiguous path.
+func TestRouteTrierAgrees(t *testing.T) {
+	h, _ := routingHarness(t)
+	tr, err := NewRouteTrier(h.srv.cfg.Routes["shop.example.com"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := h.srv.routes().m["shop.example.com"]
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/api/x"}, {"DELETE", "/api/x"}, {"GET", "/"}, {"GET", "/api%2fx"}, {"POST", "/api"},
+	} {
+		req := &engine.Request{Method: c.method, Host: "shop.example.com", Path: c.path, Headers: map[string]string{}, ClientIP: "203.0.113.5"}
+		got := tr.Try(req)
+		i, ambiguous, _ := pickRoute(live, req)
+		if got.Index != i || got.Ambiguous != ambiguous {
+			t.Errorf("%s %s: tester %+v, edge %d %q", c.method, c.path, got, i, ambiguous)
+		}
+	}
+}

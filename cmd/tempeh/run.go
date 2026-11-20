@@ -622,6 +622,7 @@ func cmdRun(args []string) error {
 			srv.SetLimits(fresh)
 			srv.Feeds.Update(fresh.Feeds.Lists)
 			current.Store(fresh)
+			cl.SetRouting(api.RoutingHash(fresh))
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
 			srv.GreyNoise.Configure(api.GreyNoiseOptions(fresh, secrets.Values()))
 			srv.Lookups.Update(fresh.Services(), func(id string) lookup.Options { return api.LookupOptions(fresh, secrets.Values(), id) })
@@ -637,6 +638,7 @@ func cmdRun(args []string) error {
 		admin.PolicyStore = cl.Set("policy:custom")
 		admin.Cluster = cl
 		admin.Shared = cl
+		cl.SetRouting(api.RoutingHash(cfg)) // the editor shows which workers run with a change
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

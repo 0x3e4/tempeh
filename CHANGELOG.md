@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and is undone within a minute unless the page confirms it through the
   new route. Where tempeh.yaml is not written, the editor gives the YAML
   to paste. The other workers get the change in the same YAML.
+- The route editor tries a pasted request on the routes in effect and on
+  the draft, and a check tries the draft on the site's recent requests in
+  memory (how many would go elsewhere, to 404, or be refused). Earlier
+  versions of a site's routes or a backend come from the config history
+  (now the newest 50) and can be taken as the draft. After a save the
+  page says on how many workers the change is in force (heartbeats with
+  `cluster.redis`). All of it is under `/v1/` too, and `tempeh ctl routes
+  show|versions|plan|set|restore` and `tempeh ctl backends` do it over the
+  admin port.
 - Services as definition files (`integrations`): who a service is, the
   key it takes and the hosts that key may go to, and the address lists it
   offers. tempeh ships Tor, Spamhaus, abuse.ch (ThreatFox, URLhaus, Feodo

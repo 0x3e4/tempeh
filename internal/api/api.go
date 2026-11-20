@@ -219,6 +219,21 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/routes", read(a.listRoutes))
 	mux.HandleFunc("POST /v1/routes", write(a.addRoute))
 	mux.HandleFunc("DELETE /v1/routes/{host}", write(a.removeRoute))
+	// The route editor, as the dashboard has it: ctl routes show, versions,
+	// plan, set and restore, the way back in over the admin port.
+	adminRead := func(h http.HandlerFunc) http.HandlerFunc { return a.withRole(RoleAdmin, h) } // as on the dashboard
+	mux.HandleFunc("GET /v1/routes/{host}/source", adminRead(a.routesSource))
+	mux.HandleFunc("GET /v1/routes/{host}/versions", adminRead(a.routesVersions))
+	mux.HandleFunc("POST /v1/routes/{host}/plan", write(a.planRoutes))
+	mux.HandleFunc("POST /v1/routes/{host}/try", write(a.tryRoutes))
+	mux.HandleFunc("PUT /v1/routes/{host}", write(a.saveRoutes))
+	mux.HandleFunc("POST /v1/routing/confirm/{id}", write(a.confirmRoutes))
+	mux.HandleFunc("GET /v1/routing/workers", adminRead(a.routingWorkers))
+	mux.HandleFunc("GET /v1/backends/{name}/source", adminRead(a.backendSource))
+	mux.HandleFunc("GET /v1/backends/{name}/versions", adminRead(a.backendVersions))
+	mux.HandleFunc("POST /v1/backends/{name}/plan", write(a.planBackend))
+	mux.HandleFunc("PUT /v1/backends/{name}", write(a.saveBackend))
+	mux.HandleFunc("DELETE /v1/backends/{name}", write(a.removeBackend))
 	mux.HandleFunc("GET /v1/servers", read(a.listServers))
 	mux.HandleFunc("POST /v1/servers", op(a.setServer))
 	mux.HandleFunc("GET /v1/bots", read(a.listBots))

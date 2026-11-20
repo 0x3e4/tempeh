@@ -59,8 +59,9 @@ type BackendSource struct {
 // RoutesChange is the body of PUT and POST .../plan for a host's routes.
 type RoutesChange struct {
 	Routes  RouteListDoc `json:"routes"`
-	Version string       `json:"version"` // what GET .../source said
-	Confirm string       `json:"confirm"` // the host, typed, for a protected one
+	Version string       `json:"version"`        // what GET .../source said
+	Confirm string       `json:"confirm"`        // the host, typed, for a protected one
+	From    string       `json:"from,omitempty"` // the earlier version (versions) the draft was taken from
 }
 
 // BackendChange is the body of PUT and POST .../plan for a backend.
@@ -68,6 +69,7 @@ type BackendChange struct {
 	Backend BackendDoc `json:"backend"`
 	Version string     `json:"version"`
 	Confirm string     `json:"confirm"` // its name, typed, when the dashboard's own host goes to it
+	From    string     `json:"from,omitempty"`
 }
 
 // RoutingPlan is what a change would do: the diff and the file's YAML for
@@ -78,6 +80,9 @@ type RoutingPlan struct {
 	Warnings []string `json:"warnings"`
 	Error    string   `json:"error,omitempty"` // tempeh would not load it, or the file changed
 	Changed  bool     `json:"changed"`
+	// Moves are the recent requests of the host the draft sends elsewhere
+	// (routetry.go); none for a backend.
+	Moves *Moves `json:"moves,omitempty"`
 	ConfigFileState
 }
 
@@ -286,7 +291,7 @@ func destinationOf(up UpstreamDoc, h *HealthDoc, host string, sni bool) destinat
 // text where they were, names unique, and guarded on every route whose
 // addresses are not exactly those it had in tempeh.yaml. It checks every
 // address of a guarded route as the edge will.
-func (a *API) prepareRoutes(r *http.Request, l RouteListDoc, stored RouteListDoc) (RouteListDoc, error) {
+func (a *API) prepareRoutes(r *http.Request, l RouteListDoc, stored RouteListDoc, earlier UpstreamDoc) (RouteListDoc, error) {
 	if len(l) == 0 {
 		return nil, errors.New("routes: at least one; remove the host's routes to have none")
 	}
@@ -297,6 +302,7 @@ func (a *API) prepareRoutes(r *http.Request, l RouteListDoc, stored RouteListDoc
 	for _, s := range stored {
 		known = append(known, s.Upstream...)
 	}
+	known = append(known, earlier...) // and the version the draft was taken from
 	names := map[string]bool{}
 	out := make(RouteListDoc, len(l))
 	for i, rt := range l {
@@ -363,8 +369,8 @@ func (a *API) checkAddresses(r *http.Request, up UpstreamDoc) error {
 	return nil
 }
 
-func (a *API) prepareBackend(r *http.Request, b BackendDoc, stored BackendDoc, found bool) (BackendDoc, error) {
-	up, err := restoreSecrets(b.Upstream, stored.Upstream)
+func (a *API) prepareBackend(r *http.Request, b BackendDoc, stored BackendDoc, found bool, earlier UpstreamDoc) (BackendDoc, error) {
+	up, err := restoreSecrets(b.Upstream, append(slices.Clone(stored.Upstream), earlier...))
 	if err != nil {
 		return b, err
 	}
@@ -399,13 +405,14 @@ func (a *API) planRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stored, _, _, _ := a.storedRoutes(host)
-	l, err := a.prepareRoutes(r, req.Routes, stored)
+	l, err := a.prepareRoutes(r, req.Routes, stored, a.earlierRoutes(host, req.From))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	p := RoutingPlan{YAML: yamlOf("routes", host, l), Warnings: lintRoutes(host, l, a.Config()), ConfigFileState: a.configFileState()}
 	a.plan(&p, a.routesOps(host, l, req.Version))
+	p.Moves = a.moves(host, draftList(l))
 	writeJSON(w, http.StatusOK, p)
 }
 
@@ -419,7 +426,7 @@ func (a *API) planBackend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stored, found, _, _ := a.storedBackend(name)
-	b, err := a.prepareBackend(r, req.Backend, stored, found)
+	b, err := a.prepareBackend(r, req.Backend, stored, found, a.earlierBackend(name, req.From))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -488,7 +495,7 @@ func (a *API) saveRoutes(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	l, err := a.prepareRoutes(r, req.Routes, stored)
+	l, err := a.prepareRoutes(r, req.Routes, stored, a.earlierRoutes(host, req.From))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -545,7 +552,7 @@ func (a *API) saveBackend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
-	b, err := a.prepareBackend(r, req.Backend, stored, found)
+	b, err := a.prepareBackend(r, req.Backend, stored, found, a.earlierBackend(name, req.From))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

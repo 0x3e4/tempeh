@@ -991,8 +991,12 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/routes", a.listRoutes)
 	mux.HandleFunc("GET /api/routes/{host}/source", a.adminRead(a.routesSource))
 	mux.HandleFunc("GET /api/backends/{name}/source", a.adminRead(a.backendSource))
+	mux.HandleFunc("GET /api/routes/{host}/versions", a.adminRead(a.routesVersions))
+	mux.HandleFunc("GET /api/routing/workers", a.adminRead(a.routingWorkers))
+	mux.HandleFunc("GET /api/backends/{name}/versions", a.adminRead(a.backendVersions))
 	// Plans change nothing: what a save would do, checked.
 	mux.HandleFunc("POST /api/routes/{host}/plan", a.dashboardAction(RoleAdmin, a.planRoutes))
+	mux.HandleFunc("POST /api/routes/{host}/try", a.dashboardAction(RoleAdmin, a.tryRoutes))
 	mux.HandleFunc("POST /api/backends/{name}/plan", a.dashboardAction(RoleAdmin, a.planBackend))
 	mux.HandleFunc("GET /api/servers", a.listServers)
 	mux.HandleFunc("GET /api/bots", a.listBots)

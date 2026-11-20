@@ -142,7 +142,6 @@ Everything under [Highlights](#highlights) works today. What comes next:
 
 | | |
 | --- | --- |
-| **Next: routes, checked before they go live** | A route tester that says which route a pasted request takes, a preview of which recorded requests would move, versions of a host's routes to restore, and which workers have a change in force. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree, and the same network counts for IPv4 ranges that hosting providers rotate through. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -656,6 +655,19 @@ as tempeh.yaml has them, one card each, in the order they are tried.
   tempeh.yaml that change, the YAML, and warnings about a route that is
   never reached, requests no route takes (404), a backend no route names.
   What tempeh would not load is refused with why, as at a reload.
+- **Try a request** says which route a request takes now and with the
+  draft: a method, a path with its query, headers, the client's address
+  and country. And a check tries the draft on the recent requests for the
+  site this worker has in memory: how many would reach another backend or
+  addresses, none (404), or be refused, with some of them. A route moved
+  in the list moves no request that still reaches the same place. Their headers are as the
+  decisions keep them (some redacted, long ones cut), so a condition on a
+  header value may pick otherwise there.
+- **Earlier versions** of the site's routes, or a backend, come from the
+  versions of tempeh.yaml kept in the config history (the newest 50 of
+  all changes): each as it was before a change of it. One taken becomes
+  the draft, checked and saved as any other, its URLs' passwords
+  included.
 - **Save** writes the host's routes, or the backend, as a whole, on what the
   editor read: one someone changed meanwhile, by hand or on another page,
   is refused, and opening it again shows it as it is now. Comments inside
@@ -673,13 +685,37 @@ as tempeh.yaml has them, one card each, in the order they are tried.
   through it), the change is undone. The confirmation may reach any
   worker: with `cluster.redis`, or a data volume they share, the one that
   saved finds it. `tempeh ctl` over the admin port stays the way back in.
+- **After a save** the page says on how many workers the change is in
+  force, from their heartbeats with `cluster.redis`, and which are behind;
+  the audit log says why.
 
 Where tempeh does not write tempeh.yaml, the editor still checks, and
 gives the YAML to paste into the file. A `…` in it stands for a password, token or
 query a URL has in the file: keep those lines from the file. The API is
 `GET /api/routes/{host}/source`, `POST /api/routes/{host}/plan`,
-`PUT /api/routes/{host}`, and the same under `/api/backends/{name}`, with
-`DELETE` for a backend no route names.
+`PUT /api/routes/{host}`, `POST /api/routes/{host}/try`,
+`GET /api/routes/{host}/versions`, the same under `/api/backends/{name}`
+(with `DELETE` for a backend no route names), and
+`GET /api/routing/workers`; under `/v1/` with an admin token too.
+
+`tempeh ctl` does the same over the admin port, the way back in when a
+change locked the dashboard out:
+
+```sh
+tempeh ctl routes show shop.example.com            # the routes as YAML, with their version
+tempeh ctl routes plan shop.example.com routes.yaml  # what a save would do
+tempeh ctl routes set shop.example.com routes.yaml   # save (- reads standard input)
+tempeh ctl routes versions shop.example.com        # earlier versions
+tempeh ctl routes restore shop.example.com tempeh.yaml.20261120T114407.033281153Z
+tempeh ctl backends show|versions|plan|set|restore|rm api …
+```
+
+`show` writes what `set` reads back: the routes as under `routes.<host>`,
+a URL with a password or query as a `secret:` token that brings that URL
+back, and a first line with the version it was read at. `set` on that
+file is refused once someone changed the routes since (`-version` gives
+one for a file written by hand; without any, it saves on what is in
+effect). A key `set` does not know is refused, not left out.
 
 ### When an upstream's certificate is expired
 
@@ -6842,7 +6878,7 @@ The dashboard tells admins where their changes go once, at the foot of
   (tags, anchors, `?` keys) makes the dashboard say so, and the change is
   made in the file by hand.
 - **The version before** is kept in `config-history/` next to
-  `state.bans_file`, the newest 20. The [audit log](#audit-log) has what
+  `state.bans_file`, the newest 50. The [audit log](#audit-log) has what
   changed, line by line (`config_diff`), without the user, password, query
   or fragment of an http URL in it, and of any other URL (an Apprise one)
   without what follows its scheme.
@@ -7752,7 +7788,8 @@ tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode e
                  audit [-since 24h] [-kind change|sign-in|refused|automatic|view] [-actor] [-action] [-q text]
                  share <request-id> | -ip|-asn|-country|-host|-path|-rule|-q|-mcp|-bot|-api|-backend … [-limit 10000] [-ttl 24h] [-views 1] [-detail summary|technical] [-note text] | shares [rm <id>]
                  blocklist | unblock <ip|prefix> | hosts [add <name...> | rm <name>]
-                 routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host>]
+                 routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host> | show|versions <host> | plan|set <host> <file> | restore <host> <version>]
+                 backends show|versions <name> | plan|set <name> <file> | restore <name> <version> | rm <name>
                  servers [drain|maintenance <address> [-reason text] [-for 2h] [-force] | ready <address>]
                  tokens [add <name> -role viewer|operator|admin [-ttl 90d] | rm <id>]
                  bots [<category> allow|verified|challenge|block|rules | known]

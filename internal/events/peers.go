@@ -376,6 +376,9 @@ type Node struct {
 	// tempeh it runs, empty for one older than the field, and since when.
 	Version string    `json:"version,omitempty"`
 	Started time.Time `json:"started,omitzero"`
+	// Routing is a hash of the routes and backends it runs with, from its
+	// heartbeat (cluster.redis); empty where that is not known.
+	Routing string `json:"routing,omitempty"`
 }
 
 // Nodes lists this worker and the others whose log was written within the

@@ -48,7 +48,8 @@ type Cluster struct {
 	started  time.Time
 	version  string
 	log      *slog.Logger
-	synced   atomic.Int64 // unix nanoseconds of the last round Redis took whole
+	synced   atomic.Int64           // unix nanoseconds of the last round Redis took whole
+	routing  atomic.Pointer[string] // what SetRouting said, for the heartbeat
 
 	mu      sync.Mutex
 	tables  []*table
@@ -202,10 +203,18 @@ type Worker struct {
 	Beat     time.Time `json:"beat"`
 	// Version is the tempeh it runs; empty from one older than the field.
 	Version string `json:"version,omitempty"`
+	// Routing is a hash of the routes and backends it runs with (the
+	// dashboard's editor shows on how many workers a change is in force);
+	// empty from one older than the field.
+	Routing string `json:"routing,omitempty"`
 }
 
 func (c *Cluster) beat(ctx context.Context) error {
-	w, _ := json.Marshal(Worker{Node: c.node, Instance: c.instance, Started: c.started, Beat: time.Now(), Version: c.version})
+	var routing string
+	if p := c.routing.Load(); p != nil {
+		routing = *p
+	}
+	w, _ := json.Marshal(Worker{Node: c.node, Instance: c.instance, Started: c.started, Beat: time.Now(), Version: c.version, Routing: routing})
 	cmds := [][]any{{"HSET", c.key("workers"), c.node, w}}
 	// A Redis that restarted without its data gets the secrets back
 	// before a new worker makes up others; a worker that made up its own
@@ -579,4 +588,12 @@ type Stats struct {
 // Stats reports the connection and the stream's queue.
 func (c *Cluster) Stats() Stats {
 	return Stats{Up: c.up.Load(), EventsQueued: len(c.events.queue), EventsDropped: c.events.dropped.Load()}
+}
+
+// SetRouting says what routes and backends this worker runs with (a hash),
+// for its next heartbeats.
+func (c *Cluster) SetRouting(hash string) {
+	if c != nil {
+		c.routing.Store(&hash)
+	}
 }

@@ -279,14 +279,34 @@ func (s *Server) chooseRoute(req *engine.Request, background bool) routeChoice {
 	if !ok {
 		return routeChoice{up: s.upstream}
 	}
-	var c routeChoice
+	i, ambiguous, errs := pickRoute(list, req)
+	if !background && len(errs) > 0 {
+		s.Counters.RouteErrors.Add(uint64(len(errs)))
+	}
+	c := routeChoice{ambiguous: ambiguous, errs: errs}
+	if len(c.errs) > 5 {
+		c.errs = c.errs[:5]
+	}
+	if i >= 0 {
+		c.up, c.route = list[i].up, list[i]
+	}
+	return c
+}
+
+// pickRoute is the route of list that takes req: the first whose path,
+// methods and condition hold, -1 for none. ambiguous names the path of a
+// route the request is under as sent and not as normalized (or the other
+// way round): such a request is refused, not guessed. errs are the
+// conditions that failed to evaluate, which count as not holding.
+func pickRoute(list []*route, req *engine.Request) (int, string, []string) {
 	raw, norm := req.Path, engine.NormalizePath(req.Path)
 	var act map[string]any
-	for _, r := range list {
+	var errs []string
+	for i, r := range list {
 		if r.path != "" {
 			sent, normal := underPath(raw, r.path), underPath(norm, r.path)
 			if sent != normal {
-				return routeChoice{ambiguous: r.path}
+				return -1, r.path, errs
 			}
 			if !sent {
 				continue
@@ -300,20 +320,74 @@ func (s *Server) chooseRoute(req *engine.Request, background bool) routeChoice {
 				act = req.RouteActivation()
 			}
 			match, err := r.when.Match(act)
-			if err != nil && !background {
-				s.Counters.RouteErrors.Add(1)
-				if len(c.errs) < 5 {
-					c.errs = append(c.errs, "route "+routeLabel(r)+": "+err.Error())
-				}
+			if err != nil {
+				errs = append(errs, "route "+routeLabel(r)+": "+err.Error())
 			}
 			if !match {
 				continue
 			}
 		}
-		c.up, c.route = r.up, r
-		return c
+		return i, "", errs
 	}
-	return c
+	return -1, "", errs
+}
+
+// RouteTrier tries requests on a host's routes as config has them (those
+// in effect, or a draft), as the edge would pick: the dashboard's route
+// tester and its preview of which requests a change moves.
+type RouteTrier struct {
+	list  []*route
+	dests []string // where each route sends a request: its backend, or its addresses
+}
+
+// RouteTrial is which route a request takes: Index, from 0, or -1 for
+// none (404); Ambiguous for a path the request is under only as sent or
+// only as normalized (refused).
+type RouteTrial struct {
+	Index     int      `json:"index"`
+	Name      string   `json:"name,omitempty"`
+	Ambiguous string   `json:"ambiguous,omitempty"`
+	Errors    []string `json:"errors,omitempty"`
+	// Dest is where the route sends it (its backend, or its addresses), ""
+	// for none: a request that keeps its destination has not moved.
+	Dest string `json:"-"`
+}
+
+// NewRouteTrier compiles a host's routes for trying requests on them.
+func NewRouteTrier(list config.RouteList) (*RouteTrier, error) {
+	t := &RouteTrier{}
+	for i, r := range list {
+		rr := &route{name: r.Name, backend: r.Backend, path: r.Path, methods: r.Methods}
+		if r.When != "" {
+			c, err := policy.CompileCondition(r.When)
+			if err != nil {
+				return nil, fmt.Errorf("route %d: when: %w", i+1, err)
+			}
+			rr.when = c
+		}
+		t.list = append(t.list, rr)
+		dest := "backend " + r.Backend
+		if r.Backend == "" {
+			urls := make([]string, len(r.Upstream))
+			for j, a := range r.Upstream {
+				urls[j] = a.URL
+			}
+			dest = "upstream " + strings.Join(urls, ",")
+		}
+		t.dests = append(t.dests, dest)
+	}
+	return t, nil
+}
+
+// Try says which route takes req.
+func (t *RouteTrier) Try(req *engine.Request) RouteTrial {
+	i, ambiguous, errs := pickRoute(t.list, req)
+	tr := RouteTrial{Index: i, Ambiguous: ambiguous, Errors: errs}
+	if i >= 0 {
+		tr.Name = t.list[i].name
+		tr.Dest = t.dests[i]
+	}
+	return tr
 }
 
 // underPath says p is prefix or below it: /api holds /api and /api/x,
@@ -479,4 +553,49 @@ func (s *Server) WouldEmpty(addr string) []string {
 		}
 	}
 	return out
+}
+
+// KeyFor is the key of routes that takes host, of those has knows: its
+// own, else the closest *.domain (which does not cover the domain itself).
+func KeyFor(host string, has func(key string) bool) (string, bool) {
+	if host == "" {
+		return "", false
+	}
+	if has(host) {
+		return host, true
+	}
+	for d := strings.TrimPrefix(host, "*."); ; {
+		_, rest, found := strings.Cut(d, ".")
+		if !found {
+			return "", false
+		}
+		if has("*." + rest) {
+			return "*." + rest, true
+		}
+		d = rest
+	}
+}
+
+// RouteListFor is the routes a host (normalized, as stats.Host makes it)
+// takes now, as the edge picks them: those of tempeh.yaml under its own
+// key or the closest *.domain, or a route added here; key is the key they
+// are under, ok false for a host that goes to the main upstream.
+func (s *Server) RouteListFor(host string) (list config.RouteList, key string, ok bool) {
+	hot := s.limits.Load()
+	added := s.Routes.Snapshot()
+	get := func(k string) (config.RouteList, bool) {
+		if l, ok := hot.routes[k]; ok {
+			return l, true
+		}
+		if e, ok := added[k]; ok {
+			return config.RouteList{{Upstream: config.Upstreams{{URL: e.Upstream, Weight: 1}}}}, true
+		}
+		return nil, false
+	}
+	key, ok = KeyFor(host, func(k string) bool { _, ok := get(k); return ok })
+	if !ok {
+		return nil, "", false
+	}
+	list, _ = get(key)
+	return list, key, true
 }

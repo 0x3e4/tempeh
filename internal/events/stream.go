@@ -119,7 +119,7 @@ func (l *Log) streamNodes() []Node {
 			continue
 		}
 		alive := time.Since(w.Beat) < l.cluster.Alive()
-		n := Node{Name: w.Node, Up: &alive, LastEvent: w.Beat.UTC(), Version: w.Version, Started: w.Started.UTC()}
+		n := Node{Name: w.Node, Up: &alive, LastEvent: w.Beat.UTC(), Version: w.Version, Started: w.Started.UTC(), Routing: w.Routing}
 		out = append(out, n)
 	}
 	return out

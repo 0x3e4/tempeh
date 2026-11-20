@@ -173,6 +173,8 @@ func cmdCtl(args []string) error {
 		return c.hosts(rest)
 	case "routes":
 		return c.routes(rest)
+	case "backends":
+		return c.backends(rest)
 	case "servers":
 		return c.servers(rest)
 	case "tokens":
@@ -646,6 +648,9 @@ func (c *ctl) hosts(args []string) error {
 }
 
 func (c *ctl) routes(args []string) error {
+	if handled, err := c.routesEditor(args); handled {
+		return err
+	}
 	var rep api.RoutesReport
 	switch {
 	case len(args) == 0:
@@ -665,7 +670,7 @@ func (c *ctl) routes(args []string) error {
 	case args[0] == "rm" && len(args) == 2:
 		return c.do("DELETE", "/v1/routes/"+url.PathEscape(args[1]), nil, nil)
 	}
-	return fmt.Errorf("usage: tempeh ctl routes [add <host> <upstream> [-host upstream|<name>] [-tls-verify full|ignore_expiry|off] [-sni-from-host] | rm <host>]")
+	return fmt.Errorf("usage: tempeh ctl routes [add <host> <upstream> [-host upstream|<name>] [-tls-verify full|ignore_expiry|off] [-sni-from-host] | rm <host>]\n%s", routingUsage)
 }
 
 func (c *ctl) share(args []string) error {

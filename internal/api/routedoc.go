@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,7 +93,7 @@ func (u *UpstreamDoc) UnmarshalJSON(b []byte) error {
 	for _, r := range raw {
 		var a AddressDoc
 		if json.Unmarshal(r, &a.URL) != nil {
-			if err := json.Unmarshal(r, &a); err != nil {
+			if err := strictJSON(r, &a); err != nil {
 				return errors.New("upstream: an address, or {url, weight, backup}")
 			}
 		}
@@ -183,14 +184,17 @@ func (l *RouteListDoc) UnmarshalYAML(n *yaml.Node) error {
 
 // UnmarshalJSON takes one route or a list of them.
 func (l *RouteListDoc) UnmarshalJSON(b []byte) error {
-	var list []RouteDoc
-	if err := json.Unmarshal(b, &list); err == nil {
+	if t := bytes.TrimSpace(b); len(t) > 0 && t[0] == '[' {
+		var list []RouteDoc
+		if err := strictJSON(b, &list); err != nil {
+			return fmt.Errorf("routes: %w", err)
+		}
 		*l = list
 		return nil
 	}
 	var r RouteDoc
-	if err := json.Unmarshal(b, &r); err != nil {
-		return errors.New("routes: a route, or a list of routes")
+	if err := strictJSON(b, &r); err != nil {
+		return fmt.Errorf("routes: a route, or a list of routes: %w", err)
 	}
 	*l = RouteListDoc{r}
 	return nil
@@ -232,4 +236,12 @@ func reshape(shape string, v any) (any, error) {
 		return d, err
 	}
 	return nil, fmt.Errorf("a change of a shape this worker does not know: %q", shape)
+}
+
+// strictJSON decodes b into v refusing keys v does not have: a key
+// mistyped (whne, metods) must not leave a condition out unnoticed.
+func strictJSON(b []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }

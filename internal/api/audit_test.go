@@ -22,6 +22,7 @@ var notChanges = map[string]string{
 	"POST /api/rules/test":           "evaluates a rule or a pasted request without loading anything",
 	"POST /api/pages/preview":        "renders a draft of the pages",
 	"POST /api/routes/{host}/plan":   "says what saving a host's routes would do, writes nothing",
+	"POST /api/routes/{host}/try":    "says which route a pasted request takes, writes nothing",
 	"POST /api/backends/{name}/plan": "says what saving a backend would do, writes nothing",
 	"POST /auth/logout":              "registered with OIDC only; audited where it is registered (auth.go)",
 	"POST /auth/login":               "starts a sign-in with the name asked for, as GET does without it; the sign-in itself is logged when it ends",

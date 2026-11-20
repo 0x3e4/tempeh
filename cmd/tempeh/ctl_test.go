@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +86,48 @@ func TestPrintLogOutput(t *testing.T) {
 	if !strings.Contains(out, "log output graylog (gelf tcp://logs.example.net:12201, streams events audit, events all): FAILING; sent 0, failed 3, dropped 0\n") ||
 		!strings.Contains(out, "last error ") || !strings.Contains(out, "no such host") {
 		t.Errorf("%q", out)
+	}
+}
+
+// A plan prints what would be refused, the warnings, the requests it
+// moves and the diff; what a request held comes out without control
+// characters.
+func TestPrintPlan(t *testing.T) {
+	var b strings.Builder
+	printPlan(&b, &api.RoutingPlan{Error: "would not load", Warnings: []string{"no route takes every request"}, Diff: "+routes:",
+		Moves: &api.Moves{Seen: 3, Moved: 1, ToNone: 1, Samples: []api.Move{{Method: "GET", Path: "/a\x1b[31m", From: "route 2", To: "no route (404)"}}}})
+	out := b.String()
+	for _, want := range []string{"refused: would not load", "warning: no route takes every request", "of the last 3 requests", "+routes:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Errorf("a control character came through:\n%q", out)
+	}
+	if s := routesSummary(true, api.RouteListDoc{{Path: "/api", Backend: "api"}, {Upstream: api.UpstreamDoc{{URL: "http://a:1"}}}}); s != "/api -> api; / -> http://a:1" {
+		t.Errorf("summary %q", s)
+	}
+}
+
+// What show writes, set reads back: the version of its first line, a
+// URL's token for what it carries; a key mistyped is refused.
+func TestEntryRoundTrip(t *testing.T) {
+	var b strings.Builder
+	printEntry(&b, "abc123", api.RouteListDoc{{Path: "/api", Upstream: api.UpstreamDoc{{URL: "http://h:1", Secret: "tok"}}}})
+	f := filepath.Join(t.TempDir(), "routes.yaml")
+	if err := os.WriteFile(f, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var l api.RouteListDoc
+	ver, err := readEntry(f, &l)
+	if err != nil || ver != "abc123" || len(l) != 1 || l[0].Path != "/api" || l[0].Upstream[0].Secret != "tok" {
+		t.Fatalf("read back: %q %v %+v\n%s", ver, err, l, b.String())
+	}
+	if err := os.WriteFile(f, []byte("- whne: 'true'\n  upstream: http://h:1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readEntry(f, &l); err == nil {
+		t.Error("a mistyped key was taken")
 	}
 }

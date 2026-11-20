@@ -29,7 +29,7 @@ type Writer struct {
 	// tempeh may write (under /data); "" keeps no versions and locks next
 	// to the file.
 	History string
-	Keep    int // versions kept (20)
+	Keep    int // versions kept (DefaultKeep, 50)
 	// Validate loads a candidate file as tempeh would (config.Load), and
 	// says why it would not start with it.
 	Validate func(path string) error
@@ -184,7 +184,7 @@ func (w *Writer) backup(data []byte) (string, error) {
 	}
 	keep := w.Keep
 	if keep <= 0 {
-		keep = 20
+		keep = DefaultKeep
 	}
 	old, _ := filepath.Glob(filepath.Join(w.History, filepath.Base(w.Path)+".2*"))
 	sort.Strings(old) // the time sorts as text
@@ -482,4 +482,50 @@ func ValueVersion(d *Doc, path []string) string {
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
+}
+
+// DefaultKeep is how many versions before are kept without Writer.Keep:
+// rule modes and other small changes share them with routes.
+const DefaultKeep = 50
+
+// Version is an earlier version of the file kept in History.
+type Version struct {
+	Name string    // its file name there, as Result.Backup names it
+	At   time.Time // when the change after it was made
+}
+
+// Versions are the earlier versions kept, the newest first.
+func (w *Writer) Versions() []Version {
+	if w.History == "" {
+		return nil
+	}
+	names, _ := filepath.Glob(filepath.Join(w.History, filepath.Base(w.Path)+".2*"))
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	out := make([]Version, 0, len(names))
+	for _, n := range names {
+		base := filepath.Base(n)
+		at, err := time.Parse("20060102T150405.000000000Z", strings.TrimPrefix(base, filepath.Base(w.Path)+"."))
+		if err != nil {
+			continue
+		}
+		out = append(out, Version{Name: base, At: at})
+	}
+	return out
+}
+
+// GetIn decodes the value at path in an earlier version (one Versions
+// names) into out.
+func (w *Writer) GetIn(version string, path []string, out any) (bool, error) {
+	if w.History == "" || version != filepath.Base(version) || !strings.HasPrefix(version, filepath.Base(w.Path)+".2") {
+		return false, errors.New("no such version")
+	}
+	data, err := os.ReadFile(filepath.Join(w.History, version))
+	if err != nil {
+		return false, errors.New("no such version")
+	}
+	d, err := Parse(data)
+	if err != nil {
+		return false, err
+	}
+	return d.Get(path, out)
 }

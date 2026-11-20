@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -201,5 +202,100 @@ func TestRevertConfirmedElsewhere(t *testing.T) {
 	e.a.markConfirmed(context.Background(), "abcdef0123456789ab")
 	if !e.a.confirmedElsewhere("abcdef0123456789ab") || e.a.confirmedElsewhere("abcdef0123456789ab") {
 		t.Error("a confirmation left by another worker, found once")
+	}
+}
+
+// The route tester says which route a pasted request takes now and with a
+// draft; a plan says which recent requests of the host the draft sends
+// elsewhere, and how many would get 404.
+func TestRoutesTryAndMoves(t *testing.T) {
+	e := setupWith(t, "routes:\n  shop.example.com:\n    - {name: api, path: /api, upstream: http://192.0.2.1:8080}\n    - {upstream: http://192.0.2.2:8080}\n")
+	withConfigFile(t, e)
+	c := dashboardActions(t, e)
+	for i, p := range []string{"/api/orders", "/shop", "/api"} {
+		e.a.Edge.Events.Record(event(fmt.Sprint(i), "203.0.113.7", p, 0, "allow", 200))
+	}
+	var tried RoutesTried
+	code, b := c.do("POST", "/api/routes/shop.example.com/try",
+		`{"routes":[{"path":"/v2","upstream":"http://192.0.2.3"},{"name":"rest","upstream":"http://192.0.2.2"}],"request":{"method":"get","path":"/api/orders?x=1"}}`, nil)
+	if code != 200 || json.Unmarshal([]byte(b), &tried) != nil || tried.Now == nil || tried.Now.Index != 0 || tried.Draft.Index != 1 || tried.Draft.Name != "rest" {
+		t.Fatalf("try: %d %s", code, b)
+	}
+
+	var p RoutingPlan
+	code, b = c.do("POST", "/api/routes/shop.example.com/plan", `{"version":"x","routes":[{"name":"api","path":"/api","upstream":"http://192.0.2.1:8080"}]}`, nil)
+	if code != 200 || json.Unmarshal([]byte(b), &p) != nil || p.Moves == nil {
+		t.Fatalf("plan: %d %s", code, b)
+	}
+	if p.Moves.Seen != 3 || p.Moves.Moved != 1 || p.Moves.ToNone != 1 || len(p.Moves.Samples) != 1 || p.Moves.Samples[0].Path != "/shop" ||
+		p.Moves.Samples[0].From != "route 2" || p.Moves.Samples[0].To != "no route (404)" {
+		t.Errorf("moves: %+v", p.Moves)
+	}
+}
+
+// A host's routes as they were before each change of them, the newest
+// first; a draft taken from one brings back its URLs' passwords too.
+func TestRoutesVersions(t *testing.T) {
+	e := setupWith(t, "routes:\n  shop.example.com: {upstream: \"http://u:old@192.0.2.60:8080\"}\n")
+	path := withConfigFile(t, e)
+	c := dashboardActions(t, e)
+	var src RoutesSource
+	_, b := c.do("GET", "/api/routes/shop.example.com/source", "", nil)
+	_ = json.Unmarshal([]byte(b), &src)
+	if code, b := c.do("PUT", "/api/routes/shop.example.com", `{"version":"`+src.Version+`","routes":[{"upstream":"http://192.0.2.61:8080"}]}`, nil); code != 200 {
+		t.Fatalf("save: %d %s", code, b)
+	}
+	var vs []RoutesVersion
+	code, b := c.do("GET", "/api/routes/shop.example.com/versions", "", nil)
+	if code != 200 || json.Unmarshal([]byte(b), &vs) != nil || len(vs) != 1 || !vs[0].Exists || strings.Contains(b, "old") ||
+		vs[0].Routes[0].Upstream[0].Secret == "" {
+		t.Fatalf("versions: %d %s", code, b)
+	}
+	_, b = c.do("GET", "/api/routes/shop.example.com/source", "", nil)
+	_ = json.Unmarshal([]byte(b), &src)
+	body, _ := json.Marshal(RoutesChange{Routes: vs[0].Routes, Version: src.Version, From: vs[0].Name})
+	if code, b := c.do("PUT", "/api/routes/shop.example.com", string(body), nil); code != 200 {
+		t.Fatalf("restore: %d %s", code, b)
+	}
+	fileHas(t, path, "http://u:old@192.0.2.60:8080")
+}
+
+// The workers list says which run with this worker's routes: this one
+// always; a change of routes changes what the heartbeat names.
+func TestRoutingWorkers(t *testing.T) {
+	e := setup(t)
+	c := dashboardActions(t, e)
+	var ws []RoutingWorker
+	code, b := c.do("GET", "/api/routing/workers", "", nil)
+	if code != 200 || json.Unmarshal([]byte(b), &ws) != nil || len(ws) == 0 || !ws[0].Self || ws[0].Same == nil || !*ws[0].Same {
+		t.Fatalf("workers: %d %s", code, b)
+	}
+	before := RoutingHash(e.a.Config())
+	e.a.Config().UpstreamAllow = []string{"127.0.0.1:3000"}
+	if RoutingHash(e.a.Config()) == before {
+		t.Error("the hash did not change with the routing")
+	}
+}
+
+// A route put on top moves no request that still reaches its backend; a
+// host under a *.domain is tried on the domain's routes now.
+func TestMovesByDestination(t *testing.T) {
+	e := setupWith(t, "backends:\n  web: {upstream: http://192.0.2.9:8080}\nroutes:\n  shop.example.com: {backend: web}\n  \"*.example.org\": {backend: web}\n")
+	withConfigFile(t, e)
+	c := dashboardActions(t, e)
+	e.a.Edge.Events.Record(event("1", "203.0.113.7", "/x", 0, "allow", 200))
+	var p RoutingPlan
+	code, b := c.do("POST", "/api/routes/shop.example.com/plan", `{"version":"x","routes":[{"path":"/new","upstream":"http://192.0.2.10:8080"},{"backend":"web"}]}`, nil)
+	if code != 200 || json.Unmarshal([]byte(b), &p) != nil || p.Moves == nil || p.Moves.Seen != 1 || p.Moves.Moved != 0 {
+		t.Fatalf("a route on top: %d %s", code, b)
+	}
+	var tried RoutesTried
+	code, b = c.do("POST", "/api/routes/a.example.org/try", `{"routes":[{"upstream":"http://192.0.2.11"}],"request":{"path":"/"}}`, nil)
+	if code != 200 || json.Unmarshal([]byte(b), &tried) != nil || tried.Now == nil || tried.Now.Index != 0 {
+		t.Fatalf("now under *.example.org: %d %s", code, b)
+	}
+	// A key mistyped is refused, not left out.
+	if code, b := c.do("POST", "/api/routes/shop.example.com/plan", `{"version":"x","routes":[{"whne":"true","upstream":"http://192.0.2.10"}]}`, nil); code != 400 {
+		t.Errorf("a mistyped key: %d %s", code, b)
 	}
 }
