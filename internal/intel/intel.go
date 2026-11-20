@@ -39,9 +39,10 @@ type Provider struct {
 	Site  string `yaml:"site"`
 	// License says what its data may be used for, as the service puts it:
 	// the dashboard shows it beside each list.
-	License string `yaml:"license"`
-	Key     *Key   `yaml:"key"`
-	Lists   []List `yaml:"lists"`
+	License string  `yaml:"license"`
+	Key     *Key    `yaml:"key"`
+	Lists   []List  `yaml:"lists"`
+	Lookup  *Lookup `yaml:"lookup"` // what it says of one address, asked about it (lookup.go)
 
 	// From is where the definition came from: "built in" or its file.
 	From string `yaml:"-"`
@@ -50,8 +51,10 @@ type Provider struct {
 // Key is the key a service takes: in a header, or in the path of its
 // lists' URLs ({key}). It goes to Hosts only (and their subdomains).
 type Key struct {
-	Header string   `yaml:"header"`
-	InPath bool     `yaml:"in_path"`
+	Header string `yaml:"header"`
+	InPath bool   `yaml:"in_path"`
+	// InBody: the key goes in a lookup's POST body ({key}), lookups only.
+	InBody bool     `yaml:"in_body"`
 	Hosts  []string `yaml:"hosts"`
 	// Get is where one gets a key, for the dashboard.
 	Get string `yaml:"get"`
@@ -198,8 +201,8 @@ func (p *Provider) check(builtIn bool, base *Provider) error {
 		return fmt.Errorf("%s: site: an https:// address", p.ID)
 	}
 	if k := p.Key; k != nil {
-		if k.Header == "" && !k.InPath {
-			return fmt.Errorf("%s: key: a header, or in_path", p.ID)
+		if k.Header == "" && !k.InPath && !k.InBody {
+			return fmt.Errorf("%s: key: a header, in_path or in_body", p.ID)
 		}
 		if k.Header != "" && !validHeader.MatchString(k.Header) {
 			return fmt.Errorf("%s: key: header %q is no header name", p.ID, k.Header)
@@ -276,6 +279,11 @@ func (p *Provider) check(builtIn bool, base *Provider) error {
 		}
 		if l.Own && len(l.Hosts) == 0 && (p.Key == nil || !l.Keyed) {
 			return fmt.Errorf("%s/%s: own: hosts its link may be on (or keyed, for the key's)", p.ID, l.Name)
+		}
+	}
+	if p.Lookup != nil {
+		if err := p.checkLookup(); err != nil {
+			return fmt.Errorf("%s: lookup: %w", p.ID, err)
 		}
 	}
 	return nil

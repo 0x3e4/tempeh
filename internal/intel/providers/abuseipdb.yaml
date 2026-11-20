@@ -1,0 +1,24 @@
+# AbuseIPDB: addresses people reported for abuse. A check needs a free key.
+id: abuseipdb
+title: AbuseIPDB
+site: https://www.abuseipdb.com
+license: the free plan is for non-commercial use, 1000 checks a day; see AbuseIPDB's terms
+key:
+  header: Key
+  hosts: [api.abuseipdb.com]
+  get: https://www.abuseipdb.com/account/api
+lookup:
+  url: https://api.abuseipdb.com/api/v2/check?ipAddress={ip}&maxAgeInDays=30
+  key: required
+  headers: {Accept: application/json}
+  cache: 24h
+  page: https://www.abuseipdb.com/check/{ip}
+  note: how sure AbuseIPDB is that the address is abusive, from what people reported in the last 30 days
+  fields:
+    - {name: score, from: data.abuseConfidenceScore, type: int, min: 0, max: 100, note: "0 to 100: how sure AbuseIPDB is the address is abusive"}
+    - {name: reports, from: data.totalReports, type: int, min: 0, note: reports in the last 30 days}
+    - {name: reporters, from: data.numDistinctUsers, type: int, min: 0, note: distinct accounts that reported it}
+    - {name: last_reported, from: data.lastReportedAt, type: string, max_len: 32}
+    - {name: usage, from: data.usageType, type: string, max_len: 48, note: "such as Data Center/Web Hosting/Transit or Fixed Line ISP"}
+    - {name: tor, from: data.isTor, type: bool}
+    - {name: whitelisted, from: data.isWhitelisted, type: bool, note: AbuseIPDB knows it as benign}

@@ -1,0 +1,26 @@
+# ipapi.is: whether an address is a VPN, a proxy, Tor, a data centre or
+# known for abuse. Lookups need a free key, sent in the POST body.
+id: ipapi
+title: ipapi.is
+site: https://ipapi.is
+license: free with a key, 1000 lookups a day, also for commercial use; see ipapi.is's terms
+key:
+  in_body: true
+  hosts: [api.ipapi.is]
+  get: https://ipapi.is/app/signup
+lookup:
+  url: https://api.ipapi.is
+  method: POST
+  body: {q: "{ip}", key: "{key}"}
+  key: required
+  cache: 24h
+  note: what kind of network the address is on
+  fields:
+    - {name: vpn, from: is_vpn, type: bool}
+    - {name: proxy, from: is_proxy, type: bool}
+    - {name: tor, from: is_tor, type: bool}
+    - {name: datacenter, from: is_datacenter, type: bool}
+    - {name: abuser, from: is_abuser, type: bool}
+    - {name: mobile, from: is_mobile, type: bool}
+    - {name: company_type, from: company.type, type: string, max_len: 24, note: "such as hosting, isp, business, education"}
+    - {name: asn_org, from: asn.org, type: string, max_len: 64}

@@ -1,0 +1,15 @@
+# Shodan InternetDB: the ports, tags and known vulnerabilities Shodan saw on
+# an address. No key; updated about weekly; IPv4 only.
+id: internetdb
+title: Shodan InternetDB
+site: https://internetdb.shodan.io
+license: free for non-commercial use; commercial use needs a Shodan enterprise licence
+lookup:
+  url: https://internetdb.shodan.io/{ip}
+  cache: 168h
+  ipv4_only: true
+  note: what Shodan saw running on the address, such as an open proxy or a hacked router
+  fields:
+    - {name: tags, from: tags, type: list, max_items: 16, max_len: 32, note: "such as compromised, proxy, vpn, honeypot, self-signed"}
+    - {name: ports, from: ports, type: list, items: int, max_items: 32}
+    - {name: vulns, from: vulns, type: count, note: how many known vulnerabilities Shodan names}
