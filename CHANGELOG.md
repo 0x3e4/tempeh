@@ -1114,6 +1114,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A page anywhere could get its visitors banned: a dozen `<img>` tags
+  pointing at blocked URLs (`/.env`) gave each visitor's address, and
+  everyone behind it, a repeat-offender ban, and four were enough for the
+  visitor's own page views to keep its reputation up until the ban came.
+  A browser's request another site's page made (`Sec-Fetch-Site:
+  cross-site` or `same-site`, from a client that looks like a browser) is
+  still refused, but builds reputation only to below the block threshold,
+  with no ban, kernel drop or network and swarm penalty. A block that only
+  the client's reputation decided earns no more penalty. A share link
+  another site makes a browser fetch counts against no one either.
 - About 45 KB of padding in the path, or 51 KB in an unrelated cookie,
   took a request past a rule's CEL cost limit, and under the default
   `fail_open: true` the rule was skipped: `sensitive-files` and the

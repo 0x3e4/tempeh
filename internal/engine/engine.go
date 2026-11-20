@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync/atomic"
 )
 
@@ -249,6 +250,30 @@ func (t *tally) decide(th Thresholds) (Action, string) {
 		return ActionChallenge, fmt.Sprintf("score %d >= %d", t.score, th.Challenge)
 	}
 	return ActionAllow, ""
+}
+
+// OnlyReputation reports whether d blocks for nothing but what the client
+// earned before: no rule decided it, the reputation alone reaches the
+// block threshold, and the request's own rules score below the lowest
+// threshold (they would not have refused it at all). Held against the
+// client again, such a block would keep its reputation up by itself,
+// ordinary requests included.
+func (d *Decision) OnlyReputation(th Thresholds) bool {
+	if d.Action != ActionBlock || th.Block <= 0 || !strings.HasPrefix(d.Reason, "score ") {
+		return false
+	}
+	lowest := th.Block
+	for _, t := range []int{th.Challenge, th.Tarpit} {
+		if t > 0 && t < lowest {
+			lowest = t
+		}
+	}
+	for _, m := range d.Matches {
+		if m.Rule == "reputation" && m.Source == "state" {
+			return m.Score >= th.Block && d.Score-m.Score < lowest
+		}
+	}
+	return false
 }
 
 const maxErrors = 5

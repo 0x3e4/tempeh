@@ -255,3 +255,30 @@ func TestCostLimitFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+// A block is the reputation's alone only if the reputation reaches the
+// block threshold by itself and the request's own rules would not have
+// refused it at all.
+func TestOnlyReputation(t *testing.T) {
+	th := Thresholds{Tarpit: 50, Block: 80}
+	for _, c := range []struct {
+		rep, own int
+		want     bool
+	}{
+		{80, 0, true},   // an ordinary request of a client with a bad name
+		{80, 40, true},  // its own score alone would not have refused it
+		{80, 55, false}, // its own score alone would have tarpitted it
+		{25, 60, false}, // the block needed the request's own score
+	} {
+		d := Decision{Action: ActionBlock, Reason: "score 85 >= 80", Score: c.rep + c.own,
+			Matches: []Match{{Rule: "reputation", Source: "state", Score: c.rep}}}
+		if got := d.OnlyReputation(th); got != c.want {
+			t.Errorf("reputation %d, own %d: %v", c.rep, c.own, got)
+		}
+	}
+	rule := Decision{Action: ActionBlock, Reason: "sensitive-files", Score: 80,
+		Matches: []Match{{Rule: "reputation", Source: "state", Score: 80}}}
+	if rule.OnlyReputation(th) {
+		t.Error("a rule's block counted as the reputation's")
+	}
+}

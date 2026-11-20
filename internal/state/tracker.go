@@ -198,6 +198,14 @@ const MaxRetryAfter = time.Hour
 // (0: it didn't); requests before then count as early retries. It returns
 // the client's penalty afterwards.
 func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64, extraCost int, retryAfter time.Duration) float64 {
+	return t.ObserveResponseUpTo(addr, status, penalty, extraCost, retryAfter, math.Inf(1))
+}
+
+// ObserveResponseUpTo is ObserveResponse adding penalty only as far as the
+// client's reputation, with what other workers counted, stays at or below
+// ceiling: a cap no burst of concurrent requests gets past, since it is
+// taken under the lock that adds.
+func (t *Tracker) ObserveResponseUpTo(addr netip.Addr, status int, penalty float64, extraCost int, retryAfter time.Duration, ceiling float64) float64 {
 	k := Key(addr)
 	now := t.now()
 	s := t.shard(k)
@@ -218,6 +226,13 @@ func (t *Tracker) ObserveResponse(addr netip.Addr, status int, penalty float64, 
 	c.cur.cost += uint32(max(extraCost, 0))
 	if retryAfter > 0 {
 		c.retryAt = now.Add(min(retryAfter, MaxRetryAfter)).UnixNano()
+	}
+	if penalty > 0 && !math.IsInf(ceiling, 1) {
+		total := t.decayed(&c, now)
+		if c.others != nil {
+			total += t.decayed(c.others, now)
+		}
+		penalty = min(penalty, max(0, ceiling-total))
 	}
 	if penalty > 0 {
 		c.penalty = t.decayed(&c, now) + penalty

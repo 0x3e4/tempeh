@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -625,7 +626,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// many people's MCP clients. Nor for a host not served here: that
 		// is a name missing from hosts as often as a scanner's guess, and
 		// held against a client it would block it on the sites that are.
-		penalty = s.cfg.State.BlockPenalty
+		// Nor for a block that only the client's reputation decided:
+		// held against it again, its ordinary requests would keep it up.
+		if !d.OnlyReputation(rs.Thresholds) {
+			penalty = s.cfg.State.BlockPenalty
+		}
+	}
+	// A browser's request that another site's page made (an image, a
+	// frame, a form, a fetch there) is refused as any other, but its
+	// visitor may not know of it: such pages would otherwise get their
+	// visitors, and everyone behind their address, banned. It builds
+	// reputation only to below the block threshold, and no network,
+	// swarm, kernel or repeat-offender penalty. A scanner that forges the
+	// headers is still refused on every rule it meets.
+	cross := crossSite(req)
+	ceiling := math.Inf(1)
+	if cross && rs.Thresholds.Block > 0 {
+		ceiling = float64(rs.Thresholds.Block - 1) // taken under the tracker's lock: no burst gets past it
 	}
 	extra := 0
 	if proxied {
@@ -642,17 +659,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The swarm remembers what its clients earned: the next address it
 		// takes starts clean, the swarm does not. The concurrency cap is
 		// usually a busy NAT and counts for nothing.
-		refused := !limited && !rc.loginFull && !rc.misdirected && (d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
-		s.Swarms.Judge(stats.Host(req.Host), req.Swarm.ID, refused, penalty)
-		s.judgeNet(req, refused, penalty) // and so does its network
+		refused := !limited && !rc.loginFull && !rc.misdirected && !cross && (d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
+		judged := penalty
+		if cross {
+			judged = 0
+		}
+		s.Swarms.Judge(stats.Host(req.Host), req.Swarm.ID, refused, judged)
+		s.judgeNet(req, refused, judged) // and so does its network
 	}
 	if bypassed {
 		penalty, extra = 0, 0 // nothing done during a bypass is held against anyone
 	}
 	wait := retryAfter(req.Status, rec.Header().Get("Retry-After"), time.Now())
-	reputation := s.Tracker.ObserveResponse(client, upstreamStatus, penalty, extra, wait)
-	s.escalate(client, rc.trustedPeer, reputation, req, d)
-	s.banOffender(client, reputation, req, d)
+	reputation := s.Tracker.ObserveResponseUpTo(client, upstreamStatus, penalty, extra, wait, ceiling)
+	if !cross {
+		s.escalate(client, rc.trustedPeer, reputation, req, d)
+		s.banOffender(client, reputation, req, d)
+	}
 
 	if rc.body != nil {
 		rc.body.Release()
@@ -1648,6 +1671,17 @@ func (s *Server) BotRulesInConfig() map[string]string {
 // mail or chat app, an image on a forum can make a victim's browser ask
 // for /.env. Tools that attack send no such header; one that fakes it is
 // only not reported.
+// crossSite reports whether req is a browser's request that another site's
+// page made: Sec-Fetch-Site cross-site or same-site (a page on another
+// name of the site's domain can be anyone's too), with its Sec-Fetch-Mode,
+// from a client that looks like a browser with nothing a browser always
+// sends missing.
+func crossSite(req *engine.Request) bool {
+	site := req.Headers["sec-fetch-site"]
+	return (site == "cross-site" || site == "same-site") && req.Headers["sec-fetch-mode"] != "" &&
+		req.Client.Category == classify.Browser && len(req.Client.BrowserGaps) == 0
+}
+
 func (s *Server) considerReport(rc *reqCtx, d *engine.Decision, bypassed bool) {
 	if s.Reporter == nil || bypassed || d.Action != engine.ActionBlock {
 		return

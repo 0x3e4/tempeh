@@ -2367,6 +2367,22 @@ leaves bans an operator made.
 **Never banned:** private ranges (`kernel.never_escalate`, where load
 balancers live), `trusted_proxies` and verified crawlers, as for the kernel.
 
+**Not from another site's page.** A page anywhere can make its visitors'
+browsers ask for blocked URLs of your site: an image, a frame, a form, a
+fetch. Each is refused, but a browser's request another site made
+(`Sec-Fetch-Site: cross-site` or `same-site`, from a client that looks
+like a browser) builds reputation only to just below the block
+threshold: never a ban, a kernel drop, or a penalty for its network or
+swarm. Otherwise a dozen `<img>` tags would ban each visitor and
+everyone behind the visitor's address. A scanner that sends these headers
+is still refused by every rule it meets; it only builds no reputation
+(above the block threshold) and earns no ban.
+
+**Not for its own reputation.** A request blocked only because of what
+the client earned before (no rule refused it, its own score is below the
+block threshold) earns nothing more: the client's ordinary requests do
+not keep its reputation up while it fades.
+
 **Kept** in `offenders.json` next to `state.bans_file`, or in Redis with
 several workers; read at startup.
 

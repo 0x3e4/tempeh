@@ -99,7 +99,9 @@ func (s *Server) serveShare(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusOK
 		}
 	}
-	if status == http.StatusNotFound && client.IsValid() {
+	// A link guessed is held against the client; one that another site's
+	// page made the browser fetch is not (crossSite).
+	if site := r.Header.Get("Sec-Fetch-Site"); status == http.StatusNotFound && client.IsValid() && site != "cross-site" && site != "same-site" {
 		s.Tracker.ObserveResponse(client, 0, s.cfg.State.BlockPenalty, 0, 0)
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
