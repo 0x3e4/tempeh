@@ -280,3 +280,24 @@ func TestParseTimespan(t *testing.T) {
 		}
 	}
 }
+
+// With pseudonyms, a group-by value other than the client's address goes
+// through GroupText too: a field mapped to a header that carries an
+// address (x-real-ip) must not put the address into the shared counts.
+func TestGroupTextAppliesToOtherFields(t *testing.T) {
+	GroupText = func(string) string { return "ip-same" }
+	defer func() { GroupText = nil }()
+	src := strings.ReplaceAll(strings.ReplaceAll(loginRules, "corr-login", "corr-login-ua"), "group-by: [c-ip]", "group-by: [cs-user-agent]")
+	rules, _ := loadLinked(t, src)
+	corr := rules["corr-login-ua"]
+	t0 := time.Date(2026, 11, 7, 13, 0, 0, 0, time.UTC)
+	var res engine.Tri
+	for i := range 3 {
+		r := from("192.0.2.1", "/wp-login.php", t0.Add(time.Duration(i)*time.Second))
+		r.Headers["user-agent"] = "agent " + string(rune('a'+i))
+		res, _ = corr.Eval(r, engine.PhaseRequest)
+	}
+	if res != engine.True {
+		t.Error("GroupText not applied to a group-by value")
+	}
+}

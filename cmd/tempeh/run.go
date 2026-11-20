@@ -240,6 +240,7 @@ func cmdRun(args []string) error {
 		}
 		offenders.KeepUnder(func(p netip.Prefix) string { return pseudonyms.Stable(p.String()) })
 		sigma.ClientGroup = pseudonyms.Of
+		sigma.GroupText = pseudonyms.Text
 		// net/http names the client in its lines ("TLS handshake error
 		// from 203.0.113.7:51234"): tempeh's own log names it by pseudonym.
 		stdlog.SetOutput(pseudonymizedWriter{w: stdWriter, p: pseudonyms})

@@ -260,6 +260,12 @@ func baseResult(b engine.Rule, req *engine.Request, phase engine.Phase) engine.T
 // through Redis name no address.
 var ClientGroup func(addr string) string
 
+// GroupText, if set, is what a correlation counts any other group-by value
+// under: with privacy.addresses: pseudonymize, its addresses replaced by
+// their pseudonyms, for a field mapped to a header that carries one
+// (x-real-ip, x-forwarded-for) or a query that does.
+var GroupText func(v string) string
+
 func firstValue(f groupField, req *engine.Request) string {
 	vals, known := f.get(req)
 	if !known || len(vals.Raw) == 0 {
@@ -274,6 +280,9 @@ func firstValue(f groupField, req *engine.Request) string {
 			return ClientGroup(v)
 		}
 		return v
+	}
+	if GroupText != nil {
+		v = GroupText(v)
 	}
 	if len(v) > 512 {
 		v = v[:512]

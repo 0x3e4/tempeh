@@ -1114,6 +1114,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- With `privacy.addresses: pseudonymize`, a Sigma correlation grouped by a
+  field mapped to a header that carries an address (`x-real-ip` through
+  `sigma.field_map`) kept the address in the counts shared through
+  Redis. Every group-by value now has its addresses replaced by their
+  pseudonyms, as `c-ip` already had.
 - On a host with several routes, `spec: auto` could take an API's
   document from another route's backend (the one at the root), and every
   request of the API was then judged by another API's endpoints;
