@@ -5,7 +5,7 @@
 ARG DOCS=on
 
 # --- build -------------------------------------------------------------------
-FROM golang:1.27.3-alpine AS build
+FROM golang:1.27.4-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -43,7 +43,7 @@ ENTRYPOINT ["tempeh", "enforce"]
 # by nginx; nothing on it loads from elsewhere. setup.sh offers to host it.
 # Material for MkDocs reaches its end of life in May 2027; Zensical, its
 # successor, reads the same mkdocs.yml.
-FROM squidfunk/mkdocs-material:9.8.0 AS docs-build
+FROM squidfunk/mkdocs-material:9.8.1 AS docs-build
 ENV NO_MKDOCS_2_WARNING=1
 # Where the site is served, when that is under a path:
 # --build-arg DOCS_SITE_URL=https://example.com/docs/
@@ -69,7 +69,7 @@ FROM docs-${DOCS} AS docs-site
 
 # --- runtime (default target) -----------------------------------------------
 # distroless/static: no shell, no package manager, runs as uid 65532.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/tempeh /usr/local/bin/tempeh
 COPY --from=build /out/rules /etc/tempeh/rules
 COPY policies /etc/tempeh/policies

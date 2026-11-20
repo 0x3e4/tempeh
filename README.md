@@ -122,7 +122,8 @@ does their story add up?"** Its design follows from that:
    block expires on its own, and private ranges are never escalated.
    Alerts leave out User-Agents and query strings and defuse links, so they
    can't be turned into phishing. It is a single static binary
-   in a ~29 MB distroless image, with no cloud service and no telemetry.
+   in a distroless image (about 15 MB to pull), with no cloud service and
+   no telemetry.
 
 ### What tempeh is not
 
@@ -198,7 +199,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **Alerts** | Escalations, attacks starting and ending, and reload failures to ~100 services through Apprise, batched and safe with attacker-controlled text. [More](#alerts-apprise) |
 | **Log shipping** | Decisions, the audit trail and tempeh's own log to syslog, Graylog (GELF), Loki or any JSON-lines collector; older decisions read back from Graylog, Loki, OpenSearch or Elasticsearch. [More](#log-shipping-syslog-gelf-loki) |
 | **Privacy** | Credentials and secret-looking parameters redacted, only cookie names kept, no telemetry. `privacy.addresses: pseudonymize` puts a keyed hash, its key changed daily, in place of every client address. [More](#privacy) |
-| **Footprint** | A ~29 MB distroless image, non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
+| **Footprint** | A distroless image, about 15 MB to pull, non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
 
 ---
 
@@ -5625,7 +5626,7 @@ resets its reputation. Bans are removed with `tempeh ctl unban <id>`.
 tempeh sends alerts through [Apprise](https://github.com/caronc/apprise-api),
 so any of its ~100 services works: Discord, Slack, Telegram, ntfy, Matrix,
 Gotify, Pushover, email and more. tempeh only talks to apprise-api over HTTP:
-the one in `compose.yml.example` (`caronc/apprise:2.0.2`, profile `notify`)
+the one in `compose.yml.example` (`caronc/apprise:2.1.0`, profile `notify`)
 or one of your own, elsewhere.
 
 ```sh

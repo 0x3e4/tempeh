@@ -944,6 +944,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The README gave the image as ~29 MB, long out of date: it is about
+  15 MB to pull, 60 MB unpacked with the documentation.
 - A reload no longer resets every upstream: one whose settings did not
   change keeps which addresses are out or warming up, its requests in
   flight and its connections, so a dead address does not get requests
@@ -1112,6 +1114,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Dependencies brought up to date, each released at least a week ago. Go
+  1.27.4 (its net/http `MaxBytesReader` fix) builds the image, which now
+  runs on distroless `static-debian13`: the debian12 images are frozen and
+  no longer get CA certificates or time zone updates. golang.org/x/crypto
+  0.59.0, x/sys 0.50.0, x/sync 0.25.0 and x/text 0.44.0;
+  mkdocs-material 9.8.1 for the docs. In the compose example and what
+  setup.sh writes: apprise-api 2.1.0 (2.0.2 carries an Apprise library
+  open to a YAML alias bomb in configs), Grafana 12.4.15 (eight CVEs),
+  Prometheus 3.16.0, Caddy 2.11.9 and Traefik 3.7.19 (both fix advisories,
+  none reachable from the configs setup.sh writes). govulncheck finds
+  nothing. Waiting until a week old: cel-go 0.33.4, x/net 0.63.0,
+  maxminddb-golang 2.9.1 (no security fixes), mkdocs-material 9.8.2 (a
+  fix for its privacy plugin, which tempeh's docs do not use), haproxy
+  3.4.8, valkey 9.1.4 and nginx 1.30.7.
 - The audit log's `config_diff` of a dashboard change in tempeh.yaml no
   longer carries the user, password or query of a URL in it (an upstream,
   a list, an Apprise URL); they stay in the file only.

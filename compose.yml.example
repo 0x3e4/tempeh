@@ -143,7 +143,7 @@ services:
   # destinations come from APPRISE_URLS here, or from tempeh (the dashboard
   # or TEMPEH_APPRISE_URLS), which sends them with each message.
   apprise:
-    image: caronc/apprise:2.0.2
+    image: caronc/apprise:2.1.0
     profiles: [notify]
     environment:
       APPRISE_STATELESS_URLS: ${APPRISE_URLS:-}
@@ -170,7 +170,7 @@ services:
     restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:v3.15.1
+    image: prom/prometheus:v3.16.0
     profiles: [monitoring]
     volumes:
       - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -180,7 +180,7 @@ services:
     depends_on: [tempeh-a, tempeh-b]
 
   grafana:
-    image: grafana/grafana:12.4.14
+    image: grafana/grafana:12.4.15
     profiles: [monitoring]
     environment:
       GF_SECURITY_ADMIN_PASSWORD: admin

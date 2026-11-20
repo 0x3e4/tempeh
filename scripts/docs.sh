@@ -15,7 +15,7 @@ set -eu
 cd "$(dirname "$0")/.."
 out=build/docs
 repo=https://github.com/0x3e4/tempeh/blob/main
-mkdocs=squidfunk/mkdocs-material:9.8.0
+mkdocs=squidfunk/mkdocs-material:9.8.1
 
 # The diagram renderer, served with the site instead of from a CDN. 11.x is
 # the version Material styles; the checksum pins it (the docs image fetches
