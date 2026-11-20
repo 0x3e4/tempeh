@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/onion"
@@ -31,11 +32,22 @@ type Blocklist struct {
 
 	// With Share: the store, its version as last read, what changed here
 	// since the last Exchange, and the entries the store had.
-	store  Store
-	ver    int64
-	puts   map[netip.Prefix]BlockEntry
-	dels   map[netip.Prefix]bool
-	synced map[netip.Prefix]bool
+	store    Store
+	ver      int64
+	puts     map[netip.Prefix]BlockEntry
+	dels     map[netip.Prefix]bool
+	synced   map[netip.Prefix]bool
+	loaded   bool                  // the store was read once: the list is the cluster's
+	refused  map[netip.Prefix]bool // in the store, not taken here (take)
+	sharedAt time.Time             // when Share was called
+	cleaning atomic.Bool
+
+	// Accept says whether this worker may escalate a range
+	// (kernel.never_escalate), for entries taken from the store; nil:
+	// any. An entry from the store expiring more than MaxTTL from now is
+	// not taken (0: none is left out). Both set before Share.
+	Accept func(netip.Prefix) bool
+	MaxTTL time.Duration
 }
 
 // NewBlocklist keeps up to max entries.
@@ -109,7 +121,14 @@ func (b *Blocklist) Remove(p netip.Prefix) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if _, ok := b.m[p]; !ok {
-		return false
+		if !b.refused[p] || b.dels == nil {
+			return false
+		}
+		// Not enforced here, but by the workers that took it (a config
+		// of their own): removed from the store for them.
+		delete(b.refused, p)
+		b.dels[p] = true
+		return true
 	}
 	delete(b.m, p)
 	if b.dels != nil {

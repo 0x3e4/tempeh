@@ -1478,6 +1478,21 @@ func (c *Config) MayEscalate(a netip.Addr) bool {
 	return true
 }
 
+// MayEscalateRange reports whether a range may be on the kernel blocklist:
+// none of it is never escalated. An IPv6 client is escalated with its
+// whole /64, which must not take a never_escalate range inside it along.
+func (c *Config) MayEscalateRange(p netip.Prefix) bool {
+	if !p.IsValid() || p.Addr().Is4In6() || onion.Within(p) {
+		return false
+	}
+	for _, n := range c.neverEscalate {
+		if n.Overlaps(p) {
+			return false
+		}
+	}
+	return true
+}
+
 // Trusted reports whether a direct peer may set forwarding headers. A Tor
 // circuit never may, whatever range of trusted_proxies holds it (fc00::/7
 // for a container network): it is a visitor of the onion service.

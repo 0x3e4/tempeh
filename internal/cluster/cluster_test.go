@@ -197,6 +197,62 @@ func TestBlocklist(t *testing.T) {
 	}
 }
 
+// After Redis lost its data the workers keep every escalation, whatever
+// the first write after the loss is, and DeleteIf removes a field only
+// while it holds what was read.
+func TestBlocklistAfterLoss(t *testing.T) {
+	ws, prefix := workers(t, 2)
+	a, b := state.NewBlocklist(100), state.NewBlocklist(100)
+	a.Share(ws[0].Set("blocklist"))
+	b.Share(ws[1].Set("blocklist"))
+	a.Add(netip.MustParsePrefix("192.0.2.1/32"), time.Hour, "r")
+	b.Add(netip.MustParsePrefix("198.51.100.7/32"), time.Hour, "r")
+	for range 2 {
+		for _, l := range []*state.Blocklist{a, b} {
+			if err := l.Exchange(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	wipe(t, prefix)
+	a.Add(netip.MustParsePrefix("203.0.113.9/32"), time.Hour, "r")
+	for range 2 {
+		for _, l := range []*state.Blocklist{a, b} {
+			if err := l.Exchange(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for i, l := range []*state.Blocklist{a, b} {
+		if _, es, _ := l.Snapshot(); len(es) != 3 {
+			t.Errorf("worker %d holds %d entries after the loss, want 3: %+v", i, len(es), es)
+		}
+	}
+
+	set := ws[0].Set("deleteif")
+	if err := set.Put("f", "new"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := set.Version()
+	if err := set.DeleteIf("f", "old"); err != nil {
+		t.Fatal(err)
+	}
+	if m, v, _ := set.Load(); m["f"] != "new" || v != before {
+		t.Errorf("DeleteIf of another value: %v at %d (was %d)", m, v, before)
+	}
+	if err := set.Put("g", "1", "h", "2"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ = set.Version()
+	if err := set.DeleteIf("f", "new", "g", "1", "h", "changed"); err != nil {
+		t.Fatal(err)
+	}
+	if m, v, _ := set.Load(); len(m) != 1 || m["h"] != "2" || v != before+1 {
+		t.Errorf("DeleteIf of two values: %v at %d (was %d), want h left and one change", m, v, before)
+	}
+}
+
 func TestEvents(t *testing.T) {
 	ws, prefix := workers(t, 2)
 	ctx, cancel := context.WithCancel(context.Background())

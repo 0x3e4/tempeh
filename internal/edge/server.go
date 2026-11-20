@@ -1062,6 +1062,9 @@ func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, 
 		return
 	}
 	p := state.KernelPrefix(client)
+	if !s.cfg.MayEscalateRange(p) {
+		return // its /64 holds a range never escalated
+	}
 	ttl := s.cfg.Kernel.EscalateTTL
 	if !s.Blocklist.Add(p, ttl, fmt.Sprintf("reputation %.0f >= %.0f", reputation, th)) {
 		return

@@ -5568,7 +5568,7 @@ still apply there.
 | `kernel.escalate_ttl` | `10m` | how long an escalated client stays dropped |
 | `kernel.max_entries` | `100000` | entries in the blocklist; when it is full, expired ones go, else the one that expires soonest |
 | `kernel.include_bans` | `true` | also drop ip and cidr bans; applies on reload |
-| `kernel.never_escalate` | the private ranges above | never escalated, whatever their reputation |
+| `kernel.never_escalate` | the private ranges above | never escalated or offender-banned; nor an IPv6 client whose /64 holds one |
 
 ### How the enforcer runs
 
@@ -5581,7 +5581,17 @@ milliseconds.
 **Several workers.** The enforcer follows every worker's blocklist
 (`-url http://127.0.0.1:9000,http://127.0.0.1:9001` in `compose.yml`) and
 drops what any of them blocks. A worker that can't be reached keeps its
-entries for two minutes, long enough for a restart.
+entries for two minutes, long enough for a restart. With `cluster.redis`, a
+worker answers `GET /v1/blocklist` with 503 until it has read the shared
+list once, for up to 30 seconds: just started, it knows only its own
+escalations, and the enforcer would lift the others'. Meanwhile the
+enforcer keeps the list it had. If Redis does not answer by then, the
+worker gives its own list. What a worker takes from the shared list it
+takes as it would escalate itself: nothing of its `kernel.never_escalate`
+(a worker on an older config), and nothing that expires more than twice
+`escalate_ttl` from now, or 24 hours if that is longer. An unblock on any
+worker removes an entry for all of them, also one it does not enforce
+itself.
 
 **Fail-safe.** Every kernel entry has a timeout; permanent bans are
 refreshed every minute, with an `-max-ttl` of 1 h. If tempeh or the

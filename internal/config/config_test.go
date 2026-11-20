@@ -88,6 +88,31 @@ func TestNetworkPrefixConfig(t *testing.T) {
 	}
 }
 
+// A range may be escalated only if none of it is never escalated: an IPv6
+// client goes to the kernel with its /64, which must not take hosts of a
+// smaller never_escalate range along.
+func TestMayEscalateRange(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "c.yaml")
+	os.WriteFile(f, []byte("kernel: {never_escalate: [\"2001:db8:0:1::/112\", 10.0.0.0/8]}\n"), 0o644)
+	c, err := Load(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]bool{
+		"2001:db8:0:1::/64": false, // holds the /112
+		"2001:db8:0:2::/64": true,
+		"10.1.2.3/32":       false,
+		"192.0.2.1/32":      true,
+	} {
+		if got := c.MayEscalateRange(netip.MustParsePrefix(p)); got != want {
+			t.Errorf("%s: %v, want %v", p, got, want)
+		}
+	}
+	if !c.MayEscalate(netip.MustParseAddr("2001:db8:0:1::ab:cd")) {
+		t.Error("the address itself is outside the /112")
+	}
+}
+
 func TestMayEscalate(t *testing.T) {
 	c, err := Load("")
 	if err != nil {

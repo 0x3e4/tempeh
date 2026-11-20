@@ -510,6 +510,37 @@ func (s *Set) Delete(fields ...string) error {
 	return s.write(args)
 }
 
+// DeleteIf removes each field (field, value, field, value, ...) that still
+// holds its value, in one step: another worker may have set it again
+// since it was read (an address escalated again just after its old entry
+// expired). The version changes once, if any field was removed.
+func (s *Set) DeleteIf(pairs ...string) error {
+	if len(pairs) < 2 {
+		return nil
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	args := []any{"EVAL", deleteIfScript, 2, s.key, s.ver, versionBase()}
+	for _, p := range pairs[:len(pairs)/2*2] {
+		args = append(args, p)
+	}
+	_, err := s.c.rdb.Do(ctx, args...)
+	return err
+}
+
+// deleteIfScript is DeleteIf, with the version written as write does.
+const deleteIfScript = `local n = 0
+for i = 2, #ARGV - 1, 2 do
+  if redis.call("HGET", KEYS[1], ARGV[i]) == ARGV[i + 1] then
+    n = n + redis.call("HDEL", KEYS[1], ARGV[i])
+  end
+end
+if n > 0 then
+  redis.call("SET", KEYS[2], ARGV[1], "NX")
+  redis.call("INCR", KEYS[2])
+end
+return n`
+
 func (s *Set) write(cmd []any) error {
 	ctx, cancel := s.ctx()
 	defer cancel()
@@ -527,10 +558,14 @@ func (s *Set) write(cmd []any) error {
 // version exactly, and that worker would miss the change. 0 still means a
 // set never written.
 func newVersion(key string) []any {
+	return []any{"SET", key, versionBase(), "NX"}
+}
+
+// versionBase is a random first version, above 2^40.
+func versionBase() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	base := 1<<40 + binary.BigEndian.Uint64(b[:])%(1<<61)
-	return []any{"SET", key, strconv.FormatUint(base, 10), "NX"}
+	return strconv.FormatUint(1<<40+binary.BigEndian.Uint64(b[:])%(1<<61), 10)
 }
 
 // IncrBy adds n to an integer field without changing the version

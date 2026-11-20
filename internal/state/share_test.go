@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 
@@ -172,15 +173,31 @@ func TestTrackerImportFuturePenalty(t *testing.T) {
 }
 
 // memStore is a Store in memory. Like cluster.Set, a version that is not
-// there yet (0) starts at a random number.
+// there yet (0) starts at a random number. Safe for the goroutine that
+// removes expired blocklist entries; tests that set m or ver directly do
+// so while nothing else runs.
 type memStore struct {
+	mu  sync.Mutex
 	m   map[string]string
 	ver int64
 }
 
-func (s *memStore) Load() (map[string]string, int64, error) { return maps.Clone(s.m), s.ver, nil }
-func (s *memStore) Version() (int64, error)                 { return s.ver, nil }
+func (s *memStore) Load() (map[string]string, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.m), s.ver, nil
+}
+func (s *memStore) Version() (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ver, nil
+}
 func (s *memStore) Put(p ...string) error {
+	if len(p) == 0 {
+		return nil // as cluster.Set: no write
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := 0; i+1 < len(p); i += 2 {
 		s.m[p[i]] = p[i+1]
 	}
@@ -188,15 +205,35 @@ func (s *memStore) Put(p ...string) error {
 	return nil
 }
 func (s *memStore) Delete(f ...string) error {
+	if len(f) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, k := range f {
 		delete(s.m, k)
 	}
 	s.bump()
 	return nil
 }
+func (s *memStore) DeleteIf(p ...string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for i := 0; i+1 < len(p); i += 2 {
+		if got, ok := s.m[p[i]]; ok && got == p[i+1] {
+			delete(s.m, p[i])
+			n++
+		}
+	}
+	if n > 0 {
+		s.bump()
+	}
+	return nil
+}
 func (s *memStore) bump() {
 	if s.ver == 0 {
-		s.ver = 1<<40 + rand.Int64N(1<<40)
+		s.ver = 1<<40 + rand.Int64N(1<<61)
 	}
 	s.ver++
 }

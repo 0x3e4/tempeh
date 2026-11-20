@@ -3,8 +3,10 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -419,6 +421,81 @@ func TestBlocklistLongPoll(t *testing.T) {
 }
 
 func jsonNum(v uint64) string { return strconv.FormatUint(v, 10) }
+
+// A worker that shares the blocklist answers 503 until it read the shared
+// list: an enforcer would take its own escalations alone for the
+// cluster's and lift the others'.
+func TestBlocklistWaitsForTheStore(t *testing.T) {
+	e := setup(t)
+	st := &flakyStore{down: true, m: map[string]string{}}
+	e.a.Edge.Blocklist.Share(st)
+	if code := e.call("GET", "/v1/blocklist", "reader", nil, nil); code != http.StatusServiceUnavailable {
+		t.Errorf("before the store answered: %d", code)
+	}
+	if err := e.a.Edge.Blocklist.Exchange(); err == nil {
+		t.Fatal("exchange with the store down")
+	}
+	st.down = false
+	if err := e.a.Edge.Blocklist.Exchange(); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.call("GET", "/v1/blocklist", "reader", nil, nil); code != http.StatusOK {
+		t.Errorf("after: %d", code)
+	}
+}
+
+// flakyStore is a state.Store in memory that can be down.
+type flakyStore struct {
+	down bool
+	m    map[string]string
+	ver  int64
+}
+
+var errDown = errors.New("down")
+
+func (s *flakyStore) Load() (map[string]string, int64, error) {
+	if s.down {
+		return nil, 0, errDown
+	}
+	return maps.Clone(s.m), s.ver, nil
+}
+func (s *flakyStore) Version() (int64, error) {
+	if s.down {
+		return 0, errDown
+	}
+	return s.ver, nil
+}
+func (s *flakyStore) Put(p ...string) error {
+	if s.down {
+		return errDown
+	}
+	for i := 0; i+1 < len(p); i += 2 {
+		s.m[p[i]] = p[i+1]
+	}
+	s.ver = max(s.ver, 1<<40) + 1
+	return nil
+}
+func (s *flakyStore) Delete(f ...string) error {
+	if s.down {
+		return errDown
+	}
+	for _, k := range f {
+		delete(s.m, k)
+	}
+	s.ver = max(s.ver, 1<<40) + 1
+	return nil
+}
+func (s *flakyStore) DeleteIf(p ...string) error {
+	for i := 0; i+1 < len(p); i += 2 {
+		if s.m[p[i]] == p[i+1] {
+			if err := s.Delete(p[i]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+func (s *flakyStore) IncrBy(string, int64) error { return nil }
 
 // Regression: unblocking also clears the client's reputation, otherwise the
 // next request is judged by the old penalty and escalated again.

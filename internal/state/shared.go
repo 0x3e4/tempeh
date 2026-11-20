@@ -30,6 +30,10 @@ type Store interface {
 	Version() (int64, error)
 	Put(pairs ...string) error
 	Delete(fields ...string) error
+	// DeleteIf removes each field (field, value, field, value, ...) that
+	// still holds its value, in one step, changing the version once if
+	// any was.
+	DeleteIf(pairs ...string) error
 	// IncrBy adds to a counter field without changing the version.
 	IncrBy(field string, n int64) error
 }
@@ -303,9 +307,75 @@ func (r *RuleModes) reloadShared(always bool) (bool, error) {
 // blocks what any worker escalated.
 func (b *Blocklist) Share(st Store) {
 	b.mu.Lock()
-	b.store = st
+	b.store, b.sharedAt = st, b.now()
 	b.puts, b.dels = map[netip.Prefix]BlockEntry{}, map[netip.Prefix]bool{}
 	b.mu.Unlock()
+}
+
+// readyGrace is how long a worker just started holds its list back while
+// the store does not answer: shorter than an enforcer keeps a worker's
+// last list (two minutes), so the kernel keeps what it had meanwhile;
+// after it, Redis is down and the worker's own list is all there is.
+const readyGrace = 30 * time.Second
+
+// Ready reports whether the list may be given to an enforcer: not
+// shared, read from the store once, or the store has not answered for
+// readyGrace since Share. Before, a worker just started knows only its
+// own escalations, and an enforcer that took its list for the cluster's
+// would lift the others' (GET /v1/blocklist answers 503 meanwhile).
+func (b *Blocklist) Ready() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.store == nil || b.loaded || b.now().Sub(b.sharedAt) > readyGrace
+}
+
+// epochGap is the jump in a store's version past which it is a new one:
+// a version only counts up by one a write, and a store that lost its data
+// starts at a random number below 2^62 (cluster.Set).
+const epochGap = 1 << 32
+
+// storeLost reports whether a store read at version last is now, at
+// version ver, another one: it lost its data (Redis started again
+// without it) since. At 0 it was emptied, or it is a store never written
+// that this worker holds entries of (held); at a version below last, or
+// far above it, another worker wrote it first after the loss. Every
+// worker sees this for itself, whoever wrote first.
+func storeLost(last, ver int64, held bool) bool {
+	switch {
+	case ver == 0:
+		return last != 0 || held
+	case last == 0:
+		return false
+	}
+	return ver < last || ver-last > epochGap
+}
+
+// lost reports whether the store, at version ver, lost its data since this
+// worker last read it. Caller holds mu.
+func (b *Blocklist) lost(ver int64) bool {
+	return storeLost(b.ver, ver, len(b.synced) > 0)
+}
+
+// restore puts every live escalation this worker holds, its own and those
+// it took from the store, into what the next write gives the store.
+// Caller holds mu.
+func (b *Blocklist) restore(now time.Time) {
+	for p, e := range b.m {
+		if e.Source != "reputation" || b.dels[p] || !e.Expires.IsZero() && now.After(e.Expires) {
+			continue
+		}
+		if _, ok := b.puts[p]; !ok {
+			b.puts[p] = e
+		}
+	}
+}
+
+// take reports whether this worker takes an escalation from the store: of
+// a range it may escalate, expiring within MaxTTL. One expiring later is
+// no escalation's (capping it would only move its end on at every read).
+func (b *Blocklist) take(e BlockEntry, now time.Time) bool {
+	return (b.Accept == nil || b.Accept(e.Prefix)) &&
+		(b.MaxTTL <= 0 || e.Expires.Sub(now) <= b.MaxTTL)
 }
 
 // escalated reports whether e, stored under field, is what a worker's
@@ -318,13 +388,30 @@ func escalated(field string, e BlockEntry) bool {
 }
 
 // Exchange writes what changed here and reads what changed elsewhere.
+//
+// The store's version is read before writing: a write gives a store that
+// lost its data (Redis started again without it) a version again, and the
+// loss would go unseen. Every worker would then take the store, holding
+// only what was just written, for the cluster's list and drop the rest.
+// A worker that finds the store lost gives it every live escalation it
+// holds, in this same write, and drops nothing in that round.
 func (b *Blocklist) Exchange() error {
 	b.mu.Lock()
-	st, puts, dels := b.store, b.puts, b.dels
+	st := b.store
+	b.mu.Unlock()
 	if st == nil {
-		b.mu.Unlock()
 		return nil
 	}
+	before, err := st.Version()
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	lost := b.lost(before)
+	if lost {
+		b.restore(b.now())
+	}
+	puts, dels := b.puts, b.dels
 	b.puts, b.dels = map[netip.Prefix]BlockEntry{}, map[netip.Prefix]bool{}
 	b.mu.Unlock()
 	var pairs, fields []string
@@ -335,7 +422,7 @@ func (b *Blocklist) Exchange() error {
 	for p := range dels {
 		fields = append(fields, p.String())
 	}
-	err := st.Put(pairs...)
+	err = st.Put(pairs...)
 	if err == nil {
 		err = st.Delete(fields...)
 	}
@@ -352,43 +439,61 @@ func (b *Blocklist) Exchange() error {
 			}
 		}
 		b.mu.Unlock()
+		// Still read what the others hold: a Redis that refuses writes
+		// (out of memory, a read-only replica) can still be read, and
+		// what was queued again is pending, so it is not dropped.
+		_ = b.read(st, lost, false)
 		return err
 	}
+	return b.read(st, lost, len(puts)+len(dels) > 0)
+}
+
+// read takes what the store holds after a write (wrote: it changed it),
+// in a round that found the store lost or not.
+func (b *Blocklist) read(st Store, lost, wrote bool) error {
 	ver, err := st.Version()
-	if err != nil || ver == b.ver && len(puts)+len(dels) == 0 {
+	if err != nil {
 		return err
 	}
-	fields2, ver, err := st.Load()
+	b.mu.Lock()
+	unchanged := b.loaded && ver == b.ver && !wrote
+	b.mu.Unlock()
+	if unchanged {
+		return nil
+	}
+	stored, ver, err := st.Load()
 	if err != nil {
 		return err
 	}
 	now := b.now()
-	var expired []string
+	expired := map[string]string{}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if ver == 0 && b.ver != 0 {
-		// The store lost its data: give it ours next time.
-		for p, e := range b.m {
-			if e.Source == "reputation" {
-				b.puts[p] = e
-			}
-		}
-		b.ver = 0
+	if !lost && b.lost(ver) {
+		// Lost between the version read and the write, which made the
+		// store anew: give it ours next time, and keep what we hold.
+		b.restore(now)
 		return nil
 	}
-	b.ver = ver
+	b.ver, b.loaded = ver, true
+	refused := map[netip.Prefix]bool{}
+	defer func() { b.refused = refused }()
 	seen := map[netip.Prefix]bool{}
 	changed := false
-	for f, v := range fields2 {
+	for f, v := range stored {
 		var e BlockEntry
-		if json.Unmarshal([]byte(v), &e) != nil || !escalated(f, e) {
+		if json.Unmarshal([]byte(v), &e) != nil || !escalated(f, e) || e.Expires.IsZero() {
 			continue
 		}
-		if !e.Expires.IsZero() && now.After(e.Expires) {
-			expired = append(expired, f)
+		if now.After(e.Expires) {
+			expired[f] = v
 			continue
 		}
-		seen[e.Prefix] = true
+		seen[e.Prefix] = true // even if not taken: not a removal
+		if !b.take(e, now) {
+			refused[e.Prefix] = true
+			continue
+		}
 		if b.dels[e.Prefix] {
 			continue // removed here since
 		}
@@ -404,8 +509,9 @@ func (b *Blocklist) Exchange() error {
 	}
 	for p := range b.m {
 		// Removed by another worker: it was in the store before, and
-		// isn't now.
-		if b.synced[p] && !seen[p] {
+		// isn't now. Not in a round that found the store lost: the
+		// others have not given it theirs yet.
+		if !lost && b.synced[p] && !seen[p] {
 			if _, pending := b.puts[p]; !pending {
 				delete(b.m, p)
 				delete(b.synced, p)
@@ -416,8 +522,24 @@ func (b *Blocklist) Exchange() error {
 	if changed {
 		b.bump()
 	}
-	if len(expired) > 0 {
-		go st.Delete(expired...)
+	if len(expired) > 0 && b.cleaning.CompareAndSwap(false, true) {
+		// Only what is still the expired entry: another worker may have
+		// escalated the address again since this read. One cleanup at a
+		// time, in batches that change the version once each.
+		go func() {
+			defer b.cleaning.Store(false)
+			pairs := make([]string, 0, 2*min(len(expired), cleanBatch))
+			for f, v := range expired {
+				if pairs = append(pairs, f, v); len(pairs) == 2*cleanBatch {
+					_ = st.DeleteIf(pairs...)
+					pairs = pairs[:0]
+				}
+			}
+			_ = st.DeleteIf(pairs...)
+		}()
 	}
 	return nil
 }
+
+// cleanBatch is how many expired entries one DeleteIf removes.
+const cleanBatch = 500

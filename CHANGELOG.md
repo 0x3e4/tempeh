@@ -1118,6 +1118,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of a client without a session was shared under the client's address
   (in Redis, its replicas and backups): now under its pseudonym, the same
   on every worker.
+- After Redis lost its data, the first escalation or unblock any worker
+  made gave the shared blocklist a version again, nobody saw the loss, and
+  every worker dropped every other escalation, so the enforcers lifted
+  them in the kernel. Every worker now sees the loss for itself, whoever
+  writes first: a store that starts again has a version far from the one
+  the worker read. It then gives the store all it holds in the same write
+  and drops nothing in that round. Expired entries are removed from Redis
+  only while they are still the ones read, not after another worker
+  escalated the address again, in one change per batch of 500. A worker just
+  started answers `GET /v1/blocklist` with 503 until it has read the
+  shared list, for up to 30 seconds, so an enforcer keeps the list it had
+  instead of lifting the others' escalations. Entries from other workers
+  are left out when they overlap this worker's `kernel.never_escalate` or
+  expire later than 24 hours (or twice `escalate_ttl`).
+- An IPv6 client outside a `kernel.never_escalate` range could still be
+  escalated, or banned as a repeat offender, with its whole /64 when that
+  /64 holds the range, taking the protected hosts along. Neither happens
+  now.
 - Dependencies brought up to date, each released at least a week ago. Go
   1.27.4 (its net/http `MaxBytesReader` fix) builds the image, which now
   runs on distroless `static-debian13`: the debian12 images are frozen and

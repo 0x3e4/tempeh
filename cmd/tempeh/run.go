@@ -405,6 +405,12 @@ func cmdRun(args []string) error {
 	srv.Bots = botRules
 	srv.Shares = shares
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
+	// What other workers escalated is taken as this worker would escalate
+	// it: nothing of kernel.never_escalate here (a worker on an older
+	// config), and nothing expiring more than twice escalate_ttl from now,
+	// or a day if that is longer (workers may run another escalate_ttl).
+	srv.Blocklist.Accept = cfg.MayEscalateRange
+	srv.Blocklist.MaxTTL = max(2*cfg.Kernel.EscalateTTL, 24*time.Hour)
 	srv.Notifier = notify.New(api.NotifyOptions(cfg, secrets.Values()), log)
 	notifier.Store(srv.Notifier)
 	if o := srv.Notifier.Options(); o.AppriseURL != "" {

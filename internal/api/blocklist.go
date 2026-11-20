@@ -38,6 +38,14 @@ func (a *API) getBlocklist(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "kernel blocklist disabled")
 		return
 	}
+	if !a.Edge.Blocklist.Ready() {
+		// Just started, the shared list not read yet: an enforcer that
+		// took this worker's own escalations for the cluster's would lift
+		// the others'. It keeps the last list it had meanwhile.
+		w.Header().Set("Retry-After", "1")
+		writeErr(w, http.StatusServiceUnavailable, "the shared blocklist was not read yet (cluster.redis)")
+		return
+	}
 	q := r.URL.Query()
 	since, _ := strconv.ParseUint(q.Get("since"), 10, 64)
 	wait, err := parseDuration(q.Get("wait"), 0)
