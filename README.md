@@ -3155,10 +3155,16 @@ fields may ship at most 4 KiB per decision, every text and list at its
 limit (`max_len`, `max_items`); a definition that could ship more does not
 load.
 
-**On the dashboard,** *configure* → *integrations* → *Lookups* (admins)
-shows a card per service: whether it is on, the day's lookups, what the
-service has left, and the fields rules read. It takes the limits, and
-*check an address now* asks at once. The API is `GET /api/lookups`,
+**On the dashboard,** *configure* → *integrations* (admins) lists each
+service under *lookups*, and its page shows whether it is on, the day's
+lookups, what the service has left, and the fields rules read.
+*look suspicious clients up* turns it on or off, it takes the limits, and
+*check an address now* asks at once. A service that needs a key stays off
+until it has one, however the box is set. The box and the limits are
+greyed out when tempeh does not write tempeh.yaml; the page says why (a
+read-only file, `write_config: off`, see
+[Written into tempeh.yaml](#written-into-tempehyaml)). AbuseIPDB's page
+also holds the [reports](#reports-to-abuseipdb) to it. The API is `GET /api/lookups`,
 `PUT /api/lookups/{id}` and `POST /api/lookups/{id}/check`. A reload takes
 `lookups` up.
 
@@ -3241,8 +3247,8 @@ is not even checked, so no lookup is spent on it.
 on the dashboard, or `TEMPEH_ABUSEIPDB_KEY`. Without it, reporting stays off
 and the dashboard says why.
 
-**On the dashboard,** *configure* → *integrations* → *Reports to AbuseIPDB*
-(admins) turns it on, the dry run off, and sets the daily limit. It lists
+**On the dashboard,** *configure* → *integrations* → *AbuseIPDB*, under
+its lookup (admins), turns it on, the dry run off, and sets the daily limit. It lists
 the rules it reports and as what (a shadow rule is marked: reported once
 enforced), shows what a report says, and the latest outcomes with why one
 was left out. Each report, dry or sent, is also an app log line. The API is
@@ -6472,12 +6478,13 @@ at its right end opens the pages.
 *integrations* lists the services on the left, each with a word or two on
 its state (*on*, *off*, *needs a key*, *dry run*), and shows the one picked
 beside the list: [alerts](#alerts-apprise), [GreyNoise](#greynoise), each
-[lookup](#lookups) service, [reports](#reports-to-abuseipdb), the
-[service keys](#integrations) and the [address lists](#address-lists).
-The address lists are for everyone, the rest for admins. The one open is in the address
-(`&int=greynoise`, `&int=lookup:abuseipdb`). On a wide screen its form
-sits on the left and what it did on the right; on a phone the list comes
-first, two to a row. A lookup that waits for a key links to the service
+[lookup](#lookups) service, the [service keys](#integrations) and the
+[address lists](#address-lists). AbuseIPDB's page holds its lookup and
+the [reports](#reports-to-abuseipdb) to it, one under the other. The
+address lists are for everyone, the rest for admins. The one open is in
+the address (`&int=greynoise`, `&int=lookup:abuseipdb`). On a wide screen
+its form sits on the left and what it did on the right; on a phone the
+list comes first, two to a row. A lookup that waits for a key links to the service
 keys.
 
 #### Tables

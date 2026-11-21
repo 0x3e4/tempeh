@@ -12,7 +12,6 @@
 :root {
   --md-text-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
   --md-code-font: "Martian Mono";
-  --prose: 40em; /* a line the eye can follow: about 80 characters (em: the root is 20px here) */
 }
 body, input { font-family: var(--md-text-font); } /* Material sets it with quotes around the variable */
 
@@ -33,9 +32,8 @@ body, input { font-family: var(--md-text-font); } /* Material sets it with quote
   --md-footer-bg-color--dark: oklch(10% 0.005 80);
 }
 
-/* Wider on large screens: the tables and the code get the room. */
-.md-grid { max-width: 76rem; }
-@media screen and (min-width: 100em) { .md-grid { max-width: 90rem; } }
+/* The whole width, prose included: a narrow measure reads as cut off on a desktop (the owner's call, 2026-11-21). */
+.md-grid { max-width: none; }
 
 .md-typeset { font-size: 0.8rem; line-height: 1.65; }
 .md-typeset h1, .md-typeset h2, .md-typeset h3, .md-typeset h4 {
@@ -46,9 +44,6 @@ body, input { font-family: var(--md-text-font); } /* Material sets it with quote
 .md-typeset h2 { font-size: 1.15rem; margin-top: 2.4rem; }
 .md-typeset h3 { font-size: 0.95rem; margin-top: 1.8rem; }
 .md-typeset h4 { font-size: 0.85rem; }
-/* Prose keeps its measure; tables, code and diagrams take the width. */
-.md-typeset > p, .md-typeset > ul, .md-typeset > ol, .md-typeset > blockquote, .md-typeset > .admonition, .md-typeset > details { max-width: var(--prose); }
-.md-typeset > p:has(> img) { max-width: none; } /* a screenshot takes the width */
 .md-typeset ul li, .md-typeset ol li { margin-bottom: 0.35em; }
 .md-typeset li > p { margin: 0.3em 0; }
 .md-typeset strong { color: oklch(96% 0.01 85); font-weight: 600; }

@@ -4376,6 +4376,12 @@
 
   // Each integration once, with its state as its own block says it, and
   // only those this person sees (the admins' are hidden from the others).
+  // The lookup whose service the reports go to, and whether both are shown.
+  const REPORTS_LOOKUP = "lookup:abuseipdb";
+  function reportsWithLookup() {
+    return !$("reports-block").hidden && !$("lookups-block").hidden && lookingUp.now.has("abuseipdb");
+  }
+
   function intEntries() {
     const out = [];
     const add = (id, name, block, state) => { if (!$(block).hidden) out.push({ id, name, state }); };
@@ -4391,7 +4397,8 @@
     add("alerts", "Alerts", "alerts-block", said("alerts-state"));
     add("greynoise", "GreyNoise", "greynoise-block", said("gn-state"));
     for (const l of lookingUp.now.values()) add("lookup:" + l.id, l.title, "lookups-block", [short(lookupState(l))]);
-    add("reports", "Reports to AbuseIPDB", "reports-block", said("reports-state"));
+    // Reports go to AbuseIPDB: with its lookup they share its page.
+    if (!reportsWithLookup()) add("reports", "Reports to AbuseIPDB", "reports-block", said("reports-state"));
     add("keys", "Service keys", "keys-block", [$("keys-meta").textContent]);
     add("feeds", "Address lists", "feeds-block", [$("feeds-meta").textContent.split(",")[0]]);
     return out;
@@ -4401,6 +4408,7 @@
   // is picked or the one picked is gone.
   function renderIntList() {
     const list = intEntries();
+    if (state.int === "reports" && reportsWithLookup()) state.int = REPORTS_LOOKUP; // a link from before they shared it
     if (list.length && !list.some((e) => e.id === state.int)) state.int = list[0].id;
     // The lookups under one name, as their pane heads them.
     const label = (e, i) => e.id.startsWith("lookup:") && !(list[i - 1] && list[i - 1].id.startsWith("lookup:"))
@@ -4442,7 +4450,10 @@
   // Only the integration picked is shown; of the lookups, its service alone.
   function showInt() {
     const [kind, svc] = state.int.split(":");
-    for (const b of document.querySelectorAll(".int-block")) b.toggleAttribute("data-open", b.dataset.int === (kind === "lookup" ? "lookups" : kind));
+    const reports = kind === "reports" || (state.int === REPORTS_LOOKUP && reportsWithLookup());
+    for (const b of document.querySelectorAll(".int-block")) {
+      b.toggleAttribute("data-open", b.dataset.int === (kind === "lookup" ? "lookups" : kind) || (b.dataset.int === "reports" && reports));
+    }
     for (const a of document.querySelectorAll("#lookups .lookup")) a.hidden = kind !== "lookup" || a.dataset.service !== svc;
   }
 

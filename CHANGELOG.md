@@ -766,6 +766,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   picked opens beside it (`&int=` in the address), its form on the left and
   what it did on the right. The page no longer stacks every service down
   one narrow column.
+- AbuseIPDB's lookup and the reports to it share one page under
+  *integrations*, one under the other; an old `&int=reports` link opens it.
+- The documentation takes the whole width, prose included, as tables and
+  code did, and so do the dashboard's texts (the settings, the audit log's
+  lede, the search's note): a narrow measure beside full-width tables read
+  as cut off on a desktop.
 - A route of its own with a `name` unique in its host's list gets a sticky
   cookie named after the name, not its place, so adding or moving routes
   keeps its visitors where they are; such routes with `sticky: cookie`
