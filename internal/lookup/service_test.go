@@ -129,7 +129,7 @@ func TestSetUpdate(t *testing.T) {
 	s := NewSet(nil, nil)
 	on := func(string) Options { return Options{Enabled: true, DailyLimit: 5, Cache: time.Hour} }
 	s.Update(reg, on)
-	if ids := s.IDs(); !reflect.DeepEqual(ids, []string{"abuseipdb", "internetdb", "ipapi"}) {
+	if ids := s.IDs(); !reflect.DeepEqual(ids, []string{"abuseipdb", "greynoise", "internetdb", "ipapi"}) {
 		t.Fatalf("ids %v", ids)
 	}
 	c := s.Client("internetdb")
@@ -138,7 +138,7 @@ func TestSetUpdate(t *testing.T) {
 		t.Error("a reload replaced the client, or kept its old options")
 	}
 	defs := Defs(reg)
-	if len(defs) != 3 || defs[0].ID != "abuseipdb" || defs[0].Key != "lookup_abuseipdb" || defs[0].Fields[0].Key != "lookup_abuseipdb_score" || defs[0].Fields[0].Zero() != int64(0) {
+	if len(defs) != 4 || defs[0].ID != "abuseipdb" || defs[0].Key != "lookup_abuseipdb" || defs[0].Fields[0].Key != "lookup_abuseipdb_score" || defs[0].Fields[0].Zero() != int64(0) {
 		t.Errorf("defs: %+v", defs)
 	}
 	s.Update(intel.MustBuiltIn(), on) // the same definitions, loaded again: the same client

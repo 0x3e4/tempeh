@@ -81,7 +81,7 @@ var mcpTools = []mcpTool{
 	{name: "tempeh_search_decisions", title: "Search decisions",
 		desc: "The latest decisions, newest first, matching a query in Lucene syntax with the fields of the dashboard's search " +
 			"(action:block, ip:203.0.113.7, path:/wp-*, status:[400 TO 499], country:CN, bot:GPTBot, rule:..., ua:*curl*; " +
-			"greynoise:malicious and lookup_abuseipdb_score:>=75 where those lookups are on).",
+			"lookup_greynoise_classification:malicious and lookup_abuseipdb_score:>=75 where those lookups are on).",
 		schema: obj(map[string]any{
 			"query":  str("a Lucene query; empty for all", 1000),
 			"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "at most this many (default 20)"},

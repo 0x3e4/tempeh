@@ -86,7 +86,7 @@ func TestLookupsReadBackBounded(t *testing.T) {
 	if l := ev.Request.Client.Lookups; len(l) != 1 || l["abuseipdb"].Values["score"] != int64(12) || l["abuseipdb"].Values["evil"] != nil {
 		t.Fatalf("full_message: %+v", l)
 	}
-	if w := wanted(); !slices.Contains(w, "lookup_abuseipdb") || !slices.Contains(w, "lookup_internetdb_ports") || !slices.Contains(w, "greynoise") {
+	if w := wanted(); !slices.Contains(w, "lookup_abuseipdb") || !slices.Contains(w, "lookup_internetdb_ports") || slices.Contains(w, "greynoise") {
 		t.Errorf("fields asked for: %v", w)
 	}
 }

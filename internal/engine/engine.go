@@ -76,7 +76,7 @@ type Meta struct {
 	Rate   string   `json:"rate,omitempty"` // "10 per 1m0s": it only matches past that
 	// Report names what to report a client blocked by the rule as
 	// (AbuseIPDB's categories, internal/report); ThirdParty: the rule reads
-	// what others say of the client (lists, GreyNoise, lookups), so a block
+	// what others say of the client (lists, lookups), so a block
 	// by it is never reported.
 	Report     []string `json:"report,omitempty"`
 	ThirdParty bool     `json:"third_party,omitempty"`

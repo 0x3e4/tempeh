@@ -27,7 +27,7 @@
     page: PAGES.includes(q.get("page")) ? q.get("page")
       : FILTERS.some((k) => q.get(k)) || q.get("event") || q.get("before") || ACTIONS.includes(q.get("action")) && q.get("action") !== "block" ? "decisions" : "overview",
     sec: SECTIONS.includes(q.get("sec")) ? q.get("sec") : "hosts", // which part of settings shows
-    int: q.get("int") || "", // which integration is open (alerts, greynoise, lookup:<id>, reports, keys, feeds)
+    int: q.get("int") || "", // which integration is open (alerts, lookup:<id>, reports, keys, feeds)
     window: WINDOWS.includes(q.get("window")) ? q.get("window") : "1h",
     action: ACTIONS.includes(q.get("action")) ? q.get("action") : "block",
     ip: q.get("ip") || "",
@@ -967,14 +967,10 @@
     ["api", "", "an API, as openapi.apis names it"],
     ["api_operation", "op", "one of its operations"],
     ["mcp_endpoint", "mcp", "an MCP endpoint, or a call"],
-    ["greynoise", "", "malicious, benign, unknown or not_seen (with greynoise)", "greynoise"],
-    ["greynoise_noise", "", "true or false: it scans the internet (with greynoise)", "greynoise"],
-    ["greynoise_riot", "", "true or false: a common business service (with greynoise)", "greynoise"],
-    ["greynoise_name", "", "who GreyNoise says it is (with greynoise)", "greynoise"],
     ["node", "worker", "the worker that decided"],
     ["duration_ms", "", "how long it took, in milliseconds"],
   ];
-  const optIn = { greynoise: false }; // set from api/status
+  const optIn = {}; // set from api/status: "lookup:<id>" for each lookup turned on
   // The lookups' fields (lookup_<service>_<field>), as api/status names
   // them for the lookups turned on: rows as QUERY_FIELDS's, each needing
   // its service's opt-in ("lookup:<id>"), and the definitions by id.
@@ -1020,10 +1016,6 @@
       bot: () => keys("ai_clients").map((v) => botOf(v).bot).concat(of((e) => (e.request.client || {}).bot)),
       bot_verified: () => ["true", "false"],
       country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
-      greynoise: () => ["malicious", "benign", "unknown", "not_seen"],
-      greynoise_noise: () => ["true", "false"],
-      greynoise_riot: () => ["true", "false"],
-      greynoise_name: () => of((e) => ((e.request.client || {}).greynoise || {}).name),
       asn: () => keys("networks").map(asnOf),
       backend: () => of((e) => e.request.backend),
       user_agent: () => of((e) => (e.request.headers || {})["user-agent"]),
@@ -1629,7 +1621,6 @@
     if (c.asn) facts.push(["network", el("button", { type: "button", class: "link", title: "Show decisions from this network", onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "") + (c.hosting ? ", rents out servers" : "")))]);
     if (r.backend) facts.push(["route", el("button", { type: "button", class: "link", title: "Show the decisions this route took", onclick: () => filterBy("backend", r.backend) }, clean(r.backend))]);
     if (c.feeds && c.feeds.length) facts.push(["on the lists", clean(c.feeds.join(", "))]);
-    if (c.greynoise) facts.push(["greynoise", greyNoiseSays(c.greynoise, r.client_ip)]);
     for (const id of Object.keys(c.lookups || {}).sort()) {
       facts.push([clean((looked.defs.get(id) || {}).title || id), lookupSays(id, c.lookups[id], r.client_ip)]);
     }
@@ -3877,22 +3868,9 @@
       row("log output " + clean(o.name), st, clean(o.type) + (o.spooled ? ", " + fmt(o.spooled) + " waiting in the spool" : "") +
         (o.state === "down" && o.last_error ? ": " + clean(o.last_error) : ""), "");
     }
-    // GreyNoise's fields join the query's list while it looks addresses up,
-    // and leave it when it does not (off, or off for pseudonymized addresses).
-    const looksUp = !!(s.greynoise && s.greynoise.on);
-    if (looksUp !== optIn.greynoise) {
-      optIn.greynoise = looksUp;
-      renderQueryHelp();
-    }
-    if (s.greynoise) {
-      const g = s.greynoise;
-      row("GreyNoise", g.off_why ? mark("warn", "off (pseudonyms)") : !g.on ? mark("off", "off") : g.full ? mark("warn", "limit reached")
-        : g.last_failure && (!g.last_lookup) ? mark("bad", "failing") : mark("ok", "on"),
-      fmt(g.lookups_today) + " of " + fmt(g.daily_limit) + " lookups today, " + fmt(g.cached) + " known" + (g.last_failure ? ": " + clean(g.last_failure) : ""),
-      age(g.last_lookup, "last"));
-    }
     // The lookups turned on: their fields join the query's list while each
-    // looks addresses up, as GreyNoise's do.
+    // looks addresses up, and leave it when it does not (off, or off for
+    // pseudonymized addresses).
     looked.defs = new Map((s.lookups || []).map((l) => [l.id, l]));
     looked.rows = (s.lookups || []).flatMap((l) => [[l.key, "", "found or not_found: whether " + l.title + " knew the address", "lookup:" + l.id]]
       .concat((l.fields || []).map((f) => [f.key, "", (f.note || f.type) + " (" + l.title + ")", "lookup:" + l.id])));
@@ -4118,105 +4096,6 @@
     }
   });
 
-  // ---- integrations: GreyNoise -------------------------------------------------
-
-  // Whether tempeh looks suspicious clients up, how many today, and the
-  // key: a secret, shown as set or not, as the alerts' are.
-  const greying = { rep: null, take: false, editing: false };
-
-  function gnState(rep) {
-    if (rep.off_why) return mark("warn", "off: privacy.addresses is pseudonymize");
-    if (!rep.enabled) return mark("off", "off");
-    if (rep.paused_until) return mark("warn", "on, GreyNoise's allowance used up until " + whenShort(rep.paused_until));
-    if (rep.full) return mark("warn", "on, today's lookups used up"); // on: it goes on tomorrow
-    if (rep.last_failure && (!rep.last_lookup || Date.parse(rep.last_failure.at) > Date.parse(rep.last_lookup))) return mark("bad", "the last lookup failed");
-    return mark("ok", "on");
-  }
-
-  function renderGreyNoise(rep) {
-    greying.rep = rep;
-    $("gn-state").replaceChildren(gnState(rep));
-    const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
-    full($("gn-facts"),
-      item("today", fmt(rep.lookups_today) + " of " + fmt(rep.daily_limit), el("span", { class: "fact__sub" }, "lookups, all workers together with Redis")),
-      rep.allowance ? item("left at GreyNoise", fmt(rep.allowance.remaining) + " of " + fmt(rep.allowance.limit),
-        el("span", { class: "fact__sub" }, "until " + whenShort(rep.allowance.reset) + ", spread over that time")) : null,
-      item("known", fmt(rep.cached), el("span", { class: "fact__sub" }, "addresses, for " + shortDuration(rep.cache))),
-      rep.waiting ? item("waiting", fmt(rep.waiting)) : null,
-      rep.skipped ? item("spared", fmt(rep.skipped), el("span", { class: "fact__sub" }, "suspicious clients not looked up: blocked outright, banned, on a GreyNoise list or a confirmed bot")) : null,
-      item("last", rep.last_lookup ? relative(rep.last_lookup) : "none yet",
-        rep.last_failure ? el("span", { class: "fact__sub" }, clean(rep.last_failure.err)) : null));
-    if (greying.editing) return;
-    $("gn-enabled").checked = rep.enabled;
-    const byEnv = rep.key_from === "env";
-    $("gn-key").disabled = byEnv;
-    $("gn-key").value = "";
-    $("gn-key").placeholder = rep.key_set ? "set, kept secret: type to replace" : "none";
-    $("gn-key-clear").hidden = rep.key_from !== "dashboard";
-    $("gn-key-note").replaceChildren(byEnv ? "Set by TEMPEH_GREYNOISE_KEY: change it there." : rep.key_set ? "Set here. " : "",
-      outLink("https://docs.greynoise.io/docs/using-the-greynoise-community-api", "GreyNoise's community API"));
-    $("gn-limit").value = rep.daily_limit;
-    $("gn-score").value = rep.min_score;
-    const cache = $("gn-cache");
-    if (![...cache.options].some((o) => o.value === rep.cache)) cache.append(el("option", { value: rep.cache }, shortDuration(rep.cache)));
-    cache.value = rep.cache;
-    for (const n of [$("gn-enabled"), $("gn-limit"), $("gn-score"), cache]) n.disabled = !rep.writes;
-    $("gn-file-note").hidden = rep.writes;
-    $("gn-file-note").textContent = rep.writes ? "" : "tempeh.yaml is not written here (" + clean(rep.why || "") + "): set greynoise there.";
-    greying.take = false;
-  }
-
-  $("gn-form").addEventListener("input", () => { greying.editing = true; });
-  $("gn-key-clear").addEventListener("click", () => {
-    greying.take = true;
-    greying.editing = true;
-    $("gn-key").value = "";
-    $("gn-key").placeholder = "taken out when you save";
-    $("gn-key-clear").hidden = true;
-  });
-  $("gn-form").addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const rep = greying.rep;
-    if (!rep) return;
-    const body = {};
-    const key = $("gn-key").value.trim();
-    if (key || greying.take) body.key = key;
-    if (rep.writes) {
-      body.enabled = $("gn-enabled").checked;
-      body.daily_limit = Number($("gn-limit").value) || 0;
-      body.min_score = Number($("gn-score").value) || 0;
-      body.cache = $("gn-cache").value;
-    }
-    doing(async () => {
-      const saved = await write("PUT", "api/greynoise", JSON.stringify(body));
-      greying.editing = false;
-      renderGreyNoise(saved);
-    }, "GreyNoise saved.");
-  });
-  $("gn-check-form").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const ip = $("gn-check-ip").value.trim(), out = $("gn-checked");
-    if (!ip) return;
-    out.replaceChildren("asking…");
-    try {
-      const g = await write("POST", "api/greynoise/check", JSON.stringify({ ip }));
-      out.replaceChildren(greyNoiseSays(g, g.ip));
-    } catch (err) {
-      out.replaceChildren(mark("bad", clean(err.message)));
-    }
-  });
-
-  // What GreyNoise said of an address, in words, with a link to its page
-  // there (only for a real address: a pseudonym is nobody's).
-  function greyNoiseSays(g, ip) {
-    const kind = g.classification === "malicious" ? "bad" : g.classification === "benign" ? "ok" : g.seen ? "warn" : "off";
-    const word = !g.seen ? "not seen" : g.classification || "seen";
-    const what = [g.riot ? "a common business service" : "", g.noise ? "scans the internet" : ""].filter(Boolean).join(", ");
-    return el("span", { class: "acts" }, mark(kind, word), g.name && g.name !== "unknown" ? " " + clean(g.name) : null,
-      what ? el("span", { class: "meta" }, " " + what) : null,
-      /^[0-9a-f.:]+$/i.test(ip || "") ? [" ", outLink("https://viz.greynoise.io/ip/" + encodeURIComponent(ip), "on GreyNoise")] : null);
-  }
-
   // What a lookup said of an address, in words: not found, or its fields
   // that hold something (a list's first 8), each a filter where the log
   // system holds the field whole; with a link to the address's page at the
@@ -4395,7 +4274,6 @@
     };
     const said = (id) => [...$(id).childNodes].map((n) => short(n.cloneNode(true)));
     add("alerts", "Alerts", "alerts-block", said("alerts-state"));
-    add("greynoise", "GreyNoise", "greynoise-block", said("gn-state"));
     for (const l of lookingUp.now.values()) add("lookup:" + l.id, l.title, "lookups-block", [short(lookupState(l))]);
     // Reports go to AbuseIPDB: with its lookup they share its page.
     if (!reportsWithLookup()) add("reports", "Reports to AbuseIPDB", "reports-block", said("reports-state"));
@@ -5382,7 +5260,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, gnRep, mcpRep, serviceRep, lookupRep, reportRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -5405,7 +5283,6 @@
       api("api/openapi"),
       state.page === "settings" && state.sec === "integrations" ? api("api/feeds") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/notify") : null,
-      allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/greynoise") : null,
       state.page === "settings" && state.sec === "access" ? api("api/mcp/grants") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/services") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/lookups") : null,
@@ -5433,8 +5310,6 @@
     renderSections();
     $("alerts-block").hidden = !allowed.admin;
     if (alertRep.status === "fulfilled" && alertRep.value) renderAlerts(alertRep.value);
-    $("greynoise-block").hidden = !allowed.admin;
-    if (gnRep.status === "fulfilled" && gnRep.value) renderGreyNoise(gnRep.value);
     $("keys-block").hidden = !allowed.admin;
     $("lookups-block").hidden = !allowed.admin;
     if (lookupRep.status === "fulfilled" && lookupRep.value) renderLookups(lookupRep.value);

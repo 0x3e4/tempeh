@@ -23,7 +23,6 @@ var reloaded = map[string]bool{
 	"lookups":                  true, // Lookups.Update
 	"reports":                  true, // Reporter.Configure
 	"notify":                   true, // Notifier.Configure
-	"greynoise":                true, // GreyNoise.Configure
 	"hide_response_headers":    true,
 	"policies":                 true, // BuildRules
 	"policies_dir":             true,

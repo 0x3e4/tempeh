@@ -58,7 +58,7 @@
         <li><a class="side__item" href="?page=settings" data-nav="settings" data-nav-sec="hosts" title="names served and refused"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M13.75 8A5.75 5.75 0 1 1 2.25 8a5.75 5.75 0 0 1 11.5 0zM2.25 8h11.5M8 2.25c-2.75 3.25-2.75 8.25 0 11.5M8 2.25c2.75 3.25 2.75 8.25 0 11.5"/></svg><span class="side__text">hosts</span></a></li>
         <li><a class="side__item" href="?page=settings&amp;sec=upstreams" data-nav="settings" data-nav-sec="upstreams" title="where each site goes"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.75 2.75h10.5v4H2.75zM2.75 9.25h10.5v4H2.75zM4.75 4.75h1.5M4.75 11.25h1.5"/></svg><span class="side__text">upstreams</span></a></li>
         <li><a class="side__item" href="?page=settings&amp;sec=access" data-nav="settings" data-nav-sec="access" id="access-nav" title="shared links, API tokens"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M7.75 8a2.75 2.75 0 1 1-5.5 0 2.75 2.75 0 0 1 5.5 0zM7.75 8h6M11.25 8v2.5M13.75 8v2"/></svg><span class="side__text">access</span></a></li>
-        <li><a class="side__item" href="?page=settings&amp;sec=integrations" data-nav="settings" data-nav-sec="integrations" title="alerts, GreyNoise, lists"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M5.5 1.75v3.5M10.5 1.75v3.5M3.25 5.25h9.5v2.5a4.75 4.75 0 0 1-9.5 0zM8 12.5v2"/></svg><span class="side__text">integrations</span></a></li>
+        <li><a class="side__item" href="?page=settings&amp;sec=integrations" data-nav="settings" data-nav-sec="integrations" title="alerts, lookups, lists"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M5.5 1.75v3.5M10.5 1.75v3.5M3.25 5.25h9.5v2.5a4.75 4.75 0 0 1-9.5 0zM8 12.5v2"/></svg><span class="side__text">integrations</span></a></li>
         <li><a class="side__item" href="?page=settings&amp;sec=pages" data-nav="settings" data-nav-sec="pages" title="what visitors see"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.75 2.75h10.5v10.5H2.75zM2.75 5.75h10.5"/></svg><span class="side__text">pages</span></a></li>
       </ul>
     </div>
@@ -624,68 +624,12 @@
     </div>
   </section>
 
-  <section class="block int-block" id="greynoise-block" data-int="greynoise" data-pg="settings" data-sec="integrations" aria-labelledby="h-greynoise" hidden>
-    <div class="head">
-      <h2 id="h-greynoise">GreyNoise</h2>
-      <p class="sync" id="gn-state"></p>
-    </div>
-    <p class="meta block__lede">GreyNoise watches who scans and attacks the internet at large. tempeh asks it about clients it found suspicious, in the background, never on their request; their next request carries the answer, and rules see it as <code>client.greynoise</code>. Their addresses go to GreyNoise. Your GreyNoise Block lists go under address lists below: a token link fetches itself, any other with this key.</p>
-    <div class="int-cols">
-    <aside class="int-side" aria-label="What GreyNoise said"><dl class="facts facts--grid" id="gn-facts"></dl></aside>
-    <div class="int-main">
-    <form class="alerts-form" id="gn-form" novalidate>
-      <label class="alerts-event">
-        <input type="checkbox" id="gn-enabled">
-        <span>look suspicious clients up</span>
-        <span class="meta">those tempeh blocked, challenged or tarpitted, or scored at least the score below</span>
-      </label>
-      <div class="field">
-        <label for="gn-key" class="field__label">API key (optional; a free one allows more lookups)</label>
-        <span class="field-row">
-          <input id="gn-key" class="input input--wide" type="password" autocomplete="off" spellcheck="false" maxlength="256" placeholder="none">
-          <button type="button" class="link" id="gn-key-clear" hidden>take out</button>
-        </span>
-        <span class="meta" id="gn-key-note"></span>
-      </div>
-      <div class="field-row alerts-pair">
-        <span class="field">
-          <label for="gn-limit" class="field__label">lookups a day</label>
-          <input id="gn-limit" class="input input--short" type="number" min="0" max="1000000" step="1" inputmode="numeric">
-        </span>
-        <span class="field">
-          <label for="gn-score" class="field__label">or from a score of</label>
-          <input id="gn-score" class="input input--short" type="number" min="0" max="1000" step="1" inputmode="numeric">
-        </span>
-        <span class="field">
-          <label for="gn-cache" class="field__label">keep an answer</label>
-          <select id="gn-cache" class="select">
-            <option value="6h0m0s">6 hours</option>
-            <option value="24h0m0s">1 day</option>
-            <option value="168h0m0s">1 week</option>
-          </select>
-        </span>
-      </div>
-      <p class="meta" id="gn-file-note" hidden></p>
-      <div class="field-row">
-        <button type="submit" class="btn">save</button>
-      </div>
-    </form>
-    <form class="field-row gn-check" id="gn-check-form" novalidate>
-      <label for="gn-check-ip" class="field__label">check an address now</label>
-      <input id="gn-check-ip" class="input input--short" type="text" autocomplete="off" spellcheck="false" placeholder="203.0.113.7">
-      <button type="submit" class="btn">check</button>
-      <span class="meta" id="gn-checked" role="status" aria-live="polite"></span>
-    </form>
-    </div>
-    </div>
-  </section>
-
   <section class="block int-block" id="lookups-block" data-int="lookups" data-pg="settings" data-sec="integrations" aria-labelledby="h-lookups" hidden>
     <div class="head">
       <h2 id="h-lookups">Lookups</h2>
       <p class="meta" id="lookups-meta"></p>
     </div>
-    <p class="meta block__lede">Other services tempeh may ask about clients it found suspicious, as GreyNoise: in the background, never on their request, within a daily limit and what the service allows. Rules read the answers as <code>client.lookups.&lt;service&gt;.&lt;field&gt;</code>. Their addresses go to the service, so each is off until turned on here.</p>
+    <p class="meta block__lede">Services tempeh may ask about clients it found suspicious, such as GreyNoise or AbuseIPDB: in the background, never on their request, within a daily limit and what the service allows. Rules read the answers as <code>client.lookups.&lt;service&gt;.&lt;field&gt;</code>. Their addresses go to the service, so each is off until turned on here.</p>
     <div id="lookups"></div>
   </section>
 

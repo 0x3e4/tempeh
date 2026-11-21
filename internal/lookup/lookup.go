@@ -81,6 +81,10 @@ type Service[A any] struct {
 	// Decoded puts an answer another worker shared (JSON, through Redis)
 	// back into its types; nil leaves it as decoded.
 	Decoded func(*A)
+	// Usable reports whether a shared answer is in this service's shape; one
+	// that is not (kept by an older version, as GreyNoise's own lookups
+	// kept theirs under the same names) is asked again. nil takes any.
+	Usable func(*A) bool
 }
 
 // lookable reports whether addr may go to this service.
@@ -500,7 +504,7 @@ func (c *Client[A]) sharedAnswer(ctx context.Context, addr netip.Addr, ttl time.
 		return nil
 	}
 	var e entry[A]
-	if json.Unmarshal([]byte(v), &e) != nil || c.now().Sub(e.At) > ttl {
+	if json.Unmarshal([]byte(v), &e) != nil || c.now().Sub(e.At) > ttl || (c.svc.Usable != nil && !c.svc.Usable(&e.R)) {
 		return nil
 	}
 	if c.svc.Decoded != nil {

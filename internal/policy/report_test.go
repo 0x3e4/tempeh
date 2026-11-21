@@ -9,14 +9,14 @@ import (
 // never reported; words in a string are not read.
 func TestThirdParty(t *testing.T) {
 	for when, want := range map[string]bool{
-		`"tor" in client.feeds`:                               true,
-		`client.greynoise.classification == "malicious"`:      true,
-		`client . lookups.abuseipdb.score >= 75`:              true,
-		`client["feeds"].size() > 0`:                          true,
-		`req.path == "client.feeds" || client.country == "X"`: false,
-		`req.path.matches('client\\.lookups')`:                false,
-		`client.feedsx == 1`:                                  false,
-		`req.path.startsWith("/.env")`:                        false,
+		`"tor" in client.feeds`:                                  true,
+		`client.lookups.greynoise.classification == "malicious"`: true,
+		`client . lookups.abuseipdb.score >= 75`:                 true,
+		`client["feeds"].size() > 0`:                             true,
+		`req.path == "client.feeds" || client.country == "X"`:    false,
+		`req.path.matches('client\\.lookups')`:                   false,
+		`client.feedsx == 1`:                                     false,
+		`req.path.startsWith("/.env")`:                           false,
 	} {
 		if got := ThirdParty(when); got != want {
 			t.Errorf("%s: %v", when, got)

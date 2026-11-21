@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,6 +41,32 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 	os.WriteFile(f, []byte("thresholds: {blok: 10}\n"), 0o644)
 	if _, err := Load(f); err == nil {
 		t.Fatal("typo in config key accepted")
+	}
+}
+
+// A greynoise section of before GreyNoise became one of the lookups is
+// refused with where it went, not as an unknown key; lookups.greynoise
+// loads.
+func TestOldGreyNoiseSection(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old.yaml")
+	os.WriteFile(old, []byte("greynoise:\n  enabled: true\n  daily_limit: 50\n"), 0o644)
+	if _, err := Load(old); err == nil || !strings.Contains(err.Error(), "lookups.greynoise") || !strings.Contains(err.Error(), "client.lookups.greynoise") {
+		t.Fatalf("the old section: %v", err)
+	}
+	empty := filepath.Join(dir, "empty.yaml")
+	os.WriteFile(empty, []byte("greynoise: {}\n"), 0o644)
+	if _, err := Load(empty); err == nil {
+		t.Fatal("an empty old section was taken")
+	}
+	moved := filepath.Join(dir, "moved.yaml")
+	os.WriteFile(moved, []byte("lookups:\n  greynoise: {enabled: true, daily_limit: 50}\n"), 0o644)
+	cfg, err := Load(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := cfg.Lookups["greynoise"]; !l.Enabled || l.DailyLimit == nil || *l.DailyLimit != 50 {
+		t.Fatalf("lookups.greynoise: %+v", l)
 	}
 }
 

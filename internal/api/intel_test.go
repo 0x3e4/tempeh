@@ -132,7 +132,7 @@ func TestRemoveHandWrittenPreset(t *testing.T) {
 }
 
 // GreyNoise's key set under service keys is the one its lookups and its
-// lists read, as its own form sets it: one secret, greynoise.key.
+// lists read: one secret, greynoise.key.
 func TestGreyNoiseKeyOneSecret(t *testing.T) {
 	e := setup(t)
 	e.a.Edge.Feeds = feed.New(nil, time.Hour, "", nil)
@@ -145,15 +145,8 @@ func TestGreyNoiseKeyOneSecret(t *testing.T) {
 	if got := e.a.Secrets.Values()[state.SecretGreyNoise]; got != "gn-1" {
 		t.Fatalf("greynoise.key: %q", got)
 	}
-	if o := GreyNoiseOptions(e.a.Config(), e.a.Secrets.Values()); o.Key != "gn-1" {
+	if o := LookupOptions(e.a.Config(), e.a.Secrets.Values(), "greynoise"); o.Key != "gn-1" {
 		t.Fatalf("the lookups' key: %q", o.Key)
-	}
-	// And the other way round: set on GreyNoise's own form, read as the service's key.
-	if code, b := c.do("PUT", "/api/greynoise", `{"key":"gn-2"}`, nil); code != 200 {
-		t.Fatalf("set on its form: %d %s", code, b)
-	}
-	if v, from := ServiceKey(e.a.Config(), e.a.Secrets.Values(), "greynoise"); v != "gn-2" || from != "dashboard" {
-		t.Fatalf("service key: %q %q", v, from)
 	}
 	// A definition's list URLs come as people may see them.
 	var rep ServicesReport

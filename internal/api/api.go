@@ -376,24 +376,9 @@ type Status struct {
 	Upstreams []edge.UpstreamTarget `json:"upstreams,omitempty"`
 	// Cluster is how the workers share their state, with cluster.node.
 	Cluster *ClusterStatus `json:"cluster,omitempty"`
-	// GreyNoise is how the lookups stand, when greynoise is enabled.
-	GreyNoise *GreyNoiseState `json:"greynoise,omitempty"`
-	// Lookups are the other services' lookups turned on in tempeh.yaml: how
+	// Lookups are the services' lookups turned on in tempeh.yaml: how
 	// each stands, and the fields the search takes of it.
 	Lookups []LookupState `json:"lookups,omitempty"`
-}
-
-// GreyNoiseState is GreyNoise in the status: whether it looks up, and how
-// much of today's limit is used.
-type GreyNoiseState struct {
-	On          bool      `json:"on"`
-	OffWhy      string    `json:"off_why,omitempty"`
-	Lookups     int64     `json:"lookups_today"`
-	DailyLimit  int       `json:"daily_limit"`
-	Full        bool      `json:"full,omitempty"`
-	Cached      int       `json:"cached"`
-	LastFailure string    `json:"last_failure,omitempty"`
-	LastLookup  time.Time `json:"last_lookup,omitzero"`
 }
 
 // ClusterStatus is how the workers share their state: through Redis
@@ -486,14 +471,6 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		st.Storage = a.Storage()
 	}
 	st.Upstreams = a.Edge.UpstreamTargets()
-	if c := a.Config(); c != nil && c.GreyNoise.Enabled {
-		g := a.greyNoiseReport()
-		st.GreyNoise = &GreyNoiseState{On: g.On, OffWhy: g.OffWhy, Lookups: g.Lookups, DailyLimit: g.DailyLimit, Full: g.Full,
-			Cached: g.Cached, LastLookup: g.LastLookup}
-		if g.LastFailure != nil {
-			st.GreyNoise.LastFailure = g.LastFailure.Err
-		}
-	}
 	st.Lookups = a.lookupStates()
 	if p := a.Edge.Privacy; p != nil {
 		st.Privacy = "pseudonymized, key of " + p.Day()

@@ -2034,16 +2034,15 @@ ACL SETUSER tempeh on >secret ~tempeh:* resetchannels +@all -@admin -@dangerous
 | **Per swarm** | every count and share, the distinct clients and URIs, and the swarm's reputation. The same for each network (`client.net_*`). |
 | **Verified operators and MCP sessions** | the per-minute rates in `client.operator_rate_1m` and `mcp.rate_1m` |
 | **Correlation counts** | what each worker counted for the [correlation rules](#correlation-rules), per group: every worker adds the others' counts to its own |
-| **GreyNoise** | its answers (`greynoise:<address>`, for `greynoise.cache`), the day's count of lookups (`greynoise:day:<date>`), and per key what GreyNoise said it has left, a pause till it renews and the pace's next turn (`greynoise:allowance:…`, `greynoise:paused:…`, `greynoise:next:…`) |
-| **Lookups** | per service as for GreyNoise, under its id: its answers (`<id>:<address>`), the day's count (`<id>:day:<date>`), what it has left, its pause and its pace (`<id>:allowance:…`, `<id>:paused:…`, `<id>:next:…`) |
+| **Lookups** | per service (GreyNoise, AbuseIPDB, ...), under its id: its answers (`<id>:<address>`, such as `greynoise:<address>`), the day's count (`<id>:day:<date>`), what it has left, its pause and its pace (`<id>:allowance:…`, `<id>:paused:…`, `<id>:next:…`) |
 | **Reports to AbuseIPDB** | an address reported within the cooldown, and the day's count (`report:abuseipdb:ip:<address>`, `report:abuseipdb:day:<date>`; with `dry:` after `abuseipdb:` in a dry run) |
 
 A worker that is replaced, even on an empty disk, finds its predecessor's
 numbers. Distinct clients and URIs are merged, so a client seen by two
 workers counts once, and `ctl swarms` on any worker lists every swarm.
-GreyNoise and the other lookups ask about an address once between the
-workers, `daily_limit` is theirs together, and one worker takes each turn of
-the pace ([GreyNoise](#greynoise), [Lookups](#lookups)).
+The lookups ask about an address once between the workers, `daily_limit`
+is theirs together, and one worker takes each turn of the pace
+([Lookups](#lookups)).
 
 **State.**
 
@@ -2205,7 +2204,7 @@ long as the header names a circuit.
 | A solved challenge | clears its circuit only. Every Tor Browser sends the same User-Agent, so a clearance per /64 would clear them all. |
 | `client.onion` | `true` |
 | `client.country` | `T1`, Cloudflare's code for Tor: one rule covers Tor through Cloudflare and onion visitors |
-| Network (`client.asn`, `client.hosting`, `client.feeds`, `client.greynoise`, `client.lookups`, `client.net_*`) | none. No list knows a circuit, the circuits share no network anyone was given, and no service is asked about one. |
+| Network (`client.asn`, `client.hosting`, `client.feeds`, `client.lookups`, `client.net_*`) | none. No list knows a circuit, the circuits share no network anyone was given, and no service is asked about one. |
 | TCP SYN and round trips (`tcp.*`, `tls.rtt_ms`) | none: the connection is tor's. The visitor's HTTP/1.1 header order (`h1.*`) is read, since tor passes it on unchanged. |
 | The kernel | never. nftables sees tor's packets, not circuits: no escalation, and `kernel.include_bans` leaves a circuit's ban out. |
 | `X-Forwarded-For` from a visitor | ignored, even when a range of `trusted_proxies` holds the circuit (`fc00::/7` for a container network) |
@@ -2474,7 +2473,7 @@ load. A rule whose `id` is used by another is refused.
 | `req`, set by tempeh | `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](#ai-bots-and-agents)), `labyrinth` (a link of the [labyrinth](#labyrinth) followed), `route`, `cost` (see [Costs](#costs)), `backend` (the route that took it; see [Routes and backends](#routes-and-backends)), `bad_base64` (list of where Base64 has impossible padding: `path`, `query:<name>`, `cookie:<name>`, `header:<name>`) |
 | `client`: who | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](#bot-management)) |
 | `client`: signals | `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](#swarms)), `header_hash` |
-| `client`: where from | `country` (see [Countries](#countries-geoip); `""` without), `asn`, `as_org`, `hosting`, `feeds` (list; see [Address lists](#address-lists)), `greynoise` and `lookups` (maps, see below), `onion` (a visitor of the [onion service](#onion-services-tor)) |
+| `client`: where from | `country` (see [Countries](#countries-geoip); `""` without), `asn`, `as_org`, `hosting`, `feeds` (list; see [Address lists](#address-lists)), `lookups` (a map, see below), `onion` (a visitor of the [onion service](#onion-services-tor)) |
 | `client`: last minute | `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty` |
 | `client`: network | `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (see [Swarms](#swarms)) |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
@@ -2488,13 +2487,10 @@ load. A rule whose `id` is used by another is refused.
 | `login` | `attempt`, `endpoint`, `account`, and counts of attempts and failures per client, account, swarm and overall (see [Logins](#logins)) |
 | `body` | `type`, `length`, `fields`, `field_count`, `files`, `depth`, `part_headers`, `complete` (see below) |
 
-`client.greynoise` is a map: `known`, `seen`, `classification` (`benign`,
-`malicious`, `unknown` or `""`), `noise`, `riot` and `name` (see
-[GreyNoise](#greynoise)).
-
 `client.lookups` holds a map per service with a lookup, such as
-`client.lookups.abuseipdb.score`: its fields, `known` and `found` (see
-[Lookups](#lookups)).
+`client.lookups.abuseipdb.score` or
+`client.lookups.greynoise.classification`: its fields, `known` and `found`
+(see [Lookups](#lookups)).
 
 `body.type` is `form`, `multipart`, `json`, `xml`, `text`, `other`, or `""`
 without a body. `body.length` is -1 without Content-Length. `body.fields`
@@ -2959,145 +2955,62 @@ from starting. On reload, the whole configuration stays as it was until the
 file is fixed, and changes the dashboard writes into tempeh.yaml are refused
 meanwhile: each is checked against the whole configuration.
 
-### GreyNoise
-
-[GreyNoise](https://www.greynoise.io) watches who scans and attacks the
-internet at large. tempeh can ask it about the clients it finds suspicious,
-and rules see the answer as `client.greynoise`:
-
-```yaml
-greynoise:
-  enabled: true
-  daily_limit: 100   # lookups a day, all workers together with cluster.redis
-  min_score: 30      # also a client let through with this score; 0: only those tempeh acted on
-  cache: 24h         # how long an answer is kept
-```
-
-```yaml
-# policies/default.yaml ships this, in shadow mode
-- id: greynoise-malicious
-  title: GreyNoise saw this address attack the internet
-  when: client.greynoise.classification == "malicious"
-  score: 30
-  mode: shadow
-```
-
-**Never on a request's path.** A client is queued when tempeh blocked,
-challenged or tarpitted it (or a shadow rule would have blocked it), or when
-it scored `min_score`. A worker looks it up in the background, the most
-suspicious first, at most once a second, and keeps the answer for `cache`.
-A full queue keeps the most suspicious clients; one that waited an hour went
-quiet and is dropped.
-
-**Only where the answer can matter.** No lookup goes to a client that is
-banned, blocked outright by an enforced rule (not by its score), on a list
-named `greynoise…` (your [GreyNoise Block](#address-lists) list already says
-so), or a bot whose identity was confirmed. The dashboard counts them as
-*spared*. Nor does one go to a host under a [bypass](#bypass-and-under-attack), to a
-trusted proxy's own address, or for a challenge that only
-[under attack](#bypass-and-under-attack) set; these are not counted.
-
-The client's next request carries the answer. The decision's page shows it
-with a link to the address's page on GreyNoise, and its trace prints it.
-
-**What rules see.** `client.greynoise.known` is false until the address was
-looked up. Then:
-
-| Field | Means |
-| --- | --- |
-| `seen` | GreyNoise knows the address |
-| `noise` | it scans the internet |
-| `riot` | it is a common business service (a CDN, a cloud's crawler) |
-| `classification` | `benign`, `malicious` or `unknown` |
-| `name` | who it is, as GreyNoise says (Shodan.io) |
-
-It is a third party's word: the shipped rule only scores, and starts in
-shadow.
-
-**Which addresses.** Public ones only: never a private, loopback,
-carrier-grade NAT or link-local address, a Tor circuit or a pseudonym.
-Otherwise clients' addresses do go to GreyNoise; that is what a lookup is.
-
-> [!NOTE]
-> With `privacy.addresses: pseudonymize` GreyNoise stays off whatever
-> `enabled` says, and the dashboard says why: the lookups would send
-> clients' addresses to a third party.
-
-**The limit.** GreyNoise's free community API answers few lookups: 25 a
-week without a key, 50 with a free one, and an address it never saw counts
-too. Each answer says what the key has left and when that renews
-(`X-RateLimit-*`). tempeh spreads what is left over the time until then, one
-lookup per share, so a busy hour does not spend the week. With none left, or
-after a 429, it stops until the renewal, and the dashboard says until when.
-
-`daily_limit` is tempeh's own cap on top (midnight UTC to midnight). With
-`cluster.redis` the answers, the counts and the pace are shared, so the
-workers ask once between them.
-
-**GreyNoise Block lists** are GreyNoise's paid plans: lists of addresses by
-a query you define, rebuilt every hour. They go under
-[Address lists](#address-lists), in either of the two ways GreyNoise offers
-a list:
-
-- its token link, which signs itself in and is kept as a secret
-  (`{name: greynoise, url: ".../blocklists/token/…", url_secret: true}`);
-  it needs no API key;
-- its link for the key, fetched with the same key in a header
-  (`{name: greynoise, url: ..., key: greynoise}`).
-
-On the dashboard, *Address lists* → *GreyNoise Block* takes either and tells
-them apart. `policies/default.yaml` ships `greynoise-block-list`, which
-blocks a client on it, in shadow. A list sends no client's address, so it
-works with pseudonyms too.
-
-**The key** is set on the dashboard, where it is kept as a secret (as the
-[alerts'](#alerts-apprise) are: in the data directory, never in tempeh.yaml,
-never shown again), or with `TEMPEH_GREYNOISE_KEY`, which wins. It is sent
-to GreyNoise only: the lookups go to `api.greynoise.io`, and a list with the
-key to a `greynoise.io` address.
-
-**On the dashboard,** *configure* → *integrations* → *GreyNoise* (admins)
-turns it on and off, and takes the key, the limit, the score and how long to
-keep an answer. *check an address now* asks about one at once (it counts
-against the limit). *system* → *status* lists it with the day's lookups
-among the rules and lists.
-
-The API behind it is `GET`/`PUT /api/greynoise` and
-`POST /api/greynoise/check`; a reload takes `greynoise` up.
-
-**In your logs and the search.** A decision on a client it looked up ships
-`greynoise`, `greynoise_noise`, `greynoise_riot` and `greynoise_name` (see
-[Log shipping](#log-shipping-syslog-gelf-loki)). The decisions search takes
-them, `greynoise:malicious`, also over older decisions in your log system.
-Without GreyNoise there are no such fields, in the logs or among the
-search's suggestions.
-
 ### Lookups
 
-Besides GreyNoise, tempeh can ask other services about the clients it finds
-suspicious. Each is off until you turn it on:
+tempeh can ask other services about the clients it finds suspicious. Each
+is off until you turn it on:
 
 | Service | Key | Rules read |
 | --- | --- | --- |
+| [GreyNoise](#greynoise) | none needed; a free one allows more | `classification`, `noise`, `riot`, `name` |
 | [AbuseIPDB](https://www.abuseipdb.com) | free, required | `score`, `reports`, `usage`, `whitelisted` |
 | [ipapi.is](https://ipapi.is) | free, required | `vpn`, `proxy`, `tor`, `datacenter`, `abuser` |
 | [Shodan InternetDB](https://internetdb.shodan.io) | none | `tags`, `ports`, `vulns` |
 
 ```yaml
 lookups:
+  greynoise: {enabled: true}
   internetdb: {enabled: true}
   abuseipdb:
     enabled: true
     daily_limit: 100   # the default; AbuseIPDB's free plan allows 1000
-    min_score: 30      # the default, as greynoise's
+    min_score: 30      # the default
     cache: 24h         # the definition's, unless set
 ```
 
-They work as GreyNoise does: never on a request's path, the most suspicious
-clients first, only public addresses, and none where the answer changes
-nothing. A client banned, blocked outright, a confirmed bot, or on one of
-that service's own lists is spared. Each service paces itself by what its
-answers say is left, and stops after a 429 until it renews.
+**Never on a request's path.** A client is queued when tempeh blocked,
+challenged or tarpitted it (or a shadow rule would have blocked it), or when
+it scored `min_score`. A worker looks it up in the background, the most
+suspicious first, and keeps the answer for `cache`. A full queue keeps the
+most suspicious clients; one that waited an hour went quiet and is dropped.
+The client's next request carries the answer.
+
+**Only where the answer can matter.** No lookup goes to a client that is
+banned, blocked outright by an enforced rule (not by its score), on one of
+that service's own lists (your [GreyNoise Block](#greynoise) list already
+says so), or a bot whose identity was confirmed. The dashboard counts them
+as *spared*. Nor does one go to a host under a
+[bypass](#bypass-and-under-attack), to a trusted proxy's own address, or for
+a challenge that only [under attack](#bypass-and-under-attack) set; these
+are not counted.
+
+**Which addresses.** Public ones only: never a private, loopback,
+carrier-grade NAT or link-local address, a Tor circuit or a pseudonym.
+Otherwise clients' addresses do go to the service; that is what a lookup
+is.
+
+> [!NOTE]
+> With `privacy.addresses: pseudonymize` every lookup stays off whatever
+> `enabled` says, and the dashboard says why: the lookups would send
+> clients' addresses to a third party.
+
+**The limits.** Each service paces itself by what its answers say the key
+has left and when that renews (`X-RateLimit-*`): tempeh spreads what is
+left over the time until then, so a busy hour does not spend the week. With
+none left, or after a 429, it stops until the renewal, and the dashboard
+says until when. `daily_limit` is tempeh's own cap on top (midnight UTC to
+midnight). With `cluster.redis` the answers, the counts and the pace are
+shared, so the workers ask once between them.
 
 **What rules see.** `client.lookups.<service>` is there for every service
 with a lookup, all fields at zero until the address was looked up. `known`
@@ -3122,10 +3035,9 @@ The `in` guard keeps a rule from failing when a definition of your own
 replaces the service without a lookup.
 
 **The keys** go under *service keys* on the dashboard, or in
-`TEMPEH_ABUSEIPDB_KEY` and `TEMPEH_IPAPI_KEY`. A service that requires one
-stays off without it, and the dashboard says why. ipapi.is gets its key in
-the POST body, never in the URL. With `privacy.addresses: pseudonymize` every
-lookup stays off.
+`TEMPEH_ABUSEIPDB_KEY`, `TEMPEH_IPAPI_KEY` and `TEMPEH_GREYNOISE_KEY`. A service
+that requires one stays off without it, and the dashboard says why.
+ipapi.is gets its key in the POST body, never in the URL.
 
 **A service of your own** is a `lookup:` block in its
 [definition](#integrations). tempeh reads only the fields named, in the
@@ -3146,8 +3058,7 @@ lookup:
 An answer of 404 means nothing known (`not_found` takes others). An answer
 with none of the fields is a failure and is not kept. The lookup goes out
 over public addresses only, without a proxy, so a definition cannot point
-it at your own network. The id `greynoise` takes no lookup block: GreyNoise
-has its own.
+it at your own network.
 
 A service with a lookup has an id of lowercase letters and digits,
 starting with a letter, since its log fields are named after it. Its
@@ -3178,6 +3089,79 @@ never finds one AbuseIPDB was not asked about, and `NOT
 lookup_abuseipdb:found` finds those too. The decision's page shows each
 answer, with a link to the address at the service, and `tempeh ctl why`
 prints it. *system* → *status* lists each lookup turned on.
+
+### GreyNoise
+
+[GreyNoise](https://www.greynoise.io) watches who scans and attacks the
+internet at large. It is one of the [lookups](#lookups):
+`lookups.greynoise` turns it on, and rules read its answer as
+`client.lookups.greynoise`:
+
+```yaml
+lookups:
+  greynoise:
+    enabled: true
+    daily_limit: 100   # lookups a day, all workers together with cluster.redis
+```
+
+```yaml
+# policies/default.yaml ships this, in shadow mode
+- id: greynoise-malicious
+  title: GreyNoise saw this address attack the internet
+  when: client.lookups.greynoise.classification == "malicious"
+  score: 30
+  mode: shadow
+```
+
+**What rules see.** `known` turns true once the address was looked up, and
+`found` says whether GreyNoise has seen it. Then:
+
+| Field | Means |
+| --- | --- |
+| `classification` | `benign`, `malicious` or `unknown`; empty for an address it never saw |
+| `noise` | it scans the internet at large |
+| `riot` | a common business service (a CDN, a cloud's crawler) |
+| `name` | who it is, as GreyNoise says (Shodan.io) |
+| `last_seen` | the day GreyNoise last saw it scan |
+
+It is a third party's word: the shipped rule only scores, and starts in
+shadow.
+
+**The limit.** GreyNoise's free community API answers few lookups: 25 a
+week without a key, 50 with a free one, and an address it never saw counts
+too. tempeh spreads them as for every lookup.
+
+**The key** is optional. It goes under *service keys* on the dashboard,
+kept as a secret (in the data directory, never in tempeh.yaml, never shown
+again), or in `TEMPEH_GREYNOISE_KEY`, which wins. It is sent to GreyNoise
+only: the lookups go to `api.greynoise.io`, and a list with the key to a
+`greynoise.io` address.
+
+**GreyNoise Block lists** are GreyNoise's paid plans: lists of addresses by
+a query you define, rebuilt every hour. They go under
+[Address lists](#address-lists), in either of the two ways GreyNoise offers
+a list:
+
+- its token link, which signs itself in and is kept as a secret
+  (`{name: greynoise, url: ".../blocklists/token/…", url_secret: true}`);
+  it needs no API key;
+- its link for the key, fetched with the same key in a header
+  (`{name: greynoise, url: ..., key: greynoise}`).
+
+On the dashboard, *Address lists* → *GreyNoise Block* takes either and tells
+them apart. `policies/default.yaml` ships `greynoise-block-list`, which
+blocks a client on it, in shadow. A list sends no client's address, so it
+works with pseudonyms too.
+
+**From before.** GreyNoise had a section of its own, `greynoise:`, and rules
+read `client.greynoise`. tempeh now refuses to start with that section and
+says where it went: move `enabled`, `daily_limit`, `min_score` and `cache`
+to `lookups.greynoise`, and change rules from `client.greynoise.<field>` to
+`client.lookups.greynoise.<field>` (`seen` is now `found`). Its log fields
+are `lookup_greynoise` and `lookup_greynoise_<field>`, as for every lookup,
+so a saved search on `greynoise:malicious` becomes
+`lookup_greynoise_classification:malicious`. A key set on the dashboard
+stays: it was the service key all along.
 
 ### Reports to AbuseIPDB
 
@@ -3219,7 +3203,7 @@ page, a link from a mail or chat app, or an image on a forum can make a
 victim's browser ask for `/.env`. Tools that attack send no such header;
 one that fakes it is only not reported. Nor a block by a
 rule that reads what others say of the client (`client.feeds`,
-`client.greynoise`, `client.lookups`): AbuseIPDB does not take reports on
+`client.lookups`): AbuseIPDB does not take reports on
 its own score, and a list's word is not tempeh's. Nothing goes out for a
 host under a bypass, or with `privacy.addresses: pseudonymize`.
 
@@ -5948,17 +5932,10 @@ Besides these, where they apply:
 | `sni` | the server name of the TLS handshake |
 | `node` | the worker |
 | `headers` | with `include_headers: true` |
-| `greynoise`, `greynoise_noise`, `greynoise_riot`, `greynoise_name` | a client [GreyNoise](#greynoise) looked up (below) |
 | `lookup_<service>`, `lookup_<service>_<field>` | a client a service's [lookup](#lookups) asked about (below) |
 
-GreyNoise's fields appear only for a client it looked up, so a tempeh
-without it ships no such fields. `greynoise` is `malicious`, `benign`,
-`unknown`, or `not_seen` for an address GreyNoise has not seen.
-`greynoise_noise` and `greynoise_riot` are `true` or `false`, for one it
-has seen. `greynoise_name` is who it says the address is.
-
-A lookup's fields appear the same way: only for a client that service
-asked about. `lookup_abuseipdb` is `found` or `not_found`, and only a found
+A lookup's fields appear only for a client that service asked about,
+so a tempeh without lookups ships no such fields. `lookup_abuseipdb` is `found` or `not_found`, and only a found
 address brings the fields, such as `lookup_abuseipdb_score` or
 `lookup_internetdb_ports`. A 0 or `false` is shipped, being an answer; an
 empty text or list is left out. JSON lines and Loki keep the types, lists
@@ -6234,7 +6211,7 @@ trace, and links to it in Graylog.
 **What comes back.** By default, the fields the output sends: time,
 request, client, action, score, reason, matched rules, status, JA4, user
 agent, category, bot, country, network, route, API and MCP endpoint, and
-what GreyNoise and the [lookups](#lookups) said where they were asked. A
+what the [lookups](#lookups) said where they were asked. A
 lookup's answer comes back as its definition says: its fields only, in
 their types and limits, whatever the record holds. The trace shows those and names the
 rules.
@@ -6248,10 +6225,9 @@ for UDP leaves it out.
 **Filters.** The log system itself matches these, as plain values and
 ranges, from the filters and from what a [query](#searching-decisions)
 requires: the action, the client address, the status, the score, the
-country, the network (ASN), the shadow action, whether a bot was verified
-and, with [GreyNoise](#greynoise), what it said (`greynoise`,
-`greynoise_noise`, `greynoise_riot`). A lookup's marker, bools, whole numbers and texts of
-a fixed set of words go along too. tempeh then runs the whole filter of
+country, the network (ASN), the shadow action and whether a bot was
+verified. A lookup's marker, bools, whole numbers and texts of a fixed set
+of words go along too. tempeh then runs the whole filter of
 `/v1/events` on what comes back, so every filter is exact.
 
 > [!NOTE]
@@ -6477,12 +6453,12 @@ at its right end opens the pages.
 
 *integrations* lists the services on the left, each with a word or two on
 its state (*on*, *off*, *needs a key*, *dry run*), and shows the one picked
-beside the list: [alerts](#alerts-apprise), [GreyNoise](#greynoise), each
-[lookup](#lookups) service, the [service keys](#integrations) and the
+beside the list: [alerts](#alerts-apprise), each [lookup](#lookups)
+service ([GreyNoise](#greynoise) among them), the [service keys](#integrations) and the
 [address lists](#address-lists). AbuseIPDB's page holds its lookup and
 the [reports](#reports-to-abuseipdb) to it, one under the other. The
 address lists are for everyone, the rest for admins. The one open is in
-the address (`&int=greynoise`, `&int=lookup:abuseipdb`). On a wide screen
+the address (`&int=alerts`, `&int=lookup:greynoise`). On a wide screen
 its form sits on the left and what it did on the right; on a phone the
 list comes first, two to a row. A lookup that waits for a key links to the service
 keys.
@@ -6753,14 +6729,13 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `rules` (`rule`), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
 (`true` or `false`), `country`, `asn` (`24940` or `AS24940`), `backend`,
 `user_agent` (`ua`), `ja4`, `sni`, `api`, `api_operation` (`op`),
-`mcp_endpoint` (`mcp`), `node` (`worker`) and `duration_ms`. With
-[GreyNoise](#greynoise) there are `greynoise` (`malicious`, `benign`,
-`unknown` or `not_seen`), `greynoise_noise`, `greynoise_riot` (`true` or
-`false`) and `greynoise_name`, as log shipping sends them: the dashboard
-lists and suggests them only while GreyNoise looks addresses up (not while
-it is off, nor with `privacy.addresses: pseudonymize`). Each
+`mcp_endpoint` (`mcp`), `node` (`worker`) and `duration_ms`. Each
 [lookup](#lookups) turned on adds `lookup_<service>` (`found` or
-`not_found`) and `lookup_<service>_<field>`, listed while it looks up.
+`not_found`) and `lookup_<service>_<field>`, such as
+`lookup_greynoise_classification:malicious`, as log shipping sends them:
+the dashboard lists and suggests them only while that service looks
+addresses up (not while it is off, nor with `privacy.addresses:
+pseudonymize`).
 Ranges take `status`, `score`, `asn`, `duration_ms` and a lookup's
 numbers.
 
@@ -6778,8 +6753,7 @@ word, finds the client by its pseudonym, and a network or a pattern of
 addresses is refused, as with `ip=`. Searching [older decisions in the log
 system](#older-decisions-from-the-log-system), tempeh passes it the part of
 the query it can match itself (`action`, `client_ip`, `status`, `score`,
-`country`, `asn`, `shadow_action`, `bot_verified`, with GreyNoise
-`greynoise`, `greynoise_noise` and `greynoise_riot`, and a lookup's marker,
+`country`, `asn`, `shadow_action`, `bot_verified`, and a lookup's marker,
 bools, whole numbers and fixed words, as plain values and
 ranges): in Graylog's query syntax for Graylog, as a LogQL selector and
 label filters for Loki, and as a bool filter for OpenSearch and
@@ -6875,7 +6849,7 @@ With `actions` on, the page offers:
 - a mode per rule, adding rules, reloading them and fetching the Sigma
   rules;
 - for admins, also hosts, routes, bot rules, tokens, the pages' look and
-  texts, alerts, address lists and GreyNoise.
+  texts, alerts, address lists and the lookups.
 
 The [roles](#signing-in-and-roles) say who may do which. Every change goes
 to the audit log. Only a page of the dashboard itself can make one: a form
@@ -7097,7 +7071,7 @@ Either way, roles say who may do what.
 | --- | --- |
 | `viewer` | read everything, test rules |
 | `operator` | also ban and unban, unblock from the kernel list, forgive or always allow a client, bypass and challenge everyone, set rule modes, share decisions, drain an upstream address or put it in maintenance |
-| `admin` | also add and remove rules and Sigma rules, hosts, routes and bot rules, reload, fetch the Sigma rules; tokens, the pages, alerts, address lists and GreyNoise; read the audit log |
+| `admin` | also add and remove rules and Sigma rules, hosts, routes and bot rules, reload, fetch the Sigma rules; tokens, the pages, alerts, address lists and the lookups; read the audit log |
 
 ```yaml
 dashboard:
@@ -7787,7 +7761,7 @@ one 401.
   share during a slow start, and why and until when one is left out;
 - `storage`: where the data is kept (files, Redis or memory, with the paths
   and keys);
-- `greynoise` and `lookups`: each lookup turned on, whether it looks up
+- `lookups`: each lookup turned on, whether it looks up
   (and why not), today's count and limit, and for a lookup the names the
   search takes of its answers.
 
@@ -7955,7 +7929,7 @@ A reload takes up:
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `bots.categories` |
 | Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
-| Lists and alerts | `feeds.lists`, `integrations`, `greynoise`, `lookups`, `reports`, `notify`, `kernel.include_bans`, `share.max_ttl` |
+| Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth` and `oidc`, except `oidc.ask_name`), `write_config` |
 
 Everything else is read once at the start and needs a restart, such as
@@ -7978,8 +7952,7 @@ the restart.
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`feeds`** | address lists for rules (`client.feeds`): a service's by `preset` or your own, fetched every `every`; `lists` can be changed on the dashboard, and a list with `key: <service>` is fetched with that service's key (see [Address lists](#address-lists)) |
 | **`integrations`** | `dir`: definition files of services (their keys, the hosts those go to, their lists), besides the built-in ones (see [Integrations](#integrations)) |
-| **`greynoise`** | GreyNoise lookups of suspicious clients for rules (`client.greynoise`): `enabled`, `daily_limit`, `min_score`, `cache`; set on the dashboard too; the key only from the dashboard or `TEMPEH_GREYNOISE_KEY` (see [GreyNoise](#greynoise)) |
-| **`lookups`** | other services' lookups for rules (`client.lookups`), per service id: `enabled`, `daily_limit`, `min_score`, `cache`; all off by default; set on the dashboard too (see [Lookups](#lookups)) |
+| **`lookups`** | the services' lookups for rules (`client.lookups`), per service id (`greynoise`, `abuseipdb`, ...): `enabled`, `daily_limit`, `min_score`, `cache`; all off by default; set on the dashboard too (see [Lookups](#lookups)) |
 | **`reports`** | `abuseipdb`: reports of enforced blocks for an attack (`enabled`, `dry_run`, `daily_limit`, `cooldown`, `comment`, `rules`); off, and a dry run, by default; set on the dashboard too (see [Reports to AbuseIPDB](#reports-to-abuseipdb)) |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
@@ -8016,7 +7989,7 @@ Environment variables override the file where secrets or per-deployment values b
 | `TEMPEH_ADMIN_TOKEN` | admin token (otherwise generated in `/data/admin.token`) |
 | `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
 | `TEMPEH_APPRISE_URL`, `TEMPEH_APPRISE_URLS` | apprise-api address and stateless Apprise URLs |
-| `TEMPEH_GREYNOISE_KEY` | GreyNoise's API key (`greynoise`); wins over one set on the dashboard |
+| `TEMPEH_GREYNOISE_KEY` | GreyNoise's API key (its lookups and lists); wins over one set on the dashboard |
 | `TEMPEH_<ID>_KEY` | a service's key, such as `TEMPEH_ABUSEIPDB_KEY` (see [Integrations](#integrations)); wins over one set on the dashboard |
 | `TEMPEH_DASHBOARD_USER_HEADER`, `TEMPEH_DASHBOARD_DEFAULT_USER` | `dashboard.user_header` (the header your login proxy names the user in) and `dashboard.default_user` |
 | `TEMPEH_DASHBOARD_AUTH`, `TEMPEH_DASHBOARD_GROUPS_HEADER` | `dashboard.auth` (`proxy` or `oidc`) and `dashboard.groups_header` (see [Signing in and roles](#signing-in-and-roles)) |
@@ -8201,8 +8174,7 @@ Secrets inside the path itself (`/reset/<token>`) are stored as they are.
 | `internal/explain` | the decision trace as text (`ctl why`, the dashboard) |
 | `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...): lines, CSV and JSON, a service's key in a header or the path, changed in place on reload |
 | `internal/intel` | the services tempeh asks about clients, as definition files (built in, and `integrations.dir`): their keys, the hosts those may go to, their lists |
-| `internal/greynoise` | how to ask GreyNoise about a client and read its answer; the lookups run on `internal/lookup` |
-| `internal/lookup` | lookups of suspicious clients at a service: any service with a lookup in its definition (reading its answer into typed fields), a queue, most suspicious first, a daily limit, the service's allowance spread over its time, and a cache, shared through Redis, never on a request's path |
+| `internal/lookup` | lookups of suspicious clients at a service (GreyNoise, AbuseIPDB, ...): any service with a lookup in its definition (reading its answer into typed fields), a queue, most suspicious first, a daily limit, the service's allowance spread over its time, and a cache, shared through Redis, never on a request's path |
 | `internal/report` | reports to AbuseIPDB of enforced blocks for an attack: the categories rules name, a queue, the check before each report, a cooldown per address and a daily limit shared through Redis, a dry run |
 | `internal/netguard` | where tempeh does not connect on an admin's say-so: itself, link-local and cloud metadata (routes and lists set on the dashboard) |
 | `internal/geo` | countries and networks from MaxMind-format databases |

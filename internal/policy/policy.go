@@ -254,15 +254,15 @@ func Expand(paths []string) ([]string, []error) {
 	return expand(paths, &errs), errs
 }
 
-// thirdParty finds client.feeds, client.greynoise, client.lookups, or the
-// client map indexed (client["..."]), outside string literals.
+// thirdParty finds client.feeds, client.lookups, or the client map indexed
+// (client["..."]), outside string literals.
 var (
-	thirdParty = regexp.MustCompile(`\bclient\s*(\.\s*(feeds|greynoise|lookups)\b|\[)`)
+	thirdParty = regexp.MustCompile(`\bclient\s*(\.\s*(feeds|lookups)\b|\[)`)
 	literals   = regexp.MustCompile(`(?s)[rRbB]*("""(?:\\.|[^\\])*?"""|'''(?:\\.|[^\\])*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')`)
 )
 
 // ThirdParty reports whether a condition reads what others say of the
-// client: address lists, GreyNoise, other services' lookups. A block by
+// client: address lists, services' lookups. A block by
 // such a rule is never reported to AbuseIPDB: it would pass on a third
 // party's word (AbuseIPDB's own, for a rule on its score) as tempeh's.
 func ThirdParty(when string) bool {

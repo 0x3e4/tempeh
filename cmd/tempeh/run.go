@@ -35,7 +35,6 @@ import (
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/flock"
 	"github.com/0x3e4/tempeh/internal/geo"
-	"github.com/0x3e4/tempeh/internal/greynoise"
 	"github.com/0x3e4/tempeh/internal/history"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -163,7 +162,6 @@ func cmdRun(args []string) error {
 	// destinations and key) takes effect at once, also when another worker
 	// set it: the notifier is told on every change.
 	var notifier atomic.Pointer[notify.Notifier]
-	var greyNoise atomic.Pointer[greynoise.Client]
 	var lookups atomic.Pointer[lookup.Set]
 	var reporter atomic.Pointer[report.Reporter]
 	var feeds atomic.Pointer[feed.Set]
@@ -176,10 +174,6 @@ func cmdRun(args []string) error {
 	secrets, err := state.NewSecrets(stateFile(cfg, "secrets.json"), func(v map[string]string) {
 		if n := notifier.Load(); n != nil {
 			n.Configure(api.NotifyOptions(current.Load(), v))
-		}
-		o := api.GreyNoiseOptions(current.Load(), v)
-		if g := greyNoise.Load(); g != nil {
-			g.Configure(o)
 		}
 		if l := lookups.Load(); l != nil { // a key set or taken out takes effect at once
 			cfg := current.Load()
@@ -419,13 +413,11 @@ func cmdRun(args []string) error {
 	if o := srv.Notifier.Options(); o.AppriseURL != "" {
 		log.Info("notifications via apprise", "url", redactURL(o.AppriseURL), "events", o.Events)
 	}
-	var gnShared greynoise.Shared // the answers and the daily count, with cluster.redis
+	var lkShared lookup.Shared // the answers and the daily counts, with cluster.redis
 	if cl != nil {
-		gnShared = cl
+		lkShared = cl
 	}
-	srv.GreyNoise = greynoise.New(api.GreyNoiseOptions(cfg, secrets.Values()), gnShared, log)
-	greyNoise.Store(srv.GreyNoise)
-	srv.Lookups = lookup.NewSet(gnShared, log) // the services' lookups (integrations), as GreyNoise's are shared
+	srv.Lookups = lookup.NewSet(lkShared, log) // the services' lookups (integrations: GreyNoise, AbuseIPDB, ...)
 	srv.Lookups.Update(cfg.Services(), func(id string) lookup.Options { return api.LookupOptions(cfg, secrets.Values(), id) })
 	lookups.Store(srv.Lookups)
 	// Reports to AbuseIPDB (reports.abuseipdb), checked first at its lookups;
@@ -448,12 +440,6 @@ func cmdRun(args []string) error {
 		} else if cfg.Lookups[id].Enabled {
 			log.Warn("a lookup is enabled but off", "service", id, "why", api.LookupOffWhy(cfg, secrets.Values(), id))
 		}
-	}
-	switch o := srv.GreyNoise.Options(); {
-	case cfg.GreyNoise.Enabled && !o.Enabled:
-		log.Warn("greynoise is enabled but off: privacy.addresses is pseudonymize, and no address goes to GreyNoise")
-	case o.Enabled:
-		log.Info("greynoise lookups", "daily_limit", o.DailyLimit, "min_score", o.MinScore, "key", o.Key != "")
 	}
 	bans.OnChange = srv.Blocklist.Bump // bans are part of the kernel blocklist
 	if cl != nil {
@@ -506,8 +492,8 @@ func cmdRun(args []string) error {
 	}
 	srv.Feeds = feed.New(cfg.Feeds.Lists, cfg.Feeds.Every, feedDir, log)
 	// A list that names a key gets it from here: the service's, from its
-	// environment variable or the dashboard's secrets (GreyNoise's as its
-	// lookups take it). A list sends no client's address, so pseudonyms do
+	// environment variable or the dashboard's secrets (as its lookups take
+	// it). A list sends no client's address, so pseudonyms do
 	// not keep it off.
 	srv.Feeds.Secret = func(name string) string {
 		if list, ok := strings.CutPrefix(name, "url:"); ok { // a list's link with its token
@@ -633,7 +619,6 @@ func cmdRun(args []string) error {
 			current.Store(fresh)
 			cl.SetRouting(api.RoutingHash(fresh))
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
-			srv.GreyNoise.Configure(api.GreyNoiseOptions(fresh, secrets.Values()))
 			srv.Lookups.Update(fresh.Services(), func(id string) lookup.Options { return api.LookupOptions(fresh, secrets.Values(), id) })
 			srv.Reporter.Configure(api.ReportOptions(fresh, secrets.Values()))
 			shared.Store(sharedSigma(fresh))
@@ -692,7 +677,6 @@ func cmdRun(args []string) error {
 	}()
 
 	go srv.Notifier.Run(ctx)
-	go srv.GreyNoise.Run(ctx)
 	srv.Lookups.Start(ctx)
 	go srv.Reporter.Run(ctx)
 	go srv.Notifier.WatchAttacks(ctx, srv.Counters.Blocked.Load, func() []string { return attackSummary(srv) })

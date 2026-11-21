@@ -30,7 +30,6 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/feed"
-	"github.com/0x3e4/tempeh/internal/greynoise"
 	"github.com/0x3e4/tempeh/internal/intel"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -599,12 +598,12 @@ type Config struct {
 	// Notify sends alerts through Apprise (apprise-api).
 	Notify notify.Options `yaml:"notify"`
 
-	// GreyNoise looks up what GreyNoise knows of the addresses tempeh finds
-	// suspicious, for rules (client.greynoise). Its key comes from the
-	// dashboard or TEMPEH_GREYNOISE_KEY, never from this file.
-	GreyNoise greynoise.Options `yaml:"greynoise"`
+	// OldGreyNoise catches the greynoise section of before GreyNoise became
+	// one of the lookups (lookups.greynoise), so Load can say where it went
+	// instead of naming an unknown key.
+	OldGreyNoise yaml.Node `yaml:"greynoise,omitempty"`
 	// Lookups turn on the lookups of the services whose definitions have one
-	// (integrations), by id: AbuseIPDB, ipapi.is, Shodan InternetDB and those
+	// (integrations), by id: GreyNoise, AbuseIPDB, ipapi.is, Shodan InternetDB and those
 	// of integrations.dir. Rules read their answers as
 	// client.lookups.<id>.<field>.
 	Lookups map[string]LookupSetting `yaml:"lookups"`
@@ -823,7 +822,6 @@ func Default() *Config {
 	c.Notify.Batch = 30 * time.Second
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
-	c.GreyNoise = greynoise.Defaults()
 	c.VerifyCrawlers = true
 	c.Robots.Enabled = true
 	c.Robots.TTL = 10 * time.Minute
@@ -1058,6 +1056,9 @@ func Load(path string) (*Config, error) {
 		if err := dec.Decode(c); err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+		if !c.OldGreyNoise.IsZero() {
+			return nil, fmt.Errorf("%s: greynoise: GreyNoise is one of the lookups now: move enabled, daily_limit, min_score and cache to lookups.greynoise, and read client.lookups.greynoise in rules (client.greynoise is gone)", path)
+		}
 	}
 	if v := os.Getenv("TEMPEH_UPSTREAM"); v != "" {
 		c.Upstream = ParseUpstreams(v) // comma separated for several
@@ -1214,15 +1215,6 @@ func Load(path string) (*Config, error) {
 	}
 	if v := os.Getenv("TEMPEH_APPRISE_URLS"); v != "" {
 		c.Notify.URLs = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })
-	}
-	c.GreyNoise.Key = os.Getenv("TEMPEH_GREYNOISE_KEY")
-	switch g := c.GreyNoise; {
-	case g.DailyLimit < 0 || g.DailyLimit > 1_000_000:
-		return nil, fmt.Errorf("greynoise.daily_limit: from 0 to 1000000, got %d", g.DailyLimit)
-	case g.Cache < time.Minute || g.Cache > 30*24*time.Hour:
-		return nil, fmt.Errorf("greynoise.cache: from 1m to 720h, got %s", g.Cache)
-	case g.MinScore < 0:
-		return nil, fmt.Errorf("greynoise.min_score: 0 or more, got %d", g.MinScore)
 	}
 	for _, e := range c.Notify.Events {
 		switch e {

@@ -238,28 +238,9 @@ func Short(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// lookedUp prints what GreyNoise and the other lookups said of the client,
-// for those that were asked: a third party's words, cleaned and cut.
+// lookedUp prints what the lookups said of the client, for those that were
+// asked: a third party's words, cleaned and cut.
 func lookedUp(w io.Writer, c *engine.ClientInfo) {
-	if g := c.GreyNoise; g != nil {
-		fmt.Fprintf(w, "  greynoise: ")
-		switch {
-		case !g.Seen:
-			fmt.Fprintf(w, "not seen")
-		default:
-			fmt.Fprintf(w, "%s", cmp.Or(Clean(g.Classification), "unknown"))
-			if g.Noise {
-				fmt.Fprintf(w, ", scans the internet")
-			}
-			if g.RIOT {
-				fmt.Fprintf(w, ", a common business service")
-			}
-		}
-		if g.Name != "" {
-			fmt.Fprintf(w, " (%s)", Short(Clean(g.Name), 64))
-		}
-		fmt.Fprintln(w)
-	}
 	if len(c.Lookups) == 0 {
 		return
 	}

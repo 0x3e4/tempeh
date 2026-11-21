@@ -340,9 +340,6 @@ type ClientInfo struct {
 	Hosting bool   `json:"hosting,omitempty"`
 	// Feeds names the address lists the client is on.
 	Feeds []string `json:"feeds,omitempty"`
-	// GreyNoise is what GreyNoise says of the client's address, once looked
-	// up (greynoise); nil before.
-	GreyNoise *GreyNoise `json:"greynoise,omitempty"`
 	// Lookups are what the services of the definitions with a lookup said of
 	// the client's address, by service id, once looked up.
 	Lookups map[string]Looked `json:"lookups,omitempty"`
@@ -372,28 +369,6 @@ type ClientInfo struct {
 	NetAlikeRate1m    int     `json:"net_alike_rate_1m,omitempty"`
 	NetAlikeClients1m int     `json:"net_alike_clients_1m,omitempty"`
 	NetPenalty        float64 `json:"net_penalty,omitempty"`
-}
-
-// GreyNoise is what GreyNoise (greynoise.io) says of an address: whether it
-// saw it scanning the internet (Noise) or knows it as a common business
-// service (RIOT: a CDN, a cloud provider's crawler), and how it classifies
-// it: benign, malicious or unknown. Seen is false for an address GreyNoise
-// never saw. A third party's word: rules decide what it is worth.
-type GreyNoise struct {
-	Seen           bool   `json:"seen"`
-	Classification string `json:"classification,omitempty"`
-	Noise          bool   `json:"noise,omitempty"`
-	RIOT           bool   `json:"riot,omitempty"`
-	Name           string `json:"name,omitempty"`
-}
-
-// greyNoiseVars is client.greynoise for rules: known is false until the
-// address was looked up.
-func greyNoiseVars(g *GreyNoise) map[string]any {
-	if g == nil {
-		return map[string]any{"known": false, "seen": false, "classification": "", "noise": false, "riot": false, "name": ""}
-	}
-	return map[string]any{"known": true, "seen": g.Seen, "classification": g.Classification, "noise": g.Noise, "riot": g.RIOT, "name": g.Name}
 }
 
 // LoginInfo is what package login knows about an attempt at a login
@@ -702,7 +677,6 @@ func (r *Request) activation() map[string]any {
 			"as_org":               r.Client.ASOrg,
 			"hosting":              r.Client.Hosting,
 			"feeds":                append([]string{}, r.Client.Feeds...),
-			"greynoise":            greyNoiseVars(r.Client.GreyNoise),
 			"lookups":              lookupVars(r.Client.Lookups),
 			"rate_1m":              r.Client.Rate1m,
 			"errors_1m":            r.Client.Errors1m,

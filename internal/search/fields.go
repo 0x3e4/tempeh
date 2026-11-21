@@ -16,10 +16,6 @@ import (
 
 var negInf, posInf = math.Inf(-1), math.Inf(1)
 
-// GreyNoiseNotSeen is the greynoise field of an address GreyNoise has not
-// seen, as log shipping sends it.
-const GreyNoiseNotSeen = "not_seen"
-
 type fieldKind uint8
 
 const (
@@ -118,39 +114,6 @@ var fields = []*Field{
 	{Name: "mcp_endpoint", Aliases: []string{"mcp"}, text: func(e *events.Event) []string {
 		return []string{e.Request.MCP.Endpoint, edge.MCPCall(&e.Request.MCP)}
 	}},
-	// What GreyNoise says of the client, when greynoise looked it up (and
-	// only then, as log shipping sends it): its classification, or
-	// not_seen for an address GreyNoise has not seen.
-	{Name: "greynoise", held: true, canon: strings.ToLower, text: one(func(e *events.Event) string {
-		g := e.Request.Client.GreyNoise
-		switch {
-		case g == nil:
-			return ""
-		case !g.Seen:
-			return GreyNoiseNotSeen
-		case g.Classification == "":
-			return "unknown"
-		}
-		return g.Classification
-	})},
-	{Name: "greynoise_noise", kind: boolField, held: true, text: one(func(e *events.Event) string {
-		if g := e.Request.Client.GreyNoise; g != nil && g.Seen {
-			return strconv.FormatBool(g.Noise)
-		}
-		return ""
-	})},
-	{Name: "greynoise_riot", kind: boolField, held: true, text: one(func(e *events.Event) string {
-		if g := e.Request.Client.GreyNoise; g != nil && g.Seen {
-			return strconv.FormatBool(g.RIOT)
-		}
-		return ""
-	})},
-	{Name: "greynoise_name", text: one(func(e *events.Event) string {
-		if g := e.Request.Client.GreyNoise; g != nil {
-			return g.Name
-		}
-		return ""
-	})},
 	{Name: "node", Aliases: []string{"worker"}, text: one(func(e *events.Event) string { return e.Node })},
 	{Name: "duration_ms", kind: numberField, num: func(e *events.Event) (float64, bool) { return e.DurationMS, true }},
 }

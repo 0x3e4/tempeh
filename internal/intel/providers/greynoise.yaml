@@ -1,5 +1,6 @@
-# GreyNoise: who scans and attacks the internet at large. Its lookups are
-# tempeh's greynoise section; its paid GreyNoise Block lists come here.
+# GreyNoise: who scans and attacks the internet at large. Its community API
+# answers without a key; a free key allows more lookups. Its paid GreyNoise
+# Block lists come here too.
 id: greynoise
 title: GreyNoise
 site: https://www.greynoise.io
@@ -10,6 +11,17 @@ key:
   get: https://viz.greynoise.io/account/api-key
   secret: greynoise.key
   env: TEMPEH_GREYNOISE_KEY
+lookup:
+  url: https://api.greynoise.io/v3/community/{ip}
+  key: optional
+  cache: 24h
+  note: whether the address scans the internet at large or belongs to a common business service, and whether GreyNoise calls it benign or malicious
+  fields:
+    - {name: classification, from: classification, type: string, enum: [benign, malicious, unknown], note: "benign, malicious or unknown; empty for an address GreyNoise never saw"}
+    - {name: noise, from: noise, type: bool, note: it scans the internet at large}
+    - {name: riot, from: riot, type: bool, note: a common business service (RIOT)}
+    - {name: name, from: name, type: string, max_len: 100, note: who GreyNoise says it is}
+    - {name: last_seen, from: last_seen, type: string, max_len: 32, note: the day GreyNoise last saw it scan}
 lists:
   - name: greynoise
     title: GreyNoise Block

@@ -654,28 +654,22 @@ notify:
   batch: 30s                 # one message per window, however many events
   attack_blocks_per_min: 300 # "attack started" above this; "ended" after 5 quiet minutes
 
-# GreyNoise (greynoise.io): what it says of the clients tempeh finds
-# suspicious, for rules as client.greynoise (the shipped greynoise-malicious
-# rule scores in shadow). Looked up in the background, never on a request's
-# path; public addresses only, and never with privacy.addresses: pseudonymize.
-# Their addresses go to GreyNoise. The key: on the dashboard (kept as a
-# secret in the data directory) or TEMPEH_GREYNOISE_KEY, never here. Taken up
-# on reload; Settings > integrations > GreyNoise sets it too.
-greynoise:
-  enabled: false
-  daily_limit: 100           # lookups a day (UTC), all workers together with cluster.redis; GreyNoise's own
-                             # allowance (a free key: 50 a week), which its answers tell, is spread out too
-  min_score: 30              # also a client let through with this score; 0: only blocked, challenged, tarpitted
-  cache: 24h                 # how long an answer is kept
-
-# Other services' lookups, as GreyNoise's, by service id: abuseipdb (a free
-# key), ipapi (a free key), internetdb (Shodan, no key, IPv4 only), or a
-# lookup in a definition of integrations.dir. Rules read
-# client.lookups.<id>.<field>; the shipped abuseipdb-reported and
-# internetdb-compromised rules score in shadow. Each is off until enabled;
-# keys under service keys on the dashboard or TEMPEH_<ID>_KEY. Taken up on
-# reload; Settings > integrations > Lookups sets them too.
+# Services tempeh asks about the clients it finds suspicious, by service id:
+# greynoise (GreyNoise, no key needed; a free one allows more), abuseipdb (a
+# free key), ipapi (a free key), internetdb (Shodan, no key, IPv4 only), or a
+# lookup in a definition of integrations.dir. Looked up in the background,
+# never on a request's path; public addresses only, and never with
+# privacy.addresses: pseudonymize: their addresses go to the service. Rules
+# read client.lookups.<id>.<field>; the shipped greynoise-malicious,
+# abuseipdb-reported and internetdb-compromised rules score in shadow. Each
+# is off until enabled; keys under service keys on the dashboard or
+# TEMPEH_<ID>_KEY, never here. Taken up on reload; Settings > integrations
+# sets them too.
 lookups: {}
+#  greynoise:
+#    enabled: true
+#    daily_limit: 100        # lookups a day (UTC), all workers together with cluster.redis; GreyNoise's own
+#                            # allowance (a free key: 50 a week), which its answers tell, is spread out too
 #  internetdb: {enabled: true}
 #  abuseipdb:
 #    enabled: true

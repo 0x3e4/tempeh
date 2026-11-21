@@ -26,12 +26,10 @@ func decisions() map[string]*events.Event {
 	scan.Decision.Reason = "sqlmap-scanner"
 	scan.Decision.Matches = []engine.Match{{Rule: "sqlmap-scanner", Title: "SQLMap user agent"}}
 	scan.Request.TLS.JA4 = "t13d1516h2_8daaf6152771_b186095e22b6"
-	scan.Request.Client.GreyNoise = &engine.GreyNoise{Seen: true, Classification: "malicious", Noise: true}
 	bot := ev("req2", "66.249.66.1", "allow", "/", "Mozilla/5.0 (compatible; Googlebot/2.1)", "US", 15169, 200, 0)
 	bot.Request.Client.Bot, bot.Request.Client.BotVerified = "Googlebot", true
 	curl := ev("req3", "2001:db8::5", "tarpit", "/api/items", "curl/8.4.0", "DE", 24940, 0, 55)
 	curl.Decision.ShadowAction = "block"
-	curl.Request.Client.GreyNoise = &engine.GreyNoise{} // looked up, not seen
 	browser := ev("req4", "198.51.100.20", "challenge", "/login", "Mozilla/5.0 (Windows NT 10.0)", "", 0, 200, 30)
 	browser.Request.Query = "next=/admin"
 	return map[string]*events.Event{"scan": scan, "bot": bot, "curl": curl, "browser": browser}
@@ -115,13 +113,6 @@ func TestMatch(t *testing.T) {
 		{"bot:googlebot", "bot"},
 		{"bot_verified:true", "bot"},
 		{"bot_verified:false", ""},
-		// GreyNoise: only clients it was asked about have it.
-		{"greynoise:malicious", "scan"},
-		{"greynoise:MALICIOUS", "scan"},
-		{"greynoise:not_seen", "curl"},
-		{"greynoise_noise:true", "scan"},
-		{"greynoise_riot:false", "scan"},
-		{"NOT _exists_:greynoise", "bot browser"},
 		{"query:*admin*", "browser"},
 		{"id:REQ3", "curl"},
 		{"shadow_action:block", "curl"},
@@ -280,7 +271,6 @@ func TestGraylog(t *testing.T) {
 		{"ip:203.0.113.*", ""},
 		{"ip:ip-0123456789ab", `client_ip:"ip-0123456789ab"`},
 		{"bot_verified:TRUE", `bot_verified:"true"`},
-		{"greynoise:Malicious", `greynoise:"malicious"`},
 		{"_exists_:status", ""},
 		{"country:C*", ""},
 		{"action:block AND (country:CN OR ua:x)", `action:"block"`},

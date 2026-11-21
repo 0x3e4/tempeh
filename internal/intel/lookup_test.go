@@ -73,19 +73,6 @@ func TestLookupRefused(t *testing.T) {
 	}
 }
 
-// GreyNoise is looked up by its own engine: a lookup block on its id would
-// share its names in Redis.
-func TestNoLookupOnGreyNoise(t *testing.T) {
-	d := t.TempDir()
-	body := "id: greynoise\ntitle: GreyNoise\nlookup:\n  url: https://api.greynoise.io/v3/community/{ip}\n  fields: [{name: a, from: a, type: bool}]\n"
-	if err := os.WriteFile(filepath.Join(d, "greynoise.yaml"), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(d); err == nil || !strings.Contains(err.Error(), "own GreyNoise lookups") {
-		t.Fatalf("a lookup on greynoise: %v", err)
-	}
-}
-
 // A service with a lookup has an id its log fields can be named after
 // (lookup_<id>_<field>), and fields that keep a decision's record small.
 func TestLookupIDAndSize(t *testing.T) {

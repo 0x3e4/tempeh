@@ -13,13 +13,13 @@ import (
 
 // The services tempeh may ask about clients (integrations): their
 // definitions, whether their key is set, and the lists they offer, for the
-// dashboard's integrations page. A key is set here as a secret, as
-// GreyNoise's is; a list is added from a preset under /api/feeds.
+// dashboard's integrations page. A key is set here as a secret; a list
+// is added from a preset under /api/feeds.
 
 // ServiceKey is a service's key and where it comes from: its environment
 // variable, which wins, or the secret the dashboard kept, both as its
 // definition names them (GreyNoise's are TEMPEH_GREYNOISE_KEY and
-// greynoise.key, which its lookups read too). A value that is not one word
+// greynoise.key, which its lookups and lists read alike). A value that is not one word
 // counts as none: a key never holds a space or a control character.
 func ServiceKey(cfg *config.Config, secrets map[string]string, id string) (key, from string) {
 	p := cfg.Services().Provider(id)

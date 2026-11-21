@@ -100,10 +100,10 @@ rules:
 
   - id: greynoise-malicious
     title: GreyNoise saw this address attack the internet
-    # With greynoise enabled: an address GreyNoise watched scanning and
-    # exploiting at large, looked up after tempeh first found it suspicious.
-    # A third party's word: watch what it would do, then enforce.
-    when: client.greynoise.classification == "malicious"
+    # With lookups.greynoise enabled: an address GreyNoise watched scanning
+    # and exploiting at large, looked up after tempeh first found it
+    # suspicious. A third party's word: watch what it would do, then enforce.
+    when: client.lookups.greynoise.classification == "malicious"
     score: 30
     mode: shadow
 

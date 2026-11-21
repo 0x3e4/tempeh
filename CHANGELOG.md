@@ -761,6 +761,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **GreyNoise is one of the lookups.** Its own section, API and dashboard
+  card are gone: `lookups.greynoise` turns it on (`enabled`,
+  `daily_limit`, `min_score`, `cache`), rules read
+  `client.lookups.greynoise.classification`, `noise`, `riot`, `name` and
+  the new `last_seen`, with `known` and `found` (for the old `seen`), and
+  decisions ship and are searched as `lookup_greynoise` and
+  `lookup_greynoise_<field>`. It shows under *lookups* on the dashboard,
+  its key under *service keys* as before. tempeh refuses to start with a
+  `greynoise:` section and says where it went; `client.greynoise` and the
+  `greynoise*` log fields are gone, `/api/greynoise` too (`GET /api/lookups`,
+  `PUT /api/lookups/greynoise`). The shipped `greynoise-malicious` rule reads
+  the new name. An answer the old lookups kept in Redis is asked again.
 - *configure* → *integrations* shows one service at a time: a list on the
   left names each with its state (*on*, *off*, *needs a key*), the one
   picked opens beside it (`&int=` in the address), its form on the left and

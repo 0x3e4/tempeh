@@ -450,21 +450,6 @@ func TestFiltersAndLevels(t *testing.T) {
 	if r := eventRecord(blockedEvent("/"), true, false); !hasField(r, "headers") {
 		t.Error("headers missing with include_headers")
 	}
-	// GreyNoise fields only for a client greynoise looked up: a tempeh
-	// without greynoise ships none.
-	if r := eventRecord(blockedEvent("/"), false, false); hasField(r, "greynoise") || hasField(r, "greynoise_noise") {
-		t.Error("greynoise fields without a lookup")
-	}
-	gn := blockedEvent("/")
-	gn.Request.Client.GreyNoise = &engine.GreyNoise{Seen: true, Classification: "malicious", Noise: true, Name: "Example Scanner"}
-	if r := eventRecord(gn, false, false); fieldValue(r, "greynoise") != "malicious" || fieldValue(r, "greynoise_noise") != true ||
-		fieldValue(r, "greynoise_riot") != false || fieldValue(r, "greynoise_name") != "Example Scanner" {
-		t.Errorf("greynoise fields %+v", r.Fields)
-	}
-	gn.Request.Client.GreyNoise = &engine.GreyNoise{}
-	if r := eventRecord(gn, false, false); fieldValue(r, "greynoise") != "not_seen" || hasField(r, "greynoise_noise") {
-		t.Errorf("not seen %+v", r.Fields)
-	}
 	// include_event: the whole decision, as GELF's full_message, so it
 	// can be read back (events.history) with its trace.
 	ev := blockedEvent("/x")

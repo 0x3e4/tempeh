@@ -41,6 +41,7 @@ func ServiceFrom(p *intel.Provider) Service[Answer] {
 			return &a, nil
 		},
 		Decoded: func(a *Answer) { normalize(l.Fields, a) },
+		Usable:  func(a *Answer) bool { return a.Values != nil },
 	}
 }
 

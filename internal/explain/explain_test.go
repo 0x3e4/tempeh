@@ -42,7 +42,7 @@ func TestWriteLogin(t *testing.T) {
 	}
 }
 
-// The trace says what GreyNoise and the lookups said, cleaned: a third
+// The trace says what the lookups said, cleaned: a third
 // party's words.
 func TestWriteLookups(t *testing.T) {
 	prev := engine.LookupDefs()
@@ -53,14 +53,13 @@ func TestWriteLookups(t *testing.T) {
 	t.Cleanup(func() { engine.SetLookups(prev) })
 	var e events.Event
 	e.Request.ID = "1"
-	e.Request.Client.GreyNoise = &engine.GreyNoise{Seen: true, Classification: "malicious", Noise: true, Name: "Evil\x1b[31m Corp"}
 	e.Request.Client.Lookups = map[string]engine.Looked{
 		"abuseipdb":  {Found: true, Values: map[string]any{"score": int64(87), "usage": "Data Center\nX"}},
 		"internetdb": {Found: false},
 	}
 	var b strings.Builder
 	Write(&b, &e)
-	for _, want := range []string{`  greynoise: malicious, scans the internet (Evil\x1b[31m Corp)` + "\n", "  AbuseIPDB: found score=87 usage=Data_CenterX\n",
+	for _, want := range []string{"  AbuseIPDB: found score=87 usage=Data_CenterX\n",
 		"  Shodan InternetDB: knows nothing of the address\n"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
