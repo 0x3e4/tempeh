@@ -2904,6 +2904,15 @@ tempeh ships the services above; `integrations.dir` adds yours, or
 replaces a built-in one by its id. A new list or service then needs no new
 tempeh.
 
+**Writing one yourself.** Anyone can write a definition and share it as a
+file: put it in `integrations.dir` and reload. It can offer address lists
+(a text, CSV or JSON file over https) and a lookup (one request per address,
+answered in JSON), with a key that goes only to the hosts it names. Rules,
+the dashboard, the logs and the search take its fields at once. What it
+cannot do needs code: a service that answers in something other than
+JSON, one that needs a sign-in in several steps (an OAuth exchange, signed
+requests), or one that tempeh would send reports to.
+
 ```yaml
 integrations:
   dir: /etc/tempeh/integrations   # *.yaml; taken up on reload

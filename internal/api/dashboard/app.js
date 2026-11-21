@@ -1278,9 +1278,10 @@
   }
 
   function renderQueryHelp() {
+    // A field and its short name, each a button that adds itself.
     full($("q-fields"), shownFields().map(([f, a, note]) => el("li", {},
       el("button", { type: "button", class: "link", title: note, onclick: () => insertField(f) }, f + ":"),
-      a ? el("span", { class: "meta" }, " " + a + ":") : null)));
+      a ? [" ", el("button", { type: "button", class: "link link--alias", title: note + " (short for " + f + ")", onclick: () => insertField(a) }, a + ":")] : null)));
   }
 
   // A field from the list goes at the end of the query, ready for its value.
@@ -3964,11 +3965,13 @@
     const a = u.address;
     if (!a) return null;
     if (u.held) {
-      return [u.held.state === "drain" ? sureButton("maintenance", () => holdServer(a, "maintenance"), "srv:m:" + a) : null,
-        u.held.state === "drain" ? " " : null, sureButton("ready", () => holdServer(a, "ready"), "srv:r:" + a)];
+      return el("span", { class: "acts acts--roomy" }, u.held.state === "drain" ? sureButton("maintenance", () => holdServer(a, "maintenance"), "srv:m:" + a) : null,
+        sureButton("ready", () => holdServer(a, "ready"), "srv:r:" + a));
     }
-    return [sureButton("drain", () => holdServer(a, "drain"), "srv:d:" + a), " ",
-      sureButton("maintenance", () => holdServer(a, "maintenance"), "srv:m:" + a)];
+    // Wrapped onto two lines on a phone: far enough apart that one's hit
+    // area does not lie over the other's.
+    return el("span", { class: "acts acts--roomy" }, sureButton("drain", () => holdServer(a, "drain"), "srv:d:" + a),
+      sureButton("maintenance", () => holdServer(a, "maintenance"), "srv:m:" + a));
   }
 
   // The last address of an upstream that takes new requests is held only

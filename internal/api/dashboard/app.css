@@ -367,6 +367,7 @@ td.fill-wide .clip { max-width: 100%; }
 /* an address's state wraps between its parts, never inside "in use" */
 td.addr-state { min-width: 18ch; }
 .acts { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-md); }
+.acts--roomy { row-gap: var(--space-lg); } /* links that wrap: their 12px hit areas meet, not overlap */
 .btn--icon { justify-content: center; width: 36px; padding-inline: 0; }
 .icon { display: block; fill: currentColor; }
 .tab:active, .btn:active { transform: translateY(1px); }
@@ -493,7 +494,9 @@ button.stat .figure__note { text-decoration: underline dotted; text-underline-of
 .query__examples td:first-child { white-space: nowrap; }
 .query__examples .link { color: var(--color-ink); white-space: nowrap; }
 .query__fields-head { margin-block: var(--space-sm) var(--space-2xs); color: var(--color-ink-2); }
-.query__fields { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-md); margin: 0 0 var(--space-sm); padding: 0; list-style: none; }
+.query__fields { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); margin: 0 0 var(--space-sm); padding: 0; list-style: none; }
+.query__fields .link::before, .query__examples .link::before { inset: -4px -2px; } /* lines this close: a taller hit area would lie over the next line's fields and take their clicks */
+.query__fields .link--alias { color: var(--color-muted); }
 kbd { padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--color-rule-2); font-family: var(--font-body); font-size: inherit; }
 /* the combobox's listbox: under the field, over what follows */
 .suggest {

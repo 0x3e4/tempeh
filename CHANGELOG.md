@@ -977,6 +977,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The decisions search's field list hits the field under the pointer: the
+  links' hit areas lay over the next line's fields there, so a hover
+  named another field and some could not be clicked. The short names
+  (`id:`, `ip:`, ...) can be clicked too. The drain and maintenance links
+  on a phone's status page no longer overlap either.
 - The documentation did not build from a checkout with CRLF line ends
   (git's `core.autocrlf` on Windows): the table of contents became a page
   that the nav lacked.
