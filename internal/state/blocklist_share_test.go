@@ -57,7 +57,7 @@ func TestBlocklistStoreLossThenEscalation(t *testing.T) {
 // Regression: an unblock as the first write after the loss did the same.
 // Now nothing else is dropped. The unblock itself can come back, as a
 // ban's removal can: the other worker still holds the entry and gives it
-// back with the rest (README "Several workers"); it expires on its own.
+// back with the rest (docs "Several workers"); it expires on its own.
 func TestBlocklistStoreLossThenRemove(t *testing.T) {
 	st := &memStore{m: map[string]string{}}
 	a, b := NewBlocklist(100), NewBlocklist(100)

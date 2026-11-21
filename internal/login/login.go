@@ -47,7 +47,7 @@ type Endpoint struct {
 	// FailureStatus are the statuses of a failed login. Default: 401, 403.
 	FailureStatus []int `yaml:"failure_status"`
 	// What else tells a failed login from a good one, for apps and
-	// identity providers that answer both with the same status (README
+	// identity providers that answer both with the same status (docs
 	// "Logins"). SuccessStatus: the statuses of a good login; any other
 	// below 500 (but 429) failed. FailureLocation: text a redirect's
 	// Location holds when it failed (/login?error). FailureBody: text the
@@ -121,7 +121,7 @@ func (e *Endpoint) matches(host, method, path string) bool {
 
 // preset is what an identity provider's login form takes and how it
 // answers a failed login, in its stock theme: an assumption to check with
-// one wrong password (README "Logins").
+// one wrong password (docs "Logins").
 type preset struct {
 	account  string
 	success  []int

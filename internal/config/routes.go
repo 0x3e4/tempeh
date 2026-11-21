@@ -257,7 +257,7 @@ func CheckRoute(host string, r Route, defaultVerify string) (string, Route, erro
 }
 
 // Timeouts bound how long tempeh waits on an upstream and on a visitor
-// (README "Timeouts"). 0 keeps the default, or what the backend says.
+// (docs "Timeouts"). 0 keeps the default, or what the backend says.
 type Timeouts struct {
 	// Connect bounds connecting to an address and the TLS handshake
 	// (default 30s). It belongs to the addresses: a backend's, or a
@@ -323,7 +323,7 @@ func shortDuration(d time.Duration) string {
 }
 
 // Balance says how requests are spread over an upstream's addresses
-// (README "Balancing").
+// (docs "Balancing").
 type Balance struct {
 	// Method is round_robin (the default: in turn, by weight) or
 	// least_conn (the address with the fewest requests in flight for its

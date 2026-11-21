@@ -39,7 +39,7 @@ ENTRYPOINT ["tempeh", "enforce"]
 
 # --- documentation (optional) ------------------------------------------------
 # docker build --target docs -t tempeh-docs .
-# The documentation site, built from README.md (scripts/docs.sh) and served
+# The documentation site, built from docs/ (scripts/docs.sh) and served
 # by nginx; nothing on it loads from elsewhere. setup.sh offers to host it.
 # Material for MkDocs reaches its end of life in May 2027; Zensical, its
 # successor, reads the same mkdocs.yml.
@@ -49,7 +49,7 @@ ENV NO_MKDOCS_2_WARNING=1
 # --build-arg DOCS_SITE_URL=https://example.com/docs/
 ARG DOCS_SITE_URL
 WORKDIR /src
-COPY README.md mkdocs.yml ./
+COPY mkdocs.yml ./
 COPY docs ./docs
 COPY scripts/docs.sh scripts/docs.awk ./scripts/
 COPY internal/api/dashboard/fonts ./internal/api/dashboard/fonts

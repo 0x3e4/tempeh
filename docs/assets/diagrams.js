@@ -1,4 +1,4 @@
-// Draws the diagrams (```mermaid in README.md, a div.diagram here) with the
+// Draws the diagrams (```mermaid in docs/*.md, a div.diagram here) with the
 // mermaid served next to this file, in the site's colours, and opens every
 // diagram and screenshot larger on a click. Nothing loads from elsewhere.
 (() => {

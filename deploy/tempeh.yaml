@@ -10,7 +10,7 @@ listen:
   proxy_protocol: false
   # An onion service: tor's HiddenServicePort target, with
   # HiddenServiceExportCircuitID haproxy so every visitor is its circuit
-  # (README "Onion services (Tor)"). Plain HTTP; e.g. "127.0.0.1:8090".
+  # (docs "Onion services (Tor)"). Plain HTTP; e.g. "127.0.0.1:8090".
   # Read at startup.
   onion: ""
   # After SIGTERM, keep answering this long before closing the listeners:
@@ -26,7 +26,7 @@ listen:
 # Certificates for listen.https. A client gets the one for the name it asks
 # for (SNI), else one whose wildcard covers it, else cert, else the first.
 # The files are checked every reload and on config reload: renewals need no
-# restart (README "Several sites, one certificate each").
+# restart (docs "Several sites, one certificate each").
 tls:
   cert: ""                # PEM files; mount them into the container
   key: ""
@@ -37,7 +37,7 @@ tls:
 
 upstream: "http://nginx:80"   # or TEMPEH_UPSTREAM
 # Several addresses that serve the same sites take requests in turn, and one
-# that fails is left out for upstream_fail_timeout (README "Several upstreams"):
+# that fails is left out for upstream_fail_timeout (docs "Several upstreams"):
 # upstream: ["https://10.0.0.11:443", {url: "https://10.0.0.12:443", weight: 2}, {url: "https://10.0.0.13:443", backup: true}]
 upstream_fail_timeout: 10s
 # Ask each address on its own; without a path an address counts as down only
@@ -51,13 +51,13 @@ upstream_health:
   # port: 0               # another port, e.g. 8080 for Traefik's /ping
   # fall: 3               # failures in a row to leave it out
   # rise: 2               # passes in a row to take it back
-# How long to wait on the main upstream (README "Timeouts"); read at startup.
+# How long to wait on the main upstream (docs "Timeouts"); read at startup.
 # Backends and routes take timeout: with the same keys, read for uploads too.
 upstream_timeout:
   connect: 30s            # connecting and the TLS handshake
   response: 60s           # the response headers; what follows is not timed
   idle: 0s                # a WebSocket silent this long is closed; 0: never
-# How requests spread over the main upstream's addresses (README "Balancing");
+# How requests spread over the main upstream's addresses (docs "Balancing");
 # backends and routes take balance: with the same keys. Read at startup.
 upstream_balance:
   method: round_robin     # or least_conn: the fewest requests in flight for the weight
@@ -67,7 +67,7 @@ upstream_balance:
 # With an https:// upstream that keeps a certificate per site (nginx with its
 # listen 443 ssl blocks unchanged, behind tempeh): connect to the upstream's
 # address, ask for the request's host name in the handshake, and check the
-# certificate against it. README "Leaving your proxy's sites as they are".
+# certificate against it. docs "Leaving your proxy's sites as they are".
 upstream_sni_from_host: false
 # How much of an https upstream's certificate is checked, or
 # TEMPEH_UPSTREAM_TLS_VERIFY: full, ignore_expiry (the chain and the name still
@@ -87,7 +87,7 @@ upstream_tls_verify: full
 #                             # metadata or own ports); the dashboard writes it
 #   shop.example.com:         # or a list: the first route that holds takes a
 #     - name: api             # request (path, methods and when all hold); one
-#       path: /api            # none takes gets 404. README "Routes and backends"
+#       path: /api            # none takes gets 404. docs "Routes and backends"
 #       strip_prefix: false   # true: the upstream gets /orders for /api/orders
 #       methods: [GET, POST]
 #       backend: api          # an entry of backends, in place of upstream
@@ -101,7 +101,7 @@ backends: {}
 #   api: {upstream: [http://api-a:8080, http://api-b:8080], health: {path: /healthz}}
 #   web: {upstream: http://web:3000}
 # What routes and backends with guarded: true may still reach: an address with
-# a port, an address or a network, no names (README "Routes added on the
+# a port, an address or a network, no names (docs "Routes added on the
 # dashboard"). Only here, by hand: the dashboard never writes it. On reload.
 upstream_allow: []           # e.g. ["127.0.0.1:3000", "[::1]:3000"]; tempeh's own ports only by address:port
 
@@ -254,7 +254,7 @@ cluster:
   # Workers on different hosts, without a shared /data: they share all of
   # the above through Redis or Valkey (7 or later) instead, and also the
   # counters each worker otherwise keeps to itself, so the load balancer may
-  # send a client to any worker. See README "Several hosts".
+  # send a client to any worker. See docs "Several hosts".
   redis:
     url: ""               # or TEMPEH_REDIS_URL; e.g. redis://tempeh:secret@redis.example.com:6379/0, rediss:// for TLS
     password_file: ""     # instead of a password in the url
@@ -380,19 +380,19 @@ challenge:
   # automation gives away. enforce refuses navigator.webdriver, headless Chrome
   # and the objects of automation tools, and asks what does not add up with the
   # headers for a proof of work four bits harder; shadow only records; off
-  # measures nothing. README "Challenges".
+  # measures nothing. docs "Challenges".
   checks: enforce
   key_file: /data/challenge.key   # signs challenges and cookies; workers share it
   cookie: tempeh_clearance      # the clearance cookie's name; not visitor_cookie.name
   # Privacy Pass issuers whose tokens clear a client in place of the
   # challenge: Safari on iOS and macOS fetches one unnoticed (Apple's
-  # Private Access Tokens). Read at startup. README "Without the wait".
+  # Private Access Tokens). Read at startup. docs "Without the wait".
   private_tokens:
     issuers: []           # their server names, e.g. [demo-pat.issuer.cloudflare.com] to test
     max_age: 5m           # how long a challenge's token is taken, 1m to 1h
 
 # Answer auth requests from a reverse proxy that forwards requests itself:
-# nginx auth_request, Traefik forwardAuth, Caddy forward_auth (README "Auth
+# nginx auth_request, Traefik forwardAuth, Caddy forward_auth (docs "Auth
 # requests"). It asks at /.tempeh/auth and gets 200, or 403 with the page;
 # nginx fetches the page from /.tempeh/page. Only trusted_proxies may ask.
 # Read at startup.
@@ -402,14 +402,14 @@ auth:
 # Links that show one decision to someone without the dashboard, such as a
 # visitor who was blocked: the dashboard's share button, tempeh ctl share or
 # POST /v1/events/{id}/share make them, at /.tempeh/share/<token> on the
-# site the request went to (README "Sharing a decision"). A link works for
+# site the request went to (docs "Sharing a decision"). A link works for
 # as long and as often as chosen when it is made.
 share:
   enabled: true           # read at startup
   max_ttl: 168h           # the longest a link may work (7 days); applies on reload
 
 # How the challenge, the blocked page, the error pages and the page at a
-# shared link look and what they say, for all hosts and per host (README
+# shared link look and what they say, for all hosts and per host (docs
 # "Pages"). Settings, not markup: texts are
 # escaped, colors hex, links http(s) or mailto. The dashboard previews
 # changes and writes this block. Applied on reload, logos included.
@@ -448,7 +448,7 @@ robots:
 
 # Group each host's requests by how their clients look (handshake, headers,
 # browser), so a scraper spread over thousands of residential addresses
-# shows up as one swarm, and set swarm.* for the rules (README "Swarms").
+# shows up as one swarm, and set swarm.* for the rules (docs "Swarms").
 # Each worker counts what it sees. Read at startup. tempeh ctl swarms lists
 # them; tempeh ctl ban <id>[@host] -ttl 1h blocks one.
 swarms:
@@ -459,7 +459,7 @@ swarms:
   max_networks: 10000     # about 2 KB each
 
 # A cookie tempeh gives browsers that load a page, to see who comes back
-# (client.returning, swarm.returning; README "Swarms"). It holds no id:
+# (client.returning, swarm.returning; docs "Swarms"). It holds no id:
 # when it was issued, sealed and bound to the client's network, TLS
 # fingerprint, User-Agent and host. The upstream never sees it, and
 # responses a shared cache may store (public, s-maxage) don't get it.
@@ -470,7 +470,7 @@ visitor_cookie:
   name: tempeh_visit      # its name; not challenge.cookie
 
 # What each request costs the upstream, in typical requests of its host
-# (README "Costs"): fixed for the routes listed, otherwise learned from how
+# (docs "Costs"): fixed for the routes listed, otherwise learned from how
 # long the upstream takes to answer. Sets req.cost, client.cost_1m and
 # swarm.cost_1m. Default and routes apply on reload.
 costs:
@@ -507,7 +507,7 @@ mcp:
 # api-unknown-endpoint and api-schema-violation, in shadow mode. Each API's
 # endpoints are also learned from its traffic, those its document lacks
 # marked (dashboard "apis", tempeh ctl openapi <api> [-draft]). Applied on
-# reload. README "APIs (OpenAPI)".
+# reload. docs "APIs (OpenAPI)".
 openapi:
   apis: []
   # - name: shop                   # in decisions; default host+path
@@ -533,7 +533,7 @@ tarpit:
 # What action: labyrinth answers with: pages of generated nonsense whose
 # links lead to more of them, for crawlers that take what they were refused.
 # Put a rule on them, e.g. ai-training-crawlers with action: labyrinth.
-# Never a verified search engine; read at startup. README "Labyrinth".
+# Never a verified search engine; read at startup. docs "Labyrinth".
 labyrinth:
   delay: 2s               # each page held this long, in a place of the tarpit's
   links: 6                # links per page into the labyrinth
@@ -548,7 +548,7 @@ state:
   # A client whose reputation reaches penalty is banned for first, twice as long
   # each time it comes back to it, up to max; clear of trouble for forget after
   # its last ban, it starts over. Shared addresses (CGNAT) are banned for all
-  # behind them: keep max short there. penalty 0: off. README "Repeat offenders".
+  # behind them: keep max short there. penalty 0: off. docs "Repeat offenders".
   offender_bans:
     penalty: 300
     first: 10m
@@ -715,7 +715,7 @@ stats:
 # Client addresses in what tempeh keeps, ships and shows (events, stats, logs,
 # alerts, the counts shared through Redis): keep them, or pseudonymize them with
 # a key that changes every day and cannot be taken back. Bans and the kernel
-# blocklist keep the addresses they block. Read at startup. README "Privacy".
+# blocklist keep the addresses they block. Read at startup. docs "Privacy".
 privacy:
   addresses: keep         # or pseudonymize
 

@@ -761,6 +761,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The documentation is a page per topic in `docs/`, written to read on
+  GitHub as it is, instead of one README of 8400 lines. The README is the
+  repository's front page: what tempeh is, where to start, and every page
+  by part. The site and the dashboard's `docs/` are built from the same
+  pages, at the same addresses.
 - **GreyNoise is one of the lookups.** Its own section, API and dashboard
   card are gone: `lookups.greynoise` turns it on (`enabled`,
   `daily_limit`, `min_score`, `cache`), rules read

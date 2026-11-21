@@ -809,7 +809,7 @@ keep compose.yml
   fi
   if [ "$docs" = y ]; then
     say ""
-    say "  docs: # the documentation, built from README.md; see scripts/docs.sh"
+    say "  docs: # the documentation, built from docs/; see scripts/docs.sh"
     say "    build: {context: ., target: docs}"
     say "    image: tempeh-docs:local"
     say "    networks: [tempeh] # served through tempeh as $docs_host"

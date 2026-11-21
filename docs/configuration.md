@@ -1,0 +1,84 @@
+# Configuration
+
+Everything is configured in one YAML file. [`deploy/tempeh.yaml`](../deploy/tempeh.yaml)
+documents every key with its default. tempeh reloads it on `SIGHUP`,
+`tempeh ctl reload`, or on its own with `watch_rules`.
+
+A reload takes up:
+
+| Area | Settings |
+| --- | --- |
+| Certificates | `tls` (but not `tls.reload`) |
+| Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `bots.categories` |
+| Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers` |
+| Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
+| Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `kernel.include_bans`, `share.max_ttl` |
+| The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth` and `oidc`, except `oidc.ask_name`), `write_config` |
+
+Everything else is read once at the start and needs a restart, such as
+`listen.https`, `upstream_timeout.response`, `login.endpoints` or
+`state.max_clients`. The reload names each such setting that changed (in
+the log, in `tempeh ctl reload`, on the dashboard), on every reload until
+the restart.
+
+| Section | What it controls |
+| --- | --- |
+| **`listen`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`) |
+| **`tls`** | certificates: one per site, picked by SNI, renewals picked up without a restart |
+| **`upstream`** | where allowed requests go: one address or several, with `upstream_fail_timeout`, `upstream_health`, `upstream_timeout` and `upstream_balance` (see [Several upstreams](quick-start.md#several-upstreams), [Timeouts](routes-and-backends.md#timeouts) and [Balancing](routes-and-backends.md#balancing)); `upstream_sni_from_host` for a proxy that keeps its own certificates, `upstream_tls_verify` for an expired or self-signed one |
+| **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](routes-and-backends.md#routes-and-backends)); `guarded` on what the dashboard writes, and `upstream_allow` for what those may reach anyway |
+| **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
+| **`write_config`, `rule_modes`, `bots.categories`** | whether changes made on the dashboard or through the admin API go into this file; the modes of rules by id; what to do with each category of bots (see [Written into tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml)) |
+| **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
+| **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
+| **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`, for the requests tempeh checks and for the addresses in the [audit log](reporting-and-grafana.md#audit-log); JA4 from a TLS terminator in front |
+| **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
+| **`feeds`** | address lists for rules (`client.feeds`): a service's by `preset` or your own, fetched every `every`; `lists` can be changed on the dashboard, and a list with `key: <service>` is fetched with that service's key (see [Address lists](sigma-rules.md#address-lists)) |
+| **`integrations`** | `dir`: definition files of services (their keys, the hosts those go to, their lists), besides the built-in ones (see [Integrations](sigma-rules.md#integrations)) |
+| **`lookups`** | the services' lookups for rules (`client.lookups`), per service id (`greynoise`, `abuseipdb`, ...): `enabled`, `daily_limit`, `min_score`, `cache`; all off by default; set on the dashboard too (see [Lookups](sigma-rules.md#lookups)) |
+| **`reports`** | `abuseipdb`: reports of enforced blocks for an attack (`enabled`, `dry_run`, `daily_limit`, `cooldown`, `comment`, `rules`); off, and a dry run, by default; set on the dashboard too (see [Reports to AbuseIPDB](sigma-rules.md#reports-to-abuseipdb)) |
+| **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
+| **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
+| **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
+| **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
+| **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
+| **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files, and bans for [repeat offenders](how-a-decision-is-made.md#repeat-offenders) |
+| **`events`** | event log path, size, ring buffer, sampling, header and query redaction; `history`: where older decisions are read back from (Graylog, Loki, OpenSearch or Elasticsearch; see [Older decisions from the log system](log-shipping-syslog-gelf-loki.md#older-decisions-from-the-log-system)) |
+| **`audit`** | the audit file for `tempeh ctl audit` and `/v1/audit`: path (next to `events.path` by default) and `max_size_mb` (see [Audit log](reporting-and-grafana.md#audit-log)) |
+| **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
+| **`labyrinth`** | the pages `action: labyrinth` answers with: how long each is held, links per page, a corpus of one's own (see [Labyrinth](ai-bots-and-agents.md#labyrinth)) |
+| **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, counting clients per network (the IPv6 /48, the /24 of a cloud), and the visitor cookie that shows who comes back |
+| **`mcp`** | MCP endpoints: auth, origins, clients, methods, tools, message size and rate |
+| **`openapi`** | the APIs checked against their OpenAPI documents (found on the upstream, a URL or a file) and whose endpoints are learned |
+| **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |
+| **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
+| **`notify`** | apprise-api URL or key, events, batching, attack threshold; set on the dashboard too, where the server, destinations and key are kept as secrets (see [Alerts](alerts-apprise.md#alerts-apprise)) |
+| **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
+| **`privacy`** | `addresses`: keep them, or pseudonymize them in what tempeh keeps, ships and shows (see [Privacy](privacy.md#privacy)) |
+| **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |
+| **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy or OpenID Connect, roles by group, and its actions, and its [MCP server](mcp-access-to-tempeh.md#mcp-access-to-tempeh), and the documentation it serves under `docs/` (`docs_dir`, `docs_url`) |
+| **`fail_open`** | let requests through on internal errors (default `true`) |
+
+Environment variables override the file where secrets or per-deployment values belong:
+
+| Variable | Purpose |
+| --- | --- |
+| `TEMPEH_CONFIG` | config file path |
+| `TEMPEH_UPSTREAM` | upstream URL; several comma separated |
+| `TEMPEH_UPSTREAM_TLS_VERIFY` | `upstream_tls_verify`: `full`, `ignore_expiry` or `off` |
+| `TEMPEH_NODE` | this worker's name (`cluster.node`) |
+| `TEMPEH_REDIS_URL` | `cluster.redis.url`, password included |
+| `TEMPEH_TRUSTED_PROXIES`, `TEMPEH_PROXY_PROTOCOL` | `trusted_proxies` (comma-separated) and `listen.proxy_protocol` (`true`/`false`) |
+| `TEMPEH_ADMIN_TOKEN` | admin token (otherwise generated in `/data/admin.token`) |
+| `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
+| `TEMPEH_APPRISE_URL`, `TEMPEH_APPRISE_URLS` | apprise-api address and stateless Apprise URLs |
+| `TEMPEH_GREYNOISE_KEY` | GreyNoise's API key (its lookups and lists); wins over one set on the dashboard |
+| `TEMPEH_<ID>_KEY` | a service's key, such as `TEMPEH_ABUSEIPDB_KEY` (see [Integrations](sigma-rules.md#integrations)); wins over one set on the dashboard |
+| `TEMPEH_DASHBOARD_USER_HEADER`, `TEMPEH_DASHBOARD_DEFAULT_USER` | `dashboard.user_header` (the header your login proxy names the user in) and `dashboard.default_user` |
+| `TEMPEH_DASHBOARD_AUTH`, `TEMPEH_DASHBOARD_GROUPS_HEADER` | `dashboard.auth` (`proxy` or `oidc`) and `dashboard.groups_header` (see [Signing in and roles](signing-in-and-roles.md#signing-in-and-roles)) |
+| `TEMPEH_OIDC_ISSUER`, `TEMPEH_OIDC_CLIENT_ID`, `TEMPEH_OIDC_CLIENT_SECRET` | `dashboard.oidc.issuer`, `.client_id` and `.client_secret` |
+| `TEMPEH_DASHBOARD_DOCS_URL` | `dashboard.docs_url`: where the dashboard's *docs* link goes (your own docs; tempeh's README by default) |
+| `TEMPEH_ADMIN_URL`, `TEMPEH_ADMIN_TOKEN_FILE` | where `tempeh ctl` finds the admin API (default `http://127.0.0.1:9000`) and its token |
+
+---
+

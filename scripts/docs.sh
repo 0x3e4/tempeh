@@ -1,7 +1,8 @@
 #!/bin/sh
-# docs.sh builds the documentation site from README.md, which stays its one
-# source: scripts/docs.awk makes a page of every section, mkdocs.yml puts
-# them in order, and MkDocs with the Material theme renders them. Nothing on
+# docs.sh builds the documentation site from the pages in docs/ (one
+# Markdown file each, written to read on GitHub as well): scripts/docs.awk
+# makes the few things MkDocs reads otherwise, mkdocs.yml puts them in
+# order, and MkDocs with the Material theme renders them. Nothing on
 # the finished site loads from elsewhere: the fonts, the search and the
 # diagram renderer are part of it.
 #
@@ -41,13 +42,14 @@ cp docs/*.png docs/*.svg "$out/"
 cp docs/assets/* "$out/assets/"
 cp "$mermaid" "$out/assets/mermaid.min.js"
 cp internal/api/dashboard/fonts/*.woff2 internal/api/dashboard/fonts/OFL.txt "$out/assets/fonts/"
-awk -v out="$out" -v repo="$repo" -f scripts/docs.awk README.md README.md
+awk -v out="$out" -v repo="$repo" -f scripts/docs.awk docs/*.md
 
-# Every page must be in mkdocs.yml's nav, and every page there must exist.
-for p in $(cat "$out/.pages"); do
-  grep -q " $p\.md$" mkdocs.yml || { echo "docs: $p.md (a section of README.md) is not in mkdocs.yml's nav" >&2; exit 1; }
+# Every page must be in mkdocs.yml's nav (MkDocs, strict, fails on one
+# there that does not exist).
+for f in docs/*.md; do
+  p=$(basename "$f")
+  grep -q " $p$" mkdocs.yml || { echo "docs: $p is not in mkdocs.yml's nav" >&2; exit 1; }
 done
-rm "$out/.pages"
 
 case ${1:-} in
   '') echo "wrote $out" ;;

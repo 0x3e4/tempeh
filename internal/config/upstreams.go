@@ -12,7 +12,7 @@ import (
 
 // Upstreams are the addresses one upstream answers at: one, or several
 // that serve the same sites (two nginx, say). tempeh spreads requests over
-// them by weight and leaves one out while it fails (README "Several
+// them by weight and leaves one out while it fails (docs "Several
 // upstreams"). In tempeh.yaml it is a URL or a list, whose items are URLs
 // or {url, weight, backup}.
 type Upstreams []Address

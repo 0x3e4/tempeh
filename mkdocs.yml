@@ -1,4 +1,4 @@
-# The documentation site, built from README.md by scripts/docs.sh (which
+# The documentation site, built from docs/*.md by scripts/docs.sh (which
 # writes build/docs) with MkDocs and the Material theme. Nothing on the site
 # loads from elsewhere: no web fonts from Google, no CDN, no repository
 # badge that asks GitHub's API.
@@ -48,7 +48,7 @@ markdown_extensions:
   - tables
   - toc:
       permalink: true
-      slugify: !!python/object/apply:pymdownx.slugs.slugify {kwds: {case: lower}} # GitHub's: README's links work
+      slugify: !!python/object/apply:pymdownx.slugs.slugify {kwds: {case: lower}} # GitHub's: the pages' links work there and here
   - pymdownx.highlight
   - pymdownx.superfences:
       custom_fences:
@@ -59,7 +59,7 @@ markdown_extensions:
 
 validation:
   nav:
-    omitted_files: warn # with --strict: a README section missing below fails the build
+    omitted_files: warn # with --strict: a page of docs/ missing below fails the build
     not_found: warn
   links:
     not_found: warn

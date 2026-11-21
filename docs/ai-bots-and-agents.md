@@ -1,0 +1,246 @@
+# AI bots and agents
+
+AI traffic comes in four kinds, and a site usually wants to treat them
+differently:
+
+| Kind | Category, `client.ai_purpose` | Examples |
+| --- | --- | --- |
+| Training crawlers | `ai_crawler`, `training` | GPTBot, ClaudeBot, CCBot, Bytespider, Meta-ExternalAgent |
+| AI search indexers | `ai_assistant`, `search` | OAI-SearchBot, Claude-SearchBot, PerplexityBot, DuckAssistBot |
+| Fetches a person asked for | `ai_assistant`, `user` | ChatGPT-User, Claude-User, Perplexity-User, MistralAI-User |
+| Agents driving a browser | `ai_agent`, `agent` | ChatGPT agent (signs its requests) |
+
+## How bot claims are verified
+
+A name in the User-Agent is only a claim. tempeh checks it with what the
+operator documents, and sets `client.bot_verified` and `client.verified_by`:
+
+| `verified_by` | The check |
+|---|---|
+| `ip_ranges` | the address is in the list the operator publishes (OpenAI, Anthropic, Perplexity, Common Crawl, Google, Bing, Apple and DuckDuckGo) |
+| `dns` | forward-confirmed reverse DNS, for the search engines that document it |
+| `signature` | a [Web Bot Auth](#web-bot-auth-signatures) signature |
+
+`verify_crawlers` (on by default) turns these checks on. The `bots` block
+says how; it is read at startup:
+
+```yaml
+verify_crawlers: true
+bots:
+  ranges:
+    refresh: 12h                   # at least 1h
+    cache: /data/bot-ranges.json   # the last good lists, used until the first download
+    # sources: replaces the built-in lists
+    #   - {url: https://example.com/bots.json, bots: [ExampleBot]}
+  web_bot_auth:
+    max_age: 1h                    # longest signature lifetime accepted, 1m to 168h
+```
+
+tempeh downloads the address lists every `bots.ranges.refresh` (12 hours)
+and keeps the last good copy in `bots.ranges.cache`. So a restart verifies
+before the next download, and a failed download changes nothing. Prefixes
+wider than /16 (IPv4) or /32 (IPv6) are dropped, so a broken list can't
+vouch for half the internet. `bots.ranges.sources` replaces the built-in
+lists; each entry needs an `https` `url` and the `bots` it lists.
+
+## Web Bot Auth signatures
+
+Web Bot Auth is HTTP message signatures (RFC 9421) with a `Signature-Agent`
+header. This is how ChatGPT agent identifies itself; its User-Agent is
+plain Chrome.
+
+tempeh fetches the keys from `/.well-known/http-message-signatures-directory`
+of the agents listed in `bots.web_bot_auth.agents`, and of no one else. The
+agent a request names is attacker input, and fetching it would let anyone
+make tempeh send requests. `agents` is keyed by `https` origin, each with a
+`name`, an `operator` and a `purpose` (`agent`, `user`, `search` or
+`training`). ChatGPT agent is in it by default.
+
+A signature verifies only when:
+
+- it is current: `created` and `expires` at most `max_age` apart (1 hour
+  by default);
+- it covers the host (`@authority` or `@target-uri`) and the agent;
+- its nonce is new: a nonce is accepted once per worker, or once in the
+  cluster with `cluster.redis`;
+- the covered host is the name the client asked for in the TLS handshake,
+  so a signature the agent made for another site can't be replayed here
+  with that site in `Host`. Over tempeh's own TLS a request without that
+  name is not verified;
+- the host is one tempeh serves: listed in `hosts`, or, without it, named
+  by a certificate tempeh serves.
+
+> [!IMPORTANT]
+> Behind a proxy that terminates TLS, set `hosts`, or no signature
+> verifies: tempeh can't tell your sites from the one a captured signature
+> was made for.
+
+<details>
+<summary>How long an agent's keys count</summary>
+
+The keys are read again every hour. A key verifies only inside its
+`nbf`..`exp`, checked when it is used, and only while its directory lists
+it. A directory that answers without it, or with 404 or 410, ends it. One
+that can't be reached keeps its keys for at most 24 hours.
+
+</details>
+
+## Default AI rules
+
+`client.verifiable` says the claim could have been checked. A verifiable
+claim that fails is someone borrowing the name. `client.operator` names the
+company. `client.operator_rate_1m` counts a verified operator's requests to
+the host across all its addresses: AI fetchers share addresses between many
+users, so per-address counters say little about them.
+
+The default policies:
+
+| Rule | What | Mode |
+| --- | --- | --- |
+| `ai-bot-unverified` | a verifiable AI claim that fails gets a challenge; scripts get 403 | enforce |
+| `ai-training-crawlers` | block training crawlers | shadow: decide, then enforce |
+| `ai-operator-rate` | tarpit a verified operator above 120 requests a minute per host | shadow: tune, then enforce |
+
+```yaml
+  # Allow AI search and fetches for users on the docs site only
+  - id: ai-only-on-docs
+    when: >
+      client.ai_purpose in ["search", "user", "agent"] && client.bot_verified
+      && req.host != "docs.example.com"
+    action: block
+```
+
+A verified AI fetcher still goes through every attack rule. ChatGPT-User and
+agents fetch URLs that people (or prompt injections) chose, so being
+verified is no reason to skip them.
+
+## robots.txt, enforced
+
+Crawlers say they honour robots.txt; tempeh checks. When a client claiming
+to be a crawler or AI fetcher first asks for a host, tempeh reads that
+host's `/robots.txt` from the upstream and keeps it for `robots.ttl` (10
+minutes). Then it sets `req.robots` to `allow` or `disallow` for the bot the
+client claims to be. Browsers are never checked.
+
+```yaml
+robots:
+  enabled: true
+  ttl: 10m                # how long a host's robots.txt is kept
+  max_hosts: 1000
+```
+
+- **Matching** follows RFC 9309: the bot's own group, else `*`; `*` and `$`
+  patterns; the longest rule wins, allow on a tie.
+- **A file it can't read** never leads to a block. A 4xx means no rules; a
+  5xx, a redirect or an error leaves `req.robots` unknown. Requests don't
+  wait for the file: until it is in, `req.robots` is empty.
+- **Bounds.** `ttl` is at least 1m. Files of up to `max_hosts` hosts are
+  kept; past that, the one used least recently goes. Only hosts tempeh
+  serves (`hosts`) start a fetch. The block is read at startup.
+
+Two default rules use it:
+
+| Rule | What | Mode |
+| --- | --- | --- |
+| `robots-txt-ignored` | block training and search crawlers where robots.txt says no | enforce |
+| `robots-txt-ignored-other` | the same for search engines, SEO tools and fetches for a person | shadow |
+
+> [!NOTE]
+> Search engines keep robots.txt for up to a day, and OpenAI says
+> ChatGPT-User may not follow it because a person asked: watch the second
+> rule before you enforce it.
+
+## AI bots on the dashboard
+
+The dashboard's *AI bots and agents* lists them with their verification, in
+three kinds:
+
+| Kind | Means |
+|---|---|
+| **verified** | the check the operator documents passed |
+| **not verified** | the operator documents a check (published ranges, DNS or a signature) and it failed |
+| **unverifiable** | the operator publishes neither ranges nor a DNS name for it (Meta's crawlers, DuckAssistBot, Bytespider and others): the claim may be true |
+
+*Not verified* is most likely someone else using the name: a scanner that
+sends ClaudeBot's or GPTBot's User-Agent from its own addresses. Many names
+with about the same count are usually one tool going through a list of AI
+User-Agents.
+
+A row shows those decisions (`?bot=ClaudeBot&verified=no`), and the trace
+has an *operator* line.
+
+Whether the operators' lists loaded is under *status* as *bot address
+lists* and in `tempeh ctl status`: how many of them, how old the newest is,
+and which the last download did not get. A list that never loaded verifies
+nothing, so every claim of its bots is *not verified* until it does. When
+they all are, look there first.
+
+## Labyrinth
+
+A crawler that takes what it was refused can get, instead of a 403, pages
+of generated nonsense whose links lead to more of them. It spends its time
+on them, and what it trains on is worthless. A rule sends it in with
+`action: labyrinth`:
+
+```yaml
+rules:
+  - id: ai-training-crawlers
+    when: client.category == "ai_crawler"
+    action: labyrinth
+  - id: robots-txt-ignored
+    when: req.robots == "disallow" && client.ai_purpose in ["training", "search"] && !mcp.endpoint
+    action: labyrinth
+
+labyrinth:
+  delay: 2s      # each page held this long, in a place of the tarpit's (0 to 30s)
+  links: 6       # links per page into the labyrinth (1 to 20)
+  corpus: ""     # a text file of your own the pages are made from; "": tempeh's
+```
+
+The `labyrinth` block is read at startup.
+
+The pages are an article with headings, paragraphs and a list of links,
+`200 OK`, like any page of the site. The text comes from a word chain
+learned from a corpus: tempeh's own, written for it (gardens, rivers,
+archives, bread), or `corpus`, a text of yours, so they read like your
+site. It is nonsense, not misinformation: no fact is bent, the sentences
+just lead nowhere.
+
+### Labyrinth links
+
+The same address gives the same page, on every worker and every time. The
+page is made from the host and the path, under the key the workers share,
+so fetching it again shows nothing random.
+
+Its links are signed, and no other page holds them. So whoever asks for
+one follows the labyrinth: tempeh answers it with the next page, whatever
+the rules say (but a block), and the upstream never sees it. Rules see
+`req.labyrinth` on such a request, and the trace names `labyrinth.link`. A
+link changed by one character, or taken to another host, is an ordinary
+address.
+
+### Who stays out of the labyrinth
+
+- **Order.** An explicit block wins over the labyrinth, and the labyrinth
+  wins over a block by score: a crawler sent in stays in even when its
+  requests score high. A page of the labyrinth earns no penalty, so it
+  does not lead to a ban and out of the labyrinth.
+- **Verified search engines** never go in: they get the block instead, so
+  your search ranking is safe. The pages also say `noindex`.
+- **Auth requests** (nginx, Traefik, Caddy asking tempeh) pass no page on,
+  so there the labyrinth is a block.
+
+### What the labyrinth costs
+
+A page is a few kilobytes made in well under a millisecond. `delay` holds
+each one in a place of the tarpit's (`tarpit.max_concurrent`); when they
+are all taken, pages go out at once.
+
+The dashboard offers a *labyrinth* filter on its decisions once a rule
+that sends there is loaded (enforce or shadow) or a page went out, and a
+figure once the window counts a page.
+`tempeh ctl events -action labyrinth`, `ctl stats`, and
+`tempeh_labyrinth_pages_total` on `/metrics` count them.
+
+---
+

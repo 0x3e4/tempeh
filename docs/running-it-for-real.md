@@ -1,0 +1,116 @@
+# Running it for real
+
+A checklist for production. All options are documented in
+[`deploy/tempeh.yaml`](../deploy/tempeh.yaml).
+
+## TLS and JA4
+
+Point `tls.cert`/`tls.key` at real certificates, or one per site (see
+[Several sites](quick-start.md#several-sites-one-certificate-each)). tempeh must terminate
+TLS itself to compute JA4.
+
+If something else terminates TLS (a CDN or load balancer), set
+`trusted_proxies`. If that component can compute JA4 (e.g. the
+nginx/HAProxy JA4 modules), set `ja4_header` too.
+
+## Never expose the admin API
+
+Bind it to localhost or an internal network. It is authenticated with a
+token, but it can ban and unban.
+
+## Plain TCP, never Multipath TCP
+
+Go listens with MPTCP by default where the kernel has it. tempeh's
+listeners (edge, admin API, dashboard) turn it off, and the module's
+`godebug multipathtcp=0` keeps it off for any other socket.
+
+CVE-2026-98432, a Linux TCP bug that gives remote root, was shown through an
+MPTCP listener. The bug itself is in the kernel's IPv4 TCP code: keep the
+host's kernel current, whatever listens on it.
+
+## Start in shadow mode
+
+Put anything you're not sure about in shadow mode, then compare
+`tempeh ctl events -action shadow` and `tempeh simulate` against real
+traffic.
+
+## Shared addresses
+
+Behaviour and reputation are tracked per IP (per /64 for IPv6). Many users
+behind one NAT share a reputation, so keep `block_penalty` moderate if that
+applies to you.
+
+Someone holding a large IPv6 allocation (a /48) can rotate through many
+/64s, and a scraper in a cloud through its IPv4 addresses. tempeh also
+counts each client's network (the /48, and the /24 of a hosting network,
+see [Networks](swarms.md#networks)) and the [swarms](swarms.md#swarms) of clients that look
+alike, so the next address meets what the others earned; the default rules
+that act on it (`network-rotation`, `network-reputation`) start in shadow
+mode. An internet provider's IPv4 range is not counted: it is many
+households.
+
+## Fail-open
+
+With `fail_open: true` (the default), an internal error lets the request
+through rather than taking your site down, and a rule that errors (a
+header it reads left out) is skipped.
+
+With `false`, such a rule counts as matched if it is enforced and blocks,
+tarpits or challenges, so a client can't make it fail on purpose.
+
+**A request too large for a rule's cost limit** counts as matched by it
+either way, if the rule blocks, tarpits, challenges or sends to the
+labyrinth: the client sizes the request, and a few dozen kilobytes of
+padding in a cookie would otherwise switch the rule off. In shadow mode
+it counts towards what enforcing would do. A rule that scores or allows
+is skipped then. The trace names the rule and its cost limit, and the
+rule tester counts such a request as matched. A route's `when` past its
+cost limit refuses the request rather than letting it fall to the route
+after it.
+
+The shipped rules stay within their limits for a request of 8 KB in its
+path, query and cookie each, more than common proxies take in a line.
+One of your own that would not (a long regex over the whole path) is
+named when the rules load: in the log, in `tempeh check`, in the answer
+to a reload (`ctl reload`, the dashboard): make its costly part wait
+behind a cheap condition.
+
+## Slow clients
+
+| Limit | Default | What it bounds |
+| --- | --- | --- |
+| `limits.buffer_body` | 64 KiB | request bodies up to this are received completely before anything goes upstream; of larger ones, this much is read first |
+| `limits.read_timeout` | 60 s | every request must arrive within it; 0 sets no bound, also not on a visitor that stops sending its body |
+| `limits.max_inflight_per_client` | 256 | requests in flight for one client; beyond that it gets 429 |
+
+Raise the timeout if you accept large uploads over slow links. Raise the cap
+if many users share one address and you can't set `trusted_proxies`.
+
+## HTTP/3 behind a CDN
+
+tempeh can serve [HTTP/3](quick-start.md#http3) itself as the first hop
+(`listen.http3`). Clients that offer HTTP/3 use it only where the endpoint
+announces it (`Alt-Svc` or a DNS HTTPS record), and fall back to TCP
+otherwise.
+
+Whatever terminates HTTP/3 in front of tempeh (Cloudflare, nginx with
+`listen 443 quic`) forwards plain HTTP to it, so QUIC and QPACK never reach
+tempeh. Don't let anything on the host answer UDP 443 *past* tempeh. Kernel
+blocks cover UDP as well.
+
+## What gets stored
+
+Events redact:
+
+- credentials in headers: those in `events.redact_headers`, and any whose
+  name contains token, secret, password, apikey, auth, session, credential
+  or signature;
+- cookie values;
+- query parameters whose names look secret (`events.redact_query_params`),
+  also inside URLs: a parameter that holds a URL (`to=`, `next=`), and the
+  `Referer`.
+
+Secrets inside the path itself (`/reset/<token>`) are stored as they are.
+
+---
+

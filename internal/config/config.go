@@ -97,20 +97,20 @@ type Config struct {
 		SelfSigned bool          `yaml:"self_signed"` // generate a certificate if none is configured (testing only)
 	} `yaml:"tls"`
 	// Upstream is where requests go: a URL, or a list of URLs that serve the
-	// same sites, which tempeh spreads requests over (README "Several
+	// same sites, which tempeh spreads requests over (docs "Several
 	// upstreams").
 	Upstream Upstreams `yaml:"upstream"`
 	// UpstreamFailTimeout is how long an address of an upstream with
 	// several is left out after it failed to answer (default 10s).
 	UpstreamFailTimeout time.Duration `yaml:"upstream_fail_timeout"`
-	// UpstreamHealth checks each address of the upstream (README "Several
+	// UpstreamHealth checks each address of the upstream (docs "Several
 	// upstreams"); without a path there is no check.
 	UpstreamHealth Health `yaml:"upstream_health"`
 	// UpstreamTimeout bounds the waits for the main upstream: connect,
-	// response and idle (README "Timeouts"); read is limits.read_timeout.
+	// response and idle (docs "Timeouts"); read is limits.read_timeout.
 	UpstreamTimeout Timeouts `yaml:"upstream_timeout"`
 	// UpstreamBalance spreads requests over the main upstream's addresses
-	// (README "Balancing").
+	// (docs "Balancing").
 	UpstreamBalance Balance `yaml:"upstream_balance"`
 	// UpstreamSNIFromHost: with an https:// upstream, connect to its
 	// address but ask for the request's host name in the TLS handshake and
@@ -125,7 +125,7 @@ type Config struct {
 	// as a service hosted elsewhere. Keys are host names or *.domain, which
 	// stands for the subdomains. A key holds one route, or a list whose
 	// first match takes the request: one that matches none is answered
-	// 404 (README "Routes and backends").
+	// 404 (docs "Routes and backends").
 	Routes map[string]RouteList `yaml:"routes"`
 	// Backends are upstreams with a name, which routes send requests to:
 	// one health check and one set of addresses for every route naming it.
@@ -219,7 +219,7 @@ type Config struct {
 		// Redis lets workers on different hosts share everything a data
 		// directory shares, and also the counters each worker otherwise
 		// keeps to itself: reputation, per-minute counts, swarms, the
-		// kernel blocklist (README "Several hosts"). Needs cluster.node.
+		// kernel blocklist (docs "Several hosts"). Needs cluster.node.
 		Redis struct {
 			// URL is redis://[user:password@]host[:port][/db], or rediss://
 			// for TLS (or TEMPEH_REDIS_URL).
@@ -387,7 +387,7 @@ type Config struct {
 		Method string `yaml:"method"`
 		// Wait is how long the wait holds the page (1s to 30s).
 		Wait time.Duration `yaml:"wait"`
-		// Checks are the browser checks of the proof of work (README
+		// Checks are the browser checks of the proof of work (docs
 		// "Challenges"): enforce refuses an answer from a browser under
 		// automation and asks one that does not add up for a harder proof of
 		// work; shadow only records what it would do; off measures nothing.
@@ -409,7 +409,7 @@ type Config struct {
 	} `yaml:"challenge"`
 	// Auth answers subrequests from a reverse proxy that forwards requests
 	// itself (nginx auth_request, Traefik forwardAuth, Caddy forward_auth)
-	// at /.tempeh/auth, and renders its pages at /.tempeh/page (README
+	// at /.tempeh/auth, and renders its pages at /.tempeh/page (docs
 	// "Auth requests"). Only trusted_proxies may ask.
 	Auth struct {
 		Enabled bool `yaml:"enabled"`
@@ -417,7 +417,7 @@ type Config struct {
 	// Share lets a decision be shown to someone without the dashboard: a
 	// link at /.tempeh/share/<token> to a report of one request, made on
 	// the dashboard, with tempeh ctl share or POST /v1/events/{id}/share
-	// (README "Sharing a decision").
+	// (docs "Sharing a decision").
 	Share struct {
 		Enabled bool `yaml:"enabled"` // read at startup
 		// MaxTTL caps how long a link works (1m to 30 days); applies on
@@ -425,7 +425,7 @@ type Config struct {
 		MaxTTL time.Duration `yaml:"max_ttl"`
 	} `yaml:"share"`
 	// Pages is how the pages tempeh shows visitors look and what they say:
-	// the challenge and the notice that a request was blocked (README
+	// the challenge and the notice that a request was blocked (docs
 	// "Pages"). Settings, not markup. Applied on reload, logos included.
 	Pages  page.Theme `yaml:"pages"`
 	Tarpit struct {
@@ -435,13 +435,13 @@ type Config struct {
 	} `yaml:"tarpit"`
 	// Privacy: with Addresses pseudonymize, what tempeh keeps, ships and
 	// shows names clients by a keyed hash of their address, with a key that
-	// changes every day and cannot be taken back (README "Privacy"). keep
+	// changes every day and cannot be taken back (docs "Privacy"). keep
 	// (the default) keeps addresses. Read at startup.
 	Privacy struct {
 		Addresses string `yaml:"addresses"`
 	} `yaml:"privacy"`
 	// Labyrinth is what action: labyrinth answers with: generated pages of
-	// nonsense that link to more of them (README "Labyrinth"). Delay holds
+	// nonsense that link to more of them (docs "Labyrinth"). Delay holds
 	// each page in a place of the tarpit's, Links is the links per page,
 	// Corpus a text file of one's own to make them from ("": tempeh's).
 	// Read at startup.
@@ -461,7 +461,7 @@ type Config struct {
 		BlockPenalty float64 `yaml:"block_penalty"`
 		// OffenderBans ban a client whose reputation reaches Penalty, for First,
 		// twice as long each time it comes back to it, up to Max; a client
-		// clear of trouble for Forget after its last ban starts over (README
+		// clear of trouble for Forget after its last ban starts over (docs
 		// "Repeat offenders"). Penalty 0 turns them off. Read at startup.
 		OffenderBans struct {
 			Penalty float64       `yaml:"penalty"`
@@ -543,7 +543,7 @@ type Config struct {
 	} `yaml:"robots"`
 
 	// Swarms groups each host's requests by how their clients look, so a
-	// scraper spread over many addresses shows up as one (README
+	// scraper spread over many addresses shows up as one (docs
 	// "Swarms"), and sets swarm.*. Read at startup.
 	Swarms struct {
 		Enabled    bool `yaml:"enabled"`
@@ -560,7 +560,7 @@ type Config struct {
 	} `yaml:"swarms"`
 
 	// VisitorCookie is a cookie tempeh gives browsers that load a page, to
-	// see who comes back: client.returning and swarm.returning (README
+	// see who comes back: client.returning and swarm.returning (docs
 	// "Swarms"). It holds no id, only when it was issued, sealed and bound
 	// to the client's network, TLS fingerprint, User-Agent and host, and
 	// the upstream never sees it. Applied on reload.
@@ -571,7 +571,7 @@ type Config struct {
 	} `yaml:"visitor_cookie"`
 
 	// Costs estimates what each request costs the upstream, in typical
-	// requests of its host (README "Costs"), and sets req.cost,
+	// requests of its host (docs "Costs"), and sets req.cost,
 	// client.cost_1m and swarm.cost_1m: a fixed cost for the routes listed,
 	// otherwise learned from the upstream's response times. Default and
 	// routes apply on reload; learn and max_routes are read at startup.
@@ -876,7 +876,7 @@ type Route struct {
 	When    string   `yaml:"when"`
 	// StripPrefix takes Path off the requests before they go upstream
 	// (/api/orders reaches it as /orders) and puts it back on the
-	// redirects and cookie paths that come back (README "Taking a path
+	// redirects and cookie paths that come back (docs "Taking a path
 	// prefix off").
 	StripPrefix bool `yaml:"strip_prefix"`
 	// Timeout for the requests it takes: response, read and idle over

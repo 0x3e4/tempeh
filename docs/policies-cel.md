@@ -1,0 +1,132 @@
+# Policies (CEL)
+
+Policies live in `policies/*.yaml` and are written in
+[CEL](https://cel.dev), Google's expression language (also used by
+Kubernetes). Expressions are type-checked when loaded, and each one has a
+cost limit per request; a request past it counts as matched by a rule
+that decides ([Fail-open](running-it-for-real.md#fail-open)).
+
+```yaml
+rules:
+  - id: scripted-login
+    title: Login attempts from scripts
+    when: req.method == "POST" && req.path.startsWith("/login") && client.category == "tool"
+    action: tarpit
+  - id: ua-tls-mismatch
+    when: client.ua_tls_mismatch
+    score: 40
+  - id: ai-training-crawlers
+    when: client.category == "ai_crawler"
+    action: block
+    mode: shadow
+  - id: admin-auth-failures
+    phase: response
+    when: resp.status in [401, 403] && req.path.startsWith("/admin")
+    score: 10
+```
+
+## Policy rule keys
+
+| Key | What it does | Default |
+| --- | --- | --- |
+| `id` | the rule's name; unique across all policy files | required |
+| `title` | shown in the dashboard and the trace (`description` stands in without one) | |
+| `when` | the CEL condition; must be a boolean | required |
+| `action` | `allow`, `block`, `tarpit`, `challenge`, `labyrinth` or `score` ([what they do](how-a-decision-is-made.md#how-a-decision-is-made)) | `score` |
+| `score` | points added when it matches; may be negative | 0 |
+| `mode` | `enforce`, `shadow` or `off` | `enforce` |
+| `phase` | `request`, or `response` for rules on `resp.status` (these cannot `allow`) | `request` |
+| `tags` | a list of labels | |
+| `rate` | match only past a count ([below](#counting-with-rate)) | |
+| `report` | what to tell AbuseIPDB a block by it was, such as `[web_app_attack]` ([Reports to AbuseIPDB](sigma-rules.md#reports-to-abuseipdb)) | |
+
+A file that fails to load reports every broken rule, and the others still
+load. A rule whose `id` is used by another is refused.
+
+## Policy variables
+
+| Variable | Fields |
+|---|---|
+| `req` | `id`, `ip`, `method`, `scheme`, `host` (the raw header), `host_normalized` (lowercase, without port and trailing dot), `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names` |
+| `req`, set by tempeh | `robots` (`allow`, `disallow` or `""`; see [AI bots and agents](ai-bots-and-agents.md#ai-bots-and-agents)), `labyrinth` (a link of the [labyrinth](ai-bots-and-agents.md#labyrinth) followed), `route`, `cost` (see [Costs](costs.md#costs)), `backend` (the route that took it; see [Routes and backends](routes-and-backends.md#routes-and-backends)), `bad_base64` (list of where Base64 has impossible padding: `path`, `query:<name>`, `cookie:<name>`, `header:<name>`) |
+| `client`: who | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](bot-management.md#bot-management)) |
+| `client`: signals | `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](client-signals.md#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](swarms.md#swarms)), `header_hash` |
+| `client`: where from | `country` (see [Countries](countries-geoip.md#countries-geoip); `""` without), `asn`, `as_org`, `hosting`, `feeds` (list; see [Address lists](sigma-rules.md#address-lists)), `lookups` (a map, see below), `onion` (a visitor of the [onion service](onion-services-tor.md#onion-services-tor)) |
+| `client`: last minute | `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty` |
+| `client`: network | `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (see [Swarms](swarms.md#swarms)) |
+| `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
+| `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](client-signals.md#client-signals)) |
+| `h2` | `present`, `fingerprint`, `settings`, `window_update`, `priorities`, `pseudo_order` (`m,a,s,p`), `header_order` (list) (HTTP/2 with TLS terminated by tempeh; see [Client signals](client-signals.md#client-signals)) |
+| `h1` | `present`, `fingerprint`, `header_order` (list, as sent), `host_first` (HTTP/1.1 from the client itself, not through a trusted proxy; see [Client signals](client-signals.md#client-signals)) |
+| `resp` | `status` (response phase only, otherwise 0) |
+| `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared`, `returning`, `blocked`, `penalty`, `cost_1m` (see [Swarms](swarms.md#swarms)) |
+| `mcp` | `endpoint`, `name`, `kind`, `method`, `methods`, `tools`, `resources`, `prompts`, `batch`, `valid`, `session`, `protocol_version`, `rate_1m` (see [MCP servers](mcp-servers.md#mcp-servers)) |
+| `api` | `checked`, `name`, `operation`, `unknown`, `violations` (list), `body_unchecked` (see [APIs (OpenAPI)](apis-openapi.md#apis-openapi)) |
+| `login` | `attempt`, `endpoint`, `account`, and counts of attempts and failures per client, account, swarm and overall (see [Logins](logins.md#logins)) |
+| `body` | `type`, `length`, `fields`, `field_count`, `files`, `depth`, `part_headers`, `complete` (see below) |
+
+`client.lookups` holds a map per service with a lookup, such as
+`client.lookups.abuseipdb.score` or
+`client.lookups.greynoise.classification`: its fields, `known` and `found`
+(see [Lookups](sigma-rules.md#lookups)).
+
+`body.type` is `form`, `multipart`, `json`, `xml`, `text`, `other`, or `""`
+without a body. `body.length` is -1 without Content-Length. `body.fields`
+holds form field names, JSON keys or XML elements, the first 32. Rules see
+the first `limits.buffer_body` bytes (64 KiB); see
+[Request bodies](request-bodies.md#request-bodies).
+
+**Base64 padding.** `req.bad_base64` names the path, query values, cookies
+and headers that hold Base64 (16 characters or more) with more than two
+`=`, or with `=` that leave the length short of a multiple of four. No
+encoder writes that; Java's AVX-512 decoder overflows on it
+(CVE-2026-114938, Java4Shell), and the default rule `base64-bad-padding`
+blocks it. Body values are not checked: patch, or run Java with
+`-XX:-UseBASE64Intrinsics`.
+
+**Networks and lists.** `client.asn`, `client.as_org` and `client.hosting`
+come from `geoip.asn_database`, and `client.feeds` names the
+[address lists](sigma-rules.md#address-lists) a client is on. `client.hosting` is a short
+list of clouds and hosts: a hint, not a verdict.
+
+**Hosts in rules.** Use `req.host_normalized`, not `req.host`. `req.host` is
+the raw header, and a proxy behind tempeh serves `SHOP.example.com:443` like
+`shop.example.com`, so a rule comparing `req.host` can be walked around.
+
+**A bonus.** `score` can be negative, to make up for points elsewhere, as
+for `client.country in ["DE", "AT", "CH"]`. It lowers the score only: a rule
+with `action: block` blocks anyway.
+
+## Counting with rate
+
+`rate` makes a rule match only past a limit, so `when` says what to count
+and the action what to do about too many:
+
+```yaml
+- id: limit-login
+  when: req.method == "POST" && req.path_normalized == "/login"
+  rate: {limit: 10, window: 1m}   # by: per client, or any CEL, as req.path
+  action: block
+```
+
+| Key | What it does | Default |
+| --- | --- | --- |
+| `limit` | matches past this many, at least 1 | required |
+| `window` | over this long, 1s to 24h | `1m` |
+| `by` | a CEL expression to count per, such as `req.path` or `client.ip + req.host_normalized` | the client: its IPv4 address, IPv6 /64 or Tor circuit |
+
+Shadow mode and rule tests work as ever. Counts are per worker, and a load
+balancer that keeps a client on one worker makes that per client. A rule
+counts up to 100 000 keys; one dropped early counts from zero again.
+
+## CEL functions
+
+Available extensions:
+
+- strings (`lowerAscii`, `split`, …);
+- regex `matches` (RE2 syntax);
+- lists and sets;
+- network: `cidr("10.0.0.0/8").containsIP(req.ip)`.
+
+---
+

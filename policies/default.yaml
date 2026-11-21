@@ -4,7 +4,7 @@
 #   allow   trusted traffic, skips everything else
 #   block   reject with 403
 #   tarpit  hold the request for tarpit.delay, then forward (or block)
-#   challenge  a browser must solve a proof of work first (README "Challenges")
+#   challenge  a browser must solve a proof of work first (docs "Challenges")
 #   score   add `score` to the request's risk score (default)
 # The summed score is compared against thresholds.challenge (if set),
 # thresholds.tarpit and thresholds.block.
@@ -13,7 +13,7 @@
 # every new rule, check `tempeh ctl events -action shadow` or
 # `tempeh simulate`, then switch to enforce.
 #
-# Variables: req.*, client.*, tls.*, resp.* (see README "Policy reference").
+# Variables: req.*, client.*, tls.*, resp.* (see docs "Policy reference").
 # Match paths on req.path_normalized (decoded, "//" and "/./" resolved) so
 # that "/%6cogin" or "//login" cannot slip past a check for "/login".
 
@@ -358,7 +358,7 @@ rules:
   - id: expensive-client
     title: A client costs the upstream more than 600 typical requests a minute
     # Cost 1 is a typical request of the host; costs.routes and the learned
-    # response times make expensive pages count more (README "Costs"). The
+    # response times make expensive pages count more (docs "Costs"). The
     # second condition leaves fast cheap requests to the rate rules.
     when: >
       client.cost_1m > 600 && client.cost_1m > 2 * client.rate_1m

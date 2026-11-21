@@ -1,0 +1,390 @@
+# Built-in dashboard
+
+tempeh serves a web page of its own, with no Prometheus, Grafana or extra
+container: traffic, every decision with its reason, and the state of what
+tempeh runs. The page only reads until you [turn on
+changes](changing-things-from-the-dashboard.md#changing-things-from-the-dashboard), and [roles](signing-in-and-roles.md#signing-in-and-roles)
+decide who sees and does what.
+
+## The pages
+
+A sidebar lists the pages in four groups, each with its icon. Its « button
+folds it to a rail of the icons alone, leaving wide tables the room; a
+tooltip names each page, and the browser keeps it folded until » opens it
+again. On a phone the sidebar is a bar, and the menu button
+at its right end opens the pages.
+
+| Group | Page | What it shows |
+| --- | --- | --- |
+| monitor | *overview* | traffic, the world map, what was saved, the top lists, logins and routes |
+| | *decisions* | the decisions, searched and filtered, each with why beside it |
+| | *bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
+| | *bans* | the active bans |
+| protect | *rules* | the rules and the rule tester |
+| | *apis* | with `openapi.apis`: each API's document and the endpoints learned from its traffic ([APIs](apis-openapi.md#apis-openapi)) |
+| configure | *hosts* | the names served, and those refused with 421 |
+| | *upstreams* | the routes |
+| | *access* | shared links and API tokens, for those who may see them |
+| | *integrations* | the services, each with its state, beside the one open ([more](#integrations-on-the-dashboard)) |
+| | *pages* | the editor for the challenge and blocked [pages](pages.md#pages), with a preview |
+| system | *status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads; the upstream addresses and whether each is in use; folded away, where the data is kept (files, Redis or memory) |
+| | *audit* | for admins: who changed what ([Audit log](reporting-and-grafana.md#audit-log)) |
+
+### Integrations on the dashboard
+
+*integrations* lists the services on the left, each with a word or two on
+its state (*on*, *off*, *needs a key*, *dry run*), and shows the one picked
+beside the list: [alerts](alerts-apprise.md#alerts-apprise), each [lookup](sigma-rules.md#lookups)
+service ([GreyNoise](sigma-rules.md#greynoise) among them), the [service keys](sigma-rules.md#integrations) and the
+[address lists](sigma-rules.md#address-lists). AbuseIPDB's page holds its lookup and
+the [reports](sigma-rules.md#reports-to-abuseipdb) to it, one under the other. The
+address lists are for everyone, the rest for admins. The one open is in
+the address (`&int=alerts`, `&int=lookup:greynoise`). On a wide screen
+its form sits on the left and what it did on the right; on a phone the
+list comes first, two to a row. A lookup that waits for a key links to the service
+keys.
+
+### Tables
+
+A click on a column's head sorts its table by it, a second click the other
+way, a third back to the table's own order. Under a table longer than ten
+rows, the pager says where the page stands (*1 to 25 of 137*), has *newer*
+and *older*, and picks how many rows a page shows: 10, 25, 50 or 100. The
+browser keeps each table's sort and page size.
+
+The decisions and the audit log come a page at a time from the server,
+newest first. They have the page size, not the sort.
+
+*status* shows state as a dot beside its word: green for fine, yellow for a
+look (a list that kept its last copy, a worker on another version), red for
+down.
+
+The bar over the page says where you are (*configure / hosts*), when it last
+updated, and has the shield and *pause*. The shield shows whether tempeh
+enforces (gold rim), has stopped (red) or challenges everyone (filled), and
+opens the bypass menu ([what it does](changing-things-from-the-dashboard.md#bypass-and-under-attack)).
+
+The page is in the address (`?page=decisions`, `?page=settings&sec=pages`),
+so a link or a bookmark opens it. A link from before the decisions had a page
+of their own (`?ip=...`) opens them. Each part of the settings fetches only
+what it lists.
+
+## The overview
+
+<p align="center">
+  <img src="dashboard.png" alt="The dashboard's overview: the sidebar, figures for the window, the traffic chart and the world map with the busiest countries beside it" width="100%" />
+</p>
+
+The figures add up the window: 1 h, 6 h, 24 h or [all days](#all-of-it-past-the-retention).
+Point at the traffic chart, or focus it and use the arrow keys, and the
+figures show that step. Click a figure to hide its line.
+
+### The world map
+
+The map takes half the width and shades each country's dots in gold by its requests in the window, on
+a log scale with its steps under it. Beside it stand the busiest countries
+with flag, count and share; pointing at one marks it on the map, a click
+shows its decisions.
+
+- **Point** at a country for its count and its share of the requests that
+  have a country. A click shows its decisions; on a phone the first tap names
+  it and the second shows them.
+- **Zoom** up to 8 times with the buttons, the wheel (or a trackpad's pinch)
+  or two fingers, and drag to move. Zoomed in, the grid gets finer (1, then
+  half a degree a dot), so small countries keep their shape. Out at the whole
+  world, the wheel and one finger scroll the page, so the map never traps it.
+- **Changes:** a country that sent more since the last update pulses once,
+  spread until the next update. Nothing moves for people who ask for
+  reduced motion.
+
+*Every country, as a table* under the map lists all of them as text, each a
+link to its decisions, and a line names what the map cannot place (Tor, a
+code it does not know). The borders are Natural Earth's, with overseas parts
+such as French Guiana as their own, and a dot each for countries too small
+for a cell.
+
+> [!NOTE]
+> The map, the flags and the countries list need [`geoip`](countries-geoip.md#countries-geoip):
+> Cloudflare's header, or a country database that `tempeh geoip sync`
+> downloads. One host over *all* days has no countries, since the days keep
+> them for all hosts only.
+
+### Top lists
+
+<p align="center">
+  <img src="dashboard-top.png" alt="Top lists in the dashboard: blocked clients and paths, matched rules, networks, hosts, busiest clients and paths, AI bots and agents, clients by category and responses" width="100%" />
+</p>
+
+Blocked clients and paths, the rules that matched, networks (ASN), hosts,
+the busiest clients and paths, JA4 fingerprints, AI bots and agents, MCP
+calls, clients by category and responses. A list with nothing in it is left
+out. Each entry is a link: a client, a rule, a network or a path filters the
+[decisions](#decisions), and so do an AI bot (with whether its claim held), an
+MCP call, a category and a response class (a click on *4xx* shows the
+decisions answered with one).
+
+The other panels show [what tempeh saved](#what-tempeh-saved), the
+[logins](logins.md#logins) and the routes.
+
+### Moving the panels
+
+The overview's panels go in the order you put them. Drag one by the grip
+before its heading, or use the keyboard: space on the grip lifts it, the
+arrow keys move it, space puts it down and escape puts it back. The order is
+kept in your browser; *Put the panels back in their first order* under them
+undoes it.
+
+## Decisions
+
+<p align="center">
+  <img src="dashboard-decisions.png" alt="The decisions page filtered to blocked requests, each row with its client's flag, and the trace of one decision beside the list" width="100%" />
+</p>
+
+The latest decisions, 25 a page, each with its client's country flag. Click
+one for its trace, the same one `tempeh ctl why` prints, with buttons to copy
+the command or the whole trace.
+
+**A rule from a decision.** In the trace, click the values the rule should
+match (client, network, country, host, path, method, user agent, JA4,
+category, bot, swarm, MCP endpoint), pick block, challenge, tarpit or allow,
+then test it or add it in shadow.
+
+**Columns.** The menu at the right of the search switches status, host,
+category, bot score, cost, JA4 and worker on, and time, score, client,
+request and reason off (without the request, the action picks the row).
+Columns that don't fit the window's width are left out, and the menu says
+which.
+
+### Filters and search
+
+A click on a value, in the top lists or in a trace, filters the decisions.
+Each filter stands as a pill under the search field, with its own button to
+take it away.
+
+The search field takes a query in Lucene's syntax ([below](#searching-decisions))
+and searches everything in memory, not just the page shown. <kbd>/</kbd>
+jumps to it.
+
+- **Suggestions:** as you type it offers the fields, and after a field's
+  colon the values the page has seen; the arrow keys and Enter pick one. An
+  empty field offers your last searches, kept in this browser.
+- **Help:** *syntax* under the field opens examples and the list of fields.
+- **Count:** under the field stands how many decisions in memory match.
+  With `events.history` set, a button searches [the log
+  system](log-shipping-syslog-gelf-loki.md#older-decisions-from-the-log-system) for older ones.
+- **Mistakes:** a query that does not read says why. One still being typed
+  (`country:`, a trailing `AND`, an open quote) waits for Enter and says what
+  it lacks; the list waits too.
+
+What the query found is underlined in the rows.
+
+### This filter
+
+Any filter opens *This filter* below the list: what those decisions add up
+to, whichever tab the list is on. For a client or a network it shows the
+busiest and blocked paths, rules, hosts, user agents and responses; for a
+path, who hits it.
+
+A click there narrows the filter (this client on that path). When it comes
+down to one country or network, that stands above the lists, and a click
+there widens the filter, from a client to its whole network.
+
+It covers what is in memory: `events.ring` decisions (10 000) over all
+clients, and it says how far back that reaches. For counts over a longer
+time, use the top lists.
+
+### Refreshing
+
+New decisions slide in as they come, within a second, while the page
+holds its live stream ([Live updates](#live-updates)); the rest of it
+refreshes every 15 seconds. Everything changes in place: lines and figures
+move to the new values. While the pointer is on the list
+they wait behind a button, so a row does not move under it. A page further
+back stays where it is.
+
+## Live updates
+
+A change shows on every open dashboard at once, without a reload: one made
+on another dashboard, by `tempeh ctl` or the admin API, on another worker
+(through Redis or the files), in tempeh.yaml, or by tempeh itself (a repeat
+offender banned, a list fetched). So do new decisions: the list, the
+totals, the charts, the tops and the map follow within a second. The rest
+of the page (swarms, costs, the settings) refreshes every 15 seconds.
+
+The page holds `GET /api/stream` open: Server-Sent Events that say only
+*what* changed (`config`, `rules`, `bans`, `hosts`, `lists`, `decisions`,
+...), never what it is now. The page then fetches it from the endpoints it reads anyway, where
+roles and `privacy.addresses` apply as ever. Only admins hear of `tokens`
+and `secrets`.
+
+- tempeh looks for changes once a second while a dashboard listens, so a
+  burst (bans during an attack, a flood of decisions) is one fetch a second
+  at most. New decisions alone fetch only the list (with what a filtered
+  list adds up to) and the figures. The dashboard's own requests, when
+  tempeh forwards its host, are no news to it.
+- The streams are bounded: 64 in all, 16 a person. Past that the page polls.
+- A stream sends a comment line every 25 seconds, so proxies keep it open,
+  and ends with its sign-in.
+- *Pause* closes the stream too. The bar says *live* while it is open.
+
+> [!TIP]
+> A proxy in front must pass the stream through unbuffered. tempeh asks
+> nginx for that with `X-Accel-Buffering: no`.
+
+## Icons and link previews
+
+The dashboard has an icon for tabs, bookmarks and home screens
+(`favicon.ico`, an SVG and `apple-touch-icon.png`). A link to it pasted into
+a chat shows a preview with its name and logo. The Open Graph tags carry the
+image's full address: from `oidc.redirect_url` with a sign-in, otherwise from
+the request's host (`https` when `X-Forwarded-Proto` says so). A login proxy
+in front answers the chat app with its own page instead.
+
+## Hosts, restarts and workers
+
+**One app at a time.** When tempeh protects several sites, the host picker
+over the overview, the decisions and the bots switches them to one of them:
+figures, charts, decisions and top lists. The "Hosts" list on the overview
+does the same.
+
+- **Which hosts get their own stats:** the first `stats.max_hosts` (16)
+  seen. A slot is freed after a retention period without traffic. The
+  picker counts the requests of each one in the window, and shows what went
+  to other hosts in one line.
+- **Pinning:** `stats.hosts` pins the list instead. Do that when tempeh is
+  the first hop: the `Host` header comes from clients, and a scanner sending
+  made-up names would otherwise take the free slots. Behind a reverse proxy
+  that only forwards its own `server_name`s, the automatic slots are enough.
+
+```yaml
+stats:
+  hosts: [app.example.com, shop.example.com]   # optional; default: the first 16 seen
+```
+
+**After a restart or an image update** tempeh replays `events.jsonl` (and
+the rotated `events.jsonl.1`) from the `/data` volume. Decisions, charts and
+top lists come back for the last `stats.retention` (24 h).
+
+- This needs the volume to be kept: `docker compose down -v` deletes it.
+- With `events.sample_allowed` below 1, the restored counts of clean
+  allowed requests are low by that factor.
+
+**With several workers** every worker's dashboard shows all decisions, and
+the trace names the worker that made one. The *status* page lists the workers and
+whether they are running, with the clients this worker tracks; the *Swarms*
+and *Expensive routes* tables are this worker's too.
+
+
+## Searching decisions
+
+The dashboard's search field, `q=` of [`GET /v1/events`](reporting-and-grafana.md#admin-api-reference) and
+`tempeh ctl events -q` take Lucene's query syntax, the one many log systems
+read (Graylog and Kibana among them), with the field names [log
+shipping](log-shipping-syslog-gelf-loki.md#log-shipping-syslog-gelf-loki) gives a decision: a query that
+finds something here finds the same where log shipping sends decisions.
+
+| Query | Finds |
+| --- | --- |
+| `sqlmap wp-login` | either word: as in Graylog, OR is the default |
+| `sqlmap AND country:CN` | both |
+| `action:block AND NOT bot:Googlebot` | `NOT`, or `-` and `!` right before a clause, leaves out |
+| `+action:block wp-login` | `+` requires a clause; the others are then optional |
+| `"python-requests/2.32"` | a phrase |
+| `country:(CN OR RU)` | a field over a group |
+| `status:[400 TO 499]`, `status:4xx`, `score:>=50` | a range of numbers; `{ }` leave the ends out, `*` leaves one open |
+| `path:/wp-*`, `ua:*curl*` | `*` matches any run of characters within a value, `?` one |
+| `_exists_:bot` | the field is set |
+
+A word without a field is searched for as a part of the request id,
+client, network, JA4, host, path and query, user agent, bot and its
+operator, swarm, route, MCP endpoint and calls, reason, and the ids and
+titles of matched rules: `sqlmap` finds `sqlmap/1.8.2`. A field's value is
+the whole value, as Graylog matches fields: `path:/wp-login.php` is that
+path, `path:/wp-*` every path that starts so. Neither cares about case.
+
+The fields, with shorter names in brackets: `request_id` (`id`),
+`client_ip` (`ip`: an address, a network such as `203.0.113.0/24`, or a
+pattern), `method`, `scheme`, `http_host` (`host`), `path` (as sent, or as
+the top lists show it), `query`, `proto`, `status`, `action`, `score`,
+`reason`, `shadow_action` (where shadow rules would have done otherwise),
+`rules` (`rule`), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
+(`true` or `false`), `country`, `asn` (`24940` or `AS24940`), `backend`,
+`user_agent` (`ua`), `ja4`, `sni`, `api`, `api_operation` (`op`),
+`mcp_endpoint` (`mcp`), `node` (`worker`) and `duration_ms`. Each
+[lookup](sigma-rules.md#lookups) turned on adds `lookup_<service>` (`found` or
+`not_found`) and `lookup_<service>_<field>`, such as
+`lookup_greynoise_classification:malicious`, as log shipping sends them:
+the dashboard lists and suggests them only while that service looks
+addresses up (not while it is off, nor with `privacy.addresses:
+pseudonymize`).
+Ranges take `status`, `score`, `asn`, `duration_ms` and a lookup's
+numbers.
+
+Where it parts from Lucene: a slash is a character like any other (there
+are no regular expressions), `~` and `^` are too (no fuzzy matches, no
+boosts), and a word that is an address or a URL (`2001:db8::1`,
+`https://example.com/`) is a word, not a field. A name that is no field
+(`contry:CN`) is an error that lists the fields. Mixing `AND` and `OR`
+without parentheses follows Lucene's rules, as in Graylog: `a AND b OR c`
+requires `a` and leaves `b` and `c` optional, so write `(a AND b) OR c`.
+A query is at most 1000 characters, 32 terms and 8 levels of parentheses.
+
+With [pseudonyms](privacy.md#privacy), an address in the query, as `ip:` or as a
+word, finds the client by its pseudonym, and a network or a pattern of
+addresses is refused, as with `ip=`. Searching [older decisions in the log
+system](log-shipping-syslog-gelf-loki.md#older-decisions-from-the-log-system), tempeh passes it the part of
+the query it can match itself (`action`, `client_ip`, `status`, `score`,
+`country`, `asn`, `shadow_action`, `bot_verified`, and a lookup's marker,
+bools, whole numbers and fixed words, as plain values and
+ranges): in Graylog's query syntax for Graylog, as a LogQL selector and
+label filters for Loki, and as a bool filter for OpenSearch and
+Elasticsearch. It is rebuilt from the parsed query rather than passed on
+as typed, finds every decision the query matches and maybe more, and
+tempeh runs the whole query on what comes back. A [shared link](sharing-a-decision.md#sharing-a-decision)
+picked by a query needs one that names decisions: `NOT bot:Googlebot` alone
+picks none. Its summary masks the addresses in the query as it masks `ip=`.
+
+## What tempeh saved
+
+*Saved* adds up what tempeh answered in the upstream's place: requests that
+were blocked or tarpitted and never forwarded. Challenges don't count,
+because a visitor who solves one comes back and is forwarded after all.
+
+- **The requests are counted.** The bytes are an **estimate**, since a response
+  the upstream never sent has no size. tempeh learns what each route usually
+  answers. A refused request costs what its route costs, or, for a route
+  nobody got through to, what the host answers paths it doesn't know, which
+  is what a scanner's guess would get. Until tempeh has seen three such
+  answers, also after a restart, the request counts and its bytes don't. With
+  `costs.learn: false` only requests are counted.
+- **The figures** show the window, the share of what the upstream would have
+  sent, and a total since tempeh started counting, over all hosts. It comes
+  from the [days](#all-of-it-past-the-retention).
+- **What it doesn't say:** the bytes are the upstream's, not your server's.
+  tempeh still sends its own short answer, and the request still arrived.
+- `/v1/stats` has them per step and in `totals` (`saved_requests`,
+  `saved_bytes`, `response_bytes`), and the total over all days in `lifetime`.
+
+## All of it, past the retention
+
+The minute-by-minute stats last for `stats.retention` (24 h). The window *all*
+and `/v1/stats?window=all` answer from a tally per day that doesn't expire,
+one point per day, or per week past 180 days.
+
+- **Where they are:** a file per day in `stats` next to `state.bans_file`, or
+  in `stats.history_dir`. A day takes about 15 KB, and the open day is written
+  every minute. Without a volume they go with the container, unless Redis has
+  them. Delete the files to start over.
+- **What they hold:** the counts of the day, overall and per host, and the top
+  lists over all hosts. One host's top lists exist for the retention only.
+- **The first days:** on a first start tempeh fills them from everything still
+  in the event logs, so *all* begins where those begin.
+- **Several workers:** every worker sees every decision, so all of them tally
+  the same day. They share the directory, the copy with more requests wins, and
+  a worker that joins later finds the days the others left.
+- **With `cluster.redis`** closed days also go to the `stats-days` hash: workers
+  on other hosts read them, a worker that lost its files gets them back, and
+  one that can't reach Redis goes on and catches up.
+
+---
+

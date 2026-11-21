@@ -116,7 +116,7 @@ type Texts struct {
 	ErrorMessage       string `yaml:"error_message" json:"error_message"`
 	Home               string `yaml:"home" json:"home"`
 
-	// The page at a shared link (README "Sharing a decision"): before it
+	// The page at a shared link (docs "Sharing a decision"): before it
 	// is opened, and once it no longer works. The report itself is
 	// English.
 	ShareTitle       string `yaml:"share_title" json:"share_title"`

@@ -38,7 +38,7 @@
 # same: leave the profile off and give tempeh its address.
 #
 # The dashboard serves the documentation under docs/ itself. As a site of
-# its own, at http://localhost:8000 (built from README.md; the site loads
+# its own, at http://localhost:8000 (built from docs/; the site loads
 # nothing from elsewhere):
 #
 #   docker compose --profile docs up -d --build
@@ -153,7 +153,7 @@ services:
     # Not published: only tempeh talks to it.
     restart: unless-stopped
 
-  # The documentation, built from README.md (scripts/docs.sh) and served by
+  # The documentation, built from docs/ (scripts/docs.sh) and served by
   # nginx, for a site of its own: the dashboard has it under docs/ anyway.
   # To serve it through tempeh under a name of its own, drop the port and
   # add a route to tempeh.yaml:
