@@ -7,7 +7,7 @@
 For every request tempeh decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it, and it records why. One static Go binary sits between the internet and nginx, Caddy or Traefik. Nothing leaves your host.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.16.0-informational)
+![Version](https://img.shields.io/badge/version-0.17.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
@@ -6462,10 +6462,23 @@ at its right end opens the pages.
 | configure | *hosts* | the names served, and those refused with 421 |
 | | *upstreams* | the routes |
 | | *access* | shared links and API tokens, for those who may see them |
-| | *integrations* | [alerts](#alerts-apprise) and [GreyNoise](#greynoise) for admins, the [address lists](#address-lists) |
+| | *integrations* | the services, each with its state, beside the one open ([more](#integrations-on-the-dashboard)) |
 | | *pages* | the editor for the challenge and blocked [pages](#pages), with a preview |
 | system | *status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads; the upstream addresses and whether each is in use; folded away, where the data is kept (files, Redis or memory) |
 | | *audit* | for admins: who changed what ([Audit log](#audit-log)) |
+
+#### Integrations on the dashboard
+
+*integrations* lists the services on the left, each with a word or two on
+its state (*on*, *off*, *needs a key*, *dry run*), and shows the one picked
+beside the list: [alerts](#alerts-apprise), [GreyNoise](#greynoise), each
+[lookup](#lookups) service, [reports](#reports-to-abuseipdb), the
+[service keys](#integrations) and the [address lists](#address-lists).
+The address lists are for everyone, the rest for admins. The one open is in the address
+(`&int=greynoise`, `&int=lookup:abuseipdb`). On a wide screen its form
+sits on the left and what it did on the right; on a phone the list comes
+first, two to a row. A lookup that waits for a key links to the service
+keys.
 
 #### Tables
 

@@ -27,6 +27,7 @@
     page: PAGES.includes(q.get("page")) ? q.get("page")
       : FILTERS.some((k) => q.get(k)) || q.get("event") || q.get("before") || ACTIONS.includes(q.get("action")) && q.get("action") !== "block" ? "decisions" : "overview",
     sec: SECTIONS.includes(q.get("sec")) ? q.get("sec") : "hosts", // which part of settings shows
+    int: q.get("int") || "", // which integration is open (alerts, greynoise, lookup:<id>, reports, keys, feeds)
     window: WINDOWS.includes(q.get("window")) ? q.get("window") : "1h",
     action: ACTIONS.includes(q.get("action")) ? q.get("action") : "block",
     ip: q.get("ip") || "",
@@ -237,6 +238,7 @@
     const p = new URLSearchParams();
     if (state.page !== "overview") p.set("page", state.page);
     if (state.page === "settings" && state.sec !== "hosts") p.set("sec", state.sec);
+    if (state.page === "settings" && state.sec === "integrations" && state.int) p.set("int", state.int);
     if (state.window !== "1h") p.set("window", state.window);
     if (state.host) p.set("host", state.host);
     if (state.off.size) p.set("off", [...state.off].join(","));
@@ -4345,14 +4347,16 @@
           tell(() => msg);
         }
       };
-      return el("article", { class: "lookup", key: l.id },
+      return el("article", { class: "lookup", key: l.id, "data-service": l.id },
         el("div", { class: "head" }, el("h3", {}, l.site ? outLink(l.site, l.title) : clean(l.title)), el("p", { class: "sync", id: "lk-state-" + l.id }, lookupState(l))),
         l.note ? el("p", { class: "meta" }, clean(l.note)) : null,
         l.license ? el("p", { class: "meta" }, clean(l.license)) : null,
-        el("dl", { class: "facts facts--grid", id: "lk-facts-" + l.id }, lookupFacts(l)),
+        el("div", { class: "int-cols" },
+        el("aside", { class: "int-side", "aria-label": "What " + l.title + " said" }, el("dl", { class: "facts facts--grid", id: "lk-facts-" + l.id }, lookupFacts(l))),
+        el("div", { class: "int-main" },
         el("form", { class: "alerts-form", novalidate: true, onsubmit: save, oninput: edited },
           el("label", { class: "alerts-event" }, enabled, el("span", {}, "look suspicious clients up"),
-            el("span", { class: "meta" }, (l.needs_key && !l.key_set ? "needs " + l.title + "'s key: set it under service keys. " : "") +
+            el("span", { class: "meta" }, l.needs_key && !l.key_set ? ["needs " + l.title + "'s key: set it under ", keysLink(), ". "] : null,
               "Their addresses go to " + l.title + (l.ipv4_only ? " (IPv4 ones only)." : "."))),
           el("div", { class: "field-row alerts-pair" },
             el("span", { class: "field" }, el("span", { class: "field__label" }, "lookups a day"), limit),
@@ -4363,8 +4367,83 @@
         el("p", { class: "meta" }, "Rules read ", el("code", {}, "client.lookups." + l.id + ".known"), ", ",
           ...l.fields.flatMap((f, i) => [i ? ", " : "", el("code", { title: f.type + (f.note ? ": " + f.note : "") }, f.name)])),
         el("form", { class: "field-row gn-check", novalidate: true, onsubmit: check },
-          el("span", { class: "field__label" }, "check an address now"), ip, el("button", { type: "submit", class: "btn" }, "check"), out));
+          el("span", { class: "field__label" }, "check an address now"), ip, el("button", { type: "submit", class: "btn" }, "check"), out))));
     }));
+    showInt();
+  }
+
+  // ---- integrations: the list beside the one open ----------------------------
+
+  // Each integration once, with its state as its own block says it, and
+  // only those this person sees (the admins' are hidden from the others).
+  function intEntries() {
+    const out = [];
+    const add = (id, name, block, state) => { if (!$(block).hidden) out.push({ id, name, state }); };
+    // A list line holds a word or two: the block's head says the rest.
+    const brief = (t) => /needs .*key/i.test(t) ? "needs a key" : /used up/.test(t) ? "used up" : /^paused/.test(t) ? "paused" : t.split(/[:,]/)[0];
+    const short = (n) => {
+      if (n.nodeType !== 1 || !n.classList.contains("mark")) return n;
+      const words = n.lastElementChild;
+      if (words) words.textContent = brief(words.textContent);
+      return n;
+    };
+    const said = (id) => [...$(id).childNodes].map((n) => short(n.cloneNode(true)));
+    add("alerts", "Alerts", "alerts-block", said("alerts-state"));
+    add("greynoise", "GreyNoise", "greynoise-block", said("gn-state"));
+    for (const l of lookingUp.now.values()) add("lookup:" + l.id, l.title, "lookups-block", [short(lookupState(l))]);
+    add("reports", "Reports to AbuseIPDB", "reports-block", said("reports-state"));
+    add("keys", "Service keys", "keys-block", [$("keys-meta").textContent]);
+    add("feeds", "Address lists", "feeds-block", [$("feeds-meta").textContent.split(",")[0]]);
+    return out;
+  }
+
+  // The list: a link each, the open one marked; the first opens when none
+  // is picked or the one picked is gone.
+  function renderIntList() {
+    const list = intEntries();
+    if (list.length && !list.some((e) => e.id === state.int)) state.int = list[0].id;
+    // The lookups under one name, as their pane heads them.
+    const label = (e, i) => e.id.startsWith("lookup:") && !(list[i - 1] && list[i - 1].id.startsWith("lookup:"))
+      ? el("li", { key: "label:lookups", class: "int-list__label" }, "lookups") : null;
+    full($("int-list"), el("ul", { class: "int-list__items" }, list.flatMap((e, i) => [label(e, i), el("li", { key: e.id, "data-group": e.id.startsWith("lookup:") ? "lookup" : null },
+      el("a", {
+        class: "int-item", href: "?page=settings&sec=integrations&int=" + encodeURIComponent(e.id),
+        "aria-current": e.id === state.int ? "true" : null,
+        onclick: (ev) => {
+          if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return; // a new tab gets its own
+          ev.preventDefault();
+          pickInt(e.id);
+        },
+      }, el("span", { class: "int-item__name" }, clean(e.name)), el("span", { class: "int-item__state" }, ...e.state)))]).filter(Boolean)));
+    showInt();
+  }
+
+  // "service keys" in a sentence opens them, as their line in the list does.
+  function keysLink() {
+    return el("a", {
+      href: "?page=settings&sec=integrations&int=keys",
+      onclick: (ev) => {
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return;
+        ev.preventDefault();
+        pickInt("keys");
+      },
+    }, "service keys");
+  }
+
+  function pickInt(id) {
+    if (id === state.int) return;
+    state.int = id;
+    syncURL();
+    renderIntList();
+    const open = document.querySelector(".int-block[data-open]");
+    if (open && open.getBoundingClientRect().top < 0) open.scrollIntoView({ block: "start" }); // its head, not the middle of the last one
+  }
+
+  // Only the integration picked is shown; of the lookups, its service alone.
+  function showInt() {
+    const [kind, svc] = state.int.split(":");
+    for (const b of document.querySelectorAll(".int-block")) b.toggleAttribute("data-open", b.dataset.int === (kind === "lookup" ? "lookups" : kind));
+    for (const a of document.querySelectorAll("#lookups .lookup")) a.hidden = kind !== "lookup" || a.dataset.service !== svc;
   }
 
   // ---- integrations: reports to AbuseIPDB ------------------------------------
@@ -4424,7 +4503,9 @@
     const rules = r.rules || [];
     const recent = (r.status || {}).recent || [];
     full(box,
-      el("dl", { class: "facts facts--grid", id: "rp-facts" }, reportFacts(r)),
+      el("div", { class: "int-cols" },
+      el("aside", { class: "int-side", "aria-label": "What reporting did" }, el("dl", { class: "facts facts--grid", id: "rp-facts" }, reportFacts(r))),
+      el("div", { class: "int-main" },
       el("form", { class: "alerts-form", novalidate: true, onsubmit: save, oninput: () => { reporting.editing = Object.keys(changes()).length > 0; } },
         el("label", { class: "alerts-event" }, enabled, el("span", {}, "report enforced blocks for an attack"),
           el("span", { class: "meta" }, "Needs AbuseIPDB's key under service keys: the same one its lookups take.")),
@@ -4434,7 +4515,7 @@
           el("span", { class: "field" }, el("span", { class: "field__label" }, "reports a day"), limit)),
         r.writes ? el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, "save"))
           : el("p", { class: "meta" }, "tempeh.yaml is not written here (" + clean(r.why || "") + "): set reports.abuseipdb there.")),
-      el("p", { class: "meta" }, "A report says: ", el("q", {}, clean(r.comment || ""))),
+      el("p", { class: "meta" }, "A report says: ", el("q", {}, clean(r.comment || ""))))),
       el("h3", {}, "Rules it reports"),
       rules.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "rule"), el("th", { scope: "col" }, "as"), el("th", { scope: "col", class: "opt" }, "from"))),
@@ -5354,6 +5435,7 @@
     else if (serviceRep.status === "rejected") stale($("keys"), "api/services", serviceRep.reason);
     if (feedList.status === "fulfilled" && feedList.value) renderFeeds(feedList.value);
     else if (feedList.status === "rejected") stale($("feeds"), "api/feeds", feedList.reason);
+    renderIntList();
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));
     if (mcpRep.status === "fulfilled" && mcpRep.value) renderMCP(mcpRep.value);
     else if (state.page === "settings" && state.sec === "access") $("mcp-block").hidden = true;

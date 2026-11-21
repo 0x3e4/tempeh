@@ -761,6 +761,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- *configure* → *integrations* shows one service at a time: a list on the
+  left names each with its state (*on*, *off*, *needs a key*), the one
+  picked opens beside it (`&int=` in the address), its form on the left and
+  what it did on the right. The page no longer stacks every service down
+  one narrow column.
 - A route of its own with a `name` unique in its host's list gets a sticky
   cookie named after the name, not its place, so adding or moving routes
   keeps its visitors where they are; such routes with `sticky: cookie`

@@ -556,13 +556,18 @@
     <div class="region" id="mcp-grants"></div>
   </section>
 
-  <section class="block" id="alerts-block" data-pg="settings" data-sec="integrations" aria-labelledby="h-alerts" hidden>
+  <!-- the integrations as a list beside the one open (?int=): each with its state, so one look says what runs, what waits for a key and what is off -->
+  <nav class="int-list" id="int-list" data-pg="settings" data-sec="integrations" aria-label="Integrations"></nav>
+
+  <section class="block int-block" id="alerts-block" data-int="alerts" data-pg="settings" data-sec="integrations" aria-labelledby="h-alerts" hidden>
     <div class="head">
       <h2 id="h-alerts">Alerts</h2>
       <p class="sync" id="alerts-state"></p>
     </div>
     <p class="meta block__lede">tempeh sends alerts through an Apprise server, which reaches about a hundred services: ntfy, Discord, Slack, Telegram, Matrix, email and more. What holds a password or a token is kept secret: it is never shown again.</p>
-    <dl class="facts facts--grid" id="alerts-facts"></dl>
+    <div class="int-cols">
+    <aside class="int-side" aria-label="What alerts did"><dl class="facts facts--grid" id="alerts-facts"></dl></aside>
+    <div class="int-main">
     <form class="alerts-form" id="alerts-form" novalidate>
       <div class="field">
         <label for="alerts-server" class="field__label">Apprise server</label>
@@ -615,15 +620,19 @@
         <button type="button" class="btn" id="alerts-test">send a test</button>
       </div>
     </form>
+    </div>
+    </div>
   </section>
 
-  <section class="block" id="greynoise-block" data-pg="settings" data-sec="integrations" aria-labelledby="h-greynoise" hidden>
+  <section class="block int-block" id="greynoise-block" data-int="greynoise" data-pg="settings" data-sec="integrations" aria-labelledby="h-greynoise" hidden>
     <div class="head">
       <h2 id="h-greynoise">GreyNoise</h2>
       <p class="sync" id="gn-state"></p>
     </div>
     <p class="meta block__lede">GreyNoise watches who scans and attacks the internet at large. tempeh asks it about clients it found suspicious, in the background, never on their request; their next request carries the answer, and rules see it as <code>client.greynoise</code>. Their addresses go to GreyNoise. Your GreyNoise Block lists go under address lists below: a token link fetches itself, any other with this key.</p>
-    <dl class="facts facts--grid" id="gn-facts"></dl>
+    <div class="int-cols">
+    <aside class="int-side" aria-label="What GreyNoise said"><dl class="facts facts--grid" id="gn-facts"></dl></aside>
+    <div class="int-main">
     <form class="alerts-form" id="gn-form" novalidate>
       <label class="alerts-event">
         <input type="checkbox" id="gn-enabled">
@@ -667,9 +676,11 @@
       <button type="submit" class="btn">check</button>
       <span class="meta" id="gn-checked" role="status" aria-live="polite"></span>
     </form>
+    </div>
+    </div>
   </section>
 
-  <section class="block" id="lookups-block" data-pg="settings" data-sec="integrations" aria-labelledby="h-lookups" hidden>
+  <section class="block int-block" id="lookups-block" data-int="lookups" data-pg="settings" data-sec="integrations" aria-labelledby="h-lookups" hidden>
     <div class="head">
       <h2 id="h-lookups">Lookups</h2>
       <p class="meta" id="lookups-meta"></p>
@@ -678,7 +689,7 @@
     <div id="lookups"></div>
   </section>
 
-  <section class="block" id="reports-block" data-pg="settings" data-sec="integrations" aria-labelledby="h-reports" hidden>
+  <section class="block int-block" id="reports-block" data-int="reports" data-pg="settings" data-sec="integrations" aria-labelledby="h-reports" hidden>
     <div class="head">
       <h2 id="h-reports">Reports to AbuseIPDB</h2>
       <p class="sync" id="reports-state"></p>
@@ -687,7 +698,7 @@
     <div id="reports"></div>
   </section>
 
-  <section class="block" id="keys-block" data-pg="settings" data-sec="integrations" aria-labelledby="h-keys" hidden>
+  <section class="block int-block" id="keys-block" data-int="keys" data-pg="settings" data-sec="integrations" aria-labelledby="h-keys" hidden>
     <div class="head">
       <h2 id="h-keys">Service keys</h2>
       <p class="meta" id="keys-meta"></p>
@@ -696,7 +707,7 @@
     <div class="region" id="keys"></div>
   </section>
 
-  <section class="block" data-pg="settings" data-sec="integrations" aria-labelledby="h-feeds">
+  <section class="block int-block" id="feeds-block" data-int="feeds" data-pg="settings" data-sec="integrations" aria-labelledby="h-feeds">
     <div class="head">
       <h2 id="h-feeds">Address lists</h2>
       <p class="meta" id="feeds-meta"></p>

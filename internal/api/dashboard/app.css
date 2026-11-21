@@ -12,9 +12,11 @@
  * settings (redesign: full, 2026-11-16): five parts in a rail beside the one shown (hosts, upstreams, access, pages, status), ?sec= in the URL, a strip of tabs on a phone; each part fetches only what it lists; signature: the pages editor's page tabs lead both columns, the texts of that page on the left, its preview held beside them · states: loading, empty, error, full, stale; access goes when neither links nor tokens are allowed
  * sign-in (redesign: full, 2026-11-16; 2026-11-17): one panel in the middle, the brand over the heading, one line, then the name asked first (ask_name: a field and Continue, the provider named under it) or, without ask_name, one filled button that names the provider; an error page wears a red rule on top and asks again; signature (2026-11-17): the world in dots behind the panel, requests flying in to its edge, some refused there in red, an illustration made in the browser and captioned so, still with reduced motion · states: landing (on its way to the provider), unavailable, refused, expired, mismatch, failed, no access, signed out
  * status (redesign: full, 2026-11-16): signature: the workers table, each with a dot and its state word, the version it runs (marked when it differs from this page's), started and its last heartbeat, with how they sync beside the heading; then five figures, rules and lists with their state, the upstream addresses with dots, where the data is kept folded away; colour: green ok, yellow look, red down, a hollow dot unknown, the word always beside it
+ * integrations (redesign: full, 2026-11-21): a list of the services beside the one open, ?int= in the URL, each with a word or two on its state (on, off, needs a key, dry run), the lookups under one name as their pane heads them; open, the form on the left at a measure and what it did on the right, by a container query on the panel, stacked with the counts in one row where it is narrow; on a phone the list two to a row above it; "service keys" in a lookup's note opens them · signature: the list's states, what runs and what waits in one look · states: loading, off, needs a key, failing, full, one service only
  * axes: dark/mono/tan · posture: restrained · contrast: pass · data: live from the admin API · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H4 E4 S5 R4 V3 · weakest: V, the query bar is Kibana's on purpose, so what Graylog users know works here; the marks in the rows make it this ledger's, not a generic search box */
 /* Hallmark · waive 39b · button.link is inline text inside table rows, its ::before expands the hit area to 46px · a 32px control per ledger cell would double every decision row */
+/* Hallmark · answered F4 · the bypass menu's items are unfilled tabs in a list, not two filled buttons */
 /* Hallmark · waive 72 · the overflow is rule-title text clipped by overflow:hidden with an ellipsis, the full title in its tooltip · long Sigma rule titles in the why trace must stay on one line as buttons (49a) */
 /* Hallmark · finish-review: subagent · 8 findings · 7 resolved 1 dropped (the logo, which the owner makes) · gap: none */
 /* Hallmark · finish-review (decisions, 2026-11-16): subagent · fix · 7 findings · 7 resolved · gap: the loading, stale and Graylog states were not captured, the demo has no Graylog */
@@ -36,7 +38,7 @@
 /* Hallmark · dropped #pages-host, select · the host select left #pages-form: it moved to the pages editor's bar above both columns, as the page tabs did; its id, label and change handler are kept */
 /* Hallmark · dismissed kept (settings) · the figures the record misses are live clocks and counts, and the words each URL holds fell because settings now shows one part at a time; every section, heading and link is kept */
 /* Hallmark · finish-review (settings, 2026-11-16): subagent · fix · 8 findings · 7 resolved 1 partial (phone tables fit and wrap, rows not stacked, to keep them tables) · gap: the preview was blank in the 375 shot only because it loads 250ms late; live it renders */
-/* Hallmark · answered F4 · the bypass menu's items are unfilled tabs in a list, not two filled buttons */
+/* Hallmark · finish-review (integrations, 2026-11-21): subagent · fix · 8 findings · 7 resolved (two columns from a 46rem panel, so 1440 has them; the stacked counts in one row; the lookups under one name in the list; "service keys" a link that opens them; the state's dot on its first line; room under save; the phone's gap from 80px to 40px; the panel capped at 74rem so its head's state ends with the facts) 1 partial (the state's reason keeps the head's weight, as every pane's state does) · gap: back leaves the page, as on every page of the dashboard (replaceState) */
 /* Hallmark · dismissed kept · every figure the record misses is a live count or clock from the mock API that served the capture · the sections and labels are all kept */
 /* Hallmark · dismissed F1 · the straight quotes are query syntax a click puts in the field, "python-requests/2.32" as a phrase; curly ones would not parse */
 @import url("./tokens.css");
@@ -182,6 +184,60 @@ body[data-sec="status"] .settings__body [data-sec]:not([data-sec~="status"]) { d
 .lookup .head { margin-bottom: var(--space-xs); }
 .lookup .head h3 { margin: 0; }
 .lookup > .meta { margin-top: var(--space-2xs); }
+/* integrations (redesign: full, 2026-11-21): the list beside the one open,
+   which alone is shown; open, its settings and what it did side by side
+   where the panel has the room, stacked where it does not */
+body[data-sec="integrations"] .int-block:not([data-open]) { display: none; }
+@media (min-width: 60.01rem) {
+  body[data-sec="integrations"] .settings__body {
+    display: grid; grid-template-columns: minmax(11rem, 13rem) minmax(0, 1fr); column-gap: var(--space-2xl); row-gap: 0; align-items: start;
+  }
+  body[data-sec="integrations"] .settings__body > .int-list { grid-column: 1; grid-row: 1; position: sticky; top: calc(var(--bar-h) + var(--space-md)); }
+  body[data-sec="integrations"] .settings__body > .int-block { grid-column: 2; grid-row: 1; max-width: 74rem; } /* the head's state ends where the facts do */
+}
+.int-list { min-width: 0; }
+.int-list__items { display: grid; gap: var(--space-3xs); margin: 0; padding: 0; list-style: none; }
+.int-item {
+  position: relative; display: grid; gap: var(--space-3xs); padding: var(--space-xs) var(--space-sm); border-left: 2px solid transparent;
+  color: var(--color-ink-2); text-decoration: none; transition: background-color var(--dur-micro) steps(1), color var(--dur-micro) steps(1);
+}
+.int-item[aria-current="true"] { border-left-color: var(--color-accent); background: var(--color-accent-wash); color: var(--color-ink); }
+.int-item:active { background: var(--color-paper-3); }
+.int-item:focus-visible { outline-offset: -2px; }
+@media (hover: hover) {
+  .int-item:hover { background: var(--color-paper-3); color: var(--color-ink); }
+  .int-item[aria-current="true"]:hover { background: var(--color-accent-wash); }
+}
+.int-item__name { font-weight: 600; overflow-wrap: break-word; }
+.int-item__state { color: var(--color-muted); font-size: var(--text-xs); overflow-wrap: break-word; }
+.int-item__state .mark { font-size: inherit; }
+.int-list__label { grid-column: 1 / -1; margin-top: var(--space-xs); padding: var(--space-3xs) var(--space-sm) 0; color: var(--color-muted); font-size: var(--text-xs); } /* the lookups under one name, as the pane heads them */
+.lookup .sync .mark { align-items: flex-start; }
+.lookup .sync .mark .dot { margin-top: var(--space-xs); } /* on a wrapped reason, beside its first line */
+.lookup .alerts-form + .meta { margin-top: var(--space-md); } /* the fields rules read, apart from save */
+@media (max-width: 60rem) {
+  /* on a phone the list is a strip of two above the one open */
+  body[data-sec="integrations"] .settings__body { row-gap: var(--space-xl); } /* the open one's head in the first screen after a pick */
+  .int-list__items { grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); }
+}
+/* open: the panel decides, not the window, since the list takes its share */
+.int-block { container-type: inline-size; }
+#lookups .lookup + .lookup { margin-top: 0; padding-top: 0; border-top: 0; } /* one service at a time: nothing to rule it off from */
+.int-cols { display: grid; gap: var(--space-lg); }
+.lookup > .int-cols { margin-top: var(--space-md); }
+.int-main { min-width: 0; }
+.int-main > .alerts-form:first-child { margin-top: 0; }
+.int-side .facts--grid { display: flex; flex-wrap: wrap; gap: var(--space-md) var(--space-2xl); } /* stacked: the counts in one row, read together */
+.int-side .facts--grid > * { flex: 0 1 auto; max-width: 18rem; }
+.int-side .facts--grid > :first-child { grid-column: auto; }
+@container (min-width: 46rem) {
+  .int-cols { grid-template-columns: minmax(28rem, 54rem) minmax(14rem, 17rem); justify-content: start; column-gap: var(--space-2xl); align-items: start; } /* the form stops at a measure: wider, its fields only stretch */
+  .int-side { grid-column: 2; grid-row: 1; padding-left: var(--space-lg); border-left: var(--rule-hair) solid var(--color-rule); }
+  .int-side .facts--grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .int-side .facts--grid > * { max-width: none; }
+  .int-main { grid-column: 1; grid-row: 1; }
+  .int-main .alerts-form, .int-main .gn-check, .lookup { max-width: none; }
+}
 /* a row's note across the table, under it: no rule between the two */
 tr.has-sub td { border-bottom: 0; }
 tr.sub-row td { padding-top: 0; overflow-wrap: anywhere; }
