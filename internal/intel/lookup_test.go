@@ -23,6 +23,12 @@ func TestBuiltInLookups(t *testing.T) {
 	if db := r.Provider("internetdb").Lookup; !db.IPv4Only || db.NotFound[0] != 404 || db.Cache.Hours() != 168 {
 		t.Errorf("internetdb: %+v", db)
 	}
+	// tempeh's own definitions may link to the service's web app on
+	// another host; a file of one's own may not (TestLookupRefused,
+	// TestReplacedPageStaysHome).
+	if gn := r.Provider("greynoise").Lookup; gn == nil || gn.Page != "https://viz.greynoise.io/ip/{ip}" || gn.Key != "optional" {
+		t.Errorf("greynoise: %+v", gn)
+	}
 	for _, f := range r.Provider("abuseipdb").Lookup.Fields {
 		if f.MaxLen == 0 || f.MaxItems == 0 {
 			t.Errorf("abuseipdb %s: defaults not filled: %+v", f.Name, f)
@@ -104,6 +110,26 @@ func TestLookupIDAndSize(t *testing.T) {
 	for _, p := range MustBuiltIn().Providers() {
 		if p.Lookup != nil && shipped(p.Lookup.Fields) > maxShipped/2 {
 			t.Errorf("%s ships up to %d bytes", p.ID, shipped(p.Lookup.Fields))
+		}
+	}
+}
+
+// A file that replaces a built-in definition by its id is a file of one's
+// own: its page link stays on the lookup's host or the site's, even where
+// tempeh's own links elsewhere.
+func TestReplacedPageStaysHome(t *testing.T) {
+	const head = "id: greynoise\ntitle: GreyNoise\nsite: https://www.greynoise.io\nlookup:\n  url: https://api.greynoise.io/v3/community/{ip}\n  fields: [{name: noise, from: noise, type: bool}]\n"
+	for page, ok := range map[string]bool{
+		"https://viz.greynoise.io/ip/{ip}":           false,
+		"https://www.greynoise.io/viz/ip/{ip}":       true,
+		"https://api.greynoise.io/v3/community/{ip}": true,
+	} {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "greynoise.yaml"), []byte(head+"  page: "+page+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(d); (err == nil) != ok {
+			t.Errorf("%s: %v", page, err)
 		}
 	}
 }

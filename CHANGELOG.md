@@ -773,6 +773,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `greynoise*` log fields are gone, `/api/greynoise` too (`GET /api/lookups`,
   `PUT /api/lookups/greynoise`). The shipped `greynoise-malicious` rule reads
   the new name. An answer the old lookups kept in Redis is asked again.
+- tempeh's own service definitions may link an address to the service's
+  web app on another host (GreyNoise's `viz.greynoise.io`); a definition
+  of your own, or one replacing a built-in by its id, still links within
+  the lookup's host or the site's.
 - *configure* → *integrations* shows one service at a time: a list on the
   left names each with its state (*on*, *off*, *needs a key*), the one
   picked opens beside it (`&int=` in the address), its form on the left and

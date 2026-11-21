@@ -3060,6 +3060,12 @@ with none of the fields is a failure and is not kept. The lookup goes out
 over public addresses only, without a proxy, so a definition cannot point
 it at your own network.
 
+The `page` link hands the client's address to whoever it names when
+someone clicks it, so in a file of your own it stays on the lookup's host or
+the site's. tempeh's own definitions are checked here and may link to the
+service's web app elsewhere, as GreyNoise's does (`viz.greynoise.io`). A
+file that replaces one of them by its id counts as your own.
+
 A service with a lookup has an id of lowercase letters and digits,
 starting with a letter, since its log fields are named after it. Its
 fields may ship at most 4 KiB per decision, every text and list at its
@@ -3126,6 +3132,7 @@ lookups:
 
 It is a third party's word: the shipped rule only scores, and starts in
 shadow.
+The decision's page links the address to GreyNoise's own page on it.
 
 **The limit.** GreyNoise's free community API answers few lookups: 25 a
 week without a key, 50 with a free one, and an address it never saw counts

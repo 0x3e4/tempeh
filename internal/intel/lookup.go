@@ -192,10 +192,16 @@ func (p *Provider) checkLookup() error {
 		return fmt.Errorf("cache: from 1m to 720h")
 	}
 	if l.Page != "" {
+		// A link people click, never fetched, but it hands the client's
+		// address to whoever it names: a file of one's own links within the
+		// service's own hosts. tempeh's definitions are vetted here and may
+		// name the service's web app elsewhere (GreyNoise's viz.greynoise.io).
 		pu, err := url.Parse(strings.ReplaceAll(l.Page, "{ip}", "203.0.113.1"))
 		site, _ := url.Parse(p.Site)
-		if err != nil || pu.Scheme != "https" || !strings.Contains(l.Page, "{ip}") ||
-			!(feed.HostWithin(pu.Hostname(), []string{u.Hostname()}) || site != nil && feed.HostWithin(pu.Hostname(), []string{site.Hostname()})) {
+		if err != nil || pu.Scheme != "https" || pu.Hostname() == "" || !strings.Contains(l.Page, "{ip}") {
+			return fmt.Errorf("page: an https link with {ip}")
+		}
+		if !p.BuiltIn() && !(feed.HostWithin(pu.Hostname(), []string{u.Hostname()}) || site != nil && feed.HostWithin(pu.Hostname(), []string{site.Hostname()})) {
 			return fmt.Errorf("page: an https link with {ip}, on the lookup's host or the site's")
 		}
 	}

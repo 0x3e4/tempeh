@@ -15,6 +15,7 @@ lookup:
   url: https://api.greynoise.io/v3/community/{ip}
   key: optional
   cache: 24h
+  page: https://viz.greynoise.io/ip/{ip}
   note: whether the address scans the internet at large or belongs to a common business service, and whether GreyNoise calls it benign or malicious
   fields:
     - {name: classification, from: classification, type: string, enum: [benign, malicious, unknown], note: "benign, malicious or unknown; empty for an address GreyNoise never saw"}
