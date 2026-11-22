@@ -96,12 +96,14 @@ shows its decisions.
   have a country. A click shows its decisions; on a phone the first tap names
   it and the second shows them.
 - **Zoom** up to 8 times with the buttons, the wheel (or a trackpad's pinch)
-  or two fingers, and drag to move. Zoomed in, the grid gets finer (1, then
-  half a degree a dot), so small countries keep their shape. Out at the whole
+  or two fingers, and drag to move. The larger the map is drawn, the finer
+  its grid (2, 1, then half a degree a dot), so small countries keep their
+  shape: a maximized map shows the finest at once, and zooming makes its
+  dots larger. Out at the whole
   world, the wheel and one finger scroll the page, so the map never traps it.
-- **Maximize** with the four corners under the zoom: the map takes the
-  panel's whole width, twice as large, and the countries go under it. The
-  globe goes back to the whole world. Your browser keeps the choice.
+- **Maximize** with the four corners under the zoom: the map alone, over
+  everything, as large as the window lets it be. Escape or the corners
+  bring it back. The globe goes back to the whole world.
 - **Changes:** a country that sent more since the last update pulses once,
   spread until the next update. Nothing moves for people who ask for
   reduced motion.

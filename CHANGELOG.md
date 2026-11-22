@@ -34,9 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed ones, a most-failed account's failures. The decisions search
   takes `login`, `login_failed` and `login_account`; log shipping sends
   `login` and `login_failed`.
-- The world map can be maximized: the four corners under its zoom give it
-  the panel's whole width and put the countries under it, kept in the
-  browser. Going back to the whole world has a globe now, not the corners.
+- The world map can be maximized: the four corners under its zoom show it
+  alone, over everything, as large as the window lets it be; escape brings
+  it back. Its grid follows the size it is drawn at, so a large map is fine
+  at once and zooming grows its dots (by zoom alone, each step met a grid
+  twice as fine and the dots never changed). Going back to the whole world
+  has a globe now, not the corners.
 - Dragging an overview panel shows the page as it will be: the panel's
   heading rides the pointer as a card, the others glide aside as it passes
   them, and it settles into its place on release. The arrow keys glide it

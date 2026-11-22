@@ -68,8 +68,14 @@ export function worldMap(box, { name, flag, pick }) {
   const grids = [baseGrid(), null, null];
   const loading = [null, null, null], failed = [0, 0, 0];
   const sources = [null, "./world-1.js", "./world-05.js"];
+  // The grid is the finest whose cells stay at least FINEST pixels on the
+  // screen: the larger the map (maximized, a wide screen), the finer from
+  // the start, and zooming in makes the dots larger until the next grid
+  // takes over. By zoom alone, every doubling met a grid twice as fine and
+  // the dots never changed.
+  const FINEST = 2.4, colsOf = [COLS, 360, 720]; // 2.4: a maximized map has the finest at the whole world, and each zoom grows its dots
   function gridFor(zoom) {
-    const want = zoom >= 4 ? 2 : zoom >= 2 ? 1 : 0;
+    const want = (W * zoom) / colsOf[2] >= FINEST ? 2 : (W * zoom) / colsOf[1] >= FINEST ? 1 : 0;
     for (let g = want; g > 0; g--) {
       if (grids[g]) return grids[g];
       // One load at a time; after a failure, again in 30 s, not on every hover.
@@ -95,29 +101,45 @@ export function worldMap(box, { name, flag, pick }) {
   const whole = button("The whole world", "M8 2.25a5.75 5.75 0 1 0 0 11.5A5.75 5.75 0 0 0 8 2.25zM8 2.25C6.4 3.7 5.6 5.8 5.6 8s.8 4.3 2.4 5.75C9.6 12.3 10.4 10.2 10.4 8S9.6 3.7 8 2.25zM2.25 8h11.5", true);
   const WIDE = "M2 2h4v1.5H3.5V6H2zm8 0h4v4h-1.5V3.5H10zM2 10h1.5v2.5H6V14H2zm10.5 0H14v4h-4v-1.5h2.5z";
   const NARROW = "M4.5 2H6v4H2V4.5h2.5zM10 2h1.5v2.5H14V6h-4zM2 10h4v4H4.5v-2.5H2zm8 0h4v1.5h-2.5V14H10z";
-  const wide = button("Use the whole width", WIDE);
+  const wide = button("The map alone, over everything", WIDE);
   wide.classList.add("worldmap__wide");
   const controls = document.createElement("div");
   controls.className = "worldmap__zoom";
   controls.append(zoomIn, zoomOut, whole, wide);
-  // Maximized, the map takes the panel's whole width and the countries go
-  // under it: twice the map at the same zoom. Kept in this browser.
-  const row = box.closest(".worldmap-row");
-  const WIDE_KEY = "tempeh-map-wide";
-  function widen(on, keep) {
-    if (!row) return;
-    row.classList.toggle("worldmap-row--wide", on);
+  // Maximized, the map is all there is: it leaves the page for a layer
+  // over everything, as large as the window lets it be, the rest of the
+  // page inert behind it. Escape or the corners bring it back to its place.
+  const home = document.createComment("the world map's place");
+  let overlaid = false;
+  function overlay(on) {
+    if (on === overlaid) return;
+    overlaid = on;
+    if (on) {
+      box.before(home);
+      document.body.append(box);
+      for (const n of document.body.children) if (n !== box && n.tagName !== "SCRIPT") n.inert = true;
+      box.classList.add("worldmap--overlay");
+      box.setAttribute("role", "dialog");
+      box.setAttribute("aria-modal", "true");
+      box.setAttribute("aria-label", "The world map");
+      document.documentElement.classList.add("has-overlay");
+    } else {
+      for (const n of document.body.children) n.inert = false;
+      home.replaceWith(box);
+      box.classList.remove("worldmap--overlay");
+      for (const a of ["role", "aria-modal", "aria-label"]) box.removeAttribute(a);
+      document.documentElement.classList.remove("has-overlay");
+    }
     wide.setAttribute("aria-pressed", String(on));
-    const label = on ? "Back beside the countries" : "Use the whole width";
+    const label = on ? "Back to the page" : "The map alone, over everything";
     wide.setAttribute("aria-label", label);
     wide.title = label;
     wide.querySelector("path").setAttribute("d", on ? NARROW : WIDE);
-    if (keep) try { on ? localStorage.setItem(WIDE_KEY, "1") : localStorage.removeItem(WIDE_KEY); } catch { /* for this visit */ }
+    layout();
+    wide.focus({ preventScroll: true }); // moving the node took the focus
   }
-  let wideAtStart = false;
-  try { wideAtStart = localStorage.getItem(WIDE_KEY) === "1"; } catch { /* no storage: beside the countries */ }
-  widen(wideAtStart, false);
-  wide.addEventListener("click", () => widen(wide.getAttribute("aria-pressed") !== "true", true));
+  wide.addEventListener("click", () => overlay(!overlaid));
+  document.addEventListener("keydown", (ev) => { if (overlaid && ev.key === "Escape") { ev.preventDefault(); overlay(false); } });
   const legend = document.createElement("div");
   legend.className = "worldmap__legend";
   box.replaceChildren(stage, controls, legend);
@@ -153,8 +175,18 @@ export function worldMap(box, { name, flag, pick }) {
   }
 
   function layout() {
-    const w = box.clientWidth;
+    let w = box.clientWidth;
     if (!w) return false; // hidden: the next size change lays it out
+    if (overlaid) {
+      // Over everything: as wide as the window, unless its height says
+      // less; the controls and the legend keep their room.
+      const cs = getComputedStyle(box);
+      const free = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - legend.offsetHeight - 16;
+      w = Math.min(w - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), Math.floor((free * COLS) / ROWS));
+      stage.style.width = w + "px";
+    } else {
+      stage.style.width = "";
+    }
     if (W) { vx *= w / W; vy *= w / W; } // the same place, at the new size
     W = w; H = Math.round((ROWS * W) / COLS); dpr = Math.min(devicePixelRatio || 1, 2);
     for (const c of [base, live]) {

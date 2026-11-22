@@ -7,7 +7,7 @@
  * live (2026-11-18): the bar says live, updated hh:mm:ss while the change stream is open; a change made anywhere fetches what it touched at once, the figures every 15 s as before
  * rules (2026-11-22): each match of the tester shows what the rule read of it marked (the search's mark), on a row of its own under it; a click opens the request in place, a tan rule beside it, and from there its trace; a comparison of kinds that cannot match flagged above; the status as its code, so "was" stays in a half-width box; from 2400px the rules beside their tester (7fr and 5fr), the tester's form over its result
  * width (2026-11-22): no container cap (100%, gutters clamp 64 to 128px), the owner's call for 2K, 4K and ultrawide; layout uses the room
- * overview map (2026-11-22): a maximize toggle under the zoom (four corners out, in when on, aria-pressed) gives the map the panel's whole width and puts the countries under it, kept in the browser; the whole world is a globe now, the corners were read as fullscreen
+ * overview map (2026-11-22): a maximize toggle under the zoom (four corners out, in when on, aria-pressed) shows the map alone in a layer over everything (the owner's tactical view), as large as the window lets it be, the rest inert, escape brings it back; the grid follows the drawn size (cells of 2.4px at least), so a large map is fine at once and zooming grows its dots; the whole world is a globe now, the corners were read as fullscreen
  * overview map (2026-11-18): on half the width, its busiest eight countries beside it as a top list (flag, count, share; a click their decisions, pointing inks the country on the map); the countries left the top lists
  * overview map (new, 2026-11-17): the world in dots under the traffic, each country's dots in a step of one hue (the tan, --map-1 to --map-5, dark to light on the dark paper; --map-0 none) by its requests in the window on a log scale, the steps under it as a legend; zoom to 8 times with finer grids (1 and 0.5 degree) loaded when needed, buttons over its corner (under it on a phone), the wheel (out at the world and in at the closest it lets the page scroll), two fingers (the map takes every touch; one finger at the world scrolls the page), a drag; hover: the country in ink and a readout, the count first; click: its decisions; a country that sent more since the last update pulses once, from the real difference; signature: the map itself, the requests where they come from, live · states: no country yet (geoip off: a note), failed load, stale (kept), full
  * decisions (redesign: full, 2026-11-16): the query bar as Kibana sets it, in Graylog's syntax, its note, its syntax table and the filters from clicks as pills under it; signature: its matches marked in the rows · states: loading, empty, query error, no match with Graylog, full, stale
@@ -860,7 +860,7 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
   /* it stays in view as the list scrolls, scrolling itself when taller than the window */
   body[data-page="rules"] main > [aria-labelledby="h-test"] { position: sticky; top: calc(var(--bar-h) + var(--space-md)); max-height: calc(100dvh - var(--bar-h) - var(--space-xl)); overflow-y: auto; overscroll-behavior: contain; }
   .work { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); } /* 4K: the trace gets the room the row cannot use */
-  .worldmap-row:not(.worldmap-row--wide) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } /* the map takes the room the countries leave */
+  .worldmap-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } /* the map takes the room the countries leave */
   body[data-page="rules"] .tester:not(.pages) { grid-template-columns: minmax(0, 1fr); } /* half the page: its form over its result */
 }
 @container main (max-width: 77rem) and (min-width: 67.01rem) {
@@ -1059,11 +1059,16 @@ summary.storage-head { display: list-item; margin-bottom: var(--space-sm); }
 .worldmap__table { max-width: 40rem; }
 /* zoom: the stage holds the canvases and the readout; the buttons sit over its corner, on paper so the dots don't run through them */
 .worldmap__stage { position: relative; overflow: hidden; }
+/* maximized (worldmap.js): the map alone in a layer over everything, as large as the window lets it, the page inert behind it */
+.worldmap.worldmap--overlay { position: fixed; inset: 0; z-index: var(--z-modal); margin: 0; padding: var(--space-xl) var(--gutter); display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--color-paper); overflow: hidden; }
+.worldmap--overlay .worldmap__stage { flex: none; }
+.worldmap--overlay .worldmap__zoom { position: fixed; top: var(--space-md); right: var(--space-md); display: grid; margin: 0; }
+.worldmap--overlay .worldmap__legend { width: auto; }
+html.has-overlay, html.has-overlay body { overflow-y: hidden; } /* the page stays put behind the map */
 .worldmap canvas { touch-action: none; } /* every touch is the map's: two fingers pinch it; one moves it, or at the whole world scrolls the page (worldmap.js) */
 .worldmap__zoom { position: absolute; top: var(--space-xs); right: var(--space-xs); display: grid; gap: var(--space-3xs); }
 .worldmap__zoom .btn { background: var(--color-paper-2); }
 .worldmap__zoom .btn[aria-disabled="true"] { border-color: transparent; background: var(--color-paper); color: var(--color-rule-2); cursor: not-allowed; } /* clearly out of play beside the live ones */
-.worldmap-row--wide .worldmap__zoom { position: static; display: flex; justify-content: flex-end; margin-top: var(--space-xs); } /* maximized, the map runs to the column's edge: the buttons under it, not over its east */
 .worldmap__how { margin-left: auto; }
 @media (max-width: 40rem) {
   .worldmap__zoom { position: static; display: flex; justify-content: flex-end; margin-top: var(--space-xs); } /* a phone's map is short: the buttons under it, not over it */
@@ -1074,8 +1079,7 @@ summary.storage-head { display: list-item; margin-bottom: var(--space-sm); }
 .worldmap-row > .worldmap { margin-top: 0; }
 .map-side { min-width: 0; }
 .map-side .country { display: inline-flex; align-items: center; gap: var(--space-2xs); }
-@container main (max-width: 60rem) { .worldmap-row { grid-template-columns: minmax(0, 1fr); } .worldmap__wide { display: none; } } /* one over the other already: nothing to widen */
-.worldmap-row--wide { grid-template-columns: minmax(0, 1fr); } /* maximized: the map across the panel, the countries under it */
+@container main (max-width: 60rem) { .worldmap-row { grid-template-columns: minmax(0, 1fr); } }
 /* a count keeps its digits together, however narrow its list */
 .top td.num, .map-side td.num { width: 1%; padding-left: var(--space-sm); white-space: nowrap; }
 /* the browser's own colours stay out: no system look on buttons and fields, no blue flash on a tap
