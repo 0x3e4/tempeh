@@ -138,6 +138,9 @@ type Aggregator struct {
 	now     func() time.Time
 
 	hist *history // the days; nil on a host's aggregates
+	// sealed are minutes put back from the store (RestoreMinute): a replayed
+	// decision of one counts for the days only. nil once unsealed.
+	sealed map[int64]bool
 
 	hostsMu  sync.Mutex
 	hosts    map[string]*hostSlot
@@ -307,7 +310,10 @@ func (a *Aggregator) Add(o Observation) {
 	o.Login, o.LoginAccount = cutPath(o.Login), cutPath(o.LoginAccount)
 	blocked := o.Action == "block"
 	s := a.slot(o.Host, minute)
-	if s != nil {
+	a.mu.Lock()
+	sealed := a.sealed[minute]
+	a.mu.Unlock()
+	if s != nil && !sealed {
 		s.agg.Add(o)
 	}
 
@@ -315,6 +321,9 @@ func (a *Aggregator) Add(o Observation) {
 	defer a.mu.Unlock()
 	if a.hist != nil {
 		a.tallyDay(&o, path, s != nil)
+	}
+	if sealed {
+		return // the minute came back from the store with this decision in it
 	}
 	b := &a.buckets[minute%int64(len(a.buckets))]
 	if b.minute > minute {

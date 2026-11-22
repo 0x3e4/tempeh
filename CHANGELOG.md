@@ -1017,6 +1017,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A rollout with Redis kept the overview's, the bots' and the other
+  stats of the last day only as far as the shared stream reached (the
+  last `cluster.redis.events` decisions, 100 000), often a few hours. Each
+  closed minute is now kept in Redis for the retention period
+  (`stats-minute:<minute>`, compressed, expiring), and a new worker puts
+  them back before it replays the stream; what the stream replays of a
+  minute put back counts for the day only.
 - The sign-in pages no longer show bare for a moment in Firefox, a blue
   link on white while the styles load. The dashboard served its styles,
   scripts and fonts with `no-store`, so each step of a sign-in fetched them

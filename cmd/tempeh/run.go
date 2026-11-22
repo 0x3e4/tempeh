@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -399,11 +400,22 @@ func cmdRun(args []string) error {
 	if srv.Stats != nil && srv.Stats.HistoryEmpty() {
 		since = time.Time{} // the first days come from everything still in the logs
 	}
+	// The stats' minutes kept in Redis come back first (keepMinutes): the
+	// stream replayed below holds fewer decisions than a busy day has. What
+	// it replays of a minute put back counts for the days only.
+	if cl != nil && srv.Stats != nil {
+		if n := restoreMinutes(cl, srv.Stats, cfg.Stats.Retention, log); n > 0 {
+			log.Info("restored stats minutes from redis", "minutes", n)
+		}
+	}
 	restored, err := evlog.Restore(since, observe)
 	if err != nil {
 		log.Warn("event log only partly restored", "events", restored, "err", err)
 	} else if restored > 0 {
 		log.Info("restored decisions and stats from the event log", "events", restored, "since", since.UTC().Format(time.RFC3339))
+	}
+	if srv.Stats != nil {
+		srv.Stats.Unseal()
 	}
 	srv.Bypass = bypass
 	srv.Hosts = hosts
@@ -650,6 +662,9 @@ func cmdRun(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if cl != nil && srv.Stats != nil {
+		go keepMinutes(ctx, cl, srv.Stats, cfg.Stats.Retention, log)
+	}
 
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
 		notify: srv.Notifier, log: log, client: &http.Client{Timeout: 5 * time.Minute,
@@ -1272,4 +1287,75 @@ func engineHits(eng *engine.Engine) map[string]uint64 {
 		m[st.ID] = st.Hits
 	}
 	return m
+}
+
+// minuteKey names a kept stats minute in Redis.
+func minuteKey(m int64) string { return "stats-minute:" + strconv.FormatInt(m, 10) }
+
+// restoreMinutes puts back the stats minutes of the retention period that
+// keepMinutes left in Redis, and says how many. Redis not answering puts
+// back none: the event log's replay is what there is then.
+func restoreMinutes(cl *cluster.Cluster, agg *stats.Aggregator, retention time.Duration, log *slog.Logger) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	now := time.Now().Unix() / 60
+	n, bad := 0, 0
+	for m := now - int64(retention/time.Minute) + 1; m <= now; m++ {
+		v, err := cl.Get(ctx, minuteKey(m))
+		if err != nil {
+			if ctx.Err() != nil {
+				log.Warn("stats minutes only partly restored from redis", "minutes", n, "err", ctx.Err())
+				break
+			}
+			continue
+		}
+		if v == "" {
+			continue
+		}
+		if agg.RestoreMinute(v) != nil {
+			bad++
+			continue
+		}
+		n++
+	}
+	if bad > 0 {
+		log.Warn("stats minutes in redis that do not read", "minutes", bad)
+	}
+	return n
+}
+
+// keepMinutes leaves each closed stats minute in Redis for the retention
+// period, so a worker that replaces this one (a rollout) has them. Every
+// worker counts every worker's decisions, so whichever writes a minute
+// writes the same; a minute is written two minutes after it closes, once
+// the other workers' late decisions are in. The keys expire on their own.
+func keepMinutes(ctx context.Context, cl *cluster.Cluster, agg *stats.Aggregator, retention time.Duration, log *slog.Logger) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	last := time.Now().Unix()/60 - 2 // put back or replayed already
+	failing := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		now := time.Now().Unix() / 60
+		for m := last + 1; m <= now-2; m++ {
+			if data, ok := agg.Minute(m); ok {
+				c, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err := cl.PutFor(c, minuteKey(m), data, retention+time.Hour)
+				cancel()
+				if err != nil {
+					if !failing {
+						log.Warn("stats minute not kept in redis", "err", err)
+					}
+					failing = true
+					break // again at the next tick, from this minute
+				}
+				failing = false
+			}
+			last = m
+		}
+	}
 }

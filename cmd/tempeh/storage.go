@@ -114,6 +114,12 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 				days = api.Storage{What: days.What, Where: "redis", Detail: key("stats-days")}
 			}
 			out = append(out, days)
+			recent := api.Storage{What: "Stats of the retention period, by minute", Where: "memory", Note: "rebuilt at the start from the event log, as far as it reaches"}
+			if redis {
+				recent = api.Storage{What: recent.What, Where: "memory+redis", Detail: key("stats-minute:<minute>"),
+					Note: "each closed minute, for the retention period: a worker that replaces another starts with them"}
+			}
+			out = append(out, recent)
 		}
 		if len(cfg.OpenAPI.APIs) > 0 {
 			learned := api.Storage{What: "What the APIs' clients use (learned)", Where: "memory", Note: "lost on restart"}
