@@ -41,8 +41,9 @@
 /* Hallmark · finish-review (integrations, 2026-11-21): subagent · fix · 8 findings · 7 resolved (two columns from a 46rem panel, so 1440 has them; the stacked counts in one row; the lookups under one name in the list; "service keys" a link that opens them; the state's dot on its first line; room under save; the phone's gap from 80px to 40px; the panel cap at 74rem later dropped, the owner wants no measure) 1 partial (the state's reason keeps the head's weight, as every pane's state does) · gap: back leaves the page, as on every page of the dashboard (replaceState) */
 /* Hallmark · dismissed kept · every figure the record misses is a live count or clock from the mock API that served the capture · the sections and labels are all kept */
 /* Hallmark · dismissed F1 · the straight quotes are query syntax a click puts in the field, "python-requests/2.32" as a phrase; curly ones would not parse */
-@import url("./tokens.css");
-@import url("./base.css");
+/* tokens.css and base.css come before this file as links of their own, not
+   @import: an import loads only once this file is in, a second round trip,
+   and Firefox shows a sign-in page bare until the styles are all there */
 
 body { font-stretch: var(--stretch-body); font-variant-numeric: tabular-nums; font-size: var(--text-sm); line-height: 1.6; }
 h1, h2, h3 { font-stretch: var(--stretch-display); }

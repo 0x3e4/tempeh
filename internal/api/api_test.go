@@ -309,6 +309,26 @@ func TestDashboard(t *testing.T) {
 			t.Errorf("%s: %d", p, resp.StatusCode)
 		}
 	}
+	// The files are kept and asked after (a 304 when unchanged), so a page
+	// wears its styles at once; the page itself and the API never are.
+	cssResp, _ := do("GET", "/app.css")
+	tag := cssResp.Header.Get("ETag")
+	if tag == "" || cssResp.Header.Get("Cache-Control") != "no-cache, no-transform" {
+		t.Fatalf("app.css: etag %q, cache %q", tag, cssResp.Header.Get("Cache-Control"))
+	}
+	again, _ := http.NewRequest("GET", srv.URL+"/app.css", nil)
+	again.Header.Set("If-None-Match", tag)
+	if r, err := http.DefaultClient.Do(again); err != nil || r.StatusCode != http.StatusNotModified {
+		t.Fatalf("app.css again: %v %v", r, err)
+	}
+	if other, _ := do("GET", "/tokens.css"); other.Header.Get("ETag") == tag {
+		t.Error("two files, one ETag")
+	}
+	for _, p := range []string{"/", "/api/status"} {
+		if r, _ := do("GET", p); r.Header.Get("Cache-Control") != "no-store, no-transform" || r.Header.Get("ETag") != "" {
+			t.Errorf("%s: cache %q etag %q", p, r.Header.Get("Cache-Control"), r.Header.Get("ETag"))
+		}
+	}
 
 	// The read endpoints work without a token.
 	for _, p := range []string{"/api/status", "/api/stats?window=1h", "/api/rules", "/api/bans", "/api/events?limit=5"} {

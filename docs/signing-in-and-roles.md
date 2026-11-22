@@ -188,7 +188,10 @@ What it serves:
   token-protected admin API can stay on `127.0.0.1`.
 - **Self-contained.** The page, its scripts, its font, the flags and the map
   are compiled into the binary. It makes no requests to other hosts, and a
-  strict Content-Security-Policy is set.
+  strict Content-Security-Policy is set. The page and what `/api/` answers
+  are never stored; the styles, scripts, fonts and images, which hold no
+  data, are kept by the browser and asked after by their ETag, so each
+  sign-in page wears its styles at once.
 
 Behind nginx with Authentik's outpost, or any `auth_request` setup, it is one
 more vhost:

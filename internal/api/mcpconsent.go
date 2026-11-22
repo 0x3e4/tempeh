@@ -280,6 +280,8 @@ var consentTemplate = template.Must(template.New("consent").Parse(`<!doctype htm
 <meta name="robots" content="noindex">
 <title>Allow {{.Name}}? - Tempeh</title>
 {{.Icons}}
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
 <link rel="stylesheet" href="../app.css">
 </head>
 <body class="auth-body">

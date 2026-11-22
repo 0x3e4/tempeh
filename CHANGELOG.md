@@ -982,6 +982,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The sign-in pages no longer show bare for a moment in Firefox, a blue
+  link on white while the styles load. The dashboard served its styles,
+  scripts and fonts with `no-store`, so each step of a sign-in fetched them
+  afresh, in two rounds (`app.css` imported the other two). They now carry
+  an ETag and come back as a 304 while unchanged, and the three style
+  sheets are linked side by side. The page and the API stay `no-store`.
 - The decisions search's field list hits the field under the pointer: the
   links' hit areas lay over the next line's fields there, so a hover
   named another field and some could not be clicked. The short names

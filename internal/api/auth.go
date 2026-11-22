@@ -395,6 +395,8 @@ var signInTemplate = template.Must(template.New("sign-in").Parse(`<!doctype html
 <meta name="robots" content="noindex">
 <title>{{if .Tab}}{{.Tab}}{{else}}{{.Title}}{{end}} - Tempeh</title>
 {{.Head}}
+<link rel="stylesheet" href="{{.Prefix}}tokens.css">
+<link rel="stylesheet" href="{{.Prefix}}base.css">
 <link rel="stylesheet" href="{{.Prefix}}app.css">
 <script type="module" src="{{.Prefix}}signin.js"></script>
 </head>
