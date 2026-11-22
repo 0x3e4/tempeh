@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rule hits count every worker's matches since the rule was added, and a
+  restart or a rollout keeps them: in Redis with a cluster (`rule_hits`),
+  else in `rule-hits.json` next to the bans. They used to start over with
+  each worker. A deleted rule starts over; `tempeh_rule_hits_total` stays
+  per worker.
 - The rule tester says why a request matched: each match shows what the
   rule read of it (`client.asn 396982`, `cs-uri-query /shell.php?cmd=id`),
   and opens in place to the request: its line, its headers (one the rule

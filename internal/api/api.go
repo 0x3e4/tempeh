@@ -79,7 +79,10 @@ type API struct {
 	Reload    func() (*config.Diagnostics, error)
 	Config    func() *config.Config // the configuration currently in effect
 	Modes     *state.RuleModes
-	Started   time.Time
+	// RuleHits are the rules' hits of every worker together, kept across
+	// restarts; nil: this worker's since it started.
+	RuleHits *state.RuleHits
+	Started  time.Time
 	// MetricsAuth requires the read or admin token on /metrics.
 	MetricsAuth bool
 	// Log receives one audit record per admin-token request (default:
@@ -515,6 +518,7 @@ func (a *API) rules(w http.ResponseWriter, r *http.Request) {
 	var out []engine.RuleStat
 	for _, st := range a.Edge.Engine.Rules().Stats() {
 		if src == "" || st.Source == src {
+			st.Hits = a.RuleHits.Total(st.ID, st.Hits) // every worker's, since the rule was added
 			out = append(out, st)
 		}
 	}

@@ -3591,7 +3591,7 @@
     const list = ruling.all.concat(failed).filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + r.source).toLowerCase().includes(q))
       .sort((a, b) => (!!b.failed - !!a.failed) || (mine(b) - mine(a)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
     $("rules-meta").textContent = fmt(ruling.all.length) + " loaded, " + fmt(ruling.all.filter((r) => r.mode === "shadow").length) + " in shadow" +
-      (failed.length ? ", " + fmt(failed.length) + " not loaded" : "") + ". Hits count on this worker since it started.";
+      (failed.length ? ", " + fmt(failed.length) + " not loaded" : "") + ". Hits count every worker's, since the rule was added.";
     if (!list.length) {
       empty($("rules"), "No rule matches.", "Rules come from the policy files, the Sigma sources and what was added below.");
       return;
@@ -3616,7 +3616,7 @@
       { key: "source", label: "source", cls: "opt", sort: (r) => r.source },
       { key: "does", label: "does", cls: "opt", sort: (r) => r.failed ? "" : effect(r) },
       { key: "mode", label: "mode", sort: (r) => r.mode },
-      { key: "hits", label: "hits", cls: "num opt", title: "On this worker since it started; a reload keeps them", sort: (r) => r.hits },
+      { key: "hits", label: "hits", cls: "num opt", title: "Every worker's since the rule was added, kept across restarts and rollouts (in Redis with a cluster, else next to the bans); a deleted rule starts over", sort: (r) => r.hits },
       actionsCol(),
     ], (r) => el("tr", { key: r.id },
           el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: "Load into Test a rule: " + clean(r.title || r.id), onclick: () => loadRule(r) }, clean(r.title || r.id)),

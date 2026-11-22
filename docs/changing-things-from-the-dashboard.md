@@ -106,6 +106,14 @@ the top of *Rules* with why. CEL rules go to `policies` next to
 `state.bans_file`, or `policies_dir`, and can be edited there too; the rules
 in your own files stay read-only.
 
+**Hits** count every worker's matches since the rule was added, and a
+restart or a rollout keeps them: in Redis with a cluster (`rule_hits`),
+else in `rule-hits.json` next to `state.bans_file`, else for this run only.
+Each worker adds its own every 30 seconds and as it stops, so another
+worker's newest hits show up within half a minute. A deleted rule starts
+over. `tempeh_rule_hits_total` on `/metrics` stays this worker's, as a
+counter should.
+
 **Test a rule** evaluates a Sigma or CEL rule without loading it:
 
 - **Against recorded traffic:** the requests in memory, or the event logs

@@ -872,6 +872,7 @@ func (a *API) removePolicy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = a.Modes.Set(id, "")
+	_ = a.RuleHits.Forget(id) // a rule added later under its id starts from zero
 	if _, err := a.Reload(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "rule removed, reload failed: "+err.Error())
 		return

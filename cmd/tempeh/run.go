@@ -132,6 +132,16 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	// How often each rule matched, every worker together: in Redis with a
+	// cluster, else next to the bans, so a rollout keeps the counts.
+	hitsFile := ""
+	if cfg.State.BansFile != "" {
+		hitsFile = filepath.Join(filepath.Dir(cfg.State.BansFile), "rule-hits.json")
+	}
+	ruleHits, err := state.NewRuleHits(hitsFile)
+	if err != nil {
+		return err
+	}
 	// With Redis, bans and rule modes live there. Until it answers, the
 	// files serve and syncShared tries again.
 	bypass, err := state.NewBypasses(bypassFile(cfg))
@@ -275,8 +285,10 @@ func cmdRun(args []string) error {
 		if mcpStore != nil {
 			mcpStore.Pend()
 		}
+		ruleHits.Pend()
 		pending := []func() error{
 			func() error { return modes.Share(cl.Set("rule_modes")) },
+			func() error { return ruleHits.Share(cl.Set("rule_hits")) },
 			func() error { return bans.Share(cl.Set("bans")) },
 			func() error { return bypass.Share(cl.Set("bypass")) },
 			func() error { return hosts.Share(cl.Set("hosts")) },
@@ -576,6 +588,7 @@ func cmdRun(args []string) error {
 		Token:     token,
 		ReadToken: readToken,
 		Modes:     modes,
+		RuleHits:  ruleHits,
 		// Read once at startup: changing who may scrape needs a restart.
 		MetricsAuth: cfg.Admin.MetricsAuth,
 		Log:         log,
@@ -753,7 +766,7 @@ func cmdRun(args []string) error {
 			}
 		}
 	}()
-	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() bool { return sharedSigma(current.Load()) != shared.Load() },
+	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() error { return ruleHits.Flush(engineHits(eng)) }, func() bool { return sharedSigma(current.Load()) != shared.Load() },
 		more, admin.Reload, log)
 	go func() {
 		var pruned time.Time
@@ -818,6 +831,7 @@ func cmdRun(args []string) error {
 	}()
 	go evlog.Follow(ctx, cfg.Cluster.Sync, observe)
 	defer bans.FlushHits()
+	defer func() { _ = ruleHits.Flush(engineHits(eng)) }()
 	if cfg.Cluster.Node != "" {
 		var others []string
 		for _, n := range evlog.Nodes()[1:] {
@@ -1066,7 +1080,7 @@ func sharedSigma(cfg *config.Config) string {
 // changed through their admin API: bans, rule modes, uploaded and synced Sigma
 // rules. It also writes the ban hits counted here and drops the expired
 // bans every half minute. With a single worker it finds little to do.
-func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, modes *state.RuleModes,
+func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, modes *state.RuleModes, flushRuleHits func() error,
 	sigmaChanged func() bool, more func(report func(string, error)) bool, reload func() (*config.Diagnostics, error), log *slog.Logger) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -1090,6 +1104,7 @@ func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, mode
 			return
 		case <-flush.C:
 			report("ban hits not written", bans.FlushHits())
+			report("rule hits not written", flushRuleHits())
 			report("expired bans not removed", bans.Prune())
 		case <-t.C:
 			report("bans not reloaded", bans.Refresh())
@@ -1247,4 +1262,14 @@ func configWriter(cfg *config.Config, path string) *confedit.Writer {
 	}
 	return &confedit.Writer{Path: path, History: stateFile(cfg, "config-history"),
 		Validate: func(p string) error { _, err := config.Load(p); return err }}
+}
+
+// engineHits are the rule hits this worker counted since it started, by
+// rule id, as the engine has them now.
+func engineHits(eng *engine.Engine) map[string]uint64 {
+	m := map[string]uint64{}
+	for _, st := range eng.Rules().Stats() {
+		m[st.ID] = st.Hits
+	}
+	return m
 }

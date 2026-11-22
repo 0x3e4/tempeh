@@ -137,7 +137,7 @@ func (a *API) listSigma(w http.ResponseWriter, _ *http.Request) {
 				m := r.Meta()
 				cr.ID, cr.Title, cr.Level = m.ID, m.Title, m.Level
 				if st, ok := a.findRule(m.ID); ok {
-					cr.Loaded, cr.Mode, cr.Hits = true, string(st.Mode), st.Hits
+					cr.Loaded, cr.Mode, cr.Hits = true, string(st.Mode), a.RuleHits.Total(st.ID, st.Hits)
 				}
 			}
 		}
@@ -251,6 +251,7 @@ func (a *API) removeSigma(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = a.Modes.Set(id, "")
+	_ = a.RuleHits.Forget(id) // a rule added later under its id starts from zero
 	if _, err := a.Reload(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "rule removed, reload failed: "+err.Error())
 		return
