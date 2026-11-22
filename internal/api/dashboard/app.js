@@ -1868,7 +1868,7 @@
     tester.drafts.policy = yaml;
     renderTester();
     setPage("rules", false);
-    $("h-test").scrollIntoView({ block: "start" });
+    showTester();
     $("test-rule").focus({ preventScroll: true });
     say("The rule is in Test a rule: test it against recorded traffic, then add it.");
   }
@@ -3642,7 +3642,7 @@
       tester.editing = null; // a rule of the files: saved, it is a new one with an id of its own
       renderTester();
       say("Loaded " + clean(r.id) + " from " + clean(src.file) + ". Changes here change nothing until you add the rule.");
-      $("h-test").scrollIntoView({ block: "start" });
+      showTester();
       $("test-rule").focus({ preventScroll: true });
     } catch (err) {
       say("Could not load " + clean(r.id) + ": " + clean(err.message), true);
@@ -3667,7 +3667,7 @@
     tester.editing = { id, kind, mode: r.mode };
     renderTester();
     saveDrafts();
-    $("h-test").scrollIntoView({ block: "start" });
+    showTester();
     $("test-rule").focus({ preventScroll: true });
   }
 
@@ -4725,7 +4725,8 @@
       try { body = await r.json(); } catch { /* not JSON */ }
       if (!r.ok) throw new Error((body && body.error) || r.status + " " + r.statusText);
       tablePages.matches = 0; // a new test starts at its first matches
-      full($("test-result"), body.probe ? probeResult(body.probe, !!payload.rule.trim()) : trafficResult(body));
+      tester.open = new Set(); // a new test: every match closed
+      full($("test-result"), body.probe ? probeResult(body.probe, !!payload.rule.trim(), body.warnings) : trafficResult(body));
     } catch (err) {
       $("test-result").removeAttribute("aria-busy");
       $("test-result").replaceChildren(el("div", { class: "state state--error" },
@@ -4746,16 +4747,40 @@
     const workers = (res.samples || []).some((m) => m.node);
     const when = (t) => inMemory ? clock(t) : new Date(t).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
     const samples = res.samples || [];
-    const row = (m) => el("tr", inMemory ? { key: m.id, class: "pick", onclick: () => { setPage("decisions", false); selectEvent(m.id); $("h-decisions").scrollIntoView({ block: "start" }); } } : { key: m.id },
-      el("td", { class: "nowrap num", title: stamp(m.time) }, when(m.time)),
-      workers ? el("td", { class: "opt" }, clean(m.node || "")) : null,
-      el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
-      el("td", { class: "req" }, el("span", { class: "clip", title: clean(m.method + " " + m.host + m.uri) }, clean(m.method + " " + m.uri))),
-      el("td", { class: "opt nowrap" }, m.status ? statusName(m.status) : ""),
-      el("td", { class: "nowrap act-" + m.recorded_action }, m.recorded_action));
+    const open = tester.open || (tester.open = new Set());
+    const cols = 5 + (workers ? 1 : 0);
+    // A match opens in place: its request, with what the rule read of it
+    // marked; from there to its trace beside the decisions (in memory).
+    const toggle = (m) => {
+      if (open.has(m.id)) open.delete(m.id); else open.add(m.id);
+      full($("test-result"), trafficResult(res));
+      const b = $("test-result").querySelector(`[data-match="${CSS.escape(m.id)}"]`);
+      if (b) b.focus({ preventScroll: true });
+    };
+    const row = (m) => {
+      const shown = open.has(m.id);
+      const why = m.reads && m.reads.length;
+      return [el("tr", { key: m.id, class: "pick" + (why || shown ? " has-sub" : "") + (shown ? " is-open" : ""), onclick: (ev) => { if (!ev.target.closest("button, a")) toggle(m); } },
+        el("td", { class: "nowrap num", title: stamp(m.time) },
+          el("button", { type: "button", class: "link tester__open", "data-match": m.id, "aria-expanded": String(shown),
+            "aria-label": (shown ? "Close " : "Open ") + "the request of " + clock(m.time), onclick: () => toggle(m) }, when(m.time))),
+        workers ? el("td", { class: "opt" }, clean(m.node || "")) : null,
+        el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
+        el("td", { class: "req" }, el("span", { class: "clip", title: clean(m.method + " " + m.host + m.uri) }, clean(m.method + " " + m.uri))),
+        el("td", { class: "opt nowrap num", title: m.status ? statusName(m.status) : null }, m.status ? String(m.status) : ""), // the code: the name would push "was" out of a half-width box
+        el("td", { class: "nowrap act-" + m.recorded_action }, m.recorded_action)),
+      // Why it matched, across the row: the values are longer than a column.
+      why ? el("tr", { key: m.id + ":why", class: "sub-row tester__why" + (shown ? " has-sub is-open" : ""), onclick: (ev) => { if (!ev.target.closest("button, a")) toggle(m); } },
+        el("td", { colspan: cols }, readsLine(m.reads))) : null,
+      shown ? el("tr", { key: m.id + ":request", class: "sub-row tester__request-row" }, el("td", { colspan: cols },
+        requestView(m.request, m.reads, false),
+        inMemory ? el("p", { class: "meta" }, el("button", { type: "button", class: "link", onclick: () => { setPage("decisions", false); selectEvent(m.id); $("h-decisions").scrollIntoView({ block: "start" }); } },
+          "Its trace beside the decisions")) : null)) : null];
+    };
     return el("div", { class: "well" },
       el("p", { class: "verdict" }, fmt(res.matched) + " of " + fmt(res.checked) + " requests match"),
       ruleLine(res.rule),
+      warningsOf(res.warnings),
       el("p", { class: "meta" }, inMemory ? "From the requests in memory."
         : "From the event logs of every worker, " + $("test-since").selectedOptions[0].textContent.replace("logs: ", "") + "."),
       res.partial ? el("p", { class: "flag-note" }, "Only part of the logs could be read; the counts are a lower bound.") : null,
@@ -4769,12 +4794,57 @@
           { key: "status", label: "status", cls: "opt", sort: (m) => m.status || null },
           { key: "was", label: "was", sort: (m) => m.recorded_action },
         ], row, { label: "Match pages" })),
-        inMemory ? el("p", { class: "meta" }, "Pick one to see its trace beside the decisions.") : null,
+        el("p", { class: "meta" }, "Marked in each: what the rule read of it. Open one for the whole request" + (inMemory ? ", and from there its trace." : ".")),
       ] : null,
       el("p", { class: "meta tester__note" }, clean(res.note)));
   }
 
-  function probeResult(p, withRule) {
+  // The tester into view, unless it already stands beside the rules (a wide
+  // screen), where scrolling to it would lose one's place in the list.
+  function showTester() {
+    if (matchMedia("(min-width: 150rem)").matches) return;
+    $("h-test").scrollIntoView({ block: "start" });
+  }
+
+  // What the rule read of a request, in one line under it: each name with
+  // its value, the value marked.
+  function readsLine(reads) {
+    if (!reads || !reads.length) return null;
+    return el("span", { class: "reads" }, reads.map((r) => el("span", { class: "read" },
+      el("span", { class: "read__name" }, clean(r.name)), " ", el("mark", { class: "read__value" }, clean(r.value)))));
+  }
+
+  // What the rule says that is likely a mistake (policy.TypeWarnings).
+  function warningsOf(ws) {
+    if (!ws || !ws.length) return null;
+    return ws.map((w) => el("p", { class: "flag-note" }, "The condition " + clean(w) + "."));
+  }
+
+  // A recorded request, opened in place: the line, what the rule read
+  // (marked), then the headers, a header the rule read marked too, and
+  // what tempeh knew of the client.
+  function requestView(r, reads, listReads = true) {
+    if (!r) return el("p", { class: "meta" }, "The request was not kept.");
+    const c = r.client || {};
+    const readHeaders = new Set((reads || []).map((x) => (x.name.match(/^req\.headers\["(.+)"\]$/) || [])[1]).filter(Boolean));
+    const facts = [["request", clean(r.method + " " + (r.scheme || "http") + "://" + (r.host || "") + uri(r) + "  " + (r.proto || ""))]];
+    if (listReads && reads && reads.length) facts.push(["the rule read", readsLine(reads)]); // a match lists them in its row above already
+    const hs = Object.keys(r.headers || {}).sort();
+    if (hs.length) {
+      facts.push(["headers", el("span", { class: "headers" }, hs.map((k) => el("span", { class: "header" + (readHeaders.has(k) ? " is-read" : "") },
+        el("span", { class: "read__name" }, clean(k) + ":"), " ", readHeaders.has(k) ? el("mark", { class: "read__value" }, clean(r.headers[k])) : clean(r.headers[k]))))]);
+    }
+    if (r.body && r.body.type) facts.push(["body", clean(bodySummary(r.body))]);
+    const where = [c.country ? country(c.country, true) : null, c.asn ? "AS" + c.asn + (c.as_org ? " " + c.as_org : "") : null].filter(Boolean);
+    if (where.length) facts.push(["from", clean(where.join(", "))]);
+    facts.push(["client", clean(r.client_ip + ", " + (c.category || "unknown") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : "") : ""))]);
+    if (r.tls && r.tls.present) facts.push(["tls", clean("ja4 " + (r.tls.ja4 || "none") + (r.tls.sni ? ", sni " + r.tls.sni : ""))]);
+    if (r.mcp && r.mcp.endpoint) facts.push(["mcp", clean(r.mcp.endpoint + ", " + r.mcp.kind + (r.mcp.methods && r.mcp.methods.length ? ", " + r.mcp.methods.join(" ") : ""))]);
+    if (r.login && r.login.attempt) facts.push(["login", clean(r.login.endpoint + (r.login.failed ? ", failed" : ""))]);
+    return el("dl", { class: "trace tester__request" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+  }
+
+  function probeResult(p, withRule, warnings) {
     const r = p.request, d = p.decision;
     let verdict = null;
     if (withRule) {
@@ -4786,10 +4856,12 @@
       ["request", clean(r.method + " " + (r.scheme || "http") + "://" + (r.host || "") + uri(r) + "  " + r.proto)],
       ["client", clean((r.client || {}).category + ((r.client || {}).ua_family ? ", " + r.client.ua_family : ""))],
     ];
+    if (withRule && p.reads && p.reads.length) facts.splice(1, 0, ["the rule read", readsLine(p.reads)]);
     if (r.body && r.body.type) facts.push(["body", clean(bodySummary(r.body))]);
     const would = ["With the loaded rules, tempeh would ", el("span", { class: "act-" + d.action }, d.action), " it, score " + d.score + "."];
     return el("div", { class: "well" },
       verdict,
+      warningsOf(warnings),
       el("p", { class: withRule ? "" : "verdict" }, would),
       d.reason ? el("p", { class: "meta" }, "Reason: " + clean(d.reason)) : null,
       el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),

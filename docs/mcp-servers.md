@@ -176,7 +176,8 @@ it, and gets 429 beyond that. Beyond the 64 MiB a message gets 503 and
 
 Rules see:
 
-- in CEL: `mcp.endpoint`, `mcp.name`, `mcp.kind` (`message`, `stream`,
+- in CEL: `mcp.endpoint` (`true` on an MCP endpoint), `mcp.name` (which
+  one), `mcp.kind` (`message`, `stream`,
   `end`, `preflight`, `discovery`), `mcp.method`, `mcp.methods`,
   `mcp.tools`, `mcp.resources`, `mcp.prompts`, `mcp.batch`, `mcp.valid`,
   `mcp.session`, `mcp.protocol_version` and `mcp.rate_1m`;

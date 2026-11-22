@@ -280,6 +280,10 @@ type TestMatch struct {
 	Status   int       `json:"status"`
 	Action   string    `json:"recorded_action"`
 	Node     string    `json:"node,omitempty"`
+	// Reads are the values the rule's condition reads of the request (why
+	// it matched); Request the recorded request, to look at in place.
+	Reads   []engine.Read   `json:"reads,omitempty"`
+	Request *engine.Request `json:"request,omitempty"`
 }
 
 // testSigma evaluates a rule without loading it, to see what it would

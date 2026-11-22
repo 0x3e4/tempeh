@@ -51,6 +51,9 @@ type RuleTest struct {
 type RuleTestResult struct {
 	*TestResult
 	Probe *Probe `json:"probe,omitempty"`
+	// Warnings are what the rule says that is likely a mistake: a value
+	// compared with a constant of another kind (policy.TypeWarnings).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Probe is what tempeh makes of one pasted request.
@@ -60,6 +63,9 @@ type Probe struct {
 	// it depends on the response status, and none was given.
 	Matched     *bool `json:"matched,omitempty"`
 	NeedsStatus bool  `json:"needs_status,omitempty"`
+	// Reads are the values the rule's condition reads of it (why it matches
+	// or not).
+	Reads []engine.Read `json:"reads,omitempty"`
 	// Decision is what the loaded rules decide (the client counted as new,
 	// without reputation); BodyLimit a violation of limits.body.
 	Decision  engine.Decision `json:"decision"`
@@ -229,9 +235,9 @@ func (a *API) testRule(ctx context.Context, rule engine.Rule, since time.Duratio
 			return
 		}
 		res.Matched++
-		q := &ev.Request
-		res.Samples = append(res.Samples, TestMatch{q.ID, q.Time, q.ClientIP, q.Method, q.Host, q.URI(), q.Status,
-			string(ev.Decision.Action), ev.Node})
+		q := ev.Request // a copy: ev is the scan's, reused
+		res.Samples = append(res.Samples, TestMatch{ID: q.ID, Time: q.Time, ClientIP: q.ClientIP, Method: q.Method, Host: q.Host, URI: q.URI(),
+			Status: q.Status, Action: string(ev.Decision.Action), Node: ev.Node, Reads: engine.ReadsOf(rule, &q), Request: &q})
 		if len(res.Samples) > 4*samples { // keep the newest
 			newestFirst(res.Samples)
 			res.Samples = res.Samples[:samples]
@@ -333,6 +339,7 @@ func (a *API) probe(raw string, rule engine.Rule, status int) (*Probe, error) {
 		}
 		m := tested(rule, res, err)
 		p.Matched = &m
+		p.Reads = engine.ReadsOf(rule, req)
 	}
 	p.Request = req.Snapshot()
 	p.Note = "evaluated as a new client from 203.0.113.10 without a TLS fingerprint; rules see the whole body here, live only its first limits.buffer_body bytes"
@@ -430,7 +437,7 @@ func (a *API) rulesTest(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, RuleTestResult{Probe: p})
+		writeJSON(w, http.StatusOK, RuleTestResult{Probe: p, Warnings: policy.Warnings(rule)})
 		return
 	}
 	if rule == nil {
@@ -445,5 +452,5 @@ func (a *API) rulesTest(w http.ResponseWriter, r *http.Request) {
 	if t.Samples <= 0 || t.Samples > 200 {
 		t.Samples = 50
 	}
-	writeJSON(w, http.StatusOK, RuleTestResult{TestResult: a.testRule(r.Context(), rule, since, t.Samples)})
+	writeJSON(w, http.StatusOK, RuleTestResult{TestResult: a.testRule(r.Context(), rule, since, t.Samples), Warnings: policy.Warnings(rule)})
 }

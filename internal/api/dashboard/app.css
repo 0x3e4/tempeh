@@ -5,6 +5,8 @@
  * tables (2026-11-18): grid() in app.js; a head is a button that sorts (up, down, the table's own order), aria-sort on the head, a faint mark that turns tan; under more than 10 rows the pager with its page size (10, 25, 50, 100), both kept per table in the browser; decisions and audit get the size only, the server pages them by time
  * overview panels (new, 2026-11-17; redesign: full, 2026-11-22): each panel a grip before its heading; a drag lifts its heading off as a card on paper-2 with a tan edge (no shadow: cards lie flat) that rides the pointer, the panels reorder live as it passes them and glide aside (FLIP, transform only), the held one faded with a dashed tan outline in its coming place, and on release the card glides into it and fades as the panel fades back in; the page scrolling at the window's edge; space lifts it from the keyboard, the arrows move it, space puts it down, escape puts it back, each step said; the order kept in the browser, a button under them for the first order · states: first order, own order (the button shows), lifted, no storage (the first order)
  * live (2026-11-18): the bar says live, updated hh:mm:ss while the change stream is open; a change made anywhere fetches what it touched at once, the figures every 15 s as before
+ * rules (2026-11-22): each match of the tester shows what the rule read of it marked (the search's mark), on a row of its own under it; a click opens the request in place, a tan rule beside it, and from there its trace; a comparison of kinds that cannot match flagged above; the status as its code, so "was" stays in a half-width box; from 2400px the rules beside their tester (7fr and 5fr), the tester's form over its result
+ * width (2026-11-22): no container cap (100%, gutters clamp 64 to 128px), the owner's call for 2K, 4K and ultrawide; layout uses the room
  * overview map (2026-11-22): a maximize toggle under the zoom (four corners out, in when on, aria-pressed) gives the map the panel's whole width and puts the countries under it, kept in the browser; the whole world is a globe now, the corners were read as fullscreen
  * overview map (2026-11-18): on half the width, its busiest eight countries beside it as a top list (flag, count, share; a click their decisions, pointing inks the country on the map); the countries left the top lists
  * overview map (new, 2026-11-17): the world in dots under the traffic, each country's dots in a step of one hue (the tan, --map-1 to --map-5, dark to light on the dark paper; --map-0 none) by its requests in the window on a log scale, the steps under it as a legend; zoom to 8 times with finer grids (1 and 0.5 degree) loaded when needed, buttons over its corner (under it on a phone), the wheel (out at the world and in at the closest it lets the page scroll), two fingers (the map takes every touch; one finger at the world scrolls the page), a drag; hover: the country in ink and a readout, the count first; click: its decisions; a country that sent more since the last update pulses once, from the real difference; signature: the map itself, the requests where they come from, live · states: no country yet (geoip off: a note), failed load, stale (kept), full
@@ -19,6 +21,7 @@
 /* Hallmark · waive 39b · button.link is inline text inside table rows, its ::before expands the hit area to 46px · a 32px control per ledger cell would double every decision row */
 /* Hallmark · finish-review (overview panels, map, logins, 2026-11-22): subagent · fix · 8 findings · 8 resolved (the card set off by its padding so its copy sits on the heading from lift to settle; a heading dropped out of view scrolled to first, clear of the top bar; a body text with its own quotes gets no more, a comma before the last "or"; "POST to authentik"; the globe drawn in lines, a meridian and the equator across; maximized, the map's buttons under it, not over its east; disabled buttons without a border and dimmer; recaptured with the coming place in view and at 375, where the logins table now fits) · gap: none */
 /* Hallmark · dismissed 40 · the map's zoom-out and whole-world buttons at 2:1 only while aria-disabled, at the whole world: an inactive control, which WCAG 1.4.3 leaves out; dim on purpose, so the live ones read as the actions */
+/* Hallmark · finish-review (rule tester, width, 2026-11-22): subagent · fix · 7 findings · 7 resolved (from 2400px the tester sticks beside the list and scrolls in itself, and opening a rule no longer jumps the page; an opened match lists the reads once, in its row; a match and its reads light as one; the warning a sentence, "The condition compares mcp.endpoint (a bool) with the string ..."; room above the trace link; at 4K the trace 7fr/5fr beside the list and the map 2fr/1fr beside its countries) · gap: none */
 /* Hallmark · answered F4 · the bypass menu's items are unfilled tabs in a list, not two filled buttons */
 /* Hallmark · waive 72 · the overflow is rule-title text clipped by overflow:hidden with an ellipsis, the full title in its tooltip · long Sigma rule titles in the why trace must stay on one line as buttons (49a) */
 /* Hallmark · finish-review: subagent · 8 findings · 7 resolved 1 dropped (the logo, which the owner makes) · gap: none */
@@ -738,10 +741,29 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 .textarea:focus-visible { outline-color: var(--color-focus); border-color: var(--color-ink-2); }
 .input--short { flex: none; width: 12ch; }
 .tester__matches tbody tr.pick { cursor: pointer; }
-@media (hover: hover) { .tester__matches tbody tr.pick:hover td { background: var(--color-paper-3); } }
+@media (hover: hover) { /* a match and its row of reads light as one */
+  .tester__matches tbody tr.pick:hover td, .tester__matches tbody tr.pick:hover + .tester__why td,
+  .tester__matches tbody tr.pick:has(+ .tester__why:hover) td, .tester__matches tbody .tester__why:hover td { background: var(--color-paper-3); }
+}
 .tester__matches td.req { width: 100%; max-width: 0; }
 .tester__matches td.req .clip { max-width: 100%; }
 .tester__note { margin-top: var(--space-md); }
+/* why a request matched: what the rule read of it under its line, each value marked as the search marks its matches */
+.reads { display: flex; flex-wrap: wrap; gap: var(--space-3xs) var(--space-md); margin-top: var(--space-3xs); font-size: var(--text-xs); }
+.tester__why > td { padding-top: 0; cursor: pointer; }
+.tester__why .reads { margin-top: 0; }
+.tester__why > td > *, .tester__request-row > td > * { contain: inline-size; } /* long values wrap in the row, never widen the table past its box */
+.tester__request dd, .read { min-width: 0; overflow-wrap: anywhere; }
+.read__name { color: var(--color-muted); }
+.read__value { overflow-wrap: anywhere; }
+/* a match opened in place: its request across the row, a tan rule beside it */
+.tester__matches tr.is-open td { background: var(--color-paper-3); }
+.tester__request-row > td { padding: var(--space-sm) var(--space-md) var(--space-md); border-left: 2px solid var(--color-accent); background: var(--color-paper); }
+.tester__request { margin: 0; }
+.tester__request + .meta { margin-top: var(--space-sm); }
+.headers { display: grid; gap: var(--space-3xs); }
+.header { overflow-wrap: anywhere; }
+.tester__open { font-variant-numeric: tabular-nums; }
 /* which rule of your own the draft edits: a tan rule beside it, as the rule it will replace */
 .tester__editing { padding: var(--space-xs) var(--space-sm); border-left: 2px solid var(--color-accent); background: var(--color-accent-wash); color: var(--color-ink); font-size: var(--text-xs); line-height: 1.5; }
 .well > .verdict:first-child { margin-top: 0; }
@@ -824,11 +846,22 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 .facts dt { color: var(--color-muted); font-size: var(--text-xs); }
 .facts dd { margin: 0; }
 
-/* wide screens: the lists get the room, the text keeps its measure */
+/* wide screens: the page takes the whole width (no cap, the owner's call), and layout puts it to use */
 @media (min-width: 112.5rem) {
-  :root { --container: 2200px; }
   .work { grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); }
   .ledger .clip--short { max-width: 48ch; }
+}
+/* 2400px and more (2K and 4K at 100%, ultrawide): the rules beside their tester, not under it */
+@media (min-width: 150rem) {
+  body[data-page="rules"] main { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); column-gap: var(--space-2xl); align-items: start; }
+  body[data-page="rules"] main > * { grid-column: 1 / -1; }
+  body[data-page="rules"] main > [aria-labelledby="h-rules"] { grid-column: 1; }
+  body[data-page="rules"] main > [aria-labelledby="h-test"] { grid-column: 2; margin-top: var(--space-2xl); } /* placed in turn: beside the rules, level with them */
+  /* it stays in view as the list scrolls, scrolling itself when taller than the window */
+  body[data-page="rules"] main > [aria-labelledby="h-test"] { position: sticky; top: calc(var(--bar-h) + var(--space-md)); max-height: calc(100dvh - var(--bar-h) - var(--space-xl)); overflow-y: auto; overscroll-behavior: contain; }
+  .work { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); } /* 4K: the trace gets the room the row cannot use */
+  .worldmap-row:not(.worldmap-row--wide) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } /* the map takes the room the countries leave */
+  body[data-page="rules"] .tester:not(.pages) { grid-template-columns: minmax(0, 1fr); } /* half the page: its form over its result */
 }
 @container main (max-width: 77rem) and (min-width: 67.01rem) {
   .opt--wide { display: none; }

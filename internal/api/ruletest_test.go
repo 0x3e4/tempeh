@@ -50,6 +50,15 @@ func TestRuleTester(t *testing.T) {
 		}
 	}
 
+	// Each match carries what the rule read of it and the request itself,
+	// to open in place; a comparison that is always true is said.
+	code, res, body := e.ruleTest(srv, RuleTest{Kind: "policy", Rule: "id: dbg\nwhen: req.path.startsWith('/debug/') && mcp.endpoint != ''\n"}, nil)
+	if code != 200 || len(res.Samples) != 2 || res.Samples[0].Request == nil || res.Samples[0].Request.Path != res.Samples[0].URI ||
+		len(res.Samples[0].Reads) != 2 || res.Samples[0].Reads[0].Name != "req.path" || res.Samples[0].Reads[0].Value != res.Samples[0].URI ||
+		res.Samples[0].Reads[1].Value != "false" || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "mcp.endpoint (a bool) with the string") {
+		t.Errorf("reads: %d %s", code, body)
+	}
+
 	for name, c := range map[string]struct {
 		rt   RuleTest
 		hdr  map[string]string
@@ -75,7 +84,7 @@ func TestRuleTester(t *testing.T) {
 		"Content-Disposition: form-data; name=\"f\"; filename=\"a\"\n\ndata\n--x--\n"
 	fieldRule := "title: progress field\nid: progress\nstatus: test\nlevel: high\nlogsource: {product: tempeh}\n" +
 		"detection:\n  sel:\n    body.field: PHP_SESSION_UPLOAD_PROGRESS\n  condition: sel\n"
-	code, res, body := e.ruleTest(srv, RuleTest{Rule: fieldRule, Request: poc}, nil)
+	code, res, body = e.ruleTest(srv, RuleTest{Rule: fieldRule, Request: poc}, nil)
 	p := res.Probe
 	if code != 200 || p == nil || p.Matched == nil || !*p.Matched || p.Decision.Action != "block" ||
 		!strings.Contains(p.BodyLimit, "PHP_SESSION_UPLOAD_PROGRESS") || p.Request.Body.FieldCount != 1 ||

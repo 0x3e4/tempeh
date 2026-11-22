@@ -76,9 +76,13 @@ func mustEnv() *cel.Env {
 }
 
 type rule struct {
-	meta engine.Meta
-	prg  cel.Program
-	rate *rateRule // nil: every match counts
+	meta  engine.Meta
+	prg   cel.Program
+	rate  *rateRule // nil: every match counts
+	paths []path    // what the condition reads (Reads)
+	// mismatch: comparisons of a value with a constant of another kind
+	// (mismatches), said at load and in the rule tester.
+	mismatch []string
 }
 
 func (r *rule) Meta() *engine.Meta { return &r.meta }
@@ -171,7 +175,7 @@ func Compile(s Spec, file string) (engine.Rule, error) {
 		m.Report = s.Report
 	}
 	m.ThirdParty = ThirdParty(s.When)
-	out := &rule{meta: m, prg: prg}
+	out := &rule{meta: m, prg: prg, paths: readPaths(ast.NativeRep().Expr()), mismatch: mismatches(ast.NativeRep().Expr())}
 	if s.Rate != nil {
 		if out.rate, err = compileRate(&s, file); err != nil {
 			return nil, err

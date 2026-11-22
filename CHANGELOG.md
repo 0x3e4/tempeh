@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The rule tester says why a request matched: each match shows what the
+  rule read of it (`client.asn 396982`, `cs-uri-query /shell.php?cmd=id`),
+  and opens in place to the request: its line, its headers (one the rule
+  read marked), its body's shape and what tempeh knew of the client. A
+  pasted request shows what the rule read too.
+- A CEL rule that compares a value with a constant of another kind
+  (`mcp.endpoint != ""`, where `mcp.endpoint` is a bool and so always
+  differs) is flagged in the rule tester, and in the log and on *status*
+  when it loads.
+- The dashboard takes the whole width on wide screens, 2K, 4K and
+  ultrawide included, instead of stopping at 1440 or 2200 pixels. From
+  2400 the rules stand beside their tester, which stays in view as the
+  list scrolls; the decisions give their trace more room, and the world
+  map takes two thirds beside its countries.
 - The *Logins* panel says how each endpoint is set up (method, identity
   provider, account field, what tells a failed login, the places taken at
   the upstream), and its figures are filters: the endpoint's logins, its

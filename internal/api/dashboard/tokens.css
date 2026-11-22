@@ -14,7 +14,7 @@
   --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
   --color-error: oklch(72% 0.14 30); --color-success: oklch(71.7% 0.098 73);
   --color-ok: oklch(76% 0.15 150); --color-warn: oklch(84% 0.14 95); /* state only: healthy, needs a look */
-  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --container: 100%; --gutter: clamp(64px, 3vw, 128px); /* the whole width, wide screens too: the owner's call; layout uses it, not a cap */ --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
   --color-paper: oklch(15% 0.006 80); --color-paper-2: oklch(19% 0.007 80); --color-paper-3: oklch(24% 0.009 80);
   --color-ink: oklch(93% 0.012 85); --color-ink-2: oklch(80% 0.016 85); --color-muted: oklch(68% 0.018 85);

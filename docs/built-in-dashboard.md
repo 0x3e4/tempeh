@@ -44,6 +44,12 @@ its form sits on the left and what it did on the right; on a phone the
 list comes first, two to a row. A lookup that waits for a key links to the service
 keys.
 
+**Wide screens.** The pages take the whole width of the window, on 2K, 4K
+and ultrawide screens too, with margins that grow a little with it. From
+2400 pixels the rules stand beside their tester, which stays in view as
+the list scrolls, the decisions give their trace more room, and the world
+map takes two thirds beside its countries.
+
 ### Tables
 
 A click on a column's head sorts its table by it, a second click the other

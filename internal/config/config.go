@@ -1630,7 +1630,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 		}
 	}
 	// Measured on the modes the rules run with.
-	d.PolicyWarnings = append(policy.CostWarnings(rules), c.APIRouteWarnings()...)
+	d.PolicyWarnings = append(append(policy.CostWarnings(rules), policy.TypeWarnings(rules)...), c.APIRouteWarnings()...)
 	rs := engine.NewRuleSet(rules, c.Thresholds)
 	rs.FailClosed = !c.FailOpen
 	return rs, d

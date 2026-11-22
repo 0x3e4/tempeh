@@ -110,12 +110,24 @@ in your own files stay read-only.
 
 - **Against recorded traffic:** the requests in memory, or the event logs
   of every worker for the last hour up to 7 days. It shows how many match
-  and the newest of them; one in memory opens its trace.
+  and the newest of them, each with what the rule read of it marked under
+  its line (`client.asn 396982`, `cs-uri-query /shell.php?cmd=id`), so you
+  see why it matched. A click opens the request in place: its line, its
+  headers (one the rule read marked), its body's shape and what tempeh knew
+  of the client; from there one in memory opens its trace.
 - **Against a request:** paste one as raw HTTP (request line, headers, a
   blank line, the body; LF or CRLF, chunked or not). It shows whether the
   rule matches, and what tempeh would do with it under the loaded rules and
-  `limits.body`, with every rule and limit that matched. The rule is
-  optional, so this also answers "would we block this proof of concept?".
+  `limits.body`, with every rule and limit that matched, and what the rule
+  read of it. The rule is optional, so this also answers "would we block
+  this proof of concept?".
+
+A CEL rule that compares a value with a constant of another kind is
+flagged above the result, and in the log and on *status* when it loads:
+`mcp.endpoint` is `true` or `false`, so `mcp.endpoint != ""` holds for
+every request, and `client.asn == "396982"` for none. CEL takes such
+comparisons, since the variables are dynamic; they are almost always a
+mistake. A header, there on some requests only, is not judged.
 
 The test itself changes nothing. Adding what you tested is a step of its
 own, for admins; `tempeh ctl sigma add` does it too. One test runs at a
