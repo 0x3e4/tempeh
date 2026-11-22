@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The *Logins* panel says how each endpoint is set up (method, identity
+  provider, account field, what tells a failed login, the places taken at
+  the upstream), and its figures are filters: the endpoint's logins, its
+  failed ones, a most-failed account's failures. The decisions search
+  takes `login`, `login_failed` and `login_account`; log shipping sends
+  `login` and `login_failed`.
+- The world map can be maximized: the four corners under its zoom give it
+  the panel's whole width and put the countries under it, kept in the
+  browser. Going back to the whole world has a globe now, not the corners.
+- Dragging an overview panel shows the page as it will be: the panel's
+  heading rides the pointer as a card, the others glide aside as it passes
+  them, and it settles into its place on release. The arrow keys glide it
+  too; nothing glides with reduced motion.
 - New decisions show on the dashboard within a second instead of with the
   next 15 s refresh: the live stream says when the event log moved
   (`decisions`), and the page then fetches only the list and the figures

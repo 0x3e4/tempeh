@@ -32,6 +32,7 @@ func decisions() map[string]*events.Event {
 	curl.Decision.ShadowAction = "block"
 	browser := ev("req4", "198.51.100.20", "challenge", "/login", "Mozilla/5.0 (Windows NT 10.0)", "", 0, 200, 30)
 	browser.Request.Query = "next=/admin"
+	browser.Request.Login = engine.LoginInfo{Attempt: true, Endpoint: "shop.example.com/login", Account: "ann@example.com", Failed: true}
 	return map[string]*events.Event{"scan": scan, "bot": bot, "curl": curl, "browser": browser}
 }
 
@@ -100,6 +101,12 @@ func TestMatch(t *testing.T) {
 		{"ip:203.0.113.*", "scan"},
 		{"ip:::ffff:203.0.113.7", "scan"},
 		{"path:/wp-login.php", "scan"},
+		// Logins: the endpoint, a failure, the account; none without an attempt.
+		{`login:"shop.example.com/login"`, "browser"},
+		{"login_failed:true", "browser"},
+		{"login_failed:false", ""},
+		{`login_account:"ann@example.com"`, "browser"},
+		{"NOT _exists_:login", "scan bot curl"},
 		{"path:/wp-*", "scan"},
 		{"path:/WP-LOGIN.PHP", "scan"},
 		{"path:wp-login.php", ""},

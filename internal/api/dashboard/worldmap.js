@@ -89,10 +89,35 @@ export function worldMap(box, { name, flag, pick }) {
   stage.append(base, live, tip);
   const zoomIn = button("Zoom in", "M7.25 3h1.5v4.25H13v1.5H8.75V13h-1.5V8.75H3v-1.5h4.25z");
   const zoomOut = button("Zoom out", "M3 7.25h10v1.5H3z");
-  const whole = button("The whole world", "M2 2h4v1.5H3.5V6H2zm8 0h4v4h-1.5V3.5H10zM2 10h1.5v2.5H6V14H2zm10.5 0H14v4h-4v-1.5h2.5z");
+  // The whole world as a globe; the four corners are the maximize's, as
+  // everywhere else.
+  // drawn in lines: the outline, one meridian and the equator across.
+  const whole = button("The whole world", "M8 2.25a5.75 5.75 0 1 0 0 11.5A5.75 5.75 0 0 0 8 2.25zM8 2.25C6.4 3.7 5.6 5.8 5.6 8s.8 4.3 2.4 5.75C9.6 12.3 10.4 10.2 10.4 8S9.6 3.7 8 2.25zM2.25 8h11.5", true);
+  const WIDE = "M2 2h4v1.5H3.5V6H2zm8 0h4v4h-1.5V3.5H10zM2 10h1.5v2.5H6V14H2zm10.5 0H14v4h-4v-1.5h2.5z";
+  const NARROW = "M4.5 2H6v4H2V4.5h2.5zM10 2h1.5v2.5H14V6h-4zM2 10h4v4H4.5v-2.5H2zm8 0h4v1.5h-2.5V14H10z";
+  const wide = button("Use the whole width", WIDE);
+  wide.classList.add("worldmap__wide");
   const controls = document.createElement("div");
   controls.className = "worldmap__zoom";
-  controls.append(zoomIn, zoomOut, whole);
+  controls.append(zoomIn, zoomOut, whole, wide);
+  // Maximized, the map takes the panel's whole width and the countries go
+  // under it: twice the map at the same zoom. Kept in this browser.
+  const row = box.closest(".worldmap-row");
+  const WIDE_KEY = "tempeh-map-wide";
+  function widen(on, keep) {
+    if (!row) return;
+    row.classList.toggle("worldmap-row--wide", on);
+    wide.setAttribute("aria-pressed", String(on));
+    const label = on ? "Back beside the countries" : "Use the whole width";
+    wide.setAttribute("aria-label", label);
+    wide.title = label;
+    wide.querySelector("path").setAttribute("d", on ? NARROW : WIDE);
+    if (keep) try { on ? localStorage.setItem(WIDE_KEY, "1") : localStorage.removeItem(WIDE_KEY); } catch { /* for this visit */ }
+  }
+  let wideAtStart = false;
+  try { wideAtStart = localStorage.getItem(WIDE_KEY) === "1"; } catch { /* no storage: beside the countries */ }
+  widen(wideAtStart, false);
+  wide.addEventListener("click", () => widen(wide.getAttribute("aria-pressed") !== "true", true));
   const legend = document.createElement("div");
   legend.className = "worldmap__legend";
   box.replaceChildren(stage, controls, legend);
@@ -109,7 +134,7 @@ export function worldMap(box, { name, flag, pick }) {
   const sx = (x) => (x - vx) * zoom, sy = (y) => (y - vy) * zoom;
   const wx = (x) => vx + x / zoom, wy = (y) => vy + y / zoom;
 
-  function button(label, path) {
+  function button(label, path, lines) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "btn btn--icon";
@@ -120,6 +145,8 @@ export function worldMap(box, { name, flag, pick }) {
     s.setAttribute("aria-hidden", "true"); s.setAttribute("focusable", "false");
     const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
     p.setAttribute("d", path);
+    p.setAttribute("fill-rule", "evenodd"); // rings and outlines keep their holes
+    if (lines) p.setAttribute("class", "icon__line");
     s.append(p);
     b.append(s);
     return b;

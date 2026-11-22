@@ -133,6 +133,7 @@ Besides these, where they apply:
 | `backend` | the route that took it |
 | `api`, `api_operation`, `api_unknown` | an API |
 | `mcp_endpoint` | an MCP endpoint |
+| `login`, `login_failed` | a login attempt: its endpoint, and whether it failed (the account is in the whole decision only) |
 | `ban` | a ban applied |
 | `shadow_action`, `shadow_score` | a shadow rule would have decided otherwise |
 | `sni` | the server name of the TLS handshake |

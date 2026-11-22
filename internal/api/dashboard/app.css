@@ -3,8 +3,9 @@
  * nav (redesign: full, 2026-11-17): a sidebar on paper-2 with the wordmark and the pages in four groups (monitor: overview, decisions, bots, bans; protect: rules, apis; configure: hosts, upstreams, access, integrations, pages; system: status, audit), docs at its foot; a top bar over the page says where it is (group / page) beside the live status; on a phone the sidebar is a bar whose pages open as a sheet under it · signature: kept, the figures as the chart's legend and readout; the decision ledger beside its why trace, now a page of its own · states: loading, empty, error, full, stale
  * nav (2026-11-18): the name alone beside the logo, the line under both; each page an icon in 1.5px lines before its name; « folds the sidebar to a 60px rail of the logo, », the icons and a short rule for each group's name, the names in tooltips, kept per browser (side.js, before the first paint); on a phone the menu button at the bar's right end, ✕ while open, after the brand to the keyboard · tables: words whole (break-word, not anywhere), 16px a side between columns on a desktop, row actions flush right · hosts: the serve field finds as it is typed · the config note once, at status's foot
  * tables (2026-11-18): grid() in app.js; a head is a button that sorts (up, down, the table's own order), aria-sort on the head, a faint mark that turns tan; under more than 10 rows the pager with its page size (10, 25, 50, 100), both kept per table in the browser; decisions and audit get the size only, the server pages them by time
- * overview panels (new, 2026-11-17): each panel a grip before its heading; a drag lifts it in the tan outline with a tan line where it will go, the page scrolling at the window's edge; space lifts it from the keyboard, the arrows move it, space puts it down, escape puts it back, each step said; the order kept in the browser, a button under them for the first order · states: first order, own order (the button shows), lifted, no storage (the first order)
+ * overview panels (new, 2026-11-17; redesign: full, 2026-11-22): each panel a grip before its heading; a drag lifts its heading off as a card on paper-2 with a tan edge (no shadow: cards lie flat) that rides the pointer, the panels reorder live as it passes them and glide aside (FLIP, transform only), the held one faded with a dashed tan outline in its coming place, and on release the card glides into it and fades as the panel fades back in; the page scrolling at the window's edge; space lifts it from the keyboard, the arrows move it, space puts it down, escape puts it back, each step said; the order kept in the browser, a button under them for the first order · states: first order, own order (the button shows), lifted, no storage (the first order)
  * live (2026-11-18): the bar says live, updated hh:mm:ss while the change stream is open; a change made anywhere fetches what it touched at once, the figures every 15 s as before
+ * overview map (2026-11-22): a maximize toggle under the zoom (four corners out, in when on, aria-pressed) gives the map the panel's whole width and puts the countries under it, kept in the browser; the whole world is a globe now, the corners were read as fullscreen
  * overview map (2026-11-18): on half the width, its busiest eight countries beside it as a top list (flag, count, share; a click their decisions, pointing inks the country on the map); the countries left the top lists
  * overview map (new, 2026-11-17): the world in dots under the traffic, each country's dots in a step of one hue (the tan, --map-1 to --map-5, dark to light on the dark paper; --map-0 none) by its requests in the window on a log scale, the steps under it as a legend; zoom to 8 times with finer grids (1 and 0.5 degree) loaded when needed, buttons over its corner (under it on a phone), the wheel (out at the world and in at the closest it lets the page scroll), two fingers (the map takes every touch; one finger at the world scrolls the page), a drag; hover: the country in ink and a readout, the count first; click: its decisions; a country that sent more since the last update pulses once, from the real difference; signature: the map itself, the requests where they come from, live · states: no country yet (geoip off: a note), failed load, stale (kept), full
  * decisions (redesign: full, 2026-11-16): the query bar as Kibana sets it, in Graylog's syntax, its note, its syntax table and the filters from clicks as pills under it; signature: its matches marked in the rows · states: loading, empty, query error, no match with Graylog, full, stale
@@ -16,6 +17,8 @@
  * axes: dark/mono/tan · posture: restrained · contrast: pass · data: live from the admin API · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H4 E4 S5 R4 V3 · weakest: V, the query bar is Kibana's on purpose, so what Graylog users know works here; the marks in the rows make it this ledger's, not a generic search box */
 /* Hallmark · waive 39b · button.link is inline text inside table rows, its ::before expands the hit area to 46px · a 32px control per ledger cell would double every decision row */
+/* Hallmark · finish-review (overview panels, map, logins, 2026-11-22): subagent · fix · 8 findings · 8 resolved (the card set off by its padding so its copy sits on the heading from lift to settle; a heading dropped out of view scrolled to first, clear of the top bar; a body text with its own quotes gets no more, a comma before the last "or"; "POST to authentik"; the globe drawn in lines, a meridian and the equator across; maximized, the map's buttons under it, not over its east; disabled buttons without a border and dimmer; recaptured with the coming place in view and at 375, where the logins table now fits) · gap: none */
+/* Hallmark · dismissed 40 · the map's zoom-out and whole-world buttons at 2:1 only while aria-disabled, at the whole world: an inactive control, which WCAG 1.4.3 leaves out; dim on purpose, so the live ones read as the actions */
 /* Hallmark · answered F4 · the bypass menu's items are unfilled tabs in a list, not two filled buttons */
 /* Hallmark · waive 72 · the overflow is rule-title text clipped by overflow:hidden with an ellipsis, the full title in its tooltip · long Sigma rule titles in the why trace must stay on one line as buttons (49a) */
 /* Hallmark · finish-review: subagent · 8 findings · 7 resolved 1 dropped (the logo, which the owner makes) · gap: none */
@@ -257,7 +260,22 @@ tr.sub-row td { padding-top: 0; overflow-wrap: anywhere; }
 .btn.panel-grip[aria-pressed="true"] { border-color: var(--color-accent); color: var(--color-ink); }
 .panels.is-arranging, .panels.is-arranging .panel-grip { cursor: grabbing; user-select: none; }
 .panels > .is-lifted { outline: 2px solid var(--color-accent); outline-offset: var(--space-xs); }
-.panels__drop { position: absolute; top: 0; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--color-accent); pointer-events: none; }
+/* a drag (panels.js): the held panel waits faded in its coming place, the others glide aside, its heading rides the pointer as a card */
+.panels > .is-held { opacity: 0.35; outline: var(--rule-hair) dashed var(--color-accent); outline-offset: var(--space-xs); transition: opacity var(--dur-micro) var(--ease-out); }
+.panels > [data-panel] { transition: opacity var(--dur-short) var(--ease-out); } /* the held one fades back in as its card settles into it */
+.panels > .is-gliding { transition: transform var(--dur-short) var(--ease-out), opacity var(--dur-short) var(--ease-out); }
+.panels__card {
+  position: fixed; top: 0; z-index: var(--z-modal); padding: var(--space-sm) var(--space-md); border: var(--rule-hair) solid var(--color-accent);
+  background: var(--color-paper-2); color: var(--color-ink); pointer-events: none; opacity: 0.7; will-change: transform; /* lifted by its tan edge and its own ground, no shadow: cards lie flat here */
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+.panels__card.is-up { opacity: 1; }
+.panels__card.is-settling { transition: transform var(--dur-short) var(--ease-out), opacity var(--dur-short) var(--ease-out); opacity: 0; }
+.panels__card .head { margin: 0; }
+.panels > [data-panel] > .head { scroll-margin-top: calc(var(--bar-h) + var(--space-md)); } /* a panel dropped under the top bar comes into view below it */
+.panels__card .head > h2 { flex: 1 1 0; min-width: 0; } /* as in its panel: beside the grip, not in the middle */
+.panels__card .panel-grip { border-color: var(--color-accent); color: var(--color-ink); }
+@media (prefers-reduced-motion: reduce) { .panels > [data-panel], .panels > .is-held, .panels > .is-gliding, .panels__card, .panels__card.is-settling { transition: none; } }
 .panels__note { margin-top: var(--space-2xl); }
 @media (hover: hover) { .btn.panel-grip:hover { border-color: var(--color-rule-2); color: var(--color-ink); } }
 body[data-page="decisions"] .block.work { margin-top: var(--space-lg); }
@@ -371,6 +389,7 @@ td.addr-state { min-width: 18ch; }
 .acts--roomy { row-gap: var(--space-lg); } /* links that wrap: their 12px hit areas meet, not overlap */
 .btn--icon { justify-content: center; width: 36px; padding-inline: 0; }
 .icon { display: block; fill: currentColor; }
+.icon .icon__line { fill: none; stroke: currentColor; stroke-width: 1.5; } /* an icon drawn in lines, as the map's globe */
 .tab:active, .btn:active { transform: translateY(1px); }
 .select {
   height: 36px; max-width: 28ch; padding-inline: var(--space-sm); border: var(--rule-hair) solid var(--color-ink-2); border-radius: 0;
@@ -864,6 +883,7 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
   .query__examples td { padding: 0; border: 0; }
   .suggest__label { max-width: 70%; }
   .opt { display: none; }
+  #logins .clip { max-width: 17ch; } /* the endpoint, its tries and its failures fit a phone; its setup goes under it */
   .bot-cat .meta { display: none; } /* the names say enough on a phone */
   /* full width, above the back-to-top button */
   .toasts { left: var(--space-md); width: auto; bottom: calc(var(--space-md) + 44px + var(--space-sm)); }
@@ -1009,7 +1029,8 @@ summary.storage-head { display: list-item; margin-bottom: var(--space-sm); }
 .worldmap canvas { touch-action: none; } /* every touch is the map's: two fingers pinch it; one moves it, or at the whole world scrolls the page (worldmap.js) */
 .worldmap__zoom { position: absolute; top: var(--space-xs); right: var(--space-xs); display: grid; gap: var(--space-3xs); }
 .worldmap__zoom .btn { background: var(--color-paper-2); }
-.worldmap__zoom .btn[aria-disabled="true"] { border-color: var(--color-rule); background: var(--color-paper); color: var(--color-muted); cursor: not-allowed; }
+.worldmap__zoom .btn[aria-disabled="true"] { border-color: transparent; background: var(--color-paper); color: var(--color-rule-2); cursor: not-allowed; } /* clearly out of play beside the live ones */
+.worldmap-row--wide .worldmap__zoom { position: static; display: flex; justify-content: flex-end; margin-top: var(--space-xs); } /* maximized, the map runs to the column's edge: the buttons under it, not over its east */
 .worldmap__how { margin-left: auto; }
 @media (max-width: 40rem) {
   .worldmap__zoom { position: static; display: flex; justify-content: flex-end; margin-top: var(--space-xs); } /* a phone's map is short: the buttons under it, not over it */
@@ -1020,7 +1041,8 @@ summary.storage-head { display: list-item; margin-bottom: var(--space-sm); }
 .worldmap-row > .worldmap { margin-top: 0; }
 .map-side { min-width: 0; }
 .map-side .country { display: inline-flex; align-items: center; gap: var(--space-2xs); }
-@container main (max-width: 60rem) { .worldmap-row { grid-template-columns: minmax(0, 1fr); } }
+@container main (max-width: 60rem) { .worldmap-row { grid-template-columns: minmax(0, 1fr); } .worldmap__wide { display: none; } } /* one over the other already: nothing to widen */
+.worldmap-row--wide { grid-template-columns: minmax(0, 1fr); } /* maximized: the map across the panel, the countries under it */
 /* a count keeps its digits together, however narrow its list */
 .top td.num, .map-side td.num { width: 1%; padding-left: var(--space-sm); white-space: nowrap; }
 /* the browser's own colours stay out: no system look on buttons and fields, no blue flash on a tap

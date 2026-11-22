@@ -119,5 +119,15 @@ too, so the same path under another name can't reach the app unseen.
   of the last `window`, which the rules judge by. `/v1/stats` has them as
   `logins`, `login_failures` and `login_accounts`.
 
+**On the dashboard,** each endpoint in the *Logins* panel says how it is
+set up under its figures: its method, the identity provider it follows,
+the field that names the account, what tells a failed login, and how many
+of its `concurrency` places are taken now. The endpoint and its tries open
+its logins on the decisions page, the failed count only the failed ones,
+and each of the most failed accounts its own failures. They are queries
+you can change: `login:"/login" AND login_failed:true`,
+`login_account:<pseudonym>`. Log shipping sends `login` and
+`login_failed`, so the search finds them in older decisions too.
+
 ---
 

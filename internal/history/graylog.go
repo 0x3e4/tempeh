@@ -17,7 +17,7 @@ import (
 var fields = []string{"timestamp", "request_id", "client_ip", "method", "scheme", "http_host", "path", "query", "proto",
 	"status", "action", "score", "reason", "shadow_action", "shadow_score", "rules", "ban", "category", "ua_family",
 	"bot", "bot_verified", "bot_verifiable", "user_agent", "ja4", "tls_version", "sni", "country", "asn", "backend",
-	"api", "api_operation", "api_unknown", "mcp_endpoint", "reputation", "rate_1m", "duration_ms", "node", "full_message"}
+	"api", "api_operation", "api_unknown", "mcp_endpoint", "login", "login_failed", "reputation", "rate_1m", "duration_ms", "node", "full_message"}
 
 // Graylog searches Graylog's API (POST /api/search/messages, Graylog 6.x
 // and 7) for the decisions tempeh's GELF outputs sent.

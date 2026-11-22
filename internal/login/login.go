@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -178,6 +179,46 @@ func (e *Endpoint) Failed(a Answer) bool {
 // FailedStatus says whether a status tempeh answered with itself (the
 // upstream never saw the login) is a failed login: one in FailureStatus.
 func (e *Endpoint) FailedStatus(status int) bool { return slices.Contains(e.FailureStatus, status) }
+
+// FailureSays is what tells a failed login, in words, as Failed reads it:
+// "status 401 or 403, any status but 200, or a redirect to /login?error".
+func (e *Endpoint) FailureSays() string {
+	statuses := func(s []int) string {
+		words := make([]string, len(s))
+		for i, n := range s {
+			words[i] = strconv.Itoa(n)
+		}
+		if len(words) < 2 {
+			return strings.Join(words, "")
+		}
+		return strings.Join(words[:len(words)-1], ", ") + " or " + words[len(words)-1]
+	}
+	var says []string
+	if len(e.FailureStatus) > 0 {
+		says = append(says, "status "+statuses(e.FailureStatus))
+	}
+	if len(e.SuccessStatus) > 0 {
+		says = append(says, "any status but "+statuses(e.SuccessStatus))
+	}
+	// A text that carries its own quotes (a JSON key) gets no more.
+	quoted := func(s string) string {
+		if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+			return s
+		}
+		return "“" + s + "”"
+	}
+	if e.FailureLocation != "" {
+		says = append(says, "a redirect to "+quoted(e.FailureLocation))
+	}
+	if e.FailureBody != "" {
+		says = append(says, "an answer holding "+quoted(e.FailureBody))
+	}
+	if len(says) < 2 {
+		return strings.Join(says, "")
+	}
+	// A comma before the last "or": the statuses have one of their own.
+	return strings.Join(says[:len(says)-1], ", ") + ", or " + says[len(says)-1]
+}
 
 // Acquire takes a place at the upstream. It reports false when they are all
 // taken. Release gives it back.
@@ -646,6 +687,16 @@ type Status struct {
 	Attempts int    `json:"attempts"`
 	Failures int    `json:"failures"`
 	Accounts int    `json:"accounts"` // at most 256
+	// How the endpoint is set up, for the dashboard: its method, the
+	// identity provider it follows, the field that names the account, what
+	// tells a failed login, and how many may be at the upstream at once
+	// (and are now).
+	Method      string `json:"method"`
+	IdP         string `json:"idp,omitempty"`
+	Account     string `json:"account,omitempty"`
+	Failure     string `json:"failure"`
+	Concurrency int    `json:"concurrency,omitempty"`
+	Busy        int    `json:"busy,omitempty"`
 }
 
 // Status lists the endpoints.
@@ -656,7 +707,11 @@ func (t *Tracker) Status(now time.Time) []Status {
 	out := []Status{}
 	slot, into := t.slot(now)
 	for _, e := range t.endpoints {
-		st := Status{Endpoint: e.Name(), Window: t.window.String()}
+		st := Status{Endpoint: e.Name(), Window: t.window.String(), Method: e.Method, IdP: strings.ToLower(e.IdP),
+			Account: e.Account, Failure: e.FailureSays(), Concurrency: e.Concurrency}
+		if e.slots != nil {
+			st.Busy = len(e.slots)
+		}
 		st.Attempts, st.Failures, st.Accounts = t.global.read(e.Name(), slot, into)
 		out = append(out, st)
 	}

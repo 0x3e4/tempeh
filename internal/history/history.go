@@ -409,6 +409,9 @@ func (r row) event(source, at string, link func(id string, t time.Time) string) 
 	cl.Penalty, cl.Rate1m = r.num("reputation"), int(r.num("rate_1m"))
 	q.API.Name, q.API.Operation, q.API.Unknown = r.str("api"), r.str("api_operation"), r.str("api_unknown")
 	q.MCP.Endpoint = r.str("mcp_endpoint")
+	if ep := r.str("login"); ep != "" {
+		q.Login.Attempt, q.Login.Endpoint, q.Login.Failed = true, ep, r.str("login_failed") == "true"
+	}
 	d := &ev.Decision
 	d.Action, d.Score, d.Reason = engine.Action(r.str("action")), int(r.num("score")), r.str("reason")
 	d.ShadowAction, d.ShadowScore = engine.Action(r.str("shadow_action")), int(r.num("shadow_score"))

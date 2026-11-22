@@ -347,3 +347,27 @@ func TestFailedByAnswer(t *testing.T) {
 		t.Error("ReadsBody")
 	}
 }
+
+// What tells a failed login, in the words the dashboard shows: the
+// statuses, a status other than a good one's, a redirect, an answer.
+func TestFailureSays(t *testing.T) {
+	for _, c := range []struct {
+		e    Endpoint
+		want string
+	}{
+		{Endpoint{Path: "/login"}, "status 401 or 403"},
+		{Endpoint{Path: "/login", IdP: "adfs"}, "status 401 or 403, or any status but 302"},
+		{Endpoint{Path: "/login", IdP: "authentik"}, `status 401 or 403, or an answer holding "response_errors"`},
+		{Endpoint{Path: "/login", FailureLocation: "/login?error", FailureBody: "bad password"},
+			`status 401 or 403, a redirect to “/login?error”, or an answer holding “bad password”`},
+		{Endpoint{Path: "/login", FailureStatus: []int{400, 401, 422}}, "status 400, 401 or 422"},
+	} {
+		e := c.e
+		if err := e.Check(); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.FailureSays(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.e, got, c.want)
+		}
+	}
+}

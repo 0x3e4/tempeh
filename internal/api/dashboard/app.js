@@ -967,6 +967,9 @@
     ["api", "", "an API, as openapi.apis names it"],
     ["api_operation", "op", "one of its operations"],
     ["mcp_endpoint", "mcp", "an MCP endpoint, or a call"],
+    ["login", "", "a login endpoint, as Logins names it"],
+    ["login_failed", "", "true or false: the login failed"],
+    ["login_account", "", "the account a login named"],
     ["node", "worker", "the worker that decided"],
     ["duration_ms", "", "how long it took, in milliseconds"],
   ];
@@ -1015,6 +1018,9 @@
       ua_family: () => of((e) => (e.request.client || {}).ua_family),
       bot: () => keys("ai_clients").map((v) => botOf(v).bot).concat(of((e) => (e.request.client || {}).bot)),
       bot_verified: () => ["true", "false"],
+      login: () => keys("logins").concat(of((e) => ((e.request.login || {}).endpoint))),
+      login_failed: () => ["true", "false"],
+      login_account: () => keys("login_accounts").concat(of((e) => ((e.request.login || {}).account))),
       country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
       asn: () => keys("networks").map(asnOf),
       backend: () => of((e) => e.request.backend),
@@ -3503,19 +3509,39 @@
     $("logins-meta").textContent = rep ? (state.window === "all" ? "all days" : "last " + state.window) : "last " + live;
     const accounts = (top.login_accounts || []).slice(0, 3);
     const n = (l) => rep ? tries.get(l.endpoint) || 0 : l.attempts, f = (l) => rep ? failed.get(l.endpoint) || 0 : l.failures;
+    // Each figure a filter: the endpoint's attempts, its failed ones, an
+    // account's (the decisions page, every action).
+    const only = (q, label, title) => el("button", { type: "button", class: "link", title, onclick: () => filterQuery(q) }, label);
+    const at = (l) => "login:" + quoteQ(l.endpoint);
     full($("logins"), grid("logins", list, [
       { key: "endpoint", label: "endpoint", sort: (l) => l.endpoint },
       { key: "tries", label: "tries", cls: "num", sort: n },
       { key: "failed", label: "failed", cls: "num", sort: f },
-      { key: "share", label: "share", cls: "num", sort: (l) => n(l) ? f(l) / n(l) : 0 },
+      { key: "share", label: "share", cls: "num opt", sort: (l) => n(l) ? f(l) / n(l) : 0 },
       { key: "accounts", label: "accounts " + live, cls: "num opt", sort: (l) => l.accounts,
         title: "Different accounts in the last " + live + " (login.window, what the rules judge by), counted up to 256" },
-    ], (l) => el("tr", { key: l.endpoint },
-      el("td", {}, el("span", { class: "clip" }, clean(l.endpoint))),
-      el("td", { class: "num" }, fmt(n(l))), el("td", { class: "num" }, fmt(f(l))),
-      el("td", { class: "num" }, pct(f(l), n(l))), el("td", { class: "num opt" }, fmt(l.accounts))), { size: 10, label: "Login pages" }),
-      accounts.length ? el("p", { class: "meta" }, "Most failed accounts: " +
-        accounts.map((kv) => clean(kv.key) + " (" + fmt(kv.count) + ")").join(", ") + ".") : null);
+    ], (l) => [el("tr", { key: l.endpoint, class: "has-sub" },
+      el("td", {}, only(at(l), el("span", { class: "clip" }, clean(l.endpoint)), "Show the logins at " + l.endpoint)),
+      el("td", { class: "num" }, n(l) ? only(at(l), fmt(n(l)), "Show these logins") : "0"),
+      el("td", { class: "num" }, f(l) ? only(at(l) + " AND login_failed:true", fmt(f(l)), "Show the failed ones") : "0"),
+      el("td", { class: "num opt" }, pct(f(l), n(l))), el("td", { class: "num opt" }, fmt(l.accounts))),
+      // How it is set up, across the row: what the counts rest on.
+      el("tr", { key: l.endpoint + ":how", class: "sub-row" }, el("td", { colspan: 5, class: "meta" }, loginSetup(l)))],
+    { size: 10, label: "Login pages" }),
+      accounts.length ? el("p", { class: "meta acts" }, "Most failed accounts:",
+        accounts.map((kv) => only("login_account:" + quoteQ(kv.key) + " AND login_failed:true", clean(kv.key) + " (" + fmt(kv.count) + ")",
+          "Show this account's failed logins"))) : null);
+  }
+
+  // An endpoint's setup in a sentence: its method and identity provider,
+  // the field that names the account, what tells a failed login, and the
+  // places at the upstream.
+  function loginSetup(l) {
+    const parts = [clean(l.method || "POST") + (l.idp ? " to " + clean(l.idp) : "")];
+    parts.push(l.account ? "the account in " + clean(l.account) : "no account field: it counts tries and failures only");
+    if (l.failure) parts.push("failed: " + clean(l.failure));
+    if (l.concurrency) parts.push(fmt(l.busy || 0) + " of " + fmt(l.concurrency) + " at the upstream now");
+    return parts.join("; ") + ".";
   }
 
   function startBypass(choice) {

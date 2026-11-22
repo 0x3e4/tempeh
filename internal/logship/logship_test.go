@@ -450,6 +450,16 @@ func TestFiltersAndLevels(t *testing.T) {
 	if r := eventRecord(blockedEvent("/"), true, false); !hasField(r, "headers") {
 		t.Error("headers missing with include_headers")
 	}
+	// A login attempt ships its endpoint and whether it failed, not the
+	// account (that is in the whole decision only); none without one.
+	if r := eventRecord(blockedEvent("/"), false, false); hasField(r, "login") || hasField(r, "login_failed") {
+		t.Error("login fields without an attempt")
+	}
+	lg := blockedEvent("/login")
+	lg.Request.Login = engine.LoginInfo{Attempt: true, Endpoint: "shop.example.com/login", Account: "ann@example.com", Failed: true}
+	if r := eventRecord(lg, false, false); fieldValue(r, "login") != "shop.example.com/login" || fieldValue(r, "login_failed") != true || hasField(r, "login_account") {
+		t.Errorf("login fields %+v", r.Fields)
+	}
 	// include_event: the whole decision, as GELF's full_message, so it
 	// can be read back (events.history) with its trace.
 	ev := blockedEvent("/x")

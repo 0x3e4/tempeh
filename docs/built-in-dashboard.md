@@ -93,6 +93,9 @@ shows its decisions.
   or two fingers, and drag to move. Zoomed in, the grid gets finer (1, then
   half a degree a dot), so small countries keep their shape. Out at the whole
   world, the wheel and one finger scroll the page, so the map never traps it.
+- **Maximize** with the four corners under the zoom: the map takes the
+  panel's whole width, twice as large, and the countries go under it. The
+  globe goes back to the whole world. Your browser keeps the choice.
 - **Changes:** a country that sent more since the last update pulses once,
   spread until the next update. Nothing moves for people who ask for
   reduced motion.
@@ -129,10 +132,13 @@ The other panels show [what tempeh saved](#what-tempeh-saved), the
 ### Moving the panels
 
 The overview's panels go in the order you put them. Drag one by the grip
-before its heading, or use the keyboard: space on the grip lifts it, the
-arrow keys move it, space puts it down and escape puts it back. The order is
-kept in your browser; *Put the panels back in their first order* under them
-undoes it.
+before its heading: its heading rides the pointer as a card, and the
+other panels make room as it passes them, so the page shows the order it
+will have before you let go. Escape calls it off. Or use the keyboard:
+space on the grip lifts it, the arrow keys move it, space puts it down and
+escape puts it back. The order is kept in your browser; *Put the panels
+back in their first order* under them undoes it. With reduced motion
+nothing glides.
 
 ## Decisions
 
@@ -310,7 +316,9 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `rules` (`rule`), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
 (`true` or `false`), `country`, `asn` (`24940` or `AS24940`), `backend`,
 `user_agent` (`ua`), `ja4`, `sni`, `api`, `api_operation` (`op`),
-`mcp_endpoint` (`mcp`), `node` (`worker`) and `duration_ms`. Each
+`mcp_endpoint` (`mcp`), `login` (a [login endpoint](logins.md#logins),
+as the Logins panel names it), `login_failed` (`true` or `false`),
+`login_account`, `node` (`worker`) and `duration_ms`. Each
 [lookup](sigma-rules.md#lookups) turned on adds `lookup_<service>` (`found` or
 `not_found`) and `lookup_<service>_<field>`, such as
 `lookup_greynoise_classification:malicious`, as log shipping sends them:

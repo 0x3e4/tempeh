@@ -114,6 +114,29 @@ var fields = []*Field{
 	{Name: "mcp_endpoint", Aliases: []string{"mcp"}, text: func(e *events.Event) []string {
 		return []string{e.Request.MCP.Endpoint, edge.MCPCall(&e.Request.MCP)}
 	}},
+	// A login endpoint's attempts, as Logins names the endpoint (its host and
+	// path), whether one failed, and the account it named: a pseudonym with
+	// privacy.addresses: pseudonymize. Log shipping sends the first two;
+	// the account is in the whole decision (include_event) only.
+	{Name: "login", text: one(func(e *events.Event) string {
+		if !e.Request.Login.Attempt {
+			return ""
+		}
+		return e.Request.Login.Endpoint
+	})},
+	{Name: "login_failed", kind: boolField, held: true, text: one(func(e *events.Event) string {
+		if !e.Request.Login.Attempt {
+			return ""
+		}
+		return strconv.FormatBool(e.Request.Login.Failed)
+	})},
+	{Name: "login_account", text: func(e *events.Event) []string {
+		l := e.Request.Login
+		if !l.Attempt {
+			return nil
+		}
+		return append([]string{l.Account}, l.Accounts...)
+	}},
 	{Name: "node", Aliases: []string{"worker"}, text: one(func(e *events.Event) string { return e.Node })},
 	{Name: "duration_ms", kind: numberField, num: func(e *events.Event) (float64, bool) { return e.DurationMS, true }},
 }

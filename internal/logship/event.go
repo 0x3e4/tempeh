@@ -118,6 +118,10 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 	if r.MCP.Endpoint != "" {
 		add("mcp_endpoint", r.MCP.Endpoint)
 	}
+	if r.Login.Attempt {
+		add("login", r.Login.Endpoint)
+		add("login_failed", r.Login.Failed)
+	}
 	if ua := r.Headers["user-agent"]; ua != "" {
 		add("user_agent", ua)
 	}
