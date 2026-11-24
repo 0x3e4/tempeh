@@ -53,7 +53,7 @@ func TestJA4RTooLong(t *testing.T) {
 
 // What is read back from a log is checked as what came off the wire.
 func TestParseJA4RRefuses(t *testing.T) {
-	for _, s := range []string{"", "t13d1516h2", "t13d1516h2_zzzz_0005", "t13d1516h2_1301,_0005", "short_1301_0005",
+	for _, s := range []string{"", "t13d1516h2", "<img src=x_1301_0005", "T13D1516H2_1301_0005", "t13d1516h2_zzzz_0005", "t13d1516h2_1301,_0005", "short_1301_0005",
 		"t13d1516h2_1301_0005_0403_x", "t13d1516h2_1301_0005_<script>", strings.Repeat("a", MaxJA4R+1)} {
 		if _, ok := ParseJA4R(s); ok {
 			t.Errorf("%q parsed", s)

@@ -37,7 +37,9 @@ down in three parts, `t13d1516h2_8daaf6152771_e5627efa2ab1`:
 Where tempeh ends TLS itself, it keeps the hello unhashed too (`tls.ja4_r`,
 JA4_r in FoxIO's terms): the cipher suites as rules read them in
 `tls.ciphers`, the extensions in `tls.extensions`, the signature algorithms
-in `tls.sig_algs`, each as 4-digit hex such as `"1301"`. A JA4 from a proxy
+in `tls.sig_algs`, each as 4-digit hex such as `"1301"`. As in the JA4, the
+extensions leave out the server name (`0000`) and ALPN (`0010`): `tls.sni`
+and `tls.alpn` say those, so `"0000" in tls.extensions` is never true. A JA4 from a proxy
 in front (`ja4_header`) has no raw form, and these lists are empty then. A
 hello with hundreds of values is not kept raw (over 1 KB); its JA4 is.
 

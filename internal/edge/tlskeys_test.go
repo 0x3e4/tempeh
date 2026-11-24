@@ -15,11 +15,14 @@ func TestTLSKeys(t *testing.T) {
 		len(o.Ciphers) != 3 || o.Ciphers[0] != "TLS_AES_128_GCM_SHA256" || o.Ciphers[1] != "other" {
 		t.Fatalf("%+v", o)
 	}
-	// From a proxy's header: the JA4 only, no ALPN said.
-	o = stats.Observation{}
-	TLSKeys(&o, &engine.TLSInfo{Present: true, Source: "header", JA4: "t12i0705h1_aaaaaaaaaaaa_bbbbbbbbbbbb"})
-	if o.TLSVersion != "t12" || o.ALPN != "none" || o.Ciphers != nil {
-		t.Fatalf("header: %+v", o)
+	// From a proxy's header: the JA4 only, ALPN as alpnFromJA4 reads it.
+	for ja4, alpn := range map[string]string{"t12i0705h1_aaaaaaaaaaaa_bbbbbbbbbbbb": "http/1.1", "q13d0310h3_aaaaaaaaaaaa_bbbbbbbbbbbb": "h3",
+		"t12i070500_aaaaaaaaaaaa_bbbbbbbbbbbb": "none", "t13d1516x9_aaaaaaaaaaaa_bbbbbbbbbbbb": "other"} {
+		o = stats.Observation{}
+		TLSKeys(&o, &engine.TLSInfo{Present: true, Source: "header", JA4: ja4, ALPN: alpnFromJA4(ja4)})
+		if o.ALPN != alpn || o.Ciphers != nil || o.TLSVersion != ja4[:3] {
+			t.Errorf("header %s: %+v, want ALPN %s", ja4, o, alpn)
+		}
 	}
 	// Not a JA4, or no TLS: nothing counted.
 	for _, tls := range []engine.TLSInfo{{Present: true, JA4: "<script>"}, {}} {

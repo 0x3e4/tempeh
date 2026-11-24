@@ -1659,7 +1659,7 @@ self.tempehDE = {
   "the first protocol the TLS hello offered, such as h2": "das erste Protokoll, das der TLS-Handshake angeboten hat, etwa h2",
   "weak": "schwach",
   "{n} ciphers": "{n} Cipher",
-  "{n} extensions, {s} signature algorithms": "{n} Erweiterungen, {s} Signaturalgorithmen",
+  "{n} extensions besides SNI and ALPN, {s} signature algorithms": "{n} Erweiterungen neben SNI und ALPN, {s} Signaturalgorithmen",
   "(CBC, checked by an HMAC)": "(CBC, geprüft mit einem HMAC)",
   "(authenticated encryption)": "(authentifizierte Verschlüsselung)",
   "3DES has 64-bit blocks: a long connection gives its content away (Sweet32).": "3DES hat 64-Bit-Blöcke: Eine lange Verbindung verrät ihren Inhalt (Sweet32).",

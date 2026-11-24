@@ -28,7 +28,16 @@ func TLSKeys(o *stats.Observation, t *engine.TLSInfo) {
 		o.TLSVersion = t.JA4[:3]
 	}
 	o.CipherHash, o.ExtensionHash = t.JA4[11:23], t.JA4[24:]
-	o.ALPN = cmp.Or(t.ALPN, "none")
+	// No ALPN known: none offered when the JA4 says so (00), else one a
+	// proxy's JA4 names by code only.
+	switch {
+	case t.ALPN != "":
+		o.ALPN = t.ALPN
+	case t.JA4[8:10] == "00":
+		o.ALPN = "none"
+	default:
+		o.ALPN = "other"
+	}
 	if raw, ok := fingerprint.ParseJA4R(t.JA4R); ok {
 		o.Ciphers = make([]string, 0, len(raw.Ciphers))
 		for _, c := range raw.Ciphers {

@@ -242,7 +242,7 @@ func ParseJA4R(s string) (RawJA4, bool) {
 		return RawJA4{}, false
 	}
 	parts := strings.Split(s, "_")
-	if len(parts) < 3 || len(parts) > 4 || len(parts[0]) != 10 {
+	if len(parts) < 3 || len(parts) > 4 || !isJA4A(parts[0]) {
 		return RawJA4{}, false
 	}
 	r := RawJA4{A: parts[0]}
@@ -282,4 +282,18 @@ func HexName(code string) string {
 	}
 	v, _ := strconv.ParseUint(code, 16, 16)
 	return cipherNames[uint16(v)]
+}
+
+// isJA4A says a JA4's first part looks like one: t, q or d, then nine
+// lowercase letters or digits.
+func isJA4A(a string) bool {
+	if len(a) != 10 || (a[0] != 't' && a[0] != 'q' && a[0] != 'd') {
+		return false
+	}
+	for i := 1; i < len(a); i++ {
+		if c := a[i]; (c < '0' || c > '9') && (c < 'a' || c > 'z') {
+			return false
+		}
+	}
+	return true
 }

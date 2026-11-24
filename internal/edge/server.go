@@ -1607,6 +1607,8 @@ func alpnFromJA4(ja4 string) string {
 	switch ja4[8:10] {
 	case "h2":
 		return "h2"
+	case "h3":
+		return "h3"
 	case "h1":
 		return "http/1.1"
 	}

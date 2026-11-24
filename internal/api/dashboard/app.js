@@ -335,7 +335,7 @@
   // says comes from a client, so only 4-digit hex is taken.
   function rawJA4(s) {
     const parts = String(s || "").split("_");
-    if (parts.length < 3 || parts.length > 4 || parts[0].length !== 10) return null;
+    if (parts.length < 3 || parts.length > 4 || !/^[tqd][0-9a-z]{9}$/.test(parts[0])) return null;
     const list = (p) => (p ? p.split(",") : []);
     const [ciphers, extensions, sigs] = [list(parts[1]), list(parts[2]), list(parts[3])];
     return [...ciphers, ...extensions, ...sigs].every((v) => /^[0-9a-f]{4}$/.test(v)) ? { ciphers, extensions, sigs } : null;
@@ -399,7 +399,10 @@
     const KX = { ECDHE: tr("elliptic-curve Diffie-Hellman, a new key each connection"), DHE: tr("Diffie-Hellman, a new key each connection"),
       RSA: tr("the client encrypts the key to the server's RSA key"), ECDH: tr("elliptic-curve Diffie-Hellman with the server's fixed key"),
       DH: tr("Diffie-Hellman with a fixed key"), PSK: tr("a key both sides know beforehand") };
-    const fs = p && !p.signal && (p.tls13 || p.kx === "ECDHE" || p.kx === "DHE");
+    // The anonymous ones agree a new key each time too: their weakness is
+    // that nothing proves the server, which the warning says.
+    const kx = p && p.auth === "anon" ? p.kx + "E" : p && p.kx;
+    const fs = p && !p.signal && (p.tls13 || kx === "ECDHE" || kx === "DHE");
     const cipherWords = (c) => c.replace(/_/g, " ") + (/GCM|POLY1305|CCM/.test(c) ? " " + tr("(authenticated encryption)") : /_CBC/.test(c) ? " " + tr("(CBC, checked by an HMAC)") : "");
     const why = full ? cipherWeakWhy(full) : "";
     $("ja4-title").textContent = tr("Cipher suites: what secures a connection");
@@ -409,7 +412,7 @@
       p && p.signal ? el("p", { class: "explain__reading" }, p.signal) : null,
       p && !p.signal ? el("dl", { class: "explain__facts" },
         p.tls13 ? fact(tr("for"), tr("TLS 1.3 only: the key is agreed and the server proven apart from it (key_share, signature algorithms)")) : [
-          fact(tr("key exchange"), KX[p.kx] || clean(p.kx)),
+          fact(tr("key exchange"), KX[kx] || clean(p.kx)),
           fact(tr("server proves itself with"), p.auth === "anon" ? tr("nothing") : p.auth === "PSK" ? tr("the shared key") : clean(p.auth) + " " + tr("certificate")),
         ],
         fact(tr("encryption"), clean(cipherWords(p.cipher))),
@@ -437,10 +440,10 @@
     const p = ja4Parts(t.ja4);
     if (t.ja4) {
       facts.push(["ja4", el("span", { class: "ja4-ref" }, p
-        ? el("code", { translate: "no", class: "ja4-split" }, go("ja4:" + t.ja4, tr("Show the decisions with this handshake"), p.a), "_",
+        ? el("code", { translate: "no", class: "ja4-split" }, go("ja4:" + quoteQ(t.ja4), tr("Show the decisions with this handshake"), p.a), "_",
           el("span", { class: "ja4-b" }, go("ja4:*_" + p.b + "_*", tr("Show the decisions with the same cipher suites"), p.b)), "_",
           el("span", { class: "ja4-c" }, go("ja4:*_" + p.c, tr("Show the decisions with the same extensions"), p.c)))
-        : go("ja4:" + t.ja4, tr("Show the decisions with this handshake"), clean(t.ja4)), ja4Help(t.ja4, c))]);
+        : go("ja4:" + quoteQ(t.ja4), tr("Show the decisions with this handshake"), clean(t.ja4)), ja4Help(t.ja4, c))]);
     }
     const raw = rawJA4(t.ja4_r);
     if (raw) {
@@ -456,7 +459,7 @@
         el("details", { class: "tls-more" }, el("summary", { class: "link" },
           weak.length ? tr("all {n} offered, {w} of them weak", { n: raw.ciphers.length, w: weak.length }) : tr("{n} offered, none weak", { n: raw.ciphers.length })),
         el("span", { class: "tls-list" }, raw.ciphers.map(item))))]);
-      facts.push([tr("hello"), el("details", { class: "tls-more" }, el("summary", { class: "link" }, tr("{n} extensions, {s} signature algorithms", { n: raw.extensions.length, s: raw.sigs.length })),
+      facts.push([tr("hello"), el("details", { class: "tls-more" }, el("summary", { class: "link" }, tr("{n} extensions besides SNI and ALPN, {s} signature algorithms", { n: raw.extensions.length, s: raw.sigs.length })),
         el("p", {}, el("span", { class: "meta" }, tr("extensions") + ": "), el("code", { translate: "no" }, clean(raw.extensions.map((v) => name("extensions", v)).join(", ")))),
         raw.sigs.length ? el("p", {}, el("span", { class: "meta" }, tr("signature algorithms") + ": "), el("code", { translate: "no" }, clean(raw.sigs.map((v) => name("sig_algs", v)).join(", ")))) : null)]);
     }
@@ -3289,8 +3292,8 @@
     const hashes = (dim, title, q) => topList(dim, title, "tls", top[dim] || [], (kind, key) => search(q(key))());
     full($("tls-tops"),
       mix(tr("TLS versions"), versions, sum(versions), tlsVersionLabel, "tls_version", (kind, key) => filterQuery(key === "other" ? "_exists_:ja4" : "ja4:" + key + "*")),
-      mix(tr("First protocol (ALPN)"), top.alpn || [], sum(top.alpn || []), (k) => k === "none" ? tr("none offered") : k, "alpn",
-        (kind, key) => filterQuery(key === "none" ? "_exists_:ja4 AND NOT _exists_:alpn" : "alpn:" + key)),
+      mix(tr("First protocol (ALPN)"), top.alpn || [], sum(top.alpn || []), (k) => k === "none" ? tr("none offered") : k === "other" ? tr("other") : k, "alpn",
+        (kind, key) => filterQuery(key === "none" ? "ja4:????????00_*" : key === "other" ? "_exists_:ja4 AND NOT _exists_:alpn AND NOT ja4:????????00_*" : "alpn:" + quoteQ(key))),
       topList("ciphers", tr("Cipher suites offered"), "tls", top.ciphers || [], (kind, key) => filterQuery("cipher:" + key)),
       hashes("ja4_b", tr("Cipher suite hashes"), (h) => "ja4:*_" + h + "_*"),
       hashes("ja4_c", tr("Extension hashes"), (h) => "ja4:*_" + h));

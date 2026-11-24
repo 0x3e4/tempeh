@@ -409,14 +409,14 @@ func TestTLSFields(t *testing.T) {
 			t.Fatalf("Parse(%q): %v", q, err)
 		}
 		e := decisions()["scan"]
-		e.Request.TLS.JA4R, e.Request.TLS.Version, e.Request.TLS.ALPN = raw, "TLS 1.2", "http/1.1"
+		e.Request.TLS.JA4R, e.Request.TLS.Version, e.Request.TLS.ALPN = raw, "12", "http/1.1"
 		return p.Match(e)
 	}
 	const raw = "t12d0303h1_0005,002f,c02f_000a,000b_0401"
 	for q, want := range map[string]bool{
 		"cipher:0005": true, "cipher:TLS_RSA_WITH_RC4_128_SHA": true, "cipher:*RC4*": true, "cipher:1301": false,
-		"cipher:000a":           false, // an extension, not a cipher
-		`tls_version:"TLS 1.2"`: true, "alpn:http/1.1": true, "alpn:h2": false, "ja4_r:*c02f*": true,
+		"cipher:000a":    false, // an extension, not a cipher
+		"tls_version:12": true, "tls_version:13": false, "alpn:http/1.1": true, "alpn:h2": false, "ja4_r:*c02f*": true,
 	} {
 		if got := m(q, raw); got != want {
 			t.Errorf("%s: %v", q, got)

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The docs did not say that `tls.extensions` leaves out the server name
+  and ALPN, as the JA4 does: a rule written as `!("0000" in
+  tls.extensions)` would have matched every TLS client. The docs say so
+  now, and the dashboard counts the extensions "besides SNI and ALPN".
+- A click in the TLS panel or on a JA4 searched with the value as it came
+  from the client, unquoted: an ALPN such as `x OR *` searched everything.
+  Such values are quoted now.
+- A JA4 from a proxy with HTTP/3 or an unknown first protocol counted as
+  *none offered*; it counts as `h3` or *other* now.
+- The cipher suite explanation called the anonymous Diffie-Hellman suites
+  fixed-key; they agree a new key each time, and their weakness is that
+  nothing proves the server.
+- A raw JA4 read back from a log system is checked in its first part too.
+
 ## [0.21.0] - 2026-11-24
 
 ### Added
