@@ -14,6 +14,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/lookup"
 )
 
@@ -49,10 +50,25 @@ func Write(w io.Writer, e *events.Event) {
 	}
 	if r.TLS.Present {
 		fmt.Fprintf(w, "  tls: ja4=%s alpn=%s grease=%v sni=%s", Clean(r.TLS.JA4), Clean(r.TLS.ALPN), r.TLS.GREASE, Clean(r.TLS.SNI))
+		if r.TLS.Version != "" {
+			fmt.Fprintf(w, " version=%q", Clean(r.TLS.Version))
+		}
 		if r.TLS.RTTms > 0 {
 			fmt.Fprintf(w, " rtt=%.1fms", r.TLS.RTTms)
 		}
 		fmt.Fprintln(w)
+		// What the hello offered, by name where it is known.
+		if raw, ok := fingerprint.ParseJA4R(r.TLS.JA4R); ok {
+			names := make([]string, len(raw.Ciphers))
+			for i, c := range raw.Ciphers {
+				names[i] = cmp.Or(fingerprint.HexName(c), "0x"+c)
+			}
+			fmt.Fprintf(w, "  ciphers: %s\n", strings.Join(names, " "))
+			fmt.Fprintf(w, "  extensions: %s\n", strings.Join(raw.Extensions, ","))
+			if len(raw.Sigs) > 0 {
+				fmt.Fprintf(w, "  signature algorithms: %s\n", strings.Join(raw.Sigs, ","))
+			}
+		}
 	}
 	if t := &r.TCP; t.Present {
 		fmt.Fprintf(w, "  tcp: %s os=%s ttl=%d hops=%d rtt=%.1fms", Clean(t.Fingerprint), cmp.Or(t.OS, "unknown"), t.TTL, t.Hops, t.RTTms)

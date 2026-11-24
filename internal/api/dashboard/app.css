@@ -1161,7 +1161,19 @@ a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color
 .btn.btn--help { width: 32px; height: 32px; min-height: 32px; border-color: transparent; color: var(--color-muted); vertical-align: middle; }
 @media (hover: hover) { .btn.btn--help:hover { border-color: var(--color-rule-2); color: var(--color-ink); } }
 .top__head { display: flex; align-items: center; gap: var(--space-2xs); }
-.ja4-ref { display: inline-flex; align-items: center; gap: var(--space-3xs); }
+.ja4-ref { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3xs); max-width: 100%; }
+/* A JA4 in its parts, each a link: the b and c parts keep their colours through the link */
+.ja4-split { overflow-wrap: anywhere; }
+.ja4-split .ja4-b .link, .ja4-split .ja4-c .link { color: inherit; }
+/* What a hello offered: each cipher suite on its own, a weak one in the error colour with its word */
+.tls-list { display: flex; flex-wrap: wrap; gap: var(--space-3xs) var(--space-sm); }
+.tls-item { display: inline-flex; align-items: center; gap: var(--space-2xs); min-width: 0; overflow-wrap: anywhere; }
+.tls-item--weak code { color: var(--color-error); }
+.badge--weak { border-color: var(--color-error); color: var(--color-error); }
+.tls-more p { margin: var(--space-2xs) 0 0; overflow-wrap: anywhere; }
+.tls-more summary { width: fit-content; }
+.tls-ciphers { display: grid; gap: var(--space-2xs); }
+.tls-more > .tls-list { margin-top: var(--space-2xs); }
 
 /* Anomalies (internal/learn): each open one a card with a warm edge, its sentence set larger than the facts around it;
    details open in place: the metric's minutes as a line over its dashed normal, then the evidence as the top lists are */

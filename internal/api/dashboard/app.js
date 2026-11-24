@@ -272,6 +272,7 @@
 
   function showJA4(ja4, c) {
     const dialog = $("ja4-dialog"), p = ja4Parts(ja4);
+    $("ja4-title").textContent = tr("JA4: how a client says hello"); // the dialog also explains cipher suites
     const fact = (k, v) => [el("dt", {}, k), el("dd", {}, v)];
     const code = p
       ? el("p", { class: "explain__code" }, el("code", { translate: "no" }, el("span", { class: "ja4-a" }, p.a), "_", el("span", { class: "ja4-b" }, p.b), "_", el("span", { class: "ja4-c" }, p.c)))
@@ -322,6 +323,145 @@
     return { body, headers: r.headers };
   }
   const api = async (path) => (await fetchJSON(path)).body;
+
+  // ---- what a TLS hello offered ----------------------------------------------
+
+  // The names of cipher suites, extensions and signature algorithms by hex
+  // code (internal/fingerprint), read once; until they are here, the hex.
+  const tlsNames = { ciphers: {}, extensions: {}, sig_algs: {}, weak: new Set() };
+  api("api/tls/names").then((n) => Object.assign(tlsNames, n, { weak: new Set(n.weak || []) })).catch(() => {});
+
+  // A JA4's raw form (ja4_r) taken apart, null for anything else: what it
+  // says comes from a client, so only 4-digit hex is taken.
+  function rawJA4(s) {
+    const parts = String(s || "").split("_");
+    if (parts.length < 3 || parts.length > 4 || parts[0].length !== 10) return null;
+    const list = (p) => (p ? p.split(",") : []);
+    const [ciphers, extensions, sigs] = [list(parts[1]), list(parts[2]), list(parts[3])];
+    return [...ciphers, ...extensions, ...sigs].every((v) => /^[0-9a-f]{4}$/.test(v)) ? { ciphers, extensions, sigs } : null;
+  }
+
+  // The weak cipher suites a raw hello offers.
+  const weakOf = (raw) => (raw ? raw.ciphers.filter((c) => tlsNames.weak.has(c)) : []);
+
+  // A version as the stats count it, a JA4's first three characters
+  // (t13, q13): TLS 1.3, QUIC with TLS 1.3.
+  const tlsVersionLabel = (k) => (k === "other" ? tr("other") : (k[0] === "q" ? "QUIC, " : "") + (JA4_VERSION[k.slice(1)] || clean(k)));
+
+  // A cipher suite's hex code by its name, "" if not known.
+  const cipherHex = (name) => Object.keys(tlsNames.ciphers).find((h) => tlsNames.ciphers[h] === name) || "";
+
+  // What an IANA cipher suite name says, read part by part: how the key is
+  // agreed, how the server proves itself, what encrypts and what checks.
+  // null for a name it does not read.
+  function cipherParts(name) {
+    if (name === "TLS_EMPTY_RENEGOTIATION_INFO_SCSV") return { signal: tr("A signal, not a cipher suite: the client can renegotiate safely (RFC 5746). Older clients send it in place of the extension.") };
+    if (name === "TLS_FALLBACK_SCSV") return { signal: tr("A signal, not a cipher suite: the client is retrying with a lower TLS version after a failed try, and the server should refuse if it could have done better (RFC 7507).") };
+    let m = /^TLS_(AES_128_GCM|AES_256_GCM|CHACHA20_POLY1305|AES_128_CCM_8|AES_128_CCM)_(SHA256|SHA384)$/.exec(name);
+    if (m) return { tls13: true, cipher: m[1], hash: m[2] };
+    m = /^TLS_(.+)_WITH_(.+)_(MD5|SHA|SHA256|SHA384)$/.exec(name) || /^TLS_(.+)_WITH_(.+_CCM(?:_8)?)$/.exec(name);
+    if (!m) return null;
+    const kxs = m[1].replace(/_EXPORT$/, "");
+    const [kx, auth] = kxs.includes("_") ? [kxs.split("_")[0], kxs.split("_").slice(1).join("_")] : [kxs, kxs === "PSK" ? "PSK" : "RSA"];
+    return { kx, auth, cipher: m[2], hash: m[3] || "" };
+  }
+
+  // Why a weak cipher suite is weak, in a sentence.
+  function cipherWeakWhy(name) {
+    if (/_NULL_/.test(name)) return tr("It encrypts nothing: anyone on the way reads the connection.");
+    if (/_anon_/.test(name)) return tr("The server does not prove who it is: anyone in the middle can pose as it.");
+    if (/_EXPORT_|_DES40_/.test(name)) return tr("Export grade from the 1990s: keys of 40 bits, broken in minutes (FREAK, Logjam).");
+    if (/_RC4_/.test(name)) return tr("RC4 leaks what it encrypts; browsers dropped it in 2016 (RFC 7465).");
+    if (/_3DES_/.test(name)) return tr("3DES has 64-bit blocks: a long connection gives its content away (Sweet32).");
+    if (/_DES_|_RC2_/.test(name)) return tr("DES and RC2 are broken: their keys are found by trying them all.");
+    if (/_IDEA_/.test(name)) return tr("IDEA has 64-bit blocks and was dropped from TLS 1.2.");
+    return "";
+  }
+
+  // A ? that opens what a cipher suite says: one by its name or hex code,
+  // or without one, what a cipher suite is.
+  function cipherHelp(name, small) {
+    const label = name ? tr("What this cipher suite says") : tr("What a cipher suite is");
+    return el("button", { type: "button", class: "btn btn--icon btn--help" + (small ? " btn--help-row" : ""), "aria-label": label, title: label, onclick: () => showCipher(name) },
+      svg("svg", { class: "icon", viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false" },
+        svg("path", { d: "M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM8 3a5 5 0 1 1 0 10A5 5 0 0 1 8 3zm-.75 7v1.5h1.5V10zM8 4.5c-1.24 0-2.25.9-2.25 2.13h1.5c0-.36.32-.63.75-.63s.75.27.75.63c0 .3-.13.44-.5.67-.53.33-1 .74-1 1.7v.25h1.5V9c0-.3.13-.44.5-.67.53-.33 1-.74 1-1.7C10.25 5.4 9.24 4.5 8 4.5z" })));
+  }
+
+  // The explain dialog for a cipher suite (the JA4's dialog, with its own
+  // title): its name and code, its parts, why it is weak, and what offering
+  // it says of a client.
+  function showCipher(name) {
+    const dialog = $("ja4-dialog");
+    const hex = name ? (/^[0-9a-f]{4}$/.test(name) ? name : cipherHex(name)) : "";
+    const full = hex ? tlsNames.ciphers[hex] || "" : name || "";
+    const p = full ? cipherParts(full) : null;
+    const fact = (k, v) => [el("dt", {}, k), el("dd", {}, v)];
+    const KX = { ECDHE: tr("elliptic-curve Diffie-Hellman, a new key each connection"), DHE: tr("Diffie-Hellman, a new key each connection"),
+      RSA: tr("the client encrypts the key to the server's RSA key"), ECDH: tr("elliptic-curve Diffie-Hellman with the server's fixed key"),
+      DH: tr("Diffie-Hellman with a fixed key"), PSK: tr("a key both sides know beforehand") };
+    const fs = p && !p.signal && (p.tls13 || p.kx === "ECDHE" || p.kx === "DHE");
+    const cipherWords = (c) => c.replace(/_/g, " ") + (/GCM|POLY1305|CCM/.test(c) ? " " + tr("(authenticated encryption)") : /_CBC/.test(c) ? " " + tr("(CBC, checked by an HMAC)") : "");
+    const why = full ? cipherWeakWhy(full) : "";
+    $("ja4-title").textContent = tr("Cipher suites: what secures a connection");
+    $("ja4-body").replaceChildren(...[
+      full ? el("p", { class: "explain__code" }, el("code", { translate: "no" }, clean(full)), hex ? el("span", { class: "meta" }, " 0x" + hex) : null) : hex ? el("p", { class: "explain__code" }, el("code", {}, "0x" + hex)) : null,
+      why ? el("p", { class: "explain__flag" }, why) : null,
+      p && p.signal ? el("p", { class: "explain__reading" }, p.signal) : null,
+      p && !p.signal ? el("dl", { class: "explain__facts" },
+        p.tls13 ? fact(tr("for"), tr("TLS 1.3 only: the key is agreed and the server proven apart from it (key_share, signature algorithms)")) : [
+          fact(tr("key exchange"), KX[p.kx] || clean(p.kx)),
+          fact(tr("server proves itself with"), p.auth === "anon" ? tr("nothing") : p.auth === "PSK" ? tr("the shared key") : clean(p.auth) + " " + tr("certificate")),
+        ],
+        fact(tr("encryption"), clean(cipherWords(p.cipher))),
+        p.hash ? fact(tr("hash"), p.hash === "SHA" ? "SHA-1" : clean(p.hash.replace("SHA", "SHA-"))) : null,
+        fact(tr("forward secrecy"), fs ? tr("yes: a key stolen later opens no recorded connection") : tr("no: whoever gets the server's key later opens recorded connections"))) : null,
+      !full && hex ? el("p", {}, tr("tempeh does not know this code: a new or private cipher suite, or a value a scanner made up.")) : null,
+      el("p", {}, tr("A cipher suite is one way to secure a connection: how both sides agree on a key, how the server proves who it is, what encrypts and what checks. The client lists every one it can, best first, and the server picks one.")),
+      el("p", {}, tr("What a client offers says what it is: a current browser offers about fifteen, all modern. Old ones like RC4 or 3DES in the list are old software, or a tool that offers everything to see what the server takes.")),
+      hex ? el("p", {}, el("button", { type: "button", class: "btn", onclick: () => { dialog.close(); filterQuery("cipher:" + hex); } }, tr("Show the decisions that offered it"))) : null,
+    ].filter(Boolean));
+    dialog.showModal();
+  }
+
+  // What tempeh knew of a request's TLS, as facts for a trace or a request
+  // opened in the tester: the hello, the JA4 in its parts (each a search
+  // for the decisions that share it, with link), and with the raw form
+  // each cipher suite by name, the weak marked, the rest folded away.
+  function tlsFacts(t, c, link) {
+    if (!t || !t.present) return [];
+    const go = (q, title, text) => link ? el("button", { type: "button", class: "link", title, onclick: () => filterQuery(q) }, text) : text;
+    const said = [t.version ? JA4_VERSION[t.version] || clean(t.version) : null, t.alpn ? "alpn " + clean(t.alpn) : tr("no alpn"), t.sni ? clean("sni " + t.sni) : tr("no sni"),
+      t.cipher_count ? tr("{n} ciphers", { n: fmt(t.cipher_count) }) : null, t.source === "header" ? null : t.grease ? "GREASE" : tr("no GREASE"),
+      t.rtt_ms ? tr("round trip {ms} ms", { ms: clean(t.rtt_ms) }) : null, t.source === "header" ? tr("from the proxy's header") : null].filter(Boolean);
+    const facts = [["tls", said.join(", ")]];
+    const p = ja4Parts(t.ja4);
+    if (t.ja4) {
+      facts.push(["ja4", el("span", { class: "ja4-ref" }, p
+        ? el("code", { translate: "no", class: "ja4-split" }, go("ja4:" + t.ja4, tr("Show the decisions with this handshake"), p.a), "_",
+          el("span", { class: "ja4-b" }, go("ja4:*_" + p.b + "_*", tr("Show the decisions with the same cipher suites"), p.b)), "_",
+          el("span", { class: "ja4-c" }, go("ja4:*_" + p.c, tr("Show the decisions with the same extensions"), p.c)))
+        : go("ja4:" + t.ja4, tr("Show the decisions with this handshake"), clean(t.ja4)), ja4Help(t.ja4, c))]);
+    }
+    const raw = rawJA4(t.ja4_r);
+    if (raw) {
+      const name = (m, v) => tlsNames[m][v] || "0x" + v;
+      // Each one opens what it says; the weak stay in view, the whole list
+      // folds away (a browser's is about fifteen, a scanner's a hundred).
+      const item = (v) => el("span", { class: "tls-item" + (tlsNames.weak.has(v) ? " tls-item--weak" : "") },
+        el("button", { type: "button", class: "link", title: tr("What this cipher suite says"), onclick: () => showCipher(v) }, el("code", { translate: "no" }, clean(name("ciphers", v)))),
+        tlsNames.weak.has(v) ? el("span", { class: "badge badge--weak" }, tr("weak")) : null);
+      const weak = weakOf(raw);
+      facts.push([tr("ciphers"), el("div", { class: "tls-ciphers" },
+        weak.length ? el("span", { class: "tls-list" }, weak.map(item)) : null,
+        el("details", { class: "tls-more" }, el("summary", { class: "link" },
+          weak.length ? tr("all {n} offered, {w} of them weak", { n: raw.ciphers.length, w: weak.length }) : tr("{n} offered, none weak", { n: raw.ciphers.length })),
+        el("span", { class: "tls-list" }, raw.ciphers.map(item))))]);
+      facts.push([tr("hello"), el("details", { class: "tls-more" }, el("summary", { class: "link" }, tr("{n} extensions, {s} signature algorithms", { n: raw.extensions.length, s: raw.sigs.length })),
+        el("p", {}, el("span", { class: "meta" }, tr("extensions") + ": "), el("code", { translate: "no" }, clean(raw.extensions.map((v) => name("extensions", v)).join(", ")))),
+        raw.sigs.length ? el("p", {}, el("span", { class: "meta" }, tr("signature algorithms") + ": "), el("code", { translate: "no" }, clean(raw.sigs.map((v) => name("sig_algs", v)).join(", ")))) : null)]);
+    }
+    return facts;
+  }
 
   // A sign-in that ran out (dashboard.auth: oidc) answers 401: back to the
   // sign-in, which brings the page back here.
@@ -1074,6 +1214,10 @@
     ["backend", "", tr("the route that took the request")],
     ["user_agent", "ua", tr("the whole User-Agent")],
     ["ja4", "", tr("the TLS fingerprint")],
+    ["ja4_r", "", tr("the TLS fingerprint unhashed: its ciphers, extensions and signature algorithms as hex")],
+    ["tls_version", "", tr("the TLS version agreed, as JA4 writes it: 13 for TLS 1.3, 12 for TLS 1.2")],
+    ["alpn", "", tr("the first protocol the TLS hello offered, such as h2")],
+    ["cipher", "", tr("a cipher suite the hello offered, by name or hex: TLS_RSA_WITH_RC4_128_SHA, 0005")],
     ["sni", "", tr("the name in the TLS hello")],
     ["api", "", tr("an API, as openapi.apis names it")],
     ["api_operation", "op", tr("one of its operations")],
@@ -1765,12 +1909,7 @@
         (how ? ", " + (c.signature_agent ? tr("verified by {how} from {agent}", { how, agent: clean(c.signature_agent) }) : tr("verified by {how}", { how })) : "") +
         (c.operator_rate_1m ? ", " + tr("{n} requests to this host in the last minute", { n: clean(c.operator_rate_1m) }) : "")]);
     }
-    if (r.tls && r.tls.present) {
-      facts.push(["tls", el("span", {}, "ja4 ", r.tls.ja4
-        ? el("span", { class: "ja4-ref" }, el("button", { type: "button", class: "link", title: tr("Show the decisions with this handshake"), onclick: () => filterBy("q", r.tls.ja4) }, clean(r.tls.ja4)), ja4Help(r.tls.ja4, c))
-        : tr("none"), ", alpn " + (r.tls.alpn ? clean(r.tls.alpn) : tr("none")) + (r.tls.sni ? clean(", sni " + r.tls.sni) : "") +
-        (r.tls.rtt_ms ? ", " + tr("round trip {ms} ms", { ms: clean(r.tls.rtt_ms) }) : ""))]);
-    }
+    facts.push(...tlsFacts(r.tls, c, true));
     if (r.tcp && r.tcp.present) {
       facts.push(["tcp", clean(r.tcp.fingerprint) + ", " + (r.tcp.os ? clean(r.tcp.os) : tr("unknown stack")) + ", ttl " + clean(r.tcp.ttl) + " (" + tr("{n} hops", { n: clean(r.tcp.hops) }) + ")" +
         (r.tcp.rtt_ms ? ", " + tr("round trip {ms} ms", { ms: clean(r.tcp.rtt_ms) }) : "") + (c.rtt_gap_ms ? ", " + tr("{ms} ms more to the TLS end", { ms: clean(c.rtt_gap_ms) }) : "")]);
@@ -1933,6 +2072,23 @@
   const QUICK_ACTIONS = ["block", "labyrinth", "challenge", "tarpit", "allow"];
   const hostOf = (h) => String(h || "").toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
 
+  // Picks of a request's TLS for a quick rule, as quickPicks writes them.
+  function tlsPicks(t) {
+    const p = t && t.present ? ja4Parts(t.ja4) : null;
+    if (!p) return [];
+    const s = JSON.stringify, out = [];
+    out.push(["ja4_b", "cipher suites " + p.b, "tls.ja4_b == " + s(p.b), tr("cipher suites {value}", { value: p.b })]);
+    if (["12", "11", "10", "s3", "s2"].includes(p.version)) {
+      out.push(["tls_old", "TLS 1.2 or older", 'tls.ja4_a.size() == 10 && tls.ja4_a.substring(1, 3) in ["12", "11", "10", "s3", "s2"]', tr("TLS 1.2 or older")]);
+    }
+    if (p.sni === "i") out.push(["no_sni", "no server name (SNI)", 'tls.ja4_a.size() == 10 && tls.ja4_a.substring(3, 4) == "i"', tr("no server name (SNI)")]);
+    if (p.alpn === "00") out.push(["no_alpn", "no ALPN", 'tls.ja4_a.size() == 10 && tls.ja4_a.endsWith("00")', tr("no ALPN")]);
+    if (weakOf(rawJA4(t.ja4_r)).length) {
+      out.push(["weak", "offers weak cipher suites", "tls.ciphers.exists(c, c in " + s([...tlsNames.weak].sort()) + ")", tr("offers weak cipher suites")]);
+    }
+    return out;
+  }
+
   function quickPicks(e) {
     const r = e.request, c = r.client || {}, s = JSON.stringify, ua = (r.headers || {})["user-agent"];
     const ja4 = (r.tls || {}).ja4, host = hostOf(r.host);
@@ -1949,6 +2105,9 @@
       ["method", "method " + r.method, "req.method == " + s(r.method), tr("method {value}", { value: r.method })],
       ua ? ["ua", "user-agent " + ua, "req.ua == " + s(ua), "user-agent " + ua] : null,
       ja4 ? ["ja4", "JA4 " + ja4, "tls.ja4 == " + s(ja4), "JA4 " + ja4] : null,
+      // The handshake in its parts: who shares its cipher suites, and what
+      // it lacks or offers that browsers do not.
+      ...tlsPicks(r.tls),
       r.h1 && r.h1.fingerprint ? ["h1", "HTTP/1.1 headers " + r.h1.fingerprint, "h1.fingerprint == " + s(r.h1.fingerprint), tr("HTTP/1.1 headers {value}", { value: r.h1.fingerprint })] : null,
       c.category ? ["category", "category " + c.category, "client.category == " + s(c.category), tr("category {value}", { value: shown("category", c.category) })] : null,
       c.bot ? ["bot", "bot " + c.bot + (c.bot_verified ? " (verified)" : ""), "client.bot == " + s(c.bot) + (c.bot_verified ? " && client.bot_verified" : ""),
@@ -2298,6 +2457,11 @@
   function topLabel(dim, key) {
     if (dim === "rules") return clean(state.rules.get(key) || key);
     if (dim === "countries") return country(key, true);
+    if (dim === "ciphers") {
+      if (key === "other") return tr("others, not known to tempeh");
+      const weak = [...tlsNames.weak].some((c) => tlsNames.ciphers[c] === key);
+      return weak ? el("span", { class: "tls-item tls-item--weak" }, el("code", { translate: "no" }, clean(key)), el("span", { class: "badge badge--weak" }, tr("weak"))) : clean(key);
+    }
     return clean(key);
   }
 
@@ -2310,13 +2474,14 @@
         meter.style.transform = "scaleX(" + (r.count / max).toFixed(3) + ")";
         const label = topLabel(dim, r.key);
         // A host without stats of its own cannot be picked.
-        const linked = kind && (dim !== "hosts" || (state.knownHosts || []).includes(r.key));
+        const linked = kind && (dim !== "hosts" || (state.knownHosts || []).includes(r.key)) && !(dim === "ciphers" && r.key === "other");
         const name = linked
           ? el("button", { type: "button", class: "link clip", title: clean(r.key), onclick: () => pick(kind, r.key) }, label)
           : el("span", { class: "clip", title: clean(r.key) }, label);
         // Each JA4 with its own ?, which takes that one apart.
         return el("tr", { key: dim + ":" + r.key },
-          el("td", {}, dim === "ja4" ? el("span", { class: "top__line" }, name, ja4Help(r.key, null, true)) : name, meter),
+          el("td", {}, dim === "ja4" ? el("span", { class: "top__line" }, name, ja4Help(r.key, null, true))
+            : dim === "ciphers" && r.key !== "other" ? el("span", { class: "top__line" }, name, cipherHelp(r.key, true)) : name, meter),
           el("td", { class: "num" }, fmt(r.count)));
       })));
     } else if (dim === "countries") {
@@ -2326,7 +2491,8 @@
     } else {
       body = el("p", { class: "meta" }, tr("Nothing in this window."));
     }
-    return el("div", { class: "top", key: dim }, el("h3", { class: dim === "ja4" ? "top__head" : null }, title, dim === "ja4" ? ja4Help() : null), body);
+    return el("div", { class: "top", key: dim }, el("h3", { class: dim === "ja4" || dim === "ciphers" ? "top__head" : null }, title,
+      dim === "ja4" ? ja4Help() : dim === "ciphers" ? cipherHelp() : null), body);
   }
 
   // With a kind a row picks its decisions on a click; "other" cannot.
@@ -3083,14 +3249,17 @@
   function renderTops(stats) {
     state.lastStats = stats;
     $("top-window").textContent = state.window === "all" ? tr("all days") : tr("last {window}", { window: state.window });
+    $("tls-window").textContent = $("top-window").textContent;
     const top = stats.top || {};
     const total = (stats.totals || {}).requests || 0;
     if (!total) {
       empty($("tops"), tr("No requests {window}.", { window: inWindow() }), tr("Top clients, paths and rules fill in as traffic arrives."));
+      empty($("tls-tops"), tr("No requests {window}.", { window: inWindow() }));
       return;
     }
     if (state.window === "all" && state.host) {
       empty($("tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or all hosts for every day."));
+      empty($("tls-tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or all hosts for every day."));
       return;
     }
     const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)) &&
@@ -3101,6 +3270,30 @@
     glide($("tops"), () => full($("tops"), lists,
       mix(tr("Clients by category"), stats.categories || [], sum(stats.categories), (k) => shown("category", k || "unknown"), "category"),
       mix(tr("Responses"), stats.statuses || [], sum(stats.statuses), statusName, "status")));
+    renderTLS(stats);
+  }
+
+  // How the clients said hello (stats' TLS lists): versions and first
+  // protocols as shares, the cipher suites offered and the JA4's hashes as
+  // top lists. Each picks its decisions with a search.
+  function renderTLS(stats) {
+    const top = stats.top || {};
+    const versions = top.tls_versions || [];
+    const sum = (rows) => rows.reduce((a, r) => a + r.count, 0);
+    if (!sum(versions)) {
+      empty($("tls-tops"), tr("No TLS hellos {window}.", { window: inWindow() }),
+        tr("tempeh sees a hello where it ends TLS itself, or takes the JA4 from a proxy in front (ja4_header)."));
+      return;
+    }
+    const search = (q) => () => filterQuery(q);
+    const hashes = (dim, title, q) => topList(dim, title, "tls", top[dim] || [], (kind, key) => search(q(key))());
+    full($("tls-tops"),
+      mix(tr("TLS versions"), versions, sum(versions), tlsVersionLabel, "tls_version", (kind, key) => filterQuery(key === "other" ? "_exists_:ja4" : "ja4:" + key + "*")),
+      mix(tr("First protocol (ALPN)"), top.alpn || [], sum(top.alpn || []), (k) => k === "none" ? tr("none offered") : k, "alpn",
+        (kind, key) => filterQuery(key === "none" ? "_exists_:ja4 AND NOT _exists_:alpn" : "alpn:" + key)),
+      topList("ciphers", tr("Cipher suites offered"), "tls", top.ciphers || [], (kind, key) => filterQuery("cipher:" + key)),
+      hashes("ja4_b", tr("Cipher suite hashes"), (h) => "ja4:*_" + h + "_*"),
+      hashes("ja4_c", tr("Extension hashes"), (h) => "ja4:*_" + h));
   }
 
   // ---- bots ------------------------------------------------------------------
@@ -5429,7 +5622,7 @@
     if (c.country) facts.push([tr("country"), country(c.country, true)]);
     if (c.asn) facts.push([tr("network"), clean("AS" + c.asn + (c.as_org ? " " + c.as_org : ""))]);
     facts.push([tr("client"), clean(r.client_ip + ", " + (c.category || tr("unknown")) + (c.bot ? ", " + (c.bot_verified ? tr("bot {name} (verified)", { name: c.bot }) : tr("bot {name}", { name: c.bot })) : ""))]);
-    if (r.tls && r.tls.present) facts.push(["tls", clean("ja4 " + (r.tls.ja4 || tr("none")) + (r.tls.sni ? ", sni " + r.tls.sni : ""))]);
+    facts.push(...tlsFacts(r.tls, c, true));
     if (r.mcp && r.mcp.endpoint) facts.push(["mcp", clean(r.mcp.endpoint + ", " + r.mcp.kind + (r.mcp.methods && r.mcp.methods.length ? ", " + r.mcp.methods.join(" ") : ""))]);
     if (r.login && r.login.attempt) facts.push([tr("login"), clean(r.login.endpoint + (r.login.failed ? ", " + tr("failed") : ""))]);
     return el("dl", { class: "trace tester__request" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));

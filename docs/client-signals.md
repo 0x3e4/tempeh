@@ -9,6 +9,7 @@ leaves the verdict to rules.
 
 | Signal | Fields | Default rule |
 |---|---|---|
+| [The TLS hello](#the-tls-hello) | `tls.*`, `client.ua_tls_mismatch` | `ua-tls-mismatch` (40) |
 | [Headers a browser always sends](#headers-a-browser-always-sends) | `client.browser_gaps` | `browser-headers-missing` (20), `browser-headers-missing-several` (another 20) |
 | [The HTTP/2 stack](#the-http2-stack) | `h2.*`, `client.ua_h2_mismatch` | `ua-h2-mismatch` (20, shadow) |
 | [The HTTP/1.1 stack](#the-http11-stack) | `h1.*` | `browser-host-not-first` (20, shadow) |
@@ -18,6 +19,55 @@ leaves the verdict to rules.
 
 Rules in shadow mode only record what they would do: watch `tempeh ctl
 events -action shadow` before you enforce them.
+
+## The TLS hello
+
+Before a client sends a request over HTTPS, it says hello: the TLS
+versions, cipher suites, extensions and signature algorithms it can use.
+That list comes from its TLS library and settings, not from what its
+User-Agent claims. The [JA4](https://github.com/FoxIO-LLC/ja4) writes it
+down in three parts, `t13d1516h2_8daaf6152771_e5627efa2ab1`:
+
+| Part | What it says |
+| --- | --- |
+| `t13d1516h2` (`tls.ja4_a`) | TCP or QUIC, the TLS version, a server name sent (`d`) or not (`i`), how many cipher suites and extensions, the first protocol (ALPN) |
+| `8daaf6152771` (`tls.ja4_b`) | a hash of the cipher suites, sorted |
+| `e5627efa2ab1` (`tls.ja4_c`) | a hash of the extensions, sorted, and the signature algorithms |
+
+Where tempeh ends TLS itself, it keeps the hello unhashed too (`tls.ja4_r`,
+JA4_r in FoxIO's terms): the cipher suites as rules read them in
+`tls.ciphers`, the extensions in `tls.extensions`, the signature algorithms
+in `tls.sig_algs`, each as 4-digit hex such as `"1301"`. A JA4 from a proxy
+in front (`ja4_header`) has no raw form, and these lists are empty then. A
+hello with hundreds of values is not kept raw (over 1 KB); its JA4 is.
+
+```yaml
+- id: old-tls-library
+  title: Offers RC4 or 3DES, which no current browser does
+  when: tls.ciphers.exists(c, c in ["0004", "0005", "c011", "c007", "000a", "c012", "c008", "0016"])
+  score: 30
+  mode: shadow
+```
+
+A hash is one library and its settings: the same `ja4_b` from thousands of
+addresses is the same software, whatever their User-Agents say.
+`client.ua_tls_mismatch` is set when the hello is not the one of the
+browser the User-Agent names.
+
+**On the dashboard.** A decision's trace shows the hello: version, ALPN,
+server name, how many cipher suites and GREASE, the JA4 in its parts
+(each part a search for the decisions that share it), and the cipher suites
+by name, the weak ones (RC4, DES and 3DES, export grade, no encryption, no
+authentication) in view and marked. A cipher suite opens what it says: how
+its key is agreed, how the server proves itself, what encrypts, whether a
+key stolen later opens recorded connections, and why a weak one is weak.
+The quick rule from a decision takes the cipher suite hash, TLS 1.2 or
+older, no server name, no ALPN, and weak cipher suites offered. The
+overview's *TLS* panel counts the versions, first protocols, cipher suites
+offered and both hashes; the search finds `cipher:0005`,
+`cipher:TLS_RSA_WITH_RC4_128_SHA`, `ja4:*_8daaf6152771_*` or `ja4:t12*`.
+`tempeh ctl why` lists the cipher suites too, and log shipping sends
+`ja4_r` and `alpn`.
 
 ## Headers a browser always sends
 

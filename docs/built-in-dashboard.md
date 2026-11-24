@@ -16,7 +16,7 @@ at its right end opens the pages.
 
 | Group | Page | What it shows |
 | --- | --- | --- |
-| monitor | *overview* | traffic, the world map, what was saved, the top lists, logins and routes |
+| monitor | *overview* | traffic, the world map, what was saved, the top lists, the TLS of the clients ([The TLS hello](client-signals.md#the-tls-hello)), logins and routes |
 | | *decisions* | the decisions, searched and filtered, each with why beside it |
 | | *anomalies* | where traffic left what is normal for the hour, the rules made from it, and the last week at a glance ([Anomalies](anomalies.md#anomalies)) |
 | | *bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
@@ -348,7 +348,8 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `reason`, `shadow_action` (where shadow rules would have done otherwise),
 `rules` (`rule`), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
 (`true` or `false`), `country`, `asn` (`24940` or `AS24940`), `backend`,
-`user_agent` (`ua`), `ja4`, `sni`, `api`, `api_operation` (`op`),
+`user_agent` (`ua`), `ja4`, `ja4_r`, `tls_version` (`13` for TLS 1.3), `alpn`,
+`cipher` (a cipher suite the hello offered, by hex or name), `sni`, `api`, `api_operation` (`op`),
 `mcp_endpoint` (`mcp`), `login` (a [login endpoint](logins.md#logins),
 as the Logins panel names it), `login_failed` (`true` or `false`),
 `login_account`, `node` (`worker`) and `duration_ms`. Each

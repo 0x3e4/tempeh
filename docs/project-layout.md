@@ -31,7 +31,7 @@
 | `cmd/tempeh` | CLI entry point |
 | `internal/edge` | listeners (HTTP/1.1, HTTP/2, HTTP/3), TLS + ClientHello capture, proxying, tarpit, challenges |
 | `internal/certs` | certificates by SNI, reloaded when the files change |
-| `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark, also over QUIC), HTTP/2 frames, HTTP/1.1 header order, TCP SYN |
+| `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark, also over QUIC) with its raw form, the names of cipher suites, extensions and signature algorithms, HTTP/2 frames, HTTP/1.1 header order, TCP SYN |
 | `internal/classify` | User-Agent categories, UA/TLS consistency, header hash |
 | `internal/clientmeta` | OAuth Client ID Metadata Documents for the MCP server: the client_id URL checked, the document fetched from public addresses only, cached and validated |
 | `internal/engine` | request model, scoring, decision traces |

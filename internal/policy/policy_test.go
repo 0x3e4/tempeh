@@ -222,3 +222,57 @@ func TestAnomalyFields(t *testing.T) {
 		t.Fatalf("an anomaly: %v %v", got, err)
 	}
 }
+
+// Rules read the JA4 in its parts and what the raw hello offered.
+func TestTLSFields(t *testing.T) {
+	r, err := Compile(Spec{ID: "t", When: `tls.ja4_b == "8daaf6152771" && "0005" in tls.ciphers && "ff01" in tls.extensions && tls.sig_algs[0] == "0403" && tls.ja4_a.startsWith("t12")`, Action: "block"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &engine.Request{Headers: map[string]string{}, TLS: engine.TLSInfo{Present: true, JA4: "t12d0303h1_8daaf6152771_e5627efa2ab1",
+		JA4R: "t12d0303h1_0005,002f,c02f_000a,ff01_0403,0804"}}
+	if got, err := r.Eval(req, engine.PhaseRequest); err != nil || got != engine.True {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	// Without a raw hello (a JA4 from a proxy's header) the lists are empty.
+	req = &engine.Request{Headers: map[string]string{}, TLS: engine.TLSInfo{Present: true, JA4: req.TLS.JA4}}
+	if got, err := r.Eval(req, engine.PhaseRequest); err != nil || got != engine.False {
+		t.Fatalf("without a raw hello: %v, %v", got, err)
+	}
+	empty, _ := Compile(Spec{ID: "e", When: `size(tls.ciphers) == 0 && tls.ja4_b == ""`, Action: "block"}, "")
+	if got, err := empty.Eval(&engine.Request{Headers: map[string]string{}}, engine.PhaseRequest); err != nil || got != engine.True {
+		t.Fatalf("without TLS: %v, %v", got, err)
+	}
+}
+
+// What the dashboard's quick rule writes of a handshake (tlsPicks in
+// app.js) compiles, matches its hello, and matches nothing without TLS:
+// a block rule that erred on every plain request would block them all.
+func TestQuickTLSPicks(t *testing.T) {
+	old := &engine.Request{Headers: map[string]string{}, TLS: engine.TLSInfo{Present: true, JA4: "t12i0705h1_8daaf6152771_e5627efa2ab1",
+		JA4R: "t12i0705h1_0005,002f_000a_0401"}}
+	weak := &engine.Request{Headers: map[string]string{}, TLS: engine.TLSInfo{Present: true, JA4: "t12i070500_8daaf6152771_e5627efa2ab1",
+		JA4R: "t12i070500_0005,002f_000a_0401"}}
+	for _, when := range []string{
+		`tls.ja4_b == "8daaf6152771"`,
+		`tls.ja4_a.size() == 10 && tls.ja4_a.substring(1, 3) in ["12", "11", "10", "s3", "s2"]`,
+		`tls.ja4_a.size() == 10 && tls.ja4_a.substring(3, 4) == "i"`,
+		`tls.ja4_a.size() == 10 && tls.ja4_a.endsWith("00")`,
+		`tls.ciphers.exists(c, c in ["0005", "000a"])`,
+	} {
+		r, err := Compile(Spec{ID: "q", When: when, Action: "block"}, "")
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		req := old
+		if strings.HasSuffix(when, `endsWith("00")`) {
+			req = weak
+		}
+		if got, err := r.Eval(req, engine.PhaseRequest); err != nil || got != engine.True {
+			t.Errorf("%s on its hello: %v %v", when, got, err)
+		}
+		if got, err := r.Eval(&engine.Request{Headers: map[string]string{}}, engine.PhaseRequest); err != nil || got != engine.False {
+			t.Errorf("%s without TLS: %v %v", when, got, err)
+		}
+	}
+}

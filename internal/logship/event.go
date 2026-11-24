@@ -128,6 +128,12 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 	if r.TLS.Present {
 		add("ja4", r.TLS.JA4)
 		add("tls_version", r.TLS.Version)
+		if r.TLS.ALPN != "" {
+			add("alpn", r.TLS.ALPN)
+		}
+		if r.TLS.JA4R != "" {
+			add("ja4_r", r.TLS.JA4R)
+		}
 		if r.TLS.SNI != "" {
 			add("sni", r.TLS.SNI)
 		}

@@ -398,3 +398,31 @@ func TestMusts(t *testing.T) {
 		}
 	}
 }
+
+// The TLS fields: the raw JA4, the version and ALPN, and each cipher suite
+// the hello offered by its hex code or its name.
+func TestTLSFields(t *testing.T) {
+	m := func(q string, raw string) bool {
+		t.Helper()
+		p, err := Parse(q)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", q, err)
+		}
+		e := decisions()["scan"]
+		e.Request.TLS.JA4R, e.Request.TLS.Version, e.Request.TLS.ALPN = raw, "TLS 1.2", "http/1.1"
+		return p.Match(e)
+	}
+	const raw = "t12d0303h1_0005,002f,c02f_000a,000b_0401"
+	for q, want := range map[string]bool{
+		"cipher:0005": true, "cipher:TLS_RSA_WITH_RC4_128_SHA": true, "cipher:*RC4*": true, "cipher:1301": false,
+		"cipher:000a":           false, // an extension, not a cipher
+		`tls_version:"TLS 1.2"`: true, "alpn:http/1.1": true, "alpn:h2": false, "ja4_r:*c02f*": true,
+	} {
+		if got := m(q, raw); got != want {
+			t.Errorf("%s: %v", q, got)
+		}
+	}
+	if m("cipher:0005", "t12d0303h1_0005,<x>_000a") { // not a raw JA4: no ciphers
+		t.Error("a broken raw JA4 gave ciphers")
+	}
+}

@@ -170,7 +170,9 @@ Space-Saving algorithm) and exports only the current top
 the last `stats.retention` (24 h):
 
 - totals, a time series by action, categories and status classes;
-- every top-N table, with `logins` and `login_failures` whole: every login
+- every top-N table, the TLS ones among them (`tls_versions` as JA4 writes
+  them, `t13`; `alpn`; `ciphers`, each hello counting every cipher suite it
+  offers; `ja4_b` and `ja4_c`, the hashes), with `logins` and `login_failures` whole: every login
   endpoint, not only the top N;
 - `countries`: the requests of every country seen, counted exactly, not only
   the top ones (at most 300 codes; empty for one host with `window=all`);
@@ -275,6 +277,7 @@ one 401.
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans |
 | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | viewer | [anomalies](anomalies.md#anomalies), how far each host's normal got, the rules made from each, an open one's last hour; one with its minutes and evidence |
 | `GET /v1/patterns?window=1h` | viewer | [rules suggested](anomalies.md#patterns-rules-from-an-attack) from what the suspicious requests had in common and good ones did not, each with its rule if added already |
+| `GET /v1/tls/names` | viewer | the names of the cipher suites, extensions and signature algorithms tempeh knows, by 4-digit hex code, and which cipher suites are weak ([The TLS hello](client-signals.md#the-tls-hello)) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client and reset its reputation |
 | `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` | admin | the [tokens made with a role](#tokens-with-a-role), never their hashes |

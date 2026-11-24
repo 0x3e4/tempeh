@@ -24,6 +24,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/search"
 )
@@ -400,6 +401,10 @@ func (r row) event(source, at string, link func(id string, t time.Time) string) 
 		q.Headers = map[string]string{"user-agent": ua}
 	}
 	q.TLS.JA4, q.TLS.Version, q.TLS.SNI = r.str("ja4"), r.str("tls_version"), r.str("sni")
+	q.TLS.ALPN = r.str("alpn")
+	if _, ok := fingerprint.ParseJA4R(r.str("ja4_r")); ok { // from the log system: kept only as it would come off the wire
+		q.TLS.JA4R = r.str("ja4_r")
+	}
 	q.TLS.Present = q.TLS.JA4 != ""
 	cl := &q.Client
 	cl.Category, cl.UAFamily, cl.Bot = r.str("category"), r.str("ua_family"), r.str("bot")

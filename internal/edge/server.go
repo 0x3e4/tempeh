@@ -979,7 +979,7 @@ func Observation(ev *events.Event) stats.Observation {
 	for _, m := range ev.ResponseMatches {
 		rules = append(rules, m.Rule)
 	}
-	return stats.Observation{
+	o := stats.Observation{
 		Time: r.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",
 		Category: r.Client.Category, Client: r.ClientIP, Path: engine.NormalizePath(r.Path),
 		JA4: r.TLS.JA4, Country: r.Client.Country, Host: host, RefusedHost: refused, Rules: rules, Status: r.Status,
@@ -988,6 +988,8 @@ func Observation(ev *events.Event) stats.Observation {
 		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
 		Login: loginOf(&r.Login), LoginFailed: r.Login.Failed, LoginAccount: r.Login.Account,
 	}
+	TLSKeys(&o, &r.TLS)
+	return o
 }
 
 // LearnSample is what tempeh learns from a decision: its host (none for
@@ -1482,6 +1484,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 			Source:      "edge",
 			Present:     true,
 			JA4:         fingerprint.JA4(h),
+			JA4R:        fingerprint.JA4R(h),
 			Version:     tlsVersionName(r.TLS),
 			SNI:         h.ServerName,
 			GREASE:      h.HasGREASE(),

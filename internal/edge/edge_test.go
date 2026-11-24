@@ -628,6 +628,14 @@ func TestProxiedConnectionIsNotTheClient(t *testing.T) {
 			if r := get("").Request; r.TLS.Source != "edge" || !r.Client.UATLSMismatch || !r.HTTP2.Present {
 				t.Fatalf("direct from the trusted peer: tls %+v h2 %+v", r.TLS, r.HTTP2)
 			}
+			// Its hello read here is kept raw too, and is the JA4's.
+			if r := get("").Request; !strings.HasPrefix(r.TLS.JA4R, strings.SplitN(r.TLS.JA4, "_", 2)[0]+"_") || !strings.Contains(r.TLS.JA4R, "1301") {
+				t.Fatalf("raw hello: %q of %q", r.TLS.JA4R, r.TLS.JA4)
+			}
+			// A proxy's header brings the JA4 only.
+			if r := get("198.51.100.7").Request; r.TLS.JA4R != "" {
+				t.Fatalf("raw hello from a header: %q", r.TLS.JA4R)
+			}
 		})
 	}
 }

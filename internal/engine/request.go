@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/fingerprint"
 )
 
 // Request is everything the engine knows about one HTTP request. It is also
@@ -122,6 +124,10 @@ type TLSInfo struct {
 	ALPN        string `json:"alpn,omitempty"` // first ALPN value offered
 	GREASE      bool   `json:"grease,omitempty"`
 	CipherCount int    `json:"cipher_count,omitempty"`
+	// JA4R is the JA4's raw form (fingerprint.JA4R): the cipher suites,
+	// extensions and signature algorithms as hex. Only where tempeh read
+	// the hello itself, and only up to fingerprint.MaxJA4R.
+	JA4R string `json:"ja4_r,omitempty"`
 	// RTTms is how long the client took to answer tempeh's handshake: one
 	// round trip to the far end of the TLS session, which a proxy that only
 	// relays TCP makes longer than tcp.rtt_ms. 0 when unknown.
@@ -589,6 +595,40 @@ func (r *Request) RouteActivation() map[string]any {
 	}
 }
 
+// activation is what rules read as tls: the JA4 in its three parts, and
+// what the raw form lists, as 4-digit hex (empty where tempeh did not read
+// the hello, or it was too long to keep).
+func (t *TLSInfo) activation() map[string]any {
+	parts := strings.Split(t.JA4, "_")
+	if len(parts) != 3 {
+		parts = []string{"", "", ""}
+	}
+	raw, _ := fingerprint.ParseJA4R(t.JA4R)
+	list := func(l []string) []string {
+		if l == nil {
+			return []string{}
+		}
+		return l
+	}
+	return map[string]any{
+		"present":      t.Present,
+		"ja4":          t.JA4,
+		"ja4_a":        parts[0],
+		"ja4_b":        parts[1],
+		"ja4_c":        parts[2],
+		"ja4_r":        t.JA4R,
+		"version":      t.Version,
+		"sni":          t.SNI,
+		"alpn":         t.ALPN,
+		"grease":       t.GREASE,
+		"cipher_count": t.CipherCount,
+		"ciphers":      list(raw.Ciphers),
+		"extensions":   list(raw.Extensions),
+		"sig_algs":     list(raw.Sigs),
+		"rtt_ms":       t.RTTms,
+	}
+}
+
 func (r *Request) activation() map[string]any {
 	names := make([]string, 0, len(r.Headers))
 	for k := range r.Headers {
@@ -619,16 +659,7 @@ func (r *Request) activation() map[string]any {
 			"cost":            r.Cost,
 			"backend":         r.Backend,
 		},
-		"tls": map[string]any{
-			"present":      r.TLS.Present,
-			"ja4":          r.TLS.JA4,
-			"version":      r.TLS.Version,
-			"sni":          r.TLS.SNI,
-			"alpn":         r.TLS.ALPN,
-			"grease":       r.TLS.GREASE,
-			"cipher_count": r.TLS.CipherCount,
-			"rtt_ms":       r.TLS.RTTms,
-		},
+		"tls": r.TLS.activation(),
 		"tcp": map[string]any{
 			"present":     r.TCP.Present,
 			"fingerprint": r.TCP.Fingerprint,

@@ -205,3 +205,34 @@ func TestRefusedHosts(t *testing.T) {
 		t.Fatalf("slots: %v", hs)
 	}
 }
+
+// The TLS lists: each hello counts every cipher suite it offers, at most
+// maxCiphers, and the others once.
+func TestTLSTops(t *testing.T) {
+	a := New(time.Hour, 8)
+	now := time.Unix(1_700_000_000-1_700_000_000%60, 0)
+	a.now = func() time.Time { return now.Add(30 * time.Second) }
+	browser := Observation{Time: now, Action: "allow", TLSVersion: "TLS 1.3", ALPN: "h2", CipherHash: "8daaf6152771", ExtensionHash: "e5627efa2ab1",
+		Ciphers: []string{"TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"}}
+	for range 3 {
+		a.Add(browser)
+	}
+	many := make([]string, 500)
+	for i := range many {
+		many[i] = "other"
+	}
+	a.Add(Observation{Time: now, Action: "block", TLSVersion: "TLS 1.2", ALPN: "none", CipherHash: "0123456789ab", ExtensionHash: "000000000000", Ciphers: many})
+	a.Add(Observation{Time: now, Action: "allow"}) // no TLS: in none of them
+	rep := a.Query(time.Minute, time.Minute, 5)
+	want := map[string]string{TLSVersions: "TLS 1.3:3 TLS 1.2:1", ALPNs: "h2:3 none:1", CipherHashes: "8daaf6152771:3 0123456789ab:1",
+		ExtensionHashes: "e5627efa2ab1:3 000000000000:1", CipherSuites: fmt.Sprintf("other:%d TLS_AES_128_GCM_SHA256:3 TLS_AES_256_GCM_SHA384:3", maxCiphers)}
+	for dim, w := range want {
+		var got []string
+		for _, kv := range rep.Top[dim] {
+			got = append(got, fmt.Sprintf("%s:%d", kv.Key, kv.Count))
+		}
+		if strings.Join(got, " ") != w {
+			t.Errorf("%s: %v, want %s", dim, got, w)
+		}
+	}
+}

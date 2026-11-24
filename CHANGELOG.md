@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The TLS hello, whole: where tempeh ends TLS it keeps the JA4 unhashed
+  (`ja4_r`), the cipher suites, extensions and signature algorithms it
+  offered. Rules read them as `tls.ciphers`, `tls.extensions` and
+  `tls.sig_algs`, and the JA4 in its parts as `tls.ja4_a`, `tls.ja4_b` (the
+  cipher suites' hash) and `tls.ja4_c`. The search finds `cipher:`,
+  `ja4_r:`, `tls_version:` and `alpn:`; log shipping sends `ja4_r` and
+  `alpn`; `tempeh ctl why` lists the cipher suites.
+- A decision's trace and a request opened in the rule tester show the
+  hello: version, ALPN, server name, GREASE, the JA4 in its parts (each a
+  search for the decisions that share it), and the cipher suites by name,
+  the weak ones marked. A cipher suite's ? says how its key is agreed, how
+  the server proves itself, what encrypts, whether it keeps forward secrecy
+  and why a weak one is weak. The quick rule from a decision can pick the
+  cipher suites' hash, TLS 1.2 or older, no server name, no ALPN, or weak
+  cipher suites offered.
+- The overview's *TLS* panel: the TLS versions and first protocols, the
+  cipher suites offered and the hashes of the cipher suites and
+  extensions, each a search for its decisions. `GET /v1/stats` has them as
+  `tls_versions`, `alpn`, `ciphers`, `ja4_b` and `ja4_c`, and `GET
+  /v1/tls/names` names what a hello offers.
+
 - Each JA4 in the top list and in an anomaly's evidence has a ? of its
   own, which takes that one apart and says what its parts suggest: a
   hello to an address without a name, or without a protocol for after it,

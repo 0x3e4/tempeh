@@ -16,7 +16,7 @@ import (
 // one with include_event.
 var fields = []string{"timestamp", "request_id", "client_ip", "method", "scheme", "http_host", "path", "query", "proto",
 	"status", "action", "score", "reason", "shadow_action", "shadow_score", "rules", "ban", "category", "ua_family",
-	"bot", "bot_verified", "bot_verifiable", "user_agent", "ja4", "tls_version", "sni", "country", "asn", "backend",
+	"bot", "bot_verified", "bot_verifiable", "user_agent", "ja4", "ja4_r", "tls_version", "alpn", "sni", "country", "asn", "backend",
 	"api", "api_operation", "api_unknown", "mcp_endpoint", "login", "login_failed", "reputation", "rate_1m", "duration_ms", "node", "full_message"}
 
 // Graylog searches Graylog's API (POST /api/search/messages, Graylog 6.x

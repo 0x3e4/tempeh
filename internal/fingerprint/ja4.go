@@ -19,6 +19,39 @@ import (
 //	c: truncated SHA-256 of the sorted extension list (without SNI and ALPN)
 //	   followed by the signature algorithms in the order sent
 func JA4(h *ClientHello) string {
+	p := ja4Of(h)
+	return p.a + "_" + hash12(p.ciphers, p.noCiphers) + "_" + hash12(p.cInput, p.noExts)
+}
+
+// JA4R is the JA4's raw form (JA4_r in FoxIO's terms), what its hashes are
+// taken of: a, the cipher suites sorted, the extensions sorted without
+// SNI and ALPN, and the signature algorithms in the order sent, as 4-digit
+// hex, GREASE left out:
+//
+//	t13d1516h2_002f,0035,...,cca9_0005,000a,...,ff01_0403,0804,...
+//
+// Without signature algorithms the last part is not there. Empty when it
+// would be longer than MaxJA4R: a hello that offers hundreds of values is
+// not kept whole, its JA4 says what it is.
+func JA4R(h *ClientHello) string {
+	p := ja4Of(h)
+	s := p.a + "_" + p.ciphers + "_" + p.cInput
+	if len(s) > MaxJA4R {
+		return ""
+	}
+	return s
+}
+
+// MaxJA4R bounds the raw form kept with a decision. A browser's is about
+// 250 bytes.
+const MaxJA4R = 1024
+
+type ja4Input struct {
+	a, ciphers, cInput string
+	noCiphers, noExts  bool
+}
+
+func ja4Of(h *ClientHello) ja4Input {
 	ciphers := hexList(h.CipherSuites, nil)
 	exts := hexList(h.Extensions, nil)
 
@@ -34,8 +67,6 @@ func JA4(h *ClientHello) string {
 		min(len(ciphers), 99), min(len(exts), 99), alpnCode(h.ALPN))
 
 	sort.Strings(ciphers)
-	b := hash12(strings.Join(ciphers, ","), len(ciphers) == 0)
-
 	extsNoSNI := hexList(h.Extensions, func(v uint16) bool {
 		return v == extServerName || v == extALPN
 	})
@@ -44,9 +75,7 @@ func JA4(h *ClientHello) string {
 	if sigs := hexList(h.SignatureAlgs, nil); len(sigs) > 0 {
 		cInput += "_" + strings.Join(sigs, ",")
 	}
-	c := hash12(cInput, len(extsNoSNI) == 0)
-
-	return a + "_" + b + "_" + c
+	return ja4Input{a: a, ciphers: strings.Join(ciphers, ","), cInput: cInput, noCiphers: len(ciphers) == 0, noExts: len(extsNoSNI) == 0}
 }
 
 // hexList renders values as 4-char lowercase hex, skipping GREASE values and

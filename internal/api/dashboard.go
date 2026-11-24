@@ -64,6 +64,7 @@ func (a *API) DashboardHandler() http.Handler {
 	mux.HandleFunc("GET /api/anomalies", a.listAnomalies)
 	mux.HandleFunc("GET /api/anomalies/{id}", a.getAnomaly)
 	mux.HandleFunc("GET /api/patterns", a.listPatterns)
+	mux.HandleFunc("GET /api/tls/names", a.tlsNames)
 	mux.HandleFunc("GET /api/events/summary", a.eventSummary)
 	mux.HandleFunc("GET /api/events/history", a.eventHistory)
 	mux.HandleFunc("GET /api/events/{id}", a.getEvent)

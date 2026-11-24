@@ -121,7 +121,7 @@ An event record, as a JSON line:
  "http_host":"example.com","path":"/.env","proto":"HTTP/2.0","status":403,"action":"block",
  "score":90,"reason":"sensitive-files","rules":["sensitive-files"],"category":"tool",
  "ua_family":"curl","user_agent":"curl/8.5","ja4":"t13d1516h2_8daaf6152771_e5627efa2ab1",
- "tls_version":"1.3","country":"AT","asn":64500,"reputation":25,"rate_1m":3,"duration_ms":0.22}
+ "tls_version":"13","country":"AT","asn":64500,"reputation":25,"rate_1m":3,"duration_ms":0.22}
 ```
 
 Besides these, where they apply:
@@ -137,6 +137,7 @@ Besides these, where they apply:
 | `ban` | a ban applied |
 | `shadow_action`, `shadow_score` | a shadow rule would have decided otherwise |
 | `sni` | the server name of the TLS handshake |
+| `alpn`, `ja4_r` | the first protocol the hello offered, and the hello unhashed (where tempeh ended TLS; see [The TLS hello](client-signals.md#the-tls-hello)) |
 | `node` | the worker |
 | `headers` | with `include_headers: true` |
 | `lookup_<service>`, `lookup_<service>_<field>` | a client a service's [lookup](sigma-rules.md#lookups) asked about (below) |

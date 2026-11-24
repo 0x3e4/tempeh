@@ -10,6 +10,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
@@ -107,6 +108,25 @@ var fields = []*Field{
 	{Name: "backend", text: one(func(e *events.Event) string { return e.Request.Backend })},
 	{Name: "user_agent", Aliases: []string{"ua"}, text: one(func(e *events.Event) string { return e.Request.Headers["user-agent"] })},
 	{Name: "ja4", text: one(func(e *events.Event) string { return e.Request.TLS.JA4 })},
+	{Name: "ja4_r", text: one(func(e *events.Event) string { return e.Request.TLS.JA4R })},
+	{Name: "tls_version", text: one(func(e *events.Event) string { return e.Request.TLS.Version })},
+	{Name: "alpn", text: one(func(e *events.Event) string { return e.Request.TLS.ALPN })},
+	// The cipher suites the hello offered, as ja4_r has them: each by its
+	// hex code and, where it is known, by its name.
+	{Name: "cipher", text: func(e *events.Event) []string {
+		raw, ok := fingerprint.ParseJA4R(e.Request.TLS.JA4R)
+		if !ok {
+			return nil
+		}
+		out := make([]string, 0, 2*len(raw.Ciphers))
+		for _, c := range raw.Ciphers {
+			out = append(out, c)
+			if n := fingerprint.HexName(c); n != "" {
+				out = append(out, n)
+			}
+		}
+		return out
+	}},
 	{Name: "sni", text: one(func(e *events.Event) string { return e.Request.TLS.SNI })},
 	{Name: "api", text: one(func(e *events.Event) string { return e.Request.API.Name })},
 	{Name: "api_operation", Aliases: []string{"op"}, text: one(func(e *events.Event) string { return e.Request.API.Operation })},

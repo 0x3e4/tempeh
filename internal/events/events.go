@@ -315,6 +315,9 @@ func (l *Log) Record(ev Event) {
 		&r.TLS.SNI, &r.TLS.ALPN, &r.TLS.JA4, &r.TLS.Version, &r.Client.Bot, &r.Client.UAFamily} {
 		*f = truncate(*f, maxShortBytes)
 	}
+	if len(r.TLS.JA4R) > 1024 { // fingerprint.MaxJA4R: past it the raw form is not kept, never cut
+		r.TLS.JA4R = ""
+	}
 	ev.Ban = truncate(ev.Ban, maxShortBytes)
 	ev.Decision.Reason = truncate(ev.Decision.Reason, maxFieldBytes)
 	// A rule's error can quote the request it failed on (CEL does).

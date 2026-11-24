@@ -54,7 +54,7 @@ load. A rule whose `id` is used by another is refused.
 | `client`: where from | `country` (see [Countries](countries-geoip.md#countries-geoip); `""` without), `asn`, `as_org`, `hosting`, `feeds` (list; see [Address lists](sigma-rules.md#address-lists)), `lookups` (a map, see below), `onion` (a visitor of the [onion service](onion-services-tor.md#onion-services-tor)) |
 | `client`: last minute | `rate_1m`, `errors_1m`, `not_found_1m`, `distinct_paths_1m`, `cost_1m`, `early_retries_1m`, `penalty` |
 | `client`: network | `net`, `net_rate_1m`, `net_clients_1m`, `net_alike_rate_1m`, `net_alike_clients_1m`, `net_penalty` (see [Swarms](swarms.md#swarms)) |
-| `tls` | `present`, `ja4`, `version`, `sni`, `alpn`, `grease`, `cipher_count`, `rtt_ms` |
+| `tls` | `present`, `ja4` and its parts `ja4_a`, `ja4_b` (the cipher suites' hash), `ja4_c` (the extensions' hash), `ja4_r` (unhashed), `version` (`13` for TLS 1.3), `sni`, `alpn`, `grease`, `cipher_count`, `ciphers`, `extensions`, `sig_algs` (lists of 4-digit hex, empty without `ja4_r`), `rtt_ms` (see [The TLS hello](client-signals.md#the-tls-hello)) |
 | `tcp` | `present`, `fingerprint`, `os` (`linux`, `windows`, `darwin` or `""`), `ttl`, `hops`, `mss`, `rtt_ms` (Linux, TCP accepted by tempeh; see [Client signals](client-signals.md#client-signals)) |
 | `h2` | `present`, `fingerprint`, `settings`, `window_update`, `priorities`, `pseudo_order` (`m,a,s,p`), `header_order` (list) (HTTP/2 with TLS terminated by tempeh; see [Client signals](client-signals.md#client-signals)) |
 | `h1` | `present`, `fingerprint`, `header_order` (list, as sent), `host_first` (HTTP/1.1 from the client itself, not through a trusted proxy; see [Client signals](client-signals.md#client-signals)) |

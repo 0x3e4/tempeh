@@ -44,6 +44,11 @@ type Observation struct {
 	Login        string
 	LoginFailed  bool
 	LoginAccount string
+	// What the client's TLS hello said (TLSKeys): its version, its first
+	// protocol, the JA4's cipher and extension hashes, and the cipher suites
+	// it offered by name ("other" for one not known).
+	TLSVersion, ALPN, CipherHash, ExtensionHash string
+	Ciphers                                     []string
 }
 
 // Dimensions of the top-N tables.
@@ -72,10 +77,22 @@ const (
 	Logins        = "logins"
 	LoginFailures = "login_failures"
 	LoginAccounts = "login_accounts"
+	// The TLS of the clients: versions, first protocols (ALPN), the cipher
+	// suites offered (each hello counts every one it offers), and the JA4's
+	// cipher and extension hashes.
+	TLSVersions     = "tls_versions"
+	ALPNs           = "alpn"
+	CipherSuites    = "ciphers"
+	CipherHashes    = "ja4_b"
+	ExtensionHashes = "ja4_c"
 )
 
+// maxCiphers bounds the cipher suites one hello counts: a browser offers
+// about 15, and names not known are one "other".
+const maxCiphers = 64
+
 var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts, Bots, BotScores,
-	Logins, LoginFailures, LoginAccounts}
+	Logins, LoginFailures, LoginAccounts, TLSVersions, ALPNs, CipherSuites, CipherHashes, ExtensionHashes}
 
 // whole are the dimensions shown whole, never cut to the top n: their keys
 // are the configured login endpoints, few.
@@ -367,6 +384,13 @@ func (a *Aggregator) Add(o Observation) {
 	b.top[MisdirectedHosts].add(o.RefusedHost)
 	b.top[Bots].add(o.Bot)
 	b.top[BotScores].add(o.BotBand)
+	b.top[TLSVersions].add(o.TLSVersion)
+	b.top[ALPNs].add(o.ALPN)
+	b.top[CipherHashes].add(o.CipherHash)
+	b.top[ExtensionHashes].add(o.ExtensionHash)
+	for _, c := range o.Ciphers[:min(len(o.Ciphers), maxCiphers)] {
+		b.top[CipherSuites].add(c)
+	}
 	b.top[Logins].add(o.Login)
 	if o.Login != "" && o.LoginFailed {
 		b.top[LoginFailures].add(o.Login)

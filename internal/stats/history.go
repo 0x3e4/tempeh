@@ -330,6 +330,13 @@ func (a *Aggregator) tallyDay(o *Observation, path string, hosted bool) {
 	add(MisdirectedHosts, o.RefusedHost)
 	add(Bots, o.Bot)
 	add(BotScores, o.BotBand)
+	add(TLSVersions, o.TLSVersion)
+	add(ALPNs, o.ALPN)
+	add(CipherHashes, o.CipherHash)
+	add(ExtensionHashes, o.ExtensionHash)
+	for _, c := range o.Ciphers[:min(len(o.Ciphers), maxCiphers)] {
+		add(CipherSuites, c)
+	}
 	add(Logins, o.Login)
 	if o.Login != "" && o.LoginFailed {
 		add(LoginFailures, o.Login)
