@@ -200,3 +200,21 @@ decision log cut short, or that is not valid UTF-8, is no feature: a rule
 with it would match nothing live. The search is bounded, in the features
 it combines and the combinations it counts, so varied values from many
 addresses cost it no more than a few.
+
+## How it is tested
+
+Besides the tests of each piece, `internal/learn/scenario_test.go` plays
+staged attacks against eight days of a shop's ordinary traffic (browsers
+from the usual networks, more in the evening than at night) and holds what
+opens and what is suggested against what the attack was:
+
+| Scenario | What has to happen |
+| --- | --- |
+| Credential stuffing: new networks post to `/login` with a browser's user-agent and a script's TLS, 401 | requests and client errors on `/login`, new networks and JA4 open; the rule names the script's JA4 or header order |
+| A scan: one tool, hundreds of paths the shop never had | client errors, blocks and a new User-Agent family open; the rule names the tool |
+| A scraper spread over residential addresses, a headless browser's TLS, every product page | requests and clients on `/products/:id` open; the rule names the headless JA4 |
+| A newsletter: three times the shop's own visitors | nothing new, and no rule against them |
+| Growth of 5% a day for two weeks | no anomaly, and ten times the traffic afterwards still opens one |
+
+In every scenario no suggested rule may stop an ordinary visitor. Run them
+with `go test ./internal/learn/ -run Scenario`.

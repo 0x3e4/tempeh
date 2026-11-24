@@ -32,6 +32,15 @@ HTML a text is translated as it stands; mark code and names with
 `en("...")` and `.L.Tr` in the templates. `go test ./internal/api/ -run
 TestGermanComplete` lists every text without its German.
 
+## Anomaly scenarios
+
+`go test ./internal/learn/ -run Scenario` plays staged attacks (credential
+stuffing, a scan, a spread scraper) and harmless surges against a
+simulated week of a shop, through the real normal, anomalies and rule
+suggestions ([How it is tested](anomalies.md#how-it-is-tested)). A change
+to what is learned or suggested should keep them green, and a new kind of
+attack worth catching is best added there first.
+
 ## Fuzzing
 
 Everything tempeh reads from a client byte by byte has a fuzz target
