@@ -762,6 +762,9 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 }
 .tester__matches td.req { width: 100%; max-width: 0; }
 .tester__matches td.req .clip { max-width: 100%; }
+/* In a narrow box the status goes before the client's flag and address push "was" out: the action says more */
+.tester__matches { container-type: inline-size; }
+@container (max-width: 38rem) { .tester__matches .tester__status { display: none; } }
 .tester__note { margin-top: var(--space-md); }
 /* why a request matched: what the rule read of it under its line, each value marked as the search marks its matches */
 .reads { display: flex; flex-wrap: wrap; gap: var(--space-3xs) var(--space-md); margin-top: var(--space-3xs); font-size: var(--text-xs); }

@@ -94,7 +94,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | | |
 | --- | --- |
 | **Client identity** | JA4 from the raw ClientHello (verified against Wireshark, also over QUIC), the HTTP/2 fingerprint, HTTP/1.1 header order and case, the header set, the TCP SYN, and the User-Agent in 9 categories. A User-Agent its stacks contradict is caught, and the TCP and TLS round trips give away proxies that relay TCP. [More](client-signals.md#client-signals) |
-| **Verified bots and AI agents** | Claims checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, reverse DNS and Web Bot Auth signatures. Training, search, user fetches and agents are told apart, borrowed names challenged, robots.txt enforced. [More](ai-bots-and-agents.md#ai-bots-and-agents) |
+| **Verified bots and AI agents** | Claims checked against the address lists OpenAI, Anthropic, Perplexity, Google, Bing and others publish, reverse DNS and Web Bot Auth signatures. Training, search, user fetches and agents are told apart, borrowed names challenged, robots.txt enforced, and the requests of AI agent attack frameworks such as ARTEX and HexStrike blocked. [More](ai-bots-and-agents.md#ai-bots-and-agents) |
 | **Behaviour & reputation** | Counters for the last minute and a decaying reputation per IPv4 address or IPv6 /64, per swarm, per IPv6 /48 and per /24 of a cloud, in bounded memory, so rotating addresses doesn't start clean. A visitor cookie without an id tells people who come back from scrapers. [More](swarms.md#swarms) |
 | **Networks and lists** | `client.asn`, `client.hosting`, address lists from Spamhaus, abuse.ch, FireHOL and others by preset, and what GreyNoise, AbuseIPDB, ipapi.is or Shodan say of suspicious addresses, looked up in the background. For those who want it, attacks it blocked go to AbuseIPDB. [More](sigma-rules.md#address-lists) |
 | **Onion services** | Every tor circuit is a client of its own: one visitor's ban, reputation or solved challenge takes nobody else along. [More](onion-services-tor.md#onion-services-tor) |
@@ -104,7 +104,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | | |
 | --- | --- |
 | **Risk scoring** | Every matching rule adds points: tarpit at 50, block at 80. `allow`, `block`, `tarpit`, `challenge` and `labyrinth` rules can still decide outright. [More](how-a-decision-is-made.md#how-a-decision-is-made) |
-| **CEL policies** | Type-checked when loaded, cost-limited per request, with regex (RE2), lists, sets and CIDR functions. 43 default policies included. [More](policies-cel.md#policies-cel) |
+| **CEL policies** | Type-checked when loaded, cost-limited per request, with regex (RE2), lists, sets and CIDR functions. 56 default policies included. [More](policies-cel.md#policies-cel) |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, `sigma.sync` keeps them current, and one Aho–Corasick pass skips what can't match. Correlation rules, uploads, tests against recent traffic, reloads without a restart. [More](sigma-rules.md#sigma-rules) |
 | **Rate limits** | Any rule can count, `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says. [More](policies-cel.md#counting-with-rate) |
 | **Request bodies** | Form, multipart, JSON and XML checked as they stream (chunked and gzip too): field count, nesting, part headers, denied names, DTDs. A violation cuts the body off. [More](request-bodies.md#request-bodies) |

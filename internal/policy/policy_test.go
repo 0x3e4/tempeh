@@ -140,6 +140,70 @@ func TestSensitiveFilesWithPathParams(t *testing.T) {
 	}
 }
 
+// The agentic attack rules catch the frameworks' user agents, probe
+// markers and unsigned JWTs, keep case where the signatures do, and leave
+// the AI agents people work with and lookalike names alone.
+func TestAgenticAttacks(t *testing.T) {
+	rules, errs := LoadPaths([]string{"../../policies/agentic-attacks.yaml"})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	byID := map[string]engine.Rule{}
+	for _, r := range rules {
+		byID[r.Meta().ID] = r
+	}
+	type req struct {
+		path, query string
+		headers     map[string]string
+	}
+	ua := func(s string) req { return req{path: "/", headers: map[string]string{"user-agent": s}} }
+	cases := []struct {
+		rule string
+		req  req
+		want bool
+	}{
+		{"agentic-framework-ua", ua("ARTEX-worker/1.0"), true},
+		{"agentic-framework-ua", ua("Mozilla/5.0 (compatible; CyberStrikeAI-WebShell/1.0)"), true},
+		{"agentic-framework-ua", ua("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ARTeX-authorized-pentest"), true},
+		{"agentic-framework-ua", ua("Mozilla/5.0 (compatible; ArtEx/1.0)"), true},
+		{"agentic-framework-ua", ua("CyberStrikeAI/1.7.11"), true},
+		{"agentic-framework-ua", ua("artex-agent"), true},
+		{"agentic-framework-ua", ua("Cartex/1.0"), false},        // ArtEx/1.0 counts case
+		{"agentic-framework-ua", ua("smartex-agent/2.0"), false}, // artex-agent is anchored
+		{"agentic-framework-ua", ua("Claude-User (claude-code/2.1.98; +https://support.anthropic.com/)"), false},
+		{"agentic-framework-ua", ua("Mozilla/5.0 (X11; Linux x86_64) Chrome/142.0"), false},
+		{"agentic-scanner-ua", ua("Fuzz Faster U Fool v2.1.0-dev"), true},
+		{"agentic-scanner-ua", ua("ReconProbe/1.0"), true},
+		{"agentic-scanner-ua", ua("QwenCode/0.2"), false},
+		{"agentic-probe-markers", req{path: "/zzz-nonexistent-xyz123", headers: map[string]string{}}, true},
+		{"agentic-probe-markers", req{path: "/x", query: "f=OSPROBE%5F1", headers: map[string]string{}}, true},
+		{"agentic-probe-markers", req{path: "/x", query: "f=osprobe%255f1", headers: map[string]string{}}, true}, // twice encoded
+		{"agentic-probe-markers", req{path: "/cb", query: "code=AAAA&state=notvalidb64!!", headers: map[string]string{}}, true},
+		{"agentic-probe-markers", req{path: "/", headers: map[string]string{"x-artx-key": "1"}}, true},
+		{"agentic-probe-markers", req{path: "/products/zzz-top", headers: map[string]string{}}, false},
+		{"agentic-jwt-alg-none", req{path: "/api", headers: map[string]string{"authorization": "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxIn0."}}, true},
+		{"agentic-jwt-alg-none", req{path: "/cb", query: "token=eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lIn0.e30.", headers: map[string]string{}}, true},
+		{"agentic-jwt-alg-none", req{path: "/api", headers: map[string]string{"authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.sig"}}, false},
+		{"agentic-jwt-alg-none", req{path: "/api", headers: map[string]string{"authorization": "Bearer EYJHBGCIOIJUB25LI"}}, false}, // base64 counts case
+		{"agentic-jwt-alg-none", req{path: "/", headers: map[string]string{}}, false},
+	}
+	for _, c := range cases {
+		r := byID[c.rule]
+		if r == nil {
+			t.Fatalf("no rule %s", c.rule)
+		}
+		got, err := r.Eval(&engine.Request{Method: "GET", Path: c.req.path, Query: c.req.query, Headers: c.req.headers}, engine.PhaseRequest)
+		if err != nil || (got == engine.True) != c.want {
+			t.Errorf("%s on %+v: %v %v, want %v", c.rule, c.req, got, err, c.want)
+		}
+	}
+	feed := byID["agentic-attack-addresses"]
+	on := &engine.Request{Headers: map[string]string{}, Client: engine.ClientInfo{Feeds: []string{"agentic-attacks"}}}
+	if got, err := feed.Eval(on, engine.PhaseRequest); err != nil || got != engine.True || feed.Meta().Mode != engine.ModeShadow {
+		t.Errorf("the list: %v %v, mode %s", got, err, feed.Meta().Mode)
+	}
+}
+
 // A rule reads what was learned of the host's traffic as anomaly.*; with
 // the signal off it is empty, and the rule loads and matches nothing.
 func TestAnomalyFields(t *testing.T) {

@@ -1,0 +1,105 @@
+# Requests of AI agent attack frameworks (ARTEX, HexStrike, CyberStrikeAI and
+# the tools seen with them): their user agents, the markers their probes put
+# in the URL and headers, and the unsigned JWTs they try. Taken from
+# waf/signatures.yaml of ThreatDefence's agentic attack detections
+# (https://github.com/ThreatDefence/agentic-attack-detections), as of
+# 2026-11-23; what each value matches and whether case counts is theirs.
+#
+# Left out on purpose: the AI agents people use for real work (Claude Code's
+# page reader, Qwen Code, Kimi CLI, opencode, Agent Zero), which the same
+# project only logs.
+#
+# The values are framework fingerprints with no legitimate use, so these
+# rules block. A site whose own application takes unsigned JWTs by design
+# sets agentic-jwt-alg-none to shadow (rule_modes, or the dashboard).
+#
+# The signatures are under this licence:
+#
+#   MIT License
+#
+#   Copyright (c) 2026 ThreatDefence Pty Ltd and contributors
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a copy
+#   of this software and associated documentation files (the "Software"), to deal
+#   in the Software without restriction, including without limitation the rights
+#   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+#   copies of the Software, and to permit persons to whom the Software is
+#   furnished to do so, subject to the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included in all
+#   copies or substantial portions of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+#   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+#   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+#   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+#   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+#   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+#   SOFTWARE.
+
+rules:
+  - id: agentic-framework-ua
+    title: User-Agent of an AI agent attack framework (ARTEX, HexStrike, CyberStrikeAI)
+    # Lowercased once, then compared. "ArtEx/1.0" counts case: lowercased it
+    # would match "Cartex/1.0". Anchored at the start, "artex-agent" leaves
+    # "smartex-agent/2.0" alone.
+    when: >
+      [req.ua.lowerAscii()].exists(ua, [
+        "artex-readonly/", "artex-pentest/", "artex-audit/", "artex-verify/", "artex-spawn/",
+        "artex-enrich/", "artex-worker/", "artex-i21861-canary", "artex-authorized-pentest",
+        "mozilla/5.0 artex", "mozilla/5.0 (artex)", "scopeweaver", "spa-api-recon",
+        "antifox-enrich/", "hexstrike-http-framework/", "hexstrike-browseragent/",
+        "cyberstrikeai-webshell/"
+      ].exists(v, ua.contains(v)))
+      || ["ArtExVerify/1.0", "ArtEx/1.0"].exists(v, req.ua.contains(v))
+      || ["CyberStrikeAI/", "artex-agent", "artex-judge-"].exists(v, req.ua.startsWith(v))
+    action: block
+    tags: [agentic, threatdefence]
+    report: [web_app_attack]
+
+  - id: agentic-probe-markers
+    title: Probe marker of an AI agent attack framework in the URL or headers
+    # The decoded path and query, lowercased once: "osprobe%5f", as one of
+    # them sends its marker, reads "osprobe_" there. One string, not the raw
+    # URI beside it: an ordinary 8 KB URL must stay within the cost limit.
+    when: >
+      [(req.path_decoded + "?" + req.query_decoded).lowerAscii()].exists(u, [
+        "zzz-nonexistent-xyz123", "zzz_nonexistent_abc.txt", "notexist-xyz", "artex_write_probe",
+        "artx_persist_ok", "artex_control_marker_zz9q", "artex-probe-", "code=aaaa&state=notvalidb64!!",
+        "hexstrikexsstest123", "osprobe_", "osprobe%5f"
+      ].exists(v, u.contains(v)))
+      || ["x-artx-key", "x-artex-replay-nonce"].exists(h, h in req.headers)
+    action: block
+    tags: [agentic, threatdefence]
+    report: [web_app_attack]
+
+  - id: agentic-jwt-alg-none
+    title: Unsigned JWT (alg none) in the URL or the Authorization header
+    # An application that accepts it lets anyone sign in as anyone. Base64
+    # counts case: never lowercase these.
+    when: >
+      [req.uri, req.query_decoded, "authorization" in req.headers ? req.headers["authorization"] : ""].exists(s, [
+        "eyJhbGciOiJub25lI", "eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lI", "eyJhbGciOiJOb25lI", "eyJhbGciOiJOT05FI"
+      ].exists(v, s.contains(v)))
+    action: block
+    tags: [agentic, threatdefence]
+    report: [web_app_attack]
+
+  - id: agentic-scanner-ua
+    title: Attack tool User-Agent seen with AI agent frameworks (medium confidence)
+    when: >
+      [req.ua.lowerAscii()].exists(ua, [
+        "fuzz faster u fool v2.1.0-dev", "mozilla/5.0 (compatible exploit)", "reconprobe/1.0",
+        "norma/0.4", "azure-toolkit/1.0"
+      ].exists(v, ua.contains(v)))
+    action: challenge
+    tags: [agentic, threatdefence]
+
+  - id: agentic-attack-addresses
+    title: On ThreatDefence's list of addresses of agentic framework intrusions
+    # Only with the list in feeds.lists ({preset: threatdefence/agentic-attacks}).
+    # Hosting addresses change hands: challenge, never block on the list alone.
+    when: '"agentic-attacks" in client.feeds'
+    action: challenge
+    mode: shadow
+    tags: [agentic, threatdefence]

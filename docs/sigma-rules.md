@@ -263,6 +263,7 @@ itself wins over the preset.
 | Emerging Threats | `et-compromised` | |
 | GreyNoise | `greynoise` (GreyNoise Block) | your list's link |
 | CrowdSec | `crowdsec` (Raw IP List) | your list's link |
+| ThreatDefence | `agentic-attacks` (addresses of AI agent framework intrusions) | |
 
 Third parties' lists name shared addresses too: VPN exits, carrier-grade
 NAT, a home router behind which one device is infected. Let them score or

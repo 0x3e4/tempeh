@@ -1,0 +1,15 @@
+# ThreatDefence's agentic attack detections: indicators of intrusions run
+# by AI agent frameworks (ARTEX, HexStrike, CyberStrikeAI and others),
+# gathered from public reports. The plain list holds the addresses of
+# medium and high confidence and drops each one 180 days after it was
+# reported. The request signatures of the same project are rules in
+# policies/agentic-attacks.yaml.
+id: threatdefence
+title: ThreatDefence agentic attack detections
+site: https://github.com/ThreatDefence/agentic-attack-detections
+license: MIT (ThreatDefence Pty Ltd and contributors); each address names the report it came from
+lists:
+  - name: agentic-attacks
+    title: ThreatDefence, addresses of agentic framework intrusions
+    url: https://raw.githubusercontent.com/ThreatDefence/agentic-attack-detections/main/feeds/ipv4.txt
+    note: IPv4 only, about a hundred, mostly hosting and VPS addresses that change hands; score or challenge, do not block on it alone

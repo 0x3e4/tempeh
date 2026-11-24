@@ -5312,7 +5312,7 @@
 
   function trafficResult(res) {
     const inMemory = res.source === "memory";
-    const workers = (res.samples || []).some((m) => m.node);
+    const workers = new Set((res.samples || []).map((m) => m.node || "")).size > 1; // as the decisions: a column only for more than one
     const when = (t) => inMemory ? clock(t) : new Date(t).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
     const samples = res.samples || [];
     const open = tester.open || (tester.open = new Set());
@@ -5333,9 +5333,10 @@
           el("button", { type: "button", class: "link tester__open", "data-match": m.id, "aria-expanded": String(isOpen),
             "aria-label": isOpen ? tr("Close the request of {time}", { time: clock(m.time) }) : tr("Open the request of {time}", { time: clock(m.time) }), onclick: () => toggle(m) }, when(m.time))),
         workers ? el("td", { class: "opt" }, clean(m.node || "")) : null,
-        el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
+        el("td", { class: "opt" }, el("span", { class: "client" }, flag(m.request?.client?.country),
+          el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip)))),
         el("td", { class: "req" }, el("span", { class: "clip", title: clean(m.method + " " + m.host + m.uri) }, clean(m.method + " " + m.uri))),
-        el("td", { class: "opt nowrap num", title: m.status ? statusName(m.status) : null }, m.status ? String(m.status) : ""), // the code: the name would push "was" out of a half-width box
+        el("td", { class: "opt nowrap num tester__status", title: m.status ? statusName(m.status) : null }, m.status ? String(m.status) : ""), // the code: the name would push "was" out of a half-width box
         el("td", { class: "nowrap act-" + m.recorded_action }, shown("did", m.recorded_action))),
       // Why it matched, across the row: the values are longer than a column.
       why ? el("tr", { key: m.id + ":why", class: "sub-row tester__why" + (isOpen ? " has-sub is-open" : ""), onclick: (ev) => { if (!ev.target.closest("button, a")) toggle(m); } },
@@ -5359,7 +5360,7 @@
           workers ? { key: "worker", label: tr("worker"), cls: "opt", sort: (m) => m.node || "" } : null,
           { key: "client", label: tr("client"), cls: "opt", sort: (m) => m.client_ip },
           { key: "request", label: tr("request"), sort: (m) => m.method + " " + m.uri },
-          { key: "status", label: tr("status"), cls: "opt", sort: (m) => m.status || null },
+          { key: "status", label: tr("status"), cls: "opt tester__status", sort: (m) => m.status || null },
           { key: "was", label: tr("was"), sort: (m) => m.recorded_action },
         ], row, { label: tr("Match pages") })),
         el("p", { class: "meta" }, inMemory ? tr("Marked in each: what the rule read of it. Open one for the whole request, and from there its trace.")
@@ -5404,8 +5405,9 @@
         el("span", { class: "read__name" }, clean(k) + ":"), " ", readHeaders.has(k) ? el("mark", { class: "read__value" }, clean(r.headers[k])) : clean(r.headers[k]))))]);
     }
     if (r.body && r.body.type) facts.push([tr("body"), clean(bodySummary(r.body))]);
-    const where = [c.country ? country(c.country, true) : null, c.asn ? "AS" + c.asn + (c.as_org ? " " + c.as_org : "") : null].filter(Boolean);
-    if (where.length) facts.push([tr("from"), clean(where.join(", "))]);
+    // As the trace says them: the country with its flag, then the network.
+    if (c.country) facts.push([tr("country"), country(c.country, true)]);
+    if (c.asn) facts.push([tr("network"), clean("AS" + c.asn + (c.as_org ? " " + c.as_org : ""))]);
     facts.push([tr("client"), clean(r.client_ip + ", " + (c.category || tr("unknown")) + (c.bot ? ", " + (c.bot_verified ? tr("bot {name} (verified)", { name: c.bot }) : tr("bot {name}", { name: c.bot })) : ""))]);
     if (r.tls && r.tls.present) facts.push(["tls", clean("ja4 " + (r.tls.ja4 || tr("none")) + (r.tls.sni ? ", sni " + r.tls.sni : ""))]);
     if (r.mcp && r.mcp.endpoint) facts.push(["mcp", clean(r.mcp.endpoint + ", " + r.mcp.kind + (r.mcp.methods && r.mcp.methods.length ? ", " + r.mcp.methods.join(" ") : ""))]);

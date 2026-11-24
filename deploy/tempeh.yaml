@@ -204,6 +204,7 @@ feeds:
   # - {preset: spamhaus/spamhaus-drop-v6}
   # - {preset: ipsum/ipsum}                  # on 3 public lists or more
   # - {preset: abusech/threatfox}           # abuse.ch's key: dashboard or TEMPEH_ABUSECH_KEY
+  # - {preset: threatdefence/agentic-attacks}  # addresses of AI agent framework intrusions; policies/agentic-attacks.yaml challenges them, in shadow
   # - {name: mine, file: /data/my-list.txt}
   # Your own: one address a line, or a column of a CSV or JSON list.
   # - {name: theirs, url: "https://lists.example.com/bad.csv", format: csv, column: ip, where: {type: attack}}

@@ -24,9 +24,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *The last week* on the anomalies page draws each anomaly of the last
   seven days on a row for its host and route, so one that comes back each
   night shows as a pattern.
+- `policies/agentic-attacks.yaml`: rules against AI agent attack
+  frameworks (ARTEX, HexStrike, CyberStrikeAI), from ThreatDefence's
+  agentic attack detections (MIT). Their User-Agents, the markers their
+  probes leave in URLs and headers, and unsigned JWTs (`alg: none`) are
+  blocked. The attack tools seen with them get a challenge. The AI agents
+  people work with are left out.
+- The address list of those intrusions as a preset,
+  `threatdefence/agentic-attacks`, with a rule that challenges its
+  addresses, in shadow.
 
 ### Fixed
 
+- Test a rule: an opened request said *from [object HTMLSpanElement]*
+  where its country belonged. It now says the country with its flag and
+  the network on lines of their own, as a decision's trace does. The
+  matches show the client's flag. The worker column is only there for
+  more than one worker, and in a narrow box the status gives way.
 - A lookup's count of the day went past `daily_limit` (105 of 100): each
   worker counted a lookup it then refused, once after every start. It
   counts only the lookups asked now. A worker that just started showed 0

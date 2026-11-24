@@ -9,6 +9,11 @@ keeps its own license:
   commercial use, and are not implemented here.
 - **SigmaHQ rules:** these are under the Detection Rule License (DRL) 1.1.
   `tempeh sigma sync` keeps the license file next to the downloaded rules.
+- **Agentic attack signatures:** the values in
+  [`policies/agentic-attacks.yaml`](../policies/agentic-attacks.yaml) are
+  from ThreatDefence's
+  [agentic attack detections](https://github.com/ThreatDefence/agentic-attack-detections)
+  (MIT, its notice in the file's header).
 - **Martian Mono:** the dashboard's font is by
   [Evil Martians](https://github.com/evilmartians/mono), under the SIL Open
   Font License 1.1

@@ -16,7 +16,7 @@ func TestBuiltIn(t *testing.T) {
 		t.Fatalf("greynoise: %+v %+v", gn, gn.Key)
 	}
 	for _, ref := range []string{"tor/tor", "spamhaus/spamhaus-drop", "spamhaus/spamhaus-drop-v6", "ipsum/ipsum", "firehol/firehol-level2",
-		"cins/cins", "blocklistde/blocklist-de-apache", "emergingthreats/et-compromised", "greynoise/greynoise", "crowdsec/crowdsec"} {
+		"cins/cins", "blocklistde/blocklist-de-apache", "emergingthreats/et-compromised", "greynoise/greynoise", "crowdsec/crowdsec", "threatdefence/agentic-attacks"} {
 		p, l, err := r.Preset(ref)
 		if err != nil {
 			t.Errorf("%s: %v", ref, err)

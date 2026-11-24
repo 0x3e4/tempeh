@@ -114,6 +114,39 @@ A verified AI fetcher still goes through every attack rule. ChatGPT-User and
 agents fetch URLs that people (or prompt injections) chose, so being
 verified is no reason to skip them.
 
+## Agentic attack frameworks
+
+Some attackers let AI agents run the intrusion: frameworks such as ARTEX,
+HexStrike and CyberStrikeAI scan, probe and exploit on their own. They give
+themselves away in what they send, and `policies/agentic-attacks.yaml`
+ships rules for it. The rules come from the request signatures of
+[ThreatDefence's agentic attack detections](https://github.com/ThreatDefence/agentic-attack-detections)
+(MIT), as of 2026-11-23:
+
+| Rule | What | Action |
+| --- | --- | --- |
+| `agentic-framework-ua` | the frameworks' own User-Agents, such as `ARTEX-worker/1.0` or `HexStrike-BrowserAgent/1.0` | block |
+| `agentic-probe-markers` | the markers their probes leave in the URL (`zzz-nonexistent-xyz123`, `osprobe_`, …) and their headers (`X-ARTX-KEY`) | block |
+| `agentic-jwt-alg-none` | an unsigned JWT (`alg: none`) in the URL or the Authorization header | block |
+| `agentic-scanner-ua` | attack tools seen alongside them, such as ffuf's default User-Agent (medium confidence) | challenge |
+| `agentic-attack-addresses` | a client on ThreatDefence's list of addresses from such intrusions | challenge, in shadow |
+
+The first three match fingerprints nobody else sends, so they block from
+the start. An unsigned JWT is an attack on any application that accepts
+one: it lets anyone sign in as anyone. If one of your applications takes
+unsigned tokens by design, set `agentic-jwt-alg-none` to shadow.
+
+The AI agents people use for their work (Claude Code reading a page, Qwen
+Code, Kimi CLI, opencode, Agent Zero) are not among them. Their User-Agents
+say nothing about intent, so tempeh treats them like any other agent.
+
+The last rule reads the address list, which is off until you add it:
+`{preset: threatdefence/agentic-attacks}` in `feeds.lists`, or from the
+dashboard ([Address lists](sigma-rules.md#address-lists)). It holds about a
+hundred addresses reported in such intrusions, mostly hosting and VPS
+addresses that change hands, and drops each one 180 days after it was
+reported. That is why it challenges and does not block.
+
 ## robots.txt, enforced
 
 Crawlers say they honour robots.txt; tempeh checks. When a client claiming
