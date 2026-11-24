@@ -1578,5 +1578,21 @@ self.tempehDE = {
   "the Sigma sync brought new or changed rules": "der Sigma-Sync brachte neue oder geänderte Regeln",
   "an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before": "ein MCP-Client hat gesperrt, entsperrt, vergeben oder alle geprüft, oder ein schon benutztes Token vorgezeigt",
   "traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended": "der Traffic verließ das Normale für die Stunde: ein Anstieg, ein Einbruch oder viele neue Besucher, und wenn es vorbei war",
-  "show the decisions of its time": "die Entscheidungen aus ihrer Zeit zeigen"
+  "show the decisions of its time": "die Entscheidungen aus ihrer Zeit zeigen",
+  "Patterns of the last hour": "Muster der letzten Stunde",
+  "What the requests tempeh did not take for good had in common, written as rules that would stop them and that no good request in memory would have hit. Test one, or add it in shadow: tempeh never adds one by itself.": "Was die Anfragen gemeinsam hatten, die tempeh nicht für gut hielt, geschrieben als Regeln, die sie stoppen würden und keine gute Anfrage im Speicher getroffen hätten. Teste eine oder füge sie im Schattenmodus hinzu: tempeh fügt nie selbst eine hinzu.",
+  "from {n} requests, held against {good} good ones": "aus {n} Anfragen, verglichen mit {good} guten",
+  "Nothing to read patterns from.": "Nichts, woraus sich Muster lesen ließen.",
+  "Every request of the last hour was one tempeh took for good.": "Jede Anfrage der letzten Stunde hielt tempeh für gut.",
+  "Nothing in common that good requests lacked.": "Nichts Gemeinsames, das guten Anfragen fehlte.",
+  "No combination of at most three features was shared by 20 of them and by no good request.": "Keine Kombination aus höchstens drei Merkmalen hatten 20 von ihnen und keine gute Anfrage.",
+  "in the last hour": "in der letzten Stunde",
+  "in its time": "in ihrer Zeit",
+  "{hits} requests {when}, {stopped} of them stopped already; none of {good} good requests in memory.": "{hits} Anfragen {when}, {stopped} davon schon gestoppt; keine der {good} guten Anfragen im Speicher.",
+  "the rule": "die Regel",
+  "Rules that would stop it": "Regeln, die sie stoppen würden",
+  "Nothing its requests had in common that good requests lacked.": "Ihre Anfragen hatten nichts gemeinsam, das guten Anfragen fehlte.",
+  "user-agent {value}": "User-Agent {value}",
+  "user-agent family {value}": "User-Agent-Familie {value}",
+  "JA4 {value}": "JA4 {value}"
 };

@@ -274,6 +274,7 @@ one 401.
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans |
 | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | viewer | [anomalies](anomalies.md#anomalies), how far each host's normal got, one with its minutes and evidence |
+| `GET /v1/patterns?window=1h` | viewer | [rules suggested](anomalies.md#patterns-rules-from-an-attack) from what the suspicious requests had in common and good ones did not |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
 | `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client and reset its reputation |
 | `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` | admin | the [tokens made with a role](#tokens-with-a-role), never their hashes |

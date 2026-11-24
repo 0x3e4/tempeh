@@ -11,6 +11,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/learn"
+	"github.com/0x3e4/tempeh/internal/pattern"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
 
@@ -48,6 +49,9 @@ type AnomalyDetail struct {
 	learn.Anomaly
 	Points   []AnomalyPoint `json:"points"`
 	Evidence Evidence       `json:"evidence"`
+	// Suggestions are rules that would stop its requests on its host and hit
+	// no good one in memory (patterns.go).
+	Suggestions []pattern.Suggestion `json:"suggestions"`
 }
 
 // AnomalyPoint is the metric in one minute.
@@ -112,6 +116,7 @@ func (a *API) getAnomaly(w http.ResponseWriter, r *http.Request) {
 		out.Points = append(out.Points, AnomalyPoint{At: time.Unix(m*60, 0).UTC(), Value: learn.MetricOf(&c, an.Metric)})
 	}
 	out.Evidence = a.evidence(an, last)
+	out.Suggestions = a.anomalySuggestions(an, last)
 	writeJSON(w, http.StatusOK, out)
 }
 

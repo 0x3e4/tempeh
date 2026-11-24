@@ -70,6 +70,7 @@
 | `internal/onion` | the addresses tor gives an onion service's visitors: one client per circuit |
 | `internal/openapi` | OpenAPI documents: loading, checking requests, learning endpoints, drafts |
 | `internal/page` | the challenge, blocked and error pages, their themes and languages |
+| `internal/pattern` | rules from an attack: feature combinations its requests share and good requests do not, as suggestions with their CEL |
 | `internal/privacy` | pseudonyms of client addresses, with a key that moves on every day |
 | `internal/privacypass` | Privacy Pass tokens (RFC 9576 to 9578): challenges, verification, issuer keys |
 | `internal/robots` | each host's robots.txt, for the crawlers that claim to honour it |

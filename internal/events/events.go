@@ -544,6 +544,22 @@ func (l *Log) Each(fn func(*Event)) {
 	}
 }
 
+// EachUntil is Each that stops once fn returns false: for a reader that
+// needs only the newest, so the buffer is held no longer than that.
+func (l *Log) EachUntil(fn func(*Event) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	size := l.next
+	if l.full {
+		size = len(l.ring)
+	}
+	for i := 0; i < size; i++ {
+		if !fn(&l.ring[(l.next-1-i+len(l.ring))%len(l.ring)]) {
+			return
+		}
+	}
+}
+
 // Page returns up to n events matching filter, newest first, starting after
 // the event with request id before (from the newest when before is empty).
 // total is the number of matching events in memory and offset the number

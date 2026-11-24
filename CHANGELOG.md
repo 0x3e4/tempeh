@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decisions of its time; `GET /v1/anomalies`; and the `anomaly` alert, on
   by default, one message a host. What it learned is kept in
   `learned-traffic.json.gz` next to the stats and in Redis.
+- Rules from an attack: what the suspicious requests had in common and
+  good requests did not, written as rules that would stop them and hit no
+  good request in memory, under *Patterns of the last hour* and in an
+  anomaly's details (on its host). Each says what it matches and what
+  tempeh stopped already; *test it* loads it into the rule tester, *add in
+  shadow* adds it. `GET /v1/patterns`. tempeh never adds one by itself.
 - The alert kinds' explanations on the dashboard are in German too.
 - A ? beside a JA4 explains it: the code taken apart (transport, TLS
   version, server name, ciphers, extensions, first protocol), what it can
@@ -28,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repeat offender's from its request, one made on the dashboard or through
   the API from the GeoIP database or the address's latest decision. The
   dashboard shows its flag under *Bans*, and `tempeh ctl bans` a column.
+
+### Fixed
+
+- In German or English, the rule tester's list of matches and the decision
+  list's *This filter* stopped drawing after actions and modes were shown in
+  the page's language: a list of their own hid the function that names them.
 
 ## [0.18.0] - 2026-11-24
 

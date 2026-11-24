@@ -1166,3 +1166,13 @@ a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color
 .anomaly__line { fill: none; stroke: var(--color-accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .anomaly__normal { stroke: var(--color-muted); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 .badge--new { margin-left: var(--space-2xs); border-color: var(--color-warn); color: var(--color-warn); }
+
+/* Suggested rules (internal/pattern): a card with a tan edge, what the rule says set as its sentence, the facts under it,
+   the rule itself folded away */
+.suggestion-list { display: grid; gap: var(--space-sm); margin: 0; padding: 0; list-style: none; }
+.suggestion { display: grid; gap: var(--space-2xs); padding: var(--space-sm) var(--space-md); border: var(--rule-hair) solid var(--color-rule); border-left: 2px solid var(--color-accent); background: var(--color-paper-2); }
+.suggestion p { margin: 0; max-width: none; }
+.suggestion__what { color: var(--color-ink); overflow-wrap: anywhere; }
+.suggestion .acts { margin: 0; }
+.suggestion__rule summary { width: fit-content; }
+.suggestion-head { margin: var(--space-sm) 0 0; font-size: var(--text-md); }

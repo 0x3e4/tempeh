@@ -71,6 +71,7 @@ func (a *API) auditLog() *slog.Logger {
 type API struct {
 	refusals  atomic.Int64 // requests refused for their token, since the last log line
 	reverts   reverts      // route changes to the dashboard's own host, undone unless confirmed (routing.go)
+	patterns  patternCache // GET /v1/patterns of the last minute (patterns.go)
 	refusedAt atomic.Int64 // unix seconds of that line
 	Version   string       // of this binary
 	Edge      *edge.Server
@@ -197,6 +198,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/bans", read(a.listBans))
 	mux.HandleFunc("GET /v1/anomalies", read(a.listAnomalies))
 	mux.HandleFunc("GET /v1/anomalies/{id}", read(a.getAnomaly))
+	mux.HandleFunc("GET /v1/patterns", read(a.listPatterns))
 	mux.HandleFunc("POST /v1/bans", op(a.addBan))
 	mux.HandleFunc("DELETE /v1/bans/{id}", op(a.removeBan))
 	mux.HandleFunc("GET /v1/events", read(a.listEvents))

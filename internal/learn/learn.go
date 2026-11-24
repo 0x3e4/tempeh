@@ -454,3 +454,26 @@ func dimIndex(dim string) int {
 	}
 	return -1
 }
+
+// Good says whether a request is one tempeh learns from (see the package
+// comment): what is not good is what an attack's patterns are read from.
+func (l *Learner) Good(s Sample) bool { return s.good(&l.cfg) }
+
+// Suspicious says whether a request is one an attack's patterns are read
+// from: tempeh stopped it, a shadow rule wanted to, or its score reached
+// what a good request stays under. A request tempeh let through with a low
+// score is neither good nor suspicious when its answer was an error: a
+// visitor's 404 is no attack.
+func (l *Learner) Suspicious(s Sample) bool {
+	return !s.Allowed || s.Banned || s.Score >= l.cfg.GoodBelow
+}
+
+// KnownRoute says whether good requests used a host's route ("" every
+// host) in three different hours lately: a route visitors use is no rule
+// by itself.
+func (l *Learner) KnownRoute(host, route string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	hs := l.hosts[host]
+	return hs != nil && hs.routes.known(route)
+}

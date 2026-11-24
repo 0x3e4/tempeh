@@ -3028,7 +3028,7 @@
   }
   {
     const side = $("map-side");
-    const ink = (ev) => { const tr = ev.target.closest && ev.target.closest("tr[data-key]"); if (mapUpdate) mapUpdate.highlight(tr ? tr.dataset.key : ""); };
+    const ink = (ev) => { const row = ev.target.closest && ev.target.closest("tr[data-key]"); if (mapUpdate) mapUpdate.highlight(row ? row.dataset.key : ""); };
     side.addEventListener("pointerover", ink);
     side.addEventListener("focusin", ink);
     side.addEventListener("pointerleave", () => mapUpdate && mapUpdate.highlight(""));
@@ -3235,13 +3235,13 @@
       rep.response_bytes ? tr("{size} sent", { size: size(rep.response_bytes) }) : "",
     ].filter(Boolean).join(" · ");
     const pinned = { clients: state.ip, countries: state.country, paths: state.path, blocked_paths: state.path };
-    const shown = FOCUS.filter(([dim]) => !pinned[dim] && (top[dim] || []).length);
+    const dims = FOCUS.filter(([dim]) => !pinned[dim] && (top[dim] || []).length);
     const single = ([dim]) => WHO.has(dim) && top[dim].length === 1;
-    morph($("focus-who"), shown.filter(single).map(([dim, , kind]) => el("span", { key: dim }, whoLink(dim, kind, top[dim][0].key))));
-    $("focus-who").hidden = !shown.some(single);
+    morph($("focus-who"), dims.filter(single).map(([dim, , kind]) => el("span", { key: dim }, whoLink(dim, kind, top[dim][0].key))));
+    $("focus-who").hidden = !dims.some(single);
     const total = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     glide($("focus-lists"), () => full($("focus-lists"),
-      shown.filter((f) => !single(f)).map(([dim, title, kind]) => topList(dim, title, kind, top[dim], narrow)),
+      dims.filter((f) => !single(f)).map(([dim, title, kind]) => topList(dim, title, kind, top[dim], narrow)),
       mix(tr("Decisions"), rep.actions || [], total(rep.actions), (k) => shown("did", k)),
       total(rep.statuses) ? mix(tr("Responses"), rep.statuses, total(rep.statuses), statusName, state.status ? null : "status", narrow) : null));
   }
@@ -3437,7 +3437,59 @@
             : el("span", {}, k === "action" ? shown("did", it.value) : clean(it.value)),
           it.new ? el("span", { class: "badge badge--new" }, tr("new")) : null),
           el("td", { class: "num" }, fmt(it.count))))))))),
+      (d.suggestions || []).length
+        ? [el("h3", { class: "suggestion-head" }, tr("Rules that would stop it")),
+          el("ul", { class: "suggestion-list" }, d.suggestions.map((s) => suggestionItem(s, tr("in its time"))))]
+        : d.evidence.decisions ? el("p", { class: "meta" }, tr("Nothing its requests had in common that good requests lacked.")) : null,
     ];
+  }
+
+  // A feature of a suggested rule (internal/pattern), as the page says it.
+  function featureLabel(f) {
+    const v = clean(f.value);
+    switch (f.kind) {
+      case "host": return tr("host {value}", { value: v });
+      case "route": return tr("route {value}", { value: v });
+      case "path": return tr("path {value}", { value: v });
+      case "method": return tr("method {value}", { value: v });
+      case "ua": return tr("user-agent {value}", { value: v });
+      case "ua_family": return tr("user-agent family {value}", { value: v });
+      case "ja4": return tr("JA4 {value}", { value: v });
+      case "h1": return tr("HTTP/1.1 headers {value}", { value: v });
+      case "country": return tr("country {value}", { value: countryName(f.value) });
+      case "asn": return tr("network {value}", { value: "AS" + v });
+      case "category": return tr("category {value}", { value: shown("category", f.value) });
+    }
+    return clean(f.kind + " " + f.value);
+  }
+
+  // A rule tempeh suggests: what it says, what it would have hit, and the
+  // way to the tester or to shadow mode.
+  function suggestionItem(s, when) {
+    return el("li", { key: s.id, class: "suggestion" },
+      el("p", { class: "suggestion__what" }, s.features.map(featureLabel).join(", ")),
+      el("p", { class: "meta" }, tr("{hits} requests {when}, {stopped} of them stopped already; none of {good} good requests in memory.",
+        { hits: fmt(s.hits), when, stopped: fmt(s.stopped), good: fmt(s.good_of) })),
+      el("p", { class: "acts" },
+        el("button", { type: "button", class: "link", onclick: () => quickTest(s.yaml) }, tr("test it")),
+        allowed.admin ? el("button", { type: "button", class: "link", onclick: () => quickAdd(s.yaml) }, tr("add in shadow")) : null),
+      el("details", { class: "suggestion__rule" }, el("summary", { class: "link" }, tr("the rule")),
+        el("pre", { class: "quick__yaml" }, el("code", { translate: "no" }, s.yaml.split("\n").map(clean).join("\n")))));
+  }
+
+  function renderPatterns(rep) {
+    $("patterns-meta").textContent = rep.targets
+      ? tr("from {n} requests, held against {good} good ones", { n: fmt(rep.targets), good: fmt(rep.good_of) }) : "";
+    if (!rep.targets) {
+      empty($("patterns"), tr("Nothing to read patterns from."), tr("Every request of the last hour was one tempeh took for good."));
+      return;
+    }
+    if (!rep.suggestions.length) {
+      empty($("patterns"), tr("Nothing in common that good requests lacked."),
+        tr("No combination of at most three features was shared by 20 of them and by no good request."));
+      return;
+    }
+    full($("patterns"), el("ul", { class: "suggestion-list" }, rep.suggestions.map((s) => suggestionItem(s, tr("in the last hour")))));
   }
 
   // The metric's minutes as a line over its normal (dashed).
@@ -5073,21 +5125,21 @@
       if (b) b.focus({ preventScroll: true });
     };
     const row = (m) => {
-      const shown = open.has(m.id);
+      const isOpen = open.has(m.id);
       const why = m.reads && m.reads.length;
-      return [el("tr", { key: m.id, class: "pick" + (why || shown ? " has-sub" : "") + (shown ? " is-open" : ""), onclick: (ev) => { if (!ev.target.closest("button, a")) toggle(m); } },
+      return [el("tr", { key: m.id, class: "pick" + (why || isOpen ? " has-sub" : "") + (isOpen ? " is-open" : ""), onclick: (ev) => { if (!ev.target.closest("button, a")) toggle(m); } },
         el("td", { class: "nowrap num", title: stamp(m.time) },
-          el("button", { type: "button", class: "link tester__open", "data-match": m.id, "aria-expanded": String(shown),
-            "aria-label": shown ? tr("Close the request of {time}", { time: clock(m.time) }) : tr("Open the request of {time}", { time: clock(m.time) }), onclick: () => toggle(m) }, when(m.time))),
+          el("button", { type: "button", class: "link tester__open", "data-match": m.id, "aria-expanded": String(isOpen),
+            "aria-label": isOpen ? tr("Close the request of {time}", { time: clock(m.time) }) : tr("Open the request of {time}", { time: clock(m.time) }), onclick: () => toggle(m) }, when(m.time))),
         workers ? el("td", { class: "opt" }, clean(m.node || "")) : null,
         el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
         el("td", { class: "req" }, el("span", { class: "clip", title: clean(m.method + " " + m.host + m.uri) }, clean(m.method + " " + m.uri))),
         el("td", { class: "opt nowrap num", title: m.status ? statusName(m.status) : null }, m.status ? String(m.status) : ""), // the code: the name would push "was" out of a half-width box
         el("td", { class: "nowrap act-" + m.recorded_action }, shown("did", m.recorded_action))),
       // Why it matched, across the row: the values are longer than a column.
-      why ? el("tr", { key: m.id + ":why", class: "sub-row tester__why" + (shown ? " has-sub is-open" : ""), onclick: (ev) => { if (!ev.target.closest("button, a")) toggle(m); } },
+      why ? el("tr", { key: m.id + ":why", class: "sub-row tester__why" + (isOpen ? " has-sub is-open" : ""), onclick: (ev) => { if (!ev.target.closest("button, a")) toggle(m); } },
         el("td", { colspan: cols }, readsLine(m.reads))) : null,
-      shown ? el("tr", { key: m.id + ":request", class: "sub-row tester__request-row" }, el("td", { colspan: cols },
+      isOpen ? el("tr", { key: m.id + ":request", class: "sub-row tester__request-row" }, el("td", { colspan: cols },
         requestView(m.request, m.reads, false),
         inMemory ? el("p", { class: "meta" }, el("button", { type: "button", class: "link", onclick: () => { setPage("decisions", false); selectEvent(m.id); $("h-decisions").scrollIntoView({ block: "start" }); } },
           tr("Its trace beside the decisions"))) : null)) : null];
@@ -5680,7 +5732,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -5708,6 +5760,7 @@
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/lookups") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/reports") : null,
       state.page === "anomalies" ? api("api/anomalies") : null,
+      state.page === "anomalies" ? api("api/patterns") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -5752,6 +5805,8 @@
     }
     if (anomalyRep.status === "fulfilled" && anomalyRep.value) renderAnomalies(anomalyRep.value);
     else if (anomalyRep.status === "rejected") stale($("anomalies-open"), "api/anomalies", anomalyRep.reason);
+    if (patternRep.status === "fulfilled" && patternRep.value) renderPatterns(patternRep.value);
+    else if (patternRep.status === "rejected") stale($("patterns"), "api/patterns", patternRep.reason);
     if (botRules.status === "fulfilled" && botRules.value) {
       bots.rep = botRules.value;
       if (botStats.status === "fulfilled" && botStats.value) bots.stats = botStats.value;

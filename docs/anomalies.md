@@ -101,3 +101,57 @@ come back from the decisions a restart replays. An anomaly still
 going comes back from them as it was, with its start, and is not said
 again; its end is. Every worker learns from every worker's decisions, so
 each knows the same.
+
+## Patterns: rules from an attack
+
+What an attack's requests have in common, and good requests do not, can be
+a rule. tempeh reads it from the suspicious requests in memory, those it
+stopped, a shadow rule wanted stopped, or that scored at least what a good
+request stays under, and holds every combination of one to three of their
+features against the good requests in memory:
+
+| Feature | The rule says |
+| --- | --- |
+| a tool or library | `client.ua_family == "sqlmap"`, or the whole user-agent `req.ua == "…"` |
+| a TLS or HTTP/1.1 fingerprint | `tls.ja4 == "…"`, `h1.fingerprint == "…"` |
+| a network, a country, a category | `client.asn == 14061`, `client.country == "BR"`, `client.category == "tool"` |
+| where it went | `req.route == "/orders/:id"`, `req.path_normalized == "/wp-login.php"`, `req.method == "POST"`, `req.host_normalized == "…"` |
+
+A combination is suggested when at least 20 of the suspicious requests had
+it and no good request did. The fewest suggestions that cover the most are
+listed, up to five; between two that match as many, the one that says who
+sent them (the tool, the TLS library, the network) comes before the one
+that says where they went, so the rule follows the attacker to the next
+path. A visitor's 404 is no attack: a request tempeh let through with a low
+score is neither suspicious nor good.
+
+They are under *Patterns of the last hour*, and in an anomaly's *details*
+as *Rules that would stop it*, where every rule starts with the anomaly's
+host. Each says how many requests it matches, how many of those tempeh
+stopped already, and how many good requests it was held against. *test it*
+loads it into [Test a rule](sigma-rules.md#adding-rules-at-runtime), *add in shadow*
+adds it as a rule that records what it would do. tempeh never adds one by
+itself. `GET /v1/patterns?window=1h` lists them (viewer; a window from 1m
+to 24h, read again at most once a minute).
+
+```yaml
+id: pattern-2a2092e446
+title: "Block user-agent family sqlmap"
+when: >
+  client.ua_family == "sqlmap"
+action: block
+```
+
+### Poisoning the suggestions
+
+An attacker could try to make tempeh suggest a rule against its users:
+attack with what they look like. A suggestion must match no good request
+in memory, so whatever the users share stays out of it. A country,
+network, JA4, User-Agent family or route the host's good traffic brought
+in the last two weeks is never a suggestion alone, nor with only a host, a
+method or a category beside it, and those three never stand alone either.
+Verified bots are left out of what patterns are read from. A value the
+decision log cut short, or that is not valid UTF-8, is no feature: a rule
+with it would match nothing live. The search is bounded, in the features
+it combines and the combinations it counts, so varied values from many
+addresses cost it no more than a few.
