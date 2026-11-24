@@ -11,6 +11,8 @@
 import { COLS, ROWS, land } from "./map.js";
 import { CODES, OWNER, SPOTS } from "./countries.js";
 
+// tr is a text in the page's language (i18n.js, loaded before this module).
+const tr = (self.tempehI18n && self.tempehI18n.t) || ((s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m)) : s));
 const STEPS = 5; // --map-1 .. --map-5; --map-0 is a country with none
 const MAX_ZOOM = 8;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -93,15 +95,15 @@ export function worldMap(box, { name, flag, pick }) {
   tip.className = "worldmap__tip";
   tip.hidden = true;
   stage.append(base, live, tip);
-  const zoomIn = button("Zoom in", "M7.25 3h1.5v4.25H13v1.5H8.75V13h-1.5V8.75H3v-1.5h4.25z");
-  const zoomOut = button("Zoom out", "M3 7.25h10v1.5H3z");
+  const zoomIn = button(tr("Zoom in"), "M7.25 3h1.5v4.25H13v1.5H8.75V13h-1.5V8.75H3v-1.5h4.25z");
+  const zoomOut = button(tr("Zoom out"), "M3 7.25h10v1.5H3z");
   // The whole world as a globe; the four corners are the maximize's, as
   // everywhere else.
   // drawn in lines: the outline, one meridian and the equator across.
-  const whole = button("The whole world", "M8 2.25a5.75 5.75 0 1 0 0 11.5A5.75 5.75 0 0 0 8 2.25zM8 2.25C6.4 3.7 5.6 5.8 5.6 8s.8 4.3 2.4 5.75C9.6 12.3 10.4 10.2 10.4 8S9.6 3.7 8 2.25zM2.25 8h11.5", true);
+  const whole = button(tr("The whole world"), "M8 2.25a5.75 5.75 0 1 0 0 11.5A5.75 5.75 0 0 0 8 2.25zM8 2.25C6.4 3.7 5.6 5.8 5.6 8s.8 4.3 2.4 5.75C9.6 12.3 10.4 10.2 10.4 8S9.6 3.7 8 2.25zM2.25 8h11.5", true);
   const WIDE = "M2 2h4v1.5H3.5V6H2zm8 0h4v4h-1.5V3.5H10zM2 10h1.5v2.5H6V14H2zm10.5 0H14v4h-4v-1.5h2.5z";
   const NARROW = "M4.5 2H6v4H2V4.5h2.5zM10 2h1.5v2.5H14V6h-4zM2 10h4v4H4.5v-2.5H2zm8 0h4v1.5h-2.5V14H10z";
-  const wide = button("The map alone, over everything", WIDE);
+  const wide = button(tr("The map alone, over everything"), WIDE);
   wide.classList.add("worldmap__wide");
   const controls = document.createElement("div");
   controls.className = "worldmap__zoom";
@@ -121,7 +123,7 @@ export function worldMap(box, { name, flag, pick }) {
       box.classList.add("worldmap--overlay");
       box.setAttribute("role", "dialog");
       box.setAttribute("aria-modal", "true");
-      box.setAttribute("aria-label", "The world map");
+      box.setAttribute("aria-label", tr("The world map"));
       document.documentElement.classList.add("has-overlay");
     } else {
       for (const n of document.body.children) n.inert = false;
@@ -131,7 +133,7 @@ export function worldMap(box, { name, flag, pick }) {
       document.documentElement.classList.remove("has-overlay");
     }
     wide.setAttribute("aria-pressed", String(on));
-    const label = on ? "Back to the page" : "The map alone, over everything";
+    const label = on ? tr("Back to the page") : tr("The map alone, over everything");
     wide.setAttribute("aria-label", label);
     wide.title = label;
     wide.querySelector("path").setAttribute("d", on ? NARROW : WIDE);
@@ -257,10 +259,10 @@ export function worldMap(box, { name, flag, pick }) {
       items.push(it);
     }
     const head = document.createElement("span");
-    head.textContent = "requests, at least";
+    head.textContent = tr("requests, at least");
     const how = document.createElement("span");
     how.className = "worldmap__how";
-    how.textContent = "the wheel or two fingers zoom, a drag moves";
+    how.textContent = tr("the wheel or two fingers zoom, a drag moves");
     legend.replaceChildren(...(items.length ? [head, ...items] : []), how);
   }
 
@@ -293,12 +295,12 @@ export function worldMap(box, { name, flag, pick }) {
     if (now !== said || tip.hidden) {
       said = now;
       const v = document.createElement("strong");
-      v.textContent = n ? n.toLocaleString() + (total ? ` (${Math.round((100 * n) / total) || "<1"}%)` : "") : "no requests";
+      v.textContent = n ? n.toLocaleString() + (total ? ` (${Math.round((100 * n) / total) || "<1"}%)` : "") : tr("no requests");
       const l = document.createElement("span");
       l.className = "worldmap__name";
       l.append(...[flag ? flag(code) : null, name(code) + " " + code].filter(Boolean));
       const more = touch && n ? document.createElement("span") : null;
-      if (more) { more.className = "worldmap__hint"; more.textContent = "tap again for its decisions"; }
+      if (more) { more.className = "worldmap__hint"; more.textContent = tr("tap again for its decisions"); }
       tip.replaceChildren(...[v, l, more].filter(Boolean));
     }
     tip.hidden = false;
@@ -505,7 +507,7 @@ export function worldMap(box, { name, flag, pick }) {
     max = Math.max(0, ...next.values());
     total = all;
     const top = [...next].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${name(CODES[k])} ${n.toLocaleString()}`);
-    stage.setAttribute("aria-label", top.length ? "Requests by country, most first: " + top.join(", ") : "No requests with a country yet");
+    stage.setAttribute("aria-label", top.length ? tr("Requests by country, most first: {list}", { list: top.join(", ") }) : tr("No requests with a country yet"));
     if (!W) layout(); else draw();
     drawLegend();
     pulse(grew);

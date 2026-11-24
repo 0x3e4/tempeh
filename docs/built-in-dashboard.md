@@ -253,12 +253,9 @@ consent page for MCP clients. A browser that prefers German over English
 it, and the browser keeps the choice in the `tempeh-lang` cookie.
 
 Some things stay English in both: rule titles, log and search fields, the
-search syntax, config keys and these docs. They are what you type and
-what other tools show, so one name for each works everywhere.
-
-> [!NOTE]
-> German covers the page's fixed text and the sign-in so far. The texts
-> drawn from live data, such as table heads and notes, follow page by page.
+search syntax, config keys, the actions and modes in the records, and
+these docs. They are what you type and what other tools show, so one name
+for each works everywhere.
 
 ## Icons and link previews
 

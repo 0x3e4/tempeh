@@ -947,6 +947,7 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
   .ledger td[class^="act-"] .meta { display: none; } /* the trace says what shadow rules wanted */
   .wrap-narrow { white-space: normal; }
   span.narrow-only { display: block; }
+  th span.narrow-only { display: inline; } /* a head keeps its sort mark beside it */
   .wide-only { display: none; }
   .bots-table .select--row { padding-inline: var(--space-2xs); }
   .clip { max-width: 22ch; }

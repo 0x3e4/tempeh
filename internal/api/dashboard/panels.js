@@ -9,6 +9,8 @@
 // said to screen readers. With reduced motion nothing glides; the order
 // still shows as it changes. The order is this browser's own
 // (localStorage), and a button under the panels puts the first order back.
+// tr is a text in the page's language (i18n.js, loaded before this module).
+const tr = (self.tempehI18n && self.tempehI18n.t) || ((s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m)) : s));
 const KEY = "tempeh-overview-panels";
 const box = document.getElementById("panels");
 if (box) arrange(box);
@@ -24,7 +26,7 @@ function arrange(box) {
   const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const title = (p) => (p.querySelector("h2") || {}).textContent || p.dataset.panel;
   const say = (text) => { said.textContent = ""; requestAnimationFrame(() => { said.textContent = text; }); };
-  const where = (p) => `${shown().indexOf(p) + 1} of ${shown().length}`;
+  const where = (p) => tr("{n} of {total}", { n: shown().indexOf(p) + 1, total: shown().length });
 
   function read() {
     try {
@@ -83,9 +85,9 @@ function arrange(box) {
     const grip = document.createElement("button");
     grip.type = "button";
     grip.className = "btn btn--icon panel-grip";
-    grip.setAttribute("aria-label", "Move " + title(p).trim());
+    grip.setAttribute("aria-label", tr("Move {panel}", { panel: title(p).trim() }));
     grip.setAttribute("aria-pressed", "false");
-    grip.title = "Drag to move, or space and the arrow keys";
+    grip.title = tr("Drag to move, or space and the arrow keys");
     grip.innerHTML = '<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M5 3h2v2H5zm4 0h2v2H9zM5 7h2v2H5zm4 0h2v2H9zm-4 4h2v2H5zm4 0h2v2H9z"/></svg>';
     head.prepend(grip);
     grip.addEventListener("pointerdown", (ev) => drag(ev, p, grip));
@@ -97,7 +99,7 @@ function arrange(box) {
   document.getElementById("panels-reset").addEventListener("click", () => {
     shift(() => apply(first));
     save();
-    say("The panels are back in their first order.");
+    say(tr("The panels are back in their first order."));
     (all()[0].querySelector(".panel-grip") || document.body).focus();
   });
 
@@ -113,33 +115,33 @@ function arrange(box) {
         lifted = { p, grip, before: order() };
         p.classList.add("is-lifted");
         grip.setAttribute("aria-pressed", "true");
-        say(`${title(p)} lifted, ${where(p)}. The arrow keys move it, space puts it down, escape puts it back.`);
+        say(tr("{panel} lifted, {place}. The arrow keys move it, space puts it down, escape puts it back.", { panel: title(p), place: where(p) }));
       }
     } else if (lifted && lifted.p === p && (k === "ArrowUp" || k === "ArrowDown")) {
       ev.preventDefault();
       const list = shown(), i = list.indexOf(p);
       const to = k === "ArrowUp" ? list[i - 1] : list[i + 1];
-      if (!to) { say(`${title(p)} is already ${k === "ArrowUp" ? "first" : "last"}.`); return; }
+      if (!to) { say(k === "ArrowUp" ? tr("{panel} is already first.", { panel: title(p) }) : tr("{panel} is already last.", { panel: title(p) })); return; }
       shifting = true;
       shift(() => box.insertBefore(p, k === "ArrowUp" ? to : to.nextElementSibling));
       grip.focus({ preventScroll: true }); // a moved node loses the focus
       shifting = false;
       p.scrollIntoView({ block: "nearest", behavior: still.matches ? "auto" : "smooth" });
-      say(`${title(p)}, ${where(p)}.`);
+      say(tr("{panel}, {place}.", { panel: title(p), place: where(p) }));
     } else if (lifted && lifted.p === p && k === "Escape") {
       ev.preventDefault();
       shifting = true;
       shift(() => apply(lifted.before));
       grip.focus({ preventScroll: true });
       shifting = false;
-      say(`${title(p)} put back, ${where(p)}.`);
+      say(tr("{panel} put back, {place}.", { panel: title(p), place: where(p) }));
       end();
     }
   }
   function drop() {
     const { p } = lifted;
     save();
-    say(`${title(p)} put down, ${where(p)}.`);
+    say(tr("{panel} put down, {place}.", { panel: title(p), place: where(p) }));
     end();
   }
   function end() {
@@ -236,7 +238,7 @@ function arrange(box) {
       settle();
       if (e.type !== "pointercancel" && !same(before, order())) {
         save();
-        say(`${title(p)} moved, ${where(p)}.`);
+        say(tr("{panel} moved, {place}.", { panel: title(p), place: where(p) }));
       }
     };
     // The card glides into the held panel's heading, then gives way to it.

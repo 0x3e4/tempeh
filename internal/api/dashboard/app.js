@@ -411,13 +411,13 @@
   // select keeps the focus through the table drawn again.
   function sizePick(name, size, change) {
     const now = pageSize(name, size);
-    return el("label", { class: "pager__size" }, el("span", { class: "visually-hidden" }, "Rows a page"),
+    return el("label", { class: "pager__size" }, el("span", { class: "visually-hidden" }, tr("Rows a page")),
       el("select", { class: "select select--row", "data-size": name, onchange: (ev) => {
         setTablePref(name, { ...tablePref(name, size), size: +ev.target.value });
         change();
         const pick = document.querySelector('[data-size="' + CSS.escape(name) + '"]');
         if (pick && document.activeElement !== pick) pick.focus({ preventScroll: true });
-      } }, SIZES.map((n) => el("option", { value: String(n), selected: n === now }, n + " a page"))));
+      } }, SIZES.map((n) => el("option", { value: String(n), selected: n === now }, tr("{n} a page", { n })))));
   }
 
   // Values compare as numbers, or as text the way people read it (2 before
@@ -428,7 +428,7 @@
   const sortMark = (dir) => svg("svg", { class: "sort-mark", viewBox: "0 0 10 10", width: "10", height: "10", "aria-hidden": "true", focusable: "false" },
     svg("path", { d: dir > 0 ? "M5 2l3.5 5h-7z" : dir < 0 ? "M5 8 1.5 3h7z" : "M5 1l3 3.5H2zM5 9 2 5.5h6z" }));
   // The head of a column of actions: no words on the screen, its name to screen readers.
-  const actionsCol = () => ({ key: "", label: el("span", { class: "visually-hidden" }, "Actions") });
+  const actionsCol = () => ({ key: "", label: el("span", { class: "visually-hidden" }, tr("Actions")) });
 
   // A table of rows held here. cols (null ones left out): key, label, cls
   // and title for the head; sort, a row's value to sort by; first, the way a
@@ -479,7 +479,7 @@
       el("div", { class: "table-wrap" }, el("table", { class: o.cls || null },
         el("thead", {}, el("tr", {}, all.map(head))),
         el("tbody", {}, shown.map(row)))),
-      list.length > SIZES[0] ? pager(o.label || "Pages", start + 1, start + shown.length, list.length,
+      list.length > SIZES[0] ? pager(o.label || tr("Pages"), start + 1, start + shown.length, list.length,
         page > 0 ? turn(page - 1) : null, page < pages - 1 ? turn(page + 1) : null,
         sizePick(name, size, () => { tablePages[name] = 0; again(); })) : null);
   }
@@ -508,13 +508,21 @@
   function stepLabel(c, time) {
     const per = minutes(c.report.step);
     if (per === DAY) return date(time);
-    if (per > DAY) return date(time) + " to " + date(time + (per - DAY) * 60000);
+    if (per > DAY) return tr("{from} to {to}", { from: date(time), to: date(time + (per - DAY) * 60000) });
     const from = clock(time).slice(0, 5);
-    return per === 1 ? from : from + " to " + clock(time + per * 60000).slice(0, 5);
+    return per === 1 ? from : tr("{from} to {to}", { from, to: clock(time + per * 60000).slice(0, 5) });
+  }
+
+  // Where a step ends: its last day, or the minute it ends at.
+  function stepEnd(c, time) {
+    const per = minutes(c.report.step);
+    if (per === DAY) return date(time);
+    if (per > DAY) return date(time + (per - DAY) * 60000);
+    return clock(time + (per === 1 ? 0 : per * 60000)).slice(0, 5);
   }
 
   // The window in words.
-  const inWindow = () => state.window === "all" ? "so far" : "in the last " + state.window;
+  const inWindow = () => state.window === "all" ? tr("so far") : tr("in the last {window}", { window: state.window });
 
   function niceStep(max, lines) {
     const raw = max / lines;
@@ -736,7 +744,7 @@
   // totals, or the step under the cursor, and each one but requests switches
   // its line on and off.
   const traffic = newChart({
-    region: "charts", label: "Traffic over time", rows: [0.56, 0.44], gutter: 48, axes: [fmt, fmt], open: true,
+    region: "charts", label: tr("Traffic over time"), rows: [0.56, 0.44], gutter: 48, axes: [fmt, fmt], open: true,
     series: [
       { key: "requests", plot: 0 },
       { key: "block", plot: 1 },
@@ -749,9 +757,9 @@
     read: () => renderTotals(false),
     spoken: () => {
       const at = point(traffic), t = at || traffic.report.totals || {};
-      const values = [["requests", t.requests], ["blocked", t.block], ["tarpitted", t.tarpit]];
-      if (inUse()) values.push(["challenged", t.challenge]);
-      return (at ? stepLabel(traffic, traffic.cursor) : state.window === "all" ? "All days" : "Last " + state.window) + ": " + values.map(([k, v]) => fmt(v) + " " + k).join(", ");
+      const values = [[tr("requests"), t.requests], [tr("blocked"), t.block], [tr("tarpitted"), t.tarpit]];
+      if (inUse()) values.push([tr("challenged"), t.challenge]);
+      return (at ? stepLabel(traffic, traffic.cursor) : state.window === "all" ? tr("All days") : tr("Last {window}", { window: state.window })) + ": " + values.map(([k, v]) => fmt(v) + " " + k).join(", ");
     },
   });
   let counting = 0;
@@ -770,7 +778,7 @@
       const line = key !== "requests";
       return el(line ? "button" : "div", {
         key, class: "stat", type: line ? "button" : null, "aria-pressed": line ? String(!state.off.has(key)) : null,
-        title: line ? (state.off.has(key) ? "Show this line" : "Hide this line") : null, onclick: line ? () => toggleLine(key) : null,
+        title: line ? (state.off.has(key) ? tr("Show this line") : tr("Hide this line")) : null, onclick: line ? () => toggleLine(key) : null,
       },
         el("span", { class: "figure num", "data-n": t === at ? null : String(value || 0) }, fmt(value)),
         el("span", { class: "swatch w-" + key.replace("_block", ""), "aria-hidden": "true" }),
@@ -785,12 +793,12 @@
     state.mazeSeen = maze;
     showMazeTab();
     full($("totals"),
-      cell("requests", req, "# requests" + (state.host ? " to " + state.host : "") + (at ? ", " + stepLabel(traffic, traffic.cursor) : " " + inWindow())),
-      cell("block", t.block, "# blocked, " + pct(t.block, req)),
-      cell("tarpit", t.tarpit, "# tarpitted, " + pct(t.tarpit, req)),
-      inUse() ? cell("challenge", t.challenge, "# challenged, " + pct(t.challenge, req)) : null,
-      maze ? cell("labyrinth", t.labyrinth || 0, "# pages of the labyrinth, " + pct(t.labyrinth || 0, req)) : null,
-      cell("shadow_block", t.shadow_block, "# shadow rules would have blocked"));
+      cell("requests", req, (state.host ? tr("# requests to {host}", { host: state.host }) : tr("# requests")) + (at ? ", " + stepLabel(traffic, traffic.cursor) : " " + inWindow())),
+      cell("block", t.block, tr("# blocked, {share}", { share: pct(t.block, req) })),
+      cell("tarpit", t.tarpit, tr("# tarpitted, {share}", { share: pct(t.tarpit, req) })),
+      inUse() ? cell("challenge", t.challenge, tr("# challenged, {share}", { share: pct(t.challenge, req) })) : null,
+      maze ? cell("labyrinth", t.labyrinth || 0, tr("# pages of the labyrinth, {share}", { share: pct(t.labyrinth || 0, req) })) : null,
+      cell("shadow_block", t.shadow_block, tr("# shadow rules would have blocked")));
     if (count && !still()) countFigures(was);
   }
 
@@ -818,11 +826,11 @@
     traffic.report = stats;
     const points = stats.series || [];
     const per = minutes(stats.step);
-    $("step").textContent = per === 1 ? "per minute" : per === DAY ? "per day" : per > DAY ? "per week" : "per " + per + " minutes";
+    $("step").textContent = per === 1 ? tr("per minute") : per === DAY ? tr("per day") : per > DAY ? tr("per week") : tr("per {n} minutes", { n: per });
     if (!points.some((p) => p.requests)) {
       hideChart(traffic);
-      empty($("charts"), "No requests " + inWindow() + ".",
-        "Point a site at tempeh, or pick a longer window. Stats cover the last stats.retention (24h by default).");
+      empty($("charts"), tr("No requests {window}.", { window: inWindow() }),
+        tr("Point a site at tempeh, or pick a longer window. Stats cover the last stats.retention (24h by default)."));
       return;
     }
     showChart(traffic);
@@ -841,19 +849,19 @@
     const units = ["B", "KB", "MB", "GB", "TB", "PB"];
     let v = n || 0, u = 0;
     for (; v >= 1000 && u < units.length - 1; u++) v /= 1000;
-    return (v >= 100 || u === 0 ? Math.round(v) : Math.round(v * 10) / 10) + " " + units[u];
+    return (v >= 100 || u === 0 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString() + " " + units[u];
   };
   const about = (n) => (n ? "~" : "") + size(n);
 
   const saved = newChart({
-    region: "saved-chart", label: "Saved over time", rows: [0.56, 0.44], gutter: 64, axes: [size, fmt], open: false,
+    region: "saved-chart", label: tr("Saved over time"), rows: [0.56, 0.44], gutter: 64, axes: [size, fmt], open: false,
     series: [{ key: "saved_bytes", plot: 0 }, { key: "saved_requests", plot: 1 }],
     values: (points) => ({ saved_bytes: running(points, "saved_bytes"), saved_requests: running(points, "saved_requests") }),
     shows: () => true,
     read: () => renderSavedFigures(),
     spoken: () => {
       const { bytes, kept, when } = savedNow();
-      return size(bytes) + " estimated and " + fmt(kept) + " requests saved " + when;
+      return tr("{size} estimated and {n} requests saved {when}", { size: size(bytes), n: fmt(kept), when });
     },
   });
 
@@ -863,7 +871,7 @@
     const i = saved.cursor == null ? points.length - 1 : saved.target.times.indexOf(saved.cursor);
     if (saved.cursor == null) return { bytes: t.saved_bytes || 0, kept: t.saved_requests || 0, sent: t.response_bytes || 0, when: inWindow() };
     const upTo = points.slice(0, i + 1), sum = (key) => upTo.reduce((a, p) => a + (p[key] || 0), 0);
-    return { bytes: sum("saved_bytes"), kept: sum("saved_requests"), sent: sum("response_bytes"), when: "up to " + stepLabel(saved, saved.cursor).split(" to ").pop() };
+    return { bytes: sum("saved_bytes"), kept: sum("saved_requests"), sent: sum("response_bytes"), when: tr("up to {time}", { time: stepEnd(saved, saved.cursor) }) };
   }
 
   function renderSavedFigures() {
@@ -873,10 +881,10 @@
       key === "saved_bytes" || key === "saved_requests" ? el("span", { class: "swatch w-" + key, "aria-hidden": "true" }) : null,
       el("span", { class: "figure__note" }, note));
     const shown = [
-      cell("saved_bytes", about(bytes), "# the upstream did not send " + when),
-      cell("saved_requests", fmt(kept), "# requests it never saw"),
-      cell("saved_share", pct(bytes, bytes + sent), "# of what it would have sent"),
-      life && (state.window !== "all" || state.host) ? cell("saved_life", about(life.bytes), "# since " + new Date(life.since).toLocaleDateString([], { dateStyle: "medium" }) + ", " + fmt(life.requests) + " requests, all hosts") : null,
+      cell("saved_bytes", about(bytes), tr("# the upstream did not send {when}", { when })),
+      cell("saved_requests", fmt(kept), tr("# requests it never saw")),
+      cell("saved_share", pct(bytes, bytes + sent), tr("# of what it would have sent")),
+      life && (state.window !== "all" || state.host) ? cell("saved_life", about(life.bytes), tr("# since {date}, {n} requests, all hosts", { date: new Date(life.since).toLocaleDateString([], { dateStyle: "medium" }), n: fmt(life.requests) })) : null,
     ];
     $("saved-figures").dataset.n = shown.filter(Boolean).length === 4 ? "4" : "3";
     full($("saved-figures"), shown);
@@ -885,11 +893,11 @@
   function renderSaved(stats, lifetime) {
     saved.report = stats;
     saved.lifetime = lifetime;
-    $("saved-meta").textContent = "bytes estimated from what the upstream answers";
+    $("saved-meta").textContent = tr("bytes estimated from what the upstream answers");
     if (!((stats.totals || {}).saved_requests)) {
       hideChart(saved);
-      empty($("saved-chart"), "Nothing kept from the upstream " + inWindow() + ".",
-        "Blocked and tarpitted requests that never reach the upstream add up here. Challenges don't: a visitor who solves one comes back.");
+      empty($("saved-chart"), tr("Nothing kept from the upstream {window}.", { window: inWindow() }),
+        tr("Blocked and tarpitted requests that never reach the upstream add up here. Challenges don't: a visitor who solves one comes back."));
     } else {
       showChart(saved);
     }
@@ -899,12 +907,12 @@
   // ---- ledger ----------------------------------------------------------------
 
   const ACTION_EMPTY = {
-    block: ["Nothing blocked recently.", "Blocked requests show up here with the rule that blocked them."],
-    tarpit: ["Nothing tarpitted recently.", "Requests scoring between the tarpit and block thresholds show up here."],
-    labyrinth: ["Nobody in the labyrinth recently.", "Requests a rule with action: labyrinth sends into it, and the links of its pages followed, show up here: crawlers that got generated pages instead of the site."],
-    challenge: ["Nobody challenged recently.", "Requests from clients without a solved challenge show up here, when they score at least thresholds.challenge or match a rule with action: challenge."],
-    shadow: ["No shadow decisions recently.", "Requests that shadow-mode rules would have handled differently show up here."],
-    all: ["No decisions recorded yet.", "Every request tempeh handles shows up here, newest first."],
+    block: [tr("Nothing blocked recently."), tr("Blocked requests show up here with the rule that blocked them.")],
+    tarpit: [tr("Nothing tarpitted recently."), tr("Requests scoring between the tarpit and block thresholds show up here.")],
+    labyrinth: [tr("Nobody in the labyrinth recently."), tr("Requests a rule with action: labyrinth sends into it, and the links of its pages followed, show up here: crawlers that got generated pages instead of the site.")],
+    challenge: [tr("Nobody challenged recently."), tr("Requests from clients without a solved challenge show up here, when they score at least thresholds.challenge or match a rule with action: challenge.")],
+    shadow: [tr("No shadow decisions recently."), tr("Requests that shadow-mode rules would have handled differently show up here.")],
+    all: [tr("No decisions recorded yet."), tr("Every request tempeh handles shows up here, newest first.")],
   };
 
   // stacked: the why pane sits under the list (the .work grid is one column, by the width it has)
@@ -943,7 +951,7 @@
   const SOURCES = { graylog: "Graylog", loki: "Loki", opensearch: "OpenSearch", elasticsearch: "Elasticsearch" };
   const sourceName = (s) => Object.hasOwn(SOURCES, s || "") ? SOURCES[s] : clean(s || "");
   const historyName = () => sourceName(state.history);
-  const backToMemory = () => el("button", { type: "button", class: "btn", onclick: () => { state.hist = null; afterPage(); } }, "back to the decisions in memory");
+  const backToMemory = () => el("button", { type: "button", class: "btn", onclick: () => { state.hist = null; afterPage(); } }, tr("back to the decisions in memory"));
 
   // ---- the query -------------------------------------------------------------
 
@@ -952,39 +960,39 @@
   // one, what it holds, and the opt-in it needs: a field of one that is off
   // is neither listed nor suggested (shown()), though a query still reads it.
   const QUERY_FIELDS = [
-    ["request_id", "id", "the request's id"],
-    ["client_ip", "ip", "an address, a network or a pattern"],
-    ["method", "", "GET, POST and the like"],
-    ["scheme", "", "http or https"],
-    ["http_host", "host", "the host asked for"],
-    ["path", "", "as sent, or as the top lists show it"],
-    ["query", "", "what follows the ?"],
-    ["proto", "", "HTTP/1.1, HTTP/2.0 or HTTP/3.0"],
-    ["status", "", "the response: 404, 4xx, [400 TO 499]"],
-    ["action", "", "allow, challenge, tarpit, labyrinth or block"],
-    ["score", "", "a number, or a range: >=50"],
-    ["reason", "", "why, as the list shows it"],
-    ["shadow_action", "", "what shadow rules would have done instead"],
-    ["rules", "rule", "a rule that matched, by its id"],
-    ["ban", "", "the ban the decision made"],
-    ["category", "", "browser, script, tool and the like"],
-    ["ua_family", "", "chrome, curl, python-requests and the like"],
-    ["bot", "", "the bot a client claims to be"],
-    ["bot_verified", "", "true or false: whether the claim held"],
-    ["country", "", "a two-letter code"],
-    ["asn", "", "a network: 24940 or AS24940"],
-    ["backend", "", "the route that took the request"],
-    ["user_agent", "ua", "the whole User-Agent"],
-    ["ja4", "", "the TLS fingerprint"],
-    ["sni", "", "the name in the TLS hello"],
-    ["api", "", "an API, as openapi.apis names it"],
-    ["api_operation", "op", "one of its operations"],
-    ["mcp_endpoint", "mcp", "an MCP endpoint, or a call"],
-    ["login", "", "a login endpoint, as Logins names it"],
-    ["login_failed", "", "true or false: the login failed"],
-    ["login_account", "", "the account a login named"],
-    ["node", "worker", "the worker that decided"],
-    ["duration_ms", "", "how long it took, in milliseconds"],
+    ["request_id", "id", tr("the request's id")],
+    ["client_ip", "ip", tr("an address, a network or a pattern")],
+    ["method", "", tr("GET, POST and the like")],
+    ["scheme", "", tr("http or https")],
+    ["http_host", "host", tr("the host asked for")],
+    ["path", "", tr("as sent, or as the top lists show it")],
+    ["query", "", tr("what follows the ?")],
+    ["proto", "", tr("HTTP/1.1, HTTP/2.0 or HTTP/3.0")],
+    ["status", "", tr("the response: 404, 4xx, [400 TO 499]")],
+    ["action", "", tr("allow, challenge, tarpit, labyrinth or block")],
+    ["score", "", tr("a number, or a range: >=50")],
+    ["reason", "", tr("why, as the list shows it")],
+    ["shadow_action", "", tr("what shadow rules would have done instead")],
+    ["rules", "rule", tr("a rule that matched, by its id")],
+    ["ban", "", tr("the ban the decision made")],
+    ["category", "", tr("browser, script, tool and the like")],
+    ["ua_family", "", tr("chrome, curl, python-requests and the like")],
+    ["bot", "", tr("the bot a client claims to be")],
+    ["bot_verified", "", tr("true or false: whether the claim held")],
+    ["country", "", tr("a two-letter code")],
+    ["asn", "", tr("a network: 24940 or AS24940")],
+    ["backend", "", tr("the route that took the request")],
+    ["user_agent", "ua", tr("the whole User-Agent")],
+    ["ja4", "", tr("the TLS fingerprint")],
+    ["sni", "", tr("the name in the TLS hello")],
+    ["api", "", tr("an API, as openapi.apis names it")],
+    ["api_operation", "op", tr("one of its operations")],
+    ["mcp_endpoint", "mcp", tr("an MCP endpoint, or a call")],
+    ["login", "", tr("a login endpoint, as Logins names it")],
+    ["login_failed", "", tr("true or false: the login failed")],
+    ["login_account", "", tr("the account a login named")],
+    ["node", "worker", tr("the worker that decided")],
+    ["duration_ms", "", tr("how long it took, in milliseconds")],
   ];
   const optIn = {}; // set from api/status: "lookup:<id>" for each lookup turned on
   // The lookups' fields (lookup_<service>_<field>), as api/status names
@@ -1082,9 +1090,9 @@
   function unfinished(s) {
     s = s.trimEnd();
     const m = /(^|[\s(])(AND|OR|NOT|&&|\|\|)$/.exec(s);
-    if (m) return m[2] + " needs a clause after it";
-    if (/[A-Za-z_][\w.]*:$/.test(s)) return s.slice(s.search(/[A-Za-z_][\w.]*:$/)) + " needs a value";
-    if (/[+!<>=]$/.test(s) || /(^|[\s(])-$/.test(s)) return s.slice(-1) + " needs what follows it";
+    if (m) return tr("{word} needs a clause after it", { word: m[2] });
+    if (/[A-Za-z_][\w.]*:$/.test(s)) return tr("{field} needs a value", { field: s.slice(s.search(/[A-Za-z_][\w.]*:$/)) });
+    if (/[+!<>=]$/.test(s) || /(^|[\s(])-$/.test(s)) return tr("{sign} needs what follows it", { sign: s.slice(-1) });
     let quote = false, group = 0, range = 0;
     for (let i = 0; i < s.length; i++) {
       const c = s[i];
@@ -1096,7 +1104,7 @@
       else if (c === "[" || c === "{") range++;
       else if (c === "]" || c === "}") range--;
     }
-    return quote ? "a quote is open" : group > 0 ? "a ( is open" : range > 0 ? "a range is open" : "";
+    return quote ? tr("a quote is open") : group > 0 ? tr("a ( is open") : range > 0 ? tr("a range is open") : "";
   }
 
   // The query takes effect: the list, its URL and what it adds up to.
@@ -1123,7 +1131,7 @@
   function suggestions() {
     const input = $("q"), s = input.value, at = input.selectionStart ?? s.length;
     if (input.selectionEnd !== at) return [];
-    if (!s.trim()) return recentQueries().map((q) => ({ label: q, note: "recent", apply: () => { input.value = q; setQuery(q); } }));
+    if (!s.trim()) return recentQueries().map((q) => ({ label: q, note: tr("recent"), apply: () => { input.value = q; setQuery(q); } }));
     const before = s.slice(0, at);
     if ((before.match(/(^|[^\\])"/g) || []).length % 2) return []; // inside a phrase
     let start = at;
@@ -1144,7 +1152,7 @@
       if (KEYWORDS.includes(name)) return [];
       const n = name.toLowerCase();
       return shownFields().filter(([f, a]) => f.startsWith(n) || a.startsWith(n) || n.length > 2 && f.includes(n))
-        .slice(0, 8).map(([f, a, note]) => ({ label: f + ":", note: a ? note + "; or " + a + ":" : note, apply: put(mod + f + ":", false) }));
+        .slice(0, 8).map(([f, a, note]) => ({ label: f + ":", note: a ? tr("{note}; or {alias}", { note, alias: a + ":" }) : note, apply: put(mod + f + ":", false) }));
     }
     const field = fieldOf(name);
     if (!field || field[3] && !optIn[field[3]] || /^[([{"<>]/.test(value)) return []; // an opt-in that is off offers nothing
@@ -1202,22 +1210,23 @@
     note.classList.toggle("is-error", !!state.qError && !state.draft);
     // A query being typed has not run: the list is the last one that did.
     $("ledger").classList.toggle("is-behind", !!state.draft);
-    const older = state.history && !state.hist ? el("button", { type: "button", class: "link", onclick: searchOlder }, "search " + historyName() + " for older ones") : null;
+    const older = state.history && !state.hist ? el("button", { type: "button", class: "link", onclick: searchOlder }, tr("search {source} for older ones", { source: historyName() })) : null;
     if (state.draft) {
-      note.replaceChildren("Not run yet: " + clean(state.draft) + ". Enter runs it.");
+      note.replaceChildren(tr("Not run yet: {why}. Enter runs it.", { why: clean(state.draft) }));
     } else if (state.qError) {
       // The reason alone; the fields are in the syntax list.
       const [why, rest] = state.qError.split("; the fields: ");
-      note.replaceChildren("The query does not read: " + clean(why) + (rest ? ". " : ""),
-        rest ? el("button", { type: "button", class: "link", onclick: () => openHelp(true) }, "see the fields") : "");
+      note.replaceChildren(...(rest
+        ? trn("The query does not read: {why}. {fields}", { why: clean(why), fields: el("button", { type: "button", class: "link", onclick: () => openHelp(true) }, tr("see the fields")) })
+        : [tr("The query does not read: {why}", { why: clean(why) })]));
     } else if (state.hist) {
-      note.replaceChildren("Older than the decisions in memory, from " + historyName() + ".");
+      note.replaceChildren(tr("Older than the decisions in memory, from {source}.", { source: historyName() }));
     } else if (filtered()) {
       const n = state.total || 0;
       // None: the list says so, with the ways out.
-      note.replaceChildren(n ? fmt(n) + (n === 1 ? " decision" : " decisions") + " in memory " + (n === 1 ? "matches" : "match") + (older ? "; " : ".") : "", n ? older || "" : "");
+      note.replaceChildren(n ? (n === 1 ? tr("{n} decision in memory matches", { n: fmt(n) }) : tr("{n} decisions in memory match", { n: fmt(n) })) + (older ? "; " : ".") : "", n ? older || "" : "");
     } else {
-      note.replaceChildren("Words, field:value, AND, OR and NOT.");
+      note.replaceChildren(tr("Words, field:value, AND, OR and NOT."));
     }
   }
 
@@ -1242,8 +1251,8 @@
     renderWhy();
     renderNote();
     renderGroupShare();
-    empty($("ledger"), "No decisions until the query reads.", "Change it above, or clear it.",
-      el("div", { class: "state__acts" }, el("button", { type: "button", class: "btn", onclick: () => { setQuery(""); $("q").focus(); } }, "clear the search")));
+    empty($("ledger"), tr("No decisions until the query reads."), tr("Change it above, or clear it."),
+      el("div", { class: "state__acts" }, el("button", { type: "button", class: "btn", onclick: () => { setQuery(""); $("q").focus(); } }, tr("clear the search"))));
     $("focus").hidden = true;
   }
 
@@ -1300,7 +1309,7 @@
     // A field and its short name, each a button that adds itself.
     full($("q-fields"), shownFields().map(([f, a, note]) => el("li", {},
       el("button", { type: "button", class: "link", title: note, onclick: () => insertField(f) }, f + ":"),
-      a ? [" ", el("button", { type: "button", class: "link link--alias", title: note + " (short for " + f + ")", onclick: () => insertField(a) }, a + ":")] : null)));
+      a ? [" ", el("button", { type: "button", class: "link link--alias", title: tr("{note} (short for {field})", { note, field: f }), onclick: () => insertField(a) }, a + ":")] : null)));
   }
 
   // A field from the list goes at the end of the query, ready for its value.
@@ -1315,21 +1324,21 @@
   function renderScope() {
     const scope = $("scope");
     const parts = [];
-    if (state.ip) parts.push(["client", clean(state.ip), () => { state.ip = ""; }]);
-    if (state.rule) parts.push(["rule", clean(state.rules.get(state.rule) || state.rule), () => { state.rule = ""; }]);
-    if (state.country) parts.push(["country", country(state.country, true), () => { state.country = ""; }]);
-    if (state.asn) parts.push(["network", "AS" + state.asn, () => { state.asn = ""; }]);
-    if (state.path) parts.push(["path", clean(state.path), () => { state.path = ""; }]);
+    if (state.ip) parts.push([tr("client"), clean(state.ip), () => { state.ip = ""; }]);
+    if (state.rule) parts.push([tr("rule"), clean(state.rules.get(state.rule) || state.rule), () => { state.rule = ""; }]);
+    if (state.country) parts.push([tr("country"), country(state.country, true), () => { state.country = ""; }]);
+    if (state.asn) parts.push([tr("network"), "AS" + state.asn, () => { state.asn = ""; }]);
+    if (state.path) parts.push([tr("path"), clean(state.path), () => { state.path = ""; }]);
     if (state.mcp) parts.push(["MCP", clean(state.mcp), () => { state.mcp = ""; }]);
     if (state.bot || state.verified) {
-      parts.push(["bot", clean(state.bot || "any") + (state.verified ? " (" + VERIFIED_NAME[state.verified] + ")" : ""), () => { state.bot = ""; state.verified = ""; }]);
+      parts.push([tr("bot"), (state.bot ? clean(state.bot) : tr("any")) + (state.verified ? " (" + VERIFIED_NAME[state.verified] + ")" : ""), () => { state.bot = ""; state.verified = ""; }]);
     }
     if (state.api || state.op) {
-      parts.push(["API", clean((state.api || "any") + (state.op === "unknown" ? ", not in its document" : state.op ? ": " + state.op : "")), () => { state.api = ""; state.op = ""; }]);
+      parts.push(["API", (state.api ? clean(state.api) : tr("any")) + (state.op === "unknown" ? tr(", not in its document") : state.op ? ": " + clean(state.op) : ""), () => { state.api = ""; state.op = ""; }]);
     }
-    if (state.backend) parts.push(["route", state.backend === "-" ? "main upstream" : clean(state.backend), () => { state.backend = ""; }]);
-    if (state.category) parts.push(["category", clean(catName(state.category === "unknown" ? "" : state.category)), () => { state.category = ""; }]);
-    if (state.status) parts.push(["response", clean(statusName(state.status)), () => { state.status = ""; }]);
+    if (state.backend) parts.push([tr("route"), state.backend === "-" ? tr("main upstream") : clean(state.backend), () => { state.backend = ""; }]);
+    if (state.category) parts.push([tr("category"), clean(catName(state.category === "unknown" ? "" : state.category)), () => { state.category = ""; }]);
+    if (state.status) parts.push([tr("response"), clean(statusName(state.status)), () => { state.status = ""; }]);
     scope.hidden = parts.length === 0;
     // Beside the query, as Kibana sets its filters: each one a pill that
     // goes with its button.
@@ -1338,7 +1347,7 @@
       return el("span", { class: "scope__item" },
         el("span", { class: "scope__kind" }, kind), " ", code,
         el("button", {
-          type: "button", class: "scope__clear", "aria-label": "Remove the filter " + kind + " " + code.textContent, title: "Remove this filter",
+          type: "button", class: "scope__clear", "aria-label": tr("Remove the filter {kind} {value}", { kind, value: code.textContent }), title: tr("Remove this filter"),
           onclick: () => {
             clear(); resetPaging(); state.event = ""; syncURL(); renderScope(); loadEvents();
             const left = scope.querySelector(".scope__clear");
@@ -1354,9 +1363,9 @@
   // off; the choice stays in this browser.
   const COLS_KEY = "tempeh-ledger-cols";
   const LEDGER_COLS = [
-    ["time", "time", true], ["score", "score", true], ["client", "client", true], ["request", "request", true], ["reason", "reason", true],
-    ["status", "status", false], ["host", "host", false], ["category", "category", false],
-    ["bot_score", "bot score", false], ["cost", "cost", false], ["ja4", "JA4", false], ["worker", "worker", false],
+    ["time", tr("time"), true], ["score", tr("score"), true], ["client", tr("client"), true], ["request", tr("request"), true], ["reason", tr("reason"), true],
+    ["status", tr("status"), false], ["host", tr("host"), false], ["category", tr("category"), false],
+    ["bot_score", tr("bot score"), false], ["cost", tr("cost"), false], ["ja4", "JA4", false], ["worker", tr("worker"), false],
   ];
   const ledgerCols = (() => {
     let saved = {};
@@ -1396,7 +1405,7 @@
         ledgerCols[k] = ev.target.checked;
         try { localStorage.setItem(COLS_KEY, JSON.stringify(ledgerCols)); } catch { /* private window */ }
         renderLedger();
-      } }), label, ledgerCols[k] && colsDropped.includes(k) ? el("span", { class: "meta", title: "Left out: the table has no room for it at this width" }, " no room") : null)));
+      } }), label, ledgerCols[k] && colsDropped.includes(k) ? el("span", { class: "meta", title: tr("Left out: the table has no room for it at this width") }, " " + tr("no room")) : null)));
   }
 
   function renderLedger() {
@@ -1404,14 +1413,14 @@
     renderGroupShare();
     renderNote();
     if (!list.length && state.hist) {
-      empty($("ledger"), "Nothing older in " + historyName() + (filtered() || state.action !== "all" ? " matches." : "."),
-        "It reaches back events.history.max_age (30 days by default), and holds what log shipping sent.", backToMemory());
+      empty($("ledger"), filtered() || state.action !== "all" ? tr("Nothing older in {source} matches.", { source: historyName() }) : tr("Nothing older in {source}.", { source: historyName() }),
+        tr("It reaches back events.history.max_age (30 days by default), and holds what log shipping sent."), backToMemory());
       return;
     }
     if (!list.length) {
       if (state.before) {
-        empty($("ledger"), "This page is no longer in memory.", "Newer decisions pushed it out of the ring buffer.",
-          el("button", { type: "button", class: "btn", onclick: () => { resetPaging(); syncURL(); loadEvents(); } }, "back to the newest"));
+        empty($("ledger"), tr("This page is no longer in memory."), tr("Newer decisions pushed it out of the ring buffer."),
+          el("button", { type: "button", class: "btn", onclick: () => { resetPaging(); syncURL(); loadEvents(); } }, tr("back to the newest")));
         return;
       }
       const [title, hint] = ACTION_EMPTY[state.action];
@@ -1421,12 +1430,12 @@
       }
       const pills = FILTERS.some((k) => k !== "q" && state[k]);
       const btn = (label, onclick) => el("button", { type: "button", class: "btn", onclick }, label);
-      empty($("ledger"), "No decision in memory matches.",
-        state.history ? "Older decisions are in " + historyName() + "." : "The search covers the decisions in memory, events.ring of them on each worker.",
+      empty($("ledger"), tr("No decision in memory matches."),
+        state.history ? tr("Older decisions are in {source}.", { source: historyName() }) : tr("The search covers the decisions in memory, events.ring of them on each worker."),
         el("div", { class: "state__acts" },
-          state.history ? btn("search " + historyName(), searchOlder) : null,
-          state.q ? btn("clear the search", () => { setQuery(""); $("q").focus(); }) : null,
-          pills ? btn("remove the filters", () => {
+          state.history ? btn(tr("search {source}", { source: historyName() }), searchOlder) : null,
+          state.q ? btn(tr("clear the search"), () => { setQuery(""); $("q").focus(); }) : null,
+          pills ? btn(tr("remove the filters"), () => {
             for (const k of FILTERS) if (k !== "q") state[k] = "";
             resetPaging(); state.event = ""; syncURL(); renderScope(); pending($("ledger"), 8); loadEvents();
           }) : null));
@@ -1446,7 +1455,7 @@
           title: clean(r.method + " " + r.host + uri(r)), onclick: (ev) => { ev.stopPropagation(); select(); } }, d.action),
         d.shadow_action !== d.action ? el("span", { class: "meta" }, " / " + d.shadow_action) : null),
         on.score ? el("td", { "data-col": "score", class: "num opt" }, String(d.score)) : null,
-        on.status ? el("td", { "data-col": "status", class: "num nowrap", title: r.status ? statusName(r.status) : "no response" }, r.status ? String(r.status) : "–") : null,
+        on.status ? el("td", { "data-col": "status", class: "num nowrap", title: r.status ? statusName(r.status) : tr("no response") }, r.status ? String(r.status) : "–") : null,
         on.client ? el("td", { "data-col": "client" }, el("span", { class: "client" }, flag(c.country),
           el("span", { class: "clip clip--client", title: clean(r.client_ip) }, marked(clean(r.client_ip), hl("client"))))) : null,
         on.request ? el("td", { "data-col": "request", class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
@@ -1466,33 +1475,33 @@
     full($("ledger"),
       el("div", { class: "table-wrap" }, el("table", {},
         el("thead", {}, el("tr", {},
-          on.time ? el("th", { "data-col": "time", scope: "col", class: "opt" }, "time") : null, el("th", { scope: "col" }, "action"),
-          on.score ? el("th", { "data-col": "score", scope: "col", class: "num opt" }, "score") : null,
-          on.status ? el("th", { "data-col": "status", scope: "col", class: "num" }, "status") : null,
-          on.client ? el("th", { "data-col": "client", scope: "col" }, "client") : null,
-          on.request ? el("th", { "data-col": "request", scope: "col" }, "request") : null,
-          on.host ? el("th", { "data-col": "host", scope: "col", class: "opt" }, "host") : null,
-          on.category ? el("th", { "data-col": "category", scope: "col", class: "opt" }, "category") : null,
-          on.bot_score ? el("th", { "data-col": "bot_score", scope: "col", class: "num opt", title: "How likely the client is automated, 0 to 100" }, "bot") : null,
-          on.cost ? el("th", { "data-col": "cost", scope: "col", class: "num opt" }, "cost") : null,
+          on.time ? el("th", { "data-col": "time", scope: "col", class: "opt" }, tr("time")) : null, el("th", { scope: "col" }, tr("action")),
+          on.score ? el("th", { "data-col": "score", scope: "col", class: "num opt" }, tr("score")) : null,
+          on.status ? el("th", { "data-col": "status", scope: "col", class: "num" }, tr("status")) : null,
+          on.client ? el("th", { "data-col": "client", scope: "col" }, tr("client")) : null,
+          on.request ? el("th", { "data-col": "request", scope: "col" }, tr("request")) : null,
+          on.host ? el("th", { "data-col": "host", scope: "col", class: "opt" }, tr("host")) : null,
+          on.category ? el("th", { "data-col": "category", scope: "col", class: "opt" }, tr("category")) : null,
+          on.bot_score ? el("th", { "data-col": "bot_score", scope: "col", class: "num opt", title: tr("How likely the client is automated, 0 to 100") }, tr("bot")) : null,
+          on.cost ? el("th", { "data-col": "cost", scope: "col", class: "num opt" }, tr("cost")) : null,
           on.ja4 ? el("th", { "data-col": "ja4", scope: "col", class: "opt" }, "JA4") : null,
-          on.worker ? el("th", { "data-col": "worker", scope: "col", class: "opt" }, "worker") : null,
-          on.reason ? el("th", { "data-col": "reason", scope: "col", class: "opt opt--wide" }, "reason") : null)),
+          on.worker ? el("th", { "data-col": "worker", scope: "col", class: "opt" }, tr("worker")) : null,
+          on.reason ? el("th", { "data-col": "reason", scope: "col", class: "opt opt--wide" }, tr("reason")) : null)),
         el("tbody", {}, rows))),
       state.hist ? [
-        el("p", { class: "meta" }, "Older than the decisions in memory, read back from " + historyName() + ". ", backToMemory()),
-        pager("Decision pages", 0, 0, 0,
+        el("p", { class: "meta" }, tr("Older than the decisions in memory, read back from {source}.", { source: historyName() }) + " ", backToMemory()),
+        pager(tr("Decision pages"), 0, 0, 0,
           () => { if (state.hist.stack.length) state.hist.cursor = state.hist.stack.pop(); else state.hist = null; afterPage(); },
           state.hist.next ? () => { state.hist.stack.push(state.hist.cursor); state.hist.cursor = state.hist.next; afterPage(); } : null, size()),
       ] : [
-        pager("Decision pages", from, to, state.total,
+        pager(tr("Decision pages"), from, to, state.total,
           state.before ? () => { state.before = state.cursors.pop() || ""; afterPage(); } : null,
           to < state.total ? () => { state.cursors.push(state.before); state.before = list[list.length - 1].request.id; afterPage(); } : null, size()),
-        to >= state.total && state.history ? el("p", { class: "meta" }, "That is the oldest in memory. ",
+        to >= state.total && state.history ? el("p", { class: "meta" }, tr("That is the oldest in memory.") + " ",
           el("button", { type: "button", class: "btn", onclick: () => { state.hist = { cursor: "", stack: [], next: "" }; afterPage(); } },
-            "older, from " + historyName())) : null,
+            tr("older, from {source}", { source: historyName() }))) : null,
         to >= state.total && !state.history && state.historyOff ? el("p", { class: "flag-note" },
-          "Older decisions are not read back: " + clean(state.historyOff) + ". Fix events.history and restart tempeh.") : null,
+          tr("Older decisions are not read back: {why}. Fix events.history and restart tempeh.", { why: clean(state.historyOff) })) : null,
       ]);
     fitColumns();
   }
@@ -1527,8 +1536,8 @@
       } catch (err) {
         if (gen !== state.ledgerGen) return;
         if (/^q: /.test(err.message)) { queryFailed(err.message.slice(3)); return; }
-        empty($("ledger"), "Could not read the older decisions: " + clean(err.message),
-          "events.history says where they are read from; the token needs search rights on the stream.", backToMemory());
+        empty($("ledger"), tr("Could not read the older decisions: {error}", { error: clean(err.message) }),
+          tr("events.history says where they are read from; the token needs search rights on the stream."), backToMemory());
       }
       return;
     }
@@ -1542,7 +1551,7 @@
       if (live && added && state.events.length && holding()) {
         state.held = next;
         $("ledger-new").hidden = false;
-        $("ledger-new").textContent = fmt(added) + " new";
+        $("ledger-new").textContent = tr("{n} new", { n: fmt(added) });
         return;
       }
       showEvents(next, live, known);
@@ -1551,7 +1560,7 @@
       if (/^q: /.test(err.message)) { queryFailed(err.message.slice(3)); return; }
       if (live) stale($("ledger"), "api/events", err);
       else failed($("ledger"), "api/events", err);
-      if ($("why").getAttribute("aria-busy")) empty($("why"), "No decision to explain yet.", "The trace appears once decisions load.");
+      if ($("why").getAttribute("aria-busy")) empty($("why"), tr("No decision to explain yet."), tr("The trace appears once decisions load."));
     }
   }
 
@@ -1587,7 +1596,7 @@
   async function renderWhy() {
     const node = $("why"), id = state.event;
     if (!id) {
-      empty(node, "Pick a decision to see why.", "Every rule that matched, the points it added and what the client had been doing.");
+      empty(node, tr("Pick a decision to see why."), tr("Every rule that matched, the points it added and what the client had been doing."));
       return;
     }
     let e = state.events.find((x) => x.request.id === id) || (state.traced && state.traced.request.id === id ? state.traced : null);
@@ -1610,8 +1619,8 @@
     return [
       el("h3", { class: "trace-head" }, title),
       el("div", { class: "table-wrap" }, el("table", {},
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "effect"), el("th", { scope: "col", class: "opt" }, "mode"),
-          el("th", { scope: "col", class: "opt" }, "source"), el("th", { scope: "col" }, "rule"))),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("effect")), el("th", { scope: "col", class: "opt" }, tr("mode")),
+          el("th", { scope: "col", class: "opt" }, tr("source")), el("th", { scope: "col" }, tr("rule")))),
         el("tbody", {}, ms.map((m) => el("tr", {},
           el("td", { class: "effect" }, effect(m)),
           el("td", { class: "nowrap opt" }, m.mode),
@@ -1624,156 +1633,165 @@
   function trace(e) {
     const r = e.request, d = e.decision, c = r.client || {};
     const facts = [
-      ["request", clean(r.method + " " + (r.scheme || "http") + "://" + r.host + uri(r) + "  " + r.proto)],
-      ["time", stamp(r.time)],
-      ["client", el("span", { class: "acts" },
-        el("button", { type: "button", class: "link clip", title: "Show this client's decisions", onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip)),
+      [tr("request"), clean(r.method + " " + (r.scheme || "http") + "://" + r.host + uri(r) + "  " + r.proto)],
+      [tr("time"), stamp(r.time)],
+      [tr("client"), el("span", { class: "acts" },
+        el("button", { type: "button", class: "link clip", title: tr("Show this client's decisions"), onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip)),
         allowed.enabled ? [
-          sureButton("ban 1h", () => banValue("ip", r.client_ip, "1h", "from the decision " + r.id), "why-ban:" + r.id),
-          sureButton("forgive", () => clientAction(r.client_ip, "forgive", "Forgave " + clean(r.client_ip) + ": its reputation starts over."), "why-forgive:" + r.id),
-          sureButton("always allow", () => clientAction(r.client_ip, "allow", "Added a rule that lets " + clean(r.client_ip) + " past every rule. Bans still apply."), "why-allow:" + r.id),
+          sureButton(tr("ban 1h"), () => banValue("ip", r.client_ip, "1h", "from the decision " + r.id), "why-ban:" + r.id), // the reason is the ban's record: English
+          sureButton(tr("forgive"), () => clientAction(r.client_ip, "forgive", tr("Forgave {client}: its reputation starts over.", { client: clean(r.client_ip) })), "why-forgive:" + r.id),
+          sureButton(tr("always allow"), () => clientAction(r.client_ip, "allow", tr("Added a rule that lets {client} past every rule. Bans still apply.", { client: clean(r.client_ip) })), "why-allow:" + r.id),
         ] : null)],
     ];
     if (c.country) {
-      facts.push(["country", el("button", { type: "button", class: "link", title: "Show decisions from this country", onclick: () => filterBy("country", c.country) }, country(c.country, true))]);
+      facts.push([tr("country"), el("button", { type: "button", class: "link", title: tr("Show decisions from this country"), onclick: () => filterBy("country", c.country) }, country(c.country, true))]);
     }
-    if (c.onion) facts.push(["onion service", "came through Tor: the address is the visitor's circuit, and a new circuit is a new client"]);
-    if (c.asn) facts.push(["network", el("button", { type: "button", class: "link", title: "Show decisions from this network", onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "") + (c.hosting ? ", rents out servers" : "")))]);
-    if (r.backend) facts.push(["route", el("button", { type: "button", class: "link", title: "Show the decisions this route took", onclick: () => filterBy("backend", r.backend) }, clean(r.backend))]);
-    if (c.feeds && c.feeds.length) facts.push(["on the lists", clean(c.feeds.join(", "))]);
+    if (c.onion) facts.push([tr("onion service"), tr("came through Tor: the address is the visitor's circuit, and a new circuit is a new client")]);
+    if (c.asn) facts.push([tr("network"), el("button", { type: "button", class: "link", title: tr("Show decisions from this network"), onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "")) + (c.hosting ? ", " + tr("rents out servers") : ""))]);
+    if (r.backend) facts.push([tr("route"), el("button", { type: "button", class: "link", title: tr("Show the decisions this route took"), onclick: () => filterBy("backend", r.backend) }, clean(r.backend))]);
+    if (c.feeds && c.feeds.length) facts.push([tr("on the lists"), clean(c.feeds.join(", "))]);
     for (const id of Object.keys(c.lookups || {}).sort()) {
       facts.push([clean((looked.defs.get(id) || {}).title || id), lookupSays(id, c.lookups[id], r.client_ip)]);
     }
     if (r.login && r.login.attempt) {
       const l = r.login;
-      facts.push(["login", clean((l.account ? "account " + l.account + ", " : "") + (l.failed ? "failed" : "at " + l.endpoint) + "; this client " + l.client_attempts + " tries, " + (l.client_accounts || 0) + " accounts, " + (l.client_failures || 0) + " failures" +
-        (l.account ? "; this account " + (l.account_clients || 0) + " clients, " + (l.account_failures || 0) + " failures" : ""))]);
+      const said = [];
+      if (l.account) said.push(tr("account {account}", { account: clean(l.account) }));
+      said.push(l.failed ? tr("failed") : tr("at {endpoint}", { endpoint: clean(l.endpoint) }));
+      facts.push([tr("login"), said.join(", ") + "; " +
+        tr("this client {tries} tries, {accounts} accounts, {failures} failures", { tries: clean(l.client_attempts), accounts: l.client_accounts || 0, failures: l.client_failures || 0 }) +
+        (l.account ? "; " + tr("this account {clients} clients, {failures} failures", { clients: l.account_clients || 0, failures: l.account_failures || 0 }) : "")]);
     }
     facts.push(
-      ["category", clean(c.category + (c.ua_family ? ", " + c.ua_family : "") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : c.verifiable ? " (not verified)" : " (unverifiable)") : ""))],
+      [tr("category"), clean(c.category + (c.ua_family ? ", " + c.ua_family : "")) + (c.bot ? ", " + tr("bot {bot}", { bot: clean(c.bot) }) + " (" +
+        (c.bot_verified ? tr("verified") : c.verifiable ? tr("not verified") : tr("unverifiable")) + ")" : "")],
       ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))]);
     if (c.bot_score != null) { // older decisions have none
-      facts.push(["bot score", c.bot_score + " of 100" + (c.bot_score >= 80 ? ", automated" : c.bot_score < 20 ? ", likely a person" : "")]);
+      facts.push([tr("bot score"), tr("{score} of 100", { score: c.bot_score }) + (c.bot_score >= 80 ? ", " + tr("automated") : c.bot_score < 20 ? ", " + tr("likely a person") : "")]);
     }
     if (c.operator) {
-      facts.push(["operator", clean(c.operator + (c.ai_purpose ? ", " + c.ai_purpose : "") +
-        (c.verified_by ? ", verified by " + c.verified_by.replace("_", " ") + (c.signature_agent ? " from " + c.signature_agent : "") : "") +
-        (c.operator_rate_1m ? ", " + c.operator_rate_1m + " requests to this host in the last minute" : ""))]);
+      const how = c.verified_by ? clean(c.verified_by.replace("_", " ")) : "";
+      facts.push([tr("operator"), clean(c.operator + (c.ai_purpose ? ", " + c.ai_purpose : "")) +
+        (how ? ", " + (c.signature_agent ? tr("verified by {how} from {agent}", { how, agent: clean(c.signature_agent) }) : tr("verified by {how}", { how })) : "") +
+        (c.operator_rate_1m ? ", " + tr("{n} requests to this host in the last minute", { n: clean(c.operator_rate_1m) }) : "")]);
     }
     if (r.tls && r.tls.present) {
       facts.push(["tls", el("span", {}, "ja4 ", r.tls.ja4
-        ? el("button", { type: "button", class: "link", title: "Show the decisions with this handshake", onclick: () => filterBy("q", r.tls.ja4) }, clean(r.tls.ja4))
-        : "none", clean(", alpn " + (r.tls.alpn || "none") + (r.tls.sni ? ", sni " + r.tls.sni : "") +
-        (r.tls.rtt_ms ? ", round trip " + r.tls.rtt_ms + " ms" : "")))]);
+        ? el("button", { type: "button", class: "link", title: tr("Show the decisions with this handshake"), onclick: () => filterBy("q", r.tls.ja4) }, clean(r.tls.ja4))
+        : tr("none"), ", alpn " + (r.tls.alpn ? clean(r.tls.alpn) : tr("none")) + (r.tls.sni ? clean(", sni " + r.tls.sni) : "") +
+        (r.tls.rtt_ms ? ", " + tr("round trip {ms} ms", { ms: clean(r.tls.rtt_ms) }) : ""))]);
     }
     if (r.tcp && r.tcp.present) {
-      facts.push(["tcp", clean(r.tcp.fingerprint + ", " + (r.tcp.os || "unknown stack") + ", ttl " + r.tcp.ttl + " (" + r.tcp.hops + " hops)" +
-        (r.tcp.rtt_ms ? ", round trip " + r.tcp.rtt_ms + " ms" : "") + (c.rtt_gap_ms ? ", " + c.rtt_gap_ms + " ms more to the TLS end" : ""))]);
+      facts.push(["tcp", clean(r.tcp.fingerprint) + ", " + (r.tcp.os ? clean(r.tcp.os) : tr("unknown stack")) + ", ttl " + clean(r.tcp.ttl) + " (" + tr("{n} hops", { n: clean(r.tcp.hops) }) + ")" +
+        (r.tcp.rtt_ms ? ", " + tr("round trip {ms} ms", { ms: clean(r.tcp.rtt_ms) }) : "") + (c.rtt_gap_ms ? ", " + tr("{ms} ms more to the TLS end", { ms: clean(c.rtt_gap_ms) }) : "")]);
     }
     if (r.h2 && r.h2.present) {
-      facts.push(["h2", clean(r.h2.fingerprint + (r.h2.header_order && r.h2.header_order.length ? ", headers " + r.h2.header_order.join(", ") : ""))]);
+      facts.push(["h2", clean(r.h2.fingerprint) + (r.h2.header_order && r.h2.header_order.length ? ", " + tr("headers {list}", { list: clean(r.h2.header_order.join(", ")) }) : "")]);
     }
     if (r.h1 && r.h1.present) {
-      facts.push(["h1", clean(r.h1.fingerprint + ", headers " + (r.h1.header_order || []).join(", "))]);
+      facts.push(["h1", clean(r.h1.fingerprint) + ", " + tr("headers {list}", { list: clean((r.h1.header_order || []).join(", ")) })]);
     }
     if (r.body && r.body.type) {
-      facts.push(["body", clean(bodySummary(r.body))]);
+      facts.push([tr("body"), clean(bodySummary(r.body))]);
     }
     if (r.robots) {
-      facts.push(["robots.txt", r.robots === "disallow" ? "disallows this for " + clean(c.bot) : "allows this for " + clean(c.bot)]);
+      facts.push(["robots.txt", r.robots === "disallow" ? tr("disallows this for {bot}", { bot: clean(c.bot) }) : tr("allows this for {bot}", { bot: clean(c.bot) })]);
     }
     if (r.mcp && r.mcp.endpoint) {
       const m = r.mcp;
-      facts.push(["mcp", clean(m.endpoint + ", " + m.kind +
-        (m.tools && m.tools.length ? ", tools " + m.tools.join(" ") : m.methods && m.methods.length ? ", " + m.methods.join(" ") : "") +
-        (m.kind === "message" && !m.valid ? ", not JSON-RPC" : "") + (m.session ? ", in a session" : "") +
-        (m.rate_1m ? ", " + m.rate_1m + " messages in the last minute" : ""))]);
+      facts.push(["mcp", clean(m.endpoint + ", " + m.kind) +
+        (m.tools && m.tools.length ? ", " + tr("tools {list}", { list: clean(m.tools.join(" ")) }) : m.methods && m.methods.length ? clean(", " + m.methods.join(" ")) : "") +
+        (m.kind === "message" && !m.valid ? ", " + tr("not JSON-RPC") : "") + (m.session ? ", " + tr("in a session") : "") +
+        (m.rate_1m ? ", " + tr("{n} messages in the last minute", { n: clean(m.rate_1m) }) : "")]);
     }
     if (r.api && r.api.name) {
       const a = r.api;
-      facts.push(["api", el("span", {}, el("button", { type: "button", class: "link", title: a.unknown ? "Show the decisions its document lacks" : "Show this operation's decisions",
-        onclick: () => filterByAPI(a.name, a.unknown ? "unknown" : a.operation) }, clean(a.name + ", " + (a.unknown === "path" ? "no such path in its OpenAPI document" :
-        a.unknown === "method" ? "the path has no " + r.method + " in its OpenAPI document" : "operation " + a.operation))),
-        clean((a.body_unchecked ? ", body too large to check" : "") + (a.violations && a.violations.length ? ": " + a.violations.join("; ") : "")))]);
+      facts.push(["api", el("span", {}, el("button", { type: "button", class: "link", title: a.unknown ? tr("Show the decisions its document lacks") : tr("Show this operation's decisions"),
+        onclick: () => filterByAPI(a.name, a.unknown ? "unknown" : a.operation) }, clean(a.name) + ", " + (a.unknown === "path" ? tr("no such path in its OpenAPI document") :
+        a.unknown === "method" ? tr("the path has no {method} in its OpenAPI document", { method: clean(r.method) }) : tr("operation {operation}", { operation: clean(a.operation) }))),
+        (a.body_unchecked ? ", " + tr("body too large to check") : "") + (a.violations && a.violations.length ? clean(": " + a.violations.join("; ")) : ""))]);
     }
     if (r.swarm && r.swarm.id) {
       const s = r.swarm;
-      facts.push(["swarm", el("span", {}, el("button", { type: "button", class: "link", title: "Show this swarm's decisions", onclick: () => filterBy("q", s.id) }, s.id),
-        ", " + fmt(s.rate_1m) + " requests from " + fmt(s.ips_1m) + " clients in the last minute; spread " + share(s.spread) +
-        ", " + share(s.cookieless) + " without cookie, " + share(s.returning) + " returning, " + share(s.refererless) + " without referer, " + share(s.blocked) + " refused" +
-        (s.cost_1m ? ", cost " + fmt(s.cost_1m) : ""))]);
+      facts.push([tr("swarm"), el("span", {}, el("button", { type: "button", class: "link", title: tr("Show this swarm's decisions"), onclick: () => filterBy("q", s.id) }, s.id),
+        ", " + tr("{n} requests from {clients} clients in the last minute; spread {spread}, {cookieless} without cookie, {returning} returning, {refererless} without referer, {blocked} refused", {
+          n: fmt(s.rate_1m), clients: fmt(s.ips_1m), spread: share(s.spread), cookieless: share(s.cookieless), returning: share(s.returning), refererless: share(s.refererless), blocked: share(s.blocked),
+        }) + (s.cost_1m ? ", " + tr("cost {n}", { n: fmt(s.cost_1m) }) : ""))]);
     }
     if (c.net) {
-      facts.push(["network", clean(c.net) + ", " + fmt(c.net_rate_1m) + " requests from " + fmt(c.net_clients_1m) + " clients in the last minute; " +
-        fmt(c.net_alike_rate_1m) + " from " + fmt(c.net_alike_clients_1m) + " that look alike" + (c.net_penalty ? ", penalty " + fmt(c.net_penalty) : "")]);
+      facts.push([tr("network"), clean(c.net) + ", " + tr("{n} requests from {clients} clients in the last minute; {alike} from {alikeClients} that look alike", {
+        n: fmt(c.net_rate_1m), clients: fmt(c.net_clients_1m), alike: fmt(c.net_alike_rate_1m), alikeClients: fmt(c.net_alike_clients_1m),
+      }) + (c.net_penalty ? ", " + tr("penalty {n}", { n: fmt(c.net_penalty) }) : "")]);
     }
     if (r.cost) {
-      facts.push(["cost", clean(r.cost + " expected" + (r.cost_spent ? ", " + r.cost_spent + " spent" : "") +
-        (r.route ? " (route " + r.route + ")" : "") + "; " + fmt(c.cost_1m) + " for this client in the last minute")]);
+      facts.push([tr("cost"), tr("{n} expected", { n: clean(r.cost) }) + (r.cost_spent ? ", " + tr("{n} spent", { n: clean(r.cost_spent) }) : "") +
+        (r.route ? " (" + tr("route {route}", { route: clean(r.route) }) + ")" : "") + "; " + tr("{n} for this client in the last minute", { n: fmt(c.cost_1m) })]);
     }
     if (!e.partial) {
-      facts.push(["behaviour", c.rate_1m + " requests, " + c.not_found_1m + " not found, " + c.errors_1m + " errors, " +
-        c.distinct_paths_1m + " paths in the last minute; penalty " + (c.penalty || 0).toFixed(1)]);
+      facts.push([tr("behaviour"), tr("{n} requests, {notFound} not found, {errors} errors, {paths} paths in the last minute; penalty {penalty}", {
+        n: c.rate_1m, notFound: c.not_found_1m, errors: c.errors_1m, paths: c.distinct_paths_1m, penalty: (c.penalty || 0).toFixed(1),
+      })]);
     } else if (c.penalty || c.rate_1m) {
-      facts.push(["behaviour", fmt(c.rate_1m || 0) + " requests in the last minute; penalty " + (c.penalty || 0).toFixed(1)]);
+      facts.push([tr("behaviour"), tr("{n} requests in the last minute; penalty {penalty}", { n: fmt(c.rate_1m || 0), penalty: (c.penalty || 0).toFixed(1) })]);
     }
     // Read back from the log system (events.history): this worker no
     // longer holds it, so what needs the decision in memory is left out.
     const hist = !!e.history;
     const from = hist ? el("p", { class: "meta" },
-      "Read back from " + sourceName(e.history) +
-      (e.partial ? ": only the fields log shipping sends. With include_event on the output that sends them, older decisions keep their whole trace. " : ". "),
-      e.link ? el("a", { href: e.link, target: "_blank", rel: "noopener noreferrer" }, "Open it there") : null) : null;
+      (e.partial
+        ? tr("Read back from {source}: only the fields log shipping sends. With include_event on the output that sends them, older decisions keep their whole trace.", { source: sourceName(e.history) })
+        : tr("Read back from {source}.", { source: sourceName(e.history) })) + " ",
+      e.link ? el("a", { href: e.link, target: "_blank", rel: "noopener noreferrer" }, tr("Open it there")) : null) : null;
 
-    const verdict = el("p", { class: "verdict" }, el("span", { class: "act-" + d.action }, d.action), ", score " + d.score,
-      d.reason ? ", reason " + clean(d.reason) : "");
+    const verdict = el("p", { class: "verdict" }, el("span", { class: "act-" + d.action }, d.action), ", " + tr("score {score}", { score: d.score }),
+      d.reason ? ", " + tr("reason {reason}", { reason: clean(d.reason) }) : "");
     const shadow = d.shadow_action !== d.action || d.shadow_score !== d.score
-      ? el("p", { class: "meta" }, "With shadow rules enforced: " + d.shadow_action + ", score " + d.shadow_score + ".")
+      ? el("p", { class: "meta" }, tr("With shadow rules enforced: {action}, score {score}.", { action: d.shadow_action, score: d.shadow_score }))
       : null;
 
     return el("div", { class: "well", key: r.id },
       hist ? null : el("div", { class: "prompt" },
         el("p", {}, el("span", { class: "prompt__sign", "aria-hidden": "true" }, "$ "), "tempeh ctl why ", el("span", { class: "prompt__arg" }, clean(r.id))),
         el("span", { class: "prompt__acts" },
-          copyIcon("Copy the command", "copy", "tempeh ctl why " + r.id, "Copied the command."),
-          copyIcon("Copy the whole trace, as tempeh ctl why prints it", "trace", () => traceText(r.id), "Copied the trace of " + clean(r.id) + "."),
-          el("button", { type: "button", class: "btn btn--icon btn--copy", "aria-pressed": String(quick.id === r.id), "aria-label": "Make a rule from this decision",
-            title: "Make a rule from this decision", onclick: () => quickToggle(e) }, icon(ICONS.rule)),
+          copyIcon(tr("Copy the command"), "copy", "tempeh ctl why " + r.id, tr("Copied the command.")),
+          copyIcon(tr("Copy the whole trace, as tempeh ctl why prints it"), "trace", () => traceText(r.id), tr("Copied the trace of {id}.", { id: clean(r.id) })),
+          el("button", { type: "button", class: "btn btn--icon btn--copy", "aria-pressed": String(quick.id === r.id), "aria-label": tr("Make a rule from this decision"),
+            title: tr("Make a rule from this decision"), onclick: () => quickToggle(e) }, icon(ICONS.rule)),
           allowed.enabled && allowed.share ? el("button", { type: "button", class: "btn btn--icon btn--copy", "aria-pressed": String(sharing.id === r.id),
-            "aria-label": "Share this decision with someone without the dashboard", title: "Share this decision with someone without the dashboard",
+            "aria-label": tr("Share this decision with someone without the dashboard"), title: tr("Share this decision with someone without the dashboard"),
             onclick: () => shareToggle(e) }, icon(ICONS.share)) : null)),
       from,
       hist ? null : quickPanel(e),
       hist ? null : sharePanel(e),
       el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
-      c.ua_tls_mismatch ? el("p", { class: "flag-note" }, "The user-agent claims a browser the TLS handshake does not match.") : null,
-      c.browser_gaps && c.browser_gaps.length ? el("p", { class: "flag-note" }, "The user-agent claims a browser, but the request lacks what it always sends: " + clean(c.browser_gaps.join(", ")) + ".") : null,
-      c.ua_os_mismatch ? el("p", { class: "flag-note" }, "The user-agent names another operating system than the TCP stack the connection came from.") : null,
-      c.ua_h2_mismatch ? el("p", { class: "flag-note" }, "The user-agent names a browser whose HTTP/2 stack sends its pseudo-headers in another order.") : null,
-      c.early_retries_1m ? el("p", { class: "flag-note" }, c.early_retries_1m + " requests in the last minute came before Retry-After had passed.") : null,
+      c.ua_tls_mismatch ? el("p", { class: "flag-note" }, tr("The user-agent claims a browser the TLS handshake does not match.")) : null,
+      c.browser_gaps && c.browser_gaps.length ? el("p", { class: "flag-note" }, tr("The user-agent claims a browser, but the request lacks what it always sends: {list}.", { list: clean(c.browser_gaps.join(", ")) })) : null,
+      c.ua_os_mismatch ? el("p", { class: "flag-note" }, tr("The user-agent names another operating system than the TCP stack the connection came from.")) : null,
+      c.ua_h2_mismatch ? el("p", { class: "flag-note" }, tr("The user-agent names a browser whose HTTP/2 stack sends its pseudo-headers in another order.")) : null,
+      c.early_retries_1m ? el("p", { class: "flag-note" }, tr("{n} requests in the last minute came before Retry-After had passed.", { n: clean(c.early_retries_1m) })) : null,
       verdict, shadow,
-      e.partial ? (d.matches && d.matches.length ? el("p", {}, "Matched rules: " + clean(d.matches.map((m) => m.rule).join(", ")) + ".") : null)
-        : matchTable("Matched rules", d.matches),
-      matchTable("Matched after the response, added to the client's reputation", e.response_matches),
-      (d.errors || []).map((x) => el("p", { class: "meta" }, "Rule error: " + clean(x))),
+      e.partial ? (d.matches && d.matches.length ? el("p", {}, tr("Matched rules: {list}.", { list: clean(d.matches.map((m) => m.rule).join(", ")) })) : null)
+        : matchTable(tr("Matched rules"), d.matches),
+      matchTable(tr("Matched after the response, added to the client's reputation"), e.response_matches),
+      (d.errors || []).map((x) => el("p", { class: "meta" }, tr("Rule error: {error}", { error: clean(x) }))),
       el("dl", { class: "trace" },
-        el("dt", {}, "response"), el("dd", {}, r.status ? statusName(r.status) : "none"),
-        el("dt", {}, "handled in"), el("dd", {}, (e.duration_ms || 0).toFixed(2) + " ms"),
-        e.node ? [el("dt", {}, "worker"), el("dd", {}, clean(e.node))] : null));
+        el("dt", {}, tr("response")), el("dd", {}, r.status ? statusName(r.status) : tr("none")),
+        el("dt", {}, tr("handled in")), el("dd", {}, (e.duration_ms || 0).toFixed(2) + " ms"),
+        e.node ? [el("dt", {}, tr("worker")), el("dd", {}, clean(e.node))] : null));
   }
 
   // Copies a value; the label says what happened for a moment.
   function copyButton(value) {
     if (!navigator.clipboard) return null;
-    const b = el("button", { type: "button", class: "link", "aria-live": "polite" }, "copy");
+    const b = el("button", { type: "button", class: "link", "aria-live": "polite" }, tr("copy"));
     b.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(value);
-        b.textContent = "copied";
+        b.textContent = tr("copied");
       } catch {
-        b.textContent = "copy failed";
+        b.textContent = tr("copy failed");
       }
-      setTimeout(() => { b.textContent = "copy"; }, 1400);
+      setTimeout(() => { b.textContent = tr("copy"); }, 1400);
     });
     return b;
   }
@@ -1796,12 +1814,12 @@
     b.addEventListener("click", async () => {
       try {
         const value = typeof text === "function" ? await text() : text;
-        if (!value) throw new Error("nothing to copy yet");
+        if (!value) throw new Error(tr("nothing to copy yet"));
         await navigator.clipboard.writeText(value);
         b.replaceChildren(icon(ICONS.done));
         say(done);
       } catch (err) {
-        say("Could not copy: " + clean(err.message || String(err)), true);
+        say(tr("Could not copy: {error}", { error: clean(err.message || String(err)) }), true);
       }
       setTimeout(() => b.replaceChildren(icon(ICONS[iconName])), 1400);
     });
@@ -1818,23 +1836,26 @@
   function quickPicks(e) {
     const r = e.request, c = r.client || {}, s = JSON.stringify, ua = (r.headers || {})["user-agent"];
     const ja4 = (r.tls || {}).ja4, host = hostOf(r.host);
+    // Each pick: its key, its label in English (the rule's title, as rule
+    // titles are), its CEL, and its label as the page shows it.
     return [
-      ["ip", "client " + r.client_ip, "client.ip == " + s(r.client_ip)],
-      c.asn ? ["asn", "network AS" + c.asn + (c.as_org ? " " + c.as_org : ""), "client.asn == " + c.asn] : null,
-      c.country ? ["country", "country " + c.country, "client.country == " + s(c.country)] : null,
-      c.onion ? ["onion", "every visitor of the onion service", "client.onion"] : null,
-      host ? ["host", "host " + host, "req.host_normalized == " + s(host)] : null,
-      r.backend ? ["backend", "route " + r.backend, "req.backend == " + s(r.backend)] : null,
-      ["path", "path " + r.path, "req.path == " + s(r.path)],
-      ["method", "method " + r.method, "req.method == " + s(r.method)],
-      ua ? ["ua", "user-agent " + ua, "req.ua == " + s(ua)] : null,
-      ja4 ? ["ja4", "JA4 " + ja4, "tls.ja4 == " + s(ja4)] : null,
-      r.h1 && r.h1.fingerprint ? ["h1", "HTTP/1.1 headers " + r.h1.fingerprint, "h1.fingerprint == " + s(r.h1.fingerprint)] : null,
-      c.category ? ["category", "category " + c.category, "client.category == " + s(c.category)] : null,
-      c.bot ? ["bot", "bot " + c.bot + (c.bot_verified ? " (verified)" : ""), "client.bot == " + s(c.bot) + (c.bot_verified ? " && client.bot_verified" : "")] : null,
-      r.swarm && r.swarm.id ? ["swarm", "swarm " + r.swarm.id, "swarm.id == " + s(r.swarm.id)] : null,
-      r.mcp && r.mcp.endpoint ? ["mcp", "MCP endpoint " + r.mcp.endpoint, "mcp.name == " + s(r.mcp.endpoint)] : null,
-      r.api && r.api.operation ? ["api", "API operation " + r.api.operation, "api.name == " + s(r.api.name) + " && api.operation == " + s(r.api.operation)] : null,
+      ["ip", "client " + r.client_ip, "client.ip == " + s(r.client_ip), tr("client {value}", { value: r.client_ip })],
+      c.asn ? ["asn", "network AS" + c.asn + (c.as_org ? " " + c.as_org : ""), "client.asn == " + c.asn, tr("network {value}", { value: "AS" + c.asn + (c.as_org ? " " + c.as_org : "") })] : null,
+      c.country ? ["country", "country " + c.country, "client.country == " + s(c.country), tr("country {value}", { value: c.country })] : null,
+      c.onion ? ["onion", "every visitor of the onion service", "client.onion", tr("every visitor of the onion service")] : null,
+      host ? ["host", "host " + host, "req.host_normalized == " + s(host), tr("host {value}", { value: host })] : null,
+      r.backend ? ["backend", "route " + r.backend, "req.backend == " + s(r.backend), tr("route {value}", { value: r.backend })] : null,
+      ["path", "path " + r.path, "req.path == " + s(r.path), tr("path {value}", { value: r.path })],
+      ["method", "method " + r.method, "req.method == " + s(r.method), tr("method {value}", { value: r.method })],
+      ua ? ["ua", "user-agent " + ua, "req.ua == " + s(ua), "user-agent " + ua] : null,
+      ja4 ? ["ja4", "JA4 " + ja4, "tls.ja4 == " + s(ja4), "JA4 " + ja4] : null,
+      r.h1 && r.h1.fingerprint ? ["h1", "HTTP/1.1 headers " + r.h1.fingerprint, "h1.fingerprint == " + s(r.h1.fingerprint), tr("HTTP/1.1 headers {value}", { value: r.h1.fingerprint })] : null,
+      c.category ? ["category", "category " + c.category, "client.category == " + s(c.category), tr("category {value}", { value: c.category })] : null,
+      c.bot ? ["bot", "bot " + c.bot + (c.bot_verified ? " (verified)" : ""), "client.bot == " + s(c.bot) + (c.bot_verified ? " && client.bot_verified" : ""),
+        c.bot_verified ? tr("bot {value} (verified)", { value: c.bot }) : tr("bot {value}", { value: c.bot })] : null,
+      r.swarm && r.swarm.id ? ["swarm", "swarm " + r.swarm.id, "swarm.id == " + s(r.swarm.id), tr("swarm {value}", { value: r.swarm.id })] : null,
+      r.mcp && r.mcp.endpoint ? ["mcp", "MCP endpoint " + r.mcp.endpoint, "mcp.name == " + s(r.mcp.endpoint), tr("MCP endpoint {value}", { value: r.mcp.endpoint })] : null,
+      r.api && r.api.operation ? ["api", "API operation " + r.api.operation, "api.name == " + s(r.api.name) + " && api.operation == " + s(r.api.operation), tr("API operation {value}", { value: r.api.operation })] : null,
     ].filter(Boolean);
   }
 
@@ -1851,17 +1872,17 @@
     if (quick.id !== e.request.id) return null;
     const yaml = quickYAML(e);
     const again = () => renderWhy();
-    return el("div", { class: "quick", role: "group", "aria-label": "A rule from this decision" },
-      el("p", { class: "meta" }, "Click what the rule should match; all of it must."),
-      el("div", { class: "quick__picks" }, quickPicks(e).map(([k, label]) =>
-        el("button", { type: "button", class: "chip quick__pick", "aria-pressed": String(quick.picks.has(k)), title: clean(label),
-          onclick: () => { if (quick.picks.has(k)) quick.picks.delete(k); else quick.picks.add(k); again(); } }, clean(label)))),
+    return el("div", { class: "quick", role: "group", "aria-label": tr("A rule from this decision") },
+      el("p", { class: "meta" }, tr("Click what the rule should match; all of it must.")),
+      el("div", { class: "quick__picks" }, quickPicks(e).map(([k, , , shown]) =>
+        el("button", { type: "button", class: "chip quick__pick", "aria-pressed": String(quick.picks.has(k)), title: clean(shown),
+          onclick: () => { if (quick.picks.has(k)) quick.picks.delete(k); else quick.picks.add(k); again(); } }, clean(shown)))),
       el("div", { class: "field-row quick__do" },
-        el("label", { for: "quick-action", class: "field__label" }, "then"),
+        el("label", { for: "quick-action", class: "field__label" }, tr("then")),
         el("select", { id: "quick-action", class: "select", onchange: (ev) => { quick.action = ev.target.value; again(); } },
-          QUICK_ACTIONS.map((a) => el("option", { value: a, selected: a === quick.action }, a))),
-        el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickTest(yaml) }, "test it"),
-        allowed.admin ? el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickAdd(yaml) }, "add in shadow") : null),
+          QUICK_ACTIONS.map((a) => el("option", { value: a, selected: a === quick.action }, a))), // the action as the rule below writes it
+        el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickTest(yaml) }, tr("test it")),
+        allowed.admin ? el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickAdd(yaml) }, tr("add in shadow")) : null),
       yaml ? el("pre", { class: "quick__yaml" }, el("code", {}, yaml.split("\n").map(clean).join("\n"))) : null); // line by line: the breaks are its own
   }
 
@@ -1883,12 +1904,12 @@
     setPage("rules", false);
     showTester();
     $("test-rule").focus({ preventScroll: true });
-    say("The rule is in Test a rule: test it against recorded traffic, then add it.");
+    say(tr("The rule is in Test a rule: test it against recorded traffic, then add it."));
   }
 
   function quickAdd(yaml) {
     return doing(() => write("POST", "api/policies", yaml, "text/plain"),
-      "Added in shadow: it records what it would do. Switch it to enforce under Rules.");
+      tr("Added in shadow: it records what it would do. Switch it to enforce under Rules."));
   }
 
   // A link that shows a decision to someone without the dashboard, such as
@@ -1896,19 +1917,19 @@
   // detail shows, that opens as often as chosen until it expires. The link
   // is shown once; tempeh keeps only the hash of its token.
   const sharing = { id: "", detail: "summary", ttl: "24h", views: "1", note: "", url: "" };
-  const SHARE_TTLS = [["1h", "1 hour"], ["24h", "1 day"], ["72h", "3 days"], ["168h", "7 days"]];
-  const SHARE_VIEWS = [["1", "once"], ["3", "3 times"], ["0", "until it expires"]];
-  const SHARE_ABOUT = "The summary says what happened and why, with the address masked; technical adds the full address, the user-agent, the JA4, the score and the signals. Headers, cookies and query values are never in it.";
+  const SHARE_TTLS = [["1h", tr("1 hour")], ["24h", tr("1 day")], ["72h", tr("3 days")], ["168h", tr("7 days")]];
+  const SHARE_VIEWS = [["1", tr("once")], ["3", tr("3 times")], ["0", tr("until it expires")]];
+  const SHARE_ABOUT = tr("The summary says what happened and why, with the address masked; technical adds the full address, the user-agent, the JA4, the score and the signals. Headers, cookies and query values are never in it.");
 
   // The form for a link: key says what it is for (a request id, or the
   // decisions the list shows), create makes it with the form's settings.
   function shareForm(key, label, intro, create) {
     if (sharing.id !== key) return null;
     if (sharing.url) {
-      return el("div", { class: "quick", role: "group", "aria-label": "The shared link" },
-        el("p", { class: "meta" }, "Send this link. It is shown only now: tempeh keeps no more than its hash. Withdraw it under Settings, Shared links."),
+      return el("div", { class: "quick", role: "group", "aria-label": tr("The shared link") },
+        el("p", { class: "meta" }, tr("Send this link. It is shown only now: tempeh keeps no more than its hash. Withdraw it under Settings, Shared links.")),
         el("div", { class: "share__link" }, el("code", { class: "share__url" }, sharing.url),
-          copyIcon("Copy the link", "copy", sharing.url, "Copied the link.")));
+          copyIcon(tr("Copy the link"), "copy", sharing.url, tr("Copied the link."))));
     }
     const pick = (id, name, opts, k) => el("span", { class: "field" },
       el("label", { for: id, class: "field__label" }, name),
@@ -1917,16 +1938,16 @@
     return el("div", { class: "quick", role: "group", "aria-label": label },
       el("p", { class: "meta" }, intro + " " + SHARE_ABOUT),
       el("div", { class: "field-row" },
-        pick("share-detail", "detail", [["summary", "summary"], ["technical", "technical"]], "detail"),
-        pick("share-ttl", "works for", SHARE_TTLS, "ttl"),
-        pick("share-views", "opens", SHARE_VIEWS, "views")),
-      el("label", { for: "share-note", class: "field__label" }, "note at the top (optional)"),
-      el("textarea", { id: "share-note", class: "textarea textarea--prose", rows: "3", maxlength: "2000", placeholder: "What you want them to know, or do",
+        pick("share-detail", tr("detail"), [["summary", tr("summary")], ["technical", tr("technical")]], "detail"),
+        pick("share-ttl", tr("works for"), SHARE_TTLS, "ttl"),
+        pick("share-views", tr("opens"), SHARE_VIEWS, "views")),
+      el("label", { for: "share-note", class: "field__label" }, tr("note at the top (optional)")),
+      el("textarea", { id: "share-note", class: "textarea textarea--prose", rows: "3", maxlength: "2000", placeholder: tr("What you want them to know, or do"),
         oninput: (ev) => { sharing.note = ev.target.value; } }, sharing.note),
-      el("div", { class: "field-row" }, el("button", { type: "button", class: "btn", onclick: () => shareCreate(create) }, "create link")));
+      el("div", { class: "field-row" }, el("button", { type: "button", class: "btn", onclick: () => shareCreate(create) }, tr("create link"))));
   }
 
-  const sharePanel = (e) => shareForm(e.request.id, "Share this decision", "A link for someone without the dashboard.",
+  const sharePanel = (e) => shareForm(e.request.id, tr("Share this decision"), tr("A link for someone without the dashboard."),
     (body) => write("POST", "api/events/" + encodeURIComponent(e.request.id) + "/share", body));
 
   function shareToggle(e) {
@@ -1940,9 +1961,13 @@
     const body = { detail: sharing.detail, ttl: sharing.ttl, views: +sharing.views, note: sharing.note };
     let link = null;
     const ok = await doing(async () => { link = await create(body); },
-      () => "Link made" + (link.count ? " for " + link.count + (link.count === 1 ? " decision" : " decisions") +
-        (link.lines && link.lines < link.count ? " in " + link.lines + (link.lines === 1 ? " line" : " lines") : "") : "") + ": " +
-        (link.views === 1 ? "it opens once" : link.views ? "it opens " + link.views + " times" : "it opens") + " until " + stamp(link.expires) + ".");
+      () => {
+        const opens = link.views === 1 ? tr("it opens once") : link.views ? tr("it opens {n} times", { n: link.views }) : tr("it opens");
+        if (!link.count) return tr("Link made: {opens} until {until}.", { opens, until: stamp(link.expires) });
+        const what = (link.count === 1 ? tr("for 1 decision") : tr("for {n} decisions", { n: fmt(link.count) })) +
+          (link.lines && link.lines < link.count ? " " + (link.lines === 1 ? tr("in 1 line") : tr("in {n} lines", { n: fmt(link.lines) })) : "");
+        return tr("Link made {what}: {opens} until {until}.", { what, opens, until: stamp(link.expires) });
+      });
     if (ok && link) {
       sharing.url = link.url;
       renderWhy();
@@ -1967,9 +1992,10 @@
     if (!can && sharing.id.startsWith("group:")) sharing.id = "";
     $("ledger-share").setAttribute("aria-pressed", String(sharing.id === groupKey()));
     const n = Math.min(state.total || state.events.length, 10000);
-    const panel = can ? shareForm(groupKey(), "Share these decisions",
-      "One link to " + (n === 1 ? "the decision" : ((state.total || 0) > 10000 ? "the newest " : "all ") + n.toLocaleString("en") + " decisions") +
-        " the list shows, as one report: what they have in common once, the same requests on one line with how often they came.",
+    const panel = can ? shareForm(groupKey(), tr("Share these decisions"),
+      n === 1 ? tr("One link to the decision the list shows, as one report: what they have in common once, the same requests on one line with how often they came.")
+        : (state.total || 0) > 10000 ? tr("One link to the newest {n} decisions the list shows, as one report: what they have in common once, the same requests on one line with how often they came.", { n: fmt(n) })
+          : tr("One link to all {n} decisions the list shows, as one report: what they have in common once, the same requests on one line with how often they came.", { n: fmt(n) }),
       (body) => write("POST", "api/shares", JSON.stringify({ ...body, filter: groupFilter() }))) : null;
     $("share-group").hidden = !panel;
     if (panel) full($("share-group"), panel);
@@ -1986,53 +2012,53 @@
   // The links that still work, under Settings: withdraw one, and it stops
   // working at once.
   function renderShares(list) {
-    $("shares-meta").textContent = list.length ? list.length + (list.length === 1 ? " link" : " links") : "";
+    $("shares-meta").textContent = list.length ? (list.length === 1 ? tr("{n} link", { n: 1 }) : tr("{n} links", { n: fmt(list.length) })) : "";
     if (!list.length) {
-      empty($("shares"), "No shared links.", "Share a decision from its trace (the share button beside the copy buttons), or the decisions a filter shows (the share button beside the search).");
+      empty($("shares"), tr("No shared links."), tr("Share a decision from its trace (the share button beside the copy buttons), or the decisions a filter shows (the share button beside the search)."));
       return;
     }
-    const opened = (s) => s.views ? s.viewed + " of " + s.views : String(s.viewed);
+    const opened = (s) => s.views ? tr("{viewed} of {views}", { viewed: s.viewed, views: s.views }) : String(s.viewed);
     full($("shares"), grid("shares", list, [
-      { key: "request", label: "request", sort: (s) => s.event || s.scope || "" },
-      { key: "site", label: "site", cls: "opt--narrow", sort: (s) => s.host },
-      { key: "detail", label: "detail", cls: "opt--mid", sort: (s) => s.detail },
-      { key: "opened", label: "opened", cls: "num", sort: (s) => s.viewed },
-      { key: "until", label: "until", cls: "opt", sort: (s) => Date.parse(s.expires) },
-      { key: "by", label: "by", cls: "opt--mid", sort: (s) => s.by },
+      { key: "request", label: tr("request"), sort: (s) => s.event || s.scope || "" },
+      { key: "site", label: tr("site"), cls: "opt--narrow", sort: (s) => s.host },
+      { key: "detail", label: tr("detail"), cls: "opt--mid", sort: (s) => s.detail },
+      { key: "opened", label: tr("opened"), cls: "num", sort: (s) => s.viewed },
+      { key: "until", label: tr("until"), cls: "opt", sort: (s) => Date.parse(s.expires) },
+      { key: "by", label: tr("by"), cls: "opt--mid", sort: (s) => s.by },
       actionsCol(),
     ], (s) => el("tr", { key: s.id },
         el("td", { class: "fill-wide" }, s.event
-          ? el("button", { type: "button", class: "link mono clip", title: "Show the decision", onclick: () => filterBy("q", s.event) }, clean(s.event))
-          : el("span", { class: "clip", title: clean(s.scope || "") }, s.count + (s.count === 1 ? " decision" : " decisions") + (s.scope ? ", " + clean(s.scope) : ""))),
+          ? el("button", { type: "button", class: "link mono clip", title: tr("Show the decision"), onclick: () => filterBy("q", s.event) }, clean(s.event))
+          : el("span", { class: "clip", title: clean(s.scope || "") }, (s.count === 1 ? tr("{n} decision", { n: 1 }) : tr("{n} decisions", { n: fmt(s.count) })) + (s.scope ? ", " + clean(s.scope) : ""))),
         el("td", { class: "opt--narrow nowrap" }, clean(s.host)),
         el("td", { class: "meta opt--mid nowrap" }, clean(s.detail)),
         el("td", { class: "num nowrap" }, opened(s)),
         el("td", { class: "meta opt nowrap" }, stamp(s.expires)),
         el("td", { class: "meta opt--mid nowrap" }, el("span", { class: "clip clip--short", title: clean(s.by || "") }, clean(s.by || ""))),
-        el("td", { class: "nowrap" }, sureButton("withdraw", () => doing(removal("share:" + s.id, "api/shares/" + encodeURIComponent(s.id)),
-          "Link to " + clean(s.event) + " withdrawn: it no longer opens."), "share:" + s.id))), { label: "Shared link pages" }));
+        el("td", { class: "nowrap" }, sureButton(tr("withdraw"), () => doing(removal("share:" + s.id, "api/shares/" + encodeURIComponent(s.id)),
+          tr("Link to {event} withdrawn: it no longer opens.", { event: clean(s.event) })), "share:" + s.id))), { label: tr("Shared link pages") }));
   }
 
   // The API tokens made with a role (admins only). A token is shown once,
   // when it is made, above the list.
   function renderTokens(list) {
     if (!list.length) {
-      empty($("tokens"), "No tokens made with a role.", "The admin and read tokens in the data directory work as before; make one here for each script, with the role it needs.");
+      empty($("tokens"), tr("No tokens made with a role."), tr("The admin and read tokens in the data directory work as before; make one here for each script, with the role it needs."));
       return;
     }
     full($("tokens"), grid("tokens", list, [
-      { key: "name", label: "name", sort: (t) => t.name },
-      { key: "role", label: "role", sort: (t) => t.role },
-      { key: "until", label: "until", cls: "opt", sort: (t) => t.expires ? Date.parse(t.expires) : Infinity },
-      { key: "by", label: "by", cls: "opt--mid", sort: (t) => t.by },
+      { key: "name", label: tr("name"), sort: (t) => t.name },
+      { key: "role", label: tr("role"), sort: (t) => t.role },
+      { key: "until", label: tr("until"), cls: "opt", sort: (t) => t.expires ? Date.parse(t.expires) : Infinity },
+      { key: "by", label: tr("by"), cls: "opt--mid", sort: (t) => t.by },
       actionsCol(),
     ], (t) => el("tr", { key: t.id },
         el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(t.id) }, clean(t.name))),
         el("td", { class: "nowrap" }, clean(t.role)),
-        el("td", { class: "meta opt nowrap" }, t.expires ? stamp(t.expires) + (t.expired ? " (expired)" : "") : "until taken back"),
+        el("td", { class: "meta opt nowrap" }, t.expires ? stamp(t.expires) + (t.expired ? " (" + tr("expired") + ")" : "") : tr("until taken back")),
         el("td", { class: "meta opt--mid nowrap" }, el("span", { class: "clip clip--short", title: clean(t.by || "") }, clean(t.by || ""))),
-        el("td", { class: "nowrap" }, sureButton("take back", () => doing(removal("token:" + t.id, "api/tokens/" + encodeURIComponent(t.id)),
-          "Token " + clean(t.name) + " taken back: it no longer works."), "token:" + t.id))), { label: "Token pages" }));
+        el("td", { class: "nowrap" }, sureButton(tr("take back"), () => doing(removal("token:" + t.id, "api/tokens/" + encodeURIComponent(t.id)),
+          tr("Token {name} taken back: it no longer works.", { name: clean(t.name) })), "token:" + t.id))), { label: tr("Token pages") }));
   }
 
   const urlHost = (u) => { try { return new URL(u).host; } catch { return String(u || ""); } };
@@ -2042,30 +2068,31 @@
   function renderMCP(rep) {
     $("mcp-block").hidden = !rep.enabled;
     if (!rep.enabled) return;
-    $("mcp-meta").textContent = "Apps allowed to use tempeh at " + clean(rep.url) + ": they read" +
-      (rep.write ? ", and act where the person ticked it" : "") + ". Taken back, a client stops at once.";
+    $("mcp-meta").textContent = rep.write
+      ? tr("Apps allowed to use tempeh at {url}: they read, and act where the person ticked it. Taken back, a client stops at once.", { url: clean(rep.url) })
+      : tr("Apps allowed to use tempeh at {url}: they read. Taken back, a client stops at once.", { url: clean(rep.url) });
     const list = (rep.grants || []).filter((g) => !isGone("mcp:" + g.id));
     if (!list.length) {
-      empty($("mcp-grants"), "No MCP client allowed.", "Add " + clean(rep.url) + " as a connector in Claude or another MCP client; you allow it on a page of this dashboard.");
+      empty($("mcp-grants"), tr("No MCP client allowed."), tr("Add {url} as a connector in Claude or another MCP client; you allow it on a page of this dashboard.", { url: clean(rep.url) }));
       return;
     }
     const others = list.some((g) => g.user !== list[0].user);
     full($("mcp-grants"), grid("mcp-grants", list, [
-      { key: "client", label: "client", sort: (g) => g.client },
-      others ? { key: "for", label: "for", sort: (g) => g.user } : null,
-      { key: "may", label: "may", sort: (g) => g.role },
-      { key: "renewed", label: "last renewed", cls: "opt", sort: (g) => Date.parse(g.refreshed) },
-      { key: "until", label: "until", cls: "opt--mid", sort: (g) => Date.parse(g.expires) },
+      { key: "client", label: tr("client"), sort: (g) => g.client },
+      others ? { key: "for", label: tr("for"), sort: (g) => g.user } : null,
+      { key: "may", label: tr("may"), sort: (g) => g.role },
+      { key: "renewed", label: tr("last renewed"), cls: "opt", sort: (g) => Date.parse(g.refreshed) },
+      { key: "until", label: tr("until"), cls: "opt--mid", sort: (g) => Date.parse(g.expires) },
       actionsCol(),
     ], (g) => el("tr", { key: g.id },
-        el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(g.client_id) + (g.redirect_host ? ", back to " + clean(g.redirect_host) : "") },
-          clean(g.client)), el("span", { class: "meta" }, " " + (g.registered ? "registered" : clean(urlHost(g.client_id))))),
+        el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(g.client_id) + (g.redirect_host ? ", " + tr("back to {host}", { host: clean(g.redirect_host) }) : "") },
+          clean(g.client)), el("span", { class: "meta" }, " " + (g.registered ? tr("registered") : clean(urlHost(g.client_id))))),
         others ? el("td", { class: "nowrap" }, el("span", { class: "clip clip--short", title: clean(g.user) }, clean(g.user))) : null,
-        el("td", { class: "nowrap" }, g.role === "none" ? "nothing (no role)" : g.role === "operator" ? "read, act" : "read"),
+        el("td", { class: "nowrap" }, g.role === "none" ? tr("nothing (no role)") : g.role === "operator" ? tr("read, act") : tr("read")),
         el("td", { class: "meta opt nowrap" }, stamp(g.refreshed)),
         el("td", { class: "meta opt--mid nowrap" }, stamp(g.expires)),
-        el("td", { class: "nowrap" }, sureButton("take back", () => doing(removal("mcp:" + g.id, "api/mcp/grants/" + encodeURIComponent(g.id)),
-          clean(g.client) + " taken back: it can no longer use tempeh."), "mcp:" + g.id))), { label: "MCP client pages" }));
+        el("td", { class: "nowrap" }, sureButton(tr("take back"), () => doing(removal("mcp:" + g.id, "api/mcp/grants/" + encodeURIComponent(g.id)),
+          tr("{client} taken back: it can no longer use tempeh.", { client: clean(g.client) })), "mcp:" + g.id))), { label: tr("MCP client pages") }));
   }
 
   // The trace of a decision as text, fetched once it is shown so that a
@@ -2074,7 +2101,7 @@
   function traceText(id) {
     if (!traces.has(id)) {
       traces.set(id, fetch("api/events/" + encodeURIComponent(id) + "/trace", { cache: "no-store" })
-        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status === 404 ? "the decision is no longer in memory" : r.status + " " + r.statusText))))
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status === 404 ? tr("the decision is no longer in memory") : r.status + " " + r.statusText))))
         .catch((err) => { traces.delete(id); throw err; }));
       if (traces.size > 50) traces.delete(traces.keys().next().value);
     }
@@ -2084,16 +2111,16 @@
   // ---- tops ------------------------------------------------------------------
 
   const TOPS = [
-    ["blocked_clients", "Blocked clients", "ip"],
-    ["blocked_paths", "Blocked paths", "path"],
-    ["rules", "Rules that matched", "rule"],
-    ["networks", "Networks (ASN)", "asn"],
-    ["hosts", "Hosts", "host"],
-    ["clients", "Busiest clients", "ip"],
-    ["paths", "Busiest paths", "path"],
-    ["ja4", "JA4 fingerprints", "q"],
-    ["ai_clients", "AI bots and agents", "bot"],
-    ["mcp_calls", "MCP calls", "mcp"],
+    ["blocked_clients", tr("Blocked clients"), "ip"],
+    ["blocked_paths", tr("Blocked paths"), "path"],
+    ["rules", tr("Rules that matched"), "rule"],
+    ["networks", tr("Networks (ASN)"), "asn"],
+    ["hosts", tr("Hosts"), "host"],
+    ["clients", tr("Busiest clients"), "ip"],
+    ["paths", tr("Busiest paths"), "path"],
+    ["ja4", tr("JA4 fingerprints"), "q"],
+    ["ai_clients", tr("AI bots and agents"), "bot"],
+    ["mcp_calls", tr("MCP calls"), "mcp"],
   ];
 
   // A network comes as 24940 or as its name, "AS24940 Hetzner Online GmbH".
@@ -2102,7 +2129,7 @@
   // A bot as the lists name it: "GPTBot (verified)", "(not verified)",
   // "(unverifiable)"; "(unverified)" is how older stats named both of the
   // last two. A name without one is the bot alone.
-  const VERIFIED_NAME = { yes: "verified", no: "not verified", unverifiable: "unverifiable" };
+  const VERIFIED_NAME = { yes: tr("verified"), no: tr("not verified"), unverifiable: tr("unverifiable") }; // as shown; VERIFIED_OF reads the lists' own
   const VERIFIED_OF = { verified: "yes", "not verified": "no", unverifiable: "unverifiable", unverified: "" };
   function botOf(v) {
     const m = /^(.*) \((verified|not verified|unverifiable|unverified)\)$/.exec(v);
@@ -2190,11 +2217,11 @@
           el("td", { class: "num" }, fmt(r.count)));
       })));
     } else if (dim === "countries") {
-      body = el("p", { class: "meta" }, "No countries yet. Set geoip.header (CF-IPCountry behind Cloudflare) or geoip.database in tempeh.yaml.");
+      body = el("p", { class: "meta" }, tr("No countries yet. Set geoip.header (CF-IPCountry behind Cloudflare) or geoip.database in tempeh.yaml."));
     } else if (dim === "networks") {
-      body = el("p", { class: "meta" }, "No networks yet. Set geoip.asn_database in tempeh.yaml; tempeh geoip sync downloads it.");
+      body = el("p", { class: "meta" }, tr("No networks yet. Set geoip.asn_database in tempeh.yaml; tempeh geoip sync downloads it."));
     } else {
-      body = el("p", { class: "meta" }, "Nothing in this window.");
+      body = el("p", { class: "meta" }, tr("Nothing in this window."));
     }
     return el("div", { class: "top", key: dim }, el("h3", {}, title), body);
   }
@@ -2205,7 +2232,8 @@
     const rest = total - shown.reduce((a, r) => a + r.count, 0);
     if (rest > 0) shown.push({ key: "other", count: rest, other: true });
     const tone = (r, i) => "w-" + (r.key === "block" ? "4xx" : /^[45](xx|\d\d)$/.test(r.key) ? r.key[0] + "xx" : i); // errors keep their colour wherever they rank
-    const bar = el("div", { class: "mix", role: "img", "aria-label": title + ": " + shown.map((r) => clean(name(r.key)) + " " + pct(r.count, total)).join(", ") },
+    const nameOf = (r) => (r.other ? tr("other") : clean(name(r.key)));
+    const bar = el("div", { class: "mix", role: "img", "aria-label": title + ": " + shown.map((r) => nameOf(r) + " " + pct(r.count, total)).join(", ") },
       shown.map((r, i) => {
         const seg = el("span", { class: tone(r, i) });
         seg.style.flexGrow = String(r.count);
@@ -2216,11 +2244,11 @@
       total ? [bar, el("table", {}, el("tbody", {}, shown.map((r, i) => el("tr", {},
         el("td", {}, el("span", { class: "key" }, el("span", { class: "swatch swatch--block " + tone(r, i), "aria-hidden": "true" }),
           kind && !r.other
-            ? el("button", { type: "button", class: "link clip", title: "Show these decisions", onclick: () => pick(kind, r.key) }, clean(name(r.key)))
-            : clean(name(r.key)))),
+            ? el("button", { type: "button", class: "link clip", title: tr("Show these decisions"), onclick: () => pick(kind, r.key) }, nameOf(r))
+            : nameOf(r))),
         el("td", { class: "num" }, fmt(r.count)),
         el("td", { class: "num meta" }, pct(r.count, total))))))]
-        : el("p", { class: "meta" }, "Nothing in this window."));
+        : el("p", { class: "meta" }, tr("Nothing in this window.")));
   }
 
   // Hosts clients asked for that tempeh refuses (421): one of yours missing
@@ -2255,7 +2283,7 @@
     if (hide) hiddenHosts.add(name); else hiddenHosts.delete(name);
     try { localStorage.setItem(HIDE_KEY, JSON.stringify([...hiddenHosts])); } catch { /* private window */ }
     renderRefused();
-    say(hide ? clean(name) + " hidden in this browser. “show hidden” brings it back." : clean(name) + " shown again.");
+    say(hide ? tr("{name} hidden in this browser. “show hidden” brings it back.", { name: clean(name) }) : tr("{name} shown again.", { name: clean(name) }));
   }
 
   const servedList = () => serving.rep ? [...(serving.rep.config || []), ...(serving.rep.added || []).map((e) => e.name)] : [];
@@ -2271,18 +2299,18 @@
     const rows = folds.showHidden ? all : all.filter((r) => !hiddenHosts.has(r.key));
     const again = renderRefused;
     const toggleHidden = hidden ? el("button", { type: "button", class: "link fold", "aria-expanded": String(!!folds.showHidden), onclick: () => toggleFold("showHidden", again) },
-      chevron(folds.showHidden), folds.showHidden ? "hide the hidden again" : "show hidden (" + fmt(hidden) + ")") : null;
+      chevron(folds.showHidden), folds.showHidden ? tr("hide the hidden again") : tr("show hidden ({n})", { n: fmt(hidden) })) : null;
     if (!rows.length) {
-      empty($("refused"), hidden ? "Only hidden names were refused." : "No name refused in the last 24 hours.",
-        "A name not in hosts gets 421; if one of yours does, it shows up here.", toggleHidden);
+      empty($("refused"), hidden ? tr("Only hidden names were refused.") : tr("No name refused in the last 24 hours."),
+        tr("A name not in hosts gets 421; if one of yours does, it shows up here."), toggleHidden);
       return;
     }
     const names = rows.filter((r) => !hiddenHosts.has(r.key)).map((r) => r.key);
     const line = "hosts: [" + [...servedList(), ...names].map((h) => /^[a-z0-9.-]+$/.test(h) ? h : JSON.stringify(h)).join(", ") + "]";
     full($("refused"),
       grid("refused", rows, [
-        { key: "name", label: "name", sort: (r) => r.key },
-        { key: "requests", label: "requests", cls: "num", sort: (r) => r.count },
+        { key: "name", label: tr("name"), sort: (r) => r.key },
+        { key: "requests", label: tr("requests"), cls: "num", sort: (r) => r.count },
         actionsCol(),
       ], (r) => {
         const off = hiddenHosts.has(r.key);
@@ -2290,14 +2318,15 @@
           el("td", {}, hostCell(r.key)),
           el("td", { class: "num" }, fmt(r.count)),
           el("td", { class: "nowrap wrap-narrow" }, el("span", { class: "acts" },
-            allowed.admin && !off ? el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, "serve") : null,
-            el("button", { type: "button", class: "link", onclick: () => setHidden(r.key, !off) }, off ? "show" : "hide"))));
-      }, { cls: "compact", size: 10, label: "Refused name pages" }),
-      el("p", { class: "meta refused-help" }, "If one is yours, serve it", allowed.admin ? " here or add it to " : " by adding it to ", el("code", {}, "hosts"),
-        " in tempeh.yaml; the rest are guesses, which you can hide."),
+            allowed.admin && !off ? el("button", { type: "button", class: "link", onclick: () => serveNames([r.key]) }, tr("serve")) : null,
+            el("button", { type: "button", class: "link", onclick: () => setHidden(r.key, !off) }, off ? tr("show") : tr("hide")))));
+      }, { cls: "compact", size: 10, label: tr("Refused name pages") }),
+      el("p", { class: "meta refused-help" }, allowed.admin
+        ? trn("If one is yours, serve it here or add it to {hosts} in tempeh.yaml; the rest are guesses, which you can hide.", { hosts: el("code", {}, "hosts") })
+        : trn("If one is yours, serve it by adding it to {hosts} in tempeh.yaml; the rest are guesses, which you can hide.", { hosts: el("code", {}, "hosts") })),
       toggleHidden,
       el("button", { type: "button", class: "link fold", "aria-expanded": String(!!folds.hostsLine), onclick: () => toggleFold("hostsLine", again) },
-        chevron(folds.hostsLine), "hosts: line for tempeh.yaml", el("span", { class: "wide-only" }, ", with the names not hidden")),
+        chevron(folds.hostsLine), tr("hosts: line for tempeh.yaml"), el("span", { class: "wide-only" }, tr(", with the names not hidden"))),
       folds.hostsLine ? el("p", { class: "hosts-line" }, el("code", {}, clean(line)), " ", copyButton(line)) : null);
   }
 
@@ -2313,46 +2342,52 @@
     serving.rep = rep;
     renderRefused();
     const n = (rep.config || []).length + (rep.added || []).length;
-    $("hosts-meta").textContent = rep.any ? "any name is served: hosts is empty" : fmt(n) + (n === 1 ? " name" : " names") + " served, others get 421";
+    $("hosts-meta").textContent = rep.any ? tr("any name is served: hosts is empty")
+      : n === 1 ? tr("{n} name served, others get 421", { n: fmt(n) }) : tr("{n} names served, others get 421", { n: fmt(n) });
     // With nothing listed there is nothing to find: the field is only for serving.
     $("hosts-form").hidden = rep.any && !allowed.admin;
     const q = rep.any ? "" : $("hosts-name").value.trim().toLowerCase();
     if (rep.any) {
       $("hosts-found").textContent = "";
-      empty($("hosts-list"), "Every name is served.", allowed.admin
-        ? "Add the first, and only the names listed are served from then on. The names served lately are added with it."
-        : "Set hosts in tempeh.yaml, or turn on dashboard.actions to add them here.");
+      empty($("hosts-list"), tr("Every name is served."), allowed.admin
+        ? tr("Add the first, and only the names listed are served from then on. The names served lately are added with it.")
+        : tr("Set hosts in tempeh.yaml, or turn on dashboard.actions to add them here."));
       return;
     }
     const via = rep.via || {};
     const rows = [
       ...(rep.config || []).map((name) => ({ name, from: "tempeh.yaml" })),
-      ...(rep.added || []).map((e) => ({ name: e.name, from: "added" + (e.by ? " by " + e.by : "") + (e.added ? ", " + since(e.added) : ""), added: true })),
+      ...(rep.added || []).map((e) => ({ name: e.name, from: addedBy(e), added: true })),
     ];
     // A name typed finds the names that hold it, and the *.domain that serves it.
     const found = q ? rows.filter((r) => {
       const h = r.name.toLowerCase();
       return h.includes(q) || h.startsWith("*.") && q.endsWith(h.slice(1));
     }) : rows;
-    $("hosts-found").textContent = q && found.length ? fmt(found.length) + " of " + fmt(rows.length) + " match" : ""; // none: the list says so
+    $("hosts-found").textContent = q && found.length ? tr("{found} of {total} match", { found: fmt(found.length), total: fmt(rows.length) }) : ""; // none: the list says so
     if (!found.length) {
-      empty($("hosts-list"), "No name served matches “" + clean(q) + "”.", allowed.admin ? "serve adds it, if it is yours." : "");
+      empty($("hosts-list"), tr("No name served matches “{q}”.", { q: clean(q) }), allowed.admin ? tr("serve adds it, if it is yours.") : "");
       return;
     }
     full($("hosts-list"), grid("hosts", found, [
-      { key: "name", label: "name", sort: (r) => r.name },
-      { key: "goes", label: "goes to", sort: (r) => via[r.name] || "" },
-      { key: "from", label: "from", cls: "opt", sort: (r) => r.from },
+      { key: "name", label: tr("name"), sort: (r) => r.name },
+      { key: "goes", label: tr("goes to"), sort: (r) => via[r.name] || "" },
+      { key: "from", label: tr("from"), cls: "opt", sort: (r) => r.from },
       allowed.admin ? actionsCol() : null,
     ], (r) => el("tr", { key: r.name },
         el("td", {}, hostCell(r.name)),
         el("td", {}, via[r.name]
-          ? el("span", { class: "clip wrap-url goes goes--ext", title: "A route of its own: " + clean(via[r.name]) }, "→ " + clean(via[r.name]))
-          : el("span", { class: "goes", title: clean(rep.main || "") }, "local proxy")),
+          ? el("span", { class: "clip wrap-url goes goes--ext", title: tr("A route of its own: {upstream}", { upstream: clean(via[r.name]) }) }, "→ " + clean(via[r.name]))
+          : el("span", { class: "goes", title: clean(rep.main || "") }, tr("local proxy"))),
         el("td", { class: "meta opt" }, clean(r.from)),
         allowed.admin ? el("td", { class: "nowrap" }, r.added || writesConfig()
-          ? sureButton("stop serving", () => doing(removal("host:" + r.name, "api/hosts/" + encodeURIComponent(r.name)), "No longer serving " + clean(r.name) + "."), "host:" + r.name)
-          : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null), { size: 10, label: "Host pages" }));
+          ? sureButton(tr("stop serving"), () => doing(removal("host:" + r.name, "api/hosts/" + encodeURIComponent(r.name)), tr("No longer serving {name}.", { name: clean(r.name) })), "host:" + r.name)
+          : el("span", { class: "meta", title: tr("Change it in tempeh.yaml") }, tr("fixed"))) : null), { size: 10, label: tr("Host pages") }));
+  }
+
+  // Who added a host or a route here, and when, as the lists show it.
+  function addedBy(e) {
+    return (e.by ? tr("added by {who}", { who: e.by }) : tr("added")) + (e.added ? ", " + since(e.added) : "");
   }
 
   // Where hosts go: routes of their own, from tempeh.yaml (fixed) or added
@@ -2361,7 +2396,7 @@
   const hostCell = (name) => el("code", { class: "host-name" },
     clean(name).split(".").flatMap((part, i, all) => (i < all.length - 1 ? [part + ".", el("wbr")] : [part])));
 
-  const VERIFY = { "": "must be valid", full: "must be valid", ignore_expiry: "may have expired", off: "not checked" };
+  const VERIFY = { "": tr("must be valid"), full: tr("must be valid"), ignore_expiry: tr("may have expired"), off: tr("not checked") };
 
   // What the route form would add. A server is an address or a URL; without
   // a scheme it is https. An address has no name of its own to be asked
@@ -2382,41 +2417,46 @@
     const d = routeDraft();
     $("route-send-field").hidden = !d.url;
     $("route-verify-field").hidden = !!d.url && !d.https;
-    const siteName = d.site.startsWith("*.") ? "the name the visitor asked for" : d.site || "the site";
+    const siteName = d.site.startsWith("*.") ? tr("the name the visitor asked for") : d.site || tr("the site");
     const opts = $("route-send").options;
-    opts[0].textContent = d.site && !d.site.startsWith("*.") ? d.site : "the site’s name";
-    opts[1].textContent = d.name || "its own name";
+    opts[0].textContent = d.site && !d.site.startsWith("*.") ? d.site : tr("the site’s name");
+    opts[1].textContent = d.name || tr("its own name");
     const says = $("route-says");
     says.classList.remove("flag-note");
     if (!d.site || !d.url) {
-      says.textContent = "A route sends one site to a server elsewhere. Its visitors only ever see tempeh: the server’s address stays out of their browser.";
+      says.textContent = tr("A route sends one site to a server elsewhere. Its visitors only ever see tempeh: the server’s address stays out of their browser.");
       return;
     }
     if (d.name === d.site || (d.site.startsWith("*.") && d.name.endsWith(d.site.slice(1)))) {
       says.classList.add("flag-note");
-      says.textContent = "That is the site itself: once its DNS points here, tempeh would call itself. Give the server’s address, or another of its names.";
+      says.textContent = tr("That is the site itself: once its DNS points here, tempeh would call itself. Give the server’s address, or another of its names.");
       return;
     }
-    const asked = d.send === "upstream" ? d.name : siteName;
-    const cert = d.sni ? siteName : d.name;
-    const check = { "": "a valid certificate", ignore_expiry: "a certificate, expired or not,", off: "any certificate" }[$("route-verify").value];
-    says.textContent = "Visitors to " + (d.site.startsWith("*.") ? "any name under " + d.site.slice(2) : d.site) + " reach " + d.name + (d.url.port ? ":" + d.url.port : "") +
-      (d.https ? " over HTTPS. It is asked for " + asked + " and has to show " + check + ($("route-verify").value === "off" ? "." : " for " + cert + ".")
-        : " over plain HTTP, unencrypted: keep that to a private network. It is asked for " + asked + ".");
+    const v = {
+      site: d.site.startsWith("*.") ? tr("any name under {domain}", { domain: d.site.slice(2) }) : d.site,
+      server: d.name + (d.url.port ? ":" + d.url.port : ""),
+      asked: d.send === "upstream" ? d.name : siteName,
+      cert: d.sni ? siteName : d.name,
+    };
+    const check = $("route-verify").value;
+    says.textContent = !d.https ? tr("Visitors to {site} reach {server} over plain HTTP, unencrypted: keep that to a private network. It is asked for {asked}.", v)
+      : check === "off" ? tr("Visitors to {site} reach {server} over HTTPS. It is asked for {asked} and has to show any certificate.", v)
+        : check === "ignore_expiry" ? tr("Visitors to {site} reach {server} over HTTPS. It is asked for {asked} and has to show a certificate, expired or not, for {cert}.", v)
+          : tr("Visitors to {site} reach {server} over HTTPS. It is asked for {asked} and has to show a valid certificate for {cert}.", v);
   }
   // What a route of a host's list takes, under the host: its order, name
   // and conditions. A host with one route and no conditions shows none.
   function routePicks(r) {
     const parts = [];
-    if (r.path) parts.push("path " + r.path + (r.strip_prefix ? ", taken off" : ""));
+    if (r.path) parts.push(tr("path {path}", { path: r.path }) + (r.strip_prefix ? ", " + tr("taken off") : ""));
     if (r.methods && r.methods.length) parts.push(r.methods.join(", "));
-    if (r.when) parts.push("when " + r.when);
-    if (r.timeouts) parts.push("timeouts: " + r.timeouts);
+    if (r.when) parts.push(tr("when {condition}", { condition: r.when }));
+    if (r.timeouts) parts.push(tr("timeouts: {timeouts}", { timeouts: r.timeouts }));
     if (r.balance) parts.push(r.balance);
     if (!parts.length && !(r.order > 1) && !r.name) return null;
     const head = (r.order ? r.order + ". " : "") + (r.name ? r.name + ": " : "");
     return el("div", { class: "meta" }, el("span", { class: "clip", title: clean(head + parts.join(" · ")) },
-      clean(head + (parts.length ? parts.join(" · ") : "everything else"))));
+      clean(head + (parts.length ? parts.join(" · ") : tr("everything else")))));
   }
 
   // Whether changes to what tempeh.yaml holds go into it (write_config).
@@ -2431,43 +2471,43 @@
     note.hidden = !allowed.admin || !c;
     if (note.hidden) return;
     note.textContent = c.writes
-      ? "Hosts, routes, backends, bot rules, rule modes and pages changed here are written into " + clean(c.path) + ", the version before kept in the data directory."
-      : "Changes made here stay in the data directory: " + clean(c.why || "tempeh.yaml is not written") + ". What tempeh.yaml sets is changed there.";
+      ? tr("Hosts, routes, backends, bot rules, rule modes and pages changed here are written into {path}, the version before kept in the data directory.", { path: clean(c.path) })
+      : tr("Changes made here stay in the data directory: {why}. What tempeh.yaml sets is changed there.", { why: c.why ? clean(c.why) : tr("tempeh.yaml is not written") });
   }
 
   function renderUpstreams(rep) {
-    $("upstreams-meta").textContent = "hosts without a route go to " + clean(rep.main || "the main upstream");
+    $("upstreams-meta").textContent = tr("hosts without a route go to {upstream}", { upstream: rep.main ? clean(rep.main) : tr("the main upstream") });
     renderBackends(rep);
     $("route-edit-start").hidden = !allowed.admin;
     const rows = [
       ...(rep.config || []).map((r) => ({ ...r, from: "tempeh.yaml" })),
-      ...(rep.added || []).map((r) => ({ ...r, from: "added" + (r.by ? " by " + r.by : "") + (r.added ? ", " + since(r.added) : ""), added: true })),
+      ...(rep.added || []).map((r) => ({ ...r, from: addedBy(r), added: true })),
     ];
     if (!rows.length) {
-      empty($("upstreams"), "No routes: every host goes to the local proxy.", allowed.admin
-        ? "" : "Add routes in tempeh.yaml, or turn on dashboard.actions to add them here.");
+      empty($("upstreams"), tr("No routes: every host goes to the local proxy."), allowed.admin
+        ? "" : tr("Add routes in tempeh.yaml, or turn on dashboard.actions to add them here."));
       return;
     }
     full($("upstreams"), grid("upstreams", rows, [
-      { key: "site", label: "site", sort: (r) => r.host },
-      { key: "server", label: "server", sort: (r) => (r.backend ? r.backend + " " : "") + r.upstream },
-      { key: "asked", label: "asked for", cls: "opt", sort: (r) => r.send_host || "" },
-      { key: "certificate", label: "certificate", cls: "opt" },
-      { key: "from", label: "from", cls: "opt", sort: (r) => r.from },
+      { key: "site", label: tr("site"), sort: (r) => r.host },
+      { key: "server", label: tr("server"), sort: (r) => (r.backend ? r.backend + " " : "") + r.upstream },
+      { key: "asked", label: tr("asked for"), cls: "opt", sort: (r) => r.send_host || "" },
+      { key: "certificate", label: tr("certificate"), cls: "opt" },
+      { key: "from", label: tr("from"), cls: "opt", sort: (r) => r.from },
       allowed.admin ? actionsCol() : null,
     ], (r) => el("tr", { key: r.host + " " + (r.order || 0) },
         el("td", {}, hostCell(r.host), routePicks(r)),
-        el("td", {}, r.backend ? el("span", { class: "meta" }, "backend " + clean(r.backend) + ": ") : null,
+        el("td", {}, r.backend ? el("span", { class: "meta" }, tr("backend {name}:", { name: clean(r.backend) }) + " ") : null,
           el("span", { class: "clip wrap-url", title: clean(r.upstream) }, clean(r.upstream))),
-        el("td", { class: "meta opt" }, r.send_host === "upstream" ? "its own name" : r.send_host ? clean(r.send_host) : "the site’s name"),
+        el("td", { class: "meta opt" }, r.send_host === "upstream" ? tr("its own name") : r.send_host ? clean(r.send_host) : tr("the site’s name")),
         el("td", { class: "meta opt" }, (r.upstream || "").startsWith("https:")
-          ? (VERIFY[r.tls_verify || ""] || clean(r.tls_verify)) + (r.tls_verify === "off" ? "" : r.sni_from_host ? ", for the site" : ", for the server")
-          : "plain http"),
+          ? (VERIFY[r.tls_verify || ""] || clean(r.tls_verify)) + (r.tls_verify === "off" ? "" : r.sni_from_host ? ", " + tr("for the site") : ", " + tr("for the server"))
+          : tr("plain http")),
         el("td", { class: "meta opt" }, clean(r.from)),
-        allowed.admin ? el("td", { class: "nowrap" }, !r.added && (r.order || 1) === 1 ? el("button", { type: "button", class: "link", onclick: () => openRoutes(r.host) }, "edit") : null, " ", r.added || writesConfig() && (r.order || 1) === 1
-          ? sureButton(r.added || !several(rep.config, r.host) ? "remove" : "remove all " + several(rep.config, r.host),
-            () => doing(removal("route:" + r.host, "api/routes/" + encodeURIComponent(r.host)), "Routes for " + clean(r.host) + " removed."), "route:" + r.host)
-          : writesConfig() ? null : el("span", { class: "meta", title: "Change it in tempeh.yaml" }, "fixed")) : null), { label: "Route pages" }));
+        allowed.admin ? el("td", { class: "nowrap" }, !r.added && (r.order || 1) === 1 ? el("button", { type: "button", class: "link", onclick: () => openRoutes(r.host) }, tr("edit")) : null, " ", r.added || writesConfig() && (r.order || 1) === 1
+          ? sureButton(r.added || !several(rep.config, r.host) ? tr("remove") : tr("remove all {n}", { n: several(rep.config, r.host) }),
+            () => doing(removal("route:" + r.host, "api/routes/" + encodeURIComponent(r.host)), tr("Routes for {host} removed.", { host: clean(r.host) })), "route:" + r.host)
+          : writesConfig() ? null : el("span", { class: "meta", title: tr("Change it in tempeh.yaml") }, tr("fixed"))) : null), { label: tr("Route pages") }));
   }
 
   // ---- routes and backends, edited ------------------------------------------
@@ -2526,25 +2566,25 @@
     doc.timeout ||= {};
     doc.balance ||= {};
     return [
-      field("servers, one a line", el("textarea", { class: "input input--area", rows: "3", spellcheck: "false", placeholder: "http://10.0.0.11:8080\nhttp://10.0.0.12:8080 weight=3\nhttp://10.0.0.13:8080 backup",
+      field(tr("servers, one a line"), el("textarea", { class: "input input--area", rows: "3", spellcheck: "false", placeholder: "http://10.0.0.11:8080\nhttp://10.0.0.12:8080 weight=3\nhttp://10.0.0.13:8080 backup",
         oninput: (ev) => { doc.upstream = parseAddrs(ev.target.value, shown); } }, addrLines(shown)),
-      shown.some((a) => a.secret) ? "a URL shown without its password or query keeps them while its line stays as it is" : null),
+      shown.some((a) => a.secret) ? tr("a URL shown without its password or query keeps them while its line stays as it is") : null),
       el("div", { class: "field-row" },
-        field("ask the servers for", choose(doc.host === "upstream" ? "upstream" : doc.host ? "other" : "", [["", "the site’s name"], ["upstream", "their own name"], ["other", "another name…"]],
+        field(tr("ask the servers for"), choose(doc.host === "upstream" ? "upstream" : doc.host ? "other" : "", [["", tr("the site’s name")], ["upstream", tr("their own name")], ["other", tr("another name…")]],
           (v) => { doc._otherHost = v === "other"; doc.host = v === "other" ? (doc.host && doc.host !== "upstream" ? doc.host : "") : v; renderEditors(); }, "host")),
-        doc.host && doc.host !== "upstream" || doc._otherHost ? field("name", textIn(doc.host, (v) => { doc.host = v; })) : null,
-        field("certificate", choose(doc.tls_verify, [["", "as upstream_tls_verify"], ["full", "must be valid"], ["ignore_expiry", "may have expired"], ["off", "is not checked"]], (v) => { doc.tls_verify = v; }, "tls_verify"))),
-      el("details", { class: "route-more" }, el("summary", {}, "health check, timeouts, balancing"),
+        doc.host && doc.host !== "upstream" || doc._otherHost ? field(tr("name"), textIn(doc.host, (v) => { doc.host = v; })) : null,
+        field(tr("certificate"), choose(doc.tls_verify, [["", tr("as upstream_tls_verify")], ["full", tr("must be valid")], ["ignore_expiry", tr("may have expired")], ["off", tr("is not checked")]], (v) => { doc.tls_verify = v; }, "tls_verify"))),
+      el("details", { class: "route-more" }, el("summary", {}, tr("health check, timeouts, balancing")),
         el("div", { class: "field-row" },
-          field("health check path", textIn(doc.health.path, (v) => { doc.health.path = v; }, { placeholder: "/healthz" })),
-          field("every", textIn(doc.health.interval, (v) => { doc.health.interval = v; }, { placeholder: "5s", class: "input input--short" }))),
+          field(tr("health check path"), textIn(doc.health.path, (v) => { doc.health.path = v; }, { placeholder: "/healthz" })),
+          field(tr("every"), textIn(doc.health.interval, (v) => { doc.health.interval = v; }, { placeholder: "5s", class: "input input--short" }))),
         el("div", { class: "field-row" },
-          connect ? field("connect within", textIn(doc.timeout.connect, (v) => { doc.timeout.connect = v; }, { placeholder: "30s", class: "input input--short" })) : null,
-          field("answer within", textIn(doc.timeout.response, (v) => { doc.timeout.response = v; }, { placeholder: "60s", class: "input input--short" }))),
+          connect ? field(tr("connect within"), textIn(doc.timeout.connect, (v) => { doc.timeout.connect = v; }, { placeholder: "30s", class: "input input--short" })) : null,
+          field(tr("answer within"), textIn(doc.timeout.response, (v) => { doc.timeout.response = v; }, { placeholder: "60s", class: "input input--short" }))),
         el("div", { class: "field-row" },
-          field("spread by", choose(doc.balance.method, [["", "turns, by weight"], ["least_conn", "fewest in flight"]], (v) => { doc.balance.method = v; }, "balance")),
-          field("keep a visitor on one server", choose(doc.balance.sticky, [["", "no"], ["cookie", "by a cookie"], ["client", "by the client’s address"]], (v) => { doc.balance.sticky = v; }, "sticky")),
-          field("slow start", textIn(doc.balance.slow_start, (v) => { doc.balance.slow_start = v; }, { placeholder: "30s", class: "input input--short" })))),
+          field(tr("spread by"), choose(doc.balance.method, [["", tr("turns, by weight")], ["least_conn", tr("fewest in flight")]], (v) => { doc.balance.method = v; }, "balance")),
+          field(tr("keep a visitor on one server"), choose(doc.balance.sticky, [["", tr("no")], ["cookie", tr("by a cookie")], ["client", tr("by the client’s address")]], (v) => { doc.balance.sticky = v; }, "sticky")),
+          field(tr("slow start"), textIn(doc.balance.slow_start, (v) => { doc.balance.slow_start = v; }, { placeholder: "30s", class: "input input--short" })))),
     ];
   }
 
@@ -2566,16 +2606,16 @@
     const own = !rt.backend;
     const move = (d) => { const j = i + d; [list[i], list[j]] = [list[j], list[i]]; renderEditors(); };
     return el("fieldset", { class: "route-card", key: "r" + i },
-      el("legend", {}, "route " + (i + 1), rt.name ? " · " + clean(rt.name) : ""),
+      el("legend", {}, tr("route {n}", { n: i + 1 }), rt.name ? " · " + clean(rt.name) : ""),
       el("div", { class: "field-row" },
-        field("name (req.backend)", textIn(rt.name, (v) => { rt.name = v; }, { placeholder: "api", class: "input input--short" })),
-        field("path", textIn(rt.path, (v) => { rt.path = v; }, { placeholder: "/api (empty: all)" })),
-        field("methods", textIn((rt.methods || []).join(", "), (v) => { rt.methods = v.split(/[\s,]+/).filter(Boolean); }, { placeholder: "GET, POST (empty: all)" }))),
-      field("when (a condition in CEL, optional)", el("textarea", { class: "input input--area", rows: "2", spellcheck: "false", placeholder: "\"x-beta\" in req.headers",
+        field(tr("name (req.backend)"), textIn(rt.name, (v) => { rt.name = v; }, { placeholder: "api", class: "input input--short" })),
+        field(tr("path"), textIn(rt.path, (v) => { rt.path = v; }, { placeholder: tr("/api (empty: all)") })),
+        field(tr("methods"), textIn((rt.methods || []).join(", "), (v) => { rt.methods = v.split(/[\s,]+/).filter(Boolean); }, { placeholder: tr("GET, POST (empty: all)") }))),
+      field(tr("when (a condition in CEL, optional)"), el("textarea", { class: "input input--area", rows: "2", spellcheck: "false", placeholder: "\"x-beta\" in req.headers",
         oninput: (ev) => { rt.when = ev.target.value; } }, rt.when || "")),
       el("label", { class: "check" }, el("input", { type: "checkbox", checked: !!rt.strip_prefix, onchange: (ev) => { rt.strip_prefix = ev.target.checked; } }),
-        " take the path off before it goes on (/api/orders reaches it as /orders)"),
-      field("goes to", choose(own ? "" : rt.backend, [["", "servers of its own"], ...routing.backends.map((b) => [b, "backend " + b])], (v) => {
+        " " + tr("take the path off before it goes on (/api/orders reaches it as /orders)")),
+      field(tr("goes to"), choose(own ? "" : rt.backend, [["", tr("servers of its own")], ...routing.backends.map((b) => [b, tr("backend {name}", { name: b })])], (v) => {
         rt.backend = v;
         if (v) {
           // What belongs to the backend goes from the route.
@@ -2583,27 +2623,27 @@
           if (rt.timeout) delete rt.timeout.connect;
         }
         renderEditors();
-      }, "goes to")),
+      }, tr("goes to"))),
       own ? upstreamFields(rt, true) : el("div", { class: "field-row" },
-        field("answer within", textIn((rt.timeout || {}).response, (v) => { (rt.timeout ||= {}).response = v; }, { placeholder: "the backend’s", class: "input input--short" }))),
+        field(tr("answer within"), textIn((rt.timeout || {}).response, (v) => { (rt.timeout ||= {}).response = v; }, { placeholder: tr("the backend’s"), class: "input input--short" }))),
       el("div", { class: "field-row route-card__acts" },
-        el("button", { type: "button", class: "link", disabled: i === 0, onclick: () => move(-1) }, "up"),
-        el("button", { type: "button", class: "link", disabled: i === list.length - 1, onclick: () => move(1) }, "down"),
-        el("button", { type: "button", class: "link", disabled: list.length === 1, onclick: () => { list.splice(i, 1); renderEditors(); } }, "remove this route")));
+        el("button", { type: "button", class: "link", disabled: i === 0, onclick: () => move(-1) }, tr("move up")),
+        el("button", { type: "button", class: "link", disabled: i === list.length - 1, onclick: () => move(1) }, tr("move down")),
+        el("button", { type: "button", class: "link", disabled: list.length === 1, onclick: () => { list.splice(i, 1); renderEditors(); } }, tr("remove this route"))));
   }
 
   // Which of the recent requests for the site the draft sends elsewhere.
   function movesView(m) {
-    if (!m || !m.seen) return el("p", { class: "meta" }, "No recent request for this site in memory to try the draft on.");
-    if (!m.moved) return el("p", { class: "meta" }, "Of the last " + fmt(m.seen) + " requests for this site, none would go elsewhere.");
-    return el("details", { open: true }, el("summary", {}, fmt(m.moved) + " of the last " + fmt(m.seen) + " requests would go elsewhere" +
-        (m.to_none ? ", " + fmt(m.to_none) + " to no route (404)" : "") + (m.ambiguous ? ", " + fmt(m.ambiguous) + " refused" : "")),
+    if (!m || !m.seen) return el("p", { class: "meta" }, tr("No recent request for this site in memory to try the draft on."));
+    if (!m.moved) return el("p", { class: "meta" }, tr("Of the last {n} requests for this site, none would go elsewhere.", { n: fmt(m.seen) }));
+    return el("details", { open: true }, el("summary", {}, tr("{moved} of the last {n} requests would go elsewhere", { moved: fmt(m.moved), n: fmt(m.seen) }) +
+        (m.to_none ? ", " + tr("{n} to no route (404)", { n: fmt(m.to_none) }) : "") + (m.ambiguous ? ", " + tr("{n} refused", { n: fmt(m.ambiguous) }) : "")),
       el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "request"), el("th", { scope: "col" }, "now"), el("th", { scope: "col" }, "with the draft"))),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("request")), el("th", { scope: "col" }, tr("now")), el("th", { scope: "col" }, tr("with the draft")))),
         el("tbody", {}, (m.samples || []).map((s, i) => el("tr", { key: "m" + i },
           el("td", {}, el("span", { class: "clip wrap-url" }, clean(s.method + " " + s.path))),
           el("td", { class: "meta" }, clean(s.from)), el("td", {}, mark(/404|refused/.test(s.to) ? "warn" : "off", clean(s.to)))))))),
-      m.errors ? el("p", { class: "meta" }, fmt(m.errors) + " of them made a condition fail to evaluate.") : null);
+      m.errors ? el("p", { class: "meta" }, tr("{n} of them made a condition fail to evaluate.", { n: fmt(m.errors) })) : null);
   }
 
   // Earlier versions of what the editor holds, from tempeh.yaml's config
@@ -2614,21 +2654,21 @@
     return el("details", { class: "route-more", ontoggle: (ev) => {
       if (!ev.target.open) return;
       api(path).then((vs) => {
-        if (!vs.length) { list.replaceChildren(el("p", { class: "meta" }, "No earlier version kept.")); return; }
+        if (!vs.length) { list.replaceChildren(el("p", { class: "meta" }, tr("No earlier version kept."))); return; }
         list.replaceChildren(el("ul", { class: "route-warnings" }, vs.map((v) => el("li", {},
-          el("span", { class: "meta" }, "before " + whenShort(v.at) + ": "), clean(summary(v)), " ",
-          el("button", { type: "button", class: "link", onclick: () => { take(v); renderEditors(); say("Taken as the draft: check it, then save."); } }, "take as draft")))));
+          el("span", { class: "meta" }, tr("before {when}:", { when: whenShort(v.at) }) + " "), clean(summary(v)), " ",
+          el("button", { type: "button", class: "link", onclick: () => { take(v); renderEditors(); say(tr("Taken as the draft: check it, then save.")); } }, tr("take as draft"))))));
       }).catch((err) => list.replaceChildren(mark("bad", clean(err.message))));
-    } }, el("summary", {}, "earlier versions"), list);
+    } }, el("summary", {}, tr("earlier versions")), list);
   }
 
   // The route tester: a request, as pasted, tried now and on the draft.
   function testerView(list) {
     const req = routing.tryReq ||= { method: "GET", path: "/", headers: "", client_ip: "", country: "" };
     const out = el("p", { class: "meta", role: "status", "aria-live": "polite" });
-    const tried = (t) => !t ? "the main upstream" : t.ambiguous ? "refused (" + clean(t.ambiguous) + " as sent or decoded)"
-      : t.too_large ? "refused (too large for the condition of route " + clean(t.too_large) + ")"
-      : t.index < 0 ? "no route (404)" : "route " + (t.index + 1) + (t.name ? " (" + clean(t.name) + ")" : "");
+    const tried = (t) => !t ? tr("the main upstream") : t.ambiguous ? tr("refused ({what} as sent or decoded)", { what: clean(t.ambiguous) })
+      : t.too_large ? tr("refused (too large for the condition of route {n})", { n: clean(t.too_large) })
+      : t.index < 0 ? tr("no route (404)") : tr("route {n}", { n: t.index + 1 }) + (t.name ? " (" + clean(t.name) + ")" : "");
     const run = (ev) => {
       ev.preventDefault();
       const headers = {};
@@ -2639,18 +2679,18 @@
       send("POST", "api/routes/" + encodeURIComponent(routing.host) + "/try", JSON.stringify({ routes: tidy(list),
         request: { method: req.method, path: req.path, headers, client_ip: req.client_ip, country: req.country } })).then((r) => {
         if (!r.ok) { out.replaceChildren(mark("bad", clean(r.out.error || r.status + ""))); return; }
-        out.replaceChildren("Now: ", tried(r.out.now), " · with the draft: ", el("strong", {}, tried(r.out.draft)),
-          (r.out.draft.errors || []).length ? el("span", { class: "meta" }, " (" + clean(r.out.draft.errors.join("; ")) + ")") : null);
+        out.replaceChildren(...trn("Now: {now} · with the draft: {draft}", { now: tried(r.out.now), draft: el("strong", {}, tried(r.out.draft)) }),
+          (r.out.draft.errors || []).length ? el("span", { class: "meta" }, " (" + clean(r.out.draft.errors.join("; ")) + ")") : "");
       });
     };
-    return el("details", { class: "route-more" }, el("summary", {}, "try a request"),
+    return el("details", { class: "route-more" }, el("summary", {}, tr("try a request")),
       el("form", { class: "field-row", novalidate: true, onsubmit: run },
-        field("method", choose(req.method, ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((m) => [m, m]), (v) => { req.method = v; }, "method")),
-        field("path", textIn(req.path, (v) => { req.path = v; }, { placeholder: "/api/orders?x=1" })),
-        field("client", textIn(req.client_ip, (v) => { req.client_ip = v; }, { placeholder: "203.0.113.7", class: "input input--short" })),
-        field("country", textIn(req.country, (v) => { req.country = v; }, { placeholder: "AT", class: "input input--short" })),
-        el("button", { type: "submit", class: "btn" }, "try")),
-      field("headers, one a line", el("textarea", { class: "input input--area", rows: "2", spellcheck: "false", placeholder: "X-Beta: 1",
+        field(tr("method"), choose(req.method, ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((m) => [m, m]), (v) => { req.method = v; }, tr("method"))),
+        field(tr("path"), textIn(req.path, (v) => { req.path = v; }, { placeholder: "/api/orders?x=1" })),
+        field(tr("client"), textIn(req.client_ip, (v) => { req.client_ip = v; }, { placeholder: "203.0.113.7", class: "input input--short" })),
+        field(tr("country"), textIn(req.country, (v) => { req.country = v; }, { placeholder: "AT", class: "input input--short" })),
+        el("button", { type: "submit", class: "btn" }, tr("try"))),
+      field(tr("headers, one a line"), el("textarea", { class: "input input--area", rows: "2", spellcheck: "false", placeholder: "X-Beta: 1",
         oninput: (ev) => { req.headers = ev.target.value; } }, req.headers)),
       out);
   }
@@ -2662,9 +2702,9 @@
       p.error ? el("p", { class: "route-said" }, mark("bad", clean(p.error))) : null,
       (p.warnings || []).length ? el("ul", { class: "route-warnings" }, p.warnings.map((w) => el("li", {}, mark("warn", clean(w))))) : null,
       p.moves ? movesView(p.moves) : null,
-      p.diff ? el("details", { open: true }, el("summary", {}, "what changes in tempeh.yaml"), pre(p.diff)) : p.changed === false && !p.error ? el("p", { class: "meta" }, "Nothing changes.") : null,
-      p.yaml ? el("details", { open: p.writes === false }, el("summary", {}, p.writes === false ? "paste this into tempeh.yaml, then reload" : "the YAML"),
-        pre(p.yaml), el("button", { type: "button", class: "link", onclick: () => navigator.clipboard && navigator.clipboard.writeText(p.yaml).then(() => say("Copied.")) }, "copy")) : null);
+      p.diff ? el("details", { open: true }, el("summary", {}, tr("what changes in tempeh.yaml")), pre(p.diff)) : p.changed === false && !p.error ? el("p", { class: "meta" }, tr("Nothing changes.")) : null,
+      p.yaml ? el("details", { open: p.writes === false }, el("summary", {}, p.writes === false ? tr("paste this into tempeh.yaml, then reload") : tr("the YAML")),
+        pre(p.yaml), el("button", { type: "button", class: "link", onclick: () => navigator.clipboard && navigator.clipboard.writeText(p.yaml).then(() => say(tr("Copied."))) }, tr("copy"))) : null);
   }
 
   async function openRoutes(host) {
@@ -2703,9 +2743,9 @@
     if (r.out.revert) {
       // Through the new route: if it does not lead back here, the change is undone.
       const c = await send("POST", "api/routing/confirm/" + encodeURIComponent(r.out.revert)).catch(() => ({ ok: false }));
-      say(c.ok ? "Saved, and confirmed through the new route." : "Saved, but the page could not confirm it through the new route: it is undone within a minute.", !c.ok);
+      say(c.ok ? tr("Saved, and confirmed through the new route.") : tr("Saved, but the page could not confirm it through the new route: it is undone within a minute."), !c.ok);
     } else {
-      say("The routes of " + clean(routing.host) + " are saved.");
+      say(tr("The routes of {host} are saved.", { host: clean(routing.host) }));
     }
     routing.host = null;
     renderEditors();
@@ -2721,14 +2761,14 @@
       const ws = ((await api("api/routing/workers").catch(() => null)) || []).filter((w) => w.up || w.self);
       if (ws.length < 2) return; // one worker: nothing to tell
       const known = ws.filter((w) => w.same != null);
-      const behind = ws.filter((w) => w.same === false).map((w) => w.name || "unnamed");
+      const behind = ws.filter((w) => w.same === false).map((w) => w.name || tr("unnamed"));
       if (behind.length && tries > 1) { watchWorkers(tries - 1); return; }
       if (known.length < ws.length) {
-        say("In force here; " + fmt(ws.length - known.length) + " of " + fmt(ws.length) + " workers do not say which routes they run with (without cluster.redis, or an older tempeh).");
+        say(tr("In force here; {n} of {total} workers do not say which routes they run with (without cluster.redis, or an older tempeh).", { n: fmt(ws.length - known.length), total: fmt(ws.length) }));
       } else if (behind.length) {
-        say("In force on " + fmt(ws.length - behind.length) + " of " + fmt(ws.length) + " workers; not yet on " + clean(behind.join(", ")) + ": see the audit log for why.", true);
+        say(tr("In force on {n} of {total} workers; not yet on {behind}: see the audit log for why.", { n: fmt(ws.length - behind.length), total: fmt(ws.length), behind: clean(behind.join(", ")) }), true);
       } else {
-        say("In force on all " + fmt(ws.length) + " workers.");
+        say(tr("In force on all {n} workers.", { n: fmt(ws.length) }));
       }
     }, 4000);
   }
@@ -2740,25 +2780,25 @@
       const said = el("div", { class: "route-plan", "aria-live": "polite" });
       const list = routing.routes;
       box.replaceChildren(
-        el("div", { class: "head" }, el("h3", {}, "Routes of " + clean(routing.host)),
-          el("p", { class: "meta" }, routing.writes ? "the first route whose path, methods and condition hold takes a request" : "tempeh.yaml is not written here (" + clean(routing.why || "") + "): a check gives the YAML to paste")),
+        el("div", { class: "head" }, el("h3", {}, tr("Routes of {host}", { host: clean(routing.host) })),
+          el("p", { class: "meta" }, routing.writes ? tr("the first route whose path, methods and condition hold takes a request") : tr("tempeh.yaml is not written here ({why}): a check gives the YAML to paste", { why: clean(routing.why || "") }))),
         list.map((rt, i) => routeCard(rt, i, list)),
         testerView(list),
         versionsView("api/routes/" + encodeURIComponent(routing.host) + "/versions", (v) => {
           routing.routes = v.routes.length ? structuredClone(v.routes) : [{ upstream: [] }];
           routing.from = v.name;
-        }, (v) => !v.exists ? "no routes" : v.routes.length + (v.routes.length === 1 ? " route" : " routes") + ": " +
+        }, (v) => !v.exists ? tr("no routes") : (v.routes.length === 1 ? tr("{n} route", { n: v.routes.length }) : tr("{n} routes", { n: v.routes.length })) + ": " +
           v.routes.map((r) => (r.path || "/") + " → " + (r.backend || (r.upstream || []).map((a) => a.url).join(", "))).join("; ")),
-        routing.askConfirm || routing.protectedHost ? field("the dashboard is opened under this site: type " + routing.host + " to confirm",
-          textIn(routing.confirm, (v) => { routing.confirm = v; }, { class: "input input--short" }), "the page then confirms the change through the new route; if it cannot, the change is undone within a minute") : null,
+        routing.askConfirm || routing.protectedHost ? field(tr("the dashboard is opened under this site: type {host} to confirm", { host: routing.host }),
+          textIn(routing.confirm, (v) => { routing.confirm = v; }, { class: "input input--short" }), tr("the page then confirms the change through the new route; if it cannot, the change is undone within a minute")) : null,
         el("div", { class: "field-row" },
-          el("button", { type: "button", class: "link", disabled: list.length >= 100, onclick: () => { list.push({ upstream: [] }); renderEditors(); } }, "add a route"),
+          el("button", { type: "button", class: "link", disabled: list.length >= 100, onclick: () => { list.push({ upstream: [] }); renderEditors(); } }, tr("add a route")),
           el("button", { type: "button", class: "btn", onclick: () => doing(async () => {
             const r = await send("POST", "api/routes/" + encodeURIComponent(routing.host) + "/plan", JSON.stringify({ routes: tidy(list), version: routing.version, from: routing.from || "" }));
             planView(r.ok ? r.out : { error: r.out.error || r.status + "" }, said);
-          }) }, "check"),
-          routing.writes ? el("button", { type: "button", class: "btn", onclick: () => doing(() => saveRoutes(said)) }, "save") : null,
-          el("button", { type: "button", class: "link", onclick: () => { routing.host = null; renderEditors(); } }, "close")),
+          }) }, tr("check")),
+          routing.writes ? el("button", { type: "button", class: "btn", onclick: () => doing(() => saveRoutes(said)) }, tr("save")) : null,
+          el("button", { type: "button", class: "link", onclick: () => { routing.host = null; renderEditors(); } }, tr("close"))),
         said);
       if (routing.said) {
         planView(routing.said, said);
@@ -2772,20 +2812,20 @@
       const doc = routing.backendDoc;
       const path = "api/backends/" + encodeURIComponent(routing.backend);
       bbox.replaceChildren(
-        el("div", { class: "head" }, el("h3", {}, "Backend " + clean(routing.backend)),
-          el("p", { class: "meta" }, routing.usedBy.length ? "routes of " + clean(routing.usedBy.join(", ")) + " name it" : "no route names it yet")),
+        el("div", { class: "head" }, el("h3", {}, tr("Backend {name}", { name: clean(routing.backend) })),
+          el("p", { class: "meta" }, routing.usedBy.length ? tr("routes of {hosts} name it", { hosts: clean(routing.usedBy.join(", ")) }) : tr("no route names it yet"))),
         el("fieldset", { class: "route-card" }, upstreamFields(doc, true)),
         versionsView(path + "/versions", (v) => {
           routing.backendDoc = v.exists ? structuredClone(v.backend) : { upstream: [] };
           routing.backendFrom = v.name;
-        }, (v) => !v.exists ? "not there" : (v.backend.upstream || []).map((a) => a.url).join(", ")),
-        routing.backendConfirm ? field("the dashboard’s own site goes to this backend: type " + routing.backend + " to confirm",
-          textIn(routing.backendTyped, (v) => { routing.backendTyped = v; }, { class: "input input--short" }), "the page then confirms the change through the new servers; if it cannot, the change is undone within a minute") : null,
+        }, (v) => !v.exists ? tr("not there") : (v.backend.upstream || []).map((a) => a.url).join(", ")),
+        routing.backendConfirm ? field(tr("the dashboard’s own site goes to this backend: type {name} to confirm", { name: routing.backend }),
+          textIn(routing.backendTyped, (v) => { routing.backendTyped = v; }, { class: "input input--short" }), tr("the page then confirms the change through the new servers; if it cannot, the change is undone within a minute")) : null,
         el("div", { class: "field-row" },
           el("button", { type: "button", class: "btn", onclick: () => doing(async () => {
             const r = await send("POST", path + "/plan", JSON.stringify({ backend: tidy(doc), version: routing.backendVersion, from: routing.backendFrom || "" }));
             planView(r.ok ? r.out : { error: r.out.error || r.status + "" }, said);
-          }) }, "check"),
+          }) }, tr("check")),
           routing.backendWrites ? el("button", { type: "button", class: "btn", onclick: () => doing(async () => {
             const r = await send("PUT", path, JSON.stringify({ backend: tidy(doc), version: routing.backendVersion, confirm: routing.backendTyped || "", from: routing.backendFrom || "" }));
             if (r.status === 428) {
@@ -2797,25 +2837,25 @@
             if (!r.ok) { planView({ error: r.out.error || r.status + "", yaml: r.out.yaml, writes: r.out.yaml ? false : undefined }, said); return; }
             if (r.out.revert) {
               const c = await send("POST", "api/routing/confirm/" + encodeURIComponent(r.out.revert)).catch(() => ({ ok: false }));
-              if (!c.ok) say("Saved, but the page could not confirm it through the new servers: it is undone within a minute.", true);
+              if (!c.ok) say(tr("Saved, but the page could not confirm it through the new servers: it is undone within a minute."), true);
             }
             routing.backendConfirm = false;
             routing.backendTyped = "";
-            say("Backend " + clean(routing.backend) + " is saved.");
+            say(tr("Backend {name} is saved.", { name: clean(routing.backend) }));
             routing.backend = null;
             renderEditors();
             await refresh();
             watchWorkers();
-          }) }, "save") : null,
-          routing.backendWrites && routing.backendExists && !routing.usedBy.length ? sureButton("remove the backend", () => doing(async () => {
+          }) }, tr("save")) : null,
+          routing.backendWrites && routing.backendExists && !routing.usedBy.length ? sureButton(tr("remove the backend"), () => doing(async () => {
             const r = await send("DELETE", path + "?version=" + encodeURIComponent(routing.backendVersion));
             if (!r.ok) { planView({ error: r.out.error || r.status + "" }, said); return; }
-            say("Backend " + clean(routing.backend) + " removed.");
+            say(tr("Backend {name} removed.", { name: clean(routing.backend) }));
             routing.backend = null;
             renderEditors();
             await refresh();
           }), "backend:" + routing.backend) : null,
-          el("button", { type: "button", class: "link", onclick: () => { routing.backend = null; renderEditors(); } }, "close")),
+          el("button", { type: "button", class: "link", onclick: () => { routing.backend = null; renderEditors(); } }, tr("close"))),
         said);
     }
   }
@@ -2825,19 +2865,19 @@
     routing.backends = list.map((b) => b.name);
     $("backends-block").hidden = !allowed.admin && !list.length;
     $("backend-new").hidden = !allowed.admin;
-    $("backends-meta").textContent = list.length ? fmt(list.length) + (list.length === 1 ? " backend" : " backends") : "";
+    $("backends-meta").textContent = list.length ? (list.length === 1 ? tr("{n} backend", { n: fmt(list.length) }) : tr("{n} backends", { n: fmt(list.length) })) : "";
     if (!list.length) {
-      empty($("backends"), "No backends.", allowed.admin ? "Set one up below, then let routes name it." : "");
+      empty($("backends"), tr("No backends."), allowed.admin ? tr("Set one up below, then let routes name it.") : "");
       return;
     }
     full($("backends"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "backend"), el("th", { scope: "col" }, "servers"), el("th", { scope: "col", class: "opt" }, "health check"),
-        allowed.admin ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Edit")) : null)),
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("backend")), el("th", { scope: "col" }, tr("servers")), el("th", { scope: "col", class: "opt" }, tr("health check")),
+        allowed.admin ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("Edit"))) : null)),
       el("tbody", {}, list.map((b) => el("tr", { key: b.name },
         el("td", {}, clean(b.name)),
         el("td", {}, el("span", { class: "clip wrap-url", title: clean(b.upstream) }, clean(b.upstream))),
-        el("td", { class: "meta opt" }, b.health ? clean(b.health) : "none"),
-        allowed.admin ? el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", onclick: () => openBackend(b.name) }, "edit")) : null))))));
+        el("td", { class: "meta opt" }, b.health ? clean(b.health) : tr("none")),
+        allowed.admin ? el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", onclick: () => openBackend(b.name) }, tr("edit"))) : null))))));
   }
 
   // Adds names. From an empty list, the first press only says what will
@@ -2852,7 +2892,7 @@
         clearTimeout(serving.timer);
         serving.timer = setTimeout(() => { serving.pending = null; $("hosts-warning").hidden = true; }, 10000);
         $("hosts-warning").hidden = false;
-        $("hosts-warning").textContent = "From then on only these are served, every other name gets 421: " + all.join(", ") + ". Press serve again to do it.";
+        $("hosts-warning").textContent = tr("From then on only these are served, every other name gets 421: {names}. Press serve again to do it.", { names: all.join(", ") });
         return Promise.resolve();
       }
       names = all;
@@ -2860,7 +2900,7 @@
     serving.pending = null;
     $("hosts-warning").hidden = true;
     for (const n of names) gone.delete("host:" + n);
-    return doing(() => write("POST", "api/hosts", JSON.stringify({ names })), "Serving " + clean(names.join(", ")) + ".");
+    return doing(() => write("POST", "api/hosts", JSON.stringify({ names })), tr("Serving {names}.", { names: clean(names.join(", ")) }));
   }
 
   // The world map (worldmap.js, loaded once it is needed): each country's
@@ -2870,7 +2910,8 @@
   function renderMap(stats) {
     const list = mapList = stats.countries || [];
     $("map-meta").textContent = list.length
-      ? fmt(list.length) + (list.length === 1 ? " country, " : " countries, ") + (state.window === "all" ? "all days" : "last " + state.window)
+      ? (list.length === 1 ? tr("{n} country, {window}", { n: fmt(list.length), window: state.window === "all" ? tr("all days") : tr("last {window}", { window: state.window }) })
+        : tr("{n} countries, {window}", { n: fmt(list.length), window: state.window === "all" ? tr("all days") : tr("last {window}", { window: state.window }) }))
       : "";
     // One host over every day has no countries: the days keep them for all hosts only.
     const hostAll = !!state.host && state.window === "all";
@@ -2882,8 +2923,8 @@
     const show = () => {
       const { unplaced } = mapUpdate(list, state.window + " " + state.host);
       $("map-unplaced").hidden = !unplaced.length;
-      $("map-unplaced").replaceChildren(...(unplaced.length ? ["Not on the map: ",
-        ...unplaced.flatMap((u, i) => [i ? ", " : "", countryName(u.key) + " " + fmt(u.count)]), "."] : []));
+      $("map-unplaced").replaceChildren(...(unplaced.length ? trn("Not on the map: {countries}.", {
+        countries: unplaced.flatMap((u, i) => [i ? ", " : "", countryName(u.key) + " " + fmt(u.count)]).join("") }) : []));
       $("worldmap").dataset.shown = "1"; // shown: a failed refresh keeps it
     };
     if (mapUpdate) return show();
@@ -2899,7 +2940,7 @@
   function renderMapSide(list, hostAll) {
     const rows = list.slice(0, 8), all = list.reduce((a, c) => a + c.count, 0); // about the map's height
     if (!rows.length) {
-      full($("map-side"), el("p", { class: "meta" }, hostAll ? "One host keeps its countries for the minutes it keeps." : "No country " + inWindow() + "."));
+      full($("map-side"), el("p", { class: "meta" }, hostAll ? tr("One host keeps its countries for the minutes it keeps.") : tr("No country {window}.", { window: inWindow() })));
       return;
     }
     const max = rows[0].count;
@@ -2907,7 +2948,7 @@
       const meter = el("span", { class: "meter", "aria-hidden": "true" });
       meter.style.transform = "scaleX(" + (c.count / max).toFixed(3) + ")";
       return el("tr", { key: c.key },
-        el("td", {}, el("button", { type: "button", class: "link clip", title: "Show its decisions", onclick: () => filterBy("country", c.key) }, country(c.key, true)), meter),
+        el("td", {}, el("button", { type: "button", class: "link clip", title: tr("Show its decisions"), onclick: () => filterBy("country", c.key) }, country(c.key, true)), meter),
         el("td", { class: "num" }, fmt(c.count)),
         el("td", { class: "num meta" }, all ? (Math.round((100 * c.count) / all) || "<1") + "%" : ""));
     }))));
@@ -2926,27 +2967,27 @@
   function renderMapTable() {
     const all = mapList.reduce((a, c) => a + c.count, 0);
     full($("map-table"), grid("countries", mapList, [
-      { key: "country", label: "country", sort: (c) => countryName(c.key) },
-      { key: "requests", label: "requests", cls: "num", sort: (c) => c.count },
-      { key: "share", label: "share", cls: "num", sort: (c) => c.count },
+      { key: "country", label: tr("country"), sort: (c) => countryName(c.key) },
+      { key: "requests", label: tr("requests"), cls: "num", sort: (c) => c.count },
+      { key: "share", label: tr("share"), cls: "num", sort: (c) => c.count },
     ], (c) => el("tr", { key: c.key },
-      el("td", {}, el("button", { type: "button", class: "link", title: "Show its decisions", onclick: () => filterBy("country", c.key) }, country(c.key, true))),
+      el("td", {}, el("button", { type: "button", class: "link", title: tr("Show its decisions"), onclick: () => filterBy("country", c.key) }, country(c.key, true))),
       el("td", { class: "num" }, fmt(c.count)),
-      el("td", { class: "num meta" }, all ? (Math.round((100 * c.count) / all) || "<1") + "%" : "")), { cls: "worldmap__table", label: "Country pages" }));
+      el("td", { class: "num meta" }, all ? (Math.round((100 * c.count) / all) || "<1") + "%" : "")), { cls: "worldmap__table", label: tr("Country pages") }));
   }
   $("map-all").addEventListener("toggle", () => { if ($("map-all").open) renderMapTable(); });
 
   function renderTops(stats) {
     state.lastStats = stats;
-    $("top-window").textContent = state.window === "all" ? "all days" : "last " + state.window;
+    $("top-window").textContent = state.window === "all" ? tr("all days") : tr("last {window}", { window: state.window });
     const top = stats.top || {};
     const total = (stats.totals || {}).requests || 0;
     if (!total) {
-      empty($("tops"), "No requests " + inWindow() + ".", "Top clients, paths and rules fill in as traffic arrives.");
+      empty($("tops"), tr("No requests {window}.", { window: inWindow() }), tr("Top clients, paths and rules fill in as traffic arrives."));
       return;
     }
     if (state.window === "all" && state.host) {
-      empty($("tops"), "One host's top lists cover the last 24 hours.", "Pick 24h for this host, or all hosts for every day.");
+      empty($("tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or all hosts for every day."));
       return;
     }
     const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)) &&
@@ -2955,30 +2996,30 @@
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     if (!state.host) state.seenHosts = (top.hosts || []).map((r) => r.key);
     glide($("tops"), () => full($("tops"), lists,
-      mix("Clients by category", stats.categories || [], sum(stats.categories), (k) => k || "unknown", "category"),
-      mix("Responses", stats.statuses || [], sum(stats.statuses), statusName, "status")));
+      mix(tr("Clients by category"), stats.categories || [], sum(stats.categories), (k) => k || tr("unknown"), "category"),
+      mix(tr("Responses"), stats.statuses || [], sum(stats.statuses), statusName, "status")));
   }
 
   // ---- bots ------------------------------------------------------------------
 
   const BOT_CATEGORIES = {
-    search_engine: ["Search engines", "Googlebot, Bingbot and the like: they bring visitors."],
-    ai_crawler: ["AI crawlers", "Collect pages to train AI models."],
-    ai_assistant: ["AI assistants", "Fetch a page a person asked an AI about, or for AI search."],
-    ai_agent: ["AI agents", "Browsers an AI drives for a person, known by their signature."],
-    seo: ["SEO crawlers", "Map links and rankings for marketing tools."],
-    monitoring: ["Monitoring", "Uptime checks."],
-    tool: ["Tools", "HTTP libraries, command-line clients and headless browsers."],
-    scanner: ["Scanners", "Look for vulnerabilities to exploit."],
+    search_engine: [tr("Search engines"), tr("Googlebot, Bingbot and the like: they bring visitors.")],
+    ai_crawler: [tr("AI crawlers"), tr("Collect pages to train AI models.")],
+    ai_assistant: [tr("AI assistants"), tr("Fetch a page a person asked an AI about, or for AI search.")],
+    ai_agent: [tr("AI agents"), tr("Browsers an AI drives for a person, known by their signature.")],
+    seo: [tr("SEO crawlers"), tr("Map links and rankings for marketing tools.")],
+    monitoring: [tr("Monitoring"), tr("Uptime checks.")],
+    tool: [tr("Tools"), tr("HTTP libraries, command-line clients and headless browsers.")],
+    scanner: [tr("Scanners"), tr("Look for vulnerabilities to exploit.")],
   };
-  const BOT_ACTIONS = [["", "rules decide"], ["allow", "allow verified"], ["verified", "verified only"], ["challenge", "challenge"], ["block", "block"]];
+  const BOT_ACTIONS = [["", tr("rules decide")], ["allow", tr("allow verified")], ["verified", tr("verified only")], ["challenge", tr("challenge")], ["block", tr("block")]];
   const BOT_DOES = {
-    "": "the rules decide", allow: "verified ones are allowed, the rules judge the others",
-    verified: "verified ones are allowed, the others blocked", challenge: "all are challenged", block: "all are blocked",
+    "": tr("the rules decide"), allow: tr("verified ones are allowed, the rules judge the others"),
+    verified: tr("verified ones are allowed, the others blocked"), challenge: tr("all are challenged"), block: tr("all are blocked"),
   };
-  const BANDS = { "0-19": "0–19, people", "20-39": "20–39", "40-59": "40–59, unsure", "60-79": "60–79", "80-100": "80–100, bots" };
+  const BANDS = { "0-19": tr("0–19, people"), "20-39": "20–39", "40-59": tr("40–59, unsure"), "60-79": "60–79", "80-100": tr("80–100, bots") };
   const bots = { rep: null, stats: null };
-  const catName = (cat) => (BOT_CATEGORIES[cat] || [cat || "unknown"])[0];
+  const catName = (cat) => (BOT_CATEGORIES[cat] || [cat || tr("unknown")])[0];
 
   // What happens to each category, the bots that came and how the clients
   // score. The rules come with every refresh; the lists only while the page
@@ -2989,11 +3030,11 @@
     const counts = new Map((st.categories || []).map((r) => [r.key, r.count]));
     const total = (st.totals || {}).requests || 0;
     const named = rep.categories.reduce((a, c) => a + (counts.get(c) || 0), 0);
-    $("bots-meta").textContent = bots.stats ? fmt(named) + " of " + fmt(total) + " requests " + inWindow() + " named a bot" : "";
+    $("bots-meta").textContent = bots.stats ? tr("{n} of {total} requests {window} named a bot", { n: fmt(named), total: fmt(total), window: inWindow() }) : "";
     const pick = (cat) => {
       const now = (rules.get(cat) || {}).action || "";
       if (!allowed.admin) return BOT_ACTIONS.find(([v]) => v === now)[1];
-      return el("select", { class: "select select--row", "aria-label": "What happens to " + catName(cat).toLowerCase(),
+      return el("select", { class: "select select--row", "aria-label": tr("What happens to {category}", { category: I18N.lang === "en" ? catName(cat).toLowerCase() : catName(cat) }),
         onchange: (ev) => {
           const to = ev.target.value, path = "api/bots/" + encodeURIComponent(cat);
           doing(() => (to ? write("PUT", path, JSON.stringify({ action: to })) : write("DELETE", path)), catName(cat) + ": " + BOT_DOES[to] + ".");
@@ -3002,10 +3043,10 @@
     };
     const actionLabel = (cat) => BOT_ACTIONS.find(([v]) => v === ((rules.get(cat) || {}).action || ""))[1];
     full($("bot-rules"), grid("bot-rules", rep.categories, [
-      { key: "category", label: "category", sort: catName },
-      { key: "requests", label: "requests", cls: "num opt--tiny", sort: (cat) => bots.stats ? counts.get(cat) || 0 : null },
-      { key: "happens", label: "what happens", sort: actionLabel },
-      { key: "set", label: "set", cls: "opt", sort: (cat) => (rules.get(cat) || {}).added ? Date.parse(rules.get(cat).added) : null },
+      { key: "category", label: tr("category"), sort: catName },
+      { key: "requests", label: tr("requests"), cls: "num opt--tiny", sort: (cat) => bots.stats ? counts.get(cat) || 0 : null },
+      { key: "happens", label: tr("what happens"), sort: actionLabel },
+      { key: "set", label: tr("set"), cls: "opt", sort: (cat) => (rules.get(cat) || {}).added ? Date.parse(rules.get(cat).added) : null },
     ], (cat) => {
       const r = rules.get(cat), desc = (BOT_CATEGORIES[cat] || [])[1] || "";
       return el("tr", { key: cat },
@@ -3013,7 +3054,7 @@
         el("td", { class: "num opt--tiny" }, bots.stats ? fmt(counts.get(cat) || 0) : ""),
         el("td", {}, pick(cat)),
         el("td", { class: "meta opt nowrap" }, r ? clean((r.by ? r.by + ", " : "") + since(r.added)) : ""));
-    }, { cls: "compact bots-table", label: "Category pages" }));
+    }, { cls: "compact bots-table", label: tr("Category pages") }));
     renderBotDirectory();
     renderBotScore();
   }
@@ -3023,10 +3064,10 @@
   // others borrowing it.
   function renderBotDirectory() {
     const known = new Map((bots.rep.catalog || []).map((b) => [b.name, b]));
-    $("bot-dir-meta").textContent = "tempeh knows " + fmt(known.size) + " bots by name";
+    $("bot-dir-meta").textContent = tr("tempeh knows {n} bots by name", { n: fmt(known.size) });
     if (!bots.stats) return;
     if (state.window === "all" && state.host) {
-      empty($("bot-dir"), "One host’s lists cover the last 24 hours.", "Pick 24h for this host, or all hosts for every day.");
+      empty($("bot-dir"), tr("One host’s lists cover the last 24 hours."), tr("Pick 24h for this host, or all hosts for every day."));
       return;
     }
     const seen = new Map();
@@ -3040,28 +3081,28 @@
     }
     const rows = [...seen.values()].sort((a, b) => b.verified + b.unverified - (a.verified + a.unverified) || a.name.localeCompare(b.name));
     if (!rows.length) {
-      empty($("bot-dir"), "No bot " + inWindow() + ".", "Bots that name themselves in the user-agent show here, with whether the claim was confirmed.");
+      empty($("bot-dir"), tr("No bot {window}.", { window: inWindow() }), tr("Bots that name themselves in the user-agent show here, with whether the claim was confirmed."));
       return;
     }
     const op = (r) => (known.get(r.name) || {}).operator || "", cat = (r) => (known.get(r.name) || {}).category;
     full($("bot-dir"), grid("bots", rows, [
-      { key: "bot", label: "bot", sort: (r) => r.name },
-      { key: "operator", label: "operator", cls: "opt", sort: op },
-      { key: "category", label: "category", cls: "opt", sort: (r) => cat(r) ? catName(cat(r)) : "" },
-      { key: "verified", label: "verified", cls: "num", title: "Requests whose claim was confirmed", sort: (r) => r.checkable ? r.verified : null },
-      { key: "unverified", label: "not verified", cls: "num", sort: (r) => r.unverified,
-        title: "Requests whose claim was not confirmed: an impostor where the operator documents a check; where it documents none, tempeh cannot tell" },
+      { key: "bot", label: tr("bot"), sort: (r) => r.name },
+      { key: "operator", label: tr("operator"), cls: "opt", sort: op },
+      { key: "category", label: tr("category"), cls: "opt", sort: (r) => cat(r) ? catName(cat(r)) : "" },
+      { key: "verified", label: tr("verified"), cls: "num", title: tr("Requests whose claim was confirmed"), sort: (r) => r.checkable ? r.verified : null },
+      { key: "unverified", label: tr("not verified"), cls: "num", sort: (r) => r.unverified,
+        title: tr("Requests whose claim was not confirmed: an impostor where the operator documents a check; where it documents none, tempeh cannot tell") },
     ], (r) => {
       const b = known.get(r.name) || {};
       return el("tr", { key: r.name },
-        el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip", title: "Show this bot’s decisions", onclick: () => filterBy("bot", r.name) }, clean(r.name))),
+        el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip", title: tr("Show this bot’s decisions"), onclick: () => filterBy("bot", r.name) }, clean(r.name))),
         el("td", { class: "meta opt" }, clean(b.operator || "–")),
         el("td", { class: "meta opt nowrap" }, b.category ? catName(b.category) : "–"),
         r.checkable
           ? el("td", { class: "num" }, fmt(r.verified))
-          : el("td", { class: "num meta", title: "The operator documents no way to check this bot" }, "no check"),
+          : el("td", { class: "num meta", title: tr("The operator documents no way to check this bot") }, tr("no check")),
         el("td", { class: "num" }, fmt(r.unverified)));
-    }, { cls: "compact", label: "Bot pages" }));
+    }, { cls: "compact", label: tr("Bot pages") }));
   }
 
   function renderBotScore() {
@@ -3071,26 +3112,26 @@
     const bands = ((st.top || {}).bot_scores || []).slice().sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     if (!sum(bands)) {
-      empty($("bot-score"), "No requests " + inWindow() + ".", "Each request gets a score as it arrives.");
+      empty($("bot-score"), tr("No requests {window}.", { window: inWindow() }), tr("Each request gets a score as it arrives."));
       return;
     }
     full($("bot-score"),
-      mix("Requests by bot score", bands, sum(bands), (k) => BANDS[k] || k),
-      mix("Requests by category", st.categories || [], sum(st.categories), catName, "category"));
+      mix(tr("Requests by bot score"), bands, sum(bands), (k) => BANDS[k] || k),
+      mix(tr("Requests by category"), st.categories || [], sum(st.categories), catName, "category"));
   }
 
   // ---- what a filter adds up to -----------------------------------------------
 
   const FOCUS = [
-    ["paths", "Busiest paths", "path"],
-    ["blocked_paths", "Blocked paths", "path"],
-    ["rules", "Rules that matched", "rule"],
-    ["hosts", "Hosts", "host"],
-    ["clients", "Clients", "ip"],
-    ["networks", "Networks", "asn"],
-    ["countries", "Countries", "country"],
-    ["user_agents", "User agents", null],
-    ["ja4", "JA4 fingerprints", "q"],
+    ["paths", tr("Busiest paths"), "path"],
+    ["blocked_paths", tr("Blocked paths"), "path"],
+    ["rules", tr("Rules that matched"), "rule"],
+    ["hosts", tr("Hosts"), "host"],
+    ["clients", tr("Clients"), "ip"],
+    ["networks", tr("Networks"), "asn"],
+    ["countries", tr("Countries"), "country"],
+    ["user_agents", tr("User agents"), null],
+    ["ja4", tr("JA4 fingerprints"), "q"],
   ];
   // With a single value these say who it is, not what it did: they go in a
   // line above the lists, and a click there leaves the filter for that value,
@@ -3113,12 +3154,12 @@
     $("focus").hidden = !rep.events;
     if (!rep.events) return;
     const distinct = rep.distinct || {}, top = rep.top || {};
-    const counted = (n, what) => (n > 1 ? fmt(n) + " " + what : "");
     $("focus-meta").textContent = [
-      fmt(rep.events) + (rep.events === 1 ? " decision" : " decisions") + " in memory, back to " + backTo(rep.from),
-      counted(distinct.paths, "paths"),
-      counted(distinct.clients, "clients"),
-      rep.response_bytes ? size(rep.response_bytes) + " sent" : "",
+      rep.events === 1 ? tr("{n} decision in memory, back to {when}", { n: fmt(rep.events), when: backTo(rep.from) })
+        : tr("{n} decisions in memory, back to {when}", { n: fmt(rep.events), when: backTo(rep.from) }),
+      distinct.paths > 1 ? tr("{n} paths", { n: fmt(distinct.paths) }) : "",
+      distinct.clients > 1 ? tr("{n} clients", { n: fmt(distinct.clients) }) : "",
+      rep.response_bytes ? tr("{size} sent", { size: size(rep.response_bytes) }) : "",
     ].filter(Boolean).join(" · ");
     const pinned = { clients: state.ip, countries: state.country, paths: state.path, blocked_paths: state.path };
     const shown = FOCUS.filter(([dim]) => !pinned[dim] && (top[dim] || []).length);
@@ -3128,8 +3169,8 @@
     const total = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     glide($("focus-lists"), () => full($("focus-lists"),
       shown.filter((f) => !single(f)).map(([dim, title, kind]) => topList(dim, title, kind, top[dim], narrow)),
-      mix("Decisions", rep.actions || [], total(rep.actions), (k) => k),
-      total(rep.statuses) ? mix("Responses", rep.statuses, total(rep.statuses), statusName, state.status ? null : "status", narrow) : null));
+      mix(tr("Decisions"), rep.actions || [], total(rep.actions), (k) => k),
+      total(rep.statuses) ? mix(tr("Responses"), rep.statuses, total(rep.statuses), statusName, state.status ? null : "status", narrow) : null));
   }
 
   async function loadFocus() {
@@ -3171,9 +3212,9 @@
     $("host-pick").hidden = hosts.length === 0;
     const other = ((rep.totals || {}).requests || 0) - [...counts.values()].reduce((a, n) => a + n, 0);
     morph(pick, [
-      el("option", { key: ":all", value: "" }, "all hosts"),
+      el("option", { key: ":all", value: "" }, tr("all hosts")),
       ...hosts.map((h) => el("option", { key: h, value: h }, clean(h) + " (" + fmt(counts.get(h)) + ")")),
-      other > 0 ? el("option", { key: ":other", disabled: true, title: "Hosts without stats of their own: see stats.hosts and stats.max_hosts" }, "other hosts (" + fmt(other) + ")") : null,
+      other > 0 ? el("option", { key: ":other", disabled: true, title: tr("Hosts without stats of their own: see stats.hosts and stats.max_hosts") }, tr("other hosts ({n})", { n: fmt(other) })) : null,
     ].filter(Boolean));
     pick.value = state.host;
   }
@@ -3196,32 +3237,32 @@
   // Live counters of the worker serving this page: the swarms of the last
   // minute with the most clients. A single client is not a swarm.
   function renderSwarms(rep) {
-    $("swarms-meta").textContent = "last minute on " + (rep.node ? "worker " + clean(rep.node) : "this worker") +
-      ", " + fmt(rep.tracked) + " tracked";
+    $("swarms-meta").textContent = tr("last minute on {worker}, {n} tracked", {
+      worker: rep.node ? tr("worker {name}", { name: clean(rep.node) }) : tr("this worker"), n: fmt(rep.tracked) });
     const rows = (rep.swarms || []).filter((s) => s.ips_1m > 1);
     if (!rows.length) {
-      empty($("swarms"), "No swarm with more than one client in the last minute.",
-        "Requests whose clients look alike (same handshake, headers and browser) are grouped per host. Rules see swarm.ips_1m, swarm.spread, swarm.cookieless, swarm.returning and swarm.refererless.");
+      empty($("swarms"), tr("No swarm with more than one client in the last minute."),
+        tr("Requests whose clients look alike (same handshake, headers and browser) are grouped per host. Rules see swarm.ips_1m, swarm.spread, swarm.cookieless, swarm.returning and swarm.refererless."));
       return;
     }
     full($("swarms"), grid("swarms", rows, [
-      { key: "swarm", label: "swarm", sort: (s) => s.family || "" },
-      state.host ? null : { key: "host", label: "host", cls: "opt", sort: (s) => s.host },
-      { key: "clients", label: "clients", cls: "num", sort: (s) => s.ips_1m },
-      { key: "requests", label: "requests", cls: "num opt opt--narrow", sort: (s) => s.rate_1m },
-      { key: "per", label: "per client", cls: "num opt opt--mid", sort: (s) => s.per_ip || 0 },
-      { key: "spread", label: "spread", cls: "num opt", title: "Distinct paths per request: near 100% for a crawl", sort: (s) => s.spread || 0 },
-      { key: "cookieless", label: "no cookie", cls: "num opt", sort: (s) => s.cookieless || 0 },
-      { key: "returning", label: "returning", cls: "num opt opt--mid", title: "Requests with the visitor cookie tempeh gave that client", sort: (s) => s.returning || 0 },
-      { key: "refererless", label: "no referer", cls: "num opt opt--mid", sort: (s) => s.refererless || 0 },
-      { key: "cleared", label: "cleared", cls: "num opt opt--mid", sort: (s) => s.cleared || 0 },
-      { key: "refused", label: "refused", cls: "num opt", title: "Requests tempeh blocked or challenged in the last minute", sort: (s) => s.blocked || 0 },
-      { key: "penalty", label: "penalty", cls: "num opt opt--narrow", title: "What its clients earned, decaying like a client's penalty", sort: (s) => s.penalty || 0 },
+      { key: "swarm", label: tr("swarm"), sort: (s) => s.family || "" },
+      state.host ? null : { key: "host", label: tr("host"), cls: "opt", sort: (s) => s.host },
+      { key: "clients", label: tr("clients"), cls: "num", sort: (s) => s.ips_1m },
+      { key: "requests", label: tr("requests"), cls: "num opt opt--narrow", sort: (s) => s.rate_1m },
+      { key: "per", label: tr("per client"), cls: "num opt opt--mid", sort: (s) => s.per_ip || 0 },
+      { key: "spread", label: tr("spread"), cls: "num opt", title: tr("Distinct paths per request: near 100% for a crawl"), sort: (s) => s.spread || 0 },
+      { key: "cookieless", label: tr("no cookie"), cls: "num opt", sort: (s) => s.cookieless || 0 },
+      { key: "returning", label: tr("returning"), cls: "num opt opt--mid", title: tr("Requests with the visitor cookie tempeh gave that client"), sort: (s) => s.returning || 0 },
+      { key: "refererless", label: tr("no referer"), cls: "num opt opt--mid", sort: (s) => s.refererless || 0 },
+      { key: "cleared", label: tr("cleared"), cls: "num opt opt--mid", sort: (s) => s.cleared || 0 },
+      { key: "refused", label: tr("refused"), cls: "num opt", title: tr("Requests tempeh blocked or challenged in the last minute"), sort: (s) => s.blocked || 0 },
+      { key: "penalty", label: tr("penalty"), cls: "num opt opt--narrow", title: tr("What its clients earned, decaying like a client's penalty"), sort: (s) => s.penalty || 0 },
       allowed.enabled ? actionsCol() : null,
     ], (s) => el("tr", { key: s.id + "@" + s.host },
         el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: clean(s.ua || ""), onclick: () => filterBy("q", s.id) }, s.id),
-          el("span", { class: "meta clip" }, clean(s.family || "unknown")),
-          s.ban ? el("span", { class: "meta act-block", title: "ban " + s.ban }, "banned") : null),
+          el("span", { class: "meta clip" }, clean(s.family || tr("unknown"))),
+          s.ban ? el("span", { class: "meta act-block", title: tr("ban {ban}", { ban: s.ban }) }, tr("banned")) : null),
         state.host ? null : el("td", { class: "opt" }, el("span", { class: "clip" }, clean(s.host))),
         el("td", { class: "num" }, fmt(s.ips_1m)),
         el("td", { class: "num opt opt--narrow" }, fmt(s.rate_1m)),
@@ -3233,36 +3274,37 @@
         el("td", { class: "num opt opt--mid" }, share(s.cleared)),
         el("td", { class: "num opt" }, share(s.blocked)),
         el("td", { class: "num opt opt--narrow" }, fmt(Math.round(s.penalty || 0))),
-        allowed.enabled ? el("td", { class: "nowrap" }, s.ban ? null : sureButton("ban 1h", () => banValue("swarm", s.id + "@" + s.host, "1h", "from the swarms table"), "swarm:" + s.id + "@" + s.host)) : null), { size: 10, label: "Swarm pages" }),
-      el("p", { class: "meta" }, el("code", {}, "tempeh ctl ban <swarm>@<host> -ttl 1h"), " blocks a swarm on its host, without ", el("code", {}, "@<host>"), " on every host. People who share its fingerprint are blocked too."));
+        allowed.enabled ? el("td", { class: "nowrap" }, s.ban ? null : sureButton(tr("ban 1h"), () => banValue("swarm", s.id + "@" + s.host, "1h", "from the swarms table"), "swarm:" + s.id + "@" + s.host)) : null), { size: 10, label: tr("Swarm pages") }),
+      el("p", { class: "meta" }, trn("{command} blocks a swarm on its host, without {host} on every host. People who share its fingerprint are blocked too.",
+        { command: el("code", {}, "tempeh ctl ban <swarm>@<host> -ttl 1h"), host: el("code", {}, "@<host>") })));
   }
 
   // What the worker serving this page learned about its upstream: the routes
   // that take it longest compared with the host's typical request.
   const ms = (v) => (v < 10 ? v.toFixed(1) : Math.round(v)) + " ms";
   function renderRoutes(rep) {
-    $("routes-meta").textContent = "learned on " + (rep.node ? "worker " + clean(rep.node) : "this worker") + ", cost 1 is a typical request";
+    $("routes-meta").textContent = tr("learned on {worker}, cost 1 is a typical request", { worker: rep.node ? tr("worker {name}", { name: clean(rep.node) }) : tr("this worker") });
     const learned = rep.routes || [];
     const rows = learned.filter((r) => r.cost >= 2);
     if (!rows.length) {
-      empty($("routes"), learned.length ? "No route costs twice a typical request or more." : "Nothing learned yet.",
-        "A host needs 50 answers and a route 20 before tempeh says what they cost. costs.routes in tempeh.yaml sets fixed costs.");
+      empty($("routes"), learned.length ? tr("No route costs twice a typical request or more.") : tr("Nothing learned yet."),
+        tr("A host needs 50 answers and a route 20 before tempeh says what they cost. costs.routes in tempeh.yaml sets fixed costs."));
       return;
     }
     full($("routes"), grid("costs", rows, [
-      { key: "route", label: "route", sort: (r) => r.route },
-      state.host ? null : { key: "host", label: "host", cls: "opt", sort: (r) => r.host },
-      { key: "cost", label: "cost", cls: "num", sort: (r) => r.cost },
-      { key: "typical", label: "typical", cls: "num", sort: (r) => r.ms },
-      { key: "host-typical", label: "host typical", cls: "num opt", sort: (r) => r.host_ms },
-      { key: "answers", label: "answers", cls: "num opt", sort: (r) => r.requests },
+      { key: "route", label: tr("route"), sort: (r) => r.route },
+      state.host ? null : { key: "host", label: tr("host"), cls: "opt", sort: (r) => r.host },
+      { key: "cost", label: tr("cost"), cls: "num", sort: (r) => r.cost },
+      { key: "typical", label: tr("typical"), cls: "num", sort: (r) => r.ms },
+      { key: "host-typical", label: tr("host typical"), cls: "num opt", sort: (r) => r.host_ms },
+      { key: "answers", label: tr("answers"), cls: "num opt", sort: (r) => r.requests },
     ], (r) => el("tr", { key: r.host + r.route },
-        el("td", {}, el("button", { type: "button", class: "link clip", title: "Show this route's decisions", onclick: () => filterBy("q", r.route) }, clean(r.route))),
+        el("td", {}, el("button", { type: "button", class: "link clip", title: tr("Show this route's decisions"), onclick: () => filterBy("q", r.route) }, clean(r.route))),
         state.host ? null : el("td", { class: "opt" }, el("span", { class: "clip" }, clean(r.host))),
         el("td", { class: "num" }, fmt(r.cost)),
         el("td", { class: "num nowrap" }, ms(r.ms)),
         el("td", { class: "num nowrap opt" }, ms(r.host_ms)),
-        el("td", { class: "num opt" }, fmt(r.requests))), { size: 10, label: "Route cost pages" }));
+        el("td", { class: "num opt" }, fmt(r.requests))), { size: 10, label: tr("Route cost pages") }));
   }
 
   // ---- APIs ------------------------------------------------------------------
@@ -3273,56 +3315,57 @@
     const learned = await Promise.allSettled(list.map((a) => api("api/openapi/endpoints?api=" + encodeURIComponent(a.name))));
     if (gen !== state.gen) return;
     const missing = list.reduce((n, a) => n + (a.undocumented || 0), 0);
-    $("apis-meta").textContent = list.length ? fmt(list.length) + (list.length === 1 ? " API" : " APIs") +
-      (missing ? ", " + fmt(missing) + " endpoints in use that a document lacks" : "") : "";
+    $("apis-meta").textContent = list.length ? (list.length === 1 ? tr("{n} API", { n: fmt(list.length) }) : tr("{n} APIs", { n: fmt(list.length) })) +
+      (missing ? ", " + tr("{n} endpoints in use that a document lacks", { n: fmt(missing) }) : "") : "";
     if (!list.length) {
-      empty($("apis"), "No APIs.", "openapi.apis in tempeh.yaml names them; tempeh finds each one's OpenAPI document on the upstream.");
+      empty($("apis"), tr("No APIs."), tr("openapi.apis in tempeh.yaml names them; tempeh finds each one's OpenAPI document on the upstream."));
       return;
     }
     full($("apis"), ...list.map((a, i) => {
       const res = learned[i], eps = res.status === "fulfilled" ? res.value || [] : null;
-      const doc = a.source === "none" ? "No document: tempeh only learns its endpoints." :
-        a.loaded ? "Document from " + a.from + (a.title ? ": " + a.title + (a.version ? " " + a.version : "") : "") +
-          ", OpenAPI " + a.openapi + ", " + fmt(a.operations) + " operations, loaded " + since(a.loaded_at) + "." :
-        "Document not loaded yet; the first request to the API asks for it.";
+      const doc = a.source === "none" ? tr("No document: tempeh only learns its endpoints.") :
+        a.loaded ? tr("Document from {from}{title}, OpenAPI {openapi}, {n} operations, loaded {when}.", {
+          from: a.from, title: a.title ? ": " + a.title + (a.version ? " " + a.version : "") : "",
+          openapi: a.openapi, n: fmt(a.operations), when: since(a.loaded_at) }) :
+        tr("Document not loaded yet; the first request to the API asks for it.");
       const checks = (a.host + (a.path || a.base || "")) + (a.path || a.base ? "" : "/");
-      const learnedLine = fmt(a.learned) + " endpoints learned" + (a.source !== "none" && a.undocumented ? ", " + fmt(a.undocumented) + " not in the document" : "") +
-        (a.dropped ? ", " + fmt(a.dropped) + " requests beyond the 1000 endpoints one API learns" : "");
+      const learnedLine = tr("{n} endpoints learned", { n: fmt(a.learned) }) + (a.source !== "none" && a.undocumented ? ", " + tr("{n} not in the document", { n: fmt(a.undocumented) }) : "") +
+        (a.dropped ? ", " + tr("{n} requests beyond the 1000 endpoints one API learns", { n: fmt(a.dropped) }) : "");
       let body;
       if (eps === null) {
-        body = el("p", { class: "meta" }, "Could not read the endpoints: " + clean(res.reason.message));
+        body = el("p", { class: "meta" }, tr("Could not read the endpoints: {error}", { error: clean(res.reason.message) }));
       } else if (!eps.length) {
-        body = el("p", { class: "meta" }, "Nothing learned yet: only requests the upstream answered with 2xx or 3xx count.");
+        body = el("p", { class: "meta" }, tr("Nothing learned yet: only requests the upstream answered with 2xx or 3xx count."));
       } else {
         const rows = eps.slice().sort((x, y) => Number(x.in_document) - Number(y.in_document));
         body = grid("api:" + a.name, rows, [
-          { key: "endpoint", label: "endpoint", sort: (e) => e.path + " " + e.method },
-          a.source === "none" ? null : { key: "document", label: "document", sort: (e) => Number(e.in_document) },
-          { key: "calls", label: "calls", cls: "num", sort: (e) => e.calls },
-          { key: "answers", label: "answers", cls: "opt" },
-          { key: "sends", label: "sends", cls: "opt" },
-          { key: "last", label: "last", cls: "opt nowrap", first: -1, sort: (e) => Date.parse(e.last) },
+          { key: "endpoint", label: tr("endpoint"), sort: (e) => e.path + " " + e.method },
+          a.source === "none" ? null : { key: "document", label: tr("document"), sort: (e) => Number(e.in_document) },
+          { key: "calls", label: tr("calls"), cls: "num", sort: (e) => e.calls },
+          { key: "answers", label: tr("answers"), cls: "opt" },
+          { key: "sends", label: tr("sends"), cls: "opt" },
+          { key: "last", label: tr("last"), cls: "opt nowrap", first: -1, sort: (e) => Date.parse(e.last) },
         ], (e) => el("tr", { key: e.method + " " + e.path },
             el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip",
-              title: clean(e.method + " " + e.path) + (e.operation ? " (" + clean(e.operation) + ")" : "") + ": " + (e.in_document ? "show its decisions" : "show the decisions its document lacks"),
+              title: clean(e.method + " " + e.path) + (e.operation ? " (" + clean(e.operation) + ")" : "") + ": " + (e.in_document ? tr("show its decisions") : tr("show the decisions its document lacks")),
               onclick: () => filterByAPI(a.name, a.source === "none" ? "" : e.in_document && e.operation ? e.operation : "unknown") }, clean(e.method + " " + e.path))),
-            a.source === "none" ? null : el("td", { class: e.in_document ? "meta" : "flag-note" }, e.in_document ? "in it" : "not in it"),
+            a.source === "none" ? null : el("td", { class: e.in_document ? "meta" : "flag-note" }, e.in_document ? tr("in it") : tr("not in it")),
             el("td", { class: "num" }, fmt(e.calls)),
             el("td", { class: "opt meta nowrap" }, Object.entries(e.statuses || {}).map(([k, n]) => k + " " + fmt(n)).join(", ")),
             el("td", { class: "opt meta" }, el("span", { class: "clip" }, clean([
               e.query && e.query.length ? "?" + e.query.join(", ") : "",
               e.fields && e.fields.length ? "{" + e.fields.join(", ") + "}" : e.types && e.types.length ? e.types.join(", ") : "",
             ].filter(Boolean).join(" ")))),
-            el("td", { class: "opt meta nowrap" }, since(e.last))), { cls: "compact", label: "Endpoint pages" });
+            el("td", { class: "opt meta nowrap" }, since(e.last))), { cls: "compact", label: tr("Endpoint pages") });
       }
       return el("div", { class: "api", key: a.name },
         el("h3", {}, clean(a.name)),
-        el("p", { class: "meta" }, clean("Checks " + checks + ". " + doc)),
-        a.error ? el("p", { class: "flag-note" }, clean("The last fetch failed: " + a.error)) : null,
+        el("p", { class: "meta" }, clean(tr("Checks {where}.", { where: checks }) + " " + doc)),
+        a.error ? el("p", { class: "flag-note" }, clean(tr("The last fetch failed: {error}", { error: a.error }))) : null,
         el("p", { class: "meta" }, learnedLine + ". ",
-          a.learned ? el("a", { href: "api/openapi/draft?api=" + encodeURIComponent(a.name), download: "" }, "Download the draft") : null),
+          a.learned ? el("a", { href: "api/openapi/draft?api=" + encodeURIComponent(a.name), download: "" }, tr("Download the draft")) : null),
         a.source !== "none" && a.undocumented ? el("p", { class: "meta" },
-          "Paths the document is not about, such as the API's own documentation pages, can be left unchecked: unchecked in its entry of openapi.apis.") : null,
+          tr("Paths the document is not about, such as the API's own documentation pages, can be left unchecked: unchecked in its entry of openapi.apis.")) : null,
         body);
     }));
   }
@@ -3361,7 +3404,7 @@
     const t = el("div", { class: "toast" + (failed ? " toast--failed" : ""), role: failed ? "alert" : null,
       onmouseenter: () => clearTimeout(timer), onmouseleave: wait },
     el("p", {}, text),
-    el("button", { type: "button", class: "toast__close", "aria-label": "Close", onclick: drop }, "×"));
+    el("button", { type: "button", class: "toast__close", "aria-label": tr("Close"), onclick: drop }, "×"));
     box.append(t);
     while (box.children.length > 3) box.firstElementChild.remove();
     wait();
@@ -3391,7 +3434,7 @@
   // must be found by key and the text changed on the button clicked.
   function sureButton(label, run, key) {
     const live = () => asking.key === key && asking.until > Date.now();
-    const b = el("button", { type: "button", class: "link", "data-sure": key, "data-label": label }, live() ? "sure?" : label);
+    const b = el("button", { type: "button", class: "link", "data-sure": key, "data-label": label }, live() ? tr("sure?") : label);
     b.onclick = (ev) => {
       const t = ev.currentTarget;
       if (live()) {
@@ -3402,7 +3445,7 @@
       }
       settle(); // another one asking stops asking
       Object.assign(asking, { key, until: Date.now() + 4000 });
-      t.textContent = "sure?";
+      t.textContent = tr("sure?");
       clearTimeout(asking.timer);
       asking.timer = setTimeout(settle, 4000);
     };
@@ -3411,7 +3454,7 @@
   // settle puts back the label of a button that asked and is no longer asked.
   function settle() {
     for (const b of document.querySelectorAll("[data-sure]")) {
-      if (b.textContent === "sure?" && !(asking.key === b.dataset.sure && asking.until > Date.now())) b.textContent = b.dataset.label;
+      if (b.textContent === tr("sure?") && !(asking.key === b.dataset.sure && asking.until > Date.now())) b.textContent = b.dataset.label;
     }
     if (asking.until <= Date.now()) asking.key = "";
   }
@@ -3428,7 +3471,7 @@
   };
 
   function banValue(kind, value, ttl, reason) {
-    return doing(() => write("POST", "api/bans", JSON.stringify({ kind, value, ttl, reason: reason + (allowed.user ? ", " + allowed.user : "") })), "Banned " + clean(value) + ".");
+    return doing(() => write("POST", "api/bans", JSON.stringify({ kind, value, ttl, reason: reason + (allowed.user ? ", " + allowed.user : "") })), tr("Banned {value}.", { value: clean(value) }));
   }
 
   function clientAction(ip, what, done) {
@@ -3439,9 +3482,10 @@
     await doing(async () => {
       const r = await write("POST", "api/reload");
       const bad = (r.errors || []).length + (r.sigma_failed || []).length;
-      reloaded = "Reloaded " + fmt(r.policies) + " policy rules and " + fmt(r.sigma) + " Sigma rules" + (bad ? ", " + fmt(bad) + " failed; see the log." : ".");
-      if ((r.restart || []).length) reloaded += " Changed, but only a restart takes it up: " + clean(r.restart.join(", ")) + ".";
-      if ((r.warnings || []).length) reloaded += " Check: " + clean(r.warnings.join("; "));
+      reloaded = bad ? tr("Reloaded {policies} policy rules and {sigma} Sigma rules, {n} failed; see the log.", { policies: fmt(r.policies), sigma: fmt(r.sigma), n: fmt(bad) })
+        : tr("Reloaded {policies} policy rules and {sigma} Sigma rules.", { policies: fmt(r.policies), sigma: fmt(r.sigma) });
+      if ((r.restart || []).length) reloaded += " " + tr("Changed, but only a restart takes it up: {what}.", { what: clean(r.restart.join(", ")) });
+      if ((r.warnings || []).length) reloaded += " " + tr("Check: {warnings}", { warnings: clean(r.warnings.join("; ")) });
     }, () => reloaded);
   }
   let reloaded = "";
@@ -3451,8 +3495,8 @@
     b.disabled = true;
     await doing(async () => {
       const r = await write("POST", "api/sigma/sync");
-      reloaded = r.changed ? "Fetched Sigma rules: " + fmt((r.new || []).length) + " new, in " + (r.new_mode || "their own mode") + ", " + fmt((r.removed || []).length) + " removed." : "The Sigma rules are current.";
-      if ((r.refused || []).length) reloaded += " " + fmt(r.refused.length) + " left out: their id is a local rule's (" + clean(r.refused.slice(0, 5).join(", ")) + (r.refused.length > 5 ? ", …" : "") + ").";
+      reloaded = r.changed ? tr("Fetched Sigma rules: {new} new, in {mode}, {removed} removed.", { new: fmt((r.new || []).length), mode: r.new_mode || tr("their own mode"), removed: fmt((r.removed || []).length) }) : tr("The Sigma rules are current.");
+      if ((r.refused || []).length) reloaded += " " + tr("{n} left out: their id is a local rule's ({ids}).", { n: fmt(r.refused.length), ids: clean(r.refused.slice(0, 5).join(", ")) + (r.refused.length > 5 ? ", …" : "") });
     }, () => reloaded);
     b.disabled = false;
   }
@@ -3463,7 +3507,7 @@
     return "ja4";
   }
 
-  const hostName = (h) => h === "*" ? "all hosts" : clean(h);
+  const hostName = (h) => h === "*" ? tr("all hosts") : clean(h);
 
   // A bypass in effect is the loudest thing on the page.
   // The protection button's outline and its menu say what is in effect: a
@@ -3472,11 +3516,12 @@
     const attack = list.find((b) => b.mode === "attack"), bypass = list.find((b) => b.mode !== "attack");
     const st = attack ? "attack" : bypass ? "bypass" : "enforcing";
     const b = attack || bypass;
-    const text = !b ? "Enforcing on all hosts."
-      : (attack ? "Challenging everyone on " : "Not enforcing on ") + hostName(b.host) + " until " + clock(b.until).slice(0, 5) +
-        (list.length > 1 ? ", and " + (list.length - 1) + " more" : "") + ".";
+    const text = !b ? tr("Enforcing on all hosts.")
+      : (attack ? tr("Challenging everyone on {host} until {time}", { host: hostName(b.host), time: clock(b.until).slice(0, 5) })
+        : tr("Not enforcing on {host} until {time}", { host: hostName(b.host), time: clock(b.until).slice(0, 5) })) +
+        (list.length > 1 ? ", " + tr("and {n} more", { n: list.length - 1 }) : "") + ".";
     $("guard").dataset.state = st;
-    const label = "Protection: " + (st === "attack" ? "challenging everyone" : st === "bypass" ? "not enforcing" : "enforcing");
+    const label = st === "attack" ? tr("Protection: challenging everyone") : st === "bypass" ? tr("Protection: not enforcing") : tr("Protection: enforcing");
     $("guard-button").setAttribute("aria-label", label);
     $("guard-button").title = label;
     $("guard-state").textContent = text;
@@ -3489,15 +3534,17 @@
     morph(alarm, list.map((b) => {
       const attack = b.mode === "attack", name = b.host === "*" ? "all" : b.host;
       return el("div", { key: b.host, class: "alarm__row" + (attack ? " alarm__row--attack" : "") },
-        el("p", {}, (attack ? "Challenging everyone on " : "Not enforcing on ") + hostName(b.host) + " until " + clock(b.until).slice(0, 5) + (b.by ? ", set by " + clean(b.by) : "") + (b.reason ? ": " + clean(b.reason) : "") + "."),
-        allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), "Back to normal on " + hostName(b.host) + ".") }, attack ? "stop challenging" : "enforce again")
+        el("p", {}, (attack ? tr("Challenging everyone on {host} until {time}", { host: hostName(b.host), time: clock(b.until).slice(0, 5) })
+          : tr("Not enforcing on {host} until {time}", { host: hostName(b.host), time: clock(b.until).slice(0, 5) })) +
+          (b.by ? ", " + tr("set by {who}", { who: clean(b.by) }) : "") + (b.reason ? ": " + clean(b.reason) : "") + "."),
+        allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), tr("Back to normal on {host}.", { host: hostName(b.host) })) }, attack ? tr("stop challenging") : tr("enforce again"))
           : el("code", {}, "tempeh ctl " + (attack ? "attack" : "bypass") + " off " + clean(name)));
     }));
   }
 
   function renderGuard() {
     const pick = $("guard-host");
-    morph(pick, [el("option", { key: ":all", value: "all" }, "all hosts"),
+    morph(pick, [el("option", { key: ":all", value: "all" }, tr("all hosts")),
       ...(state.knownHosts || []).map((h) => el("option", { key: h, value: h }, clean(h)))]);
     if (state.host && !pick.dataset.touched) pick.value = state.host;
   }
@@ -3519,7 +3566,7 @@
     const counts = (dim) => new Map((top[dim] || []).map((kv) => [kv.key, kv.count]));
     const tries = counts("logins"), failed = counts("login_failures");
     const live = list[0].window.replace("m0s", "m").replace("h0m", "h");
-    $("logins-meta").textContent = rep ? (state.window === "all" ? "all days" : "last " + state.window) : "last " + live;
+    $("logins-meta").textContent = rep ? (state.window === "all" ? tr("all days") : tr("last {window}", { window: state.window })) : tr("last {window}", { window: live });
     const accounts = (top.login_accounts || []).slice(0, 3);
     const n = (l) => rep ? tries.get(l.endpoint) || 0 : l.attempts, f = (l) => rep ? failed.get(l.endpoint) || 0 : l.failures;
     // Each figure a filter: the endpoint's attempts, its failed ones, an
@@ -3527,36 +3574,37 @@
     const only = (q, label, title) => el("button", { type: "button", class: "link", title, onclick: () => filterQuery(q) }, label);
     const at = (l) => "login:" + quoteQ(l.endpoint);
     full($("logins"), grid("logins", list, [
-      { key: "endpoint", label: "endpoint", sort: (l) => l.endpoint },
-      { key: "tries", label: "tries", cls: "num", sort: n },
-      { key: "failed", label: "failed", cls: "num", sort: f },
-      { key: "share", label: "share", cls: "num opt", sort: (l) => n(l) ? f(l) / n(l) : 0 },
-      { key: "accounts", label: "accounts " + live, cls: "num opt", sort: (l) => l.accounts,
-        title: "Different accounts in the last " + live + " (login.window, what the rules judge by), counted up to 256" },
+      { key: "endpoint", label: tr("endpoint"), sort: (l) => l.endpoint },
+      { key: "tries", label: tr("tries"), cls: "num", sort: n },
+      { key: "failed", label: tr("failed"), cls: "num", sort: f },
+      { key: "share", label: tr("share"), cls: "num opt", sort: (l) => n(l) ? f(l) / n(l) : 0 },
+      { key: "accounts", label: tr("accounts {window}", { window: live }), cls: "num opt", sort: (l) => l.accounts,
+        title: tr("Different accounts in the last {window} (login.window, what the rules judge by), counted up to 256", { window: live }) },
     ], (l) => [el("tr", { key: l.endpoint, class: "has-sub" },
-      el("td", {}, only(at(l), el("span", { class: "clip" }, clean(l.endpoint)), "Show the logins at " + l.endpoint)),
-      el("td", { class: "num" }, n(l) ? only(at(l), fmt(n(l)), "Show these logins") : "0"),
-      el("td", { class: "num" }, f(l) ? only(at(l) + " AND login_failed:true", fmt(f(l)), "Show the failed ones") : "0"),
+      el("td", {}, only(at(l), el("span", { class: "clip" }, clean(l.endpoint)), tr("Show the logins at {endpoint}", { endpoint: l.endpoint }))),
+      el("td", { class: "num" }, n(l) ? only(at(l), fmt(n(l)), tr("Show these logins")) : "0"),
+      el("td", { class: "num" }, f(l) ? only(at(l) + " AND login_failed:true", fmt(f(l)), tr("Show the failed ones")) : "0"),
       el("td", { class: "num opt" }, pct(f(l), n(l))), el("td", { class: "num opt" }, fmt(l.accounts))),
       // How it is set up, across the row: what the counts rest on.
       // Said as its setup, so a quiet endpoint's line is not taken for logins.
       el("tr", { key: l.endpoint + ":how", class: "sub-row" }, el("td", { colspan: 5, class: "meta" },
-        n(l) ? "" : "No logins here in " + (rep && state.window === "all" ? "all the days kept" : "the " + $("logins-meta").textContent) + ". ",
-        "Set up as: " + loginSetup(l)))],
-    { size: 10, label: "Login pages" }),
-      accounts.length ? el("p", { class: "meta acts" }, "Most failed accounts:",
+        n(l) ? "" : (rep && state.window === "all" ? tr("No logins here in all the days kept.")
+          : tr("No logins here in the last {window}.", { window: rep ? state.window : live })) + " ",
+        tr("Set up as: {setup}", { setup: loginSetup(l) })))],
+    { size: 10, label: tr("Login pages") }),
+      accounts.length ? el("p", { class: "meta acts" }, tr("Most failed accounts:"),
         accounts.map((kv) => only("login_account:" + quoteQ(kv.key) + " AND login_failed:true", clean(kv.key) + " (" + fmt(kv.count) + ")",
-          "Show this account's failed logins"))) : null);
+          tr("Show this account's failed logins")))) : null);
   }
 
   // An endpoint's setup in a sentence: its method and identity provider,
   // the field that names the account, what tells a failed login, and the
   // places at the upstream.
   function loginSetup(l) {
-    const parts = [clean(l.method || "POST") + (l.idp ? " to " + clean(l.idp) : "")];
-    parts.push(l.account ? "the account in " + clean(l.account) : "no account field: it counts tries and failures only");
-    if (l.failure) parts.push("failed: " + clean(l.failure));
-    if (l.concurrency) parts.push(fmt(l.busy || 0) + " of " + fmt(l.concurrency) + " at the upstream now");
+    const parts = [l.idp ? tr("{method} to {idp}", { method: clean(l.method || "POST"), idp: clean(l.idp) }) : clean(l.method || "POST")];
+    parts.push(l.account ? tr("the account in {field}", { field: clean(l.account) }) : tr("no account field: it counts tries and failures only"));
+    if (l.failure) parts.push(tr("failed: {how}", { how: clean(l.failure) }));
+    if (l.concurrency) parts.push(tr("{n} of {total} at the upstream now", { n: fmt(l.busy || 0), total: fmt(l.concurrency) }));
     return parts.join("; ") + ".";
   }
 
@@ -3578,18 +3626,18 @@
       return;
     }
     full($("blocklist"),
-      el("h3", { class: "trace-head" }, "Dropped in the kernel, for their reputation"),
+      el("h3", { class: "trace-head" }, tr("Dropped in the kernel, for their reputation")),
       grid("blocklist", rows, [
-        { key: "prefix", label: "prefix", sort: (e) => e.prefix },
-        { key: "reason", label: "reason", cls: "opt", sort: (e) => e.reason || "" },
-        { key: "expires", label: "expires", sort: (e) => e.expires ? Date.parse(e.expires) : Infinity },
+        { key: "prefix", label: tr("prefix"), sort: (e) => e.prefix },
+        { key: "reason", label: tr("reason"), cls: "opt", sort: (e) => e.reason || "" },
+        { key: "expires", label: tr("expires"), sort: (e) => e.expires ? Date.parse(e.expires) : Infinity },
         actionsCol(),
       ], (e) => el("tr", { key: e.prefix },
         el("td", {}, clean(e.prefix)),
         el("td", { class: "opt" }, clean(e.reason || "")),
-        el("td", { class: "nowrap" }, e.expires ? relative(e.expires) : "never"),
-        el("td", {}, sureButton("unblock", () => doing(removal("block:" + e.prefix, "api/blocklist?prefix=" + encodeURIComponent(e.prefix)), "Unblocked " + clean(e.prefix) + "."), "block:" + e.prefix))),
-      { label: "Kernel block pages" }));
+        el("td", { class: "nowrap" }, e.expires ? relative(e.expires) : tr("never")),
+        el("td", {}, sureButton(tr("unblock"), () => doing(removal("block:" + e.prefix, "api/blocklist?prefix=" + encodeURIComponent(e.prefix)), tr("Unblocked {prefix}.", { prefix: clean(e.prefix) })), "block:" + e.prefix))),
+      { label: tr("Kernel block pages") }));
   }
 
   // ---- rules -----------------------------------------------------------------
@@ -3603,19 +3651,20 @@
     // An added rule that does not load is in no list of loaded rules: shown
     // here, first, with why, so it can be fixed or deleted.
     const failed = [...ruling.added.values()].filter((p) => !p.loaded && !isGone("rule:" + p.id))
-      .map((p) => ({ id: p.id, title: p.title, source: "policy", mode: "not loaded", hits: 0, failed: p.error || "not loaded yet" }));
+      .map((p) => ({ id: p.id, title: p.title, source: "policy", mode: "not loaded", hits: 0, failed: p.error || tr("not loaded yet") }));
     const list = ruling.all.concat(failed).filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + r.source).toLowerCase().includes(q))
       .sort((a, b) => (!!b.failed - !!a.failed) || (mine(b) - mine(a)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
-    $("rules-meta").textContent = fmt(ruling.all.length) + " loaded, " + fmt(ruling.all.filter((r) => r.mode === "shadow").length) + " in shadow" +
-      (failed.length ? ", " + fmt(failed.length) + " not loaded" : "") + ". Hits count every worker's, since the rule was added.";
+    const loaded = { loaded: fmt(ruling.all.length), shadow: fmt(ruling.all.filter((r) => r.mode === "shadow").length), failed: fmt(failed.length) };
+    $("rules-meta").textContent = (failed.length ? tr("{loaded} loaded, {shadow} in shadow, {failed} not loaded.", loaded) : tr("{loaded} loaded, {shadow} in shadow.", loaded)) +
+      " " + tr("Hits count every worker's, since the rule was added.");
     if (!list.length) {
-      empty($("rules"), "No rule matches.", "Rules come from the policy files, the Sigma sources and what was added below.");
+      empty($("rules"), tr("No rule matches."), tr("Rules come from the policy files, the Sigma sources and what was added below."));
       return;
     }
-    const mode = (r) => r.failed ? el("span", { class: "rule-failed" }, "not loaded")
+    const mode = (r) => r.failed ? el("span", { class: "rule-failed" }, tr("not loaded"))
       : allowed.enabled
-      ? el("select", { class: "select select--row", "aria-label": "Mode of " + clean(r.id),
-        onchange: (ev) => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(r.id), JSON.stringify({ mode: ev.target.value })), clean(r.id) + " is now in " + ev.target.value + ".") },
+      ? el("select", { class: "select select--row", "aria-label": tr("Mode of {rule}", { rule: clean(r.id) }),
+        onchange: (ev) => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(r.id), JSON.stringify({ mode: ev.target.value })), tr("{rule} is now in {mode}.", { rule: clean(r.id), mode: ev.target.value })) },
       MODES.map((m) => el("option", { value: m, selected: m === r.mode }, m)))
       : r.mode;
     const remove = (r) => {
@@ -3624,26 +3673,26 @@
       if (!kind) return null;
       const path = "api/" + kind + "/" + encodeURIComponent(r.id);
       return el("span", { class: "acts" },
-        el("button", { type: "button", class: "link", onclick: () => editRule(r) }, "edit"),
-        sureButton("delete", () => doing(removal("rule:" + r.id, path), "Deleted " + clean(r.id) + "."), "rule:" + r.id));
+        el("button", { type: "button", class: "link", onclick: () => editRule(r) }, tr("edit")),
+        sureButton(tr("delete"), () => doing(removal("rule:" + r.id, path), tr("Deleted {rule}.", { rule: clean(r.id) })), "rule:" + r.id));
     };
     full($("rules"), grid("rules", list, [
-      { key: "rule", label: "rule", sort: (r) => r.title || r.id },
-      { key: "source", label: "source", cls: "opt", sort: (r) => r.source },
-      { key: "does", label: "does", cls: "opt", sort: (r) => r.failed ? "" : effect(r) },
-      { key: "mode", label: "mode", sort: (r) => r.mode },
-      { key: "hits", label: "hits", cls: "num opt", title: "Every worker's since the rule was added, kept across restarts and rollouts (in Redis with a cluster, else next to the bans); a deleted rule starts over", sort: (r) => r.hits },
+      { key: "rule", label: tr("rule"), sort: (r) => r.title || r.id },
+      { key: "source", label: tr("source"), cls: "opt", sort: (r) => r.source },
+      { key: "does", label: tr("does"), cls: "opt", sort: (r) => r.failed ? "" : effect(r) },
+      { key: "mode", label: tr("mode"), sort: (r) => r.mode },
+      { key: "hits", label: tr("hits"), cls: "num opt", title: tr("Every worker's since the rule was added, kept across restarts and rollouts (in Redis with a cluster, else next to the bans); a deleted rule starts over"), sort: (r) => r.hits },
       actionsCol(),
     ], (r) => el("tr", { key: r.id },
-          el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: "Load into Test a rule: " + clean(r.title || r.id), onclick: () => loadRule(r) }, clean(r.title || r.id)),
+          el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: tr("Load into Test a rule: {rule}", { rule: clean(r.title || r.id) }), onclick: () => loadRule(r) }, clean(r.title || r.id)),
             r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
             r.failed ? el("span", { class: "meta rule-failed" }, clean(r.failed))
-              : el("span", { class: "meta clip narrow-only" }, effect(r) + " · " + fmt(r.hits) + (r.hits === 1 ? " hit" : " hits"))),
+              : el("span", { class: "meta clip narrow-only" }, effect(r) + " · " + (r.hits === 1 ? tr("{n} hit", { n: fmt(r.hits) }) : tr("{n} hits", { n: fmt(r.hits) })))),
           el("td", { class: "opt nowrap" }, clean(r.source)),
           el("td", { class: "opt nowrap" }, r.failed ? "" : effect(r)),
           el("td", {}, mode(r)),
           el("td", { class: "num opt" }, fmt(r.hits)),
-          el("td", { class: "nowrap wrap-narrow" }, remove(r))), { cls: "compact", label: "Rule pages" }));
+          el("td", { class: "nowrap wrap-narrow" }, remove(r))), { cls: "compact", label: tr("Rule pages") }));
   }
 
   // A rule as written, into the tester: change it there and see what it
@@ -3657,11 +3706,11 @@
       tester.drafts[tester.kind] = src.source;
       tester.editing = null; // a rule of the files: saved, it is a new one with an id of its own
       renderTester();
-      say("Loaded " + clean(r.id) + " from " + clean(src.file) + ". Changes here change nothing until you add the rule.");
+      say(tr("Loaded {rule} from {file}. Changes here change nothing until you add the rule.", { rule: clean(r.id), file: clean(src.file) }));
       showTester();
       $("test-rule").focus({ preventScroll: true });
     } catch (err) {
-      say("Could not load " + clean(r.id) + ": " + clean(err.message), true);
+      say(tr("Could not load {what}: {error}", { what: clean(r.id), error: clean(err.message) }), true);
     }
   }
 
@@ -3674,7 +3723,7 @@
       try {
         source = (await api("api/rules/" + encodeURIComponent(id) + "/source")).source;
       } catch (err) {
-        say("Could not load " + clean(id) + ": " + clean(err.message), true);
+        say(tr("Could not load {what}: {error}", { what: clean(id), error: clean(err.message) }), true);
         return;
       }
     }
@@ -3704,13 +3753,15 @@
     const same = !!ed && (!id || id === ed.id);
     note.hidden = !ed;
     $("test-save").hidden = !allowed.admin || !same;
-    $("test-add").textContent = same ? "save in shadow" : "add in shadow";
+    $("test-add").textContent = same ? tr("save in shadow") : tr("add in shadow");
     if (!ed) return;
-    const mode = MODES.includes(ed.mode) ? ", in " + ed.mode : ", which does not load";
+    const id0 = el("code", {}, clean(ed.id));
     note.replaceChildren(...(same
-      ? ["Editing ", el("code", {}, clean(ed.id)), mode + ". save puts it in its place and keeps its mode; save in shadow sets it to shadow."]
-      : ["The id is no longer ", el("code", {}, clean(ed.id)), ": add makes a new rule, and the one edited stays."]),
-    " ", el("button", { type: "button", class: "link", onclick: () => { tester.editing = null; renderEditing(); } }, "stop editing"));
+      ? (MODES.includes(ed.mode)
+        ? trn("Editing {rule}, in {mode}. save puts it in its place and keeps its mode; save in shadow sets it to shadow.", { rule: id0, mode: ed.mode })
+        : trn("Editing {rule}, which does not load. save puts it in its place and keeps its mode; save in shadow sets it to shadow.", { rule: id0 }))
+      : trn("The id is no longer {rule}: add makes a new rule, and the one edited stays.", { rule: id0 })),
+    " ", el("button", { type: "button", class: "link", onclick: () => { tester.editing = null; renderEditing(); } }, tr("stop editing")));
   }
 
   // The rules came again: the mode of the one edited follows them, and a
@@ -3734,8 +3785,9 @@
     await doing(async () => {
       st = await write("POST", "api/" + (ed.kind === "policy" ? "policies" : "sigma") + "?mode=keep", $("test-rule").value, "text/plain");
     }, () => st && st.id !== ed.id
-      ? "Added " + clean(st.id) + " as a new rule, in " + clean(st.mode) + "; " + clean(ed.id) + " stays as it was."
-      : "Saved " + clean(ed.id) + " in its place" + (st && st.mode ? ", in " + clean(st.mode) : "") + ".");
+      ? tr("Added {rule} as a new rule, in {mode}; {old} stays as it was.", { rule: clean(st.id), mode: clean(st.mode), old: clean(ed.id) })
+      : st && st.mode ? tr("Saved {rule} in its place, in {mode}.", { rule: clean(ed.id), mode: clean(st.mode) })
+      : tr("Saved {rule} in its place.", { rule: clean(ed.id) }));
   }
 
   const TEMPLATES = {
@@ -3771,7 +3823,7 @@
     const kind = tester.kind === "policy" ? "policies" : "sigma", ed = tester.editing;
     const over = !!ed && $("test-save").hidden === false;
     await doing(() => write("POST", "api/" + kind, $("test-rule").value, "text/plain"),
-      over ? "Saved " + clean(ed.id) + " in its place, in shadow." : "Added in shadow. It shows what it would do; switch it to enforce under Rules.");
+      over ? tr("Saved {rule} in its place, in shadow.", { rule: clean(ed.id) }) : tr("Added in shadow. It shows what it would do; switch it to enforce under Rules."));
   }
 
   // ---- bans and status -------------------------------------------------------
@@ -3779,27 +3831,27 @@
   function renderBans() {
     const bans = state.bans.filter((b) => !isGone("ban:" + b.id));
     if (!bans.length) {
-      empty($("bans"), "No active bans.", "tempeh ctl ban <ip|cidr|ja4|swarm> -ttl 1h -reason \"...\" adds one.");
+      empty($("bans"), tr("No active bans."), tr("{command} adds one.", { command: "tempeh ctl ban <ip|cidr|ja4|swarm> -ttl 1h -reason \"...\"" }));
       return;
     }
     full($("bans"), grid("bans", bans, [
-      { key: "kind", label: "kind", sort: (b) => b.kind },
-      { key: "value", label: "value", sort: (b) => b.value },
-      { key: "reason", label: "reason", cls: "opt", sort: (b) => b.reason || "" },
-      { key: "hits", label: "hits", cls: "num", sort: (b) => b.hits },
-      { key: "created", label: "created", cls: "opt", first: -1, sort: (b) => Date.parse(b.created) },
-      { key: "expires", label: "expires", sort: (b) => b.expires ? Date.parse(b.expires) : Infinity },
+      { key: "kind", label: tr("kind"), sort: (b) => b.kind },
+      { key: "value", label: tr("value"), sort: (b) => b.value },
+      { key: "reason", label: tr("reason"), cls: "opt", sort: (b) => b.reason || "" },
+      { key: "hits", label: tr("hits"), cls: "num", sort: (b) => b.hits },
+      { key: "created", label: tr("created"), cls: "opt", first: -1, sort: (b) => Date.parse(b.created) },
+      { key: "expires", label: tr("expires"), sort: (b) => b.expires ? Date.parse(b.expires) : Infinity },
       allowed.enabled ? actionsCol() : null,
     ], (b) => el("tr", { key: b.kind + ":" + b.value },
           el("td", { class: "nowrap" }, b.kind),
           el("td", { class: "fill" }, b.kind === "ip" ? el("button", { type: "button", class: "link clip", title: clean(b.value), onclick: () => filterBy("ip", b.value) }, clean(b.value))
-            : b.kind === "swarm" ? el("button", { type: "button", class: "link clip", title: "Show the decisions of " + clean(b.value), onclick: () => filterBy("q", b.value.split("@")[0]) }, clean(b.value))
+            : b.kind === "swarm" ? el("button", { type: "button", class: "link clip", title: tr("Show the decisions of {swarm}", { swarm: clean(b.value) }), onclick: () => filterBy("q", b.value.split("@")[0]) }, clean(b.value))
             : el("span", { class: "clip", title: clean(b.value) }, clean(b.value))),
           el("td", { class: "opt" }, clean(b.reason || "")),
           el("td", { class: "num" }, fmt(b.hits)),
           el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
-          el("td", { class: "nowrap" }, b.expires ? el("time", { datetime: b.expires, title: stamp(b.expires) }, relative(b.expires)) : "never"),
-          allowed.enabled ? el("td", {}, sureButton("unban", () => doing(removal("ban:" + b.id, "api/bans/" + encodeURIComponent(b.id)), "Unbanned " + clean(b.value) + "."), "ban:" + b.id)) : null), { label: "Ban pages" }));
+          el("td", { class: "nowrap" }, b.expires ? el("time", { datetime: b.expires, title: stamp(b.expires) }, relative(b.expires)) : tr("never")),
+          allowed.enabled ? el("td", {}, sureButton(tr("unban"), () => doing(removal("ban:" + b.id, "api/bans/" + encodeURIComponent(b.id)), tr("Unbanned {value}.", { value: clean(b.value) })), "ban:" + b.id)) : null), { label: tr("Ban pages") }));
   }
 
   // A state as a dot and its word: ok, warn, bad or off. The dot repeats
@@ -3811,7 +3863,7 @@
     const nodes = s.nodes || [];
     // With workers, each says its version and uptime in the workers table.
     $("version").textContent = nodes.length ? "" : versionName(s.version);
-    $("uptime").textContent = nodes.length ? "" : "up " + s.uptime;
+    $("uptime").textContent = nodes.length ? "" : tr("up {uptime}", { uptime: s.uptime });
     state.servedHosts = s.hosts || [];
     state.history = s.history || "";
     state.historyOff = s.history_off || "";
@@ -3823,16 +3875,17 @@
     const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
     const hosts = s.hosts || [];
     full($("status"),
-      item("rules loaded", fmt(total), rules.length ? el("span", { class: "fact__sub" }, rules.map(([k, n]) => k + " " + n).join(", ")) : null),
-      item("thresholds", (s.thresholds.challenge ? "challenge at " + s.thresholds.challenge + ", " : "") +
-        "tarpit at " + s.thresholds.tarpit + ", block at " + s.thresholds.block),
-      item(s.node ? "tracked clients on " + clean(s.node) : "tracked clients", fmt(s.tracked_clients)),
-      item("active bans", fmt(s.bans)),
-      s.events_dropped ? item("events dropped", mark("warn", fmt(s.events_dropped))) : null,
-      item("client addresses", s.privacy ? clean(s.privacy) : "kept as they are", s.privacy ? null : el("span", { class: "fact__sub" }, "privacy.addresses: keep")),
-      item("hosts served", hosts.length
-        ? el("button", { type: "button", class: "link", title: "The names, under hosts", onclick: () => setSec("hosts") }, fmt(hosts.length) + (hosts.length === 1 ? " name" : " names"))
-        : "any name (hosts is empty)"));
+      item(tr("rules loaded"), fmt(total), rules.length ? el("span", { class: "fact__sub" }, rules.map(([k, n]) => k + " " + n).join(", ")) : null),
+      item(tr("thresholds"), s.thresholds.challenge
+        ? tr("challenge at {challenge}, tarpit at {tarpit}, block at {block}", s.thresholds)
+        : tr("tarpit at {tarpit}, block at {block}", s.thresholds)),
+      item(s.node ? tr("tracked clients on {worker}", { worker: clean(s.node) }) : tr("tracked clients"), fmt(s.tracked_clients)),
+      item(tr("active bans"), fmt(s.bans)),
+      s.events_dropped ? item(tr("events dropped"), mark("warn", fmt(s.events_dropped))) : null,
+      item(tr("client addresses"), s.privacy ? clean(s.privacy) : tr("kept as they are"), s.privacy ? null : el("span", { class: "fact__sub" }, "privacy.addresses: keep")),
+      item(tr("hosts served"), hosts.length
+        ? el("button", { type: "button", class: "link", title: tr("The names, under hosts"), onclick: () => setSec("hosts") }, hosts.length === 1 ? tr("{n} name", { n: fmt(hosts.length) }) : tr("{n} names", { n: fmt(hosts.length) }))
+        : tr("any name (hosts is empty)")));
     $("do-sync").hidden = !s.sigma_sync;
     renderWorkers(nodes, s.cluster, s.version);
     renderChecks(s);
@@ -3860,30 +3913,31 @@
     // Connected, but the last round that went through is several rounds old.
     const behind = redis && cl.up && cl.synced && cl.every && Date.now() - Date.parse(cl.synced) > 3 * goDuration(cl.every) + 5000;
     $("sync").replaceChildren(...(!cl ? [] : redis
-      ? [!cl.up ? mark("bad", "Redis unreachable") : behind ? mark("warn", "sync behind") : mark("ok", "Redis connected"),
-        el("span", { class: "meta" }, [cl.every ? "sync every " + cl.every : "", cl.synced ? "synced " + relative(cl.synced) : "not synced yet"].filter(Boolean).join(", ") +
-          (cl.up ? "" : "; this worker goes on with its own state"))]
-      : [mark("ok", "shared through the data directory"), cl.every ? el("span", { class: "meta" }, "sync every " + cl.every) : null]).filter(Boolean));
+      ? [!cl.up ? mark("bad", tr("Redis unreachable")) : behind ? mark("warn", tr("sync behind")) : mark("ok", tr("Redis connected")),
+        el("span", { class: "meta" }, [cl.every ? tr("sync every {every}", { every: cl.every }) : "", cl.synced ? tr("synced {when}", { when: relative(cl.synced) }) : tr("not synced yet")].filter(Boolean).join(", ") +
+          (cl.up ? "" : "; " + tr("this worker goes on with its own state")))]
+      : [mark("ok", tr("shared through the data directory")), cl.every ? el("span", { class: "meta" }, tr("sync every {every}", { every: cl.every })) : null]).filter(Boolean));
     full($("workers"), grid("workers", nodes, [
-      { key: "worker", label: "worker", sort: (n) => n.name || "" },
-      { key: "state", label: "state", sort: (n) => n.up === true ? 0 : n.up === false ? 2 : 1 },
-      { key: "version", label: "version", sort: (n) => n.version || "" },
-      { key: "started", label: "started", cls: "opt", first: -1, sort: (n) => n.started ? Date.parse(n.started) : null },
-      { key: "last", label: [el("span", { class: "wide-only" }, "last "), redis ? "heartbeat" : "decision"], first: -1,
+      { key: "worker", label: tr("worker"), sort: (n) => n.name || "" },
+      { key: "state", label: tr("state"), sort: (n) => n.up === true ? 0 : n.up === false ? 2 : 1 },
+      { key: "version", label: tr("version"), sort: (n) => n.version || "" },
+      { key: "started", label: tr("started"), cls: "opt", first: -1, sort: (n) => n.started ? Date.parse(n.started) : null },
+      { key: "last", label: redis ? [el("span", { class: "wide-only" }, tr("last heartbeat")), el("span", { class: "narrow-only" }, tr("heartbeat"))]
+        : [el("span", { class: "wide-only" }, tr("last decision")), el("span", { class: "narrow-only" }, tr("decision"))], first: -1,
         sort: (n) => n.self ? Infinity : n.last_event ? Date.parse(n.last_event) : null },
     ], (n) => {
         const differs = n.version && mine && n.version !== mine;
         return el("tr", { key: n.name || "-" },
-          el("td", { class: "nowrap" }, n.self ? el("strong", {}, clean(n.name || "unnamed")) : clean(n.name || "unnamed"),
-            n.self ? el("span", { class: "meta wide-only" }, " this page") : null),
-          el("td", { class: "nowrap" }, n.up === true ? mark("ok", "running") : n.up === false ? mark("bad", "stopped") : mark("off", "unknown")),
-          el("td", { class: "nowrap" + (differs ? " ver--differs" : ""), title: differs ? "This page's worker runs " + versionName(mine) : null },
-            n.version ? [versionName(n.version), differs ? el("span", { class: "meta" }, " differs") : null] : el("span", { class: "meta" }, "unknown")),
+          el("td", { class: "nowrap" }, n.self ? el("strong", {}, clean(n.name || tr("unnamed"))) : clean(n.name || tr("unnamed")),
+            n.self ? el("span", { class: "meta wide-only" }, " " + tr("this page")) : null),
+          el("td", { class: "nowrap" }, n.up === true ? mark("ok", tr("running")) : n.up === false ? mark("bad", tr("stopped")) : mark("off", tr("unknown"))),
+          el("td", { class: "nowrap" + (differs ? " ver--differs" : ""), title: differs ? tr("This page's worker runs {version}", { version: versionName(mine) }) : null },
+            n.version ? [versionName(n.version), differs ? el("span", { class: "meta" }, " " + tr("differs")) : null] : el("span", { class: "meta" }, tr("unknown"))),
           el("td", { class: "opt nowrap meta" }, n.started ? el("time", { datetime: n.started, title: stamp(n.started) }, relative(n.started)) : ""),
           // A clock a little ahead of this one's would say "in 0s".
-          el("td", { class: "nowrap meta" }, n.self ? "now" : n.last_event ? el("time", { datetime: n.last_event, title: stamp(n.last_event) },
-            Date.parse(n.last_event) > Date.now() ? "now" : relative(n.last_event)) : "never"));
-    }, { cls: "compact", label: "Worker pages" }));
+          el("td", { class: "nowrap meta" }, n.self ? tr("now") : n.last_event ? el("time", { datetime: n.last_event, title: stamp(n.last_event) },
+            Date.parse(n.last_event) > Date.now() ? tr("now") : relative(n.last_event)) : tr("never")));
+    }, { cls: "compact", label: tr("Worker pages") }));
   }
 
   // Rules and lists tempeh fetches or ships to: whether each is fine, what
@@ -3891,31 +3945,33 @@
   function renderChecks(s) {
     const rows = [];
     const row = (what, state, detail, when) => rows.push({ what, state, detail, when });
-    const age = (t, word) => t ? el("time", { datetime: t, title: stamp(t) }, (word ? word + " " : "") + relative(t)) : "";
+    const age = (t, word) => t ? el("time", { datetime: t, title: stamp(t) }, word ? word(relative(t)) : relative(t)) : "";
+    const why = (err) => (err ? ": " + clean(err) : "");
     if (s.sigma_sync) {
       const g = s.sigma_sync;
-      row("Sigma rules (SigmaHQ)", g.error ? mark("bad", "failed") : mark("ok", "current"), fmt(g.rules) + " rules" + (g.error ? ": " + clean(g.error) : ""), age(g.checked, "checked"));
+      row(tr("Sigma rules (SigmaHQ)"), g.error ? mark("bad", tr("failed")) : mark("ok", tr("current")), tr("{n} rules", { n: fmt(g.rules) }) + why(g.error),
+        age(g.checked, (when) => tr("checked {when}", { when })));
     }
     for (const f of s.feeds || []) {
-      row("list " + clean(f.name), f.error ? mark(f.entries ? "warn" : "bad", f.entries ? "stale" : "failed") : mark("ok", "loaded"),
-        fmt(f.entries) + " entries" + (f.error ? ": " + clean(f.error) : ""), age(f.updated));
+      row(tr("list {name}", { name: clean(f.name) }), f.error ? mark(f.entries ? "warn" : "bad", f.entries ? tr("stale") : tr("failed")) : mark("ok", tr("loaded")),
+        tr("{n} entries", { n: fmt(f.entries) }) + why(f.error), age(f.updated));
     }
     if (s.bot_lists) {
       const b = s.bot_lists, failed = b.failed || [];
-      row("bot address lists", failed.length ? mark(b.loaded ? "warn" : "bad", b.loaded ? "partly" : "failed") : mark("ok", "loaded"),
-        fmt(b.loaded) + " of " + fmt(b.sources) + " lists" + (failed.length ? ": " + clean(failed.join("; ")) : ""), age(b.updated));
+      row(tr("bot address lists"), failed.length ? mark(b.loaded ? "warn" : "bad", b.loaded ? tr("partly") : tr("failed")) : mark("ok", tr("loaded")),
+        tr("{loaded} of {sources} lists", { loaded: fmt(b.loaded), sources: fmt(b.sources) }) + (failed.length ? ": " + clean(failed.join("; ")) : ""), age(b.updated));
     }
-    if (s.networks) row("networks (ASN)", mark("ok", "loaded"), clean(s.networks), "");
+    if (s.networks) row(tr("networks (ASN)"), mark("ok", tr("loaded")), clean(s.networks), "");
     for (const o of s.log_outputs || []) {
-      const st = o.state === "up" ? mark("ok", "up") : o.state === "down" ? mark("bad", "down") : mark("off", "waiting");
-      row("log output " + clean(o.name), st, clean(o.type) + (o.spooled ? ", " + fmt(o.spooled) + " waiting in the spool" : "") +
+      const st = o.state === "up" ? mark("ok", tr("up")) : o.state === "down" ? mark("bad", tr("down")) : mark("off", tr("waiting"));
+      row(tr("log output {name}", { name: clean(o.name) }), st, clean(o.type) + (o.spooled ? ", " + tr("{n} waiting in the spool", { n: fmt(o.spooled) }) : "") +
         (o.state === "down" && o.last_error ? ": " + clean(o.last_error) : ""), "");
     }
     // The lookups turned on: their fields join the query's list while each
     // looks addresses up, and leave it when it does not (off, or off for
     // pseudonymized addresses).
     looked.defs = new Map((s.lookups || []).map((l) => [l.id, l]));
-    looked.rows = (s.lookups || []).flatMap((l) => [[l.key, "", "found or not_found: whether " + l.title + " knew the address", "lookup:" + l.id]]
+    looked.rows = (s.lookups || []).flatMap((l) => [[l.key, "", tr("found or not_found: whether {service} knew the address", { service: l.title }), "lookup:" + l.id]]
       .concat((l.fields || []).map((f) => [f.key, "", (f.note || f.type) + " (" + l.title + ")", "lookup:" + l.id])));
     for (const l of s.lookups || []) optIn["lookup:" + l.id] = !!l.on;
     const sig = JSON.stringify([looked.rows, (s.lookups || []).map((l) => !!l.on)]);
@@ -3924,11 +3980,11 @@
       renderQueryHelp();
     }
     for (const l of s.lookups || []) {
-      row(l.title, l.off_why ? mark("warn", "off") : !l.on ? mark("off", "off") : l.full ? mark("warn", "limit reached") : mark("ok", "on"),
-        l.off_why ? clean(l.off_why) : fmt(l.lookups_today) + " of " + fmt(l.daily_limit) + " lookups today", age(l.last_lookup, "last"));
+      row(l.title, l.off_why ? mark("warn", tr("off")) : !l.on ? mark("off", tr("off")) : l.full ? mark("warn", tr("limit reached")) : mark("ok", tr("on")),
+        l.off_why ? clean(l.off_why) : tr("{n} of {limit} lookups today", { n: fmt(l.lookups_today), limit: fmt(l.daily_limit) }), age(l.last_lookup, (when) => tr("last {when}", { when })));
     }
     if (s.history || s.history_off) {
-      row("older decisions", s.history ? mark("ok", "on") : mark("warn", "off"), s.history ? "read back from " + clean(s.history) : clean(s.history_off), "");
+      row(tr("older decisions"), s.history ? mark("ok", tr("on")) : mark("warn", tr("off")), s.history ? tr("read back from {source}", { source: clean(s.history) }) : clean(s.history_off), "");
     }
     $("checks-head").hidden = !rows.length;
     if (!rows.length) {
@@ -3938,47 +3994,47 @@
     // The state and the age are elements: they sort by their words and their time.
     const words = (n) => n && n.textContent ? n.textContent : String(n || "");
     full($("checks"), grid("checks", rows, [
-      { key: "what", label: "what", sort: (r) => r.what },
-      { key: "state", label: "state", sort: (r) => words(r.state) },
-      { key: "holds", label: "holds", cls: "opt", sort: (r) => r.detail },
-      { key: "when", label: "when", first: -1, sort: (r) => r.when && r.when.getAttribute ? Date.parse(r.when.getAttribute("datetime")) : null },
+      { key: "what", label: tr("what"), sort: (r) => r.what },
+      { key: "state", label: tr("state"), sort: (r) => words(r.state) },
+      { key: "holds", label: tr("holds"), cls: "opt", sort: (r) => r.detail },
+      { key: "when", label: tr("when"), first: -1, sort: (r) => r.when && r.when.getAttribute ? Date.parse(r.when.getAttribute("datetime")) : null },
     ], (r) => {
       const copy = (n) => n instanceof Node ? n.cloneNode(true) : n; // a row drawn again (a sort, a page) takes its own copy
       return el("tr", { key: r.what },
         el("td", { class: "nowrap wrap-narrow" }, r.what), el("td", { class: "nowrap" }, copy(r.state)),
         el("td", { class: "opt meta checks__detail" }, r.detail), el("td", { class: "nowrap meta" }, copy(r.when)));
-    }, { cls: "compact", label: "Check pages" }));
+    }, { cls: "compact", label: tr("Check pages") }));
   }
 
   // Where requests go: each address of the main upstream and of the routes,
   // and whether this worker sends it requests.
   function renderAddresses(list, node) {
     $("addresses-head").hidden = !list.length;
-    $("addresses-head").textContent = "Upstream addresses" + (node ? " as worker " + clean(node) + " sees them" : "");
+    $("addresses-head").textContent = node ? tr("Upstream addresses as worker {worker} sees them", { worker: clean(node) }) : tr("Upstream addresses");
     if (!list.length) {
       $("addresses").replaceChildren();
       return;
     }
     const group = (u) => (u.backend ? "b:" + u.backend : (u.host || "") + " " + (u.route || ""));
     const pool = (u) => list.filter((x) => group(x) === group(u)).length > 1;
-    const forCell = (u) => u.backend ? "backend " + clean(u.backend)
-      : u.host ? [hostCell(u.host), u.route ? " (" + clean(u.route) + ")" : ""] : el("span", { class: "meta" }, "every other host");
+    const forCell = (u) => u.backend ? tr("backend {name}", { name: clean(u.backend) })
+      : u.host ? [hostCell(u.host), u.route ? " (" + clean(u.route) + ")" : ""] : el("span", { class: "meta" }, tr("every other host"));
     full($("addresses"), grid("addresses", list, [
-      { key: "for", label: "for", cls: "opt", sort: (u) => u.backend ? "backend " + u.backend : u.host ? u.host + " " + (u.route || "") : "" },
-      { key: "address", label: "address", sort: (u) => u.url },
-      { key: "weight", label: "weight", cls: "opt", sort: (u) => u.backup ? -1 : u.weight },
-      { key: "health", label: "health check", cls: "opt", sort: (u) => !u.checked ? null : u.healthy ? 0 : 1 },
-      { key: "state", label: "state", sort: (u) => u.held ? 1 : u.up ? 0 : 2 },
+      { key: "for", label: tr("for"), cls: "opt", sort: (u) => u.backend ? "backend " + u.backend : u.host ? u.host + " " + (u.route || "") : "" },
+      { key: "address", label: tr("address"), sort: (u) => u.url },
+      { key: "weight", label: tr("weight"), cls: "opt", sort: (u) => u.backup ? -1 : u.weight },
+      { key: "health", label: tr("health check"), cls: "opt", sort: (u) => !u.checked ? null : u.healthy ? 0 : 1 },
+      { key: "state", label: tr("state"), sort: (u) => u.held ? 1 : u.up ? 0 : 2 },
       allowed.enabled ? actionsCol() : null,
     ], (u) => el("tr", { key: group(u) + " " + u.url },
         el("td", { class: "opt nowrap" }, forCell(u)),
         // On a phone the "for" column goes, and says itself under the address.
         el("td", { class: "fill-wide" }, el("span", { class: "clip mono url-breaks", title: clean(u.url) }, urlParts(u.url)),
           el("span", { class: "narrow-only meta" }, forCell(u))),
-        el("td", { class: "opt meta nowrap" }, u.backup ? "backup" : pool(u) ? String(u.weight) : ""),
-        el("td", { class: "opt nowrap" }, !u.checked ? el("span", { class: "meta" }, "none") : u.healthy ? mark("ok", "passes") : mark("bad", "fails")),
+        el("td", { class: "opt meta nowrap" }, u.backup ? tr("backup") : pool(u) ? String(u.weight) : ""),
+        el("td", { class: "opt nowrap" }, !u.checked ? el("span", { class: "meta" }, tr("none")) : u.healthy ? mark("ok", tr("passes")) : mark("bad", tr("fails"))),
         el("td", { class: "addr-state" }, mark(u.held ? "warn" : u.up ? "ok" : "bad", addressState(u))),
-        allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, addressActions(u)) : null), { cls: "compact", label: "Address pages" }));
+        allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, addressActions(u)) : null), { cls: "compact", label: tr("Address pages") }));
   }
 
   // An address that may break after its / . and :, never inside a name.
@@ -3988,17 +4044,17 @@
   // What an address does now: in use (warming up, with requests in flight),
   // drained or draining, in maintenance, or left out and why.
   function addressState(u) {
-    const flight = u.in_flight ? ", " + fmt(u.in_flight) + " in flight" : "";
+    const flight = u.in_flight ? ", " + tr("{n} in flight", { n: fmt(u.in_flight) }) : "";
     if (u.held) {
       const h = u.held;
-      const what = h.state === "drain" ? (u.in_flight ? "draining" + flight : "drained") : "in maintenance" + flight;
-      const meta = [h.by ? "by " + h.by : "", since(h.since), h.until ? "until " + relative(h.until) : "", h.reason].filter(Boolean).join(", ");
+      const what = h.state === "drain" ? (u.in_flight ? tr("draining") + flight : tr("drained")) : tr("in maintenance") + flight;
+      const meta = [h.by ? tr("by {who}", { who: h.by }) : "", since(h.since), h.until ? tr("until {when}", { when: relative(h.until) }) : "", h.reason].filter(Boolean).join(", ");
       return [what, meta ? el("span", { class: "meta" }, " (" + clean(meta) + ")") : null];
     }
     if (!u.up) {
-      return ["left out", u.why || u.until ? el("span", { class: "meta" }, " (" + clean([u.why, u.until ? "tried again " + relative(u.until) : ""].filter(Boolean).join(", ")) + ")") : null];
+      return [tr("left out"), u.why || u.until ? el("span", { class: "meta" }, " (" + clean([u.why, u.until ? tr("tried again {when}", { when: relative(u.until) }) : ""].filter(Boolean).join(", ")) + ")") : null];
     }
-    return "in use" + (u.warming ? ", warming up (" + u.warming + "%)" : "") + flight;
+    return tr("in use") + (u.warming ? ", " + tr("warming up ({p}%)", { p: u.warming }) : "") + flight;
   }
 
   // Drain, maintenance and ready for an address, on every worker and in
@@ -4007,13 +4063,13 @@
     const a = u.address;
     if (!a) return null;
     if (u.held) {
-      return el("span", { class: "acts acts--roomy" }, u.held.state === "drain" ? sureButton("maintenance", () => holdServer(a, "maintenance"), "srv:m:" + a) : null,
-        sureButton("ready", () => holdServer(a, "ready"), "srv:r:" + a));
+      return el("span", { class: "acts acts--roomy" }, u.held.state === "drain" ? sureButton(tr("maintenance"), () => holdServer(a, "maintenance"), "srv:m:" + a) : null,
+        sureButton(tr("ready"), () => holdServer(a, "ready"), "srv:r:" + a));
     }
     // Wrapped onto two lines on a phone: far enough apart that one's hit
     // area does not lie over the other's.
-    return el("span", { class: "acts acts--roomy" }, sureButton("drain", () => holdServer(a, "drain"), "srv:d:" + a),
-      sureButton("maintenance", () => holdServer(a, "maintenance"), "srv:m:" + a));
+    return el("span", { class: "acts acts--roomy" }, sureButton(tr("drain"), () => holdServer(a, "drain"), "srv:d:" + a),
+      sureButton(tr("maintenance"), () => holdServer(a, "maintenance"), "srv:m:" + a));
   }
 
   // The last address of an upstream that takes new requests is held only
@@ -4023,20 +4079,24 @@
   async function holdServer(address, state) {
     const key = address + " " + state, force = (forcing.get(key) || 0) > Date.now();
     forcing.delete(key);
-    const done = { drain: "drained: it takes no new requests but those of visitors stuck to it.", maintenance: "is in maintenance: it takes no requests.", ready: "takes requests again." }[state];
+    const done = {
+      drain: () => tr("{address} drained: it takes no new requests but those of visitors stuck to it.", { address: clean(address) }),
+      maintenance: () => tr("{address} is in maintenance: it takes no requests.", { address: clean(address) }),
+      ready: () => tr("{address} takes requests again.", { address: clean(address) }),
+    }[state];
     try {
       await write("POST", "api/servers", JSON.stringify({ address, state, force,
         reason: "from the dashboard" + (allowed.user ? ", " + allowed.user : "") }));
     } catch (err) {
       if (/send force/i.test(err.message)) {
         forcing.set(key, Date.now() + 15000);
-        say(clean(err.message.replace(/Send force to hold it anyway\.?$/i, "Press it again within 15 seconds to do it anyway.")), true);
+        say(clean(err.message.replace(/Send force to hold it anyway\.?$/i, tr("Press it again within 15 seconds to do it anyway."))), true);
         return false;
       }
       say(clean(err.message), true);
       return false;
     }
-    say(clean(address) + " " + done);
+    say(done());
     await refresh();
     return true;
   }
@@ -4048,22 +4108,23 @@
   // where from. An empty field keeps what is set; "take out" removes what
   // the dashboard set.
   const alerting = { rep: null, take: new Set(), editing: false };
-  const FROM = { env: "set by the environment", dashboard: "set here", "tempeh.yaml": "set in tempeh.yaml" };
+  const FROM = { env: tr("set by the environment"), dashboard: tr("set here"), "tempeh.yaml": tr("set in tempeh.yaml") };
   const ENV = { server: "TEMPEH_APPRISE_URL", dests: "TEMPEH_APPRISE_URLS" };
 
   function renderAlerts(rep) {
     alerting.rep = rep;
     const failing = rep.last_failure && (!rep.last_sent || Date.parse(rep.last_failure.at) > Date.parse(rep.last_sent));
     // The state alone: the server is in the form below.
-    $("alerts-state").replaceChildren(!rep.on ? mark("off", "off: no Apprise server")
-      : failing ? mark("bad", "the last delivery failed") : mark("ok", "on"));
+    $("alerts-state").replaceChildren(!rep.on ? mark("off", tr("off: no Apprise server"))
+      : failing ? mark("bad", tr("the last delivery failed")) : mark("ok", tr("on")));
     const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
+    const dests = (n) => (n === 1 ? tr("{n} destination", { n: fmt(n) }) : tr("{n} destinations", { n: fmt(n) }));
     full($("alerts-facts"),
-      item("sent", fmt(rep.sent), rep.last_sent ? el("span", { class: "fact__sub" }, "last " + relative(rep.last_sent)) : null),
-      item("failed", fmt(rep.failed), rep.last_failure ? el("span", { class: "fact__sub" }, clean(rep.last_failure.err)) : null),
-      rep.dropped ? item("dropped", mark("warn", fmt(rep.dropped))) : null,
-      item("to", rep.key_set ? "the server's configuration" + (rep.tag ? ", tag " + clean(rep.tag) : "")
-        : rep.destinations ? fmt(rep.destinations) + (rep.destinations === 1 ? " destination" : " destinations") : "the server's own destinations"));
+      item(tr("sent"), fmt(rep.sent), rep.last_sent ? el("span", { class: "fact__sub" }, tr("last {when}", { when: relative(rep.last_sent) })) : null),
+      item(tr("failed"), fmt(rep.failed), rep.last_failure ? el("span", { class: "fact__sub" }, clean(rep.last_failure.err)) : null),
+      rep.dropped ? item(tr("dropped"), mark("warn", fmt(rep.dropped))) : null,
+      item(tr("to"), rep.key_set ? (rep.tag ? tr("the server's configuration, tag {tag}", { tag: clean(rep.tag) }) : tr("the server's configuration"))
+        : rep.destinations ? dests(rep.destinations) : tr("the server's own destinations")));
     // The form shows what is set, unless someone is typing in it.
     if (alerting.editing) return;
     const secret = (id, set, from, what, envName) => {
@@ -4072,13 +4133,13 @@
       input.disabled = byEnv;
       input.value = "";
       if (id === "server") input.placeholder = set ? clean(rep.server) : "http://apprise:8000";
-      if (id === "dests") input.placeholder = set ? what + ", kept secret: type to replace" : "ntfy://ntfy.sh/my-topic\ndiscord://webhook_id/webhook_token";
-      if (id === "key") input.placeholder = set ? "set, kept secret: type to replace" : "none";
+      if (id === "dests") input.placeholder = set ? tr("{what}, kept secret: type to replace", { what }) : "ntfy://ntfy.sh/my-topic\ndiscord://webhook_id/webhook_token";
+      if (id === "key") input.placeholder = set ? tr("set, kept secret: type to replace") : tr("none");
       clear.hidden = from !== "dashboard";
-      if (note) note.textContent = byEnv ? "Set by " + envName + ": change it there." : set ? FROM[from] || "" : "";
+      if (note) note.textContent = byEnv ? tr("Set by {variable}: change it there.", { variable: envName }) : set ? FROM[from] || "" : "";
     };
     secret("server", rep.on, rep.server_from, "", ENV.server);
-    secret("dests", rep.destinations > 0, rep.destinations_from, fmt(rep.destinations) + (rep.destinations === 1 ? " destination" : " destinations"), ENV.dests);
+    secret("dests", rep.destinations > 0, rep.destinations_from, dests(rep.destinations), ENV.dests);
     secret("key", rep.key_set, rep.key_from, "", "");
     $("alerts-tag").value = rep.tag || "";
     $("alerts-events").replaceChildren(...rep.kinds.map((k) => el("label", { class: "alerts-event" },
@@ -4091,7 +4152,7 @@
     // Events, tag, batch and threshold live in tempeh.yaml.
     for (const n of [$("alerts-tag"), batch, $("alerts-attack"), ...$("alerts-events").querySelectorAll("input")]) n.disabled = !rep.writes;
     $("alerts-file-note").hidden = rep.writes;
-    $("alerts-file-note").textContent = rep.writes ? "" : "tempeh.yaml is not written here (" + clean(rep.why || "") + "): which events, the tag, the gathering and the threshold are set there, under notify.";
+    $("alerts-file-note").textContent = rep.writes ? "" : tr("tempeh.yaml is not written here ({why}): which events, the tag, the gathering and the threshold are set there, under notify.", { why: clean(rep.why || "") });
     $("alerts-test").disabled = !rep.on;
     alerting.take.clear();
   }
@@ -4102,7 +4163,7 @@
     $("alerts-" + id + "-clear").addEventListener("click", () => {
       alerting.take.add(id);
       $("alerts-" + id).value = "";
-      $("alerts-" + id).placeholder = "taken out when you save";
+      $("alerts-" + id).placeholder = tr("taken out when you save");
       $("alerts-" + id + "-clear").hidden = true;
       alerting.editing = true;
     });
@@ -4126,16 +4187,16 @@
       const saved = await write("PUT", "api/notify", JSON.stringify(body));
       alerting.editing = false; // saved: the form shows what is set now
       renderAlerts(saved);
-    }, "Alerts saved.");
+    }, tr("Alerts saved."));
   });
   $("alerts-test").addEventListener("click", async () => {
     const b = $("alerts-test");
     b.disabled = true;
     try {
       renderAlerts(await write("POST", "api/notify/test"));
-      say("Test sent: Apprise took it. Check the destinations.");
+      say(tr("Test sent: Apprise took it. Check the destinations."));
     } catch (err) {
-      say("The test did not go through: " + clean(err.message), true);
+      say(tr("The test did not go through: {error}", { error: clean(err.message) }), true);
     } finally {
       b.disabled = !(alerting.rep && alerting.rep.on);
     }
@@ -4147,20 +4208,20 @@
   // service (only for a real address: a pseudonym is nobody's).
   function lookupSays(id, l, ip) {
     const d = looked.defs.get(id);
-    const link = d && d.page && /^[0-9a-f.:]+$/i.test(ip || "") ? [" ", outLink(d.page.replace("{ip}", encodeURIComponent(ip)), "at " + d.title)] : null;
-    if (!l.found) return el("span", { class: "acts" }, mark("off", "knows nothing of the address"), link);
+    const link = d && d.page && /^[0-9a-f.:]+$/i.test(ip || "") ? [" ", outLink(d.page.replace("{ip}", encodeURIComponent(ip)), tr("at {service}", { service: d.title }))] : null;
+    if (!l.found) return el("span", { class: "acts" }, mark("off", tr("knows nothing of the address")), link);
     const parts = [];
     for (const f of (d && d.fields) || Object.keys(l.values || {}).map((name) => ({ name }))) {
       let v = (l.values || {})[f.name];
       if (v == null || v === "" || (Array.isArray(v) && !v.length)) continue;
-      if (Array.isArray(v)) v = v.slice(0, 8).join(", ") + (v.length > 8 ? " +" + (v.length - 8) + " more" : "");
-      const text = clean(f.name + " " + (v === true ? "yes" : v === false ? "no" : String(v)));
+      if (Array.isArray(v)) v = v.slice(0, 8).join(", ") + (v.length > 8 ? " " + tr("+{n} more", { n: v.length - 8 }) : "");
+      const text = clean(f.name + " " + (v === true ? tr("yes") : v === false ? tr("no") : String(v)));
       const filterable = f.key && (f.type === "bool" || f.type === "int" || f.type === "count" || f.type === "float" || (f.type === "string" && f.enum && f.enum.length));
       parts.push(parts.length ? ", " : null, filterable
-        ? el("button", { type: "button", class: "link", title: "Show decisions with this answer", onclick: () => filterQuery(f.key + ":" + quoteQ(String(l.values[f.name]))) }, text)
+        ? el("button", { type: "button", class: "link", title: tr("Show decisions with this answer"), onclick: () => filterQuery(f.key + ":" + quoteQ(String(l.values[f.name]))) }, text)
         : text);
     }
-    return el("span", { class: "acts" }, parts.length ? parts : "found, nothing more to say", link);
+    return el("span", { class: "acts" }, parts.length ? parts : tr("found, nothing more to say"), link);
   }
 
   // ---- integrations: address lists ------------------------------------------
@@ -4175,24 +4236,29 @@
   // A card for each service whose definition has a lookup: how it stands,
   // turning it on, its limits, what rules read, and checking one address.
   // While someone is in a card, a refresh renews only its figures.
+  // A mark with the word or two it has in the integrations list (intEntries).
+  const briefly = (m, brief) => { m.dataset.brief = brief; return m; };
+  // Off for a reason the server gives; one that wants a key says so in the list.
+  const offWhy = (why) => { const m = mark("warn", tr("off: {why}", { why })); return /needs .*key/i.test(why) ? briefly(m, tr("needs a key")) : m; };
+
   function lookupState(l) {
-    if (l.off_why) return mark("warn", "off: " + l.off_why);
-    if (!l.enabled) return mark("off", "off");
-    if (l.paused_until) return mark("warn", "on, " + l.title + "'s allowance used up until " + whenShort(l.paused_until));
-    if (l.full) return mark("warn", "on, today's lookups used up");
-    if (l.last_failure && (!l.last_lookup || Date.parse(l.last_failure.at) > Date.parse(l.last_lookup))) return mark("bad", "the last lookup failed");
-    return mark("ok", "on");
+    if (l.off_why) return offWhy(l.off_why);
+    if (!l.enabled) return mark("off", tr("off"));
+    if (l.paused_until) return briefly(mark("warn", tr("on, {service}'s allowance used up until {when}", { service: l.title, when: whenShort(l.paused_until) })), tr("used up"));
+    if (l.full) return briefly(mark("warn", tr("on, today's lookups used up")), tr("used up"));
+    if (l.last_failure && (!l.last_lookup || Date.parse(l.last_failure.at) > Date.parse(l.last_lookup))) return mark("bad", tr("the last lookup failed"));
+    return mark("ok", tr("on"));
   }
 
   function lookupFacts(l) {
     const item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
     return [
-      item("today", fmt(l.lookups_today || 0) + " of " + fmt(l.daily_limit), el("span", { class: "fact__sub" }, "lookups, all workers together with Redis")),
-      l.allowance ? item("left at " + l.title, fmt(l.allowance.remaining) + " of " + fmt(l.allowance.limit), el("span", { class: "fact__sub" }, "until " + whenShort(l.allowance.reset))) : null,
-      item("known", fmt(l.cached || 0), el("span", { class: "fact__sub" }, "addresses, for " + shortDuration(l.cache))),
-      l.waiting ? item("waiting", fmt(l.waiting)) : null,
-      l.skipped ? item("spared", fmt(l.skipped), el("span", { class: "fact__sub" }, "suspicious clients not looked up: the answer would change nothing")) : null,
-      item("last", l.last_lookup ? relative(l.last_lookup) : "none yet", l.last_failure ? el("span", { class: "fact__sub" }, clean(l.last_failure.err)) : null),
+      item(tr("today"), tr("{n} of {limit}", { n: fmt(l.lookups_today || 0), limit: fmt(l.daily_limit) }), el("span", { class: "fact__sub" }, tr("lookups, all workers together with Redis"))),
+      l.allowance ? item(tr("left at {service}", { service: l.title }), tr("{n} of {limit}", { n: fmt(l.allowance.remaining), limit: fmt(l.allowance.limit) }), el("span", { class: "fact__sub" }, tr("until {when}", { when: whenShort(l.allowance.reset) }))) : null,
+      item(tr("known"), fmt(l.cached || 0), el("span", { class: "fact__sub" }, tr("addresses, for {time}", { time: shortDuration(l.cache) }))),
+      l.waiting ? item(tr("waiting"), fmt(l.waiting)) : null,
+      l.skipped ? item(tr("spared"), fmt(l.skipped), el("span", { class: "fact__sub" }, tr("suspicious clients not looked up: the answer would change nothing"))) : null,
+      item(tr("last"), l.last_lookup ? relative(l.last_lookup) : tr("none yet"), l.last_failure ? el("span", { class: "fact__sub" }, clean(l.last_failure.err)) : null),
     ];
   }
 
@@ -4207,7 +4273,7 @@
     const list = rep.lookups || [];
     lookingUp.now = new Map(list.map((l) => [l.id, l]));
     if (!rep.writes) lookingUp.editing.clear(); // nothing to save: the cards say where to set it
-    $("lookups-meta").textContent = list.length ? fmt(list.filter((l) => l.on).length) + " of " + fmt(list.length) + " on" : "";
+    $("lookups-meta").textContent = list.length ? tr("{n} of {total} on", { n: fmt(list.filter((l) => l.on).length), total: fmt(list.length) }) : "";
     const box = $("lookups");
     if (box.contains(document.activeElement) || list.some((l) => lookingUp.editing.has(l.id))) {
       for (const l of list) {
@@ -4218,15 +4284,15 @@
       return;
     }
     if (!list.length) {
-      empty(box, "No service has a lookup.", "A definition in integrations.dir may add one.");
+      empty(box, tr("No service has a lookup."), tr("A definition in integrations.dir may add one."));
       return;
     }
     full(box, ...list.map((l) => {
       const enabled = el("input", { type: "checkbox", checked: l.enabled, disabled: !rep.writes });
-      const limit = el("input", { class: "input input--short", type: "number", min: "0", max: "1000000", step: "1", inputmode: "numeric", value: String(l.daily_limit), disabled: !rep.writes, "aria-label": "lookups a day" });
-      const score = el("input", { class: "input input--short", type: "number", min: "0", max: "1000", step: "1", inputmode: "numeric", value: String(l.min_score), disabled: !rep.writes, "aria-label": "or from a score of" });
-      const cache = el("select", { class: "select", disabled: !rep.writes, "aria-label": "keep an answer" },
-        [["6h0m0s", "6 hours"], ["24h0m0s", "1 day"], ["168h0m0s", "1 week"]].concat([["6h0m0s", "24h0m0s", "168h0m0s"].includes(l.cache) ? [] : [[l.cache, shortDuration(l.cache)]]])
+      const limit = el("input", { class: "input input--short", type: "number", min: "0", max: "1000000", step: "1", inputmode: "numeric", value: String(l.daily_limit), disabled: !rep.writes, "aria-label": tr("lookups a day") });
+      const score = el("input", { class: "input input--short", type: "number", min: "0", max: "1000", step: "1", inputmode: "numeric", value: String(l.min_score), disabled: !rep.writes, "aria-label": tr("or from a score of") });
+      const cache = el("select", { class: "select", disabled: !rep.writes, "aria-label": tr("keep an answer") },
+        [["6h0m0s", tr("6 hours")], ["24h0m0s", tr("1 day")], ["168h0m0s", tr("1 week")]].concat([["6h0m0s", "24h0m0s", "168h0m0s"].includes(l.cache) ? [] : [[l.cache, shortDuration(l.cache)]]])
           .map(([v, t]) => el("option", { value: v, selected: v === l.cache }, t)));
       // Only what was changed goes, so a default left alone stays out of
       // tempeh.yaml; an emptied number field is left as it was.
@@ -4249,9 +4315,9 @@
         doing(async () => {
           await write("PUT", "api/lookups/" + encodeURIComponent(l.id), JSON.stringify(body));
           lookingUp.editing.delete(l.id);
-        }, l.title + "'s lookups are saved.");
+        }, tr("{service}'s lookups are saved.", { service: l.title }));
       };
-      const ip = el("input", { class: "input input--short", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "203.0.113.7", "aria-label": "an address to check" });
+      const ip = el("input", { class: "input input--short", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "203.0.113.7", "aria-label": tr("an address to check") });
       const said = lookingUp.said.get(l.id);
       const out = el("span", { class: "meta", role: "status", "aria-live": "polite" }, said ? said() : null);
       const tell = (build) => {
@@ -4260,12 +4326,12 @@
       };
       const check = async (ev) => {
         ev.preventDefault();
-        out.textContent = "asking…";
+        out.textContent = tr("asking…");
         try {
           const r = await write("POST", "api/lookups/" + encodeURIComponent(l.id) + "/check", JSON.stringify({ ip: ip.value.trim() }));
           const vals = Object.entries(r.values || {}).map(([k, v]) => k + " " + (Array.isArray(v) ? "[" + v.join(", ") + "]" : String(v)));
-          tell(() => [r.found ? clean(vals.join(", ")) : "nothing known of " + clean(r.ip),
-            l.page ? [" ", outLink(l.page.replace("{ip}", encodeURIComponent(r.ip)), "at " + l.title)] : null]);
+          tell(() => [r.found ? clean(vals.join(", ")) : tr("nothing known of {address}", { address: clean(r.ip) }),
+            l.page ? [" ", outLink(l.page.replace("{ip}", encodeURIComponent(r.ip)), tr("at {service}", { service: l.title }))] : null]);
         } catch (err) {
           const msg = clean(err.message);
           tell(() => msg);
@@ -4276,22 +4342,22 @@
         l.note ? el("p", { class: "meta" }, clean(l.note)) : null,
         l.license ? el("p", { class: "meta" }, clean(l.license)) : null,
         el("div", { class: "int-cols" },
-        el("aside", { class: "int-side", "aria-label": "What " + l.title + " said" }, el("dl", { class: "facts facts--grid", id: "lk-facts-" + l.id }, lookupFacts(l))),
+        el("aside", { class: "int-side", "aria-label": tr("What {service} said", { service: l.title }) }, el("dl", { class: "facts facts--grid", id: "lk-facts-" + l.id }, lookupFacts(l))),
         el("div", { class: "int-main" },
         el("form", { class: "alerts-form", novalidate: true, onsubmit: save, oninput: edited },
-          el("label", { class: "alerts-event" }, enabled, el("span", {}, "look suspicious clients up"),
-            el("span", { class: "meta" }, l.needs_key && !l.key_set ? ["needs " + l.title + "'s key: set it under ", keysLink(), ". "] : null,
-              "Their addresses go to " + l.title + (l.ipv4_only ? " (IPv4 ones only)." : "."))),
+          el("label", { class: "alerts-event" }, enabled, el("span", {}, tr("look suspicious clients up")),
+            el("span", { class: "meta" }, l.needs_key && !l.key_set ? [trn("needs {service}'s key: set it under {keys}.", { service: l.title, keys: keysLink() }), " "] : null,
+              l.ipv4_only ? tr("Their addresses go to {service} (IPv4 ones only).", { service: l.title }) : tr("Their addresses go to {service}.", { service: l.title }))),
           el("div", { class: "field-row alerts-pair" },
-            el("span", { class: "field" }, el("span", { class: "field__label" }, "lookups a day"), limit),
-            el("span", { class: "field" }, el("span", { class: "field__label" }, "or from a score of"), score),
-            el("span", { class: "field" }, el("span", { class: "field__label" }, "keep an answer"), cache)),
-          rep.writes ? el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, "save"))
-            : el("p", { class: "meta" }, "tempeh.yaml is not written here (" + clean(rep.why || "") + "): set lookups." + clean(l.id) + " there.")),
-        el("p", { class: "meta" }, "Rules read ", el("code", {}, "client.lookups." + l.id + ".known"), ", ",
-          ...l.fields.flatMap((f, i) => [i ? ", " : "", el("code", { title: f.type + (f.note ? ": " + f.note : "") }, f.name)])),
+            el("span", { class: "field" }, el("span", { class: "field__label" }, tr("lookups a day")), limit),
+            el("span", { class: "field" }, el("span", { class: "field__label" }, tr("or from a score of")), score),
+            el("span", { class: "field" }, el("span", { class: "field__label" }, tr("keep an answer")), cache)),
+          rep.writes ? el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, tr("save")))
+            : el("p", { class: "meta" }, tr("tempeh.yaml is not written here ({why}): set {key} there.", { why: clean(rep.why || ""), key: "lookups." + clean(l.id) }))),
+        el("p", { class: "meta" }, trn("Rules read {known}, {fields}", { known: el("code", {}, "client.lookups." + l.id + ".known"),
+          fields: l.fields.flatMap((f, i) => [i ? ", " : "", el("code", { title: f.type + (f.note ? ": " + f.note : "") }, f.name)]) })),
         el("form", { class: "field-row gn-check", novalidate: true, onsubmit: check },
-          el("span", { class: "field__label" }, "check an address now"), ip, el("button", { type: "submit", class: "btn" }, "check"), out))));
+          el("span", { class: "field__label" }, tr("check an address now")), ip, el("button", { type: "submit", class: "btn" }, tr("check")), out))));
     }));
     showInt();
   }
@@ -4309,21 +4375,22 @@
   function intEntries() {
     const out = [];
     const add = (id, name, block, state) => { if (!$(block).hidden) out.push({ id, name, state }); };
-    // A list line holds a word or two: the block's head says the rest.
-    const brief = (t) => /needs .*key/i.test(t) ? "needs a key" : /used up/.test(t) ? "used up" : /^paused/.test(t) ? "paused" : t.split(/[:,]/)[0];
+    // A list line holds a word or two: the block's head says the rest. A
+    // mark says its own (data-brief, in the page's language), else the
+    // words before the first colon or comma.
     const short = (n) => {
       if (n.nodeType !== 1 || !n.classList.contains("mark")) return n;
       const words = n.lastElementChild;
-      if (words) words.textContent = brief(words.textContent);
+      if (words) words.textContent = n.dataset.brief || words.textContent.split(/[:,]/)[0];
       return n;
     };
     const said = (id) => [...$(id).childNodes].map((n) => short(n.cloneNode(true)));
-    add("alerts", "Alerts", "alerts-block", said("alerts-state"));
+    add("alerts", tr("Alerts"), "alerts-block", said("alerts-state"));
     for (const l of lookingUp.now.values()) add("lookup:" + l.id, l.title, "lookups-block", [short(lookupState(l))]);
     // Reports go to AbuseIPDB: with its lookup they share its page.
-    if (!reportsWithLookup()) add("reports", "Reports to AbuseIPDB", "reports-block", said("reports-state"));
-    add("keys", "Service keys", "keys-block", [$("keys-meta").textContent]);
-    add("feeds", "Address lists", "feeds-block", [$("feeds-meta").textContent.split(",")[0]]);
+    if (!reportsWithLookup()) add("reports", tr("Reports to AbuseIPDB"), "reports-block", said("reports-state"));
+    add("keys", tr("Service keys"), "keys-block", [$("keys-meta").textContent]);
+    add("feeds", tr("Address lists"), "feeds-block", [$("feeds-meta").textContent.split(",")[0]]);
     return out;
   }
 
@@ -4335,7 +4402,7 @@
     if (list.length && !list.some((e) => e.id === state.int)) state.int = list[0].id;
     // The lookups under one name, as their pane heads them.
     const label = (e, i) => e.id.startsWith("lookup:") && !(list[i - 1] && list[i - 1].id.startsWith("lookup:"))
-      ? el("li", { key: "label:lookups", class: "int-list__label" }, "lookups") : null;
+      ? el("li", { key: "label:lookups", class: "int-list__label" }, tr("lookups")) : null;
     full($("int-list"), el("ul", { class: "int-list__items" }, list.flatMap((e, i) => [label(e, i), el("li", { key: e.id, "data-group": e.id.startsWith("lookup:") ? "lookup" : null },
       el("a", {
         class: "int-item", href: "?page=settings&sec=integrations&int=" + encodeURIComponent(e.id),
@@ -4358,7 +4425,7 @@
         ev.preventDefault();
         pickInt("keys");
       },
-    }, "service keys");
+    }, tr("service keys"));
   }
 
   function pickInt(id) {
@@ -4388,20 +4455,20 @@
   const reporting = { editing: false, rep: null };
 
   function reportState(r) {
-    if (r.off_why) return mark("warn", "off: " + r.off_why);
-    if (!r.enabled) return mark("off", "off");
+    if (r.off_why) return offWhy(r.off_why);
+    if (!r.enabled) return mark("off", tr("off"));
     const st = r.status || {};
-    if (st.paused_until) return mark("warn", "paused until " + whenShort(st.paused_until));
-    if (st.full) return mark("warn", "today's reports used up");
-    return r.dry_run ? mark("warn", "dry run: nothing sent") : mark("ok", "reporting");
+    if (st.paused_until) return briefly(mark("warn", tr("paused until {when}", { when: whenShort(st.paused_until) })), tr("paused"));
+    if (st.full) return briefly(mark("warn", tr("today's reports used up")), tr("used up"));
+    return r.dry_run ? mark("warn", tr("dry run: nothing sent")) : mark("ok", tr("reporting"));
   }
 
   function reportFacts(r) {
     const st = r.status || {}, item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
     return [
-      item(r.dry_run ? "would have reported today" : "reported today", fmt(st.today || 0) + " of " + fmt(r.daily_limit)),
-      item("since this worker started", fmt(st.reported || 0) + " reported, " + fmt(st.skipped || 0) + " left out, " + fmt(st.failed || 0) + " failed"),
-      item("per address", "once in " + shortDuration(r.cooldown)),
+      item(r.dry_run ? tr("would have reported today") : tr("reported today"), tr("{n} of {limit}", { n: fmt(st.today || 0), limit: fmt(r.daily_limit) })),
+      item(tr("since this worker started"), tr("{reported} reported, {skipped} left out, {failed} failed", { reported: fmt(st.reported || 0), skipped: fmt(st.skipped || 0), failed: fmt(st.failed || 0) })),
+      item(tr("per address"), tr("once in {time}", { time: shortDuration(r.cooldown) })),
     ];
   }
 
@@ -4418,7 +4485,7 @@
     }
     const enabled = el("input", { type: "checkbox", checked: r.enabled, disabled: !r.writes });
     const dry = el("input", { type: "checkbox", checked: r.dry_run, disabled: !r.writes });
-    const limit = el("input", { class: "input input--short", type: "number", min: "0", max: "50000", step: "1", inputmode: "numeric", value: String(r.daily_limit), disabled: !r.writes, "aria-label": "reports a day" });
+    const limit = el("input", { class: "input input--short", type: "number", min: "0", max: "50000", step: "1", inputmode: "numeric", value: String(r.daily_limit), disabled: !r.writes, "aria-label": tr("reports a day") });
     const changes = () => {
       const cur = reporting.rep || r, body = {};
       if (enabled.checked !== cur.enabled) body.enabled = enabled.checked;
@@ -4432,44 +4499,46 @@
       doing(async () => {
         await write("PUT", "api/reports/abuseipdb", JSON.stringify(body));
         reporting.editing = false;
-      }, body.dry_run === false ? "Reports to AbuseIPDB are sent from now on." : "Reporting saved.");
+      }, body.dry_run === false ? tr("Reports to AbuseIPDB are sent from now on.") : tr("Reporting saved."));
     };
     const rules = r.rules || [];
     const recent = (r.status || {}).recent || [];
+    // The outcomes as words: reported, dry run, skipped and failed come from the server.
+    const RESULT = { reported: tr("reported"), dry_run: tr("dry run"), skipped: tr("skipped"), failed: tr("failed") };
     full(box,
       el("div", { class: "int-cols" },
-      el("aside", { class: "int-side", "aria-label": "What reporting did" }, el("dl", { class: "facts facts--grid", id: "rp-facts" }, reportFacts(r))),
+      el("aside", { class: "int-side", "aria-label": tr("What reporting did") }, el("dl", { class: "facts facts--grid", id: "rp-facts" }, reportFacts(r))),
       el("div", { class: "int-main" },
       el("form", { class: "alerts-form", novalidate: true, onsubmit: save, oninput: () => { reporting.editing = Object.keys(changes()).length > 0; } },
-        el("label", { class: "alerts-event" }, enabled, el("span", {}, "report enforced blocks for an attack"),
-          el("span", { class: "meta" }, "Needs AbuseIPDB's key under service keys: the same one its lookups take.")),
-        el("label", { class: "alerts-event" }, dry, el("span", {}, "dry run"),
-          el("span", { class: "meta" }, "Decide as for a report, check the address, count it, and send nothing: watch what it would report first.")),
+        el("label", { class: "alerts-event" }, enabled, el("span", {}, tr("report enforced blocks for an attack")),
+          el("span", { class: "meta" }, tr("Needs AbuseIPDB's key under service keys: the same one its lookups take."))),
+        el("label", { class: "alerts-event" }, dry, el("span", {}, tr("dry run")),
+          el("span", { class: "meta" }, tr("Decide as for a report, check the address, count it, and send nothing: watch what it would report first."))),
         el("div", { class: "field-row alerts-pair" },
-          el("span", { class: "field" }, el("span", { class: "field__label" }, "reports a day"), limit)),
-        r.writes ? el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, "save"))
-          : el("p", { class: "meta" }, "tempeh.yaml is not written here (" + clean(r.why || "") + "): set reports.abuseipdb there.")),
-      el("p", { class: "meta" }, "A report says: ", el("q", {}, clean(r.comment || ""))))),
-      el("h3", {}, "Rules it reports"),
+          el("span", { class: "field" }, el("span", { class: "field__label" }, tr("reports a day")), limit)),
+        r.writes ? el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, tr("save")))
+          : el("p", { class: "meta" }, tr("tempeh.yaml is not written here ({why}): set {key} there.", { why: clean(r.why || ""), key: "reports.abuseipdb" }))),
+      el("p", { class: "meta" }, trn("A report says: {comment}", { comment: el("q", {}, clean(r.comment || "")) })))),
+      el("h3", {}, tr("Rules it reports")),
       rules.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "rule"), el("th", { scope: "col" }, "as"), el("th", { scope: "col", class: "opt" }, "from"))),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("rule")), el("th", { scope: "col" }, tr("as")), el("th", { scope: "col", class: "opt" }, tr("from")))),
         el("tbody", {}, rules.map((x) => el("tr", { key: x.id },
           el("td", {}, clean(x.id), x.title ? el("span", { class: "fact__sub" }, clean(x.title)) : null,
-            x.mode !== "enforce" || x.action !== "block" ? el("span", { class: "fact__sub" }, mark("off", x.mode !== "enforce" ? "in " + x.mode + ": reported once enforced" : "does not block: not reported")) : null),
+            x.mode !== "enforce" || x.action !== "block" ? el("span", { class: "fact__sub" }, mark("off", x.mode !== "enforce" ? tr("in {mode}: reported once enforced", { mode: x.mode }) : tr("does not block: not reported"))) : null),
           el("td", {}, clean((x.categories || []).join(", "))),
           el("td", { class: "opt meta" }, clean(x.from)))))))
-        : el("p", { class: "meta" }, "No rule says what to report its block as: give a rule report: [web_app_attack], or map rules under reports.abuseipdb.rules."),
-      el("h3", {}, "Latest"),
+        : el("p", { class: "meta" }, tr("No rule says what to report its block as: give a rule report: [web_app_attack], or map rules under reports.abuseipdb.rules.")),
+      el("h3", {}, tr("Latest")),
       recent.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "when"), el("th", { scope: "col" }, "address"), el("th", { scope: "col" }, "rule"),
-          el("th", { scope: "col" }, "result"), el("th", { scope: "col", class: "opt" }, "detail"))),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("when")), el("th", { scope: "col" }, tr("address")), el("th", { scope: "col" }, tr("rule")),
+          el("th", { scope: "col" }, tr("result")), el("th", { scope: "col", class: "opt" }, tr("detail")))),
         el("tbody", {}, recent.slice(0, 25).map((o) => el("tr", { key: o.at + o.ip },
           el("td", { class: "nowrap" }, relative(o.at)),
-          el("td", {}, el("button", { type: "button", class: "link clip", title: "Show this client's decisions", onclick: () => filterBy("ip", o.ip) }, clean(o.ip))),
+          el("td", {}, el("button", { type: "button", class: "link clip", title: tr("Show this client's decisions"), onclick: () => filterBy("ip", o.ip) }, clean(o.ip))),
           el("td", {}, clean(o.rule), el("span", { class: "fact__sub" }, clean((o.categories || []).join(", ")))),
-          el("td", { class: "nowrap" }, mark(RESULT_MARK[o.result] || "off", clean(o.result.replace("_", " ")) + (o.score ? ", score " + o.score : ""))),
+          el("td", { class: "nowrap" }, mark(RESULT_MARK[o.result] || "off", (RESULT[o.result] || clean(o.result.replace("_", " "))) + (o.score ? ", " + tr("score {score}", { score: o.score }) : ""))),
           el("td", { class: "opt meta" }, clean(o.detail || "")))))))
-        : el("p", { class: "meta" }, "Nothing yet."));
+        : el("p", { class: "meta" }, tr("Nothing yet.")));
   }
 
   // ---- integrations: services and their keys ---------------------------------
@@ -4482,7 +4551,7 @@
     const pick = $("feed-preset"), was = pick.value;
     const groups = (rep.services || []).filter((s) => (s.lists || []).length).map((s) =>
       el("optgroup", { label: s.title }, s.lists.map((l) => el("option", { value: l.ref, disabled: feeding.names.includes(l.name) }, l.title))));
-    pick.replaceChildren(...groups, el("option", { value: "" }, "your own"));
+    pick.replaceChildren(...groups, el("option", { value: "" }, tr("your own")));
     pick.value = [...pick.options].some((o) => o.value === was && !o.disabled) ? was : ([...pick.options].find((o) => !o.disabled) || {}).value || "";
     // The form is filled in anew only when the choice changed, or on the
     // first load: a refresh keeps what someone is typing.
@@ -4492,34 +4561,34 @@
   }
 
   function keyState(k) {
-    if (!k.set) return mark("off", "none");
-    return k.from === "env" ? mark("ok", "set by " + k.env) : mark("ok", "set here");
+    if (!k.set) return mark("off", tr("none"));
+    return k.from === "env" ? mark("ok", tr("set by {variable}", { variable: k.env })) : mark("ok", tr("set here"));
   }
 
   function renderKeys(rep) {
     const keyed = (rep.services || []).filter((s) => s.key);
-    $("keys-meta").textContent = keyed.length ? fmt(keyed.filter((s) => s.key.set).length) + " of " + fmt(keyed.length) + " set" : "";
+    $("keys-meta").textContent = keyed.length ? tr("{n} of {total} set", { n: fmt(keyed.filter((s) => s.key.set).length), total: fmt(keyed.length) }) : "";
     if (!keyed.length) {
-      empty($("keys"), "No service takes a key.", "A definition in integrations.dir may add one.");
+      empty($("keys"), tr("No service takes a key."), tr("A definition in integrations.dir may add one."));
       return;
     }
     const row = (s) => {
       const input = el("input", { class: "input input--wide", type: "password", autocomplete: "off", spellcheck: "false", maxlength: "512",
-        placeholder: s.key.set ? "set, kept secret: type to replace" : "the key", "aria-label": s.title + "'s key", disabled: s.key.from === "env" || !rep.secrets });
+        placeholder: s.key.set ? tr("set, kept secret: type to replace") : tr("the key"), "aria-label": tr("{service}'s key", { service: s.title }), disabled: s.key.from === "env" || !rep.secrets });
       const save = (value) => doing(() => write("PUT", "api/services/" + encodeURIComponent(s.id) + "/key", JSON.stringify({ key: value })),
-        value ? s.title + "'s key is set; its lists are fetched again." : s.title + "'s key is taken out.");
+        value ? tr("{service}'s key is set; its lists are fetched again.", { service: s.title }) : tr("{service}'s key is taken out.", { service: s.title }));
       const form = el("form", { class: "field-row key-form", novalidate: true, onsubmit: (ev) => { ev.preventDefault(); if (input.value.trim()) save(input.value.trim()); } },
-        input, el("button", { type: "submit", class: "btn", disabled: input.disabled }, "save"),
-        s.key.from === "dashboard" ? sureButton("take out", () => save(""), "key:" + s.id) : null);
+        input, el("button", { type: "submit", class: "btn", disabled: input.disabled }, tr("save")),
+        s.key.from === "dashboard" ? sureButton(tr("take out"), () => save(""), "key:" + s.id) : null);
       return el("tr", { key: s.id },
         el("td", {}, s.site ? outLink(s.site, s.title) : clean(s.title), s.license ? el("span", { class: "fact__sub" }, clean(s.license)) : null),
         el("td", { class: "nowrap" }, keyState(s.key)),
         el("td", { class: "opt meta" }, (s.key.hosts || []).map(clean).join(", ")),
-        el("td", {}, form, s.key.get ? el("span", { class: "fact__sub" }, outLink(s.key.get, "get a key")) : null));
+        el("td", {}, form, s.key.get ? el("span", { class: "fact__sub" }, outLink(s.key.get, tr("get a key"))) : null));
     };
     full($("keys"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "service"), el("th", { scope: "col" }, "key"),
-        el("th", { scope: "col", class: "opt" }, "goes to"), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Set it")))),
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("service")), el("th", { scope: "col" }, tr("key")),
+        el("th", { scope: "col", class: "opt" }, tr("goes to")), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("Set it"))))),
       el("tbody", {}, keyed.map(row)))));
   }
 
@@ -4529,8 +4598,9 @@
     const may = allowed.admin && rep.writes;
     $("feed-form").hidden = !may;
     $("feeds-note").hidden = !allowed.admin || rep.writes;
-    $("feeds-note").textContent = rep.writes ? "" : "tempeh.yaml is not written here (" + clean(rep.why || "") + "): change feeds.lists there and reload.";
-    $("feeds-meta").textContent = lists.length ? fmt(lists.length) + (lists.length === 1 ? " list" : " lists") + (rep.every ? ", fetched every " + shortDuration(rep.every) : "") : "";
+    $("feeds-note").textContent = rep.writes ? "" : tr("tempeh.yaml is not written here ({why}): change feeds.lists there and reload.", { why: clean(rep.why || "") });
+    $("feeds-meta").textContent = lists.length ? (lists.length === 1 ? tr("{n} list", { n: fmt(lists.length) }) : tr("{n} lists", { n: fmt(lists.length) })) +
+      (rep.every ? ", " + tr("fetched every {time}", { time: shortDuration(rep.every) }) : "") : "";
     // A preset taken already is not offered again; the form moves on to the
     // next one, or a list of your own.
     const pick = $("feed-preset");
@@ -4543,16 +4613,16 @@
       feedPreset();
     }
     if (!lists.length) {
-      empty($("feeds"), "No address lists.", may ? "Add the Tor exits or Spamhaus DROP above, or a list of your own." : "feeds.lists in tempeh.yaml names them.");
+      empty($("feeds"), tr("No address lists."), may ? tr("Add the Tor exits or Spamhaus DROP above, or a list of your own.") : tr("feeds.lists in tempeh.yaml names them."));
       return;
     }
-    const listState = (f) => f.error ? mark(f.entries ? "warn" : "bad", f.entries ? "stale" : "failed") : f.entries ? mark("ok", "loaded") : mark("off", "not fetched yet");
+    const listState = (f) => f.error ? mark(f.entries ? "warn" : "bad", f.entries ? tr("stale") : tr("failed")) : f.entries ? mark("ok", tr("loaded")) : mark("off", tr("not fetched yet"));
     full($("feeds"), grid("feeds", lists, [
-      { key: "name", label: "name", sort: (f) => f.name },
-      { key: "state", label: "state", sort: (f) => f.error ? (f.entries ? 1 : 2) : f.entries ? 0 : 3 },
-      { key: "entries", label: "entries", cls: "num opt", sort: (f) => f.entries || 0 },
-      { key: "updated", label: "updated", cls: "opt", first: -1, sort: (f) => f.updated ? Date.parse(f.updated) : null },
-      { key: "from", label: "from", cls: "opt", sort: (f) => f.url || f.file || "" },
+      { key: "name", label: tr("name"), sort: (f) => f.name },
+      { key: "state", label: tr("state"), sort: (f) => f.error ? (f.entries ? 1 : 2) : f.entries ? 0 : 3 },
+      { key: "entries", label: tr("entries"), cls: "num opt", sort: (f) => f.entries || 0 },
+      { key: "updated", label: tr("updated"), cls: "opt", first: -1, sort: (f) => f.updated ? Date.parse(f.updated) : null },
+      { key: "from", label: tr("from"), cls: "opt", sort: (f) => f.url || f.file || "" },
       may ? actionsCol() : null,
     ], (f) => [el("tr", { key: f.name, class: f.error ? "has-sub" : null },
         el("td", { class: "nowrap" }, el("code", {}, clean(f.name))),
@@ -4560,13 +4630,13 @@
         el("td", { class: "num opt" }, f.entries ? fmt(f.entries) : ""),
         el("td", { class: "opt nowrap meta" }, f.updated ? el("time", { datetime: f.updated, title: stamp(f.updated) }, relative(f.updated)) : ""),
         el("td", { class: "opt meta" }, f.url ? (f.secret || f.url.includes("{key}") ? el("span", { class: "url-breaks" }, clean(f.url)) : outLink(f.url, f.url, true)) : clean(f.file || ""),
-          f.key ? el("span", { class: "fact__sub" }, "with the " + clean((feeding.services.get(f.key) || { title: f.key }).title) + " key") : null,
-          f.preset ? el("span", { class: "fact__sub" }, "from " + clean(f.preset)) : null,
-          f.secret ? el("span", { class: "fact__sub" }, "its token kept secret") : null),
-        may ? el("td", { class: "nowrap" }, sureButton("remove", () => doing(removal("feed:" + f.name, "api/feeds/" + encodeURIComponent(f.name)),
-          "Removed the list " + clean(f.name) + "."), "feed:" + f.name)) : null),
+          f.key ? el("span", { class: "fact__sub" }, tr("with the {service} key", { service: clean((feeding.services.get(f.key) || { title: f.key }).title) })) : null,
+          f.preset ? el("span", { class: "fact__sub" }, tr("from {preset}", { preset: clean(f.preset) })) : null,
+          f.secret ? el("span", { class: "fact__sub" }, tr("its token kept secret")) : null),
+        may ? el("td", { class: "nowrap" }, sureButton(tr("remove"), () => doing(removal("feed:" + f.name, "api/feeds/" + encodeURIComponent(f.name)),
+          tr("Removed the list {name}.", { name: clean(f.name) })), "feed:" + f.name)) : null),
       // Why it failed, across the row: an error is longer than any column.
-      f.error ? el("tr", { key: f.name + ":why", class: "sub-row" }, el("td", { colspan: may ? 6 : 5, class: "meta" }, clean(f.error))) : null], { cls: "compact", label: "List pages" }));
+      f.error ? el("tr", { key: f.name + ":why", class: "sub-row" }, el("td", { colspan: may ? 6 : 5, class: "meta" }, clean(f.error))) : null], { cls: "compact", label: tr("List pages") }));
   }
 
   // A Go duration as people write it: 6h, 90m, 30s.
@@ -4582,11 +4652,11 @@
     $("feed-name").readOnly = !!l;
     $("feed-url").value = l && !l.own ? l.url : "";
     $("feed-url").readOnly = !!l && !l.own;
-    $("feed-url").placeholder = l && l.own ? "your list's link from " + s.title : "https://lists.example.com/drop.txt";
+    $("feed-url").placeholder = l && l.own ? tr("your list's link from {service}", { service: s.title }) : "https://lists.example.com/drop.txt";
     const about = [];
     if (l && l.note) about.push(l.note);
     if (s && s.license) about.push(s.license);
-    if (l && l.keyed && s.key && !s.key.set) about.push(l.own ? "a link that does not sign itself in needs " + s.title + "'s key, under service keys" : "needs " + s.title + "'s key: set it under service keys first");
+    if (l && l.keyed && s.key && !s.key.set) about.push(l.own ? tr("a link that does not sign itself in needs {service}'s key, under service keys", { service: s.title }) : tr("needs {service}'s key: set it under service keys first", { service: s.title }));
     $("feed-about").hidden = !about.length;
     $("feed-about").textContent = about.map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(". ") + (about.length ? "." : "");
   }
@@ -4602,29 +4672,29 @@
     const name = $("feed-name").value.trim(), url = $("feed-url").value.trim();
     if (p) {
       if (p.list.own && !url) {
-        say("Give your list's link from " + clean(p.service.title) + ".", true);
+        say(tr("Give your list's link from {service}.", { service: clean(p.service.title) }), true);
         return;
       }
       gone.delete("feed:" + p.list.name);
       const body = p.list.own ? { preset: ref, url } : { preset: ref };
-      doing(() => write("POST", "api/feeds", JSON.stringify(body)), "Added the list " + clean(p.list.name) + "; it is fetched now.").then((ok) => {
+      doing(() => write("POST", "api/feeds", JSON.stringify(body)), tr("Added the list {name}; it is fetched now.", { name: clean(p.list.name) })).then((ok) => {
         if (ok) feedPreset();
       });
       return;
     }
     if (!name || !url) {
-      say(name ? "Give the address the list comes from: https:// only." : "Name the list: lowercase letters, digits, - and _.", true);
+      say(name ? tr("Give the address the list comes from: https:// only.") : tr("Name the list: lowercase letters, digits, - and _."), true);
       return;
     }
     gone.delete("feed:" + name);
-    doing(() => write("POST", "api/feeds", JSON.stringify({ name, url })), "Added the list " + clean(name) + "; it is fetched now.").then((ok) => {
+    doing(() => write("POST", "api/feeds", JSON.stringify({ name, url })), tr("Added the list {name}; it is fetched now.", { name: clean(name) })).then((ok) => {
       if (ok) feedPreset();
     });
   });
 
   // Where this worker keeps each kind of state: files, Redis, memory.
-  const WHERE = { file: "files", redis: "Redis", memory: "memory only", "memory+redis": "memory, shared through Redis",
-    "file+redis": "files and Redis", "none+redis": "Redis", none: "nowhere" };
+  const WHERE = { file: tr("files"), redis: "Redis", memory: tr("memory only"), "memory+redis": tr("memory, shared through Redis"),
+    "file+redis": tr("files and Redis"), "none+redis": "Redis", none: tr("nowhere") };
   function renderStorage(list) {
     $("storage-head").hidden = !list.length; // the fold around it
     if (!list.length) {
@@ -4632,30 +4702,31 @@
       return;
     }
     full($("storage"), grid("storage", list, [
-      { key: "what", label: "what", sort: (x) => x.what },
-      { key: "where", label: "where", sort: (x) => WHERE[x.where] || x.where },
-      { key: "path", label: "path or key", cls: "opt", sort: (x) => x.detail || "" },
+      { key: "what", label: tr("what"), sort: (x) => x.what },
+      { key: "where", label: tr("where"), sort: (x) => WHERE[x.where] || x.where },
+      { key: "path", label: tr("path or key"), cls: "opt", sort: (x) => x.detail || "" },
     ], (x) => el("tr", { key: x.what },
         el("td", {}, clean(x.what)),
         el("td", { class: "nowrap wrap-narrow" + (x.where === "memory" ? " flag-note" : "") }, WHERE[x.where] || clean(x.where),
           x.note ? el("span", { class: "meta" }, " (" + clean(x.note) + ")") : null),
         // whole, wrapping between the paths: they are what an admin looks for here
-        el("td", { class: "opt meta paths" }, clean(x.detail || ""))), { cls: "compact", label: "Storage pages" }));
+        el("td", { class: "opt meta paths" }, clean(x.detail || ""))), { cls: "compact", label: tr("Storage pages") }));
   }
 
-  const plural = (n, one, many) => fmt(n) + " " + (n === 1 ? one : many);
+  // n with one or many, each a tr() text with {n}: plural(3, tr("{n} file"), tr("{n} files")).
+  const plural = (n, one, many) => (n === 1 ? one : many).replace("{n}", fmt(n));
 
   // The request body as tempeh inspected it, in one line.
   function bodySummary(b) {
-    const parts = [b.type, b.length === -1 ? "no Content-Length" : plural(b.length || 0, "byte", "bytes")];
+    const parts = [b.type, b.length === -1 ? tr("no Content-Length") : plural(b.length || 0, tr("{n} byte"), tr("{n} bytes"))];
     if (b.field_count) {
       const names = (b.fields || []).slice(0, 8);
-      parts.push(plural(b.field_count, "field", "fields") + (names.length ? " (" + names.join(", ") + (b.field_count > names.length ? ", ..." : "") + ")" : ""));
+      parts.push(plural(b.field_count, tr("{n} field"), tr("{n} fields")) + (names.length ? " (" + names.join(", ") + (b.field_count > names.length ? ", ..." : "") + ")" : ""));
     }
-    if (b.files) parts.push(plural(b.files, "file", "files"));
-    if (b.depth) parts.push("nesting " + b.depth);
-    if (b.part_headers) parts.push(plural(b.part_headers, "header line", "header lines") + " in a part");
-    if (!b.complete) parts.push("not inspected to the end");
+    if (b.files) parts.push(plural(b.files, tr("{n} file"), tr("{n} files")));
+    if (b.depth) parts.push(tr("nesting {depth}", { depth: b.depth }));
+    if (b.part_headers) parts.push(plural(b.part_headers, tr("{n} header line in a part"), tr("{n} header lines in a part")));
+    if (!b.complete) parts.push(tr("not inspected to the end"));
     return parts.join(", ");
   }
 
@@ -4704,7 +4775,7 @@
     $("test-rule").placeholder = RULE_HINT[tester.kind];
     $("against-traffic").hidden = tester.against !== "traffic";
     $("against-request").hidden = tester.against !== "request";
-    $("test-hint").textContent = tester.against === "request" ? "the rule is optional: without one, see what the loaded rules do" : "";
+    $("test-hint").textContent = tester.against === "request" ? tr("the rule is optional: without one, see what the loaded rules do") : "";
     renderEditing();
   }
 
@@ -4718,13 +4789,13 @@
       const status = parseInt($("test-status").value, 10);
       if (status >= 100 && status <= 599) payload.status = status;
       if (!payload.request.trim()) {
-        empty($("test-result"), "Paste a request to test.", "Request line, headers, a blank line, then the body, for example from an advisory's proof of concept.");
+        empty($("test-result"), tr("Paste a request to test."), tr("Request line, headers, a blank line, then the body, for example from an advisory's proof of concept."));
         return;
       }
     } else {
       payload.since = $("test-since").value;
       if (!payload.rule.trim()) {
-        empty($("test-result"), "Paste a rule to test.", "A Sigma rule or a CEL policy rule, the way you would upload or add it.");
+        empty($("test-result"), tr("Paste a rule to test."), tr("A Sigma rule or a CEL policy rule, the way you would upload or add it."));
         return;
       }
     }
@@ -4755,7 +4826,7 @@
 
   function ruleLine(m) {
     return el("p", { class: "meta" }, clean([m.id, m.title, m.level, effect(m),
-      m.phase === "response" ? "after the response" : null].filter(Boolean).join(" · ")));
+      m.phase === "response" ? tr("after the response") : null].filter(Boolean).join(" · ")));
   }
 
   function trafficResult(res) {
@@ -4779,7 +4850,7 @@
       return [el("tr", { key: m.id, class: "pick" + (why || shown ? " has-sub" : "") + (shown ? " is-open" : ""), onclick: (ev) => { if (!ev.target.closest("button, a")) toggle(m); } },
         el("td", { class: "nowrap num", title: stamp(m.time) },
           el("button", { type: "button", class: "link tester__open", "data-match": m.id, "aria-expanded": String(shown),
-            "aria-label": (shown ? "Close " : "Open ") + "the request of " + clock(m.time), onclick: () => toggle(m) }, when(m.time))),
+            "aria-label": shown ? tr("Close the request of {time}", { time: clock(m.time) }) : tr("Open the request of {time}", { time: clock(m.time) }), onclick: () => toggle(m) }, when(m.time))),
         workers ? el("td", { class: "opt" }, clean(m.node || "")) : null,
         el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
         el("td", { class: "req" }, el("span", { class: "clip", title: clean(m.method + " " + m.host + m.uri) }, clean(m.method + " " + m.uri))),
@@ -4791,26 +4862,27 @@
       shown ? el("tr", { key: m.id + ":request", class: "sub-row tester__request-row" }, el("td", { colspan: cols },
         requestView(m.request, m.reads, false),
         inMemory ? el("p", { class: "meta" }, el("button", { type: "button", class: "link", onclick: () => { setPage("decisions", false); selectEvent(m.id); $("h-decisions").scrollIntoView({ block: "start" }); } },
-          "Its trace beside the decisions")) : null)) : null];
+          tr("Its trace beside the decisions"))) : null)) : null];
     };
     return el("div", { class: "well" },
-      el("p", { class: "verdict" }, fmt(res.matched) + " of " + fmt(res.checked) + " requests match"),
+      el("p", { class: "verdict" }, tr("{matched} of {checked} requests match", { matched: fmt(res.matched), checked: fmt(res.checked) })),
       ruleLine(res.rule),
       warningsOf(res.warnings),
-      el("p", { class: "meta" }, inMemory ? "From the requests in memory."
-        : "From the event logs of every worker, " + $("test-since").selectedOptions[0].textContent.replace(/^[^:]*:\s*/, "") + "."),
-      res.partial ? el("p", { class: "flag-note" }, "Only part of the logs could be read; the counts are a lower bound.") : null,
+      el("p", { class: "meta" }, inMemory ? tr("From the requests in memory.")
+        : tr("From the event logs of every worker, {window}.", { window: $("test-since").selectedOptions[0].textContent.replace(/^[^:]*:\s*/, "") })),
+      res.partial ? el("p", { class: "flag-note" }, tr("Only part of the logs could be read; the counts are a lower bound.")) : null,
       samples.length ? [
-        el("h3", { class: "trace-head" }, samples.length < res.matched ? "The newest " + samples.length : "Matching requests"),
+        el("h3", { class: "trace-head" }, samples.length < res.matched ? tr("The newest {n}", { n: samples.length }) : tr("Matching requests")),
         el("div", { class: "tester__matches" }, grid("matches", samples, [
-          { key: "time", label: "time", first: -1, sort: (m) => Date.parse(m.time) },
-          workers ? { key: "worker", label: "worker", cls: "opt", sort: (m) => m.node || "" } : null,
-          { key: "client", label: "client", cls: "opt", sort: (m) => m.client_ip },
-          { key: "request", label: "request", sort: (m) => m.method + " " + m.uri },
-          { key: "status", label: "status", cls: "opt", sort: (m) => m.status || null },
-          { key: "was", label: "was", sort: (m) => m.recorded_action },
-        ], row, { label: "Match pages" })),
-        el("p", { class: "meta" }, "Marked in each: what the rule read of it. Open one for the whole request" + (inMemory ? ", and from there its trace." : ".")),
+          { key: "time", label: tr("time"), first: -1, sort: (m) => Date.parse(m.time) },
+          workers ? { key: "worker", label: tr("worker"), cls: "opt", sort: (m) => m.node || "" } : null,
+          { key: "client", label: tr("client"), cls: "opt", sort: (m) => m.client_ip },
+          { key: "request", label: tr("request"), sort: (m) => m.method + " " + m.uri },
+          { key: "status", label: tr("status"), cls: "opt", sort: (m) => m.status || null },
+          { key: "was", label: tr("was"), sort: (m) => m.recorded_action },
+        ], row, { label: tr("Match pages") })),
+        el("p", { class: "meta" }, inMemory ? tr("Marked in each: what the rule read of it. Open one for the whole request, and from there its trace.")
+          : tr("Marked in each: what the rule read of it. Open one for the whole request.")),
       ] : null,
       el("p", { class: "meta tester__note" }, clean(res.note)));
   }
@@ -4833,30 +4905,30 @@
   // What the rule says that is likely a mistake (policy.TypeWarnings).
   function warningsOf(ws) {
     if (!ws || !ws.length) return null;
-    return ws.map((w) => el("p", { class: "flag-note" }, "The condition " + clean(w) + "."));
+    return ws.map((w) => el("p", { class: "flag-note" }, tr("The condition {warning}.", { warning: clean(w) })));
   }
 
   // A recorded request, opened in place: the line, what the rule read
   // (marked), then the headers, a header the rule read marked too, and
   // what tempeh knew of the client.
   function requestView(r, reads, listReads = true) {
-    if (!r) return el("p", { class: "meta" }, "The request was not kept.");
+    if (!r) return el("p", { class: "meta" }, tr("The request was not kept."));
     const c = r.client || {};
     const readHeaders = new Set((reads || []).map((x) => (x.name.match(/^req\.headers\["(.+)"\]$/) || [])[1]).filter(Boolean));
-    const facts = [["request", clean(r.method + " " + (r.scheme || "http") + "://" + (r.host || "") + uri(r) + "  " + (r.proto || ""))]];
-    if (listReads && reads && reads.length) facts.push(["the rule read", readsLine(reads)]); // a match lists them in its row above already
+    const facts = [[tr("request"), clean(r.method + " " + (r.scheme || "http") + "://" + (r.host || "") + uri(r) + "  " + (r.proto || ""))]];
+    if (listReads && reads && reads.length) facts.push([tr("the rule read"), readsLine(reads)]); // a match lists them in its row above already
     const hs = Object.keys(r.headers || {}).sort();
     if (hs.length) {
-      facts.push(["headers", el("span", { class: "headers" }, hs.map((k) => el("span", { class: "header" + (readHeaders.has(k) ? " is-read" : "") },
+      facts.push([tr("headers"), el("span", { class: "headers" }, hs.map((k) => el("span", { class: "header" + (readHeaders.has(k) ? " is-read" : "") },
         el("span", { class: "read__name" }, clean(k) + ":"), " ", readHeaders.has(k) ? el("mark", { class: "read__value" }, clean(r.headers[k])) : clean(r.headers[k]))))]);
     }
-    if (r.body && r.body.type) facts.push(["body", clean(bodySummary(r.body))]);
+    if (r.body && r.body.type) facts.push([tr("body"), clean(bodySummary(r.body))]);
     const where = [c.country ? country(c.country, true) : null, c.asn ? "AS" + c.asn + (c.as_org ? " " + c.as_org : "") : null].filter(Boolean);
-    if (where.length) facts.push(["from", clean(where.join(", "))]);
-    facts.push(["client", clean(r.client_ip + ", " + (c.category || "unknown") + (c.bot ? ", bot " + c.bot + (c.bot_verified ? " (verified)" : "") : ""))]);
-    if (r.tls && r.tls.present) facts.push(["tls", clean("ja4 " + (r.tls.ja4 || "none") + (r.tls.sni ? ", sni " + r.tls.sni : ""))]);
+    if (where.length) facts.push([tr("from"), clean(where.join(", "))]);
+    facts.push([tr("client"), clean(r.client_ip + ", " + (c.category || tr("unknown")) + (c.bot ? ", " + (c.bot_verified ? tr("bot {name} (verified)", { name: c.bot }) : tr("bot {name}", { name: c.bot })) : ""))]);
+    if (r.tls && r.tls.present) facts.push(["tls", clean("ja4 " + (r.tls.ja4 || tr("none")) + (r.tls.sni ? ", sni " + r.tls.sni : ""))]);
     if (r.mcp && r.mcp.endpoint) facts.push(["mcp", clean(r.mcp.endpoint + ", " + r.mcp.kind + (r.mcp.methods && r.mcp.methods.length ? ", " + r.mcp.methods.join(" ") : ""))]);
-    if (r.login && r.login.attempt) facts.push(["login", clean(r.login.endpoint + (r.login.failed ? ", failed" : ""))]);
+    if (r.login && r.login.attempt) facts.push([tr("login"), clean(r.login.endpoint + (r.login.failed ? ", " + tr("failed") : ""))]);
     return el("dl", { class: "trace tester__request" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
   }
 
@@ -4865,23 +4937,25 @@
     let verdict = null;
     if (withRule) {
       verdict = p.needs_status
-        ? el("p", { class: "verdict" }, "The rule depends on the response status; enter one.")
-        : el("p", { class: "verdict" }, "The rule ", el("span", { class: p.matched ? "act-block" : "act-allow" }, p.matched ? "matches" : "does not match"), ".");
+        ? el("p", { class: "verdict" }, tr("The rule depends on the response status; enter one."))
+        : el("p", { class: "verdict" }, p.matched
+          ? trn("The rule {matches}.", { matches: el("span", { class: "act-block" }, tr("matches")) })
+          : trn("The rule {matches}.", { matches: el("span", { class: "act-allow" }, tr("does not match")) }));
     }
     const facts = [
-      ["request", clean(r.method + " " + (r.scheme || "http") + "://" + (r.host || "") + uri(r) + "  " + r.proto)],
-      ["client", clean((r.client || {}).category + ((r.client || {}).ua_family ? ", " + r.client.ua_family : ""))],
+      [tr("request"), clean(r.method + " " + (r.scheme || "http") + "://" + (r.host || "") + uri(r) + "  " + r.proto)],
+      [tr("client"), clean((r.client || {}).category + ((r.client || {}).ua_family ? ", " + r.client.ua_family : ""))],
     ];
-    if (withRule && p.reads && p.reads.length) facts.splice(1, 0, ["the rule read", readsLine(p.reads)]);
-    if (r.body && r.body.type) facts.push(["body", clean(bodySummary(r.body))]);
-    const would = ["With the loaded rules, tempeh would ", el("span", { class: "act-" + d.action }, d.action), " it, score " + d.score + "."];
+    if (withRule && p.reads && p.reads.length) facts.splice(1, 0, [tr("the rule read"), readsLine(p.reads)]);
+    if (r.body && r.body.type) facts.push([tr("body"), clean(bodySummary(r.body))]);
+    const would = trn("With the loaded rules, tempeh would {action} it, score {score}.", { action: el("span", { class: "act-" + d.action }, d.action), score: String(d.score) });
     return el("div", { class: "well" },
       verdict,
       warningsOf(warnings),
       el("p", { class: withRule ? "" : "verdict" }, would),
-      d.reason ? el("p", { class: "meta" }, "Reason: " + clean(d.reason)) : null,
+      d.reason ? el("p", { class: "meta" }, tr("Reason: {reason}", { reason: clean(d.reason) })) : null,
       el("dl", { class: "trace" }, facts.map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
-      matchTable("Loaded rules and limits that match", d.matches),
+      matchTable(tr("Loaded rules and limits that match"), d.matches),
       el("p", { class: "meta tester__note" }, clean(p.note)));
   }
 
@@ -4915,8 +4989,8 @@
     $("test-add").addEventListener("click", addRule);
     $("test-save").addEventListener("click", saveRule);
     renderTester();
-    empty($("test-result"), "Test a rule before you load it.",
-      "Against the requests in memory, the event logs of up to a week, or one request you paste, such as an advisory's proof of concept. Ctrl+Enter runs it.");
+    empty($("test-result"), tr("Test a rule before you load it."),
+      tr("Against the requests in memory, the event logs of up to a week, or one request you paste, such as an advisory's proof of concept. Ctrl+Enter runs it."));
     $("test-form").addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) runTest(ev);
     });
@@ -4927,38 +5001,38 @@
   // The editor changes nothing: it renders drafts in the preview frame
   // (tempeh checks them like the configuration) and writes the YAML for
   // tempeh.yaml.
-  const PAGE_COLORS = [["background", "background"], ["text", "text"], ["muted", "secondary text"],
-    ["line", "progress track"], ["accent", "accent and links"], ["error", "error"]];
+  const PAGE_COLORS = [["background", tr("background")], ["text", tr("text")], ["muted", tr("secondary text")],
+    ["line", tr("progress track")], ["accent", tr("accent and links")], ["error", tr("error")]];
   // Each text with the pages it is on, as the preview's tabs name them (an
   // error page by its status), so the editor shows the texts of the page in
   // the preview.
   const ERRORS = ["error:404", "error:403", "error:400", "error:500", "error:503"];
   const PAGE_TEXTS = [
-    ["title", "challenge: heading", 1, 200, ["challenge"]],
-    ["message", "challenge: message (a blank line starts a paragraph)", 3, 2000, ["challenge"]],
-    ["blocked_title", "blocked: heading", 1, 200, ["blocked"]],
-    ["blocked_message", "blocked: message", 3, 2000, ["blocked"]],
-    ["reference", "label of the request id", 1, 50, ["challenge", "blocked", ...ERRORS]],
-    ["noscript", "challenge: JavaScript is off", 2, 500, ["challenge"]],
-    ["no_cookies", "challenge: the cookie did not stick", 2, 500, ["challenge"]],
-    ["failed", "challenge: the browser could not be verified", 2, 500, ["challenge"]],
-    ["unreachable", "challenge: the answer could not be sent", 2, 500, ["challenge"]],
-    ["not_found_title", "error 404, 410: heading", 1, 200, ["error:404"]],
-    ["not_found_message", "error 404, 410: message", 3, 2000, ["error:404"]],
-    ["denied_title", "error 403: heading", 1, 200, ["error:403"]],
-    ["denied_message", "error 403: message", 3, 2000, ["error:403"]],
-    ["unavailable_title", "error 502, 503, 504: heading", 1, 200, ["error:503"]],
-    ["unavailable_message", "error 502, 503, 504: message", 3, 2000, ["error:503"]],
-    ["server_error_title", "other 5xx errors: heading", 1, 200, ["error:500"]],
-    ["server_error_message", "other 5xx errors: message", 3, 2000, ["error:500"]],
-    ["error_title", "other 4xx errors: heading", 1, 200, ["error:400"]],
-    ["error_message", "other 4xx errors: message", 3, 2000, ["error:400"]],
-    ["home", "4xx errors: link to the start page", 1, 100, ["error:404", "error:403", "error:400"]],
-    ["share_title", "shared link: heading", 1, 200, ["share"]],
-    ["share_message", "shared link: message", 3, 2000, ["share"]],
-    ["share_button", "shared link: the button that opens the report", 1, 50, ["share"]],
-    ["share_gone_title", "shared link no longer valid: heading", 1, 200, ["gone"]],
-    ["share_gone_message", "shared link no longer valid: message", 3, 2000, ["gone"]],
+    ["title", tr("challenge: heading"), 1, 200, ["challenge"]],
+    ["message", tr("challenge: message (a blank line starts a paragraph)"), 3, 2000, ["challenge"]],
+    ["blocked_title", tr("blocked: heading"), 1, 200, ["blocked"]],
+    ["blocked_message", tr("blocked: message"), 3, 2000, ["blocked"]],
+    ["reference", tr("label of the request id"), 1, 50, ["challenge", "blocked", ...ERRORS]],
+    ["noscript", tr("challenge: JavaScript is off"), 2, 500, ["challenge"]],
+    ["no_cookies", tr("challenge: the cookie did not stick"), 2, 500, ["challenge"]],
+    ["failed", tr("challenge: the browser could not be verified"), 2, 500, ["challenge"]],
+    ["unreachable", tr("challenge: the answer could not be sent"), 2, 500, ["challenge"]],
+    ["not_found_title", tr("error 404, 410: heading"), 1, 200, ["error:404"]],
+    ["not_found_message", tr("error 404, 410: message"), 3, 2000, ["error:404"]],
+    ["denied_title", tr("error 403: heading"), 1, 200, ["error:403"]],
+    ["denied_message", tr("error 403: message"), 3, 2000, ["error:403"]],
+    ["unavailable_title", tr("error 502, 503, 504: heading"), 1, 200, ["error:503"]],
+    ["unavailable_message", tr("error 502, 503, 504: message"), 3, 2000, ["error:503"]],
+    ["server_error_title", tr("other 5xx errors: heading"), 1, 200, ["error:500"]],
+    ["server_error_message", tr("other 5xx errors: message"), 3, 2000, ["error:500"]],
+    ["error_title", tr("other 4xx errors: heading"), 1, 200, ["error:400"]],
+    ["error_message", tr("other 4xx errors: message"), 3, 2000, ["error:400"]],
+    ["home", tr("4xx errors: link to the start page"), 1, 100, ["error:404", "error:403", "error:400"]],
+    ["share_title", tr("shared link: heading"), 1, 200, ["share"]],
+    ["share_message", tr("shared link: message"), 3, 2000, ["share"]],
+    ["share_button", tr("shared link: the button that opens the report"), 1, 50, ["share"]],
+    ["share_gone_title", tr("shared link no longer valid: heading"), 1, 200, ["gone"]],
+    ["share_gone_message", tr("shared link no longer valid: message"), 3, 2000, ["gone"]],
   ];
   const MAX_LINKS = 8;
   const pages = { host: "", rep: null, draft: null, page: "challenge", status: "404", scheme: "light", lang: "", timer: 0 };
@@ -4994,16 +5068,16 @@
       if (!d.links.length) out.push("links: []");
       else out.push("links:", ...d.links.flatMap((l) => ["  - text: " + q(l.text), "    url: " + q(l.url)]));
     }
-    if (!pages.host) return out.length ? "pages:\n" + out.map((l) => "  " + l).join("\n") : "# Nothing differs from the defaults.";
+    if (!pages.host) return out.length ? "pages:\n" + out.map((l) => "  " + l).join("\n") : "# " + tr("Nothing differs from the defaults.");
     return "pages:\n  hosts:\n    " + q(pages.host) + ":" + (out.length ? "\n" + out.map((l) => "      " + l).join("\n") : " {}");
   }
 
   function pagesHint() {
     const r = pages.rep;
-    if (!pages.host) return r.hosts.length ? "Hosts with an entry of their own keep it." : "";
-    if (r.override === pages.host) return "Replaces the entry for " + clean(pages.host) + " in pages.hosts.";
-    if (r.override) return clean(r.override) + " applies to this host now; an entry of its own takes its place here.";
-    return "Starts from the settings for all hosts.";
+    if (!pages.host) return r.hosts.length ? tr("Hosts with an entry of their own keep it.") : "";
+    if (r.override === pages.host) return tr("Replaces the entry for {host} in pages.hosts.", { host: clean(pages.host) });
+    if (r.override) return tr("{entry} applies to this host now; an entry of its own takes its place here.", { entry: clean(r.override) });
+    return tr("Starts from the settings for all hosts.");
   }
 
   function previewPages() {
@@ -5038,22 +5112,22 @@
     const font = bind(el("select", { id: "pf-font", class: "select" }, ["sans", "serif", "mono"].map((f) => el("option", { value: f }, f))),
       () => d.font, (v) => { d.font = v; });
     const translate = bind(el("select", { id: "pf-translate", class: "select" },
-      el("option", { value: "true" }, "to the visitor's language"), el("option", { value: "false" }, "no, always the language above")),
+      el("option", { value: "true" }, tr("to the visitor's language")), el("option", { value: "false" }, tr("no, always the language above"))),
       () => String(d.translate), (v) => { d.translate = v === "true"; });
     const colors = el("table", { class: "pages__colors" },
-      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "color"), el("th", { scope: "col" }, "light"), el("th", { scope: "col" }, "dark"))),
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("color")), el("th", { scope: "col" }, tr("light")), el("th", { scope: "col" }, tr("dark")))),
       el("tbody", {}, PAGE_COLORS.map(([k, label]) => el("tr", {}, el("th", { scope: "row" }, label),
-        ["light", "dark"].map((s) => el("td", {}, bind(el("input", { type: "color", class: "pages__color", "aria-label": label + ", " + s }),
+        ["light", "dark"].map((s) => el("td", {}, bind(el("input", { type: "color", class: "pages__color", "aria-label": s === "light" ? tr("{color}, light", { color: label }) : tr("{color}, dark", { color: label }) }),
           () => d[s][k], (v) => { d[s][k] = v; })))))));
     const links = el("div", { class: "pages__links" });
     const renderLinks = () => {
       links.replaceChildren(...d.links.map((l, i) => el("div", { class: "field-row" },
-        bind(el("input", { class: "input", type: "text", maxlength: 100, placeholder: "Contact", "aria-label": "link " + (i + 1) + " text" }),
+        bind(el("input", { class: "input", type: "text", maxlength: 100, placeholder: tr("Contact"), "aria-label": tr("link {n} text", { n: i + 1 }) }),
           () => l.text, (v) => { l.text = v; }),
-        bind(el("input", { class: "input", type: "url", maxlength: 2000, placeholder: "mailto:help@example.com", "aria-label": "link " + (i + 1) + " address" }),
+        bind(el("input", { class: "input", type: "url", maxlength: 2000, placeholder: "mailto:help@example.com", "aria-label": tr("link {n} address", { n: i + 1 }) }),
           () => l.url, (v) => { l.url = v; }),
-        el("button", { type: "button", class: "link", onclick: () => { d.links.splice(i, 1); renderLinks(); previewPages(); } }, "remove"))),
-      d.links.length < MAX_LINKS ? el("button", { type: "button", class: "btn", onclick: () => { d.links.push({ text: "", url: "" }); renderLinks(); } }, "add a link") : null);
+        el("button", { type: "button", class: "link", onclick: () => { d.links.splice(i, 1); renderLinks(); previewPages(); } }, tr("remove")))),
+      d.links.length < MAX_LINKS ? el("button", { type: "button", class: "btn", onclick: () => { d.links.push({ text: "", url: "" }); renderLinks(); } }, tr("add a link")) : null);
     };
     renderLinks();
     // The texts of the page in the preview first, then what all pages share.
@@ -5064,22 +5138,22 @@
     });
     $("pages-fields").replaceChildren(
       el("fieldset", { class: "pages__group" },
-        el("legend", { class: "pages__legend", id: "pages-texts-head" }, "texts"),
+        el("legend", { class: "pages__legend", id: "pages-texts-head" }, tr("texts")),
         ...texts,
-        el("p", { class: "meta", id: "pages-no-texts", hidden: "" }, "The report has no texts to change: it shows the shared decision, in English.")),
+        el("p", { class: "meta", id: "pages-no-texts", hidden: "" }, tr("The report has no texts to change: it shows the shared decision, in English."))),
       el("fieldset", { class: "pages__group" },
-        el("legend", { class: "pages__legend" }, "on every page"),
+        el("legend", { class: "pages__legend" }, tr("on every page")),
         el("div", { class: "field-row" },
-          pageField("site name", text("pf-site", () => d.site_name, (v) => { d.site_name = v; }, 100, 1)),
-          pageField("language", text("pf-lang", () => d.lang, (v) => { d.lang = v; }, 35, 1)),
-          pageField("font", font)),
-        pageField("translate", translate),
-        el("p", { class: "meta" }, "Texts left as they are come in tempeh's translations; texts you change stay as written. Your own translations: pages.translations in tempeh.yaml."),
-        el("p", { class: "meta" }, r.logo === "none" ? "No logo (pages.logo: none). Logos are files: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB)."
-          : r.logo ? ["Logo: ", el("code", {}, clean(r.logo)), ". Logos are files: set pages.logo in tempeh.yaml; none shows no logo."]
-          : "tempeh's logo. Your own is a file: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB); none shows no logo."),
+          pageField(tr("site name"), text("pf-site", () => d.site_name, (v) => { d.site_name = v; }, 100, 1)),
+          pageField(tr("language"), text("pf-lang", () => d.lang, (v) => { d.lang = v; }, 35, 1)),
+          pageField(tr("font"), font)),
+        pageField(tr("translate"), translate),
+        el("p", { class: "meta" }, tr("Texts left as they are come in tempeh's translations; texts you change stay as written. Your own translations: pages.translations in tempeh.yaml.")),
+        el("p", { class: "meta" }, r.logo === "none" ? tr("No logo (pages.logo: none). Logos are files: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB).")
+          : r.logo ? trn("Logo: {file}. Logos are files: set pages.logo in tempeh.yaml; none shows no logo.", { file: el("code", {}, clean(r.logo)) })
+          : tr("tempeh's logo. Your own is a file: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB); none shows no logo.")),
         colors,
-        el("div", { class: "field" }, el("span", { class: "field__label" }, "links at the foot (http, https or mailto)"), links)));
+        el("div", { class: "field" }, el("span", { class: "field__label" }, tr("links at the foot (http, https or mailto)")), links)));
     showPageTexts();
   }
 
@@ -5095,14 +5169,14 @@
     if (none) none.hidden = shown > 0;
     const tab = document.querySelector("#pages-tabs [aria-pressed=true]");
     const head = $("pages-texts-head");
-    if (head && tab) head.textContent = "texts: " + (pages.page === "error" ? $("pages-status").selectedOptions[0].textContent : tab.textContent);
+    if (head && tab) head.textContent = tr("texts: {page}", { page: pages.page === "error" ? $("pages-status").selectedOptions[0].textContent : tab.textContent });
   }
 
   function renderPageHosts() {
     if (!pages.rep) return;
     const hosts = [...new Set([...pages.rep.hosts, ...(state.knownHosts || []), ...(pages.host ? [pages.host] : [])])];
-    morph($("pages-host"), [el("option", { key: ":all", value: "" }, "all hosts"),
-      ...hosts.map((h) => el("option", { key: h, value: h }, clean(h) + (pages.rep.hosts.includes(h) ? " (own entry)" : "")))]);
+    morph($("pages-host"), [el("option", { key: ":all", value: "" }, tr("all hosts")),
+      ...hosts.map((h) => el("option", { key: h, value: h }, pages.rep.hosts.includes(h) ? tr("{host} (own entry)", { host: clean(h) }) : clean(h)))]);
     $("pages-host").value = pages.host;
   }
 
@@ -5113,8 +5187,8 @@
       pages.rep = rep;
       pages.draft = draftOf(rep.theme);
       if (!rep.languages.includes(pages.lang)) pages.lang = "";
-      $("pages-lang").replaceChildren(el("option", { value: "" }, "in the language above"),
-        ...rep.languages.map((l) => el("option", { value: l, selected: l === pages.lang }, "a visitor asking for " + clean(l))));
+      $("pages-lang").replaceChildren(el("option", { value: "" }, tr("in the language above")),
+        ...rep.languages.map((l) => el("option", { value: l, selected: l === pages.lang }, tr("a visitor asking for {lang}", { lang: clean(l) }))));
       renderPageHosts();
       renderPageFields();
       previewPages();
@@ -5151,11 +5225,11 @@
     copy.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText($("pages-yaml").value);
-        copy.textContent = "copied";
+        copy.textContent = tr("copied");
       } catch {
-        copy.textContent = "copy failed";
+        copy.textContent = tr("copy failed");
       }
-      setTimeout(() => { copy.textContent = "copy"; }, 1400);
+      setTimeout(() => { copy.textContent = tr("copy"); }, 1400);
     });
     // Straight into tempeh.yaml, where tempeh writes it: what the YAML
     // above shows, as data.
@@ -5166,9 +5240,9 @@
       try {
         await write("POST", "api/pages", JSON.stringify({ host: pages.host || "", settings: pagesChanges() }));
         await loadPages(pages.host || "");
-        $("pages-hint").textContent = "Written into tempeh.yaml, the version before kept.";
+        $("pages-hint").textContent = tr("Written into tempeh.yaml, the version before kept.");
       } catch (err) {
-        $("pages-hint").textContent = "Not saved: " + clean(err.message);
+        $("pages-hint").textContent = tr("Not saved: {error}", { error: clean(err.message) });
       } finally {
         save.disabled = false;
       }
@@ -5294,30 +5368,31 @@
       k.replace(/_/g, " ") + " " + (Array.isArray(v) ? v.join(", ") : v && typeof v === "object" ? JSON.stringify(v) : String(v))).join(", ");
   }
 
-  const AUDIT_EMPTY_WINDOW = { "1h": "the last hour", "24h": "the last 24 hours", "7d": "the last 7 days", "30d": "the last 30 days", "90d": "the last 90 days" };
+  const AUDIT_EMPTY_WINDOW = { "1h": tr("Nothing in the last hour."), "24h": tr("Nothing in the last 24 hours."), "7d": tr("Nothing in the last 7 days."),
+    "30d": tr("Nothing in the last 30 days."), "90d": tr("Nothing in the last 90 days.") };
 
   function renderAudit(page) {
     const a = auditing, entries = page.entries || [];
     renderAuditTabs();
-    auditPicker($("audit-actor"), page.actors || [], a.actor, "everyone");
-    auditPicker($("audit-action"), page.actions || [], a.action, "every action");
-    $("audit-meta").textContent = page.source === "cluster" ? "from every worker" : "from the workers on this host";
+    auditPicker($("audit-actor"), page.actors || [], a.actor, tr("everyone"));
+    auditPicker($("audit-action"), page.actions || [], a.action, tr("every action"));
+    $("audit-meta").textContent = page.source === "cluster" ? tr("from every worker") : tr("from the workers on this host");
     const filteredAudit = a.kind || a.actor || a.action || a.q;
     // The note speaks only when it has more to say than the tabs: what a
     // filter found, or why the shared stream was not read.
     $("audit-note").classList.toggle("is-error", !!page.error);
     $("audit-note").textContent = page.error
-      ? "The shared stream did not answer (" + clean(page.error) + "): these are this host's records only."
-      : filteredAudit && entries.length ? fmt(page.total) + (page.total === 1 ? " record matches." : " records match.") : "";
+      ? tr("The shared stream did not answer ({error}): these are this host's records only.", { error: clean(page.error) })
+      : filteredAudit && entries.length ? (page.total === 1 ? tr("{n} record matches.", { n: fmt(page.total) }) : tr("{n} records match.", { n: fmt(page.total) })) : "";
     if (!entries.length) {
       if (filteredAudit) {
-        empty($("audit"), "No record matches.", "Other filters, or a longer window, may find it.",
+        empty($("audit"), tr("No record matches."), tr("Other filters, or a longer window, may find it."),
           el("div", { class: "state__acts" }, el("button", { type: "button", class: "btn", onclick: () => {
             auditFilter((x) => { x.kind = ""; x.actor = ""; x.action = ""; x.q = ""; });
             $("audit-q").value = "";
-          } }, "clear the filters")));
+          } }, tr("clear the filters"))));
       } else {
-        empty($("audit"), "Nothing in " + AUDIT_EMPTY_WINDOW[a.window] + ".", "Changes, sign-ins and refused requests show up here as they happen.");
+        empty($("audit"), AUDIT_EMPTY_WINDOW[a.window], tr("Changes, sign-ins and refused requests show up here as they happen."));
       }
       return;
     }
@@ -5332,7 +5407,7 @@
       // How it ended sits beside who acted: "alice 403", then what.
       const row = el("tr", { key: e.id },
         el("td", { class: "nowrap audit__time" }, el("time", { datetime: e.time, title: when.toString() },
-          when.toLocaleDateString("en", { month: "short", day: "numeric" }) + " " + clock(when))),
+          when.toLocaleDateString(I18N.lang, { month: "short", day: "numeric" }) + " " + clock(when))),
         el("td", { class: "audit__who" }, el("span", { class: "badge badge--" + e.actor_type }, e.actor_type),
           e.actor !== e.actor_type ? [" ", el("span", { class: "audit__actor" }, clean(e.actor))] : null),
         el("td", { class: "nowrap audit__status" }, el("span", { class: "pill pill--" + e.outcome, title: e.outcome }, clean(status))),
@@ -5344,10 +5419,10 @@
             if (a.open.has(e.id)) a.open.delete(e.id); else a.open.add(e.id);
             const on = a.open.has(e.id);
             ev.currentTarget.setAttribute("aria-expanded", String(on));
-            ev.currentTarget.textContent = on ? "hide" : "details";
+            ev.currentTarget.textContent = on ? tr("hide") : tr("details");
             $(more).hidden = !on;
           },
-        }, open ? "hide" : "details")));
+        }, open ? tr("hide") : tr("details"))));
       // Line by line: clean() would show the line breaks as escapes.
       const json = JSON.stringify(e, null, 2).split("\n").map(clean).join("\n");
       const extra = el("tr", { id: more, class: "audit__more", hidden: !open },
@@ -5359,14 +5434,14 @@
     const older = to < page.total && to < 10000 ? () => { if (!a.offset) a.until = new Date().toISOString().replace(/\.\d+Z$/, "Z"); a.offset += auditSize(); return loadAudit(); } : null;
     full($("audit"),
       el("div", { class: "table-wrap" }, el("table", { class: "audit__table" },
-        el("caption", { class: "visually-hidden" }, "Audit records, newest first"),
+        el("caption", { class: "visually-hidden" }, tr("Audit records, newest first")),
         el("thead", {}, el("tr", {},
-          el("th", { scope: "col" }, "time"), el("th", { scope: "col" }, "who"), el("th", { scope: "col" }, "status"),
-          el("th", { scope: "col" }, "what"), workers ? el("th", { scope: "col", class: "opt" }, "worker") : null,
-          el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "details")))),
+          el("th", { scope: "col" }, tr("time")), el("th", { scope: "col" }, tr("who")), el("th", { scope: "col" }, tr("status")),
+          el("th", { scope: "col" }, tr("what")), workers ? el("th", { scope: "col", class: "opt" }, tr("worker")) : null,
+          el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("details"))))),
         el("tbody", {}, rows))),
       // Fewer than the smallest page needs no pager; another page size starts at the newest again.
-      newer || older || page.total > SIZES[0] ? pager("Audit pages", from, to, page.total, newer, older,
+      newer || older || page.total > SIZES[0] ? pager(tr("Audit pages"), from, to, page.total, newer, older,
         sizePick("audit", AUDIT_PAGE, () => { a.offset = 0; a.until = ""; loadAudit(); })) : null);
   }
 
@@ -5472,7 +5547,7 @@
       renderSwarms(swarms.value);
     } else if (/disabled/.test(swarms.reason.message)) {
       $("swarms-meta").textContent = "";
-      empty($("swarms"), "Swarms are off.", "swarms.enabled in tempeh.yaml groups clients that look alike.");
+      empty($("swarms"), tr("Swarms are off."), tr("swarms.enabled in tempeh.yaml groups clients that look alike."));
     } else {
       stale($("swarms"), "api/swarms", swarms.reason);
     }
@@ -5480,7 +5555,7 @@
       renderRoutes(costs.value);
     } else if (/off/.test(costs.reason.message)) {
       $("routes-meta").textContent = "";
-      empty($("routes"), "Cost learning is off.", "costs.learn in tempeh.yaml measures what each route costs the upstream.");
+      empty($("routes"), tr("Cost learning is off."), tr("costs.learn in tempeh.yaml measures what each route costs the upstream."));
     } else {
       stale($("routes"), "api/costs", costs.reason);
     }
@@ -5538,9 +5613,10 @@
   // what failed since the last full refresh.
   function markUpdated() {
     if (!state.stale) state.fresh = Date.now();
-    $("updated").textContent = state.stale ? (state.fresh ? "not updated since " + clock(state.fresh) : "could not update")
-      : (streaming ? "live, updated " : "updated ") + clock(state.fresh);
-    $("updated").title = state.stale ? clean(state.stale) : streaming ? "Decisions, their figures and changes show as they come; the rest of the page every 15 seconds" : "";
+    $("updated").textContent = state.stale ? (state.fresh ? tr("not updated since {time}", { time: clock(state.fresh) }) : tr("could not update"))
+      : streaming ? tr("live, updated {time}", { time: clock(state.fresh) }) : tr("updated {time}", { time: clock(state.fresh) });
+    $("updated").dataset.live = !state.stale && streaming ? "1" : "";
+    $("updated").title = state.stale ? clean(state.stale) : streaming ? tr("Decisions, their figures and changes show as they come; the rest of the page every 15 seconds") : "";
     $("updated").classList.toggle("is-stale", !!state.stale);
   }
 
@@ -5557,7 +5633,7 @@
     // The top bar says where this is: the group, then the page.
     const group = here && here.closest("[data-group]");
     $("where").replaceChildren(...[
-      group ? el("span", { class: "where__group" }, group.dataset.group) : null,
+      group ? el("span", { class: "where__group" }, (group.querySelector(".side__label") || { textContent: group.dataset.group }).textContent.trim()) : null,
       group ? el("span", { class: "where__sep", "aria-hidden": "true" }, "/") : null,
       el("span", { class: "where__page" }, here ? here.textContent.trim() : state.page),
     ].filter(Boolean));
@@ -5663,7 +5739,7 @@
     if (!side.hasAttribute("data-open") === !open) return;
     side.toggleAttribute("data-open", open);
     menuButton.setAttribute("aria-expanded", String(open));
-    menuButton.title = open ? "Close the menu" : "Open the menu";
+    menuButton.title = open ? tr("Close the menu") : tr("Open the menu");
   }
   menuButton.addEventListener("click", () => openMenu(!side.hasAttribute("data-open")));
   document.addEventListener("keydown", (ev) => {
@@ -5775,8 +5851,8 @@
   for (const b of document.querySelectorAll("[data-audit-kind]")) b.addEventListener("click", () => auditFilter((a) => { a.kind = b.dataset.auditKind; }));
   $("audit-actor").addEventListener("change", (ev) => auditFilter((a) => { a.actor = ev.target.value; }));
   $("audit-action").addEventListener("change", (ev) => auditFilter((a) => { a.action = ev.target.value; }));
-  auditPicker($("audit-actor"), [], auditing.actor, "everyone");
-  auditPicker($("audit-action"), [], auditing.action, "every action");
+  auditPicker($("audit-actor"), [], auditing.actor, tr("everyone"));
+  auditPicker($("audit-action"), [], auditing.action, tr("every action"));
   $("audit-q").value = auditing.q;
   let auditTyping = 0;
   $("audit-q").addEventListener("input", (ev) => {
@@ -5806,7 +5882,7 @@
   live.addEventListener("click", () => {
     state.live = !state.live;
     live.setAttribute("aria-pressed", String(state.live));
-    live.title = state.live ? "Pause live updates" : "Resume live updates";
+    live.title = state.live ? tr("Pause live updates") : tr("Resume live updates");
     $("live-icon").setAttribute("d", state.live ? "M3 2h4v12H3zM9 2h4v12H9z" : "M4 2l10 6-10 6z");
     if (state.live) { refresh(); openStream(); } else { clearTimeout(state.timer); closeStream(); }
   });
@@ -5848,7 +5924,7 @@
     stream = null;
     streaming = false;
     const u = $("updated"); // no longer live: say so now, not at the next fetch
-    if (u.textContent.startsWith("live, ")) { u.textContent = u.textContent.slice(6); u.title = ""; }
+    if (u.dataset.live) { u.textContent = tr("updated {time}", { time: clock(state.fresh) }); u.dataset.live = ""; u.title = ""; }
   }
 
   for (const b of document.querySelectorAll("[data-bypass]")) b.addEventListener("click", () => startBypass(b.dataset.bypass));
@@ -5866,14 +5942,14 @@
     ev.preventDefault();
     const d = routeDraft();
     if (!d.site || !d.url) {
-      say(d.site ? "The server is an address or a URL: 203.0.113.10, origin.example.net or https://origin.example.net:8443." : "Name the site first.", true);
+      say(d.site ? tr("The server is an address or a URL: 203.0.113.10, origin.example.net or https://origin.example.net:8443.") : tr("Name the site first."), true);
       return;
     }
     const upstream = d.url.origin + (d.url.pathname === "/" ? "" : d.url.pathname);
     gone.delete("route:" + d.site);
     doing(() => write("POST", "api/routes", JSON.stringify({ host: d.site, upstream, send_host: d.send, sni_from_host: d.sni,
       tls_verify: d.https ? $("route-verify").value : "" })),
-    "Route for " + clean(d.site) + " to " + clean(upstream) + " added.").then((ok) => {
+    tr("Route for {site} to {upstream} added.", { site: clean(d.site), upstream: clean(upstream) })).then((ok) => {
       if (!ok) return;
       $("route-host").value = "";
       $("route-upstream").value = "";
@@ -5902,11 +5978,11 @@
     doing(async () => {
       const made = await write("POST", "api/tokens", body);
       const box = $("token-made");
-      box.replaceChildren(el("p", { class: "meta" }, "Token " + clean(made.name) + " (" + clean(made.role) + "). Keep it now: it is not shown again. ", copyButton(made.token)),
+      box.replaceChildren(el("p", { class: "meta" }, tr("Token {name} ({role}). Keep it now: it is not shown again.", { name: clean(made.name), role: clean(made.role) }), " ", copyButton(made.token)),
         el("pre", { class: "quick__yaml" }, el("code", {}, clean(made.token))));
       box.hidden = false;
       $("token-name").value = "";
-    }, "Made a token for " + clean(name) + ".");
+    }, tr("Made a token for {name}.", { name: clean(name) }));
   });
 
   $("ban-form").addEventListener("submit", (ev) => {
@@ -5943,8 +6019,8 @@
     $("ban-form").hidden = !allowed.enabled;
     // One field finds a name served and, for admins, serves a new one.
     $("hosts-add").hidden = !allowed.admin;
-    $("hosts-label").textContent = allowed.admin ? "find or serve" : "find";
-    $("hosts-name").placeholder = allowed.admin ? "shop.example.com or *.example.com" : "a name served";
+    $("hosts-label").textContent = allowed.admin ? tr("find or serve") : tr("find");
+    $("hosts-name").placeholder = allowed.admin ? tr("shop.example.com or *.example.com") : tr("a name served");
     $("route-form").hidden = !allowed.admin;
     $("test-add").hidden = !allowed.admin;
     $("admin").hidden = !allowed.admin;
@@ -5956,11 +6032,11 @@
       loadAudit();
     }
     const who = allowed.user ? clean(allowed.user) + (allowed.role ? " (" + allowed.role + ")" : "") : "";
-    const note = allowed.enabled ? "Every change made here goes to the audit log" + (who ? ", as " + who : "") + ". "
-      : allowed.auth === "oidc" ? "Signed in as " + who + ": read-only. " : null;
+    const note = allowed.enabled ? (who ? tr("Every change made here goes to the audit log, as {who}.", { who }) : tr("Every change made here goes to the audit log.")) + " "
+      : allowed.auth === "oidc" ? tr("Signed in as {who}: read-only.", { who }) + " " : null;
     if (note) {
       $("foot-note").replaceChildren(note, allowed.auth === "oidc"
-        ? el("button", { type: "button", class: "link", onclick: () => write("POST", "auth/logout").then(() => location.assign("auth/signed-out"), (e) => say(e.message, true)) }, "sign out")
+        ? el("button", { type: "button", class: "link", onclick: () => write("POST", "auth/logout").then(() => location.assign("auth/signed-out"), (e) => say(e.message, true)) }, tr("sign out"))
         : "");
     }
     refresh();
