@@ -16,6 +16,25 @@
   const trn = (text, vars) => tr(text).split(/(\{\w+\})/)
     .map((p) => { const m = /^\{(\w+)\}$/.exec(p); return m && m[1] in vars ? vars[m[1]] : p; })
     .filter((p) => p !== "");
+  // shown is a value from the data as the page shows it: did (what tempeh
+  // did to a request), does (what a rule does), mode, category, actor and
+  // outcome have their German under "did:block" and so on in de.js; English
+  // shows the value itself. Filters, the search, links and the API keep the
+  // value: action:block finds blocked requests in either language.
+  const trv = (kind, v) => { const k = kind + ":" + v, s = tr(k); return s === k ? v : s; };
+  const SHOWN = {
+    did: { allow: trv("did", "allow"), block: trv("did", "block"), tarpit: trv("did", "tarpit"), challenge: trv("did", "challenge"),
+      labyrinth: trv("did", "labyrinth") },
+    does: { allow: trv("does", "allow"), block: trv("does", "block"), tarpit: trv("does", "tarpit"), challenge: trv("does", "challenge"),
+      labyrinth: trv("does", "labyrinth") },
+    mode: { enforce: trv("mode", "enforce"), shadow: trv("mode", "shadow"), off: trv("mode", "off") },
+    category: { browser: trv("category", "browser"), search_engine: trv("category", "search_engine"), ai_crawler: trv("category", "ai_crawler"),
+      ai_assistant: trv("category", "ai_assistant"), ai_agent: trv("category", "ai_agent"), seo: trv("category", "seo"),
+      monitoring: trv("category", "monitoring"), scanner: trv("category", "scanner"), tool: trv("category", "tool"), unknown: trv("category", "unknown") },
+    actor: { user: trv("actor", "user"), token: trv("actor", "token"), system: trv("actor", "system"), anonymous: trv("actor", "anonymous") },
+    outcome: { success: trv("outcome", "success"), denied: trv("outcome", "denied"), failure: trv("outcome", "failure") },
+  };
+  const shown = (kind, v) => (v != null && Object.hasOwn(SHOWN[kind], v) ? SHOWN[kind][v] : v);
   I18N.translateDOM(document.body);
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
@@ -199,7 +218,7 @@
   const uri = (r) => (r.path || "/") + (r.query ? "?" + r.query : "");
 
   // What a rule does: an action, or the points it adds or takes away.
-  const effect = (m) => (m.action === "score" ? (m.score < 0 ? "" : "+") + m.score : m.action) + (m.rate ? ", " + tr("over {window}", { window: m.rate.replace("m0s", "m").replace("h0m", "h") }) : "");
+  const effect = (m) => (m.action === "score" ? (m.score < 0 ? "" : "+") + m.score : shown("does", m.action)) + (m.rate ? ", " + tr("over {window}", { window: m.rate.replace("m0s", "m").replace("h0m", "h") }) : "");
 
   // ---- countries -------------------------------------------------------------
 
@@ -1451,9 +1470,9 @@
       const c = r.client || {}, on = ledgerCols;
       return el("tr", { key: r.id, "aria-current": r.id === state.event ? "true" : null, onclick: select },
         on.time ? el("td", { "data-col": "time", class: "nowrap num opt" }, clock(r.time)) : null,
-        el("td", { class: "act-" + d.action }, on.request ? d.action : el("button", { type: "button", class: "link",
-          title: clean(r.method + " " + r.host + uri(r)), onclick: (ev) => { ev.stopPropagation(); select(); } }, d.action),
-        d.shadow_action !== d.action ? el("span", { class: "meta" }, " / " + d.shadow_action) : null),
+        el("td", { class: "act-" + d.action }, on.request ? shown("did", d.action) : el("button", { type: "button", class: "link",
+          title: clean(r.method + " " + r.host + uri(r)), onclick: (ev) => { ev.stopPropagation(); select(); } }, shown("did", d.action)),
+        d.shadow_action !== d.action ? el("span", { class: "meta" }, " / " + shown("did", d.shadow_action)) : null),
         on.score ? el("td", { "data-col": "score", class: "num opt" }, String(d.score)) : null,
         on.status ? el("td", { "data-col": "status", class: "num nowrap", title: r.status ? statusName(r.status) : tr("no response") }, r.status ? String(r.status) : "–") : null,
         on.client ? el("td", { "data-col": "client" }, el("span", { class: "client" }, flag(c.country),
@@ -1461,7 +1480,7 @@
         on.request ? el("td", { "data-col": "request", class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
           onclick: (ev) => { ev.stopPropagation(); select(); } }, marked(clean(r.method + " " + uri(r) + (state.host || on.host ? "" : "  " + r.host)), hl("request")))) : null,
         on.host ? el("td", { "data-col": "host", class: "opt host-cell" }, el("span", { class: "clip", title: clean(r.host) }, marked(clean(r.host), hl("host")))) : null,
-        on.category ? el("td", { "data-col": "category", class: "opt nowrap meta" }, clean(c.category || "")) : null,
+        on.category ? el("td", { "data-col": "category", class: "opt nowrap meta" }, clean(shown("category", c.category || ""))) : null,
         on.bot_score ? el("td", { "data-col": "bot_score", class: "num opt" }, c.bot_score != null ? String(c.bot_score) : "") : null,
         on.cost ? el("td", { "data-col": "cost", class: "num opt" }, r.cost_spent || r.cost ? String(r.cost_spent || r.cost) : "") : null,
         on.ja4 ? el("td", { "data-col": "ja4", class: "opt" }, el("span", { class: "clip clip--short", title: clean((r.tls || {}).ja4 || "") }, marked(clean((r.tls || {}).ja4 || ""), hl("ja4")))) : null,
@@ -1623,7 +1642,7 @@
           el("th", { scope: "col", class: "opt" }, tr("source")), el("th", { scope: "col" }, tr("rule")))),
         el("tbody", {}, ms.map((m) => el("tr", {},
           el("td", { class: "effect" }, effect(m)),
-          el("td", { class: "nowrap opt" }, m.mode),
+          el("td", { class: "nowrap opt" }, shown("mode", m.mode)),
           el("td", { class: "nowrap opt" }, m.source),
           el("td", { class: "rule-cell" }, el("button", { type: "button", class: "link clip", title: clean(m.title || m.rule), onclick: () => filterBy("rule", m.rule) }, clean(m.title || m.rule)),
             m.title ? el("span", { class: "meta clip" }, clean(m.rule)) : null)))))),
@@ -1663,7 +1682,7 @@
         (l.account ? "; " + tr("this account {clients} clients, {failures} failures", { clients: l.account_clients || 0, failures: l.account_failures || 0 }) : "")]);
     }
     facts.push(
-      [tr("category"), clean(c.category + (c.ua_family ? ", " + c.ua_family : "")) + (c.bot ? ", " + tr("bot {bot}", { bot: clean(c.bot) }) + " (" +
+      [tr("category"), clean(shown("category", c.category) + (c.ua_family ? ", " + (c.ua_family === "other" ? tr("other") : c.ua_family) : "")) + (c.bot ? ", " + tr("bot {bot}", { bot: clean(c.bot) }) + " (" +
         (c.bot_verified ? tr("verified") : c.verifiable ? tr("not verified") : tr("unverifiable")) + ")" : "")],
       ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))]);
     if (c.bot_score != null) { // older decisions have none
@@ -1743,10 +1762,10 @@
         : tr("Read back from {source}.", { source: sourceName(e.history) })) + " ",
       e.link ? el("a", { href: e.link, target: "_blank", rel: "noopener noreferrer" }, tr("Open it there")) : null) : null;
 
-    const verdict = el("p", { class: "verdict" }, el("span", { class: "act-" + d.action }, d.action), ", " + tr("score {score}", { score: d.score }),
+    const verdict = el("p", { class: "verdict" }, el("span", { class: "act-" + d.action }, shown("did", d.action)), ", " + tr("score {score}", { score: d.score }),
       d.reason ? ", " + tr("reason {reason}", { reason: clean(d.reason) }) : "");
     const shadow = d.shadow_action !== d.action || d.shadow_score !== d.score
-      ? el("p", { class: "meta" }, tr("With shadow rules enforced: {action}, score {score}.", { action: d.shadow_action, score: d.shadow_score }))
+      ? el("p", { class: "meta" }, tr("With shadow rules enforced: {action}, score {score}.", { action: shown("did", d.shadow_action), score: d.shadow_score }))
       : null;
 
     return el("div", { class: "well", key: r.id },
@@ -1850,7 +1869,7 @@
       ua ? ["ua", "user-agent " + ua, "req.ua == " + s(ua), "user-agent " + ua] : null,
       ja4 ? ["ja4", "JA4 " + ja4, "tls.ja4 == " + s(ja4), "JA4 " + ja4] : null,
       r.h1 && r.h1.fingerprint ? ["h1", "HTTP/1.1 headers " + r.h1.fingerprint, "h1.fingerprint == " + s(r.h1.fingerprint), tr("HTTP/1.1 headers {value}", { value: r.h1.fingerprint })] : null,
-      c.category ? ["category", "category " + c.category, "client.category == " + s(c.category), tr("category {value}", { value: c.category })] : null,
+      c.category ? ["category", "category " + c.category, "client.category == " + s(c.category), tr("category {value}", { value: shown("category", c.category) })] : null,
       c.bot ? ["bot", "bot " + c.bot + (c.bot_verified ? " (verified)" : ""), "client.bot == " + s(c.bot) + (c.bot_verified ? " && client.bot_verified" : ""),
         c.bot_verified ? tr("bot {value} (verified)", { value: c.bot }) : tr("bot {value}", { value: c.bot })] : null,
       r.swarm && r.swarm.id ? ["swarm", "swarm " + r.swarm.id, "swarm.id == " + s(r.swarm.id), tr("swarm {value}", { value: r.swarm.id })] : null,
@@ -1880,7 +1899,7 @@
       el("div", { class: "field-row quick__do" },
         el("label", { for: "quick-action", class: "field__label" }, tr("then")),
         el("select", { id: "quick-action", class: "select", onchange: (ev) => { quick.action = ev.target.value; again(); } },
-          QUICK_ACTIONS.map((a) => el("option", { value: a, selected: a === quick.action }, a))), // the action as the rule below writes it
+          QUICK_ACTIONS.map((a) => el("option", { value: a, selected: a === quick.action }, shown("does", a)))), // the value as the rule below writes it
         el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickTest(yaml) }, tr("test it")),
         allowed.admin ? el("button", { type: "button", class: "btn", disabled: !yaml, onclick: () => quickAdd(yaml) }, tr("add in shadow")) : null),
       yaml ? el("pre", { class: "quick__yaml" }, el("code", {}, yaml.split("\n").map(clean).join("\n"))) : null); // line by line: the breaks are its own
@@ -2996,7 +3015,7 @@
     const sum = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     if (!state.host) state.seenHosts = (top.hosts || []).map((r) => r.key);
     glide($("tops"), () => full($("tops"), lists,
-      mix(tr("Clients by category"), stats.categories || [], sum(stats.categories), (k) => k || tr("unknown"), "category"),
+      mix(tr("Clients by category"), stats.categories || [], sum(stats.categories), (k) => shown("category", k || "unknown"), "category"),
       mix(tr("Responses"), stats.statuses || [], sum(stats.statuses), statusName, "status")));
   }
 
@@ -3169,7 +3188,7 @@
     const total = (rows) => (rows || []).reduce((a, r) => a + r.count, 0);
     glide($("focus-lists"), () => full($("focus-lists"),
       shown.filter((f) => !single(f)).map(([dim, title, kind]) => topList(dim, title, kind, top[dim], narrow)),
-      mix(tr("Decisions"), rep.actions || [], total(rep.actions), (k) => k),
+      mix(tr("Decisions"), rep.actions || [], total(rep.actions), (k) => shown("did", k)),
       total(rep.statuses) ? mix(tr("Responses"), rep.statuses, total(rep.statuses), statusName, state.status ? null : "status", narrow) : null));
   }
 
@@ -3652,7 +3671,7 @@
     // here, first, with why, so it can be fixed or deleted.
     const failed = [...ruling.added.values()].filter((p) => !p.loaded && !isGone("rule:" + p.id))
       .map((p) => ({ id: p.id, title: p.title, source: "policy", mode: "not loaded", hits: 0, failed: p.error || tr("not loaded yet") }));
-    const list = ruling.all.concat(failed).filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + r.source).toLowerCase().includes(q))
+    const list = ruling.all.concat(failed).filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + shown("mode", r.mode) + " " + r.source).toLowerCase().includes(q))
       .sort((a, b) => (!!b.failed - !!a.failed) || (mine(b) - mine(a)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
     const loaded = { loaded: fmt(ruling.all.length), shadow: fmt(ruling.all.filter((r) => r.mode === "shadow").length), failed: fmt(failed.length) };
     $("rules-meta").textContent = (failed.length ? tr("{loaded} loaded, {shadow} in shadow, {failed} not loaded.", loaded) : tr("{loaded} loaded, {shadow} in shadow.", loaded)) +
@@ -3665,8 +3684,8 @@
       : allowed.enabled
       ? el("select", { class: "select select--row", "aria-label": tr("Mode of {rule}", { rule: clean(r.id) }),
         onchange: (ev) => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(r.id), JSON.stringify({ mode: ev.target.value })), tr("{rule} is now in {mode}.", { rule: clean(r.id), mode: ev.target.value })) },
-      MODES.map((m) => el("option", { value: m, selected: m === r.mode }, m)))
-      : r.mode;
+      MODES.map((m) => el("option", { value: m, selected: m === r.mode }, shown("mode", m))))
+      : shown("mode", r.mode);
     const remove = (r) => {
       if (!allowed.admin) return null;
       const kind = ruling.added.has(r.id) ? "policies" : ruling.uploaded.has(r.id) ? "sigma" : "";
@@ -3758,7 +3777,7 @@
     const id0 = el("code", {}, clean(ed.id));
     note.replaceChildren(...(same
       ? (MODES.includes(ed.mode)
-        ? trn("Editing {rule}, in {mode}. save puts it in its place and keeps its mode; save in shadow sets it to shadow.", { rule: id0, mode: ed.mode })
+        ? trn("Editing {rule}, in {mode}. save puts it in its place and keeps its mode; save in shadow sets it to shadow.", { rule: id0, mode: shown("mode", ed.mode) })
         : trn("Editing {rule}, which does not load. save puts it in its place and keeps its mode; save in shadow sets it to shadow.", { rule: id0 }))
       : trn("The id is no longer {rule}: add makes a new rule, and the one edited stays.", { rule: id0 })),
     " ", el("button", { type: "button", class: "link", onclick: () => { tester.editing = null; renderEditing(); } }, tr("stop editing")));
@@ -3785,8 +3804,8 @@
     await doing(async () => {
       st = await write("POST", "api/" + (ed.kind === "policy" ? "policies" : "sigma") + "?mode=keep", $("test-rule").value, "text/plain");
     }, () => st && st.id !== ed.id
-      ? tr("Added {rule} as a new rule, in {mode}; {old} stays as it was.", { rule: clean(st.id), mode: clean(st.mode), old: clean(ed.id) })
-      : st && st.mode ? tr("Saved {rule} in its place, in {mode}.", { rule: clean(ed.id), mode: clean(st.mode) })
+      ? tr("Added {rule} as a new rule, in {mode}; {old} stays as it was.", { rule: clean(st.id), mode: clean(shown("mode", st.mode)), old: clean(ed.id) })
+      : st && st.mode ? tr("Saved {rule} in its place, in {mode}.", { rule: clean(ed.id), mode: clean(shown("mode", st.mode)) })
       : tr("Saved {rule} in its place.", { rule: clean(ed.id) }));
   }
 
@@ -4855,7 +4874,7 @@
         el("td", { class: "opt" }, el("span", { class: "clip clip--client", title: clean(m.client_ip) }, clean(m.client_ip))),
         el("td", { class: "req" }, el("span", { class: "clip", title: clean(m.method + " " + m.host + m.uri) }, clean(m.method + " " + m.uri))),
         el("td", { class: "opt nowrap num", title: m.status ? statusName(m.status) : null }, m.status ? String(m.status) : ""), // the code: the name would push "was" out of a half-width box
-        el("td", { class: "nowrap act-" + m.recorded_action }, m.recorded_action)),
+        el("td", { class: "nowrap act-" + m.recorded_action }, shown("did", m.recorded_action))),
       // Why it matched, across the row: the values are longer than a column.
       why ? el("tr", { key: m.id + ":why", class: "sub-row tester__why" + (shown ? " has-sub is-open" : ""), onclick: (ev) => { if (!ev.target.closest("button, a")) toggle(m); } },
         el("td", { colspan: cols }, readsLine(m.reads))) : null,
@@ -4948,7 +4967,7 @@
     ];
     if (withRule && p.reads && p.reads.length) facts.splice(1, 0, [tr("the rule read"), readsLine(p.reads)]);
     if (r.body && r.body.type) facts.push([tr("body"), clean(bodySummary(r.body))]);
-    const would = trn("With the loaded rules, tempeh would {action} it, score {score}.", { action: el("span", { class: "act-" + d.action }, d.action), score: String(d.score) });
+    const would = trn("With the loaded rules, tempeh would {action} it, score {score}.", { action: el("span", { class: "act-" + d.action }, shown("does", d.action)), score: String(d.score) });
     return el("div", { class: "well" },
       verdict,
       warningsOf(warnings),
@@ -5408,9 +5427,9 @@
       const row = el("tr", { key: e.id },
         el("td", { class: "nowrap audit__time" }, el("time", { datetime: e.time, title: when.toString() },
           when.toLocaleDateString(I18N.lang, { month: "short", day: "numeric" }) + " " + clock(when))),
-        el("td", { class: "audit__who" }, el("span", { class: "badge badge--" + e.actor_type }, e.actor_type),
+        el("td", { class: "audit__who" }, el("span", { class: "badge badge--" + e.actor_type }, shown("actor", e.actor_type)),
           e.actor !== e.actor_type ? [" ", el("span", { class: "audit__actor" }, clean(e.actor))] : null),
-        el("td", { class: "nowrap audit__status" }, el("span", { class: "pill pill--" + e.outcome, title: e.outcome }, clean(status))),
+        el("td", { class: "nowrap audit__status" }, el("span", { class: "pill pill--" + e.outcome, title: shown("outcome", e.outcome) }, clean(e.status ? status : shown("outcome", status)))),
         el("td", { class: "audit__what" }, el("code", {}, clean(what)), detail ? el("span", { class: "audit__detail meta" }, clean(detail)) : null),
         workers ? el("td", { class: "nowrap opt" }, clean(e.node || "")) : null,
         el("td", { class: "nowrap audit__toggle" }, el("button", {

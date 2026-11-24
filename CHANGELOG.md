@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The dashboard speaks German too, and so do its sign-in and the MCP
   consent page. A browser that prefers German over English gets it; the
   flags at the sidebar's foot change it (kept in the `tempeh-lang`
-  cookie). Rule titles, fields, the search syntax, values from the data
-  (actions, modes) and the docs stay English.
+  cookie). Actions, modes and client categories show in it too; rule
+  titles, fields, the search syntax and the docs stay English.
 - Rule hits count every worker's matches since the rule was added, and a
   restart or a rollout keeps them: in Redis with a cluster (`rule_hits`),
   else in `rule-hits.json` next to the bans. They used to start over with

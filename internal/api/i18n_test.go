@@ -19,6 +19,7 @@ var (
 	squashSpace = regexp.MustCompile(`\s+`)
 	hasLetter   = regexp.MustCompile(`[A-Za-z]`)
 	trCall      = regexp.MustCompile(`\btrn?\(\s*"((?:[^"\\]|\\.)*)"`)
+	trvCall     = regexp.MustCompile(`\btrv\(\s*"(\w+)",\s*"(\w*)"\s*\)`)
 	goEn        = regexp.MustCompile(`\ben\("((?:[^"\\]|\\.)*)"\)`)
 	tmplTr      = regexp.MustCompile(`\.L\.(?:Tr|HTML) "((?:[^"\\]|\\.)*)"`)
 )
@@ -117,6 +118,10 @@ func TestGermanComplete(t *testing.T) {
 				continue
 			}
 			need(k)
+		}
+		// A value from the data, trv("did", "block"): its German is "did:block".
+		for _, m := range trvCall.FindAllSubmatch(js, -1) {
+			need(string(m[1]) + ":" + string(m[2]))
 		}
 		return nil
 	})

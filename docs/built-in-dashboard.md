@@ -253,9 +253,10 @@ consent page for MCP clients. A browser that prefers German over English
 it, and the browser keeps the choice in the `tempeh-lang` cookie.
 
 Some things stay English in both: rule titles, log and search fields, the
-search syntax, config keys, the actions and modes in the records, and
-these docs. They are what you type and what other tools show, so one name
-for each works everywhere.
+search syntax, config keys and these docs. They are what you type and
+what other tools show, so one name for each works everywhere. Actions,
+modes and client categories show in German (*blockiert*, *Schatten*), but
+the search takes their value as tempeh records it: `action:block`.
 
 ## Icons and link previews
 
