@@ -3863,9 +3863,12 @@
       allowed.enabled ? actionsCol() : null,
     ], (b) => el("tr", { key: b.kind + ":" + b.value },
           el("td", { class: "nowrap" }, b.kind),
-          el("td", { class: "fill" }, b.kind === "ip" ? el("button", { type: "button", class: "link clip", title: clean(b.value), onclick: () => filterBy("ip", b.value) }, clean(b.value))
+          el("td", { class: "fill" }, el("span", { class: "country" },
+            // where the address was banned from: its flag, the country's name to hover and to screen readers
+            b.country ? el("span", { class: "ban__flag", title: countryName(b.country) }, flag(b.country), el("span", { class: "visually-hidden" }, countryName(b.country))) : null,
+            b.kind === "ip" ? el("button", { type: "button", class: "link clip", title: clean(b.value), onclick: () => filterBy("ip", b.value) }, clean(b.value))
             : b.kind === "swarm" ? el("button", { type: "button", class: "link clip", title: tr("Show the decisions of {swarm}", { swarm: clean(b.value) }), onclick: () => filterBy("q", b.value.split("@")[0]) }, clean(b.value))
-            : el("span", { class: "clip", title: clean(b.value) }, clean(b.value))),
+            : el("span", { class: "clip", title: clean(b.value) }, clean(b.value)))),
           el("td", { class: "opt" }, clean(b.reason || "")),
           el("td", { class: "num" }, fmt(b.hits)),
           el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),

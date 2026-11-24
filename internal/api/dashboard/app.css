@@ -633,6 +633,7 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 
 /* countries: a flag is a picture of real data, so it keeps its colours, framed by a hairline */
 .flag { display: inline-block; flex: none; width: 18px; height: 12px; outline: var(--rule-hair) solid var(--color-rule); outline-offset: 0; }
+.ban__flag { display: inline-flex; flex: none; }
 .country, .client { display: inline-flex; align-items: center; gap: var(--space-xs); min-width: 0; max-width: 100%; }
 .link .country, .link .client { text-decoration: inherit; } /* an inline-flex box takes no underline from the link around it */
 .top .link.clip .country, .top .clip .country { display: flex; }

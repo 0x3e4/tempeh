@@ -562,8 +562,18 @@ func (a *API) reload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// listBans lists the active bans. A ban made before bans kept their country,
+// or without one known then, gets the GeoIP database's if it has one.
 func (a *API) listBans(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, a.Edge.Bans.List())
+	bans := a.Edge.Bans.List()
+	for i := range bans {
+		if bans[i].Country == "" {
+			if addr, ok := banAddr(bans[i].Kind, bans[i].Value); ok {
+				bans[i].Country = a.Edge.Geo.Country(addr)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, bans)
 }
 
 // BanRequest is the body of POST /v1/bans.
@@ -601,7 +611,7 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "swarms are disabled (swarms.enabled in tempeh.yaml)")
 		return
 	}
-	ban, err := a.Edge.Bans.Add(req.Kind, req.Value, req.Reason, ttl)
+	ban, err := a.Edge.Bans.AddFrom(req.Kind, req.Value, req.Reason, a.banCountry(req.Kind, req.Value), ttl)
 	note(r, "kind", req.Kind, "value", a.shown(req.Value), "ttl", req.TTL, "reason", req.Reason)
 	if errors.Is(err, state.ErrTooManyBans) {
 		writeErr(w, http.StatusConflict, err.Error())

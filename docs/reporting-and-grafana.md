@@ -394,7 +394,11 @@ change `hosts` there; otherwise its names are fixed (409).
 **Bans.** `POST /v1/bans` takes
 `{"kind": "swarm", "value": "…", "ttl": "1h", "reason": "…"}` with kind
 `ip`, `cidr`, `ja4` or `swarm`; a swarm value is the id, optionally with
-`@host`. At most 50,000 bans are in effect (409 past that).
+`@host`. At most 50,000 bans are in effect (409 past that). An `ip` or
+`cidr` ban keeps its `country`: from the GeoIP database, or else from the
+address's latest decision in memory (a country header such as
+CF-IPCountry names it only on requests). `GET /v1/bans` lists it, and the
+dashboard shows its flag.
 
 **Tokens.** `POST /v1/tokens` takes
 `{"name": "grafana", "role": "viewer", "ttl": "90d"}` (`ttl` empty: until

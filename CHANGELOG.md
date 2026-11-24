@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A ban of an address or a network keeps the country it came from: a
+  repeat offender's from its request, one made on the dashboard or through
+  the API from the GeoIP database or the address's latest decision. The
+  dashboard shows its flag under *Bans*, and `tempeh ctl bans` a column.
+
 ## [0.18.0] - 2026-11-24
 
 ### Added

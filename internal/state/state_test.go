@@ -328,3 +328,29 @@ func TestEarlyRetries(t *testing.T) {
 		t.Errorf("a request after the cap counted: %d", s.EarlyRetries1m)
 	}
 }
+
+// A ban keeps the country it was made with, on disk too.
+func TestBanCountry(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "bans.json")
+	b, err := NewBans(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.AddFrom("ip", "203.0.113.7", "", "AT", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Add("ja4", "t13d1516h2_aaa_bbb", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := NewBans(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, ban := range b2.List() {
+		got[ban.Value] = ban.Country
+	}
+	if got["203.0.113.7"] != "AT" || got["t13d1516h2_aaa_bbb"] != "" {
+		t.Errorf("countries after a reload: %v", got)
+	}
+}

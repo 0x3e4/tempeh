@@ -53,7 +53,7 @@ func (s *Server) banOffender(client netip.Addr, reputation float64, req *engine.
 		kind, value = "ip", p.Addr().String()
 	}
 	reason := fmt.Sprintf(state.OffenderReason+"ban %d in a row, reputation %.0f >= %.0f", before+1, reputation, ob.Penalty)
-	ban, err := s.Bans.Add(kind, value, reason, ttl)
+	ban, err := s.Bans.AddFrom(kind, value, reason, req.Client.Country, ttl)
 	if err != nil {
 		s.log.Warn("repeat offender not banned", "client", s.shown(value), "err", err)
 		return

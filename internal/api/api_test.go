@@ -835,3 +835,27 @@ func TestEventTrace(t *testing.T) {
 		t.Errorf("unknown id: %d", code)
 	}
 }
+
+// A ban made on an address takes its country from the address's latest
+// decision when there is no GeoIP database, and the list says it.
+func TestBanCountryFromDecision(t *testing.T) {
+	e := setup(t)
+	ev := event("1", "203.0.113.9", "/", 0, "block", 403)
+	ev.Request.Client.Country = "NL"
+	e.a.Edge.Events.Record(ev)
+	if code := e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"ip","value":"203.0.113.9","ttl":"1h"}`), nil); code != 201 {
+		t.Fatalf("ban: %d", code)
+	}
+	if code := e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"ip","value":"198.51.100.4","ttl":"1h"}`), nil); code != 201 {
+		t.Fatalf("ban: %d", code)
+	}
+	var bans []state.Ban
+	e.call("GET", "/v1/bans", "reader", nil, &bans)
+	got := map[string]string{}
+	for _, b := range bans {
+		got[b.Value] = b.Country
+	}
+	if got["203.0.113.9"] != "NL" || got["198.51.100.4"] != "" {
+		t.Errorf("countries: %v", got)
+	}
+}

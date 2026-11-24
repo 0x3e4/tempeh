@@ -19,7 +19,7 @@ at its right end opens the pages.
 | monitor | *overview* | traffic, the world map, what was saved, the top lists, logins and routes |
 | | *decisions* | the decisions, searched and filtered, each with why beside it |
 | | *bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
-| | *bans* | the active bans |
+| | *bans* | the active bans, each with the flag of where it came from |
 | protect | *rules* | the rules and the rule tester |
 | | *apis* | with `openapi.apis`: each API's document and the endpoints learned from its traffic ([APIs](apis-openapi.md#apis-openapi)) |
 | configure | *hosts* | the names served, and those refused with 421 |

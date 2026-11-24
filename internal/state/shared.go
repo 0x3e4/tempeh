@@ -83,7 +83,7 @@ func (b *Bans) Share(st Store) error {
 // banRecord is a ban as stored, without the hits (they have a field of
 // their own).
 func banRecord(ban *Ban) string {
-	data, _ := json.Marshal(&Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason,
+	data, _ := json.Marshal(&Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason, Country: ban.Country,
 		Created: ban.Created, Expires: ban.Expires})
 	return string(data)
 }

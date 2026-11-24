@@ -539,13 +539,13 @@ func (c *ctl) bans() error {
 	var bans []state.Ban
 	return c.get("/v1/bans", &bans, func() {
 		w := table()
-		fmt.Fprintln(w, "ID\tKIND\tVALUE\tEXPIRES\tHITS\tREASON")
+		fmt.Fprintln(w, "ID\tKIND\tVALUE\tCOUNTRY\tEXPIRES\tHITS\tREASON")
 		for _, b := range bans {
 			exp := "never"
 			if !b.Expires.IsZero() {
 				exp = time.Until(b.Expires).Round(time.Second).String()
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", b.ID, b.Kind, clean(b.Value), exp, b.Hits, clean(b.Reason))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\n", b.ID, b.Kind, clean(b.Value), cmp.Or(clean(b.Country), "-"), exp, b.Hits, clean(b.Reason))
 		}
 		w.Flush()
 	})

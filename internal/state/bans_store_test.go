@@ -297,3 +297,22 @@ func TestTombForgottenOnSetAgain(t *testing.T) {
 		t.Errorf("set back after a reset: %v, store %v", a.All(), st.m)
 	}
 }
+
+// A ban's country reaches the other workers through the store.
+func TestBanCountryShared(t *testing.T) {
+	st := &memStore{m: map[string]string{}}
+	a, _ := NewBans("")
+	b, _ := NewBans("")
+	a.Share(st)
+	b.Share(st)
+	if _, err := a.AddFrom("ip", "203.0.113.7", "", "AT", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	list := b.List()
+	if len(list) != 1 || list[0].Country != "AT" {
+		t.Errorf("the other worker's bans: %+v", list)
+	}
+}

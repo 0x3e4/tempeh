@@ -26,6 +26,7 @@ type Ban struct {
 	Kind    string    `json:"kind"` // ip | cidr | ja4 | swarm
 	Value   string    `json:"value"`
 	Reason  string    `json:"reason,omitempty"`
+	Country string    `json:"country,omitempty"` // where the address was when it was banned (ISO 3166); "": not known
 	Created time.Time `json:"created"`
 	Expires time.Time `json:"expires,omitzero"` // zero: never
 	Hits    uint64    `json:"hits"`             // in the file: hits of every worker
@@ -217,7 +218,7 @@ func (b *Bans) update(fn func(m map[string]*Ban) bool) error {
 	out := make([]*Ban, 0, len(b.byID))
 	for _, ban := range b.byID {
 		ban.Hits += ban.hits.Swap(0)
-		out = append(out, &Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason,
+		out = append(out, &Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason, Country: ban.Country,
 			Created: ban.Created, Expires: ban.Expires, Hits: ban.Hits})
 	}
 	b.mu.Unlock()
@@ -346,10 +347,16 @@ var ErrTooManyBans = fmt.Errorf("too many bans (%d): lift some, or ban a range i
 
 // Add creates a ban. ttl 0 means permanent.
 func (b *Bans) Add(kind, value, reason string, ttl time.Duration) (*Ban, error) {
+	return b.AddFrom(kind, value, reason, "", ttl)
+}
+
+// AddFrom is Add with the country the address was in: from the request that
+// earned the ban, or the GeoIP database. "" is not known.
+func (b *Bans) AddFrom(kind, value, reason, country string, ttl time.Duration) (*Ban, error) {
 	id := make([]byte, 6)
 	_, _ = rand.Read(id)
 	now := b.now()
-	ban := &Ban{ID: hex.EncodeToString(id), Kind: kind, Value: value, Reason: reason, Created: now.UTC()}
+	ban := &Ban{ID: hex.EncodeToString(id), Kind: kind, Value: value, Reason: reason, Country: country, Created: now.UTC()}
 	if ttl > 0 {
 		ban.Expires = ban.Created.Add(ttl)
 	}
@@ -489,7 +496,7 @@ func (b *Bans) List() []Ban {
 			expired = true
 			continue
 		}
-		out = append(out, Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason,
+		out = append(out, Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason, Country: ban.Country,
 			Created: ban.Created, Expires: ban.Expires, Hits: ban.Hits + ban.hits.Load()})
 	}
 	b.mu.RUnlock()
