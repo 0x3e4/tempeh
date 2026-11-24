@@ -12,7 +12,7 @@ A reload takes up:
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `bots.categories` |
 | Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
-| Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `kernel.include_bans`, `share.max_ttl` |
+| Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth` and `oidc`, except `oidc.ask_name`), `write_config` |
 
 Everything else is read once at the start and needs a restart, such as
@@ -53,6 +53,7 @@ the restart.
 | **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |
 | **`kernel`** | escalation threshold and TTL, kernel entry limit, ranges never escalated |
 | **`notify`** | apprise-api URL or key, events, batching, attack threshold; set on the dashboard too, where the server, destinations and key are kept as secrets (see [Alerts](alerts-apprise.md#alerts-apprise)) |
+| **`anomalies`** | `signal`: rules read what was learned of each host's traffic as `anomaly.*`; off by default (see [Anomalies](anomalies.md#in-rules)) |
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
 | **`privacy`** | `addresses`: keep them, or pseudonymize them in what tempeh keeps, ships and shows (see [Privacy](privacy.md#privacy)) |
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |

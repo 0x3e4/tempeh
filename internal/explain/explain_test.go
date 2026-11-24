@@ -89,3 +89,14 @@ func TestWriteLookupsAsTheyCame(t *testing.T) {
 		t.Fatalf("with definitions:\n%s", b.String())
 	}
 }
+
+// The trace says what the anomaly signal told the rules.
+func TestWriteAnomaly(t *testing.T) {
+	var e events.Event
+	e.Request.Anomaly = engine.AnomalyInfo{Host: true, Route: true, Metrics: []string{"requests", "status_4xx"}, New: []string{"network"}}
+	var b strings.Builder
+	Write(&b, &e)
+	if !strings.Contains(b.String(), "anomaly: open on its host and route (requests, status_4xx); new to the host: network") {
+		t.Errorf("trace:\n%s", b.String())
+	}
+}

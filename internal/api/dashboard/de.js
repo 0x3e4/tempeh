@@ -1594,5 +1594,11 @@ self.tempehDE = {
   "Nothing its requests had in common that good requests lacked.": "Ihre Anfragen hatten nichts gemeinsam, das guten Anfragen fehlte.",
   "user-agent {value}": "User-Agent {value}",
   "user-agent family {value}": "User-Agent-Familie {value}",
-  "JA4 {value}": "JA4 {value}"
+  "JA4 {value}": "JA4 {value}",
+  "anomaly": "Auffälligkeit",
+  "open on its host and route": "offen auf Host und Route",
+  "open on its host": "offen auf dem Host",
+  "open on its route": "offen auf der Route",
+  "new to the host: {kinds}": "neu für den Host: {kinds}",
+  "user-agent family": "User-Agent-Familie"
 };

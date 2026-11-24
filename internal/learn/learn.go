@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -80,11 +81,14 @@ func (c *Config) defaults() {
 
 // Sample is what tempeh learns from one request.
 type Sample struct {
-	Time     time.Time
-	Host     string // normalized; "" for a host tempeh does not serve
-	Route    string // the path's template (cost.Template)
-	Status   int
-	Allowed  bool // allowed, and nothing, shadow rules included, wanted more
+	Time    time.Time
+	Host    string // normalized; "" for a host tempeh does not serve
+	Route   string // the path's template (cost.Template)
+	Status  int
+	Allowed bool // allowed, and nothing, shadow rules included, wanted more
+	// Stopped is what tempeh answered itself: a block, a challenge, a tarpit,
+	// a ban. Its status is tempeh's, not the site's, and is not counted.
+	Stopped  bool
 	Banned   bool
 	Score    int // the higher of the score and the shadow score
 	Client   string
@@ -138,6 +142,9 @@ func (c *Counts) seal() {
 func (c *Counts) add(s *Sample, good bool) {
 	c.Requests++
 	switch {
+	case s.Stopped:
+		// tempeh's own answer: a rule acting on an anomaly must not raise
+		// the errors that keep it open.
 	case s.Status >= 500:
 		c.Status5xx++
 	case s.Status >= 400:
@@ -244,14 +251,15 @@ type Learner struct {
 	hosts map[string]*host
 	now   func() time.Time
 
-	overflow  bool                // a host past MaxHosts counted for every host only
-	covered   int64               // the first minute counted: hours from it on are whole
-	profiles  map[string]*profile // the normal of each series (baseline.go)
-	rolled    int64               // the last hour learned
-	watches   map[string]*watch   // series held against their normal (anomaly.go)
-	evaluated int64               // the last minute held against it
-	sealed    int64               // the last minute whose client sets went
-	ended     []Anomaly           // newest first
+	overflow  bool                       // a host past MaxHosts counted for every host only
+	covered   int64                      // the first minute counted: hours from it on are whole
+	profiles  map[string]*profile        // the normal of each series (baseline.go)
+	rolled    int64                      // the last hour learned
+	watches   map[string]*watch          // series held against their normal (anomaly.go)
+	evaluated int64                      // the last minute held against it
+	sealed    int64                      // the last minute whose client sets went
+	ended     []Anomaly                  // newest first
+	view      atomic.Pointer[signalView] // what Signal reads, published by Tick
 }
 
 // New makes a Learner.

@@ -175,6 +175,7 @@ type Server struct {
 	limits    atomic.Pointer[hotLimits]
 	tarpit    chan struct{}
 	inflight  *inflight
+	signal    atomic.Bool // anomalies.signal: rules read anomaly.*
 	verifier  classify.Verifier
 	// operators counts requests per verified operator and host.
 	operators *state.Rates
@@ -450,6 +451,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the counts its visitor's own requests are judged by.
 	classify.Apply(req, s.verifier)
 	rc.cross = crossSite(req)
+	if s.Learn != nil && s.signal.Load() {
+		s.anomalySignal(req)
+	}
 	st := s.Tracker.ObserveRequestSite(client, req.Path, req.Cost, rc.cross)
 	req.Client.Rate1m, req.Client.Errors1m, req.Client.NotFound1m = st.Rate1m, st.Errors1m, st.NotFound1m
 	req.Client.DistinctPaths1m, req.Client.Cost1m, req.Client.Penalty = st.DistinctPaths1m, st.Cost1m, st.Penalty
@@ -1002,6 +1006,7 @@ func LearnSample(ev *events.Event) learn.Sample {
 	return learn.Sample{
 		Time: r.Time, Host: host, Route: cost.Template(engine.NormalizePath(r.Path)), Status: r.Status,
 		Allowed: d.Action == engine.ActionAllow && (d.ShadowAction == "" || d.ShadowAction == engine.ActionAllow),
+		Stopped: d.Action != engine.ActionAllow || ev.Ban != "",
 		Banned:  ev.Ban != "", Score: max(d.Score, d.ShadowScore), Client: r.ClientIP,
 		Country: r.Client.Country, Network: network, JA4: r.TLS.JA4, UAFamily: r.Client.UAFamily,
 	}

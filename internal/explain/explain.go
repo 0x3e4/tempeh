@@ -145,6 +145,26 @@ func Write(w io.Writer, e *events.Event) {
 		fmt.Fprintf(w, "  swarm %s: %d requests from %d clients in the last minute, spread %.2f, %.0f%% without cookie, %.0f%% returning, %.0f%% without referer, %.0f%% refused, penalty %.0f, cost %d\n",
 			sw.ID, sw.Rate1m, sw.IPs1m, sw.Spread, sw.Cookieless*100, sw.Returning*100, sw.Refererless*100, sw.Blocked*100, sw.Penalty, sw.Cost1m)
 	}
+	if a := &r.Anomaly; a.Host || a.Route || len(a.New) > 0 {
+		var where []string
+		if a.Host {
+			where = append(where, "host")
+		}
+		if a.Route {
+			where = append(where, "route")
+		}
+		line := "  anomaly:"
+		if len(where) > 0 {
+			line += " open on its " + strings.Join(where, " and ") + " (" + strings.Join(a.Metrics, ", ") + ")"
+		}
+		if len(a.New) > 0 {
+			if len(where) > 0 {
+				line += ";"
+			}
+			line += " new to the host: " + strings.Join(a.New, ", ")
+		}
+		fmt.Fprintln(w, line)
+	}
 	if c := &r.Client; c.Net != "" {
 		fmt.Fprintf(w, "  network %s: %d requests from %d clients in the last minute, %d requests from %d clients that look alike, penalty %.0f\n",
 			c.Net, c.NetRate1m, c.NetClients1m, c.NetAlikeRate1m, c.NetAlikeClients1m, c.NetPenalty)

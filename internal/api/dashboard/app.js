@@ -1784,6 +1784,16 @@
         a.unknown === "method" ? tr("the path has no {method} in its OpenAPI document", { method: clean(r.method) }) : tr("operation {operation}", { operation: clean(a.operation) }))),
         (a.body_unchecked ? ", " + tr("body too large to check") : "") + (a.violations && a.violations.length ? clean(": " + a.violations.join("; ")) : ""))]);
     }
+    // What the anomaly signal told the rules (anomalies.signal).
+    const an = r.anomaly || {};
+    if (an.host || an.route || (an.new || []).length) {
+      const where = an.host && an.route ? tr("open on its host and route") : an.host ? tr("open on its host") : an.route ? tr("open on its route") : "";
+      const NEW = { country: tr("country"), network: tr("network"), ja4: "JA4", ua_family: tr("user-agent family") };
+      facts.push([tr("anomaly"), [
+        where ? where + " (" + (an.metrics || []).map((m) => METRIC_WORDS[m] || clean(m)).join(", ") + ")" : "",
+        (an.new || []).length ? (where ? "; " : "") + tr("new to the host: {kinds}", { kinds: an.new.map((k) => NEW[k] || clean(k)).join(", ") }) : "",
+      ].join("")]);
+    }
     if (r.swarm && r.swarm.id) {
       const s = r.swarm;
       facts.push([tr("swarm"), el("span", {}, el("button", { type: "button", class: "link", title: tr("Show this swarm's decisions"), onclick: () => filterBy("q", s.id) }, s.id),

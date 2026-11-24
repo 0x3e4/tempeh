@@ -611,6 +611,14 @@ type Config struct {
 	// (see Reports).
 	Reports Reports `yaml:"reports"`
 
+	// Anomalies are what tempeh learned of each host's traffic (internal/learn).
+	// Signal lets rules read it as anomaly.host, anomaly.route,
+	// anomaly.metrics and anomaly.new; off, they read it empty. A reload
+	// takes it up.
+	Anomalies struct {
+		Signal bool `yaml:"signal"`
+	} `yaml:"anomalies"`
+
 	Stats struct {
 		Retention time.Duration `yaml:"retention"` // per-minute aggregates kept for /v1/stats
 		TopK      int           `yaml:"top_k"`     // keys tracked per minute and top-N table

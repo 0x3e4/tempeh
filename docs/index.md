@@ -81,7 +81,6 @@ Everything under [Highlights](#highlights) works today. What comes next:
 
 | | |
 | --- | --- |
-| **Next: anomalies in rules** | An `anomaly` signal rules can read, off by default: challenge the logins of a host while its traffic is far from normal. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -113,7 +112,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **MCP servers** | OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, and a rate per session. [More](mcp-servers.md#mcp-servers) |
 | **APIs** | Requests checked against the API's OpenAPI document, which tempeh finds itself. Endpoints are learned from the traffic, and an API without a document gets a draft. [More](apis-openapi.md#apis-openapi) |
 | **Safe rollout** | Shadow mode, per-rule modes (`enforce`, `shadow`, `off`), `simulate` replays and `sigma test` dry runs. |
-| **Anomalies** | tempeh learns each host's normal traffic per hour of the day, from its good requests only, and says when it leaves it: floods, waves of errors, visitors from networks it never saw, a site whose visitors fell away. What an attack's requests share and good ones do not comes as a rule to test. [More](anomalies.md#anomalies) |
+| **Anomalies** | tempeh learns each host's normal traffic per hour of the day, from its good requests only, and says when it leaves it: floods, waves of errors, visitors from networks it never saw, a site whose visitors fell away. What an attack's requests share and good ones do not comes as a rule to test. Rules can read it as `anomaly.*`. [More](anomalies.md#anomalies) |
 
 ### How tempeh answers
 

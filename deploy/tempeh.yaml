@@ -638,6 +638,16 @@ kernel:
   # trusted_proxies, a single attacker could otherwise get it dropped.
   never_escalate: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, "fc00::/7"]
 
+# Anomalies: tempeh learns what each host's traffic looks like at each hour
+# of the day, from its good requests, and says when it leaves that (the
+# dashboard's anomalies page, the anomaly alert). signal lets rules read it
+# as anomaly.host, anomaly.route, anomaly.metrics and anomaly.new, e.g.
+#   when: anomaly.host && "network" in anomaly.new && req.path == "/login"
+#   action: challenge
+# Off, they read it empty. Taken up on reload.
+anomalies:
+  signal: false
+
 # Alerts through Apprise (https://github.com/caronc/apprise-api): escalations
 # to the kernel, attacks starting/ending, rule reload failures, bans.
 # Destinations are configured on apprise-api (APPRISE_STATELESS_URLS or a

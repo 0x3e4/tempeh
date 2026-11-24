@@ -358,3 +358,73 @@ func TestSealedMinutes(t *testing.T) {
 		t.Errorf("a closed minute: %d clients, set kept %v", c.Clients, c.clients != nil)
 	}
 }
+
+// Signal: an open anomaly on the host and its route, its metrics, and the
+// values the host's good traffic never brought, once a week is learned.
+func TestSignal(t *testing.T) {
+	values := func(network string) [len(Dims)]string {
+		return [len(Dims)]string{"AT", network, "t13d1516h2_8daaf6152771_e5627efa2ab1", "chrome"}
+	}
+	fresh := newSim(t)
+	fresh.run(4*60, steady(10), visitor)
+	if _, _, _, novel := fresh.l.Signal("shop.example.com", "/cart", values("AS64500")); novel != nil {
+		t.Errorf("new before a week was learned: %v", novel)
+	}
+	s := newSim(t)
+	s.learnDays(8, 10)
+	if h, r, m, novel := s.l.Signal("shop.example.com", "/cart", values("AS8447")); h || r || m != nil || novel != nil {
+		t.Errorf("quiet traffic: %v %v %v %v", h, r, m, novel)
+	}
+	s.run(4, steady(300), visitor)
+	h, r, m, novel := s.l.Signal("shop.example.com", "/cart", values("AS64500"))
+	if !h || !r || len(m) == 0 || m[0] != Requests || len(novel) != 1 || novel[0] != Network {
+		t.Errorf("a flood: host %v route %v metrics %v new %v", h, r, m, novel)
+	}
+	if _, r, _, _ := s.l.Signal("shop.example.com", "/other", values("AS8447")); r {
+		t.Error("another route has the anomaly")
+	}
+}
+
+// A drop is no flood to rules: it opens an anomaly, but rules read none.
+func TestSignalLeavesDropsOut(t *testing.T) {
+	s := newSim(t)
+	s.learnDays(7, 100)
+	s.run(10, steady(0), visitor)
+	if s.opened(Requests) == nil {
+		t.Fatal("no drop opened")
+	}
+	if h, _, m, _ := s.l.Signal("shop.example.com", "/cart", [len(Dims)]string{}); h || m != nil {
+		t.Errorf("a drop read as a flood: %v %v", h, m)
+	}
+}
+
+// What tempeh answered itself (a challenge's 403) is no client error of the
+// site's, and blocks are no metric rules read: a rule acting on an anomaly
+// keeps none open.
+func TestSignalNoFeedback(t *testing.T) {
+	var c Counts
+	c.add(&Sample{Status: 403, Stopped: true}, false)
+	c.add(&Sample{Status: 404}, false)
+	if c.Status4xx != 1 {
+		t.Errorf("tempeh's own 403 counted: %d", c.Status4xx)
+	}
+	s := newSim(t)
+	s.learnDays(8, 10)
+	s.run(6, func(int) int { return 10 }, visitor)
+	s.run(6, steady(200), func(i, j int) Sample {
+		x := visitor(i, j)
+		if j >= 10 { // all but the ordinary ten: challenged by a rule
+			x.Allowed, x.Stopped, x.Status = false, true, 403
+		}
+		return x
+	})
+	_, _, m, _ := s.l.Signal("shop.example.com", "/cart", [len(Dims)]string{})
+	for _, x := range m {
+		if x == Blocked || x == Errors4xx {
+			t.Errorf("rules read %s, which a rule makes itself", x)
+		}
+	}
+	if h, r, _, _ := s.l.Signal("", "/cart", [len(Dims)]string{}); h || r {
+		t.Error("a request without a host read the every-host signal")
+	}
+}

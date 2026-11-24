@@ -367,6 +367,7 @@ func cmdRun(args []string) error {
 	// What each host's traffic looks like: learned from every worker's
 	// decisions, what was kept of it first, then the replay below.
 	srv.Learn = learn.New(learn.Config{MaxHosts: cfg.Stats.MaxHosts, GoodBelow: goodBelow(cfg.Thresholds)})
+	srv.SetAnomalySignal(cfg.Anomalies.Signal)
 	restoreTraffic(cl, srv.Learn, trafficFile(cfg), log)
 	// Decisions and stats live in memory; bring back the last retention
 	// period from the event logs (this worker's and the others') so a
@@ -650,6 +651,7 @@ func cmdRun(args []string) error {
 			current.Store(fresh)
 			cl.SetRouting(api.RoutingHash(fresh))
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
+			srv.SetAnomalySignal(fresh.Anomalies.Signal)
 			srv.Lookups.Update(fresh.Services(), func(id string) lookup.Options { return api.LookupOptions(fresh, secrets.Values(), id) })
 			srv.Reporter.Configure(api.ReportOptions(fresh, secrets.Values()))
 			shared.Store(sharedSigma(fresh))

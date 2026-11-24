@@ -139,3 +139,22 @@ func TestSensitiveFilesWithPathParams(t *testing.T) {
 		}
 	}
 }
+
+// A rule reads what was learned of the host's traffic as anomaly.*; with
+// the signal off it is empty, and the rule loads and matches nothing.
+func TestAnomalyFields(t *testing.T) {
+	r, err := Compile(Spec{ID: "t", When: `anomaly.route && "network" in anomaly.new && "requests" in anomaly.metrics && anomaly.host`,
+		Action: "challenge"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &engine.Request{Path: "/login", Headers: map[string]string{}}
+	if got, err := r.Eval(req, engine.PhaseRequest); err != nil || got != engine.False {
+		t.Fatalf("signal off: %v %v", got, err)
+	}
+	lit := &engine.Request{Path: "/login", Headers: map[string]string{}, // a request keeps its activation: a new one
+		Anomaly: engine.AnomalyInfo{Host: true, Route: true, Metrics: []string{"requests"}, New: []string{"network"}}}
+	if got, err := r.Eval(lit, engine.PhaseRequest); err != nil || got != engine.True {
+		t.Fatalf("an anomaly: %v %v", got, err)
+	}
+}

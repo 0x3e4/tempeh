@@ -17,7 +17,7 @@ For every host, and for each of a host's routes (`/orders/:id`, as
 | Metric | What it counts |
 | --- | --- |
 | requests | every request |
-| client errors, server errors | answers 400 to 499, 500 and up |
+| client errors, server errors | answers 400 to 499, 500 and up, of what tempeh let through: its own challenge and block pages are not the site's |
 | blocked | requests tempeh did not let through |
 | clients | different clients |
 | new countries, networks, JA4, User-Agents | requests with a value the host's good traffic never brought (whole hosts only) |
@@ -80,6 +80,47 @@ since 14:02 UTC, the normal learned from 9 days
 It is on by default in `notify.events`. Several workers see the same
 traffic, so the one that claims an anomaly first in Redis sends its alert.
 
+## In rules
+
+With `anomalies.signal: true`, rules read what was learned of the host's
+traffic:
+
+| Field | What it is |
+| --- | --- |
+| `anomaly.host` | an anomaly is open on the request's host |
+| `anomaly.route` | one is open on its route |
+| `anomaly.metrics` | their metrics: `requests`, `status_4xx`, `status_5xx`, `clients`, `novel_country`, `novel_network`, `novel_ja4`, `novel_ua_family` |
+| `anomaly.new` | what the request brings that the host's good traffic never brought: `country`, `network`, `ja4`, `ua_family` |
+
+During a credential stuffing wave, challenge only the new on the login:
+
+```yaml
+id: login-in-a-storm
+title: Challenge new networks on the login while the host's traffic is far from normal
+when: >
+  anomaly.host && "network" in anomaly.new
+  && req.route == "/login"
+action: challenge
+```
+
+Rules read rises only: a host whose visitors fell away (a drop) is no flood
+to them. They read no `blocked`, and the errors count only what the site
+answered: a rule that challenges during an anomaly would otherwise raise
+the very metric that keeps it open. A host past `stats.max_hosts`, and a
+request without a host, read nothing.
+
+It is off by default, and the fields are empty then, so a rule that reads
+them loads either way. A rule that acts on an anomaly acts on everyone who
+comes during it, so challenge, tarpit or score rather than block, and try
+it in shadow first. `anomaly.new` stays empty until the host has learned a
+week of the hour: before, every visitor is new. A new network alone is no
+attack; people come from new places every day. What comes from the address
+(`country`, `network`) is hard to fake; a User-Agent family is what the
+client says, and a JA4 can be imitated, so an attacker who copies a
+browser well is not `new` there. A reload takes the setting
+up. The trace of a decision, on the dashboard and in `tempeh ctl why`,
+says what the signal told the rules.
+
 ## Poisoning it
 
 Someone who knows tempeh learns could try to teach it that their flood is
@@ -89,6 +130,10 @@ normal teaches only up to the normal plus three standard deviations, so
 tomorrow's normal moves a little, never to the flood: raising it takes
 weeks of floods that are each no anomaly. And a value is known only after
 three different hours, so a burst does not make its network familiar.
+What it cannot stop: an attacker who passes for good traffic for weeks
+teaches as a visitor would, and one who sends many different values in
+allowed requests can push not yet known ones out of the 512 kept, so real
+new visitors stay new a little longer.
 
 ## Where it is kept
 

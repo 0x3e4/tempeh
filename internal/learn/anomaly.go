@@ -2,6 +2,7 @@ package learn
 
 import (
 	"hash/fnv"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -120,8 +121,110 @@ func (l *Learner) Tick() []Change {
 			out = append(out, changes...)
 		}
 	}
+	l.indexOpen()
 	l.prune(l.now())
 	return out
+}
+
+// signalView is what Signal reads, made at each Tick and never changed
+// after: the request path reads it without the learner's lock.
+type signalView struct {
+	open  map[string][]string // the metrics of rises open, by host and by host and route
+	hosts map[string]*knownView
+}
+
+// knownView is a host's known values, and whether its normal of the hour
+// has the week that makes anomaly.new speak.
+type knownView struct {
+	ready bool
+	dims  [len(Dims)]map[string]struct{}
+}
+
+// signalMetrics are the metrics a rule may read. Blocked is left out: a
+// rule that acts on an anomaly blocks, and would keep its own anomaly open.
+// The statuses count only what tempeh let through (Sample.Stopped).
+func signalMetric(metric string) bool { return metric != Blocked }
+
+// indexOpen publishes the view Signal reads: the rises open (a drop is not
+// a flood, and must not read as one), and each host's known values.
+func (l *Learner) indexOpen() {
+	v := &signalView{open: map[string][]string{}, hosts: map[string]*knownView{}}
+	for _, w := range l.watches {
+		a := w.open
+		if a == nil || a.Kind != Rise || !signalMetric(a.Metric) {
+			continue
+		}
+		v.open[a.Host] = appendOnce(v.open[a.Host], a.Metric)
+		if a.Route != "" {
+			k := seriesKey(a.Host, a.Route)
+			v.open[k] = appendOnce(v.open[k], a.Metric)
+		}
+	}
+	for k := range v.open {
+		sort.Strings(v.open[k])
+	}
+	hour := l.now().UTC().Hour()
+	for name, hs := range l.hosts {
+		if name == "" {
+			continue
+		}
+		kv := &knownView{}
+		if p := l.profiles[seriesKey(name, "")]; p != nil {
+			kv.ready = p[0][hour].N >= readyDays
+		}
+		for d := range Dims {
+			kv.dims[d] = make(map[string]struct{}, len(hs.dims[d].m))
+			for val, s := range hs.dims[d].m {
+				if s.Hours >= knownHours {
+					kv.dims[d][val] = struct{}{}
+				}
+			}
+		}
+		v.hosts[name] = kv
+	}
+	l.view.Store(v)
+}
+
+func appendOnce(s []string, v string) []string {
+	for _, x := range s {
+		if x == v {
+			return s
+		}
+	}
+	return append(s, v)
+}
+
+// Signal is what the learned traffic says of a request to host and route
+// with values (country, network "AS…", JA4, User-Agent family): whether
+// its host and its route have a rise open, of which metrics, and which of
+// its values the host's good traffic never brought. novel stays empty
+// until the host has learned a week of the hour: before, everything is.
+// A request without a host, or to a host past MaxHosts, reads nothing. It
+// takes no lock: it reads what the last Tick published.
+func (l *Learner) Signal(host, route string, values [len(Dims)]string) (hostOpen, routeOpen bool, metrics, novel []string) {
+	v := l.view.Load()
+	if v == nil || host == "" {
+		return false, false, nil, nil
+	}
+	hm, hostOpen := v.open[host]
+	rm, routeOpen := v.open[seriesKey(host, route)]
+	if hostOpen || routeOpen {
+		metrics = append([]string(nil), hm...)
+		for _, m := range rm {
+			metrics = appendOnce(metrics, m)
+		}
+		sort.Strings(metrics)
+	}
+	kv := v.hosts[host]
+	if kv == nil || !kv.ready {
+		return hostOpen, routeOpen, metrics, nil
+	}
+	for d, val := range values {
+		if _, ok := kv.dims[d][val]; val != "" && !ok {
+			novel = append(novel, Dims[d])
+		}
+	}
+	return hostOpen, routeOpen, metrics, novel
 }
 
 // judge holds every series' window up to minute t-1 against its normal.

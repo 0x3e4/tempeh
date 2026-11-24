@@ -6,6 +6,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/learn"
 )
 
 // What tempeh learns from a decision: an allowed one that a shadow rule
@@ -23,5 +24,26 @@ func TestLearnSample(t *testing.T) {
 	ev.Decision.ShadowAction, ev.Decision.Reason = engine.ActionAllow, ReasonMisdirected
 	if s := LearnSample(&ev); !s.Allowed || s.Host != "" {
 		t.Errorf("misdirected: %+v", s)
+	}
+}
+
+// The signal is off until it is turned on: a request reads anomaly.*
+// empty then.
+func TestAnomalySignalOff(t *testing.T) {
+	s := &Server{Learn: learn.New(learn.Config{})}
+	req := &engine.Request{Host: "shop.example.com", Route: "/cart"}
+	if s.Learn != nil && s.signal.Load() {
+		s.anomalySignal(req)
+	}
+	if req.Anomaly.Host || req.Anomaly.New != nil {
+		t.Errorf("off: %+v", req.Anomaly)
+	}
+	s.SetAnomalySignal(true)
+	if !s.signal.Load() {
+		t.Error("not on")
+	}
+	s.anomalySignal(req) // nothing learned yet: still empty, no panic
+	if req.Anomaly.Host || req.Anomaly.New != nil {
+		t.Errorf("nothing learned: %+v", req.Anomaly)
 	}
 }

@@ -23,6 +23,7 @@ var reloaded = map[string]bool{
 	"lookups":                  true, // Lookups.Update
 	"reports":                  true, // Reporter.Configure
 	"notify":                   true, // Notifier.Configure
+	"anomalies":                true, // SetAnomalySignal
 	"hide_response_headers":    true,
 	"policies":                 true, // BuildRules
 	"policies_dir":             true,

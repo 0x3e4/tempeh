@@ -39,6 +39,9 @@ type Request struct {
 	API     APIInfo           `json:"api,omitzero"`
 	Swarm   SwarmInfo         `json:"swarm,omitzero"`
 	Login   LoginInfo         `json:"login,omitzero"`
+	// Anomaly is what tempeh learned of the host's traffic says of this
+	// request (anomalies.signal): empty with the signal off.
+	Anomaly AnomalyInfo `json:"anomaly,omitzero"`
 	// Robots is what the host's robots.txt says about this request for the
 	// bot the client claims to be: "allow", "disallow", or "" (not a bot,
 	// or not known yet).
@@ -732,6 +735,12 @@ func (r *Request) activation() map[string]any {
 			"global_failures":        r.Login.GlobalFailures,
 			"global_failure_percent": r.Login.FailurePercent(),
 		},
+		"anomaly": map[string]any{
+			"host":    r.Anomaly.Host,
+			"route":   r.Anomaly.Route,
+			"metrics": append([]string{}, r.Anomaly.Metrics...),
+			"new":     append([]string{}, r.Anomaly.New...),
+		},
 		"swarm": map[string]any{
 			"id":          r.Swarm.ID,
 			"rate_1m":     r.Swarm.Rate1m,
@@ -815,4 +824,20 @@ func (r *Request) MemoAny(key string, f func(*Request) any) any {
 	v := f(r)
 	r.memo.other[key] = v
 	return v
+}
+
+// AnomalyInfo is what tempeh learned of a host's traffic says of a request
+// (internal/learn), for rules, with anomalies.signal on.
+type AnomalyInfo struct {
+	// Host and Route say whether the request's host, and its route, have
+	// an anomaly open now: traffic far from what is normal for the hour.
+	Host  bool `json:"host,omitempty"`
+	Route bool `json:"route,omitempty"`
+	// Metrics are the metrics of those anomalies: "requests", "status_4xx",
+	// "novel_network" and so on.
+	Metrics []string `json:"metrics,omitempty"`
+	// New are the kinds of what the request brings that the host's good
+	// traffic never brought: "country", "network", "ja4", "ua_family".
+	// Only once the host has learned a week: before, everything is new.
+	New []string `json:"new,omitempty"`
 }

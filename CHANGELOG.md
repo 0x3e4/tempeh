@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   anomaly's details (on its host). Each says what it matches and what
   tempeh stopped already; *test it* loads it into the rule tester, *add in
   shadow* adds it. `GET /v1/patterns`. tempeh never adds one by itself.
+- `anomalies.signal` (off by default) lets rules read what was learned:
+  `anomaly.host` and `anomaly.route` (an anomaly is open there),
+  `anomaly.metrics`, and `anomaly.new`, what the request brings that the
+  host's good traffic never brought, once a week is learned. The trace on
+  the dashboard and in `tempeh ctl why` says what it told the rules.
+  Rules read rises only, no `blocked`, and errors only of what the site
+  answered, so a rule that challenges during an anomaly cannot keep it
+  open; the request path reads it without a lock.
 - The alert kinds' explanations on the dashboard are in German too.
 - A ? beside a JA4 explains it: the code taken apart (transport, TLS
   version, server name, ciphers, extensions, first protocol), what it can
