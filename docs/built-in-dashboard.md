@@ -163,6 +163,13 @@ match (client, network, country, host, path, method, user agent, JA4,
 category, bot, swarm, MCP endpoint), pick block, challenge, tarpit or allow,
 then test it or add it in shadow.
 
+**What a JA4 says.** The ? beside a JA4 (in the trace, under *Bans*, and
+beside the JA4 list among the top lists) opens what it tells: the code
+taken apart into transport, TLS version, server name, how many ciphers and
+extensions, and the first protocol, and what it cannot tell, since
+thousands of visitors share a browser's. In a trace it also says when the
+handshake does not fit the browser the User-Agent names.
+
 **Columns.** The menu at the right of the search switches status, host,
 category, bot score, cost, JA4 and worker on, and time, score, client,
 request and reason off (without the request, the action picks the row).

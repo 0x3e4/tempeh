@@ -244,6 +244,60 @@
       el("span", { class: withName ? "meta" : "" }, code));
   }
 
+  // ---- what a JA4 says ------------------------------------------------------
+
+  // ja4Parts takes a JA4 apart (t13d1516h2_8daaf6152771_e5627efa2ab1, as
+  // internal/fingerprint/ja4.go writes it); null for anything else, such as
+  // a proxy's own format in ja4_header.
+  function ja4Parts(ja4) {
+    const m = /^([tqd])(13|12|11|10|s3|s2|d1|d2|d3|00)([di])(\d\d)(\d\d)([0-9A-Za-z]{2})_([0-9a-f]{12})_([0-9a-f]{12})$/.exec(ja4 || "");
+    if (!m) return null;
+    const [, proto, version, sni, ciphers, exts, alpn, b, c] = m;
+    return { a: m[1] + m[2] + m[3] + m[4] + m[5] + m[6], proto, version, sni, ciphers: +ciphers, exts: +exts, alpn, b, c };
+  }
+  const JA4_PROTO = { t: "TCP", q: tr("QUIC (HTTP/3)"), d: "DTLS" };
+  const JA4_VERSION = { 13: "TLS 1.3", 12: "TLS 1.2", 11: "TLS 1.1", 10: "TLS 1.0", s3: "SSL 3.0", s2: "SSL 2.0", d1: "DTLS 1.0", d2: "DTLS 1.2", d3: "DTLS 1.3" };
+  const JA4_ALPN = { h2: "HTTP/2", h1: "HTTP/1.1", h3: "HTTP/3" };
+
+  // ja4Help is a ? that opens what a JA4 says: ja4 taken apart when there is
+  // one, and with the request's client (c) whether it fits the browser the
+  // User-Agent names. Without ja4, what a JA4 is.
+  function ja4Help(ja4, c) {
+    return el("button", { type: "button", class: "btn btn--icon btn--help", "aria-label": ja4 ? tr("What this JA4 says") : tr("What a JA4 is"),
+      title: ja4 ? tr("What this JA4 says") : tr("What a JA4 is"), onclick: () => showJA4(ja4, c) },
+    svg("svg", { class: "icon", viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false" },
+      svg("path", { d: "M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM8 3a5 5 0 1 1 0 10A5 5 0 0 1 8 3zm-.75 7v1.5h1.5V10zM8 4.5c-1.24 0-2.25.9-2.25 2.13h1.5c0-.36.32-.63.75-.63s.75.27.75.63c0 .3-.13.44-.5.67-.53.33-1 .74-1 1.7v.25h1.5V9c0-.3.13-.44.5-.67.53-.33 1-.74 1-1.7C10.25 5.4 9.24 4.5 8 4.5z" })));
+  }
+
+  function showJA4(ja4, c) {
+    const dialog = $("ja4-dialog"), p = ja4Parts(ja4);
+    const fact = (k, v) => [el("dt", {}, k), el("dd", {}, v)];
+    const code = p
+      ? el("p", { class: "explain__code" }, el("code", { translate: "no" }, el("span", { class: "ja4-a" }, p.a), "_", el("span", { class: "ja4-b" }, p.b), "_", el("span", { class: "ja4-c" }, p.c)))
+      : ja4 ? el("p", { class: "explain__code" }, el("code", { translate: "no" }, clean(ja4))) : null;
+    const parts = p ? el("dl", { class: "explain__facts" },
+      fact(tr("transport"), JA4_PROTO[p.proto]),
+      fact(tr("TLS version"), JA4_VERSION[p.version] || tr("not known")),
+      fact(tr("server name (SNI)"), p.sni === "d" ? tr("sent: it asked for a site by name") : tr("not sent: it connected to an address")),
+      fact(tr("cipher suites offered"), String(p.ciphers)),
+      fact(tr("extensions"), String(p.exts)),
+      fact(tr("first protocol (ALPN)"), p.alpn === "00" ? tr("none offered") : JA4_ALPN[p.alpn] || clean(p.alpn)),
+      fact(el("span", { class: "ja4-b" }, p.b), tr("the cipher suites it offered, sorted and hashed: one list, one code")),
+      fact(el("span", { class: "ja4-c" }, p.c), tr("its extensions and signature algorithms, hashed the same way"))) : null;
+    // In this request: a handshake that is not the browser the User-Agent names.
+    const fits = c && c.ua_tls_mismatch
+      ? el("p", { class: "explain__flag" }, tr("In this request it does not fit: the User-Agent names {family}, but that browser does not say hello like this, so a script is likely posing as one.", { family: clean(c.ua_family || tr("a browser")) }))
+      : null;
+    $("ja4-body").replaceChildren(...[code, fits,
+      el("p", {}, tr("Before a browser or a script talks HTTPS, it says hello: which TLS versions, ciphers and extensions it can use. How it says that depends on its TLS library and settings, not on what it claims to be. JA4 writes that hello down as a short code, so every Chrome of one version writes the same and curl writes another.")),
+      parts,
+      el("p", {}, tr("The same JA4 means the same TLS software and settings, not the same person: thousands of visitors share a browser's. So it tells a script from a browser, and a client from the one it claims to be, but it names no one. A ban of a JA4 bans everyone who shares it.")),
+      el("p", { class: "meta" }, tr("Behind a CDN or another proxy that ends TLS, the handshake is the proxy's: tempeh takes the client's JA4 then only from the proxy's header (ja4_header).")),
+      ja4 ? el("p", {}, el("button", { type: "button", class: "btn", onclick: () => { dialog.close(); filterBy("q", ja4); } }, tr("Show the decisions with it"))) : null,
+    ].filter(Boolean));
+    dialog.showModal();
+  }
+
   async function fetchJSON(path) {
     const r = await fetch(path, { headers: { Accept: "application/json" }, cache: "no-store" });
     signedOut(r);
@@ -1696,7 +1750,7 @@
     }
     if (r.tls && r.tls.present) {
       facts.push(["tls", el("span", {}, "ja4 ", r.tls.ja4
-        ? el("button", { type: "button", class: "link", title: tr("Show the decisions with this handshake"), onclick: () => filterBy("q", r.tls.ja4) }, clean(r.tls.ja4))
+        ? el("span", { class: "ja4-ref" }, el("button", { type: "button", class: "link", title: tr("Show the decisions with this handshake"), onclick: () => filterBy("q", r.tls.ja4) }, clean(r.tls.ja4)), ja4Help(r.tls.ja4, c))
         : tr("none"), ", alpn " + (r.tls.alpn ? clean(r.tls.alpn) : tr("none")) + (r.tls.sni ? clean(", sni " + r.tls.sni) : "") +
         (r.tls.rtt_ms ? ", " + tr("round trip {ms} ms", { ms: clean(r.tls.rtt_ms) }) : ""))]);
     }
@@ -2242,7 +2296,7 @@
     } else {
       body = el("p", { class: "meta" }, tr("Nothing in this window."));
     }
-    return el("div", { class: "top", key: dim }, el("h3", {}, title), body);
+    return el("div", { class: "top", key: dim }, el("h3", { class: dim === "ja4" ? "top__head" : null }, title, dim === "ja4" ? ja4Help() : null), body);
   }
 
   // With a kind a row picks its decisions on a click; "other" cannot.
@@ -3868,7 +3922,8 @@
             b.country ? el("span", { class: "ban__flag", title: countryName(b.country) }, flag(b.country), el("span", { class: "visually-hidden" }, countryName(b.country))) : null,
             b.kind === "ip" ? el("button", { type: "button", class: "link clip", title: clean(b.value), onclick: () => filterBy("ip", b.value) }, clean(b.value))
             : b.kind === "swarm" ? el("button", { type: "button", class: "link clip", title: tr("Show the decisions of {swarm}", { swarm: clean(b.value) }), onclick: () => filterBy("q", b.value.split("@")[0]) }, clean(b.value))
-            : el("span", { class: "clip", title: clean(b.value) }, clean(b.value)))),
+            : el("span", { class: "clip", title: clean(b.value) }, clean(b.value)),
+            b.kind === "ja4" ? ja4Help(b.value) : null)),
           el("td", { class: "opt" }, clean(b.reason || "")),
           el("td", { class: "num" }, fmt(b.hits)),
           el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
@@ -4966,7 +5021,7 @@
     }
     const facts = [
       [tr("request"), clean(r.method + " " + (r.scheme || "http") + "://" + (r.host || "") + uri(r) + "  " + r.proto)],
-      [tr("client"), clean((r.client || {}).category + ((r.client || {}).ua_family ? ", " + r.client.ua_family : ""))],
+      [tr("client"), clean(shown("category", (r.client || {}).category) + ((r.client || {}).ua_family ? ", " + r.client.ua_family : ""))],
     ];
     if (withRule && p.reads && p.reads.length) facts.splice(1, 0, [tr("the rule read"), readsLine(p.reads)]);
     if (r.body && r.body.type) facts.push([tr("body"), clean(bodySummary(r.body))]);
@@ -5790,6 +5845,19 @@
       const title = folded ? name + (desc ? ": " + desc : "") : desc;
       if (title) a.title = title; else a.removeAttribute("title");
     }
+  }
+  // Where dialogs do not know closedby (Safari), a press and a release outside
+  // the JA4 dialog close it too, as closedby="any" does elsewhere. The point,
+  // not the target: the dialog is the target of its own padding as well.
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const dialog = $("ja4-dialog");
+    const outside = (e) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    dialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e); });
+    dialog.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e)) dialog.close(); });
   }
   // The flags at the sidebar's foot: the one shown pressed, another draws the page again in its language.
   for (const b of side.querySelectorAll(".side__flag")) {

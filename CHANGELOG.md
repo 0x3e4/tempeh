@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A ? beside a JA4 explains it: the code taken apart (transport, TLS
+  version, server name, ciphers, extensions, first protocol), what it can
+  and cannot tell, and in a decision's trace whether it fits the browser
+  the User-Agent names. In the trace, under *Bans* and at the top list.
 - A ban of an address or a network keeps the country it came from: a
   repeat offender's from its request, one made on the dashboard or through
   the API from the GeoIP database or the address's latest decision. The
