@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-11-24
+
 ### Fixed
 
 - The docs did not say that `tls.extensions` leaves out the server name
@@ -1955,7 +1957,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/0x3e4/tempeh/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/0x3e4/tempeh/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/0x3e4/tempeh/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/0x3e4/tempeh/compare/v0.18.0...v0.19.0
