@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- tempeh learns what each host's traffic looks like, from its good
+  requests only: which routes, countries, networks, JA4 fingerprints and
+  User-Agent families they come with, and each minute's requests, errors,
+  blocks and new values per host and route. It is kept next to the stats
+  (`learned-traffic.json.gz`) and in Redis, and forgotten after two weeks
+  unseen. The groundwork of anomalies and attack patterns, which follow.
 - A ? beside a JA4 explains it: the code taken apart (transport, TLS
   version, server name, ciphers, extensions, first protocol), what it can
   and cannot tell, and in a decision's trace whether it fits the browser

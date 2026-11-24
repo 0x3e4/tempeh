@@ -38,6 +38,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/geo"
 	"github.com/0x3e4/tempeh/internal/labyrinth"
+	"github.com/0x3e4/tempeh/internal/learn"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/lookup"
@@ -104,6 +105,9 @@ type Server struct {
 	Bans    *state.Bans
 	Events  *events.Log
 	Stats   *stats.Aggregator // optional
+	// Learn learns what each host's traffic looks like, from every
+	// worker's decisions (optional).
+	Learn *learn.Learner
 	// Blocklist receives clients escalated to the kernel (optional).
 	Blocklist *state.Blocklist
 	maze      *labyrinth.Maze // writes the labyrinth's pages
@@ -696,6 +700,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.Stats != nil {
 		s.Stats.Add(Observation(&ev))
 	}
+	if s.Learn != nil {
+		s.Learn.Add(LearnSample(&ev))
+	}
 	if rc.aborted {
 		panic(http.ErrAbortHandler) // recorded and counted: now drop the connection
 	}
@@ -976,6 +983,27 @@ func Observation(ev *events.Event) stats.Observation {
 		Bot: BotName(&r.Client), BotBand: classify.ScoreBand(r.Client.BotScore),
 		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
 		Login: loginOf(&r.Login), LoginFailed: r.Login.Failed, LoginAccount: r.Login.Account,
+	}
+}
+
+// LearnSample is what tempeh learns from a decision: its host (none for
+// one tempeh does not serve), the route its path belongs to, how it went
+// and what the client came with.
+func LearnSample(ev *events.Event) learn.Sample {
+	r, d := &ev.Request, &ev.Decision
+	host := stats.Host(r.Host)
+	if d.Reason == ReasonMisdirected {
+		host = ""
+	}
+	network := ""
+	if r.Client.ASN != 0 {
+		network = "AS" + strconv.FormatUint(uint64(r.Client.ASN), 10)
+	}
+	return learn.Sample{
+		Time: r.Time, Host: host, Route: cost.Template(engine.NormalizePath(r.Path)), Status: r.Status,
+		Allowed: d.Action == engine.ActionAllow && (d.ShadowAction == "" || d.ShadowAction == engine.ActionAllow),
+		Banned:  ev.Ban != "", Score: max(d.Score, d.ShadowScore), Client: r.ClientIP,
+		Country: r.Client.Country, Network: network, JA4: r.TLS.JA4, UAFamily: r.Client.UAFamily,
 	}
 }
 

@@ -37,6 +37,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/flock"
 	"github.com/0x3e4/tempeh/internal/geo"
 	"github.com/0x3e4/tempeh/internal/history"
+	"github.com/0x3e4/tempeh/internal/learn"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/lookup"
@@ -363,6 +364,10 @@ func cmdRun(args []string) error {
 		shareDays = func() error { return srv.Stats.ShareHistory(days) }
 		defer shareDays()
 	}
+	// What each host's traffic looks like: learned from every worker's
+	// decisions, what was kept of it first, then the replay below.
+	srv.Learn = learn.New(learn.Config{MaxHosts: cfg.Stats.MaxHosts, GoodBelow: goodBelow(cfg.Thresholds)})
+	restoreTraffic(cl, srv.Learn, trafficFile(cfg), log)
 	// Decisions and stats live in memory; bring back the last retention
 	// period from the event logs (this worker's and the others') so a
 	// restart or an image update keeps them.
@@ -370,6 +375,7 @@ func cmdRun(args []string) error {
 		if srv.Stats != nil {
 			srv.Stats.Add(edge.Observation(ev))
 		}
+		srv.Learn.Add(edge.LearnSample(ev))
 		// Restored ones and the other workers': this worker's own were
 		// counted as they happened.
 		key := ev.Request.Login.Client // a pseudonym, with privacy.addresses: pseudonymize
@@ -665,6 +671,7 @@ func cmdRun(args []string) error {
 	if cl != nil && srv.Stats != nil {
 		go keepMinutes(ctx, cl, srv.Stats, cfg.Stats.Retention, log)
 	}
+	go keepTraffic(ctx, cl, srv.Learn, trafficFile(cfg), log)
 
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
 		notify: srv.Notifier, log: log, client: &http.Client{Timeout: 5 * time.Minute,

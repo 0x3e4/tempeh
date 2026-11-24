@@ -121,6 +121,15 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 			}
 			out = append(out, recent)
 		}
+		traffic := api.Storage{What: "What each host's traffic looks like (learned)", Where: "memory", Note: "relearned from the event log at the start, as far as it reaches"}
+		if f := trafficFile(cfg); f != "" {
+			traffic = api.Storage{What: traffic.What, Where: "file", Detail: f}
+		}
+		if redis {
+			traffic.Where += "+redis"
+			traffic.Detail = file(traffic.Detail, key(trafficKey))
+		}
+		out = append(out, traffic)
 		if len(cfg.OpenAPI.APIs) > 0 {
 			learned := api.Storage{What: "What the APIs' clients use (learned)", Where: "memory", Note: "lost on restart"}
 			if d := stateFile(cfg, "openapi-learned"); d != "" {
