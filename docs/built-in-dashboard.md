@@ -164,11 +164,15 @@ match (client, network, country, host, path, method, user agent, JA4,
 category, bot, swarm, MCP endpoint), pick block, challenge, tarpit or allow,
 then test it or add it in shadow.
 
-**What a JA4 says.** The ? beside a JA4 (in the trace, under *Bans*, and
-beside the JA4 list among the top lists) opens what it tells: the code
-taken apart into transport, TLS version, server name, how many ciphers and
-extensions, and the first protocol, and what it cannot tell, since
-thousands of visitors share a browser's. In a trace it also says when the
+**What a JA4 says.** The ? beside a JA4 (in the trace, under *Bans*, on
+each row of the JA4 top list and of an anomaly's evidence) opens what that
+one tells: the code taken apart into transport, TLS version, server name,
+how many ciphers and extensions, and the first protocol, and what its parts
+suggest. A hello to an address without a name, or without a protocol for
+after it, is more often a script's; TLS 1.3 with a name, HTTP/2 and many
+ciphers is how browsers say hello, and the tools that copy them. It says
+what it cannot tell too, since thousands of visitors share a browser's. The
+? beside the list's title says what a JA4 is. In a trace it also says when the
 handshake does not fit the browser the User-Agent names.
 
 **Columns.** The menu at the right of the search switches status, host,

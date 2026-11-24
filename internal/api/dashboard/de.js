@@ -1621,5 +1621,11 @@ self.tempehDE = {
   "{n} anomalies on {hosts} hosts and routes": "{n} Auffälligkeiten auf {hosts} Hosts und Routen",
   "{time}: {value} {what}, normally {normal}": "{time}: {value} {what}, sonst {normal}",
   "{what} each minute of the last hour, now {value}, normally {normal}": "{what} pro Minute der letzten Stunde, jetzt {value}, sonst {normal}",
-  "{what} each minute of the last hour; the dashed line is the normal": "{what} pro Minute der letzten Stunde; die gestrichelte Linie ist das Normal"
+  "{what} each minute of the last hour; the dashed line is the normal": "{what} pro Minute der letzten Stunde; die gestrichelte Linie ist das Normal",
+  "An old TLS version: old software, or a tool that still offers it.": "Eine alte TLS-Version: alte Software oder ein Werkzeug, das sie noch anbietet.",
+  "It connected to an address, not a name: browsers seldom do, scanners and scripts often.": "Er hat sich mit einer Adresse verbunden, nicht mit einem Namen: Browser tun das selten, Scanner und Skripte oft.",
+  "It offered no protocol for after the handshake (ALPN), which every browser offers; libraries and tools often leave it out.": "Er hat kein Protokoll für nach dem Handshake angeboten (ALPN), das jeder Browser anbietet; Bibliotheken und Werkzeuge lassen es oft weg.",
+  "Nothing in its parts stands out: whose it is shows in who sends it.": "An seinen Teilen fällt nichts auf: Wem er gehört, zeigt sich daran, wer ihn schickt.",
+  "QUIC: HTTP/3, as current browsers speak it.": "QUIC: HTTP/3, wie aktuelle Browser es sprechen.",
+  "TLS 1.3, a name, HTTP/2 or 3 and many ciphers and extensions: how current browsers say hello, and the tools that copy them.": "TLS 1.3, ein Name, HTTP/2 oder 3 und viele Cipher und Erweiterungen: So grüßen aktuelle Browser, und die Werkzeuge, die sie nachahmen."
 };

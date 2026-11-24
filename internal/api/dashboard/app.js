@@ -262,8 +262,9 @@
   // ja4Help is a ? that opens what a JA4 says: ja4 taken apart when there is
   // one, and with the request's client (c) whether it fits the browser the
   // User-Agent names. Without ja4, what a JA4 is.
-  function ja4Help(ja4, c) {
-    return el("button", { type: "button", class: "btn btn--icon btn--help", "aria-label": ja4 ? tr("What this JA4 says") : tr("What a JA4 is"),
+  // small: the one in a list's row, a size that keeps the row as it is.
+  function ja4Help(ja4, c, small) {
+    return el("button", { type: "button", class: "btn btn--icon btn--help" + (small ? " btn--help-row" : ""), "aria-label": ja4 ? tr("What this JA4 says") : tr("What a JA4 is"),
       title: ja4 ? tr("What this JA4 says") : tr("What a JA4 is"), onclick: () => showJA4(ja4, c) },
     svg("svg", { class: "icon", viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false" },
       svg("path", { d: "M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM8 3a5 5 0 1 1 0 10A5 5 0 0 1 8 3zm-.75 7v1.5h1.5V10zM8 4.5c-1.24 0-2.25.9-2.25 2.13h1.5c0-.36.32-.63.75-.63s.75.27.75.63c0 .3-.13.44-.5.67-.53.33-1 .74-1 1.7v.25h1.5V9c0-.3.13-.44.5-.67.53-.33 1-.74 1-1.7C10.25 5.4 9.24 4.5 8 4.5z" })));
@@ -288,14 +289,28 @@
     const fits = c && c.ua_tls_mismatch
       ? el("p", { class: "explain__flag" }, tr("In this request it does not fit: the User-Agent names {family}, but that browser does not say hello like this, so a script is likely posing as one.", { family: clean(c.ua_family || tr("a browser")) }))
       : null;
-    $("ja4-body").replaceChildren(...[code, fits,
-      el("p", {}, tr("Before a browser or a script talks HTTPS, it says hello: which TLS versions, ciphers and extensions it can use. How it says that depends on its TLS library and settings, not on what it claims to be. JA4 writes that hello down as a short code, so every Chrome of one version writes the same and curl writes another.")),
-      parts,
+    // One JA4: what it says first, taken apart, then what a JA4 is.
+    const what = el("p", {}, tr("Before a browser or a script talks HTTPS, it says hello: which TLS versions, ciphers and extensions it can use. How it says that depends on its TLS library and settings, not on what it claims to be. JA4 writes that hello down as a short code, so every Chrome of one version writes the same and curl writes another."));
+    $("ja4-body").replaceChildren(...[code, fits, ...(p ? [ja4Reading(p), parts, what] : [what]),
       el("p", {}, tr("The same JA4 means the same TLS software and settings, not the same person: thousands of visitors share a browser's. So it tells a script from a browser, and a client from the one it claims to be, but it names no one. A ban of a JA4 bans everyone who shares it.")),
       el("p", { class: "meta" }, tr("Behind a CDN or another proxy that ends TLS, the handshake is the proxy's: tempeh takes the client's JA4 then only from the proxy's header (ja4_header).")),
       ja4 ? el("p", {}, el("button", { type: "button", class: "btn", onclick: () => { dialog.close(); filterBy("q", ja4); } }, tr("Show the decisions with it"))) : null,
     ].filter(Boolean));
     dialog.showModal();
+  }
+
+  // What the parts of one JA4 suggest about the software behind it, as
+  // likely, never as a name: a tool can copy a browser's hello.
+  function ja4Reading(p) {
+    const says = [];
+    if (["10", "11", "s3", "s2"].includes(p.version)) says.push(tr("An old TLS version: old software, or a tool that still offers it."));
+    if (p.sni === "i") says.push(tr("It connected to an address, not a name: browsers seldom do, scanners and scripts often."));
+    if (p.alpn === "00") says.push(tr("It offered no protocol for after the handshake (ALPN), which every browser offers; libraries and tools often leave it out."));
+    if (p.proto === "q") says.push(tr("QUIC: HTTP/3, as current browsers speak it."));
+    if (!says.length && p.version === "13" && p.sni === "d" && (p.alpn === "h2" || p.alpn === "h3") && p.ciphers >= 10 && p.exts >= 12)
+      says.push(tr("TLS 1.3, a name, HTTP/2 or 3 and many ciphers and extensions: how current browsers say hello, and the tools that copy them."));
+    if (!says.length) says.push(tr("Nothing in its parts stands out: whose it is shows in who sends it."));
+    return el("p", { class: "explain__reading" }, says.join(" "));
   }
 
   async function fetchJSON(path) {
@@ -2296,10 +2311,12 @@
         const label = topLabel(dim, r.key);
         // A host without stats of its own cannot be picked.
         const linked = kind && (dim !== "hosts" || (state.knownHosts || []).includes(r.key));
+        const name = linked
+          ? el("button", { type: "button", class: "link clip", title: clean(r.key), onclick: () => pick(kind, r.key) }, label)
+          : el("span", { class: "clip", title: clean(r.key) }, label);
+        // Each JA4 with its own ?, which takes that one apart.
         return el("tr", { key: dim + ":" + r.key },
-          el("td", {}, linked
-            ? el("button", { type: "button", class: "link clip", title: clean(r.key), onclick: () => pick(kind, r.key) }, label)
-            : el("span", { class: "clip", title: clean(r.key) }, label), meter),
+          el("td", {}, dim === "ja4" ? el("span", { class: "top__line" }, name, ja4Help(r.key, null, true)) : name, meter),
           el("td", { class: "num" }, fmt(r.count)));
       })));
     } else if (dim === "countries") {
@@ -3621,12 +3638,15 @@
       el("p", { class: "meta" }, tr("{n} decisions in memory from its time, {blocked} of them blocked.", { n: fmt(d.evidence.decisions), blocked: fmt(d.evidence.blocked) })),
       el("div", { class: "tops" }, EVIDENCE.filter(([k]) => (top[k] || []).length).map(([k, title, kind]) => el("div", { class: "top" },
         el("h3", {}, title, k === "ja4" ? ja4Help() : null),
-        el("table", {}, el("tbody", {}, top[k].map((it) => el("tr", {},
-          el("td", {}, kind ? el("button", { type: "button", class: "link clip", title: clean(it.value),
+        el("table", {}, el("tbody", {}, top[k].map((it) => {
+          const name = kind ? el("button", { type: "button", class: "link clip", title: clean(it.value),
             onclick: () => filterBy(kind, kind === "asn" ? asnOf(it.value) : it.value) }, k === "country" ? country(it.value, true) : k === "action" ? shown("did", it.value) : clean(it.value))
-            : el("span", {}, k === "action" ? shown("did", it.value) : clean(it.value)),
+            : el("span", {}, k === "action" ? shown("did", it.value) : clean(it.value));
+          return el("tr", {},
+          el("td", {}, k === "ja4" ? el("span", { class: "top__line" }, name, ja4Help(it.value, null, true)) : name,
           it.new ? el("span", { class: "badge badge--new" }, tr("new")) : null),
-          el("td", { class: "num" }, fmt(it.count))))))))),
+          el("td", { class: "num" }, fmt(it.count)));
+        })))))),
       (d.suggestions || []).length
         ? [el("h3", { class: "suggestion-head" }, tr("Rules that would stop it")),
           el("ul", { class: "suggestion-list" }, bySuggested(d.suggestions).map((s) => suggestionItem(s, tr("in its time"))))]

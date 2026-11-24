@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Each JA4 in the top list and in an anomaly's evidence has a ? of its
+  own, which takes that one apart and says what its parts suggest: a
+  hello to an address without a name, or without a protocol for after it,
+  is more often a script's. The ? beside the list's title still says what
+  a JA4 is.
+
+### Fixed
+
+- The top lists overlapped at some window widths: a long name pushed its
+  count into the next list. A name now ends in "…" where its list ends.
+
 ## [0.20.0] - 2026-11-24
 
 ### Added
