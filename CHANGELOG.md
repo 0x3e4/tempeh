@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-11-24
+
 ### Added
 
 - The dashboard speaks German too, and so do its sign-in and the MCP
@@ -14,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flags at the sidebar's foot change it (kept in the `tempeh-lang`
   cookie). Actions, modes and client categories show in it too; rule
   titles, fields, the search syntax and the docs stay English.
+
+### Fixed
+
+- The *Logins* panel's line under an endpoint reads as its setup (*Set up
+  as:*), and says *No logins here* when the window had none: on a quiet
+  endpoint it was taken for logins that the figures did not show.
+
+## [0.17.0] - 2026-11-22
+
+### Added
+
 - Rule hits count every worker's matches since the rule was added, and a
   restart or a rollout keeps them: in Redis with a cluster (`rule_hits`),
   else in `rule-hits.json` next to the bans. They used to start over with
@@ -49,12 +62,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   heading rides the pointer as a card, the others glide aside as it passes
   them, and it settles into its place on release. The arrow keys glide it
   too; nothing glides with reduced motion.
+
+### Changed
+
+- The documentation is a page per topic in `docs/`, written to read on
+  GitHub as it is, instead of one README of 8400 lines. The README is the
+  repository's front page: what tempeh is, where to start, and every page
+  by part. The site and the dashboard's `docs/` are built from the same
+  pages, at the same addresses.
+- **GreyNoise is one of the lookups.** Its own section, API and dashboard
+  card are gone: `lookups.greynoise` turns it on (`enabled`,
+  `daily_limit`, `min_score`, `cache`), rules read
+  `client.lookups.greynoise.classification`, `noise`, `riot`, `name` and
+  the new `last_seen`, with `known` and `found` (for the old `seen`), and
+  decisions ship and are searched as `lookup_greynoise` and
+  `lookup_greynoise_<field>`. It shows under *lookups* on the dashboard,
+  its key under *service keys* as before. tempeh refuses to start with a
+  `greynoise:` section and says where it went; `client.greynoise` and the
+  `greynoise*` log fields are gone, `/api/greynoise` too (`GET /api/lookups`,
+  `PUT /api/lookups/greynoise`). The shipped `greynoise-malicious` rule reads
+  the new name. An answer the old lookups kept in Redis is asked again.
+- tempeh's own service definitions may link an address to the service's
+  web app on another host (GreyNoise's `viz.greynoise.io`); a definition
+  of your own, or one replacing a built-in by its id, still links within
+  the lookup's host or the site's.
+- *configure* → *integrations* shows one service at a time: a list on the
+  left names each with its state (*on*, *off*, *needs a key*), the one
+  picked opens beside it (`&int=` in the address), its form on the left and
+  what it did on the right. The page no longer stacks every service down
+  one narrow column.
+- AbuseIPDB's lookup and the reports to it share one page under
+  *integrations*, one under the other; an old `&int=reports` link opens it.
+- The documentation takes the whole width, prose included, as tables and
+  code did, and so do the dashboard's texts (the settings, the audit log's
+  lede, the search's note): a narrow measure beside full-width tables read
+  as cut off on a desktop.
+
+### Fixed
+
+- A rollout with Redis kept the overview's, the bots' and the other
+  stats of the last day only as far as the shared stream reached (the
+  last `cluster.redis.events` decisions, 100 000), often a few hours. Each
+  closed minute is now kept in Redis for the retention period
+  (`stats-minute:<minute>`, compressed, expiring), and a new worker puts
+  them back before it replays the stream; what the stream replays of a
+  minute put back counts for the day only.
+- The sign-in pages no longer show bare for a moment in Firefox, a blue
+  link on white while the styles load. The dashboard served its styles,
+  scripts and fonts with `no-store`, so each step of a sign-in fetched them
+  afresh, in two rounds (`app.css` imported the other two). They now carry
+  an ETag and come back as a 304 while unchanged, and the three style
+  sheets are linked side by side. The page and the API stay `no-store`.
+- The decisions search's field list hits the field under the pointer: the
+  links' hit areas lay over the next line's fields there, so a hover
+  named another field and some could not be clicked. The short names
+  (`id:`, `ip:`, ...) can be clicked too. The drain and maintenance links
+  on a phone's status page no longer overlap either.
+
+## [0.16.0] - 2026-11-20
+
+### Added
+
 - New decisions show on the dashboard within a second instead of with the
   next 15 s refresh: the live stream says when the event log moved
   (`decisions`), and the page then fetches only the list and the figures
   (totals, charts, tops, the map). The rest of the page keeps its 15 s
   refresh.
-
 - IPv4 clients in a hosting network are counted in their /24
   (`swarms.network_prefix_v4`, 0 for none), as IPv6 clients are in their
   /48: a scraper that takes the next address of a cloud meets what the
@@ -65,7 +138,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   included, so Googlebot lends Google's ranges neither clients nor a
   penalty. The rules, the trace and the dashboard say "clients" of a
   network now, not "/64s".
-
 - A host's routes, by path, method or a condition, and the backends, are
   edited on the dashboard (*configure* → *upstreams*): a card per route in
   the order they are tried, checked before a save (the lines of
@@ -153,6 +225,156 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   make an empty list, as Feodo Tracker's is at times. The last good copy
   on disk belongs to its source: a list added again under the same name
   from elsewhere starts afresh.
+
+### Changed
+
+- A route of its own with a `name` unique in its host's list gets a sticky
+  cookie named after the name, not its place, so adding or moving routes
+  keeps its visitors where they are; such routes with `sticky: cookie`
+  start over once. A sent `host` must be a name (no path or spaces), a
+  route naming a backend may not set health keys or `guarded` (the
+  backend's), and a sticky cookie may not take the name of tempeh's own.
+- GreyNoise's lookups run on an engine of their own (`internal/lookup`),
+  which other services' lookups will share. Nothing changes for GreyNoise:
+  the same queue, pace, limits and cache, and the same names in Redis, so
+  workers of two versions keep sharing answers.
+- GreyNoise looks up no client of a host under a bypass, no trusted
+  proxy's own address, and no client challenged only because the host is
+  under attack; it counts as *spared* only a client it would have looked
+  up. A daily limit raised on the dashboard lets lookups go on the same
+  day, and an address with an IPv6 zone is never looked up.
+
+### Fixed
+
+- The documentation did not build from a checkout with CRLF line ends
+  (git's `core.autocrlf` on Windows): the table of contents became a page
+  that the nav lacked.
+- The README gave the image as ~29 MB, long out of date: it is about
+  15 MB to pull, 60 MB unpacked with the documentation.
+- A reload no longer resets every upstream: one whose settings did not
+  change keeps which addresses are out or warming up, its requests in
+  flight and its connections, so a dead address does not get requests
+  again after a rule or route edit. One dropped closes its idle
+  connections.
+- GreyNoise's free allowance (50 lookups a week with a key) no longer runs
+  out in an hour. tempeh reads what the key has left from GreyNoise's
+  `X-RateLimit-*` headers and spreads it over the time until it renews,
+  shared between workers; with none left, or after a 429, it stops until
+  then rather than until midnight. Clients whose answer would change
+  nothing (banned, blocked outright, on a GreyNoise list, confirmed bots)
+  are not looked up, and the queue takes the most suspicious first. The
+  dashboard shows what is left, until when, and how many were spared.
+
+### Security
+
+- A page elsewhere that made its visitors' browsers fire requests in the
+  background could still get them refused and banned: the requests ran up
+  the client's counts (`client.rate_1m` past `flood`), and the visitor's
+  own page views were then blocked by a rule, with full penalty. Requests
+  another site's page made now count apart: the client's own requests are
+  judged without them, a cross-site one with everything, and a
+  Retry-After given to a cross-site request makes only cross-site
+  requests early. With `cluster.redis`, update all workers together: one
+  from before this release ignores everything an updated worker shares of
+  its clients (counts and reputation), until it is updated too.
+- `sensitive-files` missed a backup or dump with path parameters after its
+  name (`/db.sql;x`), which Tomcat, Jetty and Spring drop before they
+  serve `/db.sql`.
+- With `privacy.addresses: pseudonymize`, a Sigma correlation grouped by a
+  field mapped to a header that carries an address (`x-real-ip` through
+  `sigma.field_map`) kept the address in the counts shared through
+  Redis. Every group-by value now has its addresses replaced by their
+  pseudonyms, as `c-ip` already had.
+- On a host with several routes, `spec: auto` could take an API's
+  document from another route's backend (the one at the root), and every
+  request of the API was then judged by another API's endpoints;
+  robots.txt was read along the route a visitor's GET takes, not the
+  crawler's, so a route for some user agents had its crawlers judged by a
+  robots.txt they are never served. `auto` now takes a document only from
+  the route that serves the API's path, robots.txt comes from the route
+  the crawler's own GET of it takes, and the log, `tempeh check` and the
+  answer to a reload name APIs whose requests can go to several routes.
+- A page anywhere could get its visitors banned: a dozen `<img>` tags
+  pointing at blocked URLs (`/.env`) gave each visitor's address, and
+  everyone behind it, a repeat-offender ban, and four were enough for the
+  visitor's own page views to keep its reputation up until the ban came.
+  A browser's request another site's page made (`Sec-Fetch-Site:
+  cross-site` or `same-site`, from a client that looks like a browser) is
+  still refused, but builds reputation only to below the block threshold,
+  with no ban, kernel drop or network and swarm penalty. A block that only
+  the client's reputation decided earns no more penalty. A share link
+  another site makes a browser fetch counts against no one either.
+- About 45 KB of padding in the path, or 51 KB in an unrelated cookie,
+  took a request past a rule's CEL cost limit, and under the default
+  `fail_open: true` the rule was skipped: `sensitive-files` and the
+  PHP2Shell patch let such attacks through. A request past a rule's cost
+  limit now counts as matched by it whatever `fail_open` says, if the
+  rule blocks, tarpits, challenges or sends to the labyrinth (in shadow
+  mode, towards what enforcing would do); the rule tester counts it the
+  same way. A route's `when` past its cost limit refuses the request
+  instead of letting it fall to the route after it. When the rules load,
+  the log, `tempeh check` and the answer to a reload name your own rules
+  that would refuse an ordinary large request that way (8 KB in path,
+  query and cookie).
+- With `privacy.addresses: pseudonymize` and `cluster.redis`, the MCP rate
+  of a client without a session was shared under the client's address
+  (in Redis, its replicas and backups): now under its pseudonym, the same
+  on every worker.
+- After Redis lost its data, the first escalation or unblock any worker
+  made gave the shared blocklist a version again, nobody saw the loss, and
+  every worker dropped every other escalation, so the enforcers lifted
+  them in the kernel. Every worker now sees the loss for itself, whoever
+  writes first: a store that starts again has a version far from the one
+  the worker read. It then gives the store all it holds in the same write
+  and drops nothing in that round. Expired entries are removed from Redis
+  only while they are still the ones read, not after another worker
+  escalated the address again, in one change per batch of 500. A worker just
+  started answers `GET /v1/blocklist` with 503 until it has read the
+  shared list, for up to 30 seconds, so an enforcer keeps the list it had
+  instead of lifting the others' escalations. Entries from other workers
+  are left out when they overlap this worker's `kernel.never_escalate` or
+  expire later than 24 hours (or twice `escalate_ttl`).
+- The same for bans, rule modes, bypasses, the record tables (tokens,
+  shares, hosts, routes, offenders and the others) and the uploaded rules:
+  after Redis lost its data, only the worker that wrote first saw it, and
+  the others replaced their tables with what that worker had, dropping
+  bans, tokens or routes it lacked. Every worker now sees the loss and
+  gives the store what it lacks of its own, not its older values of what
+  is there. A removal made in the minute after a worker saw a loss (a
+  revoked token, a lifted ban, an ended bypass) holds: when a worker that
+  sees the loss later gives the entry back, the worker that removed it
+  takes it out again, as long as it still holds the value removed.
+- An IPv6 client outside a `kernel.never_escalate` range could still be
+  escalated, or banned as a repeat offender, with its whole /64 when that
+  /64 holds the range, taking the protected hosts along. Neither happens
+  now.
+- A client could mark healthy upstream addresses down by sending a body
+  slowly: the wait for the response headers (`timeout.response`) ran
+  while the body was still arriving, and its end counted against the
+  address. It now pauses while tempeh waits for the visitor's next bytes,
+  so a slow upload within `read` also gets its answer instead of a 504; an
+  upstream that stops taking the body, or does not answer once it has it,
+  is still given `response`. An upstream that closes a slow upload itself
+  (nginx's `client_body_timeout`) is not counted against either.
+  `limits.read_timeout: 0` now sets no bound at all, as it says. HTTP/3
+  had no read deadline at all:
+  `limits.read_timeout` and a route's `read` now hold there too.
+- The audit log's `config_diff` of a dashboard change in tempeh.yaml no
+  longer carries the user, password or query of a URL in it (an upstream,
+  a list, an Apprise URL); they stay in the file only.
+- A route the dashboard wrote into tempeh.yaml lost the checks of every
+  connection it had in the data directory: now it carries `guarded: true`
+  there, and the edge checks it again (no loopback, link-local or
+  metadata address, not tempeh's own ports, after DNS, health checks
+  too). Routes written into the file before this need `guarded: true`
+  added by hand. `upstream_allow` (by hand only) lets guarded routes
+  reach an address anyway, such as an app beside tempeh; tempeh's own
+  ports only through an entry with that address and port.
+
+## [0.15.0] - 2026-11-18
+
+### Added
+
 - The dashboard's tables sort by a click on a column's head (up, down, and
   back to their own order), and every one of them pages the same way: where
   the page stands, *newer* and *older*, and 10, 25, 50 or 100 rows a page,
@@ -241,7 +463,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whether `roles` names it. Behind the panel the sign-in pages draw the
   world in dots with requests flying in, an illustration made in the
   browser and captioned so, still with reduced motion.
-
 - GreyNoise (`greynoise`): tempeh asks GreyNoise's community API about the
   clients it blocked, challenged or tarpitted, or scored `min_score`, in the
   background and never on a request's path, at most once a second within
@@ -264,6 +485,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in shadow).
 - Links to what was set on the dashboard: an address list's source and the
   Apprise server open in a new tab, with the arrow that says so.
+- A *docs* link at the foot of the dashboard's sidebar, to `dashboard.docs_url`
+  (`TEMPEH_DASHBOARD_DOCS_URL`): tempeh's README by default, the
+  documentation you host once `setup.sh` sets it up.
+- Dashboard pages: overview, decisions, bots, rules, bans, apis, the parts of
+  the settings and audit, in a sidebar; the bar over the page keeps the two
+  icons; the time window and the host picker sit over the overview, the
+  decisions and the bots, the version and the status under *system*.
+
+### Changed
+
+- The dashboard's sidebar has an icon for each page and folds to a rail of
+  the icons alone (« and »), kept so in the browser, a tooltip naming each
+  page. Its name stands alone beside the logo with the line under it. On a phone the menu button moved to the bar's right end and
+  turns into ✕ while the pages are open.
+- *Hosts* finds names as they are typed in its field, a `*.domain` by a
+  name it serves too; admins still add what is typed with *serve*.
+- The note on where the dashboard's changes go stands once, at the foot of
+  *status*, across its width, not under every part of the settings.
+- The dashboard's tables keep words whole (a short column no longer breaks
+  "microsoft" into a letter a line), set their columns further apart on a
+  desktop, and end rows with their actions flush right.
+- The documentation reads easier: the prose in the reader's own system face at
+  16 px on a line of about 80 characters, Martian Mono kept for headings
+  and code, notes and screenshots in the site's colours and width. Long
+  lists and paragraphs became short sections, tables and notes, with
+  rarely needed detail folded away; the highlights come in four short
+  tables, each row linking to its page. The dashboard has three pages
+  (the dashboard, changing things, signing in and roles), logins one of
+  their own, and the screenshots show the dashboard as it is now.
+- The dashboard has a sidebar with its pages in four groups (monitor,
+  protect, configure, system) where it had tabs across the top, and a bar
+  over the page that says where you are beside the live status; on a phone
+  the sidebar is a bar with a menu. The decisions are a page of their own
+  (`?page=decisions`; a link with filters from before opens it), the swarms
+  moved to *bots*, and the parts of the settings are the sidebar's items.
+  Lists and two-column parts take their columns from the width beside the
+  sidebar.
+- The dashboard header's wordmark keeps its colour on hover.
+- The dashboard's settings are in parts, each its own item in the sidebar
+  (*configure*: *hosts* (served and refused), *upstreams*, *access* (shared
+  links and API tokens), *integrations*, *pages*; *system*: *status*). The
+  part is in the address (`?page=settings&sec=...`), and each
+  part fetches only what it lists, where the page loaded everything before.
+  In the pages editor the page tabs lead both columns: the fields are the
+  texts of the page in the preview, then what every page shares, and the
+  preview stays beside them while you scroll.
+- The documentation image and the nginx setup.sh writes run nginx 1.31.9
+  on alpine-slim (from 1.30.6). It fixes nginx's HTTP/2 use-after-free
+  and window underflow (CVE-2026-123633, CVE-2026-123007), out today,
+  taken at once as they are critical. The slim image keeps what the
+  configs use: the HTTP core, HTTP/2, TLS, realip and stream are built in,
+  and both configs pass `nginx -t` in it.
+
+### Fixed
+
+- The decisions' *labyrinth* filter shows once a rule that sends there is
+  loaded (enforce or shadow) or a page of it went out, on the decisions
+  page too; it showed only while the overview's window counted a page.
+  The status has `labyrinth` and a `labyrinth` counter for it.
+- Rule hits no longer go back to 0 on every reload (a rule edited or
+  switched, Sigma fetched, tempeh.yaml changed, another worker's change):
+  a rule keeps its count by its id, on *Rules* and in
+  `tempeh_rule_hits_total`. Counts are a worker's, since it started; the
+  page says so.
+- The dashboard's bar no longer says *live* after *pause* closed the
+  stream.
+- The alerts' state no longer repeats the Apprise server beside it; the form
+  shows it.
+- A button that asks *sure?* first (remove, unban, withdraw and the
+  others) could act on the first click after the dashboard refreshed its
+  list, without asking: its state now holds across a refresh.
+- The dashboard showed a GreyNoise token link whole, token and all; it shows
+  links without their token now.
+- Counts in the overview's top lists broke across lines on wide screens;
+  a count keeps its digits together.
+- No blue tap flash or autofill colour on the dashboard's buttons and
+  fields (the sign-in's *Continue* among them).
+- GreyNoise's HTTP 429 with a key set no longer suggests getting a key; it
+  says the key's own limit is reached until tomorrow.
+
+## [0.14.0] - 2026-11-16
+
+### Added
 
 - Alerts are set on the dashboard (*Settings* → *integrations* → *Alerts*,
   admins): the Apprise server, the destinations or a saved configuration's
@@ -276,7 +580,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   into tempeh.yaml. An environment variable (`TEMPEH_APPRISE_URL`,
   `TEMPEH_APPRISE_URLS`) wins over both. `GET`/`PUT /api/notify`, `POST
   /api/notify/test`.
-
 - *Settings* → *integrations* on the dashboard, starting with the address
   lists (`feeds.lists`): each with a dot for its state (loaded, stale,
   failed), its entries, when it was fetched and where from, and why one
@@ -285,7 +588,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   into tempeh.yaml and the list is fetched at once (`GET`, `POST
   /api/feeds`, `DELETE /api/feeds/{name}`, in the audit log). The README
   has a section *Address lists* with rules that use them.
-
 - Changes made on the dashboard or through the admin API to hosts, routes,
   bot rules, rule modes and the pages' look go into tempeh.yaml itself
   (`write_config: auto`, when tempeh may write the file), so the file is
@@ -335,7 +637,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sync when it changed the rules, reloads for `SIGHUP` or a changed file,
   and shared links opened as `view`. A bot rule's record names its action
   `bot_action`: as `action` it hid the route in the log systems.
-
 - Older decisions read back from Loki, OpenSearch and Elasticsearch too,
   not only Graylog: `events.history.from: loki` reads what a `loki` output
   sent (the streams it labels, with `labels` for its static ones and
@@ -372,7 +673,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stopping tempeh (the log, `ctl status` and the dashboard say why, and
   `tempeh check` finds it first), and a failed search shows its reason on
   the dashboard even behind a proxy that replaces 5xx pages.
-
 - `unchecked` in an entry of `openapi.apis`: paths the document is not
   about, with what is below them, such as the API's own documentation
   pages (`[/api/docs, /api/redoc]`). Their requests are not checked against
@@ -387,6 +687,203 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the window it shows (an hour, a day, all days) and names the accounts
   with the most failed tries; its accounts column stays the tracker's own
   window, which the rules judge by.
+
+### Changed
+
+- `notify` is taken up on reload, and a change made on the dashboard at
+  once on every worker, where it needed a restart; the attack watch reads
+  its threshold every minute. tempeh never sends alerts to link-local or
+  cloud metadata addresses.
+- apprise-api 2.0.2 in `compose.yml.example` and `setup.sh` (was 1.5.4);
+  tempeh's requests work unchanged with it (checked: destinations sent with
+  the message, the server's own, and a saved configuration with a tag).
+- A reload takes up `feeds.lists`, which needed a restart: a list that
+  stays keeps what it holds, a new one or one with another address is
+  fetched at once, a removed one names no client from then on. tempeh no
+  longer fetches a list from loopback, link-local or cloud metadata
+  addresses (a list's address can now come from the dashboard), as for
+  routes added there; such a list fails with why.
+- The dashboard's sign-in (`dashboard.auth: oidc`) is one panel in the
+  middle of the screen, with a filled button that names the provider's
+  host (*Sign in with id.example.com*); a sign-in that went wrong says so
+  on the same panel, with a red rule on top and the button again. The page
+  *No access* now finds its styles when the dashboard sits under a path.
+- *Settings* → *Status* says less and shows more: the workers each with a
+  dot and their state, the version they run (yellow when it differs from
+  the one you look at), when they started and their last heartbeat, with
+  how they sync beside the heading (*Redis connected*, the interval, when
+  this worker last synced; red when Redis does not answer). The rules and
+  lists tempeh loads (Sigma sync, address lists, the ASN database, log
+  outputs, older decisions) are a table with a state dot each, the
+  upstream addresses have dots for their state and health check, the
+  hosts served are a count that opens *hosts*, and where the data is kept
+  is folded away. Each worker's heartbeat in Redis carries its version and
+  start, and `/v1/status` lists them (`nodes`) with `cluster`; a worker on
+  an older version shows as *unknown* until it is updated.
+- The decisions search (`q=` of `/v1/events`, `/v1/events/history` and
+  `/v1/events/summary`, the dashboard's search field, `tempeh ctl events
+  -q`) takes Lucene's query syntax, the one many log systems read, with the
+  field names log shipping gives a decision: words, phrases, `AND`, `OR`,
+  `NOT`, `+` and `-`, parentheses, `field:value` (`country:(CN OR RU)`,
+  `ip:203.0.113.0/24`, `path:/wp-*`), ranges (`status:[400 TO 499]`,
+  `score:>=50`) and `_exists_:field`. Before, it was one piece of text
+  searched for as typed; now words are separate, and as in Graylog OR is
+  the default: `GET /admin` finds `GET` or `/admin`, `"GET /admin"` the
+  phrase. A query that does not parse is a 400 saying why, where a long one
+  used to be cut at 200 characters. Searching older decisions in Graylog,
+  the fields Graylog holds as matched here go to it with the query, rebuilt
+  from the parsed query, so a rare match no longer needs paging through
+  every decision. With pseudonyms an address in the query finds the client
+  by its pseudonym, as `ip=` does; a shared link's summary masks the
+  addresses in its query, and a query that only leaves decisions out no
+  longer picks a link's decisions.
+- The dashboard's decisions search: the field takes the row, offers the
+  fields as you type and a field's values after its colon (from the top
+  lists and the decisions on the page), your last searches in an empty
+  field, and `/` jumps to it. Under it stands how many decisions in memory
+  match, with a button that searches Graylog for older ones, or why the
+  query does not read; a typo no longer shows as a failed load retried
+  every refresh, and a query still being typed (`country:`, a trailing
+  `AND`, an open quote) waits for Enter. *syntax* opens examples and the
+  fields, the filters from clicks are pills under the field, and the
+  matches are underlined in the rows. On a phone the field no longer runs
+  past the screen.
+
+### Fixed
+
+- In a decision's trace, pointing at the lower half of the country picked
+  the network below it, whose hit area reached over the country; and the
+  country was not underlined as a link. Links in the trace now reach only
+  half way to the next row.
+- The audit log named the proxy in front of the dashboard or the admin API
+  as where a change came from, never the person behind it. With the proxy
+  in `trusted_proxies`, `remote` is now the person's address, read from
+  `X-Forwarded-For` as the edge reads it, and the new `peer` the proxy. The
+  addresses lose the port (`remote` was `203.0.113.7:51234`), and with
+  `privacy.addresses: pseudonymize` they are pseudonyms, as the privacy
+  section always said: until now `remote` stayed the address.
+
+### Security
+
+- With `privacy.addresses: pseudonymize`, every request of a banned client
+  recorded the address the ban holds in its decision reason (`ban … (ip
+  203.0.113.50)`), next to the client's pseudonym, so the address reached
+  `events.jsonl`, the Redis stream, log shipping, shared links and the
+  escalation alert, and linked that day's pseudonym to it. The reason now
+  names the ban's address or network by its pseudonym.
+- With `listen.onion`, an MCP endpoint whose `clients` named the ULA range
+  `fc00::/7` (a common container network) let in every onion visitor,
+  since tor's circuit addresses lie in it: an internal MCP server with
+  `auth: upstream` was open to anyone on Tor. A circuit now matches only a
+  `clients` entry that names circuits, as `trusted_proxies` already never
+  trusted one.
+- Any client could leave an upstream address out for
+  `upstream_fail_timeout`, one request per address: a body whose denied
+  field (`__proto__` by default) came after the buffered part failed the
+  upstream request, and that failure counted against the address. Sticky
+  visitors were moved off it, traffic went to the others and then to
+  backups, and the status showed the address down. A body that ends on the
+  client's side (refused by the body limits, or no longer sent) now leaves
+  the address in use.
+- The image's SigmaHQ rules ran in shadow only until the first runtime
+  sync, which the shipped config runs at the start: a rule unchanged in
+  the archive since the build counted as running already, not as new, so
+  it went straight to the mode its status gives. The first sync now counts
+  the image's copies as new, so `new_rules: shadow` keeps them in shadow.
+- An upgrade the reverse proxy refused never left the in-flight count:
+  asked for `Upgrade: websocket, x`, a WebSocket server that takes a token
+  list answers `101` with `websocket`, the proxy refuses the mismatch with
+  502 without closing the answer, and the count stayed up until a restart.
+  With `least_conn`, a client pinned by its sticky cookie could steer every
+  new visitor off an address, and the status and metrics showed requests
+  that were long done. Such a 101 is now refused before the proxy sees it,
+  which ends its count.
+- A `cidr` ban written IPv4-mapped (`::ffff:198.51.100.0/120`) was taken
+  and listed as in effect but matched no client, since clients are looked
+  up by their IPv4 address. It now bans its IPv4 network (`/24` here), as
+  an `ip` ban already did for a mapped address; one shorter than `/96` is
+  refused.
+- Behind a `strip_prefix` route, a cookie the app set without a Path (or
+  with an empty or relative one) on its answer to the bare prefix (`/api`,
+  no slash after it) held for `/`, the browser's default for that address,
+  and reached every other backend of the host: the app's session in
+  another app's hands, which the cookie rewrite is there to prevent. Such
+  a cookie now gets `Path=` the route's prefix.
+- A reload still named nothing when it changed settings only a restart
+  takes up, such as `login.endpoints`, `feeds.lists`, `swarms.enabled`,
+  `state.max_clients`, `costs.learn`, `upstream_timeout`,
+  `upstream_balance`, `notify` or the admin token: an operator who added
+  login tracking or a blocklist feed was told nothing was pending while it
+  never ran. The restart list now covers every setting a reload does not
+  take up, by its path in `tempeh.yaml` (`state.max_clients`), and a test
+  checks every setting of the configuration, so one added later counts as
+  needing a restart until it is known to reload.
+- With `cluster.redis`, a ban made on a worker that started before Redis
+  answered (through the API, which answered 201, or for a repeat offender)
+  went into its file only and was dropped once Redis answered, on every
+  worker. Such a worker now refuses bans with 503 (*not shared yet*) until
+  Redis does, as it already refused changes to tokens and the other tables.
+- When Redis lost its data, the first ban (or token, bypass, host, route or
+  offender change) a worker made before the next refresh replaced what the
+  workers held: the store then held that one change, so every other ban,
+  permanent operator bans included, was lifted on every worker, and the
+  record tables and their files were cut down to it. A change after such a
+  loss now gives the store the worker's bans or table first, as a refresh
+  already did.
+- With `privacy.addresses: pseudonymize`, one client could stop operators
+  from acting on new clients by pseudonym for the rest of the day: every
+  address in its `X-Forwarded-For` (some 5,000 per request) was remembered
+  for resolving, and once 200,000 were, no client seen later resolved, so
+  ban and forgive by pseudonym answered 400 and the counts shared through
+  Redis were dropped for them. Header addresses are now pseudonymized
+  without being remembered, and a full table pushes out its oldest
+  entries instead of refusing new ones.
+- A link to several decisions picked by an address named that address in
+  its scope (*from 203.0.113.7*) despite `privacy.addresses:
+  pseudonymize`: on the link's page, in `GET /v1/shares` for readers, in
+  `shares.json` and in the audit log, next to the client's pseudonym. The
+  scope now names the client by its pseudonym. And in a summary link, a
+  network (`ip=203.0.113.7/32`) showed in full, where an address is
+  masked; a network now shows no more than a masked address.
+- With `privacy.addresses: pseudonymize`, tempeh's own console log still
+  named clients by address in net/http's lines (*TLS handshake error from
+  203.0.113.7:51234*), which any client triggers at will. Those lines now
+  name the client by its pseudonym too.
+- The sticky cookie (`sticky: cookie`) named an address by a hash of the
+  cookie's name and the address's URL, with no secret: a visitor could try
+  internal addresses against it (all of 10.20.0.0/16 on port 8080 in
+  milliseconds) and learn where the upstream is, and compute the cookie for
+  a backup or drained address. It is now a MAC under the key the workers
+  share. Visitors stuck to an address move once after the update.
+- With `privacy.addresses: pseudonymize`, repeat offenders stayed in
+  `offenders.json` until it held 20,000, long after `forget`, under a
+  pseudonym from a key that never changes: whoever later held the key file
+  could recover their addresses, and through the ban's end time link them
+  to that day's pseudonyms in archived events, although the docs said a
+  finished day's pseudonyms point to no address even then. A client is now
+  dropped once `forget` has passed after its last ban, checked every
+  minute, and the docs and *Settings → Status* say what the second key
+  keeps until then.
+- After Redis lost its data, the version of each shared table counted up
+  from 0 again, and a worker reloads a table only when its version is not
+  the one it read last: reaching that number exactly, a worker missed a
+  change (a ban, a removal) until the next one. A version now starts at a
+  random number where there is none. And a worker whose last change was
+  its first ban did not notice the loss before its next refresh, since it
+  kept the version it read before writing; it now also counts an empty
+  store as lost while it holds bans.
+- Rule modes had the gaps bans had with `cluster.redis`: a mode set on a
+  worker that started before Redis answered went into its file only and
+  was replaced by Redis's once it answered (an enforce someone chose back
+  in shadow), and after Redis lost its data the first mode set before a
+  refresh replaced every other override on every worker. Rule modes now
+  wait for Redis too (503 until it answers), and a change after a loss
+  gives Redis the worker's overrides first. Bypasses get the same check
+  after a loss.
+
+## [0.13.0] - 2026-11-15
+
+### Added
 
 - Upstream addresses drained or put in maintenance, from Settings →
   Status (operators), `tempeh ctl servers` or `POST /v1/servers`. A
@@ -496,6 +993,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is left out. `shadow` only records, `off` measures nothing. New
   counters `tempeh_challenges_automated_total` and
   `tempeh_challenges_harder_total`.
+
+### Fixed
+
+- The audit log missed some changes. An admin API token asking for more
+  than its role (a viewer's token banning) was refused without a record,
+  where the dashboard recorded the same; a change whose handler panicked
+  left none; a SigmaHQ sync and a test of the log outputs recorded that
+  they ran but not what they did. Each now has its record: the refusal
+  with the token, its role and the role needed; a panic as a 500 with the
+  panic; a sync with the version, the counts of new, updated, removed and
+  refused rules and their ids; a test with each output's result. A test
+  now sends every route of the admin API and the dashboard that may
+  change something and fails for one that leaves no record. It found
+  `DELETE /v1/bypass/{host}` panicking in a server built without a bypass
+  store, which now starts with one in memory.
+
+### Security
+
+- An attacker with many addresses could slow every request down with
+  bans: each was checked against every ban, the expired ones included
+  until someone listed them, and repeat offenders' bans had no bound, so
+  enough IPv6 /64s made tens of thousands, each rewriting
+  `bans.json` whole. A request is now looked up in an index (the same
+  cost however many bans there are), expired bans leave the file within
+  half a minute, repeat offenders' bans stop at
+  `state.offender_bans.max_active` (5000) in effect and `per_minute` (60)
+  new ones per worker, past which the reputation alone blocks
+  (`tempeh_offender_bans_skipped_total`), and bans altogether at 50,000
+  (`POST /v1/bans` answers 409).
+
+## [0.12.0] - 2026-11-11
+
+### Added
+
 - *Settings* → *Status*, `tempeh ctl status` and `upstreams` in
   `/v1/status` list every upstream address, the main upstream's and the
   routes', with its weight or backup, its health check, whether this
@@ -538,6 +1069,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   addresses, the most frequent first; up to 200 lines are kept, and the
   report counts the rest. The figures at the top count every decision.
   Links made before keep their report as it was.
+
+### Changed
+
+- quic-go 0.65.0 (from 0.64.1), a week after its release, for HTTP/3 at
+  the edge. govulncheck finds nothing tempeh reaches.
+
+### Fixed
+
+- A path parameter with an encoded slash (`%2F`, as `encodeURIComponent`
+  writes it) did not match its OpenAPI template: tempeh decoded the path
+  before splitting it, so `/targets/ghcr.io%2Forg%2Fimage` had four
+  segments, and `https%3A%2F%2F` lost a slash. Those requests counted as
+  `api.unknown` (rule `api-unknown-endpoint`) and showed as endpoints
+  'not in it' on the *apis* page. The path is now split first and each
+  segment decoded on its own; a segment hiding `.` or `..` between
+  encoded slashes still counts as the decoded path. Endpoints learned
+  before stay listed as 'not in it' until the API learns anew (its
+  settings change, or its saved snapshot goes).
+- The dashboard's notes and paragraphs ran to half the width (72 or 65
+  characters); they now use the full width, and the endpoint column of
+  the *apis* page takes the room the table has.
+
+## [0.11.0] - 2026-11-08
+
+### Added
+
 - Link previews and icons. A link to the dashboard pasted into a chat
   shows its name, a line and the logo (Open Graph tags with the image's
   full address), and the dashboard has a `favicon.ico` and an
@@ -552,6 +1109,148 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `visitor_cookie.name` for the visitor cookie (default `tempeh_visit`),
   for example so they don't name what guards the site. Both apply on
   reload; `__Host-` and `__Secure-` names are refused.
+
+### Changed
+
+- Dependencies brought up to date, each released at least a week ago:
+  cel-go 0.33.2, maxminddb-golang 2.9.0, and the indirect cel.dev/expr
+  0.25.3, go.yaml.in/yaml 3.0.6 and protobuf 1.36.12; in the compose
+  example and what setup.sh writes, Prometheus 3.15.1, Grafana 12.4.14
+  and apprise-api 1.5.4 (the compose example used `latest`). govulncheck
+  finds nothing tempeh reaches. mkdocs-material 9.8.1 waits until
+  it is a week old.
+
+### Fixed
+
+- Behind a CDN or proxy in `trusted_proxies` that opens its own TLS
+  connection to tempeh (Cloudflare with tempeh as the origin), the
+  connection's TLS handshake, TCP SYN, HTTP/2 settings and round trips
+  were taken for the client's. Every browser behind it got
+  `ua_tls_mismatch` (rule `ua-tls-mismatch`, +40) and often
+  `ua_h2_mismatch`. A request such a proxy forwards for another client now
+  takes nothing from the connection, only `ja4_header` if set. Clearances
+  and visitor cookies given to those clients end once, since they were
+  bound to the proxy's JA4.
+
+### Security
+
+- Dependencies brought up to date, each released at least a week ago. Go
+  1.27.4 (its net/http `MaxBytesReader` fix) builds the image, which now
+  runs on distroless `static-debian13`: the debian12 images are frozen and
+  no longer get CA certificates or time zone updates. golang.org/x/crypto
+  0.59.0, x/sys 0.50.0, x/sync 0.25.0 and x/text 0.44.0;
+  mkdocs-material 9.8.1 for the docs. In the compose example and what
+  setup.sh writes: apprise-api 2.1.0 (2.0.2 carries an Apprise library
+  open to a YAML alias bomb in configs), Grafana 12.4.15 (eight CVEs),
+  Prometheus 3.16.0, Caddy 2.11.9 and Traefik 3.7.19 (both fix advisories,
+  none reachable from the configs setup.sh writes). govulncheck finds
+  nothing. Then also, ahead of the week: cel-go 0.33.4 (cost estimates of
+  index, bind and distinct), x/net 0.63.0, maxminddb-golang 2.9.1,
+  mkdocs-material 9.8.2 (a fix for its privacy plugin, which tempeh's docs
+  do not use), and in the compose example and setup.sh haproxy 3.4.8,
+  valkey 9.1.4 and nginx 1.30.7.
+- An MCP endpoint's checks could be skipped with a path below it that
+  turns into an OAuth path once `;parameters` are dropped or `\` is read
+  as `/`, such as `POST /mcp/..;/.well-known/oauth-protected-resource`.
+  tempeh took it for OAuth discovery and forwarded it with no token, any
+  Content-Type, and no method, tool or rate check, while a router serving
+  `/mcp/` hands it to the MCP server. Such a path is now the endpoint, and
+  an OAuth path takes POST only as written; other spellings of it are
+  read with GET only.
+- With `cluster.redis`, a revoked API token (or a withdrawn share link,
+  an ended bypass, a removed host, route or bot rule) could become valid
+  again. A worker that started before Redis answered took the removal
+  into its file only, and dropped it when Redis did; and since workers on
+  Redis never wrote their files, a worker restarting after Redis lost its
+  data filled it again from an old file. Such a worker now refuses those
+  changes (503, *not shared yet*) until Redis answers; workers keep their
+  files as Redis has them; and when Redis comes back without its data,
+  the running workers give it these tables again, as they have them.
+  *Settings → Status* says that changes wait for Redis.
+- One client could hold the whole MCP message budget and lock every
+  other client out of MCP with 503: each message reserved the full
+  `max_body` of the 64 MiB until its answer was done, which made 256
+  slots, as many as one address may have requests in flight. A message
+  now reserves its `Content-Length` (else `max_body`) and keeps only its
+  size once read, and one client (an address, or an IPv6 /64) may hold at
+  most 4 MiB; beyond that it gets 429 itself.
+- A JSON body in UTF-16 could hide denied keys (`__proto__` by default,
+  and any of `deny_fields`) and nesting of any depth from the body
+  limits: one character with a `0x22` byte in UTF-16 (`Ģ` is `22 01`)
+  ended a string early for tempeh's byte scanner, while Jackson, or
+  body-parser on a charset, read every key after it. JSON with NUL bytes
+  (UTF-16 or UTF-32) is now refused as `json_encoding`, as XML with them
+  already was.
+- Viewers could read credentials from configured URLs: the key in the
+  query of a log output's URL showed in `last_error` of `/v1/status` when
+  the URL also had a password (net/http writes it as `user:***@`, which
+  the string match missed), and an OpenAPI `spec` URL showed its user,
+  password and query in `/v1/openapi` and the dashboard. Both are now
+  shown without user, password and query, in the log too.
+- A request for a host tempeh does not serve (answered 421) still fetched
+  robots.txt and an API's document from the upstream under its name. A
+  crawler-claiming client could push served hosts out of the robots.txt
+  cache, so robots-txt-ignored stopped applying on them, and could decide
+  which document a `*.` API checked every subdomain against, or keep it
+  unloaded so nothing was checked. Only served hosts fetch now, and a
+  `*.` API that fetches its document from the upstream names the served
+  name it is fetched under in the new `document_host`.
+- An HTTP/1.1 request head sent in small pieces (one byte per TLS record
+  is enough, and no load balancer in front changes that) cost CPU
+  quadratic in its size before any decision: the header-order capture
+  split the whole head again on every read, about 0.3 s of CPU per
+  connection. It now looks at each byte once.
+- Once the per-key rate tables (MCP message rate, shared-link lookups,
+  verified-operator rate) or the MCP session table were full, every new
+  key went through the whole table under the lock all other clients wait
+  on: a client with many addresses made each MCP message cost
+  milliseconds and stalled everyone else's. A full table now drops idle
+  entries at most once a minute, else the oldest of a few.
+- Eight decoy values of the account field before the real one hid it from
+  the login account counts: only the first eight names counted, while
+  PHP, Rails and Django log in with the last value, so
+  `login.account_failures` and `login.account_clients` stayed at nothing
+  for the attacked account. Beyond eight values, the first and the last
+  ones are now kept.
+- An OpenAPI body check passed a key that differs from a declared
+  property only in case (`{"role":"user","ROLE":"admin"}` against
+  `enum: [user]`): the key counted as an additional property, while Go's
+  `encoding/json` and .NET bind it to the property. Such a key is a
+  violation now.
+- A Web Bot Auth agent's key stayed trusted after it expired, until the
+  hourly refetch, and for ever once the agent emptied its directory, it
+  answered 404 or 410, or could not be reached: with a retired or leaked
+  key, anyone could sign requests as that agent (ChatGPT agent by
+  default) and skip the rules that spare verified bots. A key's `nbf` and
+  `exp` are now checked when it is used, a directory that answers without
+  it ends it, and an unreachable one keeps its keys for at most 24 hours.
+- A reload kept what the edge, the admin API and the event log read at the
+  start (`trusted_proxies`, `metrics_auth`, the event redaction,
+  `never_escalate`, `fail_open` and more) and named none of it in its
+  restart list: a proxy removed from `trusted_proxies` and reloaded (the
+  shipped config reloads on every edit) could still set the client
+  address through X-Forwarded-For, past a ban on itself. The restart list
+  now names all of it, compared with what the process started with, so it
+  keeps saying so on every reload until the restart.
+- A SigmaHQ rule carrying the id of a local rule (tempeh's own, whose ids
+  are public, or one in `sigma.paths`) replaced that rule on the next
+  sync, since the synced set outranks `sigma.paths`, or removed it without
+  notice if the copy was deprecated. Such rules are now left out of the
+  sync, which names them (`refused` in `/v1/sigma/sync`, `tempeh ctl sigma
+  sync`, the dashboard and the `sigma_sync` alert).
+- The image build takes the SigmaHQ rules from the unsigned master
+  archive as they are that day, and they ran in the mode their status
+  gives: one critical rule matching everything on master would have
+  blocked every request in every image built then, without the shadow
+  phase the runtime sync gives new rules. The image's SigmaHQ rules
+  (`rules/sigma/sigmahq`) now run in shadow mode until the runtime sync
+  brings them; `sigma.overrides` or a mode set at runtime enforces one
+  before that.
+
+## [0.10.0] - 2026-11-07
+
+### Added
+
 - Where the data is kept: *Settings → Status*, `tempeh ctl status` and
   `storage` in `/v1/status` list each kind of state (bans and rule
   modes, hosts and routes, tokens, counters, correlation counts, the event
@@ -679,14 +1378,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signatures, paths, hosts, the challenge's redirect target and robots.txt.
   Each checks a property beyond not crashing (see *Development*).
   `scripts/fuzz.sh` and `make fuzz` run them all.
-
 - A spool for log outputs: with `spool_mb` an output keeps its records on
   disk (`logging.spool_dir`, by default `logspool` next to
   `state.bans_file`) until they were delivered, so an outage or a restart
   loses nothing until the spool is full, and then the oldest records.
   `tempeh ctl status` and `/v1/status` say how many wait;
   `tempeh_log_spool_records` and `tempeh_log_spool_bytes` on `/metrics`.
-
 - The decisions by AI bot (with whether its claim held), MCP call, client
   category and response: a row of *AI bots and agents*, *MCP calls*,
   *Clients by category* or *Responses* on the dashboard shows them, and
@@ -695,6 +1392,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bot operators' address lists in the status (`bot_lists` in
   `/v1/status`, *bot address lists* on the dashboard, `tempeh ctl status`):
   how many loaded, how old, and which the last download did not get.
+
+### Changed
+
+- Sigma rules a request cannot match are no longer evaluated: tempeh works
+  out the literals each rule requires (strings, wildcard parts, a literal
+  every match of a regex has) and finds those of all rules in one
+  Aho–Corasick pass per field and request. What matches is unchanged; a
+  test and a fuzz target compare every rule with and without it. With
+  the SigmaHQ rules, evaluation takes about 30% less time.
+- Every admin API call takes a role, as on the dashboard: the read token
+  is a viewer, the admin token an admin. A valid token whose role does not
+  suffice (the read token on a change) now gets 403 instead of 401.
+- The HTTPS listener terminates TLS in tempeh's own listener and hands the
+  connections to net/http, which serves HTTP/1.1 and HTTP/2 on them as
+  before (handshake timeouts, `Request.TLS`, the reply to plain HTTP on
+  the HTTPS port). New dependency: `golang.org/x/net` (only its HPACK
+  decoder); `golang.org/x/sys`, `x/sync` and `x/text` move to the versions
+  it needs.
+- A bot's claim is *verified*, *not verified* (the operator documents a
+  check and it failed) or *unverifiable* (tempeh has no check for it), where
+  the lists said *unverified* for both of the last two.
+- The Valkey that `./setup.sh` runs for a cluster is pinned to 9.1.3
+  (`valkey/valkey:9.1.3-alpine`), where it took the latest 8.
+
+### Fixed
+
+- A robots.txt with a `User-agent:` line that names no bot (empty, or only
+  `/`) stopped tempeh: reading it panicked in the goroutine that loads the
+  file, at the first request to that host with a crawler's User-Agent,
+  which anyone can send. Such a line now
+  names no bot and keeps the group going, as crawlers read it.
+- An XML body with a NUL byte was refused for the NUL even when something
+  before it (a document type declaration) broke a limit first, so its
+  reason depended on how the client cut its writes. The first violation
+  in the body is now the reason, however it arrives.
+- A Host header with an IPv6 zone (`fe80::1%eth0`), whose zone can hold
+  any character, counted as a host name in rules, stats and logs. It is
+  now no host name, like other junk headers.
+- A CEL rule added with `rules:` around it, as copied from a policy file,
+  was stored wrapped twice and failed to load with "rule without id". It
+  is now stored as the rule alone.
+- An added rule that does not load was in no list, so it could be neither
+  seen nor deleted in the dashboard. *Rules* now shows it first, with why,
+  and with *edit* and *delete*.
+
+## [0.9.0] - 2026-11-03
+
+### Added
 
 - Sharing a decision: a link for someone without the dashboard, such as the
   visitor who was refused, to a report of one request at
@@ -714,9 +1459,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The page editor previews the shared link's pages, and their heading,
   message, button and expired-link texts are `pages.texts` (`share_*`),
   in every language tempeh speaks.
-- A *docs* link at the foot of the dashboard's sidebar, to `dashboard.docs_url`
-  (`TEMPEH_DASHBOARD_DOCS_URL`): tempeh's README by default, the
-  documentation you host once `setup.sh` sets it up.
 - Bot management: the dashboard's *bots* page, `/v1/bots` and
   `tempeh ctl bots` allow verified bots, allow only them, challenge or block
   a whole category (search engines, AI crawlers, SEO crawlers, tools, ...),
@@ -725,10 +1467,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `client.bot_score`: how likely a request is automated, 0 to 100, for
   rules, the trace and `tempeh ctl why`; the bots page shows the requests by
   score band.
-- Dashboard pages: overview, decisions, bots, rules, bans, apis, the parts of
-  the settings and audit, in a sidebar; the bar over the page keeps the two
-  icons; the time window and the host picker sit over the overview, the
-  decisions and the bots, the version and the status under *system*.
 - The protection shield: a gold rim while tempeh enforces, red while it
   doesn't, filled while everyone is challenged. Its menu says what is in
   effect and what each choice does.
@@ -801,181 +1539,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The documentation is a page per topic in `docs/`, written to read on
-  GitHub as it is, instead of one README of 8400 lines. The README is the
-  repository's front page: what tempeh is, where to start, and every page
-  by part. The site and the dashboard's `docs/` are built from the same
-  pages, at the same addresses.
-- **GreyNoise is one of the lookups.** Its own section, API and dashboard
-  card are gone: `lookups.greynoise` turns it on (`enabled`,
-  `daily_limit`, `min_score`, `cache`), rules read
-  `client.lookups.greynoise.classification`, `noise`, `riot`, `name` and
-  the new `last_seen`, with `known` and `found` (for the old `seen`), and
-  decisions ship and are searched as `lookup_greynoise` and
-  `lookup_greynoise_<field>`. It shows under *lookups* on the dashboard,
-  its key under *service keys* as before. tempeh refuses to start with a
-  `greynoise:` section and says where it went; `client.greynoise` and the
-  `greynoise*` log fields are gone, `/api/greynoise` too (`GET /api/lookups`,
-  `PUT /api/lookups/greynoise`). The shipped `greynoise-malicious` rule reads
-  the new name. An answer the old lookups kept in Redis is asked again.
-- tempeh's own service definitions may link an address to the service's
-  web app on another host (GreyNoise's `viz.greynoise.io`); a definition
-  of your own, or one replacing a built-in by its id, still links within
-  the lookup's host or the site's.
-- *configure* → *integrations* shows one service at a time: a list on the
-  left names each with its state (*on*, *off*, *needs a key*), the one
-  picked opens beside it (`&int=` in the address), its form on the left and
-  what it did on the right. The page no longer stacks every service down
-  one narrow column.
-- AbuseIPDB's lookup and the reports to it share one page under
-  *integrations*, one under the other; an old `&int=reports` link opens it.
-- The documentation takes the whole width, prose included, as tables and
-  code did, and so do the dashboard's texts (the settings, the audit log's
-  lede, the search's note): a narrow measure beside full-width tables read
-  as cut off on a desktop.
-- A route of its own with a `name` unique in its host's list gets a sticky
-  cookie named after the name, not its place, so adding or moving routes
-  keeps its visitors where they are; such routes with `sticky: cookie`
-  start over once. A sent `host` must be a name (no path or spaces), a
-  route naming a backend may not set health keys or `guarded` (the
-  backend's), and a sticky cookie may not take the name of tempeh's own.
-- GreyNoise's lookups run on an engine of their own (`internal/lookup`),
-  which other services' lookups will share. Nothing changes for GreyNoise:
-  the same queue, pace, limits and cache, and the same names in Redis, so
-  workers of two versions keep sharing answers.
-- GreyNoise looks up no client of a host under a bypass, no trusted
-  proxy's own address, and no client challenged only because the host is
-  under attack; it counts as *spared* only a client it would have looked
-  up. A daily limit raised on the dashboard lets lookups go on the same
-  day, and an address with an IPv6 zone is never looked up.
-- The dashboard's sidebar has an icon for each page and folds to a rail of
-  the icons alone (« and »), kept so in the browser, a tooltip naming each
-  page. Its name stands alone beside the logo with the line under it. On a phone the menu button moved to the bar's right end and
-  turns into ✕ while the pages are open.
-- *Hosts* finds names as they are typed in its field, a `*.domain` by a
-  name it serves too; admins still add what is typed with *serve*.
-- The note on where the dashboard's changes go stands once, at the foot of
-  *status*, across its width, not under every part of the settings.
-- The dashboard's tables keep words whole (a short column no longer breaks
-  "microsoft" into a letter a line), set their columns further apart on a
-  desktop, and end rows with their actions flush right.
-- The documentation reads easier: the prose in the reader's own system face at
-  16 px on a line of about 80 characters, Martian Mono kept for headings
-  and code, notes and screenshots in the site's colours and width. Long
-  lists and paragraphs became short sections, tables and notes, with
-  rarely needed detail folded away; the highlights come in four short
-  tables, each row linking to its page. The dashboard has three pages
-  (the dashboard, changing things, signing in and roles), logins one of
-  their own, and the screenshots show the dashboard as it is now.
-- The dashboard has a sidebar with its pages in four groups (monitor,
-  protect, configure, system) where it had tabs across the top, and a bar
-  over the page that says where you are beside the live status; on a phone
-  the sidebar is a bar with a menu. The decisions are a page of their own
-  (`?page=decisions`; a link with filters from before opens it), the swarms
-  moved to *bots*, and the parts of the settings are the sidebar's items.
-  Lists and two-column parts take their columns from the width beside the
-  sidebar.
-- The dashboard header's wordmark keeps its colour on hover.
-- `notify` is taken up on reload, and a change made on the dashboard at
-  once on every worker, where it needed a restart; the attack watch reads
-  its threshold every minute. tempeh never sends alerts to link-local or
-  cloud metadata addresses.
-- apprise-api 2.0.2 in `compose.yml.example` and `setup.sh` (was 1.5.4);
-  tempeh's requests work unchanged with it (checked: destinations sent with
-  the message, the server's own, and a saved configuration with a tag).
-- A reload takes up `feeds.lists`, which needed a restart: a list that
-  stays keeps what it holds, a new one or one with another address is
-  fetched at once, a removed one names no client from then on. tempeh no
-  longer fetches a list from loopback, link-local or cloud metadata
-  addresses (a list's address can now come from the dashboard), as for
-  routes added there; such a list fails with why.
-- The dashboard's sign-in (`dashboard.auth: oidc`) is one panel in the
-  middle of the screen, with a filled button that names the provider's
-  host (*Sign in with id.example.com*); a sign-in that went wrong says so
-  on the same panel, with a red rule on top and the button again. The page
-  *No access* now finds its styles when the dashboard sits under a path.
-- *Settings* → *Status* says less and shows more: the workers each with a
-  dot and their state, the version they run (yellow when it differs from
-  the one you look at), when they started and their last heartbeat, with
-  how they sync beside the heading (*Redis connected*, the interval, when
-  this worker last synced; red when Redis does not answer). The rules and
-  lists tempeh loads (Sigma sync, address lists, the ASN database, log
-  outputs, older decisions) are a table with a state dot each, the
-  upstream addresses have dots for their state and health check, the
-  hosts served are a count that opens *hosts*, and where the data is kept
-  is folded away. Each worker's heartbeat in Redis carries its version and
-  start, and `/v1/status` lists them (`nodes`) with `cluster`; a worker on
-  an older version shows as *unknown* until it is updated.
-- The dashboard's settings are in parts, each its own item in the sidebar
-  (*configure*: *hosts* (served and refused), *upstreams*, *access* (shared
-  links and API tokens), *integrations*, *pages*; *system*: *status*). The
-  part is in the address (`?page=settings&sec=...`), and each
-  part fetches only what it lists, where the page loaded everything before.
-  In the pages editor the page tabs lead both columns: the fields are the
-  texts of the page in the preview, then what every page shares, and the
-  preview stays beside them while you scroll.
-- The decisions search (`q=` of `/v1/events`, `/v1/events/history` and
-  `/v1/events/summary`, the dashboard's search field, `tempeh ctl events
-  -q`) takes Lucene's query syntax, the one many log systems read, with the
-  field names log shipping gives a decision: words, phrases, `AND`, `OR`,
-  `NOT`, `+` and `-`, parentheses, `field:value` (`country:(CN OR RU)`,
-  `ip:203.0.113.0/24`, `path:/wp-*`), ranges (`status:[400 TO 499]`,
-  `score:>=50`) and `_exists_:field`. Before, it was one piece of text
-  searched for as typed; now words are separate, and as in Graylog OR is
-  the default: `GET /admin` finds `GET` or `/admin`, `"GET /admin"` the
-  phrase. A query that does not parse is a 400 saying why, where a long one
-  used to be cut at 200 characters. Searching older decisions in Graylog,
-  the fields Graylog holds as matched here go to it with the query, rebuilt
-  from the parsed query, so a rare match no longer needs paging through
-  every decision. With pseudonyms an address in the query finds the client
-  by its pseudonym, as `ip=` does; a shared link's summary masks the
-  addresses in its query, and a query that only leaves decisions out no
-  longer picks a link's decisions.
-- The dashboard's decisions search: the field takes the row, offers the
-  fields as you type and a field's values after its colon (from the top
-  lists and the decisions on the page), your last searches in an empty
-  field, and `/` jumps to it. Under it stands how many decisions in memory
-  match, with a button that searches Graylog for older ones, or why the
-  query does not read; a typo no longer shows as a failed load retried
-  every refresh, and a query still being typed (`country:`, a trailing
-  `AND`, an open quote) waits for Enter. *syntax* opens examples and the
-  fields, the filters from clicks are pills under the field, and the
-  matches are underlined in the rows. On a phone the field no longer runs
-  past the screen.
-- quic-go 0.65.0 (from 0.64.1), a week after its release, for HTTP/3 at
-  the edge. govulncheck finds nothing tempeh reaches.
-- The documentation image and the nginx setup.sh writes run nginx 1.31.9
-  on alpine-slim (from 1.30.6). It fixes nginx's HTTP/2 use-after-free
-  and window underflow (CVE-2026-123633, CVE-2026-123007), out today,
-  taken at once as they are critical. The slim image keeps what the
-  configs use: the HTTP core, HTTP/2, TLS, realip and stream are built in,
-  and both configs pass `nginx -t` in it.
-- Dependencies brought up to date, each released at least a week ago:
-  cel-go 0.33.2, maxminddb-golang 2.9.0, and the indirect cel.dev/expr
-  0.25.3, go.yaml.in/yaml 3.0.6 and protobuf 1.36.12; in the compose
-  example and what setup.sh writes, Prometheus 3.15.1, Grafana 12.4.14
-  and apprise-api 1.5.4 (the compose example used `latest`). govulncheck
-  finds nothing tempeh reaches. mkdocs-material 9.8.1 waits until
-  it is a week old.
-- Sigma rules a request cannot match are no longer evaluated: tempeh works
-  out the literals each rule requires (strings, wildcard parts, a literal
-  every match of a regex has) and finds those of all rules in one
-  Aho–Corasick pass per field and request. What matches is unchanged; a
-  test and a fuzz target compare every rule with and without it. With
-  the SigmaHQ rules, evaluation takes about 30% less time.
-- Every admin API call takes a role, as on the dashboard: the read token
-  is a viewer, the admin token an admin. A valid token whose role does not
-  suffice (the read token on a change) now gets 403 instead of 401.
-- The HTTPS listener terminates TLS in tempeh's own listener and hands the
-  connections to net/http, which serves HTTP/1.1 and HTTP/2 on them as
-  before (handshake timeouts, `Request.TLS`, the reply to plain HTTP on
-  the HTTPS port). New dependency: `golang.org/x/net` (only its HPACK
-  decoder); `golang.org/x/sys`, `x/sync` and `x/text` move to the versions
-  it needs.
-- A bot's claim is *verified*, *not verified* (the operator documents a
-  check and it failed) or *unverifiable* (tempeh has no check for it), where
-  the lists said *unverified* for both of the last two.
-
 - Built with Go 1.27 (1.27.3 in the image); `go.mod` asks for 1.27.
 - The pages tempeh shows visitors wear tempeh's look by default: its
   colors, logo and name. `pages.logo: none` and `site_name: ""` take them
@@ -1002,8 +1565,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HAProxy (3.4.7) is the default load balancer: it checks every worker's
   `/healthz` each second and takes a draining worker out before it stops.
   nginx, Traefik and Caddy are in `deploy/lb/` as alternatives.
-- The Valkey that `./setup.sh` runs for a cluster is pinned to 9.1.3
-  (`valkey/valkey:9.1.3-alpine`), where it took the latest 8.
 - **Upgrade note:** `compose.yml` is now `compose.yml.example`, and
   `deploy/lb.conf` is `deploy/lb/nginx.conf`. Git no longer tracks
   `compose.yml`, so a pull removes the one in your checkout: copy it aside
@@ -1014,7 +1575,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `127.0.0.1:9000` as the "Behind your reverse proxy" example had it; with
   that, every worker looks down. A cluster worker on loopback now warns at
   startup.
-
 - A host not in `hosts` gets the *page not found* page in a browser instead
   of a line of text.
 - `hosts` and `routes` in tempeh.yaml are taken up by a reload; they needed a
@@ -1022,132 +1582,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The *Logins* panel's line under an endpoint reads as its setup (*Set up
-  as:*), and says *No logins here* when the window had none: on a quiet
-  endpoint it was taken for logins that the figures did not show.
-- A rollout with Redis kept the overview's, the bots' and the other
-  stats of the last day only as far as the shared stream reached (the
-  last `cluster.redis.events` decisions, 100 000), often a few hours. Each
-  closed minute is now kept in Redis for the retention period
-  (`stats-minute:<minute>`, compressed, expiring), and a new worker puts
-  them back before it replays the stream; what the stream replays of a
-  minute put back counts for the day only.
-- The sign-in pages no longer show bare for a moment in Firefox, a blue
-  link on white while the styles load. The dashboard served its styles,
-  scripts and fonts with `no-store`, so each step of a sign-in fetched them
-  afresh, in two rounds (`app.css` imported the other two). They now carry
-  an ETag and come back as a 304 while unchanged, and the three style
-  sheets are linked side by side. The page and the API stay `no-store`.
-- The decisions search's field list hits the field under the pointer: the
-  links' hit areas lay over the next line's fields there, so a hover
-  named another field and some could not be clicked. The short names
-  (`id:`, `ip:`, ...) can be clicked too. The drain and maintenance links
-  on a phone's status page no longer overlap either.
-- The documentation did not build from a checkout with CRLF line ends
-  (git's `core.autocrlf` on Windows): the table of contents became a page
-  that the nav lacked.
-- The README gave the image as ~29 MB, long out of date: it is about
-  15 MB to pull, 60 MB unpacked with the documentation.
-- A reload no longer resets every upstream: one whose settings did not
-  change keeps which addresses are out or warming up, its requests in
-  flight and its connections, so a dead address does not get requests
-  again after a rule or route edit. One dropped closes its idle
-  connections.
-- GreyNoise's free allowance (50 lookups a week with a key) no longer runs
-  out in an hour. tempeh reads what the key has left from GreyNoise's
-  `X-RateLimit-*` headers and spreads it over the time until it renews,
-  shared between workers; with none left, or after a 429, it stops until
-  then rather than until midnight. Clients whose answer would change
-  nothing (banned, blocked outright, on a GreyNoise list, confirmed bots)
-  are not looked up, and the queue takes the most suspicious first. The
-  dashboard shows what is left, until when, and how many were spared.
-- The decisions' *labyrinth* filter shows once a rule that sends there is
-  loaded (enforce or shadow) or a page of it went out, on the decisions
-  page too; it showed only while the overview's window counted a page.
-  The status has `labyrinth` and a `labyrinth` counter for it.
-- Rule hits no longer go back to 0 on every reload (a rule edited or
-  switched, Sigma fetched, tempeh.yaml changed, another worker's change):
-  a rule keeps its count by its id, on *Rules* and in
-  `tempeh_rule_hits_total`. Counts are a worker's, since it started; the
-  page says so.
-- The dashboard's bar no longer says *live* after *pause* closed the
-  stream.
-- The alerts' state no longer repeats the Apprise server beside it; the form
-  shows it.
-- A button that asks *sure?* first (remove, unban, withdraw and the
-  others) could act on the first click after the dashboard refreshed its
-  list, without asking: its state now holds across a refresh.
-- The dashboard showed a GreyNoise token link whole, token and all; it shows
-  links without their token now.
-- Counts in the overview's top lists broke across lines on wide screens;
-  a count keeps its digits together.
-- No blue tap flash or autofill colour on the dashboard's buttons and
-  fields (the sign-in's *Continue* among them).
-- GreyNoise's HTTP 429 with a key set no longer suggests getting a key; it
-  says the key's own limit is reached until tomorrow.
-- In a decision's trace, pointing at the lower half of the country picked
-  the network below it, whose hit area reached over the country; and the
-  country was not underlined as a link. Links in the trace now reach only
-  half way to the next row.
-- The audit log named the proxy in front of the dashboard or the admin API
-  as where a change came from, never the person behind it. With the proxy
-  in `trusted_proxies`, `remote` is now the person's address, read from
-  `X-Forwarded-For` as the edge reads it, and the new `peer` the proxy. The
-  addresses lose the port (`remote` was `203.0.113.7:51234`), and with
-  `privacy.addresses: pseudonymize` they are pseudonyms, as the privacy
-  section always said: until now `remote` stayed the address.
-- The audit log missed some changes. An admin API token asking for more
-  than its role (a viewer's token banning) was refused without a record,
-  where the dashboard recorded the same; a change whose handler panicked
-  left none; a SigmaHQ sync and a test of the log outputs recorded that
-  they ran but not what they did. Each now has its record: the refusal
-  with the token, its role and the role needed; a panic as a 500 with the
-  panic; a sync with the version, the counts of new, updated, removed and
-  refused rules and their ids; a test with each output's result. A test
-  now sends every route of the admin API and the dashboard that may
-  change something and fails for one that leaves no record. It found
-  `DELETE /v1/bypass/{host}` panicking in a server built without a bypass
-  store, which now starts with one in memory.
-- A path parameter with an encoded slash (`%2F`, as `encodeURIComponent`
-  writes it) did not match its OpenAPI template: tempeh decoded the path
-  before splitting it, so `/targets/ghcr.io%2Forg%2Fimage` had four
-  segments, and `https%3A%2F%2F` lost a slash. Those requests counted as
-  `api.unknown` (rule `api-unknown-endpoint`) and showed as endpoints
-  'not in it' on the *apis* page. The path is now split first and each
-  segment decoded on its own; a segment hiding `.` or `..` between
-  encoded slashes still counts as the decoded path. Endpoints learned
-  before stay listed as 'not in it' until the API learns anew (its
-  settings change, or its saved snapshot goes).
-- The dashboard's notes and paragraphs ran to half the width (72 or 65
-  characters); they now use the full width, and the endpoint column of
-  the *apis* page takes the room the table has.
-- Behind a CDN or proxy in `trusted_proxies` that opens its own TLS
-  connection to tempeh (Cloudflare with tempeh as the origin), the
-  connection's TLS handshake, TCP SYN, HTTP/2 settings and round trips
-  were taken for the client's. Every browser behind it got
-  `ua_tls_mismatch` (rule `ua-tls-mismatch`, +40) and often
-  `ua_h2_mismatch`. A request such a proxy forwards for another client now
-  takes nothing from the connection, only `ja4_header` if set. Clearances
-  and visitor cookies given to those clients end once, since they were
-  bound to the proxy's JA4.
-- A robots.txt with a `User-agent:` line that names no bot (empty, or only
-  `/`) stopped tempeh: reading it panicked in the goroutine that loads the
-  file, at the first request to that host with a crawler's User-Agent,
-  which anyone can send. Such a line now
-  names no bot and keeps the group going, as crawlers read it.
-- An XML body with a NUL byte was refused for the NUL even when something
-  before it (a document type declaration) broke a limit first, so its
-  reason depended on how the client cut its writes. The first violation
-  in the body is now the reason, however it arrives.
-- A Host header with an IPv6 zone (`fe80::1%eth0`), whose zone can hold
-  any character, counted as a host name in rules, stats and logs. It is
-  now no host name, like other junk headers.
-- A CEL rule added with `rules:` around it, as copied from a policy file,
-  was stored wrapped twice and failed to load with "rule without id". It
-  is now stored as the rule alone.
-- An added rule that does not load was in no list, so it could be neither
-  seen nor deleted in the dashboard. *Rules* now shows it first, with why,
-  and with *edit* and *delete*.
 - The page editor's preview tabs (blocked, error, …) fell back to the
   challenge after any click elsewhere on the page.
 - The shared link's previews follow the editor's light/dark choice, and
@@ -1214,353 +1648,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reputation, so a missing name can't get a visitor blocked on the sites that
   are served. Such hosts no longer take the per-host stats slots either.
 
-### Security
-
-- A page elsewhere that made its visitors' browsers fire requests in the
-  background could still get them refused and banned: the requests ran up
-  the client's counts (`client.rate_1m` past `flood`), and the visitor's
-  own page views were then blocked by a rule, with full penalty. Requests
-  another site's page made now count apart: the client's own requests are
-  judged without them, a cross-site one with everything, and a
-  Retry-After given to a cross-site request makes only cross-site
-  requests early. With `cluster.redis`, update all workers together: one
-  from before this release ignores everything an updated worker shares of
-  its clients (counts and reputation), until it is updated too.
-- `sensitive-files` missed a backup or dump with path parameters after its
-  name (`/db.sql;x`), which Tomcat, Jetty and Spring drop before they
-  serve `/db.sql`.
-- With `privacy.addresses: pseudonymize`, a Sigma correlation grouped by a
-  field mapped to a header that carries an address (`x-real-ip` through
-  `sigma.field_map`) kept the address in the counts shared through
-  Redis. Every group-by value now has its addresses replaced by their
-  pseudonyms, as `c-ip` already had.
-- On a host with several routes, `spec: auto` could take an API's
-  document from another route's backend (the one at the root), and every
-  request of the API was then judged by another API's endpoints;
-  robots.txt was read along the route a visitor's GET takes, not the
-  crawler's, so a route for some user agents had its crawlers judged by a
-  robots.txt they are never served. `auto` now takes a document only from
-  the route that serves the API's path, robots.txt comes from the route
-  the crawler's own GET of it takes, and the log, `tempeh check` and the
-  answer to a reload name APIs whose requests can go to several routes.
-- A page anywhere could get its visitors banned: a dozen `<img>` tags
-  pointing at blocked URLs (`/.env`) gave each visitor's address, and
-  everyone behind it, a repeat-offender ban, and four were enough for the
-  visitor's own page views to keep its reputation up until the ban came.
-  A browser's request another site's page made (`Sec-Fetch-Site:
-  cross-site` or `same-site`, from a client that looks like a browser) is
-  still refused, but builds reputation only to below the block threshold,
-  with no ban, kernel drop or network and swarm penalty. A block that only
-  the client's reputation decided earns no more penalty. A share link
-  another site makes a browser fetch counts against no one either.
-- About 45 KB of padding in the path, or 51 KB in an unrelated cookie,
-  took a request past a rule's CEL cost limit, and under the default
-  `fail_open: true` the rule was skipped: `sensitive-files` and the
-  PHP2Shell patch let such attacks through. A request past a rule's cost
-  limit now counts as matched by it whatever `fail_open` says, if the
-  rule blocks, tarpits, challenges or sends to the labyrinth (in shadow
-  mode, towards what enforcing would do); the rule tester counts it the
-  same way. A route's `when` past its cost limit refuses the request
-  instead of letting it fall to the route after it. When the rules load,
-  the log, `tempeh check` and the answer to a reload name your own rules
-  that would refuse an ordinary large request that way (8 KB in path,
-  query and cookie).
-- With `privacy.addresses: pseudonymize` and `cluster.redis`, the MCP rate
-  of a client without a session was shared under the client's address
-  (in Redis, its replicas and backups): now under its pseudonym, the same
-  on every worker.
-- After Redis lost its data, the first escalation or unblock any worker
-  made gave the shared blocklist a version again, nobody saw the loss, and
-  every worker dropped every other escalation, so the enforcers lifted
-  them in the kernel. Every worker now sees the loss for itself, whoever
-  writes first: a store that starts again has a version far from the one
-  the worker read. It then gives the store all it holds in the same write
-  and drops nothing in that round. Expired entries are removed from Redis
-  only while they are still the ones read, not after another worker
-  escalated the address again, in one change per batch of 500. A worker just
-  started answers `GET /v1/blocklist` with 503 until it has read the
-  shared list, for up to 30 seconds, so an enforcer keeps the list it had
-  instead of lifting the others' escalations. Entries from other workers
-  are left out when they overlap this worker's `kernel.never_escalate` or
-  expire later than 24 hours (or twice `escalate_ttl`).
-- The same for bans, rule modes, bypasses, the record tables (tokens,
-  shares, hosts, routes, offenders and the others) and the uploaded rules:
-  after Redis lost its data, only the worker that wrote first saw it, and
-  the others replaced their tables with what that worker had, dropping
-  bans, tokens or routes it lacked. Every worker now sees the loss and
-  gives the store what it lacks of its own, not its older values of what
-  is there. A removal made in the minute after a worker saw a loss (a
-  revoked token, a lifted ban, an ended bypass) holds: when a worker that
-  sees the loss later gives the entry back, the worker that removed it
-  takes it out again, as long as it still holds the value removed.
-- An IPv6 client outside a `kernel.never_escalate` range could still be
-  escalated, or banned as a repeat offender, with its whole /64 when that
-  /64 holds the range, taking the protected hosts along. Neither happens
-  now.
-- A client could mark healthy upstream addresses down by sending a body
-  slowly: the wait for the response headers (`timeout.response`) ran
-  while the body was still arriving, and its end counted against the
-  address. It now pauses while tempeh waits for the visitor's next bytes,
-  so a slow upload within `read` also gets its answer instead of a 504; an
-  upstream that stops taking the body, or does not answer once it has it,
-  is still given `response`. An upstream that closes a slow upload itself
-  (nginx's `client_body_timeout`) is not counted against either.
-  `limits.read_timeout: 0` now sets no bound at all, as it says. HTTP/3
-  had no read deadline at all:
-  `limits.read_timeout` and a route's `read` now hold there too.
-- Dependencies brought up to date, each released at least a week ago. Go
-  1.27.4 (its net/http `MaxBytesReader` fix) builds the image, which now
-  runs on distroless `static-debian13`: the debian12 images are frozen and
-  no longer get CA certificates or time zone updates. golang.org/x/crypto
-  0.59.0, x/sys 0.50.0, x/sync 0.25.0 and x/text 0.44.0;
-  mkdocs-material 9.8.1 for the docs. In the compose example and what
-  setup.sh writes: apprise-api 2.1.0 (2.0.2 carries an Apprise library
-  open to a YAML alias bomb in configs), Grafana 12.4.15 (eight CVEs),
-  Prometheus 3.16.0, Caddy 2.11.9 and Traefik 3.7.19 (both fix advisories,
-  none reachable from the configs setup.sh writes). govulncheck finds
-  nothing. Then also, ahead of the week: cel-go 0.33.4 (cost estimates of
-  index, bind and distinct), x/net 0.63.0, maxminddb-golang 2.9.1,
-  mkdocs-material 9.8.2 (a fix for its privacy plugin, which tempeh's docs
-  do not use), and in the compose example and setup.sh haproxy 3.4.8,
-  valkey 9.1.4 and nginx 1.30.7.
-- The audit log's `config_diff` of a dashboard change in tempeh.yaml no
-  longer carries the user, password or query of a URL in it (an upstream,
-  a list, an Apprise URL); they stay in the file only.
-- A route the dashboard wrote into tempeh.yaml lost the checks of every
-  connection it had in the data directory: now it carries `guarded: true`
-  there, and the edge checks it again (no loopback, link-local or
-  metadata address, not tempeh's own ports, after DNS, health checks
-  too). Routes written into the file before this need `guarded: true`
-  added by hand. `upstream_allow` (by hand only) lets guarded routes
-  reach an address anyway, such as an app beside tempeh; tempeh's own
-  ports only through an entry with that address and port.
-- An attacker with many addresses could slow every request down with
-  bans: each was checked against every ban, the expired ones included
-  until someone listed them, and repeat offenders' bans had no bound, so
-  enough IPv6 /64s made tens of thousands, each rewriting
-  `bans.json` whole. A request is now looked up in an index (the same
-  cost however many bans there are), expired bans leave the file within
-  half a minute, repeat offenders' bans stop at
-  `state.offender_bans.max_active` (5000) in effect and `per_minute` (60)
-  new ones per worker, past which the reputation alone blocks
-  (`tempeh_offender_bans_skipped_total`), and bans altogether at 50,000
-  (`POST /v1/bans` answers 409).
-- An MCP endpoint's checks could be skipped with a path below it that
-  turns into an OAuth path once `;parameters` are dropped or `\` is read
-  as `/`, such as `POST /mcp/..;/.well-known/oauth-protected-resource`.
-  tempeh took it for OAuth discovery and forwarded it with no token, any
-  Content-Type, and no method, tool or rate check, while a router serving
-  `/mcp/` hands it to the MCP server. Such a path is now the endpoint, and
-  an OAuth path takes POST only as written; other spellings of it are
-  read with GET only.
-- With `cluster.redis`, a revoked API token (or a withdrawn share link,
-  an ended bypass, a removed host, route or bot rule) could become valid
-  again. A worker that started before Redis answered took the removal
-  into its file only, and dropped it when Redis did; and since workers on
-  Redis never wrote their files, a worker restarting after Redis lost its
-  data filled it again from an old file. Such a worker now refuses those
-  changes (503, *not shared yet*) until Redis answers; workers keep their
-  files as Redis has them; and when Redis comes back without its data,
-  the running workers give it these tables again, as they have them.
-  *Settings → Status* says that changes wait for Redis.
-- One client could hold the whole MCP message budget and lock every
-  other client out of MCP with 503: each message reserved the full
-  `max_body` of the 64 MiB until its answer was done, which made 256
-  slots, as many as one address may have requests in flight. A message
-  now reserves its `Content-Length` (else `max_body`) and keeps only its
-  size once read, and one client (an address, or an IPv6 /64) may hold at
-  most 4 MiB; beyond that it gets 429 itself.
-- A JSON body in UTF-16 could hide denied keys (`__proto__` by default,
-  and any of `deny_fields`) and nesting of any depth from the body
-  limits: one character with a `0x22` byte in UTF-16 (`Ģ` is `22 01`)
-  ended a string early for tempeh's byte scanner, while Jackson, or
-  body-parser on a charset, read every key after it. JSON with NUL bytes
-  (UTF-16 or UTF-32) is now refused as `json_encoding`, as XML with them
-  already was.
-- Viewers could read credentials from configured URLs: the key in the
-  query of a log output's URL showed in `last_error` of `/v1/status` when
-  the URL also had a password (net/http writes it as `user:***@`, which
-  the string match missed), and an OpenAPI `spec` URL showed its user,
-  password and query in `/v1/openapi` and the dashboard. Both are now
-  shown without user, password and query, in the log too.
-- A request for a host tempeh does not serve (answered 421) still fetched
-  robots.txt and an API's document from the upstream under its name. A
-  crawler-claiming client could push served hosts out of the robots.txt
-  cache, so robots-txt-ignored stopped applying on them, and could decide
-  which document a `*.` API checked every subdomain against, or keep it
-  unloaded so nothing was checked. Only served hosts fetch now, and a
-  `*.` API that fetches its document from the upstream names the served
-  name it is fetched under in the new `document_host`.
-- An HTTP/1.1 request head sent in small pieces (one byte per TLS record
-  is enough, and no load balancer in front changes that) cost CPU
-  quadratic in its size before any decision: the header-order capture
-  split the whole head again on every read, about 0.3 s of CPU per
-  connection. It now looks at each byte once.
-- Once the per-key rate tables (MCP message rate, shared-link lookups,
-  verified-operator rate) or the MCP session table were full, every new
-  key went through the whole table under the lock all other clients wait
-  on: a client with many addresses made each MCP message cost
-  milliseconds and stalled everyone else's. A full table now drops idle
-  entries at most once a minute, else the oldest of a few.
-- Eight decoy values of the account field before the real one hid it from
-  the login account counts: only the first eight names counted, while
-  PHP, Rails and Django log in with the last value, so
-  `login.account_failures` and `login.account_clients` stayed at nothing
-  for the attacked account. Beyond eight values, the first and the last
-  ones are now kept.
-- An OpenAPI body check passed a key that differs from a declared
-  property only in case (`{"role":"user","ROLE":"admin"}` against
-  `enum: [user]`): the key counted as an additional property, while Go's
-  `encoding/json` and .NET bind it to the property. Such a key is a
-  violation now.
-- A Web Bot Auth agent's key stayed trusted after it expired, until the
-  hourly refetch, and for ever once the agent emptied its directory, it
-  answered 404 or 410, or could not be reached: with a retired or leaked
-  key, anyone could sign requests as that agent (ChatGPT agent by
-  default) and skip the rules that spare verified bots. A key's `nbf` and
-  `exp` are now checked when it is used, a directory that answers without
-  it ends it, and an unreachable one keeps its keys for at most 24 hours.
-- A reload kept what the edge, the admin API and the event log read at the
-  start (`trusted_proxies`, `metrics_auth`, the event redaction,
-  `never_escalate`, `fail_open` and more) and named none of it in its
-  restart list: a proxy removed from `trusted_proxies` and reloaded (the
-  shipped config reloads on every edit) could still set the client
-  address through X-Forwarded-For, past a ban on itself. The restart list
-  now names all of it, compared with what the process started with, so it
-  keeps saying so on every reload until the restart.
-- A SigmaHQ rule carrying the id of a local rule (tempeh's own, whose ids
-  are public, or one in `sigma.paths`) replaced that rule on the next
-  sync, since the synced set outranks `sigma.paths`, or removed it without
-  notice if the copy was deprecated. Such rules are now left out of the
-  sync, which names them (`refused` in `/v1/sigma/sync`, `tempeh ctl sigma
-  sync`, the dashboard and the `sigma_sync` alert).
-- The image build takes the SigmaHQ rules from the unsigned master
-  archive as they are that day, and they ran in the mode their status
-  gives: one critical rule matching everything on master would have
-  blocked every request in every image built then, without the shadow
-  phase the runtime sync gives new rules. The image's SigmaHQ rules
-  (`rules/sigma/sigmahq`) now run in shadow mode until the runtime sync
-  brings them; `sigma.overrides` or a mode set at runtime enforces one
-  before that.
-- With `privacy.addresses: pseudonymize`, every request of a banned client
-  recorded the address the ban holds in its decision reason (`ban … (ip
-  203.0.113.50)`), next to the client's pseudonym, so the address reached
-  `events.jsonl`, the Redis stream, log shipping, shared links and the
-  escalation alert, and linked that day's pseudonym to it. The reason now
-  names the ban's address or network by its pseudonym.
-- With `listen.onion`, an MCP endpoint whose `clients` named the ULA range
-  `fc00::/7` (a common container network) let in every onion visitor,
-  since tor's circuit addresses lie in it: an internal MCP server with
-  `auth: upstream` was open to anyone on Tor. A circuit now matches only a
-  `clients` entry that names circuits, as `trusted_proxies` already never
-  trusted one.
-- Any client could leave an upstream address out for
-  `upstream_fail_timeout`, one request per address: a body whose denied
-  field (`__proto__` by default) came after the buffered part failed the
-  upstream request, and that failure counted against the address. Sticky
-  visitors were moved off it, traffic went to the others and then to
-  backups, and the status showed the address down. A body that ends on the
-  client's side (refused by the body limits, or no longer sent) now leaves
-  the address in use.
-- The image's SigmaHQ rules ran in shadow only until the first runtime
-  sync, which the shipped config runs at the start: a rule unchanged in
-  the archive since the build counted as running already, not as new, so
-  it went straight to the mode its status gives. The first sync now counts
-  the image's copies as new, so `new_rules: shadow` keeps them in shadow.
-- An upgrade the reverse proxy refused never left the in-flight count:
-  asked for `Upgrade: websocket, x`, a WebSocket server that takes a token
-  list answers `101` with `websocket`, the proxy refuses the mismatch with
-  502 without closing the answer, and the count stayed up until a restart.
-  With `least_conn`, a client pinned by its sticky cookie could steer every
-  new visitor off an address, and the status and metrics showed requests
-  that were long done. Such a 101 is now refused before the proxy sees it,
-  which ends its count.
-- A `cidr` ban written IPv4-mapped (`::ffff:198.51.100.0/120`) was taken
-  and listed as in effect but matched no client, since clients are looked
-  up by their IPv4 address. It now bans its IPv4 network (`/24` here), as
-  an `ip` ban already did for a mapped address; one shorter than `/96` is
-  refused.
-- Behind a `strip_prefix` route, a cookie the app set without a Path (or
-  with an empty or relative one) on its answer to the bare prefix (`/api`,
-  no slash after it) held for `/`, the browser's default for that address,
-  and reached every other backend of the host: the app's session in
-  another app's hands, which the cookie rewrite is there to prevent. Such
-  a cookie now gets `Path=` the route's prefix.
-- A reload still named nothing when it changed settings only a restart
-  takes up, such as `login.endpoints`, `feeds.lists`, `swarms.enabled`,
-  `state.max_clients`, `costs.learn`, `upstream_timeout`,
-  `upstream_balance`, `notify` or the admin token: an operator who added
-  login tracking or a blocklist feed was told nothing was pending while it
-  never ran. The restart list now covers every setting a reload does not
-  take up, by its path in `tempeh.yaml` (`state.max_clients`), and a test
-  checks every setting of the configuration, so one added later counts as
-  needing a restart until it is known to reload.
-- With `cluster.redis`, a ban made on a worker that started before Redis
-  answered (through the API, which answered 201, or for a repeat offender)
-  went into its file only and was dropped once Redis answered, on every
-  worker. Such a worker now refuses bans with 503 (*not shared yet*) until
-  Redis does, as it already refused changes to tokens and the other tables.
-- When Redis lost its data, the first ban (or token, bypass, host, route or
-  offender change) a worker made before the next refresh replaced what the
-  workers held: the store then held that one change, so every other ban,
-  permanent operator bans included, was lifted on every worker, and the
-  record tables and their files were cut down to it. A change after such a
-  loss now gives the store the worker's bans or table first, as a refresh
-  already did.
-- With `privacy.addresses: pseudonymize`, one client could stop operators
-  from acting on new clients by pseudonym for the rest of the day: every
-  address in its `X-Forwarded-For` (some 5,000 per request) was remembered
-  for resolving, and once 200,000 were, no client seen later resolved, so
-  ban and forgive by pseudonym answered 400 and the counts shared through
-  Redis were dropped for them. Header addresses are now pseudonymized
-  without being remembered, and a full table pushes out its oldest
-  entries instead of refusing new ones.
-- A link to several decisions picked by an address named that address in
-  its scope (*from 203.0.113.7*) despite `privacy.addresses:
-  pseudonymize`: on the link's page, in `GET /v1/shares` for readers, in
-  `shares.json` and in the audit log, next to the client's pseudonym. The
-  scope now names the client by its pseudonym. And in a summary link, a
-  network (`ip=203.0.113.7/32`) showed in full, where an address is
-  masked; a network now shows no more than a masked address.
-- With `privacy.addresses: pseudonymize`, tempeh's own console log still
-  named clients by address in net/http's lines (*TLS handshake error from
-  203.0.113.7:51234*), which any client triggers at will. Those lines now
-  name the client by its pseudonym too.
-- The sticky cookie (`sticky: cookie`) named an address by a hash of the
-  cookie's name and the address's URL, with no secret: a visitor could try
-  internal addresses against it (all of 10.20.0.0/16 on port 8080 in
-  milliseconds) and learn where the upstream is, and compute the cookie for
-  a backup or drained address. It is now a MAC under the key the workers
-  share. Visitors stuck to an address move once after the update.
-- With `privacy.addresses: pseudonymize`, repeat offenders stayed in
-  `offenders.json` until it held 20,000, long after `forget`, under a
-  pseudonym from a key that never changes: whoever later held the key file
-  could recover their addresses, and through the ban's end time link them
-  to that day's pseudonyms in archived events, although the docs said a
-  finished day's pseudonyms point to no address even then. A client is now
-  dropped once `forget` has passed after its last ban, checked every
-  minute, and the docs and *Settings → Status* say what the second key
-  keeps until then.
-- After Redis lost its data, the version of each shared table counted up
-  from 0 again, and a worker reloads a table only when its version is not
-  the one it read last: reaching that number exactly, a worker missed a
-  change (a ban, a removal) until the next one. A version now starts at a
-  random number where there is none. And a worker whose last change was
-  its first ban did not notice the loss before its next refresh, since it
-  kept the version it read before writing; it now also counts an empty
-  store as lost while it holds bans.
-- Rule modes had the gaps bans had with `cluster.redis`: a mode set on a
-  worker that started before Redis answered went into its file only and
-  was replaced by Redis's once it answered (an enforce someone chose back
-  in shadow), and after Redis lost its data the first mode set before a
-  refresh replaced every other override on every worker. Rule modes now
-  wait for Redis too (503 until it answers), and a change after a loss
-  gives Redis the worker's overrides first. Bypasses get the same check
-  after a loss.
-
 ## [0.8.0] - 2026-11-02
 
-The first release, under the MIT License. Everything below is new.
+The first release with a changelog, under the MIT License. It sums up all of tempeh by then, the releases before it included.
 
 ### Added
 
@@ -1627,5 +1717,120 @@ The first release, under the MIT License. Everything below is new.
 - Prometheus metrics, a provisioned Grafana dashboard, a JSON stats API and a
   JSONL decision log.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.8.0...HEAD
-[0.8.0]: https://github.com/0x3e4/tempeh/releases/tag/v0.8.0
+## [0.7.0] - 2026-11-01
+
+### Added
+
+- In front of a proxy's TLS sites without touching them: tempeh names the
+  site in the handshake upstream.
+- Routes that send a host to an upstream of its own.
+- *Saved*: what tempeh kept from the upstream.
+- Statistics kept per day for good.
+- Bypass: enforcement off for a while, for one host or all of them.
+- Changes from the dashboard behind `dashboard.actions`, and a dashboard
+  that updates in place.
+
+## [0.6.0] - 2026-10-30
+
+### Added
+
+- Error pages when the upstream does not answer, and in place of its
+  errors.
+- A generated certificate to start with.
+- Signals scrapers cannot fake: header order, the TCP stack, round trips and
+  return visits.
+- State shared across hosts through Redis: counters, swarms, bans, rules,
+  keys and decisions.
+
+### Security
+
+- `/.tempeh/../x` is judged as the request it is: in auth mode only the
+  challenge's exact path passes.
+- A compressed body tempeh cannot decompress is refused, not passed on
+  uninspected.
+- Secrets are redacted in URLs inside parameters, in the Referer, and in
+  headers named like secrets.
+- A Web Bot Auth signature is bound to the TLS server name, and a nonce is
+  taken once per cluster.
+
+## [0.5.0] - 2026-10-29
+
+### Added
+
+- Auth requests for nginx `auth_request`, Traefik `forwardAuth` and Caddy
+  `forward_auth`.
+- A wait in place of the challenge for browsers without JavaScript.
+- Challenge and blocked pages in the visitor's language.
+- A certificate per site, picked by SNI, and renewals picked up.
+
+## [0.4.0] - 2026-10-28
+
+### Added
+
+- Swarms: scrapers that spread over many addresses are seen and banned as
+  one, and `tempeh ctl` lists them.
+- Costs: what each request costs the upstream.
+- Challenge and blocked pages that wear the site's look.
+
+## [0.3.0] - 2026-10-27
+
+### Added
+
+- Several equal workers, updated without downtime.
+- Request bodies inspected while they stream, and SigmaHQ rules kept
+  current.
+- A rule tester on the dashboard, against the logs or a pasted request.
+- A proof-of-work challenge for the grey zone.
+- Verification of AI bots and agents, and the two told apart.
+- Checks of their own for MCP endpoints.
+- Crawlers held to the site's robots.txt.
+
+### Security
+
+- MCP endpoints, Web Bot Auth and the dashboard hardened.
+
+## [0.2.0] - 2026-10-26
+
+### Added
+
+- A read-only web dashboard, with countries and flags, paging, a filter by
+  host and a search of the decisions.
+- Data kept across restarts.
+- A guide for running behind a reverse proxy.
+
+## [0.1.0] - 2026-10-25
+
+### Added
+
+- An inline reverse proxy that scores each request with CEL policies and
+  SigmaHQ rules, and allows, tarpits or blocks it.
+- Sigma rules added at runtime, a mode per rule (enforce, shadow, off), and
+  Grafana reporting.
+- Kernel blocking: `tempeh enforce` applies the blocklist with nftables.
+- Alerts through Apprise.
+- Log shipping to syslog, GELF, Loki and JSON-lines collectors.
+
+### Security
+
+- The fixes of three reviews: detection bypasses, memory growth, metrics
+  encoding, crawler verification, slow clients and redaction.
+
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/0x3e4/tempeh/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/0x3e4/tempeh/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/0x3e4/tempeh/compare/v0.15.0...v0.16.0
+[0.15.0]: https://github.com/0x3e4/tempeh/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/0x3e4/tempeh/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/0x3e4/tempeh/compare/v0.12.0...v0.13.0
+[0.12.0]: https://github.com/0x3e4/tempeh/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/0x3e4/tempeh/compare/v0.10.0...v0.11.0
+[0.10.0]: https://github.com/0x3e4/tempeh/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/0x3e4/tempeh/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/0x3e4/tempeh/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/0x3e4/tempeh/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/0x3e4/tempeh/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/0x3e4/tempeh/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/0x3e4/tempeh/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/0x3e4/tempeh/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/0x3e4/tempeh/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/0x3e4/tempeh/releases/tag/v0.1.0
