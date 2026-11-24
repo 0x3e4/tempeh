@@ -153,6 +153,24 @@ func TestScope(t *testing.T) {
 	}
 }
 
+// Tags go into the rule, and leave its id alone: the same rule suggested
+// from an anomaly and from the last hour is one rule.
+func TestTags(t *testing.T) {
+	targets := many(50, func(int) Request { return req(false, f(UA, "evil/1.0")) })
+	plain := Find(targets, goodTraffic, Options{})
+	got := Find(targets, goodTraffic, Options{Tags: []string{"anomaly:abc-1"}})
+	if len(got) != 1 || got[0].ID != plain[0].ID {
+		t.Fatalf("tagged: %+v, plain %+v", got, plain)
+	}
+	var spec policy.Spec
+	if err := yaml.Unmarshal([]byte(got[0].YAML), &spec); err != nil || len(spec.Tags) != 1 || spec.Tags[0] != "anomaly:abc-1" {
+		t.Fatalf("tags: %v %+v\n%s", err, spec.Tags, got[0].YAML)
+	}
+	if _, err := policy.Compile(spec, ""); err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+}
+
 // A known value is no suggestion with only broad kinds beside it either: a
 // known country on one host, or with one method, is still that country.
 func TestKnownWithBroadIsAlone(t *testing.T) {

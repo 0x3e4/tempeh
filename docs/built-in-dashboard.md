@@ -18,7 +18,7 @@ at its right end opens the pages.
 | --- | --- | --- |
 | monitor | *overview* | traffic, the world map, what was saved, the top lists, logins and routes |
 | | *decisions* | the decisions, searched and filtered, each with why beside it |
-| | *anomalies* | where traffic left what is normal for the hour ([Anomalies](anomalies.md#anomalies)) |
+| | *anomalies* | where traffic left what is normal for the hour, the rules made from it, and the last week at a glance ([Anomalies](anomalies.md#anomalies)) |
 | | *bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
 | | *bans* | the active bans, each with the flag of where it came from |
 | protect | *rules* | the rules and the rule tester |

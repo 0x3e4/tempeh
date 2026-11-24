@@ -57,15 +57,40 @@ same metric, which the route accounts for, is not said again.
 ## On the page
 
 Each open anomaly is a card for its host and route, a line for each metric
-that left its normal. *details* shows the metric minute by minute against
-the dashed normal, and what the decisions in memory from its time say:
-countries, networks, JA4 fingerprints, User-Agent families, paths, clients
-and what tempeh did, the values the host's good traffic never brought
-marked *new*. *show the decisions of its time* opens them in the decision
-list. Anomalies that ended stay a week.
+that left its normal. Its big figure says how far: *16×* the normal, or
+*−91%* for a drop. Beside it is the last hour of the metric as a line over
+the dashed normal, with where the anomaly began marked; pointing at it
+says the minute. Under a rise, a bar says how much of its requests tempeh
+stops now, over the last five minutes.
 
-`GET /v1/anomalies` lists them and how far each host's normal got, and
-`GET /v1/anomalies/{id}` one with its minutes and evidence (viewer).
+*details* shows the metric minute by minute around the anomaly, and what
+the decisions in memory from its time say: countries, networks, JA4
+fingerprints, User-Agent families, paths, clients and what tempeh did, the
+values the host's good traffic never brought marked *new*. *show the
+decisions of its time* opens them in the decision list.
+
+**Once you made a rule from it.** A rule added from an anomaly's
+suggestions carries the tag `anomaly:<id>`, and the card names it: in
+shadow or enforced, and how many requests it stopped, or would have.
+*show the rule* opens it under Rules, and *enforce* switches it on. Such
+cards move under *With a rule made from them*, after the ones nobody took
+up yet. The anomaly itself stays until the traffic is normal again: a rule
+in shadow stops nothing, and even one that blocks leaves the requests
+coming until the attacker gives up. The card shows both, the rule's hits
+and how much tempeh stops now. A rule names the anomaly it was added
+from: a later anomaly on the same host that the same rule would stop
+shows it among the suggestions in its details, not on its card.
+
+*The last week* draws every anomaly of the last seven days on a row for
+its host and route, a rise in yellow and a drop in red, an open one
+breathing, so a scan that comes back each night shows as a pattern. The
+table under it says the same in words. Anomalies that ended stay a week.
+
+`GET /v1/anomalies` lists them, how far each host's normal got, the rules
+made from each, and for an open one its last hour (`spark`, from
+`spark_from`) and the share tempeh stops (`stopped`); `added` are the
+suggested rules loaded, by id. `GET /v1/anomalies/{id}` is one with its minutes
+and evidence (viewer).
 
 ## Alerts
 
@@ -176,8 +201,13 @@ host. Each says how many requests it matches, how many of those tempeh
 stopped already, and how many good requests it was held against. *test it*
 loads it into [Test a rule](sigma-rules.md#adding-rules-at-runtime), *add in shadow*
 adds it as a rule that records what it would do. tempeh never adds one by
-itself. `GET /v1/patterns?window=1h` lists them (viewer; a window from 1m
-to 24h, read again at most once a minute).
+itself. A suggestion whose rule is loaded already says how it stands
+instead, in shadow or enforced with its hits, and comes last. A rule from
+an anomaly holds on its host, so it has another id than the same pattern
+of the last hour, which holds on every host. `GET /v1/patterns?window=1h`
+lists them, with `rule` on each one added already (viewer; a window from
+1m to 24h, read again at most once a minute; the rules' state is read on
+each request).
 
 ```yaml
 id: pattern-2a2092e446
@@ -185,6 +215,18 @@ title: "Block user-agent family sqlmap"
 when: >
   client.ua_family == "sqlmap"
 action: block
+```
+
+One made from an anomaly starts with its host and names it:
+
+```yaml
+id: pattern-80260911ed
+title: "Block host shop.example.com, user-agent family sqlmap"
+when: >
+  req.host_normalized == "shop.example.com"
+  && client.ua_family == "sqlmap"
+action: block
+tags: ["anomaly:1x3k9qz2mvb0a-q8c0f4"]
 ```
 
 ### Poisoning the suggestions

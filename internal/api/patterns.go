@@ -23,7 +23,31 @@ type Patterns struct {
 	Window      string               `json:"window"`
 	Targets     int                  `json:"targets"` // requests the patterns were read from
 	GoodOf      int                  `json:"good_of"` // good requests they were held against
-	Suggestions []pattern.Suggestion `json:"suggestions"`
+	Suggestions []Suggested          `json:"suggestions"`
+	found       []pattern.Suggestion // what the cache keeps: the rules' state is read on each answer
+}
+
+// Suggested is a suggestion, with the rule loaded under its id if it was
+// added already: its mode and hits now.
+type Suggested struct {
+	pattern.Suggestion
+	Rule *RuleNow `json:"rule,omitempty"`
+}
+
+// suggested pairs each suggestion with the rule of its id, if loaded.
+func (a *API) suggested(ss []pattern.Suggestion) []Suggested {
+	out := make([]Suggested, len(ss))
+	var rules map[string]RuleNow
+	if len(ss) > 0 {
+		rules = a.loadedRules()
+	}
+	for i, s := range ss {
+		out[i].Suggestion = s
+		if r, ok := rules[s.ID]; ok {
+			out[i].Rule = &r
+		}
+	}
+	return out
 }
 
 // patternFeatures are what a rule can say of a request.
@@ -140,7 +164,7 @@ func (a *API) anomalySuggestions(an learn.Anomaly, last time.Time) []pattern.Sug
 	if an.Host != "" {
 		scope = []pattern.Feature{{Kind: pattern.Host, Value: an.Host}}
 	}
-	out := pattern.Find(targets, good, pattern.Options{Known: a.patternKnown(an.Host), Scope: scope})
+	out := pattern.Find(targets, good, pattern.Options{Known: a.patternKnown(an.Host), Scope: scope, Tags: []string{anomalyTag(an.ID)}})
 	if out == nil {
 		out = []pattern.Suggestion{}
 	}
@@ -167,7 +191,9 @@ func (a *API) listPatterns(w http.ResponseWriter, r *http.Request) {
 		window = d
 	}
 	key := window.String()
-	writeJSON(w, http.StatusOK, a.patternsFor(key, window))
+	out := a.patternsFor(key, window)
+	out.Suggestions = a.suggested(out.found)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // patternsFor is a window's patterns, read again at most once a minute: one
@@ -181,10 +207,7 @@ func (a *API) patternsFor(key string, window time.Duration) Patterns {
 	since := time.Now().Add(-window)
 	targets, good := a.patternSets("", since, func(*events.Event) bool { return true }, true)
 	out := Patterns{Window: key, Targets: len(targets), GoodOf: len(good),
-		Suggestions: pattern.Find(targets, good, pattern.Options{Known: a.patternKnown("")})}
-	if out.Suggestions == nil {
-		out.Suggestions = []pattern.Suggestion{}
-	}
+		found: pattern.Find(targets, good, pattern.Options{Known: a.patternKnown("")})}
 	a.patterns.window, a.patterns.at, a.patterns.out = key, time.Now(), out
 	return out
 }

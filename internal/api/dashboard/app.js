@@ -380,6 +380,8 @@
     for (const a of kid.attributes) if (a.name !== "style" && old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
     old.onclick = kid.onclick;
     old.onchange = kid.onchange;
+    old.onpointermove = kid.onpointermove;
+    old.onpointerleave = kid.onpointerleave;
     if (old.style.cssText !== kid.style.cssText) old.style.cssText = kid.style.cssText;
     morph(old, [...kid.childNodes]);
     if (old.nodeName === "SELECT") old.value = kid.value;
@@ -1992,7 +1994,8 @@
 
   function quickAdd(yaml) {
     return doing(() => write("POST", "api/policies", yaml, "text/plain"),
-      tr("Added in shadow: it records what it would do. Switch it to enforce under Rules."));
+      tr("Added in shadow: it records what it would do. Switch it to enforce under Rules."))
+      .then((ok) => ok && reloadAnomalyDetails());
   }
 
   // A link that shows a decision to someone without the dashboard, such as
@@ -3356,6 +3359,10 @@
 
   function renderAnomalies(rep) {
     anomalies.rep = rep;
+    // The details opened hold their suggestions against the rules as they
+    // stand now: one enforced, or deleted, under Rules says so here too.
+    const added = rep.added || {};
+    for (const d of anomalies.details.values()) for (const s of d.suggestions || []) s.rule = added[s.id];
     const learned = rep.learning[""] || { days: 0, of: 7, ready: false };
     $("anomalies-meta").textContent = learned.ready
       ? tr("the normal of this hour learned from {days} days", { days: learned.days })
@@ -3368,19 +3375,29 @@
           : tr("tempeh speaks once it knows a week of each hour of the day: {days} of {of} days so far for this one.", { days: learned.days, of: learned.of }));
     } else {
       // One card a host and route: a flood is often several metrics at once.
+      // Those with a rule made from them come after the ones nobody took up.
       const groups = new Map();
       for (const a of open) {
         const k = (a.host || "") + " " + (a.route || "");
         if (!groups.has(k)) groups.set(k, []);
         groups.get(k).push(a);
       }
-      full($("anomalies-open"), el("ul", { class: "anomaly-list" }, [...groups].map(([k, as]) => anomalyCard(k, as))));
+      const cards = [...groups].map(([k, as]) => ({ k, as, rules: rulesOf(as) }));
+      const fresh = cards.filter((c) => !c.rules.length), taken = cards.filter((c) => c.rules.length);
+      full($("anomalies-open"),
+        fresh.length ? el("ul", { class: "anomaly-list" }, fresh.map((c) => anomalyCard(c.k, c.as, c.rules))) : null,
+        taken.length ? [el("h3", { class: "anomaly-list__head" }, tr("With a rule made from them")),
+          el("ul", { class: "anomaly-list" }, taken.map((c) => anomalyCard(c.k, c.as, c.rules)))] : null);
     }
+    // Kept a week to the hour, so some ended before the strip's first day.
+    const from = weekBounds()[0].getTime();
+    const week = rep.open.concat(rep.ended).filter((a) => !a.covered && (!a.end || Date.parse(a.end) >= from));
+    $("anomalies-week-meta").textContent = week.length ? tr("{n} anomalies on {hosts} hosts and routes", { n: fmt(week.length), hosts: fmt(new Set(week.map((a) => (a.host || "") + " " + (a.route || ""))).size) }) : "";
     if (!ended.length) {
-      empty($("anomalies-ended"), tr("No anomaly in the last week."));
+      full($("anomalies-ended"), week.length ? weekStrip(week) : null, el("p", { class: "meta" }, tr("No anomaly ended in the last week.")));
       return;
     }
-    full($("anomalies-ended"), grid("anomalies", ended, [
+    full($("anomalies-ended"), weekStrip(week), grid("anomalies", ended, [
       { key: "where", label: tr("where"), sort: (a) => (a.host || "") + " " + (a.route || "") },
       { key: "what", label: tr("what"), cls: "fill", sort: (a) => a.metric },
       { key: "start", label: tr("started"), first: -1, sort: (a) => Date.parse(a.start) },
@@ -3399,21 +3416,184 @@
   // metric in a sentence; its details (those of its first: requests, if
   // they are among them) open in place.
   const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  function anomalyCard(key, as) {
+  // The rules made from a card's anomalies, each once.
+  const rulesOf = (as) => [...new Map(as.flatMap((a) => a.rules || []).map((r) => [r.id, r])).values()];
+  // How far from its normal: 15× for a rise, −80% for a drop; nothing when
+  // the normal is too small to say it by.
+  function factor(a) {
+    if (a.kind === "drop") return a.normal > 0 ? "−" + Math.round((1 - a.value / a.normal) * 100) + "%" : "";
+    if (a.normal < 1) return "";
+    const f = a.value / a.normal;
+    return (f >= 10 ? fmt(Math.round(f)) : pctFmt[1].format(f)) + "×";
+  }
+
+  function anomalyCard(key, as, rules) {
     as.sort((x, y) => (x.metric === "requests" ? -1 : y.metric === "requests" ? 1 : Date.parse(x.start) - Date.parse(y.start)));
     const a = as[0], start = Math.min(...as.map((x) => Date.parse(x.start)));
     const opened = anomalies.open.has(a.id);
     const detail = anomalies.details.get(a.id);
-    return el("li", { key, class: "anomaly" },
-      el("p", { class: "anomaly__head" }, mark(as.some((x) => x.kind === "drop") ? "bad" : "warn", anomalyWhere(a)),
+    const drop = as.some((x) => x.kind === "drop"), f = factor(a);
+    return el("li", { key, class: "anomaly" + (drop ? " anomaly--drop" : "") + (rules.length ? " anomaly--taken" : "") },
+      el("p", { class: "anomaly__head" }, mark(drop ? "bad" : "warn", anomalyWhere(a)),
         el("span", { class: "meta" }, tr("since {time}", { time: hhmm(start) }) + ", " +
           tr("{minutes} min", { minutes: fmt(Math.max(1, Math.round((Date.now() - start) / 60000))) }))),
-      el("ul", { class: "anomaly__whats" }, as.map((x) => el("li", { key: x.id, class: "anomaly__what" }, anomalyWhat(x),
-        x.kind === "rise" && x.peak > x.value ? el("span", { class: "meta" }, " " + tr("(peak {peak})", { peak: perMin(x.peak) })) : null))),
+      el("div", { class: "anomaly__body" },
+        el("div", { class: "anomaly__says" },
+          f ? el("p", { class: "anomaly__factor" }, el("span", { class: "anomaly__x" }, f),
+            el("span", { class: "meta" }, a.kind === "drop" ? tr("below normal") : tr("of normal"))) : null,
+          el("ul", { class: "anomaly__whats" }, as.map((x) => el("li", { key: x.id, class: "anomaly__what" }, anomalyWhat(x),
+            x.kind === "rise" && x.peak > x.value ? el("span", { class: "meta" }, " " + tr("(peak {peak})", { peak: perMin(x.peak) })) : null))),
+          a.stopped != null && a.kind === "rise" ? stoppedLine(a.stopped) : null),
+        spark(a, start)),
+      rules.length ? el("ul", { class: "anomaly__rules" }, rules.map((r) => el("li", { key: r.id }, ruleState(r)))) : null,
       el("p", { class: "acts" },
         el("button", { type: "button", class: "link", "aria-expanded": String(opened), onclick: () => toggleAnomaly(a.id) }, opened ? tr("close") : tr("details")),
         el("button", { type: "button", class: "link", onclick: () => { filterQuery(routeQuery(a)); } }, tr("show the decisions of its time"))),
       opened ? el("div", { class: "anomaly__detail" }, detail ? anomalyDetail(detail) : el("p", { class: "meta" }, tr("Loading…"))) : null);
+  }
+
+  // How much of the card's requests tempeh stops now: a bar and the share.
+  function stoppedLine(share) {
+    const W = 100;
+    return el("p", { class: "anomaly__stopped" },
+      svg("svg", { class: "anomaly__meter", viewBox: "0 0 " + W + " 4", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" },
+        svg("rect", { x: "0", y: "0", width: String(W), height: "4", class: "anomaly__meter-track" }),
+        svg("rect", { x: "0", y: "0", width: String(Math.max(0, Math.min(1, share)) * W), height: "4", class: "anomaly__meter-fill" })),
+      el("span", { class: "meta" }, tr("tempeh stops {share} of its requests now", { share: Math.round(share * 100) + "%" })));
+  }
+
+  // The last hour of the card's first metric against its normal (dashed),
+  // where the anomaly began marked. Pointing at it says the minute.
+  function spark(a, start) {
+    const pts = a.spark || [];
+    if (pts.length < 2) return null;
+    const W = 300, H = 64, n = pts.length, top = Math.max(a.normal * 1.5, ...pts, 1);
+    const x = (i) => (i / (n - 1)) * W, y = (v) => H - 2 - (v / top) * (H - 4);
+    // The minute each point is, by the server's clock when it was read.
+    const first = Math.floor(Date.parse(a.spark_from) / 60000);
+    const at = (i) => new Date((first + i) * 60000);
+    const begin = (Math.floor(start / 60000) - first);
+    const what = METRIC_WORDS[a.metric] || clean(a.metric);
+    const said = tr("{what} each minute of the last hour; the dashed line is the normal", { what });
+    const cap = el("figcaption", { class: "meta" }, said);
+    const line = pts.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
+    const box = svg("svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", role: "img",
+      "aria-label": tr("{what} each minute of the last hour, now {value}, normally {normal}", { what, value: perMin(pts[n - 1]), normal: perMin(a.normal) }) },
+      svg("polygon", { points: "0," + H + " " + line + " " + W + "," + H, class: "anomaly__area" }),
+      begin > 0 && begin < n ? svg("line", { x1: x(begin).toFixed(1), x2: x(begin).toFixed(1), y1: "0", y2: String(H), class: "anomaly__began" }) : null,
+      svg("line", { x1: "0", x2: String(W), y1: y(a.normal).toFixed(1), y2: y(a.normal).toFixed(1), class: "anomaly__normal" }),
+      svg("polyline", { points: line, class: "anomaly__line" }),
+      svg("line", { x1: "0", x2: "0", y1: "0", y2: String(H), class: "anomaly__cross", visibility: "hidden" }));
+    const fig = el("figure", { class: "anomaly__spark" }, box, cap);
+    // The minute under the pointer, said in the caption. A refresh keeps the
+    // nodes on the page (morph) and hands them these handlers, with this
+    // render's points: so they find the nodes from the event, never by
+    // what was made here.
+    const parts = (ev) => ({ svgEl: ev.currentTarget, cross: ev.currentTarget.querySelector(".anomaly__cross"), cap: ev.currentTarget.parentNode.querySelector("figcaption") });
+    box.onpointermove = (ev) => {
+      const { svgEl, cross, cap: c } = parts(ev);
+      const r = svgEl.getBoundingClientRect();
+      const i = Math.max(0, Math.min(n - 1, Math.round(((ev.clientX - r.left) / r.width) * (n - 1))));
+      cross.setAttribute("x1", x(i).toFixed(1));
+      cross.setAttribute("x2", x(i).toFixed(1));
+      cross.setAttribute("visibility", "visible");
+      c.textContent = tr("{time}: {value} {what}, normally {normal}", { time: hhmm(at(i)), value: perMin(pts[i]), what, normal: perMin(a.normal) });
+    };
+    box.onpointerleave = (ev) => {
+      const { cross, cap: c } = parts(ev);
+      cross.setAttribute("visibility", "hidden");
+      c.textContent = said;
+    };
+    return fig;
+  }
+
+  // A rule made from an anomaly or a suggestion, as it stands: its mode and
+  // hits, the way to it, and to enforcing it while it is in shadow.
+  function ruleState(r) {
+    const enforcing = r.mode === "enforce";
+    return el("div", { class: "rule-state" },
+      mark(enforcing ? "ok" : r.mode === "off" ? "off" : "warn", enforcing ? tr("enforced") : r.mode === "off" ? tr("off") : tr("in shadow")),
+      el("span", { class: "rule-state__what" }, el("code", { translate: "no" }, clean(r.id)), " ",
+        el("span", { class: "meta" }, enforcing
+          ? tr("{hits} requests stopped since it was added", { hits: fmt(r.hits) })
+          : tr("{hits} requests it would have stopped since it was added", { hits: fmt(r.hits) }))),
+      el("span", { class: "acts" },
+        el("button", { type: "button", class: "link", onclick: () => showRule(r.id) }, tr("show the rule")),
+        !enforcing && allowed.enabled ? sureButton(tr("enforce"), () => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(r.id), JSON.stringify({ mode: "enforce" })),
+          tr("{rule} is now in {mode}.", { rule: clean(r.id), mode: shown("mode", "enforce") })).then((ok) => ok && reloadAnomalyDetails()), "enforce:" + r.id) : null));
+  }
+
+  // The open details read again, after a rule was added or enforced: their
+  // suggestions say how the rules stand. Only then: reading them costs.
+  async function reloadAnomalyDetails() {
+    for (const id of anomalies.open) {
+      try {
+        anomalies.details.set(id, await api("api/anomalies/" + encodeURIComponent(id)));
+      } catch (err) {
+        anomalies.details.set(id, { error: err.message });
+      }
+    }
+    if (anomalies.rep && anomalies.open.size) renderAnomalies(anomalies.rep);
+  }
+
+  // The rules page, filtered to one rule.
+  function showRule(id) {
+    ruling.q = id;
+    $("rules-q").value = id;
+    tablePages.rules = 0;
+    renderRules();
+    setPage("rules");
+  }
+
+  // The week of anomalies at a glance: a row for each host and route, a
+  // mark for each anomaly from its start to its end (or now), a rise in the
+  // warning colour and a drop in the error colour. The table below says it
+  // in words.
+  // The local midnights from six days ago to the end of today: eight, as
+  // the calendar has them (a day of a clock change is 23 or 25 hours).
+  function weekBounds() {
+    return Array.from({ length: 8 }, (_, i) => {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - 6 + i);
+      return d;
+    });
+  }
+
+  function weekStrip(list) {
+    const bounds = weekBounds(), from = bounds[0].getTime(), to = bounds[7].getTime(), span = to - from;
+    const W = 7 * 24 * 60, x = (t) => ((Math.max(from, Math.min(to, t)) - from) / span) * W;
+    const rows = new Map();
+    for (const a of list) {
+      const k = (a.host || "") + " " + (a.route || "");
+      if (!rows.has(k)) rows.set(k, []);
+      rows.get(k).push(a);
+    }
+    const latest = (as) => Math.max(...as.map((a) => Date.parse(a.end || a.last || a.start)));
+    const shown8 = [...rows].sort((p, q) => latest(q[1]) - latest(p[1])).slice(0, 8);
+    const days = bounds.slice(0, 7);
+    const dayName = (d) => d.toLocaleDateString([], { weekday: "short", day: "numeric" });
+    const nowX = x(Date.now());
+    const track = (as) => svg("svg", { class: "week__track", viewBox: "0 0 " + W + " 10", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" },
+      days.slice(1).map((d) => svg("line", { x1: x(d.getTime()).toFixed(0), x2: x(d.getTime()).toFixed(0), y1: "0", y2: "10", class: "week__day" })),
+      svg("line", { x1: nowX.toFixed(0), x2: nowX.toFixed(0), y1: "0", y2: "10", class: "week__now" }),
+      as.map((a) => {
+        const s = Date.parse(a.start), e = a.end ? Date.parse(a.end) : Date.now();
+        const w = Math.max(x(e) - x(s), 40); // under an hour still shows
+        return svg("rect", { x: x(s).toFixed(0), y: "1", width: w.toFixed(0), height: "8",
+          class: "week__mark week__mark--" + (a.kind === "drop" ? "drop" : "rise") + (a.end ? "" : " week__mark--open") },
+        svg("title", {}, (a.kind === "drop" ? tr("{what} fell away", { what: METRIC_WORDS[a.metric] || clean(a.metric) })
+          : tr("{what} far above normal", { what: METRIC_WORDS[a.metric] || clean(a.metric) })) + ", " + stamp(a.start) +
+          (a.end ? " – " + hhmm(a.end) : " " + tr("(open)"))));
+      }));
+    return el("figure", { class: "week", "aria-label": tr("Anomalies of the last seven days, by host and route") },
+      el("div", { class: "week__grid" },
+        el("span", {}), el("div", { class: "week__days" }, days.map((d) => el("span", { class: "meta" }, dayName(d)))),
+        shown8.map(([k, as]) => [el("span", { class: "week__where" }, anomalyWhere(as[0])), track(as)])),
+      el("figcaption", { class: "meta week__key" },
+        el("span", { class: "week__swatch week__swatch--rise", "aria-hidden": "true" }), tr("a rise"),
+        el("span", { class: "week__swatch week__swatch--drop", "aria-hidden": "true" }), tr("a drop"),
+        rows.size > shown8.length ? " " + tr("The {n} with the latest anomalies, of {all}.", { n: shown8.length, all: rows.size }) : ""));
   }
 
   async function toggleAnomaly(id) {
@@ -3449,7 +3629,7 @@
           el("td", { class: "num" }, fmt(it.count))))))))),
       (d.suggestions || []).length
         ? [el("h3", { class: "suggestion-head" }, tr("Rules that would stop it")),
-          el("ul", { class: "suggestion-list" }, d.suggestions.map((s) => suggestionItem(s, tr("in its time"))))]
+          el("ul", { class: "suggestion-list" }, bySuggested(d.suggestions).map((s) => suggestionItem(s, tr("in its time"))))]
         : d.evidence.decisions ? el("p", { class: "meta" }, tr("Nothing its requests had in common that good requests lacked.")) : null,
     ];
   }
@@ -3475,12 +3655,14 @@
 
   // A rule tempeh suggests: what it says, what it would have hit, and the
   // way to the tester or to shadow mode.
+  // One that was added already says how its rule stands instead, and comes
+  // after the others (bySuggested).
   function suggestionItem(s, when) {
-    return el("li", { key: s.id, class: "suggestion" },
+    return el("li", { key: s.id, class: "suggestion" + (s.rule ? " suggestion--added" : "") },
       el("p", { class: "suggestion__what" }, s.features.map(featureLabel).join(", ")),
       el("p", { class: "meta" }, tr("{hits} requests {when}, {stopped} of them stopped already; none of {good} good requests in memory.",
         { hits: fmt(s.hits), when, stopped: fmt(s.stopped), good: fmt(s.good_of) })),
-      el("p", { class: "acts" },
+      s.rule ? ruleState(s.rule) : el("p", { class: "acts" },
         el("button", { type: "button", class: "link", onclick: () => quickTest(s.yaml) }, tr("test it")),
         allowed.admin ? el("button", { type: "button", class: "link", onclick: () => quickAdd(s.yaml) }, tr("add in shadow")) : null),
       el("details", { class: "suggestion__rule" }, el("summary", { class: "link" }, tr("the rule")),
@@ -3499,8 +3681,11 @@
         tr("No combination of at most three features was shared by 20 of them and by no good request."));
       return;
     }
-    full($("patterns"), el("ul", { class: "suggestion-list" }, rep.suggestions.map((s) => suggestionItem(s, tr("in the last hour")))));
+    full($("patterns"), el("ul", { class: "suggestion-list" }, bySuggested(rep.suggestions).map((s) => suggestionItem(s, tr("in the last hour")))));
   }
+
+  // Suggestions not yet added first, each part in the server's order.
+  const bySuggested = (ss) => ss.filter((s) => !s.rule).concat(ss.filter((s) => s.rule));
 
   // The metric's minutes as a line over its normal (dashed).
   function anomalyChart(d) {

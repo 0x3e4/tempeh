@@ -1,10 +1,13 @@
 package api
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/edge"
+	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/learn"
 )
 
@@ -17,6 +20,76 @@ func TestAnomaliesEmpty(t *testing.T) {
 	}
 	if code := e.call("GET", "/v1/anomalies/nope", "reader", nil, nil); code != 404 {
 		t.Errorf("an unknown anomaly: %d", code)
+	}
+}
+
+// A card's line is the last hour of its metric, a minute without requests
+// a 0, and what tempeh stops is read from the last five minutes.
+func TestSpark(t *testing.T) {
+	now := int64(30_000_000)
+	kept := map[int64]learn.Minute{
+		now - 60: {All: learn.Counts{Requests: 7}},
+		now - 3:  {All: learn.Counts{Requests: 100, Blocked: 90}, Routes: map[string]learn.Counts{"/login": {Requests: 80, Blocked: 80}}},
+		now - 1:  {All: learn.Counts{Requests: 100, Blocked: 60}, Routes: map[string]learn.Counts{"/login": {Requests: 70, Blocked: 20}}},
+		now:      {All: learn.Counts{Requests: 999}}, // not over: not drawn
+	}
+	spark, stopped := sparkOf(kept, now, learn.Anomaly{Metric: learn.Requests})
+	if len(spark) != sparkMinutes || spark[0] != 7 || spark[57] != 100 || spark[58] != 0 || spark[59] != 100 {
+		t.Fatalf("spark: %v", spark)
+	}
+	if stopped == nil || *stopped != 0.75 {
+		t.Errorf("stopped: %v", stopped)
+	}
+	spark, stopped = sparkOf(kept, now, learn.Anomaly{Route: "/login", Metric: learn.Requests})
+	if spark[57] != 80 || spark[0] != 0 || stopped == nil || *stopped != 100.0/150 {
+		t.Errorf("a route: %v %v", spark, stopped)
+	}
+	if _, stopped := sparkOf(kept, now+100, learn.Anomaly{Metric: learn.Requests}); stopped != nil {
+		t.Errorf("no requests, yet a share: %v", *stopped)
+	}
+}
+
+// A suggestion added as a rule says so, with its mode and hits; the
+// anomaly it was made from names it.
+func TestSuggestionAdded(t *testing.T) {
+	e := setup(t)
+	e.a.Config().PoliciesDir = filepath.Join(t.TempDir(), "policies")
+	e.a.Edge.Learn = learn.New(learn.Config{})
+	now := record(e)
+	var got Patterns
+	if e.call("GET", "/v1/patterns", "reader", nil, &got); len(got.Suggestions) != 1 || got.Suggestions[0].Rule != nil {
+		t.Fatalf("before: %+v", got.Suggestions)
+	}
+	an := learn.Anomaly{ID: "abc-1", Host: "shop.example.com", Start: now.Add(-5 * time.Minute), Last: now}
+	s := e.a.anomalySuggestions(an, now)
+	if len(s) != 1 || !strings.Contains(s[0].YAML, `tags: ["anomaly:abc-1"]`) {
+		t.Fatalf("the anomaly's suggestion: %+v", s)
+	}
+	if code := e.call("POST", "/v1/policies", "admin", []byte(s[0].YAML), nil); code != 201 {
+		t.Fatalf("add: %d", code)
+	}
+	made := e.a.rulesByAnomaly()["abc-1"]
+	if len(made) != 1 || made[0].ID != s[0].ID || made[0].Mode != engine.ModeShadow || made[0].Action != engine.ActionBlock {
+		t.Fatalf("the rules made from the anomaly: %+v", made)
+	}
+	var list Anomalies
+	if e.call("GET", "/v1/anomalies", "reader", nil, &list); list.Added[s[0].ID].Mode != engine.ModeShadow {
+		t.Errorf("added: %+v", list.Added)
+	}
+	ss := e.a.suggested(s)
+	if ss[0].Rule == nil || ss[0].Rule.ID != s[0].ID || ss[0].Rule.Mode != engine.ModeShadow {
+		t.Errorf("the anomaly's suggestion after: %+v", ss[0].Rule)
+	}
+	// The anomaly's rule holds on its host: the last hour's, on every host,
+	// is another. Its patterns are cached a minute; the rule's state is not.
+	if e.call("GET", "/v1/patterns", "reader", nil, &got); len(got.Suggestions) != 1 || got.Suggestions[0].Rule != nil {
+		t.Fatalf("the pattern of every host: %+v", got.Suggestions)
+	}
+	if code := e.call("POST", "/v1/policies", "admin", []byte(got.Suggestions[0].YAML), nil); code != 201 {
+		t.Fatalf("add: %d", code)
+	}
+	if e.call("GET", "/v1/patterns", "reader", nil, &got); len(got.Suggestions) != 1 || got.Suggestions[0].Rule == nil || got.Suggestions[0].Rule.Hits != 0 {
+		t.Errorf("the pattern after: %+v", got.Suggestions)
 	}
 }
 

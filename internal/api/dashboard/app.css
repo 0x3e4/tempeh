@@ -1167,6 +1167,57 @@ a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color
 .anomaly__normal { stroke: var(--color-muted); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 .badge--new { margin-left: var(--space-2xs); border-color: var(--color-warn); color: var(--color-warn); }
 
+/* A card's body: what it says on the left, the last hour as a line on the right; one column on a narrow screen.
+   How far from normal is the card's one big figure. A drop has the error edge; one with a rule made from it a quieter one. */
+.anomaly--drop { border-left-color: var(--color-error); }
+.anomaly--taken { border-left-color: var(--color-rule-2); }
+.anomaly-list__head { margin: var(--space-lg) 0 var(--space-sm); font-size: var(--text-md); color: var(--color-ink-2); }
+.anomaly-list__head:first-child { margin-top: 0; }
+.anomaly__body { display: grid; gap: var(--space-sm) var(--space-lg); align-items: start; }
+@media (min-width: 52rem) { .anomaly__body { grid-template-columns: minmax(0, 1fr) minmax(12rem, 22rem); } }
+.anomaly__says { display: grid; gap: var(--space-xs); min-width: 0; }
+.anomaly__factor { display: flex; align-items: baseline; gap: var(--space-xs); margin: 0; }
+.anomaly__x { font-size: var(--text-2xl); font-weight: var(--display-weight); font-stretch: var(--stretch-display); letter-spacing: var(--tracking-display); color: var(--color-ink); line-height: 1; font-variant-numeric: tabular-nums; }
+.anomaly--taken .anomaly__x { color: var(--color-ink-2); }
+.anomaly__stopped { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-sm); margin: 0; }
+.anomaly__meter { display: block; width: 8rem; height: 4px; }
+.anomaly__meter-track { fill: var(--color-rule); }
+.anomaly__meter-fill { fill: var(--color-ok); }
+.anomaly__spark { margin: 0; min-width: 0; }
+.anomaly__spark svg { display: block; width: 100%; height: 64px; touch-action: pan-y; cursor: crosshair; }
+.anomaly__spark figcaption { min-height: 2lh; }
+.anomaly__area { fill: color-mix(in oklch, var(--color-accent) 14%, transparent); stroke: none; }
+.anomaly__began { stroke: var(--color-warn); stroke-width: 1; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
+.anomaly__cross { stroke: var(--color-ink-2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.anomaly__rules { display: grid; gap: var(--space-2xs); margin: 0; padding: var(--space-xs) 0 0; list-style: none; border-top: var(--rule-hair) solid var(--color-rule); }
+
+/* A rule made from an anomaly or a suggestion: its mode, its id and hits, the way to it */
+.rule-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm); }
+.rule-state__what { min-width: 0; overflow-wrap: anywhere; }
+.rule-state .acts { margin: 0; }
+.suggestion--added { border-left-color: var(--color-rule-2); }
+
+/* The last week: a row for each host and route, a day a seventh of the track, each anomaly a mark from start to end.
+   An open one breathes, unless motion is reduced; the table under it says the same in words */
+.week { margin: 0 0 var(--space-lg); }
+.week__grid { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); gap: var(--space-2xs) var(--space-md); align-items: center; }
+.week__days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.week__days span { padding-left: var(--space-3xs); border-left: var(--rule-hair) solid var(--color-rule); white-space: nowrap; overflow: hidden; }
+.week__where { min-width: 0; font-size: var(--text-xs); color: var(--color-ink-2); overflow-wrap: anywhere; }
+.week__track { display: block; width: 100%; height: 14px; background: var(--color-paper-2); }
+.week__day { stroke: var(--color-rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.week__now { stroke: var(--color-ink-2); stroke-width: 1; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
+.week__mark--rise { fill: var(--color-warn); }
+.week__mark--drop { fill: var(--color-error); }
+.week__mark--open { animation: week-breathe 2.4s var(--ease-in-out) infinite alternate; }
+@keyframes week-breathe { from { opacity: 1; } to { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .week__mark--open { animation: none; } }
+.week__key { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); margin-top: var(--space-xs); }
+.week__swatch { display: inline-block; width: 10px; height: 10px; }
+.week__swatch--rise { background: var(--color-warn); }
+.week__swatch--drop { background: var(--color-error); margin-left: var(--space-xs); }
+@media (max-width: 40rem) { .week__grid { grid-template-columns: minmax(0, 1fr); } .week__grid > span:first-child { display: none; } }
+
 /* Suggested rules (internal/pattern): a card with a tan edge, what the rule says set as its sentence, the facts under it,
    the rule itself folded away */
 .suggestion-list { display: grid; gap: var(--space-sm); margin: 0; padding: 0; list-style: none; }

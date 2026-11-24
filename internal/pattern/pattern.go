@@ -142,6 +142,9 @@ type Options struct {
 	// so a rule made for it holds there only. The good requests are the
 	// scope's already.
 	Scope []Feature
+	// Tags go into every suggested rule: anomaly:<id> for one made from an
+	// anomaly, so the anomaly can name the rules made from it.
+	Tags []string
 }
 
 const (
@@ -373,7 +376,7 @@ func Find(targets, good []Request, o Options) []Suggestion {
 				fs = append(fs, s.feats[x])
 			}
 		}
-		out = append(out, suggestion(append(append([]Feature(nil), o.Scope...), fs...), hits, stopped, len(good)))
+		out = append(out, suggestion(append(append([]Feature(nil), o.Scope...), fs...), hits, stopped, len(good), o.Tags))
 	}
 	return out
 }
@@ -418,7 +421,7 @@ func (s *sets) rank(c combo) int {
 	return n
 }
 
-func suggestion(fs []Feature, hits, stopped, goodOf int) Suggestion {
+func suggestion(fs []Feature, hits, stopped, goodOf int, tags []string) Suggestion {
 	sort.Slice(fs, func(i, j int) bool { return order(fs[i].Kind) < order(fs[j].Kind) })
 	conds := make([]string, len(fs))
 	labels := make([]string, len(fs))
@@ -435,6 +438,13 @@ func suggestion(fs []Feature, hits, stopped, goodOf int) Suggestion {
 	}
 	cel := strings.Join(conds, "\n  && ")
 	yaml := "id: " + id + "\ntitle: " + strconv.Quote(title) + "\nwhen: >\n  " + cel + "\naction: block\n"
+	if len(tags) > 0 {
+		quoted := make([]string, len(tags))
+		for i, t := range tags {
+			quoted[i] = strconv.Quote(t)
+		}
+		yaml += "tags: [" + strings.Join(quoted, ", ") + "]\n"
+	}
 	return Suggestion{Features: fs, Hits: hits, Stopped: stopped, GoodOf: goodOf, ID: id, Title: title, CEL: cel, YAML: yaml}
 }
 

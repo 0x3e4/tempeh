@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An anomaly's card shows how far its traffic is from normal as one big
+  figure (*16×*, *−91%*). Beside it is the last hour as a line over the
+  normal, where the anomaly began marked, and pointing at it says the
+  minute. Under a rise, a bar says how much of its requests tempeh stops
+  now.
+- A rule added from an anomaly carries the tag `anomaly:<id>`, and the card
+  names it with its mode and hits, *show the rule* and *enforce*. Such
+  cards move under *With a rule made from them*. The anomaly stays until
+  the traffic is normal again.
+- A suggested rule that was added already says how it stands (in shadow or
+  enforced, its hits) instead of offering to add it again, and comes last.
+  `GET /v1/patterns` and `GET /v1/anomalies/{id}` give `rule` on it.
+- *The last week* on the anomalies page draws each anomaly of the last
+  seven days on a row for its host and route, so one that comes back each
+  night shows as a pattern.
+
 ### Fixed
 
 - A lookup's count of the day went past `daily_limit` (105 of 100): each
