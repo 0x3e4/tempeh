@@ -818,7 +818,7 @@ func Default() *Config {
 	c.Kernel.MaxEntries = 100_000
 	c.Kernel.IncludeBans = true
 	c.Kernel.NeverEscalate = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"}
-	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.Bypass, notify.ReloadError, notify.SigmaSync, notify.MCP}
+	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.Bypass, notify.ReloadError, notify.SigmaSync, notify.MCP, notify.Anomaly}
 	c.Notify.Batch = 30 * time.Second
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
@@ -1218,9 +1218,9 @@ func Load(path string) (*Config, error) {
 	}
 	for _, e := range c.Notify.Events {
 		switch e {
-		case notify.Escalation, notify.AttackStart, notify.Bypass, notify.Ban, notify.ReloadError, notify.SigmaSync, notify.MCP:
+		case notify.Escalation, notify.AttackStart, notify.Bypass, notify.Ban, notify.ReloadError, notify.SigmaSync, notify.MCP, notify.Anomaly:
 		default:
-			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, bypass, ban, reload_error, sigma_sync, mcp)", e)
+			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, bypass, ban, reload_error, sigma_sync, mcp, anomaly)", e)
 		}
 	}
 	if _, err := logship.ParseLevel(c.Logging.Level); err != nil {

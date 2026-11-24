@@ -44,6 +44,7 @@
       <ul class="side__list" aria-labelledby="g-monitor">
         <li><a class="side__item" href="?page=overview" data-nav="overview"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.75 2.75h4v4h-4zM9.25 2.75h4v4h-4zM2.75 9.25h4v4h-4zM9.25 9.25h4v4h-4z"/></svg><span class="side__text">overview</span></a></li>
         <li><a class="side__item" href="?page=decisions" data-nav="decisions"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2 4h1.5M5.5 4H14M2 8h1.5M5.5 8H14M2 12h1.5M5.5 12H14"/></svg><span class="side__text">decisions</span></a></li>
+        <li><a class="side__item" href="?page=anomalies" data-nav="anomalies"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M1.5 12.5h13M2 10l3-3.5 2.5 2 3.5-5.5 3 4"/></svg><span class="side__text">anomalies</span></a></li>
         <li><a class="side__item" href="?page=bots" data-nav="bots"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 5.75h10v7.5H3zM8 2.25v3.5M6 8.5V10M10 8.5V10"/></svg><span class="side__text">bots</span></a></li>
         <li><a class="side__item" href="?page=bans" data-nav="bans"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M13.75 8A5.75 5.75 0 1 1 2.25 8a5.75 5.75 0 0 1 11.5 0zM4 12 12 4"/></svg><span class="side__text">bans</span></a></li>
       </ul>
@@ -288,6 +289,22 @@
     <p class="meta panels__note" id="panels-note" hidden><button type="button" class="link" id="panels-reset">Put the panels back in their first order</button></p>
     <p class="visually-hidden" id="panels-said" aria-live="assertive"></p>
   </div>
+
+  <section class="block" data-pg="anomalies" aria-labelledby="h-anomalies">
+    <div class="head">
+      <h2 id="h-anomalies">Anomalies</h2>
+      <p class="meta" id="anomalies-meta"></p>
+    </div>
+    <p class="meta block__lede">tempeh learns what each host's traffic looks like at each hour of the day, from its good requests only, and says when it leaves that for minutes on end: a flood, a wave of errors, many visitors from networks it never saw, or a site whose visitors fell away. It speaks once it knows a week of the hour.</p>
+    <div class="region anomalies" id="anomalies-open"></div>
+  </section>
+
+  <section class="block" data-pg="anomalies" aria-labelledby="h-anomalies-ended">
+    <div class="head">
+      <h2 id="h-anomalies-ended">Ended in the last week</h2>
+    </div>
+    <div class="region" id="anomalies-ended"></div>
+  </section>
 
   <section class="block" data-pg="bots" aria-labelledby="h-bots">
     <div class="head">

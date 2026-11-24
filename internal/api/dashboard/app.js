@@ -38,7 +38,7 @@
   I18N.translateDOM(document.body);
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
-  const PAGES = ["overview", "decisions", "bots", "rules", "bans", "apis", "settings", "audit"];
+  const PAGES = ["overview", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit"];
   const SECTIONS = ["hosts", "upstreams", "access", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25; // decisions a page, until one is picked (sizePick)
@@ -3303,6 +3303,157 @@
     window.scrollTo({ top: 0 });
   }
 
+  // What each kind of alert means (internal/notify), in the page's language; the
+  // server's own words in English.
+  const ALERT_MEANS = {
+    attack: tr("blocked requests per minute crossed attack_blocks_per_min, and when it ended"),
+    escalation: tr("a client went to the kernel blocklist, or a repeat offender was banned"),
+    bypass: tr("protection was turned off or on, or everyone is challenged"),
+    ban: tr("a ban was added on the dashboard or through the admin API"),
+    reload_error: tr("rules or tempeh.yaml failed to load"),
+    sigma_sync: tr("the Sigma sync brought new or changed rules"),
+    mcp: tr("an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"),
+    anomaly: tr("traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"),
+  };
+
+  // ---- anomalies ---------------------------------------------------------------
+
+  // What a metric counts (internal/learn), as a sentence's subject.
+  const METRIC_WORDS = {
+    requests: tr("requests"), status_4xx: tr("client errors (4xx)"), status_5xx: tr("server errors (5xx)"),
+    blocked: tr("blocked requests"), clients: tr("clients"),
+    novel_country: tr("requests from countries its visitors never came from"),
+    novel_network: tr("requests from networks its visitors never came from"),
+    novel_ja4: tr("requests with TLS fingerprints its visitors never had"),
+    novel_ua_family: tr("requests with User-Agents its visitors never had"),
+  };
+  // A per-minute figure: whole from 10 on, else one decimal.
+  const perMin = (v) => (v >= 10 ? fmt(Math.round(v)) : pctFmt[1].format(v));
+  // Where an anomaly is: its host and route, or every host.
+  const anomalyWhere = (a) => el("span", { class: "anomaly__where" }, a.host ? clean(a.host) : tr("every host"),
+    a.route ? [" ", el("code", {}, clean(a.route))] : null);
+  // What it is, in a sentence.
+  const anomalyWhat = (a) => upFirst(a.kind === "drop"
+    ? tr("{what} fell to {value} a minute, normally {normal} at this hour", { what: METRIC_WORDS[a.metric] || clean(a.metric), value: perMin(a.value), normal: perMin(a.normal) })
+    : tr("{value} {what} a minute, normally {normal} at this hour", { what: METRIC_WORDS[a.metric] || clean(a.metric), value: perMin(a.value), normal: perMin(a.normal) }));
+  // A sentence's first letter up: the metric's words start it in German.
+  const upFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  // A route as the search finds its paths: path:/orders/*/items.
+  const routeQuery = (a) => [a.host ? "host:" + a.host : "", a.route ? "path:" + a.route.replace(/:id/g, "*").replace(/\/…$/, "/*") : ""]
+    .filter(Boolean).join(" AND ");
+
+  const anomalies = { rep: null, open: new Set(), details: new Map() };
+
+  function renderAnomalies(rep) {
+    anomalies.rep = rep;
+    const learned = rep.learning[""] || { days: 0, of: 7, ready: false };
+    $("anomalies-meta").textContent = learned.ready
+      ? tr("the normal of this hour learned from {days} days", { days: learned.days })
+      : tr("learning what is normal: {days} of {of} days of this hour", { days: learned.days, of: learned.of });
+    // What a route accounts for is said with the route (learn's covered).
+    const open = rep.open.filter((a) => !a.covered), ended = rep.ended.filter((a) => !a.covered);
+    if (!open.length) {
+      empty($("anomalies-open"), learned.ready ? tr("Nothing out of the ordinary.") : tr("Nothing to say yet."),
+        learned.ready ? tr("Traffic is within what is normal for this hour on every host watched.")
+          : tr("tempeh speaks once it knows a week of each hour of the day: {days} of {of} days so far for this one.", { days: learned.days, of: learned.of }));
+    } else {
+      // One card a host and route: a flood is often several metrics at once.
+      const groups = new Map();
+      for (const a of open) {
+        const k = (a.host || "") + " " + (a.route || "");
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(a);
+      }
+      full($("anomalies-open"), el("ul", { class: "anomaly-list" }, [...groups].map(([k, as]) => anomalyCard(k, as))));
+    }
+    if (!ended.length) {
+      empty($("anomalies-ended"), tr("No anomaly in the last week."));
+      return;
+    }
+    full($("anomalies-ended"), grid("anomalies", ended, [
+      { key: "where", label: tr("where"), sort: (a) => (a.host || "") + " " + (a.route || "") },
+      { key: "what", label: tr("what"), cls: "fill", sort: (a) => a.metric },
+      { key: "start", label: tr("started"), first: -1, sort: (a) => Date.parse(a.start) },
+      { key: "lasted", label: tr("lasted"), cls: "num", first: -1, sort: (a) => Date.parse(a.end) - Date.parse(a.start) },
+      { key: "peak", label: tr("peak a minute"), cls: "num opt", first: -1, sort: (a) => a.peak },
+    ], (a) => el("tr", { key: a.id },
+      el("td", {}, anomalyWhere(a)),
+      el("td", { class: "fill" }, upFirst(a.kind === "drop" ? tr("{what} fell away", { what: METRIC_WORDS[a.metric] || clean(a.metric) })
+        : tr("{what} far above normal", { what: METRIC_WORDS[a.metric] || clean(a.metric) }))),
+      el("td", { class: "nowrap" }, el("time", { datetime: a.start, title: stamp(a.start) }, since(a.start))),
+      el("td", { class: "num" }, tr("{minutes} min", { minutes: fmt(Math.max(1, Math.round((Date.parse(a.end) - Date.parse(a.start)) / 60000))) })),
+      el("td", { class: "num opt" }, tr("{peak}, normally {normal}", { peak: perMin(a.peak), normal: perMin(a.normal) })))));
+  }
+
+  // The open anomalies of one host and route: where, since when, each
+  // metric in a sentence; its details (those of its first: requests, if
+  // they are among them) open in place.
+  const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  function anomalyCard(key, as) {
+    as.sort((x, y) => (x.metric === "requests" ? -1 : y.metric === "requests" ? 1 : Date.parse(x.start) - Date.parse(y.start)));
+    const a = as[0], start = Math.min(...as.map((x) => Date.parse(x.start)));
+    const opened = anomalies.open.has(a.id);
+    const detail = anomalies.details.get(a.id);
+    return el("li", { key, class: "anomaly" },
+      el("p", { class: "anomaly__head" }, mark(as.some((x) => x.kind === "drop") ? "bad" : "warn", anomalyWhere(a)),
+        el("span", { class: "meta" }, tr("since {time}", { time: hhmm(start) }) + ", " +
+          tr("{minutes} min", { minutes: fmt(Math.max(1, Math.round((Date.now() - start) / 60000))) }))),
+      el("ul", { class: "anomaly__whats" }, as.map((x) => el("li", { key: x.id, class: "anomaly__what" }, anomalyWhat(x),
+        x.kind === "rise" && x.peak > x.value ? el("span", { class: "meta" }, " " + tr("(peak {peak})", { peak: perMin(x.peak) })) : null))),
+      el("p", { class: "acts" },
+        el("button", { type: "button", class: "link", "aria-expanded": String(opened), onclick: () => toggleAnomaly(a.id) }, opened ? tr("close") : tr("details")),
+        el("button", { type: "button", class: "link", onclick: () => { filterQuery(routeQuery(a)); } }, tr("show the decisions of its time"))),
+      opened ? el("div", { class: "anomaly__detail" }, detail ? anomalyDetail(detail) : el("p", { class: "meta" }, tr("Loading…"))) : null);
+  }
+
+  async function toggleAnomaly(id) {
+    if (anomalies.open.has(id)) anomalies.open.delete(id);
+    else anomalies.open.add(id);
+    if (anomalies.rep) renderAnomalies(anomalies.rep);
+    if (!anomalies.open.has(id)) return;
+    try {
+      anomalies.details.set(id, await api("api/anomalies/" + encodeURIComponent(id)));
+    } catch (err) {
+      anomalies.details.set(id, { error: err.message });
+    }
+    if (anomalies.rep) renderAnomalies(anomalies.rep);
+  }
+
+  // The metric minute by minute against its normal, and what the decisions
+  // of its time say: who and what it was, the values never seen marked.
+  function anomalyDetail(d) {
+    if (d.error) return el("p", { class: "meta" }, tr("Could not load the details: {error}", { error: clean(d.error) }));
+    const EVIDENCE = [["country", tr("Countries"), "country"], ["network", tr("Networks (ASN)"), "asn"], ["ja4", tr("JA4 fingerprints"), "q"],
+      ["ua_family", tr("User-Agent families"), "q"], ["path", tr("Paths"), "path"], ["client", tr("Clients"), "ip"], ["action", tr("What tempeh did"), null]];
+    const top = d.evidence.top || {};
+    return [
+      anomalyChart(d),
+      el("p", { class: "meta" }, tr("{n} decisions in memory from its time, {blocked} of them blocked.", { n: fmt(d.evidence.decisions), blocked: fmt(d.evidence.blocked) })),
+      el("div", { class: "tops" }, EVIDENCE.filter(([k]) => (top[k] || []).length).map(([k, title, kind]) => el("div", { class: "top" },
+        el("h3", {}, title, k === "ja4" ? ja4Help() : null),
+        el("table", {}, el("tbody", {}, top[k].map((it) => el("tr", {},
+          el("td", {}, kind ? el("button", { type: "button", class: "link clip", title: clean(it.value),
+            onclick: () => filterBy(kind, kind === "asn" ? asnOf(it.value) : it.value) }, k === "country" ? country(it.value, true) : k === "action" ? shown("did", it.value) : clean(it.value))
+            : el("span", {}, k === "action" ? shown("did", it.value) : clean(it.value)),
+          it.new ? el("span", { class: "badge badge--new" }, tr("new")) : null),
+          el("td", { class: "num" }, fmt(it.count))))))))),
+    ];
+  }
+
+  // The metric's minutes as a line over its normal (dashed).
+  function anomalyChart(d) {
+    const pts = d.points || [];
+    if (pts.length < 2) return null;
+    const W = 300, H = 60, top = Math.max(d.normal * 1.5, ...pts.map((p) => p.value), 1);
+    const x = (i) => (i / (pts.length - 1)) * W, y = (v) => H - (v / top) * H;
+    return el("figure", { class: "anomaly__chart" },
+      svg("svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", role: "img",
+        "aria-label": tr("{what} each minute, against the normal of {normal}", { what: METRIC_WORDS[d.metric] || d.metric, normal: perMin(d.normal) }) },
+      svg("line", { x1: "0", x2: String(W), y1: String(y(d.normal)), y2: String(y(d.normal)), class: "anomaly__normal" }),
+      svg("polyline", { points: pts.map((p, i) => x(i).toFixed(1) + "," + y(p.value).toFixed(1)).join(" "), class: "anomaly__line" })),
+      el("figcaption", { class: "meta" }, tr("{what} each minute; the dashed line is the normal", { what: METRIC_WORDS[d.metric] || clean(d.metric) })));
+  }
+
   // ---- swarms ----------------------------------------------------------------
 
   const share = (x) => Math.round((x || 0) * 100) + "%";
@@ -4221,7 +4372,7 @@
     $("alerts-tag").value = rep.tag || "";
     $("alerts-events").replaceChildren(...rep.kinds.map((k) => el("label", { class: "alerts-event" },
       el("input", { type: "checkbox", value: k.kind, checked: rep.events.includes(k.kind) }),
-      el("span", {}, k.kind.replace("_", " ")), el("span", { class: "meta" }, clean(k.means)))));
+      el("span", {}, k.kind.replace("_", " ")), el("span", { class: "meta" }, clean(I18N.lang === "en" ? k.means : ALERT_MEANS[k.kind] || k.means)))));
     const batch = $("alerts-batch");
     if (![...batch.options].some((o) => o.value === rep.batch)) batch.append(el("option", { value: rep.batch }, rep.batch));
     batch.value = rep.batch;
@@ -5529,7 +5680,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -5556,6 +5707,7 @@
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/services") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/lookups") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/reports") : null,
+      state.page === "anomalies" ? api("api/anomalies") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -5598,6 +5750,8 @@
       $("apis-tab").hidden = !apiList.value.length && state.page !== "apis";
       if (state.page === "apis") await renderAPIs(apiList.value, gen);
     }
+    if (anomalyRep.status === "fulfilled" && anomalyRep.value) renderAnomalies(anomalyRep.value);
+    else if (anomalyRep.status === "rejected") stale($("anomalies-open"), "api/anomalies", anomalyRep.reason);
     if (botRules.status === "fulfilled" && botRules.value) {
       bots.rep = botRules.value;
       if (botStats.status === "fulfilled" && botStats.value) bots.stats = botStats.value;
@@ -5755,7 +5909,7 @@
     renderTabs();
     requestAnimationFrame(fitColumns); // the table was laid out hidden
     if (top) window.scrollTo({ top: 0 });
-    if (page === "bots" || page === "settings" || page === "apis") refresh(); // their lists are only fetched while shown
+    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies") refresh(); // their lists are only fetched while shown
     if (page === "audit") {
       pending($("audit"), 8);
       loadAudit();

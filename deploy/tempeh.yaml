@@ -650,7 +650,7 @@ notify:
   key: ""                    # use a saved apprise-api configuration (POST /notify/<key>)
   tag: ""                    # with a key: only destinations with this tag
   urls: []                   # stateless alternative: Apprise URLs, or TEMPEH_APPRISE_URLS
-  events: [escalation, attack, bypass, reload_error, sigma_sync]   # also: ban
+  events: [escalation, attack, bypass, reload_error, sigma_sync, mcp, anomaly]   # also: ban
   batch: 30s                 # one message per window, however many events
   attack_blocks_per_min: 300 # "attack started" above this; "ended" after 5 quiet minutes
 

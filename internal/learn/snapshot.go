@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 )
 
 // What tempeh learned outlives a restart: the known values and the routes
@@ -21,8 +22,11 @@ type keptHost struct {
 }
 
 type kept struct {
-	Version int                 `json:"v"`
-	Hosts   map[string]keptHost `json:"hosts"`
+	Version  int                 `json:"v"`
+	Hosts    map[string]keptHost `json:"hosts"`
+	Profiles map[string]*profile `json:"profiles,omitempty"` // since version 2
+	Rolled   int64               `json:"rolled,omitempty"`
+	Ended    []Anomaly           `json:"ended,omitempty"`
 }
 
 // maxKept bounds what a snapshot may hold when read back: a few MB of
@@ -32,7 +36,12 @@ const maxKept = 64 << 20
 // Snapshot is what the learner knows, to keep.
 func (l *Learner) Snapshot() ([]byte, error) {
 	l.mu.Lock()
-	k := kept{Version: 1, Hosts: make(map[string]keptHost, len(l.hosts))}
+	k := kept{Version: 2, Hosts: make(map[string]keptHost, len(l.hosts)), Profiles: make(map[string]*profile, len(l.profiles)),
+		Rolled: l.rolled, Ended: append([]Anomaly(nil), l.ended...)}
+	for key, p := range l.profiles {
+		c := *p
+		k.Profiles[key] = &c
+	}
 	for name, hs := range l.hosts {
 		kh := keptHost{Routes: copySeen(hs.routes.m), Dims: map[string]map[string]*seen{}}
 		for d, dim := range Dims {
@@ -81,7 +90,7 @@ func (l *Learner) Restore(data []byte) error {
 	if err := json.NewDecoder(io.LimitReader(zr, maxKept)).Decode(&k); err != nil {
 		return fmt.Errorf("learned snapshot: %w", err)
 	}
-	if k.Version != 1 {
+	if k.Version != 1 && k.Version != 2 {
 		return fmt.Errorf("learned snapshot: version %d", k.Version)
 	}
 	l.mu.Lock()
@@ -99,6 +108,40 @@ func (l *Learner) Restore(data []byte) error {
 			hs.promote(r, l.cfg.MaxRoutes)
 		}
 	}
+	for key, p := range k.Profiles {
+		if p == nil {
+			continue
+		}
+		cur := l.profiles[key]
+		if cur == nil {
+			if len(l.profiles) >= maxProfiles(l.cfg) {
+				continue
+			}
+			c := *p
+			l.profiles[key] = &c
+			continue
+		}
+		for m := range cur {
+			for h := range cur[m] {
+				if p[m][h].N > cur[m][h].N {
+					cur[m][h] = p[m][h]
+				}
+			}
+		}
+	}
+	l.rolled = max(l.rolled, k.Rolled)
+	seen := map[string]bool{}
+	for _, a := range l.ended {
+		seen[a.ID] = true
+	}
+	for _, a := range k.Ended {
+		if !seen[a.ID] && !a.End.IsZero() {
+			l.ended = append(l.ended, a)
+			seen[a.ID] = true
+		}
+	}
+	sort.SliceStable(l.ended, func(i, j int) bool { return l.ended[i].End.After(l.ended[j].End) })
+	l.prune(l.now())
 	return nil
 }
 

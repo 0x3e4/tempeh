@@ -38,6 +38,7 @@ const (
 	ReloadError = "reload_error" // rules failed to (re)load
 	SigmaSync   = "sigma_sync"   // sigma.sync brought new rules
 	MCP         = "mcp"          // an MCP client acted, or one of its tokens turned up where it should not
+	Anomaly     = "anomaly"      // traffic left what is normal for the hour, and came back (internal/learn)
 )
 
 // Severities, as Apprise names them.
@@ -81,6 +82,7 @@ var Kinds = []struct{ Kind, Means string }{
 	{ReloadError, "rules or tempeh.yaml failed to load"},
 	{SigmaSync, "the Sigma sync brought new or changed rules"},
 	{MCP, "an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"},
+	{Anomaly, "traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"},
 }
 
 // Notifier queues events and delivers them in batches. Its options can be

@@ -160,6 +160,7 @@ body.app > .foot { grid-area: foot; }
 /* pages: the sidebar picks one; the rest of main waits hidden */
 body[data-page="overview"] main [data-pg]:not([data-pg~="overview"]),
 body[data-page="decisions"] main [data-pg]:not([data-pg~="decisions"]),
+body[data-page="anomalies"] main [data-pg]:not([data-pg~="anomalies"]),
 body[data-page="bots"] main [data-pg]:not([data-pg~="bots"]),
 body[data-page="rules"] main [data-pg]:not([data-pg~="rules"]),
 body[data-page="bans"] main [data-pg]:not([data-pg~="bans"]),
@@ -1148,3 +1149,20 @@ a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color
 @media (hover: hover) { .btn.btn--help:hover { border-color: var(--color-rule-2); color: var(--color-ink); } }
 .top__head { display: flex; align-items: center; gap: var(--space-2xs); }
 .ja4-ref { display: inline-flex; align-items: center; gap: var(--space-3xs); }
+
+/* Anomalies (internal/learn): each open one a card with a warm edge, its sentence set larger than the facts around it;
+   details open in place: the metric's minutes as a line over its dashed normal, then the evidence as the top lists are */
+.anomaly-list { display: grid; gap: var(--space-md); margin: 0; padding: 0; list-style: none; }
+.anomaly { display: grid; gap: var(--space-xs); padding: var(--space-md) var(--space-lg); border: var(--rule-hair) solid var(--color-rule); border-left: 2px solid var(--color-warn); background: var(--color-paper-2); }
+.anomaly__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-xs) var(--space-md); margin: 0; }
+.anomaly__where code { color: var(--color-ink); }
+.anomaly__whats { display: grid; gap: var(--space-3xs); margin: 0; padding: 0; list-style: none; }
+.anomaly__what { margin: 0; max-width: none; font-size: var(--text-md); color: var(--color-ink); }
+.anomaly .acts { margin: 0; }
+.anomaly__detail { display: grid; gap: var(--space-md); padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule); }
+.anomaly__detail p { margin: 0; }
+.anomaly__chart { margin: 0; }
+.anomaly__chart svg { display: block; width: 100%; height: 72px; }
+.anomaly__line { fill: none; stroke: var(--color-accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.anomaly__normal { stroke: var(--color-muted); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.badge--new { margin-left: var(--space-2xs); border-color: var(--color-warn); color: var(--color-warn); }

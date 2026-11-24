@@ -81,6 +81,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 
 | | |
 | --- | --- |
+| **Next: attack patterns** | Rule suggestions from what tempeh blocked: feature combinations common in attacks and rare in good traffic, with how much good traffic each would have hit, handed to the rule tester and shadow mode. |
 | **Next: identity beyond the address** | Telling browser engines apart by their HTTP/1.1 header order once real captures of it agree. |
 | **Later: campaigns, not clients** | An asynchronous analyzer that clusters fingerprints into campaigns and pushes expiring decisions back to the edge. |
 | **Later: scale** | An XDP backend for very large floods. |
@@ -112,6 +113,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **MCP servers** | OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, and a rate per session. [More](mcp-servers.md#mcp-servers) |
 | **APIs** | Requests checked against the API's OpenAPI document, which tempeh finds itself. Endpoints are learned from the traffic, and an API without a document gets a draft. [More](apis-openapi.md#apis-openapi) |
 | **Safe rollout** | Shadow mode, per-rule modes (`enforce`, `shadow`, `off`), `simulate` replays and `sigma test` dry runs. |
+| **Anomalies** | tempeh learns each host's normal traffic per hour of the day, from its good requests only, and says when it leaves it: floods, waves of errors, visitors from networks it never saw, a site whose visitors fell away. [More](anomalies.md#anomalies) |
 
 ### How tempeh answers
 
@@ -134,7 +136,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **Dashboard** | Built in and read-only unless you turn on changes, which go into tempeh.yaml itself. OpenID Connect or your login proxy, viewer, operator and admin roles, a Lucene search, live updates and an audit log. [More](built-in-dashboard.md#built-in-dashboard) |
 | **MCP access** | Claude and other MCP clients read tempeh, and ban or challenge for operators who allow it, through tempeh's own OAuth 2.1 server: PKCE, audience-bound tokens, consent on the dashboard, nothing that turns protection off. [More](mcp-access-to-tempeh.md#mcp-access-to-tempeh) |
 | **Reporting** | Prometheus metrics, a JSON stats API with top-N tables, a provisioned Grafana dashboard and a JSONL decision log for your SIEM. [More](reporting-and-grafana.md#reporting-and-grafana) |
-| **Alerts** | Escalations, attacks starting and ending, and reload failures to ~100 services through Apprise, batched and safe with attacker-controlled text. [More](alerts-apprise.md#alerts-apprise) |
+| **Alerts** | Escalations, attacks starting and ending, anomalies, and reload failures to ~100 services through Apprise, batched and safe with attacker-controlled text. [More](alerts-apprise.md#alerts-apprise) |
 | **Log shipping** | Decisions, the audit trail and tempeh's own log to syslog, Graylog (GELF), Loki or any JSON-lines collector; older decisions read back from Graylog, Loki, OpenSearch or Elasticsearch. [More](log-shipping-syslog-gelf-loki.md#log-shipping-syslog-gelf-loki) |
 | **Privacy** | Credentials and secret-looking parameters redacted, only cookie names kept, no telemetry. `privacy.addresses: pseudonymize` puts a keyed hash, its key changed daily, in place of every client address. [More](privacy.md#privacy) |
 | **Footprint** | A distroless image, about 15 MB to pull, non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |

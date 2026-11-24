@@ -70,6 +70,7 @@ is theirs together, and one worker takes each turn of the pace
 | **Stats of the last hours** | each closed minute of the retention period (`stats.retention`, a day), compressed, in a `stats-minute:<minute>` key that expires with it: a worker that replaces another (a rollout) starts with them, and replays from the stream only what is newer. The stream alone holds the last `cluster.redis.events` decisions, fewer than a busy day has. |
 | **Stats of past days** | closed days in the `stats-days` hash ([All of it](built-in-dashboard.md#all-of-it-past-the-retention)) |
 | **What the traffic looks like** | what tempeh learned of each host: the routes, countries, networks, JA4 fingerprints and User-Agent families its good requests come with, compressed, in the `learned-traffic` key, written every hour; a worker that replaces another keeps the two weeks it took to learn |
+| **Anomaly alerts** | every worker sees the same anomalies; the first to claim one (`claim:anomaly:<id>:opened`) sends its alert, so a cluster says it once |
 | **APIs' endpoints** | what each worker learned, in the `openapi:learned` hash, saved every minute; every worker lists and drafts all of it ([What clients use](apis-openapi.md#what-clients-use-discovery)) |
 | **Workers** | each announces itself every `cluster.sync` with the version it runs and since when |
 

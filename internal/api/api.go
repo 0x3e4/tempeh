@@ -195,6 +195,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sigma/sync", write(a.syncSigma))
 	mux.HandleFunc("DELETE /v1/sigma/{id}", write(a.removeSigma))
 	mux.HandleFunc("GET /v1/bans", read(a.listBans))
+	mux.HandleFunc("GET /v1/anomalies", read(a.listAnomalies))
+	mux.HandleFunc("GET /v1/anomalies/{id}", read(a.getAnomaly))
 	mux.HandleFunc("POST /v1/bans", op(a.addBan))
 	mux.HandleFunc("DELETE /v1/bans/{id}", op(a.removeBan))
 	mux.HandleFunc("GET /v1/events", read(a.listEvents))

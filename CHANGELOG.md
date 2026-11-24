@@ -9,12 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- tempeh learns what each host's traffic looks like, from its good
-  requests only: which routes, countries, networks, JA4 fingerprints and
-  User-Agent families they come with, and each minute's requests, errors,
-  blocks and new values per host and route. It is kept next to the stats
-  (`learned-traffic.json.gz`) and in Redis, and forgotten after two weeks
-  unseen. The groundwork of anomalies and attack patterns, which follow.
+- Anomalies: tempeh learns what each host's traffic looks like at each
+  hour of the day, from its good requests only, and says when it leaves
+  that for minutes on end: a flood, a wave of errors or blocks, many
+  clients, visitors from countries, networks, JA4 fingerprints or
+  User-Agents its good traffic never brought, or a site whose visitors fell
+  away. It speaks once it knows a week of the hour. Under *monitor →
+  anomalies*, a card for each host and route with the evidence from the
+  decisions of its time; `GET /v1/anomalies`; and the `anomaly` alert, on
+  by default, one message a host. What it learned is kept in
+  `learned-traffic.json.gz` next to the stats and in Redis.
+- The alert kinds' explanations on the dashboard are in German too.
 - A ? beside a JA4 explains it: the code taken apart (transport, TLS
   version, server name, ciphers, extensions, first protocol), what it can
   and cannot tell, and in a decision's trace whether it fits the browser

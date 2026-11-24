@@ -12,6 +12,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/learn"
+	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -124,4 +125,61 @@ func saveTraffic(cl *cluster.Cluster, l *learn.Learner, file string) error {
 		return cl.PutFor(ctx, trafficKey, base64.StdEncoding.EncodeToString(data), trafficKept)
 	}
 	return nil
+}
+
+// watchAnomalies holds each closed minute against what is normal, says in
+// the log what opened and ended, and alerts (notify kind anomaly). In a
+// cluster every worker sees the same, so only the one that claims an
+// anomaly first sends its alert.
+func watchAnomalies(ctx context.Context, cl *cluster.Cluster, l *learn.Learner, n *notify.Notifier, log *slog.Logger) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		// One alert a host for what opened, one for what ended: a flood is
+		// often several metrics at once.
+		groups := map[string]*notify.Event{}
+		var order []string
+		for _, c := range l.Tick() {
+			a := c.Anomaly
+			what, title, severity := "ended", "traffic back to normal", notify.Success
+			if c.Opened {
+				what, title, severity = "opened", "traffic anomaly", notify.Warning
+			}
+			log.Info("traffic anomaly "+what, "host", a.Host, "route", a.Route, "metric", a.Metric, "kind", a.Kind,
+				"per_minute", a.Value, "normal", a.Normal, "id", a.ID)
+			if !n.Enabled(notify.Anomaly) || !claimed(ctx, cl, "anomaly:"+a.ID+":"+what) {
+				continue
+			}
+			host := (&learn.Anomaly{Host: a.Host}).Where()
+			key := what + " " + host
+			ev := groups[key]
+			if ev == nil {
+				ev = &notify.Event{Kind: notify.Anomaly, Severity: severity, Title: title + ": " + host}
+				groups[key] = ev
+				order = append(order, key)
+			}
+			ev.Lines = append(ev.Lines, a.Lines()...)
+		}
+		for _, k := range order {
+			n.Notify(*groups[k])
+		}
+	}
+}
+
+// claimed says whether this worker is the one to do name: always without
+// a cluster, the first to claim it with one. Redis not answering lets
+// every worker do it: a duplicate alert beats a lost one.
+func claimed(ctx context.Context, cl *cluster.Cluster, name string) bool {
+	if cl == nil {
+		return true
+	}
+	c, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ok, err := cl.Claim(c, name, time.Now().Add(48*time.Hour))
+	return ok || err != nil
 }

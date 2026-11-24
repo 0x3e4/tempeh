@@ -672,6 +672,7 @@ func cmdRun(args []string) error {
 		go keepMinutes(ctx, cl, srv.Stats, cfg.Stats.Retention, log)
 	}
 	go keepTraffic(ctx, cl, srv.Learn, trafficFile(cfg), log)
+	go watchAnomalies(ctx, cl, srv.Learn, srv.Notifier, log)
 
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
 		notify: srv.Notifier, log: log, client: &http.Client{Timeout: 5 * time.Minute,

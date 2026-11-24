@@ -47,7 +47,7 @@ APPRISE_URLS=discord://webhook_id/webhook_token ntfy://ntfy.sh/my-topic   # for 
 notify:
   apprise_url: http://apprise:8000
   urls: []                 # or the server's own (APPRISE_STATELESS_URLS)
-  events: [escalation, attack, bypass, reload_error, sigma_sync]   # also: ban
+  events: [escalation, attack, bypass, reload_error, sigma_sync, mcp, anomaly]   # also: ban
   batch: 30s
   attack_blocks_per_min: 300
 ```
@@ -77,6 +77,7 @@ addresses, whoever set the server; an Apprise server on the same host
 | `reload_error` | a config or rule reload failed; the previous rules stay active |
 | `sigma_sync` | `sigma.sync` brought new, changed or removed rules (ids and titles, and how to enforce them) |
 | `mcp` | an [MCP client](mcp-access-to-tempeh.md#mcp-access-to-tempeh) banned, unbanned, forgave or challenged everyone, or showed a code or refresh token that was used before (the grant ended) |
+| `anomaly` | traffic left what is normal for the hour, a host's anomalies in one message, and again when they ended ([Anomalies](anomalies.md#anomalies)) |
 | `ban` | a ban was added on the dashboard, through the API or with `tempeh ctl ban` (off by default) |
 
 What a message looks like:

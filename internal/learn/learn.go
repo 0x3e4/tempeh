@@ -127,6 +127,12 @@ type Counts struct {
 	Novel [len(Dims)]uint32 `json:"novel"`
 
 	clients map[string]struct{}
+	sealed  bool // the minute closed: no more distinct clients (seal)
+}
+
+// seal stops counting distinct clients and lets their set go.
+func (c *Counts) seal() {
+	c.clients, c.sealed = nil, true
 }
 
 func (c *Counts) add(s *Sample, good bool) {
@@ -143,7 +149,7 @@ func (c *Counts) add(s *Sample, good bool) {
 	if good {
 		c.Good++
 	}
-	if s.Client != "" && c.Clients < maxClients {
+	if s.Client != "" && c.Clients < maxClients && !c.sealed {
 		if c.clients == nil {
 			c.clients = map[string]struct{}{}
 		}
@@ -237,12 +243,21 @@ type Learner struct {
 	cfg   Config
 	hosts map[string]*host
 	now   func() time.Time
+
+	overflow  bool                // a host past MaxHosts counted for every host only
+	covered   int64               // the first minute counted: hours from it on are whole
+	profiles  map[string]*profile // the normal of each series (baseline.go)
+	rolled    int64               // the last hour learned
+	watches   map[string]*watch   // series held against their normal (anomaly.go)
+	evaluated int64               // the last minute held against it
+	sealed    int64               // the last minute whose client sets went
+	ended     []Anomaly           // newest first
 }
 
 // New makes a Learner.
 func New(cfg Config) *Learner {
 	cfg.defaults()
-	return &Learner{cfg: cfg, hosts: map[string]*host{"": {}}, now: time.Now}
+	return &Learner{cfg: cfg, hosts: map[string]*host{"": {}}, now: time.Now, profiles: map[string]*profile{}, watches: map[string]*watch{}}
 }
 
 // Add learns from one request. Requests older than Minutes still teach the
@@ -272,6 +287,9 @@ func (l *Learner) Add(s Sample) {
 		}
 		if !recent {
 			continue
+		}
+		if l.covered == 0 {
+			l.covered = m
 		}
 		mn := &hs.minutes[m%Minutes]
 		if mn.at != m {
@@ -307,7 +325,11 @@ func (l *Learner) host(name string) *host {
 	if hs, ok := l.hosts[name]; ok {
 		return hs
 	}
-	if name == "" || len(l.hosts) > l.cfg.MaxHosts {
+	if name == "" {
+		return nil
+	}
+	if len(l.hosts) > l.cfg.MaxHosts {
+		l.overflow = true
 		return nil
 	}
 	hs := &host{}
@@ -333,7 +355,7 @@ func (l *Learner) Forget() {
 	before := l.now().Add(-l.cfg.Forget).Unix() / 3600
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, hs := range l.hosts {
+	for name, hs := range l.hosts {
 		hs.routes.forget(before)
 		for d := range hs.dims {
 			hs.dims[d].forget(before)
@@ -341,6 +363,7 @@ func (l *Learner) Forget() {
 		for r := range hs.series {
 			if !hs.routes.known(r) {
 				delete(hs.series, r)
+				delete(l.profiles, seriesKey(name, r)) // its place for a route that has traffic
 			}
 		}
 	}
