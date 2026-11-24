@@ -245,6 +245,21 @@ and `secrets`.
 > A proxy in front must pass the stream through unbuffered. tempeh asks
 > nginx for that with `X-Accel-Buffering: no`.
 
+## Language
+
+The dashboard speaks English and German, and so do its sign-in and the
+consent page for MCP clients. A browser that prefers German over English
+(`Accept-Language`) gets German. The flags at the sidebar's foot change
+it, and the browser keeps the choice in the `tempeh-lang` cookie.
+
+Some things stay English in both: rule titles, log and search fields, the
+search syntax, config keys and these docs. They are what you type and
+what other tools show, so one name for each works everywhere.
+
+> [!NOTE]
+> German covers the page's fixed text and the sign-in so far. The texts
+> drawn from live data, such as table heads and notes, follow page by page.
+
 ## Icons and link previews
 
 The dashboard has an icon for tabs, bookmarks and home screens

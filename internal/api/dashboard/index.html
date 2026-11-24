@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="app.css">
+<!--lang--><script src="i18n.js"></script>
 <script src="side.js"></script>
 <script src="app.js" defer></script>
 <script type="module" src="panels.js"></script>
@@ -23,7 +24,7 @@
     <h1 class="brand">
       <a href="./" aria-label="Tempeh dashboard, reload">
         <img class="logo" src="logo.svg" width="40" height="40" alt="">
-        <span class="brand__name">Tempeh</span>
+        <span class="brand__name" translate="no">Tempeh</span>
       </a>
     </h1>
     <!-- a desktop folds the sidebar to a rail; a phone opens the pages as a sheet. The menu button sits at the bar's right end, after the live controls, but comes right after the brand to the keyboard, before the sheet it opens. -->
@@ -71,7 +72,13 @@
         <li><a class="side__item" href="?page=audit" data-nav="audit" id="audit-tab" hidden><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M13.75 8A5.75 5.75 0 1 1 2.25 8a5.75 5.75 0 0 1 11.5 0zM8 4.75V8l2.25 1.5"/></svg><span class="side__text">audit</span></a></li>
       </ul>
     </div>
-    <a class="side__item side__out" id="docs-link" href="#" target="_blank" rel="noopener noreferrer" title="docs" hidden><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.25 3.25h4A1.75 1.75 0 0 1 8 5v8.75A1.75 1.75 0 0 0 6.25 12h-4zM13.75 3.25h-4A1.75 1.75 0 0 0 8 5v8.75A1.75 1.75 0 0 1 9.75 12h4z"/></svg><span class="side__text side__out-label">docs</span><svg class="icon icon--out" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M9 2h5v5h-1.5V4.6L7.6 9.5 6.5 8.4l4.9-4.9H9zM2 4h5v1.5H3.5v7h7V9H12v5H2z"/></svg><span class="visually-hidden"> (opens in a new tab)</span></a>
+    <div class="side__foot">
+      <a class="side__item side__out" id="docs-link" href="#" target="_blank" rel="noopener noreferrer" title="docs" hidden><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.25 3.25h4A1.75 1.75 0 0 1 8 5v8.75A1.75 1.75 0 0 0 6.25 12h-4zM13.75 3.25h-4A1.75 1.75 0 0 0 8 5v8.75A1.75 1.75 0 0 1 9.75 12h4z"/></svg><span class="side__text side__out-label">docs</span><svg class="icon icon--out" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M9 2h5v5h-1.5V4.6L7.6 9.5 6.5 8.4l4.9-4.9H9zM2 4h5v1.5H3.5v7h7V9H12v5H2z"/></svg><span class="visually-hidden"> (opens in a new tab)</span></a>
+      <div class="side__lang" role="group" aria-label="Language">
+        <button type="button" class="side__flag" data-lang="en" lang="en" translate="no" aria-pressed="false" aria-label="English" title="English"><img class="flag" src="flags/GB.svg" width="18" height="12" alt=""></button>
+        <button type="button" class="side__flag" data-lang="de" lang="de" translate="no" aria-pressed="false" aria-label="Deutsch" title="Deutsch"><img class="flag" src="flags/DE.svg" width="18" height="12" alt=""></button>
+      </div>
+    </div>
   </nav>
 </header>
 
@@ -121,9 +128,9 @@
 
   <div class="pagebar" data-pg="overview decisions bots">
     <nav class="windows" aria-label="Time window" data-pg="overview bots">
-      <a class="tab" href="?window=1h" data-window="1h">1h</a>
-      <a class="tab" href="?window=6h" data-window="6h">6h</a>
-      <a class="tab" href="?window=24h" data-window="24h">24h</a>
+      <a class="tab" href="?window=1h" data-window="1h" translate="no">1h</a>
+      <a class="tab" href="?window=6h" data-window="6h" translate="no">6h</a>
+      <a class="tab" href="?window=24h" data-window="24h" translate="no">24h</a>
       <a class="tab" href="?window=all" data-window="all">all</a>
     </nav>
     <div class="host-pick" id="host-pick" hidden>
@@ -178,19 +185,19 @@
           <caption class="visually-hidden">Queries and what they find</caption>
           <thead><tr><th scope="col">query</th><th scope="col">finds</th></tr></thead>
           <tbody>
-            <tr><td><button type="button" class="link" data-q="sqlmap wp-login">sqlmap wp-login</button></td><td>either word, anywhere: OR is the default</td></tr>
-            <tr><td><button type="button" class="link" data-q="sqlmap AND country:CN">sqlmap AND country:CN</button></td><td>both</td></tr>
-            <tr><td><button type="button" class="link" data-q="action:block AND NOT bot:Googlebot">action:block AND NOT bot:Googlebot</button></td><td>NOT, or a - before a clause, leaves out</td></tr>
-            <tr><td><button type="button" class="link" data-q="&quot;python-requests/2.32&quot;">"python-requests/2.32"</button></td><td>a phrase</td></tr>
-            <tr><td><button type="button" class="link" data-q="country:(CN OR RU)">country:(CN OR RU)</button></td><td>a field over a group</td></tr>
-            <tr><td><button type="button" class="link" data-q="status:[400 TO 499] AND score:&gt;=50">status:[400 TO 499] AND score:&gt;=50</button></td><td>ranges of numbers</td></tr>
-            <tr><td><button type="button" class="link" data-q="path:/wp-*">path:/wp-*</button></td><td>* and ? within a value; a field takes the whole value</td></tr>
-            <tr><td><button type="button" class="link" data-q="_exists_:bot">_exists_:bot</button></td><td>the field is set</td></tr>
+            <tr><td translate="no"><button type="button" class="link" data-q="sqlmap wp-login">sqlmap wp-login</button></td><td>either word, anywhere: OR is the default</td></tr>
+            <tr><td translate="no"><button type="button" class="link" data-q="sqlmap AND country:CN">sqlmap AND country:CN</button></td><td>both</td></tr>
+            <tr><td translate="no"><button type="button" class="link" data-q="action:block AND NOT bot:Googlebot">action:block AND NOT bot:Googlebot</button></td><td>NOT, or a - before a term, leaves it out</td></tr>
+            <tr><td translate="no"><button type="button" class="link" data-q="&quot;python-requests/2.32&quot;">"python-requests/2.32"</button></td><td>a phrase</td></tr>
+            <tr><td translate="no"><button type="button" class="link" data-q="country:(CN OR RU)">country:(CN OR RU)</button></td><td>a field over a group</td></tr>
+            <tr><td translate="no"><button type="button" class="link" data-q="status:[400 TO 499] AND score:&gt;=50">status:[400 TO 499] AND score:&gt;=50</button></td><td>ranges of numbers</td></tr>
+            <tr><td translate="no"><button type="button" class="link" data-q="path:/wp-*">path:/wp-*</button></td><td>* and ? within a value; a field matches the whole value</td></tr>
+            <tr><td translate="no"><button type="button" class="link" data-q="_exists_:bot">_exists_:bot</button></td><td>the field is set</td></tr>
           </tbody>
         </table>
         <p class="query__fields-head">Fields, a click adds one:</p>
         <ul class="query__fields" id="q-fields"></ul>
-        <p class="meta">A word finds a part of anything a decision shows; a field's value is all of it. Case does not matter. <kbd>/</kbd> jumps here.</p>
+        <p class="meta">A word matches part of anything a decision shows; a field must match its whole value. Case does not matter. <kbd>/</kbd> jumps here.</p>
       </div>
       <div class="scope" id="scope" role="group" aria-label="Filters from clicks" hidden></div>
       <div class="share-group" id="share-group" hidden></div>
@@ -240,7 +247,7 @@
         </details>
       </div>
     </div>
-    <p class="meta block__note" id="map-host-all" hidden>One host keeps its countries for the minutes it keeps, not for every day: pick a window up to 24h, or all hosts.</p>
+    <p class="meta block__note" id="map-host-all" hidden>Countries for one host are kept by the minute, not by the day: pick a window up to 24h, or all hosts.</p>
     <p class="meta block__note" id="map-empty" hidden>No countries yet. Set <code>geoip.header</code> (CF-IPCountry behind Cloudflare) or <code>geoip.database</code> in tempeh.yaml.</p>
   </section>
 
@@ -355,7 +362,7 @@
     </div>
     <div class="search rules-search">
       <label for="rules-q" class="search__label">search</label>
-      <input id="rules-q" class="input" type="search" autocomplete="off" spellcheck="false" placeholder="wordpress, sqlmap, shadow">
+      <input id="rules-q" class="input" type="search" translate="no" autocomplete="off" spellcheck="false" placeholder="wordpress, sqlmap, shadow">
     </div>
     <div class="region" id="rules"></div>
   </section>
@@ -368,7 +375,7 @@
     <div class="tester">
       <form class="tester__form" id="test-form" novalidate>
         <div class="filters" role="group" aria-label="Rule language">
-          <button type="button" class="tab" data-kind="sigma" aria-pressed="true">Sigma</button>
+          <button type="button" class="tab" data-kind="sigma" aria-pressed="true" translate="no">Sigma</button>
           <button type="button" class="tab" data-kind="policy" aria-pressed="false">CEL policy</button>
         </div>
         <div class="field-row">
@@ -508,7 +515,7 @@
     <form class="field-row route-edit-start" id="backend-new" novalidate hidden>
       <span class="field">
         <label for="backend-new-name" class="field__label">a new backend</label>
-        <input id="backend-new-name" class="input input--short" type="text" autocomplete="off" spellcheck="false" placeholder="api">
+        <input id="backend-new-name" class="input input--short" type="text" translate="no" autocomplete="off" spellcheck="false" placeholder="api">
       </span>
       <button type="submit" class="btn">set it up</button>
     </form>
@@ -532,7 +539,7 @@
       <label for="token-name" class="field__label">make</label>
       <input id="token-name" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="what it is for: grafana, a script">
       <label for="token-role" class="visually-hidden">Its role</label>
-      <select id="token-role" class="select">
+      <select id="token-role" class="select" translate="no">
         <option value="viewer">viewer</option>
         <option value="operator">operator</option>
         <option value="admin">admin</option>
@@ -568,13 +575,13 @@
     </div>
     <p class="meta block__lede">tempeh sends alerts through an Apprise server, which reaches about a hundred services: ntfy, Discord, Slack, Telegram, Matrix, email and more. What holds a password or a token is kept secret: it is never shown again.</p>
     <div class="int-cols">
-    <aside class="int-side" aria-label="What alerts did"><dl class="facts facts--grid" id="alerts-facts"></dl></aside>
+    <aside class="int-side" aria-label="Alert history"><dl class="facts facts--grid" id="alerts-facts"></dl></aside>
     <div class="int-main">
     <form class="alerts-form" id="alerts-form" novalidate>
       <div class="field">
         <label for="alerts-server" class="field__label">Apprise server</label>
         <span class="field-row">
-          <input id="alerts-server" class="input input--wide" type="url" autocomplete="off" spellcheck="false" placeholder="http://apprise:8000">
+          <input id="alerts-server" class="input input--wide" type="url" translate="no" autocomplete="off" spellcheck="false" placeholder="http://apprise:8000">
           <button type="button" class="link" id="alerts-server-clear" hidden>take out</button>
         </span>
         <span class="meta" id="alerts-server-note"></span>
@@ -612,7 +619,7 @@
           </select>
         </span>
         <span class="field">
-          <label for="alerts-attack" class="field__label">an attack: blocked requests a minute</label>
+          <label for="alerts-attack" class="field__label">an attack starts at: blocked requests a minute</label>
           <input id="alerts-attack" class="input input--short" type="number" min="0" max="1000000" step="1" inputmode="numeric">
         </span>
       </div>
@@ -673,7 +680,7 @@
         </span>
         <span class="field field--grow">
           <label for="feed-url" class="field__label">from</label>
-          <input id="feed-url" class="input" type="url" autocomplete="off" spellcheck="false" placeholder="https://lists.example.com/drop.txt">
+          <input id="feed-url" class="input" type="url" translate="no" autocomplete="off" spellcheck="false" placeholder="https://lists.example.com/drop.txt">
         </span>
         <button type="submit" class="btn">add list</button>
       </div>
@@ -723,7 +730,7 @@
         </div>
         <iframe name="page-preview" class="pages__frame" title="Preview of the page" sandbox></iframe>
         <div class="field">
-          <label for="pages-yaml" class="field__label">tempeh.yaml</label>
+          <label for="pages-yaml" class="field__label" translate="no">tempeh.yaml</label>
           <textarea id="pages-yaml" class="textarea" rows="8" readonly spellcheck="false"></textarea>
         </div>
         <div class="field-row">
@@ -767,11 +774,11 @@
     <p class="audit__lede">Who changed what, who signed in, what was refused, and what tempeh did by itself. The same records go to your log system as the audit stream.</p>
     <div class="audit__filters">
       <nav class="windows" aria-label="How far back" id="audit-windows">
-        <button type="button" class="tab" data-audit-window="1h">1h</button>
-        <button type="button" class="tab" data-audit-window="24h">24h</button>
-        <button type="button" class="tab" data-audit-window="7d">7d</button>
-        <button type="button" class="tab" data-audit-window="30d">30d</button>
-        <button type="button" class="tab" data-audit-window="90d">90d</button>
+        <button type="button" class="tab" data-audit-window="1h" translate="no">1h</button>
+        <button type="button" class="tab" data-audit-window="24h" translate="no">24h</button>
+        <button type="button" class="tab" data-audit-window="7d" translate="no">7d</button>
+        <button type="button" class="tab" data-audit-window="30d" translate="no">30d</button>
+        <button type="button" class="tab" data-audit-window="90d" translate="no">90d</button>
       </nav>
       <div class="filters" role="group" aria-label="Kind of record" id="audit-kinds">
         <button type="button" class="tab" data-audit-kind="">all</button>

@@ -51,6 +51,8 @@
    @import: an import loads only once this file is in, a second round trip,
    and Firefox shows a sign-in page bare until the styles are all there */
 
+/* a German page waits for its words (i18n.js), never long: no English flash before them */
+.i18n-pending body { visibility: hidden; }
 body { font-stretch: var(--stretch-body); font-variant-numeric: tabular-nums; font-size: var(--text-sm); line-height: 1.6; }
 h1, h2, h3 { font-stretch: var(--stretch-display); }
 code { font-family: var(--font-body); color: var(--color-ink-2); }
@@ -93,6 +95,7 @@ body.app > .foot { grid-area: foot; }
   [data-side="folded"] .side__head { grid-template-columns: minmax(0, 1fr); justify-items: center; row-gap: var(--space-sm); padding-left: 0; }
   [data-side="folded"] .brand__name, [data-side="folded"] .side__tag, [data-side="folded"] .side__out .icon--out { display: none; }
   [data-side="folded"] .side__fold .icon { transform: scaleX(-1); }
+  [data-side="folded"] .side__lang { flex-direction: column; padding-inline: 0; } /* the flags one over the other in the rail */
   /* the pages by their icons alone; the names stay to screen readers and in each item's tooltip (app.js) */
   [data-side="folded"] .side__item { justify-content: center; padding-inline: 0; }
   [data-side="folded"] .side__text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -118,7 +121,16 @@ body.app > .foot { grid-area: foot; }
   .side__item:hover { background: var(--color-paper-3); color: var(--color-ink); }
   .side__item[aria-current="page"]:hover { background: var(--color-accent-wash); }
 }
-.side__out { margin-top: auto; }
+/* the docs and the language at the sidebar's foot; a flag a language, named in its own (the page again in it) */
+.side__foot { display: grid; gap: var(--space-3xs); margin-top: auto; }
+.side__lang { display: flex; align-items: center; gap: var(--space-2xs); min-height: 36px; padding: 0 var(--space-sm); border-left: 2px solid transparent; }
+.side__flag {
+  display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 28px; padding: 0;
+  border: 1px solid transparent; border-radius: var(--radius-card); background: none; cursor: pointer; opacity: 0.55;
+  transition: opacity var(--dur-micro) steps(1), border-color var(--dur-micro) steps(1);
+}
+.side__flag[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-wash); opacity: 1; cursor: default; }
+@media (hover: hover) { .side__flag:hover { opacity: 1; } }
 .side__out .icon--out { margin-left: calc(var(--space-2xs) - var(--space-sm)); fill: currentColor; }
 /* each page's icon: a line drawing in the item's colour, before its name */
 .side__icon { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }

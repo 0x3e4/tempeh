@@ -417,8 +417,10 @@ func (t *Theme) In(accept string) *Theme {
 	return t
 }
 
-// preferred returns the lowercased language tags of an Accept-Language
+// Preferred returns the lowercased language tags of an Accept-Language
 // header, most preferred first, without those with q=0 and the wildcard.
+func Preferred(accept string) []string { return preferred(accept) }
+
 func preferred(accept string) []string {
 	type choice struct {
 		tag string

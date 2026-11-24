@@ -25,7 +25,7 @@ function start() {
   wrap.append(base, live);
   const note = document.createElement("p");
   note.className = "auth__caption";
-  note.textContent = "An illustration, not live traffic.";
+  note.textContent = document.body.dataset.caption || "An illustration, not live traffic."; // in the page's language (auth.go)
   note.setAttribute("aria-hidden", "true"); // it qualifies the picture, which is hidden from screen readers too
   document.body.prepend(wrap);
   document.body.append(note);

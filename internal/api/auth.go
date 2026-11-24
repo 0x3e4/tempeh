@@ -231,7 +231,7 @@ func (a *API) authRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/callback", a.signInDone)
 	mux.HandleFunc("POST /auth/logout", a.audited(a.signOut))
 	mux.HandleFunc("GET /auth/signed-out", func(w http.ResponseWriter, r *http.Request) {
-		a.authPage(w, http.StatusOK, "Signed out", "You are signed out of the tempeh dashboard. Your provider still knows you: signing in again may not ask for a password.")
+		a.authPage(w, r, http.StatusOK, en("Signed out"), en("You are signed out of the tempeh dashboard. Your provider still knows you: signing in again may not ask for a password."))
 	})
 }
 
@@ -256,7 +256,7 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request) {
 	to, err := a.Auth.provider.AuthURL(r.Context(), s.Start, hint)
 	if err != nil {
 		a.logAuth(r, slog.LevelWarn, "dashboard sign-in: provider unavailable", "err", err.Error())
-		a.authPage(w, http.StatusBadGateway, "Sign-in unavailable", "tempeh cannot reach the sign-in provider right now. Try again in a moment; the log says why.")
+		a.authPage(w, r, http.StatusBadGateway, en("Sign-in unavailable"), en("tempeh cannot reach the sign-in provider right now. Try again in a moment; the log says why."))
 		return
 	}
 	http.SetCookie(w, a.Auth.cookie(startCookie, a.Auth.seal("start", s), a.Auth.base+"auth/", startTTL))
@@ -272,7 +272,7 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request) {
 	if u, err := url.Parse(to); err == nil && u.Host != "" {
 		host = u.Host
 	}
-	writeSignIn(w, http.StatusOK, signInView{Prefix: "../", Title: "Signing in", Text: "On to " + host + ".", Provider: host, Go: to,
+	writeSignIn(w, r, http.StatusOK, signInView{Prefix: "../", Title: en("Signing in"), Text: en("On to {host}."), Vars: []string{"host", host}, Provider: host, Go: to,
 		Head: template.HTML(`<meta http-equiv="refresh" content="0; url=` + html.EscapeString(to) + `">` + "\n" + iconLinks("../"))}) // #nosec G203 -- the URL escaped, the rest ours
 }
 
@@ -295,20 +295,20 @@ func (a *API) signInDone(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case q.Get("error") != "":
 		a.logAuth(r, slog.LevelWarn, "dashboard sign-in refused by the provider", "error", clip(q.Get("error"), 100), "description", clip(q.Get("error_description"), 200))
-		a.authPage(w, http.StatusForbidden, "Sign-in refused", "The provider did not sign you in: "+clip(q.Get("error"), 100)+".")
+		a.authPage(w, r, http.StatusForbidden, en("Sign-in refused"), en("The provider did not sign you in: {error}."), "error", clip(q.Get("error"), 100))
 		return
 	case err != nil || !a.Auth.open("start", c.Value, &s) || a.Auth.now().Unix() > s.Exp:
-		a.authPage(w, http.StatusBadRequest, "Sign-in expired", "This sign-in was not started here, or took too long. Start it again.")
+		a.authPage(w, r, http.StatusBadRequest, en("Sign-in expired"), en("This sign-in was not started here, or took too long. Start it again."))
 		return
 	case subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(s.State)) != 1 || q.Get("code") == "":
-		a.authPage(w, http.StatusBadRequest, "Sign-in mismatch", "The answer from the provider does not belong to this sign-in. Start it again.")
+		a.authPage(w, r, http.StatusBadRequest, en("Sign-in mismatch"), en("The answer from the provider does not belong to this sign-in. Start it again."))
 		return
 	}
 	http.SetCookie(w, a.Auth.cookie(startCookie, "", a.Auth.base+"auth/", 0)) // used up
 	id, err := a.Auth.provider.Exchange(r.Context(), q.Get("code"), s.Start)
 	if err != nil {
 		a.logAuth(r, slog.LevelWarn, "dashboard sign-in failed", "err", err.Error())
-		a.authPage(w, http.StatusBadGateway, "Sign-in failed", "The provider's answer did not check out. The log says why.")
+		a.authPage(w, r, http.StatusBadGateway, en("Sign-in failed"), en("The provider's answer did not check out. The log says why."))
 		return
 	}
 	d := &a.Config().Dashboard
@@ -328,7 +328,7 @@ func (a *API) signInDone(w http.ResponseWriter, r *http.Request) {
 	role := roleFor(d.Roles, "oidc", names)
 	if role == RoleNone {
 		a.logAuth(r, slog.LevelWarn, "dashboard sign-in: no role", "user", user)
-		a.authPage(w, http.StatusForbidden, "No access", "You are signed in as "+user+", but no role in dashboard.roles names you or one of your groups.")
+		a.authPage(w, r, http.StatusForbidden, en("No access"), en("You are signed in as {user}, but no role in dashboard.roles names you or one of your groups."), "user", user)
 		return
 	}
 	sess := session{User: user, Names: names, Exp: a.Auth.now().Add(a.Auth.session).Unix()}
@@ -373,12 +373,16 @@ func (a *API) logAuth(r *http.Request, level slog.Level, msg string, kv ...any) 
 }
 
 // signInView is what a page of the sign-in shows: the brand, a heading, a
-// line and the way in, which names the provider it sends people to.
+// line and the way in, which names the provider it sends people to. Tab,
+// Title, Text and Error are English texts (en), shown in L, their {name}s
+// filled from Vars.
 type signInView struct {
+	L        lang          // the language shown
 	Prefix   string        // from the page's path back to the dashboard's own: "", "../"
 	Tab      string        // the window's title; "" is Title
 	Title    string        // the heading
 	Text     string        // the line under it
+	Vars     []string      // the {name}s of Tab, Title and Text: name, value, ...
 	Error    string        // what went wrong, in a word or two ("not signed in"); "" when nothing did
 	Provider string        // the provider's host; "" names none
 	Ask      bool          // ask for the email or user name first (dashboard.oidc.ask_name)
@@ -387,71 +391,78 @@ type signInView struct {
 	Head     template.HTML // more for <head>, made here: icons, the landing page's redirect and preview tags
 }
 
+// T is key in the page's language, its {name}s filled from Vars.
+func (v signInView) T(key string) string { return v.L.Tr(key, v.Vars...) }
+
 var signInTemplate = template.Must(template.New("sign-in").Parse(`<!doctype html>
-<html lang="en">
+<html lang="{{.L}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{{if .Tab}}{{.Tab}}{{else}}{{.Title}}{{end}} - Tempeh</title>
+<title>{{if .Tab}}{{.T .Tab}}{{else}}{{.T .Title}}{{end}} - Tempeh</title>
 {{.Head}}
 <link rel="stylesheet" href="{{.Prefix}}tokens.css">
 <link rel="stylesheet" href="{{.Prefix}}base.css">
 <link rel="stylesheet" href="{{.Prefix}}app.css">
 <script type="module" src="{{.Prefix}}signin.js"></script>
 </head>
-<body class="auth-body">
+<body class="auth-body" data-caption="{{.L.Tr "An illustration, not live traffic."}}">
 <main class="auth{{if .Error}} auth--error{{end}}">
 <div class="auth__panel">
 <p class="auth__brand"><img src="{{.Prefix}}logo.svg" width="40" height="40" alt=""><span>Tempeh</span></p>
-{{if .Error}}<p class="auth__state"><span class="mark mark--bad"><span class="dot" aria-hidden="true"></span><span>{{.Error}}</span></span></p>
-{{end}}<h1 class="auth__title">{{.Title}}</h1>
-<p class="auth__text">{{.Text}}</p>
-{{if .Go}}<a class="btn btn--primary auth__go" href="{{.Go}}"><span class="auth__go-text">Continue to {{.Provider}}</span></a>
-{{else if .Back}}<a class="btn auth__go" href="{{.Prefix}}"><span class="auth__go-text">Open the dashboard</span></a>
+{{if .Error}}<p class="auth__state"><span class="mark mark--bad"><span class="dot" aria-hidden="true"></span><span>{{.L.Tr .Error}}</span></span></p>
+{{end}}<h1 class="auth__title">{{.T .Title}}</h1>
+<p class="auth__text">{{.T .Text}}</p>
+{{if .Go}}<a class="btn btn--primary auth__go" href="{{.Go}}"><span class="auth__go-text">{{.L.Tr "Continue to {provider}" "provider" .Provider}}</span></a>
+{{else if .Back}}<a class="btn auth__go" href="{{.Prefix}}"><span class="auth__go-text">{{.L.Tr "Open the dashboard"}}</span></a>
 {{else if .Ask}}<form class="auth__form" method="post" action="{{.Prefix}}auth/login">
-<label class="field__label" for="user">Email or user name</label>
+<label class="field__label" for="user">{{.L.Tr "Email or user name"}}</label>
 <input class="input auth__input" id="user" name="user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required{{if not .Error}} autofocus{{end}}>
-<button class="btn btn--primary auth__go" type="submit">Continue</button>
+<button class="btn btn--primary auth__go" type="submit">{{.L.Tr "Continue"}}</button>
 </form>
-{{if .Provider}}<p class="auth__note">{{.Provider}} asks for your password next. tempeh keeps none.</p>
-{{end}}{{else}}<a class="btn btn--primary auth__go" href="{{.Prefix}}auth/login"{{if .Provider}} title="Sign in with {{.Provider}}"{{end}}><span class="auth__go-text">{{if .Provider}}Sign in with {{.Provider}}{{else}}Sign in{{end}}</span></a>
-{{if .Provider}}<p class="auth__note">tempeh sends you to {{.Provider}} and back, and keeps no password.</p>
+{{if .Provider}}<p class="auth__note">{{.L.Tr "{provider} asks for your password next. tempeh keeps none." "provider" .Provider}}</p>
+{{end}}{{else}}<a class="btn btn--primary auth__go" href="{{.Prefix}}auth/login"{{if .Provider}} title="{{.L.Tr "Sign in with {provider}" "provider" .Provider}}"{{end}}><span class="auth__go-text">{{if .Provider}}{{.L.Tr "Sign in with {provider}" "provider" .Provider}}{{else}}{{.L.Tr "Sign in"}}{{end}}</span></a>
+{{if .Provider}}<p class="auth__note">{{.L.Tr "tempeh sends you to {provider} and back, and keeps no password." "provider" .Provider}}</p>
 {{end}}{{end}}</div>
 </main>
 </body>
 </html>
 `))
 
-func writeSignIn(w http.ResponseWriter, code int, v signInView) {
+// writeSignIn writes a page of the sign-in in r's language.
+func writeSignIn(w http.ResponseWriter, r *http.Request, code int, v signInView) {
+	v.L = langOf(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Add("Vary", "Accept-Language, Cookie")
 	w.WriteHeader(code)
 	_ = signInTemplate.Execute(w, v)
 }
 
 // authPage is a page of the sign-in under /auth/: what happened, and the
-// way to sign in again.
-func (a *API) authPage(w http.ResponseWriter, code int, title, text string) {
-	a.authPageAt(w, code, "../", title, text)
+// way to sign in again. title and text are English (en), their {name}s
+// filled from kv: name, value, ...
+func (a *API) authPage(w http.ResponseWriter, r *http.Request, code int, title, text string, kv ...string) {
+	a.authPageAt(w, r, code, "../", title, text, kv...)
 }
 
 // authPageAt is authPage for a page at prefix from the dashboard's path.
-func (a *API) authPageAt(w http.ResponseWriter, code int, prefix, title, text string) {
+func (a *API) authPageAt(w http.ResponseWriter, r *http.Request, code int, prefix, title, text string, kv ...string) {
 	outcome := ""
 	switch {
 	case code == http.StatusForbidden && title == "No access":
-		outcome = "signed in, no role"
+		outcome = en("signed in, no role")
 	case code >= 400:
-		outcome = "not signed in"
+		outcome = en("not signed in")
 	}
-	writeSignIn(w, code, signInView{Prefix: prefix, Title: title, Text: text, Error: outcome,
+	writeSignIn(w, r, code, signInView{Prefix: prefix, Title: title, Text: text, Vars: kv, Error: outcome,
 		Provider: a.providerHost(), Ask: a.askName(), Head: template.HTML(iconLinks(prefix))}) // #nosec G203 -- made here; prefix is "../" repeated
 }
 
 // signedInPage tells someone signed in what went wrong: no way to sign in
 // again, which would only lead to the dashboard and lose what they came for.
-func signedInPage(w http.ResponseWriter, code int, prefix, outcome, title, text string) {
-	writeSignIn(w, code, signInView{Prefix: prefix, Title: title, Text: text, Error: outcome, Back: true,
+func signedInPage(w http.ResponseWriter, r *http.Request, code int, prefix, outcome, title, text string, kv ...string) {
+	writeSignIn(w, r, code, signInView{Prefix: prefix, Title: title, Text: text, Vars: kv, Error: outcome, Back: true,
 		Head: template.HTML(iconLinks(prefix))}) // #nosec G203 -- made here; prefix is "../" repeated
 }
 

@@ -5,6 +5,18 @@
 "use strict";
 
 (() => {
+  // The page's language (i18n.js). Its static text is translated first,
+  // before anything here reads it; tr(text, vars) is a text in
+  // that language.
+  const I18N = self.tempehI18n || { lang: "en", translateDOM() {}, setLang() {},
+    t: (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s) };
+  const tr = I18N.t;
+  // trn is tr for el's kids: each {name} is the node (or text) vars has for
+  // it, where the language puts it ("Could not load {what}: {error}").
+  const trn = (text, vars) => tr(text).split(/(\{\w+\})/)
+    .map((p) => { const m = /^\{(\w+)\}$/.exec(p); return m && m[1] in vars ? vars[m[1]] : p; })
+    .filter((p) => p !== "");
+  I18N.translateDOM(document.body);
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
   const PAGES = ["overview", "decisions", "bots", "rules", "bans", "apis", "settings", "audit"];
@@ -101,7 +113,7 @@
       el("span", { class: "nowrap" }, last,
         svg("svg", { class: "icon icon--out", viewBox: "0 0 16 16", width: "12", height: "12", "aria-hidden": "true", focusable: "false" },
           svg("path", { d: "M9 2h5v5h-1.5V4.6L7.6 9.5 6.5 8.4l4.9-4.9H9zM2 4h5v1.5H3.5v7h7V9H12v5H2z" }))),
-      el("span", { class: "visually-hidden" }, " (opens in a new tab)"));
+      el("span", { class: "visually-hidden" }, " " + tr("(opens in a new tab)")));
   }
 
   function svg(tag, attrs, ...kids) {
@@ -127,12 +139,13 @@
   }
 
   const nf = new Intl.NumberFormat();
+  const pctFmt = [0, 1].map((d) => new Intl.NumberFormat(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
   const fmt = (n) => nf.format(n || 0);
   function pct(part, whole) {
     if (!whole || !part) return "0%";
     const p = (part / whole) * 100;
-    if (p > 0 && p < 0.1) return "under 0.1%";
-    return (p < 10 ? p.toFixed(1) : p.toFixed(0)) + "%";
+    if (p > 0 && p < 0.1) return tr("under {p}", { p: pctFmt[1].format(0.1) + "%" });
+    return pctFmt[p < 10 ? 1 : 0].format(p) + "%";
   }
   const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   // HTTP statuses by name (RFC 9110 and the registry; 499 as nginx logs a
@@ -168,13 +181,13 @@
   const whenShort = (t) => new Date(t).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) + " (" + relative(t) + ")";
 
   // A moment in the past; one a clock a little ahead makes future is now.
-  const since = (t) => Date.now() - new Date(t).getTime() < 60000 ? "just now" : relative(t);
+  const since = (t) => Date.now() - new Date(t).getTime() < 60000 ? tr("just now") : relative(t);
 
   function relative(t) {
     const s = Math.round((new Date(t).getTime() - Date.now()) / 1000);
     const a = Math.abs(s);
     const v = a < 90 ? a + "s" : a < 5400 ? Math.round(a / 60) + "m" : a < 172800 ? Math.round(a / 3600) + "h" : Math.round(a / 86400) + "d";
-    return s >= 0 ? "in " + v : v + " ago";
+    return s >= 0 ? tr("in {time}", { time: v }) : tr("{time} ago", { time: v });
   }
 
   // Go duration ("1m0s", "6m0s", "1h30m0s") to minutes.
@@ -186,12 +199,12 @@
   const uri = (r) => (r.path || "/") + (r.query ? "?" + r.query : "");
 
   // What a rule does: an action, or the points it adds or takes away.
-  const effect = (m) => (m.action === "score" ? (m.score < 0 ? "" : "+") + m.score : m.action) + (m.rate ? ", over " + m.rate.replace("m0s", "m").replace("h0m", "h") : "");
+  const effect = (m) => (m.action === "score" ? (m.score < 0 ? "" : "+") + m.score : m.action) + (m.rate ? ", " + tr("over {window}", { window: m.rate.replace("m0s", "m").replace("h0m", "h") }) : "");
 
   // ---- countries -------------------------------------------------------------
 
   let regions = null;
-  try { regions = new Intl.DisplayNames(["en"], { type: "region" }); } catch { /* old browser */ }
+  try { regions = new Intl.DisplayNames([I18N.lang], { type: "region" }); } catch { /* old browser */ }
   function countryName(code) {
     if (code === "T1") return "Tor";
     try { return (regions && regions.of(code)) || code; } catch { return code; }
@@ -324,8 +337,8 @@
 
   function failed(node, what, err) {
     full(node, el("div", { class: "state state--error" },
-      el("p", { class: "state__title" }, "Could not load ", el("code", {}, what), ": ", clean(err.message)),
-      el("p", { class: "meta" }, state.live ? "Trying again with the next refresh." : "Resume live updates to try again.")));
+      el("p", { class: "state__title" }, trn("Could not load {what}: {error}", { what: el("code", {}, what), error: clean(err.message) })),
+      el("p", { class: "meta" }, state.live ? tr("Trying again with the next refresh.") : tr("Resume live updates to try again."))));
     delete node.dataset.shown;
   }
 
@@ -360,15 +373,15 @@
       const head = block.querySelector("h2");
       if (head && head.getBoundingClientRect().top < 0) head.scrollIntoView({ block: "start" });
       const buttons = [...block.querySelectorAll(".pager button")].filter((b) => !b.disabled);
-      const again = buttons.find((b) => b.textContent === which) || buttons[0];
+      const again = buttons.find((b) => b.dataset.turn === which) || buttons[0];
       if (again) again.focus({ preventScroll: true });
     });
     return el("nav", { class: "pager", "aria-label": label },
       el("div", { class: "pager__where" },
-        el("p", { class: "meta num" }, total ? fmt(from) + " to " + fmt(to) + " of " + fmt(total) : ""), size || null),
+        el("p", { class: "meta num" }, total ? tr("{from} to {to} of {total}", { from: fmt(from), to: fmt(to), total: fmt(total) }) : ""), size || null),
       el("div", { class: "pager__buttons" },
-        el("button", { type: "button", class: "btn", disabled: !newer, onclick: turn(newer, "newer") }, "newer"),
-        el("button", { type: "button", class: "btn", disabled: !older, onclick: turn(older, "older") }, "older")));
+        el("button", { type: "button", class: "btn", "data-turn": "newer", disabled: !newer, onclick: turn(newer, "newer") }, tr("newer")),
+        el("button", { type: "button", class: "btn", "data-turn": "older", disabled: !older, onclick: turn(older, "older") }, tr("older"))));
   }
 
   // ---- tables ----------------------------------------------------------------
@@ -4785,7 +4798,7 @@
       ruleLine(res.rule),
       warningsOf(res.warnings),
       el("p", { class: "meta" }, inMemory ? "From the requests in memory."
-        : "From the event logs of every worker, " + $("test-since").selectedOptions[0].textContent.replace("logs: ", "") + "."),
+        : "From the event logs of every worker, " + $("test-since").selectedOptions[0].textContent.replace(/^[^:]*:\s*/, "") + "."),
       res.partial ? el("p", { class: "flag-note" }, "Only part of the logs could be read; the counts are a lower bound.") : null,
       samples.length ? [
         el("h3", { class: "trace-head" }, samples.length < res.matched ? "The newest " + samples.length : "Matching requests"),
@@ -5670,7 +5683,7 @@
   function showFold() {
     const folded = root.dataset.side === "folded";
     fold.setAttribute("aria-expanded", String(!folded));
-    fold.title = folded ? "Unfold the sidebar" : "Fold the sidebar";
+    fold.title = folded ? tr("Unfold the sidebar") : tr("Fold the sidebar");
     // Folded, an item shows its icon alone: its tooltip names it, before what it holds.
     for (const a of side.querySelectorAll(".side__item")) {
       const name = a.querySelector(".side__text").textContent.trim();
@@ -5679,6 +5692,11 @@
       const title = folded ? name + (desc ? ": " + desc : "") : desc;
       if (title) a.title = title; else a.removeAttribute("title");
     }
+  }
+  // The flags at the sidebar's foot: the one shown pressed, another draws the page again in its language.
+  for (const b of side.querySelectorAll(".side__flag")) {
+    b.setAttribute("aria-pressed", String(b.dataset.lang === I18N.lang));
+    b.addEventListener("click", () => { if (b.dataset.lang !== I18N.lang) I18N.setLang(b.dataset.lang); });
   }
   showFold();
   fold.addEventListener("click", () => {

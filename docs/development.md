@@ -22,6 +22,16 @@ rules, evaluation takes about 100 µs per request on one core
 (`make bench`). The Aho–Corasick prefilter of the Sigma rules took about
 30% off it; most of what is left is the CEL policies.
 
+## Dashboard texts
+
+The dashboard's texts are written in English, and each one is its own key
+in `internal/api/dashboard/de.js`, which holds its German. In the page's
+HTML a text is translated as it stands; mark code and names with
+`translate="no"`. In the scripts it goes through `tr("No logins in
+{window}.", {window})`, and on the sign-in pages served from Go through
+`en("...")` and `.L.Tr` in the templates. `go test ./internal/api/ -run
+TestGermanComplete` lists every text without its German.
+
 ## Fuzzing
 
 Everything tempeh reads from a client byte by byte has a fuzz target

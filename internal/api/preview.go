@@ -56,10 +56,18 @@ func previewTags(base string) string {
 <meta name="twitter:card" content="summary">`
 }
 
-// serveIndex writes the dashboard's page with its preview tags.
+// serveIndex writes the dashboard's page with its preview tags, in r's
+// language: for German, de.js before i18n.js, which hides the page until
+// it is translated (so without scripts it shows, in English).
 func (a *API) serveIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = io.WriteString(w, strings.Replace(indexPage, "<!--preview-->", previewTags(a.dashboardBase(r)), 1))
+	w.Header().Add("Vary", "Accept-Language, Cookie")
+	page := strings.Replace(indexPage, "<!--preview-->", previewTags(a.dashboardBase(r)), 1)
+	if langOf(r) == "de" {
+		page = strings.Replace(page, `<html lang="en">`, `<html lang="de">`, 1)
+		page = strings.Replace(page, "<!--lang-->", `<script src="de.js"></script>`+"\n", 1)
+	}
+	_, _ = io.WriteString(w, page)
 }
 
 // iconLinks are the dashboard's icons for a page whose path is prefix away
@@ -83,7 +91,7 @@ func (a *API) signInPage(w http.ResponseWriter, r *http.Request, prefix string) 
 	if !ask {
 		head = fmt.Sprintf(`<meta http-equiv="refresh" content="0; url=%sauth/login">`, prefix) + "\n" + head
 	}
-	writeSignIn(w, http.StatusOK, signInView{Prefix: prefix, Title: "Sign in",
-		Text: "See what tempeh decided.", Provider: a.providerHost(), Ask: ask,
+	writeSignIn(w, r, http.StatusOK, signInView{Prefix: prefix, Title: en("Sign in"),
+		Text: en("See what tempeh decided."), Provider: a.providerHost(), Ask: ask,
 		Head: template.HTML(head)}) // #nosec G203 -- made here: prefix is "../" repeated, the rest escaped or ours
 }
