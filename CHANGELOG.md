@@ -1017,6 +1017,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The *Logins* panel's line under an endpoint reads as its setup (*Set up
+  as:*), and says *No logins here* when the window had none: on a quiet
+  endpoint it was taken for logins that the figures did not show.
 - A rollout with Redis kept the overview's, the bots' and the other
   stats of the last day only as far as the shared stream reached (the
   last `cluster.redis.events` decisions, 100 000), often a few hours. Each

@@ -3526,7 +3526,10 @@
       el("td", { class: "num" }, f(l) ? only(at(l) + " AND login_failed:true", fmt(f(l)), "Show the failed ones") : "0"),
       el("td", { class: "num opt" }, pct(f(l), n(l))), el("td", { class: "num opt" }, fmt(l.accounts))),
       // How it is set up, across the row: what the counts rest on.
-      el("tr", { key: l.endpoint + ":how", class: "sub-row" }, el("td", { colspan: 5, class: "meta" }, loginSetup(l)))],
+      // Said as its setup, so a quiet endpoint's line is not taken for logins.
+      el("tr", { key: l.endpoint + ":how", class: "sub-row" }, el("td", { colspan: 5, class: "meta" },
+        n(l) ? "" : "No logins here in " + (rep && state.window === "all" ? "all the days kept" : "the " + $("logins-meta").textContent) + ". ",
+        "Set up as: " + loginSetup(l)))],
     { size: 10, label: "Login pages" }),
       accounts.length ? el("p", { class: "meta acts" }, "Most failed accounts:",
         accounts.map((kv) => only("login_account:" + quoteQ(kv.key) + " AND login_failed:true", clean(kv.key) + " (" + fmt(kv.count) + ")",
