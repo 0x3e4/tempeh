@@ -532,19 +532,44 @@ func (c *Client[A]) count(ctx context.Context) error {
 	}
 	var n int64
 	if c.shared != nil {
+		// Read before counting: a worker that finds the limit reached takes
+		// nothing, so restarts and refused lookups do not push the count
+		// past it. Two workers at the last lookup may still both count.
+		if n, ok := c.sharedCount(ctx, today); ok && n >= int64(limit) {
+			c.lookups.Store(n)
+			c.full.Store(true)
+			return c.errFull()
+		}
 		var err error
-		if n, err = c.shared.Incr(ctx, c.svc.ID+":day:"+today, 26*time.Hour); err != nil {
+		if n, err = c.shared.Incr(ctx, c.dayKey(today), 26*time.Hour); err != nil {
 			return fmt.Errorf("the daily count is not shared: %w", err)
 		}
 		c.lookups.Store(n)
-	} else {
-		n = c.lookups.Add(1)
+	} else if n = c.lookups.Add(1); n > int64(limit) {
+		c.lookups.Add(-1) // refused: not one of today's lookups
 	}
 	if n > int64(limit) {
 		c.full.Store(true)
 		return c.errFull()
 	}
 	return nil
+}
+
+// dayKey names the cluster's count of the lookups of day.
+func (c *Client[A]) dayKey(day string) string { return c.svc.ID + ":day:" + day }
+
+// sharedCount is the cluster's count of today's lookups, false if it could
+// not be read.
+func (c *Client[A]) sharedCount(ctx context.Context, today string) (int64, bool) {
+	v, err := c.shared.Get(ctx, c.dayKey(today))
+	if err != nil {
+		return 0, false
+	}
+	if v == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	return n, err == nil
 }
 
 // currentAllowance is the latest the service told any worker, nil if none
@@ -752,7 +777,7 @@ func (c *Client[A]) keep(addr netip.Addr, e entry[A]) {
 
 // Status is how the lookups stand, for the dashboard.
 type Status struct {
-	Lookups     int64      `json:"lookups_today"` // this worker's count of today, or the cluster's
+	Lookups     int64      `json:"lookups_today"` // today's, the cluster's with Redis; never past the limit
 	Full        bool       `json:"full"`          // the lookups are used up for now
 	Paused      time.Time  `json:"paused_until,omitzero"`
 	Allowance   *Allowance `json:"allowance,omitempty"` // the service's word on the key
@@ -774,11 +799,24 @@ func (c *Client[A]) Status() Status {
 	c.mu.Lock()
 	st := Status{Cached: len(c.cache), Waiting: len(c.pending)}
 	c.mu.Unlock()
-	if c.day.Load().(string) == now.UTC().Format("2006-01-02") {
+	today := now.UTC().Format("2006-01-02")
+	if c.day.Load().(string) == today {
 		st.Lookups, st.Full = c.lookups.Load(), c.full.Load()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
+	// With Redis, the count is the cluster's, also on a worker that has not
+	// looked anything up since it started.
+	limit := int64(c.opt.Load().DailyLimit)
+	if c.shared != nil {
+		if n, ok := c.sharedCount(ctx, today); ok {
+			st.Lookups, st.Full = n, st.Full || n >= limit
+		}
+	}
+	// What two workers counted at once for the last lookup, or a count of
+	// an older version, which counted the refused ones too: past the limit
+	// is the limit.
+	st.Lookups = min(st.Lookups, max(limit, 0))
 	if c.pausedAt(ctx, now) {
 		st.Full, st.Paused = true, time.Unix(0, c.paused.Load()).UTC()
 	}

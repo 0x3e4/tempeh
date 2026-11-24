@@ -4269,9 +4269,15 @@
       looked.sig = sig;
       renderQueryHelp();
     }
+    // A pause is the service's word (its allowance for the key), the limit
+    // tempeh's own: each says which it is.
     for (const l of s.lookups || []) {
-      row(l.title, l.off_why ? mark("warn", tr("off")) : !l.on ? mark("off", tr("off")) : l.full ? mark("warn", tr("limit reached")) : mark("ok", tr("on")),
-        l.off_why ? clean(l.off_why) : tr("{n} of {limit} lookups today", { n: fmt(l.lookups_today), limit: fmt(l.daily_limit) }), age(l.last_lookup, (when) => tr("last {when}", { when })));
+      const today = tr("{n} of {limit} lookups today", { n: fmt(l.lookups_today), limit: fmt(l.daily_limit) });
+      row(l.title,
+        l.off_why ? mark("warn", tr("off")) : !l.on ? mark("off", tr("off")) : l.paused_until ? mark("warn", tr("used up at {service}", { service: l.title }))
+          : l.full ? mark("warn", tr("limit reached")) : mark("ok", tr("on")),
+        l.off_why ? clean(l.off_why) : l.on && l.paused_until ? tr("{today}; {service}'s allowance is used up until {when}",{ today, service: l.title, when: whenShort(l.paused_until) }) : today,
+        age(l.last_lookup, (when) => tr("last {when}", { when })));
     }
     if (s.history || s.history_off) {
       row(tr("older decisions"), s.history ? mark("ok", tr("on")) : mark("warn", tr("off")), s.history ? tr("read back from {source}", { source: clean(s.history) }) : clean(s.history_off), "");

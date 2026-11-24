@@ -1600,5 +1600,7 @@ self.tempehDE = {
   "open on its host": "offen auf dem Host",
   "open on its route": "offen auf der Route",
   "new to the host: {kinds}": "neu für den Host: {kinds}",
-  "user-agent family": "User-Agent-Familie"
+  "user-agent family": "User-Agent-Familie",
+  "used up at {service}": "bei {service} aufgebraucht",
+  "{today}; {service}'s allowance is used up until {when}": "{today}; das Kontingent von {service} ist bis {when} aufgebraucht"
 };

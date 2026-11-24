@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -60,9 +61,13 @@ type memShared struct {
 	n  map[string]int64
 }
 
+// Get reads a counter as Redis does, as the number it holds.
 func (s *memShared) Get(_ context.Context, k string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if n, ok := s.n[k]; ok {
+		return strconv.FormatInt(n, 10), nil
+	}
 	return s.m[k], nil
 }
 

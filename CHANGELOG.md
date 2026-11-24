@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A lookup's count of the day went past `daily_limit` (105 of 100): each
+  worker counted a lookup it then refused, once after every start. It
+  counts only the lookups asked now. A worker that just started showed 0
+  instead of the cluster's count.
+- The status page said *limit reached* and *0 of 100* when the service's
+  allowance was used up (a 429 from GreyNoise, say). It now says *used up
+  at* the service and until when.
+
 ## [0.19.0] - 2026-11-24
 
 ### Added

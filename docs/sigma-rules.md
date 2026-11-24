@@ -467,6 +467,12 @@ says until when. `daily_limit` is tempeh's own cap on top (midnight UTC to
 midnight). With `cluster.redis` the answers, the counts and the pace are
 shared, so the workers ask once between them.
 
+The status page tells the two apart: *limit reached* is `daily_limit`,
+*used up at* a service is its allowance, with the time it renews. The
+count is the lookups asked today by all workers together. A lookup refused
+at the limit does not count, and a worker that just started shows the
+cluster's count.
+
 **What rules see.** `client.lookups.<service>` is there for every service
 with a lookup, all fields at zero until the address was looked up. `known`
 then turns true, and `found` says whether the service knew the address:

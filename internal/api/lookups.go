@@ -272,6 +272,7 @@ type LookupState struct {
 	Lookups    int64             `json:"lookups_today"`
 	DailyLimit int               `json:"daily_limit"`
 	Full       bool              `json:"full,omitempty"`
+	Paused     time.Time         `json:"paused_until,omitzero"` // the service's allowance is used up until then
 	LastLookup time.Time         `json:"last_lookup,omitzero"`
 	Key        string            `json:"key"`            // the marker's name in logs and the search
 	Page       string            `json:"page,omitempty"` // with {ip}
@@ -306,7 +307,7 @@ func (a *API) lookupStates() []LookupState {
 		}
 		if c := a.Edge.Lookups.Client(d.ID); c != nil {
 			st := c.Status()
-			s.On, s.Lookups, s.Full, s.LastLookup = c.Options().Enabled, st.Lookups, st.Full, st.LastLookup
+			s.On, s.Lookups, s.Full, s.Paused, s.LastLookup = c.Options().Enabled, st.Lookups, st.Full, st.Paused, st.LastLookup
 		}
 		out = append(out, s)
 	}
