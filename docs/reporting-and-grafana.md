@@ -276,6 +276,7 @@ one 401.
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans |
 | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | viewer | [anomalies](anomalies.md#anomalies), how far each host's normal got, the rules made from each, an open one's last hour; one with its minutes and evidence |
+| `GET /v1/attacks`, `GET /v1/attacks/{id}` | viewer | [attacks](attacks.md#attacks) under way and ended this week, in the order they matter (`host`, `kind`, `all=1`, `limit`); one with every list and the same actor's other attacks on the host |
 | `GET /v1/patterns?window=1h` | viewer | [rules suggested](anomalies.md#patterns-rules-from-an-attack) from what the suspicious requests had in common and good ones did not, each with its rule if added already |
 | `GET /v1/tls/names` | viewer | the names of the cipher suites, extensions and signature algorithms tempeh knows, by 4-digit hex code, and which cipher suites are weak ([The TLS hello](client-signals.md#the-tls-hello)) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |

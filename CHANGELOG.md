@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Attacks: a page that gathers what tempeh refused, and what got past that
+  a rule saw, into attacks: one actor (a swarm, a TLS fingerprint, a
+  network, a client), one kind (break-in attempt, logins, probing,
+  scraping, flood, scripts and bots), one host, until it falls quiet. Each
+  says in a sentence who did what where and how it went, with its
+  requests over time, the paths, countries and networks, and what the
+  same actor did before. What got past comes first, then what is new: a
+  path no attack used and visitors do not, a TLS fingerprint never seen, a
+  rule's first hit. The shipped rules carry their kind as a tag. `GET
+  /v1/attacks`, `tempeh ctl attacks`, the MCP tool `tempeh_attacks`; kept a
+  week, in a file and in Redis. The search has `swarm:<id>`.
 - When a rule in shadow is ready: for each rule in shadow, tempeh works
   out every decision it matched again as if enforced and keeps the last
   seven days. Under *rules* the column *if enforced* says whether it is

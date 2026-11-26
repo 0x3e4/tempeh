@@ -20,6 +20,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/campaign"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/explain"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -97,6 +98,9 @@ Commands:
   swarms [-host h] [-top 20] [-all]
                                   the swarms of the last minute with the most
                                   clients, as the worker answering counts them
+  attacks [-host h] [-kind k] [-all] [id]
+                                  the attacks under way and ended this week,
+                                  in the order they matter; one at length
   ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason text]
                                   ban a client identity, or a swarm on one
                                   host or on all of them
@@ -182,6 +186,8 @@ func cmdCtl(args []string) error {
 		return c.bots(rest)
 	case "swarms":
 		return c.swarms(rest)
+	case "attacks":
+		return c.attacks(rest)
 	case "openapi":
 		return c.openapi(rest)
 	case "forgive", "allow":
@@ -1018,6 +1024,92 @@ func (c *ctl) swarms(args []string) error {
 		w.Flush()
 		fmt.Println("\ntempeh ctl ban <swarm>@<host> -ttl 1h bans one on its host; without @<host>, on every host.")
 	})
+}
+
+func (c *ctl) attacks(args []string) error {
+	fs := flag.NewFlagSet("attacks", flag.ExitOnError)
+	host := fs.String("host", "", "only this host")
+	kind := fs.String("kind", "", "only this kind: exploit, credentials, recon, scraping, flood, automation")
+	all := fs.Bool("all", false, "include those too small to show")
+	fs.Parse(args)
+	if id := fs.Arg(0); id != "" {
+		var d api.AttackDetail
+		return c.get("/v1/attacks/"+url.PathEscape(id), &d, func() { printAttack(&d) })
+	}
+	q := url.Values{}
+	if *host != "" {
+		q.Set("host", *host)
+	}
+	if *kind != "" {
+		q.Set("kind", *kind)
+	}
+	if *all {
+		q.Set("all", "1")
+	}
+	var l campaign.List
+	return c.get("/v1/attacks?"+q.Encode(), &l, func() {
+		for _, part := range []struct {
+			title string
+			views []campaign.View
+		}{{"UNDER WAY", l.Open}, {"ENDED THIS WEEK", l.Ended}} {
+			fmt.Println(part.title)
+			if len(part.views) == 0 {
+				fmt.Println("  none")
+			}
+			w := table()
+			for _, v := range part.views {
+				mark := "-"
+				if v.GotThrough > 0 {
+					mark = "GOT PAST"
+				} else if len(v.Novel) > 0 {
+					mark = "new"
+				}
+				fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", v.ID, v.Start.Local().Format("Jan 2 15:04"), v.Kind, mark, clean(v.Summary))
+			}
+			w.Flush()
+		}
+		fmt.Println("\ntempeh ctl attacks <id> shows one at length.")
+	})
+}
+
+// printAttack prints one attack at length.
+func printAttack(d *api.AttackDetail) {
+	fmt.Println(clean(d.Summary))
+	end := "under way"
+	if !d.End.IsZero() {
+		end = "ended " + d.End.Local().Format("Jan 2 15:04")
+	}
+	fmt.Printf("%s on %s since %s, %s\n", d.Kind, clean(d.Host), d.Start.Local().Format("Jan 2 15:04"), end)
+	fmt.Printf("actor: %s %s\n", d.Actor.Kind, clean(d.Actor.Value))
+	for k, n := range d.Through {
+		fmt.Printf("got past (%s): %d\n", k, n)
+	}
+	for _, n := range d.Novel {
+		fmt.Printf("new %s: %s\n", n.Kind, clean(n.Value))
+	}
+	list := func(title string, kvs []campaign.KV) {
+		if len(kvs) == 0 {
+			return
+		}
+		fmt.Println(title)
+		w := table()
+		for _, kv := range kvs {
+			fmt.Fprintf(w, "  %s\t%d\n", clean(kv.Key), kv.Count)
+		}
+		w.Flush()
+	}
+	list("PATHS", d.Paths)
+	list("RULES", d.Rules)
+	list("CLIENTS", d.ClientIPs)
+	list("NETWORKS", d.Networks)
+	list("COUNTRIES", d.Countries)
+	list("TLS FINGERPRINTS", d.JA4s)
+	for _, r := range d.Related {
+		fmt.Printf("same actor: %s %s at %s\n", r.ID, r.Kind, r.Start.Local().Format("Jan 2 15:04"))
+	}
+	for _, s := range d.Suggestions {
+		fmt.Printf("\nsuggested rule (%d requests, none of %d good):\n%s\n", s.Hits, s.GoodOf, s.YAML)
+	}
 }
 
 func (c *ctl) events(args []string) error {

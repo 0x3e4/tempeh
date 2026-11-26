@@ -296,6 +296,12 @@ func TestMCPFlow(t *testing.T) {
 	if _, isErr := call("tempeh_status", `{"x":1}`); !isErr {
 		t.Fatal("an unknown argument")
 	}
+	if sc, isErr := call("tempeh_attacks", `{}`); isErr {
+		t.Fatalf("attacks: %v", sc)
+	}
+	if _, isErr := call("tempeh_attacks", `{"id":"nope"}`); !isErr {
+		t.Fatal("an attack that is not there")
+	}
 
 	// Acting, the safe way only.
 	if sc, isErr := call("tempeh_ban", `{"address":"8.8.8.8","duration":"1h","reason":"test"}`); isErr {

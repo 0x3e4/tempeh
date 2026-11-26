@@ -43,6 +43,7 @@
       <p class="side__label" id="g-monitor">monitor</p>
       <ul class="side__list" aria-labelledby="g-monitor">
         <li><a class="side__item" href="?page=overview" data-nav="overview"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.75 2.75h4v4h-4zM9.25 2.75h4v4h-4zM2.75 9.25h4v4h-4zM9.25 9.25h4v4h-4z"/></svg><span class="side__text">overview</span></a></li>
+        <li><a class="side__item" href="?page=attacks" data-nav="attacks"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 1.75 2.75 3.75v4c0 3 2.25 5.25 5.25 6.5 3-1.25 5.25-3.5 5.25-6.5v-4zM8 5v3.5M8 10.5v.5"/></svg><span class="side__text">attacks</span></a></li>
         <li><a class="side__item" href="?page=decisions" data-nav="decisions"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2 4h1.5M5.5 4H14M2 8h1.5M5.5 8H14M2 12h1.5M5.5 12H14"/></svg><span class="side__text">decisions</span></a></li>
         <li><a class="side__item" href="?page=anomalies" data-nav="anomalies"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M1.5 12.5h13M2 10l3-3.5 2.5 2 3.5-5.5 3 4"/></svg><span class="side__text">anomalies</span></a></li>
         <li><a class="side__item" href="?page=bots" data-nav="bots"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 5.75h10v7.5H3zM8 2.25v3.5M6 8.5V10M10 8.5V10"/></svg><span class="side__text">bots</span></a></li>
@@ -298,6 +299,24 @@
     <div class="meta panels__note" id="panels-note" hidden><p class="panels__off" id="panels-off" hidden></p><p><button type="button" class="link" id="panels-reset">Put the panels back as they were at first</button></p></div>
     <p class="visually-hidden" id="panels-said" aria-live="assertive"></p>
   </div>
+
+  <section class="block" data-pg="attacks" aria-labelledby="h-attacks">
+    <div class="head">
+      <h2 id="h-attacks">Attacks</h2>
+      <p class="meta" id="attacks-meta"></p>
+    </div>
+    <p class="meta block__lede">What tempeh refused, and what got past that a rule saw, gathered into attacks: one actor (a swarm, one TLS fingerprint, one network, one client), one kind, one host, until it falls quiet for half an hour. What got past comes first, then what is new: a path no attack used before, a TLS fingerprint the host never saw, a rule's first hit.</p>
+    <div class="attack-kinds" id="attacks-kinds" role="group" aria-label="Kinds of attack"></div>
+    <div class="region" id="attacks-open"></div>
+  </section>
+
+  <section class="block" data-pg="attacks" aria-labelledby="h-attacks-ended">
+    <div class="head">
+      <h2 id="h-attacks-ended">The last week</h2>
+      <p class="meta" id="attacks-week-meta"></p>
+    </div>
+    <div class="region" id="attacks-ended"></div>
+  </section>
 
   <section class="block" data-pg="anomalies" aria-labelledby="h-anomalies">
     <div class="head">

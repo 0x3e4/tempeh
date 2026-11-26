@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/body"
+	"github.com/0x3e4/tempeh/internal/campaign"
 	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/cluster"
@@ -112,6 +113,9 @@ type Server struct {
 	// Rollout keeps what each rule in shadow would have done enforced, from
 	// every worker's decisions (optional).
 	Rollout *rollout.Ledger
+	// Attacks gathers what was refused, and what got through, into attacks,
+	// from every worker's decisions (optional).
+	Attacks *campaign.Tracker
 	// Blocklist receives clients escalated to the kernel (optional).
 	Blocklist *state.Blocklist
 	maze      *labyrinth.Maze // writes the labyrinth's pages
@@ -725,6 +729,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Rollout != nil {
 		s.Rollout.Observe(&ev, rs) // the rules that judged it, not ones reloaded since
+	}
+	if s.Attacks != nil {
+		s.Attacks.Observe(&ev, s.knower())
 	}
 	if rc.aborted {
 		panic(http.ErrAbortHandler) // recorded and counted: now drop the connection

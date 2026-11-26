@@ -38,7 +38,7 @@
   I18N.translateDOM(document.body);
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
-  const PAGES = ["overview", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit"];
+  const PAGES = ["overview", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit"];
   const SECTIONS = ["hosts", "upstreams", "access", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25; // decisions a page, until one is picked (sizePick)
@@ -1250,6 +1250,7 @@
     ["asn", "", tr("a network: 24940 or AS24940")],
     ["backend", "", tr("the route that took the request")],
     ["proxy", "", tr("the trusted proxy it came through: cloudflare, or trusted for another")],
+    ["swarm", "", tr("a swarm, by its id: clients that look alike")],
     ["user_agent", "ua", tr("the whole User-Agent")],
     ["ja4", "", tr("the TLS fingerprint")],
     ["ja4_r", "", tr("the TLS fingerprint unhashed: its ciphers, extensions and signature algorithms as hex")],
@@ -2211,7 +2212,7 @@
   function quickAdd(yaml) {
     return doing(() => write("POST", "api/policies", yaml, "text/plain"),
       tr("Added in shadow: it records what it would do. Switch it to enforce under Rules."))
-      .then((ok) => ok && reloadAnomalyDetails());
+      .then((ok) => { if (ok) { reloadAnomalyDetails(); reloadAttackDetails(); } });
   }
 
   // A link that shows a decision to someone without the dashboard, such as
@@ -3580,6 +3581,343 @@
     mcp: tr("an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"),
     anomaly: tr("traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"),
   };
+
+  // ---- attacks -----------------------------------------------------------------
+
+  // The kinds of attack (internal/campaign), the strongest first.
+  const ATTACK_KINDS = ["exploit", "credentials", "recon", "scraping", "flood", "automation"];
+  const KIND_NAME = {
+    exploit: tr("break-in attempt"), credentials: tr("logins tried"), recon: tr("probing"),
+    scraping: tr("scraping"), flood: tr("flood"), automation: tr("scripts and bots"),
+  };
+  // What each kind did, in a sentence: {who} came before it, {host} is where.
+  const KIND_DID = {
+    exploit: tr("{who} tried to break into {host}"),
+    credentials: tr("{who} tried logins on {host}"),
+    recon: tr("{who} probed {host} for what is there"),
+    scraping: tr("{who} scraped {host}"),
+    flood: tr("{who} flooded {host}"),
+    automation: tr("{who} came to {host} as scripts and bots"),
+  };
+  // Why a request let through got past (internal/campaign).
+  const THROUGH_WHY = {
+    shadow: tr("a rule in shadow would have stopped it"),
+    response: tr("a rule matched the response"),
+    answered: tr("a rule saw an attack in it, and the site answered"),
+  };
+  const NOVEL_WHAT = { path: tr("a path no attack used before, and visitors do not use"), ja4: tr("a TLS fingerprint the host never saw"), rule: tr("its first hit in an attack") };
+
+  const attacking = { kind: "", open: new Set(), details: new Map() };
+
+  // Whom an attack's requests came from, as a sentence's subject.
+  function attackWho(a) {
+    const n = fmt(a.clients), net = ((a.networks || [])[0] || {}).key;
+    let who;
+    if (a.clients === 1 && a.actor.kind !== "network" && (a.client_ips || []).length) who = clean(a.client_ips[0].key);
+    else if (a.actor.kind === "swarm") who = a.clients === 1 ? tr("1 client of one swarm") : tr("{n} clients of one swarm", { n });
+    else if (a.actor.kind === "ja4") who = a.clients === 1 ? tr("1 client with one TLS fingerprint") : tr("{n} clients with one TLS fingerprint", { n });
+    else if (a.actor.kind === "network") who = a.clients === 1 ? tr("1 client from {network}", { network: clean(net || a.actor.value) }) : tr("{n} clients from {network}", { n, network: clean(net || a.actor.value) });
+    else who = a.clients === 1 ? tr("1 client") : tr("{n} clients", { n });
+    const nets = (a.networks || []).length;
+    return nets > 1 && a.actor.kind !== "network" ? tr("{who} in {n} networks", { who, n: fmt(nets) }) : who;
+  }
+
+  const attackSays = (a) => upFirst(tr(KIND_DID[a.kind] || "{who} on {host}", { who: attackWho(a), host: clean(a.host) }));
+
+  // What tempeh did with its requests, in a sentence.
+  function attackDid(a) {
+    const o = a.outcome || {}, n = a.requests, through = o.allowed || 0;
+    const reqs = n === 1 ? tr("1 request") : tr("{n} requests", { n: fmt(n) });
+    if (through === n) return tr("{requests}, all let through", { requests: reqs });
+    if (through) return tr("{requests}, {through} of them let through", { requests: reqs, through: fmt(through) });
+    if ((o.challenge || 0) === n) return tr("{requests}, all challenged", { requests: reqs });
+    return tr("{requests}, all stopped", { requests: reqs });
+  }
+
+  // A route of internal/cost as a search for its paths: each id (:id) and a
+  // clipped end (…) a wildcard, the rest literal, every other character
+  // escaped (a literal * or ? too).
+  const escTerm = (s) => s.replace(/[^A-Za-z0-9/._~%-]/g, (c) => "\\" + c);
+  const pathQuery = (route) => "path:" + route.split(/:id|…/).map(escTerm).join("*");
+
+  // The decisions of an attack: its host, and whom they came from.
+  function attackQuery(a) {
+    const host = "host:" + quoteQ(a.host);
+    switch (a.actor.kind) {
+      case "swarm": return host + " AND swarm:" + quoteQ(a.actor.value);
+      case "ja4": {
+        const [ja4, ua] = a.actor.value.split(" ");
+        return host + " AND ja4:" + quoteQ(ja4) + (ua && ua !== "-" ? " AND ua_family:" + quoteQ(ua) : "");
+      }
+      case "network": return host + " AND asn:" + quoteQ(a.actor.value.replace(/^AS/, ""));
+    }
+    return host + " AND ip:" + quoteQ(a.actor.value);
+  }
+
+  // Each bucket of the attack's time as a bar: stopped, challenged and let
+  // through stacked; the bucket under the pointer said in the caption.
+  function attackTimeline(a) {
+    const s = a.series || {}, bs = s.buckets || [];
+    if (!bs.length) return null;
+    const W = 300, H = 64, n = Math.max(bs.length, 12), gap = n > 60 ? 0 : 1;
+    const top = Math.max(1, ...bs.map((b) => b[0] + b[1] + b[2]));
+    const bw = W / n;
+    const step = s.step || 60, from = Date.parse(s.from);
+    const at = (i) => new Date(from + i * step * 1000);
+    const per = step === 60 ? tr("per minute") : tr("per {n} minutes", { n: fmt(step / 60) });
+    const said = tr("Its requests over time, {per}", { per });
+    const bars = [];
+    bs.forEach((b, i) => {
+      let y = H;
+      [["attack__bar--stopped", b[0]], ["attack__bar--challenged", b[1]], ["attack__bar--through", b[2]]].forEach(([cls, v]) => {
+        if (!v) return;
+        const h = Math.max(1, (v / top) * (H - 2));
+        y -= h;
+        bars.push(svg("rect", { class: "attack__bar " + cls, x: (i * bw).toFixed(2), y: y.toFixed(2), width: Math.max(0.5, bw - gap).toFixed(2), height: h.toFixed(2) }));
+      });
+    });
+    const box = svg("svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", role: "img",
+      "aria-label": tr("{said}: at most {max} in one", { said, max: fmt(top) }) },
+      svg("line", { x1: "0", x2: String(W), y1: String(H - 0.5), y2: String(H - 0.5), class: "attack__base" }), ...bars,
+      svg("rect", { class: "attack__cursor", x: "0", y: "0", width: bw.toFixed(2), height: String(H), visibility: "hidden" }));
+    const cap = el("figcaption", { class: "meta" }, said);
+    const legend = el("p", { class: "attack__legend meta" },
+      el("span", {}, el("span", { class: "attack__key attack__key--stopped", "aria-hidden": "true" }), tr("stopped")),
+      el("span", {}, el("span", { class: "attack__key attack__key--challenged", "aria-hidden": "true" }), tr("challenged")),
+      el("span", {}, el("span", { class: "attack__key attack__key--through", "aria-hidden": "true" }), tr("let through")));
+    // As the anomalies' line: the handlers find their nodes from the event,
+    // so a refresh that keeps the nodes (morph) keeps them working.
+    box.onpointermove = (ev) => {
+      const svgEl = ev.currentTarget, c = svgEl.parentNode.querySelector("figcaption"), cur = svgEl.querySelector(".attack__cursor");
+      const r = svgEl.getBoundingClientRect();
+      const i = Math.floor(((ev.clientX - r.left) / r.width) * n);
+      if (i < 0 || i >= bs.length) {
+        cur.setAttribute("visibility", "hidden");
+        c.textContent = said;
+        return;
+      }
+      cur.setAttribute("x", (i * bw).toFixed(2));
+      cur.setAttribute("visibility", "visible");
+      const b = bs[i];
+      c.textContent = tr("{time}: {stopped} stopped, {challenged} challenged, {through} let through", { time: hhmm(at(i)), stopped: fmt(b[0]), challenged: fmt(b[1]), through: fmt(b[2]) });
+    };
+    box.onpointerleave = (ev) => {
+      const svgEl = ev.currentTarget;
+      svgEl.querySelector(".attack__cursor").setAttribute("visibility", "hidden");
+      svgEl.parentNode.querySelector("figcaption").textContent = said;
+    };
+    return el("figure", { class: "attack__time" }, box, legend, cap);
+  }
+
+  // Who and where, in a line each: the clients' countries, networks,
+  // fingerprints, the paths.
+  function attackFacts(a) {
+    const rows = [];
+    const list = (rows2, label) => rows2.length ? el("li", { key: label }, el("span", { class: "meta" }, label + " "), rows2) : null;
+    const joined = (items) => items.flatMap((x, i) => (i ? [", ", x] : [x]));
+    const top3 = (kvs) => (kvs || []).slice(0, 3);
+    rows.push(list(joined(top3(a.paths).map((p) => el("code", { key: p.key, class: "clip", title: clean(p.key) }, clean(p.key)))), tr("paths")));
+    rows.push(list(joined(top3(a.countries).map((c) => el("span", { key: c.key }, country(c.key, true)))), tr("from")));
+    rows.push(list(joined(top3(a.networks).map((x) => el("span", { key: x.key, class: "clip", title: clean(x.key) }, clean(x.key)))), tr("networks")));
+    if (a.actor.kind !== "ja4") rows.push(list(joined(top3(a.uas).map((u) => el("span", { key: u.key }, clean(u.key)))), tr("clients")));
+    else rows.push(list([el("code", { key: "ja4", class: "clip", title: clean(a.actor.value) }, clean(a.actor.value.split(" ")[0])), " ", el("span", { class: "meta" }, clean(a.actor.value.split(" ")[1] || ""))], tr("TLS fingerprint")));
+    return el("ul", { class: "attack__facts" }, rows.filter(Boolean));
+  }
+
+  function attackNovel(a) {
+    const ns = a.novel || [];
+    if (!ns.length) return null;
+    return el("ul", { class: "attack__novel" }, ns.slice(0, 3).map((x) => el("li", { key: x.kind + x.value },
+      el("span", { class: "badge badge--new" }, tr("new")), " ",
+      x.kind === "rule" ? el("span", {}, clean((state.rules && state.rules.get(x.value)) || x.value)) : el("code", { class: "clip", title: clean(x.value) }, clean(x.value)),
+      " ", el("span", { class: "meta" }, NOVEL_WHAT[x.kind] || ""))));
+  }
+
+  // The ban that stops the actor, for an hour: a swarm on its host, one
+  // address; a TLS fingerprint on every host, and only one the server found
+  // no host's visitors to have (ban_ja4: by the fingerprint, never by the
+  // User-Agent a client claims). A network is no ban.
+  function attackBan(a) {
+    const why = "from the attack " + a.id; // the ban's record: English
+    switch (a.actor.kind) {
+      case "swarm": return a.host ? sureButton(tr("ban the swarm 1h"), () => banValue("swarm", a.actor.value + "@" + a.host, "1h", why), "attack-ban:" + a.id) : null;
+      case "client": return sureButton(tr("ban the client 1h"), () => banValue("ip", a.actor.value, "1h", why), "attack-ban:" + a.id);
+      case "ja4": {
+        if (!a.ban_ja4) return null;
+        const ja4 = a.actor.value.split(" ")[0];
+        return sureButton(tr("ban the TLS fingerprint 1h, on every host"), () => banValue("ja4", ja4, "1h", why), "attack-ban:" + a.id);
+      }
+    }
+    return null;
+  }
+
+  function attackCard(a) {
+    const through = a.got_through || 0;
+    const live = !a.end, start = Date.parse(a.start), last = Date.parse(a.last);
+    const opened = attacking.open.has(a.id);
+    const why = Object.entries(a.through || {}).sort((x, y) => y[1] - x[1]);
+    return el("li", { key: a.id, class: "attack" + (through ? " attack--through" : "") + (live ? "" : " attack--ended") },
+      el("p", { class: "attack__head" },
+        el("span", { class: "attack__title" },
+          mark(through ? "bad" : (a.novel || []).length ? "warn" : "off", KIND_NAME[a.kind] || clean(a.kind)),
+          el("span", { class: "attack__host" }, clean(a.host)),
+          through ? el("span", { class: "badge badge--weak" }, tr("got past")) : null),
+        el("span", { class: "meta" }, live
+          ? tr("since {time}, {minutes} min", { time: hhmm(start), minutes: fmt(Math.max(1, Math.round((last - start) / 60000))) }) + (Date.now() - last > 120000 ? ", " + tr("last {when}", { when: since(a.last) }) : "")
+          : tr("{from} to {to}, ended", { from: hhmm(start), to: hhmm(last) }))),
+      el("div", { class: "attack__body" },
+        el("div", { class: "attack__says" },
+          el("p", { class: "attack__what" }, attackSays(a)),
+          el("p", { class: "attack__did" }, attackDid(a)),
+          why.length ? el("p", { class: "meta" }, tr("Got past, and why: {why}", { why: why.map(([k, v]) => (THROUGH_WHY[k] || k) + " (" + fmt(v) + ")").join("; ") })) : null,
+          attackFacts(a),
+          attackNovel(a)),
+        attackTimeline(a)),
+      el("p", { class: "acts attack__acts" },
+        el("button", { type: "button", class: "link", onclick: () => filterQuery(attackQuery(a)) }, tr("show its decisions")),
+        allowed.enabled ? attackBan(a) : null,
+        el("button", { type: "button", class: "link", "aria-expanded": String(opened), onclick: () => toggleAttack(a.id) }, opened ? tr("less") : tr("more"))),
+      opened ? attackDetail(a.id) : null);
+  }
+
+  // The opened details, read again: after a change (a rule added from a
+  // suggestion) and every half minute.
+  async function reloadAttackDetails() {
+    attacking.read = Date.now();
+    const ids = [...attacking.open];
+    if (!ids.length) return;
+    await Promise.all(ids.map(async (id) => {
+      try { attacking.details.set(id, await api("api/attacks/" + encodeURIComponent(id))); } catch { /* the last read stays */ }
+    }));
+    if (attacking.rep) renderAttacks(attacking.rep);
+  }
+
+  async function toggleAttack(id) {
+    if (attacking.open.has(id)) attacking.open.delete(id);
+    else {
+      attacking.open.add(id);
+      try {
+        attacking.details.set(id, await api("api/attacks/" + encodeURIComponent(id)));
+      } catch (err) {
+        attacking.details.set(id, { error: err.message });
+      }
+    }
+    if (attacking.rep) renderAttacks(attacking.rep);
+  }
+
+  // One attack at length: every list, the decisions kept, and what the same
+  // actor did on the host before or after.
+  function attackDetail(id) {
+    const d = attacking.details.get(id);
+    if (!d) return el("div", { class: "attack__detail" }, el("p", { class: "meta" }, tr("Loading…")));
+    if (d.error) return el("div", { class: "attack__detail" }, el("p", { class: "meta" }, tr("Could not load it: {err}", { err: clean(d.error) })));
+    const table = (title, kvs, render, kind) => (kvs || []).length ? el("div", { class: "attack__list" }, el("h4", {}, title),
+      el("ul", {}, kvs.map((kv) => el("li", { key: kv.key }, kind
+        ? el("button", { type: "button", class: "link clip", title: clean(kv.key), onclick: () => filterQuery(kind(kv.key)) }, render(kv.key))
+        : el("span", { class: "clip", title: clean(kv.key) }, render(kv.key)), " ", el("span", { class: "meta num" }, fmt(kv.count)))))) : null;
+    const host = "host:" + quoteQ(d.host) + " AND ";
+    const related = d.related || [];
+    return el("div", { class: "attack__detail" },
+      related.length ? el("div", { class: "attack__chain" }, el("h4", {}, tr("The same actor on {host}", { host: clean(d.host) })),
+        el("ol", { class: "attack__steps" }, [...related, d].sort((x, y) => Date.parse(x.start) - Date.parse(y.start)).map((r) =>
+          el("li", { key: r.id, class: r.id === d.id ? "attack__step attack__step--this" : "attack__step" },
+            el("span", {}, KIND_NAME[r.kind] || clean(r.kind)), " ", el("span", { class: "meta" }, whenShort(r.start)))))) : null,
+      el("div", { class: "attack__lists" },
+        table(tr("Paths"), d.paths, clean, (k) => host + pathQuery(k)),
+        table(tr("Rules"), d.rules, (k) => clean((state.rules && state.rules.get(k)) || k), (k) => host + "rule:" + quoteQ(k)),
+        table(tr("Clients"), d.client_ips, clean, (k) => host + "ip:" + quoteQ(k)),
+        table(tr("Networks"), d.networks, clean, (k) => host + "asn:" + quoteQ(k.split(" ")[0].replace(/^AS/, ""))),
+        table(tr("Countries"), d.countries, (k) => country(k, true), (k) => host + "country:" + quoteQ(k)),
+        table(tr("TLS fingerprints"), d.ja4s, clean, (k) => host + "ja4:" + quoteQ(k)),
+        table(tr("User-Agents"), d.uas, clean, (k) => host + "ua_family:" + quoteQ(k))),
+      attackShadowRules(d),
+      (d.suggestions || []).length ? el("div", { class: "attack__suggest" }, el("h4", {}, tr("Rules that would stop it")),
+        el("ul", { class: "suggestion-list" }, bySuggested(d.suggestions).map((s) => suggestionItem(s, tr("in its time"))))) : null,
+      (d.examples || []).length ? el("div", { class: "attack__list" }, el("h4", {}, tr("The newest decisions")),
+        el("ul", {}, d.examples.map((x) => el("li", { key: x.id },
+          el("button", { type: "button", class: "link", title: tr("Open this decision"), onclick: () => { setPage("decisions", false); selectEvent(x.id); } },
+            hhmm(x.time) + " " + clean(x.path)), " ", el("span", { class: "meta" },
+            (x.action === "allowed" ? tr("let through") : shown("did", x.action)) + (x.status ? ", " + x.status : "") + (x.through ? ", " + (THROUGH_WHY[x.through] || x.through) : "")))))) : null);
+  }
+
+  // The rules in shadow among an attack's: what each would have done enforced
+  // this week, and the way to enforcing it.
+  function attackShadowRules(d) {
+    const byID = new Map((ruling.all || []).map((r) => [r.id, r]));
+    const shadowed = (d.rules || []).map((kv) => byID.get(kv.key)).filter((r) => r && r.mode === "shadow");
+    if (!shadowed.length) return null;
+    return el("div", { class: "attack__list" }, el("h4", {}, tr("Its rules in shadow, if enforced")),
+      el("ul", {}, shadowed.map((r) => el("li", { key: r.id },
+        el("span", { class: "clip", title: clean(r.id) }, clean(r.title || r.id)), " ",
+        el("span", { class: "nowrap" }, verdictMark(r.if_enforced ? r.if_enforced.verdict : ""),
+          allowed.enabled ? [" ", sureButton(tr("enforce"), () => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(r.id), JSON.stringify({ mode: "enforce" })),
+            tr("{rule} is now in {mode}.", { rule: clean(r.id), mode: shown("mode", "enforce") })), "attack-enforce:" + d.id + ":" + r.id)] : null)))));
+  }
+
+  function renderAttacks(rep) {
+    attacking.rep = rep;
+    // An attack whose earlier start another worker saw has a new id, with
+    // the same key before the dash: its opened details go with it; those
+    // of attacks gone are let go. Opened details are read again every
+    // half minute, so their counts and suggestions follow the card.
+    const ids = [...(rep.open || []), ...(rep.ended || [])].map((a) => a.id);
+    const keyOf = (id) => id.split("-")[0];
+    for (const id of [...attacking.open]) {
+      if (ids.includes(id)) continue;
+      const moved = ids.find((x) => keyOf(x) === keyOf(id));
+      const d = attacking.details.get(id);
+      attacking.open.delete(id);
+      if (moved) {
+        attacking.open.add(moved);
+        if (d) attacking.details.set(moved, d);
+      }
+    }
+    for (const id of [...attacking.details.keys()]) if (!attacking.open.has(id)) attacking.details.delete(id);
+    if (attacking.open.size && Date.now() - (attacking.read || 0) > 30000) reloadAttackDetails();
+    const kind = attacking.kind;
+    const pick = (list) => (list || []).filter((a) => !kind || a.kind === kind);
+    const open = pick(rep.open), ended = pick(rep.ended);
+    const counts = new Map(ATTACK_KINDS.map((k) => [k, 0]));
+    for (const a of rep.open || []) counts.set(a.kind, (counts.get(a.kind) || 0) + 1);
+    const through = (rep.open || []).filter((a) => a.got_through).length;
+    $("attacks-meta").textContent = [
+      (rep.open || []).length === 1 ? tr("1 attack under way") : tr("{n} attacks under way", { n: fmt((rep.open || []).length) }),
+      through ? tr("{n} with requests that got past", { n: fmt(through) }) : "",
+      rep.since ? tr("watched since {when}", { when: whenShort(rep.since) }) : "",
+    ].filter(Boolean).join(" · ");
+    morph($("attacks-kinds"), [
+      el("button", { key: "", type: "button", class: "tab", "aria-pressed": String(!kind), onclick: () => { attacking.kind = ""; renderAttacks(attacking.rep); } }, tr("all")),
+      ...ATTACK_KINDS.map((k) => el("button", { key: k, type: "button", class: "tab", "aria-pressed": String(kind === k),
+        onclick: () => { attacking.kind = kind === k ? "" : k; renderAttacks(attacking.rep); } },
+        KIND_NAME[k] + (counts.get(k) ? " (" + fmt(counts.get(k)) + ")" : ""))),
+    ]);
+    if (!open.length) {
+      empty($("attacks-open"), kind ? tr("No attack of this kind under way.") : tr("No attack under way."),
+        tr("tempeh gathers what it refused, and what got past that a rule saw, into attacks: one actor, one kind, one host. Small ones, a few requests from one client, are left out."));
+    } else {
+      full($("attacks-open"), el("ul", { class: "attack-list" }, open.map(attackCard)));
+    }
+    $("attacks-week-meta").textContent = ended.length ? tr("{n} attacks ended in the last week", { n: fmt(ended.length) }) : "";
+    if (!ended.length) {
+      full($("attacks-ended"), el("p", { class: "meta" }, tr("No attack ended in the last week.")));
+      return;
+    }
+    full($("attacks-ended"), grid("attacks", ended, [
+      { key: "kind", label: tr("kind"), sort: (a) => ATTACK_KINDS.indexOf(a.kind) },
+      { key: "host", label: tr("host"), sort: (a) => a.host },
+      { key: "what", label: tr("what"), cls: "fill", sort: (a) => a.interest, first: -1 },
+      { key: "start", label: tr("started"), first: -1, sort: (a) => Date.parse(a.start) },
+      { key: "lasted", label: tr("lasted"), cls: "num", first: -1, sort: (a) => Date.parse(a.last) - Date.parse(a.start) },
+      { key: "requests", label: tr("requests"), cls: "num", first: -1, sort: (a) => a.requests },
+    ], (a) => el("tr", { key: a.id },
+      el("td", {}, mark(a.got_through ? "bad" : (a.novel || []).length ? "warn" : "off", KIND_NAME[a.kind] || clean(a.kind))),
+      el("td", {}, el("span", { class: "clip", title: clean(a.host) }, clean(a.host))),
+      el("td", { class: "fill" }, el("button", { type: "button", class: "link", onclick: () => filterQuery(attackQuery(a)), title: tr("show its decisions") }, attackSays(a)),
+        a.got_through ? [" ", el("span", { class: "badge badge--weak" }, tr("got past"))] : null),
+      el("td", { class: "nowrap" }, el("time", { datetime: a.start, title: stamp(a.start) }, since(a.start))),
+      el("td", { class: "num" }, tr("{minutes} min", { minutes: fmt(Math.max(1, Math.round((Date.parse(a.last) - Date.parse(a.start)) / 60000))) })),
+      el("td", { class: "num" }, fmt(a.requests)))));
+  }
 
   // ---- anomalies ---------------------------------------------------------------
 
@@ -6268,7 +6606,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -6297,6 +6635,7 @@
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/reports") : null,
       state.page === "anomalies" ? api("api/anomalies") : null,
       state.page === "anomalies" ? api("api/patterns") : null,
+      state.page === "attacks" ? api("api/attacks" + (state.host ? "?host=" + encodeURIComponent(state.host) : "")) : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -6343,6 +6682,8 @@
     else if (anomalyRep.status === "rejected") stale($("anomalies-open"), "api/anomalies", anomalyRep.reason);
     if (patternRep.status === "fulfilled" && patternRep.value) renderPatterns(patternRep.value);
     else if (patternRep.status === "rejected") stale($("patterns"), "api/patterns", patternRep.reason);
+    if (attackRep.status === "fulfilled" && attackRep.value) renderAttacks(attackRep.value);
+    else if (attackRep.status === "rejected") stale($("attacks-open"), "api/attacks", attackRep.reason);
     if (botRules.status === "fulfilled" && botRules.value) {
       bots.rep = botRules.value;
       if (botStats.status === "fulfilled" && botStats.value) bots.stats = botStats.value;
@@ -6500,7 +6841,7 @@
     renderTabs();
     requestAnimationFrame(fitColumns); // the table was laid out hidden
     if (top) window.scrollTo({ top: 0 });
-    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies") refresh(); // their lists are only fetched while shown
+    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks") refresh(); // their lists are only fetched while shown
     if (page === "audit") {
       pending($("audit"), 8);
       loadAudit();

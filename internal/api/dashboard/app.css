@@ -160,6 +160,7 @@ body.app > .foot { grid-area: foot; }
 /* pages: the sidebar picks one; the rest of main waits hidden */
 body[data-page="overview"] main [data-pg]:not([data-pg~="overview"]),
 body[data-page="decisions"] main [data-pg]:not([data-pg~="decisions"]),
+body[data-page="attacks"] main [data-pg]:not([data-pg~="attacks"]),
 body[data-page="anomalies"] main [data-pg]:not([data-pg~="anomalies"]),
 body[data-page="bots"] main [data-pg]:not([data-pg~="bots"]),
 body[data-page="rules"] main [data-pg]:not([data-pg~="rules"]),
@@ -1240,6 +1241,51 @@ a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color
 .anomaly__began { stroke: var(--color-warn); stroke-width: 1; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
 .anomaly__cross { stroke: var(--color-ink-2); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .anomaly__rules { display: grid; gap: var(--space-2xs); margin: 0; padding: var(--space-xs) 0 0; list-style: none; border-top: var(--rule-hair) solid var(--color-rule); }
+
+/* Attacks: a card each, the kinds as a row of tabs above. A card's edge says what matters: got past (error), new (warn), else quiet.
+   The body: what it did in a sentence and who, on the left; its time as stacked bars on the right; one column on a narrow screen. */
+.attack-kinds { display: flex; flex-wrap: wrap; gap: var(--space-3xs); margin-bottom: var(--space-md); }
+.attack-list { display: grid; gap: var(--space-md); margin: 0; padding: 0; list-style: none; }
+.attack { display: grid; gap: var(--space-xs); padding: var(--space-md) var(--space-lg); border: var(--rule-hair) solid var(--color-rule); border-left: 2px solid var(--color-rule-2); background: var(--color-paper-2); }
+.attack:has(.badge--new) { border-left-color: var(--color-warn); }
+.attack--through { border-left-color: var(--color-error); }
+.attack__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-xs) var(--space-md); margin: 0; }
+.attack__title { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-xs) var(--space-sm); min-width: 0; }
+.attack__host { color: var(--color-ink); overflow-wrap: anywhere; }
+.attack__body { display: grid; gap: var(--space-sm) var(--space-lg); align-items: start; }
+@media (min-width: 52rem) { .attack__body { grid-template-columns: minmax(0, 1fr) minmax(12rem, 22rem); } }
+.attack__says { display: grid; gap: var(--space-xs); min-width: 0; }
+.attack__says p { margin: 0; max-width: none; }
+.attack__what { font-size: var(--text-md); color: var(--color-ink); }
+.attack__did { color: var(--color-ink-2); }
+.attack__facts, .attack__novel { display: grid; gap: var(--space-3xs); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.attack__facts li, .attack__novel li { min-width: 0; overflow-wrap: anywhere; }
+.attack__facts .clip, .attack__novel .clip { display: inline-block; max-width: min(100%, 34ch); vertical-align: bottom; }
+.attack__facts code, .attack__novel code { color: var(--color-ink); }
+.attack .acts { margin: 0; }
+.attack__time { margin: 0; min-width: 0; }
+.attack__time svg { display: block; width: 100%; height: 64px; touch-action: pan-y; cursor: crosshair; }
+.attack__time figcaption { min-height: 2lh; }
+.attack__base { stroke: var(--color-rule-2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.attack__bar--stopped { fill: var(--color-accent); }
+.attack__bar--challenged { fill: var(--color-ink-2); }
+.attack__bar--through { fill: var(--color-error); }
+.attack__cursor { fill: color-mix(in oklch, var(--color-ink) 10%, transparent); }
+.attack__legend { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-sm); margin: var(--space-3xs) 0 0; }
+.attack__legend > span { display: inline-flex; align-items: center; gap: var(--space-3xs); }
+.attack__key { display: inline-block; width: 8px; height: 8px; }
+.attack__key--stopped { background: var(--color-accent); }
+.attack__key--challenged { background: var(--color-ink-2); }
+.attack__key--through { background: var(--color-error); }
+.attack__detail { display: grid; gap: var(--space-md); padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule); }
+.attack__detail h4 { margin: 0 0 var(--space-3xs); font-size: var(--text-xs); color: var(--color-ink-2); font-weight: inherit; }
+.attack__lists { display: grid; gap: var(--space-md) var(--space-lg); grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
+.attack__list ul { display: grid; gap: var(--space-3xs); margin: 0; padding: 0; list-style: none; }
+.attack__list li { display: flex; justify-content: space-between; gap: var(--space-xs); min-width: 0; }
+.attack__steps { display: flex; flex-wrap: wrap; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.attack__step { padding: var(--space-3xs) var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); }
+.attack__step--this { border-color: var(--color-accent); color: var(--color-ink); }
+@media (forced-colors: active) { .attack__bar--stopped, .attack__key--stopped { fill: CanvasText; background: CanvasText; } .attack__bar--through, .attack__key--through { fill: Highlight; background: Highlight; } }
 
 /* A rule made from an anomaly or a suggestion: its mode, its id and hits, the way to it */
 .rule-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm); }

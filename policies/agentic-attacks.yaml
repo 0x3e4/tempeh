@@ -54,7 +54,7 @@ rules:
       || ["ArtExVerify/1.0", "ArtEx/1.0"].exists(v, req.ua.contains(v))
       || ["CyberStrikeAI/", "artex-agent", "artex-judge-"].exists(v, req.ua.startsWith(v))
     action: block
-    tags: [agentic, threatdefence]
+    tags: [agentic, threatdefence, exploit]
     report: [web_app_attack]
 
   - id: agentic-probe-markers
@@ -70,7 +70,7 @@ rules:
       ].exists(v, u.contains(v)))
       || ["x-artx-key", "x-artex-replay-nonce"].exists(h, h in req.headers)
     action: block
-    tags: [agentic, threatdefence]
+    tags: [agentic, threatdefence, exploit]
     report: [web_app_attack]
 
   - id: agentic-jwt-alg-none
@@ -82,7 +82,7 @@ rules:
         "eyJhbGciOiJub25lI", "eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lI", "eyJhbGciOiJOb25lI", "eyJhbGciOiJOT05FI"
       ].exists(v, s.contains(v)))
     action: block
-    tags: [agentic, threatdefence]
+    tags: [agentic, threatdefence, exploit]
     report: [web_app_attack]
 
   - id: agentic-scanner-ua
@@ -93,7 +93,7 @@ rules:
         "norma/0.4", "azure-toolkit/1.0"
       ].exists(v, ua.contains(v)))
     action: challenge
-    tags: [agentic, threatdefence]
+    tags: [agentic, threatdefence, recon]
 
   - id: agentic-attack-addresses
     title: On ThreatDefence's list of addresses of agentic framework intrusions
@@ -102,4 +102,4 @@ rules:
     when: '"agentic-attacks" in client.feeds'
     action: challenge
     mode: shadow
-    tags: [agentic, threatdefence]
+    tags: [agentic, threatdefence, exploit]

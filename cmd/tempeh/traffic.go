@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/campaign"
 	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -73,6 +74,27 @@ func rolloutKeeper(l *rollout.Ledger, file string) kept {
 	return kept{what: "what the rules in shadow would have done", key: rolloutKey, file: file, ttl: rolloutKept, state: l, forget: l.Forget}
 }
 
+// attacksKey names the attacks in Redis, attacksKept how long Redis keeps
+// them without a write: longer than the week the ended ones are kept.
+const (
+	attacksKey  = "attacks"
+	attacksKept = 9 * 24 * time.Hour
+)
+
+// attacksFile is the file that keeps the attacks; "" with no stats
+// directory.
+func attacksFile(cfg *config.Config) string {
+	if dir := historyDir(cfg); dir != "" {
+		return filepath.Join(dir, "attacks.json.gz")
+	}
+	return ""
+}
+
+// attacksKeeper keeps the attacks, under way and ended (internal/campaign).
+func attacksKeeper(t *campaign.Tracker, file string) kept {
+	return kept{what: "the attacks", key: attacksKey, file: file, ttl: attacksKept, state: t, forget: t.Tick}
+}
+
 // watchAnomalies holds each closed minute against what is normal, says in
 // the log what opened and ended, and alerts (notify kind anomaly). In a
 // cluster every worker sees the same, so only the one that claims an
@@ -128,4 +150,19 @@ func claimed(ctx context.Context, cl *cluster.Cluster, name string) bool {
 	defer cancel()
 	ok, err := cl.Claim(c, name, time.Now().Add(48*time.Hour))
 	return ok || err != nil
+}
+
+// tickAttacks ends the attacks that fell quiet, every minute, also when no
+// decision comes to end them.
+func tickAttacks(ctx context.Context, t *campaign.Tracker) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			t.Tick()
+		}
+	}
 }

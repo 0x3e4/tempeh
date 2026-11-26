@@ -107,6 +107,7 @@ var fields = []*Field{
 	}},
 	{Name: "backend", text: one(func(e *events.Event) string { return e.Request.Backend })},
 	{Name: "proxy", text: one(func(e *events.Event) string { return e.Request.Proxy })},
+	{Name: "swarm", text: one(func(e *events.Event) string { return e.Request.Swarm.ID })},
 	{Name: "user_agent", Aliases: []string{"ua"}, text: one(func(e *events.Event) string { return e.Request.Headers["user-agent"] })},
 	{Name: "ja4", text: one(func(e *events.Event) string { return e.Request.TLS.JA4 })},
 	{Name: "ja4_r", text: one(func(e *events.Event) string { return e.Request.TLS.JA4R })},

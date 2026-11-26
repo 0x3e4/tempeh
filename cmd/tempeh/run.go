@@ -26,6 +26,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/campaign"
 	"github.com/0x3e4/tempeh/internal/clientmeta"
 	"github.com/0x3e4/tempeh/internal/cluster"
 	"github.com/0x3e4/tempeh/internal/confedit"
@@ -375,6 +376,10 @@ func cmdRun(args []string) error {
 	srv.Rollout = rollout.New()
 	rolloutKeeper(srv.Rollout, rolloutFile(cfg)).restore(cl, log)
 	srv.Rollout.Stamp(srv.Engine.Rules())
+	// The attacks: those kept, then the replay below.
+	srv.Attacks = campaign.New()
+	srv.Attacks.Ignore = func(ev *events.Event) bool { return ev.Decision.Reason == edge.ReasonMisdirected }
+	attacksKeeper(srv.Attacks, attacksFile(cfg)).restore(cl, log)
 	// Decisions and stats live in memory; bring back the last retention
 	// period from the event logs (this worker's and the others') so a
 	// restart or an image update keeps them.
@@ -384,6 +389,7 @@ func cmdRun(args []string) error {
 		}
 		srv.Learn.Add(edge.LearnSample(ev))
 		srv.Rollout.Observe(ev, srv.Engine.Rules())
+		srv.Attacks.Observe(ev, srv.Learn)
 		// Restored ones and the other workers': this worker's own were
 		// counted as they happened.
 		key := ev.Request.Login.Client // a pseudonym, with privacy.addresses: pseudonymize
@@ -686,6 +692,8 @@ func cmdRun(args []string) error {
 	stopped := make(chan struct{})
 	trafficSaved := trafficKeeper(srv.Learn, trafficFile(cfg)).keep(stopped, cl, log)
 	rolloutSaved := rolloutKeeper(srv.Rollout, rolloutFile(cfg)).keep(stopped, cl, log)
+	attacksSaved := attacksKeeper(srv.Attacks, attacksFile(cfg)).keep(stopped, cl, log)
+	go tickAttacks(ctx, srv.Attacks)
 	go watchAnomalies(ctx, cl, srv.Learn, srv.Notifier, log)
 
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
@@ -964,7 +972,7 @@ func cmdRun(args []string) error {
 	err = srv.Run(ctx)
 	close(stopped)
 	late := time.After(15 * time.Second)
-	for _, done := range []chan struct{}{trafficSaved, rolloutSaved} {
+	for _, done := range []chan struct{}{trafficSaved, rolloutSaved, attacksSaved} {
 		select {
 		case <-done:
 		case <-late:

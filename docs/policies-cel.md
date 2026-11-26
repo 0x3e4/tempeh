@@ -36,7 +36,7 @@ rules:
 | `score` | points added when it matches; may be negative | 0 |
 | `mode` | `enforce`, `shadow` or `off` | `enforce` |
 | `phase` | `request`, or `response` for rules on `resp.status` (these cannot `allow`) | `request` |
-| `tags` | a list of labels | |
+| `tags` | a list of labels; `exploit`, `credentials`, `recon`, `scraping` or `flood` names the kind of [attack](attacks.md#what-an-attack-is) a match is part of | |
 | `rate` | match only past a count ([below](#counting-with-rate)) | |
 | `report` | what to tell AbuseIPDB a block by it was, such as `[web_app_attack]` ([Reports to AbuseIPDB](sigma-rules.md#reports-to-abuseipdb)) | |
 

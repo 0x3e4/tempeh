@@ -139,6 +139,15 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 			ledger.Detail = file(ledger.Detail, key(rolloutKey))
 		}
 		out = append(out, ledger)
+		attacks := api.Storage{What: "The attacks, under way and ended (a week)", Where: "memory", Note: "gathered again from the event log at the start, as far as it reaches"}
+		if f := attacksFile(cfg); f != "" {
+			attacks = api.Storage{What: attacks.What, Where: "file", Detail: f}
+		}
+		if redis {
+			attacks.Where += "+redis"
+			attacks.Detail = file(attacks.Detail, key(attacksKey))
+		}
+		out = append(out, attacks)
 		if len(cfg.OpenAPI.APIs) > 0 {
 			learned := api.Storage{What: "What the APIs' clients use (learned)", Where: "memory", Note: "lost on restart"}
 			if d := stateFile(cfg, "openapi-learned"); d != "" {

@@ -95,6 +95,14 @@ var mcpTools = []mcpTool{
 	{name: "tempeh_bypasses", title: "Bypasses and attack mode",
 		desc:   "Hosts where tempeh enforces nothing (a bypass) or challenges everyone (attack mode), and until when.",
 		schema: obj(nil), run: readTool("/api/bypass", nil)},
+	{name: "tempeh_attacks", title: "Attacks",
+		desc: "The attacks under way and those ended this week, in the order they matter: what got past first, then what is new. " +
+			"Each is one actor (a swarm, a TLS fingerprint, a network, a client), one kind, one host, with a summary in a sentence. Give an id for one at length, with the rules that would stop it.",
+		schema: obj(map[string]any{
+			"host": hostArg,
+			"kind": map[string]any{"type": "string", "enum": []string{"exploit", "credentials", "recon", "scraping", "flood", "automation"}},
+			"id":   str("an attack id: that one at length", 64),
+		}), run: attacksTool},
 	{name: "tempeh_swarms", title: "Swarms", desc: "Groups of clients that look alike however many addresses they use, busiest first.",
 		schema: obj(map[string]any{"host": hostArg}), run: readTool("/api/swarms", []string{"host"})},
 	{name: "tempeh_rules", title: "Rules", desc: "The rules tempeh loads: id, title, level, mode (enforce, shadow, off) and how often each matched.",
@@ -357,6 +365,8 @@ func (a *API) readMux() *http.ServeMux {
 		mux.HandleFunc("GET /api/events/{id}", a.getEvent)
 		mux.HandleFunc("GET /api/events/{id}/trace", a.eventTrace)
 		mux.HandleFunc("GET /api/swarms", a.swarms)
+		mux.HandleFunc("GET /api/attacks", a.listAttacks)
+		mux.HandleFunc("GET /api/attacks/{id}", a.getAttack)
 		mux.HandleFunc("GET /api/costs", a.costs)
 		mux.HandleFunc("GET /api/logins", a.logins)
 		// The actions, as the dashboard's operator actions without the
@@ -679,4 +689,12 @@ func endBypassTool(a *API, c *toolCall) (any, error) {
 		return nil, fmt.Errorf("a person started attack mode on %s: end it on the dashboard", clip(host, 64))
 	}
 	return a.act(c, http.MethodDelete, "/api/bypass/"+url.PathEscape(host), nil, "back to normal on "+host)
+}
+
+// attacksTool lists the attacks, or gives one at length by its id.
+func attacksTool(a *API, c *toolCall) (any, error) {
+	if id := c.str("id"); id != "" {
+		return a.readJSON(c, "/api/attacks/"+url.PathEscape(id))
+	}
+	return readTool("/api/attacks", []string{"host", "kind"})(a, c)
 }

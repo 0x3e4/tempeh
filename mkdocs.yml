@@ -89,6 +89,7 @@ nav:
       - client-signals.md
       - swarms.md
       - anomalies.md
+      - attacks.md
       - logins.md
       - costs.md
       - countries-geoip.md

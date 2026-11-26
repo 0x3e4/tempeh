@@ -71,6 +71,7 @@ is theirs together, and one worker takes each turn of the pace
 | **Stats of past days** | closed days in the `stats-days` hash ([All of it](built-in-dashboard.md#all-of-it-past-the-retention)) |
 | **What the traffic looks like** | what tempeh learned of each host: the routes, countries, networks, JA4 fingerprints and User-Agent families its good requests come with, compressed, in the `learned-traffic` key, written every hour; a worker that replaces another keeps the two weeks it took to learn |
 | **What the rules in shadow would do** | for each rule in shadow, the last seven days of what it would have done enforced (internal/rollout), compressed, in the `rollout-ledger` key, written every hour and as tempeh stops ([When a rule in shadow is ready](running-it-for-real.md#when-a-rule-in-shadow-is-ready)) |
+| **Attacks** | the attacks under way and those ended this week (internal/campaign), compressed, in the `attacks` key, written every hour and as tempeh stops ([Attacks](attacks.md#kept-and-shared)) |
 | **Anomaly alerts** | every worker sees the same anomalies; the first to claim one (`claim:anomaly:<id>:opened`) sends its alert, so a cluster says it once |
 | **APIs' endpoints** | what each worker learned, in the `openapi:learned` hash, saved every minute; every worker lists and drafts all of it ([What clients use](apis-openapi.md#what-clients-use-discovery)) |
 | **Workers** | each announces itself every `cluster.sync` with the version it runs and since when |

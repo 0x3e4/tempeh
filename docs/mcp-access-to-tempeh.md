@@ -68,6 +68,7 @@ Reading is always allowed, as the person may on the dashboard (roles and
 | `tempeh_decision` | one decision with its trace, as `tempeh ctl why` prints it |
 | `tempeh_bans`, `tempeh_bypasses` | active bans; bypasses and attack mode |
 | `tempeh_swarms`, `tempeh_rules`, `tempeh_logins`, `tempeh_costs` | as the dashboard lists them |
+| `tempeh_attacks` | the [attacks](attacks.md#attacks) under way and ended, in the order they matter; with an id, one at length and the rules that would stop it |
 
 With `write: true`, operators may also tick **act** on the consent page.
 The tools that act only go the safe way:
