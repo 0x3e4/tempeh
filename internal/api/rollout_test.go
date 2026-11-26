@@ -18,7 +18,7 @@ func TestRulesIfEnforced(t *testing.T) {
 	ev.Request = engine.Request{ID: "r1", Time: time.Now(), ClientIP: "203.0.113.7", Method: "GET", Host: "shop.example.com", Path: "/", Status: 200}
 	ev.Decision = engine.Decision{Action: engine.ActionAllow,
 		Matches: []engine.Match{{Rule: "ai-training-crawlers", Mode: engine.ModeShadow, Action: engine.ActionBlock, Source: "policy"}}}
-	e.a.Edge.Rollout.Observe(ev, e.a.Edge.Engine.Rules().Thresholds)
+	e.a.Edge.Rollout.Observe(ev, e.a.Edge.Engine.Rules())
 	var rules []RuleView
 	if code := e.call("GET", "/v1/rules?source=policy", "reader", nil, &rules); code != 200 {
 		t.Fatalf("%d", code)

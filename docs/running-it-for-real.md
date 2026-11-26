@@ -44,9 +44,14 @@ one of these:
 | | |
 | --- | --- |
 | it would have stopped | let through, and enforced it would have blocked, challenged, tarpitted or sent it into the labyrinth |
-| stopped anyway | another rule or a ban stopped it already: enforcing adds nothing there |
-| it would have let through | an `allow` rule, on what tempeh stopped |
-| on the response | a rule on the response: it would have scored the client's next requests |
+| stopped anyway | another rule or a ban stopped it already, or only a bypass let it through: enforcing adds nothing there |
+| it would have let through | an `allow` rule, on what the rules stopped |
+| on the response | a rule on the response: it would have held the request against the client's next ones |
+
+A challenge the client solved before still spares it a challenge, and
+only that: a rule that blocks counts as stopping it. Limits, a failed
+answer to a challenge and a ban for a repeat offender are not the rules'
+doing, and no `allow` rule undoes them.
 
 Of what it would have stopped, it counts what looked like a visitor's: let
 through, not banned, answered below 400 by the site, a low score (under
@@ -75,11 +80,15 @@ as `if_enforced`.
 "Looked like a visitor" is a measure, not a proof: a careful scanner that
 asks for ordinary pages looks the same, and a visitor the site answered
 with a 404 does not count. The examples are there to look at before you
-enforce. A rule on the response cannot stop the request it matched. The
+enforce. A rule on the response cannot stop the request it matched. A
+rule you edit (its condition, phase, rate, action or score) starts its
+week over; one you only switch between shadow and enforce keeps it. The
 counts survive a restart and an update: they are kept every hour and as
 tempeh stops, in a file next to the stats and in Redis, and every worker
-counts every worker's decisions. A week tells more than a day: the verdict
-says when it watched for less than two days.
+counts every worker's decisions. A visitor is counted by a hash of its
+address under a random key kept with them, never by the address. A week
+tells more than a day: the verdict says when it watched for less than two
+days.
 
 ## Shared addresses
 

@@ -530,12 +530,14 @@ type RuleView struct {
 func (a *API) rules(w http.ResponseWriter, r *http.Request) {
 	src := r.URL.Query().Get("source")
 	out := []RuleView{}
-	for _, st := range a.Edge.Engine.Rules().Stats() {
+	rs := a.Edge.Engine.Rules()
+	for _, st := range rs.Stats() {
 		if src == "" || st.Source == src {
 			st.Hits = a.RuleHits.Total(st.ID, st.Hits) // every worker's, since the rule was added
 			v := RuleView{RuleStat: st}
 			if st.Mode == engine.ModeShadow && a.Edge.Rollout != nil {
-				c := a.Edge.Rollout.Check(st.ID)
+				ver, _ := rs.Version(st.ID)
+				c := a.Edge.Rollout.Check(st.ID, ver)
 				v.IfEnforced = &c
 			}
 			out = append(out, v)

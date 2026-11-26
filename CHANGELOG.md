@@ -16,13 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the week: what it would have stopped, what was stopped anyway, what
   looked like visitors' and from how many clients, the hosts, the newest
   examples, and *enforce*. `tempeh ctl rules` shows the verdict and `GET
-  /v1/rules` the week as `if_enforced`. Kept every hour and as tempeh
-  stops, in a file and in Redis.
+  /v1/rules` the week as `if_enforced`. A rule edited starts its week
+  over. Kept every hour and as tempeh stops, in a file and in Redis.
+- `cloudflare-worker-relay` (30 points, in shadow): a request a Cloudflare
+  Worker of another site sent, by the `CF-Worker` header Cloudflare sets
+  and the Worker cannot drop. Workers make a cheap proxy that rotates
+  through Cloudflare's addresses. A Worker of the request's own site is
+  left out, and a decision's trace names the Worker's zone.
 
-### Fixed
-
-- A part folded away in the dashboard (the cipher suites of a decision,
-  say) closed again at the next live refresh. It stays as you left it.
+### Changed
 
 - The overview's panels can be half or full width and hidden, by the ⋯ at
   the end of each heading: on a wide screen two half wide panels stand side
@@ -33,11 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   suite is, the ? of the list says, and *The TLS hello* in the docs at
   length, with a new part on cipher suites.
 
-- `cloudflare-worker-relay` (30 points, in shadow): a request a Cloudflare
-  Worker of another site sent, by the `CF-Worker` header Cloudflare sets
-  and the Worker cannot drop. Workers make a cheap proxy that rotates
-  through Cloudflare's addresses. A Worker of the request's own site is
-  left out, and a decision's trace names the Worker's zone.
+### Fixed
+
+- A part folded away in the dashboard (the cipher suites of a decision,
+  say) closed again at the next live refresh. It stays as you left it.
+- What tempeh learned of the traffic was kept as it began to stop, before
+  the requests still running had finished, so those could be missing from
+  it. It is kept once the server has stopped.
 
 ## [0.21.3] - 2026-11-26
 

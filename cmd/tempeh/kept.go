@@ -62,9 +62,10 @@ func (k kept) restore(cl *cluster.Cluster, log *slog.Logger) {
 	}
 }
 
-// keep writes it every hour, and once more when ctx ends; done closes
-// after that last write, for run to wait on.
-func (k kept) keep(ctx context.Context, cl *cluster.Cluster, log *slog.Logger) (done chan struct{}) {
+// keep writes it every hour, and once more when stop closes: once the
+// server has stopped, so the requests it finished on its way out are in
+// it. done closes after that last write, for run to wait on.
+func (k kept) keep(stop <-chan struct{}, cl *cluster.Cluster, log *slog.Logger) (done chan struct{}) {
 	done = make(chan struct{})
 	go func() {
 		defer close(done)
@@ -74,7 +75,7 @@ func (k kept) keep(ctx context.Context, cl *cluster.Cluster, log *slog.Logger) (
 		for {
 			stopping := false
 			select {
-			case <-ctx.Done():
+			case <-stop:
 				stopping = true
 			case <-t.C:
 			}

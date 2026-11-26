@@ -180,3 +180,11 @@ func (r *rateRule) over(req *engine.Request) (bool, error) {
 	}
 	return r.counter.add(key, now) > r.limit, nil
 }
+
+// rateDef is a rate as it takes part in a rule's definition (Meta.Def).
+func rateDef(r *Rate) string {
+	if r == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d %s %s", r.Limit, r.Window, r.By)
+}

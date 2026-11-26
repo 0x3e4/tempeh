@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -80,6 +82,10 @@ type Meta struct {
 	// by it is never reported.
 	Report     []string `json:"report,omitempty"`
 	ThirdParty bool     `json:"third_party,omitempty"`
+	// Def is what the rule matches by, as its source gives it (a policy's
+	// when, phase and rate; a Sigma rule's detection): a rule edited has
+	// another. RuleSet.Version hashes it with the action and the score.
+	Def string `json:"-"`
 }
 
 // ErrCostLimit is a rule that went past its cost limit on a request. An
@@ -122,8 +128,9 @@ type RuleSet struct {
 	// Counters per rule, shared by rule ID with the set this one replaced
 	// (Engine.Swap): a reload keeps the counts, and requests still on the
 	// old set count towards them too.
-	hits []*atomic.Uint64
-	errs []*atomic.Uint64
+	hits     []*atomic.Uint64
+	errs     []*atomic.Uint64
+	versions map[string]string // by rule ID, Version
 }
 
 // NewRuleSet wraps compiled rules.
@@ -138,7 +145,24 @@ func NewRuleSet(rules []Rule, th Thresholds) *RuleSet {
 	for i := range rules {
 		s.hits[i], s.errs[i] = new(atomic.Uint64), new(atomic.Uint64)
 	}
+	s.versions = make(map[string]string, len(rules))
+	for _, r := range rules {
+		if m := r.Meta(); m.ID != "" {
+			if _, seen := s.versions[m.ID]; !seen {
+				sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d", m.Def, m.Action, m.Score, m.Phase)))
+				s.versions[m.ID] = hex.EncodeToString(sum[:8])
+			}
+		}
+	}
 	return s
+}
+
+// Version is a hash of what the rule with id matches by and does: another
+// when it is edited, the same when only its mode changes. ok is false for
+// a rule the set does not hold.
+func (s *RuleSet) Version(id string) (v string, ok bool) {
+	v, ok = s.versions[id]
+	return v, ok
 }
 
 // inherit takes over old's counters for the rules with the same ID. A rule

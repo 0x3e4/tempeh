@@ -111,7 +111,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **Logins** | Credential stuffing seen across accounts, clients and swarms before the upstream hashes a password, with presets for Keycloak, Authentik and AD FS. Accounts are pseudonyms; nobody is locked out for good. [More](logins.md#logins) |
 | **MCP servers** | OAuth-aware 401s, Origin against DNS rebinding, JSON-RPC validation, allowed methods and tools, and a rate per session. [More](mcp-servers.md#mcp-servers) |
 | **APIs** | Requests checked against the API's OpenAPI document, which tempeh finds itself. Endpoints are learned from the traffic, and an API without a document gets a draft. [More](apis-openapi.md#apis-openapi) |
-| **Safe rollout** | Shadow mode, per-rule modes (`enforce`, `shadow`, `off`), `simulate` replays and `sigma test` dry runs. |
+| **Safe rollout** | Shadow mode with a verdict per rule from a week of what it would have done enforced, per-rule modes (`enforce`, `shadow`, `off`), `simulate` replays and `sigma test` dry runs. [More](running-it-for-real.md#when-a-rule-in-shadow-is-ready) |
 | **Anomalies** | tempeh learns each host's normal traffic per hour of the day, from its good requests only, and says when it leaves it: floods, waves of errors, visitors from networks it never saw, a site whose visitors fell away. What an attack's requests share and good ones do not comes as a rule to test. Rules can read it as `anomaly.*`. [More](anomalies.md#anomalies) |
 
 ### How tempeh answers

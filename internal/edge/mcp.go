@@ -134,9 +134,12 @@ func (s *Server) checkMCP(r *http.Request, rc *reqCtx) {
 		return
 	}
 	d := &rc.decision
-	if d.Action == engine.ActionChallenge && rc.mcpExact {
+	if rc.mcpExact && (d.Action == engine.ActionChallenge || d.ShadowAction == engine.ActionChallenge || shadowMatched(d)) {
+		// Noted for a rule in shadow too, as clear does.
 		d.Matches = append(d.Matches, engine.Match{Rule: "mcp.no_challenge", Title: "challenges do not apply to MCP endpoints",
 			Source: "mcp", Mode: engine.ModeEnforce, Action: engine.ActionAllow, Phase: engine.PhaseRequest.String()})
+	}
+	if d.Action == engine.ActionChallenge && rc.mcpExact {
 		d.Action, d.Reason = engine.ActionAllow, "MCP endpoint, challenge skipped ("+d.Reason+")"
 	}
 	if d.ShadowAction == engine.ActionChallenge && rc.mcpExact {

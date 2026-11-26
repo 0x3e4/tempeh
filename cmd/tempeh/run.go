@@ -374,6 +374,7 @@ func cmdRun(args []string) error {
 	// the replay below (what the kept ledger counted already is left out).
 	srv.Rollout = rollout.New()
 	rolloutKeeper(srv.Rollout, rolloutFile(cfg)).restore(cl, log)
+	srv.Rollout.Stamp(srv.Engine.Rules())
 	// Decisions and stats live in memory; bring back the last retention
 	// period from the event logs (this worker's and the others') so a
 	// restart or an image update keeps them.
@@ -382,7 +383,7 @@ func cmdRun(args []string) error {
 			srv.Stats.Add(edge.Observation(ev))
 		}
 		srv.Learn.Add(edge.LearnSample(ev))
-		srv.Rollout.Observe(ev, srv.Engine.Rules().Thresholds)
+		srv.Rollout.Observe(ev, srv.Engine.Rules())
 		// Restored ones and the other workers': this worker's own were
 		// counted as they happened.
 		key := ev.Request.Login.Client // a pseudonym, with privacy.addresses: pseudonymize
@@ -680,10 +681,11 @@ func cmdRun(args []string) error {
 		go keepMinutes(ctx, cl, srv.Stats, cfg.Stats.Retention, log)
 	}
 	// What was learned, and what the rules in shadow would have done, are
-	// kept once more as tempeh stops; run waits for it below, or an update
-	// would lose up to an hour of them.
-	trafficSaved := trafficKeeper(srv.Learn, trafficFile(cfg)).keep(ctx, cl, log)
-	rolloutSaved := rolloutKeeper(srv.Rollout, rolloutFile(cfg)).keep(ctx, cl, log)
+	// kept once more as tempeh stops, once the server has stopped (below);
+	// run waits for it, or an update would lose up to an hour of them.
+	stopped := make(chan struct{})
+	trafficSaved := trafficKeeper(srv.Learn, trafficFile(cfg)).keep(stopped, cl, log)
+	rolloutSaved := rolloutKeeper(srv.Rollout, rolloutFile(cfg)).keep(stopped, cl, log)
 	go watchAnomalies(ctx, cl, srv.Learn, srv.Notifier, log)
 
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
@@ -960,6 +962,7 @@ func cmdRun(args []string) error {
 		}()
 	}
 	err = srv.Run(ctx)
+	close(stopped)
 	late := time.After(15 * time.Second)
 	for _, done := range []chan struct{}{trafficSaved, rolloutSaved} {
 		select {

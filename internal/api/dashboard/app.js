@@ -4415,7 +4415,7 @@
       { key: "does", label: tr("does"), cls: "opt", sort: (r) => r.failed ? "" : effect(r) },
       { key: "mode", label: tr("mode"), sort: (r) => r.mode },
       { key: "enforced", label: tr("if enforced"), cls: "opt", title: tr("What a rule in shadow would have done enforced this week"),
-        sort: (r) => r.if_enforced ? VERDICT_ORDER.indexOf(r.if_enforced.verdict) : null },
+        sort: (r) => r.if_enforced ? (VERDICT_ORDER.indexOf(r.if_enforced.verdict) + 1 || VERDICT_ORDER.length + 1) : null },
       { key: "hits", label: tr("hits"), cls: "num opt", title: tr("Every worker's since the rule was added, kept across restarts and rollouts (in Redis with a cluster, else next to the bans); a deleted rule starts over"), sort: (r) => r.hits },
       actionsCol(),
     ];

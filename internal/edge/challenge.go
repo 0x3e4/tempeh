@@ -162,7 +162,10 @@ func (s *Server) cleared(r *http.Request, req *engine.Request) bool {
 // one earlier. The trace keeps what it was cleared of.
 func (s *Server) clear(r *http.Request, rc *reqCtx) {
 	d := &rc.decision
-	if d.Action != engine.ActionChallenge && d.ShadowAction != engine.ActionChallenge || !rc.cleared {
+	// Noted too where only a rule in shadow matched: what it would have
+	// done enforced is worked out from the matches (internal/rollout), and
+	// a challenge it would have made is spared a cleared client.
+	if !rc.cleared || d.Action != engine.ActionChallenge && d.ShadowAction != engine.ActionChallenge && !shadowMatched(d) {
 		return
 	}
 	rule, title, reason := "challenge.clearance", "solved a challenge earlier", "cleared by an earlier challenge"
@@ -177,6 +180,16 @@ func (s *Server) clear(r *http.Request, rc *reqCtx) {
 	if d.ShadowAction == engine.ActionChallenge {
 		d.ShadowAction = engine.ActionAllow
 	}
+}
+
+// shadowMatched says whether a rule in shadow matched d.
+func shadowMatched(d *engine.Decision) bool {
+	for _, m := range d.Matches {
+		if m.Mode == engine.ModeShadow {
+			return true
+		}
+	}
+	return false
 }
 
 // solved checks an answer: the token is ours, still valid and was issued

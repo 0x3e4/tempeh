@@ -135,7 +135,8 @@ func Compile(s Spec, file string) (engine.Rule, error) {
 		return nil, fmt.Errorf("%s: %w", s.ID, err)
 	}
 
-	m := engine.Meta{ID: s.ID, Title: s.Title, Source: "policy", File: file, Tags: s.Tags, Score: s.Score}
+	m := engine.Meta{ID: s.ID, Title: s.Title, Source: "policy", File: file, Tags: s.Tags, Score: s.Score,
+		Def: fmt.Sprintf("%s\x00%s\x00%s", s.When, s.Phase, rateDef(s.Rate))}
 	switch s.Action {
 	case "", "score":
 		m.Action = engine.ActionScore

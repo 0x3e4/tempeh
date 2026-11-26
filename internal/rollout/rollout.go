@@ -12,6 +12,8 @@ package rollout
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -44,23 +46,27 @@ type Day struct {
 	// Hits are its matches. Each is one of: Stopped (enforced, it would
 	// have stopped what was let through), Already (stopped anyway, by
 	// another rule or a ban), Allowed (an allow rule: it would have let
-	// through what was stopped), Later (a rule on the response: it
-	// scores the client's next requests) or none of them (it would have
-	// changed nothing, a score below every threshold).
+	// through what the rules stopped), Later (a rule on the response: it
+	// would have held the request against the client's next ones) or none
+	// of them (it would have changed nothing, a score below every
+	// threshold).
 	Hits    uint64 `json:"hits"`
 	Stopped uint64 `json:"stopped"`
 	Already uint64 `json:"already"`
 	Allowed uint64 `json:"allowed"`
 	Later   uint64 `json:"later"`
-	// Of those it would have stopped (or scored, on the response):
-	// Visitors looked like visitors, VerifiedBots were verified bots.
+	// Of those it would have stopped (or held against the client, on the
+	// response): Visitors looked like visitors, VerifiedBots were
+	// verified bots.
 	Visitors     uint64 `json:"visitors"`
 	VerifiedBots uint64 `json:"verified_bots"`
 	// Actions are what it would have done, by action, of Stopped.
-	Actions  map[string]uint64 `json:"actions,omitempty"`
-	Hosts    map[string]uint64 `json:"hosts,omitempty"`
-	Clients  []string          `json:"clients,omitempty"` // the visitors, a hash each: how many, never who
-	Examples []Example         `json:"examples,omitempty"`
+	Actions map[string]uint64 `json:"actions,omitempty"`
+	Hosts   map[string]uint64 `json:"hosts,omitempty"`
+	// Clients are the visitors, each a hash of its address keyed with the
+	// ledger's random key: how many, not who.
+	Clients  []string  `json:"clients,omitempty"`
+	Examples []Example `json:"examples,omitempty"`
 }
 
 // Example is a decision it would have changed for a visitor or a verified
@@ -73,27 +79,48 @@ type Example struct {
 	Kind string    `json:"kind"` // visitor or verified_bot
 }
 
+// ruleDays are one rule's days, for the version of it they were counted
+// for (engine.RuleSet.Version): a rule edited starts over.
+type ruleDays struct {
+	Version string `json:"version,omitempty"`
+	Days    []*Day `json:"days"` // newest first
+}
+
 // Ledger is every rule's days.
 type Ledger struct {
 	mu    sync.Mutex
-	rules map[string][]*Day // newest first
-	upto  time.Time         // the newest decision counted, kept with the ledger
-	skip  time.Time         // from a restored ledger: decisions up to it are a replay, counted before
-	since time.Time         // the first decision counted: how long the ledger has watched
+	rules map[string]*ruleDays
+	key   []byte    // for the clients' hashes
+	upto  time.Time // the newest decision counted, kept with the ledger
+	skip  time.Time // from a restored ledger: decisions up to it are a replay, counted before
+	since time.Time // the first decision counted: how long the ledger has watched
 	now   func() time.Time
 }
 
 // New is an empty ledger.
 func New() *Ledger {
-	return &Ledger{rules: map[string][]*Day{}, now: time.Now}
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	return &Ledger{rules: map[string]*ruleDays{}, key: key, now: time.Now}
 }
 
-// Observe counts ev for each rule in shadow that matched it. th are the
-// thresholds in effect. A decision older than what a restored ledger
-// counted already is left out: it is the replay of one counted before.
-func (l *Ledger) Observe(ev *events.Event, th engine.Thresholds) {
-	if l == nil {
+// counted says whether m is a rule in shadow the ledger counts: a policy
+// or Sigma rule, not a limit or check of the edge's in shadow, which has
+// no verdict to give.
+func counted(m engine.Match) bool {
+	return m.Mode == engine.ModeShadow && (m.Source == "policy" || m.Source == "sigma")
+}
+
+// Observe counts ev for each rule in shadow that matched it. rs are the
+// rules in effect: their thresholds, and each rule's version. A decision
+// older than what a restored ledger counted already is left out: it is
+// the replay of one counted before.
+func (l *Ledger) Observe(ev *events.Event, rs *engine.RuleSet) {
+	if l == nil || rs == nil {
 		return
+	}
+	if !slices.ContainsFunc(ev.Decision.Matches, counted) && !slices.ContainsFunc(ev.ResponseMatches, counted) {
+		return // most decisions: no lock taken
 	}
 	t := ev.Request.Time
 	l.mu.Lock()
@@ -108,50 +135,109 @@ func (l *Ledger) Observe(ev *events.Event, th engine.Thresholds) {
 		l.since = t
 	}
 	seen := map[string]bool{}
-	for _, m := range ev.Decision.Matches {
-		if m.Mode == engine.ModeShadow && !seen[m.Rule] {
-			seen[m.Rule] = true
-			l.count(ev, m, false, th)
+	book := func(m engine.Match, response bool) {
+		if !counted(m) || seen[m.Rule] {
+			return
+		}
+		seen[m.Rule] = true
+		if v, ok := rs.Version(m.Rule); ok { // else a rule gone since
+			l.count(ev, m, response, v, rs.Thresholds)
 		}
 	}
+	for _, m := range ev.Decision.Matches {
+		book(m, false)
+	}
 	for _, m := range ev.ResponseMatches {
-		if m.Mode == engine.ModeShadow && !seen[m.Rule] {
-			seen[m.Rule] = true
-			l.count(ev, m, true, th)
-		}
+		book(m, true)
 	}
 }
 
-// count books one match of a rule in shadow: worked out again with the
-// rule enforced, among the request's enforced matches.
-func (l *Ledger) count(ev *events.Event, m engine.Match, response bool, th engine.Thresholds) {
-	d := l.day(m.Rule, ev.Request.Time)
+// outcome is what the rules among ms that are enforced decide, with extra
+// (the rule in shadow, enforced) if not nil, as the edge applies it: a
+// clearance (a challenge solved, a private token, an MCP endpoint) turns
+// a challenge into an allow and nothing else; what the edge adds after
+// the rules (limits, a failed answer to a challenge, a ban for a repeat
+// offender) is not of the rules and left out. The state's matches are:
+// the client's reputation (a score), under attack (a challenge), the bot
+// rules (allow, challenge, block).
+func outcome(ms []engine.Match, extra *engine.Match, th engine.Thresholds) engine.Action {
+	rules := make([]engine.Match, 0, len(ms)+1)
+	cleared := false
+	add := func(x engine.Match) {
+		if x.Mode != engine.ModeEnforce || x.Phase == engine.PhaseResponse.String() {
+			return
+		}
+		switch {
+		case x.Source == "challenge" && x.Action == engine.ActionAllow, x.Rule == "mcp.no_challenge":
+			cleared = true
+		case x.Source == "policy", x.Source == "sigma", x.Source == "state":
+			rules = append(rules, x)
+		}
+	}
+	for _, x := range ms {
+		add(x)
+	}
+	if extra != nil {
+		add(*extra)
+	}
+	a := engine.Decide(rules, th)
+	if a == engine.ActionChallenge && cleared {
+		a = engine.ActionAllow
+	}
+	return a
+}
+
+// holds says whether a rule on the response, enforced, would have held
+// the request against the client: a penalty for its next requests, as
+// RuleSet.EvaluateResponse gives it (a threshold of 0 gives none).
+func holds(m engine.Match, th engine.Thresholds) bool {
+	switch m.Action {
+	case engine.ActionBlock, engine.ActionLabyrinth:
+		return th.Block > 0
+	case engine.ActionTarpit:
+		return th.Tarpit > 0
+	case engine.ActionChallenge:
+		return th.Challenge > 0
+	case engine.ActionScore:
+		return m.Score > 0
+	}
+	return false
+}
+
+// count books one match of a rule in shadow, of version v: worked out
+// again with the rule enforced, among the request's enforced matches.
+func (l *Ledger) count(ev *events.Event, m engine.Match, response bool, v string, th engine.Thresholds) {
+	d := l.day(m.Rule, v, ev.Request.Time)
 	if d == nil {
 		return
 	}
 	d.Hits++
 	r, dec := &ev.Request, &ev.Decision
-	stoppedAnyway := dec.Action != engine.ActionAllow || ev.Ban != ""
+	// Stopped anyway: refused, banned, or let through only by a bypass
+	// (which keeps the matches of the rules that would have stopped it).
+	rulesStop := outcome(dec.Matches, nil, th) != engine.ActionAllow
+	stoppedAnyway := dec.Action != engine.ActionAllow || ev.Ban != "" || rulesStop
 	affects := false // what it would have done falls on the client
+	enforced := m
+	enforced.Mode = engine.ModeEnforce
 	switch {
+	case response && stoppedAnyway:
+		d.Already++
 	case response:
-		d.Later++
-		affects = !stoppedAnyway
+		if holds(m, th) {
+			d.Later++
+			affects = true
+		}
 	case m.Action == engine.ActionAllow:
-		if stoppedAnyway && ev.Ban == "" { // a ban comes before the rules
+		// Only what the rules stopped: a ban comes before them, a limit
+		// or a failed challenge after, and no allow rule undoes those.
+		if rulesStop && ev.Ban == "" {
 			d.Allowed++
 		}
 	case stoppedAnyway:
 		d.Already++
 	default:
-		enforced := make([]engine.Match, 0, len(dec.Matches)+1)
-		for _, x := range dec.Matches {
-			if x.Mode == engine.ModeEnforce {
-				enforced = append(enforced, x)
-			}
-		}
-		m.Mode = engine.ModeEnforce
-		if a := engine.Decide(append(enforced, m), th); a != engine.ActionAllow {
+		if a := outcome(dec.Matches, &enforced, th); a != engine.ActionAllow {
 			d.Stopped++
 			if d.Actions == nil {
 				d.Actions = map[string]uint64{}
@@ -175,10 +261,10 @@ func (l *Ledger) count(ev *events.Event, m engine.Match, response bool, th engin
 	case r.Client.BotVerified:
 		d.VerifiedBots++
 		kind = "verified_bot"
-	case visitor(ev, m, th.GoodBelow()):
+	case visitor(ev, m, response, th.GoodBelow()):
 		d.Visitors++
 		kind = "visitor"
-		if c := clientHash(r.ClientIP); !slices.Contains(d.Clients, c) && len(d.Clients) < maxClients {
+		if c := l.clientHash(r.ClientIP); !slices.Contains(d.Clients, c) && len(d.Clients) < maxClients {
 			d.Clients = append(d.Clients, c)
 		}
 	}
@@ -194,12 +280,16 @@ func (l *Ledger) count(ev *events.Event, m engine.Match, response bool, th engin
 // not banned, answered below 400 by the site, a low score, and no other
 // rule, in shadow or not, finding it suspicious. The measure tempeh
 // learns what is normal by (internal/learn), without the rule weighed.
-func visitor(ev *events.Event, m engine.Match, goodBelow int) bool {
+func visitor(ev *events.Event, m engine.Match, response bool, goodBelow int) bool {
 	dec := &ev.Decision
 	if dec.Action != engine.ActionAllow || ev.Ban != "" || ev.Request.Status <= 0 || ev.Request.Status >= 400 || dec.Score >= goodBelow {
 		return false
 	}
-	if dec.ShadowScore-m.Score >= goodBelow {
+	shadow := dec.ShadowScore
+	if !response && m.Action == engine.ActionScore {
+		shadow -= m.Score // only a request rule's score is in it, and only a scoring one's
+	}
+	if shadow >= goodBelow {
 		return false
 	}
 	for _, x := range append(slices.Clone(dec.Matches), ev.ResponseMatches...) {
@@ -214,10 +304,12 @@ func visitor(ev *events.Event, m engine.Match, goodBelow int) bool {
 	return true
 }
 
-// clientHash counts a client without keeping who it is.
-func clientHash(ip string) string {
-	sum := sha256.Sum256([]byte("rollout\x00" + ip))
-	return hex.EncodeToString(sum[:8])
+// clientHash counts a client without keeping who it is: a hash keyed with
+// the ledger's random key, which no list of all addresses undoes.
+func (l *Ledger) clientHash(ip string) string {
+	mac := hmac.New(sha256.New, l.key)
+	mac.Write([]byte(ip))
+	return hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
 func clip(s string, n int) string {
@@ -227,26 +319,37 @@ func clip(s string, n int) string {
 	return s
 }
 
-// day is rule's day for t, made when new; nil for one past the week or a
-// rule past maxRules.
-func (l *Ledger) day(rule string, t time.Time) *Day {
+// day is the day for t of the rule, of version v, made when new; nil for
+// one past the week or a rule past maxRules. A rule counted for another
+// version (edited since) starts over.
+func (l *Ledger) day(id, v string, t time.Time) *Day {
 	key := t.UTC().Format("2006-01-02")
 	if key < l.now().UTC().AddDate(0, 0, -(Days-1)).Format("2006-01-02") {
 		return nil
 	}
-	days := l.rules[rule]
-	if days == nil && len(l.rules) >= maxRules {
-		return nil
+	rd := l.rules[id]
+	if rd == nil {
+		if len(l.rules) >= maxRules {
+			return nil
+		}
+		rd = &ruleDays{Version: v}
+		l.rules[id] = rd
 	}
-	for _, d := range days {
+	switch rd.Version {
+	case v:
+	case "": // kept by a version of tempeh that had no rule versions
+		rd.Version = v
+	default:
+		rd.Version, rd.Days = v, nil
+	}
+	for _, d := range rd.Days {
 		if d.Day == key {
 			return d
 		}
 	}
 	d := &Day{Day: key}
-	days = append(days, d)
-	sort.Slice(days, func(i, j int) bool { return days[i].Day > days[j].Day })
-	l.rules[rule] = days
+	rd.Days = append(rd.Days, d)
+	sort.Slice(rd.Days, func(i, j int) bool { return rd.Days[i].Day > rd.Days[j].Day })
 	return d
 }
 
@@ -258,17 +361,17 @@ func (l *Ledger) Forget() {
 	cut := l.now().UTC().AddDate(0, 0, -(Days - 1)).Format("2006-01-02")
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for rule, days := range l.rules {
-		kept := days[:0]
-		for _, d := range days {
+	for id, rd := range l.rules {
+		kept := rd.Days[:0]
+		for _, d := range rd.Days {
 			if d.Day >= cut {
 				kept = append(kept, d)
 			}
 		}
 		if len(kept) == 0 {
-			delete(l.rules, rule)
+			delete(l.rules, id)
 		} else {
-			l.rules[rule] = kept
+			rd.Days = kept
 		}
 	}
 	if weekAgo := l.now().AddDate(0, 0, -Days); l.since.Before(weekAgo) {
@@ -284,7 +387,7 @@ const (
 	Careful      = "careful"       // a few that looked like visitors, at most 5 and 1%
 	Visitors     = "visitors"      // more of them
 	VerifiedBots = "verified_bots" // it would have stopped verified bots
-	LetsThrough  = "lets_through"  // an allow rule that would let through what was stopped
+	LetsThrough  = "lets_through"  // an allow rule that would let through what the rules stopped
 )
 
 // KV is a key and its count.
@@ -311,8 +414,10 @@ type Check struct {
 	Days         []Day             `json:"days"` // newest first, without hosts, clients and examples
 }
 
-// Check is rule's week. A rule the ledger has no day of has NoData.
-func (l *Ledger) Check(rule string) Check {
+// Check is the week of the rule id, of version v (engine.RuleSet.Version).
+// A rule the ledger has no day of, or only days of another version of
+// (edited since), has NoData.
+func (l *Ledger) Check(id, v string) Check {
 	c := Check{Verdict: NoData, Days: []Day{}}
 	if l == nil {
 		return c
@@ -322,9 +427,13 @@ func (l *Ledger) Check(rule string) Check {
 	if !l.since.IsZero() {
 		c.Watched = min(l.now().Sub(l.since).Hours()/24, Days)
 	}
+	rd := l.rules[id]
+	if rd == nil || rd.Version != "" && rd.Version != v {
+		return c
+	}
 	hosts := map[string]uint64{}
 	clients := map[string]bool{}
-	for _, d := range l.rules[rule] {
+	for _, d := range rd.Days {
 		c.Hits += d.Hits
 		c.Stopped += d.Stopped
 		c.Already += d.Already
@@ -390,18 +499,21 @@ func verdict(c *Check) string {
 	return Visitors
 }
 
-// snapshot is what is kept between runs.
+// snapshot is what is kept between runs. Version 1 had no key and no
+// rule versions (Rules); its days are taken for the rules as they are.
 type snapshot struct {
-	Version int               `json:"version"`
-	Upto    time.Time         `json:"upto"`
-	Since   time.Time         `json:"since"`
-	Rules   map[string][]*Day `json:"rules"`
+	Version int                  `json:"version"`
+	Upto    time.Time            `json:"upto"`
+	Since   time.Time            `json:"since"`
+	Key     string               `json:"key,omitempty"`
+	Ledgers map[string]*ruleDays `json:"ledgers,omitempty"`
+	Rules   map[string][]*Day    `json:"rules,omitempty"` // version 1
 }
 
 // Snapshot is the ledger, gzipped JSON, for Restore.
 func (l *Ledger) Snapshot() ([]byte, error) {
 	l.mu.Lock()
-	data, err := json.Marshal(snapshot{Version: 1, Upto: l.upto, Since: l.since, Rules: l.rules})
+	data, err := json.Marshal(snapshot{Version: 2, Upto: l.upto, Since: l.since, Key: hex.EncodeToString(l.key), Ledgers: l.rules})
 	l.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -439,21 +551,35 @@ func (l *Ledger) Restore(data []byte) error {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return fmt.Errorf("rollout ledger: %w", err)
 	}
-	if s.Version != 1 {
+	switch s.Version {
+	case 1:
+		s.Ledgers = map[string]*ruleDays{}
+		for id, days := range s.Rules {
+			s.Ledgers[id] = &ruleDays{Days: days} // no version: taken by the rule as it is
+		}
+	case 2:
+	default:
 		return fmt.Errorf("rollout ledger: version %d", s.Version)
+	}
+	key, err := hex.DecodeString(s.Key)
+	if err != nil || s.Version > 1 && len(key) < 16 {
+		return errors.New("rollout ledger: no key")
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !s.Upto.After(l.upto) {
 		return nil
 	}
-	rules := map[string][]*Day{}
-	for rule, days := range s.Rules {
+	rules := map[string]*ruleDays{}
+	for id, rd := range s.Ledgers {
 		if len(rules) >= maxRules {
 			break
 		}
+		if rd == nil {
+			continue
+		}
 		var kept []*Day
-		for _, d := range days {
+		for _, d := range rd.Days {
 			if d == nil {
 				continue
 			}
@@ -465,10 +591,13 @@ func (l *Ledger) Restore(data []byte) error {
 			kept = kept[:Days]
 		}
 		if len(kept) > 0 {
-			rules[rule] = kept
+			rules[id] = &ruleDays{Version: rd.Version, Days: kept}
 		}
 	}
 	l.rules, l.upto, l.skip, l.since = rules, s.Upto, s.Upto, s.Since
+	if len(key) >= 16 {
+		l.key = key // the same visitor hashes the same across the restart
+	}
 	return nil
 }
 
@@ -489,5 +618,24 @@ func bound(d *Day) {
 	}
 	if len(d.Examples) > maxExamples {
 		d.Examples = d.Examples[:maxExamples]
+	}
+}
+
+// Stamp gives the days kept without a rule version (by a tempeh before
+// rule versions) the version of the rules in effect, as they start: a
+// rule edited later starts over then.
+func (l *Ledger) Stamp(rs *engine.RuleSet) {
+	if l == nil || rs == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id, rd := range l.rules {
+		if rd.Version != "" {
+			continue
+		}
+		if v, ok := rs.Version(id); ok {
+			rd.Version = v
+		}
 	}
 }

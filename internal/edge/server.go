@@ -712,7 +712,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Learn.Add(LearnSample(&ev))
 	}
 	if s.Rollout != nil {
-		s.Rollout.Observe(&ev, s.Engine.Rules().Thresholds)
+		s.Rollout.Observe(&ev, rs) // the rules that judged it, not ones reloaded since
 	}
 	if rc.aborted {
 		panic(http.ErrAbortHandler) // recorded and counted: now drop the connection

@@ -261,6 +261,7 @@ func metaOf(d *doc, id, file string, opt Options) (engine.Meta, error) {
 	m := engine.Meta{
 		ID: id, Title: d.Title, Source: "sigma", File: file, Level: d.Level, Tags: d.Tags,
 		Action: engine.ActionScore, Score: opt.LevelScores[d.Level], Mode: engine.ModeShadow,
+		Def: fmt.Sprintf("%v\x00%v\x00%v", d.LogSource, d.Detection, d.Correlation),
 	}
 	if slices.Contains(opt.EnforceStatuses, d.Status) {
 		m.Mode = engine.ModeEnforce
