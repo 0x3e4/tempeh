@@ -138,16 +138,22 @@ decisions answered with one).
 The other panels show [what tempeh saved](#what-tempeh-saved), the
 [logins](logins.md#logins) and the routes.
 
-### Moving the panels
+### Arranging the panels
 
 The overview's panels go in the order you put them. Drag one by the grip
 before its heading: its heading rides the pointer as a card, and the
 other panels make room as it passes them, so the page shows the order it
 will have before you let go. Escape calls it off. Or use the keyboard:
 space on the grip lifts it, the arrow keys move it, space puts it down and
-escape puts it back. The order is kept in your browser; *Put the panels
-back in their first order* under them undoes it. With reduced motion
-nothing glides.
+escape puts it back.
+
+The ⋯ at the end of a panel's heading makes it *half width* or *full
+width*, or hides it. On a wide screen (from 1440 pixels) two half wide
+panels stand side by side, the map beside the saved traffic, say; on a
+narrower one every panel is full width. Hidden panels are listed under the
+panels, each with a link that shows it again. All of it is kept in your
+browser; *Put the panels back as they were at first* undoes it. With
+reduced motion nothing glides.
 
 ## Decisions
 

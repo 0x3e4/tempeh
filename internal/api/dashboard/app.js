@@ -290,14 +290,34 @@
     const fits = c && c.ua_tls_mismatch
       ? el("p", { class: "explain__flag" }, tr("In this request it does not fit: the User-Agent names {family}, but that browser does not say hello like this, so a script is likely posing as one.", { family: clean(c.ua_family || tr("a browser")) }))
       : null;
-    // One JA4: what it says first, taken apart, then what a JA4 is.
-    const what = el("p", {}, tr("Before a browser or a script talks HTTPS, it says hello: which TLS versions, ciphers and extensions it can use. How it says that depends on its TLS library and settings, not on what it claims to be. JA4 writes that hello down as a short code, so every Chrome of one version writes the same and curl writes another."));
-    $("ja4-body").replaceChildren(...[code, fits, ...(p ? [ja4Reading(p), parts, what] : [what]),
-      el("p", {}, tr("The same JA4 means the same TLS software and settings, not the same person: thousands of visitors share a browser's. So it tells a script from a browser, and a client from the one it claims to be, but it names no one. A ban of a JA4 bans everyone who shares it.")),
-      el("p", { class: "meta" }, tr("Behind a CDN or another proxy that ends TLS, the handshake is the proxy's: tempeh takes the client's JA4 then only from the proxy's header (ja4_header).")),
-      ja4 ? el("p", {}, el("button", { type: "button", class: "btn", onclick: () => { dialog.close(); filterBy("q", ja4); } }, tr("Show the decisions with it"))) : null,
-    ].filter(Boolean));
+    // One JA4: only what this one says, and the way to its decisions. What
+    // a JA4 is, the ? of a list says, and the docs at length.
+    const docs = docsLink("client-signals/", "the-tls-hello", tr("What a JA4 is, in the docs"));
+    if (ja4) {
+      $("ja4-title").textContent = tr("This JA4");
+      $("ja4-body").replaceChildren(...[code, fits,
+        p ? ja4Reading(p) : el("p", {}, tr("tempeh cannot take this one apart: a proxy sent it in a form of its own.")), parts,
+        el("p", { class: "explain__acts" }, el("button", { type: "button", class: "btn", onclick: () => { dialog.close(); filterBy("q", ja4); } }, tr("Show the decisions with it")), docs),
+      ].filter(Boolean));
+    } else {
+      $("ja4-body").replaceChildren(...[
+        el("p", {}, tr("Before a browser or a script talks HTTPS, it says hello: which TLS versions, ciphers and extensions it can use. How it says that depends on its TLS library and settings, not on what it claims to be. JA4 writes that hello down as a short code, so every Chrome of one version writes the same and curl writes another.")),
+        el("p", {}, tr("The same JA4 means the same TLS software and settings, not the same person: thousands of visitors share a browser's. So it tells a script from a browser, and a client from the one it claims to be, but it names no one. A ban of a JA4 bans everyone who shares it.")),
+        el("p", { class: "meta" }, tr("Behind a CDN or another proxy that ends TLS, the handshake is the proxy's: tempeh takes the client's JA4 then only from the proxy's header (ja4_header).")),
+        docs ? el("p", { class: "explain__acts" }, docs) : null,
+      ].filter(Boolean));
+    }
     dialog.showModal();
+  }
+
+  // A link to a page of the documentation, where the dashboard knows it
+  // (dashboard.docs, or the site tempeh serves); null where it does not.
+  // page as MkDocs writes it ("client-signals/"), anchor without the #.
+  function docsLink(page, anchor, label) {
+    const base = String(allowed.docs || "");
+    if (base !== "docs/" && !/^https?:\/\//.test(base)) return null;
+    const url = new URL(base.replace(/\/?$/, "/") + page + (anchor ? "#" + anchor : ""), location.href).href;
+    return outLink(url, label);
   }
 
   // What the parts of one JA4 suggest about the software behind it, as
@@ -405,7 +425,20 @@
     const fs = p && !p.signal && (p.tls13 || kx === "ECDHE" || kx === "DHE");
     const cipherWords = (c) => c.replace(/_/g, " ") + (/GCM|POLY1305|CCM/.test(c) ? " " + tr("(authenticated encryption)") : /_CBC/.test(c) ? " " + tr("(CBC, checked by an HMAC)") : "");
     const why = full ? cipherWeakWhy(full) : "";
-    $("ja4-title").textContent = tr("Cipher suites: what secures a connection");
+    // One cipher suite: only what this one says, and the way to its
+    // decisions; what a cipher suite is, the ? of the list says, and the docs.
+    const docs = docsLink("client-signals/", "cipher-suites", tr("What a cipher suite is, in the docs"));
+    if (!name) {
+      $("ja4-title").textContent = tr("Cipher suites: what secures a connection");
+      $("ja4-body").replaceChildren(...[
+        el("p", {}, tr("A cipher suite is one way to secure a connection: how both sides agree on a key, how the server proves who it is, what encrypts and what checks. The client lists every one it can, best first, and the server picks one.")),
+        el("p", {}, tr("What a client offers says what it is: a current browser offers about fifteen, all modern. Old ones like RC4 or 3DES in the list are old software, or a tool that offers everything to see what the server takes.")),
+        docs ? el("p", { class: "explain__acts" }, docs) : null,
+      ].filter(Boolean));
+      dialog.showModal();
+      return;
+    }
+    $("ja4-title").textContent = tr("This cipher suite");
     $("ja4-body").replaceChildren(...[
       full ? el("p", { class: "explain__code" }, el("code", { translate: "no" }, clean(full)), hex ? el("span", { class: "meta" }, " 0x" + hex) : null) : hex ? el("p", { class: "explain__code" }, el("code", {}, "0x" + hex)) : null,
       why ? el("p", { class: "explain__flag" }, why) : null,
@@ -419,9 +452,7 @@
         p.hash ? fact(tr("hash"), p.hash === "SHA" ? "SHA-1" : clean(p.hash.replace("SHA", "SHA-"))) : null,
         fact(tr("forward secrecy"), fs ? tr("yes: a key stolen later opens no recorded connection") : tr("no: whoever gets the server's key later opens recorded connections"))) : null,
       !full && hex ? el("p", {}, tr("tempeh does not know this code: a new or private cipher suite, or a value a scanner made up.")) : null,
-      el("p", {}, tr("A cipher suite is one way to secure a connection: how both sides agree on a key, how the server proves who it is, what encrypts and what checks. The client lists every one it can, best first, and the server picks one.")),
-      el("p", {}, tr("What a client offers says what it is: a current browser offers about fifteen, all modern. Old ones like RC4 or 3DES in the list are old software, or a tool that offers everything to see what the server takes.")),
-      hex ? el("p", {}, el("button", { type: "button", class: "btn", onclick: () => { dialog.close(); filterQuery("cipher:" + hex); } }, tr("Show the decisions that offered it"))) : null,
+      el("p", { class: "explain__acts" }, hex ? el("button", { type: "button", class: "btn", onclick: () => { dialog.close(); filterQuery("cipher:" + hex); } }, tr("Show the decisions that offered it")) : null, docs),
     ].filter(Boolean));
     dialog.showModal();
   }

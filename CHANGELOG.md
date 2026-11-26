@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The overview's panels can be half or full width and hidden, by the ⋯ at
+  the end of each heading: on a wide screen two half wide panels stand side
+  by side. Hidden panels are listed under the panels, each to show again,
+  and the browser keeps it all with the order.
+- The ? of one JA4 or one cipher suite says only what that one says, with
+  the way to its decisions and a link to the docs. What a JA4 or a cipher
+  suite is, the ? of the list says, and *The TLS hello* in the docs at
+  length, with a new part on cipher suites.
+
 - `cloudflare-worker-relay` (30 points, in shadow): a request a Cloudflare
   Worker of another site sent, by the `CF-Worker` header Cloudflare sets
   and the Worker cannot drop. Workers make a cheap proxy that rotates

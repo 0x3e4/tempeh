@@ -57,13 +57,44 @@ addresses is the same software, whatever their User-Agents say.
 `client.ua_tls_mismatch` is set when the hello is not the one of the
 browser the User-Agent names.
 
+The same JA4 is the same TLS software and settings, never the same person:
+every Chrome of one version on one system says the same hello. So a JA4
+tells a script from a browser, and a client from the one it claims to be,
+but it names no one, and a ban of a JA4 bans everyone who shares it. Some
+parts give a client away on their own: a hello to an address and not a
+name (`i`) is seldom a browser's; no first protocol (`00`) never is, since
+every browser offers one; TLS 1.0 or 1.1 is old software or a tool. Behind
+a CDN or another proxy that ends TLS, the handshake tempeh sees is the
+proxy's, and tempeh takes the client's JA4 only from the proxy's header
+(`ja4_header`).
+
+### Cipher suites
+
+A cipher suite is one way to secure a connection: how both sides agree on a
+key, how the server proves who it is, what encrypts and what checks. The
+client lists every one it can, best first, and the server picks one. Its
+name says each part, `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`:
+
+| Part | What it is |
+| --- | --- |
+| `ECDHE` | the key exchange: ECDHE and DHE agree a new key each connection, so a key stolen later opens no recorded one (forward secrecy); RSA, ECDH and DH do not |
+| `RSA` | how the server proves itself: an RSA, ECDSA or DSS certificate; `anon` not at all |
+| `AES_128_GCM` | the encryption: GCM, CCM and ChaCha20-Poly1305 encrypt and check in one; CBC is checked by a separate HMAC |
+| `SHA256` | the hash; `SHA` is SHA-1 |
+
+TLS 1.3 suites, such as `TLS_AES_128_GCM_SHA256`, name only the encryption
+and the hash: the key and the proof are agreed apart. tempeh marks weak
+what is broken or obsolete: RC4, DES and 3DES, RC2 and IDEA, export grade,
+no encryption (`NULL`) and no authentication (`anon`). A current browser
+offers about fifteen suites, all modern; old ones in the list are old
+software, or a tool that offers everything to see what the server takes.
+
 **On the dashboard.** A decision's trace shows the hello: version, ALPN,
 server name, how many cipher suites and GREASE, the JA4 in its parts
 (each part a search for the decisions that share it), and the cipher suites
-by name, the weak ones (RC4, DES and 3DES, export grade, no encryption, no
-authentication) in view and marked. A cipher suite opens what it says: how
-its key is agreed, how the server proves itself, what encrypts, whether a
-key stolen later opens recorded connections, and why a weak one is weak.
+by name, the weak ones in view and marked. A JA4 or a cipher suite opens
+what that one says, and the way to its decisions; the ? of a list says what
+a JA4 or a cipher suite is, as this page does.
 The quick rule from a decision takes the cipher suite hash, TLS 1.2 or
 older, no server name, no ALPN, and weak cipher suites offered. The
 overview's *TLS* panel counts the versions, first protocols, cipher suites
