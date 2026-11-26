@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- After an update, a browser behind a CDN could run the old dashboard
+  scripts with the new page for hours: Cloudflare's *Browser Cache TTL*
+  turns `no-cache` into `max-age=14400`, and the new TLS panel stayed
+  empty. The pages now ask for every script and style with a version taken
+  from all of them, modules import each other with it, and a new tempeh is
+  a new address for each.
+- On a phone, the world map's readout of a country lay over the menu once
+  it was opened. It stays in the map now.
+
 ## [0.21.1] - 2026-11-24
 
 ### Fixed

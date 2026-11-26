@@ -190,8 +190,13 @@ What it serves:
   are compiled into the binary. It makes no requests to other hosts, and a
   strict Content-Security-Policy is set. The page and what `/api/` answers
   are never stored; the styles, scripts, fonts and images, which hold no
-  data, are kept by the browser and asked after by their ETag, so each
-  sign-in page wears its styles at once.
+  data, are kept by the browser, so each sign-in page wears its styles at
+  once. The pages ask for the scripts and styles with a version taken from
+  all of them (`app.js?v=…`): after an update every one has a new address,
+  so a browser never runs the old scripts with the new page, even behind a
+  CDN that keeps files for hours whatever the answer says (Cloudflare's
+  *Browser Cache TTL*). Asked for so, a file is kept for a year; asked for
+  without the version, it is asked after by its ETag.
 
 Behind nginx with Authentik's outpost, or any `auth_request` setup, it is one
 more vhost:

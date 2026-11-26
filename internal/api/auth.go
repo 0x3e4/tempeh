@@ -402,10 +402,10 @@ var signInTemplate = template.Must(template.New("sign-in").Parse(`<!doctype html
 <meta name="robots" content="noindex">
 <title>{{if .Tab}}{{.T .Tab}}{{else}}{{.T .Title}}{{end}} - Tempeh</title>
 {{.Head}}
-<link rel="stylesheet" href="{{.Prefix}}tokens.css">
-<link rel="stylesheet" href="{{.Prefix}}base.css">
-<link rel="stylesheet" href="{{.Prefix}}app.css">
-<script type="module" src="{{.Prefix}}signin.js"></script>
+<link rel="stylesheet" href="{{.Prefix}}tokens.css?v={{.V}}">
+<link rel="stylesheet" href="{{.Prefix}}base.css?v={{.V}}">
+<link rel="stylesheet" href="{{.Prefix}}app.css?v={{.V}}">
+<script type="module" src="{{.Prefix}}signin.js?v={{.V}}"></script>
 </head>
 <body class="auth-body" data-caption="{{.L.Tr "An illustration, not live traffic."}}">
 <main class="auth{{if .Error}} auth--error{{end}}">
@@ -431,6 +431,10 @@ var signInTemplate = template.Must(template.New("sign-in").Parse(`<!doctype html
 `))
 
 // writeSignIn writes a page of the sign-in in r's language.
+// V is the version the sign-in pages ask for the dashboard's files with
+// (assets.go).
+func (signInView) V() string { return assets.version }
+
 func writeSignIn(w http.ResponseWriter, r *http.Request, code int, v signInView) {
 	v.L = langOf(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

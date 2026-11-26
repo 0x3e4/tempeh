@@ -121,11 +121,11 @@ func TestIndexLanguage(t *testing.T) {
 		return w.Body.String()
 	}
 	de := get("de")
-	if !strings.Contains(de, `<html lang="de">`) || !strings.Contains(de, "<script src=\"de.js\"></script>\n<script src=\"i18n.js\">") {
+	if !strings.Contains(de, `<html lang="de">`) || !strings.Contains(de, `<script src="`+assets.url("de.js")+`"></script>`+"\n"+`<script src="`+assets.url("i18n.js")+`">`) {
 		t.Errorf("the German page lacks its language or de.js:\n%.600s", de)
 	}
 	en := get("en")
-	if !strings.Contains(en, `<html lang="en">`) || strings.Contains(en, `src="de.js"`) || strings.Contains(en, "i18n-pending") {
+	if !strings.Contains(en, `<html lang="en">`) || strings.Contains(en, `src="de.js`) || strings.Contains(en, "i18n-pending") {
 		t.Errorf("the English page has German in it:\n%.600s", en)
 	}
 }

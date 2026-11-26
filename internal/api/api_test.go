@@ -298,7 +298,7 @@ func TestDashboard(t *testing.T) {
 	}
 
 	resp, body := do("GET", "/")
-	if resp.StatusCode != 200 || !strings.Contains(body, `src="app.js"`) {
+	if resp.StatusCode != 200 || !strings.Contains(body, `src="app.js?v=`+assets.version+`"`) || !strings.Contains(body, `href="app.css?v=`+assets.version+`"`) {
 		t.Fatalf("page: %d %.80q", resp.StatusCode, body)
 	}
 	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe") {
@@ -323,6 +323,20 @@ func TestDashboard(t *testing.T) {
 	}
 	if other, _ := do("GET", "/tokens.css"); other.Header.Get("ETag") == tag {
 		t.Error("two files, one ETag")
+	}
+	// Asked for with this version, a file is kept for good: the next
+	// version is another address. A module asks for its siblings so too.
+	if r, _ := do("GET", "/app.css?v="+assets.version); !strings.Contains(r.Header.Get("Cache-Control"), "immutable") {
+		t.Errorf("versioned app.css: %q", r.Header.Get("Cache-Control"))
+	}
+	if r, _ := do("GET", "/app.css?v=0123456789ab"); r.Header.Get("Cache-Control") != "no-cache, no-transform" {
+		t.Errorf("another version's app.css: %q", r.Header.Get("Cache-Control"))
+	}
+	if _, js := do("GET", "/worldmap.js"); !strings.Contains(js, `"./map.js?v=`+assets.version+`"`) || strings.Contains(js, `from "./map.js"`) {
+		t.Errorf("worldmap.js imports: %.300q", js)
+	}
+	if _, js := do("GET", "/app.js"); !strings.Contains(js, `import("./worldmap.js?v=`+assets.version+`")`) {
+		t.Error("app.js imports worldmap.js without the version")
 	}
 	for _, p := range []string{"/", "/api/status"} {
 		if r, _ := do("GET", p); r.Header.Get("Cache-Control") != "no-store, no-transform" || r.Header.Get("ETag") != "" {

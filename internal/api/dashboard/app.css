@@ -1068,7 +1068,7 @@ summary.storage-head { display: list-item; margin-bottom: var(--space-sm); }
 .worldmap canvas { display: block; width: 100%; }
 .worldmap canvas + canvas { position: absolute; inset: 0 0 auto 0; }
 .worldmap__tip {
-  position: absolute; top: 0; left: 0; z-index: var(--z-tooltip); display: grid; gap: var(--space-3xs); padding: var(--space-xs) var(--space-sm);
+  position: absolute; top: 0; left: 0; z-index: var(--z-raised); display: grid; gap: var(--space-3xs); padding: var(--space-xs) var(--space-sm);
   border: var(--rule-hair) solid var(--color-rule-2); background: var(--color-paper-2); color: var(--color-ink-2); font-size: var(--text-xs);
   pointer-events: none; white-space: nowrap;
 }
@@ -1086,7 +1086,7 @@ summary.storage-head { display: list-item; margin-bottom: var(--space-sm); }
 .worldmap__all[open] > summary { margin-bottom: var(--space-sm); }
 .worldmap__table { max-width: 40rem; }
 /* zoom: the stage holds the canvases and the readout; the buttons sit over its corner, on paper so the dots don't run through them */
-.worldmap__stage { position: relative; overflow: hidden; }
+.worldmap__stage { position: relative; overflow: hidden; isolation: isolate; } /* the readout stays in the map: over its canvases, under the menu and the bar */
 /* maximized (worldmap.js): the map alone in a layer over everything, as large as the window lets it, the page inert behind it */
 .worldmap.worldmap--overlay { position: fixed; inset: 0; z-index: var(--z-modal); margin: 0; padding: var(--space-xl) var(--gutter); display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--color-paper); overflow: hidden; }
 .worldmap--overlay .worldmap__stage { flex: none; }

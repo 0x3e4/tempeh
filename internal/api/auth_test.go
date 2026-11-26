@@ -336,7 +336,7 @@ func TestOIDCAskName(t *testing.T) {
 	// The page asks, and stays.
 	page, body := do("GET", "/", "")
 	for _, want := range []string{`<form class="auth__form" method="post" action="auth/login">`, `name="user"`, `autocomplete="username"`,
-		`<script type="module" src="signin.js"></script>`} {
+		`<script type="module" src="signin.js?v=` + assets.version + `"></script>`} {
 		if page.StatusCode != 200 || !strings.Contains(body, want) {
 			t.Fatalf("sign-in page: %d, no %s in\n%s", page.StatusCode, want, body)
 		}

@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"io/fs"
 	"net"
 	"net/http"
@@ -32,7 +30,6 @@ func (a *API) DashboardHandler() http.Handler {
 		panic(err)
 	}
 	files := http.FileServerFS(static)
-	tags := staticTags(static)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" && strings.HasSuffix(r.URL.Path, "/") {
@@ -44,13 +41,12 @@ func (a *API) DashboardHandler() http.Handler {
 			return
 		}
 		// The styles, scripts, fonts and images hold no data: a browser
-		// keeps them and asks whether they changed (a 304 of a few bytes),
-		// so every sign-in page and the dashboard wear their styles at once.
-		// Fetched afresh each time, they came after the page, and Firefox
-		// showed it bare meanwhile, a blue link on white.
-		if tag, ok := tags[strings.TrimPrefix(r.URL.Path, "/")]; ok {
-			w.Header().Set("Cache-Control", "no-cache, no-transform")
-			w.Header().Set("ETag", tag)
+		// keeps them, so every sign-in page and the dashboard wear their
+		// styles at once. Fetched afresh each time, they came after the
+		// page, and Firefox showed it bare meanwhile, a blue link on white.
+		// The pages ask for them with tempeh's version (assets.go).
+		if assets.serve(w, r, strings.TrimPrefix(r.URL.Path, "/")) {
+			return
 		}
 		files.ServeHTTP(w, r)
 	})
@@ -167,24 +163,4 @@ func hostAllowed(host string, hosts []string) bool {
 	}
 	host = strings.TrimSuffix(host, ".")
 	return slices.ContainsFunc(hosts, func(h string) bool { return strings.EqualFold(h, host) })
-}
-
-// staticTags is an ETag per embedded file of the dashboard, from its
-// content: the same on every worker of a version, another when the file
-// changes. index.html is left out: it is served as a page, never stored.
-func staticTags(static fs.FS) map[string]string {
-	tags := map[string]string{}
-	_ = fs.WalkDir(static, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || p == "index.html" {
-			return nil
-		}
-		data, err := fs.ReadFile(static, p)
-		if err != nil {
-			return nil
-		}
-		sum := sha256.Sum256(data)
-		tags[p] = `"` + hex.EncodeToString(sum[:12]) + `"`
-		return nil
-	})
-	return tags
 }

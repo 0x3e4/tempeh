@@ -20,7 +20,7 @@ var indexPage = func() string {
 	if err != nil {
 		panic(err)
 	}
-	return string(b)
+	return assets.versioned(string(b))
 }()
 
 const (
@@ -65,7 +65,7 @@ func (a *API) serveIndex(w http.ResponseWriter, r *http.Request) {
 	page := strings.Replace(indexPage, "<!--preview-->", previewTags(a.dashboardBase(r)), 1)
 	if langOf(r) == "de" {
 		page = strings.Replace(page, `<html lang="en">`, `<html lang="de">`, 1)
-		page = strings.Replace(page, "<!--lang-->", `<script src="de.js"></script>`+"\n", 1)
+		page = strings.Replace(page, "<!--lang-->", `<script src="`+assets.url("de.js")+`"></script>`+"\n", 1)
 	}
 	_, _ = io.WriteString(w, page)
 }
