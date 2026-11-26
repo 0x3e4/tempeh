@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-11-26
+
 ### Fixed
 
 - Attacks: what an `allow` rule let through is part of no attack. A git
@@ -2043,7 +2045,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.22.1...HEAD
+[0.22.1]: https://github.com/0x3e4/tempeh/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/0x3e4/tempeh/compare/v0.21.3...v0.22.0
 [0.21.3]: https://github.com/0x3e4/tempeh/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/0x3e4/tempeh/compare/v0.21.1...v0.21.2
