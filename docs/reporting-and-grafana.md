@@ -25,7 +25,7 @@ What is in it:
 
 - **Changes** through the dashboard or the admin API, each with who (the
   signed-in user, or the token and its role), the route, the result and
-  what was changed: bans and unbans, bypasses, rule modes, rules and Sigma
+  what was changed: bans and unbans, bypasses, rule modes and exceptions, rules and Sigma
   rules, hosts, routes, server states, bot rules, tokens, shared links,
   reloads. A change that failed is there too.
 - **Sign-ins and sign-outs** to the dashboard, refused ones with why.
@@ -245,6 +245,8 @@ one 401.
 | `GET /v1/rules?source=` | viewer | rules with hit counters, and for a rule in shadow what it would have done enforced this week (`if_enforced`, [When a rule in shadow is ready](running-it-for-real.md#when-a-rule-in-shadow-is-ready)); its `exceptions` and the matches they took (`excepted`) |
 | `GET /v1/rules/{id}/source` | viewer | a loaded rule as its file has it, comments kept: a Sigma rule's file, a policy's entry; 404 for a built-in rule |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted): `rule_modes` in tempeh.yaml where it is [written](changing-things-from-the-dashboard.md#written-into-tempehyaml), else the data directory; `""` goes back to the rule's own |
+| `POST /v1/rules/{id}/exceptions` `{"when":"…","note":"…"}` | operator | give a rule an [exception](policies-cel.md#exceptions): `rule_exceptions` in tempeh.yaml where it is written, else the data directory; `DELETE` with the same `when` takes it out |
+| `POST /v1/rules/{id}/exceptions/test` `{"when":"…"}` | viewer | what the exception would take of the decisions in memory where the rule matched; changes nothing |
 | `GET/POST /v1/policies`, `DELETE /v1/policies/{id}` | viewer / admin | the CEL rules added at runtime, with their source and why one does not load. `POST` takes one rule's YAML, `?mode=` `shadow` (default), `enforce`, `off`, `rule`, or `keep` (the mode of the rule it replaces; shadow if new). The same id replaces the rule |
 | `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up, `warnings` rules too costly for ordinary large requests |
 | `POST /v1/logs/test` | admin | send every log output a test record; each output's state, counts and last error |

@@ -1890,7 +1890,7 @@
     traceText(id).catch(() => {}); // ready for the copy button
   }
 
-  function matchTable(title, ms) {
+  function matchTable(title, ms, e) {
     if (!ms || !ms.length) return null;
     return [
       el("h3", { class: "trace-head" }, title),
@@ -1902,7 +1902,10 @@
           el("td", { class: "nowrap opt" }, shown("mode", m.mode)),
           el("td", { class: "nowrap opt" }, m.source),
           el("td", { class: "rule-cell" }, el("button", { type: "button", class: "link clip", title: clean(m.title || m.rule), onclick: () => m.overruled ? filterQuery("overruled:" + quoteQ(m.rule)) : filterBy("rule", m.rule) }, clean(m.title || m.rule)),
-            m.title ? el("span", { class: "meta clip" }, clean(m.rule)) : null)))))),
+            m.title ? el("span", { class: "meta clip" }, clean(m.rule)) : null,
+            e && allowed.enabled && !m.overruled && (m.source === "policy" || m.source === "sigma")
+              ? el("span", { class: "meta except-here" }, el("button", { type: "button", class: "link", "aria-expanded": String(excepting.id === e.request.id && excepting.rule === m.rule),
+                title: tr("Except this rule where this request came: it keeps watching everywhere else"), onclick: () => exceptToggle(e, m) }, tr("except here"))) : null)))))),
     ];
   }
 
@@ -2059,8 +2062,9 @@
       c.early_retries_1m ? el("p", { class: "flag-note" }, tr("{n} requests in the last minute came before Retry-After had passed.", { n: clean(c.early_retries_1m) })) : null,
       verdict, shadow, trusted,
       e.partial ? (d.matches && d.matches.length ? el("p", {}, tr("Matched rules: {list}.", { list: clean(d.matches.map((m) => m.overruled ? tr("{rule} (overruled)", { rule: m.rule }) : m.rule).join(", ")) })) : null)
-        : matchTable(tr("Matched rules"), d.matches),
-      matchTable(tr("Matched after the response, added to the client's reputation"), e.response_matches),
+        : matchTable(tr("Matched rules"), d.matches, hist ? null : e),
+      matchTable(tr("Matched after the response, added to the client's reputation"), e.response_matches, hist ? null : e),
+      hist ? null : exceptPanel(e),
       (d.errors || []).map((x) => el("p", { class: "meta" }, tr("Rule error: {error}", { error: clean(x) }))),
       el("dl", { class: "trace" },
         el("dt", {}, tr("response")), el("dd", {}, r.status ? statusName(r.status) : tr("none")),
@@ -2201,8 +2205,125 @@
       // Start from what fits most decisions: the client, on this host; the
       // opposite of what was decided.
       Object.assign(quick, { id: e.request.id, picks: new Set(["ip", "host"]), action: e.decision.action === "allow" ? "block" : "allow" });
+      excepting.id = ""; // one panel at a time
     }
     renderWhy();
+  }
+
+  // An exception of one rule from a decision it matched: the pieces of the
+  // request it should hold for (from the server, quoted for CEL), the
+  // condition they make (editable), why, and what it would take of the
+  // decisions in memory before it is added.
+  const excepting = { id: "", rule: "", title: "", parts: [], picks: new Set(), when: "", note: "", test: null, error: "", seq: 0 };
+  const EXCEPT_LABEL = {
+    host: (v) => tr("host {value}", { value: v }), route: (v) => tr("route {value}", { value: v }), path: (v) => tr("path {value}", { value: v }),
+    network: (v) => tr("network {value}", { value: v }), address: (v) => tr("client {value}", { value: v }),
+  };
+  const exceptWhen = () => excepting.parts.filter((p) => excepting.picks.has(p.key)).map((p) => p.when).join(" && ");
+
+  async function exceptToggle(e, m) {
+    if (excepting.id === e.request.id && excepting.rule === m.rule) {
+      excepting.id = "";
+      renderWhy();
+      return;
+    }
+    excepting.seq++; // a test still on its way was of the other rule
+    Object.assign(excepting, { id: e.request.id, rule: m.rule, title: m.title || m.rule, parts: [], picks: new Set(), when: "", note: "", test: null, error: "" });
+    quick.id = ""; // one panel at a time
+    try {
+      const out = await api("api/events/" + encodeURIComponent(e.request.id) + "/exception");
+      if (excepting.id !== e.request.id || excepting.rule !== m.rule) return;
+      excepting.parts = out.parts || [];
+      // Where it matched: this host and this route (or path) is the
+      // narrowest that still takes the next such request.
+      const keys = excepting.parts.map((p) => p.key);
+      excepting.picks = new Set(["host", keys.includes("route") ? "route" : "path"].filter((k) => keys.includes(k)));
+      excepting.when = exceptWhen();
+    } catch (err) {
+      excepting.error = err.message;
+    }
+    renderWhy();
+    exceptFields();
+    exceptTest();
+  }
+
+  // What the condition would take, asked a moment after the last change.
+  let exceptTimer = 0;
+  function exceptTest(wait) {
+    clearTimeout(exceptTimer);
+    exceptTimer = setTimeout(async () => {
+      const seq = ++excepting.seq, rule = excepting.rule;
+      if (!excepting.id || !excepting.when.trim()) {
+        Object.assign(excepting, { test: null, error: "" });
+        renderWhy();
+        return;
+      }
+      try {
+        const res = await write("POST", "api/rules/" + encodeURIComponent(rule) + "/exceptions/test", JSON.stringify({ when: excepting.when }));
+        if (seq === excepting.seq) Object.assign(excepting, { test: res, error: "" });
+      } catch (err) {
+        if (seq === excepting.seq) Object.assign(excepting, { test: null, error: err.message });
+      }
+      if (seq === excepting.seq) renderWhy();
+    }, wait || 0);
+  }
+
+  function exceptAdd() {
+    const rule = excepting.rule, title = excepting.title;
+    return doing(() => write("POST", "api/rules/" + encodeURIComponent(rule) + "/exceptions", JSON.stringify({ when: excepting.when, note: excepting.note })),
+      tr("Exception added: {rule} keeps watching everywhere else.", { rule: clean(title) }))
+      .then((ok) => { if (ok) { excepting.id = ""; renderWhy(); } });
+  }
+
+  function removeException(rule, when) {
+    return doing(() => write("DELETE", "api/rules/" + encodeURIComponent(rule) + "/exceptions", JSON.stringify({ when })),
+      tr("Exception removed: {rule} matches there again.", { rule: clean(rule) }));
+  }
+
+  function exceptSamples(label, list) {
+    if (!list || !list.length) return null;
+    return el("div", {}, el("p", { class: "meta" }, label),
+      el("ul", { class: "rollout__examples" }, list.map((x) => el("li", { key: x.id },
+        el("button", { type: "button", class: "link", title: tr("Open this decision"), onclick: () => selectEvent(x.id) },
+          whenShort(x.time) + " " + clean(hostOf(x.host) + x.uri)), " ", el("span", { class: "meta" }, shown("did", x.recorded_action))))));
+  }
+
+  // A field typed in keeps what was typed whatever a redraw says: set
+  // what is to be sent, so what shows is what goes.
+  function exceptFields() {
+    const when = $("except-when"), note = $("except-note");
+    if (when) when.value = excepting.when;
+    if (note) note.value = excepting.note;
+  }
+
+  function exceptPanel(e) {
+    if (excepting.id !== e.request.id) return null;
+    const t = excepting.test;
+    return el("div", { class: "quick", "data-key": "except:" + excepting.id + ":" + excepting.rule, role: "group", "aria-label": tr("An exception of {rule}", { rule: clean(excepting.title) }) },
+      el("p", { class: "meta" }, tr("Except {rule} where all you pick holds; it keeps watching everywhere else.", { rule: clean(excepting.title) }),
+        " ", tr("Anyone can send a host and a path: where you can, add what a client cannot choose, such as its network.")),
+      excepting.parts.length ? el("div", { class: "quick__picks" }, excepting.parts.map((p) =>
+        el("button", { type: "button", class: "chip quick__pick", "aria-pressed": String(excepting.picks.has(p.key)), title: clean(p.when),
+          onclick: () => {
+            if (excepting.picks.has(p.key)) excepting.picks.delete(p.key); else excepting.picks.add(p.key);
+            excepting.when = exceptWhen();
+            renderWhy();
+            exceptFields();
+            exceptTest();
+          } }, clean(EXCEPT_LABEL[p.key] ? EXCEPT_LABEL[p.key](p.value) : p.value)))) : null,
+      el("label", { for: "except-when", class: "field__label" }, tr("where (CEL, as a rule's when)")),
+      el("textarea", { id: "except-when", class: "textarea except__when", rows: 3, spellcheck: "false",
+        oninput: (ev) => { excepting.when = ev.target.value; exceptTest(400); } }, excepting.when),
+      el("label", { for: "except-note", class: "field__label" }, tr("why")),
+      el("input", { id: "except-note", class: "input", maxlength: 200, value: excepting.note, placeholder: tr("such as: our git server"),
+        oninput: (ev) => { excepting.note = ev.target.value; } }),
+      excepting.error ? el("p", { class: "flag-note" }, clean(excepting.error)) : null,
+      t ? el("p", {}, tr("Of the {matched} decisions in memory where it matched, this takes {taken}.", { matched: fmt(t.matched), taken: fmt(t.taken) }),
+        t.partial ? " " + tr("Only part of memory was looked at.") : "") : null,
+      t ? exceptSamples(tr("It would take:"), t.taken_samples) : null,
+      t ? exceptSamples(tr("It would leave:"), t.left_samples) : null,
+      allowed.enabled ? el("div", { class: "field-row" },
+        el("button", { type: "button", class: "btn", disabled: !excepting.when.trim() || !!excepting.error, onclick: exceptAdd }, tr("add the exception"))) : null);
   }
 
   function quickTest(yaml) {
@@ -4771,9 +4892,12 @@
       return [el("tr", { key: r.id, class: isOpen ? "has-sub is-open" : null },
           el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: tr("Load into Test a rule: {rule}", { rule: clean(r.title || r.id) }), onclick: () => loadRule(r) }, clean(r.title || r.id)),
             r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
-            (r.exceptions || []).length ? el("button", { type: "button", class: "link meta clip rule-except", title: clean(r.exceptions.map((x) => x.when).join("\n")),
-              onclick: () => filterQuery("overruled:" + quoteQ(r.id)) },
-              tr("excepted: {list}; {n} matches taken on this worker", { list: clean(r.exceptions.map((x) => x.note || x.when).join("; ")), n: fmt(r.excepted || 0) })) : null,
+            (r.exceptions || []).length ? el("div", { class: "rule-except" },
+              r.exceptions.map((x) => el("span", { class: "meta rule-except__one", title: clean(x.when) },
+                tr("except: {what}", { what: clean(x.note || x.when) }),
+                allowed.enabled ? [" ", sureButton(tr("remove"), () => removeException(r.id, x.when), "unexcept:" + r.id + ":" + x.when)] : null)),
+              el("span", { class: "meta" }, el("button", { type: "button", class: "link", onclick: () => filterQuery("overruled:" + quoteQ(r.id)) },
+                tr("{n} matches taken on this worker", { n: fmt(r.excepted || 0) })))) : null,
             r.failed ? el("span", { class: "meta rule-failed" }, clean(r.failed))
               : el("span", { class: "meta clip narrow-only" }, effect(r) + " · " + (r.hits === 1 ? tr("{n} hit", { n: fmt(r.hits) }) : tr("{n} hits", { n: fmt(r.hits) })))),
           el("td", { class: "opt nowrap" }, clean(r.source)),

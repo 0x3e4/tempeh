@@ -35,7 +35,7 @@ func withConfigFile(t *testing.T, e *env) string {
 		}
 		// What the test set on the dashboard stays.
 		fresh.Dashboard = cur.Load().Dashboard
-		rs, d := fresh.BuildRules(e.a.Modes.All())
+		rs, d := fresh.BuildRules(e.a.Modes.All(), e.a.Exceptions.List())
 		e.a.Edge.Engine.Swap(rs)
 		e.a.Edge.SetLimits(fresh)
 		e.a.Edge.Feeds.Update(fresh.Feeds.Lists)
@@ -299,6 +299,8 @@ func TestConfigFileShared(t *testing.T) {
 // stood over is dropped, as it never took a request.
 func TestTakeIntoFile(t *testing.T) {
 	e := setup(t)
+	x, _ := state.NewExceptions("")
+	e.a.Exceptions = x
 	path := withConfigFile(t, e)
 	withAudit(t, e)
 	b, _ := os.ReadFile(path)
@@ -316,6 +318,7 @@ func TestTakeIntoFile(t *testing.T) {
 		{"POST", "/api/routes", `{"host":"api.example.com","upstream":"http://192.0.2.10:8080","send_host":"upstream"}`},
 		{"PUT", "/api/bots/ai_crawler", `{"action":"block"}`},
 		{"PATCH", "/api/rules/" + id, `{"mode":"shadow"}`},
+		{"POST", "/api/rules/" + id + "/exceptions", `{"when":"req.host_normalized == \"git.example.com\"","note":"our git server"}`},
 	} {
 		if code, body := c.do(req[0], req[1], req[2], nil); code != 200 {
 			t.Fatalf("%v: %d %s", req, code, body)
@@ -329,21 +332,22 @@ func TestTakeIntoFile(t *testing.T) {
 	var sent []ConfigOp
 	e.a.ShareConfig = func(ops []ConfigOp) { sent = append(sent, ops...) }
 	n, err := e.a.TakeIntoFile()
-	if err != nil || n != 5 { // the host, api.example.com's added with its route, the route, the bot rule, the mode
+	if err != nil || n != 6 { // the host, api.example.com's added with its route, the route, the bot rule, the mode, the exception
 		t.Fatalf("%d %v", n, err)
 	}
 	fileHas(t, path, "  - shop.example.com\n")
 	fileHas(t, path, "  api.example.com:\n    guarded: true\n    host: upstream\n    upstream: http://192.0.2.10:8080\n")
 	fileHas(t, path, "bots:\n  categories:\n    ai_crawler: block\n")
 	fileHas(t, path, "rule_modes:\n  "+id+": shadow\n")
+	fileHas(t, path, "rule_exceptions:\n  "+id+":\n    - when: req.host_normalized == \"git.example.com\"\n      note: our git server\n")
 	fileLacks(t, path, "192.0.2.99")
-	if len(e.a.Edge.Hosts.List())+len(e.a.Edge.Routes.List())+len(e.a.Edge.Bots.List())+len(e.a.Modes.All()) != 0 {
+	if len(e.a.Edge.Hosts.List())+len(e.a.Edge.Routes.List())+len(e.a.Edge.Bots.List())+len(e.a.Modes.All())+len(x.List()) != 0 {
 		t.Errorf("left in the stores: %v %v %v %v", e.a.Edge.Hosts.List(), e.a.Edge.Routes.List(), e.a.Edge.Bots.List(), e.a.Modes.All())
 	}
 	if st, _ := e.a.findRule(id); st.Mode != "shadow" || !e.a.Edge.Serves("shop.example.com") {
 		t.Errorf("not in effect from the file: %s", st.Mode)
 	}
-	if len(sent) != 5 {
+	if len(sent) != 6 {
 		t.Errorf("passed on %d ops", len(sent))
 	}
 	var page audit.Page

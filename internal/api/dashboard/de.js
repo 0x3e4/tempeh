@@ -1828,5 +1828,21 @@ self.tempehDE = {
   "Your allow rule “{rule}” decided: the other rules that matched did nothing, and count nowhere.": "Deine Allow-Regel „{rule}“ hat entschieden: Die anderen Regeln, die getroffen haben, haben nichts bewirkt und zählen nirgends.",
   "{rule} (overruled)": "{rule} (überstimmt)",
   "excepted": "ausgenommen",
-  "excepted: {list}; {n} matches taken on this worker": "Ausnahmen: {list}; {n} Treffer auf diesem Worker ausgenommen"
+  "except here": "hier ausnehmen",
+  "Except this rule where this request came: it keeps watching everywhere else": "Diese Regel dort ausnehmen, wo diese Anfrage herkam: Überall sonst greift sie weiter",
+  "An exception of {rule}": "Eine Ausnahme von {rule}",
+  "Except {rule} where all you pick holds; it keeps watching everywhere else.": "{rule} dort ausnehmen, wo alles Gewählte zutrifft; überall sonst greift sie weiter.",
+  "where (CEL, as a rule's when)": "wo (CEL, wie das when einer Regel)",
+  "why": "warum",
+  "such as: our git server": "etwa: unser Git-Server",
+  "Of the {matched} decisions in memory where it matched, this takes {taken}.": "Von den {matched} Entscheidungen im Speicher, bei denen sie traf, nimmt diese Ausnahme {taken}.",
+  "Only part of memory was looked at.": "Nur ein Teil des Speichers wurde durchgesehen.",
+  "It would take:": "Sie würde nehmen:",
+  "It would leave:": "Sie würde lassen:",
+  "add the exception": "Ausnahme hinzufügen",
+  "Exception added: {rule} keeps watching everywhere else.": "Ausnahme hinzugefügt: {rule} greift überall sonst weiter.",
+  "Exception removed: {rule} matches there again.": "Ausnahme entfernt: {rule} trifft dort wieder.",
+  "except: {what}": "Ausnahme: {what}",
+  "{n} matches taken on this worker": "{n} Treffer auf diesem Worker ausgenommen",
+  "Anyone can send a host and a path: where you can, add what a client cannot choose, such as its network.": "Host und Pfad kann jeder schicken: Nimm, wo es geht, etwas dazu, das ein Client nicht wählen kann, etwa sein Netz."
 };

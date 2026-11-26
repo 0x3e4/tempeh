@@ -78,6 +78,8 @@ func (a *API) DashboardHandler() http.Handler {
 	// The POSTs change nothing: one evaluates a rule or a pasted request
 	// without loading anything, the other renders a draft of the pages.
 	mux.HandleFunc("POST /api/rules/test", a.rulesTest)
+	mux.HandleFunc("POST /api/rules/{id}/exceptions/test", a.testException)
+	mux.HandleFunc("GET /api/events/{id}/exception", a.eventException)
 	mux.HandleFunc("POST /api/pages/preview", a.pagePreview)
 	a.dashboardActions(mux)
 	signIn := http.NewServeMux()

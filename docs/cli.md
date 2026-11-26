@@ -9,7 +9,7 @@ tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country 
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh health                                  exit 0 if the admin API answers (for HEALTHCHECK)
 tempeh version
-tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default
+tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default | except <id> -when CEL [-note] [-test|-rm]
                  reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip IP|CIDR] [-api NAME [-op OP|unknown]] [-backend NAME|-] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text] [-older]
                  why <request-id> | client <ip> | forgive <ip> | allow <ip> | swarms [-host] | attacks [-host] [-kind] [-all] [<id>] | openapi [<api> [-draft]] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
                  audit [-since 24h] [-kind change|sign-in|refused|automatic|view] [-actor] [-action] [-q text]

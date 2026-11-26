@@ -170,6 +170,14 @@ match (client, network, country, host, path, method, user agent, JA4,
 category, bot, swarm, MCP endpoint), pick block, challenge, tarpit or allow,
 then test it or add it in shadow.
 
+**An exception from a decision.** Beside each rule that matched, *except
+here* (operators) offers what the request had (host, route or path,
+network, address) as the pieces of an [exception](policies-cel.md#exceptions),
+host and route or path picked. The condition they make can be edited, a
+note says why, and before you add it the panel says how many of the
+decisions in memory where the rule matched it would take, with examples
+of both. Under *Rules* each exception has *remove*.
+
 **What a JA4 says.** The ? beside a JA4 (in the trace, under *Bans*, on
 each row of the JA4 top list and of an anomaly's evidence) opens what that
 one tells: the code taken apart into transport, TLS version, server name,

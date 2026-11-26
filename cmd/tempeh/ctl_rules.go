@@ -47,6 +47,52 @@ func (c *ctl) ruleMode(args []string) error {
 	return nil
 }
 
+// except gives a rule an exception, or with -rm takes one out: the rule
+// keeps watching everywhere else (rule_exceptions).
+func (c *ctl) except(args []string) error {
+	id, args := splitArg(args)
+	fs := flag.NewFlagSet("except", flag.ExitOnError)
+	when := fs.String("when", "", "CEL, as a rule's when: where the rule is wrong")
+	note := fs.String("note", "", "why, up to 200 characters")
+	rm := fs.Bool("rm", false, "take the exception with this -when out")
+	dry := fs.Bool("test", false, "only say what it would take of the decisions in memory")
+	fs.Parse(args)
+	if id == "" {
+		id = fs.Arg(0)
+	}
+	if id == "" || strings.TrimSpace(*when) == "" {
+		return errors.New(`usage: tempeh ctl except <rule-id> -when 'req.host_normalized == "git.example.com"' [-note text] [-test | -rm]`)
+	}
+	path, body := "/v1/rules/"+url.PathEscape(id)+"/exceptions", api.ExceptionRequest{When: *when, Note: *note}
+	if *dry {
+		var res api.ExceptionTest
+		if err := c.do("POST", path+"/test", body, &res); err != nil || c.json {
+			return err
+		}
+		fmt.Printf("of the %d decisions in memory where %s matched, it would take %d\n", res.Matched, id, res.Taken)
+		for _, s := range res.TakenSamples {
+			fmt.Printf("  takes  %s %s %s%s\n", s.Time.Local().Format("15:04:05"), s.Action, clean(s.Host), clean(s.URI))
+		}
+		for _, s := range res.LeftSamples {
+			fmt.Printf("  leaves %s %s %s%s\n", s.Time.Local().Format("15:04:05"), s.Action, clean(s.Host), clean(s.URI))
+		}
+		return nil
+	}
+	method := "POST"
+	if *rm {
+		method = "DELETE"
+	}
+	var st engine.RuleStat
+	if err := c.do(method, path, body, &st); err != nil || c.json {
+		return err
+	}
+	fmt.Printf("%s has %d exceptions\n", st.ID, len(st.Exceptions))
+	for _, e := range st.Exceptions {
+		fmt.Printf("  except %s (%s)\n", clean(e.When), e.From)
+	}
+	return nil
+}
+
 func (c *ctl) sigma(args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: tempeh ctl sigma ls | test <file> | add <file> [-mode m] | rm <id> | sync")

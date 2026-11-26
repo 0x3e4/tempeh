@@ -159,6 +159,7 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 | Routes (*Upstreams*) | `routes.<host>`, with the host in `hosts` when it lists names |
 | Bot rules (*Bots*) | `bots.categories.<category>` |
 | Rule modes | `rule_modes.<rule id>` |
+| Rule exceptions (*except here*) | `rule_exceptions.<rule id>` |
 | The pages' look and texts | `pages`, or `pages.hosts.<host>` |
 
 Bans, bypasses, upstream addresses drained or in maintenance, tokens and
@@ -256,7 +257,7 @@ is kept beside it (`tempeh.yaml.bak-<time>`) and in `config-history/`.
 <details>
 <summary>What the data directory kept before</summary>
 
-Hosts, routes, bot rules and rule modes changed on the dashboard while
+Hosts, routes, bot rules, rule modes and rule exceptions changed on the dashboard while
 tempeh did not write its file go into tempeh.yaml once, when tempeh starts
 and may write it, and out of the data directory. The audit log lists what
 was taken and who had made it.

@@ -9,8 +9,8 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 )
 
-// Before tempeh wrote its config file, the hosts, routes, bot rules and
-// rule modes changed on the dashboard were kept in the data directory (or
+// Before tempeh wrote its config file, the hosts, routes, bot rules, rule
+// modes and rule exceptions changed on the dashboard were kept in the data directory (or
 // Redis). TakeIntoFile moves them into tempeh.yaml, once, where tempeh may
 // write it: into the file in one change, passed on to the other workers,
 // then out of the stores, which only hold them until then.
@@ -23,8 +23,8 @@ func (a *API) TakeIntoFile() (int, error) {
 	if !a.configFileState().Writes {
 		return 0, nil
 	}
-	hosts, routes, bots, modes := a.Edge.Hosts.List(), a.Edge.Routes.List(), a.Edge.Bots.List(), a.Modes.All()
-	if len(hosts)+len(routes)+len(bots)+len(modes) == 0 {
+	hosts, routes, bots, modes, excepts := a.Edge.Hosts.List(), a.Edge.Routes.List(), a.Edge.Bots.List(), a.Modes.All(), a.Exceptions.List()
+	if len(hosts)+len(routes)+len(bots)+len(modes)+len(excepts) == 0 {
 		return 0, nil
 	}
 	cfg := a.Config()
@@ -67,6 +67,10 @@ func (a *API) TakeIntoFile() (int, error) {
 		ops = append(ops, ConfigOp{Set: []string{"rule_modes", id}, Value: string(modes[id])})
 		taken = append(taken, "rule mode "+id+" "+string(modes[id]))
 	}
+	for _, e := range excepts {
+		ops = append(ops, ConfigOp{Append: []string{"rule_exceptions", e.Rule}, Item: exceptionItem(e.When, e.Note), When: e.When})
+		taken = append(taken, "rule exception "+e.Rule+" where "+e.When+by(e.By))
+	}
 	log := a.auditLog().With(logship.StreamKey, logship.StreamAudit)
 	changes, err := a.changes(copyOps(ops))
 	var res confedit.Result
@@ -97,6 +101,10 @@ func (a *API) TakeIntoFile() (int, error) {
 	}
 	for id := range modes {
 		errs = append(errs, a.Modes.Set(id, ""))
+	}
+	for _, e := range excepts {
+		_, err := a.Exceptions.Remove(e.Rule, e.When)
+		errs = append(errs, err)
 	}
 	if _, err := a.Reload(); err != nil {
 		errs = append(errs, err)

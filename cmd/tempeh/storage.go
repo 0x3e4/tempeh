@@ -61,7 +61,7 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 			return api.Storage{What: what, Where: "memory", Note: "lost on restart: set state.bans_file"}
 		}
 		out := []api.Storage{
-			settings("Bans and rule modes", []string{"bans", "rule_modes"}, cfg.State.BansFile, cfg.State.RuleModesFile),
+			settings("Bans, rule modes and rule exceptions", []string{"bans", "rule_modes", "rule_exceptions"}, cfg.State.BansFile, cfg.State.RuleModesFile, stateFile(cfg, "rule_exceptions.json")),
 			settings("Rule hits, every worker's", []string{"rule_hits"}, stateFile(cfg, "rule-hits.json")),
 			settings("Repeat offenders (their count of bans)", []string{"offenders"}, stateFile(cfg, "offenders.json")),
 			settings("Hosts, routes, bot rules, bypasses, servers drained or in maintenance", []string{"hosts", "routes", "bot_rules", "bypass", "servers"},

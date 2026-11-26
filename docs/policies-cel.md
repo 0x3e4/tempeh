@@ -123,8 +123,13 @@ counts up to 100 000 keys; one dropped early counts from zero again.
 ## Exceptions
 
 A rule that is wrong somewhere, and right everywhere else, gets an
-exception in tempeh.yaml, by its id: a policy rule, a shipped one
-included, or a Sigma rule. Where `when` holds, the rule's match is taken:
+exception, by its id: a policy rule, a shipped one included, or a Sigma
+rule. The quickest is from a decision the rule matched: *except here* in
+its trace on the dashboard ([An exception from a decision](built-in-dashboard.md#decisions)),
+or `tempeh ctl except <id> -when '…' [-note …]`, with `-test` to see first
+what it would take and `-rm` to take it out. Those go into tempeh.yaml
+where the dashboard writes it, else into `rule_exceptions.json` in the
+data directory (shared over Redis in a cluster). By hand, in tempeh.yaml:
 
 ```yaml
 rule_exceptions:
@@ -155,8 +160,13 @@ it holds, so a client cannot get the trust back by making it fail. The
 rule tester judges a rule without its exceptions, and the count of the
 matches they took is each worker's own. A correlation over a
 rule counts that rule's matches whatever its exceptions say: give the
-correlation an exception of its own. Changes apply on reload, and a rule
-in shadow starts its week over.
+correlation an exception of its own. One made on the dashboard or with
+`ctl except` applies at once, one written by hand on reload, and a rule
+in shadow starts its week over either way. With `write_config: on` and a
+tempeh.yaml tempeh cannot write, a change is refused (503) rather than
+kept in the data directory. An exception kept there for a rule that went
+(a SigmaHQ rule retired, say) is a warning at every reload; `tempeh ctl
+except <id> -rm -when '…'` takes it out.
 
 ## CEL functions
 

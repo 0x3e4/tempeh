@@ -1612,8 +1612,9 @@ func (c *Config) SyncedSigma() string {
 }
 
 // BuildRules compiles policies and Sigma rules into a rule set. modes
-// overrides the mode of individual rules by id (nil for none).
-func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Diagnostics) {
+// overrides the mode of individual rules by id (nil for none); more are
+// the exceptions made at runtime, beside rule_exceptions.
+func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleException) (*engine.RuleSet, *Diagnostics) {
 	d := &Diagnostics{}
 	// Rules read client.lookups.<id> for every service with a lookup.
 	engine.SetLookups(lookup.Defs(c.Services()))
@@ -1654,7 +1655,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 	d.PolicyWarnings = append(append(policy.CostWarnings(rules), policy.TypeWarnings(rules)...), c.APIRouteWarnings()...)
 	rs := engine.NewRuleSet(rules, c.Thresholds)
 	rs.FailClosed = !c.FailOpen
-	rs.SetExceptions(c.exceptions(rules, d))
+	rs.SetExceptions(c.exceptions(rules, more, d))
 	return rs, d
 }
 
@@ -1779,8 +1780,8 @@ const maxExceptionNote = 200
 // exceptions compiles rule_exceptions for rules: an exception that reads
 // the response, of a rule that is done before there is one, is an error
 // and left out; one of a rule that is not there is a warning.
-func (c *Config) exceptions(rules []engine.Rule, d *Diagnostics) map[string][]engine.Exception {
-	if len(c.RuleExceptions) == 0 {
+func (c *Config) exceptions(rules []engine.Rule, more []state.RuleException, d *Diagnostics) map[string][]engine.Exception {
+	if len(c.RuleExceptions) == 0 && len(more) == 0 {
 		return nil
 	}
 	phase := map[string]engine.Phase{}
@@ -1788,23 +1789,38 @@ func (c *Config) exceptions(rules []engine.Rule, d *Diagnostics) map[string][]en
 		phase[r.Meta().ID] = r.Meta().Phase
 	}
 	out := map[string][]engine.Exception{}
-	for _, id := range slices.Sorted(maps.Keys(c.RuleExceptions)) {
+	seen := map[string]bool{} // rule and condition: tempeh.yaml's first
+	add := func(id, where string, e engine.Exception) {
 		p, ok := phase[id]
 		if !ok {
-			d.PolicyWarnings = append(d.PolicyWarnings, fmt.Sprintf("rule_exceptions.%s: no rule has this id", id))
-			continue
+			d.PolicyWarnings = append(d.PolicyWarnings, fmt.Sprintf("%s: no rule has this id", where))
+			return
 		}
+		e.When, e.Note = strings.TrimSpace(e.When), strings.TrimSpace(e.Note)
+		key := state.ExceptionKey(id, e.When)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		cond, resp, err := policy.CompileException(e.When)
+		if err == nil && resp && p != engine.PhaseResponse {
+			err = errors.New("reads resp, but the rule is done before the response")
+		}
+		if err != nil {
+			d.PolicyErrors = append(d.PolicyErrors, fmt.Errorf("%s: %w", where, err))
+			return
+		}
+		e.Cond = cond
+		out[id] = append(out[id], e)
+	}
+	for _, id := range slices.Sorted(maps.Keys(c.RuleExceptions)) {
 		for i, e := range c.RuleExceptions[id] {
-			cond, resp, err := policy.CompileException(e.When)
-			if err == nil && resp && p != engine.PhaseResponse {
-				err = errors.New("reads resp, but the rule is done before the response")
-			}
-			if err != nil {
-				d.PolicyErrors = append(d.PolicyErrors, fmt.Errorf("rule_exceptions.%s[%d]: %w", id, i, err))
-				continue
-			}
-			out[id] = append(out[id], engine.Exception{When: strings.TrimSpace(e.When), Note: strings.TrimSpace(e.Note), Cond: cond})
+			add(id, fmt.Sprintf("rule_exceptions.%s[%d]", id, i), engine.Exception{When: e.When, Note: e.Note, From: engine.FromConfig})
 		}
+	}
+	// Those made on the dashboard where tempeh.yaml is not written.
+	for _, e := range more {
+		add(e.Rule, "the exception of "+e.Rule+" made on the dashboard", engine.Exception{When: e.When, Note: e.Note, From: engine.FromDashboard, By: e.By, Added: e.Added})
 	}
 	return out
 }

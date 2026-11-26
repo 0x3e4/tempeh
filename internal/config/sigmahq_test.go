@@ -34,7 +34,7 @@ func TestImageSigmaHQRulesStartInShadow(t *testing.T) {
 	cfg.Policies = nil
 	cfg.Sigma.Paths = []string{dir}
 	cfg.Sigma.Overrides = map[string]sigma.Override{"chosen": {Mode: "enforce"}}
-	rs, _ := cfg.BuildRules(nil)
+	rs, _ := cfg.BuildRules(nil, nil)
 	modes := map[string]engine.Mode{}
 	for _, r := range rs.Rules {
 		modes[r.Meta().ID] = r.Meta().Mode
@@ -45,7 +45,7 @@ func TestImageSigmaHQRulesStartInShadow(t *testing.T) {
 	if modes["chosen"] != engine.ModeEnforce || modes["own"] != engine.ModeEnforce {
 		t.Errorf("an override or a local rule lost its mode: %v", modes)
 	}
-	if rs, _ := cfg.BuildRules(map[string]engine.Mode{"everyone": engine.ModeEnforce}); rs != nil {
+	if rs, _ := cfg.BuildRules(map[string]engine.Mode{"everyone": engine.ModeEnforce}, nil); rs != nil {
 		for _, r := range rs.Rules {
 			if r.Meta().ID == "everyone" && r.Meta().Mode != engine.ModeEnforce {
 				t.Error("a mode set at runtime does not enforce it")

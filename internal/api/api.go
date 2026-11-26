@@ -81,6 +81,9 @@ type API struct {
 	Reload    func() (*config.Diagnostics, error)
 	Config    func() *config.Config // the configuration currently in effect
 	Modes     *state.RuleModes
+	// Exceptions are the rule exceptions made on the dashboard where
+	// tempeh.yaml is not written (rule_exceptions is where it is).
+	Exceptions *state.Exceptions
 	// RuleHits are the rules' hits of every worker together, kept across
 	// restarts; nil: this worker's since it started.
 	RuleHits *state.RuleHits
@@ -188,7 +191,10 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/stats", read(a.stats))
 	mux.HandleFunc("GET /v1/rules", read(a.rules))
 	mux.HandleFunc("GET /v1/rules/{id}/source", read(a.ruleSource))
+	mux.HandleFunc("POST /v1/rules/{id}/exceptions/test", read(a.testException))
 	mux.HandleFunc("PATCH /v1/rules/{id}", op(a.setRuleMode))
+	mux.HandleFunc("POST /v1/rules/{id}/exceptions", op(a.addException))
+	mux.HandleFunc("DELETE /v1/rules/{id}/exceptions", op(a.removeException))
 	mux.HandleFunc("POST /v1/reload", write(a.reload))
 	mux.HandleFunc("POST /v1/logs/test", write(a.testLogs))
 	mux.HandleFunc("GET /v1/sigma", read(a.listSigma))

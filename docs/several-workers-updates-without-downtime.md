@@ -61,7 +61,7 @@ Shared through files in `/data`, changed under a lock:
 | Shared | How |
 | --- | --- |
 | **Bans** | `ctl ban` on any worker applies on all of them within `cluster.sync` (1 s). Hits add up. |
-| **Rule modes, uploaded and synced Sigma rules** | `ctl rule`, `ctl sigma add/rm` and `ctl sigma sync` on any worker; the others reload. One worker downloads the SigmaHQ rules for all. |
+| **Rule modes and exceptions, uploaded and synced Sigma rules** | `ctl rule`, `ctl except`, `ctl sigma add/rm` and `ctl sigma sync` on any worker; the others reload. One worker downloads the SigmaHQ rules for all. |
 | **Decisions and stats** | each worker writes its own event log (`events.<node>.jsonl`) and reads the others'. |
 | **Tokens** | the first worker creates them; the others use them. |
 

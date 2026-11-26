@@ -51,11 +51,11 @@ func TestRuleExceptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rs, d := c.BuildRules(nil)
+	rs, d := c.BuildRules(nil, nil)
 	if len(d.PolicyErrors) != 1 || !strings.Contains(d.PolicyErrors[0].Error(), "rule_exceptions.keyword[1]: reads resp") {
 		t.Errorf("errors: %v", d.PolicyErrors)
 	}
-	if !strings.Contains(strings.Join(d.PolicyWarnings, "\n"), "rule_exceptions.gone: no rule has this id") {
+	if !strings.Contains(strings.Join(d.PolicyWarnings, "\n"), "rule_exceptions.gone[0]: no rule has this id") {
 		t.Errorf("warnings: %v", d.PolicyWarnings)
 	}
 	req := &engine.Request{Host: "git.example.com", Path: "/team/app.git/info/refs"}
@@ -84,7 +84,7 @@ func TestExceptionReadsResp(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, d := c.BuildRules(nil); len(d.PolicyErrors) != 1 {
+		if _, d := c.BuildRules(nil, nil); len(d.PolicyErrors) != 1 {
 			t.Errorf("%s: %v", when, d.PolicyErrors)
 		}
 	}

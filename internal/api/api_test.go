@@ -67,7 +67,7 @@ func setupWith(t *testing.T, extra string) *env {
 		t.Fatal(err)
 	}
 	modes, _ := state.NewRuleModes(e.modeFile)
-	rs, _ := cfg.BuildRules(modes.All())
+	rs, _ := cfg.BuildRules(modes.All(), nil)
 	eng := engine.New(rs)
 	bans, _ := state.NewBans("")
 	evlog, _ := events.Open(cfg.Events)
@@ -82,7 +82,7 @@ func setupWith(t *testing.T, extra string) *env {
 	a := &API{Version: "1.2.3", Edge: srv, Token: "admin", ReadToken: "reader", Modes: modes, Started: time.Now(),
 		Config: func() *config.Config { return cfg },
 		Reload: func() (*config.Diagnostics, error) {
-			rs, d := cfg.BuildRules(modes.All())
+			rs, d := cfg.BuildRules(modes.All(), nil)
 			eng.Swap(rs)
 			return d, nil
 		}}

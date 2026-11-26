@@ -11,7 +11,7 @@ Either way, roles say who may do what.
 | Role | May |
 | --- | --- |
 | `viewer` | read everything, test rules |
-| `operator` | also ban and unban, unblock from the kernel list, forgive or always allow a client, bypass and challenge everyone, set rule modes, share decisions, drain an upstream address or put it in maintenance |
+| `operator` | also ban and unban, unblock from the kernel list, forgive or always allow a client, bypass and challenge everyone, set rule modes and rule exceptions, share decisions, drain an upstream address or put it in maintenance |
 | `admin` | also add and remove rules and Sigma rules, hosts, routes and bot rules, reload, fetch the Sigma rules; tokens, the pages, alerts, address lists and the lookups; read the audit log |
 
 ```yaml

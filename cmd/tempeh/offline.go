@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -31,6 +32,20 @@ func loadModes(cfg *config.Config) map[string]engine.Mode {
 	return m.All()
 }
 
+// loadExceptions reads the rule exceptions made on the dashboard, as
+// loadModes does the modes.
+func loadExceptions(cfg *config.Config) []state.RuleException {
+	if cfg.State.BansFile == "" {
+		return nil
+	}
+	x, err := state.NewExceptions(filepath.Join(filepath.Dir(cfg.State.BansFile), "rule_exceptions.json"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "warning:", err)
+		return nil
+	}
+	return x.List()
+}
+
 // pathList is a repeatable string flag.
 type pathList []string
 
@@ -47,7 +62,7 @@ func cmdCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, d := cfg.BuildRules(loadModes(cfg))
+	_, d := cfg.BuildRules(loadModes(cfg), loadExceptions(cfg))
 	fmt.Printf("config ok, upstream %s\n", cfg.Upstream)
 	fmt.Printf("policies: %d rules loaded from %s\n", d.Policies, strings.Join(cfg.Policies, ", "))
 	for _, e := range d.PolicyErrors {
@@ -181,7 +196,7 @@ func cmdSimulate(args []string) error {
 	if *evPath == "" || *evPath == "-" {
 		return errors.New("no event file: pass -events")
 	}
-	rs, d := cfg.BuildRules(loadModes(cfg))
+	rs, d := cfg.BuildRules(loadModes(cfg), loadExceptions(cfg))
 	for _, e := range d.PolicyErrors {
 		fmt.Println("policy error:", e)
 	}

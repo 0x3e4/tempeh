@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counts nowhere, the rule's own `rate` included. The rules page, `tempeh
   ctl rules` and `GET /v1/rules` list a rule's exceptions and the matches
   they took; `overruled:<rule id>` finds those decisions.
+- An exception from a decision: *except here* beside each rule in a
+  decision's trace (operators) offers the request's host, route or path,
+  network and address as its pieces, makes the condition, takes a note,
+  and says before it is added how many of the decisions in memory where
+  the rule matched it would take, with examples. *Remove* under *Rules*
+  takes it out. `tempeh ctl except <id> -when … [-test | -rm]` and
+  `POST`/`DELETE /v1/rules/{id}/exceptions` do the same. They go into
+  tempeh.yaml where it is written, else into the data directory, shared
+  over Redis in a cluster.
 
 ### Changed
 

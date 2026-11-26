@@ -168,6 +168,11 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Rule exceptions made on the dashboard where tempeh.yaml is not written.
+	ruleExceptions, err := state.NewExceptions(stateFile(cfg, "rule_exceptions.json"))
+	if err != nil {
+		return err
+	}
 	tokens, err := state.NewTokens(stateFile(cfg, "tokens.json"))
 	if err != nil {
 		return err
@@ -280,6 +285,7 @@ func cmdRun(args []string) error {
 		routes.Pend()
 		servers.Pend()
 		botRules.Pend()
+		ruleExceptions.Pend()
 		tokens.Pend()
 		secrets.Pend()
 		offenders.Pend()
@@ -299,6 +305,7 @@ func cmdRun(args []string) error {
 			func() error { return routes.Share(cl.Set("routes")) },
 			func() error { return servers.Share(cl.Set("servers")) },
 			func() error { return botRules.Share(cl.Set("bot_rules")) },
+			func() error { return ruleExceptions.Share(cl.Set("rule_exceptions")) },
 			func() error { return tokens.Share(cl.Set("api_tokens")) },
 			func() error { return secrets.Share(cl.Set("secrets")) },
 			func() error { return offenders.Share(cl.Set("offenders")) },
@@ -331,7 +338,11 @@ func cmdRun(args []string) error {
 		}
 	}
 	sharedNow.Store(stateShared)
-	rs, diag := cfg.BuildRules(modes.All())
+	// The exceptions the rules were last built with: a change made here
+	// rebuilds them at once, one another worker made at the next sync.
+	var builtExceptions atomic.Uint64
+	builtExceptions.Store(ruleExceptions.Gen())
+	rs, diag := cfg.BuildRules(modes.All(), ruleExceptions.List())
 	logDiagnostics(log, diag)
 	eng := engine.New(rs)
 
@@ -615,12 +626,13 @@ func cmdRun(args []string) error {
 	shared.Store(sharedSigma(cfg))
 	configFile := configWriter(cfg, *cfgPath)
 	admin := &api.API{
-		Version:   version,
-		Edge:      srv,
-		Token:     token,
-		ReadToken: readToken,
-		Modes:     modes,
-		RuleHits:  ruleHits,
+		Version:    version,
+		Edge:       srv,
+		Token:      token,
+		ReadToken:  readToken,
+		Modes:      modes,
+		Exceptions: ruleExceptions,
+		RuleHits:   ruleHits,
 		// Read once at startup: changing who may scrape needs a restart.
 		MetricsAuth: cfg.Admin.MetricsAuth,
 		Log:         log,
@@ -650,7 +662,8 @@ func cmdRun(args []string) error {
 					Title: "config reload failed", Lines: []string{err.Error(), "the previous configuration stays active"}})
 				return nil, err
 			}
-			rs, diag := fresh.BuildRules(modes.All())
+			builtExceptions.Store(ruleExceptions.Gen())
+			rs, diag := fresh.BuildRules(modes.All(), ruleExceptions.List())
 			// Against what the process started with, not the last reload:
 			// a change only a restart takes up stays listed on every reload
 			// until then, not only on the first one after it.
@@ -790,6 +803,13 @@ func cmdRun(args []string) error {
 			return reload
 		}
 		go cl.Run(ctx)
+	}
+	// Exceptions another worker made need the rules rebuilt here too.
+	clusterMore := more
+	more = func(report func(string, error)) bool {
+		changed := clusterMore != nil && clusterMore(report)
+		report("rule exceptions not reloaded", ruleExceptions.Refresh())
+		return changed || ruleExceptions.Gen() != builtExceptions.Load()
 	}
 	// Changes written into tempeh.yaml reach the workers on other hosts,
 	// which make them in their own files.
@@ -1170,7 +1190,7 @@ func syncShared(ctx context.Context, every time.Duration, bans *state.Bans, mode
 				changed = true
 			}
 			if changed || sigmaChanged() {
-				log.Info("rule modes or shared Sigma rules changed on disk, reloading")
+				log.Info("rule modes, rule exceptions or shared Sigma rules changed, reloading")
 				_, err := reload()
 				report("reload failed", err)
 			}

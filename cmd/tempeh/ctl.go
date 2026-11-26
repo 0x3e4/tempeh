@@ -36,6 +36,8 @@ Commands:
                                   rules with hit counters
   rule <id> -mode enforce|shadow|off|default
                                   change a rule's mode at runtime (persisted)
+  except <id> -when CEL [-note text] [-test | -rm]
+                                  where a rule is wrong: take its matches there (rule_exceptions)
   reload                          reload policies and Sigma rules from disk
   logs test                       send every log output (logging.outputs) a
                                   test record and say whether it arrived
@@ -213,6 +215,8 @@ func cmdCtl(args []string) error {
 		return c.share(rest)
 	case "shares":
 		return c.shares(rest)
+	case "except":
+		return c.except(rest)
 	case "rule":
 		return c.ruleMode(rest)
 	case "sigma":

@@ -71,7 +71,7 @@ state: {rule_modes_file: `+filepath.Join(dir, "modes.json")+`}
 	}
 	reload := func() (*config.Diagnostics, error) {
 		w.modes.Refresh()
-		rs, d := cfg.BuildRules(w.modes.All())
+		rs, d := cfg.BuildRules(w.modes.All(), nil)
 		w.rs.Store(rs)
 		return d, nil
 	}

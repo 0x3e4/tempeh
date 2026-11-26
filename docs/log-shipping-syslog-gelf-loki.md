@@ -12,7 +12,7 @@ collector in between. Each output picks the streams it wants:
 The `audit` stream holds:
 
 - every change through the admin API or the dashboard: bans, unbans,
-  bypasses, rule modes, rules, Sigma uploads and syncs with the rules they
+  bypasses, rule modes and exceptions, rules, Sigma uploads and syncs with the rules they
   changed, hosts, routes, tokens, shared links, reloads. Each with who made
   it (user or token, and role), peer address and result, even when the
   change failed or broke half way;

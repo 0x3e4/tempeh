@@ -84,6 +84,9 @@ type ConfigOp struct {
 	// list): Append adds Item only when none has this name, Remove takes
 	// the one that does.
 	Named string `json:"named,omitempty"`
+	// When: as Named, for the exceptions of a rule (rule_exceptions), by
+	// their condition.
+	When string `json:"when,omitempty"`
 	// Shape: Value is a route list or a backend (routedoc.go), decoded back
 	// into that form from the JSON it came in, so every file writes it alike.
 	Shape string `json:"shape,omitempty"`
@@ -111,6 +114,10 @@ func (a *API) changes(ops []ConfigOp) ([]confedit.Change, error) {
 		}
 		if o.Named != "" {
 			c.Match = sameName(o.Named)
+			c.Unique = o.Append != nil
+		}
+		if o.When != "" {
+			c.Match = sameWhen(o.When)
 			c.Unique = o.Append != nil
 		}
 		if o.KeyHost {

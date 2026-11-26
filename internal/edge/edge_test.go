@@ -143,7 +143,7 @@ events: {path: ""}
 	if err != nil {
 		t.Fatal(err)
 	}
-	rs, diag := cfg.BuildRules(nil)
+	rs, diag := cfg.BuildRules(nil, nil)
 	if !diag.OK() {
 		t.Fatalf("rules failed to load: %v %+v", diag.PolicyErrors, diag.Sigma.Failed)
 	}

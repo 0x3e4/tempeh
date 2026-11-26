@@ -422,7 +422,10 @@ tr.is-hidden td { color: var(--color-muted); }
 /* The dashboard is a working surface: its notes and paragraphs run the full width. */
 p:not([class]) { max-width: none; }
 .rule-title { display: block; max-width: 100%; text-align: left; color: var(--color-ink); }
-.rule-except { display: block; max-width: 100%; text-align: left; }
+.rule-except { display: grid; gap: var(--space-3xs); justify-items: start; max-width: 100%; text-align: left; }
+.rule-except__one { overflow-wrap: anywhere; }
+.except-here { display: inline-block; margin-inline-start: var(--space-xs); }
+.textarea.except__when { min-height: calc(3lh + 2 * var(--space-xs)); white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
 .compact .select--row { height: 26px; padding-inline: var(--space-xs); font-size: var(--text-xs); }
 td.fill-wide { width: 100%; max-width: 0; }
 td.fill-wide .clip { max-width: 100%; }

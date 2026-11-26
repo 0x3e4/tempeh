@@ -1039,6 +1039,8 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/bans/{id}", op(a.removeBan))
 	mux.HandleFunc("DELETE /api/blocklist", op(a.removeBlock))
 	mux.HandleFunc("PATCH /api/rules/{id}", op(a.setRuleMode))
+	mux.HandleFunc("POST /api/rules/{id}/exceptions", op(a.addException))
+	mux.HandleFunc("DELETE /api/rules/{id}/exceptions", op(a.removeException))
 	mux.HandleFunc("POST /api/policies", adm(a.addPolicy))
 	mux.HandleFunc("DELETE /api/policies/{id}", adm(a.removePolicy))
 	mux.HandleFunc("POST /api/sigma", adm(a.addSigma))

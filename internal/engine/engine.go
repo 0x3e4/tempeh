@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // Tri is a three-valued match result. Unknown means the rule depends on
@@ -147,8 +148,20 @@ type Cond interface {
 type Exception struct {
 	When string `json:"when"`
 	Note string `json:"note,omitempty"`
-	Cond Cond   `json:"-"`
+	// From: where it is kept, FromConfig or FromDashboard; By and Added
+	// say who made one on the dashboard, and when.
+	From  string    `json:"from,omitempty"`
+	By    string    `json:"by,omitempty"`
+	Added time.Time `json:"added,omitzero"`
+	Cond  Cond      `json:"-"`
 }
+
+// Where an exception is kept: rule_exceptions in tempeh.yaml, or the
+// table of those made on the dashboard where tempeh.yaml is not written.
+const (
+	FromConfig    = "tempeh.yaml"
+	FromDashboard = "dashboard"
+)
 
 // name is how a match names the exception that took it.
 func (e *Exception) name() string {
