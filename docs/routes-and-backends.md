@@ -62,7 +62,7 @@ path (`/api/caf%C3%A9`) are the upstream's business.
 
 | Variable | Fields |
 |---|---|
-| `req` | `ip`, `method`, `scheme`, `host`, `host_normalized`, `path`, `path_normalized`, `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers`, `header_names` |
+| `req` | `ip`, `method`, `scheme`, `host`, `host_normalized`, `path`, `path_normalized`, `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers`, `header_names`, `proxy` |
 | `client` | `ip`, `country`, `asn`, `as_org`, `hosting`, `onion` |
 | `tls` | `present`, `ja4`, `version`, `sni`, `alpn` |
 

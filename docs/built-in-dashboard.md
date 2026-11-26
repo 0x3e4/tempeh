@@ -354,6 +354,7 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `reason`, `shadow_action` (where shadow rules would have done otherwise),
 `rules` (`rule`), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
 (`true` or `false`), `country`, `asn` (`24940` or `AS24940`), `backend`,
+`proxy` (`cloudflare`, or `trusted` for another; see [Behind a CDN](behind-a-cdn.md#in-the-rules)),
 `user_agent` (`ua`), `ja4`, `ja4_r`, `tls_version` (`13` for TLS 1.3), `alpn`,
 `cipher` (a cipher suite the hello offered, by hex or name), `sni`, `api`, `api_operation` (`op`),
 `mcp_endpoint` (`mcp`), `login` (a [login endpoint](logins.md#logins),

@@ -165,7 +165,10 @@ func (c *Config) checkMCPServer() error {
 // by an MCP client: trusted_proxies, kernel.never_escalate and
 // dashboard.mcp.allow_from.
 func (c *Config) Protected() []netip.Prefix {
-	out := append([]netip.Prefix{}, c.trusted...)
+	var out []netip.Prefix
+	for _, r := range c.trusted {
+		out = append(out, r.prefix)
+	}
 	out = append(out, c.neverEscalate...)
 	return append(out, c.Dashboard.MCP.allowFrom...)
 }

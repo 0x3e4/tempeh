@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/page"
+	"github.com/0x3e4/tempeh/internal/stats"
 )
 
 // hotLimits are the limits a reload changes without a restart.
@@ -37,6 +39,7 @@ type hotLimits struct {
 	botCategories  map[string]string // bots.categories: the bot rules in tempeh.yaml
 	tlsVerify      string            // upstream_tls_verify, for routes added at runtime
 	upstreamAllow  config.Allow      // upstream_allow: what guarded routes may reach anyway
+	originLock     []string          // origin_lock, normalized
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -60,6 +63,19 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	if s.APIs != nil {
 		s.APIs.Configure(cfg.OpenAPI.APIs)
 	}
+	// origin_lock goes by trusted_proxies, which only a restart takes up:
+	// with other ranges than those running, a new lock would refuse what
+	// comes through the proxy. It waits for the restart then.
+	lock := cfg.LockedHosts()
+	if !slices.Equal(cfg.TrustedProxies, s.cfg.TrustedProxies) {
+		lock = nil
+		if old := s.limits.Load(); old != nil {
+			lock = old.originLock
+		}
+		if !slices.Equal(lock, cfg.LockedHosts()) {
+			s.log.Warn("origin_lock waits for a restart: trusted_proxies changed, and only a restart takes it up")
+		}
+	}
 	visitorName, clearanceName := cfg.VisitorCookie.Name, cfg.Challenge.Cookie
 	if visitorName == "" || clearanceName == "" { // a hand-made config
 		visitorName, clearanceName = visitorCookie, clearanceCookie
@@ -68,7 +84,19 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories})
+		botCategories: cfg.Bots.Categories, originLock: lock})
+}
+
+// roundTheProxy reports whether req is for a host of origin_lock and came
+// straight to tempeh, round the proxy in front of it: through no proxy of
+// trusted_proxies (req.Proxy; for a reverse proxy's question, the hop
+// before that proxy).
+func (s *Server) roundTheProxy(req *engine.Request) bool {
+	lock := s.limits.Load().originLock
+	if len(lock) == 0 || req.Proxy != "" {
+		return false
+	}
+	return slices.Contains(lock, "*") || config.HostMatches(lock, stats.Host(req.Host))
 }
 
 // readBody reads the first limits.buffer_body bytes of the body before the

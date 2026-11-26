@@ -131,6 +131,7 @@ Besides these, where they apply:
 | `query` | the request had a query (redacted) |
 | `bot`, `bot_verified`, `bot_verifiable` | a client that claims to be a bot |
 | `backend` | the route that took it |
+| `proxy` | it came through a trusted proxy: `cloudflare`, or `trusted` for another |
 | `api`, `api_operation`, `api_unknown` | an API |
 | `mcp_endpoint` | an MCP endpoint |
 | `login`, `login_failed` | a login attempt: its endpoint, and whether it failed (the account is in the whole decision only) |

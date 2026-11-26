@@ -106,6 +106,9 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 	if r.Backend != "" {
 		add("backend", r.Backend)
 	}
+	if r.Proxy != "" {
+		add("proxy", r.Proxy)
+	}
 	if r.API.Name != "" {
 		add("api", r.API.Name)
 		if r.API.Operation != "" {

@@ -241,6 +241,10 @@ type Config struct {
 	// empty when tempeh is the first hop.
 	TrustedProxies []string `yaml:"trusted_proxies"`
 	JA4Header      string   `yaml:"ja4_header"`
+	// OriginLock are hosts only to be reached through a trusted proxy (a
+	// CDN in front): a request to one that comes straight to tempeh, round
+	// the proxy, is refused. Patterns as hosts has them.
+	OriginLock []string `yaml:"origin_lock"`
 
 	// Hosts are the names tempeh serves ("shop.example.com",
 	// "*.example.com"). A request naming another gets 421: otherwise an
@@ -658,7 +662,8 @@ type Config struct {
 	// fail to get past it.
 	FailOpen bool `yaml:"fail_open"`
 
-	trusted       []netip.Prefix
+	trusted       []proxyRange
+	originLock    []string // origin_lock, normalized
 	neverEscalate []netip.Prefix
 	upstreamAllow Allow
 }
@@ -1263,8 +1268,27 @@ func Load(path string) (*Config, error) {
 		c.hosts = append(c.hosts, n)
 	}
 	var err error
-	if c.trusted, err = parsePrefixes("trusted_proxies", c.TrustedProxies); err != nil {
+	if c.trusted, err = parseProxies(c.TrustedProxies); err != nil {
 		return nil, err
+	}
+	for _, h := range c.OriginLock {
+		if strings.TrimSpace(h) == "*" {
+			c.originLock = append(c.originLock, "*")
+			continue
+		}
+		n, ok := HostPattern(h)
+		if !ok {
+			return nil, fmt.Errorf("origin_lock: %q is not a host name, an address or *.domain", h)
+		}
+		c.originLock = append(c.originLock, n)
+	}
+	if len(c.originLock) > 0 && len(c.trusted) == 0 {
+		return nil, errors.New("origin_lock needs trusted_proxies: the proxies its hosts are reached through, such as cloudflare")
+	}
+	if len(c.originLock) > 0 && len(c.Hosts) == 0 && !c.LocksAll() {
+		// With any name served, a request round the proxy would ask for
+		// the same site by another (its address, a made-up name).
+		return nil, errors.New(`origin_lock needs hosts, or "*" for every host: with any name served, a request round the proxy asks for the site by another name`)
 	}
 	if c.neverEscalate, err = parsePrefixes("kernel.never_escalate", c.Kernel.NeverEscalate); err != nil {
 		return nil, err
@@ -1491,22 +1515,6 @@ func (c *Config) MayEscalateRange(p netip.Prefix) bool {
 		}
 	}
 	return true
-}
-
-// Trusted reports whether a direct peer may set forwarding headers. A Tor
-// circuit never may, whatever range of trusted_proxies holds it (fc00::/7
-// for a container network): it is a visitor of the onion service.
-func (c *Config) Trusted(a netip.Addr) bool {
-	a = a.Unmap()
-	if onion.Circuit(a) {
-		return false
-	}
-	for _, p := range c.trusted {
-		if p.Contains(a) {
-			return true
-		}
-	}
-	return false
 }
 
 // Diagnostics lists problems found while loading rules.

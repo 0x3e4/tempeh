@@ -144,7 +144,9 @@ browsers as well.
 | `TEMPEH_TRUSTED_PROXIES` | the balancer's address, and only that (`trusted_proxies`) |
 
 With `listen.proxy_protocol`, peers in `trusted_proxies` must start every
-connection with the header (v1 or v2). Everyone else connects as usual.
+connection with the header (v1 or v2). Everyone else connects as usual,
+and so do the ranges of a proxy given by name (`cloudflare`): only an
+address you list may send the header.
 tor's header for an onion service goes to a listener of its own,
 `listen.onion` (see [Onion services](onion-services-tor.md#onion-services-tor)).
 

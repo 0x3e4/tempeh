@@ -1249,6 +1249,7 @@
     ["country", "", tr("a two-letter code")],
     ["asn", "", tr("a network: 24940 or AS24940")],
     ["backend", "", tr("the route that took the request")],
+    ["proxy", "", tr("the trusted proxy it came through: cloudflare, or trusted for another")],
     ["user_agent", "ua", tr("the whole User-Agent")],
     ["ja4", "", tr("the TLS fingerprint")],
     ["ja4_r", "", tr("the TLS fingerprint unhashed: its ciphers, extensions and signature algorithms as hex")],
@@ -1316,6 +1317,7 @@
       country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
       asn: () => keys("networks").map(asnOf),
       backend: () => of((e) => e.request.backend),
+      proxy: () => ["cloudflare", "trusted"],
       user_agent: () => of((e) => (e.request.headers || {})["user-agent"]),
       ja4: () => keys("ja4").concat(of((e) => (e.request.tls || {}).ja4)),
       mcp_endpoint: () => keys("mcp_calls"),
@@ -1919,6 +1921,7 @@
     }
     if (c.onion) facts.push([tr("onion service"), tr("came through Tor: the address is the visitor's circuit, and a new circuit is a new client")]);
     if (c.asn) facts.push([tr("network"), el("button", { type: "button", class: "link", title: tr("Show decisions from this network"), onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "")) + (c.hosting ? ", " + tr("rents out servers") : ""))]);
+    if (r.proxy) facts.push([tr("came through"), el("button", { type: "button", class: "link", title: tr("Show the decisions that came through it"), onclick: () => filterQuery("proxy:" + r.proxy) }, r.proxy === "cloudflare" ? "Cloudflare" : tr("a trusted proxy"))]);
     if (r.backend) facts.push([tr("route"), el("button", { type: "button", class: "link", title: tr("Show the decisions this route took"), onclick: () => filterBy("backend", r.backend) }, clean(r.backend))]);
     if (c.feeds && c.feeds.length) facts.push([tr("on the lists"), clean(c.feeds.join(", "))]);
     for (const id of Object.keys(c.lookups || {}).sort()) {

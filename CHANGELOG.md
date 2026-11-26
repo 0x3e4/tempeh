@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the Worker cannot drop. Workers make a cheap proxy that rotates
   through Cloudflare's addresses. A Worker of the request's own site is
   left out, and a decision's trace names the Worker's zone.
+- Behind Cloudflare: `trusted_proxies: [cloudflare]` takes its published
+  ranges, built in. `origin_lock` names hosts only to be reached through
+  `trusted_proxies`: a request for one that comes straight to tempeh,
+  round the CDN, gets 403 before any rule, held against no one. `"*"`
+  locks every host; a lock on some needs `hosts`. Asked by a reverse
+  proxy (auth), the hop before it counts. The PROXY protocol is taken only
+  from addresses listed, not from a named proxy's ranges. Rules and
+  routes see the proxy as `req.proxy` (`cloudflare`, `trusted` or `""`),
+  a decision's details say what it came through, and the search, log
+  shipping and Graylog have it as `proxy`. A new page, *Behind a CDN*.
 
 ### Changed
 

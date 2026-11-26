@@ -397,6 +397,7 @@ func (r row) event(source, at string, link func(id string, t time.Time) string) 
 	q.ClientIP, q.Method, q.Scheme, q.Host = r.str("client_ip"), r.str("method"), r.str("scheme"), r.str("http_host")
 	q.Path, q.Query, q.Proto, q.Status = r.str("path"), r.str("query"), r.str("proto"), int(r.num("status"))
 	q.Backend = r.str("backend")
+	q.Proxy = r.str("proxy")
 	if ua := r.str("user_agent"); ua != "" {
 		q.Headers = map[string]string{"user-agent": ua}
 	}

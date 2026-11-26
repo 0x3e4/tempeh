@@ -50,6 +50,7 @@ var reloaded = map[string]bool{
 	"write_config":             true, // the API reads the current config
 	"rule_modes":               true, // BuildRules
 	"bots.categories":          true, // SetLimits
+	"origin_lock":              true, // SetLimits; with trusted_proxies changed, at the restart
 }
 
 // restartOnly names what changed between two configurations that only a

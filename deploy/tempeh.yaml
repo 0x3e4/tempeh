@@ -4,7 +4,8 @@
 listen:
   http: ":8080"
   https: ":8443"          # default: disabled
-  # Read the PROXY protocol (v1/v2) from trusted_proxies, for a TCP load
+  # Read the PROXY protocol (v1/v2) from the addresses in trusted_proxies
+  # (never from a proxy given by name, such as cloudflare), for a TCP load
   # balancer in front (several workers, TLS and JA4 stay here). Those peers
   # must then send it. Or TEMPEH_PROXY_PROTOCOL=true.
   proxy_protocol: false
@@ -267,8 +268,15 @@ cluster:
 # tempeh is the first hop, otherwise clients could spoof their address.
 # The audit log reads it too: a proxy listed here in front of the dashboard
 # or the admin API makes it name the person's address, not the proxy's.
-# Read at startup.
-trusted_proxies: []       # or TEMPEH_TRUSTED_PROXIES, comma-separated
+# Addresses, ranges, or a proxy by name: cloudflare (its published ranges,
+# built in and updated with tempeh's releases). Read at startup.
+trusted_proxies: []       # or TEMPEH_TRUSTED_PROXIES, comma-separated; [cloudflare, 10.0.0.0/8]
+# Hosts only to be reached through trusted_proxies (a CDN in front): a
+# request for one that comes straight to tempeh gets 403 before any rule.
+# Patterns as hosts has them, "*" for every host; a lock on some hosts
+# needs hosts set, or a request round the proxy asks for another name.
+# Needs trusted_proxies; a reload takes it up.
+# origin_lock: ["*"]
 
 # The names tempeh serves ("shop.example.com", "*.example.com"). A request
 # for another gets 421 instead of reaching the upstream's default site,

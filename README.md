@@ -41,7 +41,7 @@ dashboard serves them under `docs/`.
 
 **Get started:** [Architecture](docs/architecture.md), [Quick start](docs/quick-start.md), [Configuration](docs/configuration.md), [Running it for real](docs/running-it-for-real.md)
 
-**Deploy:** [Behind your reverse proxy](docs/behind-your-reverse-proxy.md), [Routes and backends](docs/routes-and-backends.md), [Auth requests](docs/auth-requests-nginx-traefik-caddy.md), [Several workers](docs/several-workers-updates-without-downtime.md), [Several hosts](docs/several-hosts-redis.md), [Onion services](docs/onion-services-tor.md), [Kernel blocking](docs/kernel-blocking.md)
+**Deploy:** [Behind your reverse proxy](docs/behind-your-reverse-proxy.md), [Behind a CDN](docs/behind-a-cdn.md), [Routes and backends](docs/routes-and-backends.md), [Auth requests](docs/auth-requests-nginx-traefik-caddy.md), [Several workers](docs/several-workers-updates-without-downtime.md), [Several hosts](docs/several-hosts-redis.md), [Onion services](docs/onion-services-tor.md), [Kernel blocking](docs/kernel-blocking.md)
 
 **Detection:** [How a decision is made](docs/how-a-decision-is-made.md), [Policies (CEL)](docs/policies-cel.md), [Sigma rules](docs/sigma-rules.md), [Request bodies](docs/request-bodies.md), [Client signals](docs/client-signals.md), [Swarms](docs/swarms.md), [Anomalies](docs/anomalies.md), [Logins](docs/logins.md), [Costs](docs/costs.md), [Countries](docs/countries-geoip.md)
 

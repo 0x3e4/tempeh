@@ -34,7 +34,7 @@ func (s *Server) Run(ctx context.Context) error {
 		if err != nil || !s.cfg.Listen.ProxyProtocol {
 			return ln, err
 		}
-		return proxyListener{Listener: ln, trusted: s.cfg.Trusted}, nil
+		return proxyListener{Listener: ln, trusted: s.cfg.ProxyProtocolPeer}, nil
 	}
 
 	if addr := s.cfg.Listen.HTTP; addr != "" {

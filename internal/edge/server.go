@@ -367,6 +367,7 @@ type reqCtx struct {
 	cross        bool        // a browser's request another site's page made (crossSite)
 	bypassed     bool        // enforcement is suspended for this host
 	misdirected  bool        // a host tempeh does not serve (hosts)
+	originLocked bool        // a host of origin_lock, reached round its proxy
 	loginFull    bool        // turned away: the login endpoint had no place
 	loginAnswer  bool        // the upstream answered the login: loginFailed says how
 	loginFailed  bool
@@ -429,6 +430,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.releaseMCP(rc, rc.mcpReserved) }() // the message is held until the request is done
 	defer func() { s.apiBuffered.Add(-rc.apiReserved) }()
 	req := s.buildRequest(r, peer, rc.trustedPeer)
+	if auth {
+		req.Proxy = s.hopProxy(r)
+	}
 	rc.req = req
 	if !auth { // a proxy's question is never forwarded: it has no route
 		rc.route = s.chooseRoute(req, false)
@@ -498,6 +502,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rc.misdirected = true
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: ReasonMisdirected}
+	} else if s.roundTheProxy(req) {
+		rc.originLocked = true
+		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+			Reason: ReasonOriginLock}
 	} else if limited {
 		s.Counters.Limited.Add(1)
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
@@ -548,7 +556,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	d := &rc.decision
 	d.Errors = append(d.Errors, rc.route.errs...) // a route's when that failed to evaluate
-	if bypassed && !limited && !rc.misdirected {  // the concurrency cap protects tempeh itself
+	// Not waived: the concurrency cap protects tempeh itself, the origin
+	// lock the CDN in front.
+	if bypassed && !limited && !rc.misdirected && !rc.originLocked {
 		waive(d, bypass)
 	}
 	s.considerLookups(rc, d, ev.Ban != "", bypassed)
@@ -636,12 +646,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
 				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", s.shown(req.ClientIP), "request_id", req.ID)
 		}
-	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && !rc.misdirected && rc.mcpRefused == nil {
+	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && !rc.misdirected && !rc.originLocked && rc.mcpRefused == nil {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not
 		// abuse. Nor for MCP refusals: one AI platform's address serves
 		// many people's MCP clients. Nor for a host not served here: that
 		// is a name missing from hosts as often as a scanner's guess, and
 		// held against a client it would block it on the sites that are.
+		// Nor for a request round the proxy of origin_lock: a range of the
+		// proxy's missing from trusted_proxies would ban the proxy itself.
 		// Nor for a block that only the client's reputation decided:
 		// held against it again, its ordinary requests would keep it up.
 		if !d.OnlyReputation(rs.Thresholds) {
@@ -675,7 +687,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The swarm remembers what its clients earned: the next address it
 		// takes starts clean, the swarm does not. The concurrency cap is
 		// usually a busy NAT and counts for nothing.
-		refused := !limited && !rc.loginFull && !rc.misdirected && !cross && (d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
+		refused := !limited && !rc.loginFull && !rc.misdirected && !rc.originLocked && !cross && (d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
 		judged := penalty
 		if cross {
 			judged = 0
@@ -967,6 +979,10 @@ func waive(d *engine.Decision, by state.Bypass) {
 // ReasonMisdirected is the reason of a request for a host tempeh does not
 // serve (hosts). The stats count such hosts on a list of their own.
 const ReasonMisdirected = "a host tempeh does not serve"
+
+// ReasonOriginLock is the reason of a request for a host of origin_lock
+// that came straight to tempeh, not through a trusted proxy.
+const ReasonOriginLock = "origin lock: this host is reached only through its proxy, and this came straight to tempeh"
 
 func Observation(ev *events.Event) stats.Observation {
 	r, d := &ev.Request, &ev.Decision
@@ -1458,6 +1474,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 		s.noteUntrustedForwarding(r, peer)
 	}
 	if trustedPeer {
+		req.Proxy = s.cfg.Proxy(peer)
 		if ip := clientFromXFF(r.Header.Values("X-Forwarded-For"), s.cfg); ip.IsValid() {
 			req.ClientIP = ip.String()
 		}
@@ -1588,6 +1605,26 @@ func (s *Server) Forwarded(r *http.Request) (client, peer netip.Addr) {
 // clientFromXFF walks X-Forwarded-For from the right, skipping trusted
 // proxies; the first untrusted address is the real client. Taking the
 // leftmost entry instead would let any client spoof its address.
+// hopProxy is, for a reverse proxy's question (auth), the trusted proxy
+// the visitor came through to that proxy: the address the proxy put last
+// in X-Forwarded-For, the one that connected to it. The proxy asking is
+// trusted itself, so its own address says nothing of the way the visitor
+// took. "" for a visitor that came to the proxy straight.
+func (s *Server) hopProxy(r *http.Request) string {
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	if len(hops) == 0 {
+		return ""
+	}
+	a, err := netip.ParseAddr(strings.TrimSpace(hops[len(hops)-1]))
+	if err != nil {
+		return ""
+	}
+	return s.cfg.Proxy(a)
+}
+
 func clientFromXFF(values []string, cfg *config.Config) netip.Addr {
 	var hops []string
 	for _, v := range values {

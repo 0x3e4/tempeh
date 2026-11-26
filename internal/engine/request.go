@@ -61,6 +61,10 @@ type Request struct {
 	// else its backend's); "" for the main upstream or an unnamed route.
 	Backend   string `json:"backend,omitempty"`
 	CostSpent int    `json:"cost_spent,omitempty"`
+	// Proxy is the trusted proxy the request came through: "cloudflare"
+	// (trusted_proxies: [cloudflare]), "trusted" (another of
+	// trusted_proxies), "" for one that came straight to tempeh.
+	Proxy string `json:"proxy,omitempty"`
 
 	// Status is the upstream response status. It is 0 while the request
 	// phase is evaluated and set before the response phase.
@@ -576,6 +580,7 @@ func (r *Request) RouteActivation() map[string]any {
 			"ua":              r.Header("user-agent"),
 			"headers":         r.Headers,
 			"header_names":    names,
+			"proxy":           r.Proxy,
 		},
 		"client": map[string]any{
 			"ip":      r.ClientIP,
@@ -658,6 +663,7 @@ func (r *Request) activation() map[string]any {
 			"route":           r.Route,
 			"cost":            r.Cost,
 			"backend":         r.Backend,
+			"proxy":           r.Proxy,
 		},
 		"tls": r.TLS.activation(),
 		"tcp": map[string]any{

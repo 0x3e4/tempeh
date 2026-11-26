@@ -31,7 +31,7 @@ the restart.
 | **`write_config`, `rule_modes`, `bots.categories`** | whether changes made on the dashboard or through the admin API go into this file; the modes of rules by id; what to do with each category of bots (see [Written into tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml)) |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
-| **`trusted_proxies`, `ja4_header`** | who may set `X-Forwarded-For`, for the requests tempeh checks and for the addresses in the [audit log](reporting-and-grafana.md#audit-log); JA4 from a TLS terminator in front |
+| **`trusted_proxies`, `ja4_header`, `origin_lock`** | who may set `X-Forwarded-For` (addresses, or `cloudflare` for its ranges), for the requests tempeh checks and for the addresses in the [audit log](reporting-and-grafana.md#audit-log); JA4 from a TLS terminator in front; the hosts only to be reached through those (see [Behind a CDN](behind-a-cdn.md#lock-the-origin)) |
 | **`geoip`** | `client.country` from a trusted header (`CF-IPCountry`) or a MaxMind-format country database |
 | **`feeds`** | address lists for rules (`client.feeds`): a service's by `preset` or your own, fetched every `every`; `lists` can be changed on the dashboard, and a list with `key: <service>` is fetched with that service's key (see [Address lists](sigma-rules.md#address-lists)) |
 | **`integrations`** | `dir`: definition files of services (their keys, the hosts those go to, their lists), besides the built-in ones (see [Integrations](sigma-rules.md#integrations)) |

@@ -1749,5 +1749,9 @@ self.tempehDE = {
   "visitors": "Besucher",
   "lets through": "lässt durch",
   "Watched for {time}.": "Beobachtet seit {time}.",
-  "Rules in shadow that would have stopped only what did not look like visitors this week: {n} of {shadow}.": "Regeln im Schattenmodus, die diese Woche nur gestoppt hätten, was nicht nach Besuchern aussah: {n} von {shadow}."
+  "Rules in shadow that would have stopped only what did not look like visitors this week: {n} of {shadow}.": "Regeln im Schattenmodus, die diese Woche nur gestoppt hätten, was nicht nach Besuchern aussah: {n} von {shadow}.",
+  "the trusted proxy it came through: cloudflare, or trusted for another": "der vertraute Proxy, über den sie kam: cloudflare, oder trusted für einen anderen",
+  "came through": "kam über",
+  "Show the decisions that came through it": "Die Entscheidungen zeigen, die über ihn kamen",
+  "a trusted proxy": "einen vertrauten Proxy"
 };

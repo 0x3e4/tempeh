@@ -140,7 +140,9 @@ if it can compute JA4, set `ja4_header`. A request it forwards for a client
 takes nothing from the connection. A CDN that opens its own TLS connection
 to tempeh (Cloudflare with tempeh as the origin) shows tempeh its own
 handshake, TCP stack and HTTP/2 settings, not the visitor's, so the checks
-on those stay quiet.
+on those stay quiet. For Cloudflare, `trusted_proxies: [cloudflare]` takes
+its ranges, and `origin_lock` refuses what goes round it (see [Behind a
+CDN](behind-a-cdn.md#behind-a-cdn)).
 
 **What your proxy gets.** tempeh sets these headers on every request it
 passes on, for nginx to log or route on:
