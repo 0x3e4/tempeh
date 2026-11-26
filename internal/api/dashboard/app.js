@@ -565,8 +565,11 @@
       if (old.nodeValue !== kid.nodeValue) old.nodeValue = kid.nodeValue;
       return;
     }
-    for (const a of [...old.attributes]) if (a.name !== "style" && !kid.hasAttribute(a.name)) old.removeAttribute(a.name);
-    for (const a of kid.attributes) if (a.name !== "style" && old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+    // A details is as the viewer left it, open or closed: a refresh draws
+    // it anew and would say only how it starts. Its first drawing does.
+    const keep = (name) => name === "style" || (name === "open" && old.nodeName === "DETAILS");
+    for (const a of [...old.attributes]) if (!keep(a.name) && !kid.hasAttribute(a.name)) old.removeAttribute(a.name);
+    for (const a of kid.attributes) if (!keep(a.name) && old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
     old.onclick = kid.onclick;
     old.onchange = kid.onchange;
     old.onpointermove = kid.onpointermove;
@@ -4362,7 +4365,7 @@
 
   // ---- rules -----------------------------------------------------------------
 
-  const ruling = { all: [], added: new Map(), uploaded: new Set(), q: "" };
+  const ruling = { all: [], added: new Map(), uploaded: new Set(), q: "", open: new Set(), verdict: "" };
   const MODES = ["enforce", "shadow", "off"];
 
   function renderRules() {
@@ -4396,14 +4399,29 @@
         el("button", { type: "button", class: "link", onclick: () => editRule(r) }, tr("edit")),
         sureButton(tr("delete"), () => doing(removal("rule:" + r.id, path), tr("Deleted {rule}.", { rule: clean(r.id) })), "rule:" + r.id));
     };
-    full($("rules"), grid("rules", list, [
+    // What each rule in shadow would have done enforced this week
+    // (internal/rollout): its verdict opens the figures under it.
+    const shadowed = ruling.all.filter((r) => r.if_enforced);
+    const safe = shadowed.filter((r) => r.if_enforced.verdict === "safe");
+    const rows = ruling.verdict ? list.filter((r) => r.if_enforced && r.if_enforced.verdict === ruling.verdict) : list;
+    const summary = shadowed.length ? el("p", { class: "meta rollout-sum" },
+      safe.length ? tr("Rules in shadow that would have stopped only what did not look like visitors this week: {n} of {shadow}.", { n: fmt(safe.length), shadow: fmt(shadowed.length) })
+        : tr("None of the {shadow} rules in shadow is plainly safe to enforce yet.", { shadow: fmt(shadowed.length) }),
+      " ", safe.length || ruling.verdict ? el("button", { type: "button", class: "link", onclick: () => { ruling.verdict = ruling.verdict ? "" : "safe"; tablePages.rules = 0; renderRules(); } },
+        ruling.verdict ? tr("show all rules") : tr("show those")) : null) : null;
+    const cols = [
       { key: "rule", label: tr("rule"), sort: (r) => r.title || r.id },
       { key: "source", label: tr("source"), cls: "opt", sort: (r) => r.source },
       { key: "does", label: tr("does"), cls: "opt", sort: (r) => r.failed ? "" : effect(r) },
       { key: "mode", label: tr("mode"), sort: (r) => r.mode },
+      { key: "enforced", label: tr("if enforced"), cls: "opt", title: tr("What a rule in shadow would have done enforced this week"),
+        sort: (r) => r.if_enforced ? VERDICT_ORDER.indexOf(r.if_enforced.verdict) : null },
       { key: "hits", label: tr("hits"), cls: "num opt", title: tr("Every worker's since the rule was added, kept across restarts and rollouts (in Redis with a cluster, else next to the bans); a deleted rule starts over"), sort: (r) => r.hits },
       actionsCol(),
-    ], (r) => el("tr", { key: r.id },
+    ];
+    full($("rules"), summary, grid("rules", rows, cols, (r) => {
+      const isOpen = ruling.open.has(r.id) && r.if_enforced;
+      return [el("tr", { key: r.id, class: isOpen ? "has-sub is-open" : null },
           el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: tr("Load into Test a rule: {rule}", { rule: clean(r.title || r.id) }), onclick: () => loadRule(r) }, clean(r.title || r.id)),
             r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
             r.failed ? el("span", { class: "meta rule-failed" }, clean(r.failed))
@@ -4411,8 +4429,71 @@
           el("td", { class: "opt nowrap" }, clean(r.source)),
           el("td", { class: "opt nowrap" }, r.failed ? "" : effect(r)),
           el("td", {}, mode(r)),
+          el("td", { class: "opt nowrap" }, r.if_enforced ? el("button", { type: "button", class: "link rollout-verdict", "aria-expanded": String(!!isOpen),
+            title: tr("What it would have done enforced this week"), onclick: () => { if (ruling.open.has(r.id)) ruling.open.delete(r.id); else ruling.open.add(r.id); renderRules(); } },
+            verdictMark(r.if_enforced.verdict)) : ""),
           el("td", { class: "num opt" }, fmt(r.hits)),
-          el("td", { class: "nowrap wrap-narrow" }, remove(r))), { cls: "compact", label: tr("Rule pages") }));
+          el("td", { class: "nowrap wrap-narrow" }, remove(r))),
+        isOpen ? el("tr", { key: r.id + ":enforced", class: "sub-row" }, el("td", { colspan: cols.length }, rolloutDetail(r))) : null];
+    }, { cls: "compact", label: tr("Rule pages") }));
+  }
+
+  // The verdicts of internal/rollout, from what to enforce first.
+  const VERDICT_ORDER = ["safe", "no_effect", "careful", "lets_through", "visitors", "verified_bots", "no_data"];
+  function verdictMark(v) {
+    switch (v) {
+      case "safe": return mark("ok", tr("safe"));
+      case "no_effect": return mark("off", tr("changes nothing"));
+      case "careful": return mark("warn", tr("a few visitors"));
+      case "lets_through": return mark("warn", tr("lets through"));
+      case "visitors": return mark("bad", tr("visitors"));
+      case "verified_bots": return mark("bad", tr("verified bots"));
+    }
+    return mark("off", tr("no hits"));
+  }
+
+  // A rule in shadow, worked out as if enforced this week: what it would
+  // have done, whom it would have hit, where, and the way to those
+  // decisions and to enforcing it.
+  function rolloutDetail(r) {
+    const c = r.if_enforced, id = r.id;
+    const n = (v) => fmt(v || 0);
+    const said = {
+      safe: tr("Enforced, it would have stopped {n} requests no other rule stopped, none of them looking like a visitor's.", { n: n((c.stopped || 0) + (c.later || 0)) }),
+      no_effect: tr("Enforced, it would have changed nothing: all it matched was stopped anyway, or its points reached no threshold."),
+      careful: tr("Enforced, it would have stopped {n} requests, {v} of them looking like a visitor's. Look at those before you enforce it.", { n: n((c.stopped || 0) + (c.later || 0)), v: n(c.visitors) }),
+      lets_through: tr("Enforced, it would have let through {n} requests tempeh stopped.", { n: n(c.allowed) }),
+      visitors: tr("Enforced, it would have stopped {v} requests that looked like visitors', from {clients} clients.", { v: n(c.visitors), clients: n(c.visitor_clients) }),
+      verified_bots: tr("Enforced, it would have stopped {b} requests of verified bots, such as search engines.", { b: n(c.verified_bots) }),
+      no_data: tr("It matched nothing this week."),
+    }[c.verdict] || "";
+    const fact = (k, v) => [el("dt", {}, k), el("dd", {}, v)];
+    const actions = Object.entries(c.actions || {}).map(([a, k]) => shown("did", a) + " " + n(k)).join(", ");
+    const watched = c.watched_days < 1 ? tr("{h} hours", { h: n(Math.max(1, Math.round(c.watched_days * 24))) }) : tr("{d} days", { d: pctFmt[c.watched_days < 10 ? 1 : 0].format(c.watched_days) });
+    if (c.verdict === "no_data") {
+      return el("div", { class: "rollout" }, el("p", { class: "rollout__said" }, said, " ", el("span", { class: "meta" }, tr("Watched for {time}.", { time: watched }))));
+    }
+    return el("div", { class: "rollout" },
+      el("p", { class: "rollout__said" }, said),
+      c.watched_days < 2 ? el("p", { class: "flag-note" }, tr("Watched for {time} only: a few days more tell more.", { time: watched })) : null,
+      el("dl", { class: "trace rollout__facts" },
+        fact(tr("matched"), tr("{n} requests in {time}", { n: n(c.hits), time: watched })),
+        fact(tr("it would have stopped"), n(c.stopped) + (actions ? " (" + actions + ")" : "")),
+        c.later ? fact(tr("on the response"), tr("{n}: their clients' next requests would have scored more", { n: n(c.later) })) : null,
+        fact(tr("stopped anyway"), n(c.already)),
+        c.allowed ? fact(tr("it would have let through"), n(c.allowed)) : null,
+        fact(tr("looked like visitors"), c.visitors ? tr("{n} requests from {clients} clients", { n: n(c.visitors), clients: n(c.visitor_clients) }) : "0"),
+        fact(tr("verified bots"), n(c.verified_bots)),
+        (c.hosts || []).length ? fact(tr("hosts"), c.hosts.map((h) => clean(h.key) + " " + n(h.count)).join(", ")) : null),
+      (c.examples || []).length ? el("div", {}, el("p", { class: "meta" }, tr("The newest it would have stopped for a visitor or a verified bot:")),
+        el("ul", { class: "rollout__examples" }, c.examples.map((x) => el("li", { key: x.id },
+          el("button", { type: "button", class: "link", title: tr("Open this decision"), onclick: () => { setPage("decisions", false); selectEvent(x.id); } },
+            whenShort(x.time) + " " + clean(x.host + x.path)), " ", el("span", { class: "meta" }, x.kind === "verified_bot" ? tr("verified bot") : tr("visitor")))))) : null,
+      el("p", { class: "acts" },
+        el("button", { type: "button", class: "link", onclick: () => filterQuery("rule:" + quoteQ(id)) }, tr("show its decisions")),
+        c.visitors ? el("button", { type: "button", class: "link", onclick: () => filterQuery("rule:" + quoteQ(id) + " AND action:allow AND status:[200 TO 399]") }, tr("show those that looked like visitors")) : null,
+        allowed.enabled && r.mode === "shadow" ? sureButton(tr("enforce"), () => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(id), JSON.stringify({ mode: "enforce" })),
+          tr("{rule} is now in {mode}.", { rule: clean(id), mode: shown("mode", "enforce") })), "enforce-rule:" + id) : null));
   }
 
   // A rule as written, into the tester: change it there and see what it

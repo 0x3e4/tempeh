@@ -33,6 +33,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/privacy"
+	"github.com/0x3e4/tempeh/internal/rollout"
 	"github.com/0x3e4/tempeh/internal/search"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -518,13 +519,26 @@ func (a *API) metrics(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
+// RuleView is a loaded rule as GET /v1/rules lists it: with every worker's
+// hits, and for one in shadow what it would have done enforced this week
+// (internal/rollout).
+type RuleView struct {
+	engine.RuleStat
+	IfEnforced *rollout.Check `json:"if_enforced,omitempty"`
+}
+
 func (a *API) rules(w http.ResponseWriter, r *http.Request) {
 	src := r.URL.Query().Get("source")
-	var out []engine.RuleStat
+	out := []RuleView{}
 	for _, st := range a.Edge.Engine.Rules().Stats() {
 		if src == "" || st.Source == src {
 			st.Hits = a.RuleHits.Total(st.ID, st.Hits) // every worker's, since the rule was added
-			out = append(out, st)
+			v := RuleView{RuleStat: st}
+			if st.Mode == engine.ModeShadow && a.Edge.Rollout != nil {
+				c := a.Edge.Rollout.Check(st.ID)
+				v.IfEnforced = &c
+			}
+			out = append(out, v)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

@@ -46,6 +46,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/redis"
 	"github.com/0x3e4/tempeh/internal/report"
+	"github.com/0x3e4/tempeh/internal/rollout"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -369,6 +370,10 @@ func cmdRun(args []string) error {
 	srv.Learn = learn.New(learn.Config{MaxHosts: cfg.Stats.MaxHosts, GoodBelow: goodBelow(cfg.Thresholds)})
 	srv.SetAnomalySignal(cfg.Anomalies.Signal)
 	restoreTraffic(cl, srv.Learn, trafficFile(cfg), log)
+	// What each rule in shadow would have done enforced: the week kept, then
+	// the replay below (what the kept ledger counted already is left out).
+	srv.Rollout = rollout.New()
+	rolloutKeeper(srv.Rollout, rolloutFile(cfg)).restore(cl, log)
 	// Decisions and stats live in memory; bring back the last retention
 	// period from the event logs (this worker's and the others') so a
 	// restart or an image update keeps them.
@@ -377,6 +382,7 @@ func cmdRun(args []string) error {
 			srv.Stats.Add(edge.Observation(ev))
 		}
 		srv.Learn.Add(edge.LearnSample(ev))
+		srv.Rollout.Observe(ev, srv.Engine.Rules().Thresholds)
 		// Restored ones and the other workers': this worker's own were
 		// counted as they happened.
 		key := ev.Request.Login.Client // a pseudonym, with privacy.addresses: pseudonymize
@@ -673,13 +679,11 @@ func cmdRun(args []string) error {
 	if cl != nil && srv.Stats != nil {
 		go keepMinutes(ctx, cl, srv.Stats, cfg.Stats.Retention, log)
 	}
-	// What was learned is kept once more as tempeh stops; run waits for it
-	// below, or an update would lose up to an hour of it.
-	trafficKept := make(chan struct{})
-	go func() {
-		defer close(trafficKept)
-		keepTraffic(ctx, cl, srv.Learn, trafficFile(cfg), log)
-	}()
+	// What was learned, and what the rules in shadow would have done, are
+	// kept once more as tempeh stops; run waits for it below, or an update
+	// would lose up to an hour of them.
+	trafficSaved := trafficKeeper(srv.Learn, trafficFile(cfg)).keep(ctx, cl, log)
+	rolloutSaved := rolloutKeeper(srv.Rollout, rolloutFile(cfg)).keep(ctx, cl, log)
 	go watchAnomalies(ctx, cl, srv.Learn, srv.Notifier, log)
 
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
@@ -956,10 +960,14 @@ func cmdRun(args []string) error {
 		}()
 	}
 	err = srv.Run(ctx)
-	select {
-	case <-trafficKept:
-	case <-time.After(15 * time.Second):
-		log.Warn("what was learned of the traffic was not kept in time as tempeh stopped")
+	late := time.After(15 * time.Second)
+	for _, done := range []chan struct{}{trafficSaved, rolloutSaved} {
+		select {
+		case <-done:
+		case <-late:
+			log.Warn("what tempeh worked out was not all kept in time as it stopped")
+			return err
+		}
 	}
 	return err
 }

@@ -252,6 +252,31 @@ func (t *tally) decide(th Thresholds) (Action, string) {
 	return ActionAllow, ""
 }
 
+// Decide is what matches decide under th, as a request's enforced rules
+// do: for working out what a rule in shadow would have done enforced.
+func Decide(matches []Match, th Thresholds) Action {
+	var t tally
+	for i := range matches {
+		m := &matches[i]
+		t.add(&Meta{ID: m.Rule, Action: m.Action, Score: m.Score})
+	}
+	a, _ := t.decide(th)
+	return a
+}
+
+// GoodBelow is the score a request a visitor sends stays under: half the
+// lowest threshold that acts. What tempeh learns from (internal/learn) and
+// what it takes for a visitor (internal/rollout) score less.
+func (th Thresholds) GoodBelow() int {
+	low := th.Block
+	for _, t := range []int{th.Challenge, th.Tarpit} {
+		if t > 0 && t < low {
+			low = t
+		}
+	}
+	return max(low/2, 1)
+}
+
 // OnlyReputation reports whether d blocks for nothing but what the client
 // earned before: no rule decided it, the reputation alone reaches the
 // block threshold, and the request's own rules score below the lowest

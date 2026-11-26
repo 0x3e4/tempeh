@@ -51,6 +51,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/privacypass"
 	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/robots"
+	"github.com/0x3e4/tempeh/internal/rollout"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/swarm"
@@ -108,6 +109,9 @@ type Server struct {
 	// Learn learns what each host's traffic looks like, from every
 	// worker's decisions (optional).
 	Learn *learn.Learner
+	// Rollout keeps what each rule in shadow would have done enforced, from
+	// every worker's decisions (optional).
+	Rollout *rollout.Ledger
 	// Blocklist receives clients escalated to the kernel (optional).
 	Blocklist *state.Blocklist
 	maze      *labyrinth.Maze // writes the labyrinth's pages
@@ -706,6 +710,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Learn != nil {
 		s.Learn.Add(LearnSample(&ev))
+	}
+	if s.Rollout != nil {
+		s.Rollout.Observe(&ev, s.Engine.Rules().Thresholds)
 	}
 	if rc.aborted {
 		panic(http.ErrAbortHandler) // recorded and counted: now drop the connection

@@ -46,6 +46,7 @@
 | `internal/flock` | file locks between workers that share `/data` |
 | `internal/cluster` | state shared with workers on other hosts: counters, sets, secrets, the decision and audit streams |
 | `internal/redis` | a small Redis/Valkey client (RESP2, TLS, ACL users, pipelining) |
+| `internal/rollout` | for each rule in shadow, what it would have done enforced, day by day for a week, and whether it is safe to enforce |
 | `internal/stats` | per-minute aggregates and top-N tables for reporting |
 | `internal/verify` | verification of crawler claims: address lists, reverse DNS, Web Bot Auth |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |

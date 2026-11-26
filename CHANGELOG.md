@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- When a rule in shadow is ready: for each rule in shadow, tempeh works
+  out every decision it matched again as if enforced and keeps the last
+  seven days. Under *rules* the column *if enforced* says whether it is
+  safe, changes nothing, or would stop visitors or verified bots, and opens
+  the week: what it would have stopped, what was stopped anyway, what
+  looked like visitors' and from how many clients, the hosts, the newest
+  examples, and *enforce*. `tempeh ctl rules` shows the verdict and `GET
+  /v1/rules` the week as `if_enforced`. Kept every hour and as tempeh
+  stops, in a file and in Redis.
+
+### Fixed
+
+- A part folded away in the dashboard (the cipher suites of a decision,
+  say) closed again at the next live refresh. It stays as you left it.
+
 - The overview's panels can be half or full width and hidden, by the ⋯ at
   the end of each heading: on a wide screen two half wide panels stand side
   by side. Hidden panels are listed under the panels, each to show again,

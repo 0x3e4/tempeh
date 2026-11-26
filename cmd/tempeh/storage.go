@@ -130,6 +130,15 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 			traffic.Detail = file(traffic.Detail, key(trafficKey))
 		}
 		out = append(out, traffic)
+		ledger := api.Storage{What: "What the rules in shadow would have done enforced (a week)", Where: "memory", Note: "counted again from the event log at the start, as far as it reaches"}
+		if f := rolloutFile(cfg); f != "" {
+			ledger = api.Storage{What: ledger.What, Where: "file", Detail: f}
+		}
+		if redis {
+			ledger.Where += "+redis"
+			ledger.Detail = file(ledger.Detail, key(rolloutKey))
+		}
+		out = append(out, ledger)
 		if len(cfg.OpenAPI.APIs) > 0 {
 			learned := api.Storage{What: "What the APIs' clients use (learned)", Where: "memory", Note: "lost on restart"}
 			if d := stateFile(cfg, "openapi-learned"); d != "" {

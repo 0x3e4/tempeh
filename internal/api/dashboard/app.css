@@ -388,6 +388,14 @@ body[data-page="decisions"] .block.work { margin-top: var(--space-lg); }
 .toast p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast--failed { border-left-color: var(--color-error); }
 .rule-failed { color: var(--color-error); }
+/* A rule in shadow, worked out as if enforced (internal/rollout): its verdict in the table, its week under it */
+.rollout-sum { margin: 0 0 var(--space-sm); }
+.rollout-verdict, .rollout-verdict .mark { white-space: nowrap; }
+.rollout { display: grid; gap: var(--space-sm); padding: var(--space-sm) 0 var(--space-md); }
+.rollout p { margin: 0; max-width: none; }
+.rollout__said { color: var(--color-ink); }
+.rollout__examples { display: grid; gap: var(--space-3xs); margin: var(--space-2xs) 0 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.rollout .acts { margin: 0; }
 .toast--failed p::before { content: "Failed: "; color: var(--color-error); }
 .toast--out { opacity: 0; transition: opacity var(--dur-micro) linear; }
 .toast__close {

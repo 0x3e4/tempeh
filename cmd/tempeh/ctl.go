@@ -20,7 +20,6 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/audit"
-	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/explain"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -460,16 +459,21 @@ func (c *ctl) rules(args []string) error {
 	source := fs.String("source", "", "policy or sigma")
 	hitsOnly := fs.Bool("hits", false, "only rules that matched at least once")
 	fs.Parse(args)
-	var rules []engine.RuleStat
+	var rules []api.RuleView
 	return c.get("/v1/rules?source="+url.QueryEscape(*source), &rules, func() {
 		sort.SliceStable(rules, func(i, j int) bool { return rules[i].Hits > rules[j].Hits })
 		w := table()
-		fmt.Fprintln(w, "HITS\tSOURCE\tMODE\tACTION\tSCORE\tID\tTITLE")
+		fmt.Fprintln(w, "HITS\tSOURCE\tMODE\tACTION\tSCORE\tIF ENFORCED\tID\tTITLE")
 		for _, r := range rules {
 			if *hitsOnly && r.Hits == 0 {
 				continue
 			}
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\t%s\t%s\n", r.Hits, r.Source, r.Mode, r.Action, r.Score, short(r.ID, 36), short(r.Title, 60))
+			// A rule in shadow: what it would have done enforced this week.
+			verdict := "-"
+			if r.IfEnforced != nil {
+				verdict = strings.ReplaceAll(r.IfEnforced.Verdict, "_", " ")
+			}
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", r.Hits, r.Source, r.Mode, r.Action, r.Score, verdict, short(r.ID, 36), short(r.Title, 60))
 		}
 		w.Flush()
 	})

@@ -34,6 +34,53 @@ Put anything you're not sure about in shadow mode, then compare
 `tempeh ctl events -action shadow` and `tempeh simulate` against real
 traffic.
 
+### When a rule in shadow is ready
+
+For each rule in shadow, tempeh works out every decision it matched again
+as if the rule had been enforced, with the request's enforced rules and the
+thresholds in effect, and keeps the last seven days of it. Each match is
+one of these:
+
+| | |
+| --- | --- |
+| it would have stopped | let through, and enforced it would have blocked, challenged, tarpitted or sent it into the labyrinth |
+| stopped anyway | another rule or a ban stopped it already: enforcing adds nothing there |
+| it would have let through | an `allow` rule, on what tempeh stopped |
+| on the response | a rule on the response: it would have scored the client's next requests |
+
+Of what it would have stopped, it counts what looked like a visitor's: let
+through, not banned, answered below 400 by the site, a low score (under
+half the lowest threshold that acts), and no other rule, in shadow or not,
+finding it suspicious. That is the measure [anomalies](anomalies.md#what-it-learns)
+learn what is normal by. Verified bots, search engines among them, count
+apart. Then it says:
+
+| Verdict | When |
+| --- | --- |
+| safe | it would have stopped something, none of it a visitor's or a verified bot's |
+| changes nothing | all it matched was stopped anyway, or its points reached no threshold |
+| a few visitors | at most five requests that looked like visitors', and at most 1% |
+| visitors, verified bots | more of them, or any verified bot |
+| lets through | an `allow` rule that would have let through what tempeh stopped |
+| no hits | it matched nothing this week |
+
+Under *rules*, the column *if enforced* shows the verdict; a click opens
+the week: the counts, the hosts, the newest requests it would have stopped
+for a visitor or a verified bot (each opens its decision), the way to its
+decisions and to those that looked like visitors', and *enforce*. Above the
+list, how many rules in shadow are safe, and a link that shows only those.
+`tempeh ctl rules` has the verdict too, and `GET /v1/rules` the whole week
+as `if_enforced`.
+
+"Looked like a visitor" is a measure, not a proof: a careful scanner that
+asks for ordinary pages looks the same, and a visitor the site answered
+with a 404 does not count. The examples are there to look at before you
+enforce. A rule on the response cannot stop the request it matched. The
+counts survive a restart and an update: they are kept every hour and as
+tempeh stops, in a file next to the stats and in Redis, and every worker
+counts every worker's decisions. A week tells more than a day: the verdict
+says when it watched for less than two days.
+
 ## Shared addresses
 
 Behaviour and reputation are tracked per IP (per /64 for IPv6). Many users

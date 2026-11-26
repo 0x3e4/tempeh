@@ -242,7 +242,7 @@ one 401.
 | `GET /metrics` | none, or viewer with `admin.metrics_auth` | Prometheus |
 | `GET /v1/status` | viewer | counters, loaded rules, the workers, how they share their state, the upstream addresses, where the data is kept ([below](#what-the-status-says)) |
 | `GET /v1/stats?window=&step=&top=&host=` | viewer | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
-| `GET /v1/rules?source=` | viewer | rules with hit counters |
+| `GET /v1/rules?source=` | viewer | rules with hit counters, and for a rule in shadow what it would have done enforced this week (`if_enforced`, [When a rule in shadow is ready](running-it-for-real.md#when-a-rule-in-shadow-is-ready)) |
 | `GET /v1/rules/{id}/source` | viewer | a loaded rule as its file has it, comments kept: a Sigma rule's file, a policy's entry; 404 for a built-in rule |
 | `PATCH /v1/rules/{id}` `{"mode":"enforce"}` | operator | change a rule's mode (persisted): `rule_modes` in tempeh.yaml where it is [written](changing-things-from-the-dashboard.md#written-into-tempehyaml), else the data directory; `""` goes back to the rule's own |
 | `GET/POST /v1/policies`, `DELETE /v1/policies/{id}` | viewer / admin | the CEL rules added at runtime, with their source and why one does not load. `POST` takes one rule's YAML, `?mode=` `shadow` (default), `enforce`, `off`, `rule`, or `keep` (the mode of the rule it replaces; shadow if new). The same id replaces the rule |
