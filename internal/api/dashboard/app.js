@@ -1898,7 +1898,7 @@
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("effect")), el("th", { scope: "col", class: "opt" }, tr("mode")),
           el("th", { scope: "col", class: "opt" }, tr("source")), el("th", { scope: "col" }, tr("rule")))),
         el("tbody", {}, ms.map((m) => el("tr", { class: m.overruled ? "overruled" : null },
-          el("td", { class: "effect" }, m.overruled ? [el("s", {}, effect(m)), " ", el("span", { class: "meta" }, tr("overruled"))] : effect(m)),
+          el("td", { class: "effect" }, m.overruled ? [el("s", {}, effect(m)), " ", m.exception ? el("span", { class: "meta", title: clean(m.exception) }, tr("excepted")) : el("span", { class: "meta" }, tr("overruled"))] : effect(m)),
           el("td", { class: "nowrap opt" }, shown("mode", m.mode)),
           el("td", { class: "nowrap opt" }, m.source),
           el("td", { class: "rule-cell" }, el("button", { type: "button", class: "link clip", title: clean(m.title || m.rule), onclick: () => m.overruled ? filterQuery("overruled:" + quoteQ(m.rule)) : filterBy("rule", m.rule) }, clean(m.title || m.rule)),
@@ -4771,6 +4771,9 @@
       return [el("tr", { key: r.id, class: isOpen ? "has-sub is-open" : null },
           el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: tr("Load into Test a rule: {rule}", { rule: clean(r.title || r.id) }), onclick: () => loadRule(r) }, clean(r.title || r.id)),
             r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
+            (r.exceptions || []).length ? el("button", { type: "button", class: "link meta clip rule-except", title: clean(r.exceptions.map((x) => x.when).join("\n")),
+              onclick: () => filterQuery("overruled:" + quoteQ(r.id)) },
+              tr("excepted: {list}; {n} matches taken", { list: clean(r.exceptions.map((x) => x.note || x.when).join("; ")), n: fmt(r.excepted || 0) })) : null,
             r.failed ? el("span", { class: "meta rule-failed" }, clean(r.failed))
               : el("span", { class: "meta clip narrow-only" }, effect(r) + " · " + (r.hits === 1 ? tr("{n} hit", { n: fmt(r.hits) }) : tr("{n} hits", { n: fmt(r.hits) })))),
           el("td", { class: "opt nowrap" }, clean(r.source)),

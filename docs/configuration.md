@@ -9,7 +9,7 @@ A reload takes up:
 | Area | Settings |
 | --- | --- |
 | Certificates | `tls` (but not `tls.reload`) |
-| Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `bots.categories` |
+| Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `rule_exceptions`, `bots.categories` |
 | Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
 | Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
@@ -29,6 +29,7 @@ the restart.
 | **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](routes-and-backends.md#routes-and-backends)); `guarded` on what the dashboard writes, and `upstream_allow` for what those may reach anyway |
 | **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
 | **`write_config`, `rule_modes`, `bots.categories`** | whether changes made on the dashboard or through the admin API go into this file; the modes of rules by id; what to do with each category of bots (see [Written into tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml)) |
+| **`rule_exceptions`** | where a rule is wrong, by its id: CEL that takes its matches there (see [Exceptions](policies-cel.md#exceptions)) |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `ja4_header`, `origin_lock`** | who may set `X-Forwarded-For` (addresses, or `cloudflare` for its ranges), for the requests tempeh checks and for the addresses in the [audit log](reporting-and-grafana.md#audit-log); JA4 from a TLS terminator in front; the hosts only to be reached through those (see [Behind a CDN](behind-a-cdn.md#lock-the-origin)) |

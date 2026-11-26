@@ -220,10 +220,15 @@ func Write(w io.Writer, e *events.Event) {
 			if m.Action == engine.ActionScore {
 				effect = fmt.Sprintf("%+d", m.Score) // -20 for a bonus, not +-20
 			}
-			if m.Overruled {
+			title := Clean(m.Title)
+			switch {
+			case m.Exception != "":
+				effect = "(" + effect + ") excepted"
+				title = strings.TrimSpace(title + " (excepted: " + Clean(m.Exception) + ")")
+			case m.Overruled:
 				effect = "(" + effect + ") overruled"
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", effect, m.Mode, m.Source, Short(m.Rule, 36), Clean(m.Title))
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", effect, m.Mode, m.Source, Short(m.Rule, 36), title)
 		}
 		tw.Flush()
 	}

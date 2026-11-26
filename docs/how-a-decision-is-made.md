@@ -70,7 +70,9 @@ What tempeh checks besides the rules still applies: bans, the concurrency
 cap, body limits, the checks of MCP endpoints, the labyrinth's links and
 the session cookie check. Since a trusted request leaves nothing behind,
 bind an allow rule to what a client cannot choose, such as its address or
-a sign-in, not to a path alone: anyone can send that path.
+a sign-in, not to a path alone: anyone can send that path. Where one rule
+is wrong and the others right, an [exception](policies-cel.md#exceptions)
+takes that rule's matches only, and they show as *excepted*.
 
 **5. Response phase.** Rules that need the upstream status (e.g. "a webshell
 URL answered 200") run after the response. They cannot stop that request,

@@ -120,6 +120,39 @@ Shadow mode and rule tests work as ever. Counts are per worker, and a load
 balancer that keeps a client on one worker makes that per client. A rule
 counts up to 100 000 keys; one dropped early counts from zero again.
 
+## Exceptions
+
+A rule that is wrong somewhere, and right everywhere else, gets an
+exception in tempeh.yaml, by its id: a policy rule, a shipped one
+included, or a Sigma rule. Where `when` holds, the rule's match is taken:
+
+```yaml
+rule_exceptions:
+  953d460b-f810-420a-97a2-cfca4c98e602:   # Source Code Enumeration Detection by Keyword
+    - when: >
+        req.host_normalized == "git.example.com"
+        && req.path_normalized.matches('[.]git/(info/refs|git-(upload|receive)-pack)$')
+      note: our git server
+```
+
+`when` is CEL with the variables of a rule's `when`; `note`, up to 200
+characters, says why. A rule can have several; the first that holds takes
+the match. The decision keeps the match, marked *excepted* with its note,
+and it counts nowhere: no score, no hit, no count in the rule's `rate` or
+in a Sigma correlation, nothing after the response, no attack. Find those
+decisions with `overruled:<rule id>`. The rules page lists a rule's
+exceptions and the matches they took, and so does `tempeh ctl rules`.
+
+An exception is narrower than switching the rule off (`rule_modes`, a
+Sigma override) and than an [allow rule](how-a-decision-is-made.md#how-a-decision-is-made),
+which overrules every rule. Bind it to what a client cannot choose where
+you can: anyone can send a path. An exception that reads `resp` is only
+for a rule of the response phase. A broken one stops tempeh.yaml from
+loading; one for an id no rule has is a warning. A correlation over a
+rule counts that rule's matches whatever its exceptions say: give the
+correlation an exception of its own. Changes apply on reload, and a rule
+in shadow starts its week over.
+
 ## CEL functions
 
 Available extensions:

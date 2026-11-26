@@ -482,6 +482,21 @@ func (c *ctl) rules(args []string) error {
 			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n", r.Hits, r.Source, r.Mode, r.Action, r.Score, verdict, short(r.ID, 36), short(r.Title, 60))
 		}
 		w.Flush()
+		// The rules with exceptions (rule_exceptions), and the matches
+		// those took on this worker.
+		for _, r := range rules {
+			if len(r.Exceptions) == 0 || *hitsOnly && r.Hits == 0 && r.Excepted == 0 {
+				continue
+			}
+			fmt.Printf("\n%s: %d matches excepted\n", short(r.ID, 36), r.Excepted)
+			for _, e := range r.Exceptions {
+				if e.Note != "" {
+					fmt.Printf("  except %s (%s)\n", clean(e.When), clean(e.Note))
+				} else {
+					fmt.Printf("  except %s\n", clean(e.When))
+				}
+			}
+		}
 	})
 }
 

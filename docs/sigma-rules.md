@@ -33,11 +33,10 @@ sigma:
     19aa4f58-94ca-45ff-bc34-92e533c0994a: {mode: shadow}
 ```
 
-An override applies everywhere. For traffic you trust, such as the clones
-of your own git server that a keyword rule takes for source code
-enumeration, an `allow` rule is narrower: it
-[overrules](how-a-decision-is-made.md#how-a-decision-is-made) the Sigma rule
-there, and the rule keeps watching everyone else.
+An override applies everywhere. Where a rule is wrong, such as on the
+clones of your own git server that a keyword rule takes for source code
+enumeration, an [exception](policies-cel.md#exceptions) takes its matches
+there only, and the rule keeps watching everyone else.
 
 **The response status in conditions.** Many rules exclude failed attempts
 (`not sc-status: 404`). Inline, the status is not known yet, so a negated

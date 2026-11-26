@@ -336,3 +336,63 @@ func TestOnlyReputation(t *testing.T) {
 		t.Error("a rule's block counted as the reputation's")
 	}
 }
+
+type condFn func(*Request) (bool, error)
+
+func (f condFn) Holds(r *Request) (bool, error) { return f(r) }
+
+// An exception takes a rule's match where it holds: the match is kept,
+// overruled and named, scores nothing and is no hit; elsewhere the rule
+// is as before. An exception that fails leaves the rule be. One on an
+// allow rule takes its trust.
+func TestExceptions(t *testing.T) {
+	onGit := condFn(func(r *Request) (bool, error) { return r.Host == "git.example.com", nil })
+	broken := condFn(func(*Request) (bool, error) { return false, fmt.Errorf("no such field") })
+	late := rule("late", ActionScore, 40, ModeEnforce, True)
+	late.Meta().Phase = PhaseResponse
+	rs := NewRuleSet([]Rule{rule("keyword", ActionScore, 30, ModeEnforce, True), rule("other", ActionScore, 10, ModeEnforce, True),
+		rule("mine", ActionAllow, 0, ModeEnforce, True), late}, Thresholds{Tarpit: 50, Block: 80})
+	before, _ := rs.Version("keyword")
+	rs.SetExceptions(map[string][]Exception{
+		"keyword": {{When: `req.host == "git.example.com"`, Note: "our git server", Cond: onGit}},
+		"other":   {{When: "broken", Cond: broken}},
+		"mine":    {{When: `req.host == "git.example.com"`, Cond: onGit}},
+		"late":    {{When: `req.host == "git.example.com"`, Cond: onGit}},
+	})
+	if after, _ := rs.Version("keyword"); after == before {
+		t.Error("an exception left the rule's version")
+	}
+
+	d := rs.Evaluate(&Request{Host: "git.example.com"})
+	if d.Trusted != "" || d.Score != 10 || len(d.Errors) != 1 {
+		t.Fatalf("excepted: %+v", d)
+	}
+	byRule := map[string]Match{}
+	for _, m := range d.Matches {
+		byRule[m.Rule] = m
+	}
+	if m := byRule["keyword"]; !m.Overruled || m.Exception != "our git server" {
+		t.Errorf("keyword: %+v", m)
+	}
+	if m := byRule["mine"]; !m.Overruled || m.Exception != `req.host == "git.example.com"` {
+		t.Errorf("an excepted allow rule: %+v", m)
+	}
+	if m := byRule["other"]; m.Overruled {
+		t.Errorf("a broken exception took the match: %+v", m)
+	}
+	ms, penalty := rs.EvaluateResponse(&Request{Host: "git.example.com", Status: 200}, &d)
+	if len(ms) != 1 || ms[0].Exception == "" || penalty != 0 {
+		t.Errorf("after the response: %+v %v", ms, penalty)
+	}
+	for _, s := range rs.Stats() {
+		hits, excepted := map[string]uint64{"other": 1}[s.ID], map[string]uint64{"keyword": 1, "mine": 1, "late": 1}[s.ID]
+		if s.Hits != hits || s.Excepted != excepted || len(s.Exceptions) != 1 {
+			t.Errorf("%s: %d hits, %d excepted, %d exceptions", s.ID, s.Hits, s.Excepted, len(s.Exceptions))
+		}
+	}
+
+	// Elsewhere the rules match as ever, and the allow rule trusts.
+	if d := rs.Evaluate(&Request{Host: "shop.example.com"}); d.Trusted != "mine" {
+		t.Errorf("elsewhere: %+v", d)
+	}
+}

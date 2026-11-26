@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Exceptions: `rule_exceptions` in tempeh.yaml takes a rule's matches
+  where a CEL condition holds, by rule id, a shipped policy rule or a
+  Sigma rule alike, with a note that says why. The rule keeps watching
+  everywhere else. The decision keeps the match, marked *excepted*, and it
+  counts nowhere, the rule's own `rate` included. The rules page, `tempeh
+  ctl rules` and `GET /v1/rules` list a rule's exceptions and the matches
+  they took; `overruled:<rule id>` finds those decisions.
+
 ### Changed
 
 - An `allow` rule overrules: when an enforced one matched, the other rules

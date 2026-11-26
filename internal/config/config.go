@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -356,6 +357,10 @@ type Config struct {
 	// (the dashboard's mode picker writes here when tempeh.yaml is
 	// writable). Applied on reload.
 	RuleModes map[string]engine.Mode `yaml:"rule_modes"`
+	// RuleExceptions take a rule's matches where a condition holds, by
+	// rule id (policy or Sigma): the rule is wrong there, and keeps
+	// watching everywhere else. Applied on reload.
+	RuleExceptions map[string][]RuleException `yaml:"rule_exceptions"`
 	// WriteConfig says whether changes made on the dashboard or through
 	// the admin API go into this file (hosts, routes, bot rules, rule
 	// modes, pages): auto (the default) when tempeh may write it, on
@@ -1649,6 +1654,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode) (*engine.RuleSet, *Dia
 	d.PolicyWarnings = append(append(policy.CostWarnings(rules), policy.TypeWarnings(rules)...), c.APIRouteWarnings()...)
 	rs := engine.NewRuleSet(rules, c.Thresholds)
 	rs.FailClosed = !c.FailOpen
+	rs.SetExceptions(c.exceptions(rules, d))
 	return rs, d
 }
 
@@ -1748,7 +1754,59 @@ func (c *Config) checkWritten() error {
 			return fmt.Errorf("rule_modes.%s: %q is not enforce, shadow or off", id, m)
 		}
 	}
+	for id, list := range c.RuleExceptions {
+		for i, e := range list {
+			if _, _, err := policy.CompileException(e.When); err != nil {
+				return fmt.Errorf("rule_exceptions.%s[%d]: %w", id, i, err)
+			}
+			if len(e.Note) > maxExceptionNote {
+				return fmt.Errorf("rule_exceptions.%s[%d]: note longer than %d characters", id, i, maxExceptionNote)
+			}
+		}
+	}
 	return nil
+}
+
+// RuleException is one exception of a rule: When is CEL over the request,
+// as a rule's when; Note says why, for the trace.
+type RuleException struct {
+	When string `yaml:"when" json:"when"`
+	Note string `yaml:"note,omitempty" json:"note,omitempty"`
+}
+
+const maxExceptionNote = 200
+
+// exceptions compiles rule_exceptions for rules: an exception that reads
+// the response, of a rule that is done before there is one, is an error
+// and left out; one of a rule that is not there is a warning.
+func (c *Config) exceptions(rules []engine.Rule, d *Diagnostics) map[string][]engine.Exception {
+	if len(c.RuleExceptions) == 0 {
+		return nil
+	}
+	phase := map[string]engine.Phase{}
+	for _, r := range rules {
+		phase[r.Meta().ID] = r.Meta().Phase
+	}
+	out := map[string][]engine.Exception{}
+	for _, id := range slices.Sorted(maps.Keys(c.RuleExceptions)) {
+		p, ok := phase[id]
+		if !ok {
+			d.PolicyWarnings = append(d.PolicyWarnings, fmt.Sprintf("rule_exceptions.%s: no rule has this id", id))
+			continue
+		}
+		for i, e := range c.RuleExceptions[id] {
+			cond, resp, err := policy.CompileException(e.When)
+			if err == nil && resp && p != engine.PhaseResponse {
+				err = errors.New("reads resp, but the rule is done before the response")
+			}
+			if err != nil {
+				d.PolicyErrors = append(d.PolicyErrors, fmt.Errorf("rule_exceptions.%s[%d]: %w", id, i, err))
+				continue
+			}
+			out[id] = append(out[id], engine.Exception{When: strings.TrimSpace(e.When), Note: strings.TrimSpace(e.Note), Cond: cond})
+		}
+	}
+	return out
 }
 
 // DefaultDocsURL is where the dashboard's docs link goes without the

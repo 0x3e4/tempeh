@@ -1826,5 +1826,7 @@ self.tempehDE = {
   "a rule that matched but an allow rule overruled, by its id": "eine Regel, die getroffen hat, aber von einer Allow-Regel überstimmt wurde, nach ihrer ID",
   "overruled": "überstimmt",
   "Your allow rule “{rule}” decided: the other rules that matched did nothing, and count nowhere.": "Deine Allow-Regel „{rule}“ hat entschieden: Die anderen Regeln, die getroffen haben, haben nichts bewirkt und zählen nirgends.",
-  "{rule} (overruled)": "{rule} (überstimmt)"
+  "{rule} (overruled)": "{rule} (überstimmt)",
+  "excepted": "ausgenommen",
+  "excepted: {list}; {n} matches taken": "Ausnahmen: {list}; {n} Treffer ausgenommen"
 };

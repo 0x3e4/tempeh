@@ -89,6 +89,43 @@ func TestAllowOverrulesAtTheEdge(t *testing.T) {
 	}
 }
 
+// An exception takes a rule's matches where it holds, its own rate count
+// included: the clones of the operator's git server push no one else over
+// the rule's limit, and elsewhere the rule blocks as ever.
+func TestRuleExceptionAtTheEdge(t *testing.T) {
+	h := withRules(t, `  - id: busy
+    when: req.path.contains(".git/")
+    action: block
+    rate: {limit: 3, window: 1m, by: req.method}
+`, `rule_exceptions:
+  busy:
+    - when: req.path.startsWith("/team/")
+      note: our git server
+`)
+	var ev events.Event
+	for range 5 {
+		_, ev = h.get("/team/app.git/git-upload-pack", aBrowser)
+	}
+	if ev.Decision.Action != engine.ActionAllow || len(ev.Decision.Matches) != 0 {
+		// Under its limit the rule does not match at all, excepted or not.
+		t.Fatalf("excepted: %+v", ev.Decision)
+	}
+	for range 3 {
+		_, ev = h.get("/other/app.git/git-upload-pack", aBrowser)
+	}
+	if ev.Decision.Action != engine.ActionAllow {
+		t.Errorf("the excepted requests counted toward the limit: %+v", ev.Decision)
+	}
+	if _, ev = h.get("/other/app.git/git-upload-pack", aBrowser); ev.Decision.Action != engine.ActionBlock {
+		t.Errorf("over the limit elsewhere: %+v", ev.Decision)
+	}
+	// Past the limit, an excepted request shows what the rule would have done.
+	if _, ev = h.get("/team/app.git/git-upload-pack", aBrowser); ev.Decision.Action == engine.ActionBlock ||
+		len(ev.Decision.Matches) == 0 || ev.Decision.Matches[len(ev.Decision.Matches)-1].Exception != "our git server" {
+		t.Errorf("excepted past the limit: %+v", ev.Decision)
+	}
+}
+
 func TestUnderAttack(t *testing.T) {
 	h := withRules(t, `  - id: mine
     when: req.path == "/mine"

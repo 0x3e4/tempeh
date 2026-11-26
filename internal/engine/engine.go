@@ -130,7 +130,115 @@ type RuleSet struct {
 	// old set count towards them too.
 	hits     []*atomic.Uint64
 	errs     []*atomic.Uint64
+	excepted []*atomic.Uint64  // matches an exception took
 	versions map[string]string // by rule ID, Version
+	// except are each rule's exceptions, by its index (SetExceptions).
+	except map[int][]Exception
+}
+
+// Cond is a condition on a request: an exception's.
+type Cond interface {
+	Holds(req *Request) (bool, error)
+}
+
+// Exception takes a rule's match where When holds (rule_exceptions): the
+// operator knows the rule is wrong there. The match is kept, overruled,
+// and counts nowhere, the rule's own rate included.
+type Exception struct {
+	When string `json:"when"`
+	Note string `json:"note,omitempty"`
+	Cond Cond   `json:"-"`
+}
+
+// name is how a match names the exception that took it.
+func (e *Exception) name() string {
+	if e.Note != "" {
+		return e.Note
+	}
+	return e.When
+}
+
+// SetExceptions gives the rules their exceptions, by rule ID, before the
+// set is used. An exception changes what the rule matches, so the rule's
+// version changes with it.
+func (s *RuleSet) SetExceptions(by map[string][]Exception) {
+	s.except = map[int][]Exception{}
+	for i, r := range s.Rules {
+		m := r.Meta()
+		ex := by[m.ID]
+		if len(ex) == 0 {
+			continue
+		}
+		s.except[i] = ex
+		whens := make([]string, len(ex))
+		for j := range ex {
+			whens[j] = ex[j].When
+		}
+		sum := sha256.Sum256([]byte(s.versions[m.ID] + "\x00" + strings.Join(whens, "\x00")))
+		s.versions[m.ID] = hex.EncodeToString(sum[:8])
+	}
+}
+
+// exception is the exception of rule i that holds for req, if any. One
+// that fails to evaluate does not hold: the rule keeps watching.
+func (s *RuleSet) exception(i int, req *Request, d *Decision) *Exception {
+	for j := range s.except[i] {
+		e := &s.except[i][j]
+		ok, err := e.Cond.Holds(req)
+		if err != nil {
+			if len(d.Errors) < maxErrors {
+				d.Errors = append(d.Errors, s.Rules[i].Meta().ID+": exception: "+err.Error())
+			}
+			continue
+		}
+		if ok {
+			return e
+		}
+	}
+	return nil
+}
+
+// except1 records what rule i did where its exception ex held: a match,
+// overruled and named after the exception, and no hit. One that waits for
+// the response is deferred (deferred nil: in the response phase), and the
+// exception is asked again then. An error is counted, and no match: the
+// operator said the rule is wrong here.
+func (s *RuleSet) except1(i int, m *Meta, p Phase, res Tri, err error, ex *Exception, req *Request, matches *[]Match, deferred *[]int) {
+	if err != nil {
+		if !req.DryRun {
+			s.errs[i].Add(1)
+		}
+		return
+	}
+	switch res {
+	case Unknown:
+		if deferred != nil {
+			*deferred = append(*deferred, i)
+		}
+	case True:
+		if !req.DryRun {
+			s.excepted[i].Add(1)
+		}
+		mt := matchOf(m, p)
+		mt.Overruled, mt.Exception = true, ex.name()
+		*matches = append(*matches, mt)
+	}
+}
+
+// eval evaluates rule i in phase, and an exception of its that holds:
+// then the rule judges the request without counting it.
+func (s *RuleSet) eval(i int, req *Request, phase Phase, d *Decision) (Tri, error, *Exception) {
+	r := s.Rules[i]
+	ex := s.exception(i, req, d)
+	if ex == nil {
+		res, err := r.Eval(req, phase)
+		return res, err, nil
+	}
+	was := req.Uncounted
+	req.Uncounted = true
+	res, err := r.Eval(req, phase)
+	req.Uncounted = was
+	return res, err, ex
 }
 
 // NewRuleSet wraps compiled rules.
@@ -141,9 +249,10 @@ func NewRuleSet(rules []Rule, th Thresholds) *RuleSet {
 		MaxPenalty: float64(th.Block),
 		hits:       make([]*atomic.Uint64, len(rules)),
 		errs:       make([]*atomic.Uint64, len(rules)),
+		excepted:   make([]*atomic.Uint64, len(rules)),
 	}
 	for i := range rules {
-		s.hits[i], s.errs[i] = new(atomic.Uint64), new(atomic.Uint64)
+		s.hits[i], s.errs[i], s.excepted[i] = new(atomic.Uint64), new(atomic.Uint64), new(atomic.Uint64)
 	}
 	s.versions = make(map[string]string, len(rules))
 	for _, r := range rules {
@@ -172,19 +281,19 @@ func (s *RuleSet) inherit(old *RuleSet) {
 	if old == nil {
 		return
 	}
-	type counters struct{ hits, errs *atomic.Uint64 }
+	type counters struct{ hits, errs, excepted *atomic.Uint64 }
 	prev := make(map[string]counters, len(old.Rules))
 	for i, r := range old.Rules {
 		if id := r.Meta().ID; id != "" {
 			if _, seen := prev[id]; !seen {
-				prev[id] = counters{old.hits[i], old.errs[i]}
+				prev[id] = counters{old.hits[i], old.errs[i], old.excepted[i]}
 			}
 		}
 	}
 	for i, r := range s.Rules {
 		id := r.Meta().ID
 		if c, ok := prev[id]; ok {
-			s.hits[i], s.errs[i] = c.hits, c.errs
+			s.hits[i], s.errs[i], s.excepted[i] = c.hits, c.errs, c.excepted
 			delete(prev, id)
 		}
 	}
@@ -199,10 +308,14 @@ type Match struct {
 	Action Action `json:"action"`
 	Score  int    `json:"score,omitempty"`
 	Phase  string `json:"phase"`
-	// Overruled: an enforced allow rule decided the request (Decision.Trusted),
-	// so this match did nothing. It is kept to show what the allow rule
-	// overruled, and counts nowhere: no score, no hit, no reputation.
+	// Overruled: this match did nothing. An enforced allow rule decided the
+	// request (Decision.Trusted), or an exception of the rule's held
+	// (Exception). It is kept to show it, and counts nowhere: no score, no
+	// hit, no reputation.
 	Overruled bool `json:"overruled,omitempty"`
+	// Exception: the rule's exception (rule_exceptions) that held, by its
+	// note or its condition. Its match is Overruled as well.
+	Exception string `json:"exception,omitempty"`
 	// What reporting needs of the rule, on a live decision only.
 	Report     []string `json:"-"`
 	Tags       []string `json:"-"`
@@ -354,18 +467,19 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 	type result struct {
 		res Tri
 		err error
+		ex  *Exception
 	}
 	var allows map[int]result
 	for i, r := range s.Rules {
 		if m := r.Meta(); m.Mode != ModeEnforce || m.Action != ActionAllow || m.Phase == PhaseResponse {
 			continue
 		}
-		res, err := r.Eval(req, PhaseRequest)
+		res, err, ex := s.eval(i, req, PhaseRequest, &d)
 		if allows == nil {
 			allows = map[int]result{}
 		}
-		allows[i] = result{res, err}
-		if res == True && err == nil {
+		allows[i] = result{res, err, ex}
+		if res == True && err == nil && ex == nil {
 			req.Uncounted = true
 		}
 	}
@@ -382,10 +496,15 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 		}
 		var res Tri
 		var err error
+		var ex *Exception
 		if a, ok := allows[i]; ok {
-			res, err = a.res, a.err
+			res, err, ex = a.res, a.err, a.ex
 		} else {
-			res, err = r.Eval(req, PhaseRequest)
+			res, err, ex = s.eval(i, req, PhaseRequest, &d)
+		}
+		if ex != nil {
+			s.except1(i, m, PhaseRequest, res, err, ex, req, &d.Matches, &d.deferred)
+			continue
 		}
 		if err != nil {
 			if !req.DryRun {
@@ -422,7 +541,7 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 		d.Trusted = enforced.allow
 		enforced.score, shadow.score = 0, 0
 		for i := range d.Matches {
-			d.Matches[i].Overruled = d.Matches[i].Action != ActionAllow
+			d.Matches[i].Overruled = d.Matches[i].Overruled || d.Matches[i].Action != ActionAllow
 		}
 	}
 	if !req.DryRun {
@@ -451,9 +570,12 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 		req.Uncounted = true // as in the request phase
 	}
 	for _, i := range d.deferred {
-		r := s.Rules[i]
-		m := r.Meta()
-		res, err := r.Eval(req, PhaseResponse)
+		m := s.Rules[i].Meta()
+		res, err, ex := s.eval(i, req, PhaseResponse, d)
+		if ex != nil {
+			s.except1(i, m, PhaseResponse, res, err, ex, req, &matches, nil)
+			continue
+		}
 		if err != nil {
 			if !req.DryRun {
 				s.errs[i].Add(1)
@@ -504,6 +626,9 @@ type RuleStat struct {
 	Phase  string `json:"phase"`
 	Hits   uint64 `json:"hits"`
 	Errors uint64 `json:"errors"`
+	// Excepted: the matches its exceptions took, on this worker.
+	Excepted   uint64      `json:"excepted,omitempty"`
+	Exceptions []Exception `json:"exceptions,omitempty"`
 }
 
 // Stats lists every rule with its hit and error counters.
@@ -511,7 +636,8 @@ func (s *RuleSet) Stats() []RuleStat {
 	out := make([]RuleStat, len(s.Rules))
 	for i, r := range s.Rules {
 		m := r.Meta()
-		out[i] = RuleStat{Meta: *m, Phase: m.Phase.String(), Hits: s.hits[i].Load(), Errors: s.errs[i].Load()}
+		out[i] = RuleStat{Meta: *m, Phase: m.Phase.String(), Hits: s.hits[i].Load(), Errors: s.errs[i].Load(),
+			Excepted: s.excepted[i].Load(), Exceptions: s.except[i]}
 	}
 	return out
 }
