@@ -1828,5 +1828,5 @@ self.tempehDE = {
   "Your allow rule “{rule}” decided: the other rules that matched did nothing, and count nowhere.": "Deine Allow-Regel „{rule}“ hat entschieden: Die anderen Regeln, die getroffen haben, haben nichts bewirkt und zählen nirgends.",
   "{rule} (overruled)": "{rule} (überstimmt)",
   "excepted": "ausgenommen",
-  "excepted: {list}; {n} matches taken": "Ausnahmen: {list}; {n} Treffer ausgenommen"
+  "excepted: {list}; {n} matches taken on this worker": "Ausnahmen: {list}; {n} Treffer auf diesem Worker ausgenommen"
 };

@@ -396,3 +396,22 @@ func TestExceptions(t *testing.T) {
 		t.Errorf("elsewhere: %+v", d)
 	}
 }
+
+// An allow rule's exception that fails holds: a client must not get the
+// trust back by making it fail. A rule that does not match is never asked
+// its exceptions, unless it counts.
+func TestExceptionFailing(t *testing.T) {
+	broken := condFn(func(*Request) (bool, error) { return false, fmt.Errorf("no such key") })
+	asked := 0
+	counting := condFn(func(*Request) (bool, error) { asked++; return false, nil })
+	rs := NewRuleSet([]Rule{rule("mine", ActionAllow, 0, ModeEnforce, True), rule("quiet", ActionScore, 10, ModeEnforce, False)},
+		Thresholds{Tarpit: 50, Block: 80})
+	rs.SetExceptions(map[string][]Exception{"mine": {{When: "broken", Cond: broken}}, "quiet": {{When: "asked", Cond: counting}}})
+	d := rs.Evaluate(&Request{})
+	if d.Trusted != "" || len(d.Matches) != 1 || d.Matches[0].Exception != "broken" {
+		t.Errorf("a failing exception gave the trust back: %+v", d)
+	}
+	if asked != 0 {
+		t.Errorf("an exception was asked for a rule that did not match: %d", asked)
+	}
+}

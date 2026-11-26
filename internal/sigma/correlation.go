@@ -79,6 +79,9 @@ func (c condition) holds(n int) bool {
 
 func (c *correlation) Meta() *engine.Meta { return &c.meta }
 
+// Counts says the correlation counts what it judges.
+func (c *correlation) Counts() bool { return true }
+
 // compileCorrelation reads a correlation rule. Its referenced rules are
 // found when the rule set is linked.
 func compileCorrelation(d *doc, file string, opt Options) (engine.Rule, string, error) {

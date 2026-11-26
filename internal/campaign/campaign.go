@@ -287,7 +287,7 @@ func classify(ev *events.Event) (kind, through string, ok bool) {
 		// stop it, and the site answered it with content.
 		answered := ev.Request.Status >= 200 && ev.Request.Status < 300 && slices.ContainsFunc(d.Matches, func(m engine.Match) bool {
 			k := kindOf(m)
-			return m.Mode == engine.ModeEnforce && (k == Exploit || k == Credentials)
+			return m.Mode == engine.ModeEnforce && !m.Overruled && (k == Exploit || k == Credentials)
 		})
 		switch {
 		case shadowStops:

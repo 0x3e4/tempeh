@@ -141,6 +141,17 @@ func TestThrough(t *testing.T) {
 	if l := tr.List(Filter{All: true}); slices.ContainsFunc(l.Open, func(v View) bool { return strings.HasPrefix(v.Actor.Value, "forge") }) {
 		t.Errorf("what an allow rule let through is an attack: %+v", l.Open)
 	}
+	// An exception took an exploit rule's match on a page the site
+	// answered: nothing got past, and it is no attack.
+	for i := range 30 {
+		ex := ev(t0.Add(time.Duration(i)*time.Second), "198.51.100.10", "/team/app.git/info/refs", engine.ActionAllow, rule("keyword", engine.ActionScore, "exploit"))
+		ex.Request.TLS.JA4 = "excepted"
+		ex.Decision.Matches[0].Overruled, ex.Decision.Matches[0].Exception = true, "our git server"
+		tr.Observe(ex, nil)
+	}
+	if l := tr.List(Filter{All: true}); slices.ContainsFunc(l.Open, func(v View) bool { return strings.HasPrefix(v.Actor.Value, "excepted") }) {
+		t.Errorf("what an exception took is an attack: %+v", l.Open)
+	}
 	// A clearance lets a challenge through, and an operator's allow rule
 	// it is not: logins tried past it still got past.
 	cleared := ev(t0, "198.51.100.9", "/login", engine.ActionAllow, rule("login-burst", engine.ActionChallenge, "credentials"),

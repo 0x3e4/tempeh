@@ -4773,7 +4773,7 @@
             r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
             (r.exceptions || []).length ? el("button", { type: "button", class: "link meta clip rule-except", title: clean(r.exceptions.map((x) => x.when).join("\n")),
               onclick: () => filterQuery("overruled:" + quoteQ(r.id)) },
-              tr("excepted: {list}; {n} matches taken", { list: clean(r.exceptions.map((x) => x.note || x.when).join("; ")), n: fmt(r.excepted || 0) })) : null,
+              tr("excepted: {list}; {n} matches taken on this worker", { list: clean(r.exceptions.map((x) => x.note || x.when).join("; ")), n: fmt(r.excepted || 0) })) : null,
             r.failed ? el("span", { class: "meta rule-failed" }, clean(r.failed))
               : el("span", { class: "meta clip narrow-only" }, effect(r) + " · " + (r.hits === 1 ? tr("{n} hit", { n: fmt(r.hits) }) : tr("{n} hits", { n: fmt(r.hits) })))),
           el("td", { class: "opt nowrap" }, clean(r.source)),

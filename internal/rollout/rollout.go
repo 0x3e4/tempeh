@@ -164,7 +164,7 @@ func outcome(ms []engine.Match, extra *engine.Match, th engine.Thresholds) engin
 	rules := make([]engine.Match, 0, len(ms)+1)
 	cleared := false
 	add := func(x engine.Match) {
-		if x.Mode != engine.ModeEnforce || x.Phase == engine.PhaseResponse.String() {
+		if x.Mode != engine.ModeEnforce || x.Overruled || x.Phase == engine.PhaseResponse.String() { // an excepted match did nothing
 			return
 		}
 		switch {
@@ -293,7 +293,7 @@ func visitor(ev *events.Event, m engine.Match, response bool, goodBelow int) boo
 		return false
 	}
 	for _, x := range append(slices.Clone(dec.Matches), ev.ResponseMatches...) {
-		if x.Rule == m.Rule || x.Source == "state" {
+		if x.Rule == m.Rule || x.Source == "state" || x.Overruled {
 			continue
 		}
 		switch x.Action {

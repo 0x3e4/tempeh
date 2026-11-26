@@ -180,14 +180,21 @@ func (s *RuleSet) SetExceptions(by map[string][]Exception) {
 }
 
 // exception is the exception of rule i that holds for req, if any. One
-// that fails to evaluate does not hold: the rule keeps watching.
+// that fails to evaluate does not hold, and the rule keeps watching;
+// except of an allow rule, whose trust a client must not get back by
+// making its exception fail (a header left out, a body past the cost
+// limit): there, failing is holding.
 func (s *RuleSet) exception(i int, req *Request, d *Decision) *Exception {
+	allow := s.Rules[i].Meta().Action == ActionAllow
 	for j := range s.except[i] {
 		e := &s.except[i][j]
 		ok, err := e.Cond.Holds(req)
 		if err != nil {
 			if len(d.Errors) < maxErrors {
 				d.Errors = append(d.Errors, s.Rules[i].Meta().ID+": exception: "+err.Error())
+			}
+			if allow {
+				return e
 			}
 			continue
 		}
@@ -201,12 +208,15 @@ func (s *RuleSet) exception(i int, req *Request, d *Decision) *Exception {
 // except1 records what rule i did where its exception ex held: a match,
 // overruled and named after the exception, and no hit. One that waits for
 // the response is deferred (deferred nil: in the response phase), and the
-// exception is asked again then. An error is counted, and no match: the
-// operator said the rule is wrong here.
-func (s *RuleSet) except1(i int, m *Meta, p Phase, res Tri, err error, ex *Exception, req *Request, matches *[]Match, deferred *[]int) {
+// exception is asked again then. An error is counted and shown, and no
+// match: the operator said the rule is wrong here.
+func (s *RuleSet) except1(i int, m *Meta, p Phase, res Tri, err error, ex *Exception, req *Request, d *Decision, matches *[]Match, deferred *[]int) {
 	if err != nil {
 		if !req.DryRun {
 			s.errs[i].Add(1)
+		}
+		if len(d.Errors) < maxErrors {
+			d.Errors = append(d.Errors, m.ID+": "+err.Error())
 		}
 		return
 	}
@@ -225,10 +235,30 @@ func (s *RuleSet) except1(i int, m *Meta, p Phase, res Tri, err error, ex *Excep
 	}
 }
 
-// eval evaluates rule i in phase, and an exception of its that holds:
-// then the rule judges the request without counting it.
+// Counter is a rule that counts what it judges, a rate or a correlation:
+// its exceptions are asked first, so it judges an excepted request
+// without counting it.
+type Counter interface {
+	Counts() bool
+}
+
+// eval evaluates rule i in phase, and an exception of its that holds. A
+// rule that counts judges an excepted request without counting it; any
+// other is evaluated first, and its exceptions asked only when it did not
+// come out false: they cost nothing where the rule does not match.
 func (s *RuleSet) eval(i int, req *Request, phase Phase, d *Decision) (Tri, error, *Exception) {
 	r := s.Rules[i]
+	if len(s.except[i]) == 0 {
+		res, err := r.Eval(req, phase)
+		return res, err, nil
+	}
+	if c, ok := r.(Counter); !ok || !c.Counts() {
+		res, err := r.Eval(req, phase)
+		if res == False && err == nil {
+			return res, nil, nil
+		}
+		return res, err, s.exception(i, req, d)
+	}
 	ex := s.exception(i, req, d)
 	if ex == nil {
 		res, err := r.Eval(req, phase)
@@ -503,7 +533,7 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 			res, err, ex = s.eval(i, req, PhaseRequest, &d)
 		}
 		if ex != nil {
-			s.except1(i, m, PhaseRequest, res, err, ex, req, &d.Matches, &d.deferred)
+			s.except1(i, m, PhaseRequest, res, err, ex, req, &d, &d.Matches, &d.deferred)
 			continue
 		}
 		if err != nil {
@@ -573,7 +603,7 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 		m := s.Rules[i].Meta()
 		res, err, ex := s.eval(i, req, PhaseResponse, d)
 		if ex != nil {
-			s.except1(i, m, PhaseResponse, res, err, ex, req, &matches, nil)
+			s.except1(i, m, PhaseResponse, res, err, ex, req, d, &matches, nil)
 			continue
 		}
 		if err != nil {

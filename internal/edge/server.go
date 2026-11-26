@@ -885,7 +885,7 @@ func underAttack(rc *reqCtx) {
 		return
 	}
 	for _, m := range d.Matches {
-		if m.Action == engine.ActionAllow && m.Mode == engine.ModeEnforce {
+		if m.Action == engine.ActionAllow && m.Mode == engine.ModeEnforce && !m.Overruled {
 			return
 		}
 	}
@@ -921,7 +921,7 @@ func (s *Server) applyBots(rc *reqCtx) {
 	}
 	if to != engine.ActionAllow {
 		for _, m := range d.Matches {
-			if m.Action == engine.ActionAllow && m.Mode == engine.ModeEnforce {
+			if m.Action == engine.ActionAllow && m.Mode == engine.ModeEnforce && !m.Overruled {
 				return
 			}
 		}

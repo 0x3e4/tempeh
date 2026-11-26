@@ -71,3 +71,21 @@ func TestRuleExceptions(t *testing.T) {
 		t.Errorf("elsewhere: %+v", dec)
 	}
 }
+
+// An exception that reads the response, in either form, is refused for
+// a rule done before it.
+func TestExceptionReadsResp(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "r.yaml"), []byte("rules:\n  - id: keyword\n    when: \"true\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, when := range []string{`resp.status != 200`, `resp["status"] != 200`, `has(resp.status)`} {
+		c, err := loadYAML(t, fmt.Sprintf("policies: [%s]\nsigma: {paths: []}\nrule_exceptions:\n  keyword:\n    - when: '%s'\n", dir, when))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, d := c.BuildRules(nil); len(d.PolicyErrors) != 1 {
+			t.Errorf("%s: %v", when, d.PolicyErrors)
+		}
+	}
+}

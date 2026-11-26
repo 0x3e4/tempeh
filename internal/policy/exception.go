@@ -46,7 +46,7 @@ func CompileException(when string) (cond engine.Cond, readsResp bool, err error)
 		return nil, false, err
 	}
 	for _, p := range readPaths(ast.NativeRep().Expr()) {
-		if p.name == "resp" || strings.HasPrefix(p.name, "resp.") {
+		if root, _, _ := strings.Cut(strings.SplitN(p.name, "[", 2)[0], "."); root == "resp" { // resp.status, resp["status"]
 			readsResp = true
 		}
 	}

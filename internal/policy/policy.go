@@ -88,6 +88,9 @@ type rule struct {
 
 func (r *rule) Meta() *engine.Meta { return &r.meta }
 
+// Counts says whether the rule counts what it judges: a rate does.
+func (r *rule) Counts() bool { return r.rate != nil }
+
 func (r *rule) Eval(req *engine.Request, _ engine.Phase) (engine.Tri, error) {
 	out, _, err := r.prg.Eval(req.Activation())
 	if err != nil {

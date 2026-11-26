@@ -126,6 +126,26 @@ func TestRuleExceptionAtTheEdge(t *testing.T) {
 	}
 }
 
+// An allow rule whose exception holds trusts nothing there: attack mode
+// challenges what it would have let past.
+func TestExceptedAllowUnderAttack(t *testing.T) {
+	h := withRules(t, `  - id: mine
+    when: req.path.startsWith("/mine")
+    action: allow
+`, `rule_exceptions:
+  mine:
+    - when: req.path.startsWith("/mine/admin")
+`)
+	h.srv.Bypass, _ = state.NewBypasses("")
+	h.srv.Bypass.Set(state.Bypass{Host: state.AllHosts, Mode: state.ModeAttack, Until: time.Now().Add(time.Hour)})
+	if _, ev := h.get("/mine/page", aBrowser); ev.Decision.Action != engine.ActionAllow || ev.Decision.Trusted != "mine" {
+		t.Errorf("trusted: %+v", ev.Decision)
+	}
+	if _, ev := h.get("/mine/admin", aBrowser); ev.Decision.Action != engine.ActionChallenge || ev.Decision.Trusted != "" {
+		t.Errorf("excepted: %+v", ev.Decision)
+	}
+}
+
 func TestUnderAttack(t *testing.T) {
 	h := withRules(t, `  - id: mine
     when: req.path == "/mine"

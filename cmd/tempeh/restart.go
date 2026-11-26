@@ -49,6 +49,7 @@ var reloaded = map[string]bool{
 	"dashboard.oidc.ask_name":  true, // the sign-in pages read the current config
 	"write_config":             true, // the API reads the current config
 	"rule_modes":               true, // BuildRules
+	"rule_exceptions":          true, // BuildRules
 	"bots.categories":          true, // SetLimits
 	"origin_lock":              true, // SetLimits; with trusted_proxies changed, at the restart
 }

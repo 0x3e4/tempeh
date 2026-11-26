@@ -147,8 +147,13 @@ An exception is narrower than switching the rule off (`rule_modes`, a
 Sigma override) and than an [allow rule](how-a-decision-is-made.md#how-a-decision-is-made),
 which overrules every rule. Bind it to what a client cannot choose where
 you can: anyone can send a path. An exception that reads `resp` is only
-for a rule of the response phase. A broken one stops tempeh.yaml from
-loading; one for an id no rule has is a warning. A correlation over a
+for a policy rule of the response phase (a Sigma rule has none). A broken
+one stops tempeh.yaml from loading; one for an id no rule has is a
+warning. An exception that fails as it is evaluated (a header it reads
+left out) does not hold, and the rule keeps watching; on an `allow` rule
+it holds, so a client cannot get the trust back by making it fail. The
+rule tester judges a rule without its exceptions, and the count of the
+matches they took is each worker's own. A correlation over a
 rule counts that rule's matches whatever its exceptions say: give the
 correlation an exception of its own. Changes apply on reload, and a rule
 in shadow starts its week over.
