@@ -155,6 +155,11 @@ func NewTracker(limit int, halfLife time.Duration) *Tracker {
 	return t
 }
 
+// SetClock makes the tracker read the time from now, for tests that must
+// not straddle a minute: the window weighs the minute before by the clock.
+// Call it before the first Observe.
+func (t *Tracker) SetClock(now func() time.Time) { t.now = now }
+
 // Observe counts a request of swarm id on host and returns the swarm's
 // stats including it.
 func (t *Tracker) Observe(host, id string, s Sample) Stats {

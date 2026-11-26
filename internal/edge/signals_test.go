@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
@@ -121,6 +122,10 @@ func TestSharedCacheable(t *testing.T) {
 // a client of the same swarm that came back before is left alone.
 func TestSwarmReputation(t *testing.T) {
 	h := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+	// The middle of one minute: probes on both sides of a minute's end
+	// would leave fewer than ten addresses in the window.
+	mid := time.Now().Truncate(time.Minute).Add(30 * time.Second)
+	h.srv.Swarms.SetClock(func() time.Time { return mid })
 	hdr := func(ip string) map[string]string {
 		return map[string]string{"User-Agent": browserUA, "Accept-Language": "en", "Accept": "text/html", "X-Forwarded-For": ip}
 	}
