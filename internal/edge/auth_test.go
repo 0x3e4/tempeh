@@ -108,7 +108,7 @@ func TestAuthRequests(t *testing.T) {
 
 	// A forged ticket, a question without the request, tempeh's own paths.
 	n := len(h.srv.Events.Recent(100, nil))
-	if resp, _ := h.ask(PagePath, "GET", "/", map[string]string{pageTicketHeader: ticket[:len(ticket)-3] + "AAA"}); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := h.ask(PagePath, "GET", "/", map[string]string{pageTicketHeader: forged(ticket)}); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("forged ticket: %d", resp.StatusCode)
 	}
 	if resp, _ := h.ask(AuthPath, "GET", "", nil); resp.StatusCode != http.StatusBadRequest {

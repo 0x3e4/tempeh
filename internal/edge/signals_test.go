@@ -79,10 +79,21 @@ func TestVisitorCookie(t *testing.T) {
 		t.Error("the cookie counted on another network")
 	}
 	req.Header.Del("X-Forwarded-For")
-	req.Header.Set("Cookie", visitorCookie+"="+visit.Value[:len(visit.Value)-2]+"AA")
+	req.Header.Set("Cookie", visitorCookie+"="+forged(visit.Value))
 	if _, ev = h.do(h.front.Client(), req); ev.Request.Client.Returning {
 		t.Error("a forged cookie counted")
 	}
+}
+
+// forged returns a sealed token with one character in its middle changed.
+// Its end won't do: the last character of unpadded base64 holds only a few
+// bits, so "AA" in place of the last two left one token in 256 as it was.
+func forged(token string) string {
+	i, c := len(token)/2, byte('A')
+	if token[i] == c {
+		c = 'B'
+	}
+	return token[:i] + string(c) + token[i+1:]
 }
 
 func TestVisitorCookieOff(t *testing.T) {
