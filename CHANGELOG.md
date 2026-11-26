@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Attacks: what an `allow` rule let through is part of no attack. A git
+  client on your own forge, let through by your rule, was a break-in
+  that got past when another rule saw an attack in it.
+
 ## [0.22.0] - 2026-11-26
 
 ### Added

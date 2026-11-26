@@ -2,6 +2,7 @@ package campaign
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -127,6 +128,17 @@ func TestThrough(t *testing.T) {
 		}
 		e.Request.TLS.JA4 = fmt.Sprint("benign", i)
 		tr.Observe(e, nil)
+	}
+	// A git client on the operator's own forge, which an allow rule lets
+	// through though an exploit rule sees an attack in it: no attack.
+	for i := range 30 {
+		own := ev(t0.Add(time.Duration(i)*time.Second), "198.51.100.8", "/team/app.git/git-upload-pack", engine.ActionAllow,
+			rule("odd-upload", engine.ActionBlock, "exploit"), rule("own-forge", engine.ActionAllow))
+		own.Request.TLS.JA4 = "forge"
+		tr.Observe(own, nil)
+	}
+	if l := tr.List(Filter{All: true}); slices.ContainsFunc(l.Open, func(v View) bool { return strings.HasPrefix(v.Actor.Value, "forge") }) {
+		t.Errorf("what an allow rule let through is an attack: %+v", l.Open)
 	}
 	wrong := ev(t0, "198.51.100.6", "/admin", engine.ActionAllow)
 	wrong.Request.Status, wrong.Request.TLS.JA4 = 401, "admin"

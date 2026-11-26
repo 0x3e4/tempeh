@@ -44,7 +44,9 @@ these *got past*: the card says so first, with why.
 Some things do not count as getting past. A scraper or a script that only
 a rule in shadow wanted to stop was let through, not past. A redirect is
 no content. A rule on an answer the site refused (401 after a wrong
-password) found nothing that got through.
+password) found nothing that got through. And what one of your own
+`allow` rules let through (your git server, a webhook another rule takes
+for an attack) is part of no attack at all.
 
 ## What is new
 

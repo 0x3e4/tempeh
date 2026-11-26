@@ -254,6 +254,13 @@ func stops(m engine.Match) bool {
 // past.
 func classify(ev *events.Event) (kind, through string, ok bool) {
 	d := &ev.Decision
+	if d.Action == engine.ActionAllow && slices.ContainsFunc(d.Matches, func(m engine.Match) bool {
+		return m.Mode == engine.ModeEnforce && m.Action == engine.ActionAllow
+	}) {
+		// The operator's own allow rule let it through: what they trust,
+		// however another rule sees it, is no attack.
+		return "", "", false
+	}
 	refused := ev.Request.Status >= 400
 	consider := func(m engine.Match) bool { return m.Mode != engine.ModeOff && m.Action != engine.ActionAllow }
 	for _, m := range d.Matches {
