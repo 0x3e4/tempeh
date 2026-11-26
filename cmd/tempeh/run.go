@@ -673,7 +673,13 @@ func cmdRun(args []string) error {
 	if cl != nil && srv.Stats != nil {
 		go keepMinutes(ctx, cl, srv.Stats, cfg.Stats.Retention, log)
 	}
-	go keepTraffic(ctx, cl, srv.Learn, trafficFile(cfg), log)
+	// What was learned is kept once more as tempeh stops; run waits for it
+	// below, or an update would lose up to an hour of it.
+	trafficKept := make(chan struct{})
+	go func() {
+		defer close(trafficKept)
+		keepTraffic(ctx, cl, srv.Learn, trafficFile(cfg), log)
+	}()
 	go watchAnomalies(ctx, cl, srv.Learn, srv.Notifier, log)
 
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,
@@ -949,7 +955,13 @@ func cmdRun(args []string) error {
 			}
 		}()
 	}
-	return srv.Run(ctx)
+	err = srv.Run(ctx)
+	select {
+	case <-trafficKept:
+	case <-time.After(15 * time.Second):
+		log.Warn("what was learned of the traffic was not kept in time as tempeh stopped")
+	}
+	return err
 }
 
 func logDiagnostics(log *slog.Logger, d *config.Diagnostics) {

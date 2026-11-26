@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- What tempeh learned of the traffic is kept once more as it stops, but
+  tempeh could exit before that was written: an update lost up to an hour
+  of learning. It waits for it now, at most 15 seconds.
+
 ## [0.21.2] - 2026-11-26
 
 ### Fixed
