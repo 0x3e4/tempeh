@@ -271,6 +271,20 @@ rules:
     score: 20
     mode: shadow
 
+  - id: cloudflare-worker-relay
+    title: Sent by a Cloudflare Worker of another site (CF-Worker header)
+    # Cloudflare marks every request a Worker sends with CF-Worker, the zone
+    # the Worker belongs to, and the Worker cannot drop it. Workers make a
+    # cheap proxy that rotates through Cloudflare's addresses: the address
+    # is Cloudflare's, the client whoever runs the Worker. A Worker of the
+    # request's own site (its zone the host or a parent of it) is left out.
+    when: >
+      "cf-worker" in req.headers
+      && req.host_normalized != req.headers["cf-worker"].lowerAscii()
+      && !req.host_normalized.endsWith("." + req.headers["cf-worker"].lowerAscii())
+    score: 30
+    mode: shadow
+
   # --- behaviour -------------------------------------------------------------
   - id: high-request-rate
     title: More than 300 requests per minute

@@ -16,6 +16,7 @@ leaves the verdict to rules.
 | [Waiting when asked](#waiting-when-asked) | `client.early_retries_1m` | `ignores-retry-after` (30) |
 | [The TCP SYN](#the-tcp-stack-and-the-round-trips) | `tcp.*`, `client.ua_os_mismatch` | `ua-os-mismatch` (20, shadow) |
 | [The round trips](#the-tcp-stack-and-the-round-trips) | `tcp.rtt_ms`, `tls.rtt_ms`, `client.rtt_gap_ms` | `relayed-connection` (20, shadow) |
+| [Sent by a Cloudflare Worker](#sent-by-a-cloudflare-worker) | `req.headers["cf-worker"]` | `cloudflare-worker-relay` (30, shadow) |
 
 Rules in shadow mode only record what they would do: watch `tempeh ctl
 events -action shadow` before you enforce them.
@@ -220,3 +221,26 @@ look at, without their exact formats.
 
 ---
 
+
+## Sent by a Cloudflare Worker
+
+A Cloudflare Worker can fetch any site, and its requests leave from
+Cloudflare's addresses (AS13335): a free proxy that rotates through a
+large, trusted network, used for scraping and for spreading a brute force
+over many addresses. Cloudflare marks every request a Worker sends with the
+`CF-Worker` header, the zone the Worker belongs to, and the Worker cannot
+drop it. This holds whether tempeh is behind Cloudflare or not.
+
+`cloudflare-worker-relay` adds 30 points to such a request, in shadow
+mode, and leaves out a Worker of the request's own site: one whose zone is
+the host or a parent of it, as `example.com` is of `shop.example.com`. A
+decision's trace names the zone. A client can send the header itself, but
+it only raises its own score.
+
+```yaml
+- id: cloudflare-worker-relay-challenge
+  title: Challenge what Cloudflare Workers send to the login
+  when: >
+    "cf-worker" in req.headers && req.route == "/login"
+  action: challenge
+```

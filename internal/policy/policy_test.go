@@ -276,3 +276,40 @@ func TestQuickTLSPicks(t *testing.T) {
 		}
 	}
 }
+
+// A request a Cloudflare Worker sent counts, unless the Worker is the
+// site's own.
+func TestCloudflareWorkerRelay(t *testing.T) {
+	rules, errs := LoadPaths([]string{"../../policies/default.yaml"})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	var r engine.Rule
+	for _, x := range rules {
+		if x.Meta().ID == "cloudflare-worker-relay" {
+			r = x
+		}
+	}
+	if r == nil || r.Meta().Mode != engine.ModeShadow {
+		t.Fatal("no cloudflare-worker-relay in shadow")
+	}
+	for _, c := range []struct {
+		host, worker string
+		want         bool
+	}{
+		{"shop.example.com", "relay.example.net", true},
+		{"shop.example.com", "example.com", false},
+		{"shop.example.com", "Shop.Example.com", false},
+		{"badexample.com", "example.com", true}, // a suffix, not a parent
+		{"shop.example.com", "", false},
+	} {
+		h := map[string]string{}
+		if c.worker != "" {
+			h["cf-worker"] = c.worker
+		}
+		got, err := r.Eval(&engine.Request{Method: "GET", Host: c.host, Path: "/", Headers: h}, engine.PhaseRequest)
+		if err != nil || (got == engine.True) != c.want {
+			t.Errorf("%s by %q: %v %v", c.host, c.worker, got, err)
+		}
+	}
+}

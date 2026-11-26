@@ -104,7 +104,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | | |
 | --- | --- |
 | **Risk scoring** | Every matching rule adds points: tarpit at 50, block at 80. `allow`, `block`, `tarpit`, `challenge` and `labyrinth` rules can still decide outright. [More](how-a-decision-is-made.md#how-a-decision-is-made) |
-| **CEL policies** | Type-checked when loaded, cost-limited per request, with regex (RE2), lists, sets and CIDR functions. 56 default policies included. [More](policies-cel.md#policies-cel) |
+| **CEL policies** | Type-checked when loaded, cost-limited per request, with regex (RE2), lists, sets and CIDR functions. 57 default policies included. [More](policies-cel.md#policies-cel) |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, `sigma.sync` keeps them current, and one Aho–Corasick pass skips what can't match. Correlation rules, uploads, tests against recent traffic, reloads without a restart. [More](sigma-rules.md#sigma-rules) |
 | **Rate limits** | Any rule can count, `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says. [More](policies-cel.md#counting-with-rate) |
 | **Request bodies** | Form, multipart, JSON and XML checked as they stream (chunked and gzip too): field count, nesting, part headers, denied names, DTDs. A violation cuts the body off. [More](request-bodies.md#request-bodies) |

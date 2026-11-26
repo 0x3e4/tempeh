@@ -1693,5 +1693,7 @@ self.tempehDE = {
   "the shared key": "den gemeinsamen Schlüssel",
   "yes: a key stolen later opens no recorded connection": "ja: Ein später gestohlener Schlüssel öffnet keine aufgezeichnete Verbindung",
   "all {n} offered, {w} of them weak": "alle {n} angebotenen, {w} davon schwach",
-  "{n} offered, none weak": "{n} angeboten, keine schwach"
+  "{n} offered, none weak": "{n} angeboten, keine schwach",
+  "sent by": "geschickt von",
+  "a Cloudflare Worker of {zone}": "einem Cloudflare Worker von {zone}"
 };

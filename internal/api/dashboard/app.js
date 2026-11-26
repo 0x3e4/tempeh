@@ -1903,6 +1903,8 @@
       [tr("category"), clean(shown("category", c.category) + (c.ua_family ? ", " + (c.ua_family === "other" ? tr("other") : c.ua_family) : "")) + (c.bot ? ", " + tr("bot {bot}", { bot: clean(c.bot) }) + " (" +
         (c.bot_verified ? tr("verified") : c.verifiable ? tr("not verified") : tr("unverifiable")) + ")" : "")],
       ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))]);
+    // A Cloudflare Worker that sent it names its zone (cloudflare-worker-relay).
+    if ((r.headers || {})["cf-worker"]) facts.push([tr("sent by"), tr("a Cloudflare Worker of {zone}", { zone: clean(r.headers["cf-worker"]) })]);
     if (c.bot_score != null) { // older decisions have none
       facts.push([tr("bot score"), tr("{score} of 100", { score: c.bot_score }) + (c.bot_score >= 80 ? ", " + tr("automated") : c.bot_score < 20 ? ", " + tr("likely a person") : "")]);
     }

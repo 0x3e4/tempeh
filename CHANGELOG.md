@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cloudflare-worker-relay` (30 points, in shadow): a request a Cloudflare
+  Worker of another site sent, by the `CF-Worker` header Cloudflare sets
+  and the Worker cannot drop. Workers make a cheap proxy that rotates
+  through Cloudflare's addresses. A Worker of the request's own site is
+  left out, and a decision's trace names the Worker's zone.
+
 ## [0.21.3] - 2026-11-26
 
 ### Fixed
