@@ -7,6 +7,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/edge"
+	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
@@ -83,11 +84,12 @@ func (t *tally) add(e *events.Event) {
 	t.count(stats.BotScores, classify.ScoreBand(r.Client.BotScore))
 	t.count(stats.JA4, r.TLS.JA4)
 	t.count(summaryAgents, r.Headers["user-agent"])
-	for _, m := range e.Decision.Matches {
-		t.count(stats.Rules, m.Rule)
-	}
-	for _, m := range e.ResponseMatches {
-		t.count(stats.Rules, m.Rule)
+	for _, ms := range [][]engine.Match{e.Decision.Matches, e.ResponseMatches} {
+		for _, m := range ms {
+			if !m.Overruled { // an allow rule overruled it: it did nothing
+				t.count(stats.Rules, m.Rule)
+			}
+		}
 	}
 }
 

@@ -43,6 +43,60 @@ func TestDecisions(t *testing.T) {
 	}
 }
 
+// An enforced allow rule decides: what else matched is kept, overruled,
+// and counts nowhere: no score in either view, no hit, nothing after the
+// response held against the client.
+func TestAllowOverrules(t *testing.T) {
+	late := rule("late", ActionScore, 40, ModeEnforce, True)
+	late.Meta().Phase = PhaseResponse
+	rs := NewRuleSet([]Rule{
+		rule("bonus", ActionScore, -20, ModeEnforce, True),
+		rule("keyword", ActionScore, 30, ModeEnforce, True),
+		rule("shadowy", ActionBlock, 0, ModeShadow, True),
+		rule("mine", ActionAllow, 0, ModeEnforce, True),
+		late,
+	}, Thresholds{Tarpit: 50, Block: 80})
+	d := rs.Evaluate(&Request{Client: ClientInfo{Penalty: 30}})
+	if d.Action != ActionAllow || d.ShadowAction != ActionAllow || d.Trusted != "mine" || d.Score != 0 || d.ShadowScore != 0 {
+		t.Fatalf("%+v", d)
+	}
+	for _, m := range d.Matches {
+		if m.Overruled != (m.Rule != "mine") {
+			t.Errorf("%s: overruled %v", m.Rule, m.Overruled)
+		}
+	}
+	ms, penalty := rs.EvaluateResponse(&Request{Status: 200}, &d)
+	if len(ms) != 1 || !ms[0].Overruled || penalty != 0 {
+		t.Errorf("after the response: %+v, penalty %v", ms, penalty)
+	}
+	for _, s := range rs.Stats() {
+		if want := map[string]uint64{"mine": 1}[s.ID]; s.Hits != want {
+			t.Errorf("%s: %d hits, want %d", s.ID, s.Hits, want)
+		}
+	}
+
+	// Two allow rules: both are hits, the first decides. A dry run counts
+	// no hit at all.
+	two := NewRuleSet([]Rule{rule("first", ActionAllow, 0, ModeEnforce, True), rule("second", ActionAllow, 0, ModeEnforce, True),
+		rule("keyword", ActionScore, 30, ModeEnforce, True)}, Thresholds{Tarpit: 50, Block: 80})
+	if d := two.Evaluate(&Request{DryRun: true}); d.Trusted != "first" || d.Matches[1].Overruled || !d.Matches[2].Overruled {
+		t.Errorf("two allow rules: %+v", d)
+	}
+	two.Evaluate(&Request{})
+	for _, s := range two.Stats() {
+		if want := map[string]uint64{"first": 1, "second": 1}[s.ID]; s.Hits != want {
+			t.Errorf("%s: %d hits, want %d", s.ID, s.Hits, want)
+		}
+	}
+
+	// An allow rule in shadow decides nothing, and overrules nothing.
+	d = NewRuleSet([]Rule{rule("keyword", ActionScore, 30, ModeEnforce, True), rule("maybe", ActionAllow, 0, ModeShadow, True)},
+		Thresholds{Tarpit: 50, Block: 80}).Evaluate(&Request{})
+	if d.Trusted != "" || d.Score != 30 || d.Matches[0].Overruled {
+		t.Errorf("shadow allow: %+v", d)
+	}
+}
+
 func TestChallenge(t *testing.T) {
 	th := Thresholds{Challenge: 20, Tarpit: 50, Block: 80}
 	cases := []struct {

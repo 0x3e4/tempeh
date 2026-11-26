@@ -175,7 +175,7 @@ func (r *rateRule) over(req *engine.Request) (bool, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	if req.DryRun {
+	if req.DryRun || req.Uncounted { // what an allow rule trusts counts toward no limit
 		return r.counter.peek(key, now) > r.limit, nil
 	}
 	return r.counter.add(key, now) > r.limit, nil

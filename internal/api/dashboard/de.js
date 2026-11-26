@@ -422,7 +422,6 @@ self.tempehDE = {
   "a number, or a range: >=50": "eine Zahl oder ein Bereich: >=50",
   "why, as the list shows it": "der Grund, wie die Liste ihn zeigt",
   "what shadow rules would have done instead": "was Schatten-Regeln stattdessen getan hätten",
-  "a rule that matched, by its id": "eine Regel, die getroffen hat, nach ihrer ID",
   "the ban the decision made": "die Sperre aus der Entscheidung",
   "browser, script, tool and the like": "browser, script, tool und Ähnliches",
   "chrome, curl, python-requests and the like": "chrome, curl, python-requests und Ähnliches",
@@ -1821,5 +1820,11 @@ self.tempehDE = {
   "ban the TLS fingerprint 1h, on every host": "TLS-Fingerprint 1h sperren, auf allen Hosts",
   "ban the client 1h": "Client 1h sperren",
   "ban the swarm 1h": "Schwarm 1h sperren",
-  "a swarm, by its id: clients that look alike": "ein Schwarm, nach seiner ID: Clients, die sich ähneln"
+  "a swarm, by its id: clients that look alike": "ein Schwarm, nach seiner ID: Clients, die sich ähneln",
+  "a rule that matched and counted, by its id": "eine Regel, die getroffen und gezählt hat, nach ihrer ID",
+  "the allow rule that decided, by its id": "die Allow-Regel, die entschieden hat, nach ihrer ID",
+  "a rule that matched but an allow rule overruled, by its id": "eine Regel, die getroffen hat, aber von einer Allow-Regel überstimmt wurde, nach ihrer ID",
+  "overruled": "überstimmt",
+  "Your allow rule “{rule}” decided: the other rules that matched did nothing, and count nowhere.": "Deine Allow-Regel „{rule}“ hat entschieden: Die anderen Regeln, die getroffen haben, haben nichts bewirkt und zählen nirgends.",
+  "{rule} (overruled)": "{rule} (überstimmt)"
 };

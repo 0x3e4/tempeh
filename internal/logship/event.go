@@ -44,12 +44,13 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 	case eventWanted(EventsNotable, ev):
 		level = LevelNotice
 	}
-	var rules []string
-	for _, m := range d.Matches {
-		rules = append(rules, m.Rule)
-	}
-	for _, m := range ev.ResponseMatches {
-		rules = append(rules, m.Rule)
+	var rules, overruled []string // what an allow rule overruled counted for nothing
+	for _, m := range append(d.Matches[:len(d.Matches):len(d.Matches)], ev.ResponseMatches...) {
+		if m.Overruled {
+			overruled = append(overruled, m.Rule)
+		} else {
+			rules = append(rules, m.Rule)
+		}
 	}
 	msg := fmt.Sprintf("%s %s %s%s", d.Action, r.Method, r.Host, cut(r.Path, 200))
 	if r.Status > 0 {
@@ -86,6 +87,12 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 	}
 	if len(rules) > 0 {
 		add("rules", rules)
+	}
+	if d.Trusted != "" {
+		add("trusted", d.Trusted)
+	}
+	if len(overruled) > 0 {
+		add("overruled", overruled)
 	}
 	if ev.Ban != "" {
 		add("ban", ev.Ban)

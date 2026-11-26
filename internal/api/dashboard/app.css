@@ -759,6 +759,7 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 .trace-head { margin-block: var(--space-lg) var(--space-2xs); font-size: var(--text-xs); color: var(--color-muted); font-weight: 400; }
 .well table td, .well table th { padding-block: var(--space-2xs); }
 .effect { color: var(--color-ink); white-space: nowrap; }
+.overruled td, .overruled .effect { color: var(--color-ink-2); }
 .well td.rule-cell { width: 100%; max-width: 0; }
 .well td.rule-cell .clip { max-width: 100%; }
 

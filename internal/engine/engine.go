@@ -199,6 +199,10 @@ type Match struct {
 	Action Action `json:"action"`
 	Score  int    `json:"score,omitempty"`
 	Phase  string `json:"phase"`
+	// Overruled: an enforced allow rule decided the request (Decision.Trusted),
+	// so this match did nothing. It is kept to show what the allow rule
+	// overruled, and counts nowhere: no score, no hit, no reputation.
+	Overruled bool `json:"overruled,omitempty"`
 	// What reporting needs of the rule, on a live decision only.
 	Report     []string `json:"-"`
 	Tags       []string `json:"-"`
@@ -218,7 +222,11 @@ type Decision struct {
 	ShadowScore  int      `json:"shadow_score"`
 	Matches      []Match  `json:"matches,omitempty"`
 	Errors       []string `json:"errors,omitempty"`
-	deferred     []int
+	// Trusted is the enforced allow rule that decided the request: what
+	// the operator trusts skips everything else. The other rules that
+	// matched are Overruled, after the response too.
+	Trusted  string `json:"trusted,omitempty"`
+	deferred []int
 }
 
 // tally accumulates the effect of matches for one view (enforced or shadow).
@@ -340,6 +348,29 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 		shadow.score += p
 	}
 
+	// The enforced allow rules first: when one trusts the request, the
+	// others judge it without counting it, in a rate or a Sigma
+	// correlation, as they do for the rule tester.
+	type result struct {
+		res Tri
+		err error
+	}
+	var allows map[int]result
+	for i, r := range s.Rules {
+		if m := r.Meta(); m.Mode != ModeEnforce || m.Action != ActionAllow || m.Phase == PhaseResponse {
+			continue
+		}
+		res, err := r.Eval(req, PhaseRequest)
+		if allows == nil {
+			allows = map[int]result{}
+		}
+		allows[i] = result{res, err}
+		if res == True && err == nil {
+			req.Uncounted = true
+		}
+	}
+
+	var hit []int // the rules that matched, counted once it is known which count
 	for i, r := range s.Rules {
 		m := r.Meta()
 		if m.Mode == ModeOff {
@@ -349,7 +380,13 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 			d.deferred = append(d.deferred, i)
 			continue
 		}
-		res, err := r.Eval(req, PhaseRequest)
+		var res Tri
+		var err error
+		if a, ok := allows[i]; ok {
+			res, err = a.res, a.err
+		} else {
+			res, err = r.Eval(req, PhaseRequest)
+		}
 		if err != nil {
 			if !req.DryRun {
 				s.errs[i].Add(1)
@@ -368,15 +405,30 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 		case Unknown:
 			d.deferred = append(d.deferred, i)
 		case True:
-			if !req.DryRun {
-				s.hits[i].Add(1)
-			}
+			hit = append(hit, i)
 			mt := matchOf(m, PhaseRequest)
 			mt.Errored = err != nil // an error taken for a match (a cost overrun, or fail_open: false)
 			d.Matches = append(d.Matches, mt)
 			shadow.add(m)
 			if m.Mode == ModeEnforce {
 				enforced.add(m)
+			}
+		}
+	}
+
+	if enforced.allow != "" {
+		// The operator trusts this request: the rest did nothing, in the
+		// shadow view too, and is no rule's hit.
+		d.Trusted = enforced.allow
+		enforced.score, shadow.score = 0, 0
+		for i := range d.Matches {
+			d.Matches[i].Overruled = d.Matches[i].Action != ActionAllow
+		}
+	}
+	if !req.DryRun {
+		for _, i := range hit {
+			if d.Trusted == "" || s.Rules[i].Meta().Action == ActionAllow {
+				s.hits[i].Add(1)
 			}
 		}
 	}
@@ -395,6 +447,9 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64) {
 	var matches []Match
 	var penalty float64
+	if d.Trusted != "" {
+		req.Uncounted = true // as in the request phase
+	}
 	for _, i := range d.deferred {
 		r := s.Rules[i]
 		m := r.Meta()
@@ -411,12 +466,16 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 		if res != True {
 			continue
 		}
+		mt := matchOf(m, PhaseResponse)
+		mt.Errored = err != nil
+		mt.Overruled = d.Trusted != "" && m.Action != ActionAllow
+		matches = append(matches, mt)
+		if mt.Overruled {
+			continue // the operator trusts the request: nothing held against its client
+		}
 		if !req.DryRun {
 			s.hits[i].Add(1)
 		}
-		mt := matchOf(m, PhaseResponse)
-		mt.Errored = err != nil
-		matches = append(matches, mt)
 		if m.Mode != ModeEnforce {
 			continue
 		}

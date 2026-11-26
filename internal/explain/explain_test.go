@@ -100,3 +100,21 @@ func TestWriteAnomaly(t *testing.T) {
 		t.Errorf("trace:\n%s", b.String())
 	}
 }
+
+// The trace names the allow rule that decided and marks what it
+// overruled; a bonus reads -20.
+func TestWriteTrusted(t *testing.T) {
+	var e events.Event
+	e.Request.ID, e.Request.Method, e.Request.Host, e.Request.Path = "1", "GET", "git.example.com", "/team/app.git/info/refs"
+	e.Decision = engine.Decision{Action: engine.ActionAllow, ShadowAction: engine.ActionAllow, Reason: "mine", Trusted: "mine",
+		Matches: []engine.Match{{Rule: "bonus", Mode: engine.ModeEnforce, Action: engine.ActionScore, Score: -20, Overruled: true},
+			{Rule: "mine", Mode: engine.ModeEnforce, Action: engine.ActionAllow},
+			{Rule: "keyword", Mode: engine.ModeEnforce, Action: engine.ActionScore, Score: 30, Overruled: true}}}
+	var b strings.Builder
+	Write(&b, &e)
+	for _, want := range []string{"your allow rule mine decided", "(-20) overruled", "(+30) overruled"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+}

@@ -876,12 +876,12 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 
 func matched(e *events.Event, rule string) bool {
 	for _, m := range e.Decision.Matches {
-		if m.Rule == rule {
+		if m.Rule == rule && !m.Overruled {
 			return true
 		}
 	}
 	for _, m := range e.ResponseMatches {
-		if m.Rule == rule {
+		if m.Rule == rule && !m.Overruled {
 			return true
 		}
 	}

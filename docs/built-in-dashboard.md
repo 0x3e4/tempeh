@@ -352,7 +352,8 @@ The fields, with shorter names in brackets: `request_id` (`id`),
 pattern), `method`, `scheme`, `http_host` (`host`), `path` (as sent, or as
 the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `reason`, `shadow_action` (where shadow rules would have done otherwise),
-`rules` (`rule`), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
+`rules` (`rule`: those that counted), `trusted` (the `allow` rule that decided),
+`overruled` (the rules it overruled), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
 (`true` or `false`), `country`, `asn` (`24940` or `AS24940`), `backend`,
 `proxy` (`cloudflare`, or `trusted` for another; see [Behind a CDN](behind-a-cdn.md#in-the-rules)),
 `swarm` (a [swarm](swarms.md#swarms) by its id),

@@ -37,6 +37,58 @@ func withRules(t *testing.T, rules, extra string) *harness {
 
 var aBrowser = map[string]string{"User-Agent": browserUA, "Accept-Language": "de", "Accept": "text/html", "Sec-Fetch-Mode": "navigate"}
 
+// A git client on the operator's own forge, let through by their allow
+// rule: the rules that see an attack in its requests are overruled, before
+// and after the response, and earn its client nothing. The same requests
+// without the allow rule do.
+func TestAllowOverrulesAtTheEdge(t *testing.T) {
+	h := withRules(t, `  - id: busy
+    when: req.path.contains(".git/")
+    action: block
+    rate: {limit: 3, window: 1m, by: req.method}
+  - id: mine
+    when: req.path.startsWith("/team/")
+    action: allow
+  - id: keyword
+    tags: [exploit]
+    when: req.path.contains(".git/")
+    action: score
+    score: 30
+  - id: answered
+    phase: response
+    when: resp.status == 200 && req.path.contains(".git/")
+    action: score
+    score: 40
+`, "")
+	var ev events.Event
+	for range 3 {
+		_, ev = h.get("/team/app.git/git-upload-pack", aBrowser)
+	}
+	d := ev.Decision
+	if d.Action != engine.ActionAllow || d.Trusted != "mine" || d.Score != 0 || ev.Request.Client.Penalty != 0 {
+		t.Fatalf("trusted: %+v, penalty %v", d, ev.Request.Client.Penalty)
+	}
+	if len(d.Matches) != 2 || !d.Matches[1].Overruled || len(ev.ResponseMatches) != 1 || !ev.ResponseMatches[0].Overruled {
+		t.Errorf("overruled: %+v %+v", d.Matches, ev.ResponseMatches)
+	}
+	for _, s := range h.srv.Engine.Rules().Stats() {
+		if want := map[string]uint64{"mine": 3}[s.ID]; s.Hits != want {
+			t.Errorf("%s: %d hits, want %d", s.ID, s.Hits, want)
+		}
+	}
+	for range 2 {
+		_, ev = h.get("/other/app.git/git-upload-pack", aBrowser)
+	}
+	if ev.Decision.Trusted != "" || ev.Decision.Score < 30 || ev.Request.Client.Penalty == 0 {
+		t.Errorf("not trusted: %+v, penalty %v", ev.Decision, ev.Request.Client.Penalty)
+	}
+	// The trusted requests counted toward no rate: two others are not
+	// over a limit of three, though the rule comes before the allow rule.
+	if ev.Decision.Action == engine.ActionBlock {
+		t.Errorf("trusted requests pushed others over a rate: %+v", ev.Decision)
+	}
+}
+
 func TestUnderAttack(t *testing.T) {
 	h := withRules(t, `  - id: mine
     when: req.path == "/mine"

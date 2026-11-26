@@ -108,7 +108,7 @@ func New() *Ledger {
 // or Sigma rule, not a limit or check of the edge's in shadow, which has
 // no verdict to give.
 func counted(m engine.Match) bool {
-	return m.Mode == engine.ModeShadow && (m.Source == "policy" || m.Source == "sigma")
+	return m.Mode == engine.ModeShadow && !m.Overruled && (m.Source == "policy" || m.Source == "sigma")
 }
 
 // Observe counts ev for each rule in shadow that matched it. rs are the

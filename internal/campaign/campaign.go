@@ -254,15 +254,16 @@ func stops(m engine.Match) bool {
 // past.
 func classify(ev *events.Event) (kind, through string, ok bool) {
 	d := &ev.Decision
-	if d.Action == engine.ActionAllow && slices.ContainsFunc(d.Matches, func(m engine.Match) bool {
-		return m.Mode == engine.ModeEnforce && m.Action == engine.ActionAllow
-	}) {
+	if d.Action == engine.ActionAllow && d.Trusted != "" {
 		// The operator's own allow rule let it through: what they trust,
-		// however another rule sees it, is no attack.
+		// however another rule sees it, is no attack. A clearance, a
+		// verified bot or an MCP client let through is no such trust.
 		return "", "", false
 	}
 	refused := ev.Request.Status >= 400
-	consider := func(m engine.Match) bool { return m.Mode != engine.ModeOff && m.Action != engine.ActionAllow }
+	consider := func(m engine.Match) bool {
+		return m.Mode != engine.ModeOff && m.Action != engine.ActionAllow && !m.Overruled
+	}
 	for _, m := range d.Matches {
 		if k := kindOf(m); consider(m) && k != "" && (kind == "" || rank(k) < rank(kind)) {
 			kind = k
@@ -444,7 +445,7 @@ func (t *Tracker) add(a *Attack, ev *events.Event, through string, k Knower) {
 	count(&a.UAs, r.Client.UAFamily)
 	for _, list := range [][]engine.Match{ev.Decision.Matches, ev.ResponseMatches} {
 		for _, m := range list {
-			if (m.Source == "policy" || m.Source == "sigma") && count(&a.Rules, m.Rule) {
+			if (m.Source == "policy" || m.Source == "sigma") && !m.Overruled && count(&a.Rules, m.Rule) {
 				t.novel(a, "rule", m.Rule, "rule "+m.Rule, at, func() bool { return true })
 			}
 		}

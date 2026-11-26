@@ -135,10 +135,20 @@ func TestThrough(t *testing.T) {
 		own := ev(t0.Add(time.Duration(i)*time.Second), "198.51.100.8", "/team/app.git/git-upload-pack", engine.ActionAllow,
 			rule("odd-upload", engine.ActionBlock, "exploit"), rule("own-forge", engine.ActionAllow))
 		own.Request.TLS.JA4 = "forge"
+		own.Decision.Trusted, own.Decision.Matches[0].Overruled = "own-forge", true // as the engine decides it
 		tr.Observe(own, nil)
 	}
 	if l := tr.List(Filter{All: true}); slices.ContainsFunc(l.Open, func(v View) bool { return strings.HasPrefix(v.Actor.Value, "forge") }) {
 		t.Errorf("what an allow rule let through is an attack: %+v", l.Open)
+	}
+	// A clearance lets a challenge through, and an operator's allow rule
+	// it is not: logins tried past it still got past.
+	cleared := ev(t0, "198.51.100.9", "/login", engine.ActionAllow, rule("login-burst", engine.ActionChallenge, "credentials"),
+		engine.Match{Rule: "challenge.clearance", Source: "challenge", Mode: engine.ModeEnforce, Action: engine.ActionAllow, Phase: "request"})
+	cleared.Request.TLS.JA4 = "cleared"
+	tr.Observe(cleared, nil)
+	if l := tr.List(Filter{All: true}); !slices.ContainsFunc(l.Open, func(v View) bool { return strings.HasPrefix(v.Actor.Value, "cleared") && v.GotThrough == 1 }) {
+		t.Errorf("logins past a clearance did not get past: %+v", l.Open)
 	}
 	wrong := ev(t0, "198.51.100.6", "/admin", engine.ActionAllow)
 	wrong.Request.Status, wrong.Request.TLS.JA4 = 401, "admin"

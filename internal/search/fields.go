@@ -83,7 +83,23 @@ var fields = []*Field{
 		var out []string
 		for _, ms := range [][]engine.Match{e.Decision.Matches, e.ResponseMatches} {
 			for _, m := range ms {
-				out = append(out, m.Rule)
+				if !m.Overruled {
+					out = append(out, m.Rule)
+				}
+			}
+		}
+		return out
+	}},
+	// The allow rule that decided, and the rules it overruled: they did
+	// nothing, so rules does not hold them.
+	{Name: "trusted", text: one(func(e *events.Event) string { return e.Decision.Trusted })},
+	{Name: "overruled", text: func(e *events.Event) []string {
+		var out []string
+		for _, ms := range [][]engine.Match{e.Decision.Matches, e.ResponseMatches} {
+			for _, m := range ms {
+				if m.Overruled {
+					out = append(out, m.Rule)
+				}
 			}
 		}
 		return out

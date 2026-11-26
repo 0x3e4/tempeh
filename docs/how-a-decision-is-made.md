@@ -45,7 +45,7 @@ action:
 
 | Action | What happens |
 | --- | --- |
-| `allow` | trusted. It wins over everything else. |
+| `allow` | trusted. It wins over everything else, and overrules the other rules that matched (below). |
 | `block` | 403 |
 | `tarpit` | the request is held for `tarpit.delay`, then forwarded (or blocked with `tarpit.then: block`) |
 | `challenge` | a browser has to solve a proof of work first; a client that solved one recently passes. See [Challenges](challenges.md#challenges). |
@@ -55,6 +55,22 @@ action:
 The total score plus the client's reputation is compared with
 `thresholds.challenge` (off by default), `thresholds.tarpit` (50) and
 `thresholds.block` (80).
+
+**An allow rule overrules.** When an enforced `allow` rule matched, the
+other rules that matched did nothing: the decision shows them as
+*overruled*, and they count nowhere. They add no score (in the shadow view
+neither), no hit to the rule, no count to a `rate` or a Sigma correlation,
+nothing to the client's reputation after the response, no attack and no
+report. A Sigma rule that sees a break-in in every clone of your own git
+server stays quiet there, and keeps watching everyone else. The dashboard,
+`tempeh ctl why`, the search (`trusted:`, `overruled:`) and log shipping
+name the allow rule that decided.
+
+What tempeh checks besides the rules still applies: bans, the concurrency
+cap, body limits, the checks of MCP endpoints, the labyrinth's links and
+the session cookie check. Since a trusted request leaves nothing behind,
+bind an allow rule to what a client cannot choose, such as its address or
+a sign-in, not to a path alone: anyone can send that path.
 
 **5. Response phase.** Rules that need the upstream status (e.g. "a webshell
 URL answered 200") run after the response. They cannot stop that request,

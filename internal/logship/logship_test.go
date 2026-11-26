@@ -670,3 +670,19 @@ func TestAuditShippedWithQuietConsole(t *testing.T) {
 		t.Errorf("got %s", buf[:n])
 	}
 }
+
+// An allow rule decided: rules sends the rules that counted, and the
+// allow rule and what it overruled go in fields of their own.
+func TestTrustedRecord(t *testing.T) {
+	ev := blockedEvent("/team/app.git/info/refs")
+	ev.Decision.Action, ev.Decision.Trusted = engine.ActionAllow, "mine"
+	ev.Decision.Matches = []engine.Match{{Rule: "mine", Mode: engine.ModeEnforce, Action: engine.ActionAllow},
+		{Rule: "keyword", Mode: engine.ModeEnforce, Action: engine.ActionScore, Score: 30, Overruled: true}}
+	ev.ResponseMatches = []engine.Match{{Rule: "late", Mode: engine.ModeEnforce, Action: engine.ActionScore, Overruled: true}}
+	got := string(eventRecord(ev, false, false).appendJSON(nil))
+	for _, want := range []string{`"rules":["mine"]`, `"trusted":"mine"`, `"overruled":["keyword","late"]`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %s in %s", want, got)
+		}
+	}
+}

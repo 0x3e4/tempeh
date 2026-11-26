@@ -185,7 +185,7 @@ func (s *Server) clear(r *http.Request, rc *reqCtx) {
 // shadowMatched says whether a rule in shadow matched d.
 func shadowMatched(d *engine.Decision) bool {
 	for _, m := range d.Matches {
-		if m.Mode == engine.ModeShadow {
+		if m.Mode == engine.ModeShadow && !m.Overruled {
 			return true
 		}
 	}

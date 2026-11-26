@@ -206,6 +206,9 @@ func Write(w io.Writer, e *events.Event) {
 	if d.ShadowAction != d.Action || d.ShadowScore != d.Score {
 		fmt.Fprintf(w, "  with shadow rules enforced: %s (score %d)\n", d.ShadowAction, d.ShadowScore)
 	}
+	if d.Trusted != "" && d.Action == engine.ActionAllow && (slices.ContainsFunc(d.Matches, overruled) || slices.ContainsFunc(e.ResponseMatches, overruled)) {
+		fmt.Fprintf(w, "  your allow rule %s decided: the other rules that matched did nothing, and count nowhere\n", Clean(d.Trusted))
+	}
 	printMatches := func(title string, ms []engine.Match) {
 		if len(ms) == 0 {
 			return
@@ -215,7 +218,10 @@ func Write(w io.Writer, e *events.Event) {
 		for _, m := range ms {
 			effect := string(m.Action)
 			if m.Action == engine.ActionScore {
-				effect = fmt.Sprintf("+%d", m.Score)
+				effect = fmt.Sprintf("%+d", m.Score) // -20 for a bonus, not +-20
+			}
+			if m.Overruled {
+				effect = "(" + effect + ") overruled"
 			}
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", effect, m.Mode, m.Source, Short(m.Rule, 36), Clean(m.Title))
 		}
@@ -370,3 +376,6 @@ func lookupWords(v any) string {
 	}
 	return ""
 }
+
+// overruled says whether an allow rule overruled m.
+func overruled(m engine.Match) bool { return m.Overruled }

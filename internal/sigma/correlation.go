@@ -238,7 +238,7 @@ func (c *correlation) Eval(req *engine.Request, phase engine.Phase) (engine.Tri,
 	if now.IsZero() {
 		now = time.Now()
 	}
-	n := c.state.add(c, c.groupOf(req), matched, value, now, req.DryRun)
+	n := c.state.add(c, c.groupOf(req), matched, value, now, req.DryRun || req.Uncounted)
 	return tri(c.cond.holds(n)), nil
 }
 

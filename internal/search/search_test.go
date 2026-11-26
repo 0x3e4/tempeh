@@ -426,3 +426,23 @@ func TestTLSFields(t *testing.T) {
 		t.Error("a broken raw JA4 gave ciphers")
 	}
 }
+
+// An allow rule decided: rules holds the rules that counted, overruled
+// those it overruled, trusted the allow rule.
+func TestTrustedFields(t *testing.T) {
+	e := decisions()["scan"]
+	e.Decision.Trusted = "mine"
+	e.Decision.Matches = []engine.Match{{Rule: "mine", Mode: engine.ModeEnforce, Action: engine.ActionAllow},
+		{Rule: "keyword", Mode: engine.ModeEnforce, Action: engine.ActionScore, Score: 30, Overruled: true}}
+	for q, want := range map[string]bool{
+		"rule:mine": true, "rule:keyword": false, "overruled:keyword": true, "overruled:mine": false, "trusted:mine": true, "trusted:keyword": false,
+	} {
+		p, err := Parse(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Match(e); got != want {
+			t.Errorf("%s: %v", q, got)
+		}
+	}
+}

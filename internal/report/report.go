@@ -243,7 +243,7 @@ func (r *Reporter) Consider(addr netip.Addr, d *engine.Decision, at time.Time) {
 		m := &d.Matches[i]
 		// A rule's own match only: what tempeh adds of its limits (mcp.*,
 		// limits.body.*) carries the client's words in its title.
-		if m.Mode != engine.ModeEnforce || m.Action != engine.ActionBlock || m.Errored ||
+		if m.Mode != engine.ModeEnforce || m.Action != engine.ActionBlock || m.Errored || m.Overruled ||
 			m.Source != "policy" && m.Source != "sigma" || m.Phase != engine.PhaseRequest.String() {
 			continue
 		}

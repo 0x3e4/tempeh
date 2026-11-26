@@ -1240,7 +1240,9 @@
     ["score", "", tr("a number, or a range: >=50")],
     ["reason", "", tr("why, as the list shows it")],
     ["shadow_action", "", tr("what shadow rules would have done instead")],
-    ["rules", "rule", tr("a rule that matched, by its id")],
+    ["rules", "rule", tr("a rule that matched and counted, by its id")],
+    ["trusted", "", tr("the allow rule that decided, by its id")],
+    ["overruled", "", tr("a rule that matched but an allow rule overruled, by its id")],
     ["ban", "", tr("the ban the decision made")],
     ["category", "", tr("browser, script, tool and the like")],
     ["ua_family", "", tr("chrome, curl, python-requests and the like")],
@@ -1895,11 +1897,11 @@
       el("div", { class: "table-wrap" }, el("table", {},
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("effect")), el("th", { scope: "col", class: "opt" }, tr("mode")),
           el("th", { scope: "col", class: "opt" }, tr("source")), el("th", { scope: "col" }, tr("rule")))),
-        el("tbody", {}, ms.map((m) => el("tr", {},
-          el("td", { class: "effect" }, effect(m)),
+        el("tbody", {}, ms.map((m) => el("tr", { class: m.overruled ? "overruled" : null },
+          el("td", { class: "effect" }, m.overruled ? [el("s", {}, effect(m)), " ", el("span", { class: "meta" }, tr("overruled"))] : effect(m)),
           el("td", { class: "nowrap opt" }, shown("mode", m.mode)),
           el("td", { class: "nowrap opt" }, m.source),
-          el("td", { class: "rule-cell" }, el("button", { type: "button", class: "link clip", title: clean(m.title || m.rule), onclick: () => filterBy("rule", m.rule) }, clean(m.title || m.rule)),
+          el("td", { class: "rule-cell" }, el("button", { type: "button", class: "link clip", title: clean(m.title || m.rule), onclick: () => m.overruled ? filterQuery("overruled:" + quoteQ(m.rule)) : filterBy("rule", m.rule) }, clean(m.title || m.rule)),
             m.title ? el("span", { class: "meta clip" }, clean(m.rule)) : null)))))),
     ];
   }
@@ -2027,6 +2029,10 @@
 
     const verdict = el("p", { class: "verdict" }, el("span", { class: "act-" + d.action }, shown("did", d.action)), ", " + tr("score {score}", { score: d.score }),
       d.reason ? ", " + tr("reason {reason}", { reason: clean(d.reason) }) : "");
+    // Only where the allow rule had the last word: a limit can still block what it trusts.
+    const trusted = d.trusted && d.action === "allow" && [...(d.matches || []), ...(e.response_matches || [])].some((m) => m.overruled)
+      ? el("p", { class: "meta" }, tr("Your allow rule “{rule}” decided: the other rules that matched did nothing, and count nowhere.", { rule: clean(((d.matches || []).find((m) => m.rule === d.trusted) || {}).title || d.trusted) }))
+      : null;
     const shadow = d.shadow_action !== d.action || d.shadow_score !== d.score
       ? el("p", { class: "meta" }, tr("With shadow rules enforced: {action}, score {score}.", { action: shown("did", d.shadow_action), score: d.shadow_score }))
       : null;
@@ -2051,8 +2057,8 @@
       c.ua_os_mismatch ? el("p", { class: "flag-note" }, tr("The user-agent names another operating system than the TCP stack the connection came from.")) : null,
       c.ua_h2_mismatch ? el("p", { class: "flag-note" }, tr("The user-agent names a browser whose HTTP/2 stack sends its pseudo-headers in another order.")) : null,
       c.early_retries_1m ? el("p", { class: "flag-note" }, tr("{n} requests in the last minute came before Retry-After had passed.", { n: clean(c.early_retries_1m) })) : null,
-      verdict, shadow,
-      e.partial ? (d.matches && d.matches.length ? el("p", {}, tr("Matched rules: {list}.", { list: clean(d.matches.map((m) => m.rule).join(", ")) })) : null)
+      verdict, shadow, trusted,
+      e.partial ? (d.matches && d.matches.length ? el("p", {}, tr("Matched rules: {list}.", { list: clean(d.matches.map((m) => m.overruled ? tr("{rule} (overruled)", { rule: m.rule }) : m.rule).join(", ")) })) : null)
         : matchTable(tr("Matched rules"), d.matches),
       matchTable(tr("Matched after the response, added to the client's reputation"), e.response_matches),
       (d.errors || []).map((x) => el("p", { class: "meta" }, tr("Rule error: {error}", { error: clean(x) }))),

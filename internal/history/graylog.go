@@ -15,7 +15,7 @@ import (
 // decision (logship.eventRecord), GELF's full_message holding the whole
 // one with include_event.
 var fields = []string{"timestamp", "request_id", "client_ip", "method", "scheme", "http_host", "path", "query", "proto",
-	"status", "action", "score", "reason", "shadow_action", "shadow_score", "rules", "ban", "category", "ua_family",
+	"status", "action", "score", "reason", "shadow_action", "shadow_score", "rules", "trusted", "overruled", "ban", "category", "ua_family",
 	"bot", "bot_verified", "bot_verifiable", "user_agent", "ja4", "ja4_r", "tls_version", "alpn", "sni", "country", "asn", "backend", "proxy",
 	"api", "api_operation", "api_unknown", "mcp_endpoint", "login", "login_failed", "reputation", "rate_1m", "duration_ms", "node", "full_message"}
 

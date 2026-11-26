@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- An `allow` rule overrules: when an enforced one matched, the other rules
+  that matched did nothing and count nowhere. They add no score, no hit,
+  no count to a `rate` or a Sigma correlation, nothing to the client's
+  reputation after the response, no attack and no AbuseIPDB report; the
+  decision keeps them, marked *overruled*, and names the allow rule that
+  decided (`trusted`). The search has `trusted:` and `overruled:`, and
+  `rules:` (like the API's `?rule=`) holds only the rules that counted;
+  log shipping sends `trusted` and `overruled` beside `rules`. A Sigma
+  rule that sees an attack in every clone of your own git server stays
+  quiet there, and keeps watching everyone else. Bind an allow rule to
+  what a client cannot choose: what it trusts now leaves nothing behind.
+
+### Fixed
+
+- Attacks: since 0.22.1 a client let through by a solved challenge, a
+  verified bot the bots page allows, or an MCP client counted as one an
+  allow rule trusted, and its attacks went unseen. Only an allow rule is
+  such trust now.
+- `tempeh ctl why` shows a bonus as -20, not +-20.
+
 ## [0.22.1] - 2026-11-26
 
 ### Fixed

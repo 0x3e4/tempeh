@@ -97,6 +97,14 @@ func TestEventCount(t *testing.T) {
 			t.Fatal("dry runs were kept")
 		}
 	}
+	// So does a request an allow rule trusts.
+	trusted := from("192.0.2.10", "/wp-login.php", t0)
+	trusted.Uncounted = true
+	for range 5 {
+		if eval(trusted) != engine.False {
+			t.Fatal("trusted requests were kept")
+		}
+	}
 
 	// A reload that keeps the rule keeps its counts.
 	again, _ := loadLinked(t, loginRules)

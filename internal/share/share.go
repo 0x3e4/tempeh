@@ -156,7 +156,7 @@ func clientFacts(r *engine.Request, detail string) []page.Fact {
 func rules(e *events.Event, detail string) []page.Fact {
 	var out []page.Fact
 	for _, m := range append(append([]engine.Match{}, e.Decision.Matches...), e.ResponseMatches...) {
-		if m.Mode != engine.ModeEnforce {
+		if m.Mode != engine.ModeEnforce || m.Overruled {
 			continue
 		}
 		out = append(out, page.Fact{Label: effect(m, detail), Value: ruleTitle(m)})
@@ -269,7 +269,7 @@ func advice(e *events.Event) []string {
 	var out []string
 	has := func(rule string) bool {
 		for _, m := range d.Matches {
-			if m.Rule == rule && m.Mode == engine.ModeEnforce {
+			if m.Rule == rule && m.Mode == engine.ModeEnforce && !m.Overruled {
 				return true
 			}
 		}

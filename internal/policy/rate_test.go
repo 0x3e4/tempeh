@@ -143,3 +143,18 @@ func TestRateDryRun(t *testing.T) {
 		t.Fatal("a probe doesn't see the live count")
 	}
 }
+
+// What an allow rule trusts counts toward no limit: trusted CI traffic on a
+// path does not push everyone else on it over.
+func TestRateUncounted(t *testing.T) {
+	r := rated(t, Spec{ID: "busy", When: `true`, Action: "block", Rate: &Rate{Limit: 1, By: `req.path`}}, "live.yaml")
+	now := time.Unix(1_700_000_000, 0)
+	for range 5 {
+		if res, _ := r.Eval(&engine.Request{ClientIP: "203.0.113.1", Path: "/build", Time: now, Uncounted: true}, engine.PhaseRequest); res == engine.True {
+			t.Fatal("trusted requests counted")
+		}
+	}
+	if res, _ := r.Eval(&engine.Request{ClientIP: "198.51.100.1", Path: "/build", Time: now}, engine.PhaseRequest); res == engine.True {
+		t.Fatal("the first other client is over the limit")
+	}
+}

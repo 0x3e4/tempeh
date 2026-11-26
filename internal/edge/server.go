@@ -868,7 +868,7 @@ func lookupSettled(banned bool, req *engine.Request, d *engine.Decision) bool {
 	}
 	if d.Action == engine.ActionBlock {
 		for _, m := range d.Matches {
-			if m.Action == engine.ActionBlock && m.Mode == engine.ModeEnforce {
+			if m.Action == engine.ActionBlock && m.Mode == engine.ModeEnforce && !m.Overruled {
 				return true
 			}
 		}
@@ -1002,12 +1002,14 @@ func Observation(ev *events.Event) stats.Observation {
 	}
 	rules := make([]string, 0, len(d.Matches)+len(ev.ResponseMatches))
 	for _, m := range d.Matches {
-		if m.Source != "state" {
+		if m.Source != "state" && !m.Overruled {
 			rules = append(rules, m.Rule)
 		}
 	}
 	for _, m := range ev.ResponseMatches {
-		rules = append(rules, m.Rule)
+		if !m.Overruled {
+			rules = append(rules, m.Rule)
+		}
 	}
 	o := stats.Observation{
 		Time: r.Time, Action: string(d.Action), ShadowAction: string(d.ShadowAction), Banned: ev.Ban != "",

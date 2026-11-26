@@ -429,6 +429,12 @@ func (r row) event(source, at string, link func(id string, t time.Time) string) 
 			d.Matches = append(d.Matches, engine.Match{Rule: id})
 		}
 	}
+	for _, id := range strings.Split(r.str("overruled"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			d.Matches = append(d.Matches, engine.Match{Rule: id, Overruled: true})
+		}
+	}
+	d.Trusted = r.str("trusted")
 	ev.Link = link(q.ID, q.Time)
 	return ev
 }

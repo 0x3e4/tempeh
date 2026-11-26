@@ -27,20 +27,24 @@ type Request struct {
 	Path     string    `json:"path"` // raw, still percent-encoded
 	// DryRun marks a request the rule tester made up: the rules judge it,
 	// and nothing counts it, not their hits, not a rate.
-	DryRun  bool              `json:"-"`
-	Query   string            `json:"query"` // raw, without the leading '?'
-	Proto   string            `json:"proto"`
-	Headers map[string]string `json:"headers"` // lowercase name -> values joined with ", "
-	TLS     TLSInfo           `json:"tls"`
-	TCP     TCPInfo           `json:"tcp,omitzero"`
-	HTTP2   HTTP2Info         `json:"h2,omitzero"`
-	HTTP1   HTTP1Info         `json:"h1,omitzero"`
-	Client  ClientInfo        `json:"client"`
-	Body    BodyInfo          `json:"body,omitzero"`
-	MCP     MCPInfo           `json:"mcp,omitzero"`
-	API     APIInfo           `json:"api,omitzero"`
-	Swarm   SwarmInfo         `json:"swarm,omitzero"`
-	Login   LoginInfo         `json:"login,omitzero"`
+	DryRun bool `json:"-"`
+	// Uncounted: an enforced allow rule trusts the request (Evaluate sets
+	// it). The other rules judge it, and count it in no rate or
+	// correlation: what the operator trusts pushes no one else over a limit.
+	Uncounted bool              `json:"-"`
+	Query     string            `json:"query"` // raw, without the leading '?'
+	Proto     string            `json:"proto"`
+	Headers   map[string]string `json:"headers"` // lowercase name -> values joined with ", "
+	TLS       TLSInfo           `json:"tls"`
+	TCP       TCPInfo           `json:"tcp,omitzero"`
+	HTTP2     HTTP2Info         `json:"h2,omitzero"`
+	HTTP1     HTTP1Info         `json:"h1,omitzero"`
+	Client    ClientInfo        `json:"client"`
+	Body      BodyInfo          `json:"body,omitzero"`
+	MCP       MCPInfo           `json:"mcp,omitzero"`
+	API       APIInfo           `json:"api,omitzero"`
+	Swarm     SwarmInfo         `json:"swarm,omitzero"`
+	Login     LoginInfo         `json:"login,omitzero"`
 	// Anomaly is what tempeh learned of the host's traffic says of this
 	// request (anomalies.signal): empty with the signal off.
 	Anomaly AnomalyInfo `json:"anomaly,omitzero"`
