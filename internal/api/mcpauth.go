@@ -110,6 +110,30 @@ func waitKey(a netip.Addr) string {
 	return a.String()
 }
 
+// consentAddr is what a grant keeps of where the person allowed it from,
+// so an MCP client never bans them (banTarget): the address, or under
+// privacy.addresses: pseudonymize, no address but the stable pseudonym of
+// its /24 (IPv4) or /48 (IPv6), the widest an MCP ban may be. That guards
+// the person's whole network, more than the address, and keeps none of it
+// in the grants.
+func (a *API) consentAddr(addr netip.Addr) string {
+	if a.Edge == nil || a.Edge.Privacy == nil {
+		return addr.String()
+	}
+	return a.Edge.Privacy.Stable(consentNet(addr))
+}
+
+// consentNet is the /24 or /48 an address is in, as consentAddr keeps it.
+func consentNet(addr netip.Addr) string {
+	addr = addr.Unmap()
+	bits := 48
+	if addr.Is4() {
+		bits = 24
+	}
+	p, _ := addr.Prefix(bits)
+	return p.String()
+}
+
 // rateKey is the key of an address: itself for IPv4, its /64 for IPv6,
 // which one machine usually has whole.
 func rateKey(a netip.Addr) string {
@@ -548,7 +572,7 @@ func (a *API) mcpAlarm(r *http.Request, what, clientID string) {
 	a.mcpLog(r, slog.LevelWarn, "mcp: "+what, logship.StreamKey, logship.StreamAudit, "client_id", clip(clientID, 200))
 	if a.Edge != nil && a.Edge.Notifier.Enabled(notify.MCP) {
 		a.Edge.Notifier.Notify(notify.Event{Kind: notify.MCP, Severity: notify.Warning, Title: "MCP: " + what,
-			Lines: []string{"client: " + notify.Untrusted(clientID, 120), "from " + a.mcpAddr(r).String()}})
+			Lines: []string{"client: " + notify.Untrusted(clientID, 120), "from " + a.shown(a.mcpAddr(r).String())}})
 	}
 }
 

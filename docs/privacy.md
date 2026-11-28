@@ -17,6 +17,7 @@ privacy:
 | The audit log, tempeh's own log, Apprise alerts | the pseudonym |
 | The counts shared through Redis (clients, networks, correlation groups, logins, MCP rates) | the pseudonym |
 | `offenders.json` ([repeat offenders](how-a-decision-is-made.md#repeat-offenders)) | a pseudonym that stays the same across days (below) |
+| MCP grants (`mcp-grants.json`, Redis) and sign-in requests waiting for one | for where a grant was allowed from, a pseudonym of the /24 or /48 that stays the same across days; for a waiting request, the pseudonym |
 | Bans (`bans.json`) and the kernel blocklist | **the address** (below) |
 | Rules made with *always allow* | the address in their condition; their id and title a pseudonym |
 | What the rules see, countries and networks (ASN) | the address, in memory, for the request at hand |

@@ -531,8 +531,8 @@ func (a *API) banTarget(c *toolCall, s string) (kind, value string, err error) {
 		}
 	}
 	protected := append(a.Config().Protected(), single(a.mcpAddr(c.r)))
-	if ca, err := netip.ParseAddr(c.g.ConsentAddr); err == nil {
-		protected = append(protected, single(ca)) // the person who allowed the client
+	if a.consented(c.g, p) {
+		return "", "", fmt.Errorf("address: %s is where the person who allowed this client allowed it from, which tempeh must not ban this way", p)
 	}
 	for _, q := range protected {
 		if q.IsValid() && overlaps(q, p) {
@@ -543,6 +543,17 @@ func (a *API) banTarget(c *toolCall, s string) (kind, value string, err error) {
 		return kind, p.Addr().String(), nil
 	}
 	return kind, p.String(), nil
+}
+
+// consented says whether a ban of p would ban where the person who allowed
+// grant g allowed it from: the address it keeps, or under pseudonymize the
+// pseudonym of their /24 or /48 (consentAddr), which no MCP ban is wider
+// than, so p is inside it when its network's pseudonym is the same.
+func (a *API) consented(g state.MCPGrant, p netip.Prefix) bool {
+	if ca, err := netip.ParseAddr(g.ConsentAddr); err == nil {
+		return overlaps(single(ca), p)
+	}
+	return g.ConsentAddr != "" && a.consentAddr(p.Addr()) == g.ConsentAddr
 }
 
 // single is the prefix of one address, IPv4 as IPv4.

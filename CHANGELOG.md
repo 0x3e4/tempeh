@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   were redacted. The lines around a change now show their keys only, and
   a changed line whose key names a secret shows its key only, in the
   audit log, tempeh's own log and the route editor's plan.
+- Under `privacy.addresses: pseudonymize`, the MCP authorization server
+  put raw addresses where the pseudonym belongs: the Apprise alert for a
+  code or refresh token used twice, the address a grant was allowed from
+  (`mcp-grants.json` or Redis, for the grant's life) and the address of a
+  sign-in request waiting for one. The alert and the waiting request now
+  carry the pseudonym, and a grant keeps no address: the stable pseudonym
+  of the /24 or /48 it was allowed from, so an MCP ban still never covers
+  where the person allowed it from, now their whole network.
+
 
 
 ## [0.30.3] - 2026-11-28

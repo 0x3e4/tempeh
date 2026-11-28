@@ -18,6 +18,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/clientmeta"
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -647,5 +648,49 @@ func TestMCPAllowlistLater(t *testing.T) {
 	e.cfg.Store(&c)
 	if code, _ := e.rpc(access, nil, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); code != 401 {
 		t.Fatalf("a registered client off the list: %d", code)
+	}
+}
+
+// Under privacy.addresses: pseudonymize a grant keeps no address of the
+// person who allowed it: the stable pseudonym of their /24 or /48, which no
+// MCP ban is wider than, so the guard still holds for their whole network.
+func TestMCPConsentAddrPseudonymized(t *testing.T) {
+	e := setupMCP(t)
+	addr := netip.MustParseAddr("198.51.100.7")
+	if got := e.a.consentAddr(addr); got != "198.51.100.7" {
+		t.Errorf("without pseudonyms: %q", got)
+	}
+	plain := state.MCPGrant{ConsentAddr: "198.51.100.7"}
+	if !e.a.consented(plain, netip.MustParsePrefix("198.51.100.0/24")) || e.a.consented(plain, netip.MustParsePrefix("198.51.100.8/32")) {
+		t.Error("the address kept as it is guards itself only")
+	}
+	p, err := privacy.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.a.Edge.Privacy = p
+	kept := e.a.consentAddr(addr)
+	if !strings.HasPrefix(kept, "st-") || strings.Contains(kept, "198.51") {
+		t.Fatalf("kept %q", kept)
+	}
+	g := state.MCPGrant{ConsentAddr: kept}
+	for p, want := range map[string]bool{
+		"198.51.100.7/32": true, "198.51.100.200/32": true, "198.51.100.128/25": true, "198.51.100.0/24": true,
+		"198.51.101.7/32": false, "203.0.113.0/24": false,
+	} {
+		if got := e.a.consented(g, netip.MustParsePrefix(p)); got != want {
+			t.Errorf("%s: %v, want %v", p, got, want)
+		}
+	}
+	v6 := state.MCPGrant{ConsentAddr: e.a.consentAddr(netip.MustParseAddr("2001:db8:1:2::9"))}
+	if !e.a.consented(v6, netip.MustParsePrefix("2001:db8:1:ff00::/56")) || e.a.consented(v6, netip.MustParsePrefix("2001:db8:2::/48")) {
+		t.Error("IPv6: the /48 is guarded, and no other")
+	}
+	// The grant a consent makes keeps the pseudonym.
+	e.signIn("ada", "ops", "", false)
+	for _, gr := range e.a.MCP.Grants() {
+		if gr.ConsentAddr == "" || !strings.HasPrefix(gr.ConsentAddr, "st-") {
+			t.Errorf("grant keeps %q", gr.ConsentAddr)
+		}
 	}
 }

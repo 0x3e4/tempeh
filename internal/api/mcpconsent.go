@@ -204,7 +204,7 @@ func (a *API) oauthAuthorize(w http.ResponseWriter, r *http.Request, p who, sign
 			a.authPageAt(w, r, http.StatusTooManyRequests, "../", en("Try again shortly"), en("Too many sign-ins from here this minute."))
 			return
 		}
-		id, err := a.MCP.AddRequest(r.URL.RawQuery, waitKey(a.mcpAddr(r)))
+		id, err := a.MCP.AddRequest(r.URL.RawQuery, a.shown(waitKey(a.mcpAddr(r)))) // a pseudonym under pseudonymize: kept 10 minutes
 		if err != nil {
 			a.authPageAt(w, r, http.StatusServiceUnavailable, "../", en("Try again shortly"), en("Too many sign-ins are waiting. Start again in a few minutes."))
 			return
@@ -262,7 +262,7 @@ func (a *API) oauthAuthorize(w http.ResponseWriter, r *http.Request, p who, sign
 		redirectHost = u.Host
 	}
 	err := a.MCP.AddCode(state.TokenHash(code), state.MCPCode{
-		Grant: state.MCPGrant{User: p.user, Owner: p.owner(), ConsentAddr: a.mcpAddr(r).String(), Names: p.names, Auth: p.auth, ClientID: req.client.ID, ClientName: req.client.Name,
+		Grant: state.MCPGrant{User: p.user, Owner: p.owner(), ConsentAddr: a.consentAddr(a.mcpAddr(r)), Names: p.names, Auth: p.auth, ClientID: req.client.ID, ClientName: req.client.Name,
 			RedirectHost: redirectHost, Scope: scope, Resource: m.URL, Expires: now.Add(m.GrantTTL), Idle: int64(m.IdleTTL.Seconds())},
 		Redirect: req.redirect, Challenge: req.challenge, Expires: now.Add(mcpCodeTTL),
 	})
