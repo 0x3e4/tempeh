@@ -100,7 +100,7 @@ var mcpTools = []mcpTool{
 			"Each is one actor (a swarm, a TLS fingerprint, a network, a client), one kind, one host, with a summary in a sentence. Give an id for one at length, with the rules that would stop it.",
 		schema: obj(map[string]any{
 			"host": hostArg,
-			"kind": map[string]any{"type": "string", "enum": []string{"exploit", "credentials", "recon", "scraping", "flood", "automation"}},
+			"kind": map[string]any{"type": "string", "enum": []string{"exploit", "credentials", "recon", "relay", "scraping", "flood", "automation"}},
 			"id":   str("an attack id: that one at length", 64),
 		}), run: attacksTool},
 	{name: "tempeh_swarms", title: "Swarms", desc: "Groups of clients that look alike however many addresses they use, busiest first.",

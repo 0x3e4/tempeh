@@ -21,7 +21,7 @@ func (a *API) listAttacks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := campaign.Filter{Host: engine.NormalizeHost(q.Get("host")), Kind: q.Get("kind"), All: q.Get("all") == "1"}
 	if f.Kind != "" && !slices.Contains(campaign.Kinds, f.Kind) {
-		writeErr(w, http.StatusBadRequest, "kind is one of exploit, credentials, recon, scraping, flood, automation")
+		writeErr(w, http.StatusBadRequest, "kind is one of exploit, credentials, recon, relay, scraping, flood, automation")
 		return
 	}
 	if v := q.Get("limit"); v != "" {

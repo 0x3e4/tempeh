@@ -3712,9 +3712,9 @@
   // ---- attacks -----------------------------------------------------------------
 
   // The kinds of attack (internal/campaign), the strongest first.
-  const ATTACK_KINDS = ["exploit", "credentials", "recon", "scraping", "flood", "automation"];
+  const ATTACK_KINDS = ["exploit", "credentials", "recon", "relay", "scraping", "flood", "automation"];
   const KIND_NAME = {
-    exploit: tr("break-in attempt"), credentials: tr("logins tried"), recon: tr("probing"),
+    exploit: tr("break-in attempt"), credentials: tr("logins tried"), recon: tr("probing"), relay: tr("proxy attempts"),
     scraping: tr("scraping"), flood: tr("flood"), automation: tr("scripts and bots"),
   };
   // What each kind did, in a sentence: {who} came before it, {host} is where.
@@ -3722,6 +3722,7 @@
     exploit: tr("{who} tried to break into {host}"),
     credentials: tr("{who} tried logins on {host}"),
     recon: tr("{who} probed {host} for what is there"),
+    relay: tr("{who} tried to reach other sites through tempeh"),
     scraping: tr("{who} scraped {host}"),
     flood: tr("{who} flooded {host}"),
     automation: tr("{who} came to {host} as scripts and bots"),
@@ -3767,9 +3768,13 @@
   const escTerm = (s) => s.replace(/[^A-Za-z0-9/._~%-]/g, (c) => "\\" + c);
   const pathQuery = (route) => "path:" + route.split(/:id|…/).map(escTerm).join("*");
 
+  // Where an attack's decisions are: its host; a relay's, the requests
+  // that asked tempeh to pass them on, whichever site they wanted.
+  const attackScope = (a) => a.kind === "relay" ? "rule:relay" : "host:" + quoteQ(a.host);
+
   // The decisions of an attack: its host, and whom they came from.
   function attackQuery(a) {
-    const host = "host:" + quoteQ(a.host);
+    const host = attackScope(a);
     switch (a.actor.kind) {
       case "swarm": return host + " AND swarm:" + quoteQ(a.actor.value);
       case "ja4": {
@@ -3843,7 +3848,7 @@
     const list = (rows2, label) => rows2.length ? el("li", { key: label }, el("span", { class: "meta" }, label + " "), rows2) : null;
     const joined = (items) => items.flatMap((x, i) => (i ? [", ", x] : [x]));
     const top3 = (kvs) => (kvs || []).slice(0, 3);
-    rows.push(list(joined(top3(a.paths).map((p) => el("code", { key: p.key, class: "clip", title: clean(p.key) }, clean(p.key)))), tr("paths")));
+    rows.push(list(joined(top3(a.paths).map((p) => el("code", { key: p.key, class: "clip", title: clean(p.key) }, clean(p.key)))), a.kind === "relay" ? tr("sites") : tr("paths")));
     rows.push(list(joined(top3(a.countries).map((c) => el("span", { key: c.key }, country(c.key, true)))), tr("from")));
     rows.push(list(joined(top3(a.networks).map((x) => el("span", { key: x.key, class: "clip", title: clean(x.key) }, clean(x.key)))), tr("networks")));
     if (a.actor.kind !== "ja4") rows.push(list(joined(top3(a.uas).map((u) => el("span", { key: u.key }, clean(u.key)))), tr("clients")));
@@ -3867,7 +3872,13 @@
   function attackBan(a) {
     const why = "from the attack " + a.id; // the ban's record: English
     switch (a.actor.kind) {
-      case "swarm": return a.host ? sureButton(tr("ban the swarm 1h"), () => banValue("swarm", a.actor.value + "@" + a.host, "1h", why), "attack-ban:" + a.id) : null;
+      case "swarm": {
+        if (a.host) return sureButton(tr("ban the swarm 1h"), () => banValue("swarm", a.actor.value + "@" + a.host, "1h", why), "attack-ban:" + a.id);
+        // No host (proxy attempts): a swarm on every host would take in
+        // everyone with the same tool. One client, its address.
+        const ip = a.clients === 1 && (a.client_ips || [])[0];
+        return ip ? sureButton(tr("ban the client 1h"), () => banValue("ip", ip.key, "1h", why), "attack-ban:" + a.id) : null;
+      }
       case "client": return sureButton(tr("ban the client 1h"), () => banValue("ip", a.actor.value, "1h", why), "attack-ban:" + a.id);
       case "ja4": {
         if (!a.ban_ja4) return null;
@@ -3942,15 +3953,16 @@
       el("ul", {}, kvs.map((kv) => el("li", { key: kv.key }, kind
         ? el("button", { type: "button", class: "link clip", title: clean(kv.key), onclick: () => filterQuery(kind(kv.key)) }, render(kv.key))
         : el("span", { class: "clip", title: clean(kv.key) }, render(kv.key)), " ", el("span", { class: "meta num" }, fmt(kv.count)))))) : null;
-    const host = "host:" + quoteQ(d.host) + " AND ";
+    const host = attackScope(d) + " AND ";
     const related = d.related || [];
     return el("div", { class: "attack__detail" },
-      related.length ? el("div", { class: "attack__chain" }, el("h4", {}, tr("The same actor on {host}", { host: clean(d.host) })),
+      related.length ? el("div", { class: "attack__chain" }, el("h4", {}, d.host ? tr("The same actor on {host}", { host: clean(d.host) }) : tr("The same actor")),
         el("ol", { class: "attack__steps" }, [...related, d].sort((x, y) => Date.parse(x.start) - Date.parse(y.start)).map((r) =>
           el("li", { key: r.id, class: r.id === d.id ? "attack__step attack__step--this" : "attack__step" },
             el("span", {}, KIND_NAME[r.kind] || clean(r.kind)), " ", el("span", { class: "meta" }, whenShort(r.start)))))) : null,
       el("div", { class: "attack__lists" },
-        table(tr("Paths"), d.paths, clean, (k) => host + pathQuery(k)),
+        d.kind === "relay" ? table(tr("Sites it wanted to reach"), d.paths, clean, (k) => host + "host:" + quoteQ(k))
+          : table(tr("Paths"), d.paths, clean, (k) => host + pathQuery(k)),
         table(tr("Rules"), d.rules, (k) => clean((state.rules && state.rules.get(k)) || k), (k) => host + "rule:" + quoteQ(k)),
         table(tr("Clients"), d.client_ips, clean, (k) => host + "ip:" + quoteQ(k)),
         table(tr("Networks"), d.networks, clean, (k) => host + "asn:" + quoteQ(k.split(" ")[0].replace(/^AS/, ""))),

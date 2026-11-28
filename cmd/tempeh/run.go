@@ -399,7 +399,10 @@ func cmdRun(args []string) error {
 			srv.Stats.Add(edge.Observation(ev))
 		}
 		srv.Learn.Add(edge.LearnSample(ev))
-		srv.Rollout.Observe(ev, srv.Engine.Rules())
+		rs := srv.Engine.Rules()
+		rs.Retag(ev.Decision.Matches) // the event log keeps no tags: the attacks sort by them
+		rs.Retag(ev.ResponseMatches)
+		srv.Rollout.Observe(ev, rs)
 		srv.Attacks.Observe(ev, srv.Learn)
 		// Restored ones and the other workers': this worker's own were
 		// counted as they happened.

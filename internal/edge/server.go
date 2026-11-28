@@ -371,6 +371,7 @@ type reqCtx struct {
 	cross        bool        // a browser's request another site's page made (crossSite)
 	bypassed     bool        // enforcement is suspended for this host
 	misdirected  bool        // a host tempeh does not serve (hosts)
+	relay        bool        // of those, one asked to pass on to it, as of a proxy (relayed)
 	originLocked bool        // a host of origin_lock, reached round its proxy
 	loginFull    bool        // turned away: the login endpoint had no place
 	loginAnswer  bool        // the upstream answered the login: loginFailed says how
@@ -502,10 +503,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	received := true
 	// A Host that normalizes to nothing names no site, so no per-host
 	// control (bypass, attack mode, login and MCP endpoints) could apply.
-	if h := stats.Host(req.Host); h == "" || !s.Serves(h) {
+	if h := stats.Host(req.Host); h == "" || !s.Serves(h) || r.Method == http.MethodConnect && r.ProtoMajor == 1 {
+		// HTTP/1 has no CONNECT for a site's own use (a WebSocket upgrades):
+		// one is a relay whatever host it names, hosts set or not.
 		rc.misdirected = true
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: ReasonMisdirected}
+		if relayed(r) {
+			rc.relay = true
+			rc.decision.Reason = ReasonRelay
+			rc.decision.Matches = []engine.Match{{Rule: "relay", Title: "asked to pass the request on to another site, as a proxy would",
+				Source: "state", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: engine.PhaseRequest.String(), Tags: []string{"relay"}}}
+		}
 	} else if s.roundTheProxy(req) {
 		rc.originLocked = true
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
@@ -590,6 +599,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case d.Action == engine.ActionBlock:
 		s.Counters.Blocked.Add(1)
 		switch {
+		case rc.relay && !auth:
+			http.Error(rec, "this is no proxy", http.StatusForbidden)
 		case rc.misdirected && !auth:
 			s.showPage(rec, r, req, http.StatusMisdirectedRequest, http.StatusMisdirectedRequest, "This site is not served here.")
 		case limited && !auth: // a proxy takes nothing but 2xx, 401 and 403 for an answer
@@ -650,7 +661,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
 				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", s.shown(req.ClientIP), "request_id", req.ID)
 		}
-	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && !rc.misdirected && !rc.originLocked && rc.mcpRefused == nil {
+	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && (!rc.misdirected || rc.relay) && !rc.originLocked && rc.mcpRefused == nil {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not
 		// abuse. Nor for MCP refusals: one AI platform's address serves
 		// many people's MCP clients. Nor for a host not served here: that
@@ -691,7 +702,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The swarm remembers what its clients earned: the next address it
 		// takes starts clean, the swarm does not. The concurrency cap is
 		// usually a busy NAT and counts for nothing.
-		refused := !limited && !rc.loginFull && !rc.misdirected && !rc.originLocked && !cross && (d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
+		refused := !limited && !rc.loginFull && (!rc.misdirected || rc.relay) && !rc.originLocked && !cross && (d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
 		judged := penalty
 		if cross {
 			judged = 0
@@ -987,6 +998,13 @@ func waive(d *engine.Decision, by state.Bypass) {
 // serve (hosts). The stats count such hosts on a list of their own.
 const ReasonMisdirected = "a host tempeh does not serve"
 
+// ReasonRelay is the reason of a request that asked tempeh to pass it on
+// to a host it does not serve, as a proxy: in absolute form (GET
+// http://bank.example/) or CONNECT. Agent attack frameworks try it on
+// every server they find, to go out through it. Unlike a host missing
+// from hosts, it is held against the client.
+const ReasonRelay = "relay: asked to pass the request on to a host tempeh does not serve, as a proxy"
+
 // ReasonOriginLock is the reason of a request for a host of origin_lock
 // that came straight to tempeh, not through a trusted proxy.
 const ReasonOriginLock = "origin lock: this host is reached only through its proxy, and this came straight to tempeh"
@@ -994,6 +1012,9 @@ const ReasonOriginLock = "origin lock: this host is reached only through its pro
 func Observation(ev *events.Event) stats.Observation {
 	r, d := &ev.Request, &ev.Decision
 	host, refused := stats.Host(r.Host), ""
+	if d.Reason == ReasonRelay {
+		host = "" // the site it wanted to reach through tempeh: neither served here nor a name missing from hosts
+	}
 	if d.Reason == ReasonMisdirected {
 		refused, host = host, ""
 		if refused == "" { // not a host name at all: show what it was
@@ -1030,7 +1051,7 @@ func Observation(ev *events.Event) stats.Observation {
 func LearnSample(ev *events.Event) learn.Sample {
 	r, d := &ev.Request, &ev.Decision
 	host := stats.Host(r.Host)
-	if d.Reason == ReasonMisdirected {
+	if d.Reason == ReasonMisdirected || d.Reason == ReasonRelay {
 		host = ""
 	}
 	network := ""
@@ -1789,4 +1810,13 @@ func (s *Server) considerReport(rc *reqCtx, d *engine.Decision, bypassed bool) {
 		return
 	}
 	s.Reporter.Consider(ip, d, req.Time)
+}
+
+// relayed says whether r asks to be passed on, as a proxy is asked: a
+// CONNECT, or a request line in absolute form (GET http://bank.example/).
+// Asked of a request for a host tempeh does not serve only: in absolute
+// form to a host it serves, HTTP lets any client send it, and an HTTP/2
+// CONNECT with :protocol carries a WebSocket.
+func relayed(r *http.Request) bool {
+	return r.Method == http.MethodConnect || r.RequestURI != "" && r.RequestURI != "*" && !strings.HasPrefix(r.RequestURI, "/")
 }

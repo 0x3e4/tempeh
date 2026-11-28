@@ -24,6 +24,7 @@ The kind comes from the rules a request matched, the strongest first:
 | break-in attempt (`exploit`) | rules tagged `exploit`, Sigma rules, body and MCP limits |
 | logins tried (`credentials`) | rules tagged `credentials`, login attempts |
 | probing (`recon`) | rules tagged `recon`: secrets, scanners, WordPress |
+| proxy attempts (`relay`) | requests that asked tempeh to pass them on to another site ([Proxy requests](behind-your-reverse-proxy.md#which-names-tempeh-serves)); one attack an actor, whichever sites, listed where the paths are |
 | scraping | rules tagged `scraping`, the labyrinth, the bot rules |
 | flood | rules tagged `flood`, the concurrency cap |
 | scripts and bots (`automation`) | everything else: fingerprints, reputation |

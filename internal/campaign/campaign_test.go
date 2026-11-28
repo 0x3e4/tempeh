@@ -417,3 +417,36 @@ func TestIDAcrossWorkers(t *testing.T) {
 		t.Errorf("ids differ")
 	}
 }
+
+// Asking tempeh to pass requests on, as a proxy, is one attack of the
+// actor's whichever sites it wanted: no host of tempeh's, the sites in
+// place of its paths, said so.
+func TestRelayAttack(t *testing.T) {
+	now := t0
+	tr := tracker(&now)
+	for i, target := range []string{"bank.example", "pay.example", "bank.example"} {
+		e := ev(t0.Add(time.Duration(i)*time.Second), "198.51.100.20", "/login", engine.ActionBlock,
+			engine.Match{Rule: "relay", Source: "state", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: "request", Tags: []string{"relay"}})
+		e.Request.Host, e.Request.TLS.JA4 = target, "relayer"
+		tr.Observe(e, nil)
+	}
+	l := tr.List(Filter{All: true, Kind: Relay})
+	if len(l.Open) != 1 {
+		t.Fatalf("%d attacks: %+v", len(l.Open), l.Open)
+	}
+	a := l.Open[0]
+	if a.Host != "" || a.Requests != 3 || len(a.Paths) != 2 || a.Paths[0].Key != "bank.example" || len(a.Novel) != 0 {
+		t.Errorf("%+v", a)
+	}
+	if !strings.Contains(a.Summary, "tried to reach other sites through tempeh (bank.example, pay.example)") {
+		t.Errorf("summary: %s", a.Summary)
+	}
+	// Read back from the event log, the match has no tag: still a relay.
+	back := ev(t0.Add(time.Minute), "198.51.100.21", "/", engine.ActionBlock,
+		engine.Match{Rule: "relay", Source: "state", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: "request"})
+	back.Request.Host, back.Request.TLS.JA4 = "bank.example", "relayer2"
+	tr.Observe(back, nil)
+	if l := tr.List(Filter{All: true, Kind: Relay}); len(l.Open) != 2 {
+		t.Errorf("read back: %d relay attacks", len(l.Open))
+	}
+}

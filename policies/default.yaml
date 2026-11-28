@@ -147,6 +147,21 @@ rules:
     score: 20
     mode: shadow
 
+  - id: agentic-intent-id
+    tags: [agentic, exploit]
+    title: Intent ID of an AI agent attack framework in the User-Agent or URL
+    # ARTEX and its forks number every step of an attack (i37257), and the
+    # model writes that number into what it sends: artex-verify-i8920 as a
+    # User-Agent, pentest-i804759 or i3694canary as a name it makes up (Wiz,
+    # "Intent IDs", 2026-11-25). Only with one of the frameworks' words
+    # beside it: a bare i123 is in many ordinary URLs. The decoded path and
+    # query, lowercased once, as agentic-probe-markers reads them.
+    when: >
+      [req.ua.lowerAscii(), (req.path_decoded + "?" + req.query_decoded).lowerAscii()].exists(s,
+        s.matches('(^|[^a-z0-9])((artex|antifox|pojun|pentest)[-_]([a-z]+[-_])*i[0-9]+|(probe|canary)[-_]i[0-9]+|i[0-9]+[-_]?canary)([^a-z0-9]|$)'))
+    action: block
+    report: [web_app_attack]
+
   # --- bots and automation ---------------------------------------------------
   - id: ai-training-crawlers
     tags: [scraping]

@@ -214,6 +214,7 @@ var kindWords = map[string]string{
 	Exploit:     "tried to break into %s",
 	Credentials: "tried logins on %s",
 	Recon:       "probed %s for what is there",
+	Relay:       "tried to reach other sites through tempeh%s",
 	Scraping:    "scraped %s",
 	Flood:       "flooded %s",
 	Automation:  "came to %s as scripts and bots",

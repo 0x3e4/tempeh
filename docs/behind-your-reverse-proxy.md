@@ -101,6 +101,18 @@ A browser sees the *page not found* page, in its language; a script a line
 of text. The request costs the client nothing: a name missing from `hosts`
 is as likely as a scanner's guess.
 
+**Proxy requests.** A request that asks tempeh to pass it on to another
+site, as one asks a proxy, is another matter: in absolute form
+(`GET http://bank.example/ HTTP/1.1`) for a name tempeh does not serve, or
+a `CONNECT`. Attack frameworks try it on every server they find, to go out
+through it, often to banks and payment services. It gets 403 and counts
+against the client as a block does, so a client that keeps trying is
+banned, and the attacks page shows it as *proxy attempts*. The sites it
+wanted to reach stay out of the list of names refused, where they would
+look like names missing from `hosts`. An HTTP/1.1 `CONNECT` is one with
+`hosts` empty too, since a site has no use for it (a WebSocket upgrades);
+the absolute form needs `hosts` to tell your names from others.
+
 This matters for MCP and login endpoints. They are set up for a host, and
 the same path under a name tempeh doesn't know would reach the app without
 their checks. Endpoint paths are compared the way lenient routers compare

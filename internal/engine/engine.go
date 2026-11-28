@@ -133,6 +133,7 @@ type RuleSet struct {
 	errs     []*atomic.Uint64
 	excepted []*atomic.Uint64  // matches an exception took
 	versions map[string]string // by rule ID, Version
+	byID     map[string]int    // by rule ID, its first place in Rules
 	// except are each rule's exceptions, by its index (SetExceptions).
 	except map[int][]Exception
 }
@@ -298,9 +299,11 @@ func NewRuleSet(rules []Rule, th Thresholds) *RuleSet {
 		s.hits[i], s.errs[i], s.excepted[i] = new(atomic.Uint64), new(atomic.Uint64), new(atomic.Uint64)
 	}
 	s.versions = make(map[string]string, len(rules))
-	for _, r := range rules {
+	s.byID = make(map[string]int, len(rules))
+	for i, r := range rules {
 		if m := r.Meta(); m.ID != "" {
 			if _, seen := s.versions[m.ID]; !seen {
+				s.byID[m.ID] = i
 				sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d", m.Def, m.Action, m.Score, m.Phase)))
 				s.versions[m.ID] = hex.EncodeToString(sum[:8])
 			}
@@ -315,6 +318,21 @@ func NewRuleSet(rules []Rule, th Thresholds) *RuleSet {
 func (s *RuleSet) Version(id string) (v string, ok bool) {
 	v, ok = s.versions[id]
 	return v, ok
+}
+
+// Retag gives matches the tags of their rules, by id. The tags are not
+// written to the event log: a decision read back from it, or another
+// worker's, carries none, and what sorts by them (the attacks) would
+// take it for another kind.
+func (s *RuleSet) Retag(ms []Match) {
+	for i := range ms {
+		if ms[i].Tags != nil {
+			continue
+		}
+		if j, ok := s.byID[ms[i].Rule]; ok {
+			ms[i].Tags = s.Rules[j].Meta().Tags
+		}
+	}
 }
 
 // inherit takes over old's counters for the rules with the same ID. A rule

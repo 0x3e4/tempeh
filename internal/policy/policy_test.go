@@ -140,6 +140,53 @@ func TestSensitiveFilesWithPathParams(t *testing.T) {
 	}
 }
 
+// An intent ID counts with a framework's word beside it, in the
+// User-Agent or the decoded URL, and not as part of another word or alone.
+func TestAgenticIntentID(t *testing.T) {
+	rules, errs := LoadPaths([]string{"../../policies/default.yaml"})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	var rule engine.Rule
+	for _, r := range rules {
+		if r.Meta().ID == "agentic-intent-id" {
+			rule = r
+		}
+	}
+	if rule == nil {
+		t.Fatal("no rule agentic-intent-id")
+	}
+	for _, c := range []struct {
+		ua, path, query string
+		want            bool
+	}{
+		{ua: "artex-verify-i8920", want: true},
+		{ua: "Mozilla/5.0 ARTEX-Verify-i8923 (compatible)", want: true},
+		{ua: "artex-i21861-canary", want: true},
+		{path: "/register", query: "user=i3694canary", want: true},
+		{path: "/api/projects/pentest-i804759", want: true},
+		{path: "/files/artex-i37257.txt", want: true},
+		{path: "/x", query: "name=artex%2Di37257", want: true}, // decoded
+		{path: "/hooks", query: "id=probe_i42", want: true},
+		{ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/142.0", path: "/i123", want: false},
+		{path: "/docs/pentest-i18n-guide", want: false}, // i18n is a word
+		{path: "/smartex-i2000", want: false},           // part of another word
+		{path: "/pentesting-i5", want: false},
+		{path: "/blog/canary-release-i20", want: false},
+		{path: "/catalog/i3694", want: false},
+	} {
+		h := map[string]string{"user-agent": c.ua}
+		path := c.path
+		if path == "" {
+			path = "/"
+		}
+		got, err := rule.Eval(&engine.Request{Method: "GET", Path: path, Query: c.query, Headers: h}, engine.PhaseRequest)
+		if err != nil || (got == engine.True) != c.want {
+			t.Errorf("%+v: %v %v, want %v", c, got, err, c.want)
+		}
+	}
+}
+
 // The agentic attack rules catch the frameworks' user agents, probe
 // markers and unsigned JWTs, keep case where the signatures do, and leave
 // the AI agents people work with and lookalike names alone.

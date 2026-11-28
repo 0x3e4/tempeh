@@ -39,13 +39,14 @@ const (
 	Exploit     = "exploit"     // an attempt to break in: injection, a CVE, a webshell, smuggled bodies
 	Credentials = "credentials" // logins tried: stuffing, guessing
 	Recon       = "recon"       // looking for what is there: secrets, admin pages, scanners
+	Relay       = "relay"       // asking tempeh to pass requests on to other sites, as a proxy
 	Scraping    = "scraping"    // taking the content: AI crawlers, robots.txt ignored, the labyrinth
 	Flood       = "flood"       // too much, too fast, too costly
 	Automation  = "automation"  // scripts and bots refused for what they are, not for what they did
 )
 
 // Kinds are the kinds, the strongest first.
-var Kinds = []string{Exploit, Credentials, Recon, Scraping, Flood, Automation}
+var Kinds = []string{Exploit, Credentials, Recon, Relay, Scraping, Flood, Automation}
 
 // alarming are the kinds whose requests let through mean something got
 // past: a break-in, a login, a secret found. That a scraper or a script
@@ -220,6 +221,8 @@ func kindOf(m engine.Match) string {
 		return best
 	}
 	switch {
+	case m.Source == "state" && m.Rule == "relay": // read back from the log, without its tag
+		return Relay
 	case m.Source == "sigma":
 		return Exploit
 	case m.Source == "limit", m.Source == "mcp" && m.Action != engine.ActionAllow:
@@ -360,6 +363,11 @@ func (t *Tracker) Observe(ev *events.Event, k Knower) {
 	}
 	r := &ev.Request
 	host := engine.NormalizeHost(r.Host)
+	// A relay's host is the site it wanted to reach through tempeh: its
+	// attack is the actor's, whichever sites, and they are its "paths".
+	if kind == Relay {
+		host = ""
+	}
 	at := r.Time
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -416,6 +424,7 @@ func attackID(key string, start time.Time) string {
 
 // add books ev in a.
 func (t *Tracker) add(a *Attack, ev *events.Event, through string, k Knower) {
+	kind, target := a.Kind, engine.NormalizeHost(ev.Request.Host) // a relay's: the site it wanted to reach
 	r := &ev.Request
 	at := r.Time
 	if at.After(a.Last) {
@@ -435,7 +444,10 @@ func (t *Tracker) add(a *Attack, ev *events.Event, through string, k Knower) {
 		a.Through[through]++
 	}
 	path := cost.Template(engine.NormalizePath(r.Path))
-	pathKept := count(&a.Paths, path)
+	if kind == Relay {
+		path = target
+	}
+	pathKept := count(&a.Paths, path) && kind != Relay // a site another one wants to reach is nothing new of a host's
 	count(&a.ClientIPs, r.ClientIP)
 	if r.Client.ASN != 0 {
 		count(&a.Networks, strings.TrimSpace("AS"+strconv.FormatUint(uint64(r.Client.ASN), 10)+" "+clip(r.Client.ASOrg, 60)))
@@ -461,6 +473,9 @@ func (t *Tracker) add(a *Attack, ev *events.Event, through string, k Knower) {
 	}
 	a.Series.add(at, out)
 	ex := Example{ID: r.ID, Time: at.UTC(), Path: clip(r.Path, 200), Action: out, Status: r.Status, Through: through}
+	if kind == Relay {
+		ex.Path = clip(target+r.Path, 200)
+	}
 	// The newest, but one that got past stays over those that did not.
 	a.Examples = append([]Example{ex}, a.Examples...)
 	if len(a.Examples) > maxExamples {
@@ -679,7 +694,7 @@ func Interest(a *Attack) float64 {
 		s += 1000
 	}
 	s += 100 * float64(min(len(a.Novel), 3))
-	s += []float64{40, 30, 10, 5, 20, 0}[min(rank(a.Kind), len(Kinds)-1)]
+	s += []float64{40, 30, 10, 25, 5, 20, 0}[min(rank(a.Kind), len(Kinds)-1)]
 	s += 20*math.Log2(1+float64(a.Clients)) + 5*math.Log2(1+float64(a.Requests))
 	if !a.Ended() {
 		s += 50

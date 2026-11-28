@@ -1844,5 +1844,10 @@ self.tempehDE = {
   "Exception removed: {rule} matches there again.": "Ausnahme entfernt: {rule} trifft dort wieder.",
   "except: {what}": "Ausnahme: {what}",
   "{n} matches taken on this worker": "{n} Treffer auf diesem Worker ausgenommen",
-  "Anyone can send a host and a path: where you can, add what a client cannot choose, such as its network.": "Host und Pfad kann jeder schicken: Nimm, wo es geht, etwas dazu, das ein Client nicht wählen kann, etwa sein Netz."
+  "Anyone can send a host and a path: where you can, add what a client cannot choose, such as its network.": "Host und Pfad kann jeder schicken: Nimm, wo es geht, etwas dazu, das ein Client nicht wählen kann, etwa sein Netz.",
+  "proxy attempts": "Proxy-Versuche",
+  "{who} tried to reach other sites through tempeh": "Versuche, über tempeh andere Sites zu erreichen, durch {who}",
+  "The same actor": "Derselbe Akteur",
+  "Sites it wanted to reach": "Sites, die er erreichen wollte",
+  "sites": "Sites"
 };

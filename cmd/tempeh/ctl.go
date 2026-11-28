@@ -1048,7 +1048,7 @@ func (c *ctl) swarms(args []string) error {
 func (c *ctl) attacks(args []string) error {
 	fs := flag.NewFlagSet("attacks", flag.ExitOnError)
 	host := fs.String("host", "", "only this host")
-	kind := fs.String("kind", "", "only this kind: exploit, credentials, recon, scraping, flood, automation")
+	kind := fs.String("kind", "", "only this kind: exploit, credentials, recon, relay, scraping, flood, automation")
 	all := fs.Bool("all", false, "include those too small to show")
 	fs.Parse(args)
 	if id := fs.Arg(0); id != "" {

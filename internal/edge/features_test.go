@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -363,6 +364,69 @@ func TestLoginPlaceTakenLate(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if resp, ev := h.postLogin("/login", "a@example.com"); resp.StatusCode == 429 {
 		t.Fatalf("a dripping body held the place: %q", ev.Decision.Reason)
+	}
+}
+
+// A request that asks tempeh to pass it on to another site, as a proxy is
+// asked (absolute form, CONNECT), gets 403 and is held against its client;
+// in absolute form to a host tempeh serves, it is an ordinary request, and
+// a host missing from hosts stays a 421 held against no one.
+func TestRelay(t *testing.T) {
+	h := newHarness(t, "hosts: [shop.example.com]\n")
+	raw := func(line, host string) (int, events.Event) {
+		t.Helper()
+		c, err := net.Dial("tcp", strings.TrimPrefix(h.front.URL, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		fmt.Fprintf(c, "%s\r\nHost: %s\r\nUser-Agent: %s\r\nConnection: close\r\n\r\n", line, host, browserUA)
+		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode, h.last()
+	}
+	if code, ev := raw("GET http://shop.example.com/page HTTP/1.1", "shop.example.com"); code != 200 || ev.Decision.Reason == ReasonRelay {
+		t.Fatalf("absolute form to a served host: %d %q", code, ev.Decision.Reason)
+	}
+	if code, ev := raw("GET /page HTTP/1.1", "attacker.example"); code != http.StatusMisdirectedRequest || ev.Decision.Reason != ReasonMisdirected {
+		t.Fatalf("a host not served: %d %q", code, ev.Decision.Reason)
+	}
+	if _, ev := raw("GET /page HTTP/1.1", "shop.example.com"); ev.Request.Client.Penalty != 0 {
+		t.Fatalf("a host not served was held against the client: %v", ev.Request.Client.Penalty)
+	}
+	for _, c := range []struct{ line, host, target string }{
+		{"GET http://bank.example/login HTTP/1.1", "bank.example", "bank.example"},
+		{"GET http://pay.example/ HTTP/1.1", "shop.example.com", "pay.example"}, // the request line names the site
+		{"CONNECT bank.example:443 HTTP/1.1", "bank.example:443", "bank.example"},
+	} {
+		code, ev := raw(c.line, c.host)
+		if code != http.StatusForbidden || ev.Decision.Reason != ReasonRelay || len(ev.Decision.Matches) != 1 || ev.Decision.Matches[0].Rule != "relay" {
+			t.Errorf("%s: %d %+v", c.line, code, ev.Decision)
+		}
+		if o := Observation(&ev); o.Host != "" || o.RefusedHost != "" {
+			t.Errorf("%s: counted as host %q, refused %q", c.line, o.Host, o.RefusedHost)
+		}
+		if got := engine.NormalizeHost(ev.Request.Host); got != c.target {
+			t.Errorf("%s: the site it wanted is %q", c.line, got)
+		}
+	}
+	if _, ev := raw("GET /page HTTP/1.1", "shop.example.com"); ev.Request.Client.Penalty == 0 {
+		t.Error("the relay attempts were not held against the client")
+	}
+
+	// Without hosts every name is served, and only an HTTP/1 CONNECT
+	// tells: it has no use of a site's own.
+	open := newHarness(t, "")
+	h = open
+	if code, ev := raw("CONNECT shop.example.com:443 HTTP/1.1", "shop.example.com:443"); code != http.StatusForbidden || ev.Decision.Reason != ReasonRelay {
+		t.Errorf("CONNECT without hosts: %d %q", code, ev.Decision.Reason)
+	}
+	if code, ev := raw("GET http://bank.example/ HTTP/1.1", "bank.example"); code == http.StatusForbidden || ev.Decision.Reason == ReasonRelay {
+		t.Errorf("absolute form without hosts: %d %q", code, ev.Decision.Reason)
 	}
 }
 

@@ -140,6 +140,16 @@ The AI agents people use for their work (Claude Code reading a page, Qwen
 Code, Kimi CLI, opencode, Agent Zero) are not among them. Their User-Agents
 say nothing about intent, so tempeh treats them like any other agent.
 
+Beside them, `policies/default.yaml` has `agentic-intent-id` (block). ARTEX
+and its forks number every step of an attack, and the model writes that
+number into what it sends: `artex-verify-i8920` as a User-Agent,
+`pentest-i804759` or `i3694canary` as a name it makes up (Wiz, *Intent
+IDs*, 2026-11-25). The rule takes such an ID in the User-Agent, path or
+query, only with one of the frameworks' words beside it: a bare `i123` is
+in many ordinary URLs. Most of these frameworks also try to use the
+servers they find as a proxy; tempeh refuses that and holds it against
+them ([Proxy requests](behind-your-reverse-proxy.md#which-names-tempeh-serves)).
+
 The last rule reads the address list, which is off until you add it:
 `{preset: threatdefence/agentic-attacks}` in `feeds.lists`, or from the
 dashboard ([Address lists](sigma-rules.md#address-lists)). It holds about a

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `agentic-intent-id` (block): the intent ID that ARTEX and its forks
+  number every step of an attack with, as their model writes it into the
+  User-Agent, the path or the query (`artex-verify-i8920`,
+  `pentest-i804759`, `i3694canary`), only with one of the frameworks'
+  words beside it.
+- Proxy requests: a request that asks tempeh to pass it on to another
+  site, in absolute form (`GET http://bank.example/`) for a name it does
+  not serve or as a `CONNECT`, gets 403 and counts against the client as a
+  block does. Agent attack frameworks try it on every server they find.
+  The attacks page shows them as a kind of their own, *proxy attempts*,
+  one attack an actor with the sites it wanted to reach. An HTTP/1.1
+  `CONNECT` is one with `hosts` empty too.
+
+### Fixed
+
+- Attacks: decisions read back from the event log after a restart, and the
+  other workers' in a cluster, came without their rules' tags, and their
+  attacks were filed under another kind (scripts and bots, or break-in
+  attempt). They get the tags of the rules loaded again.
+
 ## [0.23.0] - 2026-11-26
 
 ### Added

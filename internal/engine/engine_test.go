@@ -415,3 +415,16 @@ func TestExceptionFailing(t *testing.T) {
 		t.Errorf("an exception was asked for a rule that did not match: %d", asked)
 	}
 }
+
+// A match read back from the event log gets its rule's tags again; one of
+// a rule the set does not hold, or with tags already, stays as it is.
+func TestRetag(t *testing.T) {
+	r := rule("probe", ActionBlock, 0, ModeEnforce, True)
+	r.Meta().Tags = []string{"recon"}
+	rs := NewRuleSet([]Rule{r}, Thresholds{Block: 80})
+	ms := []Match{{Rule: "probe"}, {Rule: "gone"}, {Rule: "probe", Tags: []string{"mine"}}}
+	rs.Retag(ms)
+	if len(ms[0].Tags) != 1 || ms[0].Tags[0] != "recon" || ms[1].Tags != nil || ms[2].Tags[0] != "mine" {
+		t.Errorf("%+v", ms)
+	}
+}
