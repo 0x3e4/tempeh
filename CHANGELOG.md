@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `policies/agentic-frameworks.yaml`: what more AI agent attack frameworks
+  send, read from their public source. `agentic-framework-ua-more` and
+  `agentic-framework-probes` block the User-Agents and probe markers of
+  BugTraceAI, RedAmon, Xalgorix, T3MP3ST, AntiFox, LuaN1ao, Decepticon and
+  Strix (`BugTraceAI/2.5 Security Scanner`, `bugtraceomni7x9z`,
+  `XALG0R1XTEST`, `X-Redamon-Ctx`, …); `agentic-framework-stale-ua` gives
+  20 points, in shadow, to a browser User-Agent no browser sends.
+- `oob-callback-domain` (block): a host under a public out-of-band
+  callback service (interactsh's `oast.fun` and siblings, Burp
+  Collaborator, dnslog.cn, ceye.io) in the URL or a header, as payloads
+  that make the server call out carry one.
+
 ## [0.24.0] - 2026-11-28
 
 ### Added

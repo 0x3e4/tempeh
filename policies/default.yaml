@@ -162,6 +162,29 @@ rules:
     action: block
     report: [web_app_attack]
 
+  - id: oob-callback-domain
+    tags: [exploit]
+    title: Out-of-band callback host (interactsh, Burp Collaborator, dnslog) in the URL or a header
+    # A payload that makes the server call out, to see that it ran:
+    # nuclei, sqlmap's helpers and the agent frameworks take a host of
+    # their own under these domains. Only with a name in front, as such a
+    # host has, so a page that names the service is left alone. The first
+    # 2 KB of the path and of the query, and of the headers such payloads
+    # go into: payloads are short, and over all of an 8 KB URL or cookie
+    # the expression would go past the cost limit (counted as a match, it
+    # would refuse ordinary large requests). The domains' words first, the
+    # expression only where one is.
+    when: >
+      ([(req.path_decoded.size() > 2048 ? req.path_decoded.substring(0, 2048) : req.path_decoded) + "?" +
+        (req.query_decoded.size() > 2048 ? req.query_decoded.substring(0, 2048) : req.query_decoded)] +
+       ["user-agent", "referer", "origin", "x-forwarded-for", "x-forwarded-host", "x-real-ip", "x-client-ip",
+        "true-client-ip", "x-api-version", "contact", "from"].map(k, k in req.headers ? req.headers[k] : "")
+      ).exists(s, [(s.size() > 4100 ? s.substring(0, 4100) : s).lowerAscii()].exists(v,
+        ["oast", "interact", "collaborator", "dnslog", "ceye"].exists(w, v.contains(w))
+        && v.matches('[a-z0-9-]+[.](oast[.](fun|pro|live|site|online|me)|interact[.]sh|interactsh[.]com|burpcollaborator[.]net|oastify[.]com|dnslog[.]cn|ceye[.]io)([^a-z0-9.-]|$)')))
+    action: block
+    report: [web_app_attack]
+
   # --- bots and automation ---------------------------------------------------
   - id: ai-training-crawlers
     tags: [scraping]

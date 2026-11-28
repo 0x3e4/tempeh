@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -136,6 +137,87 @@ func TestSensitiveFilesWithPathParams(t *testing.T) {
 		got, err := sf.Eval(&engine.Request{Method: "GET", Path: p, Headers: map[string]string{}}, engine.PhaseRequest)
 		if err != nil || (got == engine.True) != want {
 			t.Errorf("%s: %v %v", p, got, err)
+		}
+	}
+}
+
+// The frameworks' own User-Agents, probe markers and headers, and the
+// callback hosts of out-of-band payloads, are caught; what looks like them
+// is not.
+func TestAgenticFrameworks(t *testing.T) {
+	rules, errs := LoadPaths([]string{"../../policies"})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	byID := map[string]engine.Rule{}
+	for _, r := range rules {
+		byID[r.Meta().ID] = r
+	}
+	type req struct {
+		path, query string
+		headers     map[string]string
+	}
+	ua := func(s string) req { return req{path: "/", headers: map[string]string{"user-agent": s}} }
+	url := func(path, query string) req { return req{path: path, query: query, headers: map[string]string{}} }
+	hdr := func(k, v string) req { return req{path: "/", headers: map[string]string{k: v}} }
+	// Ordinary large requests that hold the first words the rules look for:
+	// the whole expression then runs over them, and must stay within the
+	// cost limit (an overrun would count as a match).
+	long := strings.Repeat("interaction-redamon-bugtrace-xalg-", 240) // 8 KB
+	big := req{path: "/" + long, query: "q=" + long, headers: map[string]string{
+		"cookie": "interaction=" + long, "referer": "https://www.example.com/" + long[:2000], "user-agent": "Mozilla/5.0"}}
+	for i := range 30 {
+		big.headers[fmt.Sprintf("x-extra-%d", i)] = strings.Repeat("oast-", 50)
+	}
+	for _, c := range []struct {
+		rule string
+		req  req
+		want bool
+	}{
+		{"agentic-framework-probes", big, false},
+		{"oob-callback-domain", big, false},
+		{"agentic-framework-ua-more", ua("BugTraceAI/2.5 Security Scanner"), true},
+		{"agentic-framework-ua-more", ua("BugtraceAI/1.0"), true},
+		{"agentic-framework-ua-more", ua("Mozilla/5.0 (compatible; T3MP3ST-JS/1.0)"), true},
+		{"agentic-framework-ua-more", ua("antifox/1.0"), true},
+		{"agentic-framework-ua-more", ua("LuaN1aoAgent/0.1 security-research"), true},
+		{"agentic-framework-ua-more", ua("Mozilla/5.0 (compatible; Decepticon/1.0)"), true},
+		{"agentic-framework-ua-more", ua("RedAmon-AISurfaceRecon/1.0"), true},
+		{"agentic-framework-ua-more", ua("Mozilla/5.0 (compatible; RedAmon/4.7)"), true},
+		{"agentic-framework-ua-more", ua("Mozilla/5.0 (X11; Linux x86_64) Chrome/142.0 antifox/1.0"), false}, // only at the start
+		{"agentic-framework-ua-more", ua("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/142.0.0.0 Safari/537.36"), false},
+		{"agentic-framework-probes", url("/search", "q=bugtraceomni7x9z"), true},
+		{"agentic-framework-probes", url("/item", "id=BT7331%22%3C%3E"), true},
+		{"agentic-framework-probes", url("/item", "id=BT7331xss"), true},
+		{"agentic-framework-probes", url("/products/bt73310-charger", ""), false}, // a product code
+		{"agentic-framework-probes", url("/__btai_nonexistent_control__", ""), true},
+		{"agentic-framework-probes", url("/p", "a=x%22%3E%3Csvg/onload=alert(1)%3ET3MP3STXSSMARKER123"), true},
+		{"agentic-framework-probes", url("/admin-xalgorix-nonexistent-k3j2", ""), true},
+		{"agentic-framework-probes", url("/s", "q=XALG0R1XTEST"), true},
+		{"agentic-framework-probes", url("/", "rdmncb=cb0a1b2c3d4e5f"), true},
+		{"agentic-framework-probes", url("/s", "q=rdmnXSS9173rdmn"), true},
+		{"agentic-framework-probes", url("/download", "file=../../../../tmp/redamon_zipslip_proof.txt"), true},
+		{"agentic-framework-probes", hdr("x-forwarded-host", "rdmn0a1b2c3d4e.redamon-poc.invalid"), true},
+		{"agentic-framework-probes", hdr("x-redamon-ctx", "e30.c2ln"), true},
+		{"agentic-framework-probes", hdr("origin", "https://csrf-attacker.example"), true},
+		{"agentic-framework-probes", hdr("origin", "https://shop.example.com"), false},
+		{"agentic-framework-probes", url("/blog/redamon-review", "rdmn=1"), false},
+		{"agentic-framework-stale-ua", ua("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"), true},
+		{"agentic-framework-stale-ua", ua("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"), true},
+		{"agentic-framework-stale-ua", ua("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"), false},
+		{"oob-callback-domain", url("/fetch", "url=http://c8x2k1.oast.fun/x"), true},
+		{"oob-callback-domain", url("/api", "host=abc123.dnslog.cn"), true},
+		{"oob-callback-domain", hdr("referer", "http://q1w2e3.burpcollaborator.net/"), true},
+		{"oob-callback-domain", url("/search", "q=interact.sh"), false}, // the service named, no host of one
+		{"oob-callback-domain", url("/blog/how-oast-fun-works", ""), false},
+	} {
+		r := byID[c.rule]
+		if r == nil {
+			t.Fatalf("no rule %s", c.rule)
+		}
+		got, err := r.Eval(&engine.Request{Method: "GET", Path: c.req.path, Query: c.req.query, Headers: c.req.headers}, engine.PhaseRequest)
+		if err != nil || (got == engine.True) != c.want {
+			t.Errorf("%s on %+v: %v %v, want %v", c.rule, c.req, got, err, c.want)
 		}
 	}
 }

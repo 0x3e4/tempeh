@@ -140,6 +140,31 @@ The AI agents people use for their work (Claude Code reading a page, Qwen
 Code, Kimi CLI, opencode, Agent Zero) are not among them. Their User-Agents
 say nothing about intent, so tempeh treats them like any other agent.
 
+`policies/agentic-frameworks.yaml` adds what more frameworks send, read
+from their public source (BugTraceAI, RedAmon, Xalgorix, T3MP3ST, AntiFox,
+LuaN1ao, Decepticon, Strix):
+
+| Rule | What | Action |
+| --- | --- | --- |
+| `agentic-framework-ua-more` | their User-Agents, such as `BugTraceAI/2.5 Security Scanner`, `RedAmon-AISurfaceRecon/1.0`, `antifox/1.0` | block |
+| `agentic-framework-probes` | their probe markers in the URL (`bugtraceomni7x9z`, `BT7331`, `XALG0R1XTEST`, `rdmncb=`, …) and headers (`X-Redamon-Ctx`, an `Origin` of `https://csrf-attacker.example`) | block |
+| `agentic-framework-stale-ua` | a browser's User-Agent no browser sends: cut off after `AppleWebKit/537.36`, or Chrome's version in two parts (`Chrome/124.0`) | 20 points, in shadow |
+
+Others (PentAGI, PentestGPT, PentestCode, Cairn) send nothing of their
+own: they run nmap, ffuf, nuclei, sqlmap and curl as those come. Strix
+tells its model never to mark a request. Markers some of them put only
+into request bodies are left out: rules see a body's field names, not its
+values. The probe rule reads the first 2 KB of the path and of the query,
+where the frameworks put their markers: over all of an 8 KB URL it would
+go past its cost limit.
+
+`oob-callback-domain` in `policies/default.yaml` (block) takes a host
+under the public out-of-band callback services (interactsh's `oast.fun`
+and its siblings, Burp Collaborator, dnslog.cn, ceye.io) in the URL or in
+the headers payloads go into: a payload that makes the server call out.
+nuclei uses them as much as the frameworks do. Only a host under one
+counts, never the service named on its own.
+
 Beside them, `policies/default.yaml` has `agentic-intent-id` (block). ARTEX
 and its forks number every step of an attack, and the model writes that
 number into what it sends: `artex-verify-i8920` as a User-Agent,

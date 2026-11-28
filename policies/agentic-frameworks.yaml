@@ -1,0 +1,77 @@
+# Requests of more AI agent attack frameworks: what their own code puts into
+# the requests they send to targets, read from their public source on
+# 2026-11-28 (no code taken, only the strings it sends):
+#
+#   BugTraceAI   github.com/BugTraceAI/BugTraceAI-CLI   b96ccccf
+#   RedAmon      github.com/samugit83/redamon            4a8a575f
+#   Xalgorix     github.com/xalgorix/xalgorix            2622f7ff
+#   T3MP3ST      github.com/elder-plinius/T3MP3ST        29824d56
+#   AntiFox      github.com/AntiFox-AI/antifox           deef065c
+#   LuaN1ao      github.com/SanMuzZzZz/LuaN1aoAgent      19403774
+#   Decepticon   github.com/BitterSecurity/Decepticon    6b15092d
+#   Strix        github.com/usestrix/strix               aa66dc20
+#
+# Several of them (PentAGI, PentestGPT, PentestCode, Cairn) send nothing of
+# their own: they run nmap, ffuf, nuclei, sqlmap and curl as those come,
+# which the other rules see. Strix tells its model never to mark a request;
+# only a skill example of its is here.
+#
+# Only strings no browser, crawler or ordinary tool sends, so these block.
+# Most are in the User-Agent, the URL or a header. Some frameworks also mark
+# request bodies (an XXE file name, an MCP client name); rules see a body's
+# field names, not its values, so those are left out.
+
+rules:
+  - id: agentic-framework-ua-more
+    tags: [agentic, exploit]
+    title: User-Agent of an AI agent attack framework (BugTraceAI, RedAmon, T3MP3ST, AntiFox, LuaN1ao, Decepticon)
+    # Lowercased once. "antifox/" only at the start: AntiFox sends exactly
+    # antifox/1.0.
+    when: >
+      [req.ua.lowerAscii()].exists(ua, [
+        "bugtraceai/", "(compatible; t3mp3st-", "luan1aoagent/", "(compatible; decepticon/",
+        "redamon-aisurfacerecon/", "redamon-cachepoison/", "redamon-jsrecon/", "(compatible; redamon/",
+        "redamon-tradecraft/", "redamon-workspaceimport/"
+      ].exists(v, ua.contains(v)) || ua.startsWith("antifox/"))
+    action: block
+    report: [web_app_attack]
+
+  - id: agentic-framework-probes
+    tags: [agentic, exploit]
+    title: Probe marker of an AI agent attack framework in the URL or headers
+    # The decoded path and query, lowercased once, as agentic-probe-markers
+    # reads them, their first 2 KB each: the frameworks' probes are short
+    # and put their markers up front, and over all of an 8 KB URL the
+    # expression would go past the cost limit (counted as a match, it would
+    # refuse ordinary large requests). A few short words first, the whole
+    # expression only where one of them is. BT7331 only as a word of its
+    # own: product codes run on. RedAmon's cache poisoning names its host
+    # in the headers a cache keys on.
+    when: >
+      [((req.path_decoded.size() > 2048 ? req.path_decoded.substring(0, 2048) : req.path_decoded) + "?" +
+        (req.query_decoded.size() > 2048 ? req.query_decoded.substring(0, 2048) : req.query_decoded)).lowerAscii()].exists(u,
+        ["bugtrace", "btai", "bt7331", "btprobe", "bt-probe", "bt_csti", "qlrbsv9", "t3mp3st", "xalg", "redamon", "rdmn", "strix-"].exists(w, u.contains(w))
+        && u.matches(
+        'bugtraceomni7x9z|bugtraceai_7x7|hacked by bugtraceai|xss-test-bugtrace|__btai_nonexistent_control__|nonexistent_bugtrace_test|pp_bugtrace_|[[]btprobe[]]|bt_csti_probe|bugtrace=crlf|bt-probe:|btai_baseline_test|bugtrace_validation_|btai_test_|bt7331_(rce_payload|success)|qlrbsv9kzxnlcl9wcm9izv90zxn0|(^|[^a-z0-9])bt7331([^0-9]|$)' +
+        '|t3mp3stxssmarker123' +
+        '|xalgorix-(nonexistent|missing|xxe)-|xalg0r1xtest|xalgotest123' +
+        '|redamon-poc[.]invalid|rdmnxss9173rdmn|rdmn<svg/onload=1>|[?&]rdmncb=|proof_write_redamon|redamon_(zip|tar)slip_(proof|ok)|/etc/redamon_check|redamon-aisurfacerecon' +
+        '|strix-nfkc'))
+      || "x-redamon-ctx" in req.headers
+      || ["origin", "referer"].exists(h, h in req.headers && req.headers[h].lowerAscii().startsWith("https://csrf-attacker.example"))
+      || ["x-forwarded-host", "x-host", "x-forwarded-server", "x-original-host", "forwarded"].exists(h,
+        h in req.headers && req.headers[h].lowerAscii().contains("redamon-poc.invalid"))
+    action: block
+    report: [web_app_attack]
+
+  - id: agentic-framework-stale-ua
+    tags: [agentic]
+    title: User-Agent no browser sends, as agent frameworks fake one (cut short, or Chrome/124.0)
+    # BugTraceAI, RedAmon and CyberStrikeAI's helpers send a browser's
+    # User-Agent cut off after AppleWebKit/537.36; Decepticon and LuaN1ao
+    # write Chrome's version in two parts, where Chrome sends four. Old
+    # scripts do the same now and then: points, in shadow.
+    when: >
+      req.ua.endsWith("AppleWebKit/537.36") || req.ua.contains(" Chrome/124.0 Safari/")
+    score: 20
+    mode: shadow
