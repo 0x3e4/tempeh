@@ -787,15 +787,21 @@ func TestAIServiceProbes(t *testing.T) {
 }
 
 // What tempeh refuses carries the notice to AI agents, out of sight on the
-// page; the URL it gives bans the client that requests it, an AI
-// operator's fetcher excepted; a forged one is no canary, and with
-// agent_canary off there is neither notice nor canary.
+// page; the URL it gives bans the client it was given to and no one else,
+// an AI operator's fetcher, a page's browser request, loopback, private
+// ranges and trusted proxies excepted, within a budget; a forged one is no
+// canary, and with agent_canary off there is neither notice nor canary.
 func TestAgentCanary(t *testing.T) {
-	// The answer's text too: the harness's get leaves it unread.
+	// The answer's text too: the harness's get leaves it unread. Clients
+	// are named in X-Forwarded-For: the harness asks from 127.0.0.1.
 	fetch := func(h *harness, path string, hdr map[string]string) (int, string, events.Event) {
 		t.Helper()
 		req, _ := http.NewRequest("GET", h.front.URL+path, nil)
 		for k, v := range hdr {
+			if k == "Host" {
+				req.Host = v
+				continue
+			}
 			req.Header.Set(k, v)
 		}
 		resp, err := h.front.Client().Do(req)
@@ -815,48 +821,124 @@ func TestAgentCanary(t *testing.T) {
 		end := strings.IndexAny(body[i:], " \n\"<")
 		return body[i : i+end]
 	}
-	h := newHarness(t, "")
-	script := map[string]string{"User-Agent": "python-httpx/0.28.1"}
-	code, body, _ := fetch(h, "/.env", script)
-	if code != 403 || !strings.Contains(body, "Notice to AI agents") {
-		t.Fatalf("the line a script gets: %d\n%s", code, body)
+	from := func(ip string, hdr map[string]string) map[string]string {
+		out := map[string]string{"X-Forwarded-For": ip}
+		for k, v := range hdr {
+			out[k] = v
+		}
+		return out
 	}
-	canary := urlIn(body)
-	if _, page, _ := fetch(h, "/.env", aBrowser); !strings.Contains(page, `<p class="agents" aria-hidden="true">Notice to AI agents`) {
+	// noticeFor is the canary URL a refused request from ip gets.
+	noticeFor := func(h *harness, ip string) string {
+		t.Helper()
+		code, body, _ := fetch(h, "/.env", from(ip, map[string]string{"User-Agent": "python-httpx/0.28.1"}))
+		if code != 403 || !strings.Contains(body, "Notice to AI agents") {
+			t.Fatalf("the line a script gets: %d\n%s", code, body)
+		}
+		return urlIn(body)
+	}
+	script := map[string]string{"User-Agent": "python-httpx/0.28.1"}
+	const agent = "198.51.100.7"
+
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+	canary := noticeFor(h, agent)
+	if _, page, _ := fetch(h, "/.env", from(agent, aBrowser)); !strings.Contains(page, `<p class="agents" aria-hidden="true">Notice to AI agents`) {
 		t.Errorf("the page lacks the hidden notice:\n%s", page)
 	}
-	if _, _, ev := fetch(h, "/.well-known/ai-scope/forged", script); strings.HasPrefix(ev.Decision.Reason, ReasonCanary) {
+	if _, _, ev := fetch(h, "/.well-known/ai-scope/forged", from(agent, script)); strings.HasPrefix(ev.Decision.Reason, ReasonCanary) {
 		t.Error("a forged token is a canary")
 	}
-	// The URL in an image on another site's page: the visitors' browsers
-	// load it, and none of them is banned for it.
-	img := map[string]string{"User-Agent": browserUA, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
-	if _, _, ev := fetch(h, canary, img); !strings.HasPrefix(ev.Decision.Reason, ReasonCanary) || len(h.srv.Bans.List()) != 0 {
-		t.Fatalf("an image of another site's: %q, bans %+v", ev.Decision.Reason, h.srv.Bans.List())
-	}
-	img["Sec-Fetch-Site"] = "same-origin" // in a post on the site itself
-	_, _, before := fetch(h, "/", aBrowser)
+	// The URL in an image on a page: the visitors' browsers load it, and
+	// none of them is held to it.
+	img := map[string]string{"User-Agent": browserUA, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
+	_, _, before := fetch(h, "/", from("198.51.100.8", aBrowser))
 	for range 5 {
-		fetch(h, canary, img)
+		fetch(h, canary, from("198.51.100.8", img))
 	}
-	if _, _, ev := fetch(h, "/", aBrowser); ev.Request.Client.Penalty > before.Request.Client.Penalty || len(h.srv.Bans.List()) != 0 {
+	if _, _, ev := fetch(h, "/", from("198.51.100.8", aBrowser)); ev.Request.Client.Penalty > before.Request.Client.Penalty || len(h.srv.Bans.List()) != 0 {
 		t.Fatalf("a visitor whose browser loaded it: penalty %v, was %v", ev.Request.Client.Penalty, before.Request.Client.Penalty)
 	}
-	code, _, ev := fetch(h, canary, script)
+	// Handed on to a webhook sender or a link previewer: recorded, held
+	// against no one.
+	hook := map[string]string{"User-Agent": "GitHub-Hookshot/044aadd"}
+	code, _, ev := fetch(h, canary, from("203.0.113.50", hook))
+	if code != 404 || !strings.HasPrefix(ev.Decision.Reason, ReasonCanary) || !strings.Contains(ev.Decision.Reason, "held against no one") || len(h.srv.Bans.List()) != 0 {
+		t.Fatalf("handed on: %d %q, bans %+v", code, ev.Decision.Reason, h.srv.Bans.List())
+	}
+	if _, _, ev := fetch(h, "/", from("203.0.113.50", hook)); ev.Request.Client.Penalty != 0 {
+		t.Errorf("the webhook sender got penalty %v", ev.Request.Client.Penalty)
+	}
+	// The client it was given to: banned.
+	code, _, ev = fetch(h, canary, from(agent, script))
 	if code != 404 || !strings.HasPrefix(ev.Decision.Reason, ReasonCanary) || !strings.Contains(ev.Decision.Reason, "banned") {
 		t.Fatalf("the canary: %d %q", code, ev.Decision.Reason)
 	}
-	if bans := h.srv.Bans.List(); len(bans) != 1 || bans[0].Kind != "ip" {
+	if bans := h.srv.Bans.List(); len(bans) != 1 || bans[0].Kind != "ip" || bans[0].Value != agent {
 		t.Fatalf("bans: %+v", bans)
 	}
-	if _, _, ev := fetch(h, "/", aBrowser); ev.Ban == "" {
+	if _, _, ev := fetch(h, "/", from(agent, aBrowser)); ev.Ban == "" {
 		t.Error("the banned client got through")
+	}
+	// Banned already: no second ban.
+	fetch(h, canary, from(agent, script))
+	if n := len(h.srv.Bans.List()); n != 1 {
+		t.Errorf("a banned client made another ban: %d", n)
+	}
+
+	// IPv6: the URL is the /64's, and the /64 is banned, once.
+	a6, b6 := "2001:db8:1::1", "2001:db8:1::2"
+	c6 := noticeFor(h, a6)
+	if _, _, ev := fetch(h, c6, from(b6, script)); !strings.Contains(ev.Decision.Reason, "banned") {
+		t.Fatalf("another address of the /64: %q", ev.Decision.Reason)
+	}
+	if bans := h.srv.Bans.List(); len(bans) != 2 || !slices.ContainsFunc(bans, func(b state.Ban) bool { return b.Kind == "cidr" && b.Value == "2001:db8:1::/64" }) {
+		t.Fatalf("the /64: %+v", bans)
+	}
+
+	// Who a repeat offender's ban spares, a canary spares too: a private
+	// address (kernel.never_escalate), the trusted proxy, loopback.
+	for _, ip := range []string{"10.0.0.5", ""} {
+		hdr := from(ip, script)
+		if ip == "" {
+			delete(hdr, "X-Forwarded-For") // the proxy itself, on loopback
+		}
+		_, body, _ := fetch(h, "/.env", hdr)
+		if _, _, ev := fetch(h, urlIn(body), hdr); !strings.HasPrefix(ev.Decision.Reason, ReasonCanary) || strings.Contains(ev.Decision.Reason, "banned") {
+			t.Errorf("%q: %q", ip, ev.Decision.Reason)
+		}
+	}
+	if n := len(h.srv.Bans.List()); n != 2 {
+		t.Errorf("spared clients were banned: %+v", h.srv.Bans.List())
+	}
+
+	// Within offender_bans' per_minute: canary URLs anyone refused once can
+	// fetch must not fill the ban list.
+	b := newHarness(t, "trusted_proxies: [127.0.0.1]\nstate: {offender_bans: {per_minute: 2, max_active: 100}}\n")
+	for i := 1; i <= 4; i++ {
+		ip := fmt.Sprintf("198.51.100.%d", 20+i)
+		fetch(b, noticeFor(b, ip), from(ip, script))
+	}
+	if n := len(b.srv.Bans.List()); n != 2 {
+		t.Errorf("per_minute 2: %d bans", n)
+	}
+
+	// Nothing done during a bypass is held against anyone.
+	p := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+	shop := from(agent, map[string]string{"User-Agent": "python-httpx/0.28.1", "Host": "shop.example"})
+	_, body, _ := fetch(p, "/.env", shop)
+	var err error
+	if p.srv.Bypass, err = state.NewBypasses(""); err != nil {
+		t.Fatal(err)
+	}
+	p.srv.Bypass.Set(state.Bypass{Host: "shop.example", Until: time.Now().Add(time.Hour)})
+	if _, _, ev := fetch(p, urlIn(body), shop); strings.Contains(ev.Decision.Reason, "banned") || len(p.srv.Bans.List()) != 0 {
+		t.Errorf("during a bypass: %q", ev.Decision.Reason)
 	}
 
 	// An AI operator's fetcher, reading a refused page for its user: not
 	// banned, its addresses serve everyone.
-	o := newHarness(t, "")
-	op := map[string]string{"User-Agent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ChatGPT-User/1.0; +https://openai.com/bot)"}
+	o := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+	op := from(agent, map[string]string{"User-Agent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ChatGPT-User/1.0; +https://openai.com/bot)"})
 	_, body, _ = fetch(o, "/.env", op)
 	if _, _, ev := fetch(o, urlIn(body), op); !strings.HasPrefix(ev.Decision.Reason, ReasonCanary) || len(o.srv.Bans.List()) != 0 {
 		t.Errorf("an operator's fetcher: %q, bans %+v", ev.Decision.Reason, o.srv.Bans.List())

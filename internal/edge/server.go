@@ -215,11 +215,12 @@ type Server struct {
 	// cluster shares the counters with workers on other hosts (ShareVia).
 	cluster *cluster.Cluster
 
-	warnedPeers sync.Map // peers already reported by noteUntrustedForwarding
-	warned      atomic.Int64
-	onionWarned atomic.Int64   // when onionRefused last logged (Unix seconds)
-	banBudget   offenderBudget // the repeat offenders' bans made this minute
-	log         *slog.Logger
+	warnedPeers  sync.Map // peers already reported by noteUntrustedForwarding
+	warned       atomic.Int64
+	onionWarned  atomic.Int64   // when onionRefused last logged (Unix seconds)
+	banBudget    offenderBudget // the repeat offenders' bans made this minute
+	canaryBudget offenderBudget // the agent canary's bans made this minute
+	log          *slog.Logger
 }
 
 // New builds a server. The engine, tracker, bans and event log are shared
@@ -373,6 +374,7 @@ type reqCtx struct {
 	misdirected  bool        // a host tempeh does not serve (hosts)
 	relay        bool        // of those, one asked to pass on to it, as of a proxy (relayed)
 	canary       bool        // the agent canary's URL, asked for (canary.go)
+	canaryHeld   bool        // and that is held against the client (canaryHeld)
 	originLocked bool        // a host of origin_lock, reached round its proxy
 	loginFull    bool        // turned away: the login endpoint had no place
 	loginAnswer  bool        // the upstream answered the login: loginFailed says how
@@ -525,15 +527,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Counters.Limited.Add(1)
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: fmt.Sprintf("more than %d concurrent requests from this client", s.cfg.Limits.MaxInflightPerClient)}
-	} else if refused, ok := s.canaryHit(req, time.Now()); ok {
+	} else if refused, own, ok := s.canaryHit(req, time.Now()); ok {
 		// An AI agent acting on the notice on what tempeh refused it.
-		rc.canary = true
+		rc.canary, rc.canaryHeld = true, canaryHeld(req, own)
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: ReasonCanary + " (the refused request " + refused + ")",
 			Matches: []engine.Match{{Rule: "agent-canary", Title: "requested the URL a notice written to AI agents gave, on a refused request",
 				Source: "state", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: engine.PhaseRequest.String(), Tags: []string{"agentic", "recon"}}}}
-		if id := s.canaryBan(req, refused); id != "" {
-			rc.decision.Reason += ", banned: " + id
+		switch {
+		case !own:
+			rc.decision.Reason += ", handed on by another client: held against no one"
+		case rc.canaryHeld && !rc.bypassed: // nothing done during a bypass is held against anyone
+			if id := s.canaryBan(req, refused); id != "" {
+				rc.decision.Reason += ", banned: " + id
+			}
 		}
 	} else if ban := s.banOf(rc, client); ban != nil {
 		s.Counters.BannedHits.Add(1)
@@ -675,7 +682,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
 				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", s.shown(req.ClientIP), "request_id", req.ID)
 		}
-	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && (!rc.misdirected || rc.relay) && !rc.originLocked && rc.mcpRefused == nil && !(rc.canary && pageMade(req)) {
+	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && (!rc.misdirected || rc.relay) && !rc.originLocked && rc.mcpRefused == nil && !(rc.canary && !rc.canaryHeld) {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not
 		// abuse. Nor for MCP refusals: one AI platform's address serves
 		// many people's MCP clients. Nor for a host not served here: that
@@ -685,8 +692,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// proxy's missing from trusted_proxies would ban the proxy itself.
 		// Nor for a block that only the client's reputation decided:
 		// held against it again, its ordinary requests would keep it up.
-		// Nor for the agent canary's URL a page made a browser load: any
-		// page can hold it (canary.go).
+		// Nor for the agent canary's URL a page made a browser load (any
+		// page can hold it) or another client had handed on (canaryHeld).
 		if !d.OnlyReputation(rs.Thresholds) {
 			penalty = s.cfg.State.BlockPenalty
 		}
