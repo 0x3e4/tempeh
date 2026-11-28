@@ -395,7 +395,8 @@ func (t *Tracker) Observe(ev *events.Event, k Knower) {
 		t.since = at
 	}
 	actor := actorOf(r)
-	if in, ok := IntentOf(r); ok { // an agent run, whatever address it sends from
+	in, hasIntent := IntentOf(r) // once: add books it too
+	if hasIntent {               // an agent run, whatever address it sends from
 		actor = t.runOf(in, at)
 	}
 	// What only says it was refused (a ban, the concurrency cap) joins
@@ -423,7 +424,7 @@ func (t *Tracker) Observe(ev *events.Event, k Knower) {
 		a.ID = attackID(key, at)
 		t.open[key] = a
 	}
-	t.add(a, ev, through, k)
+	t.add(a, ev, through, k, in, hasIntent)
 }
 
 func attackKey(host, kind string, a Actor) string {
@@ -439,9 +440,9 @@ func attackID(key string, start time.Time) string {
 	return hex.EncodeToString(sum[:5]) + "-" + strconv.FormatInt(start.Unix()/60, 36)
 }
 
-// add books ev in a.
-func (t *Tracker) add(a *Attack, ev *events.Event, through string, k Knower) {
-	if in, ok := IntentOf(&ev.Request); ok {
+// add books ev in a; in is its step number, if it has one (hasIntent).
+func (t *Tracker) add(a *Attack, ev *events.Event, through string, k Knower, in Intent, hasIntent bool) {
+	if hasIntent {
 		if a.Steps == nil {
 			a.Steps = &Steps{}
 		}

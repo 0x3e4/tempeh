@@ -515,3 +515,22 @@ func TestProbedNothingFound(t *testing.T) {
 		t.Fatalf("%+v", l.Open)
 	}
 }
+
+// TestIntentOfBounded: IntentOf runs for every attack event and every one a
+// reader looks at, so text without a framework's word skips the expression,
+// and only the first 2 KB of each part are read.
+func TestIntentOfBounded(t *testing.T) {
+	r := &engine.Request{Path: "/" + strings.Repeat("a", 8<<10), Query: "q=" + strings.Repeat("b", 8<<10),
+		Headers: map[string]string{"user-agent": strings.Repeat("Mozilla ", 1<<10)}}
+	if _, ok := IntentOf(r); ok {
+		t.Error("an intent in filler")
+	}
+	r.Headers["user-agent"] = "artex-verify-i8920"
+	if in, ok := IntentOf(r); !ok || in.Family != "artex" || in.Step != 8920 {
+		t.Errorf("up front: %+v %v", in, ok)
+	}
+	r.Headers["user-agent"] = strings.Repeat("x", 3<<10) + " artex-verify-i8920"
+	if _, ok := IntentOf(r); ok {
+		t.Error("an intent past 2 KB was read")
+	}
+}

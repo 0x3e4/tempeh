@@ -231,7 +231,9 @@ there widens the filter, from a client to its whole network.
 
 It covers what is in memory: `events.ring` decisions (10 000) over all
 clients, and it says how far back that reaches. For counts over a longer
-time, use the top lists.
+time, use the top lists. A search, a summary, an attack's or an
+anomaly's details read a copy of that memory: however long they take,
+they keep no request waiting to be recorded.
 
 ### Refreshing
 

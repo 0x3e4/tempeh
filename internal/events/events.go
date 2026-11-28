@@ -118,8 +118,10 @@ type Log struct {
 	redact      map[string]bool
 	redactQuery []string
 
-	mu   sync.Mutex
-	ring []Event
+	mu sync.Mutex
+	// ring holds the newest events. A kept event is never changed, only its
+	// slot replaced: readers walk a Snapshot of the pointers, outside mu.
+	ring []*Event
 	next int
 	full bool
 
@@ -173,7 +175,7 @@ func Open(opt Options) (*Log, error) {
 	if opt.Ring <= 0 {
 		opt.Ring = 10000
 	}
-	l := &Log{opt: opt, file: opt.File(), redact: map[string]bool{}, ring: make([]Event, opt.Ring),
+	l := &Log{opt: opt, file: opt.File(), redact: map[string]bool{}, ring: make([]*Event, opt.Ring),
 		done: make(chan struct{}), peers: map[string]*tail{}}
 	for _, h := range opt.Redact {
 		l.redact[strings.ToLower(h)] = true
@@ -514,50 +516,54 @@ func cookieNames(v string) string {
 	return strings.Join(parts, "; ")
 }
 
-// Recent returns up to n newest events matching filter (nil: all).
-func (l *Log) Recent(n int, filter func(*Event) bool) []Event {
+// Snapshot is the events in memory, newest first, as of now. The buffer
+// is held only to copy the pointers: every request waits for it to record
+// its decision, so what a reader does per event (a search, a summary, an
+// analysis), with clients' fields of kilobytes and thousands of events,
+// runs after it is let go. A kept event is never changed, only its slot
+// replaced, so the events stay as they were; a reader must not change
+// them either.
+func (l *Log) Snapshot() []*Event {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	size := l.next
 	if l.full {
 		size = len(l.ring)
 	}
+	out := make([]*Event, size)
+	for i := range out {
+		out[i] = l.ring[(l.next-1-i+len(l.ring))%len(l.ring)]
+	}
+	return out
+}
+
+// Recent returns up to n newest events matching filter (nil: all).
+func (l *Log) Recent(n int, filter func(*Event) bool) []Event {
 	var out []Event
-	for i := 0; i < size && len(out) < n; i++ {
-		idx := (l.next - 1 - i + len(l.ring)) % len(l.ring)
-		if filter == nil || filter(&l.ring[idx]) {
-			out = append(out, l.ring[idx])
+	for _, e := range l.Snapshot() {
+		if len(out) >= n {
+			break
+		}
+		if filter == nil || filter(e) {
+			out = append(out, *e)
 		}
 	}
 	return out
 }
 
-// Each calls fn for every event in memory, newest first, without copying
-// them. It holds the buffer, and with it every request that wants to record
-// one: fn must be quick and must not keep the event.
+// Each calls fn for every event in memory, newest first, on a Snapshot:
+// fn must not change the event.
 func (l *Log) Each(fn func(*Event)) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	size := l.next
-	if l.full {
-		size = len(l.ring)
-	}
-	for i := 0; i < size; i++ {
-		fn(&l.ring[(l.next-1-i+len(l.ring))%len(l.ring)])
+	for _, e := range l.Snapshot() {
+		fn(e)
 	}
 }
 
 // EachUntil is Each that stops once fn returns false: for a reader that
-// needs only the newest, so the buffer is held no longer than that.
+// needs only the newest.
 func (l *Log) EachUntil(fn func(*Event) bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	size := l.next
-	if l.full {
-		size = len(l.ring)
-	}
-	for i := 0; i < size; i++ {
-		if !fn(&l.ring[(l.next-1-i+len(l.ring))%len(l.ring)]) {
+	for _, e := range l.Snapshot() {
+		if !fn(e) {
 			return
 		}
 	}
@@ -567,17 +573,11 @@ func (l *Log) EachUntil(fn func(*Event) bool) {
 // the event with request id before (from the newest when before is empty).
 // total is the number of matching events in memory and offset the number
 // of matching events newer than the page. A cursor that has left the ring
-// buffer yields an empty page.
+// buffer yields an empty page. filter runs on a Snapshot, so a search
+// holds no request up however long it takes.
 func (l *Log) Page(n int, before string, filter func(*Event) bool) (out []Event, offset, total int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	size := l.next
-	if l.full {
-		size = len(l.ring)
-	}
 	started := before == ""
-	for i := 0; i < size; i++ {
-		e := &l.ring[(l.next-1-i+len(l.ring))%len(l.ring)]
+	for _, e := range l.Snapshot() {
 		match := filter == nil || filter(e)
 		if match {
 			total++
@@ -609,8 +609,9 @@ func (l *Log) keep(ev Event) {
 	if l.Quiet == nil || !l.Quiet(&ev) {
 		defer l.gen.Add(1)
 	}
+	e := ev
 	l.mu.Lock()
-	l.ring[l.next] = ev
+	l.ring[l.next] = &e
 	l.next = (l.next + 1) % len(l.ring)
 	if l.next == 0 {
 		l.full = true

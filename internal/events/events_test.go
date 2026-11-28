@@ -2,6 +2,7 @@ package events
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -207,5 +208,59 @@ func TestGenQuiet(t *testing.T) {
 	l.Record(Event{Request: engine.Request{ID: "b", Host: "dash.example.com", Headers: map[string]string{}}})
 	if l.Gen() != 1 || len(l.Recent(10, nil)) != 2 {
 		t.Errorf("gen %d after the dashboard's own request (kept %d)", l.Gen(), len(l.Recent(10, nil)))
+	}
+}
+
+// TestReadersHoldNoRecord: what a reader does per event (a search over
+// clients' fields of kilobytes, an analysis) runs outside the buffer's
+// lock, which every request needs to record its decision. A record made
+// while a filter runs must not wait for it.
+func TestReadersHoldNoRecord(t *testing.T) {
+	l, err := Open(Options{Ring: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for i := range 50 {
+		l.Record(Event{Request: engine.Request{ID: fmt.Sprintf("%016x", i), Method: "GET", Path: "/"}})
+	}
+	recorded := func() bool {
+		done := make(chan struct{})
+		go func() {
+			l.Record(Event{Request: engine.Request{ID: "ffffffffffffffff", Method: "GET", Path: "/new"}})
+			close(done)
+		}()
+		select {
+		case <-done:
+			return true
+		case <-time.After(2 * time.Second):
+			return false
+		}
+	}
+	for name, read := range map[string]func(func(*Event) bool){
+		"Page":      func(f func(*Event) bool) { l.Page(10, "", f) },
+		"Recent":    func(f func(*Event) bool) { l.Recent(10, f) },
+		"Each":      func(f func(*Event) bool) { l.Each(func(e *Event) { f(e) }) },
+		"EachUntil": func(f func(*Event) bool) { l.EachUntil(f) },
+	} {
+		ok, asked := true, false
+		read(func(e *Event) bool {
+			if !asked {
+				asked = true
+				ok = recorded()
+			}
+			return true
+		})
+		if !asked || !ok {
+			t.Errorf("%s: a record waited for the reader (asked %v)", name, asked)
+		}
+	}
+	// The snapshot keeps the events as they were when it was taken.
+	snap := l.Snapshot()
+	for range 200 {
+		l.Record(Event{Request: engine.Request{ID: "0000000000000000", Method: "POST", Path: "/later"}})
+	}
+	if snap[0].Request.Path != "/new" || snap[0].Request.Method != "GET" {
+		t.Errorf("the snapshot changed: %+v", snap[0].Request)
 	}
 }

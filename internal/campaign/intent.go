@@ -2,6 +2,7 @@ package campaign
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,16 +26,27 @@ type Intent struct {
 	Step   int    `json:"step"`
 }
 
+// intentWords are the words every step number stands beside: a text
+// without one needs no regular expression.
+var intentWords = []string{"artex", "antifox", "pojun", "pentest", "probe", "canary"}
+
 // IntentOf finds the step number in a request's User-Agent, or its
-// decoded path and query (the first 4 KB of each).
+// decoded path and query (the first 2 KB of each, as agentic-intent-id
+// reads them: frameworks put the number up front). It runs for every
+// attack event and every one a reader looks at: a few words are looked
+// for first, the expression only where one is.
 func IntentOf(r *engine.Request) (Intent, bool) {
 	clip := func(s string) string {
-		if len(s) > 4<<10 {
-			return s[:4<<10]
+		if len(s) > 2<<10 {
+			return s[:2<<10]
 		}
 		return s
 	}
-	for _, s := range []string{clip(r.Headers["user-agent"]), clip(engine.Decode(engine.Decode(r.Path))) + "?" + clip(engine.Decode(engine.Decode(r.Query)))} {
+	for _, s := range []string{clip(r.Headers["user-agent"]), clip(engine.Decode(engine.Decode(clip(r.Path)))) + "?" + clip(engine.Decode(engine.Decode(clip(r.Query))))} {
+		low := strings.ToLower(s)
+		if !slices.ContainsFunc(intentWords, func(w string) bool { return strings.Contains(low, w) }) {
+			continue
+		}
 		m := intentRE.FindStringSubmatch(s)
 		if m == nil {
 			continue

@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The agent canary's bans skipped every guard and bound that repeat
+  offenders' bans have. A canary URL, which one refused request gets, was
+  good from any address for a day, so a client with many addresses (an
+  IPv6 /64) could fill the ban list up to its 50000, after which no
+  operator could ban anyone, and a single request could ban a trusted
+  proxy, a private address in `kernel.never_escalate` or loopback. A
+  canary ban now spares whom an offender ban spares, makes no second ban
+  for a client banned already, bans an IPv6 client's /64, and stays within
+  `state.offender_bans`' `per_minute` and `max_active`, counted apart from
+  the repeat offenders'. Nothing done during a bypass is held against
+  anyone, a canary included.
+- A canary URL bans only the client it was given to (its address, its /64
+  for IPv6). Handed on to a webhook sender, a link previewer or a mail
+  scanner, it banned that service's address; such a request is now
+  recorded and held against no one.
+- A search of the decisions in memory (the dashboard's list and summary,
+  `/v1/events`, the MCP search tool), an attack's or an anomaly's details,
+  pattern suggestions and a new shared link held the event log while they
+  worked on every decision in it, and every request through tempeh waits
+  for that log to record its own. A viewer's search with long wildcard
+  terms, over decisions a client had filled with fields of kilobytes,
+  stalled every site for seconds, up to a minute with the default 10000
+  decisions. They now read a copy of the log, taken in a moment, and hold
+  nothing up however long they take.
+- Telling an agent run's step number (an attack's actor) looks for the
+  frameworks' words first and reads the first 2 KB of each part, once per
+  decision: on a client's fields of kilobytes it cost milliseconds each
+  time, twice for every attack decision.
+
 ## [0.30.2] - 2026-11-28
 
 ### Fixed
