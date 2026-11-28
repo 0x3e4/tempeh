@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-11-28
+
 ### Fixed
 
 - A request line whose target is neither a path nor an absolute URI with a
@@ -2226,7 +2228,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.30.1...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.30.2...HEAD
+[0.30.2]: https://github.com/0x3e4/tempeh/compare/v0.30.1...v0.30.2
 [0.30.1]: https://github.com/0x3e4/tempeh/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/0x3e4/tempeh/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/0x3e4/tempeh/compare/v0.28.0...v0.29.0
