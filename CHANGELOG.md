@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-11-28
+
 ### Added
 
 - `agentic-intent-id` (block): the intent ID that ARTEX and its forks
@@ -2110,7 +2112,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/0x3e4/tempeh/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/0x3e4/tempeh/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/0x3e4/tempeh/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/0x3e4/tempeh/compare/v0.21.3...v0.22.0
