@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decided (`prompt=none`, no PKCE): an open redirect from the dashboard's
   origin. Such an error now goes back only on a click, on a page that
   names the host, unless `dashboard.mcp.clients` lists the client.
+- A secret written inline in tempeh.yaml next to a line the dashboard
+  changed (an OIDC `client_secret` at the end of the file, a log output's
+  `Authorization` header) went into the audit log's `config_diff` in clear
+  text, and from there to every log output that ships the audit stream:
+  the diff carries two unchanged lines around each change, and only URLs
+  were redacted. The lines around a change now show their keys only, and
+  a changed line whose key names a secret shows its key only, in the
+  audit log, tempeh's own log and the route editor's plan.
+
 
 ## [0.30.3] - 2026-11-28
 

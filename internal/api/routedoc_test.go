@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/0x3e4/tempeh/internal/confedit"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -90,5 +92,35 @@ func TestRedactSecrets(t *testing.T) {
 		if !strings.Contains(out, kept) {
 			t.Errorf("%q lost:\n%s", kept, out)
 		}
+	}
+}
+
+// A config diff keeps a secret written inline next to the change out of
+// what is kept and shipped: context lines show their keys only, a changed
+// line its value unless its key names a secret.
+func TestRedactDiff(t *testing.T) {
+	before := "logging:\n  outputs:\n    - url: https://logs.example.net/in\n      headers:\n        Authorization: Bearer LOGTOKEN1\ndashboard:\n  oidc:\n    client_id: tempeh\n    client_secret: OIDCSECRET1\n"
+	after := before + "bots:\n  categories:\n    ai_crawler: challenge\n    api_key: NEWKEY1\n"
+	d := redactDiff(confedit.Diff([]byte(before), []byte(after)))
+	for _, gone := range []string{"OIDCSECRET1", "NEWKEY1", "tempeh"} {
+		if strings.Contains(d, gone) {
+			t.Errorf("%q left in:\n%s", gone, d)
+		}
+	}
+	for _, kept := range []string{"+    ai_crawler: challenge", " client_secret: …", "+    api_key: …", "+bots:"} {
+		if !strings.Contains(d, kept) {
+			t.Errorf("%q lost:\n%s", kept, d)
+		}
+	}
+	// A changed header line in the middle, with context around it.
+	after = strings.Replace(before, "LOGTOKEN1", "LOGTOKEN2", 1)
+	d = redactDiff(confedit.Diff([]byte(before), []byte(after)))
+	for _, gone := range []string{"LOGTOKEN1", "LOGTOKEN2", "OIDCSECRET1"} {
+		if strings.Contains(d, gone) {
+			t.Errorf("%q left in:\n%s", gone, d)
+		}
+	}
+	if !strings.Contains(d, "-        Authorization: …") || !strings.Contains(d, "+        Authorization: …") {
+		t.Errorf("the change itself is gone:\n%s", d)
 	}
 }

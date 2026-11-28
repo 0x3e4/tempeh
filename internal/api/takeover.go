@@ -111,7 +111,7 @@ func (a *API) TakeIntoFile() (int, error) {
 	}
 	attrs := []any{"taken", strings.Join(taken, "; "), "config_file", a.ConfigFile.Path}
 	if res.Changed {
-		attrs = append(attrs, "config_diff", redactSecrets(res.Diff))
+		attrs = append(attrs, "config_diff", redactDiff(res.Diff))
 	}
 	if len(dropped) > 0 {
 		attrs = append(attrs, "dropped", strings.Join(dropped, "; "))

@@ -449,7 +449,7 @@ func (a *API) plan(p *RoutingPlan, ops []ConfigOp) {
 	if err == nil {
 		var res confedit.Result
 		res, _, err = a.ConfigFile.Plan(changes...)
-		p.Diff, p.Changed = redactSecrets(res.Diff), res.Changed
+		p.Diff, p.Changed = redactDiff(res.Diff), res.Changed
 	}
 	if err != nil {
 		p.Error = redactSecrets(err.Error()) // what would not load may quote a URL
@@ -792,9 +792,9 @@ func (a *API) revert(ops []ConfigOp, what, by string) {
 	}
 	if res.Changed {
 		if _, err := a.Reload(); err != nil {
-			log.Warn("change undone in tempeh.yaml, not reloaded", "outcome", "failure", "config_diff", redactSecrets(res.Diff), "err", redactSecrets(err.Error()))
+			log.Warn("change undone in tempeh.yaml, not reloaded", "outcome", "failure", "config_diff", redactDiff(res.Diff), "err", redactSecrets(err.Error()))
 			return
 		}
 	}
-	log.Info("change not confirmed in time: undone", "outcome", "success", "config_diff", redactSecrets(res.Diff))
+	log.Info("change not confirmed in time: undone", "outcome", "success", "config_diff", redactDiff(res.Diff))
 }

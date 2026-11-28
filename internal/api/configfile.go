@@ -184,7 +184,7 @@ func (a *API) inFileResult(w http.ResponseWriter, r *http.Request, ops ...Config
 	if !res.Changed {
 		return res, true
 	}
-	note(r, "config_file", a.ConfigFile.Path, "config_diff", redactSecrets(res.Diff))
+	note(r, "config_file", a.ConfigFile.Path, "config_diff", redactDiff(res.Diff))
 	if res.Backup != "" {
 		note(r, "config_before", filepath.Base(res.Backup))
 	}
@@ -217,7 +217,7 @@ func (a *API) ApplyShared(from string, ops []ConfigOp) error {
 	if !res.Changed {
 		return nil
 	}
-	diff := redactSecrets(res.Diff)
+	diff := redactDiff(res.Diff)
 	if _, err := a.Reload(); err != nil {
 		log.Warn("config change from another worker written, not reloaded", "outcome", "failure", "config_diff", diff, "err", redactSecrets(err.Error()))
 		return err
@@ -309,3 +309,32 @@ func simpleRoute(l config.RouteList) bool {
 
 // hostKey reads a key of routes: a host name or *.domain.
 func hostKey(k string) (string, bool) { return config.HostPattern(k) }
+
+// A config diff's context lines come from parts of tempeh.yaml the change
+// did not touch, and can hold a secret written inline there (an OIDC
+// client_secret, a log output's Authorization header): the copy that is
+// kept and shipped shows their keys only. A changed line keeps its value
+// unless its key names a secret.
+var (
+	diffKey       = regexp.MustCompile(`^(\s*(?:-\s+)?(?:"[^"]*"|'[^']*'|[A-Za-z0-9_.\-]+)\s*:)(\s+\S.*)?$`)
+	diffSecretKey = regexp.MustCompile(`(?i)secret|token|passw|authori[sz]ation|api[_-]?key|cookie|private|bearer|credential`)
+)
+
+// redactDiff is redactSecrets for a config diff that the audit log, the
+// log or the dashboard shows.
+func redactDiff(d string) string {
+	lines := strings.Split(redactSecrets(d), "\n")
+	for i, l := range lines {
+		if l == "" || !strings.ContainsRune(" +-", rune(l[0])) {
+			continue // @@ line N, ... N lines more
+		}
+		m := diffKey.FindStringSubmatch(l[1:])
+		switch {
+		case m == nil && l[0] == ' ':
+			lines[i] = " …"
+		case m != nil && m[2] != "" && (l[0] == ' ' || diffSecretKey.MatchString(m[1])):
+			lines[i] = l[:1] + m[1] + " …"
+		}
+	}
+	return strings.Join(lines, "\n")
+}
