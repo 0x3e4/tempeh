@@ -325,9 +325,9 @@ func shareScope(q url.Values, detail string) string {
 		}
 		return "\"" + p.Rewrite(func(t search.Term) (string, bool) {
 			switch {
-			case t.Field == "client_ip" && t.Pattern:
+			case (t.Field == "client_ip" || t.Field == "" && addressLike(t)) && t.Pattern:
 				return maskPattern(t.Value), true
-			case t.Field == "client_ip" || t.Field == "" && t.Address():
+			case t.Field == "client_ip" || t.Field == "" && (t.Address() || isPrefix(t.Value)):
 				return addr(t.Value), true
 			}
 			return "", false
@@ -426,4 +426,10 @@ func (a *API) removeShare(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// isPrefix says whether v is an address prefix (addr masks one).
+func isPrefix(v string) bool {
+	_, err := netip.ParsePrefix(v)
+	return err == nil
 }

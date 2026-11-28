@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strings"
 
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/privacy"
@@ -79,6 +80,18 @@ func (a *API) eventFilter(q url.Values) (func(*events.Event) bool, error) {
 
 var errNoNetworks = errors.New("with privacy.addresses: pseudonymize the events name no address, so no network: give one address or its pseudonym")
 
+// addressLike says whether a term names addresses more than one: a
+// network (203.0.113.0/24), or a pattern of one (203.0.113.*, 2001:db8:*).
+// Under pseudonyms it can match nothing, and kept as typed it would carry
+// an address into a shared link's scope.
+func addressLike(t search.Term) bool {
+	if p, err := netip.ParsePrefix(t.Value); err == nil {
+		return p.Bits() < p.Addr().BitLen() // ::ffff:203.0.113.0/120 too
+	}
+	return t.Pattern && strings.ContainsAny(t.Value, ".:") && strings.ContainsAny(t.Value, "0123456789") &&
+		strings.Trim(t.Value, "*?0123456789.:abcdefABCDEF") == ""
+}
+
 // asHeld returns the filters as the events hold what they name: with
 // pseudonyms, an address in ip= or in the query (ip:203.0.113.7, or the
 // address as a word) becomes its pseudonym, and a network or a pattern of
@@ -103,12 +116,18 @@ func (a *API) asHeld(q url.Values) (url.Values, error) {
 			return nil, errors.New("q: " + err.Error())
 		}
 		for _, t := range query.Terms() {
-			if t.Network() {
+			if t.Network() || (t.Field == "" || t.Field == "client_ip") && addressLike(t) {
 				return nil, errors.New("q: " + t.Field + ":" + t.Value + ": " + errNoNetworks.Error())
 			}
 		}
 		c.Set("q", query.Rewrite(func(t search.Term) (string, bool) {
-			if (t.Field == "client_ip" || t.Field == "") && t.Address() {
+			if t.Field != "client_ip" && t.Field != "" || t.Pattern {
+				return "", false
+			}
+			if p, err := netip.ParsePrefix(t.Value); err == nil && p.Bits() == p.Addr().BitLen() {
+				return a.Edge.Privacy.Of(p.Addr().Unmap().String()), true // a /32 or /128 is its address
+			}
+			if t.Address() {
 				return a.Edge.Privacy.Of(t.Value), true
 			}
 			return "", false

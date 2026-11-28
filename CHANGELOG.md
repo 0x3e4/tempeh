@@ -31,6 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carry the pseudonym, and a grant keeps no address: the stable pseudonym
   of the /24 or /48 it was allowed from, so an MCP ban still never covers
   where the person allowed it from, now their whole network.
+- Under `privacy.addresses: pseudonymize`, a shared link's scope kept an
+  address the operator typed as a single-host prefix (`client_ip:A/32`,
+  `A/128`) or as a pattern or network without a field (`A*`, `A/24`), on
+  the link's page, in `/v1/shares` and in the audit log. An address
+  written as a `/32` or `/128` is now that address, its pseudonym; a
+  network or pattern of addresses is refused with or without a field, as
+  with `client_ip`. A summary link masks them too.
+
 
 
 

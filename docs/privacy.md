@@ -70,8 +70,11 @@ Requests carry the address to your upstream as before (`X-Forwarded-For`,
 ## Working with pseudonyms
 
 **Filters.** `ip=` on the dashboard, `/v1/events` and `ctl events` takes a
-pseudonym, or an address, which tempeh turns into today's pseudonym. A
-network can't be filtered: the events name no address.
+pseudonym, or an address, which tempeh turns into today's pseudonym, and so
+does the search for an address (`client_ip:203.0.113.7`, the address as a
+word, or written as `/32` or `/128`). A network or a pattern of addresses
+(`203.0.113.0/24`, `203.0.113.*`) can't be filtered, with or without a
+field: the events name no address.
 
 **Acting on a client.** *Ban*, *forgive* and *always allow* in a trace,
 and `POST /v1/bans` with `{"kind": "ip", "value": "ip-…"}`, take the

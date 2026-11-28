@@ -302,6 +302,29 @@ func TestShareManyLinkPseudonymScope(t *testing.T) {
 			t.Fatalf("the audit log's scope: %s", line)
 		}
 	}
+
+	// An address written as a /32 or /128 is that address; a network or a
+	// pattern of addresses without a field can match nothing under
+	// pseudonyms, and is refused rather than kept in a scope as typed.
+	for _, c := range []struct {
+		q    string
+		code int
+	}{
+		{`path:\"/.env\" OR client_ip:127.0.0.1/32`, http.StatusCreated},
+		{`path:\"/.env\" OR 127.0.0.1/32`, http.StatusCreated},
+		{`path:\"/.env\" OR ::ffff:127.0.0.1/128`, http.StatusCreated},
+		{`path:\"/.env\" OR 127.0.0.1*`, http.StatusBadRequest},
+		{`path:\"/.env\" OR 127.0.0.0/24`, http.StatusBadRequest},
+		{`path:\"/.env\" OR client_ip:::ffff:127.0.0.0/120`, http.StatusBadRequest},
+	} {
+		for _, detail := range []string{"technical", "summary"} {
+			var link ShareLink
+			code := e.call("POST", "/v1/shares", "admin", []byte(`{"filter":{"q":"`+c.q+`"},"detail":"`+detail+`","views":0}`), &link)
+			if code != c.code || strings.Contains(link.Scope, "127.0.0.") {
+				t.Errorf("%s, %s: %d %q", c.q, detail, code, link.Scope)
+			}
+		}
+	}
 }
 
 // The page editor previews the shared link's pages, with a sample report.
