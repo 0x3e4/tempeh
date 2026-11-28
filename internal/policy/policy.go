@@ -83,7 +83,8 @@ type rule struct {
 	paths []path    // what the condition reads (Reads)
 	// mismatch: comparisons of a value with a constant of another kind
 	// (mismatches), said at load and in the rule tester.
-	mismatch []string
+	mismatch  []string
+	readsBody bool // reads body.text, which no recorded request keeps (HistoryWarnings)
 }
 
 func (r *rule) Meta() *engine.Meta { return &r.meta }
@@ -94,14 +95,14 @@ func (r *rule) Counts() bool { return r.rate != nil }
 func (r *rule) Eval(req *engine.Request, _ engine.Phase) (engine.Tri, error) {
 	out, _, err := r.prg.Eval(req.Activation())
 	if err != nil {
-		return engine.False, evalErr(err)
+		return engine.False, hush(err)
 	}
 	if b, ok := out.Value().(bool); !ok || !b {
 		return engine.False, nil
 	}
 	if r.rate != nil {
 		if over, err := r.rate.over(req); err != nil || !over {
-			return engine.False, evalErr(err)
+			return engine.False, hush(err)
 		}
 	}
 	return engine.True, nil
@@ -116,6 +117,45 @@ func evalErr(err error) error {
 		return fmt.Errorf("%w (%s)", engine.ErrCostLimit, c.Message)
 	}
 	return err
+}
+
+// HushedError is an evaluation error without CEL's message. CEL quotes
+// the value it failed on (ip() or cidr() of a header, timestamp() of a
+// query value, a regular expression made of the request, a missing key),
+// and a rule's errors are kept in the decision, past what events redact:
+// headers, query parameters, the body's text, addresses under
+// pseudonymize. Full is the whole error, for the one who sent the request
+// (the rule tester shows it with the request pasted there).
+type HushedError struct{ Full error }
+
+func (e *HushedError) Error() string {
+	return "evaluation failed (the message is left out: it can quote the request)"
+}
+
+// hush is evalErr(err) without CEL's message, as a HushedError. Past the
+// cost limit stays that (it quotes nothing), and so does a function with
+// no overload for the kinds it got, which names kinds only.
+func hush(err error) error {
+	err = evalErr(err)
+	if err == nil || errors.Is(err, engine.ErrCostLimit) || strings.HasPrefix(err.Error(), "no such overload") {
+		return err
+	}
+	return &HushedError{Full: err}
+}
+
+// readsBodyText says whether an expression reading paths may see
+// body.text: it reads it, or the body variable as a whole (body[k],
+// a comprehension over it).
+func readsBodyText(paths []path) bool {
+	for _, p := range paths {
+		if root, _, _ := strings.Cut(strings.SplitN(p.name, "[", 2)[0], "."); root != "body" {
+			continue
+		}
+		if len(p.segs) == 0 || p.segs[0] == "text" {
+			return true
+		}
+	}
+	return false
 }
 
 // Compile turns one spec into an engine rule.
@@ -181,6 +221,7 @@ func Compile(s Spec, file string) (engine.Rule, error) {
 	}
 	m.ThirdParty = ThirdParty(s.When)
 	out := &rule{meta: m, prg: prg, paths: readPaths(ast.NativeRep().Expr()), mismatch: mismatches(ast.NativeRep().Expr())}
+	out.readsBody = readsBodyText(out.paths)
 	if s.Rate != nil {
 		if out.rate, err = compileRate(&s, file); err != nil {
 			return nil, err

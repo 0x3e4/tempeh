@@ -145,7 +145,9 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 		}{io.MultiReader(bytes.NewReader(data), &inspected{r.Body, in, rc.enforceBody, &rc.bodyFailed}), r.Body}
 	}
 	rc.req.Body = in.Info()
-	rc.req.SetBodyText(data, rc.req.Body.Type) // body.text: the rules' alone, never kept
+	// body.text: the rules' alone, never kept, and decompressed as the
+	// upstream reads it.
+	rc.req.SetBodyText(body.Start(r.Header, data, engine.MaxBodyText), rc.req.Body.Type)
 	return true
 }
 

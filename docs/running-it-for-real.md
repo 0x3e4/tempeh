@@ -114,6 +114,16 @@ header it reads left out) is skipped.
 With `false`, such a rule counts as matched if it is enforced and blocks,
 tarpits or challenges, so a client can't make it fail on purpose.
 
+A rule's error is kept with the decision without CEL's message: CEL quotes
+the value it failed on (`ip()` of a header, `timestamp()` of a query
+value), and that could be an API key, a token or an address the event
+redacts or pseudonymizes. Kept is `evaluation failed (the message is left
+out: it can quote the request)`, or CEL's message when it names only
+kinds (`no such overload`). Rule exceptions, `rate.by` and route
+conditions do the same. To see why a rule fails, paste it with the request
+into the rule tester, which shows the whole message.
+
+
 **A request too large for a rule's cost limit** counts as matched by it
 either way, if the rule blocks, tarpits, challenges or sends to the
 labyrinth: the client sizes the request, and a few dozen kilobytes of

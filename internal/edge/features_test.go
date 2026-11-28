@@ -2,6 +2,8 @@ package edge
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -894,5 +896,52 @@ func TestAgenticBodyMarker(t *testing.T) {
 	}
 	if ev := post("application/json", `{"user":"alice","note":"bug tracker"}`); ev.Decision.Action == engine.ActionBlock {
 		t.Errorf("an ordinary body: %+v", ev.Decision)
+	}
+	// Compressed, as an upstream that decompresses reads it.
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write([]byte("username=xalgotest123&password=x"))
+	zw.Close()
+	req, _ := http.NewRequest("POST", h.front.URL+"/api/register", bytes.NewReader(gz.Bytes()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Content-Encoding", "gzip")
+	req.Header.Set("User-Agent", browserUA)
+	if _, ev := h.do(h.front.Client(), req); !slices.ContainsFunc(ev.Decision.Matches, func(m engine.Match) bool { return m.Rule == "agentic-framework-body" }) {
+		t.Errorf("gzip not caught: %+v", ev.Decision)
+	}
+}
+
+// TestBodyTextRuleError: a rule that fails on body.text or a header keeps
+// an error in the decision, and CEL quotes what it failed on; neither the
+// body nor the header (which events redact) may come with it.
+func TestBodyTextRuleError(t *testing.T) {
+	dir := t.TempDir()
+	rule := `rules:
+  - id: sign-in-from-body
+    when: ip(body.text) == ip("192.0.2.1")
+    action: block
+  - id: key-is-address
+    when: '"x-api-key" in req.headers && ip(req.headers["x-api-key"]) == ip("192.0.2.1")'
+    action: block
+`
+	if err := os.WriteFile(filepath.Join(dir, "r.yaml"), []byte(rule), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, "policies: ["+dir+"]\n")
+	req, _ := http.NewRequest("POST", h.front.URL+"/login", strings.NewReader("user=alice&password=Hunter2Secret"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Api-Key", "ak-Secret1111")
+	req.Header.Set("User-Agent", browserUA)
+	resp, err := h.front.Client().Do(req) // h.do takes a rule error for a fault
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	kept := h.srv.Events.Recent(1, nil)[0]
+	if len(kept.Decision.Errors) != 2 {
+		t.Fatalf("no error kept: %+v", kept.Decision)
+	}
+	if b, _ := json.Marshal(kept); strings.Contains(string(b), "Hunter2") || strings.Contains(string(b), "Secret1111") {
+		t.Errorf("the body or the key in the kept event: %s", b)
 	}
 }

@@ -904,10 +904,48 @@ func (r *Request) SetBodyText(data []byte, typ string) {
 	}
 	s := string(data)
 	if typ == "form" {
-		if d, err := url.QueryUnescape(s); err == nil {
-			s = d
-		}
+		s = formUnescape(s)
 	}
 	r.bodyText = strings.ToValidUTF8(s, "")
-	r.memo = nil // the activation, if one was made, read it without
+	// The activation, if one was made, read it without. Call it before the
+	// rules run: a fresh memo after them would count the request's
+	// correlations again.
+	r.memo = nil
+}
+
+// formUnescape decodes a form as url.QueryUnescape does, '+' as a space
+// and %XX as its byte, but leaves an escape that is none as it is (a
+// lone %, %zz, a %4 the 4 KB cut through): QueryUnescape refuses the
+// whole text then, and one stray % would hide every value from the rules.
+func formUnescape(s string) string {
+	if !strings.ContainsAny(s, "%+") {
+		return s
+	}
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '+':
+			b = append(b, ' ')
+		case c == '%' && i+2 < len(s) && ishex(s[i+1]) && ishex(s[i+2]):
+			b = append(b, unhex(s[i+1])<<4|unhex(s[i+2]))
+			i += 2
+		default:
+			b = append(b, c)
+		}
+	}
+	return string(b)
+}
+
+func ishex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+func unhex(c byte) byte {
+	switch {
+	case c >= 'a':
+		return c - 'a' + 10
+	case c >= 'A':
+		return c - 'A' + 10
+	}
+	return c - '0'
 }

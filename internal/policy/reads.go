@@ -84,7 +84,10 @@ func readPaths(e celast.Expr) []path {
 func pathOf(e celast.Expr) (path, bool) {
 	switch e.Kind() {
 	case celast.IdentKind:
-		if n := e.AsIdent(); roots[n] {
+		// .body is the variable body named past a comprehension's own
+		// variable of that name ([0].exists(body, .body.text ...)): the
+		// checker keeps the leading dot then.
+		if n := strings.TrimPrefix(e.AsIdent(), "."); roots[n] {
 			return path{name: n}, true
 		}
 	case celast.SelectKind:
@@ -291,4 +294,14 @@ func Warnings(er engine.Rule) []string {
 		return r.mismatch
 	}
 	return nil
+}
+
+// HistoryWarnings is Warnings, for a test against recorded requests:
+// none of them kept its body's text.
+func HistoryWarnings(er engine.Rule) []string {
+	ws := Warnings(er)
+	if r, ok := er.(*rule); ok && r.readsBody {
+		ws = append(append([]string{}, ws...), "reads body.text, which no recorded request keeps: it is empty in each of them, so paste a request with its body to test that part")
+	}
+	return ws
 }

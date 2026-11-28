@@ -20,7 +20,7 @@ type exception struct {
 func (e *exception) Holds(req *engine.Request) (bool, error) {
 	out, _, err := e.prg.Eval(req.Activation())
 	if err != nil {
-		return false, evalErr(err)
+		return false, hush(err)
 	}
 	b, ok := out.Value().(bool)
 	return ok && b, nil
@@ -45,7 +45,8 @@ func CompileException(when string) (cond engine.Cond, readsResp bool, err error)
 	if err != nil {
 		return nil, false, err
 	}
-	for _, p := range readPaths(ast.NativeRep().Expr()) {
+	paths := readPaths(ast.NativeRep().Expr())
+	for _, p := range paths {
 		if root, _, _ := strings.Cut(strings.SplitN(p.name, "[", 2)[0], "."); root == "resp" { // resp.status, resp["status"]
 			readsResp = true
 		}

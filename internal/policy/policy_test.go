@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -510,6 +511,7 @@ func TestAgenticFrameworkBody(t *testing.T) {
 		{`<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file:///xalgorix-xxe-missing-3fa2">]><r>xalgorix-xxe-start-3fa2&x;</r>`, "xml", true},
 		{"username=btai_test_1a2b3c4d&email=btai_test_1a2b3c4d%40test.local", "form", true},
 		{"name=xalgotest%31%32%33", "form", true},
+		{"name=xalgotest%31%32%33&x=100%", "form", true}, // a stray escape hides nothing
 		{`{"q":"bugtracker export","tracker":"redmine"}`, "json", false},
 		{"comment=Our+bug+tracker+moved", "form", false},
 	} {
@@ -525,4 +527,94 @@ func TestAgenticFrameworkBody(t *testing.T) {
 	if got, err := rule.Eval(big, engine.PhaseRequest); err != nil || got == engine.True {
 		t.Errorf("a body full of the first words: %v %v", got, err)
 	}
+}
+
+// TestBodyTextErrorsHushed: CEL quotes the value it fails on, and a rule's
+// errors are kept in the decision; one that reads body.text must not carry
+// the body (a password in a sign-in form) there.
+func TestErrorsHushed(t *testing.T) {
+	r := &engine.Request{Method: "POST", Path: "/login", Query: "token=rst-Secret5555", Body: engine.BodyInfo{Type: "form"},
+		Headers: map[string]string{"x-api-key": "ak-Secret1111", "x-forwarded-for": "198.51.100.77, 10.0.0.2"}}
+	r.SetBodyText([]byte("user=alice&password=Hunter2Secret("), "form")
+	for _, when := range []string{
+		`ip(body.text) == ip("192.0.2.1")`,
+		`cidr(body.text).containsIP("192.0.2.1")`,
+		`timestamp(body.text) > timestamp("2026-01-01T00:00:00Z")`,
+		`req.headers[body.text] == "x"`,
+		`{"a": 1}[body.text] == 1`,
+		`body.text.matches(body.text)`,
+		`[body.text].exists(t, ip(t) == ip("192.0.2.1"))`,
+		`body["text"].matches(body["text"])`,
+		`[0].exists(body, ip(.body.text) == ip("192.0.2.1"))`, // .body: the variable past a comprehension's own
+		// What events redact (headers, query parameters, addresses under
+		// pseudonymize) is not quoted either.
+		`ip(req.headers["x-api-key"]) == ip("192.0.2.1")`,
+		`ip(req.headers["x-forwarded-for"]).family() == 4`,
+		`timestamp(req.query.split("token=")[1]) > timestamp("2020-01-01T00:00:00Z")`,
+		`req.query.matches(req.headers["x-api-key"] + "(")`,
+	} {
+		rule, err := Compile(Spec{ID: "t", When: when, Action: "block"}, "")
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if _, err := rule.Eval(r, engine.PhaseRequest); err == nil || secret(err.Error()) {
+			t.Errorf("%s: %v", when, err)
+		}
+		cond, _, err := CompileException(when)
+		if err != nil {
+			t.Fatalf("exception %s: %v", when, err)
+		}
+		if _, err := cond.Holds(r); err == nil || secret(err.Error()) {
+			t.Errorf("exception %s: %v", when, err)
+		}
+	}
+	// The whole message stays for the rule tester; a missing overload
+	// names kinds only and stays as it is.
+	rule, _ := Compile(Spec{ID: "t", When: `ip(req.path) == ip("192.0.2.1")`, Action: "block"}, "")
+	_, err := rule.Eval(r, engine.PhaseRequest)
+	var h *HushedError
+	if !errors.As(err, &h) || !strings.Contains(h.Full.Error(), "/login") || strings.Contains(err.Error(), "/login") {
+		t.Errorf("a rule on the path: %v", err)
+	}
+	rule, _ = Compile(Spec{ID: "t", When: `int(req.headers) > 1`, Action: "block"}, "")
+	if _, err := rule.Eval(r, engine.PhaseRequest); err == nil || !strings.HasPrefix(err.Error(), "no such overload") {
+		t.Errorf("no overload: %v", err)
+	}
+	// Route conditions and rate keys too.
+	c, err := CompileCondition(`ip(req.headers["x-api-key"]) == ip("192.0.2.1")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Match(r.RouteActivation()); err == nil || secret(err.Error()) {
+		t.Errorf("route condition: %v", err)
+	}
+	rule, _ = Compile(Spec{ID: "t", When: `true`, Action: "block", Rate: &Rate{Limit: 5, By: `string(ip(req.headers["x-api-key"]))`}}, "")
+	if _, err := rule.Eval(r, engine.PhaseRequest); err == nil || secret(err.Error()) {
+		t.Errorf("rate.by: %v", err)
+	}
+	// A rate keeps its keys: it may not count by the body.
+	if _, err := Compile(Spec{ID: "t", When: `true`, Action: "block", Rate: &Rate{Limit: 5, By: `body.text`}}, ""); err == nil {
+		t.Error("rate.by on body.text compiled")
+	}
+	if _, err := Compile(Spec{ID: "t", When: `true`, Action: "block", Rate: &Rate{Limit: 5, By: `[0].map(body, .body.text)[0]`}}, ""); err == nil {
+		t.Error("rate.by on .body.text compiled")
+	}
+	if _, err := Compile(Spec{ID: "t", When: `true`, Action: "block", Rate: &Rate{Limit: 5, By: `body.type + req.path`}}, ""); err != nil {
+		t.Errorf("rate.by on body.type: %v", err)
+	}
+	// Past the cost limit is still that, a match for a rule that decides.
+	rule, _ = Compile(Spec{ID: "t", When: `[1,2,3,4,5,6,7,8,9,10].all(a, [1,2,3,4,5,6,7,8,9,10].all(b, [1,2,3,4,5,6,7,8,9,10].all(c, [1,2,3,4,5,6,7,8,9,10].all(d, [1,2,3,4,5,6,7,8,9,10].all(e, body.text.size() >= 0)))))`, Action: "block"}, "")
+	if _, err := rule.Eval(r, engine.PhaseRequest); !errors.Is(err, engine.ErrCostLimit) {
+		t.Errorf("over the cost limit: %v", err)
+	}
+}
+
+// secret tells whether an error quotes one of TestErrorsHushed's values.
+func secret(s string) bool {
+	for _, v := range []string{"Hunter2", "Secret1111", "Secret5555", "198.51.100.77"} {
+		if strings.Contains(s, v) {
+			return true
+		}
+	}
+	return false
 }

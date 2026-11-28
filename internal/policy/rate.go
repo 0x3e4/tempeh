@@ -134,6 +134,12 @@ func compileRate(s *Spec, file string) (*rateRule, error) {
 		if iss.Err() != nil {
 			return nil, fmt.Errorf("%s: rate.by: %w", s.ID, iss.Err())
 		}
+		// A key is kept for as long as the table has room, a short one as
+		// it is: of a body (a password in a sign-in form) that would be
+		// more than the rules' alone.
+		if readsBodyText(readPaths(ast.NativeRep().Expr())) {
+			return nil, fmt.Errorf("%s: rate.by cannot read body.text: its keys are kept", s.ID)
+		}
 		prg, err := env.Program(ast, cel.CostLimit(costLimit), cel.EvalOptions(cel.OptOptimize))
 		if err != nil {
 			return nil, fmt.Errorf("%s: rate.by: %w", s.ID, err)

@@ -63,6 +63,10 @@ type Probe struct {
 	// it depends on the response status, and none was given.
 	Matched     *bool `json:"matched,omitempty"`
 	NeedsStatus bool  `json:"needs_status,omitempty"`
+	// Error is the tested rule's evaluation error, CEL's whole message: it
+	// quotes the request pasted here, which only its sender sees. Decisions
+	// keep it without the message (policy.HushedError).
+	Error string `json:"error,omitempty"`
 	// Reads are the values the rule's condition reads of it (why it matches
 	// or not).
 	Reads []engine.Read `json:"reads,omitempty"`
@@ -313,7 +317,7 @@ func (a *API) probe(raw string, rule engine.Rule, status int) (*Probe, error) {
 		in.Write(data)
 		in.Close()
 		req.Body, violation = in.Info(), in.Err()
-		req.SetBodyText(data, req.Body.Type)
+		req.SetBodyText(body.Start(h, data, engine.MaxBodyText), req.Body.Type)
 	}
 	classify.Apply(req, nil)
 	p := &Probe{Decision: a.Edge.Engine.Rules().Evaluate(req)}
@@ -336,6 +340,14 @@ func (a *API) probe(raw string, rule engine.Rule, status int) (*Probe, error) {
 			} else {
 				req.Status = status
 				res, err = rule.Eval(req, engine.PhaseResponse)
+			}
+		}
+		if err != nil {
+			var h *policy.HushedError
+			if errors.As(err, &h) {
+				p.Error = h.Full.Error()
+			} else {
+				p.Error = err.Error()
 			}
 		}
 		m := tested(rule, res, err)
@@ -453,5 +465,5 @@ func (a *API) rulesTest(w http.ResponseWriter, r *http.Request) {
 	if t.Samples <= 0 || t.Samples > 200 {
 		t.Samples = 50
 	}
-	writeJSON(w, http.StatusOK, RuleTestResult{TestResult: a.testRule(r.Context(), rule, since, t.Samples), Warnings: policy.Warnings(rule)})
+	writeJSON(w, http.StatusOK, RuleTestResult{TestResult: a.testRule(r.Context(), rule, since, t.Samples), Warnings: policy.HistoryWarnings(rule)})
 }

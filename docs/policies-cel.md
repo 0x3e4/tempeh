@@ -76,11 +76,21 @@ without a body. `body.length` is -1 without Content-Length. `body.fields`
 holds form field names, JSON keys or XML elements, the first 32. Rules see
 the first `limits.buffer_body` bytes (64 KiB); see
 [Request bodies](request-bodies.md#request-bodies).
-`body.text` is the body's first 4 KB as text, a form's decoded: for the
-rules alone. A login's password is in it, so tempeh keeps it nowhere: not
-in the decision, the event log, log shipping or the dashboard. The rule
-tester has it for a request pasted with its body, not for the decisions it
-replays.
+
+`body.text` is the start of the body as text, as the upstream reads it:
+decompressed where Content-Encoding says gzip or deflate, a form's
+decoded (an escape that is none left as it is), JSON's `\u` escapes not.
+It is at most 4 KB and no more than `limits.buffer_body`, empty with 0.
+It is for CEL rules alone; Sigma rules have no field for it.
+
+A login's password is in `body.text`, so tempeh keeps it nowhere: not in
+the decision, the event log, log shipping or the dashboard. A rule's error
+leaves out CEL's message, which could quote it ([Fail-open](running-it-for-real.md#fail-open)).
+`rate.by` cannot read it, in no spelling (`.body.text` in a comprehension
+included): a rate keeps its keys. The rule tester has it for a request
+pasted with its body (4 KB, whatever the buffer), not for the decisions it
+replays, and says so when a rule reads it.
+
 
 **Base64 padding.** `req.bad_base64` names the path, query values, cookies
 and headers that hold Base64 (16 characters or more) with more than two

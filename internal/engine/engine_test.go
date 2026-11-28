@@ -454,4 +454,15 @@ func TestBodyText(t *testing.T) {
 	if text := r.Activation()["body"].(map[string]any)["text"]; text != "ab" {
 		t.Errorf("not UTF-8: %q", text)
 	}
+	// A stray escape spoils no other value: QueryUnescape would refuse it all.
+	for in, want := range map[string]string{
+		"name=xalgotest%31%32%33&x=100%": "name=xalgotest123&x=100%",
+		"a=1+2&q=%4":                     "a=1 2&q=%4",
+		"x=%zz%41%":                      "x=%zzA%",
+		"plain":                          "plain",
+	} {
+		if r.SetBodyText([]byte(in), "form"); r.Activation()["body"].(map[string]any)["text"] != want {
+			t.Errorf("%q: %q, want %q", in, r.Activation()["body"].(map[string]any)["text"], want)
+		}
+	}
 }

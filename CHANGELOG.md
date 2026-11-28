@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A rule's evaluation error no longer carries request values into the
+  decision. CEL quotes the value it fails on (`ip()` of a header,
+  `timestamp()` of a query value, a regular expression made of the
+  request), and the error was kept with the event, past what events
+  redact: an API key, a token, the body's text, a raw address under
+  `privacy.addresses: pseudonymize`. Rules, rule exceptions, `rate.by` and
+  route conditions now keep only that they failed (or CEL's message where
+  it names kinds only). The rule tester shows the whole message for the
+  rule and request pasted there.
+- `rate.by` cannot read `body.text`, in no spelling (`.body.text` in a
+  comprehension included): a rate keeps its keys in memory, a short one as
+  it is.
+- `body.text` decodes a form with a stray `%` (or one the 4 KB cut went
+  through) value by value, where it left the whole body encoded, so one
+  stray escape hid every marker from the rules.
+- `body.text` holds a gzip or deflate body decompressed, as an upstream
+  that decompresses reads it; compressed, it hid the body from the rules.
+- The rule tester says when a rule tested against history reads
+  `body.text`, which no recorded request keeps.
+
 ## [0.30.0] - 2026-11-28
 
 ### Added

@@ -6266,6 +6266,8 @@
     const would = trn("With the loaded rules, tempeh would {action} it, score {score}.", { action: el("span", { class: "act-" + d.action }, shown("does", d.action)), score: String(d.score) });
     return el("div", { class: "well" },
       verdict,
+      // The whole message: it quotes this pasted request, which only you see.
+      p.error ? el("p", { class: "flag-note" }, tr("The rule failed on this request: {error}", { error: clean(p.error) })) : null,
       warningsOf(warnings),
       el("p", { class: withRule ? "" : "verdict" }, would),
       d.reason ? el("p", { class: "meta" }, tr("Reason: {reason}", { reason: clean(d.reason) })) : null,

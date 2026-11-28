@@ -144,3 +144,17 @@ func TestRuleSource(t *testing.T) {
 		t.Fatalf("an unknown rule: %d", code)
 	}
 }
+
+// TestRuleTesterError: a pasted rule that fails on a pasted request says
+// why, with CEL's whole message, to the one who pasted both; decisions keep
+// the error without it.
+func TestRuleTesterError(t *testing.T) {
+	e := setup(t)
+	srv := httptest.NewServer(e.a.DashboardHandler())
+	defer srv.Close()
+	code, res, body := e.ruleTest(srv, RuleTest{Kind: "policy", Rule: "id: key\nwhen: ip(req.headers['x-api-key']) == ip('192.0.2.1')\naction: block\n",
+		Request: "GET / HTTP/1.1\nHost: shop.example.com\nX-Api-Key: ak-Pasted1111\n\n"}, nil)
+	if code != 200 || res.Probe == nil || !strings.Contains(res.Probe.Error, "ak-Pasted1111") {
+		t.Fatalf("%d %s", code, body)
+	}
+}

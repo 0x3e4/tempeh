@@ -117,9 +117,11 @@ detection:
   condition: sel
 ```
 
-Rules match field names (`body.fields`) in the first 64 KiB, and values in
-`body.text`, the body's first 4 KB as text (a form's decoded), which tempeh
-keeps nowhere ([Policy variables](policies-cel.md#policy-variables)).
+Sigma rules match field names (`body.field`) in the first 64 KiB. CEL
+rules also read values in `body.text`, the start of the body as text (a
+form's decoded, a compressed body inflated), which tempeh keeps nowhere
+([Policy variables](policies-cel.md#policy-variables)).
+
 The limits above cover the whole body.
 
 ## Responses that leak a session
