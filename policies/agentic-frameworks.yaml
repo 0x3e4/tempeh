@@ -17,9 +17,9 @@
 # only a skill example of its is here.
 #
 # Only strings no browser, crawler or ordinary tool sends, so these block.
-# Most are in the User-Agent, the URL or a header. Some frameworks also mark
-# request bodies (an XXE file name, an MCP client name); rules see a body's
-# field names, not its values, so those are left out.
+# Most are in the User-Agent, the URL or a header; some frameworks mark
+# request bodies too (an XXE file name, an MCP client name, an account they
+# sign up), which agentic-framework-body reads in body.text.
 
 rules:
   - id: agentic-framework-ua-more
@@ -61,6 +61,25 @@ rules:
       || ["origin", "referer"].exists(h, h in req.headers && req.headers[h].lowerAscii().startsWith("https://csrf-attacker.example"))
       || ["x-forwarded-host", "x-host", "x-forwarded-server", "x-original-host", "forwarded"].exists(h,
         h in req.headers && req.headers[h].lowerAscii().contains("redamon-poc.invalid"))
+    action: block
+    report: [web_app_attack]
+
+  - id: agentic-framework-body
+    tags: [agentic, exploit]
+    title: Probe marker of an AI agent attack framework in the request body
+    # What only a body carries: RedAmon's MCP client name and its
+    # zip-slip and RCE proofs, Xalgorix's XXE anchors and sign-up account,
+    # BugTraceAI's XXE probe and test accounts, and the markers they also
+    # put in forms and JSON. body.text is the body's first 4 KB, a form's
+    # decoded; a rule of its own, so its cost limit is its own.
+    when: >
+      [body.text.lowerAscii()].exists(t,
+        ["redamon", "xalg", "btai", "bugtrace", "bt7331", "bt_xxe", "t3mp3st", "qlrbsv9"].exists(w, t.contains(w))
+        && t.matches(
+        'redamon-aisurfacerecon|redamon-poc[.]invalid|proof_write_redamon|redamon_(zip|tar)slip_(proof|ok)|/etc/redamon_check' +
+        '|xalgorix-(nonexistent|missing|xxe)-|xalg0r1xtest|xalgotest123' +
+        '|btai_test_|btai_baseline_test|nonexistent_bugtrace_test|<bt_xxe_probe|bugtraceomni7x9z|hacked by bugtraceai|bt7331_(rce_payload|success)|qlrbsv9kzxnlcl9wcm9izv90zxn0' +
+        '|t3mp3stxssmarker123'))
     action: block
     report: [web_app_attack]
 

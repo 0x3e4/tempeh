@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `body.text`: the rules read a request body's first 4 KB as text, a
+  form's decoded. A login's password is in it, so tempeh keeps it nowhere:
+  not in the decision, the event log, log shipping or the dashboard.
+- `agentic-framework-body` (block): the markers AI agent attack frameworks
+  put only in request bodies: RedAmon's MCP client name, its zip-slip and
+  RCE proofs, Xalgorix's XXE anchors, the accounts they sign up
+  (`xalgotest123`, `btai_test_…`).
+
 ## [0.29.0] - 2026-11-28
 
 ### Changed

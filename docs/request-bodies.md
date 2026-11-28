@@ -117,7 +117,9 @@ detection:
   condition: sel
 ```
 
-Rules match field names, not values, and see the names in the first 64 KiB.
+Rules match field names (`body.fields`) in the first 64 KiB, and values in
+`body.text`, the body's first 4 KB as text (a form's decoded), which tempeh
+keeps nowhere ([Policy variables](policies-cel.md#policy-variables)).
 The limits above cover the whole body.
 
 ## Responses that leak a session

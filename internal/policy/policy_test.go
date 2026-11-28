@@ -484,3 +484,45 @@ func TestAIServiceProbe(t *testing.T) {
 		}
 	}
 }
+
+// The frameworks' markers in a body, a form's decoded, are caught; an
+// ordinary body is not, nor goes one full of the first words past the
+// cost limit.
+func TestAgenticFrameworkBody(t *testing.T) {
+	rules, errs := LoadPaths([]string{"../../policies/agentic-frameworks.yaml"})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	var rule engine.Rule
+	for _, r := range rules {
+		if r.Meta().ID == "agentic-framework-body" {
+			rule = r
+		}
+	}
+	if rule == nil {
+		t.Fatal("no rule agentic-framework-body")
+	}
+	for _, c := range []struct {
+		body, typ string
+		want      bool
+	}{
+		{`{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"RedAmon-AISurfaceRecon","version":"1.0"}}}`, "json", true},
+		{`<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x SYSTEM "file:///xalgorix-xxe-missing-3fa2">]><r>xalgorix-xxe-start-3fa2&x;</r>`, "xml", true},
+		{"username=btai_test_1a2b3c4d&email=btai_test_1a2b3c4d%40test.local", "form", true},
+		{"name=xalgotest%31%32%33", "form", true},
+		{`{"q":"bugtracker export","tracker":"redmine"}`, "json", false},
+		{"comment=Our+bug+tracker+moved", "form", false},
+	} {
+		r := &engine.Request{Method: "POST", Path: "/", Headers: map[string]string{}, Body: engine.BodyInfo{Type: c.typ, Length: int64(len(c.body))}}
+		r.SetBodyText([]byte(c.body), c.typ)
+		got, err := rule.Eval(r, engine.PhaseRequest)
+		if err != nil || (got == engine.True) != c.want {
+			t.Errorf("%.50s: %v %v, want %v", c.body, got, err, c.want)
+		}
+	}
+	big := &engine.Request{Method: "POST", Path: "/", Headers: map[string]string{}, Body: engine.BodyInfo{Type: "json"}}
+	big.SetBodyText([]byte(strings.Repeat("redamon xalg btai bugtrace bt7331 bt_xxe t3mp3st qlrbsv9 ", 100)), "json")
+	if got, err := rule.Eval(big, engine.PhaseRequest); err != nil || got == engine.True {
+		t.Errorf("a body full of the first words: %v %v", got, err)
+	}
+}

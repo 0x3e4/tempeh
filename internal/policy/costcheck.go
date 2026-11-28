@@ -48,6 +48,9 @@ func ordinaryLarge() []*engine.Request {
 			r := &engine.Request{Method: v.method, Scheme: "https", Host: "www.example.com", Proto: "HTTP/2.0",
 				Path: "/" + long, Query: "q=" + long, Headers: h, Body: v.body, Status: status, DryRun: true}
 			r.TLS.Present = true
+			if v.body.Type != "" { // body.text, as long as the rules read it
+				r.SetBodyText([]byte(strings.Repeat("a", engine.MaxBodyText)), v.body.Type)
+			}
 			out = append(out, r)
 		}
 	}

@@ -75,11 +75,18 @@ type Request struct {
 	Status int `json:"status,omitempty"`
 
 	memo *memo // values derived once per request and shared by all rules
+	// bodyText is the start of the body as the rules read it (body.text):
+	// for this request's rules only. Unexported, and left out of a
+	// Snapshot: a login's password is in it, and nothing stores, ships or
+	// shows it.
+	bodyText string
 }
 
-// Snapshot returns a copy without the per-request caches, for storing.
+// Snapshot returns a copy without the per-request caches and the body's
+// text, for storing.
 func (r Request) Snapshot() Request {
 	r.memo = nil
+	r.bodyText = ""
 	return r
 }
 
@@ -806,6 +813,7 @@ func (r *Request) activation() map[string]any {
 			"depth":        r.Body.Depth,
 			"part_headers": r.Body.PartHeaders,
 			"complete":     r.Body.Complete,
+			"text":         r.bodyText,
 		},
 		"resp": map[string]any{
 			"status": r.Status,
@@ -881,4 +889,25 @@ type AnomalyInfo struct {
 	// traffic never brought: "country", "network", "ja4", "ua_family".
 	// Only once the host has learned a week: before, everything is new.
 	New []string `json:"new,omitempty"`
+}
+
+// MaxBodyText is how much of a body the rules read as body.text.
+const MaxBodyText = 4 << 10
+
+// SetBodyText gives the rules the start of the body as text (body.text):
+// at most MaxBodyText bytes, a form's decoded, what is not UTF-8 dropped.
+// It is the request's own and leaves with it: never in a Snapshot, never
+// stored, shipped or shown.
+func (r *Request) SetBodyText(data []byte, typ string) {
+	if len(data) > MaxBodyText {
+		data = data[:MaxBodyText]
+	}
+	s := string(data)
+	if typ == "form" {
+		if d, err := url.QueryUnescape(s); err == nil {
+			s = d
+		}
+	}
+	r.bodyText = strings.ToValidUTF8(s, "")
+	r.memo = nil // the activation, if one was made, read it without
 }

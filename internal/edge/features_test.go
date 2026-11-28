@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -865,5 +866,33 @@ func TestAgentCanary(t *testing.T) {
 	}
 	if _, _, ev := fetch(off, canary, script); strings.HasPrefix(ev.Decision.Reason, ReasonCanary) {
 		t.Error("a canary with agent_canary off")
+	}
+}
+
+// A framework's marker in a request body is caught before the upstream
+// sees it, and the decision tempeh keeps holds none of the body's text.
+func TestAgenticBodyMarker(t *testing.T) {
+	h := newHarness(t, "")
+	post := func(ctype, body string) events.Event {
+		t.Helper()
+		req, _ := http.NewRequest("POST", h.front.URL+"/api/register", strings.NewReader(body))
+		req.Header.Set("Content-Type", ctype)
+		req.Header.Set("User-Agent", browserUA)
+		_, ev := h.do(h.front.Client(), req)
+		return ev
+	}
+	ev := post("application/x-www-form-urlencoded", "username=xalgotest123&password=SecureP%40ss123%21")
+	if ev.Decision.Action != engine.ActionBlock || !slices.ContainsFunc(ev.Decision.Matches, func(m engine.Match) bool { return m.Rule == "agentic-framework-body" }) {
+		t.Fatalf("not caught: %+v", ev.Decision)
+	}
+	kept := h.srv.Events.Recent(1, nil)[0]
+	if b, _ := json.Marshal(kept); strings.Contains(string(b), "SecureP") || strings.Contains(string(b), "xalgotest") {
+		t.Errorf("the body's text kept: %s", b)
+	}
+	if text := kept.Request.Activation()["body"].(map[string]any)["text"]; text != "" {
+		t.Errorf("the kept request reads the body: %q", text)
+	}
+	if ev := post("application/json", `{"user":"alice","note":"bug tracker"}`); ev.Decision.Action == engine.ActionBlock {
+		t.Errorf("an ordinary body: %+v", ev.Decision)
 	}
 }

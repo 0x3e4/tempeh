@@ -64,7 +64,7 @@ load. A rule whose `id` is used by another is refused.
 | `api` | `checked`, `name`, `operation`, `unknown`, `violations` (list), `body_unchecked` (see [APIs (OpenAPI)](apis-openapi.md#apis-openapi)) |
 | `login` | `attempt`, `endpoint`, `account`, and counts of attempts and failures per client, account, swarm and overall (see [Logins](logins.md#logins)) |
 | `anomaly` | `host`, `route` (an anomaly is open on the request's host, its route), `metrics` (list: `requests`, `status_4xx`, `novel_network`...), `new` (list: `country`, `network`, `ja4`, `ua_family` the host's good traffic never brought); empty unless `anomalies.signal` (see [Anomalies](anomalies.md#in-rules)) |
-| `body` | `type`, `length`, `fields`, `field_count`, `files`, `depth`, `part_headers`, `complete` (see below) |
+| `body` | `type`, `length`, `fields`, `field_count`, `files`, `depth`, `part_headers`, `complete`, `text` (see below) |
 
 `client.lookups` holds a map per service with a lookup, such as
 `client.lookups.abuseipdb.score` or
@@ -76,6 +76,11 @@ without a body. `body.length` is -1 without Content-Length. `body.fields`
 holds form field names, JSON keys or XML elements, the first 32. Rules see
 the first `limits.buffer_body` bytes (64 KiB); see
 [Request bodies](request-bodies.md#request-bodies).
+`body.text` is the body's first 4 KB as text, a form's decoded: for the
+rules alone. A login's password is in it, so tempeh keeps it nowhere: not
+in the decision, the event log, log shipping or the dashboard. The rule
+tester has it for a request pasted with its body, not for the decisions it
+replays.
 
 **Base64 padding.** `req.bad_base64` names the path, query values, cookies
 and headers that hold Base64 (16 characters or more) with more than two

@@ -313,6 +313,7 @@ func (a *API) probe(raw string, rule engine.Rule, status int) (*Probe, error) {
 		in.Write(data)
 		in.Close()
 		req.Body, violation = in.Info(), in.Err()
+		req.SetBodyText(data, req.Body.Type)
 	}
 	classify.Apply(req, nil)
 	p := &Probe{Decision: a.Edge.Engine.Rules().Evaluate(req)}

@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -426,5 +428,30 @@ func TestRetag(t *testing.T) {
 	rs.Retag(ms)
 	if len(ms[0].Tags) != 1 || ms[0].Tags[0] != "recon" || ms[1].Tags != nil || ms[2].Tags[0] != "mine" {
 		t.Errorf("%+v", ms)
+	}
+}
+
+// The rules read the start of a body as body.text, a form's decoded and
+// cut to MaxBodyText; a Snapshot, what is stored, has none of it.
+func TestBodyText(t *testing.T) {
+	r := &Request{}
+	r.SetBodyText([]byte("user=xalgotest%31%32%33&pass=s%3Fcret"), "form")
+	body := r.Activation()["body"].(map[string]any)
+	if body["text"] != "user=xalgotest123&pass=s?cret" {
+		t.Errorf("form: %q", body["text"])
+	}
+	if s := r.Snapshot(); s.bodyText != "" || s.Activation()["body"].(map[string]any)["text"] != "" {
+		t.Error("a snapshot keeps the body's text")
+	}
+	if b, _ := json.Marshal(r); strings.Contains(string(b), "xalgotest") {
+		t.Errorf("the body's text in JSON: %s", b)
+	}
+	r.SetBodyText(append([]byte(strings.Repeat("a", MaxBodyText+10)), 0xff), "json")
+	if text := r.Activation()["body"].(map[string]any)["text"].(string); len(text) != MaxBodyText {
+		t.Errorf("cut to %d", len(text))
+	}
+	r.SetBodyText([]byte("a\xffb"), "text")
+	if text := r.Activation()["body"].(map[string]any)["text"]; text != "ab" {
+		t.Errorf("not UTF-8: %q", text)
 	}
 }

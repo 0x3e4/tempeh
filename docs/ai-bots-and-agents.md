@@ -148,13 +148,12 @@ LuaN1ao, Decepticon, Strix):
 | --- | --- | --- |
 | `agentic-framework-ua-more` | their User-Agents, such as `BugTraceAI/2.5 Security Scanner`, `RedAmon-AISurfaceRecon/1.0`, `antifox/1.0` | block |
 | `agentic-framework-probes` | their probe markers in the URL (`bugtraceomni7x9z`, `BT7331`, `XALG0R1XTEST`, `rdmncb=`, …) and headers (`X-Redamon-Ctx`, an `Origin` of `https://csrf-attacker.example`) | block |
+| `agentic-framework-body` | their markers in the request body (`body.text`): RedAmon's MCP client name, Xalgorix's XXE anchors, the accounts they sign up (`xalgotest123`, `btai_test_…`) | block |
 | `agentic-framework-stale-ua` | a browser's User-Agent no browser sends: cut off after `AppleWebKit/537.36`, or Chrome's version in two parts (`Chrome/124.0`) | 20 points, in shadow |
 
 Others (PentAGI, PentestGPT, PentestCode, Cairn) send nothing of their
 own: they run nmap, ffuf, nuclei, sqlmap and curl as those come. Strix
-tells its model never to mark a request. Markers some of them put only
-into request bodies are left out: rules see a body's field names, not its
-values. The probe rule reads the first 2 KB of the path and of the query,
+tells its model never to mark a request. The probe rule reads the first 2 KB of the path and of the query,
 where the frameworks put their markers: over all of an 8 KB URL it would
 go past its cost limit.
 
