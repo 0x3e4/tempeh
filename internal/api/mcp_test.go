@@ -694,3 +694,26 @@ func TestMCPConsentAddrPseudonymized(t *testing.T) {
 		}
 	}
 }
+
+// Regression: a reload that takes dashboard.mcp.listen away leaves the
+// listener up until the restart, and with dashboard.mcp gone so is its
+// allow_from; the listener then answers nothing rather than everyone.
+func TestMCPListenerOffAfterReload(t *testing.T) {
+	e := setupMCP(t)
+	_, access, refresh := e.signIn("ada", "ops", "", false)
+	c := *e.a.Config()
+	c.Dashboard.MCP.Listen = "" // url and the rest stay, as an edited file keeps them
+	c.Dashboard.MCP.AllowFrom = nil
+	e.cfg.Store(&c)
+	if code, _ := e.rpc(access, nil, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); code != http.StatusNotFound {
+		t.Fatalf("tools/list: %d", code)
+	}
+	if code, out := e.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}); code != http.StatusNotFound {
+		t.Fatalf("refresh: %d %v", code, out)
+	}
+	for _, p := range []string{oauthMetadataPR, oauthMetadataAS} {
+		if resp, _ := e.do("GET", p, nil, ""); resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s: %d", p, resp.StatusCode)
+		}
+	}
+}

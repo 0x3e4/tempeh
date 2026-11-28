@@ -47,6 +47,7 @@ var reloaded = map[string]bool{
 	"dashboard.auth":           false,
 	"dashboard.oidc":           false,
 	"dashboard.oidc.ask_name":  true, // the sign-in pages read the current config
+	"dashboard.mcp.listen":     false, // the MCP listener, its store and key are made at the start
 	"write_config":             true, // the API reads the current config
 	"rule_modes":               true, // BuildRules
 	"rule_exceptions":          true, // BuildRules
@@ -58,13 +59,16 @@ var reloaded = map[string]bool{
 // restartOnly names what changed between two configurations that only a
 // restart takes up: every changed setting a reload does not take up
 // (reloaded), by its path in tempeh.yaml, two levels deep at most
-// (state.max_clients, upstream_timeout.response).
+// (state.max_clients, upstream_timeout.response) unless reloaded names it
+// deeper (dashboard.mcp.listen).
 func restartOnly(old, fresh *config.Config) []string {
 	var out []string
 	seen := map[string]bool{}
 	note := func(path string) {
-		if parts := strings.SplitN(path, ".", 3); len(parts) > 2 {
-			path = parts[0] + "." + parts[1]
+		if _, listed := reloaded[path]; !listed {
+			if parts := strings.SplitN(path, ".", 3); len(parts) > 2 {
+				path = parts[0] + "." + parts[1]
+			}
 		}
 		if !seen[path] {
 			seen[path] = true

@@ -59,6 +59,7 @@ func TestRestartOnlyStartupSettings(t *testing.T) {
 		"upstream_timeout.response":      func(c *config.Config) { c.UpstreamTimeout.Response = time.Second },
 		"upstream_balance.method":        func(c *config.Config) { c.UpstreamBalance.Method = config.BalanceLeastConn },
 		"admin.token_file":               func(c *config.Config) { c.Admin.Token = "secret" },
+		"dashboard.mcp.listen":           func(c *config.Config) { c.Dashboard.MCP.Listen = ":9300" },
 	}
 	for want, change := range cases {
 		fresh := &config.Config{}

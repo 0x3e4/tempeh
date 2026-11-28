@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written as a `/32` or `/128` is now that address, its pseudonym; a
   network or pattern of addresses is refused with or without a field, as
   with `client_ip`. A summary link masks them too.
+- A reload that took `dashboard.mcp.listen` away, or moved it, was taken
+  up silently: the listener opened at the start kept serving the MCP
+  endpoint and its OAuth endpoints until the restart, under whatever was
+  left of `dashboard.mcp`, so an `allow_from` removed along with `listen`
+  let every address in. The listener now answers 404 to everything while
+  `listen` is empty, and the reload names `dashboard.mcp.listen` as
+  needing a restart.
 
 
 

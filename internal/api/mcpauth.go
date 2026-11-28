@@ -293,6 +293,13 @@ func (a *API) MCPHandler() http.Handler {
 	mux.HandleFunc("/", a.mcpEndpoint) // the MCP URL's path; anything else 404s there
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m := a.mcpConf()
+		// A reload that took dashboard.mcp.listen away leaves the listener
+		// up until the restart: it serves nothing meanwhile, since the
+		// rest of dashboard.mcp (allow_from among it) is gone with it.
+		if !m.Enabled() {
+			http.NotFound(w, r)
+			return
+		}
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")

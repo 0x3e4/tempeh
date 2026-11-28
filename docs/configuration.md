@@ -13,7 +13,7 @@ A reload takes up:
 | Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
 | Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
-| The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth` and `oidc`, except `oidc.ask_name`), `write_config` |
+| The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth`, `oidc` and `mcp.listen`, except `oidc.ask_name`), `write_config` |
 
 Everything else is read once at the start and needs a restart, such as
 `listen.https`, `upstream_timeout.response`, `login.endpoints` or

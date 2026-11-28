@@ -37,6 +37,11 @@ The MCP server needs people to sign in: `dashboard.auth: oidc`, or a login
 proxy with `dashboard.user_header`. Without either, everyone who reaches
 the dashboard would be its default user, so tempeh refuses to start.
 
+A reload takes up the rest of `dashboard.mcp`, but not `listen`: the
+listener opens at the start. Taking `listen` away on a reload makes the
+listener answer 404 to everything until the restart closes it; a new
+address takes effect at the restart, and the reload names it until then.
+
 ### Through tempeh's own edge
 
 Published through another proxy, the listener needs nothing more. Published
