@@ -17,7 +17,7 @@ import (
 
 // version is this release; see CHANGELOG.md. A build from a checkout can say
 // more with -ldflags "-X main.version=...".
-var version = "0.30.3"
+var version = "0.30.4"
 
 const usage = `tempeh - identity-aware security gateway for self-hosted services
 
