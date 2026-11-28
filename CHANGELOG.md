@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `client.ua_tls_mismatch` now also takes a Firefox User-Agent over another
+  TLS stack: Firefox sends no GREASE, but has offered the
+  `record_size_limit` extension since version 65, which Go's TLS, OpenSSL
+  (curl, Python) and rustls do not. A browser User-Agent over a script's
+  TLS, as agent frameworks send through a Go gateway, now scores whichever
+  browser it names. Firefox on iOS is WebKit, and judged as Safari.
+
 ## [0.28.0] - 2026-11-28
 
 ### Added

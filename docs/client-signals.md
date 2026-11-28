@@ -55,7 +55,13 @@ hello with hundreds of values is not kept raw (over 1 KB); its JA4 is.
 A hash is one library and its settings: the same `ja4_b` from thousands of
 addresses is the same software, whatever their User-Agents say.
 `client.ua_tls_mismatch` is set when the hello is not the one of the
-browser the User-Agent names.
+browser the User-Agent names: no hello tempeh could read, no HTTP/2
+offered, no GREASE from a Chrome, Edge, Opera or Safari User-Agent, and,
+from a Firefox one, no `record_size_limit` extension (`001c` in `ja4_r`),
+which Firefox has sent since version 65 and Go's TLS, OpenSSL (curl,
+Python) and rustls do not. That catches a browser User-Agent over a
+script's TLS, as agent frameworks send through a gateway that makes every
+connection anew in Go. Firefox on iOS is WebKit, and judged as Safari.
 
 The same JA4 is the same TLS software and settings, never the same person:
 every Chrome of one version on one system says the same hello. So a JA4

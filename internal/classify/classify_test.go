@@ -232,3 +232,33 @@ func TestUAH2Mismatch(t *testing.T) {
 		}
 	}
 }
+
+// A Firefox User-Agent goes with NSS's hello, which offers record_size_limit
+// (0x001c): over Go's crypto/tls or OpenSSL, it is another stack. Firefox
+// on iOS is WebKit; without the raw hello nothing is said.
+func TestFirefoxMismatch(t *testing.T) {
+	const (
+		firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0"
+		fxios   = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/144.0 Mobile/15E148 Safari/605.1.15"
+		// Firefox 144's hello and Go 1.27's crypto/tls's, raw (fingerprint.JA4R).
+		nss   = "t13d1717h2_002f,0035,009c,009d,1301,1302,1303,c009,c00a,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0017,001c,0022,0023,002b,002d,0033,fe0d,ff01_0403,0503,0603,0804,0805,0806,0401,0501,0601,0203,0201"
+		gotls = "t13d1312h2_002f,0035,009c,009d,1301,1302,1303,c009,c00a,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0017,002b,002d,0033,ff01_0804,0403,0805,0503,0806,0603,0401,0501,0601,0201"
+	)
+	for _, c := range []struct {
+		name, ua, raw string
+		want          bool
+	}{
+		{"firefox over nss", firefox, nss, false},
+		{"firefox over go", firefox, gotls, true},
+		{"firefox on ios", fxios, gotls, false}, // WebKit's hello: GREASE, and no 0x001c
+		{"no raw hello", firefox, "", false},
+	} {
+		r := &engine.Request{Headers: map[string]string{"user-agent": c.ua},
+			TLS: engine.TLSInfo{Source: "edge", Present: true, JA4: "t13d1717h2_x_y", JA4R: c.raw, ALPN: "h2"}}
+		r.TLS.GREASE = c.ua == fxios
+		Apply(r, nil)
+		if r.Client.UATLSMismatch != c.want {
+			t.Errorf("%s: mismatch = %v, want %v", c.name, r.Client.UATLSMismatch, c.want)
+		}
+	}
+}

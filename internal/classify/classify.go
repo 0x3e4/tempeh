@@ -352,6 +352,19 @@ func mismatch(r *engine.Request, fam string) bool {
 	switch fam {
 	case "chrome", "edge", "opera", "safari":
 		return !r.TLS.GREASE
+	case "firefox":
+		// Firefox sends no GREASE, but NSS (Firefox and its forks, on
+		// Android too) has offered record_size_limit (0x001c) since
+		// Firefox 65, which Go's crypto/tls, OpenSSL (curl, Python) and
+		// rustls do not: a Firefox User-Agent over another stack, as an
+		// agent framework's Go gateway re-sends it. Not on iOS, where
+		// Firefox is WebKit. Without the raw hello, nothing is said.
+		lua := strings.ToLower(r.Headers["user-agent"])
+		if strings.Contains(lua, "fxios/") || strings.Contains(lua, "iphone") || strings.Contains(lua, "ipad") || strings.Contains(lua, "ipod") {
+			return false
+		}
+		parts := strings.Split(r.TLS.JA4R, "_")
+		return len(parts) >= 3 && !slices.Contains(strings.Split(parts[2], ","), "001c")
 	}
 	return false
 }
