@@ -504,9 +504,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	received := true
 	// A Host that normalizes to nothing names no site, so no per-host
 	// control (bypass, attack mode, login and MCP endpoints) could apply.
-	if h := stats.Host(req.Host); h == "" || !s.Serves(h) || r.Method == http.MethodConnect && r.ProtoMajor == 1 {
+	if h := stats.Host(req.Host); h == "" || !s.Serves(h) || r.Method == http.MethodConnect && r.ProtoMajor == 1 || oddTarget(r) {
 		// HTTP/1 has no CONNECT for a site's own use (a WebSocket upgrades):
-		// one is a relay whatever host it names, hosts set or not.
+		// one is a relay whatever host it names, hosts set or not. Nor has a
+		// site a request target other than a path or an absolute URI.
 		rc.misdirected = true
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: ReasonMisdirected}
@@ -1511,7 +1512,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 	if r.TLS != nil || trustedPeer && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		req.Scheme = "https"
 	}
-	if strings.HasPrefix(r.RequestURI, "/") {
+	if strings.HasPrefix(r.RequestURI, "/") || oddTarget(r) { // as sent: what the request asked for
 		req.Path, req.Query, _ = strings.Cut(r.RequestURI, "?")
 	} else {
 		req.Path, req.Query = r.URL.EscapedPath(), r.URL.RawQuery
@@ -1836,9 +1837,24 @@ func (s *Server) considerReport(rc *reqCtx, d *engine.Decision, bypassed bool) {
 
 // relayed says whether r asks to be passed on, as a proxy is asked: a
 // CONNECT, or a request line in absolute form (GET http://bank.example/).
-// Asked of a request for a host tempeh does not serve only: in absolute
-// form to a host it serves, HTTP lets any client send it, and an HTTP/2
-// CONNECT with :protocol carries a WebSocket.
+// Asked of a request for a host tempeh does not serve, or with an odd
+// target (oddTarget): in absolute form to a host it serves, HTTP lets any
+// client send it, and an HTTP/2 CONNECT with :protocol carries a WebSocket.
 func relayed(r *http.Request) bool {
-	return r.Method == http.MethodConnect || r.RequestURI != "" && r.RequestURI != "*" && !strings.HasPrefix(r.RequestURI, "/")
+	return r.Method == http.MethodConnect || r.RequestURI != "" && r.RequestURI != "*" && !strings.HasPrefix(r.RequestURI, "/") || oddTarget(r)
+}
+
+// oddTarget reports an HTTP/1 request target that is neither a path, nor
+// an absolute URI with a host (net/http makes that host r.Host), nor "*"
+// for OPTIONS. "x:http://site/path" parses as an opaque URI with no path:
+// the rules would judge an empty path while the upstream, sent the target
+// as it came, reads it as an absolute URI, of another site even.
+func oddTarget(r *http.Request) bool {
+	switch {
+	case r.Method == http.MethodConnect, r.RequestURI == "", strings.HasPrefix(r.RequestURI, "/"):
+		return false
+	case r.RequestURI == "*":
+		return r.Method != http.MethodOptions
+	}
+	return r.URL.Opaque != "" || r.URL.Host == ""
 }

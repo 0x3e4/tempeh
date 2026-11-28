@@ -128,6 +128,7 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 	u.proxy = &httputil.ReverseProxy{
 		Transport: u,
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Opaque = ""               // only the path the rules judged (oddTarget refuses one anyway)
 			pr.SetURL(u.target)                  // the address RoundTrip picks replaces its scheme and host
 			pr.Out.Host = u.sendHost(pr.In.Host) // upstream virtual hosts keep working
 			rc := pr.In.Context().Value(reqKey{}).(*reqCtx)

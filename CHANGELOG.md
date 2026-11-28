@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A request line whose target is neither a path nor an absolute URI with a
+  host (`GET x:http://shop.example.com/backup/db.sql`, an opaque URI) got
+  past every path rule: the rules judged an empty path, and the upstream,
+  sent the target as it came, served the path it names, or a page of
+  another site it hosts. tempeh now refuses such a target as a proxy
+  request (403, held against the client, shown on the attacks page),
+  `hosts` set or not, and keeps it in the event as it was sent. Only
+  `OPTIONS *` keeps its `*`. What goes upstream is always the path the
+  rules judged.
+
 ## [0.30.1] - 2026-11-28
 
 ### Fixed

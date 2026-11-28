@@ -113,6 +113,14 @@ look like names missing from `hosts`. An HTTP/1.1 `CONNECT` is one with
 `hosts` empty too, since a site has no use for it (a WebSocket upgrades);
 the absolute form needs `hosts` to tell your names from others.
 
+So is a request line whose target is neither a path nor an absolute URI
+with a host, `hosts` set or not: `GET x:http://shop.example.com/.env`
+parses as a URI with no path at all. The rules would judge an empty path
+while the upstream, sent the line as it came, reads it as an absolute URI
+and serves `/.env`, or a page of another site it hosts. Only `OPTIONS *`
+keeps its `*`. The event keeps the target as it was sent.
+
+
 This matters for MCP and login endpoints. They are set up for a host, and
 the same path under a name tempeh doesn't know would reach the app without
 their checks. Endpoint paths are compared the way lenient routers compare

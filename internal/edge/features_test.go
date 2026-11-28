@@ -945,3 +945,53 @@ func TestBodyTextRuleError(t *testing.T) {
 		t.Errorf("the body or the key in the kept event: %s", b)
 	}
 }
+
+// TestOddTarget: an HTTP/1 request target that is neither a path nor an
+// absolute URI with a host ("x:http://site/path", an opaque URI with no
+// path) would be judged as an empty path and sent upstream as it came, an
+// absolute URI the upstream serves. tempeh refuses it as a relay, hosts set
+// or not, and keeps what was sent; the upstream never sees it.
+func TestOddTarget(t *testing.T) {
+	for _, extra := range []string{"hosts: [shop.example.com]\n", ""} {
+		h := newHarness(t, extra)
+		raw := func(line string) (int, events.Event) {
+			t.Helper()
+			c, err := net.Dial("tcp", strings.TrimPrefix(h.front.URL, "http://"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			fmt.Fprintf(c, "%s\r\nHost: shop.example.com\r\nUser-Agent: %s\r\nConnection: close\r\n\r\n", line, browserUA)
+			resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			return resp.StatusCode, h.last()
+		}
+		before := h.hits.Load()
+		for _, c := range []struct{ line, path string }{
+			{"GET x:http://shop.example.com/backup/db.sql HTTP/1.1", "x:http://shop.example.com/backup/db.sql"},
+			{"GET x:http://admin.internal.example/.env HTTP/1.1", "x:http://admin.internal.example/.env"},
+			{"GET mailto:a@example.com HTTP/1.1", "mailto:a@example.com"},
+			{"GET * HTTP/1.1", "*"},
+		} {
+			code, ev := raw(c.line)
+			if code != http.StatusForbidden || ev.Decision.Reason != ReasonRelay || ev.Request.Path != c.path {
+				t.Errorf("%q, %s: %d %q path %q", extra, c.line, code, ev.Decision.Reason, ev.Request.Path)
+			}
+		}
+		if n := h.hits.Load() - before; n != 0 {
+			t.Errorf("%q: %d odd targets reached the upstream", extra, n)
+		}
+		// What a site may be sent stays: a path, an absolute URI (which the
+		// rules judge as its path), OPTIONS *.
+		if code, ev := raw("GET http://shop.example.com/backup/db.sql HTTP/1.1"); code != http.StatusForbidden || ev.Decision.Reason == ReasonRelay {
+			t.Errorf("%q: absolute form of a blocked path: %d %q", extra, code, ev.Decision.Reason)
+		}
+		if code, ev := raw("OPTIONS * HTTP/1.1"); ev.Decision.Reason == ReasonRelay {
+			t.Errorf("%q: OPTIONS *: %d %q", extra, code, ev.Decision.Reason)
+		}
+	}
+}
