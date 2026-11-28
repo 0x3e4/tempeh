@@ -274,16 +274,26 @@ func classify(ev *events.Event) (kind, through string, ok bool) {
 			kind = k
 		}
 	}
-	responds := false
-	if !refused {
-		for _, m := range ev.ResponseMatches {
-			if !consider(m) || m.Source != "policy" && m.Source != "sigma" || !stops(m) && m.Score <= 0 {
+	// A rule on the answer: on content, what the request got (responds);
+	// on a refusal (a probe answered 404, a login 401), what it looked
+	// for and did not find (probed). An attack all the same, of its rule's
+	// kind, and nothing got past.
+	responds, probed := false, false
+	for _, m := range ev.ResponseMatches {
+		if !consider(m) || m.Source != "policy" && m.Source != "sigma" || !stops(m) && m.Score <= 0 {
+			continue
+		}
+		k := kindOf(m)
+		if refused {
+			if k == "" {
 				continue
 			}
+			probed = true
+		} else {
 			responds = true
-			if k := kindOf(m); k != "" && (kind == "" || rank(k) < rank(kind)) {
-				kind = k
-			}
+		}
+		if k != "" && (kind == "" || rank(k) < rank(kind)) {
+			kind = k
 		}
 	}
 	if d.Action == engine.ActionAllow && ev.Ban == "" {
@@ -301,6 +311,8 @@ func classify(ev *events.Event) (kind, through string, ok bool) {
 			through = "response"
 		case answered:
 			through = "answered"
+		case probed:
+			through = "" // it found nothing
 		default:
 			return "", "", false
 		}

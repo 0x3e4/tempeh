@@ -158,6 +158,14 @@ values. The probe rule reads the first 2 KB of the path and of the query,
 where the frameworks put their markers: over all of an 8 KB URL it would
 go past its cost limit.
 
+`ai-service-probe` in `policies/default.yaml` (20 points, after the response)
+takes a request for an AI service the site answered 404: OpenAI-compatible
+and Ollama APIs (`/v1/models`, `/api/tags`), MCP (`/mcp`), n8n, Dify,
+Flowise, MLflow, LiteLLM, ComfyUI. Agent frameworks and scanners go
+through such lists. A site that runs the service answers otherwise, and the
+rule stays quiet there; paths ordinary apps have too (`/api/chat`,
+`/rest/`, `/webhook/`) are left out. Four such probes refuse the client.
+
 `oob-callback-domain` in `policies/default.yaml` (block) takes a host
 under the public out-of-band callback services (interactsh's `oast.fun`
 and its siblings, Burp Collaborator, dnslog.cn, ceye.io) in the URL or in

@@ -557,3 +557,28 @@ rules:
     phase: response
     when: resp.status in [401, 403] && req.path_normalized.lowerAscii().startsWith("/admin")
     score: 10
+
+  - id: ai-service-probe
+    tags: [recon, agentic]
+    title: Looking for an AI service the site does not run (its path answered 404)
+    # AI agent attack frameworks and scanners look for model APIs, agent
+    # builders and MCP servers left open: OpenAI-compatible and Ollama APIs,
+    # n8n, Dify, Flowise, Langflow, MLflow, LiteLLM, ComfyUI (Shadowserver,
+    # 2026-11-25; Decepticon and RedAmon probe these paths in this order).
+    # Only where the site answered 404: a site that runs the service
+    # answers otherwise, and the rule stays quiet there. Paths an ordinary
+    # app has too (/rest/, /webhook/, /api/chat) are left out: a page of
+    # the site's own that calls a missing one would cost its visitor.
+    # Points on the client's reputation: a scanner that goes through the
+    # list is refused after four.
+    phase: response
+    when: >
+      resp.status == 404 && [req.path_normalized.lowerAscii()].exists(p,
+        p in ["/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses",
+              "/v1/messages", "/v1/fim/completions", "/v2/models", "/api/tags", "/api/generate",
+              "/invocations", "/mcp", "/api/mcp", "/mcp/sse", "/model/info", "/key/generate",
+              "/system_stats", "/object_info", "/rest/settings", "/rest/login", "/rest/workflows",
+              "/rest/credentials"]
+        || ["/openai/v1/", "/ollama/api/", "/console/api/", "/api/v1/prediction/", "/api/v1/chatflows",
+            "/api/2.0/mlflow/", "/ajax-api/2.0/mlflow/", "/gradio_api/"].exists(x, p.startsWith(x)))
+    score: 20

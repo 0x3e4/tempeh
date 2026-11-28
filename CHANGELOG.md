@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ai-service-probe` (20 points, after the response): a request for an AI
+  service the site answered 404, as agent frameworks and scanners look
+  for open model APIs, agent builders and MCP servers (`/v1/models`,
+  `/api/tags`, `/mcp`, n8n, Dify, Flowise, MLflow, LiteLLM, ComfyUI). A site
+  that runs the service answers otherwise, and the rule stays quiet there.
+- Attacks: a rule on a refused answer (a probe answered 404, an admin
+  login answered 401) makes an attack of its kind, where nothing got past.
+
 ## [0.26.0] - 2026-11-28
 
 ### Added

@@ -70,6 +70,10 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 			<-h.hold
 			return // concurrent: don't touch lastHdr/lastBody
 		}
+		if r.URL.Path == "/v1/models" || r.URL.Path == "/api/tags" { // an AI service this site does not run
+			http.NotFound(w, r)
+			return
+		}
 		b, _ := io.ReadAll(r.Body)
 		h.setBody(b)
 		h.lastHdr = r.Header.Clone()

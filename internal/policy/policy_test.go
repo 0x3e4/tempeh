@@ -442,3 +442,45 @@ func TestCloudflareWorkerRelay(t *testing.T) {
 		}
 	}
 }
+
+// A path of an AI service the site answered 404 is a probe; the same path
+// on a site that runs the service, and paths ordinary apps have, are not.
+func TestAIServiceProbe(t *testing.T) {
+	rules, errs := LoadPaths([]string{"../../policies/default.yaml"})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	var rule engine.Rule
+	for _, r := range rules {
+		if r.Meta().ID == "ai-service-probe" {
+			rule = r
+		}
+	}
+	if rule == nil || rule.Meta().Phase != engine.PhaseResponse {
+		t.Fatal("no response-phase rule ai-service-probe")
+	}
+	for _, c := range []struct {
+		path   string
+		status int
+		want   bool
+	}{
+		{"/v1/models", 404, true},
+		{"/V1/Chat/Completions", 404, true},
+		{"/api/tags", 404, true},
+		{"/mcp", 404, true},
+		{"/rest/settings", 404, true},
+		{"/console/api/setup", 404, true},
+		{"/api/2.0/mlflow/experiments/list", 404, true},
+		{"/v1/models", 200, false}, // the site runs one
+		{"/mcp", 401, false},
+		{"/api/chat", 404, false}, // ordinary apps have it
+		{"/rest/orders/7", 404, false},
+		{"/webhook/stripe", 404, false},
+		{"/v1/modelsx", 404, false},
+	} {
+		got, err := rule.Eval(&engine.Request{Method: "GET", Path: c.path, Status: c.status, Headers: map[string]string{}}, engine.PhaseResponse)
+		if err != nil || (got == engine.True) != c.want {
+			t.Errorf("%s %d: %v %v, want %v", c.path, c.status, got, err, c.want)
+		}
+	}
+}

@@ -497,3 +497,21 @@ func TestAgentRun(t *testing.T) {
 		t.Error("i18n is no step")
 	}
 }
+
+// Probes the site answered 404, that a rule on the answer saw, are an
+// attack of that rule's kind; nothing got past.
+func TestProbedNothingFound(t *testing.T) {
+	now := t0
+	tr := tracker(&now)
+	for i, p := range []string{"/v1/models", "/api/tags", "/mcp", "/console/api/setup"} {
+		e := ev(t0.Add(time.Duration(i)*time.Second), "198.51.100.30", p, engine.ActionAllow)
+		e.Request.Status, e.Request.TLS.JA4 = 404, "prober"
+		e.ResponseMatches = []engine.Match{{Rule: "ai-service-probe", Source: "policy", Mode: engine.ModeEnforce, Action: engine.ActionScore, Score: 20,
+			Tags: []string{"recon", "agentic"}, Phase: "response"}}
+		tr.Observe(e, nil)
+	}
+	l := tr.List(Filter{All: true, Kind: Recon})
+	if len(l.Open) != 1 || l.Open[0].Requests != 4 || l.Open[0].GotThrough != 0 || l.Open[0].Outcome["allowed"] != 4 {
+		t.Fatalf("%+v", l.Open)
+	}
+}

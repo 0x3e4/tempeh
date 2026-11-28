@@ -767,3 +767,18 @@ func TestLoginFailedByAnswer(t *testing.T) {
 		t.Fatalf("status: %+v", st)
 	}
 }
+
+// Probes for AI services the site answers 404 cost the client: after four
+// it is refused.
+func TestAIServiceProbes(t *testing.T) {
+	h := newHarness(t, "")
+	for i, p := range []string{"/v1/models", "/api/tags", "/v1/models", "/api/tags"} {
+		resp, ev := h.get(p, aBrowser)
+		if resp.StatusCode != 404 || len(ev.ResponseMatches) == 0 || ev.ResponseMatches[0].Rule != "ai-service-probe" {
+			t.Fatalf("probe %d: %d %+v", i, resp.StatusCode, ev.ResponseMatches)
+		}
+	}
+	if _, ev := h.get("/", aBrowser); ev.Decision.Action != engine.ActionBlock {
+		t.Errorf("after four probes: %s, penalty %v", ev.Decision.Action, ev.Request.Client.Penalty)
+	}
+}

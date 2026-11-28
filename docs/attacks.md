@@ -56,6 +56,11 @@ break-in or a login in it but had too few points to stop it, and the site
 answered with content (2xx). Of the break-in, login and probing kinds,
 these *got past*: the card says so first, with why.
 
+A rule on a refused answer makes an attack too, where nothing got past: a
+probe for an AI service the site answered 404 (`ai-service-probe`), a
+login to an admin area answered 401. It is one of its rule's kind, and
+what it looked for is its paths.
+
 Some things do not count as getting past. A scraper or a script that only
 a rule in shadow wanted to stop was let through, not past. A redirect is
 no content. A rule on an answer the site refused (401 after a wrong
