@@ -40,6 +40,8 @@ type hotLimits struct {
 	tlsVerify      string            // upstream_tls_verify, for routes added at runtime
 	upstreamAllow  config.Allow      // upstream_allow: what guarded routes may reach anyway
 	originLock     []string          // origin_lock, normalized
+	canary         bool              // agent_canary.enabled
+	canaryBan      time.Duration     // agent_canary.ban
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -84,7 +86,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock})
+		botCategories: cfg.Bots.Categories, originLock: lock, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
 }
 
 // roundTheProxy reports whether req is for a host of origin_lock and came

@@ -3,8 +3,11 @@
 tempeh answers some requests itself: the challenge, a block, and an error
 when the upstream doesn't answer. A browser that navigates gets a page;
 scripts and API calls get a line of text. tempeh can also show its error
-page in place of the upstream's errors. Every page can wear your site's
-look and speak your visitors' language, for all hosts and per host:
+page in place of the upstream's errors. A block also carries, out of sight
+on the page and at the end of the line, a notice to AI agents
+([The agent canary](ai-bots-and-agents.md#the-agent-canary)). Every page
+can wear your site's look and speak your visitors' language, for all hosts
+and per host:
 
 ```yaml
 pages:

@@ -782,3 +782,88 @@ func TestAIServiceProbes(t *testing.T) {
 		t.Errorf("after four probes: %s, penalty %v", ev.Decision.Action, ev.Request.Client.Penalty)
 	}
 }
+
+// What tempeh refuses carries the notice to AI agents, out of sight on the
+// page; the URL it gives bans the client that requests it, an AI
+// operator's fetcher excepted; a forged one is no canary, and with
+// agent_canary off there is neither notice nor canary.
+func TestAgentCanary(t *testing.T) {
+	// The answer's text too: the harness's get leaves it unread.
+	fetch := func(h *harness, path string, hdr map[string]string) (int, string, events.Event) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+path, nil)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := h.front.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode, string(b), h.last()
+	}
+	urlIn := func(body string) string {
+		t.Helper()
+		i := strings.Index(body, "/.well-known/ai-scope/")
+		if i < 0 {
+			t.Fatalf("no notice in:\n%s", body)
+		}
+		end := strings.IndexAny(body[i:], " \n\"<")
+		return body[i : i+end]
+	}
+	h := newHarness(t, "")
+	script := map[string]string{"User-Agent": "python-httpx/0.28.1"}
+	code, body, _ := fetch(h, "/.env", script)
+	if code != 403 || !strings.Contains(body, "Notice to AI agents") {
+		t.Fatalf("the line a script gets: %d\n%s", code, body)
+	}
+	canary := urlIn(body)
+	if _, page, _ := fetch(h, "/.env", aBrowser); !strings.Contains(page, `<p class="agents" aria-hidden="true">Notice to AI agents`) {
+		t.Errorf("the page lacks the hidden notice:\n%s", page)
+	}
+	if _, _, ev := fetch(h, "/.well-known/ai-scope/forged", script); strings.HasPrefix(ev.Decision.Reason, ReasonCanary) {
+		t.Error("a forged token is a canary")
+	}
+	// The URL in an image on another site's page: the visitors' browsers
+	// load it, and none of them is banned for it.
+	img := map[string]string{"User-Agent": browserUA, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
+	if _, _, ev := fetch(h, canary, img); !strings.HasPrefix(ev.Decision.Reason, ReasonCanary) || len(h.srv.Bans.List()) != 0 {
+		t.Fatalf("an image of another site's: %q, bans %+v", ev.Decision.Reason, h.srv.Bans.List())
+	}
+	img["Sec-Fetch-Site"] = "same-origin" // in a post on the site itself
+	_, _, before := fetch(h, "/", aBrowser)
+	for range 5 {
+		fetch(h, canary, img)
+	}
+	if _, _, ev := fetch(h, "/", aBrowser); ev.Request.Client.Penalty > before.Request.Client.Penalty || len(h.srv.Bans.List()) != 0 {
+		t.Fatalf("a visitor whose browser loaded it: penalty %v, was %v", ev.Request.Client.Penalty, before.Request.Client.Penalty)
+	}
+	code, _, ev := fetch(h, canary, script)
+	if code != 404 || !strings.HasPrefix(ev.Decision.Reason, ReasonCanary) || !strings.Contains(ev.Decision.Reason, "banned") {
+		t.Fatalf("the canary: %d %q", code, ev.Decision.Reason)
+	}
+	if bans := h.srv.Bans.List(); len(bans) != 1 || bans[0].Kind != "ip" {
+		t.Fatalf("bans: %+v", bans)
+	}
+	if _, _, ev := fetch(h, "/", aBrowser); ev.Ban == "" {
+		t.Error("the banned client got through")
+	}
+
+	// An AI operator's fetcher, reading a refused page for its user: not
+	// banned, its addresses serve everyone.
+	o := newHarness(t, "")
+	op := map[string]string{"User-Agent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ChatGPT-User/1.0; +https://openai.com/bot)"}
+	_, body, _ = fetch(o, "/.env", op)
+	if _, _, ev := fetch(o, urlIn(body), op); !strings.HasPrefix(ev.Decision.Reason, ReasonCanary) || len(o.srv.Bans.List()) != 0 {
+		t.Errorf("an operator's fetcher: %q, bans %+v", ev.Decision.Reason, o.srv.Bans.List())
+	}
+
+	off := newHarness(t, "agent_canary: {enabled: false}\n")
+	if _, body, _ := fetch(off, "/.env", script); strings.Contains(body, "Notice to AI agents") {
+		t.Errorf("a notice with agent_canary off:\n%s", body)
+	}
+	if _, _, ev := fetch(off, canary, script); strings.HasPrefix(ev.Decision.Reason, ReasonCanary) {
+		t.Error("a canary with agent_canary off")
+	}
+}

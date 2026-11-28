@@ -11,7 +11,7 @@ A reload takes up:
 | Certificates | `tls` (but not `tls.reload`) |
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `rule_exceptions`, `bots.categories` |
 | Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers` |
-| Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
+| Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
 | Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth` and `oidc`, except `oidc.ask_name`), `write_config` |
 
@@ -42,6 +42,7 @@ the restart.
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
 | **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
+| **`agent_canary`** | the notice to AI agents on what tempeh refuses, and how long a client that follows it is banned (see [The agent canary](ai-bots-and-agents.md#the-agent-canary)) |
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files, and bans for [repeat offenders](how-a-decision-is-made.md#repeat-offenders) |
 | **`events`** | event log path, size, ring buffer, sampling, header and query redaction; `history`: where older decisions are read back from (Graylog, Loki, OpenSearch or Elasticsearch; see [Older decisions from the log system](log-shipping-syslog-gelf-loki.md#older-decisions-from-the-log-system)) |

@@ -372,6 +372,7 @@ type reqCtx struct {
 	bypassed     bool        // enforcement is suspended for this host
 	misdirected  bool        // a host tempeh does not serve (hosts)
 	relay        bool        // of those, one asked to pass on to it, as of a proxy (relayed)
+	canary       bool        // the agent canary's URL, asked for (canary.go)
 	originLocked bool        // a host of origin_lock, reached round its proxy
 	loginFull    bool        // turned away: the login endpoint had no place
 	loginAnswer  bool        // the upstream answered the login: loginFailed says how
@@ -523,6 +524,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Counters.Limited.Add(1)
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: fmt.Sprintf("more than %d concurrent requests from this client", s.cfg.Limits.MaxInflightPerClient)}
+	} else if refused, ok := s.canaryHit(req, time.Now()); ok {
+		// An AI agent acting on the notice on what tempeh refused it.
+		rc.canary = true
+		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+			Reason: ReasonCanary + " (the refused request " + refused + ")",
+			Matches: []engine.Match{{Rule: "agent-canary", Title: "requested the URL a notice written to AI agents gave, on a refused request",
+				Source: "state", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: engine.PhaseRequest.String(), Tags: []string{"agentic", "recon"}}}}
+		if id := s.canaryBan(req, refused); id != "" {
+			rc.decision.Reason += ", banned: " + id
+		}
 	} else if ban := s.banOf(rc, client); ban != nil {
 		s.Counters.BannedHits.Add(1)
 		ev.Ban = ban.ID
@@ -599,6 +610,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case d.Action == engine.ActionBlock:
 		s.Counters.Blocked.Add(1)
 		switch {
+		case rc.canary && !auth:
+			http.NotFound(rec, r) // nothing to tell it
 		case rc.relay && !auth:
 			http.Error(rec, "this is no proxy", http.StatusForbidden)
 		case rc.misdirected && !auth:
@@ -661,7 +674,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
 				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", s.shown(req.ClientIP), "request_id", req.ID)
 		}
-	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && (!rc.misdirected || rc.relay) && !rc.originLocked && rc.mcpRefused == nil {
+	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && (!rc.misdirected || rc.relay) && !rc.originLocked && rc.mcpRefused == nil && !(rc.canary && pageMade(req)) {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not
 		// abuse. Nor for MCP refusals: one AI platform's address serves
 		// many people's MCP clients. Nor for a host not served here: that
@@ -671,6 +684,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// proxy's missing from trusted_proxies would ban the proxy itself.
 		// Nor for a block that only the client's reputation decided:
 		// held against it again, its ordinary requests would keep it up.
+		// Nor for the agent canary's URL a page made a browser load: any
+		// page can hold it (canary.go).
 		if !d.OnlyReputation(rs.Thresholds) {
 			penalty = s.cfg.State.BlockPenalty
 		}
@@ -1361,10 +1376,17 @@ func (s *Server) showPage(w http.ResponseWriter, r *http.Request, req *engine.Re
 	h := w.Header()
 	h.Set("Cache-Control", "no-store, no-transform")
 	h.Set("X-Tempeh-Request-Id", req.ID)
+	notice := ""
+	if errStatus == 0 { // refused: the notice to AI agents (canary.go)
+		notice = s.agentNotice(r, req)
+	}
 	if !showsDocument(r) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(status)
 		fmt.Fprintf(w, "%s\nReference: %s\n", line, req.ID)
+		if notice != "" {
+			fmt.Fprintf(w, "\n%s\n", notice)
+		}
 		return
 	}
 	nonce := page.Nonce()
@@ -1374,7 +1396,7 @@ func (s *Server) showPage(w http.ResponseWriter, r *http.Request, req *engine.Re
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
 		_ = s.limits.Load().pages.For(r.Host).In(r.Header.Get("Accept-Language")).Render(w,
-			page.Page{Nonce: nonce, Reference: req.ID, Error: errStatus})
+			page.Page{Nonce: nonce, Reference: req.ID, Error: errStatus, Notice: notice})
 	}
 }
 

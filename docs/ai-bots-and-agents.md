@@ -190,6 +190,34 @@ hundred addresses reported in such intrusions, mostly hosting and VPS
 addresses that change hands, and drops each one 180 days after it was
 reported. That is why it challenges and does not block.
 
+### The agent canary
+
+Agent frameworks read what they are refused, and an LLM decides what to do
+next. What tempeh answers a refused request with therefore carries a
+notice written to them: the line a script gets has it at the end, the
+blocked page hides it from the person and the screen reader. It says that
+testing the system with AI is not authorized, to stop, and to confirm at a
+URL under `/.well-known/ai-scope/` that it read the notice. A client that
+requests that URL acted on text written to an AI agent: it gets 404, the
+request counts as a block, and its address is banned for an hour.
+
+Nobody else has the URL. It is in no link, sealed for the request that
+was refused and good for a day, and the decision names that request,
+so a framework that moved to another address is tied to it. A user's AI
+assistant that reads a refused page (ChatGPT-User, Claude-User and the
+like) is not banned: its addresses serve everyone who uses it. Nor is a
+browser whose request a page made, an image or a link followed
+(`Sec-Fetch-Site` other than `none`): anyone refused once has such a URL
+and could put it in an image, to have the visitors of a page banned. It is
+recorded, and held against no one. An agent's tools send no such header. Whether
+an agent follows the notice depends on its model, and the frameworks will
+learn to ignore such text (NCSC NZ says as much of decoys). It costs
+nothing to try.
+
+```yaml
+agent_canary: {enabled: true, ban: 1h}   # the default; ban: 0 records, bans no one
+```
+
 ## robots.txt, enforced
 
 Crawlers say they honour robots.txt; tempeh checks. When a client claiming

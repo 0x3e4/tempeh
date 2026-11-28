@@ -25,6 +25,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .links a { color: var(--accent); }
 .status { margin: 0 0 0.5rem; color: var(--muted); font: 600 0.8125rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em; }
 .home { margin: 0.5rem 0 1.5rem; }
+/* the notice to AI agents: in the text, out of sight */
+.agents { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* a link that looks like the shared link's button: it goes somewhere, it does nothing */
 .home a { display: inline-block; padding: 0.625rem 1.25rem; border-radius: 4px; background: var(--accent); color: var(--bg); font-weight: 600; line-height: 1.2; text-decoration: none; }
 .home a:hover { text-decoration: underline; }
@@ -60,7 +62,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 {{end}}{{else}}<main>
 {{template "site" .}}  <h1>{{.T.Texts.BlockedTitle}}</h1>
   {{range paras .T.Texts.BlockedMessage}}<p>{{.}}</p>{{end}}
-{{end}}  <small>{{.T.Texts.Reference}} <code>{{.P.Reference}}</code></small>
+{{with .P.Notice}}  <p class="agents" aria-hidden="true">{{.}}</p>
+{{end}}{{end}}  <small>{{.T.Texts.Reference}} <code>{{.P.Reference}}</code></small>
 {{with .T.Links}}  <ul class="links">{{range .}}<li><a href="{{.URL}}">{{.Text}}</a></li>{{end}}</ul>
 {{end}}</main>
 {{if and .P.Challenge .P.Challenge.Token (not .P.Preview)}}{{template "script" .}}{{end}}</body>

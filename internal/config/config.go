@@ -436,7 +436,16 @@ type Config struct {
 	// Pages is how the pages tempeh shows visitors look and what they say:
 	// the challenge and the notice that a request was blocked (docs
 	// "Pages"). Settings, not markup. Applied on reload, logos included.
-	Pages  page.Theme `yaml:"pages"`
+	Pages page.Theme `yaml:"pages"`
+	// AgentCanary puts a notice only AI agents read on what tempeh refuses
+	// (the blocked page, hidden, and the line scripts get): it tells them to
+	// stop and to confirm at a URL of tempeh's. A client that requests it
+	// acted on text written to an AI agent, and is banned for Ban (0: not
+	// banned; never an AI operator's fetcher). Applied on reload.
+	AgentCanary struct {
+		Enabled bool          `yaml:"enabled"`
+		Ban     time.Duration `yaml:"ban"`
+	} `yaml:"agent_canary"`
 	Tarpit struct {
 		Delay         time.Duration `yaml:"delay"`
 		MaxConcurrent int           `yaml:"max_concurrent"`
@@ -819,6 +828,7 @@ func Default() *Config {
 	c.State.OffenderBans.PerMinute = 60
 	c.Audit.MaxSizeMB = 50
 	c.WriteConfig = "auto"
+	c.AgentCanary.Enabled, c.AgentCanary.Ban = true, time.Hour
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
 		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token", "mcp-session-id"},
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
@@ -1749,6 +1759,9 @@ func (c *Config) checkWritten() error {
 		if !slices.Contains(state.BotActions, action) {
 			return fmt.Errorf("bots.categories.%s: %q is not one of %s", cat, action, strings.Join(state.BotActions, ", "))
 		}
+	}
+	if b := c.AgentCanary.Ban; b < 0 || b > 30*24*time.Hour {
+		return fmt.Errorf("agent_canary.ban: %s is not between 0 and 720h", b)
 	}
 	for id, m := range c.RuleModes {
 		if m != engine.ModeEnforce && m != engine.ModeShadow && m != engine.ModeOff {

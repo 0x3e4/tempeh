@@ -550,6 +550,9 @@ type Page struct {
 	Reference string     // the request id
 	Challenge *Challenge // nil: the blocked page or an error page
 	Error     int        // the status of an error page; 0: the blocked page
+	// Notice is the blocked page's notice to AI agents (the agent canary):
+	// in the page, hidden from a person and a screen reader.
+	Notice string
 	// Preview renders the page for the dashboard: without its script, as
 	// it looks while the check runs, in one color scheme ("light", "dark")
 	// or as the visitor's browser prefers ("").

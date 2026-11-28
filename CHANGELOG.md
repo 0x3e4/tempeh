@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The agent canary: what tempeh answers a refused request with carries a
+  notice written to AI agents (hidden on the blocked page, at the end of
+  the line scripts get), telling them to stop and to confirm at a URL
+  under `/.well-known/ai-scope/`. A client that requests it acted on
+  text written to an AI agent: 404, a block, and its address banned for
+  an hour. The URL is sealed for the refused request, so the decision
+  names it. An AI operator's fetcher reading a page for its user, and a
+  browser whose request a page made (an image, a link followed), are not
+  banned: anyone refused once has such a URL. `agent_canary: {enabled,
+  ban}`, on by default.
+
 ## [0.27.0] - 2026-11-28
 
 ### Added

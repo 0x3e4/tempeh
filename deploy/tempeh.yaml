@@ -417,6 +417,14 @@ share:
   enabled: true           # read at startup
   max_ttl: 168h           # the longest a link may work (7 days); applies on reload
 
+# A notice to AI agents on what tempeh refuses (hidden on the blocked page,
+# at the end of the line scripts get): it tells them to stop and to confirm
+# at a URL of tempeh's. A client that requests it is an AI agent acting on
+# the page, and is banned for ban (docs "The agent canary").
+agent_canary:
+  enabled: true
+  ban: 1h                 # 0: record it, ban no one
+
 # How the challenge, the blocked page, the error pages and the page at a
 # shared link look and what they say, for all hosts and per host (docs
 # "Pages"). Settings, not markup: texts are
