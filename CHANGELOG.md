@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.3] - 2026-11-28
+
 ### Fixed
 
 - The agent canary's bans skipped every guard and bound that repeat
@@ -2259,7 +2261,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.30.2...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.30.3...HEAD
+[0.30.3]: https://github.com/0x3e4/tempeh/compare/v0.30.2...v0.30.3
 [0.30.2]: https://github.com/0x3e4/tempeh/compare/v0.30.1...v0.30.2
 [0.30.1]: https://github.com/0x3e4/tempeh/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/0x3e4/tempeh/compare/v0.29.0...v0.30.0
