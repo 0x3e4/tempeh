@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The dashboard's `/oauth/authorize` sent signed-in people on by itself
+  to any https address an attacker's client metadata document (or
+  registration) listed as its redirect_uri, on an error before they
+  decided (`prompt=none`, no PKCE): an open redirect from the dashboard's
+  origin. Such an error now goes back only on a click, on a page that
+  names the host, unless `dashboard.mcp.clients` lists the client.
+
 ## [0.30.3] - 2026-11-28
 
 ### Fixed

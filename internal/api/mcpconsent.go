@@ -49,6 +49,9 @@ type authzFail struct {
 	desc     string
 	redirect string
 	state    string
+	// trusted: dashboard.mcp.clients lists the client, so its answer may
+	// move the browser on by itself (sendBack auto).
+	trusted bool
 }
 
 func validChallenge(s string) bool { return len(s) == 43 && validVerifier(s) } // S256: 32 bytes, base64url
@@ -93,7 +96,7 @@ func (a *API) checkAuthz(r *http.Request, p who) (authzRequest, *authzFail) {
 	}
 	req.state = q.Get("state")
 	back := func(code, desc string) (authzRequest, *authzFail) {
-		return req, &authzFail{code: code, desc: desc, redirect: req.redirect, state: req.state}
+		return req, &authzFail{code: code, desc: desc, redirect: req.redirect, state: req.state, trusted: len(a.mcpConf().Clients) > 0}
 	}
 	switch {
 	case len(req.state) > 512:
@@ -121,7 +124,13 @@ func (a *API) checkAuthz(r *http.Request, p who) (authzRequest, *authzFail) {
 // sendBack takes the browser to the client: with the code, or with an
 // error. A page that moves on rather than a redirect: the dashboard's CSP
 // has form-action 'self', and browsers hold a form's redirects to it.
-func (a *API) sendBack(w http.ResponseWriter, r *http.Request, redirect string, params url.Values, name string) {
+// It moves on by itself (auto) only after the person decided, or for a
+// client dashboard.mcp.clients lists. Before that, a client whose own
+// metadata document or registration is all that vouches for its
+// redirect_uri would have the dashboard send its people anywhere (an
+// error answered to prompt=none, say): the page names the host and waits
+// for a click (RFC 9700 4.11.2).
+func (a *API) sendBack(w http.ResponseWriter, r *http.Request, redirect string, params url.Values, name string, auto bool) {
 	u, err := url.Parse(redirect)
 	if err != nil {
 		signedInPage(w, r, http.StatusBadRequest, "../", en("client refused"), en("Sign-in failed"), en("The client's address does not parse."))
@@ -136,6 +145,12 @@ func (a *API) sendBack(w http.ResponseWriter, r *http.Request, redirect string, 
 	to := u.String()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	if !auto {
+		writeSignIn(w, r, http.StatusOK, signInView{Prefix: "../", Title: en("Back to {name}"),
+			Text: en("This sign-in request cannot be answered here. Continue to {host} only if you started it there."),
+			Vars: []string{"name", name, "host", u.Host}, Provider: u.Host, Go: to, Head: template.HTML(iconLinks("../"))}) // #nosec G203 -- ours
+		return
+	}
 	writeSignIn(w, r, http.StatusOK, signInView{Prefix: "../", Title: en("Back to {name}"),
 		Text: en("On to {host}."), Vars: []string{"name", name, "host", u.Host}, Provider: u.Host, Go: to,
 		Head: template.HTML(`<meta http-equiv="refresh" content="0; url=` + html.EscapeString(to) + `">` + "\n" + iconLinks("../"))}) // #nosec G203 -- the URL escaped, the rest ours
@@ -150,7 +165,7 @@ func (a *API) authzError(w http.ResponseWriter, r *http.Request, f *authzFail, n
 	if f.state != "" {
 		v.Set("state", f.state)
 	}
-	a.sendBack(w, r, f.redirect, v, name)
+	a.sendBack(w, r, f.redirect, v, name, f.trusted)
 }
 
 // consentToken binds the consent form to the person and to this very
@@ -232,7 +247,7 @@ func (a *API) oauthAuthorize(w http.ResponseWriter, r *http.Request, p who, sign
 		if req.state != "" {
 			v.Set("state", req.state)
 		}
-		a.sendBack(w, r, req.redirect, v, req.client.Name)
+		a.sendBack(w, r, req.redirect, v, req.client.Name, true) // the person decided
 		return
 	}
 	scope := scopeRead
@@ -264,7 +279,7 @@ func (a *API) oauthAuthorize(w http.ResponseWriter, r *http.Request, p who, sign
 	if req.state != "" {
 		v.Set("state", req.state)
 	}
-	a.sendBack(w, r, req.redirect, v, req.client.Name)
+	a.sendBack(w, r, req.redirect, v, req.client.Name, true) // the person decided
 }
 
 type consentView struct {

@@ -1856,5 +1856,6 @@ self.tempehDE = {
   "the step number such a framework put into the request: 8920, [8900 TO 9000]": "die Schrittnummer, die so ein Framework in die Anfrage schrieb: 8920, [8900 TO 9000]",
   "an agent run of {family} (steps i{first} to i{last}) from 1 client": "einem Agent-Lauf von {family} (Schritte i{first} bis i{last}) über 1 Client",
   "an agent run of {family} from 1 client": "einem Agent-Lauf von {family} über 1 Client",
-  "The rule failed on this request: {error}": "Die Regel ist an dieser Anfrage gescheitert: {error}"
+  "The rule failed on this request: {error}": "Die Regel ist an dieser Anfrage gescheitert: {error}",
+  "This sign-in request cannot be answered here. Continue to {host} only if you started it there.": "Diese Anmeldeanfrage kann hier nicht beantwortet werden. Weiter zu {host} nur, wenn du sie dort gestartet hast."
 };

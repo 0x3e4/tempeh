@@ -128,7 +128,11 @@ fifth of a second. Admins also have `GET` and `DELETE /v1/mcp/grants/{id}`.
   computer (any program there could claim to be it), or when it registered
   itself. Its form is bound to you and to that request, for 10 minutes. A
   client and its redirect are checked before tempeh sends anything back,
-  and every answer carries `iss` (RFC 9207).
+  and every answer carries `iss` (RFC 9207). An error before you decided (the
+  client asked with `prompt=none`, or without PKCE) goes back only when
+  you click on: the client's own document is all that vouches for where
+  it sends you, and the dashboard does not send you there by itself
+  unless `clients` lists it (RFC 9700).
 - **Clients.** A client names itself by the URL of its metadata document
   (CIMD), which tempeh fetches only after you signed in. It fetches only
   from public addresses on port 443, follows no redirects, reads 5 KiB at

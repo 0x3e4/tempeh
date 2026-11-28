@@ -120,6 +120,9 @@ func authorizeQuery(clientID, redirect, scope string) url.Values {
 var consentRe = regexp.MustCompile(`name="consent" value="([^"]+)"`)
 var refreshRe = regexp.MustCompile(`url=([^"]+)"`)
 
+// goRe finds the link a sign-in page offers to go on.
+var goRe = regexp.MustCompile(`auth__go" href="([^"]+)"`)
+
 // allow walks the consent page as user and returns where it sends the
 // browser back to.
 func (e *mcpEnv) allow(q url.Values, user, groups string, operate bool) *url.URL {
@@ -395,19 +398,26 @@ func TestMCPAuthorizeAttacks(t *testing.T) {
 	if resp, _ := e.browse("GET", "/oauth/authorize?"+q.Encode(), "ada", "ops", nil, nil); resp.StatusCode != 400 {
 		t.Fatalf("unknown client: %d", resp.StatusCode)
 	}
-	// No PKCE, plain PKCE, another resource: back to the client with an error.
-	for name, edit := range map[string]func(url.Values){
+	// No PKCE, plain PKCE, another resource, prompt=none: back to the
+	// client with an error, but only on the person's click. Only the
+	// client's own registration vouches for where it sends people, and the
+	// dashboard must not move them there by itself (RFC 9700 4.11.2).
+	errs := map[string]func(url.Values){
 		"no pkce":    func(v url.Values) { v.Del("code_challenge") },
 		"plain":      func(v url.Values) { v.Set("code_challenge_method", "plain") },
 		"resource":   func(v url.Values) { v.Set("resource", "https://other.example/mcp") },
 		"token flow": func(v url.Values) { v.Set("response_type", "token") },
 		"prompt":     func(v url.Values) { v.Set("prompt", "none") },
-	} {
+	}
+	for name, edit := range errs {
 		q := authorizeQuery(id, redirect, "")
 		edit(q)
 		_, page := e.browse("GET", "/oauth/authorize?"+q.Encode(), "ada", "ops", nil, nil)
-		m := refreshRe.FindStringSubmatch(page)
-		if m == nil {
+		if refreshRe.MatchString(page) {
+			t.Fatalf("%s: the dashboard moves on by itself: %s", name, page)
+		}
+		m := goRe.FindStringSubmatch(page)
+		if m == nil || !strings.Contains(page, "client.example.org") {
 			t.Fatalf("%s: no way back: %s", name, page)
 		}
 		back, _ := url.Parse(html.UnescapeString(m[1]))
@@ -415,6 +425,17 @@ func TestMCPAuthorizeAttacks(t *testing.T) {
 			t.Fatalf("%s: %s", name, back)
 		}
 	}
+	// A client dashboard.mcp.clients lists is trusted with its answers.
+	c := *e.a.Config()
+	c.Dashboard.MCP.Clients = []string{"client.example.org"}
+	e.cfg.Store(&c)
+	q = authorizeQuery(id, redirect, "")
+	q.Set("prompt", "none")
+	if _, page := e.browse("GET", "/oauth/authorize?"+q.Encode(), "ada", "ops", nil, nil); !refreshRe.MatchString(page) {
+		t.Fatalf("a listed client's error does not move on: %s", page)
+	}
+	c.Dashboard.MCP.Clients = nil
+	e.cfg.Store(&c)
 	// A parameter twice.
 	raw := authorizeQuery(id, redirect, "").Encode() + "&redirect_uri=" + url.QueryEscape("https://evil.example/cb")
 	if resp, _ := e.browse("GET", "/oauth/authorize?"+raw, "ada", "ops", nil, nil); resp.StatusCode != 400 {
