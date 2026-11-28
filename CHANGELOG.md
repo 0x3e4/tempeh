@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-11-28
+
 ### Changed
 
 - `client.ua_tls_mismatch` now also takes a Firefox User-Agent over another
@@ -2176,7 +2178,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/0x3e4/tempeh/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/0x3e4/tempeh/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/0x3e4/tempeh/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/0x3e4/tempeh/compare/v0.25.0...v0.26.0
