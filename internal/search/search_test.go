@@ -446,3 +446,26 @@ func TestTrustedFields(t *testing.T) {
 		}
 	}
 }
+
+// An agent run's decisions are found by its framework's word and a range
+// of its step numbers.
+func TestIntentFields(t *testing.T) {
+	e := decisions()["scan"]
+	e.Request.Headers = map[string]string{"user-agent": "artex-verify-i8920"}
+	for q, want := range map[string]bool{
+		"intent_family:artex": true, "intent_family:pentest": false, "intent_step:8920": true,
+		"intent_step:[8900 TO 9000]": true, "intent_step:[9000 TO 9100]": false, "intent_step:>=9000": false,
+	} {
+		p, err := Parse(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Match(e); got != want {
+			t.Errorf("%s: %v", q, got)
+		}
+	}
+	e.Request.Headers = map[string]string{"user-agent": "Mozilla/5.0"}
+	if p, _ := Parse("intent_step:[0 TO 99999999]"); p.Match(e) {
+		t.Error("a request without a step has one")
+	}
+}

@@ -450,3 +450,50 @@ func TestRelayAttack(t *testing.T) {
 		t.Errorf("read back: %d relay attacks", len(l.Open))
 	}
 }
+
+// Requests that carry an agent framework's step numbers are one run's,
+// whatever address they come from, while the numbers stay close; far
+// apart, of another framework, or after a long pause, another run's.
+func TestAgentRun(t *testing.T) {
+	now := t0
+	tr := tracker(&now)
+	send := func(at time.Time, ip, ua string) {
+		e := ev(at, ip, "/.env", engine.ActionBlock, rule("agentic-intent-id", engine.ActionBlock, "exploit"))
+		e.Request.Headers = map[string]string{"user-agent": ua}
+		e.Request.TLS.JA4 = "t13d_" + ip // another fingerprint each: residential proxies
+		tr.Observe(e, nil)
+	}
+	for i := range 5 {
+		send(t0.Add(time.Duration(i)*time.Second), fmt.Sprintf("203.0.113.%d", i+1), fmt.Sprintf("artex-verify-i%d", 8924-i))
+	}
+	send(t0.Add(10*time.Second), "203.0.113.9", "pentest-i804759")       // another framework
+	send(t0.Add(11*time.Second), "203.0.113.10", "artex-verify-i500000") // another installation
+	runs := map[string]View{}
+	for _, v := range tr.List(Filter{All: true}).Open {
+		if v.Actor.Kind == "agent" {
+			runs[v.Actor.Value] = v
+		}
+	}
+	if len(runs) != 3 {
+		t.Fatalf("%d runs: %v", len(runs), runs)
+	}
+	r := runs["artex i8924"]
+	if r.Requests != 5 || r.Clients != 5 || r.Steps == nil || r.Steps.First != 8920 || r.Steps.Last != 8924 {
+		t.Fatalf("the run: %+v", r)
+	}
+	if !strings.Contains(r.Summary, "an agent run of artex (steps i8920 to i8924) from 5 clients") {
+		t.Errorf("summary: %s", r.Summary)
+	}
+	// Close steps, three hours on: a run of its own.
+	send(t0.Add(3*time.Hour), "203.0.113.20", "artex-verify-i8930")
+	if l := tr.List(Filter{All: true}); !slices.ContainsFunc(append(l.Open, l.Ended...), func(v View) bool { return v.Actor.Value == "artex i8930" }) {
+		t.Error("a step after a long pause joined the old run")
+	}
+	// A bare canary is an agent's too.
+	if in, ok := IntentOf(&engine.Request{Path: "/register", Query: "user=i3694canary"}); !ok || in.Family != "agent" || in.Step != 3694 {
+		t.Errorf("canary: %+v %v", in, ok)
+	}
+	if _, ok := IntentOf(&engine.Request{Path: "/docs/pentest-i18n-guide"}); ok {
+		t.Error("i18n is no step")
+	}
+}

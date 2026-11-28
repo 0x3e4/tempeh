@@ -12,10 +12,24 @@ The actor is the first of these a request has:
 
 | Actor | |
 | --- | --- |
+| an agent run | the step numbers an AI agent attack framework writes into its requests (below) |
 | a swarm | clients that look alike ([Swarms](swarms.md#swarms)) |
 | a TLS fingerprint | one JA4 with one User-Agent family: one tool |
 | a network | one AS, where there is no JA4 (behind a CDN) |
 | a client | one address |
+
+**Agent runs.** ARTEX and its forks number every step of an attack and
+write the number into what they send (`artex-verify-i8920` as a
+User-Agent, `pentest-i804759` as a name; see
+[Agentic attack frameworks](ai-bots-and-agents.md#agentic-attack-frameworks)).
+One installation counts on and on, whatever address it sends from, so a
+request that carries such a number joins the run of the same framework
+whose numbers are close to it (20,000 apart at most) and that sent within
+the last two hours, from however many addresses: a residential proxy pool
+that gives every request another one no longer scatters it. Its card says
+the steps it took, `intent_family:` and `intent_step:` find its decisions,
+and it comes before the attacks of single clients. Two installations whose
+numbers happen to lie close look like one run.
 
 The kind comes from the rules a request matched, the strongest first:
 

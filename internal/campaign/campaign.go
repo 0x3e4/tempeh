@@ -81,7 +81,7 @@ type Knower interface {
 // clients, internal/swarm), one TLS fingerprint and User-Agent family, one
 // network, or one client.
 type Actor struct {
-	Kind  string `json:"kind"` // swarm, ja4, network or client
+	Kind  string `json:"kind"` // agent, swarm, ja4, network or client
 	Value string `json:"value"`
 }
 
@@ -141,7 +141,9 @@ type Attack struct {
 	UAs       map[string]uint64 `json:"uas,omitempty"`
 	Rules     map[string]uint64 `json:"rules,omitempty"`
 	Examples  []Example         `json:"examples,omitempty"`
-	Series    Series            `json:"series"`
+	// Steps: an agent run's step numbers (Intent), for an attack by one.
+	Steps  *Steps `json:"steps,omitempty"`
+	Series Series `json:"series"`
 	// While under way: the clients, keyed hashes (exact up to maxClients),
 	// and a bitmap of them that estimates past it.
 	Hashes []string `json:"hashes,omitempty"`
@@ -381,6 +383,9 @@ func (t *Tracker) Observe(ev *events.Event, k Knower) {
 		t.since = at
 	}
 	actor := actorOf(r)
+	if in, ok := IntentOf(r); ok { // an agent run, whatever address it sends from
+		actor = t.runOf(in, at)
+	}
 	// What only says it was refused (a ban, the concurrency cap) joins
 	// the actor's attack under way on the host, of whatever kind.
 	if kind == Automation && len(ev.Decision.Matches) == 0 {
@@ -424,6 +429,12 @@ func attackID(key string, start time.Time) string {
 
 // add books ev in a.
 func (t *Tracker) add(a *Attack, ev *events.Event, through string, k Knower) {
+	if in, ok := IntentOf(&ev.Request); ok {
+		if a.Steps == nil {
+			a.Steps = &Steps{}
+		}
+		a.Steps.add(in.Step)
+	}
 	kind, target := a.Kind, engine.NormalizeHost(ev.Request.Host) // a relay's: the site it wanted to reach
 	r := &ev.Request
 	at := r.Time
@@ -696,6 +707,9 @@ func Interest(a *Attack) float64 {
 	s += 100 * float64(min(len(a.Novel), 3))
 	s += []float64{40, 30, 10, 25, 5, 20, 0}[min(rank(a.Kind), len(Kinds)-1)]
 	s += 20*math.Log2(1+float64(a.Clients)) + 5*math.Log2(1+float64(a.Requests))
+	if a.Actor.Kind == "agent" { // an attack framework's own run, by its steps
+		s += 30
+	}
 	if !a.Ended() {
 		s += 50
 	}
@@ -704,7 +718,13 @@ func Interest(a *Attack) float64 {
 
 // Of says which attack a decision would belong to: the kind and the actor
 // it is gathered by; ok is false for one that is no attack.
-func Of(ev *events.Event) (kind string, actor Actor, ok bool) {
+func (t *Tracker) Of(ev *events.Event) (kind string, actor Actor, ok bool) {
 	kind, _, ok = classify(ev)
-	return kind, actorOf(&ev.Request), ok
+	actor = actorOf(&ev.Request)
+	if in, has := IntentOf(&ev.Request); has && t != nil {
+		t.mu.Lock()
+		actor = t.runOf(in, ev.Request.Time)
+		t.mu.Unlock()
+	}
+	return kind, actor, ok
 }

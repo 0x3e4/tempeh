@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/0x3e4/tempeh/internal/campaign"
 	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
@@ -124,6 +125,16 @@ var fields = []*Field{
 	{Name: "backend", text: one(func(e *events.Event) string { return e.Request.Backend })},
 	{Name: "proxy", text: one(func(e *events.Event) string { return e.Request.Proxy })},
 	{Name: "swarm", text: one(func(e *events.Event) string { return e.Request.Swarm.ID })},
+	// An agent attack framework's step number in the request, and its word
+	// (campaign.IntentOf): an agent run's decisions are its steps in a range.
+	{Name: "intent_family", text: one(func(e *events.Event) string {
+		in, _ := campaign.IntentOf(&e.Request)
+		return in.Family
+	})},
+	{Name: "intent_step", kind: numberField, num: func(e *events.Event) (float64, bool) {
+		in, ok := campaign.IntentOf(&e.Request)
+		return float64(in.Step), ok
+	}},
 	{Name: "user_agent", Aliases: []string{"ua"}, text: one(func(e *events.Event) string { return e.Request.Headers["user-agent"] })},
 	{Name: "ja4", text: one(func(e *events.Event) string { return e.Request.TLS.JA4 })},
 	{Name: "ja4_r", text: one(func(e *events.Event) string { return e.Request.TLS.JA4R })},

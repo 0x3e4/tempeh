@@ -92,7 +92,7 @@ func (a *API) attackSuggestions(v *campaign.View) []pattern.Suggestion {
 		if e.Request.Time.After(to) {
 			return false
 		}
-		kind, actor, ok := campaign.Of(e)
+		kind, actor, ok := a.Edge.Attacks.Of(e)
 		return ok && kind == v.Kind && actor == v.Actor
 	}, false)
 	out := pattern.Find(targets, good, pattern.Options{Known: a.patternKnown(v.Host),

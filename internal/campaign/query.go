@@ -48,6 +48,7 @@ type View struct {
 	UAs       []KV      `json:"uas,omitempty"`
 	Rules     []KV      `json:"rules,omitempty"`
 	Examples  []Example `json:"examples,omitempty"`
+	Steps     *Steps    `json:"steps,omitempty"` // an agent run's step numbers
 	Series    Series    `json:"series"`
 	Interest  float64   `json:"interest"`
 	Summary   string    `json:"summary"` // in English, for alerts, the CLI and MCP; the dashboard says it in its own words
@@ -71,6 +72,10 @@ func view(a *Attack, n int) View {
 		Countries: top(a.Countries, n), JA4s: top(a.JA4s, n), UAs: top(a.UAs, n), Rules: top(a.Rules, n),
 		Examples: append([]Example(nil), a.Examples...), Interest: Interest(a), GotThrough: a.GotThrough()}
 	v.Series = Series{From: a.Series.From, Step: a.Series.Step, Buckets: append([][3]uint32(nil), a.Series.Buckets...)}
+	if a.Steps != nil {
+		s := *a.Steps
+		v.Steps = &s
+	}
 	if v.Series.Buckets == nil {
 		v.Series.Buckets = [][3]uint32{}
 	}
@@ -226,6 +231,13 @@ var kindWords = map[string]string{
 func summary(v *View) string {
 	who := plural(v.Clients, "client", "clients")
 	switch kind := v.Actor.Kind; {
+	case kind == "agent":
+		family, _, _ := strings.Cut(v.Actor.Value, " ")
+		who = "an agent run of " + family
+		if v.Steps != nil {
+			who += fmt.Sprintf(" (steps i%d to i%d)", v.Steps.First, v.Steps.Last)
+		}
+		who += " from " + plural(v.Clients, "client", "clients")
 	case v.Clients == 1 && kind != "network":
 		if len(v.ClientIPs) > 0 {
 			who = v.ClientIPs[0].Key
@@ -433,6 +445,10 @@ func (a *Attack) copy() *Attack {
 	c.Novel, c.Examples = slices.Clone(a.Novel), slices.Clone(a.Examples)
 	c.Series.Buckets = slices.Clone(a.Series.Buckets)
 	c.Hashes, c.Sketch = slices.Clone(a.Hashes), slices.Clone(a.Sketch)
+	if a.Steps != nil {
+		s := *a.Steps
+		c.Steps = &s
+	}
 	c.hashes = nil
 	return &c
 }

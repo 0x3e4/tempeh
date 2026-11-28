@@ -1253,6 +1253,8 @@
     ["backend", "", tr("the route that took the request")],
     ["proxy", "", tr("the trusted proxy it came through: cloudflare, or trusted for another")],
     ["swarm", "", tr("a swarm, by its id: clients that look alike")],
+    ["intent_family", "", tr("an AI agent attack framework by the word beside its step numbers: artex, pentest, antifox")],
+    ["intent_step", "", tr("the step number such a framework put into the request: 8920, [8900 TO 9000]")],
     ["user_agent", "ua", tr("the whole User-Agent")],
     ["ja4", "", tr("the TLS fingerprint")],
     ["ja4_r", "", tr("the TLS fingerprint unhashed: its ciphers, extensions and signature algorithms as hex")],
@@ -3741,7 +3743,13 @@
   function attackWho(a) {
     const n = fmt(a.clients), net = ((a.networks || [])[0] || {}).key;
     let who;
-    if (a.clients === 1 && a.actor.kind !== "network" && (a.client_ips || []).length) who = clean(a.client_ips[0].key);
+    if (a.actor.kind === "agent") { // an attack framework's run, by its step numbers, from however many addresses
+      const family = clean(a.actor.value.split(" ")[0]), s = a.steps;
+      const one = a.clients === 1;
+      who = s ? (one ? tr("an agent run of {family} (steps i{first} to i{last}) from 1 client", { family, first: s.first, last: s.last })
+        : tr("an agent run of {family} (steps i{first} to i{last}) from {n} clients", { family, first: s.first, last: s.last, n }))
+        : (one ? tr("an agent run of {family} from 1 client", { family }) : tr("an agent run of {family} from {n} clients", { family, n }));
+    } else if (a.clients === 1 && a.actor.kind !== "network" && (a.client_ips || []).length) who = clean(a.client_ips[0].key);
     else if (a.actor.kind === "swarm") who = a.clients === 1 ? tr("1 client of one swarm") : tr("{n} clients of one swarm", { n });
     else if (a.actor.kind === "ja4") who = a.clients === 1 ? tr("1 client with one TLS fingerprint") : tr("{n} clients with one TLS fingerprint", { n });
     else if (a.actor.kind === "network") who = a.clients === 1 ? tr("1 client from {network}", { network: clean(net || a.actor.value) }) : tr("{n} clients from {network}", { n, network: clean(net || a.actor.value) });
@@ -3776,6 +3784,10 @@
   function attackQuery(a) {
     const host = attackScope(a);
     switch (a.actor.kind) {
+      case "agent": {
+        const family = a.actor.value.split(" ")[0], s = a.steps;
+        return host + " AND intent_family:" + quoteQ(family) + (s ? " AND intent_step:[" + s.first + " TO " + s.last + "]" : "");
+      }
       case "swarm": return host + " AND swarm:" + quoteQ(a.actor.value);
       case "ja4": {
         const [ja4, ua] = a.actor.value.split(" ");
@@ -3872,6 +3884,10 @@
   function attackBan(a) {
     const why = "from the attack " + a.id; // the ban's record: English
     switch (a.actor.kind) {
+      case "agent": { // its addresses change from one request to the next: one only if there was one
+        const ip = a.clients === 1 && (a.client_ips || [])[0];
+        return ip ? sureButton(tr("ban the client 1h"), () => banValue("ip", ip.key, "1h", why), "attack-ban:" + a.id) : null;
+      }
       case "swarm": {
         if (a.host) return sureButton(tr("ban the swarm 1h"), () => banValue("swarm", a.actor.value + "@" + a.host, "1h", why), "attack-ban:" + a.id);
         // No host (proxy attempts): a swarm on every host would take in

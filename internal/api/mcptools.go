@@ -97,7 +97,7 @@ var mcpTools = []mcpTool{
 		schema: obj(nil), run: readTool("/api/bypass", nil)},
 	{name: "tempeh_attacks", title: "Attacks",
 		desc: "The attacks under way and those ended this week, in the order they matter: what got past first, then what is new. " +
-			"Each is one actor (a swarm, a TLS fingerprint, a network, a client), one kind, one host, with a summary in a sentence. Give an id for one at length, with the rules that would stop it.",
+			"Each is one actor (an AI agent framework's run, a swarm, a TLS fingerprint, a network, a client), one kind, one host, with a summary in a sentence. Give an id for one at length, with the rules that would stop it.",
 		schema: obj(map[string]any{
 			"host": hostArg,
 			"kind": map[string]any{"type": "string", "enum": []string{"exploit", "credentials", "recon", "relay", "scraping", "flood", "automation"}},

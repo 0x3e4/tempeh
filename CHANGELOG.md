@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Attacks by agent run: a request that carries the step number an AI
+  agent attack framework writes into what it sends (`artex-verify-i8920`)
+  joins the run of the same framework whose numbers are close to it, from
+  however many addresses. A residential proxy pool that gives every
+  request another address no longer scatters such an attack over single
+  clients. The card says the steps the run took; the search has
+  `intent_family:` and `intent_step:` (`intent_step:[8900 TO 9000]`).
+
 ## [0.25.0] - 2026-11-28
 
 ### Added

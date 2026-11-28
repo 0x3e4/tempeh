@@ -1812,8 +1812,8 @@ self.tempehDE = {
   "{who} came to {host} as scripts and bots": "Skripte und Bots auf {host}, von {who}",
   "{who} flooded {host}": "Flut auf {host}, von {who}",
   "{who} in {n} networks": "{who} in {n} Netzen",
-  "{who} probed {host} for what is there": "Erkundung von {host}, durch {who}",
-  "{who} scraped {host}": "Scraping von {host}, durch {who}",
+  "{who} probed {host} for what is there": "Erkundung auf {host}, von {who}",
+  "{who} scraped {host}": "Scraping auf {host}, von {who}",
   "{who} tried logins on {host}": "Logins auf {host} probiert, von {who}",
   "{who} tried to break into {host}": "Einbruchsversuche auf {host}, von {who}",
   "Its rules in shadow, if enforced": "Seine Regeln im Shadow, wenn scharf",
@@ -1846,8 +1846,14 @@ self.tempehDE = {
   "{n} matches taken on this worker": "{n} Treffer auf diesem Worker ausgenommen",
   "Anyone can send a host and a path: where you can, add what a client cannot choose, such as its network.": "Host und Pfad kann jeder schicken: Nimm, wo es geht, etwas dazu, das ein Client nicht wählen kann, etwa sein Netz.",
   "proxy attempts": "Proxy-Versuche",
-  "{who} tried to reach other sites through tempeh": "Versuche, über tempeh andere Sites zu erreichen, durch {who}",
+  "{who} tried to reach other sites through tempeh": "Versuche, über tempeh andere Sites zu erreichen, von {who}",
   "The same actor": "Derselbe Akteur",
   "Sites it wanted to reach": "Sites, die er erreichen wollte",
-  "sites": "Sites"
+  "sites": "Sites",
+  "an agent run of {family} (steps i{first} to i{last}) from {n} clients": "einem Agent-Lauf von {family} (Schritte i{first} bis i{last}) über {n} Clients",
+  "an agent run of {family} from {n} clients": "einem Agent-Lauf von {family} über {n} Clients",
+  "an AI agent attack framework by the word beside its step numbers: artex, pentest, antifox": "ein KI-Agent-Angriffsframework nach dem Wort vor seinen Schrittnummern: artex, pentest, antifox",
+  "the step number such a framework put into the request: 8920, [8900 TO 9000]": "die Schrittnummer, die so ein Framework in die Anfrage schrieb: 8920, [8900 TO 9000]",
+  "an agent run of {family} (steps i{first} to i{last}) from 1 client": "einem Agent-Lauf von {family} (Schritte i{first} bis i{last}) über 1 Client",
+  "an agent run of {family} from 1 client": "einem Agent-Lauf von {family} über 1 Client"
 };
