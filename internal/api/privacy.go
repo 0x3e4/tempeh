@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/0x3e4/tempeh/internal/events"
@@ -78,6 +80,8 @@ func (a *API) eventFilter(q url.Values) (func(*events.Event) bool, error) {
 	return eventFilter(q)
 }
 
+var errAddressInside = errors.New("with privacy.addresses: pseudonymize the events name no address: give the address alone (203.0.113.7) or its pseudonym, or the field it is written in (path:, user_agent:)")
+
 var errNoNetworks = errors.New("with privacy.addresses: pseudonymize the events name no address, so no network: give one address or its pseudonym")
 
 // addressLike says whether a term names addresses more than one: a
@@ -90,6 +94,68 @@ func addressLike(t search.Term) bool {
 	}
 	return t.Pattern && strings.ContainsAny(t.Value, ".:") && strings.ContainsAny(t.Value, "0123456789") &&
 		strings.Trim(t.Value, "*?0123456789.:abcdefABCDEF") == ""
+}
+
+// Runs of characters an address is written with, looked through for
+// addresses inside a word: 127.0.0.1:443, [::1], "from 203.0.113.7".
+var (
+	ipv4Run = regexp.MustCompile(`[0-9.]+`)
+	ipv4Out = regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}$`) // 127.000.000.001 too
+	ipv6Run = regexp.MustCompile(`[0-9A-Fa-f:.]+`)
+)
+
+// addressSpans finds where s writes an address, alone or inside other
+// text: an IPv4 address in any spelling of four dotted numbers, and an
+// IPv6 one (::ffff:203.0.113.7 as one).
+func addressSpans(s string) [][2]int {
+	var out [][2]int
+	for _, r := range ipv6Run.FindAllStringIndex(s, -1) {
+		v := strings.TrimRight(s[r[0]:r[1]], ".")
+		if strings.Count(v, ":") < 2 {
+			continue
+		}
+		if _, err := netip.ParseAddr(v); err == nil {
+			out = append(out, [2]int{r[0], r[0] + len(v)})
+		}
+	}
+	for _, r := range ipv4Run.FindAllStringIndex(s, -1) {
+		v := strings.Trim(s[r[0]:r[1]], ".")
+		start := r[0] + strings.Index(s[r[0]:r[1]], v)
+		inside := slices.ContainsFunc(out, func(o [2]int) bool { return o[0] <= start && start < o[1] })
+		if ipv4Out.MatchString(v) && !inside {
+			out = append(out, [2]int{start, start + len(v)})
+		}
+	}
+	slices.SortFunc(out, func(a, b [2]int) int { return a[0] - b[0] })
+	return out
+}
+
+// hidesAddress says whether a term writes an address inside other text:
+// with a port, in brackets, in a phrase, in a pattern. Under pseudonyms
+// it can match nothing, and kept as typed it would carry the address into
+// a shared link's scope.
+func hidesAddress(t search.Term) bool {
+	if !t.Pattern {
+		if t.Address() {
+			return false
+		}
+		if p, err := netip.ParsePrefix(t.Value); err == nil && p.Bits() == p.Addr().BitLen() {
+			return false
+		}
+	}
+	return len(addressSpans(t.Value)) > 0
+}
+
+// maskAddresses writes each address inside s as show has it.
+func maskAddresses(s string, show func(string) string) string {
+	var b strings.Builder
+	last := 0
+	for _, sp := range addressSpans(s) {
+		b.WriteString(s[last:sp[0]])
+		b.WriteString(show(s[sp[0]:sp[1]]))
+		last = sp[1]
+	}
+	return b.String() + s[last:]
 }
 
 // asHeld returns the filters as the events hold what they name: with
@@ -118,6 +184,9 @@ func (a *API) asHeld(q url.Values) (url.Values, error) {
 		for _, t := range query.Terms() {
 			if t.Network() || (t.Field == "" || t.Field == "client_ip") && addressLike(t) {
 				return nil, errors.New("q: " + t.Field + ":" + t.Value + ": " + errNoNetworks.Error())
+			}
+			if (t.Field == "" || t.Field == "client_ip") && hidesAddress(t) {
+				return nil, errors.New("q: " + t.Value + ": " + errAddressInside.Error())
 			}
 		}
 		c.Set("q", query.Rewrite(func(t search.Term) (string, bool) {

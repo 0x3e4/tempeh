@@ -74,7 +74,9 @@ pseudonym, or an address, which tempeh turns into today's pseudonym, and so
 does the search for an address (`client_ip:203.0.113.7`, the address as a
 word, or written as `/32` or `/128`). A network or a pattern of addresses
 (`203.0.113.0/24`, `203.0.113.*`) can't be filtered, with or without a
-field: the events name no address.
+field: the events name no address. Nor can an address inside other text
+without a field (`203.0.113.7:443`, `[2001:db8::7]`, `"from 203.0.113.7"`):
+give the address alone, or the field it is written in (`path:`).
 
 **Acting on a client.** *Ban*, *forgive* and *always allow* in a trace,
 and `POST /v1/bans` with `{"kind": "ip", "value": "ip-…"}`, take the

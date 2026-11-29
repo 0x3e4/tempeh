@@ -329,6 +329,15 @@ func shareScope(q url.Values, detail string) string {
 				return maskPattern(t.Value), true
 			case t.Field == "client_ip" || t.Field == "" && (t.Address() || isPrefix(t.Value)):
 				return addr(t.Value), true
+			case t.Field == "" && hidesAddress(t):
+				// 203.0.113.7:443, [::1], "from 203.0.113.7": each address
+				// in it as a masked one shows.
+				return maskAddresses(t.Value, func(v string) string {
+					if _, err := netip.ParseAddr(v); err == nil {
+						return share.Mask(v)
+					}
+					return "…"
+				}), true
 			}
 			return "", false
 		}) + "\""

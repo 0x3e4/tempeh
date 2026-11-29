@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/0x3e4/tempeh/internal/privacy"
+	"github.com/0x3e4/tempeh/internal/share"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -316,11 +318,24 @@ func TestShareManyLinkPseudonymScope(t *testing.T) {
 		{`path:\"/.env\" OR 127.0.0.1*`, http.StatusBadRequest},
 		{`path:\"/.env\" OR 127.0.0.0/24`, http.StatusBadRequest},
 		{`path:\"/.env\" OR client_ip:::ffff:127.0.0.0/120`, http.StatusBadRequest},
+		// An address inside other text (pasted from a log, with a port, in a
+		// phrase or a pattern) is refused too.
+		{`path:\"/.env\" OR 127.0.0.1:443`, http.StatusBadRequest},
+		{`path:\"/.env\" OR \"[::1]:443\"`, http.StatusBadRequest},
+		{`path:\"/.env\" OR \"[::1]\"`, http.StatusBadRequest},
+		{`path:\"/.env\" OR \"from 127.0.0.1\"`, http.StatusBadRequest},
+		{`path:\"/.env\" OR 127.0.0.1/*`, http.StatusBadRequest},
+		{`path:\"/.env\" OR *=127.0.0.1*`, http.StatusBadRequest},
+		{`path:\"/.env\" OR 127.0.0.1\\*`, http.StatusBadRequest},
+		{`path:\"/.env\" OR 127.000.000.001`, http.StatusBadRequest},
+		{`path:\"/.env\" OR 127.0.0.1/33`, http.StatusBadRequest},
+		{`path:\"/.env\" OR client_ip:\"127.0.0.1:443\"`, http.StatusBadRequest},
+		{`path:\"/.env\" OR path:\"/127.0.0.1:443\"`, http.StatusCreated}, // in a field of its own: as typed
 	} {
 		for _, detail := range []string{"technical", "summary"} {
 			var link ShareLink
 			code := e.call("POST", "/v1/shares", "admin", []byte(`{"filter":{"q":"`+c.q+`"},"detail":"`+detail+`","views":0}`), &link)
-			if code != c.code || strings.Contains(link.Scope, "127.0.0.") {
+			if code != c.code || c.code == http.StatusCreated && !strings.Contains(c.q, `path:\"/127`) && strings.Contains(link.Scope, "127.0.0.") || strings.Contains(link.Scope, "::1") {
 				t.Errorf("%s, %s: %d %q", c.q, detail, code, link.Scope)
 			}
 		}
@@ -408,5 +423,23 @@ func TestShareManyLinkQuery(t *testing.T) {
 	if code := e.call("POST", "/v1/shares", "admin", []byte(`{"filter":{"q":"ip:127.0.0.1"},"detail":"technical","views":0}`), &link); code != http.StatusCreated ||
 		link.Scope != `matching "ip:`+e.a.Edge.Privacy.Of("127.0.0.1")+`"` {
 		t.Errorf("with pseudonyms: %d %+v", code, link)
+	}
+}
+
+// A summary masks an address written inside a word, as it masks one
+// written alone.
+func TestShareScopeMasksAddressInside(t *testing.T) {
+	q := url.Values{"q": {`path:"/x" OR "from 203.0.113.7" OR 203.0.113.9:443 OR "[2001:db8::5]:8443"`}}
+	s := shareScope(q, share.Summary)
+	for _, raw := range []string{"203.0.113.7", "203.0.113.9", "2001:db8::5"} {
+		if strings.Contains(s, raw) {
+			t.Errorf("%q in %s", raw, s)
+		}
+	}
+	if !strings.Contains(s, `"from `+share.Mask("203.0.113.7")+`"`) || !strings.Contains(s, share.Mask("203.0.113.9")+":443") {
+		t.Errorf("%s", s)
+	}
+	if s := shareScope(q, share.Technical); !strings.Contains(s, "203.0.113.9:443") {
+		t.Errorf("technical: %s", s)
 	}
 }
