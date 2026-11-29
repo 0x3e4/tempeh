@@ -1,16 +1,21 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/share"
+	"github.com/0x3e4/tempeh/internal/sitestyle"
 )
 
 // Pages is the response of GET /api/pages: the theme of the pages tempeh
@@ -27,13 +32,77 @@ type Pages struct {
 	// Languages the preview can show: tempeh's own and the theme's
 	// translations.
 	Languages []string `json:"languages"`
+	// Site is what was read off the host's own pages, when its theme
+	// takes part of it (pages.from_site) and it is one host, not
+	// *.domain.
+	Site *SiteLook `json:"site,omitempty"`
+}
+
+// SiteLook is a host's read for pages.from_site: when, from where, what
+// was found (the logo by its type: the preview shows it), and the theme
+// its pages show with it.
+type SiteLook struct {
+	sitestyle.Status
+	Shown *page.Theme `json:"shown,omitempty"`
+}
+
+// siteLook is host's read, nil for no host, *.domain or a theme that
+// takes nothing from the site.
+func (a *API) siteLook(th *page.Theme, host string) *SiteLook {
+	if host == "" || strings.HasPrefix(host, "*") || len(th.FromSite) == 0 || a.Edge == nil || a.Edge.Sites == nil {
+		return nil
+	}
+	st := a.Edge.Sites.Status(host)
+	look := &SiteLook{Status: st}
+	if st.Site != nil {
+		cp := *st.Site
+		cp.Logo = nil
+		look.Site = &cp
+		look.Shown = th.WithSite(st.Site)
+	}
+	return look
+}
+
+// siteOf is what was read for host, nil for nothing or *.domain.
+func (a *API) siteOf(host string) *page.Site {
+	if host == "" || strings.HasPrefix(host, "*") || a.Edge == nil {
+		return nil
+	}
+	return a.Edge.Sites.Site(host)
+}
+
+// refreshSite reads a host's look now (POST /api/pages/site?host=): at most
+// every half minute, and only for a host whose pages take part of it.
+func (a *API) refreshSite(w http.ResponseWriter, r *http.Request) {
+	host, ok := config.HostPattern(r.URL.Query().Get("host"))
+	if !ok || strings.HasPrefix(host, "*") {
+		writeErr(w, http.StatusBadRequest, "host: one host name")
+		return
+	}
+	if a.Edge == nil || a.Edge.Sites == nil {
+		writeErr(w, http.StatusConflict, "site looks are not kept here")
+		return
+	}
+	note(r, "host", host)
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	switch _, err := a.Edge.Sites.Refresh(ctx, host); {
+	case errors.Is(err, sitestyle.ErrNotTaken):
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	case errors.Is(err, sitestyle.ErrBusy), errors.Is(err, sitestyle.ErrTooSoon):
+		writeErr(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
+	// A failed read is in the look's error, beside the last good one.
+	writeJSON(w, http.StatusOK, a.siteLook(a.Config().Pages.For(host), host))
 }
 
 func (a *API) pages(w http.ResponseWriter, r *http.Request) {
 	all := &a.Config().Pages
 	host := r.URL.Query().Get("host")
 	th := all.For(host)
-	rep := Pages{Host: host, Theme: th, Base: all, Logo: th.Logo, Hosts: all.HostNames()}
+	rep := Pages{Host: host, Theme: th, Base: all, Logo: th.Logo, Hosts: all.HostNames(), Site: a.siteLook(th, host)}
 	if host == "" {
 		d := page.Defaults()
 		rep.Base = &d
@@ -94,7 +163,11 @@ func (a *API) pagePreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-		d, err := th.Draft([]byte(r.PostFormValue("draft")))
+		var base *page.Theme
+		if q.Get("host") != "" {
+			base = &a.Config().Pages // what saving it compares with
+		}
+		d, err := th.Draft([]byte(r.PostFormValue("draft")), base)
 		if err != nil {
 			h.Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusUnprocessableEntity)
@@ -103,6 +176,9 @@ func (a *API) pagePreview(w http.ResponseWriter, r *http.Request) {
 		}
 		th = d
 	}
+	// As the host's visitors see it: with the site's look, below what the
+	// host's own settings (and the draft's changes) set.
+	th = th.WithSite(a.siteOf(q.Get("host")))
 	if l := q.Get("lang"); l != "" {
 		th = th.In(l) // as a visitor whose browser asks for it sees it
 	}

@@ -6518,9 +6518,14 @@
   // #abc and #AABBCC are #aabbcc, the only form a color input takes.
   const hex6 = (c) => /^#[0-9a-f]{3}$/i.test(c) ? ("#" + c.slice(1).split("").map((x) => x + x).join("")).toLowerCase() : String(c || "").toLowerCase();
 
+  // What pages.from_site can take from a host's own start page.
+  const SITE_PARTS = [["colors", tr("colors")], ["font", tr("font")], ["logo", tr("logo")], ["name", tr("name")]];
+  const siteParts = (list) => SITE_PARTS.map(([k]) => k).filter((k) => (list || []).includes(k));
+
   function draftOf(theme) {
     return {
       site_name: theme.site_name || "", lang: theme.lang, font: theme.font, translate: theme.translate !== false,
+      from_site: siteParts(theme.from_site),
       light: Object.fromEntries(PAGE_COLORS.map(([k]) => [k, hex6(theme.light[k])])),
       dark: Object.fromEntries(PAGE_COLORS.map(([k]) => [k, hex6(theme.dark[k])])),
       texts: { ...theme.texts },
@@ -6536,6 +6541,7 @@
   function pagesYAML() {
     const d = sent(), base = draftOf(pages.rep.base), q = JSON.stringify, out = [];
     for (const k of ["site_name", "lang", "font", "translate"]) if (d[k] !== base[k]) out.push(k + ": " + q(d[k]));
+    if (q(d.from_site) !== q(base.from_site)) out.push("from_site: " + q(d.from_site));
     for (const scheme of ["light", "dark"]) {
       const changed = PAGE_COLORS.filter(([k]) => d[scheme][k] !== base[scheme][k]);
       if (changed.length) out.push(scheme + ":", ...changed.map(([k]) => "  " + k + ": " + q(d[scheme][k])));
@@ -6631,8 +6637,101 @@
           : r.logo ? trn("Logo: {file}. Logos are files: set pages.logo in tempeh.yaml; none shows no logo.", { file: el("code", {}, clean(r.logo)) })
           : tr("tempeh's logo. Your own is a file: set pages.logo in tempeh.yaml (PNG, JPEG, GIF, WebP or SVG, up to 64 KB); none shows no logo.")),
         colors,
-        el("div", { class: "field" }, el("span", { class: "field__label" }, tr("links at the foot (http, https or mailto)")), links)));
+        el("div", { class: "field" }, el("span", { class: "field__label" }, tr("links at the foot (http, https or mailto)")), links)),
+      el("fieldset", { class: "pages__group" },
+        el("legend", { class: "pages__legend" }, tr("from the site")),
+        el("div", { class: "pages__parts", role: "group", "aria-label": tr("what the pages take from the host's own start page") },
+          SITE_PARTS.map(([k, label]) => el("label", { class: "check" },
+            el("input", { type: "checkbox", checked: d.from_site.includes(k), onchange: (ev) => {
+              d.from_site = siteParts(ev.target.checked ? [...d.from_site, k] : d.from_site.filter((x) => x !== k));
+              renderSiteLook();
+              previewPages();
+            } }), " ", label))),
+        el("p", { class: "meta" }, tr("tempeh reads the host's own start page in the background, through its upstream, about once a day. A setting a host's own entry sets wins over the site's; the site's win over the settings for all hosts.")),
+        el("div", { id: "pages-site" })));
+    renderSiteLook();
     showPageTexts();
+  }
+
+  // What was read off the host's own start page, and what to do with it.
+  function renderSiteLook() {
+    const box = $("pages-site");
+    if (!box) return;
+    const d = pages.draft, r = pages.rep, s = r.site, host = pages.host;
+    const meta = (text) => el("p", { class: "meta" }, text);
+    if (!host || host.startsWith("*.")) {
+      box.replaceChildren(meta(tr("Each host's look is read from its own start page: pick a host to see what was found.")));
+      return;
+    }
+    if (!d.from_site.length) {
+      box.replaceChildren();
+      return;
+    }
+    if (!s) {
+      box.replaceChildren(meta(tr("Saved into tempeh.yaml, tempeh reads this host's start page.")));
+      return;
+    }
+    const found = s.site || {};
+    const wants = s.wants || [];
+    if (!wants.length) { // a host tempeh.yaml doesn't name, not learned yet
+      box.replaceChildren(meta(tr("Not read yet: tempeh reads it once the host serves a page, or once tempeh.yaml names it.")));
+      return;
+    }
+    const src = (k) => s.sources && s.sources[k] ? " (" + clean(s.sources[k]) + ")" : "";
+    const swatch = (c) => {
+      if (!c) return el("span", { class: "meta" }, "–");
+      const sw = el("span", { class: "pages__swatch", "aria-hidden": "true" });
+      sw.style.background = c;
+      return el("span", {}, sw, " ", el("code", {}, c));
+    };
+    const rows = [];
+    if (wants.includes("name")) rows.push([tr("name"), found.name ? clean(found.name) + src("name") : tr("none found")]);
+    if (wants.includes("font")) rows.push([tr("font"), found.font ? found.font + src("font") : tr("none found")]);
+    if (wants.includes("logo")) rows.push([tr("logo"), found.logo_type ? tr("found, shown in the preview") + src("logo") : tr("none found")]);
+    const colors = wants.includes("colors") && s.site ? el("table", { class: "pages__colors" },
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("color")), el("th", { scope: "col" }, tr("light")), el("th", { scope: "col" }, tr("dark")))),
+      el("tbody", {}, [["background", tr("background")], ["text", tr("text")], ["accent", tr("accent and links")]].map(([k, label]) =>
+        el("tr", {}, el("th", { scope: "row" }, label), ["light", "dark"].map((sc) => el("td", { title: s.sources && s.sources[sc + "." + k] || "" }, swatch((found[sc] || {})[k]))))))) : null;
+    const read = el("button", { type: "button", class: "btn", hidden: !allowed.admin }, s.busy ? tr("reading…") : tr("read again"));
+    read.disabled = !!s.busy;
+    read.addEventListener("click", async () => {
+      read.disabled = true;
+      read.textContent = tr("reading…");
+      try {
+        r.site = await write("POST", "api/pages/site?host=" + encodeURIComponent(host));
+        renderSiteLook();
+        previewPages();
+      } catch (err) {
+        read.disabled = false;
+        read.textContent = tr("read again");
+        $("pages-hint").textContent = tr("Not read: {error}", { error: clean(err.message) });
+      }
+    });
+    // The look as values of the host's own: the fields take them, and
+    // from_site keeps only the logo, which the editor can't set. A field
+    // changed in the draft and not saved yet keeps what was typed.
+    const keep = s.shown ? el("button", { type: "button", class: "btn", onclick: () => {
+      const shown = s.shown, saved = draftOf(r.theme);
+      if (d.from_site.includes("name") && d.site_name === saved.site_name) d.site_name = shown.site_name || "";
+      if (d.from_site.includes("font") && d.font === saved.font) d.font = shown.font;
+      if (d.from_site.includes("colors")) {
+        for (const sc of ["light", "dark"]) {
+          for (const [k] of PAGE_COLORS) if (d[sc][k] === saved[sc][k]) d[sc][k] = hex6(shown[sc][k]);
+        }
+      }
+      d.from_site = d.from_site.filter((x) => x === "logo");
+      renderPageFields();
+      previewPages();
+      $("pages-hint").textContent = tr("The site's look is in the fields now: save to keep it.");
+    } }, tr("keep as fixed values")) : null;
+    box.replaceChildren(
+      meta(s.fetched ? tr("Read {time}.", { time: since(s.fetched) }) : s.busy ? tr("Reading now.") : tr("Not read yet: tempeh reads it in the background, or now.")),
+      s.error ? el("p", { class: "meta pages__site-error" }, s.site ? tr("The last read failed, the pages keep the look read before: {error}", { error: clean(s.error) })
+        : tr("The read failed: {error}", { error: clean(s.error) })) : null,
+      rows.length ? el("dl", { class: "pages__found" }, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])) : null,
+      colors,
+      wants.includes("colors") && s.site ? meta(tr("As the site sets them. The pages fit them to stay readable: text, accent and error each at 4.5:1 or more on the background.")) : null,
+      el("div", { class: "field-row" }, read, keep));
   }
 
   // Shows the texts of the page in the preview; the others keep their drafts.
@@ -6733,6 +6832,7 @@
   function pagesChanges() {
     const d = sent(), base = draftOf(pages.rep.base), q = JSON.stringify, out = {};
     for (const k of ["site_name", "lang", "font", "translate"]) if (d[k] !== base[k]) out[k] = d[k];
+    if (q(d.from_site) !== q(base.from_site)) out.from_site = d.from_site;
     for (const scheme of ["light", "dark"]) {
       const changed = PAGE_COLORS.filter(([k]) => d[scheme][k] !== base[scheme][k]);
       if (changed.length) out[scheme] = Object.fromEntries(changed.map(([k]) => [k, d[scheme][k]]));

@@ -1054,6 +1054,7 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/mcp/grants/{id}", a.audited(a.endMCPGrant))
 	mux.HandleFunc("GET /api/audit", a.adminOnly(a.listAudit))
 	mux.HandleFunc("POST /api/pages", adm(a.savePages))
+	mux.HandleFunc("POST /api/pages/site", adm(a.refreshSite))
 	mux.HandleFunc("POST /api/tokens", adm(a.createToken))
 	mux.HandleFunc("DELETE /api/tokens/{id}", adm(a.removeToken))
 }

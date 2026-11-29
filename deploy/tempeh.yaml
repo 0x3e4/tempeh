@@ -459,8 +459,14 @@ pages:
   # headers. Scripts and API calls keep the app's answer. The upstream not
   # answering at all always gets the page (502, or 504 on a timeout).
   errors: []              # e.g. [404, 500, 502, 503, 504]
+  # What the pages take from each host's own start page, read in the
+  # background through its upstream about once a day: colors, font, logo,
+  # name. A host's own settings win over the site's; the site's win over
+  # those above.
+  from_site: []           # e.g. [colors, font]
   # hosts:
   #   shop.example.com: {site_name: Example Outlet, light: {accent: "#8a3b12"}}
+  #   blog.example.com: {from_site: [colors, font, logo, name]}
 
 # Hold crawlers and AI fetchers to each site's robots.txt: tempeh reads the
 # file from the upstream when a bot first asks for a host and sets

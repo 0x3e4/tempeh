@@ -53,6 +53,20 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 			io.WriteString(w, "User-agent: CCBot\nDisallow: /private\n")
 			return // tempeh's own fetch: not a request that went through
 		}
+		if r.UserAgent() == "tempeh site-style" { // tempeh reading the site's look
+			h.fetched.Store(r.Host, true)
+			switch r.URL.Path {
+			case "/":
+				w.Header().Set("Content-Type", "text/html")
+				io.WriteString(w, `<html><head><meta property="og:site_name" content="The Upstream Shop"><link rel="stylesheet" href="/my%20site.css"></head><body>`)
+			case "/my site.css": // escaped once in the link, decoded once here
+				w.Header().Set("Content-Type", "text/css")
+				io.WriteString(w, `:root{--primary:#0b5394} body{background:#fdfcf7;color:#1c1c1c}`)
+			default:
+				http.NotFound(w, r)
+			}
+			return
+		}
 		if r.UserAgent() == "tempeh openapi" { // tempeh fetching the API's document
 			if r.URL.Path != "/api/openapi.json" {
 				http.NotFound(w, r)

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- tempeh's pages can look like the site behind them: `pages.from_site`
+  (for all hosts or per host) takes `colors`, `font`, `logo` and `name`
+  from each host's own start page. tempeh reads it in the background
+  through the host's upstream, about once a day, following stylesheets,
+  the manifest and icons on the same host only, and keeps the last good
+  read in `site-looks.json`. Only checked values reach a page, fitted to a
+  contrast of 4.5:1. A host's own settings win over the site's, the site's
+  over the settings for all hosts. The page editor shows what was read and
+  from where, reads again, and keeps the look as fixed values.
 - More bots are verified by what their operators publish: AhrefsBot,
   DuckAssistBot and MistralAI-User by their address lists, Amazonbot by
   the list Amazon shows on a page, and Bytespider by reverse DNS

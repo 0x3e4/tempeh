@@ -119,7 +119,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 
 | | |
 | --- | --- |
-| **Challenges** | A proof of work that grows with the risk, browser checks against automation, a wait for browsers without JavaScript, and Privacy Pass on Safari. The cookie is bound to network, JA4 and User-Agent. Pages in your site's look, in 11 languages, and error pages for your services' 404s and 5xx. [More](challenges.md#challenges) |
+| **Challenges** | A proof of work that grows with the risk, browser checks against automation, a wait for browsers without JavaScript, and Privacy Pass on Safari. The cookie is bound to network, JA4 and User-Agent. Pages in your site's look, set or read off each site itself, in 11 languages, and error pages for your services' 404s and 5xx. [More](challenges.md#challenges) |
 | **Labyrinth** | A crawler that takes what it was refused can be sent into generated pages instead. [More](ai-bots-and-agents.md#labyrinth) |
 | **Bans and kernel blocking** | Bans for repeat offenders that double. A separate `tempeh enforce` container (only `CAP_NET_ADMIN`) drops them with nftables before the TCP handshake: port-scoped, expiring, updated incrementally. [More](kernel-blocking.md#kernel-blocking) |
 | **Edge protection** | HTTP/3 as the first hop, with Retry under load and no replayable 0-RTT; read timeouts, small bodies buffered, a concurrency cap per client, a tarpit, and responses withheld that would leak memory through a session cookie. Behind a CDN, what goes round it is refused. [More](behind-a-cdn.md#lock-the-origin) |

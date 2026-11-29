@@ -53,6 +53,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/rollout"
+	"github.com/0x3e4/tempeh/internal/sitestyle"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/swarm"
@@ -206,6 +207,9 @@ type Server struct {
 	tokenNonces *nonces
 	// APIs keeps the OpenAPI documents of openapi.apis.
 	APIs *openapi.Set
+	// Sites keeps the look read off each host's own pages, for
+	// pages.from_site (nil: none read).
+	Sites *sitestyle.Store
 	// apiBuffered is how many bytes bodies read whole for their API's
 	// schema may take, against apiBufferBudget.
 	apiBuffered atomic.Int64
@@ -1408,7 +1412,7 @@ func (s *Server) showPage(w http.ResponseWriter, r *http.Request, req *engine.Re
 	h.Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
-		_ = s.limits.Load().pages.For(r.Host).In(r.Header.Get("Accept-Language")).Render(w,
+		_ = s.theme(s.limits.Load(), r.Host).In(r.Header.Get("Accept-Language")).Render(w,
 			page.Page{Nonce: nonce, Reference: req.ID, Error: errStatus, Notice: notice})
 	}
 }

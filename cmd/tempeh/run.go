@@ -49,6 +49,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/rollout"
 	"github.com/0x3e4/tempeh/internal/sigma"
+	"github.com/0x3e4/tempeh/internal/sitestyle"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/verify"
@@ -470,6 +471,8 @@ func cmdRun(args []string) error {
 	srv.Privacy = pseudonyms
 	srv.Bots = botRules
 	srv.Shares = shares
+	// The look of each host's own pages, for pages.from_site.
+	srv.SetSites(sitestyle.New(srv.SiteGet, stateFile(cfg, "site-looks.json"), log))
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
 	// What other workers escalated is taken as this worker would escalate
 	// it: nothing of kernel.never_escalate here (a worker on an older
@@ -764,6 +767,7 @@ func cmdRun(args []string) error {
 	go srv.Notifier.Run(ctx)
 	srv.Lookups.Start(ctx)
 	go srv.Reporter.Run(ctx)
+	go srv.Sites.Run(ctx)
 	go srv.Notifier.WatchAttacks(ctx, srv.Counters.Blocked.Load, func() []string { return attackSummary(srv) })
 
 	if cfg.WatchRules > 0 {

@@ -319,7 +319,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.R
 		ch.Wait = int(opts.waitFor / time.Second)
 		ch.Refresh = ChallengePath + "?wait=" + s.newWait(req, opts.waitFor, now) + "&to=" + url.QueryEscape(localPath(r.URL.RequestURI()))
 	}
-	_ = lim.pages.For(r.Host).In(r.Header.Get("Accept-Language")).Render(w, page.Page{Nonce: nonce, Reference: req.ID, Challenge: ch})
+	_ = s.theme(lim, r.Host).In(r.Header.Get("Accept-Language")).Render(w, page.Page{Nonce: nonce, Reference: req.ID, Challenge: ch})
 }
 
 // answerChallenge takes the answer to a challenge and, if it is right,

@@ -101,7 +101,8 @@ for `simulate`, and its own `audit.<node>.jsonl`.
 
 **What stays per worker:** the concurrency cap per client
 (`limits.max_inflight_per_client`), the tarpit, the learned route costs,
-robots.txt, alerts and the counters on `/metrics` (`sum()` them).
+robots.txt, the [site looks](pages.md#the-sites-own-look) of `pages.from_site`, alerts and the
+counters on `/metrics` (`sum()` them).
 
 ## How the workers sync
 

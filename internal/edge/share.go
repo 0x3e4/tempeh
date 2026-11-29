@@ -56,7 +56,7 @@ func (s *Server) serveShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	theme := s.limits.Load().pages.For(r.Host)
+	theme := s.theme(s.limits.Load(), r.Host)
 	img, typ := theme.PreviewImage()
 	token := strings.TrimPrefix(r.URL.Path, SharePath)
 	if token == shareImage {
@@ -108,6 +108,6 @@ func (s *Server) serveShare(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", page.ShareCSP(p.Nonce))
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
-		_ = s.limits.Load().pages.For(r.Host).In(r.Header.Get("Accept-Language")).RenderShare(w, p)
+		_ = s.theme(s.limits.Load(), r.Host).In(r.Header.Get("Accept-Language")).RenderShare(w, p)
 	}
 }

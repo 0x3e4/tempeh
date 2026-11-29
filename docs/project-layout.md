@@ -72,6 +72,7 @@
 | `internal/onion` | the addresses tor gives an onion service's visitors: one client per circuit |
 | `internal/openapi` | OpenAPI documents: loading, checking requests, learning endpoints, drafts |
 | `internal/page` | the challenge, blocked and error pages, their themes and languages |
+| `internal/sitestyle` | a site's look read off its own start page for `pages.from_site`: HTML, CSS colors and fonts, manifest and icons, checked values only; kept per host and read again in the background |
 | `internal/pattern` | rules from an attack: feature combinations its requests share and good requests do not, as suggestions with their CEL |
 | `internal/privacy` | pseudonyms of client addresses, with a key that moves on every day |
 | `internal/privacypass` | Privacy Pass tokens (RFC 9576 to 9578): challenges, verification, issuer keys |

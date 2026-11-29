@@ -851,6 +851,12 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 .pages__colors { width: auto; }
 .pages__colors th[scope="row"] { color: var(--color-muted); font-weight: inherit; }
 .pages__color { display: block; width: 4rem; height: 1.75rem; padding: 0; border: var(--rule-hair) solid var(--color-muted); background: none; cursor: pointer; }
+.pages__parts { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-md); }
+.pages__found { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2xs) var(--space-sm); margin: 0; font-size: var(--text-sm); }
+.pages__found dt { color: var(--color-muted); }
+.pages__found dd { margin: 0; overflow-wrap: anywhere; }
+.pages__swatch { display: inline-block; width: 0.875rem; height: 0.875rem; border: var(--rule-hair) solid var(--color-muted); vertical-align: -0.125rem; }
+.pages__site-error { color: var(--color-error); }
 .pages__out { display: grid; gap: var(--space-sm); min-width: 0; }
 .pages__frame { display: block; width: 100%; height: 30rem; border: var(--rule-hair) solid var(--color-rule-2); background: var(--color-paper-2); }
 

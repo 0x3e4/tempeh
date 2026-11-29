@@ -87,6 +87,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
 		botCategories: cfg.Bots.Categories, originLock: lock, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+	s.configureSites()
 }
 
 // roundTheProxy reports whether req is for a host of origin_lock and came
@@ -260,8 +261,13 @@ func (s *Server) checkResponse(resp *http.Response) error {
 	}
 	if rc != nil && resp.StatusCode >= 400 && wantsPage(resp.Request) {
 		if th := lim.pages.For(rc.req.Host); th.Replaces(resp.StatusCode) {
-			replaceError(resp, th.In(resp.Request.Header.Get("Accept-Language")), rc.req.ID)
+			replaceError(resp, s.theme(lim, rc.req.Host).In(resp.Request.Header.Get("Accept-Language")), rc.req.ID)
 		}
+	}
+	if rc != nil && s.Sites != nil && resp.StatusCode == http.StatusOK && wantsPage(resp.Request) &&
+		strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		// A page of a host tempeh.yaml doesn't name: its look is learned.
+		s.Sites.Seen(lim.pages.For(rc.req.Host), rc.req.Host, s.addedHost)
 	}
 	return nil
 }

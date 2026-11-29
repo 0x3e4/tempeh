@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/page"
 )
 
 // PagesSave is the body of POST /api/pages: what the pages editor changes,
@@ -19,7 +20,7 @@ type PagesSave struct {
 
 // pageKeys are what the editor changes; the rest of pages: is changed in
 // the file.
-var pageKeys = []string{"site_name", "lang", "font", "translate", "light", "dark", "texts", "links"}
+var pageKeys = []string{"site_name", "lang", "font", "translate", "light", "dark", "texts", "links", "from_site"}
 
 // savePages writes the editor's changes into tempeh.yaml: for every host
 // key by key, so what the file sets beside them stays; for one host its
@@ -41,6 +42,10 @@ func (a *API) savePages(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusBadRequest, "settings: "+k+" is a mapping")
 				return
 			}
+		}
+		if k == "from_site" && !siteParts(v) {
+			writeErr(w, http.StatusBadRequest, "settings: from_site is a list of "+strings.Join(page.SiteParts, ", "))
+			return
 		}
 	}
 	host := ""
@@ -87,4 +92,21 @@ func sortedKeys(m map[string]any) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// siteParts reports whether v is a list of page.SiteParts, each once.
+func siteParts(v any) bool {
+	list, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, x := range list {
+		s, ok := x.(string)
+		if !ok || !slices.Contains(page.SiteParts, s) || seen[s] {
+			return false
+		}
+		seen[s] = true
+	}
+	return true
 }

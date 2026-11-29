@@ -62,6 +62,11 @@ type Theme struct {
 	// error page in this theme instead. tempeh's own error, the upstream
 	// not answering, always gets one.
 	Errors []int `yaml:"errors" json:"errors"`
+	// FromSite takes what it names from the host's own start page, read
+	// in the background (package sitestyle): colors, font, logo, name.
+	// A value a host's override sets itself wins over the site's; the
+	// site's win over the settings for all hosts.
+	FromSite []string `yaml:"from_site" json:"from_site"`
 	// Hosts override any of the above for a host ("shop.example.com") or
 	// a domain's subdomains ("*.example.com"). An override starts from
 	// the settings above, not from another override.
@@ -75,6 +80,10 @@ type Theme struct {
 	previewType string
 	hosts       map[string]*Theme
 	langs       map[string]*Theme // by lowercased language tag, with Translate
+	// explicit are the settings a host's override sets itself ("font",
+	// "light.accent"): those the site's look doesn't replace. nil for the
+	// settings for all hosts.
+	explicit map[string]bool
 }
 
 // Colors are hex colors (#rgb or #rrggbb).
@@ -248,6 +257,7 @@ func (t *Theme) Prepare() error {
 		if err := o.check(); err != nil {
 			return fmt.Errorf("hosts: %s: %w", host, err)
 		}
+		o.explicit = explicitKeys(&node)
 		if o.Logo != t.Logo {
 			if err := o.readLogo(); err != nil {
 				return fmt.Errorf("hosts: %s: %w", host, err)
@@ -265,8 +275,48 @@ func (t *Theme) clone() *Theme {
 	c.Links = slices.Clone(t.Links)
 	c.Errors = slices.Clone(t.Errors) // a draft decodes into these
 	c.Translations = maps.Clone(t.Translations)
+	c.FromSite = slices.Clone(t.FromSite)
+	c.explicit = maps.Clone(t.explicit)
 	c.Hosts, c.hosts, c.langs = nil, nil, nil
 	return &c
+}
+
+// explicitKeys are the settings an override's YAML sets: its keys, and
+// under light and dark each color ("light.accent"), through anchors
+// (*name) and merge keys (<<) as the decoder reads them.
+func explicitKeys(node *yaml.Node) map[string]bool {
+	out := map[string]bool{}
+	var walk func(n *yaml.Node, prefix string, depth int)
+	walk = func(n *yaml.Node, prefix string, depth int) {
+		for n != nil && n.Kind == yaml.AliasNode {
+			n = n.Alias
+		}
+		if n == nil || n.Kind != yaml.MappingNode || depth > 8 {
+			return
+		}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, v := n.Content[i], n.Content[i+1]
+			if k.Tag == "!!merge" || k.Value == "<<" && k.Tag == "" {
+				for v != nil && v.Kind == yaml.AliasNode {
+					v = v.Alias
+				}
+				if v != nil && v.Kind == yaml.SequenceNode {
+					for _, m := range v.Content {
+						walk(m, prefix, depth+1)
+					}
+				} else {
+					walk(v, prefix, depth+1)
+				}
+				continue
+			}
+			out[prefix+k.Value] = true
+			if prefix == "" && (k.Value == "light" || k.Value == "dark") {
+				walk(v, k.Value+".", depth+1)
+			}
+		}
+	}
+	walk(node, "", 0)
+	return out
 }
 
 func (t *Theme) check() error {
@@ -284,6 +334,14 @@ func (t *Theme) check() error {
 	}
 	if err := text("site_name", t.SiteName, 100, false); err != nil {
 		return err
+	}
+	for i, f := range t.FromSite {
+		if !slices.Contains(SiteParts, f) {
+			return fmt.Errorf("from_site: %q is not one of %s", f, strings.Join(SiteParts, ", "))
+		}
+		if slices.Contains(t.FromSite[:i], f) {
+			return fmt.Errorf("from_site: %s twice", f)
+		}
 	}
 	for scheme, c := range map[string]Colors{"light": t.Light, "dark": t.Dark} {
 		for name, v := range map[string]string{"background": c.Background, "text": c.Text, "muted": c.Muted,
@@ -403,17 +461,39 @@ func (t *Theme) readLogo() error {
 	if len(data) > maxLogo {
 		return fmt.Errorf("logo: %s is larger than 64 KB", t.Logo)
 	}
-	typ := http.DetectContentType(data)
-	switch {
-	case typ == "image/png" || typ == "image/jpeg" || typ == "image/gif" || typ == "image/webp":
-		t.preview, t.previewType = data, typ
-	case strings.EqualFold(filepath.Ext(t.Logo), ".svg") && bytes.Contains(data, []byte("<svg")):
-		typ = "image/svg+xml"
-	default:
+	typ, ok := LogoType(data, strings.EqualFold(filepath.Ext(t.Logo), ".svg"))
+	if !ok || typ == "image/x-icon" {
 		return fmt.Errorf("logo: %s is not a PNG, JPEG, GIF, WebP or SVG image", t.Logo)
 	}
-	t.logo = template.URL("data:" + typ + ";base64," + base64.StdEncoding.EncodeToString(data))
+	t.setLogo(data, typ)
 	return nil
+}
+
+// setLogo embeds a checked logo; a raster one is the link preview too.
+func (t *Theme) setLogo(data []byte, typ string) {
+	t.preview, t.previewType = nil, ""
+	switch typ {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		t.preview, t.previewType = data, typ
+	}
+	t.logo = template.URL("data:" + typ + ";base64," + base64.StdEncoding.EncodeToString(data))
+}
+
+// LogoType is the type of a logo image of up to 64 KB, by its content: PNG,
+// JPEG, GIF, WebP, an icon file, or SVG when svg says the name or type
+// is SVG's and it holds an <svg element. ok is false for anything else.
+func LogoType(data []byte, svg bool) (typ string, ok bool) {
+	if len(data) == 0 || len(data) > maxLogo {
+		return "", false
+	}
+	switch typ = http.DetectContentType(data); typ {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/x-icon":
+		return typ, true
+	}
+	if svg && bytes.Contains(data, []byte("<svg")) {
+		return "image/svg+xml", true
+	}
+	return "", false
 }
 
 // For returns the theme for a request's Host: an exact match, else the
@@ -460,8 +540,11 @@ func (t *Theme) PreviewImage() ([]byte, string) { return t.preview, t.previewTyp
 
 // Draft applies a theme edited elsewhere (the dashboard's editor), as
 // JSON, on top of t and checks it. It cannot name a logo file: the draft
-// keeps t's logo.
-func (t *Theme) Draft(data []byte) (*Theme, error) {
+// keeps t's logo. For one host's override, base is the settings for all
+// hosts (nil for those themselves): the draft's own settings, those
+// the site's look doesn't replace, are what it sets differently from
+// base, as saving it writes them.
+func (t *Theme) Draft(data []byte, base *Theme) (*Theme, error) {
 	d := t.clone()
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -471,8 +554,33 @@ func (t *Theme) Draft(data []byte) (*Theme, error) {
 	if err := d.check(); err != nil {
 		return nil, err
 	}
+	if base != nil {
+		d.markChanged(base)
+	}
 	d.localize()
 	return d, nil
+}
+
+// markChanged makes what d sets differently from t its own settings, and
+// only those.
+func (d *Theme) markChanged(t *Theme) {
+	d.explicit = map[string]bool{}
+	mark := func(k string, changed bool) {
+		if changed {
+			d.explicit[k] = true
+		}
+	}
+	mark("site_name", d.SiteName != t.SiteName)
+	mark("font", d.Font != t.Font)
+	for _, s := range []struct {
+		name   string
+		d, old Colors
+	}{{"light", d.Light, t.Light}, {"dark", d.Dark, t.Dark}} {
+		dv, ov := s.d.fields(), s.old.fields()
+		for i, k := range colorKeys {
+			mark(s.name+"."+k, !strings.EqualFold(*dv[i], *ov[i]))
+		}
+	}
 }
 
 // Nonce returns a fresh nonce for a page's Content-Security-Policy.

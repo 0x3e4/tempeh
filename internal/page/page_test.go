@@ -138,7 +138,7 @@ func TestDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := th.Draft([]byte(`{"site_name": "Draft", "light": {"accent": "#abcdef"}, "links": [{"text": "Help", "url": "https://example.com/help"}]}`))
+	d, err := th.Draft([]byte(`{"site_name": "Draft", "light": {"accent": "#abcdef"}, "links": [{"text": "Help", "url": "https://example.com/help"}]}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestDraft(t *testing.T) {
 		t.Errorf("draft: %+v", d)
 	}
 	for _, bad := range []string{`{"logo": "/etc/passwd"}`, `{"hosts": {}}`, `{"light": {"accent": "url(x)"}}`, `{"texts": {"title": ""}}`, `not json`} {
-		if _, err := th.Draft([]byte(bad)); err == nil {
+		if _, err := th.Draft([]byte(bad), nil); err == nil {
 			t.Errorf("draft accepted %s", bad)
 		}
 	}
@@ -288,7 +288,7 @@ func TestDraftLeavesTheThemeAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := th.Draft([]byte(`{"errors": [401, 407, 404]}`)); err == nil {
+	if _, err := th.Draft([]byte(`{"errors": [401, 407, 404]}`), nil); err == nil {
 		t.Fatal("401 and 407 accepted")
 	}
 	if len(th.Errors) != 3 || th.Errors[0] != 500 || th.Errors[2] != 503 {

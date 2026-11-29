@@ -39,6 +39,7 @@ pages:
   links:                           # at the foot of every page, up to 8
     - {text: Contact, url: "mailto:help@example.com"}
     - {text: Privacy, url: "https://example.com/privacy"}
+  from_site: [colors, font]        # taken from each host's own start page; also logo, name
   hosts:
     shop.example.com:              # or *.example.com for every subdomain
       site_name: Example Outlet
@@ -105,6 +106,77 @@ each other. An exact host wins over `*.domain`, the closest domain over a
 farther one. A language under `translations` in an override replaces that
 language's entry for all hosts.
 
+## The site's own look
+
+With `from_site`, the pages of each host look like the site behind them.
+tempeh reads the host's start page and takes what the list names:
+
+| Part | Read from |
+|---|---|
+| `colors` | the body's and root's colors in the stylesheets, custom properties such as `--primary` and `--background`, `theme-color`, the web app manifest |
+| `font` | the body's font family, as sans, serif or mono |
+| `logo` | the manifest's icons, `apple-touch-icon`, the page's icons; up to 64 KB |
+| `name` | `og:site_name`, `application-name`, the manifest's name, else the end of the title |
+
+Logo and name only come from the site when you list them, for all hosts
+or for one:
+
+```yaml
+pages:
+  from_site: [colors, font]
+  hosts:
+    shop.example.com: {from_site: [colors, font, logo, name]}
+    app.example.com: {from_site: []}        # tempeh's look, or yours, here
+```
+
+**What wins.** A setting a host's own entry sets wins over the site's. The
+site's win over the settings for all hosts, and those over tempeh's
+defaults. So `light: {accent: ...}` under a host keeps that accent and
+takes the rest from the site.
+
+**Readable on every site.** Text, secondary text, accent and error keep a
+contrast of 4.5:1 or more on the background: tempeh darkens or lightens a
+color, keeping its hue, until it does. Text the site sets unreadable on
+its own background leaves the theme's background and text in place.
+Rules under `prefers-color-scheme: dark` or a dark class (`.dark`,
+`[data-theme=dark]`) make the dark scheme; a site without them shows the
+same in dark, and so do its pages.
+
+**How tempeh reads it.**
+
+- In the background, never while a visitor waits: the first time, after a
+  reload that asks for more, about once a day, and on the dashboard's
+  *read again*. A failed read keeps the last good look and tries again
+  after 5 minutes, then longer.
+- Through the host's own upstream, as a visitor's `GET /` would go, with
+  no cookies or credentials: what an anonymous visitor gets. Redirects,
+  stylesheets, the manifest and icons are followed on the same host only,
+  at most 16 requests a read. A start page that sends you to a login
+  elsewhere has no look to read.
+- Only checked values reach a page: hex colors, a name of plain text up to
+  100 characters, an image `logo` accepts, one of the three fonts. No CSS,
+  markup or address of the site does, and the pages keep their strict CSP.
+- Kept in `site-looks.json` beside the bans file, so a restart with the
+  upstream down still has the look. Each worker reads for itself.
+- Hosts named in `hosts`, `routes` or `pages.hosts`, or added on the
+  dashboard, are always read. Others tempeh serves, under a `*.domain`
+  or any name where `hosts` is empty, are learned when they serve a page:
+  one every 10 seconds, at most 100, forgotten after a week unseen. A
+  client that makes up names under a catch-all can take those places:
+  name the hosts that matter.
+- A hostile page can't keep tempeh busy: a read takes at most 30
+  seconds, stylesheets are read up to a fixed amount of work, and a page
+  past 1 MB (once unpacked) is cut.
+
+A name or logo from the site shows on pages anyone can see, the login
+page and blocks included. Behind single sign-on, that tells strangers
+which app sits there.
+
+Utility CSS that colors the body through classes (`<body class="bg-white">`)
+is read when the class's rule is in the stylesheet. Colors set by script
+at runtime, and stylesheets on another host such as a CDN, are not read:
+set those colors yourself, under the host.
+
 ## tempeh's error pages
 
 When tempeh can't reach the upstream, a page load gets the "unavailable"
@@ -144,6 +216,13 @@ The fields are that page's texts first, then what every page shares (name,
 language, font, colors and the links at the foot). The preview beside them
 shows it in light and dark and as a visitor asking for a language sees it.
 Texts of the other pages keep what you typed while you look at another.
+
+Under *from the site* you tick what the pages take from the host's start
+page. For one host the editor shows what the last read found and from
+where, and the preview shows the pages with it. *Read again* reads it now.
+*Keep as fixed values* puts the site's name, font and colors into the
+fields as the host's own, to save; the logo stays read from the site,
+since logos are files.
 
 Then *save to tempeh.yaml*, where tempeh may [write its config
 file](changing-things-from-the-dashboard.md#written-into-tempehyaml): for every host key by key, for one host its

@@ -41,7 +41,7 @@ the restart.
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
-| **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, overrides per host |
+| **`pages`** | the look and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, what they take from each site's own look, overrides per host |
 | **`agent_canary`** | the notice to AI agents on what tempeh refuses, and how long a client that follows it is banned (see [The agent canary](ai-bots-and-agents.md#the-agent-canary)) |
 | **`auth`** | answering auth requests from nginx, Traefik or Caddy (off by default) |
 | **`state`** | tracked clients, reputation half-life, block penalty, bans and rule-mode files, and bans for [repeat offenders](how-a-decision-is-made.md#repeat-offenders) |
