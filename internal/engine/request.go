@@ -420,6 +420,7 @@ type LoginInfo struct {
 	ClientAccounts  int    `json:"client_accounts,omitempty"`
 	AccountFailures int    `json:"account_failures,omitempty"`
 	AccountClients  int    `json:"account_clients,omitempty"`
+	SwarmAttempts   int    `json:"swarm_attempts,omitempty"`
 	SwarmFailures   int    `json:"swarm_failures,omitempty"`
 	SwarmAccounts   int    `json:"swarm_accounts,omitempty"`
 	// The swarm over login.long_window: a swarm too slow for the window.
@@ -462,6 +463,10 @@ type SessionInfo struct {
 
 // FailurePercent is the share of logins that failed, on all accounts.
 func (l *LoginInfo) FailurePercent() int { return percent(l.GlobalFailures, l.GlobalAttempts) }
+
+// SwarmFailurePercent is the share of the swarm's logins that failed over
+// the window.
+func (l *LoginInfo) SwarmFailurePercent() int { return percent(l.SwarmFailures, l.SwarmAttempts) }
 
 // SwarmLongFailurePercent is the share of the swarm's logins that failed
 // over the long window.
@@ -824,7 +829,9 @@ func (r *Request) activation() map[string]any {
 			"client_accounts":            r.Login.ClientAccounts,
 			"account_failures":           r.Login.AccountFailures,
 			"account_clients":            r.Login.AccountClients,
+			"swarm_attempts":             r.Login.SwarmAttempts,
 			"swarm_failures":             r.Login.SwarmFailures,
+			"swarm_failure_percent":      r.Login.SwarmFailurePercent(),
 			"swarm_accounts":             r.Login.SwarmAccounts,
 			"swarm_long_attempts":        r.Login.SwarmLongAttempts,
 			"swarm_long_failures":        r.Login.SwarmLongFailures,

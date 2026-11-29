@@ -31,13 +31,18 @@ this attempt included:
 | `login.account_ambiguous` | it names the account twice, or only in the query beside a body: shaped to hide which one the app takes |
 | `login.client_attempts`, `_failures`, `_accounts` | this client's tries, failures and distinct accounts |
 | `login.account_failures`, `_clients` | this account's failures and distinct clients |
-| `login.swarm_failures`, `_accounts` | the same for clients that look alike, however many addresses they rotate through |
+| `login.swarm_attempts`, `_failures`, `_accounts`, `_failure_percent` | the same for clients that look alike, however many addresses they rotate through |
 | `login.swarm_long_attempts`, `_failures`, `_accounts`, `_failure_percent` | the swarm over `long_window`, a day: [slow swarms](#slow-swarms) |
 | `login.global_attempts`, `_failures`, `_failure_percent` | everything at this endpoint |
 
 `policies/default.yaml` has rules for these, in shadow. No signal is proof
 by itself, and offices and mobile networks share addresses, so they add up
 or ask for a challenge. Watch them, then enforce them under *Rules*.
+
+People on the same browser are one swarm, so a busy login page sees ten of
+their accounts in a few minutes. The rule `login-swarm` takes that and
+more: five failures, and at least half of the swarm's logins failing.
+Their logins mostly succeed; a list of stolen passwords mostly fails.
 
 **Accounts are pseudonyms:** an HMAC with `login.key` next to
 `state.bans_file`. The name is not kept, in memory or in the event log, and

@@ -514,10 +514,15 @@ rules:
     mode: shadow
     score: 30
 
+  # People on the same browser share a swarm: a busy login page sees ten of
+  # their accounts in minutes. Most of their logins succeed; a list of
+  # stolen passwords mostly fails.
   - id: login-swarm
     tags: [credentials]
-    title: A swarm works through accounts
-    when: login.attempt && login.swarm_accounts >= 10
+    title: A swarm works through accounts, mostly failing
+    when: >
+      login.attempt && login.swarm_accounts >= 10
+      && login.swarm_failures >= 5 && login.swarm_failure_percent >= 50
     mode: shadow
     action: challenge
 

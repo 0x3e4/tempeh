@@ -2,6 +2,7 @@ package edge
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -104,6 +105,29 @@ func TestSessionNotFromWithheldAnswer(t *testing.T) {
 	}
 	if ev = h.getWith("/page", "sid="+odd, aBrowser); ev.Request.Session.ID != "" {
 		t.Fatalf("%+v", ev.Request.Session)
+	}
+}
+
+// login-swarm: ten accounts from one swarm are people on the same browser
+// while their logins succeed, and a list of stolen passwords when most
+// fail.
+func TestLoginSwarmNeedsFailures(t *testing.T) {
+	for name, c := range map[string]struct {
+		path string
+		want bool
+	}{
+		"people":   {"/cookie", false},
+		"stuffing": {"/status/401", true},
+	} {
+		h := newHarness(t, "")
+		h.srv.Logins = login.New([]login.Endpoint{{Path: c.path, Method: "POST", Account: "email", FailureStatus: []int{401}}}, 10*time.Minute, []byte("key"))
+		var ev events.Event
+		for i := range 11 {
+			_, ev = h.postLogin(c.path, fmt.Sprintf("user%d@example.com", i))
+		}
+		if got := matched(ev, "login-swarm"); got != c.want {
+			t.Errorf("%s: login-swarm %v, %+v", name, got, ev.Request.Login)
+		}
 	}
 }
 

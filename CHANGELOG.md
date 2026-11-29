@@ -65,6 +65,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   public network, tempeh's protected ones and your own are refused. No
   automatic report of the address follows within the cooldown.
 
+### Fixed
+
+- The rule `login-swarm` (shadow) took ten accounts from one swarm in the
+  window for stuffing. People on the same browser share a swarm, so a busy
+  login page met that with its own users. It now needs five failures and
+  at least half of the swarm's logins failing too, read from the new
+  `login.swarm_attempts` and `login.swarm_failure_percent`.
+
 ## [0.30.5] - 2026-11-29
 
 ### Fixed

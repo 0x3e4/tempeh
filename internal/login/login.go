@@ -726,7 +726,7 @@ func (t *Tracker) AttemptAll(e *Endpoint, client string, accounts []string, swar
 		_, f, c := t.accounts.read(a, now)
 		l.AccountFailures, l.AccountClients = max(l.AccountFailures, f), max(l.AccountClients, c)
 	}
-	_, l.SwarmFailures, l.SwarmAccounts = t.swarms.read(swarm, now)
+	l.SwarmAttempts, l.SwarmFailures, l.SwarmAccounts = t.swarms.read(swarm, now)
 	l.SwarmLongAttempts, l.SwarmLongFailures, l.SwarmLongAccounts = t.swarmsLong.read(swarm, now)
 	l.GlobalAttempts, l.GlobalFailures, _ = t.global.read(name, now)
 	return l

@@ -116,8 +116,11 @@ func TestSignals(t *testing.T) {
 		l = tr.Attempt(e, "c1", fmt.Sprintf("a%d", i), "s1", now)
 		tr.Failure(&l, "c1", "s1", now)
 	}
-	if l.ClientAccounts != 6 || l.ClientAttempts != 6 || l.SwarmAccounts != 6 || l.AccountClients != 1 {
+	if l.ClientAccounts != 6 || l.ClientAttempts != 6 || l.SwarmAccounts != 6 || l.SwarmAttempts != 6 || l.SwarmFailures != 4 || l.AccountClients != 1 {
 		t.Errorf("spray: %+v", l)
+	}
+	if p := l.SwarmFailurePercent(); p != 66 {
+		t.Errorf("the swarm's failure percent: %d", p)
 	}
 	// Many clients go for one account.
 	for i := range 4 {
