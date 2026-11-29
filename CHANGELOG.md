@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- More bots are verified by what their operators publish: AhrefsBot,
+  DuckAssistBot and MistralAI-User by their address lists, Amazonbot by
+  the list Amazon shows on a page, and Bytespider by reverse DNS
+  (`*.bytedance.com`). Claude-User is verified from Anthropic's documented
+  outbound addresses too (`160.79.104.0/21`, `153.61.208.0/20`), where
+  Claude's fetches for a person and its MCP tool calls come from; until
+  now its own requests went unverified and the `ai-bot-unverified` rule
+  could challenge them.
 - Slow credential stuffing: a swarm that tries a few accounts every window
   stayed under every count of `login.window`. Each swarm's logins are now
   counted over `login.long_window` as well (default `24h`, in hourly
