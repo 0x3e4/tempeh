@@ -383,6 +383,8 @@ type reqCtx struct {
 	cleared      bool            // solved a challenge earlier (clearance cookie)
 	privateToken bool            // cleared by a Privacy Pass token in place of a challenge
 	login        *login.Endpoint // the login endpoint this request is for
+	sessionPath  bool            // its answer starts a session (login.sessions.paths)
+	setCookies   []string        // the upstream's Set-Cookie, for a login, a session path or a session
 	bodyNoted    bool            // a body violation is in the decision
 	bodyDenied   bool            // the client got 403 for it (not an early upstream answer)
 	withheld     string          // the session cookie that got the response withheld
@@ -460,6 +462,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer s.inflight.release(client)
 	}
 	rc.login = s.Logins.Match(stats.Host(req.Host), req.Method, engine.NormalizePath(req.Path))
+	rc.sessionPath = s.Logins.MatchSessionPath(stats.Host(req.Host), req.Method, engine.NormalizePath(req.Path))
 
 	s.priceRequest(req, rc)
 	// Classified before it is counted: a browser's request another site's
@@ -574,6 +577,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.parseMCP(rc)
 		s.checkAPI(r, rc)
 		s.noteLogin(r, rc)
+		s.noteSession(r, rc)
 		t0 := time.Now()
 		rc.decision = s.evaluate(rs, req)
 		s.metrics.evalTime.observe(time.Since(t0))
@@ -716,6 +720,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ev.ResponseBytes = rec.bytes
 		s.noteSize(req, rec.bytes)
 		s.noteLoginResult(rc)
+		s.noteSessionResult(rc)
 		s.learnAPI(rc)
 	} else if s.keptFromUpstream(r, rc, auth) {
 		ev.Saved = true

@@ -132,6 +132,9 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 		add("login", r.Login.Endpoint)
 		add("login_failed", r.Login.Failed)
 	}
+	if r.Session.ID != "" {
+		add("session", r.Session.ID)
+	}
 	if ua := r.Headers["user-agent"]; ua != "" {
 		add("user_agent", ua)
 	}

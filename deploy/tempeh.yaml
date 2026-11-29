@@ -245,6 +245,13 @@ login:
   # - path: /realms/main/login-actions/authenticate
   #   host: id.example.com
   #   idp: keycloak               # or authentik, adfs: their account field and failed answer
+  sessions:
+    enabled: true     # follow the sessions good logins start: session.* for rules
+    ttl: 24h          # how long each is followed, at most 168h
+    paths: []
+    # - path: /oauth2/callback    # an identity provider's callback: its answer starts the app's session
+    #   host: app.example.com
+    #   method: GET
 
 # Several workers sharing /data, for updates without downtime (compose.yml
 # runs two). Give each its own name; they share bans, rule modes and

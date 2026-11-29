@@ -114,13 +114,19 @@ func (e *Endpoint) Check() error {
 func (e *Endpoint) Name() string { return e.Host + e.Path }
 
 func (e *Endpoint) matches(host, method, path string) bool {
-	if engine.EndpointPath(e.Path) != engine.EndpointPath(path) || !strings.EqualFold(e.Method, method) {
+	return matchesAt(e.Host, e.Method, e.Path, host, method, path)
+}
+
+// matchesAt says whether a request is for the host, method and path of an
+// endpoint: paths as lenient routers read them, *.domain for subdomains.
+func matchesAt(eHost, eMethod, ePath, host, method, path string) bool {
+	if engine.EndpointPath(ePath) != engine.EndpointPath(path) || !strings.EqualFold(eMethod, method) {
 		return false
 	}
-	if rest, ok := strings.CutPrefix(e.Host, "*."); ok {
+	if rest, ok := strings.CutPrefix(eHost, "*."); ok {
 		return strings.HasSuffix(host, "."+rest)
 	}
-	return e.Host == "" || e.Host == host
+	return eHost == "" || eHost == host
 }
 
 // preset is what an identity provider's login form takes and how it
@@ -585,6 +591,8 @@ type Tracker struct {
 	clients, accounts, swarms, global table
 	// swarmsLong counts the swarms over the long window, when there is one.
 	swarmsLong table
+	// sess follows the sessions logins start (session.go); nil: off.
+	sess *sessions
 }
 
 // longBuckets is how many buckets the long window has.

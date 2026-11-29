@@ -29,6 +29,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   swarm gets a long window: one per account would let anyone keep a known
   account's logins suspicious for a day.
 - The Configuration page lists the `login` section.
+- Sessions after the login: a stuffer that gets in hands the account to a
+  harvester that reads it while logged in. The cookies a good login's
+  answer sets (16 characters or more, `HttpOnly` first) are now its
+  session, and requests that carry one get `session.*`: `known`, `via`,
+  `age`, `device_changed` (the User-Agent, or the JA4's protocol, version
+  and ciphers, one per transport, so TLS resumption, a WebSocket and
+  HTTP/3 after the login are the same browser), `client_changed`,
+  `client_accounts`, `swarm_accounts` and `login_failure_percent` (of the
+  swarm that logged in). New rules in shadow: `session-moved` (another
+  device and another address), `session-many-accounts` (ten accounts from
+  one address) and `session-harvest` (many accounts' sessions from a swarm
+  whose logins mostly fail). A cookie set anew moves the session (the old
+  one counts for another minute), one deleted for its path and domain
+  ends it on every worker, and one that two addresses or accounts got
+  from a login, or more than three User-Agents or eight addresses carry,
+  is none: a load balancer's cookie or a consent cookie. `login.sessions.paths` lists an identity
+  provider's callback, whose answer starts the app's session without an
+  account and without a login endpoint. tempeh keeps an HMAC of the
+  cookie; the account stays in memory, and the event log, log shipping
+  (`session`) and the search (`session:<id>`) name the session only. The
+  trace shows a request's session with a link to its requests. Other
+  workers and a restart take sessions over from the event log.
+  `login.sessions.enabled: false` turns it off.
 - AbuseIPDB reports are set on the dashboard: the `comment` after the rule's
   title (with what a report then says), and `reports.abuseipdb.rules`.
   *Leave out* stops a rule's reports, and *Set here* lists the entries with

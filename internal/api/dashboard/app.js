@@ -1268,6 +1268,7 @@
     ["login", "", tr("a login endpoint, as Logins names it")],
     ["login_failed", "", tr("true or false: the login failed")],
     ["login_account", "", tr("the account a login named")],
+    ["session", "", tr("a session a good login started, by its id")],
     ["node", "worker", tr("the worker that decided")],
     ["duration_ms", "", tr("how long it took, in milliseconds")],
   ];
@@ -1944,6 +1945,8 @@
         tr("this client {tries} tries, {accounts} accounts, {failures} failures", { tries: clean(l.client_attempts), accounts: l.client_accounts || 0, failures: l.client_failures || 0 }) +
         (l.account ? "; " + tr("this account {clients} clients, {failures} failures", { clients: l.account_clients || 0, failures: l.account_failures || 0 }) : "")]);
     }
+    const sess = sessionFact(r.session);
+    if (sess) facts.push([tr("session"), sess]);
     facts.push(
       [tr("category"), clean(shown("category", c.category) + (c.ua_family ? ", " + (c.ua_family === "other" ? tr("other") : c.ua_family) : "")) + (c.bot ? ", " + tr("bot {bot}", { bot: clean(c.bot) }) + " (" +
         (c.bot_verified ? tr("verified") : c.verifiable ? tr("not verified") : tr("unverifiable")) + ")" : "")],
@@ -2585,6 +2588,30 @@
     setFilter(kind, value);
     $("q").value = state.q;
     showFiltered();
+  }
+
+  // The session a good login started that a request carried, or the ones
+  // its answer started: how old, whether it came from elsewhere, and a link
+  // to the session's requests (docs "Logins").
+  function sessionFact(s) {
+    if (!s) return null;
+    const started = (s.started || []).map((st) => st.slice(st.indexOf("=") + 1));
+    const id = s.id || started[0];
+    if (!id) return null;
+    const said = [];
+    if (s.id) {
+      const age = s.age || 0;
+      const ago = age < 60 ? tr("{seconds} s", { seconds: age }) : tr("{minutes} min", { minutes: fmt(Math.round(age / 60)) });
+      said.push(s.via === "callback" ? tr("started {age} ago by a callback", { age: ago }) : tr("started {age} ago by a login", { age: ago }));
+      if (s.device_changed) said.push(tr("another device than its login"));
+      if (s.client_changed) said.push(tr("another address than its login"));
+      said.push(tr("this client {accounts} accounts' sessions, this swarm {swarm}", { accounts: s.client_accounts || 0, swarm: s.swarm_accounts || 0 }));
+      if (s.login_failure_percent) said.push(tr("{percent}% of the logins failed in the swarm that logged in", { percent: s.login_failure_percent }));
+    } else {
+      said.push(tr("this answer started it"));
+    }
+    return el("span", {}, el("button", { type: "button", class: "link", title: tr("Show the requests of this session"), onclick: () => filterQuery("session:" + id) }, clean(id)),
+      ", " + said.join("; "));
   }
 
   // The decisions a query finds, and no other filter.

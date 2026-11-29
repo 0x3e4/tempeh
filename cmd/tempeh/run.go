@@ -411,8 +411,14 @@ func cmdRun(args []string) error {
 			key = edge.ClientKey(ev.Request.ClientIP)
 		}
 		srv.Logins.Seen(ev.Request.Login, key, ev.Request.Swarm.ID, ev.Request.Time)
+		if s := &ev.Request.Session; s.ID != "" || len(s.Started) > 0 {
+			if s.Client != "" {
+				key = s.Client
+			}
+			srv.Logins.SeenSession(*s, ev.Request.Login.Account, key, ev.Request.Swarm.ID, edge.DeviceOf(&ev.Request), ev.Request.Time)
+		}
 	}
-	if len(cfg.Login.Endpoints) > 0 {
+	if cfg.LoginWatched() {
 		keyFile := ""
 		if cfg.State.BansFile != "" {
 			keyFile = filepath.Join(filepath.Dir(cfg.State.BansFile), "login.key")
@@ -429,9 +435,13 @@ func cmdRun(args []string) error {
 			log.Warn("login key is this process's own: set state.bans_file to keep account counts across restarts")
 		}
 		srv.Logins = login.New(cfg.Login.Endpoints, cfg.Login.Window, []byte(key)).WithLong(cfg.Login.LongWindow)
+		if cfg.Login.Sessions.Enabled {
+			srv.Logins.WithSessions(cfg.Login.Sessions.TTL, cfg.Login.Sessions.Paths)
+		}
 	}
-	// As far back as the stats keep, a day, and the logins' long window.
-	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour, srv.Logins.Long()))
+	// As far back as the stats keep, a day, the logins' long window and
+	// the sessions'.
+	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour, srv.Logins.Long(), srv.Logins.SessionTTL()))
 	if srv.Stats != nil && srv.Stats.HistoryEmpty() {
 		since = time.Time{} // the first days come from everything still in the logs
 	}

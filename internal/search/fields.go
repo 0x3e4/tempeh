@@ -186,6 +186,22 @@ var fields = []*Field{
 		}
 		return append([]string{l.Account}, l.Accounts...)
 	}},
+	// The session a good login started (a pseudonym of its cookie): the
+	// requests that carried it, the login whose answer started it, and the
+	// answer that set its cookie anew.
+	{Name: "session", text: func(e *events.Event) []string {
+		s := e.Request.Session
+		out := append([]string{}, s.Moved...)
+		if s.ID != "" {
+			out = append(out, s.ID)
+		}
+		for _, st := range s.Started {
+			if _, id, ok := strings.Cut(st, "="); ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	}},
 	{Name: "node", Aliases: []string{"worker"}, text: one(func(e *events.Event) string { return e.Node })},
 	{Name: "duration_ms", kind: numberField, num: func(e *events.Event) (float64, bool) { return e.DurationMS, true }},
 }

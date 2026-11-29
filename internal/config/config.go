@@ -278,6 +278,14 @@ type Config struct {
 		// "Logins"): no longer than Window turns it off.
 		LongWindow time.Duration    `yaml:"long_window"`
 		Endpoints  []login.Endpoint `yaml:"endpoints"`
+		// Sessions follows the sessions good logins start, and those the
+		// answers of Paths (an identity provider's callback) start, for TTL
+		// each: rules see them as session.* (docs "Logins").
+		Sessions struct {
+			Enabled bool                `yaml:"enabled"`
+			TTL     time.Duration       `yaml:"ttl"`
+			Paths   []login.SessionPath `yaml:"paths"`
+		} `yaml:"sessions"`
 	} `yaml:"login"`
 
 	// Feeds are address lists for rules to ask about: client.feeds names
@@ -741,6 +749,12 @@ func (c *Config) Serves(host string) bool {
 // HostList is hosts, normalized.
 func (c *Config) HostList() []string { return c.hosts }
 
+// LoginWatched says whether tempeh watches logins: endpoints, or the
+// session paths of an identity provider's callback.
+func (c *Config) LoginWatched() bool {
+	return len(c.Login.Endpoints) > 0 || c.Login.Sessions.Enabled && len(c.Login.Sessions.Paths) > 0
+}
+
 // HostPattern normalizes a name for hosts: a host name or address, or
 // *.domain for its subdomains. It reports false for anything else.
 func HostPattern(s string) (string, bool) {
@@ -793,6 +807,8 @@ func Default() *Config {
 	c.Feeds.Every = 6 * time.Hour
 	c.Login.Window = 10 * time.Minute
 	c.Login.LongWindow = 24 * time.Hour
+	c.Login.Sessions.Enabled = true
+	c.Login.Sessions.TTL = 24 * time.Hour
 	c.Admin.Listen = "127.0.0.1:9000"
 	c.Policies = []string{"policies"}
 	c.Sigma.Options = sigma.DefaultOptions()
@@ -1124,11 +1140,19 @@ func Load(path string) (*Config, error) {
 	if err := c.checkUpstreams(); err != nil {
 		return nil, err
 	}
-	if len(c.Login.Endpoints) > 0 && c.Login.Window < time.Minute {
+	if c.LoginWatched() && c.Login.Window < time.Minute {
 		return nil, errors.New("login.window must be at least 1m")
 	}
 	if c.Login.LongWindow < 0 || c.Login.LongWindow > login.MaxLongWindow {
 		return nil, errors.New("login.long_window must be between 0s (off) and 168h")
+	}
+	if s := &c.Login.Sessions; s.Enabled && (s.TTL < time.Minute || s.TTL > login.MaxLongWindow) {
+		return nil, errors.New("login.sessions.ttl must be between 1m and 168h")
+	}
+	for i := range c.Login.Sessions.Paths {
+		if err := c.Login.Sessions.Paths[i].Check(); err != nil {
+			return nil, err
+		}
 	}
 	for i := range c.Login.Endpoints {
 		if err := c.Login.Endpoints[i].Check(); err != nil {

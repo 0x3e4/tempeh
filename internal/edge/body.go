@@ -238,6 +238,7 @@ func (s *Server) checkResponse(resp *http.Response) error {
 	s.noteMCPSession(resp)
 	if rc != nil {
 		noteLoginAnswer(resp, rc)
+		s.noteSessionAnswer(resp, rc)
 	}
 	lim := s.limits.Load()
 	for _, h := range lim.hideHeaders { // what would name the software behind tempeh

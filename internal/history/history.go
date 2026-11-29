@@ -418,6 +418,7 @@ func (r row) event(source, at string, link func(id string, t time.Time) string) 
 	if ep := r.str("login"); ep != "" {
 		q.Login.Attempt, q.Login.Endpoint, q.Login.Failed = true, ep, r.str("login_failed") == "true"
 	}
+	q.Session.ID = r.str("session")
 	d := &ev.Decision
 	d.Action, d.Score, d.Reason = engine.Action(r.str("action")), int(r.num("score")), r.str("reason")
 	d.ShadowAction, d.ShadowScore = engine.Action(r.str("shadow_action")), int(r.num("shadow_score"))

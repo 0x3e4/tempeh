@@ -540,6 +540,36 @@ rules:
     mode: shadow
     action: challenge
 
+  # --- sessions --------------------------------------------------------------
+  # With login.sessions (on with login endpoints): the session a good login
+  # started, on the requests that carry its cookie. A browser keeps its
+  # device and mostly its address; a stuffer hands what it got in to a
+  # harvester.
+  - id: session-moved
+    tags: [credentials]
+    title: A session used from another device and another address than its login
+    when: session.known && session.device_changed && session.client_changed
+    mode: shadow
+    score: 30
+
+  # A carrier's NAT puts many people behind one IPv4 address, so it takes
+  # more accounts than a household or an office logs in with.
+  - id: session-many-accounts
+    tags: [credentials]
+    title: One client uses the sessions of many accounts
+    when: session.known && session.client_accounts >= 10
+    mode: shadow
+    score: 30
+
+  # A browser swarm uses many accounts' sessions too, but their logins
+  # mostly succeeded.
+  - id: session-harvest
+    tags: [credentials, scraping]
+    title: Sessions of many accounts, logged in by a swarm whose logins mostly fail
+    when: session.known && session.swarm_accounts >= 10 && session.login_failure_percent >= 80
+    mode: shadow
+    action: challenge
+
   # --- APIs ------------------------------------------------------------------
   # For the APIs in tempeh.yaml (openapi.apis), whose OpenAPI document says
   # what their requests look like. An API's own clients keep to it; a

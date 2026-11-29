@@ -40,6 +40,16 @@ which the decisions record, are a pseudonym.
 
 **Countries and networks** are taken from the address before it goes.
 
+## Accounts and sessions
+
+The accounts a [login](logins.md#logins) names are pseudonyms too, an
+HMAC with `login.key`, whatever `privacy.addresses` says, and the password
+is never looked at. A session a good login started is kept as an HMAC of
+its cookie. Its account stays in memory: the decisions of the requests
+that carry the session name the session's pseudonym, never the account,
+so the log holds no history of what an account did. Set
+`login.sessions.enabled: false` and tempeh follows no session.
+
 ## How the pseudonyms are made
 
 A pseudonym is a keyed hash (HMAC-SHA256) of the address. The key changes

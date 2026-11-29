@@ -50,7 +50,7 @@ the restart.
 | **`robots`** | robots.txt enforcement: on/off, how long a host's file is kept, how many hosts |
 | **`labyrinth`** | the pages `action: labyrinth` answers with: how long each is held, links per page, a corpus of one's own (see [Labyrinth](ai-bots-and-agents.md#labyrinth)) |
 | **`swarms`, `visitor_cookie`** | grouping requests by fingerprint per host, counting clients per network (the IPv6 /48, the /24 of a cloud), and the visitor cookie that shows who comes back |
-| **`login`** | the [login endpoints](logins.md#logins) watched for credential stuffing: `window`, `long_window` (each swarm over a day), and per endpoint its path, account field, what tells a failed login, an identity provider preset and `concurrency` |
+| **`login`** | the [login endpoints](logins.md#logins) watched for credential stuffing: `window`, `long_window` (each swarm over a day), and per endpoint its path, account field, what tells a failed login, an identity provider preset and `concurrency`; `sessions`: following the sessions good logins start (`ttl`, an identity provider's callback `paths`) |
 | **`mcp`** | MCP endpoints: auth, origins, clients, methods, tools, message size and rate |
 | **`openapi`** | the APIs checked against their OpenAPI documents (found on the upstream, a URL or a file) and whose endpoints are learned |
 | **`limits`** | read timeout, body buffering, per-client concurrency cap, body limits per host, session cookies |

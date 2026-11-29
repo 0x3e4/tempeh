@@ -45,6 +45,9 @@ type Request struct {
 	API       APIInfo           `json:"api,omitzero"`
 	Swarm     SwarmInfo         `json:"swarm,omitzero"`
 	Login     LoginInfo         `json:"login,omitzero"`
+	// Session is the session a login started that the request carries,
+	// and the ones its answer started (internal/login).
+	Session SessionInfo `json:"session,omitzero"`
 	// Anomaly is what tempeh learned of the host's traffic says of this
 	// request (anomalies.signal): empty with the signal off.
 	Anomaly AnomalyInfo `json:"anomaly,omitzero"`
@@ -427,6 +430,36 @@ type LoginInfo struct {
 	GlobalFailures    int `json:"global_failures,omitempty"`
 }
 
+// SessionInfo is a session tempeh saw a good login, or an identity
+// provider's callback, start: a pseudonym of its cookie, never the cookie,
+// and never the account, which stays in memory.
+type SessionInfo struct {
+	ID  string `json:"id,omitempty"`  // the session the request carries
+	Via string `json:"via,omitempty"` // how it started: login or callback
+	Age int    `json:"age,omitempty"` // seconds since
+	// It comes from another device (User-Agent, TLS fingerprint), another
+	// address, than the login.
+	DeviceChanged bool `json:"device_changed,omitempty"`
+	ClientChanged bool `json:"client_changed,omitempty"`
+	// The accounts whose sessions this client and this swarm used over
+	// login.window, and the share of logins that failed in the swarm that
+	// logged in.
+	ClientAccounts      int `json:"client_accounts,omitempty"`
+	SwarmAccounts       int `json:"swarm_accounts,omitempty"`
+	LoginFailurePercent int `json:"login_failure_percent,omitempty"`
+	// Client is the client's key with privacy.addresses: pseudonymize, as
+	// in LoginInfo, so the other workers count it under the same name.
+	Client string `json:"client,omitempty"`
+	// Started are the sessions the answer started, as cookie=pseudonym,
+	// and how; Moved the pseudonyms the carried session moved to when the
+	// answer set its cookie anew.
+	Started    []string `json:"started,omitempty"`
+	StartedVia string   `json:"started_via,omitempty"`
+	Moved      []string `json:"moved,omitempty"`
+	// Ended: the answer deleted the carried session's cookie (a logout).
+	Ended bool `json:"ended,omitempty"`
+}
+
 // FailurePercent is the share of logins that failed, on all accounts.
 func (l *LoginInfo) FailurePercent() int { return percent(l.GlobalFailures, l.GlobalAttempts) }
 
@@ -800,6 +833,16 @@ func (r *Request) activation() map[string]any {
 			"global_attempts":            r.Login.GlobalAttempts,
 			"global_failures":            r.Login.GlobalFailures,
 			"global_failure_percent":     r.Login.FailurePercent(),
+		},
+		"session": map[string]any{
+			"known":                 r.Session.ID != "",
+			"via":                   r.Session.Via,
+			"age":                   r.Session.Age,
+			"device_changed":        r.Session.DeviceChanged,
+			"client_changed":        r.Session.ClientChanged,
+			"client_accounts":       r.Session.ClientAccounts,
+			"swarm_accounts":        r.Session.SwarmAccounts,
+			"login_failure_percent": r.Session.LoginFailurePercent,
 		},
 		"anomaly": map[string]any{
 			"host":    r.Anomaly.Host,

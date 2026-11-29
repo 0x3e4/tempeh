@@ -76,6 +76,102 @@ hour of being a day old. A restart counts the day back from the event logs.
 `long_window` is at most `168h`, and one no longer than `window` is off.
 The swarm needs `swarms.enabled`, which is on by default.
 
+## Sessions after the login
+
+A stuffer that gets in rarely stops at the login. It hands the account to
+a harvester, a second script that reads the profile, the orders and the
+payment details while logged in. Those requests look like any logged-in
+user's, one at a time. tempeh saw the login, so it follows the session the
+login started:
+
+```yaml
+login:
+  sessions:
+    enabled: true          # the default, with login endpoints
+    ttl: 24h               # how long a session is followed, at most 168h
+    paths:                 # answers that start a session without a login form
+      - path: /oauth2/callback
+        host: app.example.com
+```
+
+When a login succeeds, the cookies its answer sets are its session. A
+request that carries one later gets `session.*`:
+
+| Variable | What it says |
+|---|---|
+| `session.known` | the request carries the cookie of a session a good login started |
+| `session.via` | `login`, or `callback` for one of `paths` |
+| `session.age` | seconds since the login |
+| `session.device_changed` | another User-Agent or TLS fingerprint than the login's |
+| `session.client_changed` | another address (IPv6: another /64) than the login's |
+| `session.client_accounts` | the accounts whose sessions this address used over `window` (a session without an account counts as one) |
+| `session.swarm_accounts` | the same for this request's swarm |
+| `session.login_failure_percent` | the share of failed logins in the swarm that logged in |
+
+Three rules use them, in shadow. `session-moved` scores a session used
+from another device *and* another address: a cookie handed from the
+stuffer to the harvester, or stolen. `session-many-accounts` scores one
+address using ten accounts' sessions, more than a carrier's NAT puts
+behind one address in ten minutes. `session-harvest` challenges a
+swarm using ten accounts' sessions whose logins mostly failed. A browser
+swarm uses many accounts too, but its people's logins succeed. A stuffer
+that copies a common browser down to its TLS fingerprint can push that
+browser's failure share up, and its people's sessions then get the
+challenge while the wave lasts, as with `login-swarm-slow`: watch it in
+shadow before you enforce it. With
+`session.age`, a rule can also catch a harvester that reads the account
+seconds after the login.
+
+**What is a session cookie.** Every cookie of at least 16 characters the
+login's answer sets, up to four, `HttpOnly` ones first: a session cookie
+is one, a CSRF token that scripts read is not. A setting such as
+`lang=en` is too short. Some cookies are the same for many clients: a
+consent cookie, a load balancer's, a "remember me" kept on two devices.
+One that a second address or account gets from a login with the same
+value is no session, and neither is one that more than three User-Agents
+or eight addresses carry, more than a session's owner and a thief.
+
+If the app sets the cookie anew, the session follows it, and the old
+cookie counts for another minute, for the requests already on their way.
+A session without an account stays one in the counts however often its
+cookie changes. An answer that deletes the cookie, for the same path and
+domain, ends the session, on every worker.
+
+**The device.** A login's POST sends other headers than the pages after
+it, so the swarm can't tell the device. tempeh compares the User-Agent and
+the part of the JA4 that stays put: the protocol, the TLS version and the
+cipher suites. The extensions do not, as a resumed TLS session adds one
+and a WebSocket offers another protocol. A browser that takes up HTTP/3
+after the login offers other ciphers over QUIC, so the session keeps one
+fingerprint per transport, as each first comes. A browser that updates
+during a session changes its User-Agent, and a phone that moves from
+Wi-Fi to mobile changes its address. Either alone is not
+`session-moved`, which needs both.
+
+**Identity providers.** With Keycloak, Authentik or AD FS, the login sets
+the provider's cookie, and the app sets its own at the callback the
+provider sends people back to. List that callback under `paths`: its
+answer starts the app's session, without an account, as tempeh saw no
+login there. It needs no login endpoint. A callback answers a request
+without a valid state with a cookie too, so one address starts at most 20
+sessions there per `window`, and when the 100,000 sessions tempeh keeps
+are full, one without an account goes first.
+
+**What it keeps.** An HMAC of the cookie with `login.key`, never the
+cookie. The account's pseudonym stays in memory, with the session. The
+event log has the session's pseudonym and what the rules saw of it, never
+the account: the search finds a session's requests by `session:<id>`, and
+the login that started it. Other workers, and a restart, take the sessions
+over from the log, as far back as `ttl`.
+
+> [!NOTE]
+> Cookies only. An app that hands out a token in a JSON answer, for an
+> `Authorization` header, has no session tempeh can follow. A harvester
+> that copies the browser's User-Agent and TLS fingerprint and uses its
+> address looks like the browser, and one that sends each request from
+> another address makes the cookie look like one many clients carry
+> after eight: its first requests are the ones the rules see.
+
 ## What a failed login is
 
 By default a `401` or `403` (`failure_status`). Apps and identity providers
@@ -161,8 +257,10 @@ of its `concurrency` places are taken now. The endpoint and its tries open
 its logins on the decisions page, the failed count only the failed ones,
 and each of the most failed accounts its own failures. They are queries
 you can change: `login:"/login" AND login_failed:true`,
-`login_account:<pseudonym>`. Log shipping sends `login` and
-`login_failed`, so the search finds them in older decisions too.
+`login_account:<pseudonym>`, `session:<id>`. Log shipping sends `login`,
+`login_failed` and `session`, so the search finds them in older decisions
+too. A decision's trace names the session it carried, how old it is and
+whether it came from elsewhere, with a link to its requests.
 
 ---
 

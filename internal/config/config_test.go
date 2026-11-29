@@ -139,6 +139,35 @@ func TestLoginLongWindowConfig(t *testing.T) {
 	}
 }
 
+func TestLoginSessionsConfig(t *testing.T) {
+	cases := map[string]bool{ // accepted
+		"":                               true,
+		"login: {sessions: {ttl: 1h}}":   true,
+		"login: {sessions: {ttl: 30s}}":  false,
+		"login: {sessions: {ttl: 169h}}": false,
+		"login: {sessions: {enabled: false, ttl: 0s}}":           true,
+		"login: {sessions: {paths: [{path: /oauth2/callback}]}}": true,
+		"login: {sessions: {paths: [{path: oauth2}]}}":           false,
+	}
+	for yaml, ok := range cases {
+		f := filepath.Join(t.TempDir(), "c.yaml")
+		os.WriteFile(f, []byte(yaml+"\n"), 0o644)
+		c, err := Load(f)
+		if (err == nil) != ok {
+			t.Errorf("%q: err = %v", yaml, err)
+		}
+		if err == nil && yaml == "" && (!c.Login.Sessions.Enabled || c.Login.Sessions.TTL != 24*time.Hour || c.LoginWatched()) {
+			t.Errorf("defaults: %+v", c.Login.Sessions)
+		}
+	}
+	// A callback path alone is a reason to watch, and its method is GET.
+	f := filepath.Join(t.TempDir(), "c.yaml")
+	os.WriteFile(f, []byte("login: {sessions: {paths: [{path: /cb}]}}\n"), 0o644)
+	if c, err := Load(f); err != nil || !c.LoginWatched() || c.Login.Sessions.Paths[0].Method != "GET" {
+		t.Errorf("%v %+v", err, c)
+	}
+}
+
 // A range may be escalated only if none of it is never escalated: an IPv6
 // client goes to the kernel with its /64, which must not take hosts of a
 // smaller never_escalate range along.
