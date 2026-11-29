@@ -91,12 +91,12 @@ func (a *API) checkAuthz(r *http.Request, p who) (authzRequest, *authzFail) {
 	if !clientmeta.RedirectAllowed(req.client.Redirects, req.redirect) {
 		return req, &authzFail{page: en("The address this sign-in request would send you back to is not one the client lists (redirect_uri). tempeh sends nothing there.")}
 	}
-	if !a.clientAllowed(req.client.ID, req.client.Redirects) {
+	if !clientIn(m.Clients, req.client.ID, req.client.Redirects) {
 		return req, &authzFail{page: en("dashboard.mcp.clients does not list this client, so nobody here may allow it.")}
 	}
 	req.state = q.Get("state")
 	back := func(code, desc string) (authzRequest, *authzFail) {
-		return req, &authzFail{code: code, desc: desc, redirect: req.redirect, state: req.state, trusted: len(a.mcpConf().Clients) > 0}
+		return req, &authzFail{code: code, desc: desc, redirect: req.redirect, state: req.state, trusted: len(m.Clients) > 0}
 	}
 	switch {
 	case len(req.state) > 512:

@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The 0.30.4 fix for secrets in `config_diff` covered a changed line only
+  when its own key named a secret. The rest of a changed line kept its
+  value: the lines of a value written over several (`client_secret: |`),
+  a `{...}` value (`headers: {Authorization: Bearer ...}`), a list item
+  (a webhook URL with its secret in the path), a comment, a header written
+  with capitals (`X-Honeycomb-Team`) and keys such as `key` or `pass`. The
+  dashboard writes such lines itself: it rewrites a `notify: {...}` it
+  changes as a block, Apprise key and webhook URLs included. A changed
+  line now shows its value only when it is a plain `key: value` under a
+  key that names no secret and no header, or a list item that is a host,
+  an address or a method; a URL shows its host only.
+- In a long tempeh.yaml, two edits far apart (a route and a host) listed
+  every line between them as changed, so the lines around a change showed
+  their values, secrets written there included. The diff now finds the
+  edits themselves and shows each with its own two lines around it; a
+  change too large to list is told by its size.
+- Under `privacy.addresses: pseudonymize`, a shared link's scope still
+  kept an address written inside other text without a field: with a port
+  (`203.0.113.7:443`, `[2001:db8::7]:443`), in brackets, in a phrase
+  (`"from 203.0.113.7"`), in a pattern (`203.0.113.7/*`) or spelled with
+  leading zeros. Such a filter is now refused, as it could match nothing
+  under pseudonyms; a summary link masks the address inside the text.
+- An MCP client allowed while `pseudonymize` was on could ban where it was
+  allowed from once the mode was switched off: its grant holds a
+  pseudonym, which no address matched any more. It now bans nothing until
+  it is allowed again.
+
 ## [0.30.4] - 2026-11-28
 
 ### Fixed

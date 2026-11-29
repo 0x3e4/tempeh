@@ -91,7 +91,9 @@ and none touches rules, hosts, routes, tokens, secrets or the config. A ban
 never covers `trusted_proxies`, `kernel.never_escalate`,
 `dashboard.mcp.allow_from`, the caller or the address you allowed the
 client from (under `privacy.addresses: pseudonymize` its whole /24 or
-/48, of which the grant keeps only a pseudonym), and an IPv4 network written as IPv6 counts as the IPv4 one. Each action is in the [audit
+/48, of which the grant keeps only a pseudonym), and an IPv4 network written as IPv6 counts as the IPv4 one. A client allowed under
+`pseudonymize` bans nothing once the mode is off, until it is allowed
+again: its grant no longer tells where it was allowed from. Each action is in the [audit
 log](reporting-and-grafana.md#audit-log) as `actor_type: mcp` with the person and the client, and
 sends an `mcp` [alert](alerts-apprise.md#alerts-apprise). A client acts at most 10 times an
 hour.

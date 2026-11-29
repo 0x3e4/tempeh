@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -17,6 +18,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/netguard"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -531,6 +533,11 @@ func (a *API) banTarget(c *toolCall, s string) (kind, value string, err error) {
 		}
 	}
 	protected := append(a.Config().Protected(), single(a.mcpAddr(c.r)))
+	if a.Edge != nil && a.Edge.Privacy == nil && privacy.IsPseudonym(c.g.ConsentAddr) {
+		// Allowed under pseudonymize, which is off now: where it was
+		// allowed from can no longer be told, so no ban is safe.
+		return "", "", errors.New("address: this client was allowed while client addresses were pseudonymized, and where from can no longer be told: allow the client again before it bans")
+	}
 	if a.consented(c.g, p) {
 		return "", "", fmt.Errorf("address: %s is where the person who allowed this client allowed it from, which tempeh must not ban this way", p)
 	}

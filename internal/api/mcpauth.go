@@ -214,7 +214,12 @@ func (a *API) grantRole(g state.MCPGrant) Role {
 
 // clientAllowed reports whether dashboard.mcp.clients lets this client in.
 func (a *API) clientAllowed(clientID string, redirects []string) bool {
-	list := a.mcpConf().Clients
+	return clientIn(a.mcpConf().Clients, clientID, redirects)
+}
+
+// clientIn reports whether list (dashboard.mcp.clients, as one reading of
+// the config has it) lets this client in: an empty list lets every one.
+func clientIn(list []string, clientID string, redirects []string) bool {
 	if len(list) == 0 {
 		return true
 	}

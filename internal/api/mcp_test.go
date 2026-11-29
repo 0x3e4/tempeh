@@ -693,6 +693,14 @@ func TestMCPConsentAddrPseudonymized(t *testing.T) {
 			t.Errorf("grant keeps %q", gr.ConsentAddr)
 		}
 	}
+	// Regression: with pseudonyms switched off again, the pseudonym matched
+	// no address, and the client could ban where it was allowed from.
+	e.a.Edge.Privacy = nil
+	req := httptest.NewRequest("POST", "/mcp", nil)
+	req.RemoteAddr = "192.0.2.1:1234"
+	if _, _, err := e.a.banTarget(&toolCall{r: req, g: g}, "1.1.1.1"); err == nil || !strings.Contains(err.Error(), "allow the client again") {
+		t.Errorf("a pseudonym's grant bans with pseudonyms off: %v", err)
+	}
 }
 
 // Regression: a reload that takes dashboard.mcp.listen away leaves the
