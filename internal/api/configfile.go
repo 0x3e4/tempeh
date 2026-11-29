@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -314,10 +315,18 @@ func hostKey(k string) (string, bool) { return config.HostPattern(k) }
 // did not touch, and can hold a secret written inline there (an OIDC
 // client_secret, a log output's Authorization header): the copy that is
 // kept and shipped shows their keys only. A changed line keeps its value
-// unless its key names a secret.
+// only when it is one tempeh's settings are made of: `key: value` under a
+// key that names no secret and is not a header's (written with capitals),
+// or a list item that is a host name or an address. Anything else (a
+// value over several lines, a {flow} or [flow] value, a list item, a
+// comment) shows its shape only, and a URL its host only.
 var (
 	diffKey       = regexp.MustCompile(`^(\s*(?:-\s+)?(?:"[^"]*"|'[^']*'|[A-Za-z0-9_.\-]+)\s*:)(\s+\S.*)?$`)
-	diffSecretKey = regexp.MustCompile(`(?i)secret|token|passw|authori[sz]ation|api[_-]?key|cookie|private|bearer|credential`)
+	diffSecretKey = regexp.MustCompile(`(?i)secret|token|pass|authori[sz]ation|key|cookie|private|bearer|credential|signature|session|salt|hmac|hook|team|license`)
+	diffBlock     = regexp.MustCompile(`^\s+[|>][-+0-9]*\s*$`)
+	diffItem      = regexp.MustCompile(`^(\s*-\s+)(.*)$`)
+	diffURLPath   = regexp.MustCompile(`(?i)(https?://[^/\s"']+)/[^\s"']*`)
+	diffLabel     = regexp.MustCompile(`^(?i:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$`)
 )
 
 // redactDiff is redactSecrets for a config diff that the audit log, the
@@ -328,13 +337,76 @@ func redactDiff(d string) string {
 		if l == "" || !strings.ContainsRune(" +-", rune(l[0])) {
 			continue // @@ line N, ... N lines more
 		}
-		m := diffKey.FindStringSubmatch(l[1:])
+		body := l[1:]
+		indent := body[:len(body)-len(strings.TrimLeft(body, " "))]
+		m := diffKey.FindStringSubmatch(body)
 		switch {
+		case strings.TrimSpace(body) == "":
 		case m == nil && l[0] == ' ':
 			lines[i] = " …"
-		case m != nil && m[2] != "" && (l[0] == ' ' || diffSecretKey.MatchString(m[1])):
+		case m != nil && m[2] == "":
+		case m != nil && (l[0] == ' ' || !plainValue(m[1], m[2])):
 			lines[i] = l[:1] + m[1] + " …"
+		case m != nil:
+			lines[i] = l[:1] + m[1] + diffURLPath.ReplaceAllString(m[2], "$1/…")
+		case strings.HasPrefix(strings.TrimSpace(body), "#"):
+			lines[i] = l[:1] + indent + "# …"
+		default:
+			if it := diffItem.FindStringSubmatch(body); it != nil {
+				switch v := strings.TrimSpace(it[2]); {
+				case plainItem(v):
+				case diffURLPath.MatchString(v) || strings.Contains(v, "://") && !strings.ContainsAny(v, " \t"):
+					lines[i] = l[:1] + it[1] + diffURLPath.ReplaceAllString(v, "$1/…")
+				default:
+					lines[i] = l[:1] + it[1] + "…"
+				}
+				continue
+			}
+			lines[i] = l[:1] + indent + "…"
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// plainValue reports whether a changed `key: value` may show its value:
+// a key that names no secret and no header, and a value on this line
+// alone that is neither a {flow} nor a [flow]. A block's | or > shows; the
+// block's own lines have no key and show their shape only.
+func plainValue(key, value string) bool {
+	if diffSecretKey.MatchString(key) || strings.ToLower(key) != key {
+		return false
+	}
+	if diffBlock.MatchString(value) {
+		return true
+	}
+	v := strings.TrimSpace(value)
+	return v != "" && !strings.ContainsAny(v[:1], "{[&*!|>")
+}
+
+// plainItem reports whether a changed list item may show itself: a host
+// name (*.example.com), an address or network, or a request method, as
+// tempeh's lists of hosts, addresses and methods hold them. A URL shows
+// its host (redactDiff).
+func plainItem(v string) bool {
+	v = strings.Trim(strings.TrimSpace(v), `"'`)
+	if slices.Contains([]string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"}, strings.ToUpper(v)) {
+		return true
+	}
+	if _, err := netip.ParsePrefix(v); err == nil {
+		return true
+	}
+	if _, err := netip.ParseAddr(v); err == nil {
+		return true
+	}
+	labels := strings.Split(strings.TrimPrefix(v, "*."), ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if !diffLabel.MatchString(l) {
+			return false
+		}
+	}
+	tld := labels[len(labels)-1]
+	return len(tld) >= 2 && strings.Trim(strings.ToLower(tld), "abcdefghijklmnopqrstuvwxyz") == ""
 }

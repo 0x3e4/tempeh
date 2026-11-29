@@ -2,6 +2,7 @@ package confedit
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,5 +157,72 @@ func TestDiff(t *testing.T) {
 	want := "@@ line 2\n b\n c\n-d\n+D\n e\n f\n g\n+h"
 	if got := Diff([]byte(a), []byte(b)); got != want {
 		t.Errorf("diff:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// myers finds as short a diff as the table does, and its lines rebuild
+// both versions.
+func TestMyers(t *testing.T) {
+	cases := [][2]string{
+		{"", "a"}, {"a", ""}, {"a b c", "a b c"}, {"a b c d", "a x c y"}, {"a b a b a", "b a b"},
+		{"x y z", "p q r s"}, {"a a a b", "b a a a"}, {"1 2 3 4 5 6 7 8", "1 3 2 4 6 5 8 9"},
+	}
+	for _, c := range cases {
+		a, b := strings.Fields(c[0]), strings.Fields(c[1])
+		ops, ok := myers(a, b, 50)
+		if !ok {
+			t.Fatalf("%q: no diff", c)
+		}
+		var ra, rb []string
+		edits := 0
+		for _, op := range ops {
+			switch op[0] {
+			case ' ':
+				ra, rb = append(ra, op[1:]), append(rb, op[1:])
+			case '-':
+				ra, edits = append(ra, op[1:]), edits+1
+			case '+':
+				rb, edits = append(rb, op[1:]), edits+1
+			}
+		}
+		if strings.Join(ra, " ") != strings.Join(a, " ") || strings.Join(rb, " ") != strings.Join(b, " ") {
+			t.Errorf("%q: %q rebuilds %q and %q", c, ops, ra, rb)
+		}
+		lcs := 0
+		for _, op := range diffLines(a, b) {
+			if op[0] != ' ' {
+				lcs++
+			}
+		}
+		if edits != lcs {
+			t.Errorf("%q: %d edits, the table finds %d", c, edits, lcs)
+		}
+	}
+	if _, ok := myers(strings.Fields("a b c d"), strings.Fields("e f g h"), 3); ok {
+		t.Error("more edits than the limit")
+	}
+}
+
+// Regression: two edits far apart in a long file listed every line
+// between them as changed, secrets written there included.
+func TestDiffFarApart(t *testing.T) {
+	var lines []string
+	for i := range 2500 {
+		lines = append(lines, fmt.Sprintf("  key%d: value%d", i, i))
+	}
+	before := strings.Join(lines, "\n") + "\n"
+	lines[0], lines[2400] = "  key0: changed", "  key2400: changed"
+	d := Diff([]byte(before), []byte(strings.Join(lines, "\n")+"\n"))
+	if strings.Contains(d, "value1200") || strings.Count(d, "\n-") != 2 || strings.Count(d, "\n+") != 2 {
+		t.Errorf("diff:\n%s", d)
+	}
+	// Too many edits: the size only.
+	var other []string
+	for i := range 2500 {
+		other = append(other, fmt.Sprintf("  other%d: x", i))
+	}
+	d = Diff([]byte(before), []byte(strings.Join(other, "\n")+"\n"))
+	if strings.Contains(d, "value") || !strings.Contains(d, "too many to list") {
+		t.Errorf("diff:\n%s", d)
 	}
 }

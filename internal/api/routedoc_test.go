@@ -124,3 +124,33 @@ func TestRedactDiff(t *testing.T) {
 		t.Errorf("the change itself is gone:\n%s", d)
 	}
 }
+
+// Regression: a changed line kept every value whose own key named no
+// secret: a block's lines, a {flow} value, a list item, a comment, a
+// header written with capitals, a key the list of secret words missed,
+// a URL with its secret in the path. The dashboard writes some of these
+// itself: it rewrites a notify: {...} it changes as a block.
+func TestRedactDiffShapes(t *testing.T) {
+	before := "notify: {apprise_url: http://apprise:8000, key: APPRISEKEY1, urls: [\"https://hooks.slack.com/services/T0/B0/SLACKSECRET1\"]}\n" +
+		"# client_secret: COMMENTSECRET1\nstate:\n  max_clients: 1000\n"
+	after := "notify:\n  apprise_url: http://apprise:8000\n  key: APPRISEKEY1\n  urls:\n    - https://hooks.slack.com/services/T0/B0/SLACKSECRET1\n" +
+		"state:\n  max_clients: 5000\n" +
+		"dashboard:\n  oidc:\n    client_secret: |\n      BLOCKSECRET1\n    note: >-\n      FOLDSECRET1\n" +
+		"logging:\n  outputs:\n    - url: https://discord.example.com/api/webhooks/1/PATHSECRET1\n      headers: {Authorization: Bearer FLOWHDR1}\n" +
+		"    - headers:\n        X-Honeycomb-Team: HONEY1\n        X Auth Token: SPACESECRET1\n        pass: PASS1\n" +
+		"hosts:\n  - shop.example.com\n  - LISTSECRET1\n  - 203.0.113.0/24\n  - eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.c2ln\n"
+	d := redactDiff(confedit.Diff([]byte(before), []byte(after)))
+	for _, gone := range []string{"APPRISEKEY1", "SLACKSECRET1", "COMMENTSECRET1", "BLOCKSECRET1", "FOLDSECRET1",
+		"PATHSECRET1", "FLOWHDR1", "HONEY1", "SPACESECRET1", "PASS1", "LISTSECRET1", "eyJ"} {
+		if strings.Contains(d, gone) {
+			t.Errorf("%q left in:\n%s", gone, d)
+		}
+	}
+	for _, kept := range []string{"+  max_clients: 5000", "-  max_clients: 1000", "+  apprise_url: http://apprise:8000",
+		"+    - https://hooks.slack.com/…", "+    client_secret: …", "+  - shop.example.com", "+  - 203.0.113.0/24",
+		"+    - url: https://discord.example.com/…", "+        X-Honeycomb-Team: …", "+      headers: …", "+    note: >-", "-# …"} {
+		if !strings.Contains(d, kept) {
+			t.Errorf("%q lost:\n%s", kept, d)
+		}
+	}
+}

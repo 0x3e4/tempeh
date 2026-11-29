@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -253,16 +254,37 @@ func Diff(before, after []byte) string {
 	for tail < len(a)-head && tail < len(b)-head && a[len(a)-1-tail] == b[len(b)-1-tail] {
 		tail++
 	}
-	ops := diffLines(a[head:len(a)-tail], b[head:len(b)-tail])
-	var out []string
-	from := max(0, head-2)
-	out = append(out, fmt.Sprintf("@@ line %d", from+1))
-	for _, l := range a[from:head] {
-		out = append(out, " "+l)
+	all := make([]string, 0, len(a)+len(b))
+	for _, l := range a[:head] {
+		all = append(all, " "+l)
 	}
-	out = append(out, ops...)
-	for _, l := range a[len(a)-tail : min(len(a), len(a)-tail+2)] {
-		out = append(out, " "+l)
+	all = append(all, diffLines(a[head:len(a)-tail], b[head:len(b)-tail])...)
+	for _, l := range a[len(a)-tail:] {
+		all = append(all, " "+l)
+	}
+	// Each change with two lines around it; the lines between two
+	// changes further apart are left out, under @@ with where it goes on.
+	keep := make([]bool, len(all))
+	for i, op := range all {
+		if op[0] != ' ' {
+			for j := max(0, i-2); j <= min(len(all)-1, i+2); j++ {
+				keep[j] = true
+			}
+		}
+	}
+	var out []string
+	line, gap := 1, true // the line of before the next op stands at
+	for i, op := range all {
+		if keep[i] {
+			if gap {
+				out = append(out, fmt.Sprintf("@@ line %d", line))
+			}
+			out = append(out, op)
+		}
+		gap = !keep[i]
+		if op[0] == ' ' || op[0] == '-' {
+			line++
+		}
 	}
 	if len(out) > 200 {
 		out = append(out[:200], fmt.Sprintf("... %d lines more", len(out)-200))
@@ -271,17 +293,18 @@ func Diff(before, after []byte) string {
 }
 
 // diffLines is a line diff by longest common subsequence, for the few
-// lines between the shared head and tail.
+// lines between the shared head and tail. Two edits far apart in a long
+// file leave too many lines between them for that table; they go to
+// myers, which costs by the number of edits. A change of more than
+// maxEdits lines is told by its size only: listing every line between
+// as changed would show untouched parts of the file, secrets written
+// there included, as if they were the change.
 func diffLines(a, b []string) []string {
 	if len(a)*len(b) > 4_000_000 {
-		var out []string
-		for _, l := range a {
-			out = append(out, "-"+l)
+		if ops, ok := myers(a, b, maxEdits); ok {
+			return ops
 		}
-		for _, l := range b {
-			out = append(out, "+"+l)
-		}
-		return out
+		return []string{fmt.Sprintf("... %d lines went and %d came, too many to list", len(a), len(b))}
 	}
 	t := make([][]int, len(a)+1)
 	for i := range t {
@@ -312,6 +335,67 @@ func diffLines(a, b []string) []string {
 			j++
 		}
 	}
+	return out
+}
+
+// maxEdits is the most lines myers lets change: a dashboard edit touches
+// a few, and the search keeps a row of 2*maxEdits+3 per edit.
+const maxEdits = 500
+
+// myers is the shortest line diff of a and b (Myers 1986), in the form
+// diffLines writes; false when it takes more than limit edits.
+func myers(a, b []string, limit int) ([]string, bool) {
+	n, m := len(a), len(b)
+	off := limit + 1
+	v := make([]int, 2*limit+3)
+	var trace [][]int
+	for d := 0; d <= limit; d++ {
+		trace = append(trace, slices.Clone(v))
+		for k := -d; k <= d; k += 2 {
+			x := v[off+k-1] + 1 // a line of a went
+			if k == -d || (k != d && v[off+k-1] < v[off+k+1]) {
+				x = v[off+k+1] // a line of b came
+			}
+			y := x - k
+			for x < n && y < m && a[x] == b[y] {
+				x, y = x+1, y+1
+			}
+			v[off+k] = x
+			if x >= n && y >= m {
+				return myersOps(trace, a, b, off), true
+			}
+		}
+	}
+	return nil, false
+}
+
+// myersOps walks myers' trace back from the end to the start.
+func myersOps(trace [][]int, a, b []string, off int) []string {
+	x, y := len(a), len(b)
+	var out []string
+	for d := len(trace) - 1; d >= 0; d-- {
+		v := trace[d]
+		k := x - y
+		prev := k - 1
+		if k == -d || (k != d && v[off+k-1] < v[off+k+1]) {
+			prev = k + 1
+		}
+		px := v[off+prev]
+		py := px - prev
+		for x > px && y > py {
+			out = append(out, " "+a[x-1])
+			x, y = x-1, y-1
+		}
+		if d > 0 {
+			if x == px {
+				out = append(out, "+"+b[y-1])
+			} else {
+				out = append(out, "-"+a[x-1])
+			}
+			x, y = px, py
+		}
+	}
+	slices.Reverse(out)
 	return out
 }
 

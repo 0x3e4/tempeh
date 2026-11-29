@@ -192,9 +192,14 @@ The dashboard tells admins where their changes go once, at the foot of
   changed, line by line (`config_diff`), without the user, password, query
   or fragment of an http URL in it, and of any other URL (an Apprise one)
   without what follows its scheme. The lines around a change, which come
-  from parts of the file it did not touch, show their keys only, and a
-  changed line whose key names a secret (`client_secret`, a token, an
-  `Authorization` header) shows its key only.
+  from parts of the file it did not touch, show their keys only. A changed
+  line shows its value only when it is a plain `key: value` under a key
+  that names no secret (`client_secret`, a token, a key, a password) and
+  is not a header written with capitals, or a list item that is a host,
+  an address or a method; a URL shows its host only. Anything else (a
+  value over several lines, a `{...}` or `[...]` value, any other list
+  item, a comment) shows its shape only. Two changes far apart are two
+  parts, and a change too large to list is told by its size.
 - **Upstreams with a user and password** in their URL are written as given,
   as they would be by hand: the file keeps its mode (0640 in the image).
 - **A change made on what the dashboard showed** goes in only while the
