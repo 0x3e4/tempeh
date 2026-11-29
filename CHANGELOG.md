@@ -7,36 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Security
-
-- A named proxy's ranges (`trusted_proxies: [cloudflare]`) are every one of
-  its customers': a Cloudflare Worker or another account's zone could reach
-  tempeh from them and name any client in `X-Forwarded-For`, and set its
-  country and JA4 headers. The new `proxy_proof` has your zone set a header
-  with a secret on every request (a Cloudflare Transform Rule); with
-  `require`, a request without it is not taken as Cloudflare's: its client
-  is the address it came from, those headers are ignored, and `origin_lock`
-  refuses it. `require` holds only once a worker has seen the proof, so a
-  zone not set up yet does not turn every visitor into a Cloudflare
-  address. Without `require` the proof is counted: **system → status**,
-  `tempeh_proxy_proof_total` and the decisions' `proxy_proof` say what came
-  with it. tempeh takes the header off before the upstream and never keeps
-  it. Without `proxy_proof` it warns that the ranges alone are trusted.
-- A reverse proxy's questions ([auth](docs/auth-requests-nginx-traefik-caddy.md))
-  are taken only from an address listed in `trusted_proxies`, no longer from
-  a named proxy's ranges, from which anyone can connect.
-
-### Changed
-
-- `req.proxy` is `cloudflare` also when a proxy of your own passed the
-  request on from Cloudflare (it was `trusted`), and `""` when the proof
-  was required and not there. `req.proxy_proof` and the search field
-  `proxy_proof` are new.
-- A named proxy vouches for one hop of `X-Forwarded-For`: an address of
-  Cloudflare's ranges further left (a Worker, a WARP user) is the client,
-  where it was skipped as another Cloudflare hop and a Worker could put
-  any client before it. `auth.enabled` needs an address of its own proxy
-  in `trusted_proxies`; a named range alone no longer does.
+## [0.31.0] - 2026-11-29
 
 ### Added
 
@@ -127,6 +98,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   public network, tempeh's protected ones and your own are refused. No
   automatic report of the address follows within the cooldown.
 
+### Changed
+
+- `req.proxy` is `cloudflare` also when a proxy of your own passed the
+  request on from Cloudflare (it was `trusted`), and `""` when the proof
+  was required and not there. `req.proxy_proof` and the search field
+  `proxy_proof` are new.
+- A named proxy vouches for one hop of `X-Forwarded-For`: an address of
+  Cloudflare's ranges further left (a Worker, a WARP user) is the client,
+  where it was skipped as another Cloudflare hop and a Worker could put
+  any client before it. `auth.enabled` needs an address of its own proxy
+  in `trusted_proxies`; a named range alone no longer does.
+
 ### Fixed
 
 - The rule `login-swarm` (shadow) took ten accounts from one swarm in the
@@ -134,6 +117,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   login page met that with its own users. It now needs five failures and
   at least half of the swarm's logins failing too, read from the new
   `login.swarm_attempts` and `login.swarm_failure_percent`.
+
+### Security
+
+- A named proxy's ranges (`trusted_proxies: [cloudflare]`) are every one of
+  its customers': a Cloudflare Worker or another account's zone could reach
+  tempeh from them and name any client in `X-Forwarded-For`, and set its
+  country and JA4 headers. The new `proxy_proof` has your zone set a header
+  with a secret on every request (a Cloudflare Transform Rule); with
+  `require`, a request without it is not taken as Cloudflare's: its client
+  is the address it came from, those headers are ignored, and `origin_lock`
+  refuses it. `require` holds only once a worker has seen the proof, so a
+  zone not set up yet does not turn every visitor into a Cloudflare
+  address. Without `require` the proof is counted: **system → status**,
+  `tempeh_proxy_proof_total` and the decisions' `proxy_proof` say what came
+  with it. tempeh takes the header off before the upstream and never keeps
+  it. Without `proxy_proof` it warns that the ranges alone are trusted.
+- A reverse proxy's questions ([auth](docs/auth-requests-nginx-traefik-caddy.md))
+  are taken only from an address listed in `trusted_proxies`, no longer from
+  a named proxy's ranges, from which anyone can connect.
 
 ## [0.30.5] - 2026-11-29
 
@@ -2461,7 +2463,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.30.5...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/0x3e4/tempeh/compare/v0.30.5...v0.31.0
 [0.30.5]: https://github.com/0x3e4/tempeh/compare/v0.30.4...v0.30.5
 [0.30.4]: https://github.com/0x3e4/tempeh/compare/v0.30.3...v0.30.4
 [0.30.3]: https://github.com/0x3e4/tempeh/compare/v0.30.2...v0.30.3
