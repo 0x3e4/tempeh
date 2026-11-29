@@ -381,6 +381,9 @@ type Status struct {
 	// their bots' claims.
 	BotLists *verify.Status `json:"bot_lists,omitempty"`
 	Networks string         `json:"networks,omitempty"`
+	// ProxyProof is what the requests through proxy_proof's named proxies
+	// proved on this worker.
+	ProxyProof []edge.ProofStatus `json:"proxy_proof,omitempty"`
 	// Hosts are the names tempeh serves: hosts from tempeh.yaml, then those
 	// added at runtime. Empty: any.
 	Hosts []string `json:"hosts,omitempty"`
@@ -485,6 +488,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		bl := id.Ranges.Status()
 		st.BotLists = &bl
 	}
+	st.ProxyProof = a.Edge.ProofStatus()
 	fromConfig, added := a.Edge.HostsList()
 	st.Hosts = append(append([]string{}, fromConfig...), added...)
 	if a.Edge.Networks.Loaded() {

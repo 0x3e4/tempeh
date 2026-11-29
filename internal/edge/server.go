@@ -219,6 +219,7 @@ type Server struct {
 	// cluster shares the counters with workers on other hosts (ShareVia).
 	cluster *cluster.Cluster
 
+	proofs       map[string]*proofStat // proxy_proof's proxies, by name
 	warnedPeers  sync.Map // peers already reported by noteUntrustedForwarding
 	warned       atomic.Int64
 	onionWarned  atomic.Int64   // when onionRefused last logged (Unix seconds)
@@ -233,6 +234,15 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	var err error
 	s := &Server{cfg: cfg, Engine: eng, Tracker: tr, Bans: bans, Events: ev, log: log,
 		tarpit: make(chan struct{}, max(cfg.Tarpit.MaxConcurrent, 1)), inflight: newInflight(cfg.Limits.MaxInflightPerClient)}
+	s.proofs = make(map[string]*proofStat, len(cfg.ProxyProof))
+	for name := range cfg.ProxyProof {
+		s.proofs[name] = &proofStat{}
+	}
+	for _, name := range cfg.NamedProxies() {
+		if _, ok := cfg.Proof(name); !ok {
+			log.Warn("a named proxy of trusted_proxies has no proxy_proof: every customer of it can name any client to tempeh; see proxy_proof", "proxy", name)
+		}
+	}
 	if cfg.VerifyCrawlers {
 		s.Identity = &verify.Identity{
 			DNS:        verify.New(50_000),
@@ -370,6 +380,9 @@ type reqCtx struct {
 	aborted      bool // the client went away while the response was copied
 	decision     engine.Decision
 	trustedPeer  bool
+	// vouched: the peer's word on the client holds; not where a named
+	// proxy's proof (proxy_proof) was required and not there.
+	vouched bool
 	body         *body.Inspector // nil without a body
 	enforceBody  bool
 	bodyFailed   atomic.Bool // the streamed body ended on the client's side (inspected)
@@ -440,11 +453,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	peer := peerAddr(r.RemoteAddr)
-	rc := &reqCtx{trustedPeer: s.cfg.Trusted(peer), auth: auth}
+	v := s.via(r, peer)
+	s.noteProof(v)
+	s.dropProof(r)
+	rc := &reqCtx{trustedPeer: v.trustedPeer, vouched: v.trustedPeer && !v.unproven, auth: auth}
 	defer func() { s.releaseMCP(rc, rc.mcpReserved) }() // the message is held until the request is done
 	defer func() { s.apiBuffered.Add(-rc.apiReserved) }()
-	req := s.buildRequest(r, peer, rc.trustedPeer)
-	if auth {
+	req := s.buildRequest(r, peer, v)
+	if auth && !v.unproven {
 		req.Proxy = s.hopProxy(r)
 	}
 	rc.req = req
@@ -1212,8 +1228,10 @@ func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, 
 	th := s.cfg.Kernel.EscalatePenalty
 	// Not a verified crawler: anyone can lead it to a blocked URL by
 	// publishing links, and its address serves the whole crawl.
+	// Nor a proxy's own address: a CDN edge an unproven sender came
+	// from (proxy_proof) carries your visitors too.
 	if s.Blocklist == nil || th <= 0 || reputation < th || viaProxy || !client.IsValid() || client.IsLoopback() ||
-		!s.cfg.MayEscalate(client) || req.Client.BotVerified {
+		!s.cfg.MayEscalate(client) || s.cfg.Trusted(client) || req.Client.BotVerified {
 		return
 	}
 	p := state.KernelPrefix(client)
@@ -1275,7 +1293,7 @@ func (s *Server) evaluate(rs *engine.RuleSet, req *engine.Request) (d engine.Dec
 
 func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	for k := range r.Header {
-		if untrustedHeader(k, rc.trustedPeer) {
+		if untrustedHeader(k, rc.vouched) {
 			r.Header.Del(k)
 		}
 	}
@@ -1513,7 +1531,8 @@ func (s *Server) forwardLogin(w http.ResponseWriter, r *http.Request, rc *reqCtx
 }
 
 // buildRequest converts an *http.Request into the engine's request model.
-func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool) *engine.Request {
+func (s *Server) buildRequest(r *http.Request, peer netip.Addr, v via) *engine.Request {
+	trustedPeer := v.trustedPeer
 	req := &engine.Request{
 		ID:      newID(),
 		Time:    time.Now().UTC(),
@@ -1539,16 +1558,14 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 	req.Headers["host"] = r.Host
 
 	req.ClientIP = peer.String()
-	if !trustedPeer && !onion.Circuit(peer) { // a visitor's headers, not a proxy left out
+	if !trustedPeer && !onion.Circuit(peer) && s.cfg.Proxy(peer) == "" { // a visitor's headers, not a proxy left out
 		s.noteUntrustedForwarding(r, peer)
 	}
-	if trustedPeer {
-		req.Proxy = s.cfg.Proxy(peer)
-		if ip := clientFromXFF(r.Header.Values("X-Forwarded-For"), s.cfg); ip.IsValid() {
-			req.ClientIP = ip.String()
-		}
-	}
-	if trustedPeer && s.cfg.GeoIP.Header != "" {
+	req.ClientIP, req.Proxy, req.ProxyProof = v.client.String(), v.proxy, v.proof
+	// What the named proxy says of the client (its country, its JA4) is
+	// the sender's own words when its proof was required and not there.
+	vouched := trustedPeer && !v.unproven
+	if vouched && s.cfg.GeoIP.Header != "" {
 		req.Client.Country = geo.Normalize(r.Header.Get(s.cfg.GeoIP.Header))
 	}
 	// A trusted proxy that forwards another client's request: the connection
@@ -1589,7 +1606,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, trustedPeer bool
 	} else if r.TLS != nil && !proxied {
 		// TLS terminated here, but the ClientHello could not be parsed.
 		req.TLS = engine.TLSInfo{Source: "edge", Present: true, Version: tlsVersionName(r.TLS)}
-	} else if trustedPeer && s.cfg.JA4Header != "" {
+	} else if vouched && s.cfg.JA4Header != "" {
 		if ja4 := r.Header.Get(s.cfg.JA4Header); ja4 != "" {
 			req.TLS = engine.TLSInfo{Source: "header", Present: true, JA4: ja4, ALPN: alpnFromJA4(ja4)}
 		}
@@ -1662,13 +1679,12 @@ func (s *Server) onionRefused(err error) {
 // no address.
 func (s *Server) Forwarded(r *http.Request) (client, peer netip.Addr) {
 	peer = peerAddr(r.RemoteAddr)
-	client = peer
-	if peer.IsValid() && s.cfg.Trusted(peer) {
-		if ip := clientFromXFF(r.Header.Values("X-Forwarded-For"), s.cfg); ip.IsValid() {
-			client = ip
-		}
+	if !peer.IsValid() {
+		return peer, peer
 	}
-	return client, peer
+	v := s.via(r, peer)
+	s.arm(v)
+	return v.client, peer
 }
 
 // clientFromXFF walks X-Forwarded-For from the right, skipping trusted
@@ -1694,7 +1710,7 @@ func (s *Server) hopProxy(r *http.Request) string {
 	return s.cfg.Proxy(a)
 }
 
-func clientFromXFF(values []string, cfg *config.Config) netip.Addr {
+func clientFromXFF(values []string, trusted func(netip.Addr) bool) netip.Addr {
 	var hops []string
 	for _, v := range values {
 		hops = append(hops, strings.Split(v, ",")...)
@@ -1706,7 +1722,7 @@ func clientFromXFF(values []string, cfg *config.Config) netip.Addr {
 			break
 		}
 		last = a.Unmap()
-		if !cfg.Trusted(last) {
+		if !trusted(last) {
 			return last
 		}
 	}

@@ -345,6 +345,13 @@ func (a *API) inProcess(c *toolCall, method, target string, body any, h http.Han
 	if xff := c.r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
 		req.Header["X-Forwarded-For"] = xff // the audit log names the client's address as for the call itself
 	}
+	if a.Edge != nil {
+		for _, h := range a.Edge.ProofHeaders() { // and the proof it came with, which says whether that address holds
+			if v := c.r.Header.Values(h); len(v) > 0 {
+				req.Header[http.CanonicalHeaderKey(h)] = v
+			}
+		}
+	}
 	w := &memWriter{h: http.Header{}}
 	h.ServeHTTP(w, req)
 	if w.code == 0 {

@@ -70,8 +70,12 @@ type Request struct {
 	CostSpent int    `json:"cost_spent,omitempty"`
 	// Proxy is the trusted proxy the request came through: "cloudflare"
 	// (trusted_proxies: [cloudflare]), "trusted" (another of
-	// trusted_proxies), "" for one that came straight to tempeh.
+	// trusted_proxies), "" for one that came straight to tempeh, or whose
+	// named proxy's proof (proxy_proof) was required and not there.
 	Proxy string `json:"proxy,omitempty"`
+	// ProxyProof is what the named proxy's proof said: "ok", "missing" or
+	// "wrong"; "" without proxy_proof for it, or no named proxy.
+	ProxyProof string `json:"proxy_proof,omitempty"`
 
 	// Status is the upstream response status. It is 0 while the request
 	// phase is evaluated and set before the response phase.
@@ -644,6 +648,7 @@ func (r *Request) RouteActivation() map[string]any {
 			"headers":         r.Headers,
 			"header_names":    names,
 			"proxy":           r.Proxy,
+			"proxy_proof":     r.ProxyProof,
 		},
 		"client": map[string]any{
 			"ip":      r.ClientIP,
@@ -727,6 +732,7 @@ func (r *Request) activation() map[string]any {
 			"cost":            r.Cost,
 			"backend":         r.Backend,
 			"proxy":           r.Proxy,
+			"proxy_proof":     r.ProxyProof,
 		},
 		"tls": r.TLS.activation(),
 		"tcp": map[string]any{

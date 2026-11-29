@@ -31,8 +31,9 @@ auth:
 headers are the request's own, so the clearance cookie, the User-Agent and
 `Accept-Language` arrive with the question.
 
-A question from a peer not in `trusted_proxies` gets `403`
-(`only trusted_proxies may ask`), and one without `X-Forwarded-Method` and
+A question from a peer not given as an address in `trusted_proxies` gets
+`403`; a named range such as `cloudflare` does not count, since anyone can
+connect from it. One without `X-Forwarded-Method` and
 `X-Forwarded-Uri` gets `400`.
 
 **Paths under `/.tempeh/`** carry the answers to challenges and shared

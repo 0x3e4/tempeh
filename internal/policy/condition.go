@@ -20,7 +20,7 @@ import (
 // backend could not be followed.
 var RouteFields = map[string][]string{
 	"req": {"ip", "method", "scheme", "host", "host_normalized", "path", "path_normalized", "path_decoded",
-		"query", "query_decoded", "uri", "proto", "ua", "headers", "header_names", "proxy"},
+		"query", "query_decoded", "uri", "proto", "ua", "headers", "header_names", "proxy", "proxy_proof"},
 	"client": {"ip", "country", "asn", "as_org", "hosting", "onion"},
 	"tls":    {"present", "ja4", "version", "sni", "alpn"},
 }

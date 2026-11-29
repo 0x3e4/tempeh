@@ -134,8 +134,13 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 			rc := pr.In.Context().Value(reqKey{}).(*reqCtx)
 			// Keep the chain from trusted proxies (all header lines: some
 			// proxies add a line instead of appending), then add the peer.
-			if xff := pr.In.Header.Values("X-Forwarded-For"); len(xff) > 0 && rc.trustedPeer {
+			// Without a required proof (proxy_proof) the chain is the sender's
+			// own words up to the CDN's address: that address is the client.
+			switch xff := pr.In.Header.Values("X-Forwarded-For"); {
+			case len(xff) > 0 && rc.vouched:
 				pr.Out.Header.Set("X-Forwarded-For", strings.Join(xff, ", "))
+			case rc.trustedPeer && !rc.vouched:
+				pr.Out.Header.Set("X-Forwarded-For", rc.req.ClientIP)
 			}
 			pr.SetXForwarded()
 			h := pr.Out.Header

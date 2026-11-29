@@ -3,6 +3,7 @@ package edge
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -90,6 +91,19 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	counter("tempeh_engine_errors_total", "Requests where rule evaluation reported an error.", c.EngineErrors.Load())
 	counter("tempeh_upstream_errors_total", "Requests the upstream failed to answer.", c.UpstreamErrs.Load())
 	counter("tempeh_events_dropped_total", "Events not written to disk because the queue was full.", s.Events.Dropped.Load())
+
+	if ps := slices.DeleteFunc(s.ProofStatus(), func(p ProofStatus) bool { return p.Header == "" }); len(ps) > 0 {
+		fmt.Fprintln(w, "# HELP tempeh_proxy_proof_total Requests through a named proxy of proxy_proof, by what their proof said.")
+		fmt.Fprintln(w, "# TYPE tempeh_proxy_proof_total counter")
+		for _, p := range ps {
+			for _, c := range []struct {
+				result string
+				n      uint64
+			}{{ProofOK, p.OK}, {ProofMissing, p.Missing}, {ProofWrong, p.Wrong}} {
+				fmt.Fprintf(w, "tempeh_proxy_proof_total{proxy=%q,result=%q} %d\n", p.Proxy, c.result, c.n)
+			}
+		}
+	}
 
 	fmt.Fprintln(w, "# HELP tempeh_responses_total Responses sent to clients by status class.")
 	fmt.Fprintln(w, "# TYPE tempeh_responses_total counter")

@@ -279,6 +279,10 @@ cluster:
 # Addresses, ranges, or a proxy by name: cloudflare (its published ranges,
 # built in and updated with tempeh's releases). Read at startup.
 trusted_proxies: []       # or TEMPEH_TRUSTED_PROXIES, comma-separated; [cloudflare, 10.0.0.0/8]
+# With a CDN named there: the proof it sets on its requests to you, so its
+# other customers cannot name the client (docs/behind-a-cdn.md).
+# proxy_proof:
+#   cloudflare: {header: X-Origin-Proof, secret_file: /run/secrets/cdn-proof, require: false}
 # Hosts only to be reached through trusted_proxies (a CDN in front): a
 # request for one that comes straight to tempeh gets 403 before any rule.
 # Patterns as hosts has them, "*" for every host; a lock on some hosts

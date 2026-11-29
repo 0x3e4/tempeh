@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 
@@ -98,3 +99,107 @@ func (c *Config) ProxyProtocolPeer(a netip.Addr) bool {
 
 // LocksAll reports whether origin_lock holds "*": every host.
 func (c *Config) LocksAll() bool { return slices.Contains(c.originLock, "*") }
+
+// ProxyProof is how a named proxy's request shows it came through your own
+// account with it: the proxy sets Header to a secret on every request it
+// passes to tempeh (a Cloudflare Transform Rule, a CloudFront custom origin
+// header). Its ranges alone do not say so: every customer's requests come
+// from them, and a Cloudflare Worker can open a connection from them with
+// any X-Forwarded-For.
+type ProxyProof struct {
+	Header string `yaml:"header"`
+	// SecretFile holds the secret, or two, one a line: the one in use and
+	// the next, while the proxy is changed over to it.
+	SecretFile string `yaml:"secret_file"`
+	// Require: a request without the proof is not taken as the proxy's.
+	// Until a worker has seen the proof once it warns instead, so a proxy
+	// not set up yet does not turn every visitor into the proxy's address.
+	Require bool     `yaml:"require"`
+	Secrets []string `yaml:"-"` // from secret_file
+}
+
+// minProofSecret is the shortest secret proxy_proof takes: anything
+// shorter could be guessed.
+const minProofSecret = 24
+
+// proofHeadersRefused are headers a proof must not use: the ones that say
+// where a request comes from or carry a person's credentials, and tempeh's
+// own.
+var proofHeadersRefused = []string{"host", "forwarded", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-real-ip",
+	"true-client-ip", "cdn-loop", "via", "cookie", "authorization", "proxy-authorization", "content-length", "content-type",
+	"connection", "transfer-encoding", "te", "upgrade", "user-agent", "accept", "origin", "referer", "cache-control", "pragma",
+	"range", "priority", "dnt", "x-requested-with"}
+
+// proofPrefixesRefused: headers the proxy sets itself and will not let a
+// rule set (Cloudflare's cf-), and the browser's own.
+var proofPrefixesRefused = []string{"cf-", "x-cf-", "accept-", "if-", "sec-", "x-tempeh-"}
+
+// loadProxyProof checks proxy_proof and reads its secrets.
+func (c *Config) loadProxyProof() error {
+	out := make(map[string]ProxyProof, len(c.ProxyProof))
+	for name, p := range c.ProxyProof {
+		n := strings.ToLower(name)
+		if _, twice := out[n]; twice {
+			return fmt.Errorf("proxy_proof: %s is named twice", n)
+		}
+		if _, ok := namedProxies[n]; !ok {
+			return fmt.Errorf("proxy_proof: %q is not a proxy tempeh knows by name (cloudflare)", name)
+		}
+		if !slices.ContainsFunc(c.TrustedProxies, func(s string) bool { return strings.EqualFold(strings.TrimSpace(s), n) }) {
+			return fmt.Errorf("proxy_proof.%s: %s is not in trusted_proxies", name, n)
+		}
+		h := strings.ToLower(strings.TrimSpace(p.Header))
+		switch {
+		case !validHeaderName(h):
+			return fmt.Errorf("proxy_proof.%s.header: %q is not a header name", name, p.Header)
+		case slices.Contains(proofHeadersRefused, h) || slices.ContainsFunc(proofPrefixesRefused, func(p string) bool { return strings.HasPrefix(h, p) }) ||
+			strings.EqualFold(h, c.JA4Header) || strings.EqualFold(h, c.GeoIP.Header):
+			return fmt.Errorf("proxy_proof.%s.header: %s carries something else; name a header of its own, such as X-Origin-Proof", name, p.Header)
+		}
+		if p.SecretFile == "" {
+			return fmt.Errorf("proxy_proof.%s: secret_file is missing", name)
+		}
+		data, err := os.ReadFile(p.SecretFile)
+		if err != nil {
+			return fmt.Errorf("proxy_proof.%s.secret_file: %w", name, err)
+		}
+		p.Secrets = nil
+		for _, l := range strings.Split(string(data), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				p.Secrets = append(p.Secrets, l)
+			}
+		}
+		switch {
+		case len(p.Secrets) == 0 || len(p.Secrets) > 2:
+			return fmt.Errorf("proxy_proof.%s.secret_file: one secret a line, one or two of them", name)
+		case slices.ContainsFunc(p.Secrets, func(s string) bool { return len(s) < minProofSecret }):
+			return fmt.Errorf("proxy_proof.%s.secret_file: a secret of %d characters at least (openssl rand -hex 32)", name, minProofSecret)
+		}
+		p.Header = h
+		out[n] = p
+		// The secret is not to be kept: decisions, logs and shared links
+		// never show this header.
+		if !slices.Contains(c.Events.Redact, h) {
+			c.Events.Redact = append(c.Events.Redact, h)
+		}
+	}
+	c.ProxyProof = out
+	return nil
+}
+
+// Proof is proxy_proof for the named proxy name ("cloudflare").
+func (c *Config) Proof(name string) (ProxyProof, bool) {
+	p, ok := c.ProxyProof[name]
+	return p, ok
+}
+
+// NamedProxies are the proxies trusted_proxies names (cloudflare), each once.
+func (c *Config) NamedProxies() []string {
+	var out []string
+	for _, r := range c.trusted {
+		if r.name != "trusted" && !slices.Contains(out, r.name) {
+			out = append(out, r.name)
+		}
+	}
+	return out
+}

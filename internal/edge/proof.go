@@ -1,0 +1,196 @@
+package edge
+
+import (
+	"crypto/subtle"
+	"net/http"
+	"net/netip"
+	"sort"
+	"sync/atomic"
+	"time"
+)
+
+// What a request's proof (proxy_proof) said.
+const (
+	ProofOK      = "ok"      // the secret, as the proxy sets it
+	ProofMissing = "missing" // no proof header
+	ProofWrong   = "wrong"   // a proof header, but not the secret (or twice)
+)
+
+// proofStat counts what one named proxy's requests proved, on this worker.
+type proofStat struct {
+	ok, missing, wrong atomic.Uint64
+	lastOK             atomic.Int64 // Unix seconds
+	// armed: this worker has seen the proof once since it started, so the
+	// proxy is set up, and require holds. Before, a proxy not set up yet
+	// would make every visitor its address.
+	armed atomic.Bool
+}
+
+// ProofStatus is what a named proxy's requests proved on this worker.
+// Header is "" for a named proxy without proxy_proof: its ranges alone
+// are trusted.
+type ProofStatus struct {
+	Proxy   string    `json:"proxy"`
+	Header  string    `json:"header"`
+	Require bool      `json:"require"`
+	Armed   bool      `json:"armed"`
+	OK      uint64    `json:"ok"`
+	Missing uint64    `json:"missing"`
+	Wrong   uint64    `json:"wrong"`
+	LastOK  time.Time `json:"last_ok,omitzero"`
+}
+
+// ProofStatus lists proxy_proof's proxies, by name.
+func (s *Server) ProofStatus() []ProofStatus {
+	var out []ProofStatus
+	for _, name := range s.cfg.NamedProxies() {
+		if _, ok := s.proofs[name]; !ok {
+			out = append(out, ProofStatus{Proxy: name}) // no proof: its ranges alone are trusted
+		}
+	}
+	for name, st := range s.proofs {
+		p, _ := s.cfg.Proof(name)
+		ps := ProofStatus{Proxy: name, Header: p.Header, Require: p.Require, Armed: st.armed.Load(),
+			OK: st.ok.Load(), Missing: st.missing.Load(), Wrong: st.wrong.Load()}
+		if t := st.lastOK.Load(); t > 0 {
+			ps.LastOK = time.Unix(t, 0).UTC()
+		}
+		out = append(out, ps)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Proxy < out[j].Proxy })
+	return out
+}
+
+// via is the way a request came: who sent it, through which proxies, and
+// what the named one among them proved.
+type via struct {
+	client      netip.Addr
+	trustedPeer bool   // the peer may say who it forwards for
+	proxy       string // req.Proxy: "cloudflare", "trusted" or ""
+	named       string // the named proxy (cloudflare) it came through, if any
+	proof       string // what its proof said; "" with no proxy_proof for it
+	// unproven: the proof was required and not there, so the named
+	// proxy's word was not taken: the client is the address it came
+	// from, and it did not come through your account with the proxy.
+	unproven bool
+}
+
+// proofOf checks the proof a request carries for the named proxy name;
+// "" when proxy_proof has none for it.
+func (s *Server) proofOf(r *http.Request, name string) string {
+	p, ok := s.cfg.Proof(name)
+	if !ok {
+		return ""
+	}
+	vs := r.Header.Values(p.Header)
+	if len(vs) == 0 {
+		return ProofMissing
+	}
+	if len(vs) == 1 {
+		for _, secret := range p.Secrets {
+			if subtle.ConstantTimeCompare([]byte(vs[0]), []byte(secret)) == 1 {
+				return ProofOK
+			}
+		}
+	}
+	return ProofWrong
+}
+
+// via reads the way a request came from its peer and X-Forwarded-For. A
+// named proxy's address vouches for the hop before it only with its proof,
+// where proxy_proof requires one and this worker has seen it.
+func (s *Server) via(r *http.Request, peer netip.Addr) via {
+	v := via{client: peer}
+	namedHop := false
+	trust := func(a netip.Addr) bool {
+		name := s.cfg.Proxy(a)
+		switch {
+		case name == "":
+			return false
+		case name == "trusted":
+			return true
+		case namedHop:
+			// A named proxy vouches for the hop before it, once: an address
+			// of its ranges further on is a client of it (a Worker, WARP),
+			// or one the sender wrote, never a proxy passing a request on.
+			return false
+		}
+		namedHop = true
+		proof := s.proofOf(r, name)
+		if v.named == "" {
+			v.named, v.proof = name, proof
+		}
+		if proof == "" || proof == ProofOK {
+			return true
+		}
+		if p, _ := s.cfg.Proof(name); p.Require && s.proofs[name] != nil && s.proofs[name].armed.Load() {
+			v.unproven = true
+			return false
+		}
+		return true // not required (yet): taken, and warned about
+	}
+	v.trustedPeer = trust(peer)
+	if !v.trustedPeer {
+		return v
+	}
+	v.proxy = s.cfg.Proxy(peer)
+	if ip := clientFromXFF(r.Header.Values("X-Forwarded-For"), trust); ip.IsValid() {
+		v.client = ip
+	}
+	switch {
+	case v.unproven:
+		v.proxy = "" // not through your account with the named proxy
+	case v.named != "":
+		v.proxy = v.named
+	}
+	return v
+}
+
+// noteProof counts what a request to the edge proved, and arms require
+// once the proof was there.
+func (s *Server) noteProof(v via) {
+	st := s.proofs[v.named]
+	if st == nil || v.proof == "" {
+		return
+	}
+	switch v.proof {
+	case ProofOK:
+		st.ok.Add(1)
+		st.lastOK.Store(time.Now().Unix())
+		s.arm(v)
+	case ProofMissing:
+		st.missing.Add(1)
+	case ProofWrong:
+		st.wrong.Add(1)
+	}
+}
+
+// arm makes require hold, once the proof was there: the edge's requests
+// and those to tempeh's own listeners (Forwarded) arm it, so a dashboard
+// or MCP listener behind the proxy is held to it as well.
+func (s *Server) arm(v via) {
+	st := s.proofs[v.named]
+	if st == nil || v.proof != ProofOK || st.armed.Swap(true) {
+		return
+	}
+	if p, _ := s.cfg.Proof(v.named); p.Require {
+		s.log.Info("proxy_proof seen: its requests need the proof from now on", "proxy", v.named)
+	}
+}
+
+// ProofHeaders are the headers of proxy_proof.
+func (s *Server) ProofHeaders() []string {
+	var out []string
+	for _, p := range s.cfg.ProxyProof {
+		out = append(out, p.Header)
+	}
+	return out
+}
+
+// dropProof takes the proof headers off a request: the upstream never
+// gets the secret, nor do the decisions.
+func (s *Server) dropProof(r *http.Request) {
+	for _, p := range s.cfg.ProxyProof {
+		r.Header.Del(p.Header)
+	}
+}

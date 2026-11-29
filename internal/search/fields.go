@@ -124,6 +124,7 @@ var fields = []*Field{
 	}},
 	{Name: "backend", text: one(func(e *events.Event) string { return e.Request.Backend })},
 	{Name: "proxy", text: one(func(e *events.Event) string { return e.Request.Proxy })},
+	{Name: "proxy_proof", text: one(func(e *events.Event) string { return e.Request.ProxyProof })},
 	{Name: "swarm", text: one(func(e *events.Event) string { return e.Request.Swarm.ID })},
 	// An agent attack framework's step number in the request, and its word
 	// (campaign.IntentOf): an agent run's decisions are its steps in a range.

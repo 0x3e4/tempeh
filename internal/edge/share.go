@@ -40,7 +40,9 @@ func (s *Server) serveShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	peer := peerAddr(r.RemoteAddr)
-	req := s.buildRequest(r, peer, s.cfg.Trusted(peer))
+	v := s.via(r, peer)
+	s.dropProof(r)
+	req := s.buildRequest(r, peer, v)
 	client, _ := netip.ParseAddr(req.ClientIP)
 	// Bans do not keep anyone from a report about them, but nobody gets
 	// more than a person reading one needs: a few at a time, and

@@ -241,7 +241,11 @@ type Config struct {
 	// TrustedProxies may set X-Forwarded-For and the JA4 header. Leave
 	// empty when tempeh is the first hop.
 	TrustedProxies []string `yaml:"trusted_proxies"`
-	JA4Header      string   `yaml:"ja4_header"`
+	// ProxyProof is, per named proxy of trusted_proxies (cloudflare), the
+	// proof that a request came through your own account with it rather
+	// than another customer's: its ranges are shared by all of them.
+	ProxyProof map[string]ProxyProof `yaml:"proxy_proof"`
+	JA4Header  string                `yaml:"ja4_header"`
 	// OriginLock are hosts only to be reached through a trusted proxy (a
 	// CDN in front): a request to one that comes straight to tempeh, round
 	// the proxy, is refused. Patterns as hosts has them.
@@ -1317,6 +1321,9 @@ func Load(path string) (*Config, error) {
 	if c.trusted, err = parseProxies(c.TrustedProxies); err != nil {
 		return nil, err
 	}
+	if err := c.loadProxyProof(); err != nil {
+		return nil, err
+	}
 	for _, h := range c.OriginLock {
 		if strings.TrimSpace(h) == "*" {
 			c.originLock = append(c.originLock, "*")
@@ -1434,8 +1441,8 @@ func Load(path string) (*Config, error) {
 	if r := c.TLS.Reload; r != 0 && r < 10*time.Second {
 		return nil, errors.New("tls.reload must be 0 or at least 10s")
 	}
-	if c.Auth.Enabled && len(c.trusted) == 0 {
-		return nil, errors.New("auth.enabled needs trusted_proxies: the proxies that ask, and only they may")
+	if c.Auth.Enabled && !slices.ContainsFunc(c.trusted, func(r proxyRange) bool { return r.name == "trusted" }) {
+		return nil, errors.New("auth.enabled needs trusted_proxies with the address of the proxy that asks: only it may (a named range such as cloudflare does not count, anyone can connect from it)")
 	}
 	if s := c.Sigma.Sync; s.Every != 0 && (s.Every < 10*time.Minute || s.Dir == "") {
 		return nil, errors.New("sigma.sync.every must be at least 10m, with sigma.sync.dir set")

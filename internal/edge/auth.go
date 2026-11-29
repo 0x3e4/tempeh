@@ -63,8 +63,10 @@ func fromProxy(r *http.Request) (*http.Request, error) {
 // itself, or returns the request it asks about, to judge like any other.
 func (s *Server) askedByProxy(w http.ResponseWriter, r *http.Request) *http.Request {
 	w.Header().Set("Cache-Control", "no-store")
-	if !s.cfg.Trusted(peerAddr(r.RemoteAddr)) {
-		http.Error(w, "only trusted_proxies may ask", http.StatusForbidden)
+	// Your own proxy asks, never a named proxy's range (cloudflare): anyone
+	// can open a connection from those, and ask about any visitor.
+	if !s.cfg.ProxyProtocolPeer(peerAddr(r.RemoteAddr)) {
+		http.Error(w, "only an address of trusted_proxies may ask (not a range named there, such as cloudflare)", http.StatusForbidden)
 		return nil
 	}
 	orig, err := fromProxy(r)
@@ -133,7 +135,10 @@ func (s *Server) servePage(w http.ResponseWriter, r *http.Request, ticket string
 		http.Error(w, "no valid page ticket", http.StatusForbidden)
 		return
 	}
-	req := s.buildRequest(r, peerAddr(r.RemoteAddr), true)
+	peer := peerAddr(r.RemoteAddr)
+	v := s.via(r, peer)
+	s.dropProof(r)
+	req := s.buildRequest(r, peer, v)
 	req.ID = hex.EncodeToString(data[9:17])
 	if data[8] == 'c' {
 		s.challenge(w, r, req, int(data[17]), false) // a proxy passes no 401 on: no Privacy Pass

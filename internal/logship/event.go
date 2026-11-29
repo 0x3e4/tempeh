@@ -115,6 +115,7 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 	}
 	if r.Proxy != "" {
 		add("proxy", r.Proxy)
+		add("proxy_proof", r.ProxyProof)
 	}
 	if r.API.Name != "" {
 		add("api", r.API.Name)

@@ -1252,6 +1252,7 @@
     ["asn", "", tr("a network: 24940 or AS24940")],
     ["backend", "", tr("the route that took the request")],
     ["proxy", "", tr("the trusted proxy it came through: cloudflare, or trusted for another")],
+    ["proxy_proof", "", tr("what the named proxy's proof (proxy_proof) said: ok, missing or wrong")],
     ["swarm", "", tr("a swarm, by its id: clients that look alike")],
     ["intent_family", "", tr("an AI agent attack framework by the word beside its step numbers: artex, pentest, antifox")],
     ["intent_step", "", tr("the step number such a framework put into the request: 8920, [8900 TO 9000]")],
@@ -5650,6 +5651,20 @@
       const b = s.bot_lists, failed = b.failed || [];
       row(tr("bot address lists"), failed.length ? mark(b.loaded ? "warn" : "bad", b.loaded ? tr("partly") : tr("failed")) : mark("ok", tr("loaded")),
         tr("{loaded} of {sources} lists", { loaded: fmt(b.loaded), sources: fmt(b.sources) }) + (failed.length ? ": " + clean(failed.join("; ")) : ""), age(b.updated));
+    }
+    // A named proxy's ranges (cloudflare) are every customer's: whether its
+    // requests prove they came through yours.
+    for (const p of s.proxy_proof || []) {
+      const name = tr("proxy {name}", { name: clean(p.proxy) });
+      if (!p.header) {
+        row(name, mark("warn", tr("no proof")), tr("its ranges alone are trusted: any of its customers can name the client (proxy_proof)"), "");
+        continue;
+      }
+      const counts = tr("{ok} proven, {missing} without the proof, {wrong} with a wrong one", { ok: fmt(p.ok), missing: fmt(p.missing), wrong: fmt(p.wrong) });
+      const state = p.missing + p.wrong > 0 && !p.ok ? mark("bad", tr("not proven")) : p.missing + p.wrong > 0 ? mark("warn", tr("partly proven"))
+        : p.ok ? mark("ok", tr("proven")) : mark("off", tr("waiting"));
+      const mode = p.require ? (p.armed ? tr("required") : tr("required once seen")) : tr("counted, not required");
+      row(name, state, clean(p.header) + ": " + counts + "; " + mode, age(p.last_ok, (when) => tr("last proof {when}", { when })));
     }
     if (s.networks) row(tr("networks (ASN)"), mark("ok", tr("loaded")), clean(s.networks), "");
     for (const o of s.log_outputs || []) {

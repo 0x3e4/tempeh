@@ -89,3 +89,62 @@ func TestProxyProtocolPeer(t *testing.T) {
 		t.Error("PROXY protocol trust")
 	}
 }
+
+// proxy_proof reads its secrets, keeps its header out of the decisions,
+// and refuses what would not prove anything.
+func TestProxyProof(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte(body), 0o600)
+		return p
+	}
+	good := file("good", "0123456789abcdef0123456789abcdef\n\n  fedcba9876543210fedcba9876543210  \n")
+	c, err := loadYAML(t, "trusted_proxies: [Cloudflare]\nproxy_proof: {CloudFlare: {header: X-Origin-Proof, secret_file: "+good+", require: true}}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := c.Proof("cloudflare")
+	if !ok || p.Header != "x-origin-proof" || !p.Require || len(p.Secrets) != 2 || p.Secrets[1] != "fedcba9876543210fedcba9876543210" {
+		t.Fatalf("%+v", p)
+	}
+	if !strings.Contains(strings.Join(c.Events.Redact, ","), "x-origin-proof") || len(c.NamedProxies()) != 1 {
+		t.Fatalf("redact %v, named %v", c.Events.Redact, c.NamedProxies())
+	}
+	for body, want := range map[string]string{
+		"proxy_proof: {fastly: {header: X-P, secret_file: " + good + "}}":                                   "not a proxy tempeh knows",
+		"proxy_proof: {cloudflare: {header: X-P, secret_file: " + good + "}}":                               "not in trusted_proxies",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-Forwarded-For, secret_file: " + good + "}}": "carries something else",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-Tempeh-Proof, secret_file: " + good + "}}":  "carries something else",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: \"X P\", secret_file: " + good + "}}":        "not a header name",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P}}":                                         "secret_file is missing",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + file("short", "short") + "}}": "24 characters",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + file("three", strings.Repeat(strings.Repeat("a", 30)+"\n", 3)) + "}}": "one or two",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + filepath.Join(dir, "none") + "}}": "secret_file",
+	} {
+		if _, err := loadYAML(t, body+"\n"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", body, err, want)
+		}
+	}
+}
+
+// Regression (review): a proof header the proxy cannot set, or one every
+// browser sends, a name given twice, and forward auth with no address of
+// its own proxy were taken.
+func TestProxyProofRefusedShapes(t *testing.T) {
+	good := filepath.Join(t.TempDir(), "good")
+	os.WriteFile(good, []byte("0123456789abcdef0123456789abcdef"), 0o600)
+	for body, want := range map[string]string{
+		"proxy_proof: {cloudflare: {header: CF-Origin-Proof, secret_file: " + good + "}}": "carries something else",
+		"proxy_proof: {cloudflare: {header: User-Agent, secret_file: " + good + "}}":      "carries something else",
+		"proxy_proof: {cloudflare: {header: Sec-Fetch-Mode, secret_file: " + good + "}}":  "carries something else",
+		"proxy_proof: {cloudflare: {header: X-P, secret_file: " + good + "}, Cloudflare: {header: X-Q, secret_file: " + good + "}}": "named twice",
+	} {
+		if _, err := loadYAML(t, "trusted_proxies: [cloudflare]\n"+body+"\n"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", body, err, want)
+		}
+	}
+	if _, err := loadYAML(t, "trusted_proxies: [cloudflare]\nauth: {enabled: true}\n"); err == nil || !strings.Contains(err.Error(), "does not count") {
+		t.Errorf("auth with a named range only: %v", err)
+	}
+}
