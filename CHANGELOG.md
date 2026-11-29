@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.5] - 2026-11-29
+
 ### Fixed
 
 - The 0.30.4 fix for secrets in `config_diff` covered a changed line only
@@ -2331,7 +2333,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.30.4...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.30.5...HEAD
+[0.30.5]: https://github.com/0x3e4/tempeh/compare/v0.30.4...v0.30.5
 [0.30.4]: https://github.com/0x3e4/tempeh/compare/v0.30.3...v0.30.4
 [0.30.3]: https://github.com/0x3e4/tempeh/compare/v0.30.2...v0.30.3
 [0.30.2]: https://github.com/0x3e4/tempeh/compare/v0.30.1...v0.30.2
