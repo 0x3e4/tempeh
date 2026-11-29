@@ -273,8 +273,11 @@ type Config struct {
 	// Login watches login endpoints for credential stuffing. Rules see the
 	// counts as login.*. Read at startup.
 	Login struct {
-		Window    time.Duration    `yaml:"window"`
-		Endpoints []login.Endpoint `yaml:"endpoints"`
+		Window time.Duration `yaml:"window"`
+		// LongWindow counts each swarm's logins over a day as well (docs
+		// "Logins"): no longer than Window turns it off.
+		LongWindow time.Duration    `yaml:"long_window"`
+		Endpoints  []login.Endpoint `yaml:"endpoints"`
 	} `yaml:"login"`
 
 	// Feeds are address lists for rules to ask about: client.feeds names
@@ -789,6 +792,7 @@ func Default() *Config {
 	c.UpstreamTLSVerify = TLSVerifyFull
 	c.Feeds.Every = 6 * time.Hour
 	c.Login.Window = 10 * time.Minute
+	c.Login.LongWindow = 24 * time.Hour
 	c.Admin.Listen = "127.0.0.1:9000"
 	c.Policies = []string{"policies"}
 	c.Sigma.Options = sigma.DefaultOptions()
@@ -1122,6 +1126,9 @@ func Load(path string) (*Config, error) {
 	}
 	if len(c.Login.Endpoints) > 0 && c.Login.Window < time.Minute {
 		return nil, errors.New("login.window must be at least 1m")
+	}
+	if c.Login.LongWindow < 0 || c.Login.LongWindow > login.MaxLongWindow {
+		return nil, errors.New("login.long_window must be between 0s (off) and 168h")
 	}
 	for i := range c.Login.Endpoints {
 		if err := c.Login.Endpoints[i].Check(); err != nil {

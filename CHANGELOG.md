@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Slow credential stuffing: a swarm that tries a few accounts every window
+  stayed under every count of `login.window`. Each swarm's logins are now
+  counted over `login.long_window` as well (default `24h`, in hourly
+  buckets, at most `168h`, `0s` turns it off), as
+  `login.swarm_long_attempts`, `_failures`, `_accounts` and
+  `_failure_percent`. The new rule `login-swarm-slow` (shadow, challenge)
+  needs 20 accounts, 50 failures and at least 80% of the swarm's logins
+  failing, so people on the same browser, whose logins mostly succeed, stay
+  out of it. A restart counts the window back from the event logs. Only the
+  swarm gets a long window: one per account would let anyone keep a known
+  account's logins suspicious for a day.
+- The Configuration page lists the `login` section.
+
 ## [0.30.5] - 2026-11-29
 
 ### Fixed

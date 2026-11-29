@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
 )
 
 func tracker(window time.Duration) (*Tracker, *Endpoint) {
@@ -273,6 +275,130 @@ func TestManyDecoys(t *testing.T) {
 	}
 	if names, _ := Accounts(form(decoys(12)...), "application/x-www-form-urlencoded", "", "", "email"); len(names) != maxAccounts {
 		t.Errorf("twelve decoys count as %d accounts, want %d", len(names), maxAccounts)
+	}
+}
+
+// A swarm that tries three accounts every ten minutes stays under every
+// count of the window and shows over the long one.
+func TestLongWindowSlowSwarm(t *testing.T) {
+	tr, e := tracker(10 * time.Minute)
+	tr.WithLong(24 * time.Hour)
+	start := time.Unix(1_700_000_000, 0)
+	var l engine.LoginInfo
+	n := 0
+	for at := start; at.Before(start.Add(8 * time.Hour)); at = at.Add(200 * time.Second) {
+		client := fmt.Sprintf("c%d", n)
+		l = tr.Attempt(e, client, fmt.Sprintf("a%d", n), "tool", at)
+		tr.Failure(&l, client, "tool", at)
+		n++
+	}
+	if l.SwarmAccounts > 6 || l.SwarmFailures > 6 {
+		t.Errorf("the window saw a crowd: %+v", l)
+	}
+	if l.SwarmLongAttempts != n || l.SwarmLongFailures != n-1 || l.SwarmLongAccounts != min(n, maxSeen) {
+		t.Errorf("the long window over %d logins: %+v", n, l)
+	}
+	if p := l.SwarmLongFailurePercent(); p < 95 {
+		t.Errorf("failure percent %d", p)
+	}
+	// People on the same browser: many accounts, a few of them failing.
+	for i := range 300 {
+		l = tr.Attempt(e, fmt.Sprintf("p%d", i), fmt.Sprintf("u%d", i), "chrome", start.Add(time.Duration(i)*time.Minute))
+		if i%10 == 0 {
+			tr.Failure(&l, fmt.Sprintf("p%d", i), "chrome", start.Add(time.Duration(i)*time.Minute))
+		}
+	}
+	if l.SwarmLongAccounts < 20 || l.SwarmLongFailurePercent() > 15 {
+		t.Errorf("people: %+v, %d%%", l, l.SwarmLongFailurePercent())
+	}
+}
+
+// The long window fades bucket by bucket: what a swarm did leaves it a day
+// later, and the bucket at its edge counts for what is left of it.
+func TestLongWindowFades(t *testing.T) {
+	tr, e := tracker(10 * time.Minute)
+	tr.WithLong(24 * time.Hour)
+	start := time.Unix(1_700_002_800, 0) // the start of an hour
+	for i := range 10 {
+		l := tr.Attempt(e, "c", fmt.Sprintf("a%d", i), "s", start)
+		tr.Failure(&l, "c", "s", start)
+	}
+	read := func(at time.Time) engine.LoginInfo {
+		attempts, failures, accounts := tr.swarmsLong.read("s", at)
+		return engine.LoginInfo{SwarmLongAttempts: attempts, SwarmLongFailures: failures, SwarmLongAccounts: accounts}
+	}
+	if got := read(start.Add(23 * time.Hour)); got.SwarmLongFailures != 10 || got.SwarmLongAccounts != 10 {
+		t.Errorf("within the day: %+v", got)
+	}
+	if got := read(start.Add(24*time.Hour + 30*time.Minute)); got.SwarmLongFailures != 5 || got.SwarmLongAccounts != 10 {
+		t.Errorf("half its bucket left: %+v", got)
+	}
+	if got := read(start.Add(25 * time.Hour)); got.SwarmLongFailures != 0 || got.SwarmLongAttempts != 0 || got.SwarmLongAccounts != 0 {
+		t.Errorf("a day and its bucket on: %+v", got)
+	}
+}
+
+// A long window no longer than the window is off, and so is none.
+func TestLongWindowOff(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	for _, long := range []time.Duration{0, 10 * time.Minute, -time.Hour} {
+		tr, e := tracker(10 * time.Minute)
+		tr.WithLong(long)
+		l := tr.Attempt(e, "c", "a", "s", now)
+		tr.Failure(&l, "c", "s", now)
+		tr.Seen(l, "c2", "s", now)
+		if l = tr.Attempt(e, "c", "b", "s", now); tr.Long() != 0 || l.SwarmLongAttempts != 0 || l.SwarmAccounts != 2 {
+			t.Errorf("%v: long %v, %+v", long, tr.Long(), l)
+		}
+	}
+	if (*Tracker)(nil).Long() != 0 {
+		t.Error("no tracker, a long window")
+	}
+	tr, _ := tracker(10 * time.Minute)
+	if tr.WithLong(30*24*time.Hour).Long() != MaxLongWindow {
+		t.Errorf("long window %v", tr.Long())
+	}
+}
+
+// A worker restarted, or another one, counts the logins of the last day
+// from the event log into the long window, and only into the window what
+// is inside it.
+func TestLongWindowSeen(t *testing.T) {
+	first, e := tracker(10 * time.Minute)
+	second, e2 := tracker(10 * time.Minute)
+	second.WithLong(24 * time.Hour)
+	now := time.Now()
+	l := first.Attempt(e, "c", "a", "s", now)
+	l.Failed = true
+	second.Seen(l, "c", "s", now.Add(-12*time.Hour))
+	second.Seen(l, "c", "s", now.Add(-48*time.Hour))
+	got := second.Attempt(e2, "c", "b", "s", now)
+	if got.SwarmLongAttempts != 2 || got.SwarmLongFailures != 1 || got.SwarmLongAccounts != 2 {
+		t.Errorf("long: %+v", got)
+	}
+	if got.SwarmAccounts != 1 || got.ClientAttempts != 1 {
+		t.Errorf("the window counted yesterday: %+v", got)
+	}
+}
+
+// A client that makes up a new look for every login can't grow the long
+// table past its bound.
+func TestLongWindowBounded(t *testing.T) {
+	tr, e := tracker(time.Minute)
+	tr.WithLong(24 * time.Hour)
+	now := time.Unix(1_700_000_000, 0)
+	for i := range maxLongKeys + 100 {
+		tr.Attempt(e, "c", "a", fmt.Sprintf("s%d", i), now)
+	}
+	if n := len(tr.swarmsLong.m); n > maxLongKeys {
+		t.Errorf("%d swarms kept", n)
+	}
+}
+
+func TestFailurePercentBounded(t *testing.T) {
+	l := engine.LoginInfo{SwarmLongAttempts: 2, SwarmLongFailures: 3, GlobalAttempts: 0, GlobalFailures: 4}
+	if l.SwarmLongFailurePercent() != 100 || l.FailurePercent() != 0 {
+		t.Errorf("%d %d", l.SwarmLongFailurePercent(), l.FailurePercent())
 	}
 }
 

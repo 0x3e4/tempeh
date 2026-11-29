@@ -115,6 +115,30 @@ func TestNetworkPrefixConfig(t *testing.T) {
 	}
 }
 
+func TestLoginLongWindowConfig(t *testing.T) {
+	cases := map[string]time.Duration{ // what long_window becomes; -1: refused
+		"":                           24 * time.Hour,
+		"login: {long_window: 0s}":   0,
+		"login: {long_window: 6h}":   6 * time.Hour,
+		"login: {long_window: 168h}": 168 * time.Hour,
+		"login: {long_window: 169h}": -1,
+		"login: {long_window: -1h}":  -1,
+	}
+	for yaml, want := range cases {
+		f := filepath.Join(t.TempDir(), "c.yaml")
+		os.WriteFile(f, []byte(yaml+"\n"), 0o644)
+		c, err := Load(f)
+		switch {
+		case want < 0 && err == nil:
+			t.Errorf("%q accepted", yaml)
+		case want >= 0 && err != nil:
+			t.Errorf("%q: %v", yaml, err)
+		case want >= 0 && c.Login.LongWindow != want:
+			t.Errorf("%q: %v", yaml, c.Login.LongWindow)
+		}
+	}
+}
+
 // A range may be escalated only if none of it is never escalated: an IPv6
 // client goes to the kernel with its /64, which must not take hosts of a
 // smaller never_escalate range along.

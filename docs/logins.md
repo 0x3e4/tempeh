@@ -7,6 +7,7 @@ login itself:
 ```yaml
 login:
   window: 10m
+  long_window: 24h                # each swarm over a day as well; 0s: off
   endpoints:
     - path: /api/auth/login
       host: id.example.com
@@ -31,6 +32,7 @@ this attempt included:
 | `login.client_attempts`, `_failures`, `_accounts` | this client's tries, failures and distinct accounts |
 | `login.account_failures`, `_clients` | this account's failures and distinct clients |
 | `login.swarm_failures`, `_accounts` | the same for clients that look alike, however many addresses they rotate through |
+| `login.swarm_long_attempts`, `_failures`, `_accounts`, `_failure_percent` | the swarm over `long_window`, a day: [slow swarms](#slow-swarms) |
 | `login.global_attempts`, `_failures`, `_failure_percent` | everything at this endpoint |
 
 `policies/default.yaml` has rules for these, in shadow. No signal is proof
@@ -41,6 +43,38 @@ or ask for a challenge. Watch them, then enforce them under *Rules*.
 `state.bans_file`. The name is not kept, in memory or in the event log, and
 the password is never looked at. **Nobody is locked out for good:** counts
 fade with the window.
+
+## Slow swarms
+
+A stuffer that tries three accounts every ten minutes stays under every
+count of the window, and in a day it has tried 400. So tempeh counts each
+swarm over `long_window` as well, 24 hours unless you set it. The rule
+`login-swarm-slow`, in shadow, challenges a swarm that tried 20 accounts in
+that time, failed 50 times, and failed in at least 80% of its logins:
+
+```yaml
+when: >
+  login.attempt && login.swarm_long_accounts >= 20
+  && login.swarm_long_failures >= 50 && login.swarm_long_failure_percent >= 80
+```
+
+The failure share is what keeps people out of it. Everyone on the same
+browser is one swarm, so a busy login page sees hundreds of its accounts in
+a day, but most of their logins succeed. A list of stolen passwords mostly
+fails. A stuffer that copies a common browser down to its TLS hides among
+its users, and the share it adds is diluted by theirs: the
+[anomalies](anomalies.md#in-rules) see such a wave by its volume.
+
+The long window counts in hourly buckets, so a wave leaves it within an
+hour of being a day old. A restart counts the day back from the event logs.
+
+| Long window for | Why not |
+| --- | --- |
+| an account | Anyone who knows a name could keep its owner's logins suspicious for a day. |
+| a client | An office or a mobile network shares one address, and a day adds up its people. |
+
+`long_window` is at most `168h`, and one no longer than `window` is off.
+The swarm needs `swarms.enabled`, which is on by default.
 
 ## What a failed login is
 

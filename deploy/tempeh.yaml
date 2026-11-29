@@ -231,6 +231,7 @@ integrations:
 # at startup.
 login:
   window: 10m
+  long_window: 24h   # each swarm over a day as well, for the slow ones; 0s: off
   endpoints: []
   # - path: /api/auth/login
   #   host: id.example.com        # optional; *.example.com for the subdomains

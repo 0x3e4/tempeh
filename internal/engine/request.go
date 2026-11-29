@@ -419,16 +419,30 @@ type LoginInfo struct {
 	AccountClients  int    `json:"account_clients,omitempty"`
 	SwarmFailures   int    `json:"swarm_failures,omitempty"`
 	SwarmAccounts   int    `json:"swarm_accounts,omitempty"`
-	GlobalAttempts  int    `json:"global_attempts,omitempty"`
-	GlobalFailures  int    `json:"global_failures,omitempty"`
+	// The swarm over login.long_window: a swarm too slow for the window.
+	SwarmLongAttempts int `json:"swarm_long_attempts,omitempty"`
+	SwarmLongFailures int `json:"swarm_long_failures,omitempty"`
+	SwarmLongAccounts int `json:"swarm_long_accounts,omitempty"`
+	GlobalAttempts    int `json:"global_attempts,omitempty"`
+	GlobalFailures    int `json:"global_failures,omitempty"`
 }
 
 // FailurePercent is the share of logins that failed, on all accounts.
-func (l *LoginInfo) FailurePercent() int {
-	if l.GlobalAttempts == 0 {
+func (l *LoginInfo) FailurePercent() int { return percent(l.GlobalFailures, l.GlobalAttempts) }
+
+// SwarmLongFailurePercent is the share of the swarm's logins that failed
+// over the long window.
+func (l *LoginInfo) SwarmLongFailurePercent() int {
+	return percent(l.SwarmLongFailures, l.SwarmLongAttempts)
+}
+
+// percent is part of whole in percent, at most 100: a failure counted from
+// another worker's log can come before its attempt.
+func percent(part, whole int) int {
+	if whole <= 0 {
 		return 0
 	}
-	return l.GlobalFailures * 100 / l.GlobalAttempts
+	return min(part*100/whole, 100)
 }
 
 // Header returns a request header by lowercase name.
@@ -767,21 +781,25 @@ func (r *Request) activation() map[string]any {
 			"body_unchecked": r.API.BodyUnchecked,
 		},
 		"login": map[string]any{
-			"attempt":                r.Login.Attempt,
-			"endpoint":               r.Login.Endpoint,
-			"account":                r.Login.Account,
-			"account_missing":        r.Login.AccountMissing,
-			"account_ambiguous":      r.Login.AccountAmbiguous,
-			"client_attempts":        r.Login.ClientAttempts,
-			"client_failures":        r.Login.ClientFailures,
-			"client_accounts":        r.Login.ClientAccounts,
-			"account_failures":       r.Login.AccountFailures,
-			"account_clients":        r.Login.AccountClients,
-			"swarm_failures":         r.Login.SwarmFailures,
-			"swarm_accounts":         r.Login.SwarmAccounts,
-			"global_attempts":        r.Login.GlobalAttempts,
-			"global_failures":        r.Login.GlobalFailures,
-			"global_failure_percent": r.Login.FailurePercent(),
+			"attempt":                    r.Login.Attempt,
+			"endpoint":                   r.Login.Endpoint,
+			"account":                    r.Login.Account,
+			"account_missing":            r.Login.AccountMissing,
+			"account_ambiguous":          r.Login.AccountAmbiguous,
+			"client_attempts":            r.Login.ClientAttempts,
+			"client_failures":            r.Login.ClientFailures,
+			"client_accounts":            r.Login.ClientAccounts,
+			"account_failures":           r.Login.AccountFailures,
+			"account_clients":            r.Login.AccountClients,
+			"swarm_failures":             r.Login.SwarmFailures,
+			"swarm_accounts":             r.Login.SwarmAccounts,
+			"swarm_long_attempts":        r.Login.SwarmLongAttempts,
+			"swarm_long_failures":        r.Login.SwarmLongFailures,
+			"swarm_long_accounts":        r.Login.SwarmLongAccounts,
+			"swarm_long_failure_percent": r.Login.SwarmLongFailurePercent(),
+			"global_attempts":            r.Login.GlobalAttempts,
+			"global_failures":            r.Login.GlobalFailures,
+			"global_failure_percent":     r.Login.FailurePercent(),
 		},
 		"anomaly": map[string]any{
 			"host":    r.Anomaly.Host,

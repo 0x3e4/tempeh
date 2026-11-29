@@ -4,6 +4,9 @@
 // login.* before the request reaches the upstream, so a verdict can come
 // before an expensive password hash.
 //
+// A swarm is counted over a long window too, a day, for the ones that try a
+// few accounts every window and keep it up.
+//
 // Accounts are pseudonyms: an HMAC of the name, never the name, in memory as
 // in the event log. Counts fade with the window, so nobody is locked out for
 // good. Every worker counts the decisions of the others too, from the event
@@ -402,57 +405,87 @@ func jsonValues(body []byte, field string) []string {
 }
 
 // maxKeys bounds each table: an attack is the moment it would grow, and a
-// key dropped early only counts lower.
+// key dropped early only counts lower. The long table's entries hold 50
+// counts instead of 4, and a client that makes up a new look with every
+// login gets a swarm of its own each time, so it keeps fewer: a swarm worth
+// a day's count comes back often enough to stay.
 const (
-	maxKeys = 200_000
-	maxSeen = 256
+	maxKeys     = 200_000
+	maxLongKeys = 50_000
+	maxSeen     = 256
 )
 
-// entry counts over two windows, the older one weighted by how much of it
-// is still inside. seen holds who else came along: the accounts of a client,
-// the clients of an account, each with the slot it was last seen in.
+// entry counts over a table's n buckets and the one before them, which is
+// weighted by how much of it is still inside the window. seen holds who
+// else came along: the accounts of a client, the clients of an account,
+// each with the bucket it was last seen in.
 type entry struct {
-	slot     int64
-	attempts [2]int
-	failures [2]int
+	slot     int64 // the newest bucket
+	attempts []int // [0] the newest bucket, [i] the one i before it: n+1
+	failures []int
 	seen     map[uint32]int64
 }
 
-func (e *entry) rotate(slot int64) {
+func (e *entry) rotate(slot int64, n int) {
+	d := slot - e.slot
 	switch {
-	case slot == e.slot+1:
-		e.attempts[1], e.failures[1] = e.attempts[0], e.failures[0]
-		e.attempts[0], e.failures[0] = 0, 0
-	case slot > e.slot+1:
-		e.attempts, e.failures = [2]int{}, [2]int{}
-	default:
+	case d <= 0:
 		return
+	case d > int64(n):
+		clear(e.attempts)
+		clear(e.failures)
+	default:
+		k := int(d)
+		for _, v := range [][]int{e.attempts, e.failures} {
+			copy(v[k:], v[:len(v)-k])
+			clear(v[:k])
+		}
 	}
 	e.slot = slot
 }
 
+// table counts per key over a window of n buckets. The short window has
+// one, as an older window weighted by what is left of it is good enough
+// for minutes; the long one has 24, so a burst leaves it bucket by bucket
+// instead of lingering a whole second window. A table without a map is
+// off: it counts nothing and reads zero.
 type table struct {
-	mu sync.Mutex
-	m  map[string]*entry
+	mu     sync.Mutex
+	m      map[string]*entry
+	bucket time.Duration
+	n      int
+	max    int // keys at most
+}
+
+func (t *table) init(window time.Duration, n, max int) {
+	t.m, t.bucket, t.n, t.max = map[string]*entry{}, window/time.Duration(n), n, max
+}
+
+// at is the bucket a time falls in and how far into it it is.
+func (t *table) at(now time.Time) (int64, float64) {
+	b := int64(t.bucket)
+	ns := now.UnixNano()
+	return ns / b, float64(ns%b) / float64(b)
 }
 
 func (t *table) entry(key string, slot int64) *entry {
 	e := t.m[key]
 	if e == nil {
-		if len(t.m) >= maxKeys {
+		if len(t.m) >= t.max {
 			n := 0
 			for k, old := range t.m {
-				if old.slot < slot-1 || n == 64 {
+				if old.slot < slot-int64(t.n) || n == 64 {
 					delete(t.m, k)
 					break
 				}
 				n++
 			}
 		}
-		e = &entry{slot: slot}
+		counts := make([]int, 2*(t.n+1))
+		e = &entry{slot: slot, attempts: counts[:t.n+1], failures: counts[t.n+1:]}
 		t.m[key] = e
 	}
-	e.rotate(slot)
+	e.rotate(slot, t.n)
 	return e
 }
 
@@ -462,17 +495,19 @@ func hash(s string) uint32 {
 	return h.Sum32()
 }
 
-// add counts an attempt or a failure at the slot it happened. An event
-// older than both windows counts for nothing. key "" counts nothing.
-func (t *table) add(key, other string, slot int64, failure bool) {
-	if key == "" {
+// add counts an attempt or a failure in the bucket it happened in. An event
+// older than the window and the bucket before it counts for nothing. key ""
+// counts nothing.
+func (t *table) add(key, other string, now time.Time, failure bool) {
+	if key == "" || t.m == nil {
 		return
 	}
+	slot, _ := t.at(now)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.entry(key, slot)
 	i := int(e.slot - slot)
-	if i < 0 || i > 1 {
+	if i < 0 || i > t.n {
 		return
 	}
 	if failure {
@@ -485,13 +520,14 @@ func (t *table) add(key, other string, slot int64, failure bool) {
 
 // note records other under key without counting an attempt: the second
 // account one login names.
-func (t *table) note(key, other string, slot int64) {
-	if key == "" {
+func (t *table) note(key, other string, now time.Time) {
+	if key == "" || t.m == nil {
 		return
 	}
+	slot, _ := t.at(now)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if e := t.entry(key, slot); e.slot == slot {
+	if e := t.entry(key, slot); e.slot-slot >= 0 && e.slot-slot <= int64(t.n) {
 		e.see(other, slot)
 	}
 }
@@ -511,20 +547,27 @@ func (e *entry) see(other string, slot int64) {
 }
 
 // read returns the counts over the last window, as of now.
-func (t *table) read(key string, slot int64, into float64) (attempts, failures, seen int) {
-	if key == "" {
+func (t *table) read(key string, now time.Time) (attempts, failures, seen int) {
+	if key == "" || t.m == nil {
 		return 0, 0, 0
 	}
+	slot, into := t.at(now)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.m[key]
 	if e == nil {
 		return 0, 0, 0
 	}
-	e.rotate(slot)
-	weigh := func(v [2]int) int { return v[0] + int(math.Round(float64(v[1])*(1-into))) }
+	e.rotate(slot, t.n)
+	weigh := func(v []int) int {
+		sum := 0
+		for _, c := range v[:t.n] {
+			sum += c
+		}
+		return sum + int(math.Round(float64(v[t.n])*(1-into)))
+	}
 	for k, s := range e.seen {
-		if s >= slot-1 {
+		if s >= slot-int64(t.n) {
 			seen++
 		} else {
 			delete(e.seen, k)
@@ -535,19 +578,27 @@ func (t *table) read(key string, slot int64, into float64) (attempts, failures, 
 
 // Tracker counts per client, account, swarm and endpoint.
 type Tracker struct {
-	endpoints []*Endpoint
-	window    time.Duration
-	key       []byte
+	endpoints    []*Endpoint
+	window, long time.Duration
+	key          []byte
 
 	clients, accounts, swarms, global table
+	// swarmsLong counts the swarms over the long window, when there is one.
+	swarmsLong table
 }
+
+// longBuckets is how many buckets the long window has.
+const longBuckets = 24
+
+// MaxLongWindow bounds the long window.
+const MaxLongWindow = 7 * 24 * time.Hour
 
 // New tracks the endpoints. key makes pseudonyms: without it a stolen event
 // log could be tried against a list of addresses. Workers must share it.
 func New(endpoints []Endpoint, window time.Duration, key []byte) *Tracker {
 	t := &Tracker{window: window, key: key}
 	for _, tb := range []*table{&t.clients, &t.accounts, &t.swarms, &t.global} {
-		tb.m = map[string]*entry{}
+		tb.init(window, 1, maxKeys)
 	}
 	for i := range endpoints {
 		e := &endpoints[i]
@@ -557,6 +608,29 @@ func New(endpoints []Endpoint, window time.Duration, key []byte) *Tracker {
 		t.endpoints = append(t.endpoints, e)
 	}
 	return t
+}
+
+// WithLong counts each swarm over d as well: a swarm that tries a few
+// accounts every window and never stops stays under every count of the
+// window, not under these. Only the swarm gets a long window. One for an
+// account would let anyone who knows a name keep its owner's logins
+// suspicious for a day, and one for a client would add up the people
+// behind an office's address. d no longer than the window turns it off.
+// Call it before the tracker counts.
+func (t *Tracker) WithLong(d time.Duration) *Tracker {
+	if d > t.window {
+		t.long = min(d, MaxLongWindow)
+		t.swarmsLong.init(t.long, longBuckets, maxLongKeys)
+	}
+	return t
+}
+
+// Long is the long window, 0 when it is off.
+func (t *Tracker) Long() time.Duration {
+	if t == nil {
+		return 0
+	}
+	return t.long
 }
 
 // Match finds the endpoint a request is for. host is normalized, as
@@ -583,30 +657,25 @@ func (t *Tracker) Account(name string) string {
 	return hex.EncodeToString(m.Sum(nil)[:8])
 }
 
-func (t *Tracker) slot(now time.Time) (int64, float64) {
-	w := int64(t.window)
-	n := now.UnixNano()
-	return n / w, float64(n%w) / float64(w)
-}
-
 // count counts one login: once for the client, its swarm and the
 // endpoint, and once for each account it names, so a decoy beside the real
 // name doesn't make a new account of the pair.
 func (t *Tracker) count(name, client string, accounts []string, swarm string, now time.Time, failure bool) {
-	slot, _ := t.slot(now)
 	first := ""
 	if len(accounts) > 0 {
 		first = accounts[0]
 	}
-	t.clients.add(client, first, slot, failure)
-	t.swarms.add(swarm, first, slot, failure)
-	t.global.add(name, first, slot, failure)
+	t.clients.add(client, first, now, failure)
+	t.swarms.add(swarm, first, now, failure)
+	t.swarmsLong.add(swarm, first, now, failure)
+	t.global.add(name, first, now, failure)
 	for i, a := range accounts {
-		t.accounts.add(a, client, slot, failure)
+		t.accounts.add(a, client, now, failure)
 		if i > 0 && !failure {
-			t.clients.note(client, a, slot)
-			t.swarms.note(swarm, a, slot)
-			t.global.note(name, a, slot)
+			t.clients.note(client, a, now)
+			t.swarms.note(swarm, a, now)
+			t.swarmsLong.note(swarm, a, now)
+			t.global.note(name, a, now)
 		}
 	}
 }
@@ -637,7 +706,6 @@ func (t *Tracker) Attempt(e *Endpoint, client, account, swarm string, now time.T
 func (t *Tracker) AttemptAll(e *Endpoint, client string, accounts []string, swarm string, now time.Time) engine.LoginInfo {
 	name := e.Name()
 	t.count(name, client, accounts, swarm, now, false)
-	slot, into := t.slot(now)
 	l := engine.LoginInfo{Attempt: true, Endpoint: name}
 	if len(accounts) > 0 {
 		l.Account = accounts[0]
@@ -645,13 +713,14 @@ func (t *Tracker) AttemptAll(e *Endpoint, client string, accounts []string, swar
 	if len(accounts) > 1 {
 		l.Accounts = accounts
 	}
-	l.ClientAttempts, l.ClientFailures, l.ClientAccounts = t.clients.read(client, slot, into)
+	l.ClientAttempts, l.ClientFailures, l.ClientAccounts = t.clients.read(client, now)
 	for _, a := range accounts {
-		_, f, c := t.accounts.read(a, slot, into)
+		_, f, c := t.accounts.read(a, now)
 		l.AccountFailures, l.AccountClients = max(l.AccountFailures, f), max(l.AccountClients, c)
 	}
-	_, l.SwarmFailures, l.SwarmAccounts = t.swarms.read(swarm, slot, into)
-	l.GlobalAttempts, l.GlobalFailures, _ = t.global.read(name, slot, into)
+	_, l.SwarmFailures, l.SwarmAccounts = t.swarms.read(swarm, now)
+	l.SwarmLongAttempts, l.SwarmLongFailures, l.SwarmLongAccounts = t.swarmsLong.read(swarm, now)
+	l.GlobalAttempts, l.GlobalFailures, _ = t.global.read(name, now)
 	return l
 }
 
@@ -705,14 +774,13 @@ func (t *Tracker) Status(now time.Time) []Status {
 		return nil
 	}
 	out := []Status{}
-	slot, into := t.slot(now)
 	for _, e := range t.endpoints {
 		st := Status{Endpoint: e.Name(), Window: t.window.String(), Method: e.Method, IdP: strings.ToLower(e.IdP),
 			Account: e.Account, Failure: e.FailureSays(), Concurrency: e.Concurrency}
 		if e.slots != nil {
 			st.Busy = len(e.slots)
 		}
-		st.Attempts, st.Failures, st.Accounts = t.global.read(e.Name(), slot, into)
+		st.Attempts, st.Failures, st.Accounts = t.global.read(e.Name(), now)
 		out = append(out, st)
 	}
 	return out

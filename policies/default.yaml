@@ -521,6 +521,18 @@ rules:
     mode: shadow
     action: challenge
 
+  # A swarm too slow for the window, over login.long_window (a day). People
+  # on the same browser share a swarm and log in all day, so it takes most of
+  # its logins failing, which theirs don't.
+  - id: login-swarm-slow
+    tags: [credentials]
+    title: A swarm works through accounts slowly, mostly failing
+    when: >
+      login.attempt && login.swarm_long_accounts >= 20
+      && login.swarm_long_failures >= 50 && login.swarm_long_failure_percent >= 80
+    mode: shadow
+    action: challenge
+
   - id: login-pressure
     tags: [credentials]
     title: Most logins fail, everywhere at once

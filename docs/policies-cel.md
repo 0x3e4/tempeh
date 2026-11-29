@@ -62,7 +62,7 @@ load. A rule whose `id` is used by another is refused.
 | `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared`, `returning`, `blocked`, `penalty`, `cost_1m` (see [Swarms](swarms.md#swarms)) |
 | `mcp` | `endpoint`, `name`, `kind`, `method`, `methods`, `tools`, `resources`, `prompts`, `batch`, `valid`, `session`, `protocol_version`, `rate_1m` (see [MCP servers](mcp-servers.md#mcp-servers)) |
 | `api` | `checked`, `name`, `operation`, `unknown`, `violations` (list), `body_unchecked` (see [APIs (OpenAPI)](apis-openapi.md#apis-openapi)) |
-| `login` | `attempt`, `endpoint`, `account`, and counts of attempts and failures per client, account, swarm and overall (see [Logins](logins.md#logins)) |
+| `login` | `attempt`, `endpoint`, `account`, and counts of attempts and failures per client, account, swarm and overall, and per swarm over a day (see [Logins](logins.md#logins)) |
 | `anomaly` | `host`, `route` (an anomaly is open on the request's host, its route), `metrics` (list: `requests`, `status_4xx`, `novel_network`...), `new` (list: `country`, `network`, `ja4`, `ua_family` the host's good traffic never brought); empty unless `anomalies.signal` (see [Anomalies](anomalies.md#in-rules)) |
 | `body` | `type`, `length`, `fields`, `field_count`, `files`, `depth`, `part_headers`, `complete`, `text` (see below) |
 

@@ -428,9 +428,10 @@ func cmdRun(args []string) error {
 			key = randomToken()
 			log.Warn("login key is this process's own: set state.bans_file to keep account counts across restarts")
 		}
-		srv.Logins = login.New(cfg.Login.Endpoints, cfg.Login.Window, []byte(key))
+		srv.Logins = login.New(cfg.Login.Endpoints, cfg.Login.Window, []byte(key)).WithLong(cfg.Login.LongWindow)
 	}
-	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour))
+	// As far back as the stats keep, a day, and the logins' long window.
+	since := time.Now().Add(-max(cfg.Stats.Retention, 24*time.Hour, srv.Logins.Long()))
 	if srv.Stats != nil && srv.Stats.HistoryEmpty() {
 		since = time.Time{} // the first days come from everything still in the logs
 	}
