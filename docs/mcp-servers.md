@@ -197,5 +197,91 @@ The dashboard lists **MCP calls** (endpoint and tool or method). A click
 shows those decisions (`?mcp=docs: tools/list`, or `?mcp=docs` for all of
 an endpoint's), and the trace has an *mcp* line.
 
+## MCP servers on the dashboard
+
+*configure / mcp* shows each endpoint as it is in effect: who may call it,
+the browser origins, methods and tools it allows, its rate and largest
+message. Beside that are its calls of the last 24 hours, the ones called
+most, and what it refused lately (or would have, in shadow) with why. A
+click on the calls shows its decisions.
+
+Below them is tempeh's [own MCP server](mcp-access-to-tempeh.md#mcp-access-to-tempeh)
+as it runs, read only, and the clients people allowed.
+
+### Adding and changing MCP endpoints
+
+Admins add, change, copy and take out endpoints there. tempeh writes them
+into `mcp.endpoints` in tempeh.yaml, as [any change of the
+dashboard](changing-things-from-the-dashboard.md#written-into-tempehyaml),
+and every worker takes them up.
+
+| Action | What it does |
+| --- | --- |
+| *add an MCP server* | a new endpoint at the end of the list, in shadow |
+| *copy* | the add form, filled with an endpoint's settings, to change its name and path |
+| *change* | the endpoint written anew where it stands |
+| *enforce*, *to shadow* | its mode; enforce asks once more |
+| *take out* | its path gets the browser checks again |
+
+An endpoint takes its path out of the browser checks and challenges, so
+the dashboard is careful with it:
+
+- **Only admins**, and only on hosts tempeh serves (or `*.example.com`
+  under a served wildcard).
+- **Never a whole host.** A path of `/`, `/*` or only `*` segments is
+  refused. Written by hand, it still works.
+- **New ones start in shadow.** They record what they would refuse
+  (`mcp.tool`, `mcp.auth`, ...) until you turn them to enforce.
+- **The place stays.** The first endpoint that matches a request wins, so
+  a change keeps the endpoint where it is in the list. The comment above
+  it stays; comments inside it go.
+- **Nothing written meanwhile is lost.** A change is made on the list as
+  the page read it: if someone changed `mcp.endpoints` since, it is
+  refused, and the page shows the list as it is now.
+- **No defaults in the file.** Only what was set is written: an endpoint
+  left at 256K gets no `max_body`.
+
+An endpoint without a `name` is found by its host and path, and stays
+without one. Where tempeh.yaml is not written (`write_config`, a read-only
+file), the page only shows the endpoints. When the file holds endpoints
+that differ from those in effect (changed by hand, not reloaded), it says
+so, with *reload*.
+
+### Allowing what an endpoint refused
+
+Beside a refusal, the page offers to allow what was refused, with one
+click and a second to confirm:
+
+| Refused | One click |
+| --- | --- |
+| `mcp.tool` | the tool onto `tools.allow`, or off `tools.deny` where it is named there as it is |
+| `mcp.method` | the method onto `methods` |
+| `mcp.origin` | the origin onto `origins` |
+| `mcp.client` | the address onto `clients` |
+
+What a refused request named was its sender's to choose, so one click
+never widens anything:
+
+- **Names as they are.** A tool or method name with `*`, `?` or `[` is
+  never offered: a tool called `*` would allow them all.
+- **Patterns stay.** A tool refused by a pattern of the deny list
+  (`delete_*`) is not offered; the page says which pattern, to change in
+  the form.
+- **One address.** A client is allowed as its own address, never its
+  network. With [pseudonyms](privacy.md#privacy), the decision names one,
+  and tempeh writes the address it stands for; the audit log keeps the
+  pseudonym. An onion service visitor has no address of its own to allow.
+- **Only what is missing.** What the endpoint allows by now is not
+  offered, and the server says so if asked.
+
+It is a change of the endpoint like *change*: written where it stands,
+on the version of the list the page read, and comments inside the entry go.
+`POST /v1/mcp/allow` does the same for the admin API.
+
+The admin API has the same: `GET /v1/mcp/endpoints`, and for admins
+`POST`, `PUT` and `DELETE /v1/mcp/endpoints/{name}` with the `version` of
+the list the change was made on ([Admin API
+reference](reporting-and-grafana.md#admin-api-reference)).
+
 ---
 

@@ -269,6 +269,15 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/tokens/{id}", write(a.removeToken))
 	mux.HandleFunc("GET /v1/mcp/grants", a.withRole(RoleAdmin, a.listMCPGrants))
 	mux.HandleFunc("DELETE /v1/mcp/grants/{id}", write(a.endMCPGrant))
+	mux.HandleFunc("GET /v1/mcp/endpoints", read(a.listMCPEndpoints))
+	mux.HandleFunc("POST /v1/mcp/endpoints", write(a.addMCPEndpoint))
+	mux.HandleFunc("PUT /v1/mcp/endpoints/{name...}", write(a.setMCPEndpoint))
+	mux.HandleFunc("DELETE /v1/mcp/endpoints/{name...}", write(a.removeMCPEndpoint))
+	mux.HandleFunc("POST /v1/mcp/allow", write(a.allowMCP))
+	mux.HandleFunc("GET /v1/openapi/apis", read(a.listAPIsConfig))
+	mux.HandleFunc("POST /v1/openapi/apis", write(a.addOpenAPI))
+	mux.HandleFunc("PUT /v1/openapi/apis/{name...}", write(a.setOpenAPI))
+	mux.HandleFunc("DELETE /v1/openapi/apis/{name...}", write(a.removeOpenAPI))
 	return mux
 }
 

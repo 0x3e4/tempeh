@@ -84,6 +84,26 @@ func (d *Doc) Remove(path []string, match func(item *yaml.Node) bool) (int, erro
 	return n, nil
 }
 
+// ReplaceItem writes the one item of the list at path that match takes as
+// item, in its place: ErrNoItem when none does, ErrItems when several do.
+func (d *Doc) ReplaceItem(path []string, match func(item *yaml.Node) bool, item any) error {
+	var list []any
+	if node, _ := d.at(path); node != nil && node.Kind == yaml.SequenceNode {
+		for _, c := range node.Content {
+			var v any
+			if err := c.Decode(&v); err != nil {
+				return err
+			}
+			if match(c) {
+				v = item
+			}
+			list = append(list, v)
+		}
+	}
+	return d.guard(func(m map[string]any) (map[string]any, error) { return setIn(m, path, list) },
+		func() error { return d.replaceItem(path, match, item) })
+}
+
 // guard runs edit on the text and checks the result against want applied
 // to the data before it; on any difference the text goes back as it was.
 func (d *Doc) guard(want func(map[string]any) (map[string]any, error), edit func() error) error {

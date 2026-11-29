@@ -37,20 +37,37 @@ type Writer struct {
 }
 
 // Change is one edit: Set a path to Value, Delete a path, Append an Item
-// to the list at a path, or Remove the items of a list that Match.
+// to the list at a path, Remove the items of a list that Match, or Replace
+// the one item of a list that Match with Item, where it stands.
 type Change struct {
-	Set, Delete, Append, Remove []string
-	Value, Item                 any
-	Match                       func(*yaml.Node) bool
+	Set, Delete, Append, Remove, Replace []string
+	Value, Item                          any
+	Match                                func(*yaml.Node) bool
 	// Unique appends Item only when the list holds no item Match takes
 	// (or, without Match, none equal to it): a change that may come twice
 	// is made once.
 	Unique bool
 	// Expect, when set, is the version (ValueVersion) the value at Set or
-	// Delete must have now: an editor's change made on what it read, which
-	// someone changed since (by hand, another admin), fails with
-	// ErrChanged and changes nothing.
+	// Delete, or the list at Replace or Remove, must have now: an editor's
+	// change made on what it read, which someone changed since (by hand,
+	// another admin), fails with ErrChanged and changes nothing.
 	Expect string
+}
+
+// versioned is the path whose version Expect names and Result.Versions
+// says: nil for Append, whose callers make it once (Unique) instead.
+func (c Change) versioned() []string {
+	switch {
+	case c.Set != nil:
+		return c.Set
+	case c.Delete != nil:
+		return c.Delete
+	case c.Replace != nil:
+		return c.Replace
+	case c.Remove != nil:
+		return c.Remove
+	}
+	return nil
 }
 
 // Result says what a change did.
@@ -147,6 +164,11 @@ func (c Change) apply(d *Doc) error {
 		}
 		_, err := d.Remove(c.Remove, c.Match)
 		return err
+	case c.Replace != nil:
+		if c.Match == nil {
+			return errors.New("a Replace without Match")
+		}
+		return d.ReplaceItem(c.Replace, c.Match, c.Item)
 	}
 	return errors.New("an empty change")
 }
@@ -485,9 +507,9 @@ var ErrChanged = errors.New("tempeh.yaml changed since it was read")
 func (w *Writer) plan(before []byte, d *Doc, changes []Change) (Result, []byte, error) {
 	for _, c := range changes {
 		if c.Expect != "" {
-			path := c.Set
+			path := c.versioned()
 			if path == nil {
-				path = c.Delete
+				return Result{}, nil, errors.New("an Expect on an Append")
 			}
 			if v := ValueVersion(d, path); v != c.Expect {
 				return Result{}, nil, fmt.Errorf("%w: %s", ErrChanged, strings.Join(path, "."))
@@ -499,11 +521,8 @@ func (w *Writer) plan(before []byte, d *Doc, changes []Change) (Result, []byte, 
 	}
 	versions := make([]string, len(changes))
 	for i, c := range changes {
-		switch {
-		case c.Set != nil:
-			versions[i] = ValueVersion(d, c.Set)
-		case c.Delete != nil:
-			versions[i] = ValueVersion(d, c.Delete)
+		if path := c.versioned(); path != nil {
+			versions[i] = ValueVersion(d, path)
 		}
 	}
 	after := d.Bytes()

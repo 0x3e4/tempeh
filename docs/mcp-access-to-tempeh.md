@@ -106,7 +106,7 @@ hour.
 
 ## Grants
 
-What you allowed is a grant: *configure / access* lists yours (an admin's
+What you allowed is a grant: *configure / mcp* lists yours (an admin's
 lists everyone's) with *take back*, which stops the client on every worker within a
 fifth of a second. Admins also have `GET` and `DELETE /v1/mcp/grants/{id}`.
 

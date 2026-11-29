@@ -73,8 +73,10 @@ type ConfigOp struct {
 	Delete []string `json:"delete,omitempty"`
 	Append []string `json:"append,omitempty"`
 	Remove []string `json:"remove,omitempty"`
-	Value  any      `json:"value"`
-	Item   any      `json:"item"`
+	// Replace: the one item Endpoint names, written as Item where it stands.
+	Replace []string `json:"replace,omitempty"`
+	Value   any      `json:"value"`
+	Item    any      `json:"item"`
 	// Host: Append adds Item only when no item names this host; Remove
 	// takes the items that do.
 	Host string `json:"host,omitempty"`
@@ -88,6 +90,11 @@ type ConfigOp struct {
 	// When: as Named, for the exceptions of a rule (rule_exceptions), by
 	// their condition.
 	When string `json:"when,omitempty"`
+	// Endpoint: as Named, for the MCP endpoints (mcp.endpoints): by name,
+	// or by host and path for one without (sameEndpoint).
+	Endpoint string `json:"endpoint,omitempty"`
+	// API: as Endpoint, for the APIs (openapi.apis).
+	API string `json:"api,omitempty"`
 	// Shape: Value is a route list or a backend (routedoc.go), decoded back
 	// into that form from the JSON it came in, so every file writes it alike.
 	Shape string `json:"shape,omitempty"`
@@ -101,7 +108,8 @@ type ConfigOp struct {
 func (a *API) changes(ops []ConfigOp) ([]confedit.Change, error) {
 	out := make([]confedit.Change, 0, len(ops))
 	for _, o := range ops {
-		c := confedit.Change{Set: o.Set, Delete: o.Delete, Append: o.Append, Remove: o.Remove, Value: o.Value, Item: o.Item, Expect: o.Expect}
+		c := confedit.Change{Set: o.Set, Delete: o.Delete, Append: o.Append, Remove: o.Remove, Replace: o.Replace,
+			Value: o.Value, Item: o.Item, Expect: o.Expect}
 		if o.Shape != "" {
 			v, err := reshape(o.Shape, o.Value)
 			if err != nil {
@@ -119,6 +127,14 @@ func (a *API) changes(ops []ConfigOp) ([]confedit.Change, error) {
 		}
 		if o.When != "" {
 			c.Match = sameWhen(o.When)
+			c.Unique = o.Append != nil
+		}
+		if o.Endpoint != "" {
+			c.Match = sameEndpoint(o.Endpoint)
+			c.Unique = o.Append != nil
+		}
+		if o.API != "" {
+			c.Match = sameAPI(o.API)
 			c.Unique = o.Append != nil
 		}
 		if o.KeyHost {
@@ -141,6 +157,7 @@ func copyOps(ops []ConfigOp) []ConfigOp {
 	out := make([]ConfigOp, len(ops))
 	for i, o := range ops {
 		o.Set, o.Delete, o.Append, o.Remove = slices.Clone(o.Set), slices.Clone(o.Delete), slices.Clone(o.Append), slices.Clone(o.Remove)
+		o.Replace = slices.Clone(o.Replace)
 		out[i] = o
 	}
 	return out

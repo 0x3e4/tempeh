@@ -89,6 +89,28 @@ the last document stays in force.
 uses, where it was found and the last error. The log notes each document
 loaded.
 
+## APIs on the dashboard
+
+Admins add, copy, change and take out APIs on the *apis* page. tempeh
+writes them into `openapi.apis` in tempeh.yaml, as [any change of the
+dashboard](changing-things-from-the-dashboard.md#written-into-tempehyaml),
+and every worker takes them up. *copy* opens the add form with an API's
+settings, to change its name and path.
+
+The document comes from the upstream there: `auto`, a path on it, or
+`none`. A `spec` URL and a `file` are set in tempeh.yaml only, as they have
+tempeh fetch or read what a page would name, and its error tell what is
+there. An API that has one keeps it when it is changed on the page; a copy
+of it looks on the upstream.
+
+As for [MCP endpoints](mcp-servers.md#adding-and-changing-mcp-endpoints):
+only hosts tempeh serves; a change keeps the API's place in the list, and
+the comment above it, while comments inside it go; a change made on a list
+someone changed meanwhile is refused; defaults (`refresh: 10m`,
+`max_body: 1M`) are not written. Where tempeh.yaml is not written, the page
+only shows the APIs. The admin API has `GET/POST /v1/openapi/apis` and
+`PUT/DELETE /v1/openapi/apis/{name}`.
+
 ## What is checked against the document
 
 **Which requests.** `path` limits the API to a part of the host. By

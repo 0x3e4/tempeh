@@ -272,6 +272,8 @@ one 401.
 | `GET /v1/openapi` | viewer | the APIs of `openapi.apis`: where each document was found, its title, version and operations, when it was loaded, the last error, and how many endpoints were learned and how many of them the document lacks ([APIs (OpenAPI)](apis-openapi.md#apis-openapi)) |
 | `GET /v1/openapi/endpoints?api=` | viewer | the endpoints the workers learned for an API from its traffic ([What clients use](apis-openapi.md#what-clients-use-discovery)) |
 | `GET /v1/openapi/draft?api=` | viewer | what was learned, as an OpenAPI 3.1 document to download |
+| `GET /v1/openapi/apis` | viewer | `openapi.apis` as tempeh.yaml holds it, with its `version`, and whether tempeh writes the file |
+| `POST /v1/openapi/apis`, `PUT/DELETE /v1/openapi/apis/{name}` | admin | add an API, change one where it stands, take one out: `{"api": {...}, "version": "..."}`, `DELETE` with `?version=`; the document from the upstream only ([APIs on the dashboard](apis-openapi.md#apis-on-the-dashboard)) |
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows |
 | `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go |
 | `GET/POST /v1/servers` | viewer / operator | the upstream addresses drained or in maintenance ([Draining and maintenance](routes-and-backends.md#draining-and-maintenance)) |
@@ -285,6 +287,9 @@ one 401.
 | `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client and reset its reputation |
 | `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` | admin | the [tokens made with a role](#tokens-with-a-role), never their hashes |
 | `GET /v1/mcp/grants`, `DELETE /v1/mcp/grants/{id}` | admin | the [MCP grants](mcp-access-to-tempeh.md#grants) people gave clients, never their tokens; with `dashboard.mcp` |
+| `GET /v1/mcp/endpoints` | viewer | the [MCP endpoints](mcp-servers.md#mcp-servers-on-the-dashboard) in effect, those tempeh.yaml holds with their `version`, and tempeh's own MCP server |
+| `POST /v1/mcp/endpoints`, `PUT/DELETE /v1/mcp/endpoints/{name}` | admin | add one (in shadow), change one where it stands, take one out: `{"endpoint": {...}, "version": "..."}`, `DELETE` with `?version=`; 409 when the list changed since, or tempeh.yaml is not written |
+| `POST /v1/mcp/allow` | admin | allow what an endpoint refused: `{"endpoint", "kind", "value", "version"}`, `kind` `tool`, `method`, `origin` or `client` (an address or its pseudonym); names only as they are, never a pattern ([Allowing what an endpoint refused](mcp-servers.md#allowing-what-an-endpoint-refused)) |
 | `GET /v1/audit?…` | admin | the [audit log](#audit-log), newest first ([below](#older-decisions-and-the-audit-log)) |
 
 ### What the status says

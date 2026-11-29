@@ -22,10 +22,11 @@ at its right end opens the pages.
 | | *bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
 | | *bans* | the active bans, each with the flag of where it came from |
 | protect | *rules* | the rules and the rule tester |
-| | *apis* | with `openapi.apis`: each API's document and the endpoints learned from its traffic ([APIs](apis-openapi.md#apis-openapi)) |
+| | *apis* | with `openapi.apis`: each API's document and the endpoints learned from its traffic; admins add and change APIs there ([APIs](apis-openapi.md#apis-on-the-dashboard)) |
 | configure | *hosts* | the names served, and those refused with 421 |
 | | *upstreams* | the routes |
 | | *access* | shared links and API tokens, for those who may see them |
+| | *mcp* | the [MCP servers](mcp-servers.md#mcp-servers-on-the-dashboard) behind tempeh, which admins add and change; tempeh's own MCP server and the clients allowed |
 | | *integrations* | the services, each with its state, beside the one open ([more](#integrations-on-the-dashboard)) |
 | | *pages* | the editor for the challenge and blocked [pages](pages.md#pages), with a preview |
 | system | *status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads; the upstream addresses and whether each is in use; folded away, where the data is kept (files, Redis or memory) |

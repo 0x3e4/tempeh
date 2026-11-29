@@ -63,6 +63,7 @@
         <li><a class="side__item" href="?page=settings" data-nav="settings" data-nav-sec="hosts" title="names served and refused"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M13.75 8A5.75 5.75 0 1 1 2.25 8a5.75 5.75 0 0 1 11.5 0zM2.25 8h11.5M8 2.25c-2.75 3.25-2.75 8.25 0 11.5M8 2.25c2.75 3.25 2.75 8.25 0 11.5"/></svg><span class="side__text">hosts</span></a></li>
         <li><a class="side__item" href="?page=settings&amp;sec=upstreams" data-nav="settings" data-nav-sec="upstreams" title="where each site goes"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.75 2.75h10.5v4H2.75zM2.75 9.25h10.5v4H2.75zM4.75 4.75h1.5M4.75 11.25h1.5"/></svg><span class="side__text">upstreams</span></a></li>
         <li><a class="side__item" href="?page=settings&amp;sec=access" data-nav="settings" data-nav-sec="access" id="access-nav" title="shared links, API tokens"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M7.75 8a2.75 2.75 0 1 1-5.5 0 2.75 2.75 0 0 1 5.5 0zM7.75 8h6M11.25 8v2.5M13.75 8v2"/></svg><span class="side__text">access</span></a></li>
+        <li><a class="side__item" href="?page=settings&amp;sec=mcp" data-nav="settings" data-nav-sec="mcp" title="MCP servers behind tempeh, and tempeh's own"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.75 4.5h4.5v7h-4.5zM8.75 4.5h4.5v7h-4.5zM7.25 8h1.5M5 2v2.5M11 2v2.5M5 11.5V14M11 11.5V14"/></svg><span class="side__text">mcp</span></a></li>
         <li><a class="side__item" href="?page=settings&amp;sec=integrations" data-nav="settings" data-nav-sec="integrations" title="alerts, lookups, lists"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M5.5 1.75v3.5M10.5 1.75v3.5M3.25 5.25h9.5v2.5a4.75 4.75 0 0 1-9.5 0zM8 12.5v2"/></svg><span class="side__text">integrations</span></a></li>
         <li><a class="side__item" href="?page=settings&amp;sec=pages" data-nav="settings" data-nav-sec="pages" title="what visitors see"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.75 2.75h10.5v10.5H2.75zM2.75 5.75h10.5"/></svg><span class="side__text">pages</span></a></li>
       </ul>
@@ -402,6 +403,9 @@
       <h2 id="h-apis">APIs</h2>
       <p class="meta" id="apis-meta"></p>
     </div>
+    <p class="meta block__lede">An API is checked against its OpenAPI document: tempeh finds the document on the upstream, checks each request under the API's path against what it describes (the operation, its parameters and body), and learns the endpoints clients use, also those the document lacks. The rules see what does not fit and decide what to do with it.</p>
+    <div class="region" id="apis-note"></div>
+    <div class="region" id="apis-edit"></div>
     <div class="region" id="apis"></div>
     <p class="meta block__note">Learned from the requests the upstream answered with 2xx or 3xx, by every worker (the others as of their last save, once a minute). An endpoint not in the document is one clients use that the document lacks: an API nobody wrote down, or a document behind the code. The draft is an OpenAPI document of what was learned, to check and fill in, then to give tempeh as the API's document.</p>
   </section>
@@ -612,7 +616,26 @@
     <div class="region" id="tokens"></div>
   </section>
 
-  <section class="block" id="mcp-block" data-pg="settings" data-sec="access" aria-labelledby="h-mcp" hidden>
+  <!-- the MCP servers behind tempeh (mcp.endpoints): each with its checks and what it did; admins add and change them here -->
+  <section class="block" id="mcp-servers-block" data-pg="settings" data-sec="mcp" aria-labelledby="h-mcp-servers">
+    <div class="head">
+      <h2 id="h-mcp-servers">MCP servers</h2>
+      <p class="meta" id="mcp-servers-meta"></p>
+    </div>
+    <p class="meta block__lede">MCP servers are called by programs: Claude and ChatGPT connectors, IDEs, agents. tempeh checks them with checks of their own (who, from which origin, which tools, how often) and keeps its browser checks and challenges off their paths.</p>
+    <div class="region" id="mcp-servers-note"></div>
+    <div class="region" id="mcp-edit"></div>
+    <div class="region" id="mcp-servers"></div>
+  </section>
+
+  <section class="block" id="mcp-own-block" data-pg="settings" data-sec="mcp" aria-labelledby="h-mcp-own">
+    <div class="head">
+      <h2 id="h-mcp-own">tempeh's own MCP server</h2>
+    </div>
+    <div class="region" id="mcp-own"></div>
+  </section>
+
+  <section class="block" id="mcp-block" data-pg="settings" data-sec="mcp" aria-labelledby="h-mcp" hidden>
     <div class="head">
       <h2 id="h-mcp">MCP clients</h2>
       <p class="meta" id="mcp-meta"></p>

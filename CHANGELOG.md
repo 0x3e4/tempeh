@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The dashboard's *configure / mcp* page shows the MCP servers behind
+  tempeh (`mcp.endpoints`): each endpoint's checks, its calls of the last
+  24 hours and what it refused lately, with why. Admins add, copy, change
+  and take out endpoints there, and switch them between shadow and
+  enforce; tempeh writes them into tempeh.yaml. A new one starts in
+  shadow, a change keeps the endpoint's place in the list (the first that
+  matches wins), only served hosts are taken, and never a whole host. The
+  page also shows tempeh's own MCP server as it runs, and the clients
+  people allowed, which moved there from *access*. The admin API has
+  `GET/POST /v1/mcp/endpoints` and `PUT/DELETE /v1/mcp/endpoints/{name}`.
+- Beside each refusal of an MCP endpoint, the dashboard offers to allow
+  what was refused: the tool, the method, the origin or the client's
+  address, with a click to confirm (`POST /v1/mcp/allow`). Names are taken
+  as they are, never as a pattern, a pattern of the deny list is never
+  widened, and a client is allowed as its own address, also when the
+  decision names it by its pseudonym.
+- Admins add, copy, change and take out APIs (`openapi.apis`) on the
+  dashboard's *apis* page, written into tempeh.yaml where each stands
+  (`GET/POST /v1/openapi/apis`, `PUT/DELETE /v1/openapi/apis/{name}`). The
+  document comes from the upstream there (auto, a path, or none); a `spec`
+  URL or a `file` stays tempeh.yaml's, and is kept when such an API is
+  changed.
 - tempeh's pages can look like the site behind them: `pages.from_site`
   (for all hosts or per host) takes `colors`, `font`, `logo` and `name`
   from each host's own start page. tempeh reads it in the background

@@ -435,6 +435,68 @@ func (d *Doc) remove(path []string, match func(item *yaml.Node) bool) (int, erro
 	return n, d.reparse()
 }
 
+// ErrNoItem means no item of the list matched a Replace; ErrItems that more
+// than one did, so which one to replace is not clear. Nothing changed.
+var (
+	ErrNoItem = errors.New("no such item")
+	ErrItems  = errors.New("more than one item matches")
+)
+
+// replaceItem writes the one item of the list at path that match takes as
+// item, where it stands: the order of a list can matter (the first MCP
+// endpoint that matches a request wins). The comment lines above the item
+// stay; those inside it go with what it held.
+func (d *Doc) replaceItem(path []string, match func(item *yaml.Node) bool, item any) error {
+	if err := checkPath(path); err != nil {
+		return err
+	}
+	parent, limit := d.at(path[:len(path)-1])
+	i := keyIndex(parent, path[len(path)-1])
+	if i < 0 {
+		return fmt.Errorf("%s: %w", strings.Join(path, "."), ErrNoItem)
+	}
+	seq := parent.Content[i+1]
+	if seq.Kind != yaml.SequenceNode {
+		return fmt.Errorf("%s: %w", strings.Join(path, "."), ErrNoItem)
+	}
+	at := -1
+	list := make([]any, len(seq.Content))
+	for j, c := range seq.Content {
+		if match(c) {
+			if at >= 0 {
+				return fmt.Errorf("%s: %w", strings.Join(path, "."), ErrItems)
+			}
+			at = j
+		}
+		if err := c.Decode(&list[j]); err != nil {
+			return err
+		}
+	}
+	if at < 0 {
+		return fmt.Errorf("%s: %w", strings.Join(path, "."), ErrNoItem)
+	}
+	if seq.Style&yaml.FlowStyle != 0 {
+		list[at] = item
+		return d.set(path, list)
+	}
+	text, err := block(item)
+	if err != nil {
+		return err
+	}
+	s := d.children(seq, d.children(parent, limit)[i/2].to)[at]
+	dash := strings.Repeat(" ", max(seq.Content[0].Column-3, 0))
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	out := make([]string, len(lines))
+	for j, l := range lines {
+		if j == 0 {
+			out[j] = dash + "- " + l
+		} else {
+			out[j] = dash + "  " + l
+		}
+	}
+	return d.replace(s, out)
+}
+
 // headStart moves from up over the comment lines right above it at its
 // indentation: they say what the key or item is.
 func (d *Doc) headStart(from, indent int) int {

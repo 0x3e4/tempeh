@@ -39,8 +39,8 @@ With `actions` on, the page offers:
 - upstream addresses drained or put in maintenance;
 - a mode per rule, adding rules, reloading them and fetching the Sigma
   rules;
-- for admins, also hosts, routes, bot rules, tokens, the pages' look and
-  texts, alerts, address lists and the lookups.
+- for admins, also hosts, routes, bot rules, MCP endpoints, APIs, tokens,
+  the pages' look and texts, alerts, address lists and the lookups.
 
 The [roles](signing-in-and-roles.md#signing-in-and-roles) say who may do which. Every change goes
 to the audit log. Only a page of the dashboard itself can make one: a form
@@ -160,6 +160,8 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 | Bot rules (*Bots*) | `bots.categories.<category>` |
 | Rule modes | `rule_modes.<rule id>` |
 | Rule exceptions (*except here*) | `rule_exceptions.<rule id>` |
+| MCP endpoints (*mcp*) | `mcp.endpoints`, each where it stands ([more](mcp-servers.md#adding-and-changing-mcp-endpoints)) |
+| APIs (*apis*) | `openapi.apis`, each where it stands ([more](apis-openapi.md#apis-on-the-dashboard)) |
 | The pages' look and texts | `pages`, or `pages.hosts.<host>` |
 
 Bans, bypasses, upstream addresses drained or in maintenance, tokens and

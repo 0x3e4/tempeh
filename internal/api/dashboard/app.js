@@ -39,7 +39,7 @@
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
   const PAGES = ["overview", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit"];
-  const SECTIONS = ["hosts", "upstreams", "access", "integrations", "pages", "status"]; // the settings page's parts, hosts first
+  const SECTIONS = ["hosts", "upstreams", "access", "mcp", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25; // decisions a page, until one is picked (sizePick)
   const TWEEN_MS = 220; // --dur-short
@@ -2530,6 +2530,254 @@
           tr("{client} taken back: it can no longer use tempeh.", { client: clean(g.client) })), "mcp:" + g.id))), { label: tr("MCP client pages") }));
   }
 
+  // ---- MCP servers -----------------------------------------------------------
+
+  // The MCP servers behind tempeh (mcp.endpoints): each with its checks, its
+  // calls and what it refused lately. Admins add, change and take them out;
+  // tempeh writes them into tempeh.yaml. open is the form shown: "" none,
+  // "+" a new endpoint, or the name of the one being changed. The form is
+  // drawn once when it opens and left alone by the refreshes, which would
+  // keep its fields but not its handlers.
+  const mcpUI = { rep: null, open: "" };
+  // The refusals of an MCP endpoint's own checks (edge/mcp.go), not the note
+  // that a challenge was skipped.
+  const MCP_REFUSALS = "rule:(mcp.auth OR mcp.client OR mcp.origin OR mcp.method OR mcp.tool OR mcp.protocol OR mcp.size OR mcp.rate OR mcp.busy)";
+  // A glob of tools or methods (Go's path.Match: * and ? within a segment).
+  const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]") + "$");
+  const globHit = (globs, s) => (globs || []).find((g) => globRe(g).test(s));
+  // A name a refused request gave, taken as it is: never a glob (the server checks this too).
+  const literal = (s) => /^[A-Za-z0-9_.:/-]{1,128}$/.test(s || "");
+  // What one click may allow of what a decision was refused for, as the
+  // endpoint is now: [{kind, value}] to offer, and notes for what it may not
+  // (a pattern of the deny list is changed in the form, never widened here).
+  function mcpOffers(e, ev, rule) {
+    const offers = [], notes = [];
+    const req = ev.request || {}, m = req.mcp || {};
+    if (rule === "mcp.tool") {
+      for (const t of new Set(m.tools || [])) {
+        if (!literal(t)) continue;
+        const denied = globHit(e.tools_deny, t);
+        if (denied && denied !== t) notes.push(tr("{tool} is refused by {pattern} in its deny list: change that in the form.", { tool: t, pattern: denied }));
+        else if (denied || ((e.tools_allow || []).length && !globHit(e.tools_allow, t))) offers.push({ kind: "tool", value: t, label: tr("allow tool {name}", { name: t }) });
+      }
+    } else if (rule === "mcp.method") {
+      for (const meth of new Set(m.methods || [])) {
+        if (literal(meth) && (e.methods || []).length && !globHit(e.methods, meth)) offers.push({ kind: "method", value: meth, label: tr("allow method {name}", { name: meth }) });
+      }
+    } else if (rule === "mcp.origin") {
+      const o = ((req.headers || {}).origin || "").trim();
+      if (/^https?:\/\/[^/\s]+\/?$/i.test(o) && !(e.origins || []).includes(o.toLowerCase().replace(/\/$/, ""))) offers.push({ kind: "origin", value: o, label: tr("allow origin {name}", { name: o }) });
+    } else if (rule === "mcp.client") {
+      const ip = req.client_ip || "";
+      if (ip && (e.clients || []).length && !(e.clients || []).includes(ip)) offers.push({ kind: "client", value: ip, label: tr("allow client {name}", { name: ip }) });
+    }
+    return { offers, notes };
+  }
+  // A size as tempeh.yaml writes it: 256K, 1M.
+  const sizeK = (n) => n % 1048576 === 0 ? n / 1048576 + "M" : n % 1024 === 0 ? n / 1024 + "K" : fmt(n) + " B";
+  const lines = (s) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+  // The endpoint of the file a name stands for: its name, or for one without, its host and path.
+  const fileDoc = (rep, name) => ((rep.file || {}).endpoints || []).find((d) => d.name ? d.name === name : (d.host || "").toLowerCase().replace(/\.$/, "") + d.path === name);
+
+  async function renderMCPServers(rep, statsRep, gen) {
+    mcpUI.rep = rep;
+    const eps = rep.endpoints || [];
+    const shadow = eps.filter((e) => e.mode === "shadow").length;
+    $("mcp-servers-meta").textContent = !eps.length ? "" : (eps.length === 1 ? tr("{n} endpoint", { n: fmt(eps.length) }) : tr("{n} endpoints", { n: fmt(eps.length) })) +
+      (shadow ? ", " + tr("{n} in shadow", { n: fmt(shadow) }) : "");
+    const canEdit = allowed.admin && rep.config && rep.config.writes;
+    const file = rep.file || {};
+    full($("mcp-servers-note"),
+      file.pending ? el("p", { class: "flag-note", key: "pending" }, tr("tempeh.yaml holds other MCP endpoints than those in effect: they were changed there by hand. Reload to take them up."),
+        allowed.admin ? [" ", el("button", { type: "button", class: "link", onclick: reloadRules }, tr("reload"))] : null) : null,
+      allowed.admin && !(rep.config || {}).writes ? el("p", { class: "meta", key: "ro" }, tr("tempeh.yaml is not written here ({why}): change {key} there.", { why: clean((rep.config || {}).why || ""), key: "mcp.endpoints" })) : null,
+      canEdit && !mcpUI.open ? el("div", { class: "field-row", key: "add" }, el("button", { type: "button", class: "btn", onclick: () => openMCPForm("+") }, tr("add an MCP server"))) : null);
+    if (!canEdit && mcpUI.open) closeMCPForm();
+    // What each endpoint refused lately: the newest decisions in memory.
+    const shown = eps.slice(0, 30);
+    const refused = await Promise.allSettled(shown.map((e) => api("api/events?limit=5&mcp=" + encodeURIComponent(e.name) + "&q=" + encodeURIComponent(MCP_REFUSALS))));
+    if (gen !== state.gen) return;
+    if (!eps.length) {
+      empty($("mcp-servers"), tr("No MCP server."), canEdit ? tr("Add one with the button above; it starts in shadow.") : tr("mcp.endpoints in tempeh.yaml lists them."));
+      return;
+    }
+    const calls = ((statsRep && statsRep.top) || {}).mcp_calls || [];
+    full($("mcp-servers"), shown.map((e, i) => mcpCard(e, calls.filter((c) => c.key.startsWith(e.name + ": ")),
+      refused[i].status === "fulfilled" ? refused[i].value || [] : null, canEdit, file.version)),
+    eps.length > shown.length ? el("p", { class: "meta" }, tr("{n} more in tempeh.yaml.", { n: fmt(eps.length - shown.length) })) : null);
+  }
+
+  function mcpCard(e, calls, refused, canEdit, version) {
+    const total = calls.reduce((n, c) => n + c.count, 0);
+    const doc = fileDoc(mcpUI.rep, e.name);
+    const setMode = (mode) => doing(() => write("PUT", "api/mcp/endpoints/" + encodeURIComponent(e.name), JSON.stringify({ endpoint: { ...doc, mode }, version })),
+      mode === "shadow" ? tr("{name} is in shadow: it records what it would refuse.", { name: clean(e.name) }) : tr("{name} enforces its checks.", { name: clean(e.name) }));
+    const tools = [];
+    if ((e.tools_allow || []).length) tools.push(tr("only {list}", { list: e.tools_allow.join(", ") }));
+    if ((e.tools_deny || []).length) tools.push(tr("not {list}", { list: e.tools_deny.join(", ") }));
+    return el("div", { class: "api mcp-ep", key: "ep:" + e.name },
+      el("h3", {}, clean(e.name), " ", e.mode === "shadow" ? mark("warn", tr("shadow")) : mark("ok", tr("enforce"))),
+      el("p", { class: "meta" }, el("code", { translate: "no" }, clean(e.host + e.path)), ", ",
+        e.auth === "upstream" ? tr("the server checks who calls") : tr("a bearer token, or 401 to start OAuth")),
+      el("dl", { class: "facts facts--grid" },
+        el("div", {}, el("dt", {}, tr("who may call")), el("dd", {}, (e.clients || []).length ? clean(e.clients.join(", ")) : tr("anyone"))),
+        el("div", {}, el("dt", {}, tr("browser origins")), el("dd", {}, tr("its own") + ((e.origins || []).length ? ", " + clean(e.origins.join(", ")) : ""))),
+        el("div", {}, el("dt", {}, tr("methods")), el("dd", {}, (e.methods || []).length ? clean(e.methods.join(", ")) : tr("all"))),
+        el("div", {}, el("dt", {}, tr("tools")), el("dd", {}, tools.length ? clean(tools.join("; ")) : tr("all"))),
+        el("div", {}, el("dt", {}, tr("rate")), el("dd", {}, e.rate ? tr("{n} messages a minute per session", { n: fmt(e.rate) }) : tr("no limit"))),
+        el("div", {}, el("dt", {}, tr("largest message")), el("dd", {}, sizeK(e.max_body))),
+        el("div", {}, el("dt", {}, tr("calls, 24 hours")), el("dd", {}, el("button", { type: "button", class: "link", title: tr("Show this endpoint's decisions"),
+          onclick: () => filterBy("mcp", e.name) }, fmt(total))))),
+      calls.length ? el("p", { class: "meta" }, tr("Most called: {calls}", { calls: clean(calls.slice(0, 4).map((c) => c.key.slice(e.name.length + 2) + " (" + fmt(c.count) + ")").join(", ")) })) : null,
+      refused === null ? el("p", { class: "meta" }, tr("Could not read what it refused.")) :
+        refused.length ? el("div", {}, el("p", { class: "meta" }, e.mode === "shadow" ? tr("Would have refused lately:") : tr("Refused lately:")),
+          el("ul", { class: "mcp-refused" }, refused.map((ev) => {
+            const m = ((ev.decision || {}).matches || []).find((x) => /^mcp\./.test(x.rule) && x.rule !== "mcp.no_challenge") || {};
+            const { offers, notes } = canEdit && doc ? mcpOffers(e, ev, m.rule) : { offers: [], notes: [] };
+            return el("li", { key: (ev.request || {}).id || "" }, el("span", { class: "meta nowrap" }, relative((ev.request || {}).time)), " ",
+              el("code", { translate: "no" }, clean(m.rule || "")), " ", clean(m.title || ""),
+              offers.map((o) => [" ", sureButton(clean(o.label), () => doing(() => write("POST", "api/mcp/allow", JSON.stringify({ endpoint: e.name, kind: o.kind, value: o.value, version })),
+                tr("{name} allows {what} from now on.", { name: clean(e.name), what: clean(o.value) })), "mcp-allow:" + e.name + "\n" + o.kind + "\n" + o.value)]),
+              notes.map((n) => el("span", { class: "fact__sub" }, clean(n))));
+          })))
+          : el("p", { class: "meta" }, tr("Nothing refused among the decisions in memory.")),
+      canEdit && doc ? el("div", { class: "field-row" },
+        el("button", { type: "button", class: "link", onclick: () => openMCPForm(e.name) }, tr("change")),
+        el("button", { type: "button", class: "link", title: tr("A new endpoint with these settings, to change its name and path"), onclick: () => openMCPForm("+", e.name) }, tr("copy")),
+        e.mode === "shadow" ? sureButton(tr("enforce"), () => setMode("enforce"), "mcp-mode:" + e.name)
+          : el("button", { type: "button", class: "link", onclick: () => setMode("shadow") }, tr("to shadow")),
+        sureButton(tr("take out"), () => doing(removal("mcp-ep:" + e.name, "api/mcp/endpoints/" + encodeURIComponent(e.name) + "?version=" + encodeURIComponent(version)),
+          tr("{name} taken out: its path gets the browser checks again.", { name: clean(e.name) })), "mcp-ep:" + e.name)) : null);
+  }
+
+  function closeMCPForm() {
+    mcpUI.open = "";
+    $("mcp-edit").replaceChildren();
+  }
+
+  // The form for a new endpoint ("+") or for the one named: what the file
+  // holds of it, so a save writes no defaults into tempeh.yaml. A new one
+  // can start as a copy of another (from): its settings, under another name,
+  // and in shadow like every new one.
+  function openMCPForm(name, from) {
+    const rep = mcpUI.rep;
+    if (!rep) return;
+    const adding = name === "+";
+    const source = from ? fileDoc(rep, from) : null;
+    const d = !adding ? fileDoc(rep, name) : source ? { ...source, name: from + "-copy", mode: "" } : { host: "", path: "/mcp" };
+    if (!d) return;
+    const version = (rep.file || {}).version || "";
+    mcpUI.open = name;
+    const id = (k) => "mcp-f-" + k;
+    const field = (k, label, input, hint) => el("span", { class: "field" }, el("label", { class: "field__label", for: id(k) }, label), input,
+      hint ? el("span", { class: "meta" }, hint) : null);
+    const text = (k, value, attrs) => el("input", { id: id(k), class: "input input--wide", type: "text", value: value || "", autocomplete: "off", spellcheck: "false", translate: "no", ...attrs });
+    const list = (k, value, placeholder) => el("textarea", { id: id(k), class: "textarea textarea--short", rows: "3", spellcheck: "false", translate: "no", placeholder }, (value || []).join("\n"));
+    const hosts = serving.rep ? [...(serving.rep.config || []), ...(serving.rep.added || []).map((h) => h.name)] : [];
+    const f = {
+      name: text("name", d.name, { maxlength: "64", placeholder: tr("host and path") }),
+      host: text("host", d.host, { required: true, list: id("hosts"), maxlength: "253", placeholder: "mcp.example.com" }),
+      path: text("path", d.path, { required: true, maxlength: "200", placeholder: "/mcp" }),
+      mode: el("select", { id: id("mode"), class: "select" },
+        el("option", { value: "enforce", selected: d.mode !== "shadow" }, tr("enforce: refuses")),
+        el("option", { value: "shadow", selected: d.mode === "shadow" }, tr("shadow: records what it would refuse"))),
+      auth: el("select", { id: id("auth"), class: "select" },
+        el("option", { value: "bearer", selected: d.auth !== "upstream" }, tr("bearer: 401 without a token")),
+        el("option", { value: "upstream", selected: d.auth === "upstream" }, tr("upstream: the server checks"))),
+      origins: list("origins", d.origins, "https://claude.ai"),
+      clients: list("clients", d.clients, "10.0.0.0/8"),
+      methods: list("methods", d.methods, "initialize\ntools/*"),
+      allow: list("allow", (d.tools || {}).allow, "search\nread_*"),
+      deny: list("deny", (d.tools || {}).deny, "delete_*\nadmin_*"),
+      rate: el("input", { id: id("rate"), class: "input input--short", type: "number", min: "0", max: "100000", step: "1", inputmode: "numeric", value: d.rate ? String(d.rate) : "" }),
+      maxBody: text("max-body", d.max_body, { maxlength: "12", placeholder: "256K", class: "input input--short" }),
+      meta: text("meta", d.resource_metadata, { maxlength: "512", placeholder: "https://mcp.example.com/.well-known/oauth-protected-resource/mcp" }),
+      oauth: list("oauth", d.oauth_paths, "/.well-known/oauth-protected-resource\n/.well-known/oauth-authorization-server\n/token"),
+    };
+    const save = async (ev) => {
+      ev.preventDefault();
+      if (!f.host.value.trim() || !f.path.value.trim()) {
+        (f.host.value.trim() ? f.path : f.host).focus();
+        return;
+      }
+      const oauth = lines(f.oauth.value);
+      const endpoint = {
+        name: f.name.value.trim(), host: f.host.value.trim(), path: f.path.value.trim(),
+        mode: adding ? "" : f.mode.value, auth: f.auth.value === "upstream" ? "upstream" : "",
+        resource_metadata: f.meta.value.trim(), clients: lines(f.clients.value), origins: lines(f.origins.value), methods: lines(f.methods.value),
+        tools: { allow: lines(f.allow.value), deny: lines(f.deny.value) },
+        max_body: f.maxBody.value.trim(), rate: +f.rate.value || 0,
+        // Empty: the metadata documents; an empty list the file had (no OAuth paths) stays one.
+        oauth_paths: oauth.length ? oauth : Array.isArray(d.oauth_paths) && !d.oauth_paths.length ? [] : null,
+      };
+      const button = ev.submitter;
+      if (button) button.disabled = true;
+      const shown = endpoint.name || endpoint.host.toLowerCase() + endpoint.path;
+      const ok = await doing(async () => {
+        await write(adding ? "POST" : "PUT", "api/mcp/endpoints" + (adding ? "" : "/" + encodeURIComponent(name)), JSON.stringify({ endpoint, version: adding ? "" : version }));
+        closeMCPForm();
+      }, adding ? tr("{name} added, in shadow: it records what it would refuse until you turn it to enforce.", { name: clean(shown) }) : tr("{name} saved.", { name: clean(shown) }));
+      if (!ok && button) button.disabled = false;
+    };
+    const cancel = () => {
+      closeMCPForm();
+      refresh();
+    };
+    full($("mcp-edit"), el("form", { class: "mcp-form", novalidate: true, onsubmit: save, "aria-labelledby": id("title") },
+      el("h3", { id: id("title") }, !adding ? tr("Change {name}", { name: clean(name) }) : source ? tr("Add a copy of {name}", { name: clean(from) }) : tr("Add an MCP server")),
+      el("p", { class: "meta" }, adding ? tr("It starts in shadow: it records what it would refuse, and you turn it to enforce once that looks right. Its path gets no browser checks or challenges from now on.")
+        : tr("Written where it stands in mcp.endpoints: the first endpoint that matches a request wins. Comments inside it go; the one above it stays.")),
+      el("div", { class: "mcp-form__grid" },
+        field("host", tr("host"), f.host, tr("one tempeh serves, or *.example.com for its subdomains")),
+        field("path", tr("path"), f.path, tr("and everything below it; a * stands for one segment")),
+        field("name", tr("name"), f.name, tr("in decisions and stats; empty: host and path")),
+        adding ? null : field("mode", tr("mode"), f.mode),
+        field("auth", tr("who checks the token"), f.auth),
+        field("origins", tr("browser origins allowed"), f.origins, tr("besides its own, one a line; against DNS rebinding")),
+        field("clients", tr("only these clients"), f.clients, tr("addresses or networks, one a line; empty: anyone")),
+        field("methods", tr("only these methods"), f.methods, tr("JSON-RPC methods, tools/* for a group; empty: all")),
+        field("allow", tr("only these tools"), f.allow, tr("tool names or globs; empty: all")),
+        field("deny", tr("never these tools"), f.deny, tr("deny wins over allow")),
+        field("rate", tr("messages a minute per session"), f.rate, tr("empty: no limit")),
+        field("max-body", tr("largest message"), f.maxBody, tr("read whole before the rules run; empty: 256K"))),
+      el("details", { class: "mcp-form__more" }, el("summary", {}, tr("OAuth paths and metadata")),
+        el("div", { class: "mcp-form__grid" },
+          field("meta", tr("resource metadata address"), f.meta, tr("the address the 401 names; empty: the well-known one of the path")),
+          field("oauth", tr("OAuth paths on the host"), f.oauth, tr("they belong to the endpoint, without a token; empty: the metadata documents")))),
+      el("datalist", { id: id("hosts") }, hosts.map((h) => el("option", { value: h }))),
+      el("div", { class: "field-row" },
+        el("button", { type: "submit", class: "btn" }, adding ? tr("add, in shadow") : tr("save")),
+        el("button", { type: "button", class: "link", onclick: cancel }, tr("cancel")))));
+    $("mcp-servers-note").querySelector("[data-key='add']")?.remove();
+    $("mcp-edit").scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
+    (source ? f.name : f.host).focus({ preventScroll: true });
+  }
+
+  // tempeh's own MCP server (dashboard.mcp), as it runs: its settings are
+  // tempeh.yaml's, its address and listener need a restart.
+  function renderMCPOwn(s) {
+    if (!s || !s.enabled) {
+      full($("mcp-own"), el("p", { class: "meta" }, tr("Off. dashboard.mcp in tempeh.yaml turns it on: Claude and other MCP clients then read tempeh as the people who allow them, and act on it where they tick that.")));
+      return;
+    }
+    const fact = (label, value) => el("div", {}, el("dt", {}, label), el("dd", {}, value));
+    // A lifetime as tempeh.yaml sets it: whole days, hours or minutes.
+    const lasts = (s) => s % 86400 === 0 ? (s === 86400 ? tr("a day") : tr("{n} days", { n: fmt(s / 86400) }))
+      : s % 3600 === 0 ? (s === 3600 ? tr("an hour") : tr("{n} hours", { n: fmt(s / 3600) }))
+        : tr("{minutes} min", { minutes: fmt(Math.round(s / 60)) });
+    full($("mcp-own"),
+      el("dl", { class: "facts facts--grid" },
+        fact(tr("address"), el("code", { translate: "no" }, clean(s.url))),
+        fact(tr("tools"), s.write ? tr("read, and act where the person ticks it") : tr("read")),
+        fact(tr("clients people may allow"), (s.clients || []).length ? clean(s.clients.join(", ")) : tr("any")),
+        fact(tr("registration"), s.registration ? tr("on, for older clients") : tr("off: clients name themselves by their metadata document")),
+        fact(tr("it answers"), (s.allow_from || []).length ? clean(s.allow_from.join(", ")) : tr("from anywhere")),
+        fact(tr("an access token lasts"), lasts(s.access_ttl)),
+        fact(tr("a grant lasts"), lasts(s.grant_ttl)),
+        fact(tr("an unused grant ends after"), s.idle_ttl ? lasts(s.idle_ttl) : tr("never"))),
+      el("p", { class: "meta" }, tr("Set under dashboard.mcp in tempeh.yaml; the address and the listener take a restart.")));
+  }
+
   // The trace of a decision as text, fetched once it is shown so that a
   // click can copy it at once.
   const traces = new Map();
@@ -4557,14 +4805,24 @@
 
   // The APIs of openapi.apis: their documents, and the endpoints learned
   // from their traffic, the ones a document lacks first.
-  async function renderAPIs(list, gen) {
+  async function renderAPIs(list, gen, conf) {
     const learned = await Promise.allSettled(list.map((a) => api("api/openapi/endpoints?api=" + encodeURIComponent(a.name))));
     if (gen !== state.gen) return;
+    apiUI.conf = conf;
+    const canEdit = allowed.admin && conf && conf.config && conf.config.writes;
+    const version = ((conf || {}).file || {}).version || "";
     const missing = list.reduce((n, a) => n + (a.undocumented || 0), 0);
     $("apis-meta").textContent = list.length ? (list.length === 1 ? tr("{n} API", { n: fmt(list.length) }) : tr("{n} APIs", { n: fmt(list.length) })) +
       (missing ? ", " + tr("{n} endpoints in use that a document lacks", { n: fmt(missing) }) : "") : "";
+    full($("apis-note"),
+      conf && conf.file && conf.file.pending ? el("p", { class: "flag-note", key: "pending" }, tr("tempeh.yaml holds other APIs than those in effect: they were changed there by hand. Reload to take them up."),
+        allowed.admin ? [" ", el("button", { type: "button", class: "link", onclick: reloadRules }, tr("reload"))] : null) : null,
+      allowed.admin && conf && !(conf.config || {}).writes ? el("p", { class: "meta", key: "ro" }, tr("tempeh.yaml is not written here ({why}): change {key} there.", { why: clean((conf.config || {}).why || ""), key: "openapi.apis" })) : null,
+      canEdit && !apiUI.open ? el("div", { class: "field-row", key: "add" }, el("button", { type: "button", class: "btn", onclick: () => openAPIForm("+") }, tr("add an API"))) : null);
+    if (!canEdit && apiUI.open) closeAPIForm();
     if (!list.length) {
-      empty($("apis"), tr("No APIs."), tr("openapi.apis in tempeh.yaml names them; tempeh finds each one's OpenAPI document on the upstream."));
+      empty($("apis"), tr("No APIs."), canEdit ? tr("Add one with the button above: tempeh finds its OpenAPI document on the upstream.")
+        : tr("openapi.apis in tempeh.yaml names them; tempeh finds each one's OpenAPI document on the upstream."));
       return;
     }
     full($("apis"), ...list.map((a, i) => {
@@ -4612,8 +4870,106 @@
           a.learned ? el("a", { href: "api/openapi/draft?api=" + encodeURIComponent(a.name), download: "" }, tr("Download the draft")) : null),
         a.source !== "none" && a.undocumented ? el("p", { class: "meta" },
           tr("Paths the document is not about, such as the API's own documentation pages, can be left unchecked: unchecked in its entry of openapi.apis.")) : null,
-        body);
+        body,
+        canEdit && apiDoc(conf, a.name) ? el("div", { class: "field-row api__actions" },
+          el("button", { type: "button", class: "link", onclick: () => openAPIForm(a.name) }, tr("change")),
+          el("button", { type: "button", class: "link", title: tr("A new API with these settings, to change its name and path"), onclick: () => openAPIForm("+", a.name) }, tr("copy")),
+          sureButton(tr("take out"), () => doing(removal("api:" + a.name, "api/openapi/apis/" + encodeURIComponent(a.name) + "?version=" + encodeURIComponent(version)),
+            tr("{name} taken out: its requests are no longer checked against a document.", { name: clean(a.name) })), "api:" + a.name)) : null);
     }));
+  }
+
+  // ---- adding and changing APIs -----------------------------------------------
+
+  // As for the MCP servers: the form is drawn when it opens and left alone
+  // by the refreshes. conf is GET api/openapi/apis.
+  const apiUI = { conf: null, open: "" };
+  const apiDoc = (conf, name) => (((conf || {}).file || {}).apis || []).find((d) => d.name ? d.name === name
+    : (d.host || "").toLowerCase().replace(/\.$/, "") + (d.path || "").replace(/\/$/, "") === name);
+  // A document the file takes from elsewhere than the upstream: the file's to set.
+  const elsewhere = (d) => !!d.file || /^https?:\/\//i.test(d.spec || "");
+
+  function closeAPIForm() {
+    apiUI.open = "";
+    $("apis-edit").replaceChildren();
+  }
+
+  function openAPIForm(name, from) {
+    const conf = apiUI.conf;
+    if (!conf) return;
+    const adding = name === "+";
+    const source = from ? apiDoc(conf, from) : null;
+    let d = !adding ? apiDoc(conf, name) : source ? { ...source, name: from + "-copy" } : { host: "", path: "/api" };
+    if (!d) return;
+    // A copy takes its document from the upstream: a URL or a file is set in tempeh.yaml.
+    const dropped = adding && source && elsewhere(source);
+    if (dropped) d = { ...d, spec: "", file: "" };
+    const kept = !adding && elsewhere(d);
+    const version = (conf.file || {}).version || "";
+    apiUI.open = name;
+    const id = (k) => "api-f-" + k;
+    const field = (k, label, input, hint) => el("span", { class: "field" }, el("label", { class: "field__label", for: id(k) }, label), input,
+      hint ? el("span", { class: "meta" }, hint) : null);
+    const text = (k, value, attrs) => el("input", { id: id(k), class: "input input--wide", type: "text", value: value || "", autocomplete: "off", spellcheck: "false", translate: "no", ...attrs });
+    const hosts = serving.rep ? [...(serving.rep.config || []), ...(serving.rep.added || []).map((h) => h.name)] : [];
+    const f = {
+      host: text("host", d.host, { required: true, list: id("hosts"), maxlength: "253", placeholder: "api.example.com" }),
+      path: text("path", d.path, { maxlength: "200", placeholder: "/api" }),
+      name: text("name", d.name, { maxlength: "64", placeholder: tr("host and path") }),
+      spec: text("spec", kept ? d.file || d.spec : d.spec, { maxlength: "200", placeholder: "auto", disabled: kept }),
+      base: text("base", d.base, { maxlength: "200", placeholder: tr("from the document") }),
+      docHost: text("doc-host", d.document_host, { maxlength: "253", list: id("hosts"), placeholder: "api.example.com" }),
+      refresh: text("refresh", d.refresh, { maxlength: "12", placeholder: "10m", class: "input input--short" }),
+      maxBody: text("max-body", d.max_body, { maxlength: "12", placeholder: "1M", class: "input input--short" }),
+      unchecked: el("textarea", { id: id("unchecked"), class: "textarea textarea--short", rows: "3", spellcheck: "false", translate: "no", placeholder: "/api/docs\n/api/redoc" }, (d.unchecked || []).join("\n")),
+    };
+    const save = async (ev) => {
+      ev.preventDefault();
+      if (!f.host.value.trim()) {
+        f.host.focus();
+        return;
+      }
+      const doc = {
+        name: f.name.value.trim(), host: f.host.value.trim(), path: f.path.value.trim(), base: f.base.value.trim(),
+        // What the file takes from elsewhere goes back as it was.
+        spec: kept ? d.spec || "" : f.spec.value.trim(), file: kept ? d.file || "" : "",
+        document_host: f.docHost.value.trim(), refresh: f.refresh.value.trim(), max_body: f.maxBody.value.trim(), unchecked: lines(f.unchecked.value),
+      };
+      const button = ev.submitter;
+      if (button) button.disabled = true;
+      const shown = doc.name || doc.host.toLowerCase() + doc.path.replace(/\/$/, "");
+      const ok = await doing(async () => {
+        await write(adding ? "POST" : "PUT", "api/openapi/apis" + (adding ? "" : "/" + encodeURIComponent(name)), JSON.stringify({ api: doc, version: adding ? "" : version }));
+        closeAPIForm();
+      }, adding ? tr("{name} added: tempeh looks for its document and checks its requests against it.", { name: clean(shown) }) : tr("{name} saved.", { name: clean(shown) }));
+      if (!ok && button) button.disabled = false;
+    };
+    const cancel = () => {
+      closeAPIForm();
+      refresh();
+    };
+    full($("apis-edit"), el("form", { class: "mcp-form", novalidate: true, onsubmit: save, "aria-labelledby": id("title") },
+      el("h3", { id: id("title") }, !adding ? tr("Change {name}", { name: clean(name) }) : source ? tr("Add a copy of {name}", { name: clean(from) }) : tr("Add an API")),
+      el("p", { class: "meta" }, !adding ? tr("Written where it stands in openapi.apis. Comments inside it go; the one above it stays.")
+        : tr("tempeh fetches its OpenAPI document from the upstream and checks the requests under its path against it; the rules see what does not fit.")),
+      dropped ? el("p", { class: "flag-note" }, tr("{name} takes its document from a URL or a file, which is set in tempeh.yaml: the copy looks on the upstream.", { name: clean(from) })) : null,
+      el("div", { class: "mcp-form__grid" },
+        field("host", tr("host"), f.host, tr("one tempeh serves, or *.example.com for its subdomains")),
+        field("path", tr("path"), f.path, tr("its requests and what is below; empty: the document's base, or the whole host")),
+        field("name", tr("name"), f.name, tr("in decisions and stats; empty: host and path")),
+        field("spec", tr("document"), f.spec, kept ? tr("set in tempeh.yaml, and kept") : tr("auto: tempeh looks on the upstream; a path there; or none, to only learn")),
+        field("unchecked", tr("unchecked paths"), f.unchecked, tr("paths the document is not about, such as its own docs pages; one a line")),
+        field("base", tr("base path"), f.base, tr("what the document's paths are relative to; empty: from its first server")),
+        field("doc-host", tr("document host"), f.docHost, tr("for a *.example.com host: the name its document is fetched under")),
+        field("refresh", tr("fetched again every"), f.refresh, tr("empty: 10m")),
+        field("max-body", tr("largest body checked"), f.maxBody, tr("a larger one is not checked; empty: 1M"))),
+      el("datalist", { id: id("hosts") }, hosts.map((h) => el("option", { value: h }))),
+      el("div", { class: "field-row" },
+        el("button", { type: "submit", class: "btn" }, adding ? tr("add") : tr("save")),
+        el("button", { type: "button", class: "link", onclick: cancel }, tr("cancel")))));
+    $("apis-note").querySelector("[data-key='add']")?.remove();
+    $("apis-edit").scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
+    (source ? f.name : f.host).focus({ preventScroll: true });
   }
 
   // ---- changes ---------------------------------------------------------------
@@ -7030,7 +7386,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -7053,13 +7409,16 @@
       api("api/openapi"),
       state.page === "settings" && state.sec === "integrations" ? api("api/feeds") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/notify") : null,
-      state.page === "settings" && state.sec === "access" ? api("api/mcp/grants") : null,
+      state.page === "settings" && state.sec === "mcp" ? api("api/mcp/grants") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/services") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/lookups") : null,
       allowed.admin && state.page === "settings" && state.sec === "integrations" ? api("api/reports") : null,
       state.page === "anomalies" ? api("api/anomalies") : null,
       state.page === "anomalies" ? api("api/patterns") : null,
       state.page === "attacks" ? api("api/attacks" + (state.host ? "?host=" + encodeURIComponent(state.host) : "")) : null,
+      state.page === "settings" && state.sec === "mcp" ? api("api/mcp/endpoints") : null,
+      state.page === "settings" && state.sec === "mcp" ? api("api/stats?window=24h&top=50") : null,
+      state.page === "apis" ? api("api/openapi/apis") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -7097,10 +7456,16 @@
     renderIntList();
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));
     if (mcpRep.status === "fulfilled" && mcpRep.value) renderMCP(mcpRep.value);
-    else if (state.page === "settings" && state.sec === "access") $("mcp-block").hidden = true;
+    else if (state.page === "settings" && state.sec === "mcp") $("mcp-block").hidden = true;
+    if (mcpEndpoints.status === "fulfilled" && mcpEndpoints.value) {
+      renderMCPOwn(mcpEndpoints.value.server);
+      await renderMCPServers(mcpEndpoints.value, mcpStats.status === "fulfilled" ? mcpStats.value : null, gen);
+      if (gen !== state.gen) return;
+    } else if (mcpEndpoints.status === "rejected") stale($("mcp-servers"), "api/mcp/endpoints", mcpEndpoints.reason);
     if (apiList.status === "fulfilled" && apiList.value) {
-      $("apis-tab").hidden = !apiList.value.length && state.page !== "apis";
-      if (state.page === "apis") await renderAPIs(apiList.value, gen);
+      // Admins find the page to add the first API on.
+      $("apis-tab").hidden = !apiList.value.length && state.page !== "apis" && !allowed.admin;
+      if (state.page === "apis") await renderAPIs(apiList.value, gen, apisConf.status === "fulfilled" ? apisConf.value : null);
     }
     if (anomalyRep.status === "fulfilled" && anomalyRep.value) renderAnomalies(anomalyRep.value);
     else if (anomalyRep.status === "rejected") stale($("anomalies-open"), "api/anomalies", anomalyRep.reason);
@@ -7280,7 +7645,7 @@
     renderTabs();
     requestAnimationFrame(fitColumns);
     if (top) window.scrollTo({ top: 0 });
-    if (sec === "hosts" || sec === "access" || sec === "integrations") refresh();
+    if (sec === "hosts" || sec === "access" || sec === "mcp" || sec === "integrations") refresh();
   }
   // Access holds shared links and tokens; with neither allowed it goes.
   function renderSections() {
