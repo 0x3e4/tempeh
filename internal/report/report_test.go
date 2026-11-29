@@ -264,3 +264,112 @@ func TestComment(t *testing.T) {
 		t.Errorf("%v", c)
 	}
 }
+
+// A report by hand goes with reports off and in a dry run, outside the
+// daily limit, after the check unless anyway; the address then counts as
+// reported, so no automatic report follows within the cooldown.
+func TestByHand(t *testing.T) {
+	srv, g := fakeAbuseIPDB(t, func(n int) (int, http.Header, string) {
+		if n == 3 {
+			return 429, nil, `{"errors":[{"detail":"You can only report the same IP address (` + "`203.0.113.9`" + `) once in 15 minutes.","status":429}]}`
+		}
+		return 200, nil, `{"data":{"abuseConfidenceScore":77}}`
+	})
+	cdn := func(_ context.Context, a netip.Addr) (string, error) {
+		if a == netip.MustParseAddr("203.0.113.9") {
+			return "a content delivery network's address: many clients share it", nil
+		}
+		return "", nil
+	}
+	r := New(Options{Enabled: false, DryRun: true, DailyLimit: 0, Key: "k", Endpoint: srv.URL, Comment: "contact: abuse@example.com"}, nil, cdn, nil, nil)
+	run(t, r)
+	ctx := context.Background()
+	if _, err := r.ByHand(ctx, netip.MustParseAddr("203.0.113.8"), nil, "", false); err == nil {
+		t.Fatal("no category")
+	}
+	out, err := r.ByHand(ctx, netip.MustParseAddr("::ffff:203.0.113.8"), []int{21, 15}, "Scanned\nfor /wp-admin", false)
+	if err != nil || out.Result != "reported" || out.Score != 77 || !out.ByHand || out.IP != "203.0.113.8" {
+		t.Fatalf("by hand: %+v %v", out, err)
+	}
+	g.mu.Lock()
+	f := g.forms[0]
+	g.mu.Unlock()
+	if f.Get("categories") != "21,15" || f.Get("comment") != "Scanned for /wp-admin: reported by hand from a self-hosted web application gateway (tempeh). contact: abuse@example.com" {
+		t.Errorf("form %v", f)
+	}
+	var ce *CheckError
+	if _, err := r.ByHand(ctx, netip.MustParseAddr("203.0.113.9"), []int{21}, "", false); !errors.As(err, &ce) || !strings.Contains(ce.Why, "content delivery") || g.n() != 1 {
+		t.Fatalf("over the check: %v, sent %d", err, g.n())
+	}
+	if out, err := r.ByHand(ctx, netip.MustParseAddr("203.0.113.9"), []int{21}, "", true); err != nil || out.Result != "reported" {
+		t.Fatalf("anyway: %+v %v", out, err)
+	}
+	if out, err := r.ByHand(ctx, netip.MustParseAddr("203.0.113.9"), []int{21}, "", true); !errors.Is(err, ErrDuplicate) || out.Result != "skipped" {
+		t.Fatalf("within 15 minutes: %+v %v", out, err)
+	}
+	// Counted apart from the automatic reports, whose figures go with the
+	// day's limit.
+	if st := r.Status(); len(st.Recent) != 3 || st.ByHand != 2 || st.Reported != 0 || st.Skipped != 0 || !st.Recent[0].ByHand {
+		t.Errorf("status %+v", st)
+	}
+
+	// Reported by hand: the automatic report of its next block waits for
+	// the cooldown.
+	r2 := New(Options{Enabled: true, DryRun: false, DailyLimit: 10, Key: "k", Endpoint: srv.URL}, nil, ok, nil, nil)
+	run(t, r2)
+	if _, err := r2.ByHand(ctx, netip.MustParseAddr("203.0.113.10"), []int{21}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	r2.Consider(netip.MustParseAddr("203.0.113.10"), blocked("sensitive-files", []string{"web_app_attack"}, engine.ModeEnforce), time.Now())
+	time.Sleep(50 * time.Millisecond)
+	if st := r2.Status(); len(st.Recent) != 1 {
+		t.Errorf("reported again: %+v", st.Recent)
+	}
+
+	// Also after the dry run is turned off, which starts the automatic
+	// reports' cooldown afresh (without Redis).
+	r3 := New(Options{Enabled: true, DryRun: true, DailyLimit: 10, Key: "k", Endpoint: srv.URL}, nil, ok, nil, nil)
+	run(t, r3)
+	if _, err := r3.ByHand(ctx, netip.MustParseAddr("203.0.113.11"), []int{21}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	r3.Configure(Options{Enabled: true, DryRun: false, DailyLimit: 10, Key: "k", Endpoint: srv.URL})
+	r3.Consider(netip.MustParseAddr("203.0.113.11"), blocked("sensitive-files", []string{"web_app_attack"}, engine.ModeEnforce), time.Now())
+	time.Sleep(50 * time.Millisecond)
+	if st := r3.Status(); len(st.Recent) != 1 {
+		t.Errorf("reported again after the dry run: %+v", st.Recent)
+	}
+}
+
+// What a report by hand says, the operator's text in plain one line.
+func TestByHandComment(t *testing.T) {
+	if c := ByHandComment("", ""); c != "Reported by hand from a self-hosted web application gateway (tempeh)" {
+		t.Error(c)
+	}
+	if c := ByHandComment("a\x1b‮b", "x"); strings.ContainsAny(c, "\x1b‮") || !strings.HasSuffix(c, "(tempeh). x") {
+		t.Errorf("%q", c)
+	}
+	// 300 characters, not bytes: a line with umlauts is kept whole.
+	if c := ByHandComment(strings.Repeat("ü", 300), ""); !strings.HasPrefix(c, strings.Repeat("ü", 300)+":") {
+		t.Errorf("cut: %q", c[:40])
+	}
+}
+
+// Fits: an id, a pattern, a tag (in any case).
+func TestFits(t *testing.T) {
+	for _, c := range []struct {
+		key, rule string
+		tags      []string
+		want      bool
+	}{
+		{"sensitive-files", "sensitive-files", nil, true},
+		{"sensitive-*", "sensitive-files", nil, true},
+		{"sigma-*", "sensitive-files", nil, false},
+		{"tag:attack.T1190", "x", []string{"attack.t1190"}, true},
+		{"tag:attack.t1190", "tag:attack.t1190", nil, false},
+	} {
+		if Fits(c.key, c.rule, c.tags) != c.want {
+			t.Errorf("%+v", c)
+		}
+	}
+}

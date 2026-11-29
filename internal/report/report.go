@@ -68,6 +68,7 @@ type Outcome struct {
 	Result     string    `json:"result"` // reported, dry_run, skipped or failed
 	Detail     string    `json:"detail,omitempty"`
 	Score      int       `json:"score,omitempty"` // AbuseIPDB's confidence after the report
+	ByHand     bool      `json:"by_hand,omitempty"`
 }
 
 // Status is how reporting stands.
@@ -79,6 +80,7 @@ type Status struct {
 	Skipped     int64     `json:"skipped"`
 	Failed      int64     `json:"failed"`
 	Dropped     int64     `json:"dropped,omitempty"`
+	ByHand      int64     `json:"by_hand,omitempty"` // reported by hand since this worker started
 	Recent      []Outcome `json:"recent"`
 }
 
@@ -92,6 +94,7 @@ type want struct {
 	addr       netip.Addr
 	rule       string
 	title      string
+	comment    string // a report by hand: its whole comment
 	categories []int
 	at         time.Time
 }
@@ -109,11 +112,13 @@ type Reporter struct {
 	mu     sync.Mutex
 	recent []Outcome
 	seen   map[netip.Addr]time.Time // addresses queued, against flooding the queue; and the cooldown without Redis
+	byHand map[netip.Addr]time.Time // reported by hand: their cooldown without Redis, kept when the dry run changes
 	day    string
 	today  int64
 
 	paused                    atomic.Int64
 	reported, skipped, failed atomic.Int64
+	byHandSent                atomic.Int64
 	dropped                   atomic.Int64
 }
 
@@ -123,7 +128,7 @@ func New(opt Options, shared Shared, check Check, transport http.RoundTripper, l
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	r := &Reporter{shared: shared, check: check, log: log, now: time.Now, queue: make(chan want, queueSize), seen: map[netip.Addr]time.Time{},
+	r := &Reporter{shared: shared, check: check, log: log, now: time.Now, queue: make(chan want, queueSize), seen: map[netip.Addr]time.Time{}, byHand: map[netip.Addr]time.Time{},
 		http: &http.Client{Timeout: 15 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	r.Configure(opt)
 	return r
@@ -183,15 +188,7 @@ func (r *Reporter) Categories(m *engine.Match) ([]int, string) {
 	}
 	var found []int
 	for _, k := range o.order {
-		fits := false
-		if tag, ok := strings.CutPrefix(k, "tag:"); ok {
-			for _, t := range m.Tags {
-				fits = fits || strings.EqualFold(t, tag)
-			}
-		} else {
-			fits, _ = path.Match(k, m.Rule)
-		}
-		if !fits {
+		if !Fits(k, m.Rule, m.Tags) {
 			continue
 		}
 		if c := o.Rules[k]; len(c) == 0 {
@@ -205,6 +202,19 @@ func (r *Reporter) Categories(m *engine.Match) ([]int, string) {
 	}
 	c, _ := ParseCategories(m.Report)
 	return c, "rule"
+}
+
+// Fits reports whether an entry of reports.abuseipdb.rules (a rule id, a
+// pattern of ids or tag:<tag>) fits a rule.
+func Fits(key, rule string, tags []string) bool {
+	if tag, ok := strings.CutPrefix(key, "tag:"); ok {
+		return slices.ContainsFunc(tags, func(t string) bool { return strings.EqualFold(t, tag) })
+	}
+	if key == rule {
+		return true
+	}
+	fits, _ := path.Match(key, rule)
+	return fits
 }
 
 // order is the patterns and tags of rules, the most specific first: the
@@ -260,6 +270,10 @@ func (r *Reporter) Consider(addr netip.Addr, d *engine.Decision, at time.Time) {
 		return // nothing would go out: no check spent on it
 	}
 	r.mu.Lock()
+	if t, ok := r.byHand[w.addr]; ok && now.Sub(t) < r.opt.Load().Cooldown {
+		r.mu.Unlock()
+		return // reported by hand: no automatic report follows within the cooldown
+	}
 	if t, ok := r.seen[w.addr]; ok && now.Sub(t) < r.opt.Load().Cooldown {
 		r.mu.Unlock()
 		return
@@ -391,6 +405,95 @@ func (r *Reporter) handle(ctx context.Context, w want) {
 	done("reported", "")
 }
 
+// CheckError is what the check before a report says against reporting an
+// address (or that it could not tell); a report by hand may go anyway.
+type CheckError struct{ Why string }
+
+func (e *CheckError) Error() string { return e.Why }
+
+// ByHand reports one address now, as the operator decided on it. It goes
+// whatever enabled and dry_run say, which are for the reports tempeh makes
+// itself, and outside the daily limit, which keeps a flood of blocks from
+// spending AbuseIPDB's allowance. The check before a report still runs:
+// what it says against the address is a *CheckError, unless anyway. A
+// report sent, or tried, is kept with the latest outcomes; the address
+// then counts as reported for the cooldown, so no automatic report of it
+// follows.
+func (r *Reporter) ByHand(ctx context.Context, addr netip.Addr, categories []int, text string, anyway bool) (Outcome, error) {
+	if r == nil {
+		return Outcome{}, errors.New("reports are not set up")
+	}
+	o := r.opt.Load()
+	addr = addr.Unmap()
+	if len(categories) == 0 {
+		return Outcome{}, errors.New("no category: say what the address did")
+	}
+	if until := r.paused.Load(); r.now().UnixNano() < until {
+		return Outcome{}, errors.New("AbuseIPDB's allowance is used up until " + time.Unix(0, until).UTC().Format(time.RFC3339))
+	}
+	if !anyway {
+		if r.check == nil {
+			return Outcome{}, &CheckError{Why: "no check before the report: AbuseIPDB's lookups are not set up"}
+		}
+		why, err := r.check(ctx, addr)
+		if err != nil {
+			return Outcome{}, &CheckError{Why: "the check before the report failed: " + scrub(err.Error(), o.Key)}
+		}
+		if why != "" {
+			return Outcome{}, &CheckError{Why: why}
+		}
+	}
+	w := want{addr: addr, comment: ByHandComment(text, o.Comment), categories: categories, at: r.now()}
+	out := Outcome{At: r.now().UTC(), IP: addr.String(), ByHand: true}
+	for _, c := range categories {
+		out.Categories = append(out.Categories, CategoryName(c))
+	}
+	score, err := r.send(ctx, w, o)
+	switch {
+	case errors.Is(err, ErrDuplicate):
+		out.Result, out.Detail = "skipped", err.Error()
+	case err != nil:
+		r.log.Warn("abuseipdb report by hand failed", "ip", out.IP, "err", err)
+		out.Result, out.Detail = "failed", err.Error()
+	default:
+		r.byHandSent.Add(1) // apart from the automatic ones, which the facts count against the day's limit
+		r.log.Info("abuseipdb report by hand", "ip", out.IP, "categories", strings.Join(out.Categories, ","))
+		out.Result, out.Score = "reported", score
+	}
+	r.keep(out)
+	if err != nil {
+		return out, err
+	}
+	now := r.now()
+	r.mu.Lock()
+	for a, t := range r.byHand {
+		if now.Sub(t) >= o.Cooldown {
+			delete(r.byHand, a)
+		}
+	}
+	if len(r.byHand) < maxSeen {
+		r.byHand[addr] = now
+	}
+	r.mu.Unlock()
+	if r.shared != nil {
+		_, _ = r.shared.Incr(ctx, "report:abuseipdb:ip:"+out.IP, o.Cooldown)
+	}
+	return out, nil
+}
+
+// ByHandComment is what a report by hand says: the operator's text, that
+// it came from tempeh by hand, then reports.abuseipdb.comment.
+func ByHandComment(text, extra string) string {
+	s := "Reported by hand from a self-hosted web application gateway (tempeh)"
+	if t := plain(text, 300); t != "" {
+		s = t + ": reported by hand from a self-hosted web application gateway (tempeh)"
+	}
+	if e := plain(extra, 300); e != "" {
+		s += ". " + e
+	}
+	return s
+}
+
 // once reports whether this is the first time name is taken within ttl,
 // across the workers with Redis.
 func (r *Reporter) once(ctx context.Context, name string, ttl time.Duration) (bool, error) {
@@ -439,7 +542,7 @@ func Comment(title, rule, extra string) string {
 	return s
 }
 
-// plain is s on one line, without control characters, at most n bytes.
+// plain is s on one line, without control characters, at most n characters.
 func plain(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == 0x2028 || r == 0x2029 {
@@ -448,8 +551,8 @@ func plain(s string, n int) string {
 		return r
 	}, strings.ToValidUTF8(s, ""))
 	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > n {
-		s = strings.ToValidUTF8(s[:n], "")
+	if c := []rune(s); len(c) > n {
+		s = string(c[:n]) // characters, not bytes: a line in German is as long as one in English
 	}
 	return s
 }
@@ -476,8 +579,12 @@ func (r *Reporter) send(ctx context.Context, w want, o *Options) (int, error) {
 	for i, c := range w.categories {
 		cats[i] = strconv.Itoa(c)
 	}
+	comment := w.comment
+	if comment == "" {
+		comment = Comment(w.title, w.rule, o.Comment)
+	}
 	form := url.Values{"ip": {w.addr.String()}, "categories": {strings.Join(cats, ",")},
-		"comment": {Comment(w.title, w.rule, o.Comment)}, "timestamp": {w.at.UTC().Format(time.RFC3339)}}
+		"comment": {comment}, "timestamp": {w.at.UTC().Format(time.RFC3339)}}
 	endpoint := API
 	if o.Endpoint != "" {
 		endpoint = o.Endpoint
@@ -540,7 +647,7 @@ func (r *Reporter) Status() Status {
 		return Status{Recent: []Outcome{}}
 	}
 	o := r.opt.Load()
-	st := Status{Reported: r.reported.Load(), Skipped: r.skipped.Load(), Failed: r.failed.Load(), Dropped: r.dropped.Load()}
+	st := Status{Reported: r.reported.Load(), Skipped: r.skipped.Load(), Failed: r.failed.Load(), Dropped: r.dropped.Load(), ByHand: r.byHandSent.Load()}
 	if p := r.paused.Load(); r.now().UnixNano() < p {
 		st.PausedUntil = time.Unix(0, p).UTC()
 	}

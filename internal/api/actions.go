@@ -1022,6 +1022,7 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/lookups/{id}", adm(a.setLookup))
 	mux.HandleFunc("POST /api/lookups/{id}/check", adm(a.checkLookup))
 	mux.HandleFunc("PUT /api/reports/abuseipdb", adm(a.setReports))
+	mux.HandleFunc("POST /api/reports/abuseipdb/send", adm(a.reportByHand))
 	mux.HandleFunc("PUT /api/notify", adm(a.setNotify))
 	mux.HandleFunc("POST /api/notify/test", adm(a.testNotify))
 	mux.HandleFunc("POST /api/feeds", adm(a.addFeed))

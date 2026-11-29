@@ -4603,7 +4603,7 @@
     signedOut(r);
     let out = null;
     try { out = await r.json(); } catch { /* 204, or not JSON */ }
-    if (!r.ok) throw new Error((out && out.error) || r.status + " " + r.statusText);
+    if (!r.ok) throw Object.assign(new Error((out && out.error) || r.status + " " + r.statusText), { status: r.status, body: out });
     return out;
   }
 
@@ -5763,9 +5763,37 @@
   // ---- integrations: reports to AbuseIPDB ------------------------------------
 
   // How reporting stands, its settings, the rules it reports and the latest
-  // outcomes. Saving sends only what changed; while someone is in the form
-  // (or changed it and did not save), a refresh renews only the figures.
-  const reporting = { editing: false, rep: null };
+  // outcomes. Saving sends only what changed; while someone is in a form
+  // (or filled it in and did not send it), a refresh renews only the figures.
+  const reporting = { editing: false, rep: null, held: new Set(), drawn: false };
+
+  // What a report says, as the server writes it (report.Comment and
+  // report.ByHandComment): in English, as AbuseIPDB shows it to everyone.
+  const oneLine = (s) => s.trim().split(/\s+/).filter(Boolean).join(" ");
+  const ruleComment = (text) => "Rule title: request blocked by a self-hosted web application gateway (tempeh)" + (oneLine(text) ? ". " + oneLine(text) : "");
+  const handComment = (own, text) => (oneLine(own) ? oneLine(own) + ": reported" : "Reported") + " by hand from a self-hosted web application gateway (tempeh)" + (oneLine(text) ? ". " + oneLine(text) : "");
+
+  // AbuseIPDB's categories as checkboxes, by the names tempeh.yaml takes.
+  function categoryPicker(all, label) {
+    const boxes = all.map((c) => el("input", { type: "checkbox", value: c }));
+    return {
+      node: el("fieldset", { class: "alerts-events" }, el("legend", { class: "field__label" }, label),
+        el("div", { class: "rp-cats" }, all.map((c, i) => el("label", { class: "rp-cat" }, boxes[i], el("span", {}, c))))),
+      values: () => boxes.filter((b) => b.checked).map((b) => b.value),
+      clear: () => boxes.forEach((b) => { b.checked = false; }),
+    };
+  }
+
+  // A form that holds the page still while it has something in it.
+  const holdWhile = (name, filled) => () => {
+    if (filled()) reporting.held.add(name); else reporting.held.delete(name);
+  };
+
+  const setReportRules = (rules, done) => doing(async () => {
+    await write("PUT", "api/reports/abuseipdb", JSON.stringify({ rules }));
+    reporting.held.delete("map");
+    reporting.drawn = true; // its own change: drawn anew, though a button of it has the focus
+  }, done);
 
   function reportState(r) {
     if (r.off_why) return offWhy(r.off_why);
@@ -5781,8 +5809,9 @@
     return [
       item(r.dry_run ? tr("would have reported today") : tr("reported today"), tr("{n} of {limit}", { n: fmt(st.today || 0), limit: fmt(r.daily_limit) })),
       item(tr("since this worker started"), tr("{reported} reported, {skipped} left out, {failed} failed", { reported: fmt(st.reported || 0), skipped: fmt(st.skipped || 0), failed: fmt(st.failed || 0) })),
+      st.by_hand ? item(tr("reported by hand since it started"), fmt(st.by_hand)) : null,
       item(tr("per address"), tr("once in {time}", { time: shortDuration(r.cooldown) })),
-    ];
+    ].filter(Boolean);
   }
 
   const RESULT_MARK = { reported: "ok", dry_run: "warn", skipped: "off", failed: "bad" };
@@ -5791,19 +5820,27 @@
     reporting.rep = r;
     $("reports-state").replaceChildren(reportState(r));
     const box = $("reports");
-    if (reporting.editing || box.contains(document.activeElement)) {
+    const drawn = reporting.drawn;
+    reporting.drawn = false;
+    // A form someone filled in holds the page, also after a change of its own:
+    // only a button that has the focus is drawn over (drawn).
+    if (reporting.editing || reporting.held.size || (!drawn && box.contains(document.activeElement))) {
       const f = $("rp-facts");
       if (f) f.replaceChildren(...reportFacts(r));
       return;
     }
+    const cats = r.categories || [];
     const enabled = el("input", { type: "checkbox", checked: r.enabled, disabled: !r.writes });
     const dry = el("input", { type: "checkbox", checked: r.dry_run, disabled: !r.writes });
     const limit = el("input", { class: "input input--short", type: "number", min: "0", max: "50000", step: "1", inputmode: "numeric", value: String(r.daily_limit), disabled: !r.writes, "aria-label": tr("reports a day") });
+    const said = el("q", {}, ruleComment(r.text || ""));
+    const comment = el("input", { class: "input input--wide", type: "text", maxlength: "300", value: r.text || "", disabled: !r.writes, placeholder: tr("such as: contact abuse@example.com"), "aria-label": tr("text after the rule's title") });
     const changes = () => {
       const cur = reporting.rep || r, body = {};
       if (enabled.checked !== cur.enabled) body.enabled = enabled.checked;
       if (dry.checked !== cur.dry_run) body.dry_run = dry.checked;
       if (limit.value !== "" && +limit.value !== cur.daily_limit) body.daily_limit = +limit.value;
+      if (comment.value.trim() !== (cur.text || "")) body.comment = comment.value.trim();
       return body;
     };
     const save = (ev) => {
@@ -5812,9 +5849,11 @@
       doing(async () => {
         await write("PUT", "api/reports/abuseipdb", JSON.stringify(body));
         reporting.editing = false;
+        reporting.drawn = true;
       }, body.dry_run === false ? tr("Reports to AbuseIPDB are sent from now on.") : tr("Reporting saved."));
     };
     const rules = r.rules || [];
+    const maps = r.mappings || [];
     const recent = (r.status || {}).recent || [];
     // The outcomes as words: reported, dry run, skipped and failed come from the server.
     const RESULT = { reported: tr("reported"), dry_run: tr("dry run"), skipped: tr("skipped"), failed: tr("failed") };
@@ -5822,25 +5861,46 @@
       el("div", { class: "int-cols" },
       el("aside", { class: "int-side", "aria-label": tr("What reporting did") }, el("dl", { class: "facts facts--grid", id: "rp-facts" }, reportFacts(r))),
       el("div", { class: "int-main" },
-      el("form", { class: "alerts-form", novalidate: true, onsubmit: save, oninput: () => { reporting.editing = Object.keys(changes()).length > 0; } },
+      el("form", { class: "alerts-form", novalidate: true, onsubmit: save, oninput: () => { reporting.editing = Object.keys(changes()).length > 0; said.textContent = ruleComment(comment.value); } },
         el("label", { class: "alerts-event" }, enabled, el("span", {}, tr("report enforced blocks for an attack")),
           el("span", { class: "meta" }, tr("Needs AbuseIPDB's key under service keys: the same one its lookups take."))),
         el("label", { class: "alerts-event" }, dry, el("span", {}, tr("dry run")),
           el("span", { class: "meta" }, tr("Decide as for a report, check the address, count it, and send nothing: watch what it would report first."))),
         el("div", { class: "field-row alerts-pair" },
           el("span", { class: "field" }, el("span", { class: "field__label" }, tr("reports a day")), limit)),
+        el("div", { class: "field-row" },
+          el("span", { class: "field rp-wide" }, el("span", { class: "field__label" }, tr("text after the rule's title")), comment)),
+        el("p", { class: "meta" }, trn("A report says: {comment}", { comment: said })),
         r.writes ? el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, tr("save")))
-          : el("p", { class: "meta" }, tr("tempeh.yaml is not written here ({why}): set {key} there.", { why: clean(r.why || ""), key: "reports.abuseipdb" }))),
-      el("p", { class: "meta" }, trn("A report says: {comment}", { comment: el("q", {}, clean(r.comment || "")) })))),
+          : el("p", { class: "meta" }, tr("tempeh.yaml is not written here ({why}): set {key} there.", { why: clean(r.why || ""), key: "reports.abuseipdb" }))))),
       el("h3", {}, tr("Rules it reports")),
       rules.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
-        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("rule")), el("th", { scope: "col" }, tr("as")), el("th", { scope: "col", class: "opt" }, tr("from")))),
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("rule")), el("th", { scope: "col" }, tr("as")), el("th", { scope: "col", class: "opt" }, tr("from")),
+          r.writes ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("change"))) : null)),
         el("tbody", {}, rules.map((x) => el("tr", { key: x.id },
           el("td", {}, clean(x.id), x.title ? el("span", { class: "fact__sub" }, clean(x.title)) : null,
             x.mode !== "enforce" || x.action !== "block" ? el("span", { class: "fact__sub" }, mark("off", x.mode !== "enforce" ? tr("in {mode}: reported once enforced", { mode: x.mode }) : tr("does not block: not reported"))) : null),
           el("td", {}, clean((x.categories || []).join(", "))),
-          el("td", { class: "opt meta" }, clean(x.from)))))))
-        : el("p", { class: "meta" }, tr("No rule says what to report its block as: give a rule report: [web_app_attack], or map rules under reports.abuseipdb.rules.")),
+          el("td", { class: "opt meta" }, clean(x.from)),
+          r.writes ? el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: tr("Write {key}: [] into reports.abuseipdb.rules", { key: x.id }),
+            onclick: () => setReportRules({ [x.id]: [] }, tr("{key} is no longer reported.", { key: clean(x.id) })) }, tr("leave out"))) : null)))))
+        : el("div", {}, el("p", { class: "meta" }, tr("No rule says what to report its block as: give a rule report: [web_app_attack], or add one below."))),
+      el("h3", {}, tr("Set here")),
+      el("p", { class: "meta" }, tr("reports.abuseipdb.rules in tempeh.yaml: over what a rule's own report: says. An id fits one rule, a pattern such as sigma-* or tag:<tag> fits many; no category leaves their blocks out.")),
+      maps.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("rule, pattern or tag")), el("th", { scope: "col" }, tr("as")), el("th", { scope: "col", class: "opt" }, tr("fits")),
+          r.writes ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("change"))) : null)),
+        el("tbody", {}, maps.map((m) => el("tr", { key: "map:" + m.key },
+          el("td", {}, el("code", {}, clean(m.key)), state.rules && state.rules.has(m.key) ? el("span", { class: "fact__sub" }, clean(state.rules.get(m.key))) : null),
+          el("td", {}, (m.categories || []).length ? clean(m.categories.join(", ")) : mark("off", tr("not reported"))),
+          el("td", { class: "opt meta nowrap" }, m.fits ? (m.fits === 1 ? tr("{n} rule", { n: fmt(m.fits) }) : tr("{n} rules", { n: fmt(m.fits) })) : mark("warn", tr("no rule loaded"))),
+          r.writes ? el("td", { class: "nowrap" }, el("button", { type: "button", class: "link", title: tr("Take {key} out of reports.abuseipdb.rules", { key: m.key }),
+            onclick: () => setReportRules({ [m.key]: null }, tr("{key} taken out: the rules' own report: holds again.", { key: clean(m.key) })) }, tr("take out"))) : null)))))
+        : el("div", {}), // the same nodes in the same places whatever is shown: morph keeps the forms below, with what is typed in them
+      el("div", {}, r.writes ? reportRuleForm(cats) : null),
+      el("h3", {}, tr("Report an address by hand")),
+      el("div", {}, r.by_hand ? reportByHandForm(r, cats)
+        : el("p", { class: "meta" }, tr("Not now: {why}", { why: clean(r.by_hand_why || "") }))),
       el("h3", {}, tr("Latest")),
       recent.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("when")), el("th", { scope: "col" }, tr("address")), el("th", { scope: "col" }, tr("rule")),
@@ -5848,10 +5908,84 @@
         el("tbody", {}, recent.slice(0, 25).map((o) => el("tr", { key: o.at + o.ip },
           el("td", { class: "nowrap" }, relative(o.at)),
           el("td", {}, el("button", { type: "button", class: "link clip", title: tr("Show this client's decisions"), onclick: () => filterBy("ip", o.ip) }, clean(o.ip))),
-          el("td", {}, clean(o.rule), el("span", { class: "fact__sub" }, clean((o.categories || []).join(", ")))),
+          el("td", {}, o.by_hand ? tr("by hand") : clean(o.rule), el("span", { class: "fact__sub" }, clean((o.categories || []).join(", ")))),
           el("td", { class: "nowrap" }, mark(RESULT_MARK[o.result] || "off", (RESULT[o.result] || clean(o.result.replace("_", " "))) + (o.score ? ", " + tr("score {score}", { score: o.score }) : ""))),
           el("td", { class: "opt meta" }, clean(o.detail || "")))))))
-        : el("p", { class: "meta" }, tr("Nothing yet.")));
+        : el("div", {}, el("p", { class: "meta" }, tr("Nothing yet."))));
+  }
+
+  // Adds an entry to reports.abuseipdb.rules: a rule (the ones loaded to
+  // pick from), a pattern or a tag, and what to report its blocks as.
+  function reportRuleForm(cats) {
+    const key = el("input", { class: "input input--wide", type: "text", list: "rp-rule-ids", maxlength: "200", required: true, autocomplete: "off", spellcheck: "false", placeholder: "sensitive-files, sigma-*, tag:attack.t1190", "aria-label": tr("rule, pattern or tag") });
+    const pick = categoryPicker(cats, tr("report its blocks as"));
+    const ids = state.rules ? [...state.rules.keys()].sort() : [];
+    const add = (ev) => {
+      ev.preventDefault();
+      const k = key.value.trim();
+      if (!k) {
+        key.focus();
+        return;
+      }
+      const c = pick.values();
+      setReportRules({ [k]: c }, c.length ? tr("{key} is reported as {as}.", { key: clean(k), as: c.join(", ") }) : tr("{key} is no longer reported.", { key: clean(k) })).then((done) => {
+        if (!done) return;
+        key.value = ""; // the page keeps what was typed in a field it draws anew
+        pick.clear();
+      });
+    };
+    return el("form", { class: "alerts-form rp-form", novalidate: true, onsubmit: add, oninput: holdWhile("map", () => key.value.trim() !== "" || pick.values().length > 0) },
+      el("div", { class: "field-row" },
+        el("span", { class: "field rp-wide" }, el("span", { class: "field__label" }, tr("rule, pattern or tag")), key),
+        el("datalist", { id: "rp-rule-ids" }, ids.map((id) => el("option", { value: id }, clean(state.rules.get(id) || ""))))),
+      pick.node,
+      el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, tr("add")),
+        el("span", { class: "meta" }, tr("No category: its blocks are not reported."))));
+  }
+
+  // Reports one address now, as the operator decided: for what a rule did
+  // not catch. The check before a report runs first; what it says against
+  // the address is shown, with a button that sends it anyway.
+  function reportByHandForm(r, cats) {
+    const ip = el("input", { class: "input", type: "text", inputmode: "text", maxlength: "45", required: true, autocomplete: "off", spellcheck: "false", placeholder: "198.51.100.7", "aria-label": tr("address") });
+    const own = el("input", { class: "input input--wide", type: "text", maxlength: "300", placeholder: tr("such as: scanned for /wp-admin and .env"), "aria-label": tr("what it did, in a line") });
+    const pick = categoryPicker(cats, tr("what it did"));
+    const said = el("q", {}, handComment("", r.text || ""));
+    const why = el("p", { class: "meta", role: "status", hidden: true });
+    const send = async (anyway) => {
+      const body = { ip: ip.value.trim(), categories: pick.values(), comment: own.value.trim(), anyway };
+      if (!body.ip) return ip.focus();
+      why.hidden = true;
+      try {
+        const out = await write("POST", "api/reports/abuseipdb/send", JSON.stringify(body));
+        reporting.held.delete("hand");
+        reporting.drawn = true;
+        say(tr("Reported {ip} to AbuseIPDB.", { ip: clean(out.ip) }) + (out.score ? " " + tr("score {score}", { score: out.score }) : ""));
+        await refresh();
+        ip.value = own.value = ""; // the page keeps what was typed in a field it draws anew
+        pick.clear();
+        said.textContent = handComment("", (reporting.rep || r).text || "");
+      } catch (err) {
+        if (err.body && err.body.check) {
+          why.replaceChildren(mark("warn", clean(err.body.check)), " ",
+            el("button", { type: "button", class: "link", onclick: () => send(true) }, tr("report anyway")));
+          why.hidden = false;
+          return;
+        }
+        say(clean(err.message), true);
+      }
+    };
+    return el("form", { class: "alerts-form rp-form", novalidate: true, onsubmit: (ev) => { ev.preventDefault(); send(false); },
+      oninput: () => { said.textContent = handComment(own.value, (reporting.rep || r).text || ""); why.hidden = true; holdWhile("hand", () => ip.value.trim() !== "" || own.value.trim() !== "" || pick.values().length > 0)(); } },
+      el("p", { class: "meta" }, tr("For an address that does harm no reported rule caught. It goes now, even in a dry run or with reports off; AbuseIPDB's check comes first, and no automatic report of the address follows for {time}.", { time: shortDuration(r.cooldown) })),
+      el("div", { class: "field-row alerts-pair" },
+        el("span", { class: "field" }, el("span", { class: "field__label" }, tr("address")), ip)),
+      pick.node,
+      el("div", { class: "field-row" },
+        el("span", { class: "field rp-wide" }, el("span", { class: "field__label" }, tr("what it did, in a line")), own)),
+      el("p", { class: "meta" }, trn("A report says: {comment}", { comment: said })),
+      why,
+      el("div", { class: "field-row" }, el("button", { type: "submit", class: "btn" }, tr("report"))));
   }
 
   // ---- integrations: services and their keys ---------------------------------

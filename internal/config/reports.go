@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/0x3e4/tempeh/internal/report"
 )
@@ -63,21 +64,42 @@ func checkReports(r *Reports) error {
 	if s.Cooldown != 0 && (s.Cooldown < 15*time.Minute || s.Cooldown > 30*24*time.Hour) {
 		return fmt.Errorf("reports.abuseipdb.cooldown: from 15m (AbuseIPDB takes one report per address in 15 minutes) to 720h")
 	}
-	if len(s.Comment) > 300 || strings.IndexFunc(s.Comment, unicode.IsControl) >= 0 {
-		return fmt.Errorf("reports.abuseipdb.comment: one line of plain text, 300 bytes at most")
+	if err := CheckReportComment(s.Comment); err != nil {
+		return fmt.Errorf("reports.abuseipdb.comment: %w", err)
 	}
 	for k, names := range s.Rules {
-		switch tag, isTag := strings.CutPrefix(k, "tag:"); {
-		case k == "" || isTag && tag == "":
-			return fmt.Errorf("reports.abuseipdb.rules: a rule id, a pattern such as sigma-*, or tag:<tag>")
-		case !isTag:
-			if _, err := path.Match(k, ""); err != nil {
-				return fmt.Errorf("reports.abuseipdb.rules: %q: %v", k, err)
-			}
-		}
-		if _, err := report.ParseCategories(names); err != nil {
-			return fmt.Errorf("reports.abuseipdb.rules: %s: %w", k, err)
+		if _, err := CheckReportRule(k, names); err != nil {
+			return fmt.Errorf("reports.abuseipdb.rules: %w", err)
 		}
 	}
 	return nil
+}
+
+// CheckReportComment checks reports.abuseipdb.comment, or a report's own
+// text: one line of plain text, 300 characters at most.
+func CheckReportComment(s string) error {
+	if utf8.RuneCountInString(s) > 300 || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return fmt.Errorf("one line of plain text, 300 characters at most")
+	}
+	return nil
+}
+
+// CheckReportRule checks an entry of reports.abuseipdb.rules: its key a
+// rule id, a pattern of ids (* and ?) or tag:<tag>, its categories
+// AbuseIPDB's. It gives the categories by AbuseIPDB's numbers.
+func CheckReportRule(k string, names []string) ([]int, error) {
+	tag, isTag := strings.CutPrefix(k, "tag:")
+	switch {
+	case k == "" || isTag && tag == "":
+		return nil, fmt.Errorf("a rule id, a pattern such as sigma-*, or tag:<tag>")
+	case !isTag:
+		if _, err := path.Match(k, ""); err != nil {
+			return nil, fmt.Errorf("%q: %v", k, err)
+		}
+	}
+	c, err := report.ParseCategories(names)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", k, err)
+	}
+	return c, nil
 }

@@ -41,6 +41,7 @@ func withConfigFile(t *testing.T, e *env) string {
 		e.a.Edge.Feeds.Update(fresh.Feeds.Lists)
 		cur.Store(fresh)
 		e.a.Edge.Notifier.Configure(NotifyOptions(fresh, e.a.Secrets.Values()))
+		e.a.Edge.Reporter.Configure(ReportOptions(fresh, e.a.Secrets.Values())) // nil-safe
 		return d, nil
 	}
 	e.a.ConfigFile = &confedit.Writer{Path: path, History: filepath.Join(e.dir, "config-history"),

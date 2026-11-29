@@ -29,6 +29,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   swarm gets a long window: one per account would let anyone keep a known
   account's logins suspicious for a day.
 - The Configuration page lists the `login` section.
+- AbuseIPDB reports are set on the dashboard: the `comment` after the rule's
+  title (with what a report then says), and `reports.abuseipdb.rules`.
+  *Leave out* stops a rule's reports, and *Set here* lists the entries with
+  how many loaded rules each fits. You can add a rule id, a pattern or a
+  tag with its categories, or take an entry out.
+- An address that does harm but no reported rule caught can be reported to
+  AbuseIPDB by hand, with its categories and a line of your own
+  (`POST /api/reports/abuseipdb/send`, admins). It goes also in a dry run
+  or with reports off, and outside the daily limit. AbuseIPDB's check comes
+  first, and only *report anyway* goes over what it says. Addresses on no
+  public network, tempeh's protected ones and your own are refused. No
+  automatic report of the address follows within the cooldown.
 
 ## [0.30.5] - 2026-11-29
 

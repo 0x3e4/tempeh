@@ -241,6 +241,12 @@ body[data-sec="integrations"] .int-block[data-open] ~ .int-block[data-open] { pa
 .lookup .alerts-form + .meta { margin-top: var(--space-md); } /* the fields rules read, apart from save */
 #reports > h3 { margin: var(--space-xl) 0 var(--space-xs); } /* its tables apart from the form above */
 #reports .int-main > .alerts-form + p { margin-top: var(--space-md); }
+#reports .rp-form { max-width: none; } /* the forms under the tables: as wide as they are */
+#reports .rp-wide { flex: 1 1 24rem; } /* a line of text: the width there is */
+#reports .rp-wide .input { width: 100%; }
+.rp-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: var(--space-3xs) var(--space-md); }
+.rp-cat { display: flex; gap: var(--space-xs); align-items: baseline; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.rp-cat input { margin: 0; accent-color: var(--color-accent); }
 @media (max-width: 60rem) {
   /* on a phone the list is a strip of two above the one open */
   body[data-sec="integrations"] .settings__body { row-gap: var(--space-xl); } /* the open one's head in the first screen after a pick */

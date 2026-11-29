@@ -3,14 +3,19 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/lookup"
+	"github.com/0x3e4/tempeh/internal/netguard"
 	"github.com/0x3e4/tempeh/internal/report"
 )
 
@@ -88,17 +93,25 @@ const errNoCheck = errString("AbuseIPDB has no lookup to check the address with"
 // ReportsReport is reporting for admins: its settings, the rules it
 // reports and as what, and how it stands.
 type ReportsReport struct {
-	Enabled    bool          `json:"enabled"` // as tempeh.yaml says
-	On         bool          `json:"on"`
-	OffWhy     string        `json:"off_why,omitempty"`
-	DryRun     bool          `json:"dry_run"`
-	DailyLimit int           `json:"daily_limit"`
-	Cooldown   string        `json:"cooldown"`
-	Comment    string        `json:"comment"` // an example: a rule's title, then this
-	Rules      []ReportRule  `json:"rules"`
-	Writes     bool          `json:"writes"`
-	Why        string        `json:"why,omitempty"`
-	Status     report.Status `json:"status"`
+	Enabled    bool         `json:"enabled"` // as tempeh.yaml says
+	On         bool         `json:"on"`
+	OffWhy     string       `json:"off_why,omitempty"`
+	DryRun     bool         `json:"dry_run"`
+	DailyLimit int          `json:"daily_limit"`
+	Cooldown   string       `json:"cooldown"`
+	Comment    string       `json:"comment"` // an example: a rule's title, then text
+	Text       string       `json:"text"`    // reports.abuseipdb.comment
+	Rules      []ReportRule `json:"rules"`
+	// Mappings are reports.abuseipdb.rules, as tempeh.yaml has them now.
+	Mappings []ReportMapping `json:"mappings"`
+	// Categories are AbuseIPDB's, by name, in its order.
+	Categories []string `json:"categories"`
+	// ByHand: an address can be reported by hand (why not, if not).
+	ByHand    bool          `json:"by_hand"`
+	ByHandWhy string        `json:"by_hand_why,omitempty"`
+	Writes    bool          `json:"writes"`
+	Why       string        `json:"why,omitempty"`
+	Status    report.Status `json:"status"`
 }
 
 // ReportRule is a rule whose enforced block would be reported.
@@ -111,14 +124,45 @@ type ReportRule struct {
 	From       string   `json:"from"` // the rule, or tempeh.yaml
 }
 
+// ReportMapping is an entry of reports.abuseipdb.rules: a rule id, a
+// pattern of ids or tag:<tag>, what it reports blocks as ([] none), and
+// how many of the rules loaded it fits.
+type ReportMapping struct {
+	Key        string   `json:"key"`
+	Categories []string `json:"categories"`
+	Fits       int      `json:"fits"`
+}
+
 func (a *API) reportsReport() ReportsReport {
 	cfg, sec := a.Config(), a.secretValues()
 	s := cfg.Reports.AbuseIPDB
 	o := ReportOptions(cfg, sec)
 	rep := ReportsReport{Enabled: s.Enabled, OffWhy: ReportOffWhy(cfg, sec), DryRun: s.Dry(), DailyLimit: s.Limit(), Cooldown: o.Cooldown.String(),
-		Comment: report.Comment("Rule title", "", s.Comment), Rules: []ReportRule{}}
+		Comment: report.Comment("Rule title", "", s.Comment), Text: s.Comment, Rules: []ReportRule{}, Mappings: []ReportMapping{}}
+	for n := 1; n <= len(report.Categories); n++ {
+		rep.Categories = append(rep.Categories, report.CategoryName(n))
+	}
+	if why := ReportOffWhy(cfg, sec); why != "" {
+		rep.ByHandWhy = why
+	} else {
+		rep.ByHand = a.Edge.Reporter != nil
+	}
 	if !rep.Enabled {
 		rep.OffWhy = ""
+	}
+	rules := a.Edge.Engine.Rules().Stats()
+	for _, k := range slices.Sorted(maps.Keys(s.Rules)) {
+		m := ReportMapping{Key: k, Categories: []string{}}
+		cats, _ := report.ParseCategories(s.Rules[k])
+		for _, c := range cats {
+			m.Categories = append(m.Categories, report.CategoryName(c))
+		}
+		for _, st := range rules {
+			if st.Meta.Phase != engine.PhaseResponse && !st.Meta.ThirdParty && report.Fits(k, st.Meta.ID, st.Meta.Tags) {
+				m.Fits++
+			}
+		}
+		rep.Mappings = append(rep.Mappings, m)
 	}
 	r := a.Edge.Reporter
 	if r != nil {
@@ -130,7 +174,7 @@ func (a *API) reportsReport() ReportsReport {
 	} else {
 		rep.Status.Recent = []report.Outcome{}
 	}
-	for _, st := range a.Edge.Engine.Rules().Stats() {
+	for _, st := range rules {
 		m := st.Meta
 		if m.Phase == engine.PhaseResponse {
 			continue // after the answer: no block to report
@@ -161,9 +205,14 @@ func (a *API) listReports(w http.ResponseWriter, _ *http.Request) {
 
 // ReportRequest changes the reports' settings; a field left out stays.
 type ReportRequest struct {
-	Enabled    *bool `json:"enabled"`
-	DryRun     *bool `json:"dry_run"`
-	DailyLimit *int  `json:"daily_limit"`
+	Enabled    *bool   `json:"enabled"`
+	DryRun     *bool   `json:"dry_run"`
+	DailyLimit *int    `json:"daily_limit"`
+	Comment    *string `json:"comment"`
+	// Rules: what to report a rule's block as, by a rule id, a pattern of
+	// ids or tag:<tag>, as reports.abuseipdb.rules has it: [] reports
+	// none, null takes the entry out (the rule's own report: holds again).
+	Rules map[string]*[]string `json:"rules"`
 }
 
 func (a *API) setReports(w http.ResponseWriter, r *http.Request) {
@@ -198,6 +247,56 @@ func (a *API) setReports(w http.ResponseWriter, r *http.Request) {
 		}
 		changed = append(changed, "daily_limit")
 	}
+	if req.Comment != nil {
+		c := strings.TrimSpace(*req.Comment)
+		if err := config.CheckReportComment(c); err != nil {
+			writeErr(w, http.StatusBadRequest, "comment: "+err.Error())
+			return
+		}
+		switch {
+		case c == cur.Comment:
+		case c == "":
+			ops, changed = append(ops, ConfigOp{Delete: at("comment")}), append(changed, "comment")
+		default:
+			ops, changed = append(ops, ConfigOp{Set: at("comment"), Value: c}), append(changed, "comment")
+		}
+	}
+	if len(req.Rules) > 100 {
+		writeErr(w, http.StatusBadRequest, "rules: 100 entries at most in one change")
+		return
+	}
+	keys := slices.Sorted(maps.Keys(req.Rules))
+	for _, k := range keys {
+		v := req.Rules[k]
+		old, had := cur.Rules[k]
+		if v == nil {
+			// Whatever tempeh.yaml holds may be taken out.
+			if had {
+				ops, changed = append(ops, ConfigOp{Delete: []string{"reports", "abuseipdb", "rules", k}}), append(changed, "rules")
+			}
+			continue
+		}
+		// What the dashboard writes, narrower than what tempeh.yaml loads
+		// (which stays as it was): a key one sees whole in the table.
+		if len(k) > 200 || strings.IndexFunc(k, unicode.IsControl) >= 0 || strings.TrimSpace(k) != k {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("rules: %q: a rule id, a pattern or tag:<tag> of 200 bytes at most, without spaces at either end", clip(k, 64)))
+			return
+		}
+		cats, err := config.CheckReportRule(k, *v)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "rules: "+err.Error())
+			return
+		}
+		names := make([]string, 0, len(cats)) // by name, each once: as the dashboard shows them
+		for _, c := range cats {
+			names = append(names, report.CategoryName(c))
+		}
+		if oldCats, _ := report.ParseCategories(old); had && slices.Equal(oldCats, cats) {
+			continue
+		}
+		ops, changed = append(ops, ConfigOp{Set: []string{"reports", "abuseipdb", "rules", k}, Value: names}), append(changed, "rules")
+	}
+	changed = slices.Compact(changed)
 	note(r, "service", "abuseipdb")
 	note(r, "changed", strings.Join(changed, ","))
 	if len(ops) > 0 {
@@ -214,4 +313,82 @@ func (a *API) setReports(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.listReports(w, r)
+}
+
+// ReportByHand reports one address to AbuseIPDB as the operator decided
+// on it: what it did (categories) and, if they like, a line of their own.
+// Anyway sends it over what the check before a report says.
+type ReportByHand struct {
+	IP         string   `json:"ip"`
+	Categories []string `json:"categories"`
+	Comment    string   `json:"comment"`
+	Anyway     bool     `json:"anyway"`
+}
+
+func (a *API) reportByHand(w http.ResponseWriter, r *http.Request) {
+	var req ReportByHand
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if why := ReportOffWhy(a.Config(), a.secretValues()); why != "" || a.Edge.Reporter == nil {
+		if why == "" {
+			why = "reports are not set up"
+		}
+		writeErr(w, http.StatusConflict, why)
+		return
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(req.IP))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "ip: one address, such as 203.0.113.7")
+		return
+	}
+	addr = addr.Unmap().WithZone("")
+	if why := netguard.Public(addr); why != "" {
+		writeErr(w, http.StatusBadRequest, "ip: "+addr.String()+" is "+why+"; AbuseIPDB takes addresses on the internet only")
+		return
+	}
+	for _, p := range append(a.Config().Protected(), single(a.mcpAddr(r))) {
+		if p.IsValid() && overlaps(p, single(addr)) { // also a prefix written as ::ffff:a.b.c.d/1xx
+			writeErr(w, http.StatusBadRequest, "ip: "+addr.String()+" is in "+p.String()+", which tempeh does not report (trusted_proxies, kernel.never_escalate, dashboard.mcp.allow_from, or your own address)")
+			return
+		}
+	}
+	cats, err := report.ParseCategories(req.Categories)
+	switch {
+	case err != nil:
+		writeErr(w, http.StatusBadRequest, "categories: "+err.Error())
+		return
+	case len(cats) == 0:
+		writeErr(w, http.StatusBadRequest, "categories: say what the address did, such as web_app_attack")
+		return
+	}
+	text := strings.TrimSpace(req.Comment)
+	if err := config.CheckReportComment(text); err != nil {
+		writeErr(w, http.StatusBadRequest, "comment: "+err.Error())
+		return
+	}
+	note(r, "service", "abuseipdb")
+	note(r, "ip", a.shown(addr.String()))
+	note(r, "anyway", req.Anyway)
+	out, err := a.Edge.Reporter.ByHand(r.Context(), addr, cats, text, req.Anyway)
+	var ce *report.CheckError
+	switch {
+	case errors.As(err, &ce):
+		// The dashboard asks whether to send it anyway.
+		writeJSON(w, http.StatusConflict, map[string]string{"error": ce.Why, "check": ce.Why})
+		return
+	case errors.Is(err, report.ErrDuplicate):
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	case err != nil && out.Result == "":
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	case err != nil:
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

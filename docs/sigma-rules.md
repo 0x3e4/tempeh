@@ -705,13 +705,33 @@ is not even checked, so no lookup is spent on it.
 on the dashboard, or `TEMPEH_ABUSEIPDB_KEY`. Without it, reporting stays off
 and the dashboard says why.
 
+**By hand.** An address that does harm but no reported rule caught can be
+reported by hand: its address, what it did (the categories) and, if you
+like, a line of your own, which goes before the fixed sentence (`Scanned
+for /wp-admin: reported by hand from a self-hosted web application gateway
+(tempeh)`, then your `comment`). It goes at once, also in a dry run or with
+`enabled: false`, and outside `daily_limit`, which is there against a flood
+of blocks. The check comes first: what it says against the address is
+shown, and only *report anyway* sends it over that. An address on no public
+network, in `trusted_proxies`, `kernel.never_escalate` or
+`dashboard.mcp.allow_from`, or your own, is refused. After it, no automatic
+report of the address follows within `cooldown`. Each one is in the audit
+log.
+
 **On the dashboard,** *configure* → *integrations* → *AbuseIPDB*, under
-its lookup (admins), turns it on, the dry run off, and sets the daily limit. It lists
-the rules it reports and as what (a shadow rule is marked: reported once
-enforced), shows what a report says, and the latest outcomes with why one
-was left out. Each report, dry or sent, is also an app log line. The API is
-`GET /api/reports` and `PUT /api/reports/abuseipdb`; a reload takes
-`reports` up.
+its lookup (admins), turns it on, the dry run off, and sets the daily limit
+and the `comment`, with what a report then says. It lists the rules it
+reports and as what (a shadow rule is marked: reported once enforced);
+*leave out* writes `[]` for one. Under *Set here* are the entries of
+`rules`, each with how many loaded rules it fits: add a rule id, a pattern
+or a tag with its categories (none leaves them out), or take one out, and
+the rule's own `report:` holds again. Below are the form to report by hand
+and the latest outcomes with why one was left out. Each report, dry or
+sent, is also an app log line. The API is `GET /api/reports`,
+`PUT /api/reports/abuseipdb` (`comment`, and `rules` by key: a list of
+categories, or `null` to take the entry out) and
+`POST /api/reports/abuseipdb/send` (`ip`, `categories`, `comment`,
+`anyway`); a reload takes `reports` up.
 
 ## Keeping the SigmaHQ rules current
 

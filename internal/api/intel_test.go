@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -323,5 +324,140 @@ func TestReportCheck(t *testing.T) {
 		if err != nil || (want == "") != (why == "") || !strings.Contains(why, want) {
 			t.Errorf("%s: %q %v", ip, why, err)
 		}
+	}
+}
+
+// The dashboard changes the report's text and what rules report as, in
+// tempeh.yaml: [] leaves a rule out, null takes the entry out again.
+func TestReportRulesOnTheDashboard(t *testing.T) {
+	e := setupWith(t, "reports:\n  abuseipdb: {enabled: true}\n")
+	e.a.Secrets, _ = state.NewSecrets("", nil)
+	path := withConfigFile(t, e)
+	e.a.Edge.Reporter = report.New(ReportOptions(e.a.Config(), map[string]string{}), nil, nil, nil, nil)
+	c := dashboardActions(t, e)
+	for _, bad := range []string{
+		`{"comment":"two\nlines"}`,
+		`{"comment":"` + strings.Repeat("x", 301) + `"}`,
+		`{"rules":{"sensitive-files":["nope"]}}`,
+		`{"rules":{"tag:":["hacking"]}}`,
+		`{"rules":{"[":["hacking"]}}`,
+		`{"rules":{" padded":["hacking"]}}`,
+	} {
+		if code, b := c.do("PUT", "/api/reports/abuseipdb", bad, nil); code != 400 {
+			t.Errorf("%s: %d %s", bad, code, b)
+		}
+	}
+	fileLacks(t, path, "comment")
+	body := `{"comment":"  contact: abuse@example.com ","rules":{"sensitive-files":[],"sigma-*":["Hacking","21"],"tag:attack.t1190":["web_app_attack"],"never-there":null}}`
+	if code, b := c.do("PUT", "/api/reports/abuseipdb", body, nil); code != 200 {
+		t.Fatalf("change: %d %s", code, b)
+	}
+	fileHas(t, path, "comment: 'contact: abuse@example.com'")
+	fileHas(t, path, "sensitive-files: []")
+	fileHas(t, path, "- hacking")
+	fileHas(t, path, "tag:attack.t1190:")
+	var rep ReportsReport
+	code, b := c.do("GET", "/api/reports", "", nil)
+	if code != 200 || json.Unmarshal([]byte(b), &rep) != nil {
+		t.Fatalf("list: %d %s", code, b)
+	}
+	if len(rep.Mappings) != 3 || rep.Mappings[0].Key != "sensitive-files" || len(rep.Mappings[0].Categories) != 0 || rep.Mappings[0].Fits != 1 ||
+		rep.Mappings[1].Key != "sigma-*" || strings.Join(rep.Mappings[1].Categories, ",") != "hacking,web_app_attack" {
+		t.Errorf("mappings: %+v", rep.Mappings)
+	}
+	for _, r := range rep.Rules {
+		if r.ID == "sensitive-files" {
+			t.Errorf("left out, still reported: %+v", r)
+		}
+	}
+	if len(rep.Categories) != len(report.Categories) || rep.Categories[20] != "web_app_attack" || !strings.HasSuffix(rep.Comment, "contact: abuse@example.com") {
+		t.Errorf("report: %+v", rep)
+	}
+	if code, b := c.do("PUT", "/api/reports/abuseipdb", `{"comment":"","rules":{"sensitive-files":null}}`, nil); code != 200 {
+		t.Fatalf("take out: %d %s", code, b)
+	}
+	fileLacks(t, path, "comment")
+	fileLacks(t, path, "sensitive-files")
+	fileHas(t, path, "sigma-*")
+
+	// A line in German is as long as one in English: 300 characters.
+	if code, b := c.do("PUT", "/api/reports/abuseipdb", `{"comment":"`+strings.Repeat("ü", 300)+`"}`, nil); code != 200 {
+		t.Errorf("300 umlauts: %d %s", code, b)
+	}
+	// A key the dashboard would not write, from tempeh.yaml itself: it
+	// loads, and the dashboard takes it out.
+	if err := os.WriteFile(path, []byte("reports:\n  abuseipdb:\n    enabled: true\n    rules:\n      ' padded': []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Reload(); err != nil {
+		t.Fatalf("an odd key no longer loads: %v", err)
+	}
+	if code, b := c.do("PUT", "/api/reports/abuseipdb", `{"rules":{" padded":null}}`, nil); code != 200 {
+		t.Fatalf("take out an odd key: %d %s", code, b)
+	}
+	fileLacks(t, path, "padded")
+}
+
+// A report by hand: an address on the internet, not one tempeh trusts or
+// the caller's, with a category; the check before it holds it back unless
+// anyway.
+func TestReportByHand(t *testing.T) {
+	sent := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent++
+		io.WriteString(w, `{"data":{"abuseConfidenceScore":40}}`)
+	}))
+	defer srv.Close()
+	e := setupWith(t, "trusted_proxies: [9.9.9.0/24]\nkernel:\n  never_escalate: ['::ffff:1.1.1.0/120']\n")
+	e.a.Secrets, _ = state.NewSecrets("", nil)
+	c := dashboardActions(t, e)
+	send := `{"ip":"8.8.8.8","categories":["web_app_attack"],"comment":"scanned /wp-admin"}`
+	if code, b := c.do("POST", "/api/reports/abuseipdb/send", send, nil); code != 409 || !strings.Contains(b, "key") {
+		t.Fatalf("without a key: %d %s", code, b)
+	}
+	if err := e.a.Secrets.Set("intel.abuseipdb.key", "k", "test"); err != nil {
+		t.Fatal(err)
+	}
+	opt := ReportOptions(e.a.Config(), e.a.secretValues())
+	opt.Endpoint = srv.URL
+	check := func(_ context.Context, a netip.Addr) (string, error) {
+		if a.String() == "8.8.4.4" {
+			return "a content delivery network's address: many clients share it", nil
+		}
+		return "", nil
+	}
+	e.a.Edge.Reporter = report.New(opt, nil, check, nil, nil)
+	for _, bad := range []string{
+		`{"ip":"192.168.1.9","categories":["hacking"]}`,
+		`{"ip":"203.0.113.9","categories":["hacking"]}`,
+		`{"ip":"9.9.9.9","categories":["hacking"]}`,
+		`{"ip":"1.1.1.1","categories":["hacking"]}`, // never_escalate, written as IPv4 in IPv6
+		`{"ip":"::ffff:9.9.9.9","categories":["hacking"]}`,
+		`{"ip":"127.0.0.1","categories":["hacking"]}`,
+		`{"ip":"8.8.8.0/24","categories":["hacking"]}`,
+		`{"ip":"8.8.8.8","categories":[]}`,
+		`{"ip":"8.8.8.8","categories":["nope"]}`,
+		`{"ip":"8.8.8.8","categories":["hacking"],"comment":"a\nb"}`,
+		`{"ip":"8.8.8.8","categories":["hacking"],"by":"x"}`,
+	} {
+		if code, b := c.do("POST", "/api/reports/abuseipdb/send", bad, nil); code != 400 || sent != 0 {
+			t.Errorf("%s: %d %s, sent %d", bad, code, b, sent)
+		}
+	}
+	var out report.Outcome
+	code, b := c.do("POST", "/api/reports/abuseipdb/send", send, nil)
+	if code != 200 || json.Unmarshal([]byte(b), &out) != nil || out.Result != "reported" || out.Score != 40 || !out.ByHand || sent != 1 {
+		t.Fatalf("sent: %d %s", code, b)
+	}
+	cdn := `{"ip":"8.8.4.4","categories":["hacking"]}`
+	if code, b := c.do("POST", "/api/reports/abuseipdb/send", cdn, nil); code != 409 || !strings.Contains(b, `"check": "a content delivery`) || sent != 1 {
+		t.Fatalf("over the check: %d %s", code, b)
+	}
+	if code, b := c.do("POST", "/api/reports/abuseipdb/send", strings.Replace(cdn, "}", `,"anyway":true}`, 1), nil); code != 200 || sent != 2 {
+		t.Fatalf("anyway: %d %s", code, b)
+	}
+	e.a.Config().Privacy.Addresses = "pseudonymize"
+	if code, b := c.do("POST", "/api/reports/abuseipdb/send", send, nil); code != 409 || sent != 2 {
+		t.Errorf("with pseudonyms: %d %s", code, b)
 	}
 }

@@ -169,3 +169,31 @@ func TestGermanComplete(t *testing.T) {
 		}
 	}
 }
+
+// de.js holds each text once: of two, the later one wins in the page and
+// in the server alike, and changes the German of the other place unseen.
+func TestGermanOnce(t *testing.T) {
+	raw, err := dashboardFiles.ReadFile("dashboard/de.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw[bytes.IndexByte(raw, '{'):]))
+	if _, err := dec.Token(); err != nil { // {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dec.Token(); err != nil { // its German
+			t.Fatal(err)
+		}
+		if s := k.(string); seen[s] {
+			t.Errorf("de.js has %q twice", s)
+		} else {
+			seen[s] = true
+		}
+	}
+}
