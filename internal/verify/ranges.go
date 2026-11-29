@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,22 @@ var DefaultSources = []Source{
 	{URL: "https://developers.google.com/static/crawling/ipranges/common-crawlers.json", Bots: []string{"Googlebot"}},
 	{URL: "https://www.bing.com/toolbox/bingbot.json", Bots: []string{"Bingbot"}},
 	{URL: "https://search.developer.apple.com/applebot.json", Bots: []string{"Applebot", "Applebot-Extended"}},
+	{URL: "https://duckduckgo.com/duckassistbot.json", Bots: []string{"DuckAssistBot"}},
+	{URL: "https://api.ahrefs.com/v3/public/crawler-ip-ranges", Bots: []string{"AhrefsBot"}},
+	{URL: "https://mistral.ai/mistralai-user-ips.json", Bots: []string{"MistralAI-User"}},
+	// A page with the list in it, not a file of its own (parsePrefixes).
+	{URL: "https://developer.amazon.com/amazonbot/ip-addresses/", Bots: []string{"Amazonbot"}},
+}
+
+// BuiltInRanges are addresses an operator documents on a page rather than
+// in a list file, kept here and updated with tempeh's releases. They count
+// whatever the sources are; only a match counts: without a list for the
+// bot, an address outside them proves nothing.
+var BuiltInRanges = map[string][]netip.Prefix{
+	// Anthropic's outbound addresses (platform.claude.com/docs/en/api/ip-addresses):
+	// what Claude fetches for a person, MCP tool calls included, comes from
+	// them, and bots.json does not list them.
+	"Claude-User": {netip.MustParsePrefix("160.79.104.0/21"), netip.MustParsePrefix("153.61.208.0/20")},
 }
 
 // Ranges answers "is this address one of this bot's?" from the published
@@ -72,10 +89,15 @@ func NewRanges(sources []Source, cacheFile string) *Ranges {
 // false when tempeh has no list for the bot (none configured, or none
 // downloaded yet).
 func (r *Ranges) Contains(bot string, addr netip.Addr) (ok, known bool) {
+	addr = addr.Unmap()
+	for _, p := range BuiltInRanges[bot] {
+		if p.Contains(addr) {
+			return true, true
+		}
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	ps, known := r.byBot[bot]
-	addr = addr.Unmap()
 	for _, p := range ps {
 		if p.Contains(addr) {
 			return true, true
@@ -231,7 +253,9 @@ func (r *Ranges) download(ctx context.Context, url string) ([]netip.Prefix, erro
 func parsePrefixes(data []byte) ([]netip.Prefix, error) {
 	var doc any
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, err
+		if doc = embeddedList(data); doc == nil {
+			return nil, err
+		}
 	}
 	var out []netip.Prefix
 	var walk func(v any)
@@ -265,4 +289,22 @@ func parsePrefixes(data []byte) ([]netip.Prefix, error) {
 		return nil, errors.New("no address prefixes in the list")
 	}
 	return out, nil
+}
+
+// embeddedList is the JSON list a web page shows (Amazon publishes its
+// lists so): the object around its first "prefixes"; nil if there is none.
+func embeddedList(page []byte) any {
+	i := bytes.Index(page, []byte(`"prefixes"`))
+	if i < 0 {
+		return nil
+	}
+	j := bytes.LastIndexByte(page[:i], '{')
+	if j < 0 {
+		return nil
+	}
+	var doc any
+	if json.NewDecoder(bytes.NewReader(page[j:])).Decode(&doc) != nil {
+		return nil
+	}
+	return doc
 }

@@ -2,6 +2,7 @@ package edge
 
 import (
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/verify"
 )
 
 // A claimed AI bot from outside its operator's published addresses is
@@ -42,6 +44,15 @@ func TestAIBotVerification(t *testing.T) {
 	_, ev = h.get("/", map[string]string{"User-Agent": "Claude-User/1.0"})
 	if c := ev.Request.Client; c.Verifiable || ev.Decision.Action == engine.ActionChallenge {
 		t.Fatalf("unverifiable Claude-User: %+v %+v", ev.Decision, c)
+	}
+	// From the addresses an operator documents on a page (Anthropic's
+	// outbound ones), with no list loaded: verified.
+	saved := verify.BuiltInRanges["Claude-User"]
+	verify.BuiltInRanges["Claude-User"] = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
+	defer func() { verify.BuiltInRanges["Claude-User"] = saved }()
+	resp, ev = h.get("/", map[string]string{"User-Agent": "Claude-User/1.0"})
+	if c := ev.Request.Client; resp.StatusCode != http.StatusOK || !c.BotVerified || c.VerifiedBy != "ip_ranges" {
+		t.Fatalf("Claude-User from Anthropic's addresses: %d %+v %+v", resp.StatusCode, ev.Decision, c)
 	}
 }
 

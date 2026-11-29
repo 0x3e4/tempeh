@@ -26,6 +26,7 @@ var Domains = map[string][]string{
 	"Applebot":    {".applebot.apple.com"},
 	"YandexBot":   {".yandex.ru", ".yandex.net", ".yandex.com"},
 	"Baiduspider": {".baidu.com", ".baidu.jp"},
+	"Bytespider":  {".bytedance.com"}, // zhanzhang.toutiao.com/docs/intro/26899
 	"PetalBot":    {".petalsearch.com"},
 }
 

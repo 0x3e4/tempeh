@@ -17,9 +17,21 @@ operator documents, and sets `client.bot_verified` and `client.verified_by`:
 
 | `verified_by` | The check |
 |---|---|
-| `ip_ranges` | the address is in the list the operator publishes (OpenAI, Anthropic, Perplexity, Common Crawl, Google, Bing, Apple and DuckDuckGo) |
-| `dns` | forward-confirmed reverse DNS, for the search engines that document it |
+| `ip_ranges` | the address is in the list the operator publishes (OpenAI, Anthropic, Perplexity, Mistral, Common Crawl, Google, Bing, Apple, DuckDuckGo, Amazon and Ahrefs) |
+| `dns` | forward-confirmed reverse DNS, for the crawlers that document it (Google, Bing, Apple, Yandex, Baidu, Petal, Bytespider) |
 | `signature` | a [Web Bot Auth](#web-bot-auth-signatures) signature |
+
+Claude-User also counts as verified from Anthropic's outbound addresses
+(`160.79.104.0/21`, `153.61.208.0/20`), which Anthropic documents on a page
+rather than in its list: Claude's fetches for a person and its MCP tool
+calls come from there. Amazon shows its list on a page too, which tempeh
+reads.
+
+Some operators document no check at all: Meta (Meta-ExternalAgent,
+Meta-ExternalFetcher), Semrush, which says it uses no fixed addresses,
+and Cohere, which says it runs no crawler. Their requests show *no check*.
+Scanners (Censys, Shodan) are not verified: a verified bot is spared
+checks that a scanner should not be.
 
 `verify_crawlers` (on by default) turns these checks on. The `bots` block
 says how; it is read at startup:

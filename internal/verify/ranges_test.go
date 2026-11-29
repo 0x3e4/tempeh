@@ -76,3 +76,32 @@ func TestRanges(t *testing.T) {
 		t.Fatalf("status %+v", st)
 	}
 }
+
+// A list a web page shows (Amazon's) is read from the page; addresses
+// written without a length are single ones.
+func TestRangesEmbeddedList(t *testing.T) {
+	page := []byte(`<html><body><h1>IP addresses</h1><pre><code>{"creationTime": "2026-09-08", "prefixes": [
+{"ipv4Prefix": "3.81.245.78"}, {"ipv4Prefix": "3.82.0.0/24"}]}</code></pre><script>{"other": "1.0.0.0/24"}</script></body></html>`)
+	ps, err := parsePrefixes(page)
+	if err != nil || len(ps) != 2 || ps[0].String() != "3.81.245.78/32" || ps[1].String() != "3.82.0.0/24" {
+		t.Fatalf("%v %v", ps, err)
+	}
+	if _, err := parsePrefixes([]byte("<html>no list</html>")); err == nil {
+		t.Fatal("a page without a list")
+	}
+}
+
+// Claude-User's fetches come from Anthropic's outbound addresses, which no
+// list file holds: they count before any list is read.
+func TestRangesBuiltIn(t *testing.T) {
+	r := NewRanges(nil, "")
+	if ok, known := r.Contains("Claude-User", netip.MustParseAddr("160.79.106.230")); !ok || !known {
+		t.Fatal("Anthropic's outbound address")
+	}
+	if ok, known := r.Contains("Claude-User", netip.MustParseAddr("203.0.113.7")); ok || known {
+		t.Fatal("another address, before bots.json is read: no proof either way")
+	}
+	if ok, _ := r.Contains("ClaudeBot", netip.MustParseAddr("160.79.106.230")); ok {
+		t.Fatal("the outbound addresses are Claude-User's only")
+	}
+}
