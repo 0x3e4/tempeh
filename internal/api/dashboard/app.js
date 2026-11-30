@@ -1280,9 +1280,11 @@
   const looked = { rows: [], defs: new Map() };
   const allFields = () => QUERY_FIELDS.concat(looked.rows);
   const shownFields = () => allFields().filter(([, , , need]) => !need || optIn[need]);
+  // A request header is a field by its name (search.headerName): headers.<name>, or header.<name>.
+  const headerOf = (name) => (/^headers?\.([a-z0-9_.-]{1,64})$/i.exec(String(name)) || [])[1]?.toLowerCase() || "";
   const fieldOf = (name) => {
-    const n = String(name).toLowerCase();
-    return allFields().find(([f, a]) => f === n || a === n);
+    const n = String(name).toLowerCase(), h = headerOf(n);
+    return allFields().find(([f, a]) => f === n || a === n) || (h ? ["headers." + h, "", tr("the {name} header, whole", { name: h })] : undefined);
   };
   const KEYWORDS = ["AND", "OR", "NOT", "TO", "&&", "||"];
 
@@ -1329,7 +1331,7 @@
       ja4: () => keys("ja4").concat(of((e) => (e.request.tls || {}).ja4)),
       mcp_endpoint: () => keys("mcp_calls"),
       node: () => of((e) => e.node),
-    }[name] || lookupValues(name, of);
+    }[name] || (headerOf(name) ? () => of((e) => (e.request.headers || {})[headerOf(name)]).filter((v) => v !== "[redacted]") : null) || lookupValues(name, of);
     return pick ? [...new Set(pick().filter(Boolean).map(String))] : [];
   }
 
@@ -1371,7 +1373,9 @@
     s = s.trimEnd();
     const m = /(^|[\s(])(AND|OR|NOT|&&|\|\|)$/.exec(s);
     if (m) return tr("{word} needs a clause after it", { word: m[2] });
-    if (/[A-Za-z_][\w.]*:$/.test(s)) return tr("{field} needs a value", { field: s.slice(s.search(/[A-Za-z_][\w.]*:$/)) });
+    if (/[A-Za-z_][\w.-]*:$/.test(s)) return tr("{field} needs a value", { field: s.slice(s.search(/[A-Za-z_][\w.-]*:$/)) });
+    // headers.x-sc while it is typed: a header's name still waiting for its colon, not a word to find.
+    if (/(^|[\s(])[-+!]?headers?\.[\w.-]*$/i.test(s)) return tr("{field} needs a header's name, then a colon", { field: s.slice(s.search(/headers?\.[\w.-]*$/i)) });
     if (/[+!<>=]$/.test(s) || /(^|[\s(])-$/.test(s)) return tr("{sign} needs what follows it", { sign: s.slice(-1) });
     let quote = false, group = 0, range = 0;
     for (let i = 0; i < s.length; i++) {
@@ -1417,7 +1421,7 @@
     let start = at;
     while (start > 0 && !/[\s(]/.test(s[start - 1])) start--;
     const word = s.slice(start, at);
-    const m = /^([-+!]?)([A-Za-z_][\w.]*)(?::(.*))?$/.exec(word);
+    const m = /^([-+!]?)([A-Za-z_][\w.-]*)(?::(.*))?$/.exec(word);
     if (!m) return [];
     const [, mod, name, value] = m;
     const put = (text, done) => () => {
@@ -1428,11 +1432,20 @@
       if (done) setQuery(input.value);
       openSuggest();
     };
+    if (value === undefined && /^headers?\./i.test(name)) {
+      // A header's name: those the decisions on the page carried, without the ones never kept.
+      const typed = name.slice(name.indexOf(".") + 1).toLowerCase();
+      const seen = [...new Set(state.events.flatMap((e) => Object.keys(e.request.headers || {})))]
+        .filter((k) => k !== OMITTED_HEADER && /^[a-z0-9_.-]{1,64}$/.test(k) && k.startsWith(typed) && k !== typed).sort().slice(0, 8);
+      return seen.length ? seen.map((k) => ({ label: "headers." + k + ":", note: usualHeader(k) ? tr("usual") : "", apply: put(mod + "headers." + k + ":", false) }))
+        : [{ label: "headers.<name>:", note: tr("a request header, by its name: headers.via"), hint: true }];
+    }
     if (value === undefined) {
       if (KEYWORDS.includes(name)) return [];
       const n = name.toLowerCase();
+      const hdr = "headers.".startsWith(n) || n.startsWith("header") ? [{ label: "headers.", note: tr("a request header, by its name: headers.via"), apply: put(mod + "headers.", false) }] : [];
       return shownFields().filter(([f, a]) => f.startsWith(n) || a.startsWith(n) || n.length > 2 && f.includes(n))
-        .slice(0, 8).map(([f, a, note]) => ({ label: f + ":", note: a ? tr("{note}; or {alias}", { note, alias: a + ":" }) : note, apply: put(mod + f + ":", false) }));
+        .slice(0, 8 - hdr.length).map(([f, a, note]) => ({ label: f + ":", note: a ? tr("{note}; or {alias}", { note, alias: a + ":" }) : note, apply: put(mod + f + ":", false) })).concat(hdr);
     }
     const field = fieldOf(name);
     if (!field || field[3] && !optIn[field[3]] || /^[([{"<>]/.test(value)) return []; // an opt-in that is off offers nothing
@@ -1546,13 +1559,13 @@
   function queryMarks(q) {
     const any = [], cols = {};
     let not = false;
-    for (let t of q.match(/[-+!]?(?:[A-Za-z_][\w.]*:)?(?:"(?:[^"\\]|\\.)*"|[^\s()"]+)/g) || []) {
+    for (let t of q.match(/[-+!]?(?:[A-Za-z_][\w.-]*:)?(?:"(?:[^"\\]|\\.)*"|[^\s()"]+)/g) || []) {
       if (["AND", "OR", "&&", "||"].includes(t)) continue;
       if (t === "NOT") { not = true; continue; }
       if (not || /^[-!]/.test(t)) { not = false; continue; }
       t = t.replace(/^\+/, "");
       let field = null;
-      const m = /^([A-Za-z_][\w.]*):(.*)$/.exec(t);
+      const m = /^([A-Za-z_][\w.-]*):(.*)$/.exec(t);
       if (m && fieldOf(m[1])) [field, t] = [fieldOf(m[1])[0], m[2]];
       if (/^[[{<>]/.test(t)) continue;
       if (t.startsWith('"')) t = t.slice(1, -1).replace(/\\(.)/g, "$1");
@@ -1589,13 +1602,16 @@
     // A field and its short name, each a button that adds itself.
     full($("q-fields"), shownFields().map(([f, a, note]) => el("li", {},
       el("button", { type: "button", class: "link", title: note, onclick: () => insertField(f) }, f + ":"),
-      a ? [" ", el("button", { type: "button", class: "link link--alias", title: tr("{note} (short for {field})", { note, field: f }), onclick: () => insertField(a) }, a + ":")] : null)));
+      a ? [" ", el("button", { type: "button", class: "link link--alias", title: tr("{note} (short for {field})", { note, field: f }), onclick: () => insertField(a) }, a + ":")] : null)),
+      // A request header, by its name: the field's name ends in the header's.
+      el("li", {}, el("button", { type: "button", class: "link", title: tr("a request header, by its name: headers.via"), onclick: () => insertField("headers.", "") }, "headers.<name>:")));
   }
 
-  // A field from the list goes at the end of the query, ready for its value.
-  function insertField(f) {
+  // A field from the list goes at the end of the query, ready for its value
+  // (or, for headers., its header's name).
+  function insertField(f, colon = ":") {
     const input = $("q"), s = input.value.trimEnd();
-    input.value = (s ? s + " " : "") + f + ":";
+    input.value = (s ? s + " " : "") + f + colon;
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
     openSuggest();
@@ -1954,6 +1970,8 @@
       ["user-agent", clean(JSON.stringify((r.headers || {})["user-agent"] || ""))]);
     // A Cloudflare Worker that sent it names its zone (cloudflare-worker-relay).
     if ((r.headers || {})["cf-worker"]) facts.push([tr("sent by"), tr("a Cloudflare Worker of {zone}", { zone: clean(r.headers["cf-worker"]) })]);
+    const hf = headersFact(r);
+    if (hf) facts.push([tr("headers"), hf]);
     if (c.bot_score != null) { // older decisions have none
       facts.push([tr("bot score"), tr("{score} of 100", { score: c.bot_score }) + (c.bot_score >= 80 ? ", " + tr("automated") : c.bot_score < 20 ? ", " + tr("likely a person") : "")]);
     }
@@ -2861,6 +2879,60 @@
     }
     return el("span", {}, el("button", { type: "button", class: "link", title: tr("Show the requests of this session"), onclick: () => filterQuery("session:" + id) }, clean(id)),
       ", " + said.join("; "));
+  }
+
+  // The headers everyday browsers send, which say little about one request:
+  // behind "show all". Host and user-agent have rows of their own.
+  const USUAL_HEADERS = new Set(["accept", "accept-encoding", "accept-language", "cache-control", "connection", "content-length", "dnt",
+    "host", "if-modified-since", "if-none-match", "keep-alive", "pragma", "priority", "sec-gpc", "te", "upgrade-insecure-requests", "user-agent"]);
+  const usualHeader = (k) => USUAL_HEADERS.has(k) || k.startsWith("sec-fetch-") || k.startsWith("sec-ch-ua");
+  const OMITTED_HEADER = "…omitted"; // events.omittedHeader: how many past what a decision keeps
+  const headersOpen = new Set(); // the decisions whose headers show all, by request id
+
+  // A decision's headers: the ones worth a look, in the order the client sent
+  // them, and the usual ones on a click. A header's value filters the
+  // decisions by it (headers.<name>:); a hidden one (redact_headers) shows so.
+  function headersFact(r) {
+    const hs = r.headers || {};
+    const sent = [...((r.h2 && r.h2.header_order) || []), ...((r.h1 && r.h1.header_order) || [])].map((k) => String(k).toLowerCase());
+    const names = Object.keys(hs).filter((k) => k !== OMITTED_HEADER);
+    if (!names.length) return null;
+    const rank = (k) => (sent.includes(k) ? sent.indexOf(k) : sent.length);
+    names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+    const notable = names.filter((k) => !usualHeader(k));
+    const omitted = +hs[OMITTED_HEADER] || 0;
+    const value = (k) => {
+      const v = String(hs[k]);
+      if (v === "[redacted]") return el("span", { class: "meta", title: tr("Never kept: redact_headers, or a name that holds a secret") }, tr("hidden"));
+      const q = "headers." + k + ":" + quoteQ(v);
+      const text = el("span", { class: "header__value" }, clean(v));
+      return /^[a-z0-9_.-]{1,64}$/.test(k) && q.length <= 900
+        ? el("button", { type: "button", class: "link header__find", title: tr("Show the decisions with this {name}", { name: clean(k) }), onclick: () => filterQuery(q) }, text)
+        : text;
+    };
+    const row = (k) => el("span", { class: "header" + (usualHeader(k) ? " header--usual" : "") }, el("span", { class: "read__name" }, clean(k) + ":"), " ", value(k));
+    const box = el("span", { class: "headers" + (headersOpen.has(r.id) ? " headers--all" : "") }, names.map(row));
+    const usual = names.length - notable.length;
+    // Shut, a long value shows its first lines: the same click shows it whole.
+    const long = names.some((k) => String(hs[k]).length > 160);
+    const label = (open) => open ? tr("show fewer") : usual ? tr("show all {n}", { n: names.length }) : tr("show whole values");
+    const more = usual > 0 || long ? el("button", { type: "button", class: "link", "aria-expanded": String(headersOpen.has(r.id)), onclick: (ev) => {
+      const open = !headersOpen.has(r.id);
+      if (open) headersOpen.add(r.id);
+      else headersOpen.delete(r.id);
+      if (headersOpen.size > 100) headersOpen.delete(headersOpen.values().next().value);
+      // The list in the page: a live update morphs the trace and keeps its nodes, not this render's.
+      const shown = ev.currentTarget.closest(".headers-fact");
+      if (shown) shown.querySelector(".headers").classList.toggle("headers--all", open);
+      ev.currentTarget.setAttribute("aria-expanded", String(open));
+      ev.currentTarget.textContent = label(open);
+    } }, label(headersOpen.has(r.id))) : null;
+    const note = [
+      notable.length ? (usual ? (usual === 1 ? tr("and 1 usual one") : tr("and {n} usual ones", { n: usual })) : "")
+        : tr("only the headers browsers send"),
+      omitted ? (omitted === 1 ? tr("1 more not kept") : tr("{n} more not kept", { n: omitted })) : "",
+    ].filter(Boolean).join(", ");
+    return el("span", { class: "headers-fact" }, box, note || more ? el("span", { class: "meta headers__more" }, note, note && more ? " · " : "", more) : null);
   }
 
   // The decisions a query finds, and no other filter.

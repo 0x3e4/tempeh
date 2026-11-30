@@ -469,3 +469,50 @@ func TestIntentFields(t *testing.T) {
 		t.Error("a request without a step has one")
 	}
 }
+
+// A request header is a field by its name, with - in it: headers.<name>
+// or header.<name>, ignoring case, its value whole as the decision keeps it.
+func TestHeaderFields(t *testing.T) {
+	e := decisions()["scan"]
+	e.Request.Headers = map[string]string{"user-agent": "sqlmap/1.8", "x-forwarded-for": "198.51.100.9, 10.0.0.1",
+		"via": "1.1 squid", "authorization": "[redacted]", "cookie": "sid; theme"}
+	for q, want := range map[string]bool{
+		"headers.via:\"1.1 squid\"":                      true,
+		"headers.via:*squid*":                            true,
+		"headers.via:squid":                              false, // whole, as every field
+		"header.via:*SQUID*":                             true,
+		"Headers.Via:*squid*":                            true,
+		"headers.x-forwarded-for:198.51.100.9*":          true,
+		"_exists_:headers.via":                           true,
+		"_exists_:headers.referer":                       false,
+		"headers.referer:*":                              false,
+		"headers.authorization:secret":                   false, // never kept
+		"headers.cookie:*sid*":                           true,  // its names
+		"NOT headers.via:*squid* OR headers.via:nothing": false,
+		"headers.user-agent:sqlmap*":                     true,
+	} {
+		p, err := Parse(q)
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		if got := p.Match(e); got != want {
+			t.Errorf("%s: %v", q, got)
+		}
+	}
+	for q, wantErr := range map[string]string{
+		"headers.:x":        "name a header after the dot",
+		"headers.x$y:1":     "", // not a name: a word
+		"x-forwarded-for:1": "", // a word, as before: no field has - without the prefix
+	} {
+		_, err := Parse(q)
+		switch {
+		case wantErr == "" && err != nil:
+			t.Errorf("%s: %v", q, err)
+		case wantErr != "" && (err == nil || !strings.Contains(err.Error(), wantErr)):
+			t.Errorf("%s: %v, want %q", q, err, wantErr)
+		}
+	}
+	if p, _ := Parse("headers.via:*squid*"); len(p.Musts()) != 0 {
+		t.Errorf("a log system is not asked for a header: %+v", p.Musts())
+	}
+}

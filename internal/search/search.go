@@ -436,10 +436,14 @@ func (p *parser) fieldAhead() (*Field, string, bool) {
 	return lookup(name), name, true
 }
 
-// identifier: a letter or _, then letters, digits, _ and dots. Hex such as
-// fe80 (an address cut short) is one, but no field is named so: that is
-// an error, saying what the fields are, rather than a word.
+// identifier: a letter or _, then letters, digits, _ and dots; a header's
+// name also has - (headers.x-forwarded-for). Hex such as fe80 (an address
+// cut short) is one, but no field is named so: that is an error, saying
+// what the fields are, rather than a word.
 func identifier(s string) bool {
+	if headerName(s) != "" {
+		return true
+	}
 	for i, r := range s {
 		switch {
 		case r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z':

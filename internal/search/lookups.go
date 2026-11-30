@@ -158,6 +158,11 @@ func lookupField(id string, f engine.LookupField) *Field {
 // notAField says so, and what the fields are: lookup fields as one line
 // per service rather than each of them.
 func notAField(name string) error {
+	for _, p := range headerPrefixes {
+		if strings.HasPrefix(strings.ToLower(name), p) {
+			return fmt.Errorf("%s is not a field: name a header after the dot, such as headers.x-forwarded-for", name)
+		}
+	}
 	if strings.HasPrefix(strings.ToLower(name), lk.KeyPrefix) {
 		var ids []string
 		for _, d := range engine.LookupDefs() {
@@ -168,7 +173,7 @@ func notAField(name string) error {
 		}
 		return fmt.Errorf("%s is not a field: no service with a lookup defines it (%s)", name, strings.Join(ids, ", "))
 	}
-	all := Names()
+	all := append(Names(), "headers.<name>")
 	for _, d := range engine.LookupDefs() {
 		all = append(all, d.Key, d.Key+"_*")
 	}

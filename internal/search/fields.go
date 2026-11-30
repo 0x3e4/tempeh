@@ -221,13 +221,55 @@ var byName = func() map[string]*Field {
 }()
 
 // lookup finds a field by its name or an alias, ignoring case: one log
-// shipping always names, or a lookup field of the definitions in effect.
+// shipping always names, a request header, or a lookup field of the
+// definitions in effect.
 func lookup(name string) *Field {
 	name = strings.ToLower(name)
 	if f := byName[name]; f != nil {
 		return f
 	}
+	if h := headerName(name); h != "" {
+		return headerField(h)
+	}
 	return lookupTableNow().byName[name]
+}
+
+// A request header is a field by its name: headers.<name>, as log
+// shipping's include_headers sends them, or header.<name>. Its value is
+// the header as the decision keeps it: values sent twice joined by ", ",
+// one redact_headers names as [redacted], a cookie as its names only.
+var headerPrefixes = []string{"headers.", "header."}
+
+// maxHeaderName bounds a header's name in a query: longer ones are not
+// kept by a decision under their name anyway (events.maxShortBytes is
+// longer, but no header worth a search is).
+const maxHeaderName = 64
+
+// headerName is the header a field's name names, in lowercase as the
+// decisions keep it, or "": letters, digits, - and _ (and dots) after the
+// prefix.
+func headerName(name string) string {
+	low := strings.ToLower(name)
+	for _, p := range headerPrefixes {
+		h, ok := strings.CutPrefix(low, p)
+		if !ok {
+			continue
+		}
+		if h == "" || len(h) > maxHeaderName {
+			return ""
+		}
+		for _, r := range h {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+				return ""
+			}
+		}
+		return h
+	}
+	return ""
+}
+
+func headerField(h string) *Field {
+	return &Field{Name: "headers." + h, text: one(func(e *events.Event) string { return e.Request.Headers[h] })}
 }
 
 // Names lists the fields' names.

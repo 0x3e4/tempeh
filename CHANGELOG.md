@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A decision's trace on the dashboard lists the request's headers, as the
+  decision keeps them (redacted), in the order the client sent them. The
+  ones everyday browsers send, and the rest of a long value, wait behind
+  *show all*. A click on a value finds the decisions with it.
+- The search takes a request header as a field: `headers.<name>` (or
+  `header.<name>`), such as `headers.via:*squid*` or
+  `_exists_:headers.x-forwarded-for`, as log shipping's `include_headers`
+  names them. The search field suggests the headers the decisions on the
+  page carried, and their values.
+
 ### Changed
 
 - The host picker over the overview, the decisions and the bots is a field

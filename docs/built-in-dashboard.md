@@ -166,6 +166,15 @@ The latest decisions, 25 a page, each with its client's country flag. Click
 one for its trace, the same one `tempeh ctl why` prints, with buttons to copy
 the command or the whole trace.
 
+**The headers.** The trace lists the request's headers in the order the
+client sent them, but only those worth a look: the ones everyday browsers
+send (`accept*`, `sec-fetch-*`, `sec-ch-ua*`, `cache-control` and the like)
+wait behind *show all*, as does the rest of a long value. A header that
+`events.redact_headers` or a secret's name hides says *hidden*, and
+`cookie` shows the cookies' names only: the trace shows what the decision
+kept, nothing more. A click on a value finds the decisions with it
+([`headers.<name>:`](#searching-decisions)).
+
 **A rule from a decision.** In the trace, click the values the rule should
 match (client, network, country, host, path, method, user agent, JA4,
 category, bot, swarm, MCP endpoint), pick block, challenge, tarpit or allow,
@@ -385,6 +394,14 @@ addresses up (not while it is off, nor with `privacy.addresses:
 pseudonymize`).
 Ranges take `status`, `score`, `asn`, `duration_ms` and a lookup's
 numbers.
+
+A request header is a field by its name: `headers.<name>`, or
+`header.<name>`, such as `headers.via:*squid*` or
+`_exists_:headers.x-forwarded-for`. Its value is the header as the
+decision keeps it: values sent twice are joined by `, `, one that
+`events.redact_headers` or a secret's name hides is `[redacted]` (so no
+search finds what it held), and `cookie` holds the cookies' names only.
+A click on a header's value in a decision's trace searches for it.
 
 Where it parts from Lucene: a slash is a character like any other (there
 are no regular expressions), `~` and `^` are too (no fuzzy matches, no
