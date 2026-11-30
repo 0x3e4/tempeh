@@ -42,6 +42,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/lookup"
+	"github.com/0x3e4/tempeh/internal/nel"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/privacy"
@@ -500,6 +501,14 @@ func cmdRun(args []string) error {
 	}
 	srv.Reporter = report.New(api.ReportOptions(cfg, secrets.Values()), repShared, api.ReportCheck(srv.Lookups), lookup.PublicOnly(), log)
 	reporter.Store(srv.Reporter)
+	// Network error reports from browsers (nel), kept together through
+	// Redis as the reports to AbuseIPDB are; there even while nel is off,
+	// so a reload turns it on.
+	if cl != nil {
+		srv.NEL = nel.NewStore(cl)
+	} else {
+		srv.NEL = nel.NewStore(nil)
+	}
 	switch o := srv.Reporter.Options(); {
 	case o.Enabled:
 		log.Info("reports to abuseipdb", "dry_run", o.DryRun, "daily_limit", o.DailyLimit, "cooldown", o.Cooldown)

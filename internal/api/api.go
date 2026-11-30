@@ -208,6 +208,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/attacks", read(a.listAttacks))
 	mux.HandleFunc("GET /v1/attacks/{id}", read(a.getAttack))
 	mux.HandleFunc("GET /v1/patterns", read(a.listPatterns))
+	mux.HandleFunc("GET /v1/nel", read(a.nelReport))
 	mux.HandleFunc("GET /v1/tls/names", read(a.tlsNames))
 	mux.HandleFunc("POST /v1/bans", op(a.addBan))
 	mux.HandleFunc("DELETE /v1/bans/{id}", op(a.removeBan))

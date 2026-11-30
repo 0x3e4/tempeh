@@ -10,7 +10,7 @@ A reload takes up:
 | --- | --- |
 | Certificates | `tls` (but not `tls.reload`) |
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `rule_exceptions`, `bots.categories` |
-| Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers` |
+| Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers`, `onion_location`, `nel` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
 | Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth`, `oidc` and `mcp.listen`, except `oidc.ask_name`), `write_config` |
@@ -27,6 +27,7 @@ the restart.
 | **`tls`** | certificates: one per site, picked by SNI, renewals picked up without a restart |
 | **`upstream`** | where allowed requests go: one address or several, with `upstream_fail_timeout`, `upstream_health`, `upstream_timeout` and `upstream_balance` (see [Several upstreams](quick-start.md#several-upstreams), [Timeouts](routes-and-backends.md#timeouts) and [Balancing](routes-and-backends.md#balancing)); `upstream_sni_from_host` for a proxy that keeps its own certificates, `upstream_tls_verify` for an expired or self-signed one |
 | **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](routes-and-backends.md#routes-and-backends)); `guarded` on what the dashboard writes, and `upstream_allow` for what those may reach anyway |
+| **`nel`** | ask browsers to report what fails on the way to the sites (Network Error Logging), shown under *status* (see [Network errors](network-errors.md#network-errors-browsers-report)) |
 | **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
 | **`write_config`, `rule_modes`, `bots.categories`** | whether changes made on the dashboard or through the admin API go into this file; the modes of rules by id; what to do with each category of bots (see [Written into tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml)) |
 | **`rule_exceptions`** | where a rule is wrong, by its id: CEL that takes its matches there (see [Exceptions](policies-cel.md#exceptions)) |

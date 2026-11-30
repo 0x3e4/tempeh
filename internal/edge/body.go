@@ -17,6 +17,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/mcp"
+	"github.com/0x3e4/tempeh/internal/nel"
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
@@ -41,8 +42,10 @@ type hotLimits struct {
 	upstreamAllow  config.Allow      // upstream_allow: what guarded routes may reach anyway
 	originLock     []string          // origin_lock, normalized
 	onionLocation  map[string]string // onion_location: host -> http://<name>.onion
-	canary         bool              // agent_canary.enabled
-	canaryBan      time.Duration     // agent_canary.ban
+	nelFor         func(host string) bool
+	nelMaxAge      time.Duration
+	canary         bool          // agent_canary.enabled
+	canaryBan      time.Duration // agent_canary.ban
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -87,13 +90,34 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
 	s.configureSites()
 	for host, loc := range cfg.OnionLocations() {
 		if name := strings.TrimPrefix(strings.TrimPrefix(loc, "https://"), "http://"); !cfg.Serves(name) {
 			s.log.Warn("onion_location names an onion service tempeh does not serve: add it to hosts if tempeh is behind it", "host", host, "onion", name)
 		}
 	}
+}
+
+// pageHeaders are what an HTML page of a host gets besides its own: the
+// pointer to its onion service, and the policy for network error reports.
+func (s *Server) pageHeaders(h http.Header, req *engine.Request) {
+	s.onionLocation(h, req)
+	s.nelPolicy(h, req)
+}
+
+// nelPolicy asks the browser to report what fails on the way to this
+// host (nel): on an HTML answer over HTTPS, to tempeh's endpoint on the
+// same origin. An upstream's own NEL policy stays, and is not added to.
+func (s *Server) nelPolicy(h http.Header, req *engine.Request) {
+	lim := s.limits.Load()
+	if req == nil || req.Scheme != "https" || s.NEL == nil || lim.nelFor == nil || h.Get("NEL") != "" ||
+		!strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/html") || !lim.nelFor(stats.Host(req.Host)) {
+		return
+	}
+	n, reportTo := nel.Headers("https://"+req.Host, lim.nelMaxAge)
+	h.Set("NEL", n)
+	h.Add("Report-To", reportTo) // beside any group of the upstream's
 }
 
 // onionLocation sets Onion-Location on an HTML answer to a host with an
@@ -298,7 +322,7 @@ func (s *Server) checkResponse(resp *http.Response) error {
 		}
 	}
 	if rc != nil {
-		s.onionLocation(resp.Header, rc.req) // after replaceError: its page is HTML too
+		s.pageHeaders(resp.Header, rc.req) // after replaceError: its page is HTML too
 	}
 	if rc != nil && s.Sites != nil && resp.StatusCode == http.StatusOK && wantsPage(resp.Request) &&
 		strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {

@@ -41,6 +41,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/labyrinth"
 	"github.com/0x3e4/tempeh/internal/learn"
 	"github.com/0x3e4/tempeh/internal/login"
+	"github.com/0x3e4/tempeh/internal/nel"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/mcp"
@@ -165,6 +166,9 @@ type Server struct {
 	// Reporter tells AbuseIPDB of enforced blocks for an attack (reports), nil
 	// for none.
 	Reporter *report.Reporter
+	// NEL keeps the network error reports browsers send (nel); nil: none
+	// are asked for or taken.
+	NEL *nel.Store
 	// Logins counts what happens at login endpoints (nil: none).
 	Logins *login.Tracker
 	// Costs learns what routes cost the upstream (nil: costs.learn is
@@ -639,6 +643,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.Counters.Allowed.Add(1)
 		}
+	case r.URL.Path == nel.Path && d.Action != engine.ActionBlock:
+		// tempeh's own, never forwarded: a browser's network error reports.
+		s.answerReports(rec, r, rc)
+		s.Counters.Allowed.Add(1)
 	case d.Action == engine.ActionBlock:
 		s.Counters.Blocked.Add(1)
 		switch {
@@ -1428,7 +1436,7 @@ func (s *Server) showPage(w http.ResponseWriter, r *http.Request, req *engine.Re
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", page.CSP(nonce, false, false))
 	h.Set("Referrer-Policy", "no-referrer")
-	s.onionLocation(h, req)
+	s.pageHeaders(h, req)
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
 		_ = s.theme(s.limits.Load(), r.Host).In(r.Header.Get("Accept-Language")).Render(w,

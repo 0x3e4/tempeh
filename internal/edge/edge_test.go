@@ -99,6 +99,9 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 			if own := r.URL.Query().Get("own"); own != "" {
 				w.Header().Set("Onion-Location", own)
 			}
+			if own := r.URL.Query().Get("nel"); own != "" { // its own NEL policy
+				w.Header().Set("NEL", own)
+			}
 			io.WriteString(w, "<!doctype html><title>page</title>")
 			return
 		}

@@ -36,6 +36,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/mcp"
+	"github.com/0x3e4/tempeh/internal/nel"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/openapi"
@@ -265,6 +266,13 @@ type Config struct {
 	// offers to switch to it (docs "Onion services"). Applied on reload.
 	OnionLocation map[string]string `yaml:"onion_location"`
 	onionLocation map[string]string // normalized host -> scheme://name.onion
+
+	// NEL asks browsers to report what fails on the way to a site
+	// (Network Error Logging) to tempeh: name resolution, TLS, connection
+	// and HTTP errors it never sees itself (docs "Network errors browsers
+	// report"). Applied on reload.
+	NEL      nel.Options `yaml:"nel"`
+	nelHosts []string    // NEL.Hosts, normalized
 
 	// HideResponseHeaders are taken out of every upstream response: the
 	// headers that name the software and version behind tempeh. An empty
@@ -764,6 +772,13 @@ func (c *Config) HostList() []string { return c.hosts }
 // OnionLocations are onion_location, normalized: a host's name to its
 // onion service's scheme and name (http://<name>.onion).
 func (c *Config) OnionLocations() map[string]string { return c.onionLocation }
+
+// NELFor reports whether tempeh asks browsers for network error reports
+// for host (normalized): nel is on, tempeh serves the host, and nel.hosts
+// names it or is empty.
+func (c *Config) NELFor(host string) bool {
+	return c.NEL.Enabled && c.Serves(host) && (len(c.nelHosts) == 0 || HostMatches(c.nelHosts, host))
+}
 
 // LoginWatched says whether tempeh watches logins: endpoints, or the
 // session paths of an identity provider's callback.
@@ -1348,6 +1363,16 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("onion_location: %q is named twice", n)
 		}
 		c.onionLocation[n] = loc
+	}
+	if err := c.NEL.Check(); err != nil {
+		return nil, err
+	}
+	for _, h := range c.NEL.Hosts {
+		n, ok := HostPattern(h)
+		if !ok {
+			return nil, fmt.Errorf("nel.hosts: %q is not a host name, an address or *.domain", h)
+		}
+		c.nelHosts = append(c.nelHosts, n)
 	}
 	var err error
 	if c.trusted, err = parseProxies(c.TrustedProxies); err != nil {

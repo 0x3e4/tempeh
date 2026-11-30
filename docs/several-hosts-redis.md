@@ -45,6 +45,7 @@ ACL SETUSER tempeh on >secret ~tempeh:* resetchannels +@all -@admin -@dangerous
 | **Correlation counts** | what each worker counted for the [correlation rules](sigma-rules.md#correlation-rules), per group: every worker adds the others' counts to its own |
 | **Lookups** | per service (GreyNoise, AbuseIPDB, ...), under its id: its answers (`<id>:<address>`, such as `greynoise:<address>`), the day's count (`<id>:day:<date>`), what it has left, its pause and its pace (`<id>:allowance:…`, `<id>:paused:…`, `<id>:next:…`) |
 | **Reports to AbuseIPDB** | an address reported within the cooldown, and the day's count (`report:abuseipdb:ip:<address>`, `report:abuseipdb:day:<date>`; with `dry:` after `abuseipdb:` in a dry run); the latest 100 outcomes of all workers, with each one's node (`report:abuseipdb:latest`, gone 30 days after the last) |
+| **Network error reports** | the latest 1000 reports browsers sent ([NEL](network-errors.md#network-errors-browsers-report)), with the worker that took each (`nel:latest`, gone 25 hours after the last) |
 
 A worker that is replaced, even on an empty disk, finds its predecessor's
 numbers. Distinct clients and URIs are merged, so a client seen by two

@@ -91,6 +91,10 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	counter("tempeh_engine_errors_total", "Requests where rule evaluation reported an error.", c.EngineErrors.Load())
 	counter("tempeh_upstream_errors_total", "Requests the upstream failed to answer.", c.UpstreamErrs.Load())
 	counter("tempeh_events_dropped_total", "Events not written to disk because the queue was full.", s.Events.Dropped.Load())
+	if s.NEL != nil {
+		counter("tempeh_nel_reports_total", "Network error reports from browsers kept (nel), by this worker.", s.NEL.Accepted.Load())
+		counter("tempeh_nel_reports_refused_total", "Network error reports dropped: malformed, about another site, too many from one client, or too large.", s.NEL.Refused.Load())
+	}
 
 	if ps := slices.DeleteFunc(s.ProofStatus(), func(p ProofStatus) bool { return p.Header == "" }); len(ps) > 0 {
 		fmt.Fprintln(w, "# HELP tempeh_proxy_proof_total Requests through a named proxy of proxy_proof, by what their proof said.")

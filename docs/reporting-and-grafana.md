@@ -139,6 +139,7 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | `tempeh_route_misses_total`, `tempeh_route_errors_total` | requests no route of their host took (answered 404); route conditions (`when`) that failed to evaluate |
 | `tempeh_offender_bans_skipped_total` | repeat offenders left unbanned at `state.offender_bans.max_active` or `per_minute` (their reputation still blocks them) |
 | `tempeh_onion_refused_total` | connections to `listen.onion` closed for want of a PROXY header naming a Tor circuit |
+| `tempeh_nel_reports_total`, `tempeh_nel_reports_refused_total` | [network error reports](network-errors.md#network-errors-browsers-report) from browsers kept by this worker, and dropped |
 | `tempeh_notifications_sent_total`, `tempeh_notifications_failed_total`, `tempeh_notifications_dropped_total` | with `notify`: messages delivered to Apprise, not accepted, dropped with the queue full |
 | `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
 | `tempeh_score_threshold_block`, `tempeh_score_threshold_tarpit`, `tempeh_score_threshold_challenge` | gauges: the score thresholds in effect (challenge 0: never by score) |
@@ -281,6 +282,7 @@ one 401.
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans |
 | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | viewer | [anomalies](anomalies.md#anomalies), how far each host's normal got, the rules made from each, an open one's last hour; one with its minutes and evidence |
 | `GET /v1/attacks`, `GET /v1/attacks/{id}` | viewer | [attacks](attacks.md#attacks) under way and ended this week, in the order they matter (`host`, `kind`, `all=1`, `limit`); one with every list and the same actor's other attacks on the host |
+| `GET /v1/nel` | viewer | whether tempeh asks browsers for [network error reports](network-errors.md#network-errors-browsers-report), and what those of the last 24 hours say: counts by host and kind, the latest |
 | `GET /v1/patterns?window=1h` | viewer | [rules suggested](anomalies.md#patterns-rules-from-an-attack) from what the suspicious requests had in common and good ones did not, each with its rule if added already |
 | `GET /v1/tls/names` | viewer | the names of the cipher suites, extensions and signature algorithms tempeh knows, by 4-digit hex code, and which cipher suites are weak ([The TLS hello](client-signals.md#the-tls-hello)) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |

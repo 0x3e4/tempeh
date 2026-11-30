@@ -305,6 +305,15 @@ hide_response_headers: [Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Vers
 # Applied on reload (docs "Onion services (Tor)").
 # onion_location:
 #   shop.example.com: <56 letters>.onion
+# Network Error Logging: browsers (Chromium) report what fails on the way to
+# a site, also what never reached tempeh (names, TLS, resets, timeouts), to
+# /.tempeh/reports; shown under status. Only the browser's word: counted and
+# shown, never acted on. Applied on reload (docs "Network errors browsers
+# report").
+nel:
+  enabled: false
+  hosts: []               # as hosts takes them; empty: every host served
+  max_age: 168h           # how long a browser keeps the policy (and reports after it is off)
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
 # client.country (ISO 3166-1 alpha-2) for policies, events, stats and the

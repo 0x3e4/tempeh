@@ -305,7 +305,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.R
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", page.CSP(nonce, opts.work, false))
 	h.Set("Referrer-Policy", "no-referrer")
-	s.onionLocation(h, req) // a Tor exit's visitor can take the onion service instead
+	s.pageHeaders(h, req) // a Tor exit's visitor can take the onion service instead; NEL
 	w.WriteHeader(status)
 	if r.Method == http.MethodHead {
 		return

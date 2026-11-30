@@ -54,6 +54,8 @@ var reloaded = map[string]bool{
 	"agent_canary":             true, // SetLimits
 	"bots.categories":          true, // SetLimits
 	"origin_lock":              true, // SetLimits; with trusted_proxies changed, at the restart
+	"onion_location":           true, // SetLimits
+	"nel":                      true, // SetLimits; the store is there from the start
 }
 
 // restartOnly names what changed between two configurations that only a

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `nel` asks browsers to report what fails on the way to a site (Network
+  Error Logging): a name that did not resolve, a certificate swapped on
+  the way, a reset or a timeout, also what never reached tempeh. HTML
+  answers over HTTPS carry the policy, reports go to `/.tempeh/reports`,
+  and *status* shows them by host and kind, with the latest. They are the
+  browser's word: checked, bounded, counted, never acted on. With Redis
+  the workers keep them together. `GET /v1/nel`,
+  `tempeh_nel_reports_total`, `tempeh_nel_reports_refused_total`.
+
 - `onion_location` names a host's onion service: the host's HTML answers
   over HTTPS, tempeh's challenge and blocked pages too, carry
   `Onion-Location` with the same page there, and Tor Browser offers to

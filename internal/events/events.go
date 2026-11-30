@@ -366,6 +366,16 @@ func (l *Log) Record(ev Event) {
 	}
 }
 
+// RedactURL is a path and query (or a URL) with the values of
+// redact_query_params redacted, as a decision keeps its query: for what
+// tempeh keeps besides decisions, such as the reports of browsers.
+func (l *Log) RedactURL(u string) string {
+	if l == nil {
+		return redactURL(u, DefaultRedactQuery, 0)
+	}
+	return redactURL(u, l.redactQuery, 0)
+}
+
 // DefaultRedactQuery covers the usual names of secrets carried in URLs.
 var DefaultRedactQuery = []string{"token", "secret", "password", "passwd", "pwd", "signature", "sig",
 	"apikey", "api_key", "key", "code", "session", "jwt", "auth", "otp", "ticket", "credential"}

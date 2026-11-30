@@ -5897,6 +5897,60 @@
         allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, addressActions(u)) : null), { cls: "compact", label: tr("Address pages") }));
   }
 
+  // What browsers reported failing on the way to the sites (nel), the last
+  // 24 hours: how often by host and kind, then the latest. Their word only:
+  // anyone can send one.
+  const NEL_TYPES = {
+    "dns.name_not_resolved": tr("the name did not resolve"), "dns.failed": tr("name resolution failed"),
+    "tcp.timed_out": tr("the connection timed out"), "tcp.refused": tr("the connection was refused"), "tcp.reset": tr("the connection was reset"),
+    "tcp.closed": tr("the connection was closed"), "tcp.aborted": tr("the connection was aborted"), "tcp.address_unreachable": tr("the address was unreachable"),
+    "tls.cert.name_invalid": tr("the certificate is for another name"), "tls.cert.date_invalid": tr("the certificate has expired or is not valid yet"),
+    "tls.cert.authority_invalid": tr("the certificate's issuer is not trusted"), "tls.cert.invalid": tr("the certificate is invalid"),
+    "tls.protocol.error": tr("the TLS handshake failed"), "tls.version_or_cipher_mismatch": tr("no TLS version or cipher in common"),
+    "http.error": tr("an HTTP error status"), "http.protocol.error": tr("the answer broke HTTP"), "http.response.invalid": tr("the answer was invalid"),
+    "http.response.redirect_loop": tr("redirects went round in a loop"), "abandoned": tr("the visitor left before the answer"),
+  };
+  function renderNEL(rep) {
+    const head = $("nel-head"), box = $("nel");
+    const sum = (rep && rep.summary) || { counts: [], latest: [] };
+    head.hidden = !rep || (!rep.enabled && !sum.reports);
+    if (head.hidden) {
+      box.replaceChildren();
+      return;
+    }
+    const what = (t) => NEL_TYPES[t] ? [el("span", {}, NEL_TYPES[t]), el("span", { class: "fact__sub", translate: "no" }, clean(t))] : el("span", { translate: "no" }, clean(t));
+    const note = el("p", { class: "meta" }, rep.enabled
+      ? tr("Browsers that have the policy report what failed on the way to the site, also what never reached tempeh. Chrome and Edge do; Firefox and Safari do not. Anyone can send a report: these are counted and shown, never acted on.")
+      : tr("nel is off: these came from browsers that still have the policy."));
+    if (!sum.counts.length) {
+      full(box, note, el("p", { class: "meta" }, tr("No failure reported in the last 24 hours.")));
+      return;
+    }
+    full(box, note,
+      grid("nel-counts", sum.counts, [
+        { key: "host", label: tr("host"), sort: (c) => c.host },
+        { key: "what", label: tr("what failed"), sort: (c) => c.type },
+        { key: "count", label: tr("reports"), cls: "num", sort: (c) => c.count },
+        { key: "last", label: tr("last"), cls: "opt", sort: (c) => c.last },
+      ], (c) => el("tr", { key: c.host + " " + c.type },
+        el("td", { class: "nowrap" }, hostCell(c.host)), el("td", {}, what(c.type)),
+        el("td", { class: "num" }, fmt(c.count)), el("td", { class: "opt nowrap meta" }, relative(c.last))), { cls: "compact", label: tr("Report pages") }),
+      el("h4", { class: "storage-head" }, tr("Latest")),
+      grid("nel-latest", sum.latest, [
+        { key: "when", label: tr("when"), sort: (e) => e.at },
+        { key: "page", label: tr("page"), sort: (e) => e.host + e.url },
+        { key: "what", label: tr("what failed"), sort: (e) => e.type },
+        { key: "client", label: tr("reported by"), cls: "opt", sort: (e) => e.client },
+      ], (e) => el("tr", { key: e.at + e.client + e.url },
+        el("td", { class: "nowrap meta" }, relative(e.at)),
+        el("td", {}, el("span", { class: "clip mono", title: clean(e.host + e.url), translate: "no" }, clean(e.host + e.url))),
+        el("td", {}, what(e.type), e.status ? el("span", { class: "fact__sub" }, tr("status {status}", { status: e.status })) : null,
+          e.server_ip ? el("span", { class: "fact__sub", translate: "no" }, tr("at {address}", { address: clean(e.server_ip) })) : null),
+        el("td", { class: "opt nowrap" }, el("button", { type: "button", class: "link clip", title: tr("Show this client's decisions"), onclick: () => filterBy("ip", e.client) }, clean(e.client)),
+          e.node ? el("span", { class: "fact__sub", translate: "no" }, clean(e.node)) : null)), { cls: "compact", label: tr("Report pages") }),
+      sum.capped ? el("p", { class: "meta" }, tr("Counted over the latest {n} reports.", { n: fmt(1000) })) : null);
+  }
+
   // An address that may break after its / . and :, never inside a name.
   const urlParts = (s) => clean(s).replace(/(:\/\/|[/.]|:(?!\/))/g, "$1\u0000").split("\u0000").filter(Boolean)
     .flatMap((p, i, all) => (i < all.length - 1 ? [p, el("wbr")] : [p]));
@@ -7552,7 +7606,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -7585,6 +7639,7 @@
       state.page === "settings" && state.sec === "mcp" ? api("api/mcp/endpoints") : null,
       state.page === "settings" && state.sec === "mcp" ? api("api/stats?window=24h&top=50") : null,
       state.page === "apis" ? api("api/openapi/apis") : null,
+      state.page === "settings" && state.sec === "status" ? api("api/nel") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -7649,6 +7704,7 @@
       renderBlocklist(blocked.status === "fulfilled" ? trimGone(blocked.value, "entries", (e) => "block:" + e.prefix) : null);
     }
     if (status.status === "fulfilled") renderStatus(status.value);
+    if (nelRep.status === "fulfilled" && nelRep.value) renderNEL(nelRep.value);
     if (stats.status === "fulfilled") {
       if (statsSeq > state.statsShown) { // not over newer figures a quick refresh drew
         state.statsShown = statsSeq;
