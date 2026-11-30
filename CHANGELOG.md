@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-30
+
 ### Added
 
 - A waiting room: `tempeh ctl wait <host> -for 2h`, or *Open the waiting
@@ -2564,7 +2566,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/0x3e4/tempeh/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/0x3e4/tempeh/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/0x3e4/tempeh/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/0x3e4/tempeh/compare/v0.30.5...v0.31.0
