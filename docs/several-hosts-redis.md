@@ -48,6 +48,7 @@ ACL SETUSER tempeh on >secret ~tempeh:* resetchannels +@all -@admin -@dangerous
 | **Waiting rooms** | each host's queue: its places and when each was last active, its tickets handed out and let in, the ticket each address (or pseudonym) holds (`room:<host>:*`, gone a day after the last change) |
 | **Unusual logins** | each account's usual places, merged from every worker's file at the start and written every hour (`login-known`, gone 30 days after the last write) |
 | **Network error reports** | the latest 1000 reports browsers sent ([NEL](network-errors.md#network-errors-browsers-report)), with the worker that took each (`nel:latest`, gone 25 hours after the last) |
+| **Page scripts** | what each host's pages load, each worker's own fields by its node, read by the others every minute; a new origin alerts once ([Page scripts](page-scripts.md#page-scripts), `pagescripts`, kept until removed) |
 
 A worker that is replaced, even on an empty disk, finds its predecessor's
 numbers. Distinct clients and URIs are merged, so a client seen by two

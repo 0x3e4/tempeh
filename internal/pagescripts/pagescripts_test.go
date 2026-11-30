@@ -1,0 +1,353 @@
+package pagescripts
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const site = "shop.example.com"
+
+var t0 = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+func rep(doc, blocked, directive string) []byte {
+	b, _ := json.Marshal(map[string]any{"csp-report": map[string]string{
+		"document-uri": doc, "blocked-uri": blocked, "effective-directive": directive,
+		"violated-directive": directive + " 'none'", "disposition": "report",
+	}})
+	return b
+}
+
+func store(opt Options) *Store {
+	if opt.Learn == 0 {
+		opt.Learn = time.Hour
+	}
+	return NewStore(opt, nil, "w1")
+}
+
+func entry(t *testing.T, s *Store, kind, origin string) Entry {
+	t.Helper()
+	for _, sm := range s.Summaries(t0) {
+		for _, e := range sm.Entries {
+			if e.Host == site && e.Kind == kind && e.Origin == origin {
+				return e
+			}
+		}
+	}
+	t.Fatalf("no %s %s in %+v", kind, origin, s.Summaries(t0))
+	return Entry{}
+}
+
+func TestOriginOf(t *testing.T) {
+	cases := map[string]string{
+		"https://cdn.example.net/app.js?v=1":  "https://cdn.example.net",
+		"HTTPS://CDN.Example.NET:8443/x":      "https://cdn.example.net:8443",
+		"wss://live.example.net/socket":       "wss://live.example.net",
+		"inline":                              "inline",
+		"eval":                                "eval",
+		"data":                                "data",
+		"data:text/javascript;base64,YWxlcnQ": "data",
+		"blob:https://shop.example.com/1234":  "blob",
+		"self":                                "https://shop.example.com",
+		"":                                    "",
+		"javascript:alert(1)":                 "",
+		"chrome-extension://abcdef/x.js":      "",
+		"https://" + strings.Repeat("a", 400): "",
+		"//no-scheme.example.net/x":           "",
+	}
+	doc := mustURL("https://shop.example.com/cart")
+	for in, want := range cases {
+		if got := originOf(in, doc); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	for d, want := range map[string]string{"script-src-elem": Script, "script-src-attr": Script, "script-src": Script, "connect-src": Connect, "img-src": "", "": ""} {
+		if got := kindOf(d, ""); got != want {
+			t.Errorf("kind %q: %q", d, got)
+		}
+	}
+	if kindOf("", "connect-src 'none'") != Connect {
+		t.Error("the violated directive is the old browsers' word")
+	}
+}
+
+// What the pages load while the host is learned is how it is; what one
+// network alone reports is not enough either way.
+func TestLearnThenNew(t *testing.T) {
+	s := store(Options{Confirm: 2})
+	var alerts []Entry
+	s.OnNew = func(e Entry) { alerts = append(alerts, e) }
+	take := func(blocked, dir, net string, at time.Time) {
+		t.Helper()
+		if ok, err := s.Take(rep("https://shop.example.com/cart?id=7", blocked, dir), site, net, net, at); !ok || err != nil {
+			t.Fatalf("%s from %s: %v %v", blocked, net, ok, err)
+		}
+	}
+	take("https://cdn.example.net/app.js", "script-src-elem", "n1", t0)
+	take("https://cdn.example.net/vendor.js?x=1", "script-src-elem", "n2", t0.Add(time.Minute))
+	take("https://shop.example.com/api/cart", "connect-src", "n1", t0)
+	take("https://planted.example.org/x.js", "script-src-elem", "n1", t0.Add(2*time.Minute)) // one network only
+
+	if e := entry(t, s, Script, "https://cdn.example.net"); e.State != Learned || e.Count != 2 || e.Reports != 2 ||
+		len(e.URLs) != 2 || e.Pages[0] != "/cart" || strings.Contains(strings.Join(e.URLs, " "), "?") {
+		t.Errorf("cdn: %+v", e)
+	}
+	if e := entry(t, s, Connect, "https://shop.example.com"); e.State != Known {
+		t.Errorf("own origin: %+v", e)
+	}
+	if e := entry(t, s, Script, "https://planted.example.org"); e.State != Pending {
+		t.Errorf("one network while learning: %+v", e)
+	}
+
+	// After learning: a new origin needs two networks, alerts once.
+	later := t0.Add(2 * time.Hour)
+	take("https://skim.example.org/c", "connect-src", "n3", later)
+	if len(alerts) != 0 || entry(t, s, Connect, "https://skim.example.org").State != Pending {
+		t.Fatal("one network made it new")
+	}
+	take("https://skim.example.org/c", "connect-src", "n3", later) // the same network again
+	if len(alerts) != 0 {
+		t.Fatal("the same network counted twice")
+	}
+	take("https://skim.example.org/c", "connect-src", "n4", later)
+	take("https://skim.example.org/c", "connect-src", "n5", later)
+	if len(alerts) != 1 || alerts[0].Origin != "https://skim.example.org" || alerts[0].Kind != Connect || alerts[0].State != New {
+		t.Fatalf("alerts %+v", alerts)
+	}
+	// What was planted while learning is new once a second network has it.
+	take("https://planted.example.org/x.js", "script-src-elem", "n2", later)
+	if e := entry(t, s, Script, "https://planted.example.org"); e.State != New || len(alerts) != 2 {
+		t.Errorf("planted: %+v, %d alerts", e, len(alerts))
+	}
+	sm := s.Summaries(later)
+	if len(sm) != 1 || sm[0].New != 2 || sm[0].Learning || sm[0].Entries[0].State != New || s.NewCount() != 2 {
+		t.Errorf("summary %+v", sm)
+	}
+	if sm[0].Entries[0].Networks != nil {
+		t.Error("the networks' hashes are no reader's business")
+	}
+
+	// A person confirms it: known, never new again.
+	if !s.Confirm(site, Connect, "https://skim.example.org", "ops", later) || s.Confirm(site, Connect, "https://other.example", "ops", later) {
+		t.Fatal("confirm")
+	}
+	if e := entry(t, s, Connect, "https://skim.example.org"); e.State != Known || e.By != "ops" {
+		t.Errorf("confirmed %+v", e)
+	}
+}
+
+func TestRefused(t *testing.T) {
+	s := store(Options{})
+	for name, body := range map[string][]byte{
+		"not json":       []byte("{"),
+		"no report":      []byte(`{"x":1}`),
+		"reporting api":  []byte(`[{"type":"csp-violation","body":{}}]`),
+		"another site":   rep("https://other.example.org/", "https://cdn.example.net/a.js", "script-src-elem"),
+		"other scheme":   rep("file:///shop.example.com/", "https://cdn.example.net/a.js", "script-src-elem"),
+		"other kind":     rep("https://shop.example.com/", "https://img.example.net/a.png", "img-src"),
+		"no origin":      rep("https://shop.example.com/", "javascript:void(0)", "script-src-elem"),
+		"lookalike host": rep("https://shop.example.com.evil.example/", "https://cdn.example.net/a.js", "script-src-elem"),
+	} {
+		if ok, _ := s.Take(body, site, "n1", "c1", t0); ok {
+			t.Errorf("%s was kept", name)
+		}
+	}
+	if len(s.Summaries(t0)) != 0 || s.Refused.Load() != 8 || s.Accepted.Load() != 0 {
+		t.Errorf("refused %d accepted %d", s.Refused.Load(), s.Accepted.Load())
+	}
+	// A trailing dot names the same host.
+	if ok, _ := s.Take(rep("https://shop.example.com./", "inline", "script-src-elem"), site, "n1", "c1", t0); !ok {
+		t.Error("trailing dot")
+	}
+}
+
+func TestBounds(t *testing.T) {
+	s := store(Options{})
+	// A client's minute.
+	for i := range perClient + 5 {
+		s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://o%d.example.net/", i), "connect-src"), site, "n1", "c1", t0)
+	}
+	if got := s.Accepted.Load(); got != perClient {
+		t.Errorf("one client kept %d in a minute", got)
+	}
+	if ok, _ := s.Take(rep("https://shop.example.com/", "https://next.example.net/", "connect-src"), site, "n1", "c1", t0.Add(time.Minute)); !ok {
+		t.Error("the next minute")
+	}
+
+	// A host full of forged origins pushes out its own kind, never what
+	// several networks reported.
+	s = store(Options{Confirm: 2})
+	for _, n := range []string{"n1", "n2"} {
+		s.Take(rep("https://shop.example.com/", "https://cdn.example.net/a.js", "script-src-elem"), site, n, n, t0)
+	}
+	for i := range maxEntries + 10 {
+		c := fmt.Sprintf("c%d", i)
+		at := t0.Add(time.Duration(i) * time.Second)
+		if ok, _ := s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://f%d.example.net/", i), "connect-src"), site, "n9", c, at); !ok {
+			t.Fatalf("forged %d not kept", i)
+		}
+	}
+	sm := s.Summaries(t0)
+	if n := len(sm[0].Entries); n != maxEntries {
+		t.Errorf("%d entries", n)
+	}
+	if entry(t, s, Script, "https://cdn.example.net").State != Learned {
+		t.Error("the learned origin was pushed out")
+	}
+	for _, e := range sm[0].Entries {
+		if e.Origin == "https://f0.example.net" {
+			t.Error("the oldest forged one stayed")
+		}
+	}
+
+	// Many lists for one origin stay short.
+	s = store(Options{})
+	for i := range 20 {
+		n := fmt.Sprintf("n%d", i)
+		s.Take(rep(fmt.Sprintf("https://shop.example.com/p%d", i), fmt.Sprintf("https://cdn.example.net/%d.js", i), "script-src-elem"), site, n, n, t0)
+	}
+	e := entry(t, s, Script, "https://cdn.example.net")
+	if len(e.Pages) != maxPages || len(e.URLs) != maxURLs || e.Reports != maxNetworks || e.Count != 20 {
+		t.Errorf("%+v", e)
+	}
+}
+
+func TestAlertsPerHour(t *testing.T) {
+	s := store(Options{Confirm: 1})
+	alerts := 0
+	s.OnNew = func(Entry) { alerts++ }
+	s.Take(rep("https://shop.example.com/", "inline", "script-src-elem"), site, "n0", "c0", t0) // starts learning
+	later := t0.Add(2 * time.Hour)
+	for i := range AlertsPerHour + 3 {
+		s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://x%d.example.net/", i), "connect-src"), site, "n1", "c1", later)
+	}
+	if alerts != AlertsPerHour || s.Flagged.Load() != AlertsPerHour+3 || s.Quiet.Load() != 3 {
+		t.Errorf("alerts %d flagged %d quiet %d", alerts, s.Flagged.Load(), s.Quiet.Load())
+	}
+	s.Take(rep("https://shop.example.com/", "https://y.example.net/", "connect-src"), site, "n1", "c2", later.Add(time.Hour))
+	if alerts != AlertsPerHour+1 {
+		t.Error("the next hour alerts again")
+	}
+}
+
+func TestSnapshotRestore(t *testing.T) {
+	s := store(Options{Confirm: 1})
+	s.Take(rep("https://shop.example.com/", "https://cdn.example.net/a.js", "script-src-elem"), site, "n1", "c1", t0)
+	s.Take(rep("https://shop.example.com/", "https://x.example.net/", "connect-src"), site, "n1", "c1", t0.Add(2*time.Hour))
+	data, err := s.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := store(Options{Confirm: 1})
+	if err := r.Restore(data); err != nil {
+		t.Fatal(err)
+	}
+	if entry(t, r, Script, "https://cdn.example.net").State != Learned || entry(t, r, Connect, "https://x.example.net").State != New {
+		t.Errorf("%+v", r.Summaries(t0))
+	}
+	if r.Summaries(t0)[0].Since != t0 {
+		t.Error("the learning's start")
+	}
+	// Restoring again changes nothing; a confirmed one stays known.
+	r.Confirm(site, Connect, "https://x.example.net", "ops", t0)
+	_ = r.Restore(data)
+	if e := entry(t, r, Connect, "https://x.example.net"); e.State != Known || e.Count != 1 {
+		t.Errorf("%+v", e)
+	}
+	if r.Restore([]byte("{")) == nil {
+		t.Error("a broken snapshot")
+	}
+}
+
+// fakeSet is a cluster.Set in memory.
+type fakeSet struct {
+	mu sync.Mutex
+	m  map[string]string
+	n  int
+}
+
+func (f *fakeSet) Load() (map[string]string, int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.m), int64(f.n), nil
+}
+
+func (f *fakeSet) Put(pairs ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := 0; i+1 < len(pairs); i += 2 {
+		f.m[pairs[i]] = pairs[i+1]
+	}
+	f.n++
+	return nil
+}
+
+// Two workers share one inventory: what one learned and what a person
+// confirmed on one, the other has after a Sync.
+func TestShared(t *testing.T) {
+	set := &fakeSet{m: map[string]string{}}
+	a := NewStore(Options{Learn: time.Hour, Confirm: 3}, set, "w1")
+	b := NewStore(Options{Learn: time.Hour, Confirm: 3}, set, "w2")
+	body := rep("https://shop.example.com/", "https://cdn.example.net/a.js", "script-src-elem")
+	a.Take(body, site, "n1", "c1", t0)
+	b.Take(body, site, "n2", "c2", t0.Add(time.Minute)) // b's first: its own since
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Summaries(t0)[0].Since; got != t0 {
+		t.Errorf("b learns since %s", got)
+	}
+	if e := entry(t, b, Script, "https://cdn.example.net"); e.Reports != 2 {
+		t.Errorf("b %+v", e)
+	}
+	// Writes are few: a further report a minute later writes nothing.
+	n := set.n
+	a.Take(body, site, "n1", "c1", t0.Add(2*time.Minute))
+	if set.n != n {
+		t.Error("an unchanged entry was written again at once")
+	}
+	a.Confirm(site, Script, "https://cdn.example.net", "ops", t0)
+	_ = b.Sync()
+	if e := entry(t, b, Script, "https://cdn.example.net"); e.State != Known || e.By != "ops" {
+		t.Errorf("b after confirm %+v", e)
+	}
+	// What is not an entry is left out.
+	set.Put("x", "{}", "w3|"+site+" script https://bad.example", `{"host":"other.example","kind":"script","origin":"https://bad.example"}`)
+	_ = b.Sync()
+	for _, sm := range b.Summaries(t0) {
+		if sm.Host == "other.example" {
+			t.Error("an entry under another's key")
+		}
+	}
+}
+
+func TestOptions(t *testing.T) {
+	var o Options
+	if err := o.Check(); err != nil || o.Sample != DefaultSample || o.Learn != DefaultLearn || o.Confirm != DefaultConfirm {
+		t.Errorf("%v %+v", err, o)
+	}
+	for _, bad := range []Options{{Sample: -1}, {Learn: time.Minute}, {Confirm: maxNetworks + 1}, {Confirm: -1}} {
+		if bad.Check() == nil {
+			t.Errorf("%+v passed", bad)
+		}
+	}
+	if p := Policy(); !strings.Contains(p, "script-src 'none'") || !strings.Contains(p, "connect-src 'none'") || !strings.HasSuffix(p, "report-uri "+Path) {
+		t.Error(p)
+	}
+}
+
+func mustURL(s string) *url.URL {
+	u, err := url.Parse(s)
+	if err != nil {
+		panic(err)
+	}
+	return u
+}

@@ -1025,6 +1025,7 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/clients/{ip}/allow", op(a.allowClient))
 	mux.HandleFunc("POST /api/bypass", op(a.setBypass))
 	mux.HandleFunc("DELETE /api/bypass/{host}", op(a.removeBypass))
+	mux.HandleFunc("POST /api/pagescripts/known", op(a.knownOrigin))
 	mux.HandleFunc("POST /api/hosts", adm(a.addHosts))
 	mux.HandleFunc("DELETE /api/hosts/{name}", adm(a.removeHost))
 	mux.HandleFunc("PUT /api/services/{id}/key", adm(a.setServiceKey))

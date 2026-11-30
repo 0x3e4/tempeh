@@ -40,6 +40,7 @@ const (
 	MCP          = "mcp"           // an MCP client acted, or one of its tokens turned up where it should not
 	Anomaly      = "anomaly"       // traffic left what is normal for the hour, and came back (internal/learn)
 	LoginUnusual = "login_unusual" // a good login came from a place new to its account (login.unusual)
+	PageScript   = "page_script"   // a site's pages ran a script from, or sent data to, an origin new to them (page_scripts)
 )
 
 // Severities, as Apprise names them.
@@ -85,6 +86,7 @@ var Kinds = []struct{ Kind, Means string }{
 	{MCP, "an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"},
 	{Anomaly, "traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"},
 	{LoginUnusual, "a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels"},
+	{PageScript, "a site's pages ran a script from an origin new to them, or sent data to one, as several visitors' browsers reported"},
 }
 
 // Notifier queues events and delivers them in batches. Its options can be

@@ -1,0 +1,95 @@
+# Page scripts
+
+A skimmer that steals card numbers does not need the server. A changed
+script on a CDN, a tag manager that loads one more, or a line slipped
+into the shop's own code, and the checkout page sends what the visitor
+types to an address nobody chose. The server and tempeh only see that
+page leave, as they always do; the visitor's browser sees what it runs.
+
+With `page_scripts`, tempeh asks a sample of the visitors' browsers what
+the pages load: every script they run and every address they send data
+to, also what a script loads in turn. It keeps an inventory per host,
+and once it knows what a host's pages load, a new origin is flagged on
+the dashboard and alerts.
+
+```yaml
+page_scripts:
+  enabled: true
+  # hosts: ["shop.example.com"]   # default: every host tempeh serves
+  # sample: 20                    # one HTML page view in 20 asks
+  # learn: 168h                   # what comes in the first week is how it is
+  # confirm: 3                    # networks that must report an origin
+```
+
+Applied on reload. The inventory is on the dashboard under *system* →
+*status*, as *Page scripts*.
+
+## How it works
+
+On one HTML page in `sample`, tempeh adds a policy that only reports:
+
+```text
+Content-Security-Policy-Report-Only: script-src 'none'; connect-src 'none'; report-uri /.tempeh/csp
+```
+
+Nothing is blocked, and the page works as it did. The browser reports
+each script the page runs (`script-src`: files, inline scripts, `eval`)
+and each address it sends a request to (`connect-src`: `fetch`, XHR,
+WebSockets, beacons) to `/.tempeh/csp` on the same origin. All major
+browsers send these reports.
+
+| | |
+|---|---|
+| Asked | on the upstream's HTML answers below 400 to a browser's page view. Not on tempeh's own pages (challenge, waiting room, error pages), which run tempeh's scripts, nor on an answer with `Cache-Control: public` or `s-maxage`, which a shared cache would hand to every visitor with the policy. |
+| Beside | a policy of the upstream's stays as it is: a browser checks each policy on its own. |
+| The endpoint | `POST /.tempeh/csp` with `application/csp-report`, at most 16 KB. It is tempeh's: never forwarded, also with `page_scripts` off (then 404). |
+| Kept | the origin (`https://cdn.example.net`, or `inline`, `eval`, `data`, `blob`), up to five pages it was on and five addresses of it, without their query strings, and how often it was reported, by how many networks, first and last |
+
+## New origins
+
+An origin goes through these states:
+
+| | |
+|---|---|
+| *too few reports* | fewer than `confirm` networks (/24, /64) reported it yet |
+| *learned* | `confirm` networks reported it while the host was learned: the first `learn` after its first report. That is how the site is. |
+| *new* | `confirm` networks reported it after that. Flagged, and `notify` alerts (`page_script`). |
+| *known* | the host's own origin, or one a person marked known |
+
+An origin that turns up new usually is one of three things: the site
+added a script or a service, a script it loads changed and loads another,
+or someone put code on the pages. The alert and the dashboard say which
+pages it was on and what was loaded. If it is the site's, an operator
+marks it *known* on the dashboard (or `POST /v1/pagescripts/known`), and
+it is never new again.
+
+Learning needs visitors: a host with few page views takes longer to show
+all it loads, and what a rare page loads may come up new after the
+learning. Mark it known once, and it stays so.
+
+## What a report is worth
+
+Anyone can send one. A report is the browser's word, so tempeh lists it
+and alerts on it, and never acts on it otherwise: no score, no ban, no
+block. To keep forged reports from deciding what is new:
+
+| | |
+|---|---|
+| Networks | an origin counts only once `confirm` distinct networks reported it, every onion visitor one network. One that a single network reports while the host is learned stays *too few reports*, and comes up new later. |
+| Bounds | 60 reports a minute from one client, 1000 origins a host and 500 hosts; when a host is full, the oldest origin with too few reports makes room, never a learned or known one |
+| Alerts | 5 an hour per host at most; past that, origins are flagged on the dashboard only |
+| Sites | a report about a page of another host is dropped |
+
+`confirm` is a bar for one client, not for a botnet: whoever sends from
+many networks can still make an origin new, and so an alert. That is a
+false alarm, not a hole.
+
+With [Redis](several-hosts-redis.md#several-hosts-redis), the workers keep
+one inventory (`pagescripts`): each writes what it saw, read by the
+others every minute, and an alert goes out once. Each worker also keeps
+its copy next to the stats (`page-scripts.json`).
+
+`GET /v1/pagescripts` (viewer) returns the settings and each host's
+inventory. Prometheus has `tempeh_page_scripts_reports_total`,
+`tempeh_page_scripts_reports_refused_total`,
+`tempeh_page_scripts_flagged_total` and `tempeh_page_scripts_new`.

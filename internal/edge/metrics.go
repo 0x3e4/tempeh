@@ -98,6 +98,12 @@ func (s *Server) WriteMetrics(w io.Writer) {
 		counter("tempeh_nel_reports_total", "Network error reports from browsers kept (nel), by this worker.", s.NEL.Accepted.Load())
 		counter("tempeh_nel_reports_refused_total", "Network error reports dropped: malformed, about another site, too many from one client, or too large.", s.NEL.Refused.Load())
 	}
+	if s.PageScripts != nil {
+		counter("tempeh_page_scripts_reports_total", "Reports of what a page loaded kept (page_scripts), by this worker.", s.PageScripts.Accepted.Load())
+		counter("tempeh_page_scripts_reports_refused_total", "Reports of what a page loaded dropped: malformed, about another site, too many from one client, too large, or the inventory full.", s.PageScripts.Refused.Load())
+		counter("tempeh_page_scripts_flagged_total", "Origins new to a site's pages this worker flagged, alerted on or not.", s.PageScripts.Flagged.Load())
+		gauge("tempeh_page_scripts_new", "Origins flagged new to a site's pages and not yet marked known, as this worker has them.", float64(s.PageScripts.NewCount()))
+	}
 
 	if ps := slices.DeleteFunc(s.ProofStatus(), func(p ProofStatus) bool { return p.Header == "" }); len(ps) > 0 {
 		fmt.Fprintln(w, "# HELP tempeh_proxy_proof_total Requests through a named proxy of proxy_proof, by what their proof said.")

@@ -57,6 +57,7 @@ var reloaded = map[string]bool{
 	"onion_location":           true,  // SetLimits
 	"nel":                      true,  // SetLimits; the store is there from the start
 	"waiting_room":             true,  // SetLimits: Room.Configure, the cookie's name
+	"page_scripts":             true,  // SetLimits: PageScripts.Configure; the store is there from the start
 }
 
 // restartOnly names what changed between two configurations that only a

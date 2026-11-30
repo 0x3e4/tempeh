@@ -52,6 +52,7 @@
 | `internal/verify` | verification of crawler claims: address lists, reverse DNS, Web Bot Auth |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |
 | `internal/nel` | the network error reports browsers send (Network Error Logging): the policy headers, the checks, the counts |
+| `internal/pagescripts` | what the sites' pages load, from browsers' CSP reports: the reporting policy, the checks, the inventory per host, learning and new origins |
 | `internal/notify` | alerts through Apprise (batching, attack detection) |
 | `internal/api` | admin API, the dashboard, and the MCP server with its OAuth endpoints |
 | `internal/config` | tempeh.yaml: defaults, environment, checks |

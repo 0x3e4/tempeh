@@ -114,6 +114,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **Safe rollout** | Shadow mode with a verdict per rule from a week of what it would have done enforced, per-rule modes (`enforce`, `shadow`, `off`), `simulate` replays and `sigma test` dry runs. [More](running-it-for-real.md#when-a-rule-in-shadow-is-ready) |
 | **Anomalies** | tempeh learns each host's normal traffic per hour of the day, from its good requests only, and says when it leaves it: floods, waves of errors, visitors from networks it never saw, a site whose visitors fell away. What an attack's requests share and good ones do not comes as a rule to test. Rules can read it as `anomaly.*`. [More](anomalies.md#anomalies) |
 | **Attacks** | What was refused, and what got past that a rule saw, gathered into attacks: one actor, one kind, one host, with who, where and how it went in a sentence and its requests over time. What got past comes first, then what is new. [More](attacks.md#attacks) |
+| **Page scripts** | Visitors' browsers report every script a page runs and every address it sends data to. tempeh learns what each site loads and alerts on a new origin: a skimmer, a changed third-party script. [More](page-scripts.md#page-scripts) |
 
 ### How tempeh answers
 

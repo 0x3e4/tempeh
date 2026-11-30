@@ -6077,6 +6077,72 @@
       sum.capped ? el("p", { class: "meta" }, tr("Counted over the latest {n} reports.", { n: fmt(1000) })) : null);
   }
 
+  // What the sites' pages load, as browsers report it (page_scripts): the
+  // new origins first, each a reader can mark the site's.
+  const SCRIPT_STATES = {
+    new: () => el("span", { class: "badge badge--weak" }, tr("new")),
+    pending: () => el("span", { class: "badge" }, tr("too few reports")),
+    learned: () => el("span", { class: "badge" }, tr("learned")),
+    known: () => el("span", { class: "badge" }, tr("known")),
+  };
+  function renderPageScripts(rep) {
+    const head = $("scripts-head"), box = $("scripts");
+    const sites = (rep && rep.sites) || [];
+    head.hidden = !rep || (!rep.enabled && !sites.length);
+    if (head.hidden) {
+      box.replaceChildren();
+      return;
+    }
+    const rows = sites.flatMap((s) => s.entries.map((e) => ({ ...e, site: s })));
+    const learning = sites.filter((s) => s.learning);
+    const note = el("p", { class: "meta" }, rep.enabled
+      ? (rep.sample > 1 ? tr("One HTML page in {n} asks the browser to report every script it runs and every address it sends data to; nothing is blocked.", { n: fmt(rep.sample) })
+        : tr("Every HTML page asks the browser to report every script it runs and every address it sends data to; nothing is blocked.")) + " " +
+        tr("An origin counts once {confirm} networks reported it: what came while a host was learned is how it is, what comes after is new and alerts (page_script). Anyone can send a report: these are listed, never acted on.", { confirm: fmt(rep.confirm) })
+      : tr("page_scripts is off: this is what was reported while it was on."));
+    const still = learning.length ? el("p", { class: "meta" }, tr("Still learning:") + " ",
+      ...learning.flatMap((s, i) => [i ? ", " : "", el("span", { translate: "no" }, clean(s.host)), " (" + tr("until {when}", { when: relative(s.learned) }) + ")"])) : null;
+    if (!rows.length) {
+      full(box, note, still, el("p", { class: "meta" }, tr("No report yet.")));
+      return;
+    }
+    const what = (e) => e.kind === "connect" ? tr("sends to") : tr("runs a script from");
+    const origin = (e) => /^[a-z]+:\/\//.test(e.origin)
+      ? el("span", { class: "mono", translate: "no" }, ...urlParts(e.origin))
+      : el("span", {}, { inline: tr("inline scripts"), eval: tr("eval"), "wasm-eval": tr("WebAssembly compiled at run time"), data: tr("data: addresses"), blob: tr("blob: addresses"), "trusted-types-sink": tr("a Trusted Types sink") }[e.origin] || clean(e.origin));
+    const act = (e) => allowed.enabled && (e.state === "new" || e.state === "pending")
+      ? sureButton(tr("known"), () => knownOrigin(e), "ps:" + e.host + " " + e.kind + " " + e.origin) : null;
+    full(box, note, still,
+      grid("page-scripts", rows, [
+        { key: "host", label: tr("host"), sort: (e) => e.host },
+        { key: "origin", label: tr("origin"), sort: (e) => e.kind + " " + e.origin },
+        { key: "pages", label: tr("on the pages"), cls: "opt" },
+        { key: "reports", label: tr("reports"), cls: "num", sort: (e) => e.count },
+        { key: "last", label: tr("last"), cls: "opt", sort: (e) => e.last },
+        allowed.enabled ? { key: "act", label: "" } : null,
+      ], (e) => el("tr", { key: e.host + " " + e.kind + " " + e.origin },
+        el("td", { class: "nowrap" }, hostCell(e.host)),
+        el("td", {}, el("span", { class: "fact__sub" }, what(e), " ", SCRIPT_STATES[e.state] ? SCRIPT_STATES[e.state]() : null), origin(e),
+          (e.urls || []).length ? el("details", { class: "meta" }, el("summary", {}, e.urls.length === 1 ? tr("1 address") : tr("{n} addresses", { n: fmt(e.urls.length) })),
+            ...e.urls.map((u) => el("div", { class: "mono clip", title: clean(u), translate: "no" }, clean(u)))) : null,
+          e.by ? el("span", { class: "fact__sub" }, tr("marked known by {who}", { who: clean(e.by) })) : null),
+        el("td", { class: "opt" }, ...(e.pages || []).map((p) => el("div", { class: "mono clip", title: clean(p), translate: "no" }, clean(p)))),
+        el("td", { class: "num" }, fmt(e.count), el("span", { class: "fact__sub" }, (e.reported_by || 0) === 1 ? tr("1 network") : tr("{n} networks", { n: fmt(e.reported_by || 0) }))),
+        el("td", { class: "opt nowrap meta" }, relative(e.last), el("span", { class: "fact__sub" }, tr("first {when}", { when: relative(e.first) }))),
+        allowed.enabled ? el("td", { class: "nowrap" }, act(e)) : null), { cls: "compact", label: tr("Script pages") }));
+  }
+
+  async function knownOrigin(e) {
+    try {
+      await write("POST", "api/pagescripts/known", JSON.stringify({ host: e.host, kind: e.kind, origin: e.origin }));
+    } catch (err) {
+      say(clean(err.message), true);
+      return;
+    }
+    say(tr("{origin} is {host}'s now: no longer new.", { origin: clean(e.origin), host: clean(e.host) }));
+    await refresh();
+  }
+
   // An address that may break after its / . and :, never inside a name.
   const urlParts = (s) => clean(s).replace(/(:\/\/|[/.]|:(?!\/))/g, "$1\u0000").split("\u0000").filter(Boolean)
     .flatMap((p, i, all) => (i < all.length - 1 ? [p, el("wbr")] : [p]));
@@ -7732,7 +7798,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -7767,6 +7833,7 @@
       state.page === "apis" ? api("api/openapi/apis") : null,
       state.page === "settings" && state.sec === "status" ? api("api/nel") : null,
       api("api/rooms"),
+      state.page === "settings" && state.sec === "status" ? api("api/pagescripts") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -7833,6 +7900,7 @@
     }
     if (status.status === "fulfilled") renderStatus(status.value);
     if (nelRep.status === "fulfilled" && nelRep.value) renderNEL(nelRep.value);
+    if (scriptsRep.status === "fulfilled" && scriptsRep.value) renderPageScripts(scriptsRep.value);
     if (state.page === "settings" && state.sec === "status" && roomsRep.status === "fulfilled") renderRooms(roomsRep.value);
     if (stats.status === "fulfilled") {
       if (statsSeq > state.statsShown) { // not over newer figures a quick refresh drew

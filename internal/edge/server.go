@@ -49,6 +49,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/page"
+	"github.com/0x3e4/tempeh/internal/pagescripts"
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/privacypass"
 	"github.com/0x3e4/tempeh/internal/report"
@@ -170,6 +171,9 @@ type Server struct {
 	// NEL keeps the network error reports browsers send (nel); nil: none
 	// are asked for or taken.
 	NEL *nel.Store
+	// PageScripts keeps what the sites' pages load, as browsers report it
+	// (page_scripts); nil: none are asked for or taken.
+	PageScripts *pagescripts.Store
 	// Room is the waiting room of the hosts that have one open (nil: none).
 	Room *room.Room
 	// Load measures how each host's upstream copes, for the waiting room
@@ -667,6 +671,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == nel.Path && d.Action != engine.ActionBlock:
 		// tempeh's own, never forwarded: a browser's network error reports.
 		s.answerReports(rec, r, rc)
+		s.Counters.Allowed.Add(1)
+	case r.URL.Path == pagescripts.Path && d.Action != engine.ActionBlock:
+		// tempeh's own, never forwarded: what a browser saw a page load.
+		s.answerScripts(rec, r, rc)
 		s.Counters.Allowed.Add(1)
 	case d.Action == engine.ActionBlock:
 		s.Counters.Blocked.Add(1)

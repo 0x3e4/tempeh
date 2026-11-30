@@ -323,6 +323,18 @@ nel:
   enabled: false
   hosts: []               # as hosts takes them; empty: every host served
   max_age: 168h           # how long a browser keeps the policy (and reports after it is off)
+# Page scripts: on one HTML page view in sample, browsers report every script
+# the page runs and every address it sends data to (CSP report-only, nothing
+# blocked) to /.tempeh/csp. tempeh learns what each host's pages load and
+# alerts on a new origin (notify event page_script). Only the browsers' word:
+# listed and alerted on, never acted on. Applied on reload (docs "Page
+# scripts").
+page_scripts:
+  enabled: false
+  hosts: []               # as hosts takes them; empty: every host served
+  sample: 20              # one HTML page view in 20 asks
+  learn: 168h             # what comes in a host's first week is how it is
+  confirm: 3              # networks (/24, /64) that must report an origin
 # The waiting room (tempeh ctl wait, the dashboard's protection menu): while
 # it is open for a host, the host takes this many visitors at once, and the
 # others wait their turn on a page; scripts get 503 with Retry-After.

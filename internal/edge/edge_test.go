@@ -102,6 +102,12 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 			if own := r.URL.Query().Get("nel"); own != "" { // its own NEL policy
 				w.Header().Set("NEL", own)
 			}
+			if cc := r.URL.Query().Get("cache"); cc != "" {
+				w.Header().Set("Cache-Control", cc)
+			}
+			if own := r.URL.Query().Get("csp"); own != "" { // its own reporting policy
+				w.Header().Set("Content-Security-Policy-Report-Only", own)
+			}
 			io.WriteString(w, "<!doctype html><title>page</title>")
 			return
 		}

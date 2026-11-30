@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `page_scripts` keeps an inventory of what the sites' pages load: on one
+  HTML page view in `sample` (20) of the upstream's, tempeh adds a
+  `Content-Security-Policy-Report-Only` with `script-src 'none';
+  connect-src 'none'`, and browsers report every script the page runs and
+  every address it sends data to, also what a script loads in turn, to
+  `/.tempeh/csp`. Nothing is blocked. An origin counts once `confirm` (3)
+  networks reported it: during a host's first `learn` (a week) it is
+  learned, after that it is new, flagged on the dashboard (*system* →
+  *status* → *Page scripts*) and alerted on (`notify` event
+  `page_script`, 5 an hour per host at most). An operator marks one
+  *known* (`POST /v1/pagescripts/known`); `GET /v1/pagescripts` lists the
+  inventory. Reports are bounded (16 KB, 60 a minute per client, 1000
+  origins a host, the oldest unconfirmed ones making room) and only kept
+  for a page of the host they were sent to. Not on tempeh's own pages nor
+  on answers a shared cache may keep. With Redis the workers keep one
+  inventory, each writing its own fields, and alert once.
+  `tempeh_page_scripts_reports_total`,
+  `tempeh_page_scripts_reports_refused_total`,
+  `tempeh_page_scripts_flagged_total`, `tempeh_page_scripts_new`.
+
 ## [0.34.0] - 2026-11-30
 
 ### Added

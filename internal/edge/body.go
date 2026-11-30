@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"slices"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/nel"
 	"github.com/0x3e4/tempeh/internal/page"
+	"github.com/0x3e4/tempeh/internal/pagescripts"
 	"github.com/0x3e4/tempeh/internal/room"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
@@ -45,6 +47,8 @@ type hotLimits struct {
 	onionLocation  map[string]string // onion_location: host -> http://<name>.onion
 	nelFor         func(host string) bool
 	nelMaxAge      time.Duration
+	scriptsFor     func(host string) bool // page_scripts
+	scriptsSample  int
 	roomCookie     string // waiting_room.cookie
 	roomAuto       func(host string) (room.Auto, bool)
 	canary         bool          // agent_canary.enabled
@@ -93,10 +97,13 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
 	s.configureSites()
 	if s.Room != nil {
 		s.Room.Configure(cfg.RoomFor)
+	}
+	if s.PageScripts != nil {
+		s.PageScripts.Configure(cfg.PageScripts)
 	}
 	for host, loc := range cfg.OnionLocations() {
 		if name := strings.TrimPrefix(strings.TrimPrefix(loc, "https://"), "http://"); !cfg.Serves(name) {
@@ -124,6 +131,27 @@ func (s *Server) nelPolicy(h http.Header, req *engine.Request) {
 	n, reportTo := nel.Headers("https://"+req.Host, lim.nelMaxAge)
 	h.Set("NEL", n)
 	h.Add("Report-To", reportTo) // beside any group of the upstream's
+}
+
+// scriptsPolicy asks the browser to report every script a page runs and
+// every address it sends a request to (page_scripts), on one HTML page of
+// the upstream's in page_scripts.sample, and only report: nothing is
+// blocked. Beside any policy of the upstream's, which stays as it is.
+// tempeh's own pages, its error pages too, run tempeh's scripts, not the
+// site's, and a page a shared cache may keep would carry the policy to
+// every visitor: neither gets it.
+func (s *Server) scriptsPolicy(resp *http.Response, req *engine.Request) {
+	lim := s.limits.Load()
+	if req == nil || s.PageScripts == nil || lim.scriptsFor == nil || resp.StatusCode >= 400 ||
+		!wantsPage(resp.Request) || sharedCacheable(resp.Header) ||
+		!strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") ||
+		!lim.scriptsFor(stats.Host(req.Host)) {
+		return
+	}
+	if lim.scriptsSample > 1 && rand.IntN(lim.scriptsSample) != 0 {
+		return
+	}
+	resp.Header.Add("Content-Security-Policy-Report-Only", pagescripts.Policy())
 }
 
 // onionLocation sets Onion-Location on an HTML answer to a host with an
@@ -332,6 +360,7 @@ func (s *Server) checkResponse(resp *http.Response) error {
 	}
 	if rc != nil {
 		s.pageHeaders(resp.Header, rc.req) // after replaceError: its page is HTML too
+		s.scriptsPolicy(resp, rc.req)
 	}
 	if rc != nil && s.Sites != nil && resp.StatusCode == http.StatusOK && wantsPage(resp.Request) &&
 		strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {

@@ -140,6 +140,7 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | `tempeh_offender_bans_skipped_total` | repeat offenders left unbanned at `state.offender_bans.max_active` or `per_minute` (their reputation still blocks them) |
 | `tempeh_onion_refused_total` | connections to `listen.onion` closed for want of a PROXY header naming a Tor circuit |
 | `tempeh_nel_reports_total`, `tempeh_nel_reports_refused_total` | [network error reports](network-errors.md#network-errors-browsers-report) from browsers kept by this worker, and dropped |
+| `tempeh_page_scripts_reports_total`, `tempeh_page_scripts_reports_refused_total`, `tempeh_page_scripts_flagged_total`, `tempeh_page_scripts_new` | [reports of what a page loaded](page-scripts.md#page-scripts) kept by this worker and dropped, origins it flagged new, and those new and not yet marked known |
 | `tempeh_room_active`, `tempeh_room_capacity`, `tempeh_room_waiting`, `tempeh_room_store_failed_total` | per host with a [waiting room](waiting-room.md#waiting-room) open: visitors inside, how many it takes, tickets waiting; and the times its store did not answer |
 | `tempeh_host_upstream_in_flight`, `tempeh_host_upstream_median_seconds`, `tempeh_host_upstream_failed_ratio` | per host: requests at its upstream now (per worker), the median time to the first byte and the share of answers it failed over the last 30s, as [`waiting_room.auto`](waiting-room.md#opening-by-itself) judges them |
 | `tempeh_notifications_sent_total`, `tempeh_notifications_failed_total`, `tempeh_notifications_dropped_total` | with `notify`: messages delivered to Apprise, not accepted, dropped with the queue full |
@@ -286,6 +287,8 @@ one 401.
 | `GET /v1/attacks`, `GET /v1/attacks/{id}` | viewer | [attacks](attacks.md#attacks) under way and ended this week, in the order they matter (`host`, `kind`, `all=1`, `limit`); one with every list and the same actor's other attacks on the host |
 | `GET /v1/rooms` | viewer | the [waiting rooms](waiting-room.md#watching-it) visited while open (inside, capacity, waiting, let in a minute) and how each host's upstream copes, as `waiting_room.auto` judges it |
 | `GET /v1/nel` | viewer | whether tempeh asks browsers for [network error reports](network-errors.md#network-errors-browsers-report), and what those of the last 24 hours say: counts by host and kind, the latest |
+| `GET /v1/pagescripts` | viewer | what the sites' pages load as browsers report it ([Page scripts](page-scripts.md#page-scripts)): the settings and each host's inventory, new origins first |
+| `POST /v1/pagescripts/known` | operator | marks an origin a host's pages load as the site's (`host`, `kind`: `script` or `connect`, `origin`): no longer new |
 | `GET /v1/patterns?window=1h` | viewer | [rules suggested](anomalies.md#patterns-rules-from-an-attack) from what the suspicious requests had in common and good ones did not, each with its rule if added already |
 | `GET /v1/tls/names` | viewer | the names of the cipher suites, extensions and signature algorithms tempeh knows, by 4-digit hex code, and which cipher suites are weak ([The TLS hello](client-signals.md#the-tls-hello)) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |

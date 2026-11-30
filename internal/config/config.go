@@ -41,6 +41,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/page"
+	"github.com/0x3e4/tempeh/internal/pagescripts"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/room"
 	"github.com/0x3e4/tempeh/internal/sigma"
@@ -274,6 +275,13 @@ type Config struct {
 	// report"). Applied on reload.
 	NEL      nel.Options `yaml:"nel"`
 	nelHosts []string    // NEL.Hosts, normalized
+
+	// PageScripts keeps an inventory of the scripts a site's pages run and
+	// where they send data, as browsers report it on a sample of page
+	// views, and alerts on a new origin (docs "Page scripts"). Applied on
+	// reload.
+	PageScripts      pagescripts.Options `yaml:"page_scripts"`
+	pageScriptsHosts []string            // PageScripts.Hosts, normalized
 
 	// WaitingRoom is how many visitors a host takes while its waiting room
 	// is open (tempeh ctl wait, the dashboard): those over it wait their
@@ -815,6 +823,13 @@ func (c *Config) LoginUnusual() bool {
 // names it or is empty.
 func (c *Config) NELFor(host string) bool {
 	return c.NEL.Enabled && c.Serves(host) && (len(c.nelHosts) == 0 || HostMatches(c.nelHosts, host))
+}
+
+// PageScriptsFor reports whether tempeh asks browsers what host's pages
+// (normalized) load: page_scripts is on, tempeh serves the host, and
+// page_scripts.hosts names it or is empty.
+func (c *Config) PageScriptsFor(host string) bool {
+	return c.PageScripts.Enabled && c.Serves(host) && (len(c.pageScriptsHosts) == 0 || HostMatches(c.pageScriptsHosts, host))
 }
 
 // LoginWatched says whether tempeh watches logins: endpoints, or the
@@ -1413,6 +1428,16 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("nel.hosts: %q is not a host name, an address or *.domain", h)
 		}
 		c.nelHosts = append(c.nelHosts, n)
+	}
+	if err := c.PageScripts.Check(); err != nil {
+		return nil, err
+	}
+	for _, h := range c.PageScripts.Hosts {
+		n, ok := HostPattern(h)
+		if !ok {
+			return nil, fmt.Errorf("page_scripts.hosts: %q is not a host name, an address or *.domain", h)
+		}
+		c.pageScriptsHosts = append(c.pageScriptsHosts, n)
 	}
 	if err := c.loadWaitingRoom(); err != nil {
 		return nil, err

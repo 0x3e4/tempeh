@@ -518,6 +518,13 @@ func cmdRun(args []string) error {
 	} else {
 		srv.NEL = nel.NewStore(nil)
 	}
+	// What the sites' pages load, as browsers report it (page_scripts): one
+	// inventory for every worker with Redis; this worker's file besides.
+	srv.PageScripts = newPageScripts(cfg, cl, srv.Notifier, log)
+	pageScriptsKeeper(srv.PageScripts, pageScriptsFile(cfg)).restore(nil, log)
+	if err := srv.PageScripts.Sync(); err != nil {
+		log.Warn("the other workers' page scripts not read", "err", err)
+	}
 	// The waiting room (tempeh ctl wait): one queue per host for every worker
 	// with Redis, else this worker's own.
 	if cl != nil {
@@ -749,6 +756,10 @@ func cmdRun(args []string) error {
 	trafficSaved := trafficKeeper(srv.Learn, trafficFile(cfg)).keep(stopped, cl, log)
 	rolloutSaved := rolloutKeeper(srv.Rollout, rolloutFile(cfg)).keep(stopped, cl, log)
 	attacksSaved := attacksKeeper(srv.Attacks, attacksFile(cfg)).keep(stopped, cl, log)
+	scriptsSaved := pageScriptsKeeper(srv.PageScripts, pageScriptsFile(cfg)).keep(stopped, nil, log)
+	if cl != nil {
+		go syncPageScripts(ctx, srv.PageScripts, log)
+	}
 	knownSaved := make(chan struct{})
 	if srv.Known != nil {
 		knownSaved = knownKeeper(srv.Known, knownFile(cfg)).keep(stopped, cl, log)
@@ -1048,7 +1059,7 @@ func cmdRun(args []string) error {
 	err = srv.Run(ctx)
 	close(stopped)
 	late := time.After(15 * time.Second)
-	for _, done := range []chan struct{}{trafficSaved, rolloutSaved, attacksSaved, knownSaved} {
+	for _, done := range []chan struct{}{trafficSaved, rolloutSaved, attacksSaved, knownSaved, scriptsSaved} {
 		select {
 		case <-done:
 		case <-late:

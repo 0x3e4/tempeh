@@ -92,6 +92,7 @@ nav:
       - anomalies.md
       - attacks.md
       - logins.md
+      - page-scripts.md
       - costs.md
       - countries-geoip.md
   - Bots and AI:
