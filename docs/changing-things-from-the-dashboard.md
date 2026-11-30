@@ -39,7 +39,8 @@ With `actions` on, the page offers:
 - upstream addresses drained or put in maintenance;
 - a mode per rule, adding rules, reloading them and fetching the Sigma
   rules;
-- for admins, also hosts, routes, bot rules, MCP endpoints, APIs, tokens,
+- for admins, also the score thresholds, hosts, routes, bot rules, MCP
+  endpoints, APIs, tokens,
   the pages' look and texts, alerts, address lists and the lookups.
 
 The [roles](signing-in-and-roles.md#signing-in-and-roles) say who may do which. Every change goes
@@ -93,6 +94,23 @@ A ban is neither: `allow` doesn't lift it, because bans are checked first.
 *Test a rule* can add what you tested, Sigma or CEL. A rule starts in
 shadow, and *Rules* switches it to enforce. A CEL rule can be pasted with or
 without `rules:` around it.
+
+### The score thresholds
+
+*Rules* has *Thresholds* below the list: from which score a request is
+challenged, tarpitted or blocked (`thresholds` in tempeh.yaml). Everyone
+sees what runs; an admin, where tempeh writes its file, changes them there.
+As you type, it says what the rules would decide over the last 24 hours'
+decisions in memory with the new values instead of those that run: how
+many would end differently, from what to what, with a link to some of
+them. Saving writes them into tempeh.yaml and reloads, every worker with
+Redis.
+
+The preview works from the rules that matched each request. It leaves out
+what tempeh decided past the rules (a bypass, the waiting room, a solved
+challenge), and it does not know which clients have solved a challenge:
+those are let through anyway. Challenge must be below tarpit and block,
+tarpit below block; 0 turns challenge or tarpit off.
 
 ### Editing your own rules
 
@@ -165,6 +183,7 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 | Bot rules (*Bots*) | `bots.categories.<category>` |
 | Rule modes | `rule_modes.<rule id>` |
 | Rule exceptions (*except here*) | `rule_exceptions.<rule id>` |
+| Score thresholds (*Rules*, *Thresholds*) | `thresholds.challenge`, `thresholds.tarpit`, `thresholds.block` |
 | MCP endpoints (*mcp*) | `mcp.endpoints`, each where it stands ([more](mcp-servers.md#adding-and-changing-mcp-endpoints)) |
 | APIs (*apis*) | `openapi.apis`, each where it stands ([more](apis-openapi.md#apis-on-the-dashboard)) |
 | The pages' look and texts | `pages`, or `pages.hosts.<host>` |

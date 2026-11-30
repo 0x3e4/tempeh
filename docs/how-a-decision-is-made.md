@@ -54,7 +54,9 @@ action:
 
 The total score plus the client's reputation is compared with
 `thresholds.challenge` (off by default), `thresholds.tarpit` (50) and
-`thresholds.block` (80).
+`thresholds.block` (80). Admins change them on the dashboard under *Rules*,
+with a preview of what the last day would have looked like ([The score
+thresholds](changing-things-from-the-dashboard.md#the-score-thresholds)).
 
 **An allow rule overrules.** When an enforced `allow` rule matched, the
 other rules that matched did nothing: the decision shows them as

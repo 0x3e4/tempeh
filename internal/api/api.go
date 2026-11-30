@@ -196,6 +196,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/rules/{id}/exceptions", op(a.addException))
 	mux.HandleFunc("DELETE /v1/rules/{id}/exceptions", op(a.removeException))
 	mux.HandleFunc("POST /v1/reload", write(a.reload))
+	mux.HandleFunc("POST /v1/thresholds/preview", read(a.previewThresholds))
+	mux.HandleFunc("PUT /v1/thresholds", write(a.setThresholds))
 	mux.HandleFunc("POST /v1/logs/test", write(a.testLogs))
 	mux.HandleFunc("GET /v1/sigma", read(a.listSigma))
 	mux.HandleFunc("POST /v1/sigma", write(a.addSigma))

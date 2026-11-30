@@ -438,6 +438,37 @@
     <div class="region" id="rules"></div>
   </section>
 
+  <section class="block" data-pg="rules" aria-labelledby="h-thresholds">
+    <div class="head">
+      <h2 id="h-thresholds">Thresholds</h2>
+      <p class="meta" id="thresholds-meta"></p>
+    </div>
+    <p class="meta block__lede">Every enforced rule that matches adds its points to the request's score, and the score decides what the request gets: from challenge it must solve a challenge, from tarpit it is slowed down, from block it is refused. A rule that asks for an action itself (block, labyrinth, tarpit, challenge, allow) gets it whatever the score. A rule in shadow adds nothing.</p>
+    <form id="thresholds-form" novalidate hidden>
+      <div class="field-row">
+        <span class="field">
+          <label for="th-challenge" class="field__label">challenge from</label>
+          <input id="th-challenge" class="input input--short" type="number" min="0" max="10000" step="1" inputmode="numeric">
+        </span>
+        <span class="field">
+          <label for="th-tarpit" class="field__label">tarpit from</label>
+          <input id="th-tarpit" class="input input--short" type="number" min="0" max="10000" step="1" inputmode="numeric">
+        </span>
+        <span class="field">
+          <label for="th-block" class="field__label">block from</label>
+          <input id="th-block" class="input input--short" type="number" min="1" max="10000" step="1" inputmode="numeric">
+        </span>
+      </div>
+      <p class="meta">0 turns challenge or tarpit off. Challenge must be below tarpit and block, tarpit below block.</p>
+      <div class="region" id="thresholds-preview" aria-live="polite"></div>
+      <div class="field-row">
+        <button type="submit" class="btn" id="th-save" disabled>save</button>
+        <button type="button" class="btn" id="th-reset" disabled>back to what runs</button>
+      </div>
+    </form>
+    <p class="meta" id="thresholds-note" hidden></p>
+  </section>
+
   <section class="block" data-pg="rules" aria-labelledby="h-test">
     <div class="head">
       <h2 id="h-test">Test a rule</h2>

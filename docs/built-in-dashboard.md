@@ -21,7 +21,7 @@ at its right end opens the pages.
 | | *anomalies* | where traffic left what is normal for the hour, the rules made from it, and the last week at a glance ([Anomalies](anomalies.md#anomalies)) |
 | | *bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
 | | *bans* | the active bans, each with the flag of where it came from |
-| protect | *rules* | the rules and the rule tester |
+| protect | *rules* | the rules, the score thresholds ([changed here](changing-things-from-the-dashboard.md#the-score-thresholds), with a preview) and the rule tester |
 | | *apis* | with `openapi.apis`: each API's document and the endpoints learned from its traffic; admins add and change APIs there ([APIs](apis-openapi.md#apis-on-the-dashboard)) |
 | configure | *hosts* | the names served, and those refused with 421 |
 | | *upstreams* | the routes |

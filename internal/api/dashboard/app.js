@@ -3307,7 +3307,7 @@
     note.hidden = !allowed.admin || !c;
     if (note.hidden) return;
     note.textContent = c.writes
-      ? tr("Hosts, routes, backends, bot rules, rule modes and pages changed here are written into {path}, the version before kept in the data directory.", { path: clean(c.path) })
+      ? tr("Hosts, routes, backends, bot rules, rule modes, thresholds and pages changed here are written into {path}, the version before kept in the data directory.", { path: clean(c.path) })
       : tr("Changes made here stay in the data directory: {why}. What tempeh.yaml sets is changed there.", { why: c.why ? clean(c.why) : tr("tempeh.yaml is not written") });
   }
 
@@ -6077,6 +6077,98 @@
       sum.capped ? el("p", { class: "meta" }, tr("Counted over the latest {n} reports.", { n: fmt(1000) })) : null);
   }
 
+  // The score thresholds (rules page): what runs for everyone; for an
+  // admin whose tempeh.yaml tempeh writes, a form that shows, as it is
+  // typed, what the rules would have decided over the last day with
+  // other thresholds, and saves them into the file.
+  const thresholding = { now: null, editing: false, seq: 0, timer: 0 };
+  const TH_KEYS = ["challenge", "tarpit", "block"];
+  const thresholdsText = (th) => [th.challenge ? tr("challenge at {n}", { n: fmt(th.challenge) }) : tr("no challenge by score"),
+    th.tarpit ? tr("tarpit at {n}", { n: fmt(th.tarpit) }) : tr("no tarpit by score"), tr("block at {n}", { n: fmt(th.block) })].join(", ");
+  function renderThresholds(th) {
+    if (!th) return;
+    thresholding.now = th;
+    $("thresholds-meta").textContent = thresholdsText(th);
+    const form = $("thresholds-form"), note = $("thresholds-note");
+    form.hidden = !allowed.admin || !writesConfig();
+    note.hidden = !allowed.admin || writesConfig();
+    if (!note.hidden) note.textContent = tr("tempeh.yaml is not written here ({why}): the thresholds are set there, under thresholds.", { why: clean((allowed.config && allowed.config.why) || "") });
+    if (form.hidden || thresholding.editing) return;
+    for (const k of TH_KEYS) $("th-" + k).value = String(th[k] || 0);
+    $("thresholds-preview").replaceChildren();
+    $("th-save").disabled = $("th-reset").disabled = true;
+  }
+  const typedThresholds = () => Object.fromEntries(TH_KEYS.map((k) => [k, Math.trunc(Number($("th-" + k).value) || 0)]));
+  // What is wrong with th, as the server checks it; "" for nothing.
+  function thresholdsWrong(th) {
+    if (th.block < 1 || th.block > 10000) return tr("Block is from 1 to 10000.");
+    if (th.tarpit < 0 || th.tarpit && th.tarpit >= th.block) return tr("Tarpit is 0 (off) or below block.");
+    if (th.challenge < 0 || th.challenge && (th.challenge >= th.block || th.tarpit && th.challenge >= th.tarpit)) return tr("Challenge is 0 (off) or below tarpit and block.");
+    return "";
+  }
+  const ACTION_WORD = { allow: () => tr("let through"), challenge: () => tr("challenged"), tarpit: () => tr("tarpitted"), block: () => tr("blocked"), labyrinth: () => tr("sent into the labyrinth") };
+  function renderThresholdsPreview(p) {
+    const box = $("thresholds-preview");
+    if (!p.checked) {
+      full(box, el("p", { class: "meta" }, tr("No decision of the rules in the last 24 hours in memory to try them on.")));
+      return;
+    }
+    const head = p.changed
+      ? tr("Of the {n} decisions the rules made since {when}, {changed} would have ended differently:", { n: fmt(p.checked), when: relative(p.since), changed: fmt(p.changed) })
+      : tr("Of the {n} decisions the rules made since {when}, none would have ended differently.", { n: fmt(p.checked), when: relative(p.since) });
+    const word = (a) => (ACTION_WORD[a] ? ACTION_WORD[a]() : clean(a));
+    full(box, el("p", {}, head),
+      p.shifts.length ? el("ul", {}, ...p.shifts.map((s) => el("li", {},
+        tr("{n} {from}, now {to}", { n: fmt(s.count), from: word(s.from), to: word(s.to) }), " ",
+        el("button", { type: "button", class: "link", title: tr("Show some of them"),
+          onclick: () => { filterQuery(s.samples.map((id) => "id:" + quoteQ(id)).join(" OR ")); } }, tr("some of them"))))) : null,
+      p.partial ? el("p", { class: "meta" }, tr("Stopped early: more decisions than it could go through in time.")) : null,
+      el("p", { class: "meta" }, tr("Worked out from the rules that matched each request. A client with a solved challenge is not challenged again; a client's reputation counts up to block.")));
+  }
+  function thresholdsTyped() {
+    thresholding.editing = true;
+    const th = typedThresholds(), now = thresholding.now || {};
+    const wrong = thresholdsWrong(th), same = TH_KEYS.every((k) => th[k] === (now[k] || 0));
+    $("th-reset").disabled = false;
+    $("th-save").disabled = !!wrong || same;
+    clearTimeout(thresholding.timer);
+    if (wrong) {
+      full($("thresholds-preview"), el("p", { class: "meta" }, mark("warn", wrong)));
+      return;
+    }
+    if (same) {
+      $("thresholds-preview").replaceChildren();
+      return;
+    }
+    const seq = ++thresholding.seq;
+    thresholding.timer = setTimeout(async () => {
+      try {
+        const p = await write("POST", "api/thresholds/preview", JSON.stringify(th));
+        if (seq === thresholding.seq) renderThresholdsPreview(p);
+      } catch (err) {
+        if (seq === thresholding.seq) full($("thresholds-preview"), el("p", { class: "meta" }, mark("warn", clean(err.message))));
+      }
+    }, 400);
+  }
+  $("thresholds-form").addEventListener("input", thresholdsTyped);
+  $("th-reset").addEventListener("click", () => {
+    thresholding.editing = false;
+    thresholding.seq++;
+    clearTimeout(thresholding.timer);
+    renderThresholds(thresholding.now);
+  });
+  $("thresholds-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const th = typedThresholds();
+    if (thresholdsWrong(th)) return;
+    doing(async () => {
+      const saved = await write("PUT", "api/thresholds", JSON.stringify(th));
+      thresholding.editing = false;
+      thresholding.seq++;
+      renderThresholds(saved);
+    }, () => tr("Thresholds saved: {what}.", { what: thresholdsText(th) }));
+  });
+
   // What the sites' pages load, as browsers report it (page_scripts): the
   // new origins first, each a reader can mark the site's.
   const SCRIPT_STATES = {
@@ -7899,6 +7991,7 @@
       renderBlocklist(blocked.status === "fulfilled" ? trimGone(blocked.value, "entries", (e) => "block:" + e.prefix) : null);
     }
     if (status.status === "fulfilled") renderStatus(status.value);
+    if (status.status === "fulfilled" && status.value) renderThresholds(status.value.thresholds);
     if (nelRep.status === "fulfilled" && nelRep.value) renderNEL(nelRep.value);
     if (scriptsRep.status === "fulfilled" && scriptsRep.value) renderPageScripts(scriptsRep.value);
     if (state.page === "settings" && state.sec === "status" && roomsRep.status === "fulfilled") renderRooms(roomsRep.value);

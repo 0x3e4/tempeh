@@ -253,6 +253,8 @@ one 401.
 | `POST /v1/rules/{id}/exceptions/test` `{"when":"…"}` | viewer | what the exception would take of the decisions in memory where the rule matched; changes nothing |
 | `GET/POST /v1/policies`, `DELETE /v1/policies/{id}` | viewer / admin | the CEL rules added at runtime, with their source and why one does not load. `POST` takes one rule's YAML, `?mode=` `shadow` (default), `enforce`, `off`, `rule`, or `keep` (the mode of the rule it replaces; shadow if new). The same id replaces the rule |
 | `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up, `warnings` rules too costly for ordinary large requests |
+| `POST /v1/thresholds/preview` | viewer | what the rules would decide over the last 24 hours' decisions in memory with other thresholds (`challenge`, `tarpit`, `block`): how many would end differently, from what to what, with some request ids ([The score thresholds](changing-things-from-the-dashboard.md#the-score-thresholds)) |
+| `PUT /v1/thresholds` | admin | sets the score thresholds (`challenge`, `tarpit`, `block`) in tempeh.yaml and reloads |
 | `POST /v1/logs/test` | admin | send every log output a test record; each output's state, counts and last error |
 | `GET /v1/sigma` | viewer | uploaded rules |
 | `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule, or replace the upload with its id; `?mode=` as for policies, `keep` included |

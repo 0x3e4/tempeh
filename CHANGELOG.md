@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The score thresholds on the dashboard: *Rules* has *Thresholds*, what
+  runs for everyone, and for an admin where tempeh writes tempeh.yaml a
+  form for challenge, tarpit and block. As you type, it says what the rules
+  would decide over the last 24 hours' decisions in memory with the new
+  values instead of those that run: how many would end differently, from
+  what to what, with a link to some of them. Saving writes `thresholds` into
+  tempeh.yaml and reloads, every worker with Redis, and goes to the audit
+  log. `POST /v1/thresholds/preview` (viewer) and `PUT /v1/thresholds`
+  (admin) do the same through the admin API.
+
 ## [0.35.0] - 2026-11-30
 
 ### Added
