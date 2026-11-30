@@ -58,6 +58,26 @@ The total score plus the client's reputation is compared with
 with a preview of what the last day would have looked like ([The score
 thresholds](changing-things-from-the-dashboard.md#the-score-thresholds)).
 
+**Hosts of their own.** A host can have thresholds of its own: strict for a
+shop, lax for an API its partners call all day.
+
+```yaml
+thresholds:
+  tarpit: 50
+  block: 80
+  hosts:
+    shop.example.com: {challenge: 30, block: 60}   # tarpit as above: 50
+    "*.api.example.com": {block: 120}
+```
+
+The closest entry decides: an exact name before `*.domain`, a longer
+domain before a shorter one. What an entry leaves out is as `thresholds` says.
+Everything that goes by the thresholds goes by the host's: what a request
+gets, what a rule in shadow would have done, how much of a client's
+reputation counts (up to the host's block, whatever it earned elsewhere),
+what a tarpit or challenge rule holds against it after the response, and
+what counts as a good request when tempeh learns the host's traffic.
+
 **An allow rule overrules.** When an enforced `allow` rule matched, the
 other rules that matched did nothing: the decision shows them as
 *overruled*, and they count nowhere. They add no score (in the shadow view

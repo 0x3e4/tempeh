@@ -739,7 +739,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ev.ResponseMatches = append(ev.ResponseMatches, engine.Match{Rule: "limits.session_cookies",
 				Title:  "set cookie " + rc.withheld + " to something other than a session id; response withheld",
 				Source: "limit", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: engine.PhaseResponse.String()})
-			penalty += float64(rs.Thresholds.Block)
+			penalty += float64(rs.For(req.Host).Block)
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
 				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", s.shown(req.ClientIP), "request_id", req.ID)
 		}
@@ -755,7 +755,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// held against it again, its ordinary requests would keep it up.
 		// Nor for the agent canary's URL a page made a browser load (any
 		// page can hold it) or another client had handed on (canaryHeld).
-		if !d.OnlyReputation(rs.Thresholds) {
+		if !d.OnlyReputation(rs.For(req.Host)) {
 			penalty = s.cfg.State.BlockPenalty
 		}
 	}
@@ -768,8 +768,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// headers is still refused on every rule it meets.
 	cross := rc.cross
 	ceiling := math.Inf(1)
-	if cross && rs.Thresholds.Block > 0 {
-		ceiling = float64(rs.Thresholds.Block - 1) // taken under the tracker's lock: no burst gets past it
+	if th := rs.For(req.Host); cross && th.Block > 0 {
+		ceiling = float64(th.Block - 1) // taken under the tracker's lock: no burst gets past it
 	}
 	extra := 0
 	if proxied {

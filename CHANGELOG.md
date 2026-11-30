@@ -18,6 +18,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tempeh.yaml and reloads, every worker with Redis, and goes to the audit
   log. `POST /v1/thresholds/preview` (viewer) and `PUT /v1/thresholds`
   (admin) do the same through the admin API.
+- `thresholds.hosts`: hosts with score thresholds of their own, an entry
+  setting any of challenge, tarpit and block and the rest as `thresholds`
+  says; the closest name decides (an exact one before `*.domain`).
+  Everything that went by the thresholds goes by the host's: the decision,
+  the shadow view, how much of a client's reputation counts (up to the
+  host's block), what a rule holds against the client after the response,
+  the cross-site ceiling, the rollout verdicts and what counts as a good
+  request for the learned traffic. On the dashboard, *Thresholds* has *for*
+  (empty for every host) with the preview counting only that host's
+  decisions, and lists the hosts of their own with *change* and *remove*.
+  `GET /v1/thresholds`, `PUT /v1/thresholds` with `host`,
+  `DELETE /v1/thresholds/hosts/{host}`.
+
+### Fixed
+
+- What tempeh learns as good traffic went by the thresholds tempeh
+  started with, also after a reload changed them; it goes by those that
+  run now.
 
 ## [0.35.0] - 2026-11-30
 

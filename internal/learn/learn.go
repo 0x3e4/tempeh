@@ -59,6 +59,20 @@ type Config struct {
 	// GoodBelow is the score a good request stays under: half the lowest
 	// threshold that acts.
 	GoodBelow int
+	// GoodBelowFor, when set, is GoodBelow for a host (normalized, "" for
+	// one tempeh does not serve): the thresholds that run now, the host's
+	// own (thresholds.hosts).
+	GoodBelowFor func(host string) int
+}
+
+// goodBelow is the score a good request to host stays under.
+func (c *Config) goodBelow(host string) int {
+	if c.GoodBelowFor != nil {
+		if n := c.GoodBelowFor(host); n > 0 {
+			return n
+		}
+	}
+	return c.GoodBelow
 }
 
 func (c *Config) defaults() {
@@ -100,7 +114,7 @@ type Sample struct {
 
 // good says whether s may teach: see the package comment.
 func (s *Sample) good(c *Config) bool {
-	return s.Allowed && !s.Banned && s.Score < c.GoodBelow && s.Status > 0 && s.Status < 400
+	return s.Allowed && !s.Banned && s.Score < c.goodBelow(s.Host) && s.Status > 0 && s.Status < 400
 }
 
 func (s *Sample) value(dim int) string {
@@ -473,7 +487,7 @@ func (l *Learner) Good(s Sample) bool { return s.good(&l.cfg) }
 // score is neither good nor suspicious when its answer was an error: a
 // visitor's 404 is no attack.
 func (l *Learner) Suspicious(s Sample) bool {
-	return !s.Allowed || s.Banned || s.Score >= l.cfg.GoodBelow
+	return !s.Allowed || s.Banned || s.Score >= l.cfg.goodBelow(s.Host)
 }
 
 // KnownRoute says whether good requests used a host's route ("" every

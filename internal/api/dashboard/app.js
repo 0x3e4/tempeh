@@ -6077,30 +6077,69 @@
       sum.capped ? el("p", { class: "meta" }, tr("Counted over the latest {n} reports.", { n: fmt(1000) })) : null);
   }
 
-  // The score thresholds (rules page): what runs for everyone; for an
-  // admin whose tempeh.yaml tempeh writes, a form that shows, as it is
-  // typed, what the rules would have decided over the last day with
-  // other thresholds, and saves them into the file.
-  const thresholding = { now: null, editing: false, seq: 0, timer: 0 };
+  // The score thresholds (rules page): what runs for everyone, every host's
+  // and the hosts' own (thresholds.hosts); for an admin whose tempeh.yaml
+  // tempeh writes, a form for every host or one host that shows, as it is
+  // typed, what the rules would have decided over the last day with other
+  // thresholds, and saves them into the file.
+  const thresholding = { rep: null, editing: false, seq: 0, timer: 0 };
   const TH_KEYS = ["challenge", "tarpit", "block"];
   const thresholdsText = (th) => [th.challenge ? tr("challenge at {n}", { n: fmt(th.challenge) }) : tr("no challenge by score"),
     th.tarpit ? tr("tarpit at {n}", { n: fmt(th.tarpit) }) : tr("no tarpit by score"), tr("block at {n}", { n: fmt(th.block) })].join(", ");
-  function renderThresholds(th) {
-    if (!th) return;
-    thresholding.now = th;
-    $("thresholds-meta").textContent = thresholdsText(th);
+  // A host as the server writes it: lower case, no trailing dot or port.
+  const thHost = (s) => s.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "");
+  const thHostOK = (h) => h === "" || /^(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(h) || /^[0-9a-f:.[\]]+$/.test(h);
+  // What the form starts from for host: its own entry, else every host's.
+  function thTarget(host) {
+    const rep = thresholding.rep || { hosts: [] };
+    return (host && rep.hosts.find((e) => e.host === host)) || rep;
+  }
+  function fillThresholds(host) {
+    $("th-host").value = host;
+    const t = thTarget(host);
+    for (const k of TH_KEYS) $("th-" + k).value = String(t[k] || 0);
+  }
+  const canEdit = () => allowed.admin && writesConfig();
+  function renderThresholds(rep) {
+    if (!rep) return;
+    thresholding.rep = rep;
+    const hosts = rep.hosts || [];
+    $("thresholds-meta").textContent = thresholdsText(rep) + (hosts.length ? " · " + (hosts.length === 1 ? tr("1 host of its own") : tr("{n} hosts of their own", { n: fmt(hosts.length) })) : "");
     const form = $("thresholds-form"), note = $("thresholds-note");
-    form.hidden = !allowed.admin || !writesConfig();
+    form.hidden = !canEdit();
     note.hidden = !allowed.admin || writesConfig();
     if (!note.hidden) note.textContent = tr("tempeh.yaml is not written here ({why}): the thresholds are set there, under thresholds.", { why: clean((allowed.config && allowed.config.why) || "") });
+    const own = (e) => e.sets.length === 3 ? tr("all three") : e.sets.map((k) => ({ challenge: tr("challenge"), tarpit: tr("tarpit"), block: tr("block") }[k] || k)).join(", ");
+    const box = $("thresholds-hosts");
+    if (!hosts.length) {
+      box.replaceChildren();
+    } else {
+      full(box, el("h4", { class: "storage-head" }, tr("Hosts of their own")),
+        grid("threshold-hosts", hosts, [
+          { key: "host", label: tr("host"), sort: (e) => e.host },
+          { key: "th", label: tr("decided by") },
+          { key: "own", label: tr("its own"), cls: "opt" },
+          canEdit() ? { key: "act", label: "" } : null,
+        ], (e) => el("tr", { key: e.host },
+          el("td", { class: "nowrap", translate: "no" }, clean(e.host)),
+          el("td", {}, thresholdsText(e)),
+          el("td", { class: "opt meta" }, own(e)),
+          canEdit() ? el("td", { class: "nowrap" }, el("span", { class: "acts" },
+            el("button", { type: "button", class: "link", onclick: () => { thresholding.editing = true; fillThresholds(e.host); thresholdsTyped(); $("th-challenge").focus(); } }, tr("change")),
+            sureButton(tr("remove"), () => removeHostThresholds(e.host), "th:rm:" + e.host))) : null),
+        { cls: "compact", label: tr("Host pages") }));
+    }
+    const list = $("th-hosts-list");
+    if (list) morph(list, [...new Set([...hosts.map((e) => e.host), ...(state.knownHosts || [])])].map((h) => el("option", { key: h, value: h })));
     if (form.hidden || thresholding.editing) return;
-    for (const k of TH_KEYS) $("th-" + k).value = String(th[k] || 0);
+    fillThresholds("");
     $("thresholds-preview").replaceChildren();
     $("th-save").disabled = $("th-reset").disabled = true;
   }
-  const typedThresholds = () => Object.fromEntries(TH_KEYS.map((k) => [k, Math.trunc(Number($("th-" + k).value) || 0)]));
+  const typedThresholds = () => ({ host: thHost($("th-host").value), ...Object.fromEntries(TH_KEYS.map((k) => [k, Math.trunc(Number($("th-" + k).value) || 0)])) });
   // What is wrong with th, as the server checks it; "" for nothing.
   function thresholdsWrong(th) {
+    if (!thHostOK(th.host)) return tr("For: a host name, an address or *.domain, or nothing for every host.");
     if (th.block < 1 || th.block > 10000) return tr("Block is from 1 to 10000.");
     if (th.tarpit < 0 || th.tarpit && th.tarpit >= th.block) return tr("Tarpit is 0 (off) or below block.");
     if (th.challenge < 0 || th.challenge && (th.challenge >= th.block || th.tarpit && th.challenge >= th.tarpit)) return tr("Challenge is 0 (off) or below tarpit and block.");
@@ -6110,24 +6149,31 @@
   function renderThresholdsPreview(p) {
     const box = $("thresholds-preview");
     if (!p.checked) {
-      full(box, el("p", { class: "meta" }, tr("No decision of the rules in the last 24 hours in memory to try them on.")));
+      full(box, el("p", { class: "meta" }, p.host
+        ? tr("No decision of the rules for {host} in the last 24 hours in memory to try them on.", { host: clean(p.host) })
+        : tr("No decision of the rules in the last 24 hours in memory to try them on.")));
       return;
     }
-    const head = p.changed
-      ? tr("Of the {n} decisions the rules made since {when}, {changed} would have ended differently:", { n: fmt(p.checked), when: relative(p.since), changed: fmt(p.changed) })
-      : tr("Of the {n} decisions the rules made since {when}, none would have ended differently.", { n: fmt(p.checked), when: relative(p.since) });
+    const vars = { n: fmt(p.checked), when: relative(p.since), changed: fmt(p.changed), host: clean(p.host || "") };
+    const head = p.host
+      ? (p.changed ? tr("Of the {n} decisions the rules made for {host} since {when}, {changed} would have ended differently:", vars)
+        : tr("Of the {n} decisions the rules made for {host} since {when}, none would have ended differently.", vars))
+      : (p.changed ? tr("Of the {n} decisions the rules made since {when}, {changed} would have ended differently:", vars)
+        : tr("Of the {n} decisions the rules made since {when}, none would have ended differently.", vars));
     const word = (a) => (ACTION_WORD[a] ? ACTION_WORD[a]() : clean(a));
+    const hosts = (thresholding.rep && thresholding.rep.hosts) || [];
     full(box, el("p", {}, head),
       p.shifts.length ? el("ul", {}, ...p.shifts.map((s) => el("li", {},
         tr("{n} {from}, now {to}", { n: fmt(s.count), from: word(s.from), to: word(s.to) }), " ",
         el("button", { type: "button", class: "link", title: tr("Show some of them"),
           onclick: () => { filterQuery(s.samples.map((id) => "id:" + quoteQ(id)).join(" OR ")); } }, tr("some of them"))))) : null,
       p.partial ? el("p", { class: "meta" }, tr("Stopped early: more decisions than it could go through in time.")) : null,
-      el("p", { class: "meta" }, tr("Worked out from the rules that matched each request. A client with a solved challenge is not challenged again; a client's reputation counts up to block.")));
+      el("p", { class: "meta" }, tr("Worked out from the rules that matched each request. A client with a solved challenge is not challenged again; a client's reputation counts up to block."),
+        !p.host && hosts.length ? " " + tr("Hosts of their own keep their thresholds.") : ""));
   }
   function thresholdsTyped() {
     thresholding.editing = true;
-    const th = typedThresholds(), now = thresholding.now || {};
+    const th = typedThresholds(), now = thTarget(th.host);
     const wrong = thresholdsWrong(th), same = TH_KEYS.every((k) => th[k] === (now[k] || 0));
     $("th-reset").disabled = false;
     $("th-save").disabled = !!wrong || same;
@@ -6151,11 +6197,13 @@
     }, 400);
   }
   $("thresholds-form").addEventListener("input", thresholdsTyped);
+  // Another host chosen: the form starts from what decides it now.
+  $("th-host").addEventListener("change", () => { fillThresholds(thHost($("th-host").value)); thresholdsTyped(); });
   $("th-reset").addEventListener("click", () => {
     thresholding.editing = false;
     thresholding.seq++;
     clearTimeout(thresholding.timer);
-    renderThresholds(thresholding.now);
+    renderThresholds(thresholding.rep);
   });
   $("thresholds-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -6166,8 +6214,15 @@
       thresholding.editing = false;
       thresholding.seq++;
       renderThresholds(saved);
-    }, () => tr("Thresholds saved: {what}.", { what: thresholdsText(th) }));
+    }, () => th.host ? tr("Thresholds for {host} saved: {what}.", { host: clean(th.host), what: thresholdsText(th) }) : tr("Thresholds saved: {what}.", { what: thresholdsText(th) }));
   });
+  function removeHostThresholds(host) {
+    doing(async () => {
+      const saved = await write("DELETE", "api/thresholds/hosts/" + encodeURIComponent(host));
+      if (thHost($("th-host").value) === host) thresholding.editing = false;
+      renderThresholds(saved);
+    }, () => tr("{host} is decided by every host's thresholds again.", { host: clean(host) }));
+  }
 
   // What the sites' pages load, as browsers report it (page_scripts): the
   // new origins first, each a reader can mark the site's.
@@ -7890,7 +7945,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -7926,6 +7981,7 @@
       state.page === "settings" && state.sec === "status" ? api("api/nel") : null,
       api("api/rooms"),
       state.page === "settings" && state.sec === "status" ? api("api/pagescripts") : null,
+      state.page === "rules" ? api("api/thresholds") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -7991,7 +8047,7 @@
       renderBlocklist(blocked.status === "fulfilled" ? trimGone(blocked.value, "entries", (e) => "block:" + e.prefix) : null);
     }
     if (status.status === "fulfilled") renderStatus(status.value);
-    if (status.status === "fulfilled" && status.value) renderThresholds(status.value.thresholds);
+    if (thRep.status === "fulfilled" && thRep.value) renderThresholds(thRep.value);
     if (nelRep.status === "fulfilled" && nelRep.value) renderNEL(nelRep.value);
     if (scriptsRep.status === "fulfilled" && scriptsRep.value) renderPageScripts(scriptsRep.value);
     if (state.page === "settings" && state.sec === "status" && roomsRep.status === "fulfilled") renderRooms(roomsRep.value);

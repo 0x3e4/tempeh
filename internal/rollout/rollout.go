@@ -141,7 +141,7 @@ func (l *Ledger) Observe(ev *events.Event, rs *engine.RuleSet) {
 		}
 		seen[m.Rule] = true
 		if v, ok := rs.Version(m.Rule); ok { // else a rule gone since
-			l.count(ev, m, response, v, rs.Thresholds)
+			l.count(ev, m, response, v, rs.For(ev.Request.Host))
 		}
 	}
 	for _, m := range ev.Decision.Matches {

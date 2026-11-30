@@ -106,6 +106,15 @@ many would end differently, from what to what, with a link to some of
 them. Saving writes them into tempeh.yaml and reloads, every worker with
 Redis.
 
+*For* picks whose: empty for every host, or a host name or `*.domain` for
+thresholds of its own ([Hosts of their
+own](how-a-decision-is-made.md#how-a-decision-is-made)). The form starts
+from what decides that host now, and the preview counts only the requests
+the entry would decide. The hosts that have their own are listed above
+the form, with *change* and *remove*; a host removed is decided by every
+host's thresholds again. The dashboard writes all three for a host, where
+tempeh.yaml may also set one or two.
+
 The preview works from the rules that matched each request. It leaves out
 what tempeh decided past the rules (a bypass, the waiting room, a solved
 challenge), and it does not know which clients have solved a challenge:
@@ -183,7 +192,7 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 | Bot rules (*Bots*) | `bots.categories.<category>` |
 | Rule modes | `rule_modes.<rule id>` |
 | Rule exceptions (*except here*) | `rule_exceptions.<rule id>` |
-| Score thresholds (*Rules*, *Thresholds*) | `thresholds.challenge`, `thresholds.tarpit`, `thresholds.block` |
+| Score thresholds (*Rules*, *Thresholds*) | `thresholds.challenge`, `thresholds.tarpit`, `thresholds.block`; a host's own `thresholds.hosts.<host>` |
 | MCP endpoints (*mcp*) | `mcp.endpoints`, each where it stands ([more](mcp-servers.md#adding-and-changing-mcp-endpoints)) |
 | APIs (*apis*) | `openapi.apis`, each where it stands ([more](apis-openapi.md#apis-on-the-dashboard)) |
 | The pages' look and texts | `pages`, or `pages.hosts.<host>` |

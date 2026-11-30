@@ -118,7 +118,9 @@ type Thresholds struct {
 type RuleSet struct {
 	Rules      []Rule
 	Thresholds Thresholds
-	MaxPenalty float64
+	// Hosts are thresholds.hosts, the closest first (SortHostRules): For
+	// says which a request is decided by.
+	Hosts []HostRule
 	// FailClosed counts a rule that errors as matched, if it is enforced
 	// and decides: a client could make a rule error on purpose (a header
 	// it reads left out) to get past it. Without it, such a rule is
@@ -290,7 +292,6 @@ func NewRuleSet(rules []Rule, th Thresholds) *RuleSet {
 	s := &RuleSet{
 		Rules:      rules,
 		Thresholds: th,
-		MaxPenalty: float64(th.Block),
 		hits:       make([]*atomic.Uint64, len(rules)),
 		errs:       make([]*atomic.Uint64, len(rules)),
 		excepted:   make([]*atomic.Uint64, len(rules)),
@@ -513,8 +514,11 @@ const maxErrors = 5
 func (s *RuleSet) Evaluate(req *Request) Decision {
 	var d Decision
 	var enforced, shadow tally
+	th := s.For(req.Host) // thresholds.hosts: the host's own, else thresholds
 
-	if p := int(math.Round(math.Min(req.Client.Penalty, s.MaxPenalty))); p > 0 {
+	// A client's reputation counts up to the host's block: whatever it
+	// earned elsewhere, it is refused here for no more than that.
+	if p := int(math.Round(math.Min(req.Client.Penalty, float64(th.Block)))); p > 0 {
 		// Reputation from earlier requests (e.g. response-phase matches).
 		d.Matches = append(d.Matches, Match{Rule: "reputation", Source: "state",
 			Mode: ModeEnforce, Action: ActionScore, Score: p, Phase: "request"})
@@ -613,9 +617,9 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 		}
 	}
 
-	d.Action, d.Reason = enforced.decide(s.Thresholds)
+	d.Action, d.Reason = enforced.decide(th)
 	d.Score = enforced.score
-	d.ShadowAction, _ = shadow.decide(s.Thresholds)
+	d.ShadowAction, _ = shadow.decide(th)
 	d.ShadowScore = shadow.score
 	return d
 }
@@ -627,6 +631,7 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64) {
 	var matches []Match
 	var penalty float64
+	th := s.For(req.Host)
 	if d.Trusted != "" {
 		req.Uncounted = true // as in the request phase
 	}
@@ -664,11 +669,11 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 		}
 		switch m.Action {
 		case ActionBlock, ActionLabyrinth: // the answer is out: the next requests pay
-			penalty += float64(s.Thresholds.Block)
+			penalty += float64(th.Block)
 		case ActionTarpit:
-			penalty += float64(s.Thresholds.Tarpit)
+			penalty += float64(th.Tarpit)
 		case ActionChallenge:
-			penalty += float64(s.Thresholds.Challenge)
+			penalty += float64(th.Challenge)
 		case ActionScore:
 			penalty += float64(m.Score)
 		}

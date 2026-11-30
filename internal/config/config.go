@@ -438,7 +438,10 @@ type Config struct {
 	// directory, as before). Applied on reload.
 	WriteConfig string `yaml:"write_config"`
 
-	Thresholds engine.Thresholds `yaml:"thresholds"`
+	// Thresholds turn a request's score into an action; hosts gives some
+	// hosts their own (docs "How a decision is made"). Applied on reload.
+	Thresholds     ThresholdsConfig  `yaml:"thresholds"`
+	thresholdHosts []engine.HostRule // Thresholds.Hosts, normalized, the closest first
 	// Challenge is what a "challenge" decision asks of the client: a
 	// browser gets a page that solves a proof of work and then gets a
 	// clearance cookie, bound to its address, TLS fingerprint and
@@ -897,7 +900,7 @@ func Default() *Config {
 	c.Sigma.Options = sigma.DefaultOptions()
 	c.Sigma.Sync.URL = sigma.DefaultArchive
 	c.Sigma.Sync.NewRules = "shadow"
-	c.Thresholds = engine.Thresholds{Tarpit: 50, Block: 80}
+	c.Thresholds.Thresholds = engine.Thresholds{Tarpit: 50, Block: 80}
 	c.Pages = page.Defaults()
 	c.Challenge.Difficulty = 16
 	c.Challenge.DifficultyStep = 20
@@ -1504,6 +1507,9 @@ func Load(path string) (*Config, error) {
 		(th.Challenge >= th.Block || th.Tarpit > 0 && th.Challenge >= th.Tarpit) {
 		return nil, errors.New("thresholds.challenge must be below thresholds.tarpit (unless that is 0) and thresholds.block")
 	}
+	if err := c.loadThresholdHosts(); err != nil {
+		return nil, err
+	}
 	if d := c.Challenge.Difficulty; d < 1 || d > 28 {
 		return nil, fmt.Errorf("challenge.difficulty must be 1 to 28 (leading zero bits), got %d", d)
 	}
@@ -1826,7 +1832,8 @@ func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleExcep
 	}
 	// Measured on the modes the rules run with.
 	d.PolicyWarnings = append(append(policy.CostWarnings(rules), policy.TypeWarnings(rules)...), c.APIRouteWarnings()...)
-	rs := engine.NewRuleSet(rules, c.Thresholds)
+	rs := engine.NewRuleSet(rules, c.Thresholds.Thresholds)
+	rs.Hosts = c.thresholdHosts
 	rs.FailClosed = !c.FailOpen
 	rs.SetExceptions(c.exceptions(rules, more, d))
 	return rs, d

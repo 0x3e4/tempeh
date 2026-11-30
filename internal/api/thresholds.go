@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 )
@@ -31,6 +32,91 @@ func checkThresholds(th engine.Thresholds) error {
 	return nil
 }
 
+// HostThresholdsEntry is one entry of thresholds.hosts as GET
+// /v1/thresholds lists it: the thresholds its hosts are decided by, and
+// which of them the entry sets (the rest are thresholds').
+type HostThresholdsEntry struct {
+	Host string `json:"host"` // a host name or *.domain
+	engine.Thresholds
+	Sets []string `json:"sets"`
+}
+
+// ThresholdsReport is GET /v1/thresholds: the thresholds every host is
+// decided by, and the hosts that have their own, the closest first.
+type ThresholdsReport struct {
+	engine.Thresholds
+	Hosts []HostThresholdsEntry `json:"hosts"`
+}
+
+func thresholdsReport(cfg *config.Config) ThresholdsReport {
+	rep := ThresholdsReport{Thresholds: cfg.Thresholds.Thresholds, Hosts: []HostThresholdsEntry{}}
+	for _, h := range cfg.ThresholdHosts() {
+		e := HostThresholdsEntry{Host: h.Pattern, Thresholds: h.Over(cfg.Thresholds.Thresholds), Sets: []string{}}
+		for name, p := range map[string]*int{"challenge": h.Challenge, "tarpit": h.Tarpit, "block": h.Block} {
+			if p != nil {
+				e.Sets = append(e.Sets, name)
+			}
+		}
+		slices.Sort(e.Sets)
+		rep.Hosts = append(rep.Hosts, e)
+	}
+	return rep
+}
+
+func (a *API) getThresholds(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, thresholdsReport(a.Config()))
+}
+
+// ThresholdsRequest is the body of a preview or a change: the thresholds,
+// for every host (Host empty) or for a host name or *.domain of its own
+// (thresholds.hosts).
+type ThresholdsRequest struct {
+	Host string `json:"host,omitempty"`
+	engine.Thresholds
+}
+
+func readThresholds(w http.ResponseWriter, r *http.Request) (ThresholdsRequest, bool) {
+	var req ThresholdsRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return req, false
+	}
+	if req.Host != "" {
+		p, ok := config.HostPattern(req.Host)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "host: a host name, an address or *.domain, or none for every host")
+			return req, false
+		}
+		req.Host = p
+	}
+	if err := checkThresholds(req.Thresholds); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return req, false
+	}
+	return req, true
+}
+
+// proposedHosts is thresholds.hosts with req: its entry for req.Host set
+// to all three, in its place among the others.
+func proposedHosts(cur []engine.HostRule, req ThresholdsRequest) []engine.HostRule {
+	out := slices.DeleteFunc(slices.Clone(cur), func(h engine.HostRule) bool { return h.Pattern == req.Host })
+	c, t, b := req.Challenge, req.Tarpit, req.Block
+	out = append(out, engine.HostRule{Pattern: req.Host, HostThresholds: engine.HostThresholds{Challenge: &c, Tarpit: &t, Block: &b}})
+	engine.SortHostRules(out)
+	return out
+}
+
+// closest is the entry of hosts that decides host ("" for none).
+func closest(hosts []engine.HostRule, host string) string {
+	h := engine.NormalizeHost(host)
+	for i := range hosts {
+		if hosts[i].Covers(h) {
+			return hosts[i].Pattern
+		}
+	}
+	return ""
+}
+
 // Shift is how many decisions went from one action to another.
 type Shift struct {
 	From    engine.Action `json:"from"`
@@ -41,28 +127,17 @@ type Shift struct {
 
 // ThresholdsPreview is POST /v1/thresholds/preview: what the rules would
 // have decided over the decisions of the last 24 hours in memory with
-// other thresholds. Nothing changes.
+// other thresholds, for every host or one entry of thresholds.hosts.
+// Nothing changes.
 type ThresholdsPreview struct {
-	Now      engine.Thresholds `json:"now"`
+	Host     string            `json:"host,omitempty"`
+	Now      engine.Thresholds `json:"now"` // for Host: what its hosts are decided by now
 	Proposed engine.Thresholds `json:"proposed"`
-	Checked  int               `json:"checked"` // decisions the rules made
+	Checked  int               `json:"checked"` // decisions the rules made, of the hosts the change is for
 	Since    time.Time         `json:"since,omitzero"`
 	Changed  int               `json:"changed"`
 	Shifts   []Shift           `json:"shifts"`
 	Partial  bool              `json:"partial,omitempty"` // stopped before the end: too long
-}
-
-func readThresholds(w http.ResponseWriter, r *http.Request) (engine.Thresholds, bool) {
-	var th engine.Thresholds
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&th); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
-		return th, false
-	}
-	if err := checkThresholds(th); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return th, false
-	}
-	return th, true
 }
 
 // enforcedMatches are the matches of d that decided: enforced, not
@@ -103,7 +178,7 @@ func byTheRules(d *engine.Decision) bool {
 }
 
 func (a *API) previewThresholds(w http.ResponseWriter, r *http.Request) {
-	proposed, ok := readThresholds(w, r)
+	req, ok := readThresholds(w, r)
 	if !ok {
 		return
 	}
@@ -112,8 +187,20 @@ func (a *API) previewThresholds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.testing.Store(false)
-	now := a.Config().Thresholds
-	res := ThresholdsPreview{Now: now, Proposed: proposed, Shifts: []Shift{}}
+	cfg := a.Config()
+	base, hosts := cfg.Thresholds.Thresholds, cfg.ThresholdHosts()
+	// What the change would make: thresholds, or the host's own entry.
+	newBase, newHosts := req.Thresholds, hosts
+	res := ThresholdsPreview{Host: req.Host, Now: base, Proposed: req.Thresholds, Shifts: []Shift{}}
+	if req.Host != "" {
+		newBase, newHosts = base, proposedHosts(hosts, req)
+		res.Now = base
+		for _, h := range hosts {
+			if h.Pattern == req.Host {
+				res.Now = h.Over(base)
+			}
+		}
+	}
 	from := time.Now().Add(-24 * time.Hour)
 	deadline := time.Now().Add(testTimeout)
 	by := map[[2]engine.Action]*Shift{}
@@ -129,12 +216,17 @@ func (a *API) previewThresholds(w http.ResponseWriter, r *http.Request) {
 		if !byTheRules(&e.Decision) {
 			return true // a bypass, a solved challenge, the waiting room: other thresholds change nothing
 		}
+		if req.Host != "" && closest(newHosts, e.Request.Host) != req.Host {
+			return true // a host the entry would not decide
+		}
 		// What the rules decide with the thresholds that run now, whatever
 		// ran then: a decision made before the last change counts too.
+		now := engine.ThresholdsFor(base, hosts, e.Request.Host)
+		next := engine.ThresholdsFor(newBase, newHosts, e.Request.Host)
 		was := engine.Decide(enforcedMatches(&e.Decision, now.Block), now)
 		res.Checked++
 		res.Since = e.Request.Time
-		will := engine.Decide(enforcedMatches(&e.Decision, proposed.Block), proposed)
+		will := engine.Decide(enforcedMatches(&e.Decision, next.Block), next)
 		if will == was {
 			return true
 		}
@@ -163,36 +255,86 @@ func (a *API) previewThresholds(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// setThresholds writes thresholds into tempeh.yaml and reloads: every
-// worker with cluster.redis.
-func (a *API) setThresholds(w http.ResponseWriter, r *http.Request) {
-	th, ok := readThresholds(w, r)
-	if !ok {
-		return
-	}
-	cur := a.Config().Thresholds
-	note(r, "thresholds", fmt.Sprintf("challenge %d, tarpit %d, block %d", th.Challenge, th.Tarpit, th.Block),
-		"before", fmt.Sprintf("challenge %d, tarpit %d, block %d", cur.Challenge, cur.Tarpit, cur.Block))
-	if th == cur {
-		writeJSON(w, http.StatusOK, th)
-		return
-	}
+func thresholdsText(th engine.Thresholds) string {
+	return fmt.Sprintf("challenge %d, tarpit %d, block %d", th.Challenge, th.Tarpit, th.Block)
+}
+
+// writable answers the request and reports false when tempeh.yaml is not
+// written here.
+func (a *API) thresholdsWritable(w http.ResponseWriter) bool {
 	yes, handled := a.toFile(w)
 	switch {
 	case handled:
-		return
+		return false
 	case !yes:
 		writeErr(w, http.StatusConflict, "tempeh.yaml is not written here ("+a.configFileState().Why+"): change thresholds there")
+		return false
+	}
+	return true
+}
+
+// setThresholds writes thresholds, or a host's entry of thresholds.hosts,
+// into tempeh.yaml and reloads: every worker with cluster.redis.
+func (a *API) setThresholds(w http.ResponseWriter, r *http.Request) {
+	req, ok := readThresholds(w, r)
+	if !ok {
 		return
 	}
-	// One value each: a challenge of 0 is written too, so the file says it.
-	ops := []ConfigOp{
-		{Set: []string{"thresholds", "challenge"}, Value: th.Challenge},
-		{Set: []string{"thresholds", "tarpit"}, Value: th.Tarpit},
-		{Set: []string{"thresholds", "block"}, Value: th.Block},
+	cfg := a.Config()
+	var ops []ConfigOp
+	if req.Host == "" {
+		cur := cfg.Thresholds.Thresholds
+		note(r, "thresholds", thresholdsText(req.Thresholds), "before", thresholdsText(cur))
+		if req.Thresholds == cur {
+			writeJSON(w, http.StatusOK, thresholdsReport(cfg))
+			return
+		}
+		// One value each: a challenge of 0 is written too, so the file says it.
+		ops = []ConfigOp{
+			{Set: []string{"thresholds", "challenge"}, Value: req.Challenge},
+			{Set: []string{"thresholds", "tarpit"}, Value: req.Tarpit},
+			{Set: []string{"thresholds", "block"}, Value: req.Block},
+		}
+	} else {
+		before := "none of its own"
+		for _, h := range cfg.ThresholdHosts() {
+			if h.Pattern == req.Host {
+				before = thresholdsText(h.Over(cfg.Thresholds.Thresholds))
+			}
+		}
+		note(r, "host", req.Host, "thresholds", thresholdsText(req.Thresholds), "before", before)
+		if before == thresholdsText(req.Thresholds) {
+			writeJSON(w, http.StatusOK, thresholdsReport(cfg))
+			return
+		}
+		ops = []ConfigOp{{Set: []string{"thresholds", "hosts", req.Host}, KeyHost: true, Shape: ShapeThresholds,
+			Value: req.Thresholds}}
 	}
-	if !a.inFile(w, r, ops...) {
+	if !a.thresholdsWritable(w) || !a.inFile(w, r, ops...) {
 		return
 	}
-	writeJSON(w, http.StatusOK, a.Config().Thresholds)
+	writeJSON(w, http.StatusOK, thresholdsReport(a.Config()))
+}
+
+// removeHostThresholds takes a host's entry out of thresholds.hosts: its
+// hosts are decided by thresholds again.
+func (a *API) removeHostThresholds(w http.ResponseWriter, r *http.Request) {
+	p, ok := config.HostPattern(r.PathValue("host"))
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "host: a host name, an address or *.domain")
+		return
+	}
+	note(r, "host", p)
+	if !slices.ContainsFunc(a.Config().ThresholdHosts(), func(h engine.HostRule) bool { return h.Pattern == p }) {
+		writeErr(w, http.StatusNotFound, "thresholds.hosts has no entry for "+p)
+		return
+	}
+	op := ConfigOp{Delete: []string{"thresholds", "hosts", p}, KeyHost: true}
+	if len(a.Config().ThresholdHosts()) == 1 {
+		op = ConfigOp{Delete: []string{"thresholds", "hosts"}} // the last: no empty hosts: {} left behind
+	}
+	if !a.thresholdsWritable(w) || !a.inFile(w, r, op) {
+		return
+	}
+	writeJSON(w, http.StatusOK, thresholdsReport(a.Config()))
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/feed"
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -20,9 +21,10 @@ func TestRestartOnly(t *testing.T) {
 	}
 	fresh.Logging.Outputs = []logship.Output{{Name: "graylog", Type: "gelf", URL: "tcp://logs.example.net:12201"}}
 	fresh.Admin.Listen = ":9000"
-	fresh.Routes = map[string]config.RouteList{"shop.example.com": nil} // a reload takes routes up
-	fresh.Feeds.Lists = []feed.Source{{Name: "tor"}}                    // and the address lists
-	fresh.Notify.AppriseURL = "http://apprise.example.com"              // and the notifications
+	fresh.Routes = map[string]config.RouteList{"shop.example.com": nil}               // a reload takes routes up
+	fresh.Feeds.Lists = []feed.Source{{Name: "tor"}}                                  // and the address lists
+	fresh.Notify.AppriseURL = "http://apprise.example.com"                            // and the notifications
+	fresh.Thresholds.Hosts = map[string]engine.HostThresholds{"shop.example.com": {}} // and thresholds, the hosts' too
 	if got := restartOnly(old, fresh); !slices.Equal(got, []string{"admin.listen", "logging.outputs"}) {
 		t.Fatalf("%v", got)
 	}

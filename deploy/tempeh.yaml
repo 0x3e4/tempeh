@@ -436,6 +436,11 @@ thresholds:
   challenge: 0            # e.g. 30: from this score a browser must solve a proof of work first; 0: never by score
   tarpit: 50
   block: 80
+  # Hosts with thresholds of their own; what an entry leaves out is the
+  # above. The closest name decides: an exact one before *.domain.
+  # hosts:
+  #   shop.example.com: {challenge: 30, block: 60}
+  #   "*.api.example.com": {block: 120}
 
 # What a "challenge" decision asks (thresholds.challenge, or a rule with
 # action: challenge). A browser tab gets a page that solves a proof of work

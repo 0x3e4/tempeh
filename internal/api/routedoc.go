@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/0x3e4/tempeh/internal/engine"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -217,6 +219,8 @@ type BackendDoc struct {
 const (
 	ShapeRoutes  = "routes"  // a RouteListDoc
 	ShapeBackend = "backend" // a BackendDoc
+	// ShapeThresholds: an engine.Thresholds, written challenge, tarpit, block.
+	ShapeThresholds = "thresholds"
 )
 
 // reshape decodes v, as JSON brought it, into the form shape names.
@@ -234,6 +238,10 @@ func reshape(shape string, v any) (any, error) {
 		var d BackendDoc
 		err = json.Unmarshal(b, &d)
 		return d, err
+	case ShapeThresholds:
+		var th engine.Thresholds
+		err = json.Unmarshal(b, &th)
+		return th, err
 	}
 	return nil, fmt.Errorf("a change of a shape this worker does not know: %q", shape)
 }

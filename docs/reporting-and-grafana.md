@@ -145,7 +145,7 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | `tempeh_host_upstream_in_flight`, `tempeh_host_upstream_median_seconds`, `tempeh_host_upstream_failed_ratio` | per host: requests at its upstream now (per worker), the median time to the first byte and the share of answers it failed over the last 30s, as [`waiting_room.auto`](waiting-room.md#opening-by-itself) judges them |
 | `tempeh_notifications_sent_total`, `tempeh_notifications_failed_total`, `tempeh_notifications_dropped_total` | with `notify`: messages delivered to Apprise, not accepted, dropped with the queue full |
 | `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
-| `tempeh_score_threshold_block`, `tempeh_score_threshold_tarpit`, `tempeh_score_threshold_challenge` | gauges: the score thresholds in effect (challenge 0: never by score) |
+| `tempeh_score_threshold_block`, `tempeh_score_threshold_tarpit`, `tempeh_score_threshold_challenge` | gauges: the score thresholds in effect for every host (challenge 0: never by score); hosts of their own (`thresholds.hosts`) are in `GET /v1/thresholds` |
 | `tempeh_tls_certificate_expiry_seconds` | `name`, `path`: when each certificate served expires (Unix time) |
 | `tempeh_labyrinth_pages_total` | pages of the [labyrinth](ai-bots-and-agents.md#labyrinth) served: sent in by a rule, or a link of its pages followed |
 | `tempeh_upstream_up` | `upstream`, `route` (the host and route name, empty for the main upstream and a backend), `backend`: 1 while the address answers, 0 while it is left out after a failure |
@@ -253,8 +253,10 @@ one 401.
 | `POST /v1/rules/{id}/exceptions/test` `{"when":"…"}` | viewer | what the exception would take of the decisions in memory where the rule matched; changes nothing |
 | `GET/POST /v1/policies`, `DELETE /v1/policies/{id}` | viewer / admin | the CEL rules added at runtime, with their source and why one does not load. `POST` takes one rule's YAML, `?mode=` `shadow` (default), `enforce`, `off`, `rule`, or `keep` (the mode of the rule it replaces; shadow if new). The same id replaces the rule |
 | `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up, `warnings` rules too costly for ordinary large requests |
-| `POST /v1/thresholds/preview` | viewer | what the rules would decide over the last 24 hours' decisions in memory with other thresholds (`challenge`, `tarpit`, `block`): how many would end differently, from what to what, with some request ids ([The score thresholds](changing-things-from-the-dashboard.md#the-score-thresholds)) |
-| `PUT /v1/thresholds` | admin | sets the score thresholds (`challenge`, `tarpit`, `block`) in tempeh.yaml and reloads |
+| `GET /v1/thresholds` | viewer | the score thresholds for every host, and the hosts with their own (`thresholds.hosts`), the closest first: what decides them and which of the three each entry sets |
+| `POST /v1/thresholds/preview` | viewer | what the rules would decide over the last 24 hours' decisions in memory with other thresholds (`challenge`, `tarpit`, `block`, and `host` for one host's own): how many would end differently, from what to what, with some request ids ([The score thresholds](changing-things-from-the-dashboard.md#the-score-thresholds)) |
+| `PUT /v1/thresholds` | admin | sets the score thresholds (`challenge`, `tarpit`, `block`) in tempeh.yaml and reloads; with `host` (a name or `*.domain`), that host's own in `thresholds.hosts` |
+| `DELETE /v1/thresholds/hosts/{host}` | admin | takes a host's own thresholds out: it is decided by every host's again |
 | `POST /v1/logs/test` | admin | send every log output a test record; each output's state, counts and last error |
 | `GET /v1/sigma` | viewer | uploaded rules |
 | `POST /v1/sigma?mode=shadow` (YAML body) | admin | upload a rule, or replace the upload with its id; `?mode=` as for policies, `keep` included |

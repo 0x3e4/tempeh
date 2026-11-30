@@ -202,3 +202,22 @@ func TestSnapshot(t *testing.T) {
 		t.Error("a broken snapshot was taken")
 	}
 }
+
+// What counts as good and as suspicious goes by the host's thresholds
+// when GoodBelowFor says them, and by GoodBelow where it says nothing.
+func TestGoodBelowFor(t *testing.T) {
+	l := New(Config{GoodBelow: 25, GoodBelowFor: func(host string) int {
+		if host == "shop.example.com" {
+			return 10
+		}
+		return 0
+	}})
+	shop := Sample{Host: "shop.example.com", Allowed: true, Score: 15, Status: 200}
+	blog := Sample{Host: "blog.example.com", Allowed: true, Score: 15, Status: 200}
+	if !l.Suspicious(shop) || l.Suspicious(blog) {
+		t.Errorf("suspicious: shop %v, blog %v", l.Suspicious(shop), l.Suspicious(blog))
+	}
+	if shop.good(&l.cfg) || !blog.good(&l.cfg) {
+		t.Error("good")
+	}
+}

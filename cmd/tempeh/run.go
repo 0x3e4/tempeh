@@ -382,7 +382,15 @@ func cmdRun(args []string) error {
 	}
 	// What each host's traffic looks like: learned from every worker's
 	// decisions, what was kept of it first, then the replay below.
-	srv.Learn = learn.New(learn.Config{MaxHosts: cfg.Stats.MaxHosts, GoodBelow: goodBelow(cfg.Thresholds)})
+	// What counts as good goes by the thresholds that run now, the host's own
+	// (thresholds.hosts): a reload or the dashboard may change them.
+	srv.Learn = learn.New(learn.Config{MaxHosts: cfg.Stats.MaxHosts, GoodBelow: goodBelow(cfg.Thresholds.Thresholds),
+		GoodBelowFor: func(host string) int {
+			if rs := srv.Engine.Rules(); rs != nil {
+				return rs.For(host).GoodBelow()
+			}
+			return 0 // GoodBelow
+		}})
 	srv.SetAnomalySignal(cfg.Anomalies.Signal)
 	restoreTraffic(cl, srv.Learn, trafficFile(cfg), log)
 	// What each rule in shadow would have done enforced: the week kept, then

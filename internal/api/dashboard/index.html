@@ -444,8 +444,14 @@
       <p class="meta" id="thresholds-meta"></p>
     </div>
     <p class="meta block__lede">Every enforced rule that matches adds its points to the request's score, and the score decides what the request gets: from challenge it must solve a challenge, from tarpit it is slowed down, from block it is refused. A rule that asks for an action itself (block, labyrinth, tarpit, challenge, allow) gets it whatever the score. A rule in shadow adds nothing.</p>
+    <div class="region" id="thresholds-hosts"></div>
     <form id="thresholds-form" novalidate hidden>
       <div class="field-row">
+        <span class="field">
+          <label for="th-host" class="field__label">for</label>
+          <input id="th-host" class="input" type="text" list="th-hosts-list" placeholder="every host" translate="no" autocomplete="off" spellcheck="false" autocapitalize="off">
+          <datalist id="th-hosts-list"></datalist>
+        </span>
         <span class="field">
           <label for="th-challenge" class="field__label">challenge from</label>
           <input id="th-challenge" class="input input--short" type="number" min="0" max="10000" step="1" inputmode="numeric">
@@ -459,7 +465,7 @@
           <input id="th-block" class="input input--short" type="number" min="1" max="10000" step="1" inputmode="numeric">
         </span>
       </div>
-      <p class="meta">0 turns challenge or tarpit off. Challenge must be below tarpit and block, tarpit below block.</p>
+      <p class="meta">For: empty for every host, or a host name or *.domain for thresholds of its own (thresholds.hosts); the closest name decides. 0 turns challenge or tarpit off. Challenge must be below tarpit and block, tarpit below block.</p>
       <div class="region" id="thresholds-preview" aria-live="polite"></div>
       <div class="field-row">
         <button type="submit" class="btn" id="th-save" disabled>save</button>

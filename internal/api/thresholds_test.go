@@ -118,3 +118,73 @@ func TestThresholdsDashboard(t *testing.T) {
 	}
 	fileHas(t, path, "  challenge: 30\n")
 }
+
+// A host of its own: PUT with host writes thresholds.hosts.<host>, the
+// preview counts only the decisions its entry would decide, GET lists it,
+// DELETE takes it out.
+func TestHostThresholds(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	now := time.Now()
+	shop := scored("s", 45, engine.ActionAllow, now.Add(-time.Minute))
+	shop.Request.Host = "shop.example.com"
+	blog := scored("b", 45, engine.ActionAllow, now.Add(-time.Minute))
+	blog.Request.Host = "blog.example.net"
+	e.a.Edge.Events.Record(shop)
+	e.a.Edge.Events.Record(blog)
+
+	body := []byte(`{"host":"Shop.Example.com","challenge":30,"tarpit":40,"block":60}`)
+	var p ThresholdsPreview
+	if code := e.call("POST", "/v1/thresholds/preview", "reader", body, &p); code != 200 {
+		t.Fatalf("preview: %d", code)
+	}
+	if p.Host != "shop.example.com" || p.Checked != 1 || p.Changed != 1 || p.Shifts[0].To != engine.ActionTarpit || p.Now.Block != 80 {
+		t.Errorf("preview %+v", p)
+	}
+	var rep ThresholdsReport
+	if code := e.call("PUT", "/v1/thresholds", "admin", body, &rep); code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	fileHas(t, path, "  hosts:\n    shop.example.com:\n      challenge: 30\n      tarpit: 40\n      block: 60\n")
+	if len(rep.Hosts) != 1 || rep.Hosts[0].Host != "shop.example.com" || rep.Hosts[0].Block != 60 || len(rep.Hosts[0].Sets) != 3 || rep.Block != 80 {
+		t.Errorf("report %+v", rep)
+	}
+	if th := e.a.Edge.Engine.Rules().For("shop.example.com"); th.Tarpit != 40 {
+		t.Errorf("the rules run with %+v", th)
+	}
+	if th := e.a.Edge.Engine.Rules().For("blog.example.net"); th.Block != 80 {
+		t.Errorf("another host: %+v", th)
+	}
+	// Changing every host's leaves the shop's own.
+	all, _ := json.Marshal(engine.Thresholds{Tarpit: 50, Block: 90})
+	if code := e.call("PUT", "/v1/thresholds", "admin", all, nil); code != 200 {
+		t.Fatal("every host's")
+	}
+	e.call("GET", "/v1/thresholds", "reader", nil, &rep)
+	if rep.Block != 90 || len(rep.Hosts) != 1 || rep.Hosts[0].Block != 60 {
+		t.Errorf("after %+v", rep)
+	}
+	// The preview for every host leaves the shop out: its entry decides it.
+	e.call("POST", "/v1/thresholds/preview", "reader", []byte(`{"challenge":30,"tarpit":40,"block":90}`), &p)
+	if p.Checked != 2 || p.Changed != 1 || p.Shifts[0].Samples[0] != "b" {
+		t.Errorf("every host's preview %+v", p)
+	}
+
+	if code := e.call("DELETE", "/v1/thresholds/hosts/blog.example.net", "admin", nil, nil); code != 404 {
+		t.Errorf("no entry: %d", code)
+	}
+	if code := e.call("DELETE", "/v1/thresholds/hosts/SHOP.example.com", "reader", nil, nil); code != 403 {
+		t.Errorf("a reader: %d", code)
+	}
+	if code := e.call("DELETE", "/v1/thresholds/hosts/SHOP.example.com", "admin", nil, &rep); code != 200 || len(rep.Hosts) != 0 {
+		t.Fatalf("delete: %d %+v", code, rep)
+	}
+	fileLacks(t, path, "shop.example.com")
+	fileLacks(t, path, "hosts:") // the last entry gone, no empty hosts left
+	if th := e.a.Edge.Engine.Rules().For("shop.example.com"); th.Block != 90 {
+		t.Errorf("after delete: %+v", th)
+	}
+	if code := e.call("PUT", "/v1/thresholds", "admin", []byte(`{"host":"no host!","block":60}`), nil); code != 400 {
+		t.Errorf("a bad host: %d", code)
+	}
+}
