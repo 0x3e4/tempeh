@@ -384,6 +384,27 @@ func TestPutForAndIncr(t *testing.T) {
 	}
 }
 
+func TestPushAndList(t *testing.T) {
+	ws, _ := workers(t, 2)
+	ctx := context.Background()
+	for i, v := range []string{"1", "2", "3", "4"} {
+		if err := ws[i%2].Push(ctx, "latest", v, 3, 300*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ws[1].List(ctx, "latest", 10)
+	if err != nil || len(got) != 3 || got[0] != "4" || got[2] != "2" {
+		t.Fatalf("the latest three of both, newest first: %q %v", got, err)
+	}
+	if got, _ := ws[0].List(ctx, "latest", 1); len(got) != 1 || got[0] != "4" {
+		t.Errorf("one: %q", got)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got, err := ws[0].List(ctx, "latest", 10); err != nil || len(got) != 0 {
+		t.Errorf("gone after its time: %q %v", got, err)
+	}
+}
+
 func TestSecretAndLock(t *testing.T) {
 	ws, _ := workers(t, 2)
 	ctx := context.Background()

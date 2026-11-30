@@ -55,6 +55,20 @@ type Shared interface {
 	Incr(ctx context.Context, name string, ttl time.Duration) (int64, error)
 }
 
+// Latest is where the workers keep their latest outcomes together, when
+// Shared has it too (cluster.redis): each worker adds its own, and the
+// dashboard of any of them lists them all.
+type Latest interface {
+	Node() string
+	Push(ctx context.Context, name, value string, keep int, ttl time.Duration) error
+	List(ctx context.Context, name string, n int) ([]string, error)
+}
+
+const (
+	latestName = "report:abuseipdb:latest"
+	latestTTL  = 30 * 24 * time.Hour // after the last outcome: reports off a month leave none behind
+)
+
 // Check says why an address is not to be reported ("" if it is): the
 // check before a report (lookups' AbuseIPDB answer).
 type Check func(ctx context.Context, addr netip.Addr) (string, error)
@@ -69,6 +83,14 @@ type Outcome struct {
 	Detail     string    `json:"detail,omitempty"`
 	Score      int       `json:"score,omitempty"` // AbuseIPDB's confidence after the report
 	ByHand     bool      `json:"by_hand,omitempty"`
+	Node       string    `json:"node,omitempty"` // the worker's, with cluster.redis
+}
+
+// kept is an outcome this worker keeps, and whether the workers' list in
+// Redis took it too.
+type kept struct {
+	Outcome
+	shared bool
 }
 
 // Status is how reporting stands.
@@ -81,7 +103,7 @@ type Status struct {
 	Failed      int64     `json:"failed"`
 	Dropped     int64     `json:"dropped,omitempty"`
 	ByHand      int64     `json:"by_hand,omitempty"` // reported by hand since this worker started
-	Recent      []Outcome `json:"recent"`
+	Recent      []Outcome `json:"recent"` // this worker's; Latest has every worker's
 }
 
 const (
@@ -103,6 +125,7 @@ type want struct {
 type Reporter struct {
 	opt    atomic.Pointer[Options]
 	shared Shared
+	latest Latest // nil without Redis
 	check  Check
 	log    *slog.Logger
 	http   *http.Client
@@ -110,7 +133,7 @@ type Reporter struct {
 	queue  chan want
 
 	mu     sync.Mutex
-	recent []Outcome
+	recent []kept
 	seen   map[netip.Addr]time.Time // addresses queued, against flooding the queue; and the cooldown without Redis
 	byHand map[netip.Addr]time.Time // reported by hand: their cooldown without Redis, kept when the dry run changes
 	day    string
@@ -130,6 +153,7 @@ func New(opt Options, shared Shared, check Check, transport http.RoundTripper, l
 	}
 	r := &Reporter{shared: shared, check: check, log: log, now: time.Now, queue: make(chan want, queueSize), seen: map[netip.Addr]time.Time{}, byHand: map[netip.Addr]time.Time{},
 		http: &http.Client{Timeout: 15 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	r.latest, _ = shared.(Latest)
 	r.Configure(opt)
 	return r
 }
@@ -330,7 +354,7 @@ func (r *Reporter) handle(ctx context.Context, w want) {
 	}
 	done := func(result, detail string) {
 		out.Result, out.Detail = result, detail
-		r.keep(out)
+		r.keep(ctx, out)
 	}
 	if !o.Enabled {
 		return
@@ -460,7 +484,7 @@ func (r *Reporter) ByHand(ctx context.Context, addr netip.Addr, categories []int
 		r.log.Info("abuseipdb report by hand", "ip", out.IP, "categories", strings.Join(out.Categories, ","))
 		out.Result, out.Score = "reported", score
 	}
-	r.keep(out)
+	r.keep(ctx, out)
 	if err != nil {
 		return out, err
 	}
@@ -632,13 +656,63 @@ func scrub(s, key string) string {
 	return strings.ReplaceAll(s, key, "[key]")
 }
 
-func (r *Reporter) keep(o Outcome) {
+// keep records an outcome here and, with Redis, in the workers' list. One
+// that does not reach Redis is still listed, from this worker's memory.
+func (r *Reporter) keep(ctx context.Context, o Outcome) {
+	k := kept{Outcome: o}
+	if r.latest != nil {
+		k.Node = r.latest.Node()
+		if data, err := json.Marshal(k.Outcome); err == nil {
+			pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			k.shared = r.latest.Push(pctx, latestName, string(data), keepRecent, latestTTL) == nil
+			cancel()
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.recent = append(r.recent, o)
+	r.recent = append(r.recent, k)
 	if len(r.recent) > keepRecent {
 		r.recent = r.recent[len(r.recent)-keepRecent:]
 	}
+}
+
+// Latest is the latest outcomes, the newest first: with Redis every
+// worker's, and this worker's that did not reach it; without, or with
+// Redis not answering, this worker's.
+func (r *Reporter) Latest(ctx context.Context) []Outcome {
+	if r == nil {
+		return []Outcome{}
+	}
+	var out []Outcome
+	var mine []kept
+	r.mu.Lock()
+	mine = slices.Clone(r.recent)
+	r.mu.Unlock()
+	listed := false
+	if r.latest != nil {
+		if items, err := r.latest.List(ctx, latestName, keepRecent); err == nil {
+			listed = true
+			for _, s := range items {
+				var o Outcome
+				if json.Unmarshal([]byte(s), &o) == nil && !o.At.IsZero() {
+					out = append(out, o)
+				}
+			}
+		}
+	}
+	for _, k := range mine {
+		if !listed || !k.shared {
+			out = append(out, k.Outcome)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Outcome) int { return b.At.Compare(a.At) })
+	if len(out) > keepRecent {
+		out = out[:keepRecent]
+	}
+	if out == nil {
+		out = []Outcome{}
+	}
+	return out
 }
 
 // Status is how reporting stands, the latest outcomes first.
@@ -661,7 +735,7 @@ func (r *Reporter) Status() Status {
 	}
 	st.Recent = make([]Outcome, 0, len(r.recent))
 	for i := len(r.recent) - 1; i >= 0; i-- {
-		st.Recent = append(st.Recent, r.recent[i])
+		st.Recent = append(st.Recent, r.recent[i].Outcome)
 	}
 	r.mu.Unlock()
 	st.Full = st.Today >= int64(o.DailyLimit)

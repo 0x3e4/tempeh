@@ -726,8 +726,10 @@ reports and as what (a shadow rule is marked: reported once enforced);
 `rules`, each with how many loaded rules it fits: add a rule id, a pattern
 or a tag with its categories (none leaves them out), or take one out, and
 the rule's own `report:` holds again. Below are the form to report by hand
-and the latest outcomes with why one was left out. Each report, dry or
-sent, is also an app log line. The API is `GET /api/reports`,
+and the latest outcomes with why one was left out. With
+[Redis](several-hosts-redis.md) they are every worker's, each with its
+node; an outcome that missed Redis is still listed by the worker that had
+it. Each report, dry or sent, is also an app log line. The API is `GET /api/reports`,
 `PUT /api/reports/abuseipdb` (`comment`, and `rules` by key: a list of
 categories, or `null` to take the entry out) and
 `POST /api/reports/abuseipdb/send` (`ip`, `categories`, `comment`,

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- With Redis, the latest AbuseIPDB reports on the dashboard are every
+  worker's, each with its node, instead of only those of the worker that
+  served the page. They are kept in `report:abuseipdb:latest`; one that
+  missed Redis is still listed by its worker.
+
 ## [0.31.0] - 2026-11-29
 
 ### Added

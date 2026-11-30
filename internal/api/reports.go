@@ -133,7 +133,7 @@ type ReportMapping struct {
 	Fits       int      `json:"fits"`
 }
 
-func (a *API) reportsReport() ReportsReport {
+func (a *API) reportsReport(ctx context.Context) ReportsReport {
 	cfg, sec := a.Config(), a.secretValues()
 	s := cfg.Reports.AbuseIPDB
 	o := ReportOptions(cfg, sec)
@@ -168,6 +168,7 @@ func (a *API) reportsReport() ReportsReport {
 	if r != nil {
 		rep.On = r.Options().Enabled
 		rep.Status = r.Status()
+		rep.Status.Recent = r.Latest(ctx) // with Redis, every worker's
 		if rep.Cooldown = r.Options().Cooldown.String(); rep.Cooldown == "0s" {
 			rep.Cooldown = report.DefaultCooldown.String()
 		}
@@ -199,8 +200,8 @@ func (a *API) reportsReport() ReportsReport {
 	return rep
 }
 
-func (a *API) listReports(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, a.reportsReport())
+func (a *API) listReports(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.reportsReport(r.Context()))
 }
 
 // ReportRequest changes the reports' settings; a field left out stays.

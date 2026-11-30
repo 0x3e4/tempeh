@@ -6253,6 +6253,8 @@
     const rules = r.rules || [];
     const maps = r.mappings || [];
     const recent = (r.status || {}).recent || [];
+    // With Redis the list holds every worker's outcomes: which one, once there are two.
+    const nodes = new Set(recent.map((o) => o.node || "")).size > 1;
     // The outcomes as words: reported, dry run, skipped and failed come from the server.
     const RESULT = { reported: tr("reported"), dry_run: tr("dry run"), skipped: tr("skipped"), failed: tr("failed") };
     full(box,
@@ -6303,8 +6305,8 @@
       recent.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("when")), el("th", { scope: "col" }, tr("address")), el("th", { scope: "col" }, tr("rule")),
           el("th", { scope: "col" }, tr("result")), el("th", { scope: "col", class: "opt" }, tr("detail")))),
-        el("tbody", {}, recent.slice(0, 25).map((o) => el("tr", { key: o.at + o.ip },
-          el("td", { class: "nowrap" }, relative(o.at)),
+        el("tbody", {}, recent.slice(0, 25).map((o) => el("tr", { key: o.at + o.ip + (o.node || "") },
+          el("td", { class: "nowrap" }, relative(o.at), nodes && o.node ? el("span", { class: "fact__sub", translate: "no" }, clean(o.node)) : null),
           el("td", {}, el("button", { type: "button", class: "link clip", title: tr("Show this client's decisions"), onclick: () => filterBy("ip", o.ip) }, clean(o.ip))),
           el("td", {}, o.by_hand ? tr("by hand") : clean(o.rule), el("span", { class: "fact__sub" }, clean((o.categories || []).join(", ")))),
           el("td", { class: "nowrap" }, mark(RESULT_MARK[o.result] || "off", (RESULT[o.result] || clean(o.result.replace("_", " "))) + (o.score ? ", " + tr("score {score}", { score: o.score }) : ""))),

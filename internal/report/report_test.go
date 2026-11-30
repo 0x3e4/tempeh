@@ -342,6 +342,77 @@ func TestByHand(t *testing.T) {
 }
 
 // What a report by hand says, the operator's text in plain one line.
+// fakeLatest is the workers' list in Redis, which another worker writes to
+// as well; down: Redis does not answer.
+type fakeLatest struct {
+	mu   sync.Mutex
+	list []string
+	down bool
+}
+
+func (f *fakeLatest) Incr(context.Context, string, time.Duration) (int64, error) { return 1, nil }
+func (f *fakeLatest) Node() string                                              { return "a" }
+func (f *fakeLatest) Push(_ context.Context, name, v string, keep int, _ time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down || name != latestName {
+		return errors.New("down")
+	}
+	f.list = append([]string{v}, f.list...)
+	f.list = f.list[:min(len(f.list), keep)]
+	return nil
+}
+func (f *fakeLatest) List(_ context.Context, _ string, n int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return nil, errors.New("down")
+	}
+	return f.list[:min(len(f.list), n)], nil
+}
+
+func TestLatestOfAllWorkers(t *testing.T) {
+	srv, _ := fakeAbuseIPDB(t, func(int) (int, http.Header, string) { return 200, nil, `{"data":{"abuseConfidenceScore":90}}` })
+	f := &fakeLatest{}
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	r := New(Options{Key: "k", Endpoint: srv.URL}, f, ok, nil, nil)
+	r.SetNow(func() time.Time { return now })
+	ctx := context.Background()
+	// Another worker reported a minute later than this one will; its list
+	// entry is all this worker knows of it.
+	f.list = []string{`{"at":"2026-11-30T12:01:00Z","ip":"198.51.100.1","rule":"sensitive-files","categories":["web_app_attack"],"result":"reported","score":100,"node":"b"}`, `not json`}
+	if _, err := r.ByHand(ctx, netip.MustParseAddr("203.0.113.1"), []int{21}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	got := r.Latest(ctx)
+	if len(got) != 2 || got[0].Node != "b" || got[1].Node != "a" || got[1].IP != "203.0.113.1" {
+		t.Fatalf("both workers', newest first, each once: %+v", got)
+	}
+	if st := r.Status(); len(st.Recent) != 1 || st.Recent[0].Node != "a" {
+		t.Errorf("Status keeps this worker's: %+v", st.Recent)
+	}
+	// Redis gone for a report: it is listed from memory once Redis is back.
+	f.mu.Lock()
+	f.down = true
+	f.mu.Unlock()
+	now = now.Add(2 * time.Minute)
+	if _, err := r.ByHand(ctx, netip.MustParseAddr("203.0.113.2"), []int{21}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Latest(ctx); len(got) != 2 || got[0].IP != "203.0.113.2" || got[1].IP != "203.0.113.1" {
+		t.Errorf("Redis down: this worker's: %+v", got)
+	}
+	f.mu.Lock()
+	f.down = false
+	f.mu.Unlock()
+	if got := r.Latest(ctx); len(got) != 3 || got[0].IP != "203.0.113.2" || got[1].Node != "b" {
+		t.Errorf("Redis back: the list and what missed it: %+v", got)
+	}
+	if got := New(Options{}, nil, ok, nil, nil).Latest(ctx); got == nil || len(got) != 0 {
+		t.Errorf("without Redis or outcomes: %+v", got)
+	}
+}
+
 func TestByHandComment(t *testing.T) {
 	if c := ByHandComment("", ""); c != "Reported by hand from a self-hosted web application gateway (tempeh)" {
 		t.Error(c)

@@ -426,6 +426,39 @@ func (c *Cluster) Incr(ctx context.Context, name string, ttl time.Duration) (int
 	return n, err
 }
 
+// Push puts value first in the list name, keeps its first keep entries
+// and lets the list go ttl after its last push: the latest of something
+// every worker adds to, such as the reports sent.
+func (c *Cluster) Push(ctx context.Context, name, value string, keep int, ttl time.Duration) error {
+	k := c.key(name)
+	vs, err := c.rdb.Pipeline(ctx, [][]any{{"LPUSH", k, value}, {"LTRIM", k, 0, max(keep, 1) - 1}, {"PEXPIRE", k, max(ttl.Milliseconds(), 1)}})
+	if err != nil {
+		return err
+	}
+	for _, v := range vs {
+		if err := v.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// List returns up to n entries of the list name, the latest first.
+func (c *Cluster) List(ctx context.Context, name string, n int) ([]string, error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	v, err := c.rdb.Do(ctx, "LRANGE", c.key(name), 0, n-1)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(v.Array()))
+	for _, e := range v.Array() {
+		out = append(out, e.String())
+	}
+	return out, nil
+}
+
 // Delete removes key name.
 func (c *Cluster) Delete(ctx context.Context, name string) error {
 	_, err := c.rdb.Do(ctx, "DEL", c.key(name))
