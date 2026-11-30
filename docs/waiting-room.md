@@ -57,6 +57,45 @@ keep everyone out, counted in `tempeh_room_store_failed_total`.
 > every name it is asked for. List the names in `hosts`, or open it for
 > the hosts that need it.
 
+## Opening by itself
+
+tempeh can open a host's waiting room when its upstream is not coping,
+before every visitor gets errors:
+
+```yaml
+waiting_room:
+  active: 300
+  auto:
+    in_flight: 200     # requests at the host's upstream at once, on a worker
+    latency: 3s        # the median time to the first byte over the last 30s
+    errors: 30         # percent of answers the upstream failed over the last 30s
+    for: 10m           # open this long after the last overload
+    hosts: []          # as hosts takes them; empty: every host
+```
+
+Any threshold that is set and crossed opens the room: `in_flight` at
+once, `latency` and `errors` once the last 30 seconds held 20 answers at
+least, so a few slow answers of a quiet host are no load. A failed answer
+is none at all, or 502, 503 or 504 from the upstream; a client that went
+away is not the upstream's failure, and a WebSocket is left out, being at
+the upstream for its whole life. Each worker measures what it sends, so
+`in_flight` is per worker.
+
+It opens as *waiting room open*, by `tempeh`, with the reason, and
+`notify` says so once (`bypass`). It stays open while the upstream is
+overloaded and for `for` after, so that the queue, which eases the load,
+does not close the room and open it again with every breath. It never
+touches what a person set for the host or for all hosts: a bypass,
+challenging everyone or a waiting room of theirs. Closing it by hand
+while the upstream is still overloaded opens it again; raise the
+thresholds instead, or narrow `hosts`.
+
+Pick `active` with it: what the host serves well at once. The thresholds
+are easiest to pick from what the host does on a normal day:
+`tempeh_host_upstream_in_flight`, `tempeh_host_upstream_median_seconds`
+and `tempeh_host_upstream_failed_ratio` per host are what `auto` judges
+by.
+
 ## Watching it
 
 `tempeh_room_active`, `tempeh_room_capacity` and `tempeh_room_waiting`

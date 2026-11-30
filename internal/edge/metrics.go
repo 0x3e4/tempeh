@@ -3,6 +3,7 @@ package edge
 import (
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -185,6 +186,29 @@ func (s *Server) WriteMetrics(w io.Writer) {
 			}
 		}
 		counter("tempeh_room_store_failed_total", "Times the waiting room's store did not answer, and requests went through.", s.Room.Failed.Load())
+	}
+	// How each host's upstream copes, as waiting_room.auto judges it: to
+	// pick its thresholds by.
+	if loads := s.Load.Measures(time.Now()); len(loads) > 0 {
+		hosts := slices.Sorted(maps.Keys(loads))
+		for _, m := range []struct {
+			name, help string
+			v          func(room.Measure) float64
+		}{
+			{"tempeh_host_upstream_in_flight", "Requests at a host's upstream now, on this worker (waiting_room.auto.in_flight).", func(x room.Measure) float64 { return float64(x.InFlight) }},
+			{"tempeh_host_upstream_median_seconds", "The median time to the first byte of a host's upstream over the last 30s, as its histogram bin (waiting_room.auto.latency).", func(x room.Measure) float64 { return x.Median.Seconds() }},
+			{"tempeh_host_upstream_failed_ratio", "The share of a host's upstream answers over the last 30s it failed: none, 502, 503, 504 (waiting_room.auto.errors).", func(x room.Measure) float64 {
+				if x.Answers == 0 {
+					return 0
+				}
+				return float64(x.Failed) / float64(x.Answers)
+			}},
+		} {
+			fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n", m.name, m.help, m.name)
+			for _, h := range hosts {
+				fmt.Fprintf(w, "%s{host=%s} %g\n", m.name, label(h), m.v(loads[h]))
+			}
+		}
 	}
 	gauge("tempeh_tracked_clients", "Clients with behaviour counters in memory.", float64(s.Tracker.Len()))
 	if s.Swarms != nil {

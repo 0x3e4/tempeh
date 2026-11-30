@@ -42,6 +42,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/openapi"
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/policy"
+	"github.com/0x3e4/tempeh/internal/room"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/verify"
@@ -285,8 +286,16 @@ type Config struct {
 		Hosts map[string]struct {
 			Active int `yaml:"active"`
 		} `yaml:"hosts"`
+		// Auto opens a host's waiting room by itself when its upstream is
+		// overloaded, for For after the last overload; Hosts narrows it (as
+		// hosts takes them; empty: every host). Off with no threshold set.
+		Auto struct {
+			room.Auto `yaml:",inline"`
+			Hosts     []string `yaml:"hosts"`
+		} `yaml:"auto"`
 	} `yaml:"waiting_room"`
 	roomHosts []roomHost // WaitingRoom.Hosts, normalized, the exact names first
+	roomAuto  []string   // WaitingRoom.Auto.Hosts, normalized
 
 	// HideResponseHeaders are taken out of every upstream response: the
 	// headers that name the software and version behind tempeh. An empty

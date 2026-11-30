@@ -32,3 +32,29 @@ func TestWaitingRoom(t *testing.T) {
 		}
 	}
 }
+
+// waiting_room.auto is off without a threshold, narrows to its hosts, and
+// its bounds are checked.
+func TestWaitingRoomAuto(t *testing.T) {
+	c, _ := loadYAML(t, "")
+	if _, on := c.RoomAuto("shop.example.com"); on {
+		t.Error("on without a threshold")
+	}
+	c, err := loadYAML(t, "waiting_room: {auto: {in_flight: 200, latency: 3s, errors: 50, hosts: [\"*.example.com\"]}}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, on := c.RoomAuto("shop.example.com")
+	if !on || a.InFlight != 200 || a.Latency != 3*time.Second || a.Errors != 50 || a.For != DefaultRoomAutoFor {
+		t.Errorf("set: %v %+v", on, a)
+	}
+	if _, on := c.RoomAuto("example.org"); on {
+		t.Error("a host it does not name")
+	}
+	for _, body := range []string{"waiting_room: {auto: {in_flight: -1}}", "waiting_room: {auto: {latency: 10ms}}",
+		"waiting_room: {auto: {errors: 101}}", "waiting_room: {auto: {for: 10s}}", "waiting_room: {auto: {hosts: [\"a b\"]}}"} {
+		if _, err := loadYAML(t, body+"\n"); err == nil || !strings.Contains(err.Error(), "waiting_room.auto") {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}

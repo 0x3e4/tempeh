@@ -141,6 +141,7 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | `tempeh_onion_refused_total` | connections to `listen.onion` closed for want of a PROXY header naming a Tor circuit |
 | `tempeh_nel_reports_total`, `tempeh_nel_reports_refused_total` | [network error reports](network-errors.md#network-errors-browsers-report) from browsers kept by this worker, and dropped |
 | `tempeh_room_active`, `tempeh_room_capacity`, `tempeh_room_waiting`, `tempeh_room_store_failed_total` | per host with a [waiting room](waiting-room.md#waiting-room) open: visitors inside, how many it takes, tickets waiting; and the times its store did not answer |
+| `tempeh_host_upstream_in_flight`, `tempeh_host_upstream_median_seconds`, `tempeh_host_upstream_failed_ratio` | per host: requests at its upstream now (per worker), the median time to the first byte and the share of answers it failed over the last 30s, as [`waiting_room.auto`](waiting-room.md#opening-by-itself) judges them |
 | `tempeh_notifications_sent_total`, `tempeh_notifications_failed_total`, `tempeh_notifications_dropped_total` | with `notify`: messages delivered to Apprise, not accepted, dropped with the queue full |
 | `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
 | `tempeh_score_threshold_block`, `tempeh_score_threshold_tarpit`, `tempeh_score_threshold_challenge` | gauges: the score thresholds in effect (challenge 0: never by score) |

@@ -12,6 +12,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/room"
 	"github.com/0x3e4/tempeh/internal/state"
+	"github.com/0x3e4/tempeh/internal/stats"
 )
 
 // With the waiting room open for a host and one place, the first browser
@@ -87,5 +88,56 @@ func TestWaitingRoom(t *testing.T) {
 	h.srv.Bypass.Remove("shop.example.com")
 	if resp, _, req := get(browser("192.0.2.50"), "192.0.2.50", "shop.example.com", "/", true); resp.StatusCode != 200 || req.Room.State != "" {
 		t.Errorf("closed: %d %+v", resp.StatusCode, req.Room)
+	}
+}
+
+// With waiting_room.auto, a host whose upstream is overloaded gets its
+// waiting room opened by tempeh, kept open for `for`, and written again
+// only now and then; one a person set is not touched.
+func TestWaitingRoomOpensItself(t *testing.T) {
+	h := newHarness(t, "waiting_room: {auto: {in_flight: 1, for: 10m}}\n")
+	h.srv.Room = room.New(room.NewMemory(), func(string) room.Options { return room.Options{Active: 1, Idle: time.Minute} })
+	h.srv.Load = room.NewLoad()
+	host := stats.Host(strings.TrimPrefix(h.front.URL, "http://"))
+	// One request held at the upstream: at the threshold.
+	go func() {
+		resp, err := h.front.Client().Get(h.front.URL + "/slow")
+		if err == nil {
+			resp.Body.Close()
+		}
+	}()
+	for i := 0; i < 400 && h.srv.Load.Measures(time.Now())[host].InFlight == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	now := time.Now()
+	h.srv.WatchLoad(context.Background(), now)
+	b, ok := h.srv.Bypass.Active(host)
+	if !ok || b.Mode != state.ModeWait || b.By != AutoBy || !strings.Contains(b.Reason, "requests at the upstream at once: 1") ||
+		b.Until.Sub(now) != 10*time.Minute {
+		t.Fatalf("opened: %v %+v", ok, b)
+	}
+	// Still overloaded a minute later: not written again yet.
+	h.srv.WatchLoad(context.Background(), now.Add(time.Minute))
+	if b2, _ := h.srv.Bypass.Active(host); !b2.Until.Equal(b.Until) {
+		t.Errorf("written again early: %v", b2.Until)
+	}
+	// Past half its while: kept open, from now.
+	h.srv.WatchLoad(context.Background(), now.Add(6*time.Minute))
+	if b2, _ := h.srv.Bypass.Active(host); !b2.Until.Equal(now.Add(16*time.Minute)) || !b2.Created.Equal(b.Created) {
+		t.Errorf("kept open: %+v", b2)
+	}
+	// A person's bypass for all hosts stays theirs.
+	h.srv.Bypass.Remove(host)
+	h.srv.Bypass.Set(state.Bypass{Host: state.AllHosts, Until: now.Add(time.Hour), By: "ann"})
+	h.srv.WatchLoad(context.Background(), now)
+	if b2, _ := h.srv.Bypass.Active(host); b2.By != "ann" || b2.Mode != "" {
+		t.Errorf("a person's bypass: %+v", b2)
+	}
+	close(h.hold)
+	for i := 0; i < 400 && h.srv.Load.Measures(time.Now())[host].InFlight != 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if m := h.srv.Load.Measures(time.Now())[host]; m.InFlight != 0 || m.Answers != 1 {
+		t.Errorf("after the answer: %+v", m)
 	}
 }

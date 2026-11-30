@@ -12,9 +12,10 @@ import (
 
 // Defaults of the waiting room.
 const (
-	DefaultRoomActive = 1000
-	DefaultRoomIdle   = 5 * time.Minute
-	DefaultRoomCookie = "tempeh_room"
+	DefaultRoomActive  = 1000
+	DefaultRoomIdle    = 5 * time.Minute
+	DefaultRoomCookie  = "tempeh_room"
+	DefaultRoomAutoFor = 10 * time.Minute
 )
 
 type roomHost struct {
@@ -41,6 +42,28 @@ func (c *Config) loadWaitingRoom() error {
 		return fmt.Errorf("waiting_room.idle: from 1m to 24h, got %s", w.Idle)
 	case !validCookieName(w.Cookie):
 		return fmt.Errorf("waiting_room.cookie: %q is not a cookie name", w.Cookie)
+	}
+	a := &w.Auto
+	if a.For == 0 {
+		a.For = DefaultRoomAutoFor
+	}
+	switch {
+	case a.InFlight < 0 || a.InFlight > 1_000_000:
+		return fmt.Errorf("waiting_room.auto.in_flight: from 0 (off) to 1000000, got %d", a.InFlight)
+	case a.Latency != 0 && (a.Latency < 100*time.Millisecond || a.Latency > 5*time.Minute):
+		return fmt.Errorf("waiting_room.auto.latency: 0s (off), or from 100ms to 5m, got %s", a.Latency)
+	case a.Errors < 0 || a.Errors > 100:
+		return fmt.Errorf("waiting_room.auto.errors: a percent from 0 (off) to 100, got %d", a.Errors)
+	case a.For < time.Minute || a.For > 24*time.Hour:
+		return fmt.Errorf("waiting_room.auto.for: from 1m to 24h, got %s", a.For)
+	}
+	c.roomAuto = nil
+	for _, h := range a.Hosts {
+		n, ok := HostPattern(h)
+		if !ok {
+			return fmt.Errorf("waiting_room.auto.hosts: %q is not a host name, an address or *.domain", h)
+		}
+		c.roomAuto = append(c.roomAuto, n)
 	}
 	c.roomHosts = nil
 	for h, o := range w.Hosts {
@@ -87,4 +110,11 @@ func validCookieName(s string) bool {
 	}
 	c := http.Cookie{Name: s, Value: "x"}
 	return c.Valid() == nil
+}
+
+// RoomAuto is when a host's waiting room opens by itself, and whether it
+// does for host (normalized): waiting_room.auto, and its hosts.
+func (c *Config) RoomAuto(host string) (room.Auto, bool) {
+	a := c.WaitingRoom.Auto.Auto
+	return a, a.On() && (len(c.roomAuto) == 0 || HostMatches(c.roomAuto, host))
 }

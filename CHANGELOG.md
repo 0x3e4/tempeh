@@ -22,8 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the rules; a request that waits is a challenge by `waiting-room`, with
   `room` in the decision. With Redis every worker keeps one queue per host.
   `tempeh_room_active`, `tempeh_room_capacity`, `tempeh_room_waiting`,
-  `tempeh_room_store_failed_total`. Opening it automatically when the
-  upstream is overloaded, and a view of it on the dashboard, come next.
+  `tempeh_room_store_failed_total`. `waiting_room.auto` opens it by
+  itself when a host's upstream is overloaded (requests at it at once, the
+  median time to the first byte, or the share it failed, over the last 30
+  seconds), keeps it open while it is and for `for` after, and never
+  touches what a person set; `tempeh_host_upstream_in_flight`,
+  `_median_seconds` and `_failed_ratio` to pick the thresholds by.
 
 ### Changed
 

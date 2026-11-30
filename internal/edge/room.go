@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
@@ -12,9 +13,11 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/nel"
+	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/page"
 	"github.com/0x3e4/tempeh/internal/room"
+	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 )
 
@@ -162,4 +165,63 @@ func (s *Server) answerRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 	lim := s.limits.Load()
 	_ = s.theme(lim, r.Host).In(r.Header.Get("Accept-Language")).Render(w, page.Page{Nonce: nonce, Reference: req.ID,
 		Room: &page.Room{Ahead: v.Ahead, Minutes: minutes, Every: int(room.Poll / time.Second)}})
+}
+
+// AutoBy is who opened a waiting room tempeh opened by itself.
+const AutoBy = "tempeh"
+
+// WatchLoad opens a host's waiting room when its upstream is overloaded
+// (waiting_room.auto), and keeps it open while it is and for For after:
+// the queue eases the load, and the room does not close and open again
+// with every breath. A bypass, an attack mode or a waiting room a person
+// set for the host, or for all hosts, stays theirs and is not touched.
+func (s *Server) WatchLoad(ctx context.Context, now time.Time) {
+	lim := s.limits.Load()
+	if s.Load == nil || s.Bypass == nil || lim.roomAuto == nil {
+		return
+	}
+	for host, m := range s.Load.Measures(now) {
+		a, on := lim.roomAuto(host)
+		if !on {
+			continue
+		}
+		why := a.Over(m)
+		if why == "" {
+			continue
+		}
+		cur, open := s.Bypass.Active(host)
+		switch {
+		case open && (cur.By != AutoBy || cur.Host != host):
+			continue // someone else's
+		case open && cur.Until.Sub(now) > a.For/2:
+			continue // open long enough: written again only now and then
+		}
+		e := state.Bypass{Host: host, Mode: state.ModeWait, Until: now.Add(a.For), Reason: "upstream overloaded: " + why, By: AutoBy, Created: now}
+		if open {
+			e.Created = cur.Created
+		}
+		if err := s.Bypass.Set(e); err != nil {
+			s.log.Warn("waiting room not opened", "host", host, "err", err)
+			continue
+		}
+		if open {
+			continue
+		}
+		s.log.Warn("waiting room opened: the upstream is overloaded", "host", host, "why", why, "for", a.For)
+		if s.Notifier == nil || !s.Notifier.Enabled(notify.Bypass) {
+			continue
+		}
+		// With several workers, the first that opens it tells people.
+		if s.cluster != nil {
+			cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			first, err := s.cluster.Claim(cctx, "room-auto:"+host+":"+strconv.FormatInt(now.Unix()/60, 10), now.Add(2*time.Minute))
+			cancel()
+			if err == nil && !first {
+				continue
+			}
+		}
+		s.Notifier.Notify(notify.Event{Kind: notify.Bypass, Severity: notify.Warning,
+			Title: "waiting room opened by tempeh on " + notify.Untrusted(host, 80),
+			Lines: []string{"upstream overloaded: " + why, "it stays open while it is, and " + a.For.String() + " after"}})
+	}
 }

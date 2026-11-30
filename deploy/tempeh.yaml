@@ -332,6 +332,14 @@ waiting_room:
   idle: 5m                # a visitor without a request this long has left
   cookie: tempeh_room
   hosts: {}               # shop.example.com: {active: 300}
+  # Opens a host's room by itself when its upstream is overloaded: any
+  # threshold set and crossed (0: left out); open while it is, and `for` after.
+  auto:
+    in_flight: 0          # requests at the host's upstream at once, per worker
+    latency: 0s           # the median time to the first byte over the last 30s
+    errors: 0             # percent of answers the upstream failed over the last 30s
+    for: 10m
+    hosts: []             # as hosts takes them; empty: every host
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
 # client.country (ISO 3166-1 alpha-2) for policies, events, stats and the

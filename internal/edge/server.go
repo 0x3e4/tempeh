@@ -172,6 +172,9 @@ type Server struct {
 	NEL *nel.Store
 	// Room is the waiting room of the hosts that have one open (nil: none).
 	Room *room.Room
+	// Load measures how each host's upstream copes, for the waiting room
+	// to open by itself (waiting_room.auto); nil: not measured.
+	Load *room.Load
 	// Known learns the accounts' good logins and says what is unusual
 	// about a login's place (login.unusual; nil: off).
 	Known *login.Known
@@ -364,6 +367,7 @@ func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error
 		w.WriteHeader(http.StatusBadGateway) // the client is gone
 		return
 	}
+	rc.upstreamBad = true // no answer, not for the client's going: the upstream's
 	if errors.Is(err, errNoServer) {
 		w.Header().Set("Retry-After", "30")
 		s.errorPage(w, r, rc.req, http.StatusServiceUnavailable)
@@ -409,6 +413,7 @@ type reqCtx struct {
 	attack       bool            // everyone on this host has to pass a challenge
 	wait         bool            // the host's waiting room is open (state.ModeWait)
 	room         *room.Verdict   // the waiting room said to wait: answerRoom answers
+	upstreamBad  bool            // the upstream failed it: no answer, or 502, 503, 504 (room.Load)
 	cleared      bool            // solved a challenge earlier (clearance cookie)
 	privateToken bool            // cleared by a Privacy Pass token in place of a challenge
 	login        *login.Endpoint // the login endpoint this request is for
@@ -1434,6 +1439,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	}
 	if d := rc.route.idleTimeout(); d > 0 && out.Header.Get("Upgrade") != "" {
 		w = idleHijacker{ResponseWriter: w, idle: d} // a WebSocket that falls silent is closed
+	}
+	if s.Load != nil && out.Header.Get("Upgrade") == "" { // a WebSocket is at it for its whole life: no load
+		done := s.Load.Begin(stats.Host(rc.req.Host), rc.upstreamStart)
+		defer func() { done(rc.ttfb, rc.upstreamBad, time.Now()) }()
 	}
 	u.proxy.ServeHTTP(w, out)
 }

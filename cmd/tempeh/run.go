@@ -525,6 +525,7 @@ func cmdRun(args []string) error {
 	} else {
 		srv.Room = room.New(room.NewMemory(), cfg.RoomFor)
 	}
+	srv.Load = room.NewLoad() // how each host's upstream copes: waiting_room.auto opens the room on it
 	switch o := srv.Reporter.Options(); {
 	case o.Enabled:
 		log.Info("reports to abuseipdb", "dry_run", o.DryRun, "daily_limit", o.DailyLimit, "cooldown", o.Cooldown)
@@ -758,6 +759,7 @@ func cmdRun(args []string) error {
 	go func() {
 		for now := range tickUntil(ctx, time.Second) {
 			srv.Room.Tick(ctx, now)
+			srv.WatchLoad(ctx, now)
 		}
 	}()
 	go watchAnomalies(ctx, cl, srv.Learn, srv.Notifier, log)
