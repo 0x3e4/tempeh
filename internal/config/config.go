@@ -258,6 +258,14 @@ type Config struct {
 	Hosts []string `yaml:"hosts"`
 	hosts []string // normalized
 
+	// OnionLocation names a host's onion service, by host name (not a
+	// pattern: an onion service is one site): shop.example.com:
+	// <56 letters>.onion. The host's HTML answers over HTTPS then carry
+	// Onion-Location, the same path on the onion service, and Tor Browser
+	// offers to switch to it (docs "Onion services"). Applied on reload.
+	OnionLocation map[string]string `yaml:"onion_location"`
+	onionLocation map[string]string // normalized host -> scheme://name.onion
+
 	// HideResponseHeaders are taken out of every upstream response: the
 	// headers that name the software and version behind tempeh. An empty
 	// list keeps them all.
@@ -752,6 +760,10 @@ func (c *Config) Serves(host string) bool {
 
 // HostList is hosts, normalized.
 func (c *Config) HostList() []string { return c.hosts }
+
+// OnionLocations are onion_location, normalized: a host's name to its
+// onion service's scheme and name (http://<name>.onion).
+func (c *Config) OnionLocations() map[string]string { return c.onionLocation }
 
 // LoginWatched says whether tempeh watches logins: endpoints, or the
 // session paths of an identity provider's callback.
@@ -1316,6 +1328,26 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("hosts: %q is not a host name, an address or *.domain", h)
 		}
 		c.hosts = append(c.hosts, n)
+	}
+	for h, v := range c.OnionLocation {
+		n, ok := HostPattern(h)
+		switch {
+		case !ok || strings.HasPrefix(n, "*."):
+			return nil, fmt.Errorf("onion_location: %q is not a host name (an onion service is one site: no *.domain)", h)
+		case strings.HasSuffix(n, ".onion"):
+			return nil, fmt.Errorf("onion_location: %q is an onion name already; the key is the host on the clear web", h)
+		}
+		loc, ok := onion.Location(v)
+		if !ok {
+			return nil, fmt.Errorf("onion_location[%s]: %q is not a v3 onion name (56 letters a-z and digits 2-7, then .onion), alone or after http:// or https://", h, v)
+		}
+		if c.onionLocation == nil {
+			c.onionLocation = map[string]string{}
+		}
+		if _, dup := c.onionLocation[n]; dup {
+			return nil, fmt.Errorf("onion_location: %q is named twice", n)
+		}
+		c.onionLocation[n] = loc
 	}
 	var err error
 	if c.trusted, err = parseProxies(c.TrustedProxies); err != nil {

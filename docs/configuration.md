@@ -23,7 +23,7 @@ the restart.
 
 | Section | What it controls |
 | --- | --- |
-| **`listen`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`) |
+| **`listen`** | HTTP/HTTPS listeners, HTTP/3 (QUIC) on the HTTPS port, the PROXY protocol, an onion service (`listen.onion`, and `onion_location` to point Tor Browser to it; see [Onion services](onion-services-tor.md#point-tor-browser-to-it)) |
 | **`tls`** | certificates: one per site, picked by SNI, renewals picked up without a restart |
 | **`upstream`** | where allowed requests go: one address or several, with `upstream_fail_timeout`, `upstream_health`, `upstream_timeout` and `upstream_balance` (see [Several upstreams](quick-start.md#several-upstreams), [Timeouts](routes-and-backends.md#timeouts) and [Balancing](routes-and-backends.md#balancing)); `upstream_sni_from_host` for a proxy that keeps its own certificates, `upstream_tls_verify` for an expired or self-signed one |
 | **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](routes-and-backends.md#routes-and-backends)); `guarded` on what the dashboard writes, and `upstream_allow` for what those may reach anyway |

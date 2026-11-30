@@ -40,6 +40,7 @@ type hotLimits struct {
 	tlsVerify      string            // upstream_tls_verify, for routes added at runtime
 	upstreamAllow  config.Allow      // upstream_allow: what guarded routes may reach anyway
 	originLock     []string          // origin_lock, normalized
+	onionLocation  map[string]string // onion_location: host -> http://<name>.onion
 	canary         bool              // agent_canary.enabled
 	canaryBan      time.Duration     // agent_canary.ban
 }
@@ -86,8 +87,40 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
 	s.configureSites()
+	for host, loc := range cfg.OnionLocations() {
+		if name := strings.TrimPrefix(strings.TrimPrefix(loc, "https://"), "http://"); !cfg.Serves(name) {
+			s.log.Warn("onion_location names an onion service tempeh does not serve: add it to hosts if tempeh is behind it", "host", host, "onion", name)
+		}
+	}
+}
+
+// onionLocation sets Onion-Location on an HTML answer to a host with an
+// onion service (onion_location), so Tor Browser offers to switch to the
+// same page there. Only over HTTPS, which is the only place Tor Browser
+// heeds it; never on an answer over the onion service itself; and never
+// over one the upstream sent.
+func (s *Server) onionLocation(h http.Header, req *engine.Request) {
+	if req == nil || req.Scheme != "https" || req.Client.Onion || h.Get("Onion-Location") != "" ||
+		!strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/html") {
+		return
+	}
+	base := s.limits.Load().onionLocation[stats.Host(req.Host)]
+	if base == "" {
+		return
+	}
+	target := "/"
+	if strings.HasPrefix(req.Path, "/") {
+		target = req.Path
+		if req.Query != "" {
+			target += "?" + req.Query
+		}
+	}
+	if strings.ContainsFunc(target, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+		return // cannot be from a parsed request line, nor go into a header
+	}
+	h.Set("Onion-Location", base+target)
 }
 
 // roundTheProxy reports whether req is for a host of origin_lock and came
@@ -263,6 +296,9 @@ func (s *Server) checkResponse(resp *http.Response) error {
 		if th := lim.pages.For(rc.req.Host); th.Replaces(resp.StatusCode) {
 			replaceError(resp, s.theme(lim, rc.req.Host).In(resp.Request.Header.Get("Accept-Language")), rc.req.ID)
 		}
+	}
+	if rc != nil {
+		s.onionLocation(resp.Header, rc.req) // after replaceError: its page is HTML too
 	}
 	if rc != nil && s.Sites != nil && resp.StatusCode == http.StatusOK && wantsPage(resp.Request) &&
 		strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {

@@ -8,7 +8,50 @@
 // circuit is a new one, and the circuits of all visitors share the prefix.
 package onion
 
-import "net/netip"
+import (
+	"net/netip"
+	"strings"
+)
+
+// Location is the base of an Onion-Location header for an onion service:
+// a v3 name (56 letters a-z and digits 2-7, then .onion, with a subdomain
+// or not), alone or after http:// or https://, without a path, a port or
+// anything else. It returns the scheme and name in lowercase
+// (http://<name>.onion when no scheme was given: listen.onion speaks
+// plain HTTP, the onion service is the encryption), or false.
+func Location(s string) (string, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	scheme := "http://"
+	for _, p := range []string{"http://", "https://"} {
+		if rest, ok := strings.CutPrefix(s, p); ok {
+			scheme, s = p, rest
+			break
+		}
+	}
+	s = strings.TrimSuffix(s, "/")
+	name, ok := strings.CutSuffix(s, ".onion")
+	if !ok || len(name) > 253 {
+		return "", false
+	}
+	labels := strings.Split(name, ".")
+	if len(labels[len(labels)-1]) != 56 {
+		return "", false
+	}
+	for i, l := range labels {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return "", false
+		}
+		for _, r := range l {
+			switch {
+			case i == len(labels)-1 && (r >= 'a' && r <= 'z' || r >= '2' && r <= '7'):
+			case i < len(labels)-1 && (r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-'):
+			default:
+				return "", false
+			}
+		}
+	}
+	return scheme + s, true
+}
 
 // Circuits is the prefix of the addresses tor gives circuits.
 var Circuits = netip.MustParsePrefix("fc00:dead:beef:4dad::/96")

@@ -94,6 +94,14 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 		if strings.HasPrefix(r.URL.Path, "/mcp") && r.Header.Get("Mcp-Session-Id") == "" {
 			w.Header().Set("Mcp-Session-Id", "srv-session-1") // an MCP server starting a session
 		}
+		if strings.HasPrefix(r.URL.Path, "/html") { // an HTML page; ?own= sends its own Onion-Location
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if own := r.URL.Query().Get("own"); own != "" {
+				w.Header().Set("Onion-Location", own)
+			}
+			io.WriteString(w, "<!doctype html><title>page</title>")
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/powered") { // an upstream that names its software
 			w.Header().Set("Server", "nginx/1.29.8")
 			w.Header().Set("X-Powered-By", "PHP/8.4.1")

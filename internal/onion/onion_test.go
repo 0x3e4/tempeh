@@ -2,6 +2,7 @@ package onion
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +54,36 @@ func TestWithin(t *testing.T) {
 	} {
 		if got := Within(netip.MustParsePrefix(p)); got != want {
 			t.Errorf("Within(%s) = %v", p, got)
+		}
+	}
+}
+
+// An onion service's name: v3 only, a scheme at most, nothing after it.
+func TestLocation(t *testing.T) {
+	v3 := "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd" // 56 letters
+	for in, want := range map[string]string{
+		v3 + ".onion":                               "http://" + v3 + ".onion",
+		"  " + v3 + ".ONION  ":                      "http://" + v3 + ".onion",
+		"http://" + v3 + ".onion":                   "http://" + v3 + ".onion",
+		"https://" + v3 + ".onion/":                 "https://" + v3 + ".onion",
+		"www." + v3 + ".onion":                      "http://www." + v3 + ".onion",
+		"shop-1." + v3 + ".onion":                   "http://shop-1." + v3 + ".onion",
+		v3[:16] + ".onion":                          "", // v2, gone since 2021
+		v3 + "a.onion":                              "", // 57 letters
+		strings.Replace(v3, "p", "1", 1) + ".onion": "", // 1 is no base32 digit
+		v3 + ".onion/path":                          "",
+		v3 + ".onion:8080":                          "",
+		"ftp://" + v3 + ".onion":                    "",
+		v3:                                          "",
+		"-a." + v3 + ".onion":                       "",
+		".." + v3 + ".onion":                        "",
+		"example.com":                               "",
+		"http://" + v3 + ".onion?x=1":               "",
+		"http://" + v3 + ".onion\r\nX-A: b":         "",
+	} {
+		got, ok := Location(in)
+		if want == "" && ok || want != "" && (!ok || got != want) {
+			t.Errorf("Location(%q) = %q %v, want %q", in, got, ok, want)
 		}
 	}
 }

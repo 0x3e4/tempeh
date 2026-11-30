@@ -1428,6 +1428,7 @@ func (s *Server) showPage(w http.ResponseWriter, r *http.Request, req *engine.Re
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", page.CSP(nonce, false, false))
 	h.Set("Referrer-Policy", "no-referrer")
+	s.onionLocation(h, req)
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
 		_ = s.theme(s.limits.Load(), r.Host).In(r.Header.Get("Accept-Language")).Render(w,

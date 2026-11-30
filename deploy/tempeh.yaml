@@ -298,6 +298,13 @@ hosts: []
 # Taken out of every upstream response, so the outside does not learn which
 # software (and version) runs behind tempeh. [] keeps them all.
 hide_response_headers: [Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, X-Generator]
+# A host's onion service, by the host's name: its HTML answers over HTTPS
+# (tempeh's own pages too) carry Onion-Location, the same page there, and
+# Tor Browser offers to switch. The name is v3 (56 letters), as
+# HiddenServiceDir/hostname has it; http:// unless it says https://.
+# Applied on reload (docs "Onion services (Tor)").
+# onion_location:
+#   shop.example.com: <56 letters>.onion
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
 # client.country (ISO 3166-1 alpha-2) for policies, events, stats and the

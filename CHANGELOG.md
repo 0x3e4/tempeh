@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `onion_location` names a host's onion service: the host's HTML answers
+  over HTTPS, tempeh's challenge and blocked pages too, carry
+  `Onion-Location` with the same page there, and Tor Browser offers to
+  switch, past the exit nodes. Not over plain HTTP, not over the onion
+  service itself, never over the upstream's own header.
+
 - A decision's trace on the dashboard lists the request's headers, as the
   decision keeps them (redacted), in the order the client sent them. The
   ones everyday browsers send, and the rest of a long value, wait behind

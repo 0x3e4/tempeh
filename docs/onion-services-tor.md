@@ -81,10 +81,34 @@ keeps them out unless it adds `|| client.onion`.
 authenticates the connection end to end, and `listen.onion` speaks plain
 HTTP. A certificate for a `.onion` name is not served there.
 
-> [!TIP]
-> Your clear-web site can point to the onion one with the `Onion-Location`
-> header. Tor Browser then offers to switch. Have the upstream, or a proxy
-> in front of tempeh, send it.
+## Point Tor Browser to it
+
+Your clear-web site can tell Tor Browser that it has an onion service:
+the `Onion-Location` header names the same page there, and Tor Browser
+offers to switch. A Tor user then comes through the onion service, not
+through an exit node that many others share and many lists know, so
+rules on Tor exits and their reputation no longer weigh on them.
+
+```yaml
+onion_location:
+  shop.example.com: pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd.onion
+```
+
+The key is the host on the clear web, by its name (an onion service is
+one site, so no `*.domain`); the value is the name in
+`HiddenServiceDir/hostname`, a v3 name of 56 letters. tempeh sends
+`http://` before it, since `listen.onion` speaks plain HTTP; write
+`https://` before the name if your onion service serves HTTPS elsewhere.
+Applied on reload.
+
+| | |
+|---|---|
+| Which answers | HTML (`text/html`) over HTTPS, the upstream's and tempeh's own: the challenge, the blocked page, an error page |
+| The page | the same path and query on the onion service |
+| Not | over plain HTTP (Tor Browser heeds it over HTTPS only), on what came through the onion service already, nor when the upstream sends `Onion-Location` itself (its own wins) |
+
+If `hosts` is set, add the onion name to it too: tempeh logs a warning
+when `onion_location` names one it does not serve.
 
 ## When tor is set up wrong
 
