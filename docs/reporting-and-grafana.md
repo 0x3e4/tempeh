@@ -140,6 +140,7 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | `tempeh_offender_bans_skipped_total` | repeat offenders left unbanned at `state.offender_bans.max_active` or `per_minute` (their reputation still blocks them) |
 | `tempeh_onion_refused_total` | connections to `listen.onion` closed for want of a PROXY header naming a Tor circuit |
 | `tempeh_nel_reports_total`, `tempeh_nel_reports_refused_total` | [network error reports](network-errors.md#network-errors-browsers-report) from browsers kept by this worker, and dropped |
+| `tempeh_room_active`, `tempeh_room_capacity`, `tempeh_room_waiting`, `tempeh_room_store_failed_total` | per host with a [waiting room](waiting-room.md#waiting-room) open: visitors inside, how many it takes, tickets waiting; and the times its store did not answer |
 | `tempeh_notifications_sent_total`, `tempeh_notifications_failed_total`, `tempeh_notifications_dropped_total` | with `notify`: messages delivered to Apprise, not accepted, dropped with the queue full |
 | `tempeh_tracked_clients`, `tempeh_tracked_swarms`, `tempeh_bans_active`, `tempeh_tarpit_in_flight`, `tempeh_kernel_blocklist_entries`, `tempeh_rules_loaded{source,mode}` | gauges |
 | `tempeh_score_threshold_block`, `tempeh_score_threshold_tarpit`, `tempeh_score_threshold_challenge` | gauges: the score thresholds in effect (challenge 0: never by score) |
@@ -266,7 +267,7 @@ one 401.
 | `GET /v1/shares`, `DELETE /v1/shares/{id}` | viewer / operator | the shared links that still work, without their tokens; withdraw one |
 | `GET /v1/clients/{ip}` | viewer | a client's behaviour counters |
 | `POST /v1/clients/{ip}/forgive`, `POST /v1/clients/{ip}/allow` | operator | forgive a client, or let it past every rule ([A misjudged client](changing-things-from-the-dashboard.md#a-misjudged-client)) |
-| `GET/POST /v1/bypass`, `DELETE /v1/bypass/{host}` | viewer / operator | the bypasses and *challenge everyone* in effect ([Bypass and under attack](changing-things-from-the-dashboard.md#bypass-and-under-attack)) |
+| `GET/POST /v1/bypass`, `DELETE /v1/bypass/{host}` | viewer / operator | the bypasses and *challenge everyone* and the waiting rooms in effect ([Bypass and under attack](changing-things-from-the-dashboard.md#bypass-and-under-attack)) |
 | `GET /v1/swarms?host=&top=` | viewer | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | viewer | the most expensive routes this worker learned |
 | `GET /v1/logins` | viewer | each [login endpoint](logins.md#logins) with its window and the attempts, failures and accounts (up to 256) in it |
@@ -376,7 +377,8 @@ which only narrow.
 **Bypass.** `POST /v1/bypass` takes
 `{"host": "all", "ttl": "1h", "mode": "", "reason": "…"}`. `host` is a host
 name, `*.domain` or `all` (empty: all), `ttl` from 1m to 24h, and `mode`
-empty for a bypass or `attack` to challenge everyone. `DELETE` ends it, 404
+empty for a bypass, `attack` to challenge everyone, or `wait` to open the
+[waiting room](waiting-room.md#waiting-room). `DELETE` ends it, 404
 when the host has none.
 
 **Bots.** `PUT /v1/bots/{category}` takes `{"action": "verified"}`

@@ -384,6 +384,37 @@ func TestPutForAndIncr(t *testing.T) {
 	}
 }
 
+// Counters moved by n, and scored sets: who was seen when, as the waiting
+// room keeps its queue.
+func TestAddAndMarks(t *testing.T) {
+	ws, _ := workers(t, 2)
+	ctx := context.Background()
+	if n, err := ws[0].Add(ctx, "room:served", 3, time.Minute); err != nil || n != 3 {
+		t.Fatalf("add: %d %v", n, err)
+	}
+	if n, _ := ws[1].Add(ctx, "room:served", 2, time.Minute); n != 5 {
+		t.Errorf("the other worker's: %d", n)
+	}
+	if err := ws[0].Mark(ctx, "room:active", time.Minute, 100, "a", 200, "b", 300, "c"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ws[1].Marked(ctx, "room:active", 200); err != nil || n != 2 {
+		t.Errorf("marked since 200: %d %v", n, err)
+	}
+	if s, ok, err := ws[1].Score(ctx, "room:active", "b"); err != nil || !ok || s != 200 {
+		t.Errorf("score b: %v %v %v", s, ok, err)
+	}
+	if _, ok, err := ws[1].Score(ctx, "room:active", "nobody"); err != nil || ok {
+		t.Errorf("score of none: %v %v", ok, err)
+	}
+	if err := ws[0].Unmark(ctx, "room:active", 200); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := ws[1].Marked(ctx, "room:active", 0); n != 2 {
+		t.Errorf("after unmark below 200: %d", n)
+	}
+}
+
 func TestPushAndList(t *testing.T) {
 	ws, _ := workers(t, 2)
 	ctx := context.Background()

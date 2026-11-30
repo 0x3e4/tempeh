@@ -47,7 +47,7 @@ dashboard serves them under `docs/`.
 
 **Bots and AI:** [AI bots and agents](docs/ai-bots-and-agents.md), [Bot management](docs/bot-management.md), [MCP servers](docs/mcp-servers.md), [APIs (OpenAPI)](docs/apis-openapi.md)
 
-**Visitors:** [Challenges](docs/challenges.md), [Pages](docs/pages.md), [Sharing a decision](docs/sharing-a-decision.md)
+**Visitors:** [Challenges](docs/challenges.md), [Waiting room](docs/waiting-room.md), [Pages](docs/pages.md), [Sharing a decision](docs/sharing-a-decision.md)
 
 **Operations:** [Dashboard](docs/built-in-dashboard.md), [Changing things from the dashboard](docs/changing-things-from-the-dashboard.md), [Signing in and roles](docs/signing-in-and-roles.md), [MCP access](docs/mcp-access-to-tempeh.md), [Reporting and Grafana](docs/reporting-and-grafana.md), [Alerts](docs/alerts-apprise.md), [Log shipping](docs/log-shipping-syslog-gelf-loki.md), [Privacy](docs/privacy.md), [CLI](docs/cli.md)
 

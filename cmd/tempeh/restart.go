@@ -46,16 +46,17 @@ var reloaded = map[string]bool{
 	"dashboard.listen":         false,
 	"dashboard.auth":           false,
 	"dashboard.oidc":           false,
-	"dashboard.oidc.ask_name":  true, // the sign-in pages read the current config
+	"dashboard.oidc.ask_name":  true,  // the sign-in pages read the current config
 	"dashboard.mcp.listen":     false, // the MCP listener, its store and key are made at the start
-	"write_config":             true, // the API reads the current config
-	"rule_modes":               true, // BuildRules
-	"rule_exceptions":          true, // BuildRules
-	"agent_canary":             true, // SetLimits
-	"bots.categories":          true, // SetLimits
-	"origin_lock":              true, // SetLimits; with trusted_proxies changed, at the restart
-	"onion_location":           true, // SetLimits
-	"nel":                      true, // SetLimits; the store is there from the start
+	"write_config":             true,  // the API reads the current config
+	"rule_modes":               true,  // BuildRules
+	"rule_exceptions":          true,  // BuildRules
+	"agent_canary":             true,  // SetLimits
+	"bots.categories":          true,  // SetLimits
+	"origin_lock":              true,  // SetLimits; with trusted_proxies changed, at the restart
+	"onion_location":           true,  // SetLimits
+	"nel":                      true,  // SetLimits; the store is there from the start
+	"waiting_room":             true,  // SetLimits: Room.Configure, the cookie's name
 }
 
 // restartOnly names what changed between two configurations that only a

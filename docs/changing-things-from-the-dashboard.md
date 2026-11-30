@@ -69,6 +69,11 @@ challenge gets one, for at most 24 hours.
 Rules that `allow`, verified bots and MCP clients are spared. A closer entry
 wins, so one host can be under attack during a bypass for all.
 
+**Waiting room.** `tempeh ctl wait shop.example.com -for 2h`, or *open the
+waiting room* in the same menu: past the visitors the host takes, the
+others wait their turn on a page (see [Waiting room](waiting-room.md#waiting-room)).
+The rules keep enforcing.
+
 ## A misjudged client
 
 In a decision's trace, or with `tempeh ctl`:

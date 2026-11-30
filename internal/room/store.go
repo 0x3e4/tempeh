@@ -1,0 +1,201 @@
+package room
+
+import (
+	"context"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// Memory keeps the queues in this worker's memory: each worker its own.
+type Memory struct {
+	mu      sync.Mutex
+	tickets map[string]int64
+	served  map[string]int64
+	seen    map[string]map[string]time.Time
+	held    map[string]heldTicket
+}
+
+type heldTicket struct {
+	n     int64
+	until time.Time
+}
+
+// maxMemoryMembers bounds a host's members in memory; Forget drops the
+// old ones every second anyway.
+const maxMemoryMembers = 1_000_000
+
+// NewMemory makes an empty store.
+func NewMemory() *Memory {
+	return &Memory{tickets: map[string]int64{}, served: map[string]int64{}, seen: map[string]map[string]time.Time{}, held: map[string]heldTicket{}}
+}
+
+func (m *Memory) Tickets(_ context.Context, host string, n int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tickets[host] += n
+	return m.tickets[host], nil
+}
+
+func (m *Memory) Served(_ context.Context, host string, n int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.served[host] += n
+	return m.served[host], nil
+}
+
+func (m *Memory) Mark(_ context.Context, host string, at time.Time, members ...string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.seen[host]
+	if s == nil {
+		s = map[string]time.Time{}
+		m.seen[host] = s
+	}
+	for _, mb := range members {
+		if len(s) < maxMemoryMembers || !s[mb].IsZero() {
+			s[mb] = at
+		}
+	}
+	return nil
+}
+
+func (m *Memory) Seen(_ context.Context, host, member string) (time.Time, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.seen[host][member]
+	return t, ok, nil
+}
+
+func (m *Memory) Active(_ context.Context, host string, since time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, t := range m.seen[host] {
+		if !t.Before(since) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *Memory) Forget(_ context.Context, host string, before time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for mb, t := range m.seen[host] {
+		if t.Before(before) {
+			delete(m.seen[host], mb)
+		}
+	}
+	now := time.Now()
+	for k, h := range m.held {
+		if now.After(h.until) {
+			delete(m.held, k)
+		}
+	}
+	return nil
+}
+
+func (m *Memory) TicketOf(_ context.Context, host, addr string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h := m.held[host+" "+addr]
+	if time.Now().After(h.until) {
+		return 0, nil
+	}
+	return h.n, nil
+}
+
+func (m *Memory) Hold(_ context.Context, host, addr string, ticket int64, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.held) < maxMemoryMembers {
+		m.held[host+" "+addr] = heldTicket{ticket, time.Now().Add(ttl)}
+	}
+	return nil
+}
+
+func (m *Memory) Lead(context.Context, string, time.Time) bool { return true }
+
+// Cluster is what Shared needs of the workers' Redis (cluster.Cluster).
+type Cluster interface {
+	Get(ctx context.Context, name string) (string, error)
+	PutFor(ctx context.Context, name, value string, ttl time.Duration) error
+	Add(ctx context.Context, name string, n int64, ttl time.Duration) (int64, error)
+	Mark(ctx context.Context, name string, ttl time.Duration, pairs ...any) error
+	Marked(ctx context.Context, name string, since float64) (int64, error)
+	Score(ctx context.Context, name, member string) (float64, bool, error)
+	Unmark(ctx context.Context, name string, below float64) error
+	Claim(ctx context.Context, name string, until time.Time) (bool, error)
+}
+
+// Shared keeps one queue per host for every worker, in Redis: room:<host>:
+// tickets and served (counters), active (members scored by when they were
+// seen, in milliseconds), addr:<address> (the ticket it holds).
+type Shared struct {
+	c Cluster
+}
+
+// NewShared keeps the queues in c.
+func NewShared(c Cluster) *Shared { return &Shared{c: c} }
+
+// sharedTTL is how long a queue's keys outlive their last change.
+const sharedTTL = 24 * time.Hour
+
+func key(host, what string) string { return "room:" + host + ":" + what }
+
+func ms(t time.Time) float64 { return float64(t.UnixMilli()) }
+
+func (s *Shared) Tickets(ctx context.Context, host string, n int64) (int64, error) {
+	return s.c.Add(ctx, key(host, "tickets"), n, sharedTTL)
+}
+
+func (s *Shared) Served(ctx context.Context, host string, n int64) (int64, error) {
+	return s.c.Add(ctx, key(host, "served"), n, sharedTTL)
+}
+
+func (s *Shared) Mark(ctx context.Context, host string, at time.Time, members ...string) error {
+	pairs := make([]any, 0, 2*len(members))
+	for _, m := range members {
+		pairs = append(pairs, ms(at), m)
+	}
+	return s.c.Mark(ctx, key(host, "active"), sharedTTL, pairs...)
+}
+
+func (s *Shared) Seen(ctx context.Context, host, member string) (time.Time, bool, error) {
+	f, ok, err := s.c.Score(ctx, key(host, "active"), member)
+	if err != nil || !ok {
+		return time.Time{}, false, err
+	}
+	return time.UnixMilli(int64(f)), true, nil
+}
+
+func (s *Shared) Active(ctx context.Context, host string, since time.Time) (int64, error) {
+	return s.c.Marked(ctx, key(host, "active"), ms(since))
+}
+
+func (s *Shared) Forget(ctx context.Context, host string, before time.Time) error {
+	return s.c.Unmark(ctx, key(host, "active"), ms(before))
+}
+
+func (s *Shared) TicketOf(ctx context.Context, host, addr string) (int64, error) {
+	v, err := s.c.Get(ctx, key(host, "addr:"+addr))
+	if err != nil || v == "" {
+		return 0, err
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return 0, nil // not ours to read: as none
+	}
+	return n, nil
+}
+
+func (s *Shared) Hold(ctx context.Context, host, addr string, ticket int64, ttl time.Duration) error {
+	return s.c.PutFor(ctx, key(host, "addr:"+addr), strconv.FormatInt(ticket, 10), ttl)
+}
+
+// Lead: one worker a second, the first to claim it.
+func (s *Shared) Lead(ctx context.Context, host string, now time.Time) bool {
+	ok, err := s.c.Claim(ctx, key(host, "lead:"+strconv.FormatInt(now.Unix(), 10)), now.Add(5*time.Second))
+	return err == nil && ok
+}

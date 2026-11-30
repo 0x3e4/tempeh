@@ -54,6 +54,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/rollout"
+	"github.com/0x3e4/tempeh/internal/room"
 	"github.com/0x3e4/tempeh/internal/sitestyle"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -169,6 +170,8 @@ type Server struct {
 	// NEL keeps the network error reports browsers send (nel); nil: none
 	// are asked for or taken.
 	NEL *nel.Store
+	// Room is the waiting room of the hosts that have one open (nil: none).
+	Room *room.Room
 	// Known learns the accounts' good logins and says what is unusual
 	// about a login's place (login.unusual; nil: off).
 	Known *login.Known
@@ -404,6 +407,8 @@ type reqCtx struct {
 	loginAnswer  bool        // the upstream answered the login: loginFailed says how
 	loginFailed  bool
 	attack       bool            // everyone on this host has to pass a challenge
+	wait         bool            // the host's waiting room is open (state.ModeWait)
+	room         *room.Verdict   // the waiting room said to wait: answerRoom answers
 	cleared      bool            // solved a challenge earlier (clearance cookie)
 	privateToken bool            // cleared by a Privacy Pass token in place of a challenge
 	login        *login.Endpoint // the login endpoint this request is for
@@ -528,7 +533,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	bypass, bypassed := s.Bypass.Active(stats.Host(req.Host))
 	rc.attack = bypassed && bypass.Mode == state.ModeAttack
-	bypassed = bypassed && !rc.attack
+	rc.wait = bypassed && bypass.Mode == state.ModeWait
+	bypassed = bypassed && !rc.attack && !rc.wait
 	rc.bypassed = bypassed
 	rec := &statusRecorder{ResponseWriter: w}
 	rs := s.Engine.Rules()
@@ -616,6 +622,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.setClearance(rec, r, rc, time.Now()) // the token is spent: the cookie clears what follows
 		}
 		s.checkMCP(r, rc)
+		if !auth {
+			s.waitingRoom(rec, r, rc) // after every rule: what they refuse stays refused
+		}
 	}
 	d := &rc.decision
 	d.Errors = append(d.Errors, rc.route.errs...) // a route's when that failed to evaluate
@@ -646,6 +655,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.Counters.Allowed.Add(1)
 		}
+	case rc.room != nil:
+		// The host's waiting room is open and full: its turn has not come.
+		s.answerRoom(rec, r, rc)
+		s.Counters.Challenged.Add(1)
 	case r.URL.Path == nel.Path && d.Action != engine.ActionBlock:
 		// tempeh's own, never forwarded: a browser's network error reports.
 		s.answerReports(rec, r, rc)

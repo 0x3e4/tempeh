@@ -1,0 +1,420 @@
+// Package room is the waiting room: when a host is to take no more
+// visitors than it can serve, those over it wait their turn on a page of
+// tempeh's, in the order they came, instead of all getting slow pages or
+// errors from an upstream under too much load.
+//
+// A visitor inside keeps its place while it is active: a request within
+// Idle. Those who come while the host is full get a ticket, a number in
+// the host's queue. Every second one worker lets in as many tickets as
+// places came free; a place let in is held for a while for its visitor,
+// and freed if it never comes (the waiting page asks again every Poll, so
+// one who left does not come). An address gets one ticket, so a client
+// cannot push the others back with many.
+//
+// With cluster.redis every worker keeps one queue per host; without, each
+// worker keeps its own.
+package room
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Options are a host's room.
+type Options struct {
+	Active int           // visitors inside at once
+	Idle   time.Duration // a visitor without a request this long has left
+}
+
+const (
+	// Poll is how often the waiting page asks again.
+	Poll = 15 * time.Second
+	// hold is how long a place let in waits for its visitor.
+	hold = 45 * time.Second
+	// touchEvery bounds how often a visitor's activity is written down.
+	touchEvery = 30 * time.Second
+	// rateWindow is how far back the pace of the queue is measured, for the
+	// estimate of the wait.
+	rateWindow = 5 * time.Minute
+	maxTouched = 200_000
+	maxHosts   = 1000
+)
+
+// Store keeps the hosts' queues: this worker's memory, or Redis for all.
+type Store interface {
+	// Tickets adds n to the tickets handed out for host and returns how
+	// many there are (n 0 reads); Served the same for the tickets let in.
+	Tickets(ctx context.Context, host string, n int64) (int64, error)
+	Served(ctx context.Context, host string, n int64) (int64, error)
+	// Mark notes members as seen at at; Seen is when member was last.
+	Mark(ctx context.Context, host string, at time.Time, members ...string) error
+	Seen(ctx context.Context, host, member string) (time.Time, bool, error)
+	// Active counts the members seen since since; Forget drops those
+	// seen before before.
+	Active(ctx context.Context, host string, since time.Time) (int64, error)
+	Forget(ctx context.Context, host string, before time.Time) error
+	// TicketOf is the ticket an address holds for host, 0 for none; Hold
+	// keeps it.
+	TicketOf(ctx context.Context, host, addr string) (int64, error)
+	Hold(ctx context.Context, host, addr string, ticket int64, ttl time.Duration) error
+	// Lead reports whether this worker moves host's queue this second.
+	Lead(ctx context.Context, host string, now time.Time) bool
+}
+
+// Pass is what a visitor holds, in its cookie: a place inside, or a
+// ticket.
+type Pass struct {
+	Inside bool  // let in: N names its place
+	Ticket bool  // N is a ticket number (also once let in)
+	N      int64 // the place's number, or the ticket's
+}
+
+func (p Pass) member() string {
+	if p.Ticket {
+		return "t" + strconv.FormatInt(p.N, 10)
+	}
+	return "a" + strconv.FormatInt(p.N, 10)
+}
+
+// Verdict is what the room says of a request.
+type Verdict struct {
+	In     bool  // let it through
+	Pass   *Pass // what the visitor holds now, to set (nil: as it was)
+	Ticket int64 // waiting: its ticket
+	Ahead  int64 // waiting: the tickets before it
+	// Wait estimates how long it waits yet, 0 when the queue has not moved
+	// lately to tell.
+	Wait time.Duration
+	// Full: no place for one without a pass, and others wait: a client
+	// that is no browser gets 503.
+	Full bool
+}
+
+// Status is a host's room as this worker last read it.
+type Status struct {
+	Host     string    `json:"host"`
+	Active   int64     `json:"active"`   // visitors inside
+	Capacity int       `json:"capacity"` // Options.Active
+	Waiting  int64     `json:"waiting"`  // tickets not let in yet
+	PerMin   float64   `json:"per_min"`  // tickets let in a minute, lately
+	Read     time.Time `json:"read"`
+}
+
+type point struct {
+	at     time.Time
+	served int64
+}
+
+// queue is one host's queue as this worker knows it.
+type queue struct {
+	active, tickets, served int64
+	read                    time.Time
+	admitted                int64 // let in by this worker since read
+	history                 []point
+	visited                 time.Time
+}
+
+// Room keeps the waiting rooms of the hosts that have one on.
+type Room struct {
+	store   Store
+	options atomic.Pointer[func(host string) Options]
+
+	mu      sync.Mutex
+	queues  map[string]*queue
+	touched map[string]time.Time // host+" "+member: written down by this worker at
+
+	// Failed counts what the store did not answer: the room lets the
+	// request through then, rather than keep everyone out.
+	Failed atomic.Uint64
+}
+
+// New makes the rooms; options gives a host's.
+func New(store Store, options func(host string) Options) *Room {
+	r := &Room{store: store, queues: map[string]*queue{}, touched: map[string]time.Time{}}
+	r.Configure(options)
+	return r
+}
+
+// Configure takes the hosts' options anew (a reload).
+func (r *Room) Configure(options func(host string) Options) { r.options.Store(&options) }
+
+func (r *Room) opt(host string) Options {
+	o := (*r.options.Load())(host)
+	if o.Active <= 0 {
+		o.Active = 1
+	}
+	if o.Idle <= 0 {
+		o.Idle = 5 * time.Minute
+	}
+	return o
+}
+
+// Visit says whether a request to host gets through: pass is what its
+// visitor holds (nil: nothing, or nothing that holds), addr its address
+// as one ticket is kept for (a network for IPv6), browser whether it is a
+// browser that can wait on a page.
+func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, browser bool, now time.Time) Verdict {
+	o := r.opt(host)
+	q := r.queue(ctx, host, now)
+	if pass != nil && pass.Inside {
+		if ok, err := r.still(ctx, host, *pass, o, now); err != nil {
+			return r.failed()
+		} else if ok {
+			return Verdict{In: true}
+		}
+		pass = nil // its place went: it comes in again as anyone
+	}
+	if pass != nil && pass.Ticket {
+		return r.ticket(ctx, host, pass.N, false, o, now)
+	}
+	if !browser {
+		if r.free(q, o) {
+			return Verdict{In: true} // no place taken: it holds no cookie to keep one by
+		}
+		return Verdict{Full: true, Wait: r.wait(host, 0)}
+	}
+	if t, err := r.store.TicketOf(ctx, host, addr); err != nil {
+		return r.failed()
+	} else if t > 0 {
+		return r.ticket(ctx, host, t, true, o, now)
+	}
+	if r.free(q, o) {
+		p := Pass{Inside: true, N: randomN()}
+		if err := r.store.Mark(ctx, host, now, p.member()); err != nil {
+			return r.failed()
+		}
+		r.mu.Lock()
+		q.admitted++
+		r.touched[host+" "+p.member()] = now
+		r.mu.Unlock()
+		return Verdict{In: true, Pass: &p}
+	}
+	n, err := r.store.Tickets(ctx, host, 1)
+	if err != nil {
+		return r.failed()
+	}
+	if err := r.store.Hold(ctx, host, addr, n, 24*time.Hour); err != nil {
+		return r.failed()
+	}
+	r.mu.Lock()
+	q.tickets = max(q.tickets, n)
+	r.mu.Unlock()
+	v := r.ticket(ctx, host, n, true, o, now)
+	return v
+}
+
+// ticket is a visitor with ticket n: in once the queue reached it, else
+// waiting. given: the ticket is new to its cookie.
+func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o Options, now time.Time) Verdict {
+	r.mu.Lock()
+	served := r.queues[host].served
+	r.mu.Unlock()
+	if n <= served {
+		p := Pass{Inside: true, Ticket: true, N: n}
+		if err := r.store.Mark(ctx, host, now, p.member()); err != nil {
+			return r.failed()
+		}
+		r.mu.Lock()
+		r.touched[host+" "+p.member()] = now
+		r.mu.Unlock()
+		return Verdict{In: true, Pass: &p}
+	}
+	v := Verdict{Ticket: n, Ahead: n - served - 1, Full: true}
+	v.Wait = r.wait(host, v.Ahead+1)
+	if given {
+		v.Pass = &Pass{Ticket: true, N: n}
+	}
+	return v
+}
+
+// still says whether a visitor inside keeps its place, and notes that it
+// is active: from this worker's memory while it wrote it down lately.
+func (r *Room) still(ctx context.Context, host string, p Pass, o Options, now time.Time) (bool, error) {
+	key := host + " " + p.member()
+	r.mu.Lock()
+	t, ok := r.touched[key]
+	r.mu.Unlock()
+	if ok && now.Sub(t) < touchEvery {
+		return true, nil
+	}
+	seen, ok, err := r.store.Seen(ctx, host, p.member())
+	if err != nil || !ok || now.Sub(seen) > o.Idle {
+		return false, err
+	}
+	if err := r.store.Mark(ctx, host, now, p.member()); err != nil {
+		return false, err
+	}
+	r.mu.Lock()
+	if len(r.touched) >= maxTouched {
+		clear(r.touched)
+	}
+	r.touched[key] = now
+	r.mu.Unlock()
+	return true, nil
+}
+
+// free says whether there is a place for one without a ticket: fewer
+// inside than the room takes, and nobody waiting before it.
+func (r *Room) free(q *queue, o Options) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return q.tickets <= q.served && q.active+q.admitted < int64(o.Active)
+}
+
+func (r *Room) failed() Verdict {
+	r.Failed.Add(1)
+	return Verdict{In: true}
+}
+
+// queue is host's queue, read from the store when this worker has not
+// read it yet.
+func (r *Room) queue(ctx context.Context, host string, now time.Time) *queue {
+	r.mu.Lock()
+	q := r.queues[host]
+	if q == nil {
+		if len(r.queues) >= maxHosts {
+			r.dropQuiet(now)
+		}
+		q = &queue{}
+		r.queues[host] = q
+	}
+	q.visited = now
+	fresh := !q.read.IsZero()
+	r.mu.Unlock()
+	if !fresh {
+		r.read(ctx, host, q, r.opt(host), now)
+	}
+	return q
+}
+
+// dropQuiet forgets the hosts no request came to lately. Caller holds mu.
+func (r *Room) dropQuiet(now time.Time) {
+	for h, q := range r.queues {
+		if now.Sub(q.visited) > 10*time.Minute {
+			delete(r.queues, h)
+		}
+	}
+}
+
+// read takes host's queue from the store.
+func (r *Room) read(ctx context.Context, host string, q *queue, o Options, now time.Time) {
+	active, err1 := r.store.Active(ctx, host, now.Add(-o.Idle))
+	tickets, err2 := r.store.Tickets(ctx, host, 0)
+	served, err3 := r.store.Served(ctx, host, 0)
+	if err1 != nil || err2 != nil || err3 != nil {
+		r.Failed.Add(1)
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	q.active, q.tickets, q.served, q.read, q.admitted = active, tickets, served, now, 0
+	q.history = append(q.history, point{now, served})
+	for len(q.history) > 1 && now.Sub(q.history[0].at) > rateWindow {
+		q.history = q.history[1:]
+	}
+}
+
+// Tick moves the queues of the hosts visited lately, every second: each
+// worker reads them, and the one that leads this second lets in as many
+// tickets as places came free, holding each for its visitor.
+func (r *Room) Tick(ctx context.Context, now time.Time) {
+	r.mu.Lock()
+	hosts := make([]string, 0, len(r.queues))
+	for h, q := range r.queues {
+		if now.Sub(q.visited) <= 10*time.Minute {
+			hosts = append(hosts, h)
+		}
+	}
+	r.mu.Unlock()
+	for _, h := range hosts {
+		o := r.opt(h)
+		r.mu.Lock()
+		q := r.queues[h]
+		r.mu.Unlock()
+		if q == nil {
+			continue
+		}
+		if r.store.Lead(ctx, h, now) {
+			r.move(ctx, h, o, now)
+		}
+		r.read(ctx, h, q, o, now)
+	}
+}
+
+// move lets in as many tickets as places are free.
+func (r *Room) move(ctx context.Context, host string, o Options, now time.Time) {
+	_ = r.store.Forget(ctx, host, now.Add(-o.Idle))
+	active, err1 := r.store.Active(ctx, host, now.Add(-o.Idle))
+	tickets, err2 := r.store.Tickets(ctx, host, 0)
+	served, err3 := r.store.Served(ctx, host, 0)
+	if err1 != nil || err2 != nil || err3 != nil {
+		r.Failed.Add(1)
+		return
+	}
+	n := min(int64(o.Active)-active, tickets-served)
+	if n <= 0 {
+		return
+	}
+	// Each place let in counts as taken until its visitor comes, for hold:
+	// marked as if it had been seen that long before Idle ran out.
+	members := make([]string, 0, n)
+	for t := served + 1; t <= served+n; t++ {
+		members = append(members, Pass{Ticket: true, N: t}.member())
+	}
+	if err := r.store.Mark(ctx, host, now.Add(-o.Idle+hold), members...); err != nil {
+		r.Failed.Add(1)
+		return
+	}
+	if _, err := r.store.Served(ctx, host, n); err != nil {
+		r.Failed.Add(1)
+	}
+}
+
+// wait estimates how long ahead tickets take, from how fast the queue
+// moved lately; 0 when it did not.
+func (r *Room) wait(host string, ahead int64) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	q := r.queues[host]
+	if q == nil || len(q.history) < 2 {
+		return 0
+	}
+	first, last := q.history[0], q.history[len(q.history)-1]
+	moved, took := last.served-first.served, last.at.Sub(first.at)
+	if moved <= 0 || took <= 0 {
+		return 0
+	}
+	return time.Duration(float64(max(ahead, 1)) / float64(moved) * float64(took))
+}
+
+// Statuses are the rooms of the hosts visited lately.
+func (r *Room) Statuses(now time.Time) []Status {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Status
+	for h, q := range r.queues {
+		if now.Sub(q.visited) > 10*time.Minute {
+			continue
+		}
+		st := Status{Host: h, Active: q.active + q.admitted, Capacity: r.opt(h).Active, Waiting: max(0, q.tickets-q.served), Read: q.read}
+		if len(q.history) >= 2 {
+			first, last := q.history[0], q.history[len(q.history)-1]
+			if m := last.at.Sub(first.at).Minutes(); m > 0 {
+				st.PerMin = float64(last.served-first.served) / m
+			}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func randomN() int64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return int64(binary.BigEndian.Uint64(b[:]) >> 1)
+}

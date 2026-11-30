@@ -101,6 +101,7 @@ nav:
       - apis-openapi.md
   - Visitors:
       - challenges.md
+      - waiting-room.md
       - pages.md
       - sharing-a-decision.md
   - Operations:

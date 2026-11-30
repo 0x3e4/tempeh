@@ -532,7 +532,7 @@ func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
 // BypassRequest is the body of POST /v1/bypass.
 type BypassRequest struct {
 	Host   string `json:"host"` // empty or "*": all hosts
-	Mode   string `json:"mode"` // empty, or "attack" to challenge everyone
+	Mode   string `json:"mode"` // empty, "attack" to challenge everyone, or "wait" for the waiting room
 	TTL    string `json:"ttl"`
 	Reason string `json:"reason"`
 }
@@ -571,8 +571,8 @@ func (a *API) setBypass(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("ttl must be between 1m and %s", maxBypass))
 		return
 	}
-	if req.Mode != "" && req.Mode != state.ModeAttack {
-		writeErr(w, http.StatusBadRequest, "mode must be empty or attack")
+	if req.Mode != "" && req.Mode != state.ModeAttack && req.Mode != state.ModeWait {
+		writeErr(w, http.StatusBadRequest, "mode must be empty, attack or wait")
 		return
 	}
 	now := time.Now()
@@ -595,6 +595,9 @@ func bypassTitle(e state.Bypass) string {
 	if e.Mode == state.ModeAttack {
 		return "challenging everyone on "
 	}
+	if e.Mode == state.ModeWait {
+		return "waiting room open on "
+	}
 	return "protection off for "
 }
 
@@ -612,6 +615,12 @@ func (a *API) removeBypass(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	note(r, "host", host)
+	ended := "protection back on for "
+	for _, b := range a.Edge.Bypass.List() {
+		if b.Host == host && b.Mode == state.ModeWait {
+			ended = "waiting room closed on "
+		}
+	}
 	found, err := a.Edge.Bypass.Remove(host)
 	switch {
 	case err != nil:
@@ -621,7 +630,7 @@ func (a *API) removeBypass(w http.ResponseWriter, r *http.Request) {
 	default:
 		if a.Edge.Notifier.Enabled(notify.Bypass) {
 			a.Edge.Notifier.Notify(notify.Event{Kind: notify.Bypass, Severity: notify.Success,
-				Title: "protection back on for " + notify.Untrusted(bypassName(host), 80)})
+				Title: ended + notify.Untrusted(bypassName(host), 80)})
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}

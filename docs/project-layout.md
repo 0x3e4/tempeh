@@ -61,6 +61,7 @@
 | `internal/feed` | address lists for rules (Spamhaus DROP, Tor exits, ...): lines, CSV and JSON, a service's key in a header or the path, changed in place on reload |
 | `internal/intel` | the services tempeh asks about clients, as definition files (built in, and `integrations.dir`): their keys, the hosts those may go to, their lists |
 | `internal/lookup` | lookups of suspicious clients at a service (GreyNoise, AbuseIPDB, ...): any service with a lookup in its definition (reading its answer into typed fields), a queue, most suspicious first, a daily limit, the service's allowance spread over its time, and a cache, shared through Redis, never on a request's path |
+| `internal/room` | the waiting room: places, tickets and the queue per host, in memory or Redis |
 | `internal/report` | reports to AbuseIPDB of enforced blocks for an attack: the categories rules name, a queue, the check before each report, a cooldown per address and a daily limit shared through Redis, a dry run |
 | `internal/netguard` | where tempeh does not connect on an admin's say-so: itself, link-local and cloud metadata (routes and lists set on the dashboard) |
 | `internal/geo` | countries and networks from MaxMind-format databases, and how far apart countries are at least (cells.go, from the dashboard's map) |

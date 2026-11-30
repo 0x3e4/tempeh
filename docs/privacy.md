@@ -56,6 +56,11 @@ hash of the browser family and TLS fingerprint, and when each was last
 seen, for 90 days (`login.unusual.forget`). No address and no name. Set
 `login.unusual.enabled: false` and it keeps none.
 
+While a [waiting room](waiting-room.md#waiting-room) is open, the ticket
+each address holds is kept for a day, under the address (IPv6: its /64),
+or its pseudonym with `privacy.addresses: pseudonymize`: in memory, or in
+Redis with several workers.
+
 ## How the pseudonyms are made
 
 A pseudonym is a keyed hash (HMAC-SHA256) of the address. The key changes

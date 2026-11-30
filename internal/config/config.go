@@ -274,6 +274,20 @@ type Config struct {
 	NEL      nel.Options `yaml:"nel"`
 	nelHosts []string    // NEL.Hosts, normalized
 
+	// WaitingRoom is how many visitors a host takes while its waiting room
+	// is open (tempeh ctl wait, the dashboard): those over it wait their
+	// turn (docs "Waiting room"). Applied on reload.
+	WaitingRoom struct {
+		Active int           `yaml:"active"` // visitors inside at once, per host; default 1000
+		Idle   time.Duration `yaml:"idle"`   // a visitor without a request this long has left; default 5m
+		Cookie string        `yaml:"cookie"` // default tempeh_room
+		// Hosts set Active for a host name or *.domain.
+		Hosts map[string]struct {
+			Active int `yaml:"active"`
+		} `yaml:"hosts"`
+	} `yaml:"waiting_room"`
+	roomHosts []roomHost // WaitingRoom.Hosts, normalized, the exact names first
+
 	// HideResponseHeaders are taken out of every upstream response: the
 	// headers that name the software and version behind tempeh. An empty
 	// list keeps them all.
@@ -1390,6 +1404,9 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("nel.hosts: %q is not a host name, an address or *.domain", h)
 		}
 		c.nelHosts = append(c.nelHosts, n)
+	}
+	if err := c.loadWaitingRoom(); err != nil {
+		return nil, err
 	}
 	var err error
 	if c.trusted, err = parseProxies(c.TrustedProxies); err != nil {

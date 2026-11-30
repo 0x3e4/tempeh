@@ -37,6 +37,12 @@ var builtin = map[string]Texts{
 		ShareButton:      "Bericht öffnen",
 		ShareGoneTitle:   "Dieser Link ist nicht mehr gültig",
 		ShareGoneMessage: "Er ist abgelaufen, wurde so oft geöffnet wie erlaubt oder wurde zurückgezogen. Bitten Sie die Person, die ihn geschickt hat, um einen neuen.",
+
+		RoomTitle:   "Sie sind in der Warteschlange",
+		RoomMessage: "Gerade möchten sehr viele Menschen diese Seite besuchen. Damit sie für alle funktioniert, kommen Besucher nacheinander herein. Lassen Sie diese Seite offen: Sie aktualisiert sich selbst und bringt Sie weiter, sobald Sie an der Reihe sind.",
+		RoomAhead:   "{n} vor Ihnen.",
+		RoomNext:    "Sie sind als Nächstes dran.",
+		RoomWait:    "Etwa {minutes} Min. Wartezeit.",
 	},
 	"es": {
 		Title:          "Comprobando tu navegador",
@@ -66,6 +72,12 @@ var builtin = map[string]Texts{
 		ShareButton:      "Abrir el informe",
 		ShareGoneTitle:   "Este enlace ya no es válido",
 		ShareGoneMessage: "Ha caducado, se ha abierto tantas veces como permite o se ha retirado. Pide uno nuevo a quien te lo envió.",
+
+		RoomTitle:   "Estás en la cola",
+		RoomMessage: "Ahora mismo mucha gente quiere visitar este sitio. Para que funcione para todos, los visitantes entran uno tras otro. Deja esta página abierta: se actualiza sola y te lleva adelante cuando sea tu turno.",
+		RoomAhead:   "{n} por delante de ti.",
+		RoomNext:    "Eres el siguiente.",
+		RoomWait:    "Unos {minutes} min de espera.",
 	},
 	"fr": {
 		Title:          "Vérification de votre navigateur",
@@ -95,6 +107,12 @@ var builtin = map[string]Texts{
 		ShareButton:      "Ouvrir le rapport",
 		ShareGoneTitle:   "Ce lien n'est plus valide",
 		ShareGoneMessage: "Il a expiré, a été ouvert autant de fois que permis ou a été retiré. Demandez-en un nouveau à la personne qui vous l'a envoyé.",
+
+		RoomTitle:   "Vous êtes dans la file d'attente",
+		RoomMessage: "Beaucoup de personnes veulent visiter ce site en ce moment. Pour qu'il fonctionne pour tous, les visiteurs entrent les uns après les autres. Laissez cette page ouverte : elle se met à jour toute seule et vous fait entrer quand c'est votre tour.",
+		RoomAhead:   "{n} avant vous.",
+		RoomNext:    "Vous êtes le prochain.",
+		RoomWait:    "Environ {minutes} min d'attente.",
 	},
 	"it": {
 		Title:          "Verifica del browser",
@@ -124,6 +142,12 @@ var builtin = map[string]Texts{
 		ShareButton:      "Apri il rapporto",
 		ShareGoneTitle:   "Questo link non è più valido",
 		ShareGoneMessage: "È scaduto, è stato aperto tutte le volte consentite o è stato ritirato. Chiedine uno nuovo a chi te l'ha inviato.",
+
+		RoomTitle:   "Sei in coda",
+		RoomMessage: "In questo momento molte persone vogliono visitare questo sito. Perché funzioni per tutti, i visitatori entrano uno dopo l'altro. Tieni aperta questa pagina: si aggiorna da sola e ti fa entrare quando è il tuo turno.",
+		RoomAhead:   "{n} prima di te.",
+		RoomNext:    "Sei il prossimo.",
+		RoomWait:    "Circa {minutes} min di attesa.",
 	},
 	"ja": {
 		Title:          "ブラウザを確認しています",
@@ -153,6 +177,12 @@ var builtin = map[string]Texts{
 		ShareButton:      "レポートを開く",
 		ShareGoneTitle:   "このリンクは無効です",
 		ShareGoneMessage: "有効期限が切れたか、許可された回数だけ開かれたか、取り消されました。送ってくれた人に新しいリンクを依頼してください。",
+
+		RoomTitle:   "順番待ちの列に並んでいます",
+		RoomMessage: "現在、多くの方がこのサイトにアクセスしています。すべての方が快適に利用できるよう、順番にご案内しています。このページを開いたままにしてください。自動で更新され、順番が来ると先に進みます。",
+		RoomAhead:   "あなたの前に{n}人います。",
+		RoomNext:    "次はあなたの番です。",
+		RoomWait:    "待ち時間は約{minutes}分です。",
 	},
 	"nl": {
 		Title:          "Je browser wordt gecontroleerd",
@@ -182,6 +212,12 @@ var builtin = map[string]Texts{
 		ShareButton:      "Rapport openen",
 		ShareGoneTitle:   "Deze link is niet meer geldig",
 		ShareGoneMessage: "Hij is verlopen, zo vaak geopend als toegestaan of ingetrokken. Vraag de afzender om een nieuwe.",
+
+		RoomTitle:   "U staat in de wachtrij",
+		RoomMessage: "Op dit moment willen veel mensen deze site bezoeken. Om hem voor iedereen werkend te houden, komen bezoekers een voor een binnen. Houd deze pagina open: hij ververst zichzelf en laat u door zodra u aan de beurt bent.",
+		RoomAhead:   "{n} voor u.",
+		RoomNext:    "U bent de volgende.",
+		RoomWait:    "Ongeveer {minutes} min wachten.",
 	},
 	"pl": {
 		Title:          "Sprawdzanie przeglądarki",
@@ -211,6 +247,12 @@ var builtin = map[string]Texts{
 		ShareButton:      "Otwórz raport",
 		ShareGoneTitle:   "Ten link jest już nieważny",
 		ShareGoneMessage: "Wygasł, został otwarty tyle razy, ile pozwala, albo został wycofany. Poproś osobę, która go wysłała, o nowy.",
+
+		RoomTitle:   "Jesteś w kolejce",
+		RoomMessage: "Wiele osób chce teraz odwiedzić tę stronę. Aby działała dla wszystkich, odwiedzający wchodzą po kolei. Nie zamykaj tej strony: odświeża się sama i przepuści cię, gdy nadejdzie twoja kolej.",
+		RoomAhead:   "Przed tobą: {n}.",
+		RoomNext:    "Jesteś następny.",
+		RoomWait:    "Około {minutes} min oczekiwania.",
 	},
 	"pt": {
 		Title:          "Verificação do navegador",
@@ -240,6 +282,12 @@ var builtin = map[string]Texts{
 		ShareButton:      "Abrir o relatório",
 		ShareGoneTitle:   "Esta ligação já não é válida",
 		ShareGoneMessage: "Expirou, foi aberta tantas vezes quanto permite ou foi retirada. Peça uma nova a quem a enviou.",
+
+		RoomTitle:   "Está na fila",
+		RoomMessage: "Neste momento muitas pessoas querem visitar este site. Para que funcione para todos, os visitantes entram um após o outro. Mantenha esta página aberta: atualiza-se sozinha e deixa-o entrar quando chegar a sua vez.",
+		RoomAhead:   "{n} à sua frente.",
+		RoomNext:    "É o próximo.",
+		RoomWait:    "Cerca de {minutes} min de espera.",
 	},
 	"sv": {
 		Title:          "Din webbläsare kontrolleras",
@@ -269,6 +317,12 @@ var builtin = map[string]Texts{
 		ShareButton:      "Öppna rapporten",
 		ShareGoneTitle:   "Den här länken är inte längre giltig",
 		ShareGoneMessage: "Den har gått ut, öppnats så många gånger som tillåts eller dragits tillbaka. Be den som skickade den om en ny.",
+
+		RoomTitle:   "Du står i kö",
+		RoomMessage: "Just nu vill många besöka den här webbplatsen. För att den ska fungera för alla släpps besökare in en i taget. Håll den här sidan öppen: den uppdateras av sig själv och släpper in dig när det är din tur.",
+		RoomAhead:   "{n} före dig.",
+		RoomNext:    "Du står näst på tur.",
+		RoomWait:    "Ungefär {minutes} min väntan.",
 	},
 	"zh-Hans": {
 		Title:          "正在检查您的浏览器",
@@ -318,7 +372,8 @@ func (x *Texts) fields() []*string {
 		&x.NotFoundTitle, &x.NotFoundMessage, &x.DeniedTitle, &x.DeniedMessage,
 		&x.UnavailableTitle, &x.UnavailableMessage, &x.ServerErrorTitle, &x.ServerErrorMessage,
 		&x.ErrorTitle, &x.ErrorMessage, &x.Home,
-		&x.ShareTitle, &x.ShareMessage, &x.ShareButton, &x.ShareGoneTitle, &x.ShareGoneMessage}
+		&x.ShareTitle, &x.ShareMessage, &x.ShareButton, &x.ShareGoneTitle, &x.ShareGoneMessage,
+		&x.RoomTitle, &x.RoomMessage, &x.RoomAhead, &x.RoomNext, &x.RoomWait}
 }
 
 // localize prepares the theme in every language it has texts for: tempeh's

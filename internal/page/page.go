@@ -133,6 +133,15 @@ type Texts struct {
 	ShareButton      string `yaml:"share_button" json:"share_button"`
 	ShareGoneTitle   string `yaml:"share_gone_title" json:"share_gone_title"`
 	ShareGoneMessage string `yaml:"share_gone_message" json:"share_gone_message"`
+
+	// The waiting room (docs "Waiting room"): its heading and message, how
+	// many wait ahead ({n}), that the visitor is next, and about how long
+	// it waits yet ({minutes}).
+	RoomTitle   string `yaml:"room_title" json:"room_title"`
+	RoomMessage string `yaml:"room_message" json:"room_message"`
+	RoomAhead   string `yaml:"room_ahead" json:"room_ahead"`
+	RoomNext    string `yaml:"room_next" json:"room_next"`
+	RoomWait    string `yaml:"room_wait" json:"room_wait"`
 }
 
 // errorText is the heading and message of the error page for status, and
@@ -203,6 +212,12 @@ func Defaults() Theme {
 			ShareButton:      "Open the report",
 			ShareGoneTitle:   "This link is no longer valid",
 			ShareGoneMessage: "It has expired, was opened as often as it allows, or was withdrawn. Ask whoever sent it for a new one.",
+
+			RoomTitle:   "You are in the queue",
+			RoomMessage: "Many people want to visit this site right now. To keep it working for everyone, visitors come in one after another. Keep this page open: it refreshes by itself and takes you on when it is your turn.",
+			RoomAhead:   "{n} ahead of you.",
+			RoomNext:    "You are next.",
+			RoomWait:    "About {minutes} min to wait.",
 		},
 	}
 }
@@ -609,6 +624,7 @@ var files embed.FS
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"paras": paragraphs,
+	"fill":  fill,
 }).ParseFS(files, "page.html"))
 
 var blankLine = regexp.MustCompile(`\n\s*\n`)
@@ -646,6 +662,14 @@ type Challenge struct {
 	Wait    int
 }
 
+// Room is the waiting room's page: how many wait ahead, about how long
+// yet (0: not known), and how often the page asks again.
+type Room struct {
+	Ahead   int64
+	Minutes int
+	Every   int // seconds
+}
+
 // Replaces reports whether a browser loading a page gets the error page
 // instead of the upstream's response with status.
 func (t *Theme) Replaces(status int) bool {
@@ -657,6 +681,7 @@ type Page struct {
 	Nonce     string
 	Reference string     // the request id
 	Challenge *Challenge // nil: the blocked page or an error page
+	Room      *Room      // the waiting room's page
 	Error     int        // the status of an error page; 0: the blocked page
 	// Notice is the blocked page's notice to AI agents (the agent canary):
 	// in the page, hidden from a person and a screen reader.
@@ -687,4 +712,9 @@ func (t *Theme) Render(w io.Writer, p Page) error {
 		data["Err"] = map[string]any{"Title": title, "Message": message, "Home": home}
 	}
 	return pages.ExecuteTemplate(w, "page", data)
+}
+
+// fill puts value in text where it says {name}.
+func fill(text, name string, value any) string {
+	return strings.ReplaceAll(text, "{"+name+"}", fmt.Sprint(value))
 }

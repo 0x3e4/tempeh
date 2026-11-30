@@ -44,6 +44,7 @@ type hotLimits struct {
 	onionLocation  map[string]string // onion_location: host -> http://<name>.onion
 	nelFor         func(host string) bool
 	nelMaxAge      time.Duration
+	roomCookie     string        // waiting_room.cookie
 	canary         bool          // agent_canary.enabled
 	canaryBan      time.Duration // agent_canary.ban
 }
@@ -90,8 +91,11 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, roomCookie: cfg.WaitingRoom.Cookie, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
 	s.configureSites()
+	if s.Room != nil {
+		s.Room.Configure(cfg.RoomFor)
+	}
 	for host, loc := range cfg.OnionLocations() {
 		if name := strings.TrimPrefix(strings.TrimPrefix(loc, "https://"), "http://"); !cfg.Serves(name) {
 			s.log.Warn("onion_location names an onion service tempeh does not serve: add it to hosts if tempeh is behind it", "host", host, "onion", name)

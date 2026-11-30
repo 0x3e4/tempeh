@@ -323,6 +323,15 @@ nel:
   enabled: false
   hosts: []               # as hosts takes them; empty: every host served
   max_age: 168h           # how long a browser keeps the policy (and reports after it is off)
+# The waiting room (tempeh ctl wait, the dashboard's protection menu): while
+# it is open for a host, the host takes this many visitors at once, and the
+# others wait their turn on a page; scripts get 503 with Retry-After.
+# Applied on reload (docs "Waiting room").
+waiting_room:
+  active: 1000            # visitors inside at once, per host
+  idle: 5m                # a visitor without a request this long has left
+  cookie: tempeh_room
+  hosts: {}               # shop.example.com: {active: 300}
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
 # client.country (ISO 3166-1 alpha-2) for policies, events, stats and the

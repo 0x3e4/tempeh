@@ -1,0 +1,91 @@
+package edge
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/room"
+	"github.com/0x3e4/tempeh/internal/state"
+)
+
+// With the waiting room open for a host and one place, the first browser
+// comes in, the next waits on the waiting page and gets in when the place
+// frees; a script gets 503; what the rules refuse stays refused; other
+// hosts never wait.
+func TestWaitingRoom(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+	h.srv.Room = room.New(room.NewMemory(), func(string) room.Options { return room.Options{Active: 1, Idle: time.Minute} })
+	h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Mode: state.ModeWait, Until: time.Now().Add(time.Hour)})
+	browser := func(ip string) *http.Client {
+		jar, _ := cookiejar.New(nil)
+		c := h.front.Client()
+		return &http.Client{Transport: c.Transport, Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	get := func(c *http.Client, ip, host, path string, page bool) (*http.Response, string, engine.Request) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+path, nil)
+		req.Host = host
+		hdr := browserHeaders
+		if !page {
+			hdr = map[string]string{"User-Agent": "curl/8.4.0", "Accept": "*/*"}
+		}
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("X-Forwarded-For", ip)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		evs := h.srv.Events.Recent(1, nil)
+		return resp, string(b), evs[0].Request
+	}
+	ann, bob := browser("198.51.100.1"), browser("203.0.113.2")
+	resp, _, req := get(ann, "198.51.100.1", "shop.example.com", "/", true)
+	if resp.StatusCode != 200 || req.Room.State != engine.RoomLetIn {
+		t.Fatalf("the first: %d %+v", resp.StatusCode, req.Room)
+	}
+	if resp, _, req := get(ann, "198.51.100.1", "shop.example.com", "/page", true); resp.StatusCode != 200 || req.Room.State != engine.RoomInside {
+		t.Fatalf("the first again: %d %+v", resp.StatusCode, req.Room)
+	}
+	resp, body, req := get(bob, "203.0.113.2", "shop.example.com", "/", true)
+	if resp.StatusCode != 200 || req.Room.State != engine.RoomWaiting || req.Room.Ticket != 1 || !strings.Contains(body, `http-equiv="refresh"`) ||
+		!strings.Contains(body, "You are in the queue") || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("the second waits: %d %+v %q", resp.StatusCode, req.Room, body[:min(len(body), 200)])
+	}
+	if ev := h.srv.Events.Recent(1, nil)[0]; ev.Decision.Action != engine.ActionChallenge || !matched(ev, "waiting-room") {
+		t.Errorf("the decision: %+v", ev.Decision)
+	}
+	// A script, while it is full: 503, told when to come back.
+	if resp, _, req := get(http.DefaultClient, "192.0.2.9", "shop.example.com", "/api", false); resp.StatusCode != 503 || req.Room.State != engine.RoomFull || resp.Header.Get("Retry-After") == "" {
+		t.Errorf("a script: %d %+v", resp.StatusCode, req.Room)
+	}
+	// What a rule blocks is blocked, not queued.
+	if resp, _, req := get(bob, "203.0.113.2", "shop.example.com", "/.env", true); resp.StatusCode != 403 || req.Room.State != "" {
+		t.Errorf("a blocked request: %d %+v", resp.StatusCode, req.Room)
+	}
+	// Another host has no room open.
+	if resp, _, req := get(bob, "203.0.113.2", "blog.example.com", "/", true); resp.StatusCode != 200 || req.Room.State != "" {
+		t.Errorf("another host: %d %+v", resp.StatusCode, req.Room)
+	}
+	// The first leaves: after Idle and a tick, the second's turn.
+	later := time.Now().Add(time.Minute + 2*time.Second)
+	h.srv.Room.Tick(context.Background(), later)
+	h.srv.Room.Tick(context.Background(), later.Add(time.Second))
+	if resp, _, req := get(bob, "203.0.113.2", "shop.example.com", "/", true); resp.StatusCode != 200 || req.Room.State != engine.RoomLetIn || req.Room.Ticket != 1 {
+		t.Errorf("the second's turn: %d %+v", resp.StatusCode, req.Room)
+	}
+	// Closed: nobody waits.
+	h.srv.Bypass.Remove("shop.example.com")
+	if resp, _, req := get(browser("192.0.2.50"), "192.0.2.50", "shop.example.com", "/", true); resp.StatusCode != 200 || req.Room.State != "" {
+		t.Errorf("closed: %d %+v", resp.StatusCode, req.Room)
+	}
+}

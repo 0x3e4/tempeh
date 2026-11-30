@@ -49,6 +49,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/redis"
 	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/rollout"
+	"github.com/0x3e4/tempeh/internal/room"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/sitestyle"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -517,6 +518,13 @@ func cmdRun(args []string) error {
 	} else {
 		srv.NEL = nel.NewStore(nil)
 	}
+	// The waiting room (tempeh ctl wait): one queue per host for every worker
+	// with Redis, else this worker's own.
+	if cl != nil {
+		srv.Room = room.New(room.NewShared(cl), cfg.RoomFor)
+	} else {
+		srv.Room = room.New(room.NewMemory(), cfg.RoomFor)
+	}
 	switch o := srv.Reporter.Options(); {
 	case o.Enabled:
 		log.Info("reports to abuseipdb", "dry_run", o.DryRun, "daily_limit", o.DailyLimit, "cooldown", o.Cooldown)
@@ -747,6 +755,11 @@ func cmdRun(args []string) error {
 		close(knownSaved)
 	}
 	go tickAttacks(ctx, srv.Attacks)
+	go func() {
+		for now := range tickUntil(ctx, time.Second) {
+			srv.Room.Tick(ctx, now)
+		}
+	}()
 	go watchAnomalies(ctx, cl, srv.Learn, srv.Notifier, log)
 
 	syncer := &sigmaSyncer{cfg: current.Load, rules: eng.Rules, modes: modes, reload: admin.Reload,

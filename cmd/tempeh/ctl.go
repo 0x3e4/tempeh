@@ -59,6 +59,9 @@ Commands:
   attack all|<host> -for 1h [-reason text]
                                   challenge everyone for a while, at most 24h
   attack off all|<host>           stop that
+  wait all|<host> -for 1h [-reason text]
+                                  open the waiting room for a while, at most 24h
+  wait off all|<host>             close it
   hosts                           the names served: hosts from tempeh.yaml
                                   and those added at runtime
   hosts add <name...>             serve these too (a host name or *.domain);
@@ -174,6 +177,8 @@ func cmdCtl(args []string) error {
 		return c.bypass(rest, "")
 	case "attack":
 		return c.bypass(rest, state.ModeAttack)
+	case "wait":
+		return c.bypass(rest, state.ModeWait)
 	case "hosts":
 		return c.hosts(rest)
 	case "routes":
@@ -628,17 +633,14 @@ func (c *ctl) bypass(args []string, mode string) error {
 			fmt.Println("no bypass in effect: tempeh is enforcing")
 		}
 		for _, b := range list {
-			what := "not enforcing on"
-			if b.Mode == state.ModeAttack {
-				what = "challenging everyone on"
-			}
+			what := bypassWhat(b.Mode)
 			fmt.Printf("%s %s until %s, by %s, %s\n", what, clean(b.Host), b.Until.Local().Format(time.DateTime), clean(b.By), clean(b.Reason))
 		}
 		return nil
 	}
 	if args[0] == "off" {
 		if len(args) != 2 {
-			return fmt.Errorf("usage: tempeh ctl bypass|attack off all|<host>")
+			return fmt.Errorf("usage: tempeh ctl bypass|attack|wait off all|<host>")
 		}
 		return c.do("DELETE", "/v1/bypass/"+url.PathEscape(args[1]), nil, nil)
 	}
@@ -648,16 +650,13 @@ func (c *ctl) bypass(args []string, mode string) error {
 	reason := fs.String("reason", "", "free text")
 	fs.Parse(args)
 	if *ttl == "" {
-		return fmt.Errorf("usage: tempeh ctl bypass|attack all|<host> -for 1h [-reason text]")
+		return fmt.Errorf("usage: tempeh ctl bypass|attack|wait all|<host> -for 1h [-reason text]")
 	}
 	var b state.Bypass
 	if err := c.do("POST", "/v1/bypass", api.BypassRequest{Host: host, Mode: mode, TTL: *ttl, Reason: *reason}, &b); err != nil {
 		return err
 	}
-	what := "not enforcing on"
-	if mode == state.ModeAttack {
-		what = "challenging everyone on"
-	}
+	what := bypassWhat(mode)
 	fmt.Printf("%s %s until %s\n", what, b.Host, b.Until.Local().Format(time.DateTime))
 	return nil
 }
@@ -1345,4 +1344,15 @@ func (c *ctl) audit(args []string) error {
 			fmt.Printf("\nthe shared stream could not be read (%s): this host's files only\n", clean(p.Error))
 		}
 	})
+}
+
+// bypassWhat says what a bypass of mode does, for ctl's lines.
+func bypassWhat(mode string) string {
+	switch mode {
+	case state.ModeAttack:
+		return "challenging everyone on"
+	case state.ModeWait:
+		return "waiting room open on"
+	}
+	return "not enforcing on"
 }

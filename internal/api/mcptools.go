@@ -710,8 +710,8 @@ func endBypassTool(a *API, c *toolCall) (any, error) {
 	switch {
 	case !ok:
 		return nil, fmt.Errorf("nothing in effect for %s", clip(host, 64))
-	case b.Mode == state.ModeAttack && !strings.HasPrefix(b.Reason, mcpReason):
-		return nil, fmt.Errorf("a person started attack mode on %s: end it on the dashboard", clip(host, 64))
+	case (b.Mode == state.ModeAttack || b.Mode == state.ModeWait) && !strings.HasPrefix(b.Reason, mcpReason):
+		return nil, fmt.Errorf("a person started %s on %s: end it on the dashboard", modeName(b.Mode), clip(host, 64))
 	}
 	return a.act(c, http.MethodDelete, "/api/bypass/"+url.PathEscape(host), nil, "back to normal on "+host)
 }
@@ -722,4 +722,15 @@ func attacksTool(a *API, c *toolCall) (any, error) {
 		return a.readJSON(c, "/api/attacks/"+url.PathEscape(id))
 	}
 	return readTool("/api/attacks", []string{"host", "kind"})(a, c)
+}
+
+// modeName names a bypass's mode for people.
+func modeName(mode string) string {
+	switch mode {
+	case state.ModeAttack:
+		return "attack mode"
+	case state.ModeWait:
+		return "the waiting room"
+	}
+	return "a bypass"
 }

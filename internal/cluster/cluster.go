@@ -426,6 +426,60 @@ func (c *Cluster) Incr(ctx context.Context, name string, ttl time.Duration) (int
 	return n, err
 }
 
+// Add adds n to the counter name and returns it; the counter goes ttl
+// after its last change. For what every worker moves together, such as a
+// queue's tickets.
+func (c *Cluster) Add(ctx context.Context, name string, n int64, ttl time.Duration) (int64, error) {
+	k := c.key(name)
+	vs, err := c.rdb.Pipeline(ctx, [][]any{{"INCRBY", k, n}, {"PEXPIRE", k, max(ttl.Milliseconds(), 1)}})
+	if err != nil {
+		return 0, err
+	}
+	if err := vs[0].Err(); err != nil {
+		return 0, err
+	}
+	return vs[0].Int()
+}
+
+// Mark sets members of the scored set name, in pairs (score, member, ...),
+// and lets the set go ttl after its last change: who was seen when.
+func (c *Cluster) Mark(ctx context.Context, name string, ttl time.Duration, pairs ...any) error {
+	if len(pairs) == 0 || len(pairs)%2 != 0 {
+		return nil
+	}
+	k := c.key(name)
+	vs, err := c.rdb.Pipeline(ctx, [][]any{append([]any{"ZADD", k}, pairs...), {"PEXPIRE", k, max(ttl.Milliseconds(), 1)}})
+	if err != nil {
+		return err
+	}
+	return vs[0].Err()
+}
+
+// Marked counts the members of the scored set name scored since or later.
+func (c *Cluster) Marked(ctx context.Context, name string, since float64) (int64, error) {
+	v, err := c.rdb.Do(ctx, "ZCOUNT", c.key(name), strconv.FormatFloat(since, 'f', -1, 64), "+inf")
+	if err != nil {
+		return 0, err
+	}
+	return v.Int()
+}
+
+// Score is member's score in the scored set name; false if it is not in it.
+func (c *Cluster) Score(ctx context.Context, name, member string) (float64, bool, error) {
+	v, err := c.rdb.Do(ctx, "ZSCORE", c.key(name), member)
+	if err != nil || v.IsNil() {
+		return 0, false, err
+	}
+	f, err := strconv.ParseFloat(v.String(), 64)
+	return f, err == nil, err
+}
+
+// Unmark drops the members of the scored set name scored below below.
+func (c *Cluster) Unmark(ctx context.Context, name string, below float64) error {
+	_, err := c.rdb.Do(ctx, "ZREMRANGEBYSCORE", c.key(name), "-inf", "("+strconv.FormatFloat(below, 'f', -1, 64))
+	return err
+}
+
 // Push puts value first in the list name, keeps its first keep entries
 // and lets the list go ttl after its last push: the latest of something
 // every worker adds to, such as the reports sent.

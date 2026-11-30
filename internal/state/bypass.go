@@ -21,11 +21,15 @@ const AllHosts = "*"
 // while: everyone has to pass a challenge.
 const ModeAttack = "attack"
 
+// ModeWait opens the waiting room for the same places and the same while:
+// visitors over its capacity wait their turn (internal/room).
+const ModeWait = "wait"
+
 // Bypass suspends enforcement on a host, or on all of them, for a while. It
 // always ends: there is no bypass without an Until.
 type Bypass struct {
 	Host    string    `json:"host"`           // a host name, *.domain or AllHosts
-	Mode    string    `json:"mode,omitempty"` // "" (no enforcing) or ModeAttack
+	Mode    string    `json:"mode,omitempty"` // "" (no enforcing), ModeAttack or ModeWait
 	Until   time.Time `json:"until"`
 	Reason  string    `json:"reason,omitempty"`
 	By      string    `json:"by,omitempty"`

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/room"
 )
 
 // metrics are the labelled Prometheus series. Label values are bounded
@@ -165,6 +167,24 @@ func (s *Server) WriteMetrics(w io.Writer) {
 		if t.Held != nil {
 			fmt.Fprintf(w, "tempeh_upstream_held{%s,state=%s} 1\n", where(t), label(t.Held.State))
 		}
+	}
+	if s.Room != nil {
+		if rooms := s.Room.Statuses(time.Now()); len(rooms) > 0 {
+			for _, m := range []struct {
+				name, help string
+				v          func(room.Status) float64
+			}{
+				{"tempeh_room_active", "Visitors inside a host's waiting room while it is open, as this worker last read it.", func(st room.Status) float64 { return float64(st.Active) }},
+				{"tempeh_room_capacity", "The visitors a host's waiting room takes (waiting_room).", func(st room.Status) float64 { return float64(st.Capacity) }},
+				{"tempeh_room_waiting", "Tickets in a host's waiting room not let in yet.", func(st room.Status) float64 { return float64(st.Waiting) }},
+			} {
+				fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n", m.name, m.help, m.name)
+				for _, st := range rooms {
+					fmt.Fprintf(w, "%s{host=%s} %g\n", m.name, label(st.Host), m.v(st))
+				}
+			}
+		}
+		counter("tempeh_room_store_failed_total", "Times the waiting room's store did not answer, and requests went through.", s.Room.Failed.Load())
 	}
 	gauge("tempeh_tracked_clients", "Clients with behaviour counters in memory.", float64(s.Tracker.Len()))
 	if s.Swarms != nil {

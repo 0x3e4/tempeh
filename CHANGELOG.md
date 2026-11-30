@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A waiting room: `tempeh ctl wait <host> -for 2h`, or *Open the waiting
+  room* in the dashboard's protection menu, a third mode beside the
+  bypass and challenging everyone (`mode: wait` in `POST /v1/bypass`).
+  While it is open, the host takes `waiting_room.active` visitors at once
+  (1000, per host under `waiting_room.hosts`); the others get a ticket and
+  wait their turn on a page that refreshes itself and says how many are
+  ahead and about how long it takes, in the page's languages. A place is
+  kept while its visitor is active (`idle`), a place let in is held 45
+  seconds for its visitor, an address gets one ticket, and what is no
+  browser gets 503 with `Retry-After` while visitors wait. It comes after
+  the rules; a request that waits is a challenge by `waiting-room`, with
+  `room` in the decision. With Redis every worker keeps one queue per host.
+  `tempeh_room_active`, `tempeh_room_capacity`, `tempeh_room_waiting`,
+  `tempeh_room_store_failed_total`. Opening it automatically when the
+  upstream is overloaded, and a view of it on the dashboard, come next.
+
 ### Changed
 
 - A header's value in a decision's trace looks like the trace's other

@@ -58,6 +58,9 @@ type Request struct {
 	// Labyrinth: the request asks for a page of the labyrinth, by a link only
 	// its pages hold (see the edge): a crawler following them.
 	Labyrinth bool `json:"labyrinth,omitempty"`
+	// Room is what the waiting room said of the request, while one was
+	// open for its host (internal/room).
+	Room RoomInfo `json:"room,omitzero"`
 	// Route is the path with its ids collapsed ("/repo/:id/blame"), and
 	// Cost what the request is expected to cost the upstream, in typical
 	// requests of the host (package cost). CostSpent is what it did cost,
@@ -450,6 +453,22 @@ type LoginInfo struct {
 	TravelFrom    string `json:"travel_from,omitempty"`
 	TravelKM      int    `json:"travel_km,omitempty"`
 	TravelMinutes int    `json:"travel_minutes,omitempty"`
+}
+
+// Waiting room states (RoomInfo.State).
+const (
+	RoomInside  = "inside"  // it holds a place
+	RoomLetIn   = "let_in"  // it took a place now: a free one, or its ticket's turn
+	RoomWaiting = "waiting" // a ticket, not its turn yet
+	RoomFull    = "full"    // no place, and it can't wait on a page: 503
+	RoomPassed  = "passed"  // not a browser, and places were free: through, holding none
+)
+
+// RoomInfo is what the waiting room said of a request.
+type RoomInfo struct {
+	State  string `json:"state,omitempty"`
+	Ticket int64  `json:"ticket,omitempty"`
+	Ahead  int64  `json:"ahead,omitempty"`
 }
 
 // TravelKMH is how fast the account would have travelled since its last

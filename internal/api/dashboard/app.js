@@ -1949,6 +1949,12 @@
     }
     if (c.onion) facts.push([tr("onion service"), tr("came through Tor: the address is the visitor's circuit, and a new circuit is a new client")]);
     if (c.asn) facts.push([tr("network"), el("button", { type: "button", class: "link", title: tr("Show decisions from this network"), onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "")) + (c.hosting ? ", " + tr("rents out servers") : ""))]);
+    // What the waiting room said, while one was open for the host.
+    if (r.room && r.room.state) {
+      const ROOM = { inside: tr("inside: it holds a place"), let_in: tr("let in now"), waiting: tr("waiting"), full: tr("full: no page to wait on, told to come back"), passed: tr("through, holding no place") };
+      facts.push([tr("waiting room"), clean((ROOM[r.room.state] || r.room.state) +
+        (r.room.ticket ? ", " + tr("ticket {n}", { n: fmt(r.room.ticket) }) : "") + (r.room.state === "waiting" ? ", " + tr("{n} ahead", { n: fmt(r.room.ahead || 0) }) : ""))]);
+    }
     // What the named proxy's proof said (proxy_proof); the proof itself is a secret, never kept.
     const PROOF = { ok: ["ok", tr("its proof holds")], missing: ["warn", tr("no proof")], wrong: ["bad", tr("a wrong proof")] };
     const proof = r.proxy_proof && PROOF[r.proxy_proof] ? el("button", { type: "button", class: "link", title: tr("Show the decisions whose proof said the same"),
@@ -5306,16 +5312,22 @@
   // A bypass in effect is the loudest thing on the page.
   // The protection button's outline and its menu say what is in effect: a
   // challenge for everyone anywhere outranks a bypass.
+  // What a bypass does, in a line: not enforcing, challenging everyone, or
+  // the waiting room open.
+  function bypassLine(b) {
+    const v = { host: hostName(b.host), time: clock(b.until).slice(0, 5) };
+    return b.mode === "attack" ? tr("Challenging everyone on {host} until {time}", v)
+      : b.mode === "wait" ? tr("Waiting room open on {host} until {time}", v)
+        : tr("Not enforcing on {host} until {time}", v);
+  }
   function renderGuardState(list) {
-    const attack = list.find((b) => b.mode === "attack"), bypass = list.find((b) => b.mode !== "attack");
-    const st = attack ? "attack" : bypass ? "bypass" : "enforcing";
-    const b = attack || bypass;
-    const text = !b ? tr("Enforcing on all hosts.")
-      : (attack ? tr("Challenging everyone on {host} until {time}", { host: hostName(b.host), time: clock(b.until).slice(0, 5) })
-        : tr("Not enforcing on {host} until {time}", { host: hostName(b.host), time: clock(b.until).slice(0, 5) })) +
-        (list.length > 1 ? ", " + tr("and {n} more", { n: list.length - 1 }) : "") + ".";
+    const attack = list.find((b) => b.mode === "attack"), wait = list.find((b) => b.mode === "wait"), bypass = list.find((b) => !b.mode);
+    const st = attack ? "attack" : bypass ? "bypass" : wait ? "wait" : "enforcing";
+    const b = attack || bypass || wait;
+    const text = !b ? tr("Enforcing on all hosts.") : bypassLine(b) + (list.length > 1 ? ", " + tr("and {n} more", { n: list.length - 1 }) : "") + ".";
     $("guard").dataset.state = st;
-    const label = st === "attack" ? tr("Protection: challenging everyone") : st === "bypass" ? tr("Protection: not enforcing") : tr("Protection: enforcing");
+    const label = st === "attack" ? tr("Protection: challenging everyone") : st === "bypass" ? tr("Protection: not enforcing")
+      : st === "wait" ? tr("Protection: enforcing, waiting room open") : tr("Protection: enforcing");
     $("guard-button").setAttribute("aria-label", label);
     $("guard-button").title = label;
     $("guard-state").textContent = text;
@@ -5326,13 +5338,13 @@
     const alarm = $("alarm");
     alarm.hidden = !list.length;
     morph(alarm, list.map((b) => {
-      const attack = b.mode === "attack", name = b.host === "*" ? "all" : b.host;
-      return el("div", { key: b.host, class: "alarm__row" + (attack ? " alarm__row--attack" : "") },
-        el("p", {}, (attack ? tr("Challenging everyone on {host} until {time}", { host: hostName(b.host), time: clock(b.until).slice(0, 5) })
-          : tr("Not enforcing on {host} until {time}", { host: hostName(b.host), time: clock(b.until).slice(0, 5) })) +
+      const attack = b.mode === "attack", wait = b.mode === "wait", name = b.host === "*" ? "all" : b.host;
+      return el("div", { key: b.host, class: "alarm__row" + (attack || wait ? " alarm__row--attack" : "") },
+        el("p", {}, bypassLine(b) +
           (b.by ? ", " + tr("set by {who}", { who: clean(b.by) }) : "") + (b.reason ? ": " + clean(b.reason) : "") + "."),
-        allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), tr("Back to normal on {host}.", { host: hostName(b.host) })) }, attack ? tr("stop challenging") : tr("enforce again"))
-          : el("code", {}, "tempeh ctl " + (attack ? "attack" : "bypass") + " off " + clean(name)));
+        allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), tr("Back to normal on {host}.", { host: hostName(b.host) })) },
+          attack ? tr("stop challenging") : wait ? tr("close the waiting room") : tr("enforce again"))
+          : el("code", {}, "tempeh ctl " + (attack ? "attack" : wait ? "wait" : "bypass") + " off " + clean(name)));
     }));
   }
 

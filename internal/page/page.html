@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{{if .P.Challenge}}{{.T.Texts.Title}}{{else if .Err}}{{.Err.Title}}{{else}}{{.T.Texts.BlockedTitle}}{{end}}{{with .T.SiteName}} · {{.}}{{end}}</title>
-{{if and .P.Challenge .P.Challenge.Refresh (not .P.Challenge.Token) (not .P.Preview)}}<meta http-equiv="refresh" content="{{.P.Challenge.Wait}}; url={{.P.Challenge.Refresh}}">
+<title>{{if .P.Room}}{{.T.Texts.RoomTitle}}{{else if .P.Challenge}}{{.T.Texts.Title}}{{else if .Err}}{{.Err.Title}}{{else}}{{.T.Texts.BlockedTitle}}{{end}}{{with .T.SiteName}} · {{.}}{{end}}</title>
+{{if and .P.Room (not .P.Preview)}}<meta http-equiv="refresh" content="{{.P.Room.Every}}">
+{{end}}{{if and .P.Challenge .P.Challenge.Refresh (not .P.Challenge.Token) (not .P.Preview)}}<meta http-equiv="refresh" content="{{.P.Challenge.Wait}}; url={{.P.Challenge.Refresh}}">
 {{end}}<style nonce="{{.P.Nonce}}">
 :root { color-scheme: {{.Scheme}}; {{.Light}} }
 {{if .Dark}}@media (prefers-color-scheme: dark) { :root { {{.Dark}} } }
@@ -39,6 +40,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .failed .bar::after { width: 100%; background: var(--error); animation: none; }
 .wait .bar { display: block; }
 .wait .bar::after { width: 100%; transform-origin: left; animation: fill {{if .P.Challenge}}{{.P.Challenge.Wait}}{{else}}0{{end}}s linear both; }
+.queue { margin: 1.25rem 0; padding: 0.75rem 1rem; border-left: 3px solid var(--accent); }
+.queue p { margin: 0; color: var(--ink); }
+.queue p + p { margin-top: 0.25rem; color: var(--muted); }
 @keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (prefers-reduced-motion: reduce) { .bar::after, .wait .bar::after { width: 100%; opacity: 0.5; animation: none; } }
 </style>
@@ -48,7 +52,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 </style></noscript>
 {{end}}</head>
 <body>
-{{if .P.Challenge}}<main id="challenge"{{if .P.Challenge.Token}} data-token="{{.P.Challenge.Token}}" data-difficulty="{{.P.Challenge.Difficulty}}" data-path="{{.P.Challenge.Path}}"{{if .P.Challenge.Checks}} data-checks="1"{{end}}
+{{if .P.Room}}<main id="room">
+{{template "site" .}}  <h1>{{.T.Texts.RoomTitle}}</h1>
+  {{range paras .T.Texts.RoomMessage}}<p>{{.}}</p>{{end}}
+  <div class="queue" role="status" aria-live="polite"><p>{{if .P.Room.Ahead}}{{fill .T.Texts.RoomAhead "n" .P.Room.Ahead}}{{else}}{{.T.Texts.RoomNext}}{{end}}</p>{{if .P.Room.Minutes}}<p>{{fill .T.Texts.RoomWait "minutes" .P.Room.Minutes}}</p>{{end}}</div>
+{{else if .P.Challenge}}<main id="challenge"{{if .P.Challenge.Token}} data-token="{{.P.Challenge.Token}}" data-difficulty="{{.P.Challenge.Difficulty}}" data-path="{{.P.Challenge.Path}}"{{if .P.Challenge.Checks}} data-checks="1"{{end}}
   data-no-cookies="{{.T.Texts.NoCookies}}" data-failed="{{.T.Texts.Failed}}" data-unreachable="{{.T.Texts.Unreachable}}"{{end}}>
 {{template "site" .}}  <h1>{{.T.Texts.Title}}</h1>
   <div id="status" role="status" aria-live="polite">{{range paras .T.Texts.Message}}<p>{{.}}</p>{{end}}</div>
