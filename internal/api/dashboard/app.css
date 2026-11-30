@@ -381,6 +381,7 @@ body[data-page="decisions"] .block.work { margin-top: var(--space-lg); }
 @media (hover: hover) { .chip:hover { background: var(--color-paper-3); } }
 .alarm { display: grid; gap: var(--space-2xs); margin-top: var(--space-md); }
 .alarm__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-md); padding: var(--space-xs) var(--space-sm); border: var(--rule-hair) solid var(--color-error); color: var(--color-ink); }
+.alarm__sub { display: block; margin-top: var(--space-3xs); color: var(--color-muted); font-size: var(--text-xs); }
 .alarm__row--attack { border-color: var(--color-accent); }
 .alarm code { color: var(--color-ink-2); }
 /* toasts: how a change went, at the foot of the window */

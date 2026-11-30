@@ -98,6 +98,17 @@ by.
 
 ## Watching it
 
+While a room is open, the banner at the top of the dashboard says, under
+it, how many are inside of how many it takes, how many wait, and about
+how many are let in a minute, for each host it covers. *System* →
+*status* has *Waiting rooms and upstream load*: the rooms visited while
+open, and for every host what its upstream had at it, its median time to
+the first byte and its share of failed answers over the last 30 seconds,
+marked where `auto` would open the room, with `auto`'s thresholds above.
+`GET /v1/rooms` (viewer) returns the same.
+
+The queues are as this worker last read them, with Redis every worker's;
+the upstream's figures are this worker's. Prometheus has
 `tempeh_room_active`, `tempeh_room_capacity` and `tempeh_room_waiting`
-per host, as each worker last read its queue. The decisions page finds
-those that waited with `rule:waiting-room`.
+per host. The decisions page finds those that waited with
+`rule:waiting-room`.

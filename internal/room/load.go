@@ -171,10 +171,10 @@ func (l *Load) Measures(now time.Time) map[string]Measure {
 // Auto says when the waiting room opens by itself: any threshold that is
 // set and crossed. 0 leaves a threshold out.
 type Auto struct {
-	InFlight int           `yaml:"in_flight"` // requests at the host's upstream at once, on this worker
-	Latency  time.Duration `yaml:"latency"`   // the median time to the first byte over the last 30s
-	Errors   int           `yaml:"errors"`    // percent of the answers over the last 30s the upstream failed
-	For      time.Duration `yaml:"for"`       // it stays open this long after the last overload
+	InFlight int           `yaml:"in_flight" json:"in_flight"` // requests at the host's upstream at once, on this worker
+	Latency  time.Duration `yaml:"latency" json:"latency"`     // the median time to the first byte over the last 30s
+	Errors   int           `yaml:"errors" json:"errors"`       // percent of the answers over the last 30s the upstream failed
+	For      time.Duration `yaml:"for" json:"for"`             // it stays open this long after the last overload
 }
 
 // MinAnswers are the answers a window needs before its median or its

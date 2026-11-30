@@ -5341,11 +5341,80 @@
       const attack = b.mode === "attack", wait = b.mode === "wait", name = b.host === "*" ? "all" : b.host;
       return el("div", { key: b.host, class: "alarm__row" + (attack || wait ? " alarm__row--attack" : "") },
         el("p", {}, bypassLine(b) +
-          (b.by ? ", " + tr("set by {who}", { who: clean(b.by) }) : "") + (b.reason ? ": " + clean(b.reason) : "") + "."),
+          (b.by ? ", " + tr("set by {who}", { who: clean(b.by) }) : "") + (b.reason ? ": " + clean(b.reason) : "") + ".",
+          wait ? roomLines(b.host) : null),
         allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), tr("Back to normal on {host}.", { host: hostName(b.host) })) },
           attack ? tr("stop challenging") : wait ? tr("close the waiting room") : tr("enforce again"))
           : el("code", {}, "tempeh ctl " + (attack ? "attack" : wait ? "wait" : "bypass") + " off " + clean(name)));
     }));
+  }
+
+  // The rooms an open waiting room covers (a host, *.domain or all), as the
+  // last refresh read them: who is inside, who waits, how fast it moves.
+  function roomsFor(host) {
+    const rooms = (state.rooms && state.rooms.rooms) || [];
+    if (host === "*") return rooms;
+    if (host.startsWith("*.")) return rooms.filter((r) => r.host.endsWith(host.slice(1)));
+    return rooms.filter((r) => r.host === host);
+  }
+  const roomSays = (r) => tr("{inside} of {capacity} inside, {waiting} waiting", { inside: fmt(r.active), capacity: fmt(r.capacity), waiting: fmt(r.waiting) }) +
+    (r.per_min >= 0.1 ? ", " + tr("about {n} let in a minute", { n: fmt(Math.round(r.per_min)) }) : "");
+  function roomLines(host) {
+    const rooms = roomsFor(host);
+    if (!rooms.length) return el("span", { class: "alarm__sub" }, tr("Nobody came yet since it opened on this worker."));
+    return rooms.slice(0, 5).map((r) => el("span", { class: "alarm__sub" }, (host === r.host ? "" : clean(r.host) + ": ") + roomSays(r) + "."))
+      .concat(rooms.length > 5 ? [el("span", { class: "alarm__sub" }, tr("and {n} more hosts: see status", { n: rooms.length - 5 }))] : []);
+  }
+
+  // A Go duration as JSON has it (nanoseconds), in words.
+  function dur(ns) {
+    const ms = (ns || 0) / 1e6;
+    if (ms < 1000) return tr("{n} ms", { n: fmt(Math.round(ms)) });
+    if (ms < 60000) return tr("{n} s", { n: fmt(Math.round(ms / 100) / 10) });
+    if (ms < 3600000) return tr("{n} min", { n: fmt(Math.round(ms / 6000) / 10) });
+    return tr("{n} h", { n: fmt(Math.round(ms / 360000) / 10) });
+  }
+
+  // The waiting rooms and how each host's upstream copes (system → status):
+  // what waiting_room.auto judges by, to pick its thresholds from.
+  function renderRooms(rep) {
+    const head = $("rooms-head"), box = $("rooms");
+    const rooms = (rep && rep.rooms) || [], load = (rep && rep.load) || [];
+    head.hidden = !rep || !rooms.length && !load.length && !rep.auto_on;
+    if (head.hidden) {
+      box.replaceChildren();
+      return;
+    }
+    const a = rep.auto || {};
+    const thresholds = [a.in_flight ? tr("{n} at once", { n: fmt(a.in_flight) }) : "", a.latency ? tr("a median of {d}", { d: dur(a.latency) }) : "",
+      a.errors ? tr("{n}% failed", { n: a.errors }) : ""].filter(Boolean);
+    full(box,
+      el("p", { class: "meta" }, rep.auto_on
+        ? tr("waiting_room.auto opens a host's room when its upstream reaches {what}, and keeps it open {for} after.", { what: thresholds.join(", " + tr("or") + " "), for: dur(a.for) })
+        : tr("waiting_room.auto is off: a room opens by hand only (tempeh ctl wait, the protection menu).")),
+      rooms.length ? grid("rooms", rooms, [
+        { key: "host", label: tr("host"), sort: (r) => r.host },
+        { key: "inside", label: tr("inside"), cls: "num", sort: (r) => r.active },
+        { key: "waiting", label: tr("waiting"), cls: "num", sort: (r) => r.waiting },
+        { key: "rate", label: tr("let in a minute"), cls: "num opt", sort: (r) => r.per_min },
+      ], (r) => el("tr", { key: r.host },
+        el("td", { class: "nowrap" }, hostCell(r.host)),
+        el("td", { class: "num" }, fmt(r.active) + " / " + fmt(r.capacity)),
+        el("td", { class: "num" }, fmt(r.waiting)),
+        el("td", { class: "num opt" }, r.per_min >= 0.1 ? fmt(Math.round(r.per_min)) : "")), { cls: "compact", label: tr("Room pages") }) : null,
+      load.length ? el("h4", { class: "storage-head" }, tr("The upstream, the last {window}, on this worker", { window: rep.measured })) : null,
+      load.length ? grid("room-load", load, [
+        { key: "host", label: tr("host"), sort: (l) => l.host },
+        { key: "flight", label: tr("at it now"), cls: "num", sort: (l) => l.in_flight },
+        { key: "median", label: tr("median to the first byte"), cls: "num", sort: (l) => l.median_ms },
+        { key: "failed", label: tr("failed"), cls: "num", sort: (l) => l.failed_pct },
+        { key: "answers", label: tr("answers"), cls: "num opt", sort: (l) => l.answers },
+      ], (l) => el("tr", { key: l.host },
+        el("td", { class: "nowrap" }, hostCell(l.host), l.over ? el("span", { class: "fact__sub" }, mark("warn", tr("overloaded: {why}", { why: clean(l.over) }))) : null),
+        el("td", { class: "num" }, fmt(l.in_flight)),
+        el("td", { class: "num" }, l.median_ms ? "≤ " + fmt(l.median_ms) + " ms" : ""),
+        el("td", { class: "num" }, l.answers ? fmt(l.failed_pct) + "%" : ""),
+        el("td", { class: "num opt" }, fmt(l.answers))), { cls: "compact", label: tr("Load pages") }) : null);
   }
 
   function renderGuard() {
@@ -7663,7 +7732,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -7697,6 +7766,7 @@
       state.page === "settings" && state.sec === "mcp" ? api("api/stats?window=24h&top=50") : null,
       state.page === "apis" ? api("api/openapi/apis") : null,
       state.page === "settings" && state.sec === "status" ? api("api/nel") : null,
+      api("api/rooms"),
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -7709,6 +7779,7 @@
       renderRules();
       if (added.status === "fulfilled" && uploaded.status === "fulfilled") syncEditing(); // a list that failed to come says nothing of what was deleted
     }
+    if (roomsRep.status === "fulfilled" && roomsRep.value) state.rooms = roomsRep.value;
     if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
     if (logins.status === "fulfilled") renderLogins(logins.value || [], stats.status === "fulfilled" ? stats.value : null);
     if (refusedStats.status === "fulfilled" && refusedStats.value) refusing.rows = (refusedStats.value.top || {}).misdirected_hosts || [];
@@ -7762,6 +7833,7 @@
     }
     if (status.status === "fulfilled") renderStatus(status.value);
     if (nelRep.status === "fulfilled" && nelRep.value) renderNEL(nelRep.value);
+    if (state.page === "settings" && state.sec === "status" && roomsRep.status === "fulfilled") renderRooms(roomsRep.value);
     if (stats.status === "fulfilled") {
       if (statsSeq > state.statsShown) { // not over newer figures a quick refresh drew
         state.statsShown = statsSeq;

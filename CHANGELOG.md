@@ -27,7 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   median time to the first byte, or the share it failed, over the last 30
   seconds), keeps it open while it is and for `for` after, and never
   touches what a person set; `tempeh_host_upstream_in_flight`,
-  `_median_seconds` and `_failed_ratio` to pick the thresholds by.
+  `_median_seconds` and `_failed_ratio` to pick the thresholds by. The
+  banner says how many are inside, waiting and let in a minute while a
+  room is open, and *status* has *Waiting rooms and upstream load*
+  (`GET /v1/rooms`).
 
 ### Changed
 
