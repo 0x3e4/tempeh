@@ -300,8 +300,10 @@ in front answers the chat app with its own page instead.
 
 **One app at a time.** When tempeh protects several sites, the host picker
 over the overview, the decisions and the bots switches them to one of them:
-figures, charts, decisions and top lists. The "Hosts" list on the overview
-does the same.
+figures, charts, decisions and top lists. Type a few letters of a host to
+narrow the list, or open all of it with the arrow; Enter takes the
+highlighted one, and an emptied field goes back to all hosts. The "Hosts"
+list on the overview does the same.
 
 - **Which hosts get their own stats:** the first `stats.max_hosts` (16)
   seen. A slot is freed after a retention period without traffic. The

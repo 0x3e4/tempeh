@@ -3939,28 +3939,105 @@
 
   // ---- hosts -----------------------------------------------------------------
 
-  // The picker lists the hosts that have stats of their own, busiest first,
-  // and what went to hosts without. Its options are updated in place: an open
-  // list stays open, and while it has focus its rows keep their order.
+  // The picker is a field and a list: the hosts that have stats of their
+  // own, busiest first, and what went to hosts without. Typing narrows the
+  // list to the hosts with those letters; the arrow opens the whole list.
+  // While the field has focus the rows keep their order and the field what
+  // was typed.
+  const hostCombo = { counts: new Map(), other: 0, items: [], active: -1, typed: false };
   function renderHosts(rep) {
     const counts = new Map(Object.entries(rep.host_requests || {}));
     const hosts = [...new Set([...(rep.hosts || []), ...(state.host ? [state.host] : [])])]
       .sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || a.localeCompare(b));
     const pick = $("host");
-    if (document.activeElement === pick) {
+    const focused = document.activeElement === pick;
+    if (focused) {
       const was = state.knownHosts || [], rank = (h) => was.includes(h) ? was.indexOf(h) : was.length;
       hosts.sort((a, b) => rank(a) - rank(b));
     }
     state.knownHosts = hosts;
+    hostCombo.counts = counts;
+    hostCombo.other = ((rep.totals || {}).requests || 0) - [...counts.values()].reduce((a, n) => a + n, 0);
     renderPageHosts();
     $("host-pick").hidden = hosts.length === 0;
-    const other = ((rep.totals || {}).requests || 0) - [...counts.values()].reduce((a, n) => a + n, 0);
-    morph(pick, [
-      el("option", { key: ":all", value: "" }, tr("all hosts")),
-      ...hosts.map((h) => el("option", { key: h, value: h }, clean(h) + " (" + fmt(counts.get(h)) + ")")),
-      other > 0 ? el("option", { key: ":other", disabled: true, title: tr("Hosts without stats of their own: see stats.hosts and stats.max_hosts") }, tr("other hosts ({n})", { n: fmt(other) })) : null,
-    ].filter(Boolean));
-    pick.value = state.host;
+    if (!focused) pick.value = state.host;
+    if (!$("host-list").hidden) openHostPick(true);
+  }
+
+  // The rows the field's text leaves: all of them before a letter is typed,
+  // else the hosts that hold it, those that start with it first.
+  function hostRows() {
+    const q = hostCombo.typed ? $("host").value.trim().toLowerCase() : "";
+    const hosts = state.knownHosts || [];
+    if (!q) {
+      return [{ host: "", label: tr("all hosts") }, ...hosts.map((h) => ({ host: h, label: h, n: hostCombo.counts.get(h) })),
+        ...(hostCombo.other > 0 ? [{ hint: true, label: tr("other hosts ({n})", { n: fmt(hostCombo.other) }), title: tr("Hosts without stats of their own: see stats.hosts and stats.max_hosts") }] : [])];
+    }
+    const found = hosts.filter((h) => h.toLowerCase().includes(q))
+      .sort((a, b) => Number(b.toLowerCase().startsWith(q)) - Number(a.toLowerCase().startsWith(q)));
+    return found.length ? found.map((h) => ({ host: h, label: h, n: hostCombo.counts.get(h) }))
+      : [{ hint: true, label: tr("No host with “{q}”", { q: clean($("host").value.trim()) }) }];
+  }
+
+  // keep: the list was open and is drawn again (new counts, more typed): the
+  // row that was active stays so, by its host.
+  function openHostPick(keep) {
+    const input = $("host"), list = $("host-list");
+    const was = keep && hostCombo.active >= 0 ? hostCombo.items[hostCombo.active].host : null;
+    const rows = hostRows();
+    hostCombo.items = rows.filter((r) => !r.hint);
+    hostCombo.active = was !== null ? hostCombo.items.findIndex((r) => r.host === was)
+      : hostCombo.typed ? (hostCombo.items.length ? 0 : -1) : hostCombo.items.findIndex((r) => r.host === state.host);
+    const row = (r, attrs) => el("li", { ...attrs, onmousedown: (ev) => ev.preventDefault() }, // the field keeps the focus
+      el("span", { class: "suggest__label", translate: r.host ? "no" : null }, clean(r.label)),
+      r.n !== undefined ? el("span", { class: "suggest__note" }, fmt(r.n)) : null);
+    list.replaceChildren(...rows.map((r) => r.hint
+      ? row(r, { role: "option", class: "suggest__item suggest__item--hint", "aria-disabled": "true", title: r.title || null })
+      : row(r, { id: "host-opt-" + hostCombo.items.indexOf(r), role: "option", class: "suggest__item" + (r.host === state.host ? " is-current" : ""),
+        "aria-selected": "false", onclick: () => chooseHost(r.host) })));
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    $("host-toggle").setAttribute("aria-expanded", "true");
+    moveHostPick(0);
+  }
+
+  function closeHostPick() {
+    hostCombo.items = [];
+    hostCombo.active = -1;
+    hostCombo.typed = false;
+    $("host-list").hidden = true;
+    $("host").setAttribute("aria-expanded", "false");
+    $("host").removeAttribute("aria-activedescendant");
+    $("host-toggle").setAttribute("aria-expanded", "false");
+  }
+
+  function moveHostPick(by) {
+    const n = hostCombo.items.length;
+    if (n && by) hostCombo.active = hostCombo.active < 0 ? (by > 0 ? 0 : n - 1) : Math.min(n - 1, Math.max(0, hostCombo.active + by));
+    const opts = $("host-list").querySelectorAll("[id^='host-opt-']");
+    opts.forEach((o, i) => o.setAttribute("aria-selected", String(i === hostCombo.active)));
+    if (hostCombo.active < 0) $("host").removeAttribute("aria-activedescendant");
+    else {
+      $("host").setAttribute("aria-activedescendant", "host-opt-" + hostCombo.active);
+      opts[hostCombo.active].scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function chooseHost(host) {
+    closeHostPick();
+    $("host").value = host;
+    pickHost(host);
+  }
+
+  // Enter: the active row; else the host typed out whole; else, with the
+  // field emptied, all hosts.
+  function commitHost() {
+    const input = $("host"), v = input.value.trim();
+    if (!$("host-list").hidden && hostCombo.active >= 0) return chooseHost(hostCombo.items[hostCombo.active].host);
+    if (!v) return chooseHost("");
+    const exact = (state.knownHosts || []).find((h) => h.toLowerCase() === v.toLowerCase());
+    if (exact !== undefined) return chooseHost(exact);
+    openHostPick(false);
   }
 
   function pickHost(host) {
@@ -7794,7 +7871,43 @@
       loadEvents();
     });
   }
-  $("host").addEventListener("change", (ev) => pickHost(ev.target.value));
+  const hostField = $("host");
+  hostField.addEventListener("input", () => { hostCombo.typed = true; openHostPick(false); });
+  hostField.addEventListener("focus", () => hostField.select()); // typing replaces the host shown
+  hostField.addEventListener("click", () => { // after the mouseup that undid the focus's selection
+    if (!$("host-list").hidden) return;
+    hostField.select();
+    openHostPick(false);
+  });
+  hostField.addEventListener("keydown", (ev) => {
+    const open = !$("host-list").hidden;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (!open) openHostPick(false);
+      else moveHostPick(ev.key === "ArrowDown" ? 1 : -1);
+    } else if ((ev.key === "Home" || ev.key === "End") && open && !hostCombo.typed) {
+      ev.preventDefault();
+      hostCombo.active = ev.key === "Home" ? 0 : hostCombo.items.length - 1;
+      moveHostPick(0);
+    } else if (ev.key === "Enter") {
+      ev.preventDefault();
+      commitHost();
+    } else if (ev.key === "Escape" && (open || hostField.value !== state.host)) {
+      ev.preventDefault(); // the field shows the host picked again
+      closeHostPick();
+      hostField.value = state.host;
+      hostField.select();
+    }
+  });
+  hostField.addEventListener("blur", () => { closeHostPick(); hostField.value = state.host; });
+  const hostToggle = $("host-toggle");
+  hostToggle.addEventListener("mousedown", (ev) => ev.preventDefault()); // the field keeps (or takes) the focus
+  hostToggle.addEventListener("click", () => {
+    if (!$("host-list").hidden) { closeHostPick(); return; }
+    if (document.activeElement !== hostField) hostField.focus();
+    hostCombo.typed = false;
+    openHostPick(false);
+  });
   const search = $("q");
   search.value = state.q;
   let typing = 0;

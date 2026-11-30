@@ -138,7 +138,15 @@
     </nav>
     <div class="host-pick" id="host-pick" hidden>
       <label for="host" class="visually-hidden">Show one host</label>
-      <select id="host" class="select"></select>
+      <div class="combo">
+        <input id="host" class="input combo__input" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="host-list"
+          placeholder="all hosts">
+        <button type="button" class="combo__toggle" id="host-toggle" tabindex="-1" aria-label="Show all hosts" aria-controls="host-list" aria-expanded="false">
+          <svg class="icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path class="icon__line" d="M3.5 6l4.5 4.5L12.5 6"/></svg>
+        </button>
+        <ul class="suggest combo__list" id="host-list" role="listbox" aria-label="Hosts" hidden></ul>
+      </div>
     </div>
   </div>
 

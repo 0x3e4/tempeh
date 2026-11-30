@@ -58,6 +58,8 @@ self.tempehDE = {
   "Time window": "Zeitraum",
   "all": "alle",
   "Show one host": "Einen Host zeigen",
+  "Show all hosts": "Alle Hosts zeigen",
+  "No host with “{q}”": "Kein Host mit „{q}“",
   "Decisions": "Entscheidungen",
   "Show decisions": "Entscheidungen zeigen",
   "blocked": "blockiert",

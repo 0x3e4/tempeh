@@ -451,7 +451,20 @@ td.addr-state { min-width: 18ch; }
 }
 @media (hover: hover) { .select:hover { background: var(--color-paper-3); } }
 .select:active { background: var(--color-paper-3); }
-#host { max-width: 40ch; }
+/* a field to type in and a list to pick from: the host picker */
+.combo { position: relative; display: flex; width: 40ch; max-width: 100%; }
+.combo__input { padding-right: 36px; border-color: var(--color-ink-2); }
+.combo__toggle {
+  position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0;
+  background: none; color: var(--color-ink-2); cursor: pointer;
+}
+.combo__toggle .icon { transition: transform var(--dur-micro) steps(1); }
+.combo__toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
+@media (hover: hover) { .combo__toggle:hover { color: var(--color-ink); } }
+.combo__list { max-height: min(28rem, 60vh); }
+.combo__list .suggest__label { flex: 0 1 auto; max-width: none; }
+.combo__list .suggest__note { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+.combo__list .is-current .suggest__label { color: var(--color-accent); }
 .pages__fields .select { max-width: none; }
 .select:disabled { opacity: 0.55; cursor: not-allowed; }
 .tab:disabled, .btn:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -985,7 +998,7 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 @media (max-width: 40rem) {
   .bar__updated { display: none; }
   .host-pick { flex: 1 1 auto; min-width: 0; }
-  .host-pick .select { width: 100%; max-width: none; }
+  .host-pick .combo { width: 100%; }
   .input { font-size: var(--text-md); }
   .query .search { flex-basis: 100%; }
   .query__examples thead { display: none; }

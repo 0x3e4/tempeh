@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The host picker over the overview, the decisions and the bots is a field
+  with a list: typing narrows the hosts to those with the letters typed,
+  the arrow opens all of them, busiest first, as before.
+
 ### Fixed
 
 - With Redis, the latest AbuseIPDB reports on the dashboard are every
