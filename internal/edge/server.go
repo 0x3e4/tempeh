@@ -41,10 +41,10 @@ import (
 	"github.com/0x3e4/tempeh/internal/labyrinth"
 	"github.com/0x3e4/tempeh/internal/learn"
 	"github.com/0x3e4/tempeh/internal/login"
-	"github.com/0x3e4/tempeh/internal/nel"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/mcp"
+	"github.com/0x3e4/tempeh/internal/nel"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/openapi"
@@ -169,6 +169,9 @@ type Server struct {
 	// NEL keeps the network error reports browsers send (nel); nil: none
 	// are asked for or taken.
 	NEL *nel.Store
+	// Known learns the accounts' good logins and says what is unusual
+	// about a login's place (login.unusual; nil: off).
+	Known *login.Known
 	// Logins counts what happens at login endpoints (nil: none).
 	Logins *login.Tracker
 	// Costs learns what routes cost the upstream (nil: costs.learn is
@@ -224,7 +227,7 @@ type Server struct {
 	cluster *cluster.Cluster
 
 	proofs       map[string]*proofStat // proxy_proof's proxies, by name
-	warnedPeers  sync.Map // peers already reported by noteUntrustedForwarding
+	warnedPeers  sync.Map              // peers already reported by noteUntrustedForwarding
 	warned       atomic.Int64
 	onionWarned  atomic.Int64   // when onionRefused last logged (Unix seconds)
 	banBudget    offenderBudget // the repeat offenders' bans made this minute
@@ -380,13 +383,13 @@ type reqKey struct{}
 
 // reqCtx travels with the request through the reverse proxy.
 type reqCtx struct {
-	req          *engine.Request
-	aborted      bool // the client went away while the response was copied
-	decision     engine.Decision
-	trustedPeer  bool
+	req         *engine.Request
+	aborted     bool // the client went away while the response was copied
+	decision    engine.Decision
+	trustedPeer bool
 	// vouched: the peer's word on the client holds; not where a named
 	// proxy's proof (proxy_proof) was required and not there.
-	vouched bool
+	vouched      bool
 	body         *body.Inspector // nil without a body
 	enforceBody  bool
 	bodyFailed   atomic.Bool // the streamed body ended on the client's side (inspected)
@@ -826,6 +829,30 @@ func (s *Server) noteLogin(r *http.Request, rc *reqCtx) {
 	// The endpoint names a field and it isn't there: a body too large to
 	// read, a type tempeh doesn't parse, or a client hiding the account.
 	req.Login.AccountMissing = rc.login.Account != "" && len(names) == 0
+	// What is new about where it comes from, for one account named plainly:
+	// before the upstream checks the password.
+	if len(accounts) == 1 && !ambiguous {
+		j := s.Known.Judge(accounts[0], PlaceOf(req), time.Now())
+		req.Login.Unusual, req.Login.KnownLogins, req.Login.NewNetwork, req.Login.NewDevice = j.Unusual, j.Known, j.NewNetwork, j.NewDevice
+	}
+}
+
+// PlaceOf is where a login comes from, as the accounts' good logins are
+// learned (login.Known).
+func PlaceOf(req *engine.Request) login.Place {
+	c := &req.Client
+	return login.Place{Country: c.Country, ASN: c.ASN, Hosting: c.Hosting, Tor: c.Onion || c.Country == onion.Country,
+		Device: login.DeviceKey(c.UAFamily, req.TLS.JA4)}
+}
+
+// LearnLogin takes a good login of one account in (login.Known): this
+// worker's as it happens, the others' from their events.
+func LearnLogin(k *login.Known, req *engine.Request, at time.Time) {
+	l := &req.Login
+	if k == nil || !l.Good || l.Account == "" || len(l.Accounts) > 1 || l.AccountAmbiguous {
+		return
+	}
+	k.Learn(l.Account, PlaceOf(req), at)
 }
 
 func (s *Server) noteLoginResult(rc *reqCtx) {
@@ -840,10 +867,38 @@ func (s *Server) noteLoginResult(rc *reqCtx) {
 		failed = rc.loginFailed
 	}
 	if !failed {
+		// The upstream let it in: its place becomes the account's usual.
+		if req.Login.Good = rc.loginAnswer && req.Status >= 200 && req.Status < 400; req.Login.Good {
+			s.loginGood(req)
+		}
 		return
 	}
 	req.Login.Failed = true
 	s.Logins.Failure(&req.Login, s.loginKey(req.ClientIP), req.Swarm.ID, time.Now())
+}
+
+// loginGood learns a good login, and tells people when it was unusual:
+// once an hour per account at most.
+func (s *Server) loginGood(req *engine.Request) {
+	now := time.Now()
+	LearnLogin(s.Known, req, now)
+	l := &req.Login
+	if len(l.Unusual) == 0 || s.Notifier == nil || !s.Notifier.Enabled(notify.LoginUnusual) || !s.Known.Alert(l.Account, now) {
+		return
+	}
+	c := &req.Client
+	where := c.Country
+	if c.ASN != 0 {
+		where += fmt.Sprintf(", AS%d %s", c.ASN, c.ASOrg)
+	}
+	s.Notifier.Notify(notify.Event{Kind: notify.LoginUnusual, Severity: notify.Warning,
+		Title: "Unusual login at " + l.Endpoint,
+		Lines: []string{
+			"account " + l.Account + " (a pseudonym), after " + strconv.Itoa(l.KnownLogins) + " good logins learned",
+			"unusual: " + strings.Join(l.Unusual, ", "),
+			"from " + strings.TrimPrefix(where, ", ") + ", client " + s.shown(req.ClientIP),
+			"request " + req.ID,
+		}})
 }
 
 // noteLoginAnswer reads the upstream's answer to a login: whether it

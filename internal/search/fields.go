@@ -187,6 +187,10 @@ var fields = []*Field{
 		}
 		return append([]string{l.Account}, l.Accounts...)
 	}},
+	// What was new about a login's place for its account (login.unusual):
+	// new_country, datacenter, tor. The session's requests carry it as
+	// session.login_unusual, found by session:.
+	{Name: "login_unusual", text: func(e *events.Event) []string { return e.Request.Login.Unusual }},
 	// The session a good login started (a pseudonym of its cookie): the
 	// requests that carried it, the login whose answer started it, and the
 	// answer that set its cookie anew.

@@ -11,6 +11,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/learn"
+	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/rollout"
 )
@@ -88,6 +89,30 @@ func attacksFile(cfg *config.Config) string {
 		return filepath.Join(dir, "attacks.json.gz")
 	}
 	return ""
+}
+
+// knownKey names the accounts' good logins in Redis, knownKept how long
+// Redis keeps them without a write.
+const (
+	knownKey  = "login-known"
+	knownKept = 30 * 24 * time.Hour
+)
+
+// knownFile keeps the accounts' good logins (login.unusual) next to the
+// login key, whose pseudonyms they hold; "" with nowhere to keep them.
+func knownFile(cfg *config.Config) string {
+	if cfg.State.BansFile != "" {
+		return filepath.Join(filepath.Dir(cfg.State.BansFile), "login-known.json.gz")
+	}
+	if dir := historyDir(cfg); dir != "" {
+		return filepath.Join(dir, "login-known.json.gz")
+	}
+	return ""
+}
+
+// knownKeeper keeps the accounts' good logins (login.Known).
+func knownKeeper(k *login.Known, file string) kept {
+	return kept{what: "the accounts' good logins", key: knownKey, file: file, ttl: knownKept, state: k, forget: k.Forget}
 }
 
 // attacksKeeper keeps the attacks, under way and ended (internal/campaign).

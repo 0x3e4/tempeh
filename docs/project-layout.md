@@ -66,7 +66,7 @@
 | `internal/geo` | countries and networks from MaxMind-format databases |
 | `internal/labyrinth` | the labyrinth's pages: a word chain from a corpus, pages made from a seed |
 | `internal/learn` | what each host's traffic looks like: per-minute counts per host and route, known values and routes learned from good requests, the normal per hour of the day, and the anomalies against it |
-| `internal/login` | login endpoints: attempts and failures per client, account and swarm |
+| `internal/login` | login endpoints: attempts and failures per client, account and swarm, the sessions good logins start, and each account's usual places (unusual logins) |
 | `internal/logship` | log shipping to syslog, GELF, Loki and JSON lines, with a spool |
 | `internal/mcp` | MCP endpoints: matching, JSON-RPC parsing, their own checks |
 | `internal/oidc` | OpenID Connect sign-in for the dashboard (code flow with PKCE, ID token checks) |

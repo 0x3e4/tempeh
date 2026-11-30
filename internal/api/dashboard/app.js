@@ -1269,6 +1269,7 @@
     ["login", "", tr("a login endpoint, as Logins names it")],
     ["login_failed", "", tr("true or false: the login failed")],
     ["login_account", "", tr("the account a login named")],
+    ["login_unusual", "", tr("what was new about a login's place for its account: new_country, datacenter or tor")],
     ["session", "", tr("a session a good login started, by its id")],
     ["node", "worker", tr("the worker that decided")],
     ["duration_ms", "", tr("how long it took, in milliseconds")],
@@ -1322,6 +1323,7 @@
       bot_verified: () => ["true", "false"],
       login: () => keys("logins").concat(of((e) => ((e.request.login || {}).endpoint))),
       login_failed: () => ["true", "false"],
+      login_unusual: () => ["new_country", "datacenter", "tor"],
       login_account: () => keys("login_accounts").concat(of((e) => ((e.request.login || {}).account))),
       country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
       asn: () => keys("networks").map(asnOf),
@@ -1961,6 +1963,8 @@
       facts.push([tr("login"), said.join(", ") + "; " +
         tr("this client {tries} tries, {accounts} accounts, {failures} failures", { tries: clean(l.client_attempts), accounts: l.client_accounts || 0, failures: l.client_failures || 0 }) +
         (l.account ? "; " + tr("this account {clients} clients, {failures} failures", { clients: l.account_clients || 0, failures: l.account_failures || 0 }) : "")]);
+      const place = loginPlace(l);
+      if (place) facts.push([tr("for the account"), place]);
     }
     const sess = sessionFact(r.session);
     if (sess) facts.push([tr("session"), sess]);
@@ -2870,6 +2874,7 @@
       const age = s.age || 0;
       const ago = age < 60 ? tr("{seconds} s", { seconds: age }) : tr("{minutes} min", { minutes: fmt(Math.round(age / 60)) });
       said.push(s.via === "callback" ? tr("started {age} ago by a callback", { age: ago }) : tr("started {age} ago by a login", { age: ago }));
+      if (s.login_unusual && s.login_unusual.length) said.push(tr("its login was unusual: {what}", { what: unusualWords(s.login_unusual) }));
       if (s.device_changed) said.push(tr("another device than its login"));
       if (s.client_changed) said.push(tr("another address than its login"));
       said.push(tr("this client {accounts} accounts' sessions, this swarm {swarm}", { accounts: s.client_accounts || 0, swarm: s.swarm_accounts || 0 }));
@@ -2879,6 +2884,27 @@
     }
     return el("span", {}, el("button", { type: "button", class: "link", title: tr("Show the requests of this session"), onclick: () => filterQuery("session:" + id) }, clean(id)),
       ", " + said.join("; "));
+  }
+
+  // What a login's place is for its account (login.unusual): new on a
+  // coarse scale (marked), new only in its network or device (said), or
+  // the account still being learned.
+  const UNUSUAL = { new_country: tr("a country it never logged in from"), datacenter: tr("a data centre, which it never logged in from"), tor: tr("Tor, which it never logged in through") };
+  const unusualWords = (list) => (list || []).map((u) => UNUSUAL[u] || clean(u)).join("; ");
+  function loginPlace(l) {
+    if (!l.account || l.accounts && l.accounts.length > 1) return null;
+    const known = l.known_logins || 0;
+    if (l.unusual && l.unusual.length) {
+      return el("span", {}, mark("warn", tr("unusual: {what}", { what: unusualWords(l.unusual) })), " ",
+        el("button", { type: "button", class: "link", title: tr("Show the unusual logins"), onclick: () => filterQuery("_exists_:login_unusual") }, tr("all unusual logins")),
+        el("span", { class: "fact__sub" }, tr("after {n} good logins learned", { n: fmt(known) })));
+    }
+    const said = [];
+    if (l.new_network) said.push(tr("a network new to it"));
+    if (l.new_device) said.push(tr("a device new to it"));
+    const learning = tr("{n} good logins learned", { n: fmt(known) });
+    if (!known && !said.length) return null;
+    return clean((said.length ? said.join(", ") + "; " : "") + learning);
   }
 
   // The headers everyday browsers send, which say little about one request:
@@ -4134,6 +4160,7 @@
     sigma_sync: tr("the Sigma sync brought new or changed rules"),
     mcp: tr("an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"),
     anomaly: tr("traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"),
+    login_unusual: tr("a good login came from a country, a data centre or Tor its account never logged in from"),
   };
 
   // ---- attacks -----------------------------------------------------------------
@@ -5346,7 +5373,10 @@
     { size: 10, label: tr("Login pages") }),
       accounts.length ? el("p", { class: "meta acts" }, tr("Most failed accounts:"),
         accounts.map((kv) => only("login_account:" + quoteQ(kv.key) + " AND login_failed:true", clean(kv.key) + " (" + fmt(kv.count) + ")",
-          tr("Show this account's failed logins")))) : null);
+          tr("Show this account's failed logins")))) : null,
+      el("p", { class: "meta acts" }, tr("From a place new to the account:"),
+        only("_exists_:login_unusual", tr("all unusual logins"), tr("Logins from a country, a data centre or Tor their account never logged in from, once it had a few good logins")),
+        only("_exists_:login_unusual AND NOT login_failed:true AND status:[200 TO 399]", tr("the ones that got in"), tr("Unusual logins the upstream let in"))));
   }
 
   // An endpoint's setup in a sentence: its method and identity provider,

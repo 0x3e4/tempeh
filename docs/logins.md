@@ -112,6 +112,7 @@ request that carries one later gets `session.*`:
 | `session.client_accounts` | the accounts whose sessions this address used over `window` (a session without an account counts as one) |
 | `session.swarm_accounts` | the same for this request's swarm |
 | `session.login_failure_percent` | the share of failed logins in the swarm that logged in |
+| `session.login_unusual` | what was new about the place of the login that started it ([Unusual logins](#unusual-logins)) |
 
 Three rules use them, in shadow. `session-moved` scores a session used
 from another device *and* another address: a cookie handed from the
@@ -176,6 +177,83 @@ over from the log, as far back as `ttl`.
 > address looks like the browser, and one that sends each request from
 > another address makes the cookie look like one many clients carry
 > after eight: its first requests are the ones the rules see.
+
+## Unusual logins
+
+A password that works is not proof that its owner typed it. tempeh
+learns where each account's good logins come from, and once it knows an
+account, says when a login comes from somewhere new to it: before the
+upstream checks the password, and after, for the session it starts.
+
+```yaml
+login:
+  unusual:
+    enabled: true          # the default, with login endpoints
+    learn: 3               # good logins before anything is unusual
+    forget: 2160h          # a country, network or device not seen again for 90 days goes
+    max_accounts: 100000   # the accounts kept; past it, the one longest without a good login goes
+```
+
+It learns from good logins only: the upstream answered, and not as the
+endpoint says a failed login looks ([What a failed login is](#what-a-failed-login-is)).
+A failed one is anyone's, so it teaches nothing. Until an account had
+`learn` good logins, nothing about its logins is unusual. Then only a
+coarse change counts:
+
+| `login.unusual` | The login comes from |
+|---|---|
+| `new_country` | a country the account never logged in from |
+| `datacenter` | a network that rents out servers, and the account never logged in from one |
+| `tor` | Tor (an onion visitor, or a Tor exit as `T1`), and the account never logged in through it |
+
+A network or a device new to the account is said, not counted:
+`login.new_network` and `login.new_device` are true, and the trace shows
+them. Phones change networks, browsers update; either alone is too
+common to warn about. `login.known_logins` is how many good logins tempeh
+learned of the account. All of them are there for one account named
+plainly; a login that names several, or hides which (`account_ambiguous`),
+gets none.
+
+A good login from a new place becomes usual: someone who moves or
+travels is unusual once, not for good. When it was unusual:
+
+| | |
+|---|---|
+| Its session | the requests that carry it have `session.login_unusual`, the reasons, on every worker |
+| Alert | `login_unusual` through [Apprise](alerts-apprise.md#alerts-apprise), once an hour per account at most |
+| The dashboard | the trace says what was new, and *Logins* has *all unusual logins* and *the ones that got in*; the search field is `login_unusual` |
+
+No rule acts on it by itself. Two to start from, in shadow:
+
+```yaml
+- id: login-unusual-step-up
+  title: A login from a place new to the account
+  when: login.attempt && "new_country" in login.unusual && "datacenter" in login.unusual
+  action: challenge
+- id: account-after-unusual-login
+  title: The account settings after an unusual login
+  when: '"new_country" in session.login_unusual && req.path.startsWith("/account/")'
+  action: challenge
+```
+
+**What it keeps.** Per account pseudonym: how many good logins, when the
+last was, and for each country, network number, and device (a hash of
+the browser family and the TLS fingerprint) when it was last seen, at
+most 16, 32 and 16. Never a name, never an address. It is kept every hour
+and as tempeh stops, in `login-known.json.gz` next to `login.key` (whose
+pseudonyms it holds) and, with [Redis](several-hosts-redis.md#several-hosts-redis),
+there too. The workers learn from each other's decisions as the counts
+do. A new `login.key` makes new pseudonyms: tempeh learns the accounts
+again.
+
+> [!NOTE]
+> It knows countries, not distances: a login from a neighbouring country
+> is as new as one from the other side of the world, and one from a VPN
+> abroad is new too. A thief who logs in from the owner's country, through
+> a home network, is not unusual here. One who gets in from abroad is
+> learned like a traveller: the alert is the moment to act. And a rule
+> that challenges only unusual logins tells someone who tries an account
+> from several countries which of them are its owner's.
 
 ## What a failed login is
 

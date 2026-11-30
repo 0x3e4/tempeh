@@ -252,6 +252,15 @@ login:
     # - path: /oauth2/callback    # an identity provider's callback: its answer starts the app's session
     #   host: app.example.com
     #   method: GET
+  # Each account's good logins are learned; once it had `learn` of them, a
+  # login from a country, a data centre or Tor new to it is login.unusual,
+  # its session says so (session.login_unusual), and notify can alert
+  # (login_unusual). Kept as pseudonyms, countries and network numbers.
+  unusual:
+    enabled: true     # with login endpoints
+    learn: 3          # good logins before anything is unusual
+    forget: 2160h     # what is not seen again for 90 days goes
+    max_accounts: 100000
 
 # Several workers sharing /data, for updates without downtime (compose.yml
 # runs two). Give each its own name; they share bans, rule modes and

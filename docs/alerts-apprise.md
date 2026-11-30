@@ -47,7 +47,7 @@ APPRISE_URLS=discord://webhook_id/webhook_token ntfy://ntfy.sh/my-topic   # for 
 notify:
   apprise_url: http://apprise:8000
   urls: []                 # or the server's own (APPRISE_STATELESS_URLS)
-  events: [escalation, attack, bypass, reload_error, sigma_sync, mcp, anomaly]   # also: ban
+  events: [escalation, attack, bypass, reload_error, sigma_sync, mcp, anomaly]   # also: ban, login_unusual
   batch: 30s
   attack_blocks_per_min: 300
 ```
@@ -78,6 +78,7 @@ addresses, whoever set the server; an Apprise server on the same host
 | `sigma_sync` | `sigma.sync` brought new, changed or removed rules (ids and titles, and how to enforce them) |
 | `mcp` | an [MCP client](mcp-access-to-tempeh.md#mcp-access-to-tempeh) banned, unbanned, forgave or challenged everyone, or showed a code or refresh token that was used before (the grant ended) |
 | `anomaly` | traffic left what is normal for the hour, a host's anomalies in one message, and again when they ended ([Anomalies](anomalies.md#anomalies)) |
+| `login_unusual` | a good login came from a country, a data centre or Tor its account never logged in from, once an hour per account at most ([Unusual logins](logins.md#unusual-logins)) |
 | `ban` | a ban was added on the dashboard, through the API or with `tempeh ctl ban` (off by default) |
 
 What a message looks like:

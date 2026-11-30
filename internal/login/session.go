@@ -92,6 +92,25 @@ type session struct {
 	start                time.Time
 	until                time.Time // a cookie the session moved off: until then
 	uas, clients         []uint64  // the User-Agents and addresses that carried it
+	unusual              []string  // what was unusual about the login that started it
+}
+
+// MarkSessions notes what was unusual about the good login that started
+// the sessions (StartSessions' "cookie=pseudonym", as the event log has
+// them): the requests that carry one say so (session.login_unusual).
+func (t *Tracker) MarkSessions(started, unusual []string) {
+	if !t.SessionsOn() || len(unusual) == 0 {
+		return
+	}
+	s := t.sess
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, st := range started[:min(len(started), maxStarted)] {
+		_, id, ok := strings.Cut(st, "=")
+		if ss := s.m[id]; ok && ss != nil {
+			ss.unusual = slices.Clone(unusual[:min(len(unusual), 4)])
+		}
+	}
 }
 
 // Device is what stays the same of a browser from its login to the pages
@@ -436,7 +455,7 @@ func (t *Tracker) Session(cookies, client, swarm string, dev Device, now time.Ti
 		return engine.SessionInfo{}
 	}
 	info := engine.SessionInfo{ID: id, Via: ss.via, Age: int(now.Sub(ss.start) / time.Second),
-		DeviceChanged: changed, ClientChanged: ss.client != client}
+		DeviceChanged: changed, ClientChanged: ss.client != client, LoginUnusual: slices.Clone(ss.unusual)}
 	t.useSession(&ss, client, swarm, now)
 	_, _, info.ClientAccounts = s.clients.read(client, now)
 	_, _, info.SwarmAccounts = s.swarms.read(swarm, now)

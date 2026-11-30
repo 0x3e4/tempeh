@@ -383,7 +383,7 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `cipher` (a cipher suite the hello offered, by hex or name), `sni`, `api`, `api_operation` (`op`),
 `mcp_endpoint` (`mcp`), `login` (a [login endpoint](logins.md#logins),
 as the Logins panel names it), `login_failed` (`true` or `false`),
-`login_account`, `session` (a [session](logins.md#sessions-after-the-login)
+`login_account`, `login_unusual` (`new_country`, `datacenter`, `tor`: see [Unusual logins](logins.md#unusual-logins)), `session` (a [session](logins.md#sessions-after-the-login)
 by its id: its requests and the login that started it), `node` (`worker`)
 and `duration_ms`. Each
 [lookup](sigma-rules.md#lookups) turned on adds `lookup_<service>` (`found` or

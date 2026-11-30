@@ -306,6 +306,14 @@ type Config struct {
 			TTL     time.Duration       `yaml:"ttl"`
 			Paths   []login.SessionPath `yaml:"paths"`
 		} `yaml:"sessions"`
+		// Unusual learns each account's good logins, and says what is new
+		// about a login's place once it learned enough: a country, a data
+		// centre, Tor (login.unusual; docs "Logins"). On by default with
+		// login endpoints. Read at startup.
+		Unusual struct {
+			Enabled            *bool `yaml:"enabled"`
+			login.KnownOptions `yaml:",inline"`
+		} `yaml:"unusual"`
 	} `yaml:"login"`
 
 	// Feeds are address lists for rules to ask about: client.feeds names
@@ -773,6 +781,12 @@ func (c *Config) HostList() []string { return c.hosts }
 // onion service's scheme and name (http://<name>.onion).
 func (c *Config) OnionLocations() map[string]string { return c.onionLocation }
 
+// LoginUnusual reports whether tempeh learns the accounts' good logins
+// (login.unusual): with login endpoints, unless turned off.
+func (c *Config) LoginUnusual() bool {
+	return len(c.Login.Endpoints) > 0 && (c.Login.Unusual.Enabled == nil || *c.Login.Unusual.Enabled)
+}
+
 // NELFor reports whether tempeh asks browsers for network error reports
 // for host (normalized): nel is on, tempeh serves the host, and nel.hosts
 // names it or is empty.
@@ -1184,6 +1198,9 @@ func Load(path string) (*Config, error) {
 		if err := c.Login.Sessions.Paths[i].Check(); err != nil {
 			return nil, err
 		}
+	}
+	if u := &c.Login.Unusual; u.Learn < 0 || u.Learn > 100 || u.Forget != 0 && (u.Forget < 24*time.Hour || u.Forget > 730*24*time.Hour) || u.MaxAccounts < 0 || u.MaxAccounts > 10_000_000 {
+		return nil, errors.New("login.unusual: learn from 1 to 100 good logins, forget from 24h to 17520h, max_accounts at most 10000000")
 	}
 	for i := range c.Login.Endpoints {
 		if err := c.Login.Endpoints[i].Check(); err != nil {

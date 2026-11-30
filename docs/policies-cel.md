@@ -62,8 +62,8 @@ load. A rule whose `id` is used by another is refused.
 | `swarm` | `id`, `rate_1m`, `ips_1m`, `uris_1m`, `per_ip`, `spread`, `cookieless`, `refererless`, `cleared`, `returning`, `blocked`, `penalty`, `cost_1m` (see [Swarms](swarms.md#swarms)) |
 | `mcp` | `endpoint`, `name`, `kind`, `method`, `methods`, `tools`, `resources`, `prompts`, `batch`, `valid`, `session`, `protocol_version`, `rate_1m` (see [MCP servers](mcp-servers.md#mcp-servers)) |
 | `api` | `checked`, `name`, `operation`, `unknown`, `violations` (list), `body_unchecked` (see [APIs (OpenAPI)](apis-openapi.md#apis-openapi)) |
-| `login` | `attempt`, `endpoint`, `account`, and counts of attempts and failures per client, account, swarm and overall, and per swarm over a day (see [Logins](logins.md#logins)) |
-| `session` | `known`, `via`, `age`, `device_changed`, `client_changed`, and the accounts' sessions per client and swarm: the session a good login started (see [Sessions after the login](logins.md#sessions-after-the-login)) |
+| `login` | `attempt`, `endpoint`, `account`, and counts of attempts and failures per client, account, swarm and overall, and per swarm over a day (see [Logins](logins.md#logins)); `unusual`, `known_logins`, `new_network`, `new_device`: what is new about the login's place for its account (see [Unusual logins](logins.md#unusual-logins)) |
+| `session` | `known`, `via`, `age`, `device_changed`, `client_changed`, `login_unusual`, and the accounts' sessions per client and swarm: the session a good login started (see [Sessions after the login](logins.md#sessions-after-the-login)) |
 | `anomaly` | `host`, `route` (an anomaly is open on the request's host, its route), `metrics` (list: `requests`, `status_4xx`, `novel_network`...), `new` (list: `country`, `network`, `ja4`, `ua_family` the host's good traffic never brought); empty unless `anomalies.signal` (see [Anomalies](anomalies.md#in-rules)) |
 | `body` | `type`, `length`, `fields`, `field_count`, `files`, `depth`, `part_headers`, `complete`, `text` (see below) |
 

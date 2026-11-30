@@ -60,6 +60,7 @@ func (s *Server) noteSessionResult(rc *reqCtx) {
 	case rc.login != nil && req.Login.Attempt && rc.loginAnswer && !req.Login.Failed:
 		req.Session.Started = s.Logins.StartSessions(rc.setCookies, req.Login.Account, key, req.Swarm.ID, DeviceOf(req), login.ViaLogin, now)
 		req.Session.StartedVia = login.ViaLogin
+		s.Logins.MarkSessions(req.Session.Started, req.Login.Unusual) // its requests say the login was unusual
 	case rc.sessionPath && req.Status < 400:
 		req.Session.Started = s.Logins.StartSessions(rc.setCookies, "", key, req.Swarm.ID, DeviceOf(req), login.ViaCallback, now)
 		req.Session.StartedVia = login.ViaCallback

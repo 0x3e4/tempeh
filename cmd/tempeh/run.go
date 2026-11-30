@@ -413,11 +413,13 @@ func cmdRun(args []string) error {
 			key = edge.ClientKey(ev.Request.ClientIP)
 		}
 		srv.Logins.Seen(ev.Request.Login, key, ev.Request.Swarm.ID, ev.Request.Time)
+		edge.LearnLogin(srv.Known, &ev.Request, ev.Request.Time)
 		if s := &ev.Request.Session; s.ID != "" || len(s.Started) > 0 {
 			if s.Client != "" {
 				key = s.Client
 			}
 			srv.Logins.SeenSession(*s, ev.Request.Login.Account, key, ev.Request.Swarm.ID, edge.DeviceOf(&ev.Request), ev.Request.Time)
+			srv.Logins.MarkSessions(s.Started, ev.Request.Login.Unusual)
 		}
 	}
 	if cfg.LoginWatched() {
@@ -439,6 +441,12 @@ func cmdRun(args []string) error {
 		srv.Logins = login.New(cfg.Login.Endpoints, cfg.Login.Window, []byte(key)).WithLong(cfg.Login.LongWindow)
 		if cfg.Login.Sessions.Enabled {
 			srv.Logins.WithSessions(cfg.Login.Sessions.TTL, cfg.Login.Sessions.Paths)
+		}
+		// The accounts' good logins, kept between runs: without the key's
+		// file they name pseudonyms no later run makes again.
+		if cfg.LoginUnusual() {
+			srv.Known = login.NewKnown(cfg.Login.Unusual.KnownOptions)
+			knownKeeper(srv.Known, knownFile(cfg)).restore(cl, log)
 		}
 	}
 	// As far back as the stats keep, a day, the logins' long window and
@@ -732,6 +740,12 @@ func cmdRun(args []string) error {
 	trafficSaved := trafficKeeper(srv.Learn, trafficFile(cfg)).keep(stopped, cl, log)
 	rolloutSaved := rolloutKeeper(srv.Rollout, rolloutFile(cfg)).keep(stopped, cl, log)
 	attacksSaved := attacksKeeper(srv.Attacks, attacksFile(cfg)).keep(stopped, cl, log)
+	knownSaved := make(chan struct{})
+	if srv.Known != nil {
+		knownSaved = knownKeeper(srv.Known, knownFile(cfg)).keep(stopped, cl, log)
+	} else {
+		close(knownSaved)
+	}
 	go tickAttacks(ctx, srv.Attacks)
 	go watchAnomalies(ctx, cl, srv.Learn, srv.Notifier, log)
 
@@ -1019,7 +1033,7 @@ func cmdRun(args []string) error {
 	err = srv.Run(ctx)
 	close(stopped)
 	late := time.After(15 * time.Second)
-	for _, done := range []chan struct{}{trafficSaved, rolloutSaved, attacksSaved} {
+	for _, done := range []chan struct{}{trafficSaved, rolloutSaved, attacksSaved, knownSaved} {
 		select {
 		case <-done:
 		case <-late:

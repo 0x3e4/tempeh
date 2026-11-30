@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Unusual logins: tempeh learns where each account's good logins come
+  from, and once it had a few (`login.unusual.learn`, 3), says when a login
+  comes from a country, a data centre or Tor new to the account, before
+  the upstream checks the password: `login.unusual` for rules, with
+  `login.known_logins`, `login.new_network` and `login.new_device` said
+  but not flagged. The session a good unusual login starts carries
+  `session.login_unusual`, the alert kind `login_unusual` tells people
+  (once an hour per account), the trace says what was new, and *Logins*
+  and the search (`login_unusual`) find them. Kept per account pseudonym
+  for 90 days, in `login-known.json.gz` and Redis; on by default with login
+  endpoints, `login.unusual.enabled: false` turns it off.
+
 - `nel` asks browsers to report what fails on the way to a site (Network
   Error Logging): a name that did not resolve, a certificate swapped on
   the way, a reset or a timeout, also what never reached tempeh. HTML

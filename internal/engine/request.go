@@ -433,6 +433,17 @@ type LoginInfo struct {
 	SwarmLongAccounts int `json:"swarm_long_accounts,omitempty"`
 	GlobalAttempts    int `json:"global_attempts,omitempty"`
 	GlobalFailures    int `json:"global_failures,omitempty"`
+	// What is new about the login's place for its account, once tempeh
+	// learned the account's good logins (login.Known): new_country,
+	// datacenter, tor. KnownLogins is how many it learned; NewNetwork and
+	// NewDevice are said, not counted as unusual.
+	Unusual     []string `json:"unusual,omitempty"`
+	KnownLogins int      `json:"known_logins,omitempty"`
+	// Good: the upstream answered, and not as the endpoint says a failed
+	// login looks: what the other workers learn the account from.
+	Good       bool `json:"good,omitempty"`
+	NewNetwork bool `json:"new_network,omitempty"`
+	NewDevice  bool `json:"new_device,omitempty"`
 }
 
 // SessionInfo is a session tempeh saw a good login, or an identity
@@ -463,6 +474,9 @@ type SessionInfo struct {
 	Moved      []string `json:"moved,omitempty"`
 	// Ended: the answer deleted the carried session's cookie (a logout).
 	Ended bool `json:"ended,omitempty"`
+	// LoginUnusual: what was unusual about the good login that started the
+	// session it carries (LoginInfo.Unusual).
+	LoginUnusual []string `json:"login_unusual,omitempty"`
 }
 
 // FailurePercent is the share of logins that failed, on all accounts.
@@ -846,6 +860,10 @@ func (r *Request) activation() map[string]any {
 			"global_attempts":            r.Login.GlobalAttempts,
 			"global_failures":            r.Login.GlobalFailures,
 			"global_failure_percent":     r.Login.FailurePercent(),
+			"unusual":                    append([]string{}, r.Login.Unusual...),
+			"known_logins":               r.Login.KnownLogins,
+			"new_network":                r.Login.NewNetwork,
+			"new_device":                 r.Login.NewDevice,
 		},
 		"session": map[string]any{
 			"known":                 r.Session.ID != "",
@@ -856,6 +874,7 @@ func (r *Request) activation() map[string]any {
 			"client_accounts":       r.Session.ClientAccounts,
 			"swarm_accounts":        r.Session.SwarmAccounts,
 			"login_failure_percent": r.Session.LoginFailurePercent,
+			"login_unusual":         append([]string{}, r.Session.LoginUnusual...),
 		},
 		"anomaly": map[string]any{
 			"host":    r.Anomaly.Host,

@@ -30,15 +30,16 @@ import (
 
 // Event kinds; Options.Events selects which are sent.
 const (
-	Escalation  = "escalation"   // a client was added to the kernel blocklist
-	AttackStart = "attack"       // blocked requests per minute crossed the threshold
-	AttackEnd   = "attack_end"   // sent with "attack": the attack subsided
-	Bypass      = "bypass"       // protection was turned off, or back on
-	Ban         = "ban"          // a ban was added through the admin API
-	ReloadError = "reload_error" // rules failed to (re)load
-	SigmaSync   = "sigma_sync"   // sigma.sync brought new rules
-	MCP         = "mcp"          // an MCP client acted, or one of its tokens turned up where it should not
-	Anomaly     = "anomaly"      // traffic left what is normal for the hour, and came back (internal/learn)
+	Escalation   = "escalation"    // a client was added to the kernel blocklist
+	AttackStart  = "attack"        // blocked requests per minute crossed the threshold
+	AttackEnd    = "attack_end"    // sent with "attack": the attack subsided
+	Bypass       = "bypass"        // protection was turned off, or back on
+	Ban          = "ban"           // a ban was added through the admin API
+	ReloadError  = "reload_error"  // rules failed to (re)load
+	SigmaSync    = "sigma_sync"    // sigma.sync brought new rules
+	MCP          = "mcp"           // an MCP client acted, or one of its tokens turned up where it should not
+	Anomaly      = "anomaly"       // traffic left what is normal for the hour, and came back (internal/learn)
+	LoginUnusual = "login_unusual" // a good login came from a place new to its account (login.unusual)
 )
 
 // Severities, as Apprise names them.
@@ -83,6 +84,7 @@ var Kinds = []struct{ Kind, Means string }{
 	{SigmaSync, "the Sigma sync brought new or changed rules"},
 	{MCP, "an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"},
 	{Anomaly, "traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"},
+	{LoginUnusual, "a good login came from a country, a data centre or Tor its account never logged in from"},
 }
 
 // Notifier queues events and delivers them in batches. Its options can be
