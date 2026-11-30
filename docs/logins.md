@@ -205,6 +205,19 @@ coarse change counts:
 | `new_country` | a country the account never logged in from |
 | `datacenter` | a network that rents out servers, and the account never logged in from one |
 | `tor` | Tor (an onion visitor, or a Tor exit as `T1`), and the account never logged in through it |
+| `fast_travel` | another country than the account's last good login, farther than an airliner flies (1000 km/h) in the time between; also when both countries are the account's usual ones |
+
+**How far is far.** tempeh measures between two countries the least
+distance their land can be apart, on the dashboard's world map (2-degree
+cells from Natural Earth): the nearest two of their cells, less the most a
+cell adds. Neighbours, and coasts across a strait such as France and
+Britain, are 0 apart, so a login from next door is never fast travel.
+Vienna and São Paulo are at least some 7000 km apart: from one to the
+other within seven hours is fast travel. `login.travel_from`,
+`login.travel_kmh` and the trace say where the last good login was, how
+far and how quick, also when it was not too quick; a rule can draw its
+own line with them. A login through Tor has no country: it neither
+travels nor moves the last one.
 
 A network or a device new to the account is said, not counted:
 `login.new_network` and `login.new_device` are true, and the trace shows
@@ -237,7 +250,7 @@ No rule acts on it by itself. Two to start from, in shadow:
 ```
 
 **What it keeps.** Per account pseudonym: how many good logins, when the
-last was, and for each country, network number, and device (a hash of
+last was and from which country, and for each country, network number, and device (a hash of
 the browser family and the TLS fingerprint) when it was last seen, at
 most 16, 32 and 16. Never a name, never an address. It is kept every hour
 and as tempeh stops, in `login-known.json.gz` next to `login.key` (whose
@@ -247,9 +260,10 @@ do. A new `login.key` makes new pseudonyms: tempeh learns the accounts
 again.
 
 > [!NOTE]
-> It knows countries, not distances: a login from a neighbouring country
-> is as new as one from the other side of the world, and one from a VPN
-> abroad is new too. A thief who logs in from the owner's country, through
+> It knows countries, and how far apart they are at least, not towns: a
+> login from a neighbouring country is as new as one from the other side
+> of the world, and a VPN abroad is a new country, and a fast trip when it
+> is switched on and off between logins. A thief who logs in from the owner's country, through
 > a home network, is not unusual here. One who gets in from abroad is
 > learned like a traveller: the alert is the moment to act. And a rule
 > that challenges only unusual logins tells someone who tries an account

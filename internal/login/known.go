@@ -33,7 +33,12 @@ const (
 	NewCountry = "new_country" // a country the account never logged in from
 	Datacenter = "datacenter"  // a hosting network, and the account never logged in from one
 	Tor        = "tor"         // through Tor, and the account never did
+	FastTravel = "fast_travel" // another country than its last good login's, farther than anyone travels in the time between
 )
+
+// MaxSpeedKMH is how fast anyone travels at most: an airliner's speed, in
+// km/h, measured on the least distance between the two countries.
+const MaxSpeedKMH = 1000
 
 // KnownOptions set the learning.
 type KnownOptions struct {
@@ -85,6 +90,11 @@ type Judgement struct {
 	Known      int      // the account's good logins learned
 	NewNetwork bool     // a network the account never logged in from (said, not flagged)
 	NewDevice  bool     // a device the account never logged in with (said, not flagged)
+	// From another country than the last good login's: that country, at
+	// least how far apart the two are, and the minutes between.
+	TravelFrom    string
+	TravelKM      int
+	TravelMinutes int
 }
 
 // profile is an account's good logins.
@@ -96,14 +106,25 @@ type profile struct {
 	Devices   map[string]time.Time `json:"devices,omitempty"`
 	Hosting   time.Time            `json:"hosting,omitzero"` // the last good login from a data centre
 	Tor       time.Time            `json:"tor,omitzero"`
-	alerted   time.Time
+	// The last good login with a country (Tor has none), and when.
+	LastCountry   string    `json:"last_country,omitempty"`
+	LastCountryAt time.Time `json:"last_country_at,omitzero"`
+	alerted       time.Time
 }
 
 // Known keeps the accounts' good logins.
 type Known struct {
 	opt      KnownOptions
+	distance func(a, b string) (km float64, ok bool)
 	mu       sync.Mutex
 	accounts map[string]*profile
+}
+
+// WithDistance measures how far apart two countries are at least
+// (geo.Distance), for fast_travel; without it there is none.
+func (k *Known) WithDistance(d func(a, b string) (float64, bool)) *Known {
+	k.distance = d
+	return k
 }
 
 // NewKnown keeps the good logins, with the defaults where opt leaves them.
@@ -139,6 +160,15 @@ func (k *Known) Judge(account string, p Place, now time.Time) Judgement {
 	}
 	j.NewNetwork = p.ASN != 0 && fresh(pr.Networks, strconv.FormatUint(uint64(p.ASN), 10))
 	j.NewDevice = fresh(pr.Devices, p.Device)
+	// From another country than the last good login's: how far, how fast.
+	fast := false
+	if k.distance != nil && !p.Tor && p.Country != "" && pr.LastCountry != "" && p.Country != pr.LastCountry && now.Sub(pr.LastCountryAt) <= k.opt.Forget {
+		if km, ok := k.distance(pr.LastCountry, p.Country); ok && km > 0 {
+			gap := max(now.Sub(pr.LastCountryAt), time.Minute) // clocks of two workers; and no one is quicker
+			j.TravelFrom, j.TravelKM, j.TravelMinutes = pr.LastCountry, int(km), int(gap/time.Minute)
+			fast = km/gap.Hours() > MaxSpeedKMH
+		}
+	}
 	if pr.N < k.opt.Learn {
 		return j // still learning: nothing is unusual yet
 	}
@@ -152,6 +182,9 @@ func (k *Known) Judge(account string, p Place, now time.Time) Judgement {
 	}
 	if p.Hosting && (pr.Hosting.IsZero() || now.Sub(pr.Hosting) > k.opt.Forget) {
 		j.Unusual = append(j.Unusual, Datacenter)
+	}
+	if fast {
+		j.Unusual = append(j.Unusual, FastTravel)
 	}
 	return j
 }
@@ -179,6 +212,9 @@ func (k *Known) Learn(account string, p Place, at time.Time) {
 	}
 	if p.Country != "" && !p.Tor {
 		see(&pr.Countries, p.Country, at, maxCountries)
+		if at.After(pr.LastCountryAt) {
+			pr.LastCountry, pr.LastCountryAt = p.Country, at
+		}
 	}
 	if p.ASN != 0 {
 		see(&pr.Networks, strconv.FormatUint(uint64(p.ASN), 10), at, maxNetworks)
@@ -364,6 +400,9 @@ func (k *Known) Restore(data []byte) error {
 		}
 		if pr.Tor.After(have.Tor) {
 			have.Tor = pr.Tor
+		}
+		if pr.LastCountryAt.After(have.LastCountryAt) {
+			have.LastCountry, have.LastCountryAt = pr.LastCountry, pr.LastCountryAt
 		}
 	}
 	return nil

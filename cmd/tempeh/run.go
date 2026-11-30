@@ -445,7 +445,7 @@ func cmdRun(args []string) error {
 		// The accounts' good logins, kept between runs: without the key's
 		// file they name pseudonyms no later run makes again.
 		if cfg.LoginUnusual() {
-			srv.Known = login.NewKnown(cfg.Login.Unusual.KnownOptions)
+			srv.Known = login.NewKnown(cfg.Login.Unusual.KnownOptions).WithDistance(geo.Distance)
 			knownKeeper(srv.Known, knownFile(cfg)).restore(cl, log)
 		}
 	}

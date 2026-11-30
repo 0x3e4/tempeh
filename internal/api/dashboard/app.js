@@ -1269,7 +1269,7 @@
     ["login", "", tr("a login endpoint, as Logins names it")],
     ["login_failed", "", tr("true or false: the login failed")],
     ["login_account", "", tr("the account a login named")],
-    ["login_unusual", "", tr("what was new about a login's place for its account: new_country, datacenter or tor")],
+    ["login_unusual", "", tr("what was new about a login's place for its account: new_country, datacenter, tor or fast_travel")],
     ["session", "", tr("a session a good login started, by its id")],
     ["node", "worker", tr("the worker that decided")],
     ["duration_ms", "", tr("how long it took, in milliseconds")],
@@ -1323,7 +1323,7 @@
       bot_verified: () => ["true", "false"],
       login: () => keys("logins").concat(of((e) => ((e.request.login || {}).endpoint))),
       login_failed: () => ["true", "false"],
-      login_unusual: () => ["new_country", "datacenter", "tor"],
+      login_unusual: () => ["new_country", "datacenter", "tor", "fast_travel"],
       login_account: () => keys("login_accounts").concat(of((e) => ((e.request.login || {}).account))),
       country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
       asn: () => keys("networks").map(asnOf),
@@ -2889,7 +2889,11 @@
   // What a login's place is for its account (login.unusual): new on a
   // coarse scale (marked), new only in its network or device (said), or
   // the account still being learned.
-  const UNUSUAL = { new_country: tr("a country it never logged in from"), datacenter: tr("a data centre, which it never logged in from"), tor: tr("Tor, which it never logged in through") };
+  const UNUSUAL = { new_country: tr("a country it never logged in from"), datacenter: tr("a data centre, which it never logged in from"), tor: tr("Tor, which it never logged in through"),
+    fast_travel: tr("farther from its last login than anyone travels in the time between") };
+  // Where its last good login was, how far and how long before: the sum fast_travel is made of.
+  const travelWords = (l) => l.travel_km ? tr("its last good login from {country}, at least {km} km away, {minutes} min before", {
+    country: clean(l.travel_from), km: fmt(l.travel_km), minutes: fmt(l.travel_minutes) }) : "";
   const unusualWords = (list) => (list || []).map((u) => UNUSUAL[u] || clean(u)).join("; ");
   function loginPlace(l) {
     if (!l.account || l.accounts && l.accounts.length > 1) return null;
@@ -2897,9 +2901,11 @@
     if (l.unusual && l.unusual.length) {
       return el("span", {}, mark("warn", tr("unusual: {what}", { what: unusualWords(l.unusual) })), " ",
         el("button", { type: "button", class: "link", title: tr("Show the unusual logins"), onclick: () => filterQuery("_exists_:login_unusual") }, tr("all unusual logins")),
+        l.travel_km ? el("span", { class: "fact__sub" }, travelWords(l)) : null,
         el("span", { class: "fact__sub" }, tr("after {n} good logins learned", { n: fmt(known) })));
     }
     const said = [];
+    if (l.travel_km) said.push(travelWords(l));
     if (l.new_network) said.push(tr("a network new to it"));
     if (l.new_device) said.push(tr("a device new to it"));
     const learning = tr("{n} good logins learned", { n: fmt(known) });
@@ -4160,7 +4166,7 @@
     sigma_sync: tr("the Sigma sync brought new or changed rules"),
     mcp: tr("an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"),
     anomaly: tr("traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"),
-    login_unusual: tr("a good login came from a country, a data centre or Tor its account never logged in from"),
+    login_unusual: tr("a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels"),
   };
 
   // ---- attacks -----------------------------------------------------------------

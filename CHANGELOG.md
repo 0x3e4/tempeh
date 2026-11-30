@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `fast_travel` in `login.unusual`: a login from another country than the
+  account's last good one, farther than an airliner flies (1000 km/h) in
+  the time between, also when both countries are the account's usual
+  ones. tempeh measures the least distance between two countries' land on
+  the dashboard's world map (`internal/geo`, made by
+  `scripts/countrycells.go`), so neighbours are 0 apart.
+  `login.travel_from` and `login.travel_kmh` let rules draw their own
+  line, and the trace and the alert say where the last good login was,
+  how far and how long before.
+
 ## [0.32.0] - 2026-11-30
 
 ### Added

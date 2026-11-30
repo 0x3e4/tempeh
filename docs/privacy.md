@@ -51,7 +51,7 @@ so the log holds no history of what an account did. Set
 `login.sessions.enabled: false` and tempeh follows no session.
 
 For [unusual logins](logins.md#unusual-logins), tempeh keeps per account
-pseudonym where its good logins came from: countries, network numbers, a
+pseudonym where its good logins came from: countries (and the last one), network numbers, a
 hash of the browser family and TLS fingerprint, and when each was last
 seen, for 90 days (`login.unusual.forget`). No address and no name. Set
 `login.unusual.enabled: false` and it keeps none.

@@ -146,6 +146,65 @@ func TestKnownSnapshot(t *testing.T) {
 	}
 }
 
+// A login from another country than the last good one's is fast travel
+// when no one gets there that quickly, also between countries both known.
+func TestKnownFastTravel(t *testing.T) {
+	far := func(a, b string) (float64, bool) {
+		switch a + b {
+		case "ATUS", "USAT":
+			return 6000, true
+		case "ATDE", "DEAT":
+			return 0, true // neighbours
+		}
+		return 0, false
+	}
+	k := NewKnown(KnownOptions{Learn: 2}).WithDistance(far)
+	k.Learn("acct", home, t0)
+	k.Learn("acct", Place{Country: "US"}, t0.Add(24*time.Hour))
+	k.Learn("acct", home, t0.Add(48*time.Hour)) // both usual now; the last one in AT
+	at := t0.Add(48 * time.Hour)
+	for _, c := range []struct {
+		name    string
+		p       Place
+		after   time.Duration
+		want    []string
+		km, min int
+	}{
+		{"the US an hour later", Place{Country: "US"}, time.Hour, []string{FastTravel}, 6000, 60},
+		{"the US ten hours later", Place{Country: "US"}, 10 * time.Hour, nil, 6000, 600},
+		{"a neighbour a minute later", Place{Country: "DE"}, time.Minute, []string{NewCountry}, 0, 0},
+		{"home again", home, time.Minute, nil, 0, 0},
+		{"a country the map lacks", Place{Country: "XX"}, time.Minute, []string{NewCountry}, 0, 0},
+		{"through Tor", Place{Country: "T1", Tor: true}, time.Minute, []string{Tor}, 0, 0},
+		{"another worker's clock", Place{Country: "US"}, -time.Minute, []string{FastTravel}, 6000, 1},
+	} {
+		j := k.Judge("acct", c.p, at.Add(c.after))
+		if !slices.Equal(j.Unusual, c.want) || j.TravelKM != c.km || j.TravelMinutes != c.min || c.km > 0 && j.TravelFrom != "AT" {
+			t.Errorf("%s: %+v", c.name, j)
+		}
+	}
+	// A Tor login since moves no country, nor its time.
+	k.Learn("acct", Place{Country: "T1", Tor: true}, at.Add(9*time.Hour))
+	if j := k.Judge("acct", Place{Country: "US"}, at.Add(10*time.Hour)); len(j.Unusual) != 0 || j.TravelMinutes != 600 {
+		t.Errorf("after a Tor login: %+v", j)
+	}
+	// While learning, it is said but not flagged.
+	n := NewKnown(KnownOptions{Learn: 5}).WithDistance(far)
+	n.Learn("new", home, t0)
+	if j := n.Judge("new", Place{Country: "US"}, t0.Add(time.Hour)); len(j.Unusual) != 0 || j.TravelKM != 6000 {
+		t.Errorf("learning: %+v", j)
+	}
+	// The last country comes back with a snapshot.
+	data, _ := k.Snapshot()
+	r := NewKnown(KnownOptions{Learn: 2}).WithDistance(far)
+	if err := r.Restore(data); err != nil {
+		t.Fatal(err)
+	}
+	if j := r.Judge("acct", Place{Country: "US"}, at.Add(time.Hour)); !slices.Equal(j.Unusual, []string{FastTravel}) {
+		t.Errorf("restored: %+v", j)
+	}
+}
+
 func TestKnownAlert(t *testing.T) {
 	k := NewKnown(KnownOptions{})
 	if k.Alert("acct", t0) {

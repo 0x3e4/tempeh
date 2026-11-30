@@ -12,7 +12,7 @@
 ├── scripts/rollout.sh    updates the workers one at a time
 ├── scripts/docs.sh       makes docs/ into the documentation site (with docs.awk)
 ├── scripts/fuzz.sh       runs every fuzz target, one after another
-├── scripts/landmask.go   the dashboard's world map, and countrymask.go its countries
+├── scripts/landmask.go   the dashboard's world map, countrymask.go its countries, countrycells.go their cells for internal/geo
 ├── mkdocs.yml            the documentation site's pages and theme
 ├── Makefile              build, test, vet, bench, fuzz, sigma-sync, check, docker, demo
 ├── Dockerfile            build → distroless runtime, plus the enforcer and docs targets
@@ -63,7 +63,7 @@
 | `internal/lookup` | lookups of suspicious clients at a service (GreyNoise, AbuseIPDB, ...): any service with a lookup in its definition (reading its answer into typed fields), a queue, most suspicious first, a daily limit, the service's allowance spread over its time, and a cache, shared through Redis, never on a request's path |
 | `internal/report` | reports to AbuseIPDB of enforced blocks for an attack: the categories rules name, a queue, the check before each report, a cooldown per address and a daily limit shared through Redis, a dry run |
 | `internal/netguard` | where tempeh does not connect on an admin's say-so: itself, link-local and cloud metadata (routes and lists set on the dashboard) |
-| `internal/geo` | countries and networks from MaxMind-format databases |
+| `internal/geo` | countries and networks from MaxMind-format databases, and how far apart countries are at least (cells.go, from the dashboard's map) |
 | `internal/labyrinth` | the labyrinth's pages: a word chain from a corpus, pages made from a seed |
 | `internal/learn` | what each host's traffic looks like: per-minute counts per host and route, known values and routes learned from good requests, the normal per hour of the day, and the anomalies against it |
 | `internal/login` | login endpoints: attempts and failures per client, account and swarm, the sessions good logins start, and each account's usual places (unusual logins) |

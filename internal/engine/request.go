@@ -435,15 +435,30 @@ type LoginInfo struct {
 	GlobalFailures    int `json:"global_failures,omitempty"`
 	// What is new about the login's place for its account, once tempeh
 	// learned the account's good logins (login.Known): new_country,
-	// datacenter, tor. KnownLogins is how many it learned; NewNetwork and
-	// NewDevice are said, not counted as unusual.
+	// datacenter, tor, fast_travel. KnownLogins is how many it learned.
 	Unusual     []string `json:"unusual,omitempty"`
 	KnownLogins int      `json:"known_logins,omitempty"`
 	// Good: the upstream answered, and not as the endpoint says a failed
 	// login looks: what the other workers learn the account from.
-	Good       bool `json:"good,omitempty"`
+	Good bool `json:"good,omitempty"`
+	// Said, not counted as unusual.
 	NewNetwork bool `json:"new_network,omitempty"`
 	NewDevice  bool `json:"new_device,omitempty"`
+	// From another country than the account's last good login: that
+	// country, at least how many km apart the two are, the minutes between
+	// (fast_travel in Unusual when no one travels that fast).
+	TravelFrom    string `json:"travel_from,omitempty"`
+	TravelKM      int    `json:"travel_km,omitempty"`
+	TravelMinutes int    `json:"travel_minutes,omitempty"`
+}
+
+// TravelKMH is how fast the account would have travelled since its last
+// good login, at least, in km/h; 0 from the same country or not known.
+func (l *LoginInfo) TravelKMH() int {
+	if l.TravelKM == 0 {
+		return 0
+	}
+	return l.TravelKM * 60 / max(l.TravelMinutes, 1)
 }
 
 // SessionInfo is a session tempeh saw a good login, or an identity
@@ -864,6 +879,8 @@ func (r *Request) activation() map[string]any {
 			"known_logins":               r.Login.KnownLogins,
 			"new_network":                r.Login.NewNetwork,
 			"new_device":                 r.Login.NewDevice,
+			"travel_from":                r.Login.TravelFrom,
+			"travel_kmh":                 r.Login.TravelKMH(),
 		},
 		"session": map[string]any{
 			"known":                 r.Session.ID != "",

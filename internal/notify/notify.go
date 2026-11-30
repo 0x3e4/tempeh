@@ -84,7 +84,7 @@ var Kinds = []struct{ Kind, Means string }{
 	{SigmaSync, "the Sigma sync brought new or changed rules"},
 	{MCP, "an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"},
 	{Anomaly, "traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"},
-	{LoginUnusual, "a good login came from a country, a data centre or Tor its account never logged in from"},
+	{LoginUnusual, "a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels"},
 }
 
 // Notifier queues events and delivers them in batches. Its options can be

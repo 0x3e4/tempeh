@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/geo"
 	"github.com/0x3e4/tempeh/internal/login"
 )
 
@@ -19,12 +20,15 @@ func TestUnusualLogin(t *testing.T) {
 	h := withRules(t, `  - id: after-unusual-login
     when: session.known && "new_country" in session.login_unusual
     action: block
+  - id: jet-faster
+    when: login.attempt && login.travel_kmh > 1000 && login.travel_from != ""
+    score: 1
 `, "trusted_proxies: [127.0.0.1]\ngeoip: {header: CF-IPCountry}\n")
 	h.srv.Logins = login.New([]login.Endpoint{
 		{Path: "/cookie", Method: "POST", Account: "email"},
 		{Path: "/status/401", Method: "POST", Account: "email", FailureStatus: []int{401}},
 	}, 10*time.Minute, []byte("key")).WithSessions(24*time.Hour, nil)
-	h.srv.Known = login.NewKnown(login.KnownOptions{Learn: 2})
+	h.srv.Known = login.NewKnown(login.KnownOptions{Learn: 2}).WithDistance(geo.Distance)
 	post := func(path, country string) events.Event {
 		t.Helper()
 		req, _ := http.NewRequest("POST", h.front.URL+path, strings.NewReader(url.Values{"email": {"ann@example.com"}, "password": {"hunter2"}}.Encode()))
@@ -46,23 +50,29 @@ func TestUnusualLogin(t *testing.T) {
 		}
 	}
 	// A failed login from abroad: not learned.
-	if ev := post("/status/401", "BR"); !ev.Request.Login.Failed || ev.Request.Login.Good || !slices.Equal(ev.Request.Login.Unusual, []string{"new_country"}) {
+	if ev := post("/status/401", "BR"); !ev.Request.Login.Failed || ev.Request.Login.Good || !slices.Equal(ev.Request.Login.Unusual, []string{"new_country", "fast_travel"}) {
 		t.Fatalf("failed from abroad: %+v", ev.Request.Login)
 	}
+	// Brazil seconds after Austria: a new country, and no one gets there so fast.
 	ev := logIn("BR", testSID+"c")
-	if l := ev.Request.Login; !l.Good || l.KnownLogins != 2 || !slices.Equal(l.Unusual, []string{"new_country"}) || len(ev.Request.Session.Started) != 1 {
+	if l := ev.Request.Login; !l.Good || l.KnownLogins != 2 || !slices.Equal(l.Unusual, []string{"new_country", "fast_travel"}) ||
+		l.TravelFrom != "AT" || l.TravelKM < 6000 || len(ev.Request.Session.Started) != 1 || !matched(ev, "jet-faster") {
 		t.Fatalf("from abroad: %+v %+v", l, ev.Request.Session)
 	}
 	// Its session's requests say so; the earlier session's do not.
-	if ev := h.getWith("/page", "sid="+testSID+"c", aBrowser); !slices.Equal(ev.Request.Session.LoginUnusual, []string{"new_country"}) || !matched(ev, "after-unusual-login") {
+	if ev := h.getWith("/page", "sid="+testSID+"c", aBrowser); !slices.Equal(ev.Request.Session.LoginUnusual, []string{"new_country", "fast_travel"}) || !matched(ev, "after-unusual-login") {
 		t.Errorf("the unusual login's session: %+v %v", ev.Request.Session, ev.Decision.Matches)
 	}
 	if ev := h.getWith("/page", "sid="+testSID+"a", aBrowser); len(ev.Request.Session.LoginUnusual) != 0 || matched(ev, "after-unusual-login") {
 		t.Errorf("a usual login's session: %+v", ev.Request.Session)
 	}
 	// Learned: from there again, it is usual.
-	if ev := logIn("BR", testSID+"d"); len(ev.Request.Login.Unusual) != 0 || ev.Request.Login.KnownLogins != 3 {
+	if ev := logIn("BR", testSID+"d"); len(ev.Request.Login.Unusual) != 0 || ev.Request.Login.KnownLogins != 3 || ev.Request.Login.TravelKM != 0 {
 		t.Errorf("again from abroad: %+v", ev.Request.Login)
+	}
+	// Austria again at once: known, but not reached that fast.
+	if ev := logIn("AT", testSID+"e"); !slices.Equal(ev.Request.Login.Unusual, []string{"fast_travel"}) || ev.Request.Login.TravelFrom != "BR" {
+		t.Errorf("back home at once: %+v", ev.Request.Login)
 	}
 	// Another worker's event teaches this one.
 	other := ev.Request

@@ -834,6 +834,7 @@ func (s *Server) noteLogin(r *http.Request, rc *reqCtx) {
 	if len(accounts) == 1 && !ambiguous {
 		j := s.Known.Judge(accounts[0], PlaceOf(req), time.Now())
 		req.Login.Unusual, req.Login.KnownLogins, req.Login.NewNetwork, req.Login.NewDevice = j.Unusual, j.Known, j.NewNetwork, j.NewDevice
+		req.Login.TravelFrom, req.Login.TravelKM, req.Login.TravelMinutes = j.TravelFrom, j.TravelKM, j.TravelMinutes
 	}
 }
 
@@ -891,14 +892,16 @@ func (s *Server) loginGood(req *engine.Request) {
 	if c.ASN != 0 {
 		where += fmt.Sprintf(", AS%d %s", c.ASN, c.ASOrg)
 	}
+	lines := []string{
+		"account " + l.Account + " (a pseudonym), after " + strconv.Itoa(l.KnownLogins) + " good logins learned",
+		"unusual: " + strings.Join(l.Unusual, ", "),
+		"from " + strings.TrimPrefix(where, ", ") + ", client " + s.shown(req.ClientIP),
+	}
+	if l.TravelKM > 0 {
+		lines = append(lines, fmt.Sprintf("its last good login was from %s, at least %d km away, %d minutes before", l.TravelFrom, l.TravelKM, l.TravelMinutes))
+	}
 	s.Notifier.Notify(notify.Event{Kind: notify.LoginUnusual, Severity: notify.Warning,
-		Title: "Unusual login at " + l.Endpoint,
-		Lines: []string{
-			"account " + l.Account + " (a pseudonym), after " + strconv.Itoa(l.KnownLogins) + " good logins learned",
-			"unusual: " + strings.Join(l.Unusual, ", "),
-			"from " + strings.TrimPrefix(where, ", ") + ", client " + s.shown(req.ClientIP),
-			"request " + req.ID,
-		}})
+		Title: "Unusual login at " + l.Endpoint, Lines: append(lines, "request "+req.ID)})
 }
 
 // noteLoginAnswer reads the upstream's answer to a login: whether it
