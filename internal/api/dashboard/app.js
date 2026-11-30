@@ -1949,7 +1949,16 @@
     }
     if (c.onion) facts.push([tr("onion service"), tr("came through Tor: the address is the visitor's circuit, and a new circuit is a new client")]);
     if (c.asn) facts.push([tr("network"), el("button", { type: "button", class: "link", title: tr("Show decisions from this network"), onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "")) + (c.hosting ? ", " + tr("rents out servers") : ""))]);
-    if (r.proxy) facts.push([tr("came through"), el("button", { type: "button", class: "link", title: tr("Show the decisions that came through it"), onclick: () => filterQuery("proxy:" + r.proxy) }, r.proxy === "cloudflare" ? "Cloudflare" : tr("a trusted proxy"))]);
+    // What the named proxy's proof said (proxy_proof); the proof itself is a secret, never kept.
+    const PROOF = { ok: ["ok", tr("its proof holds")], missing: ["warn", tr("no proof")], wrong: ["bad", tr("a wrong proof")] };
+    const proof = r.proxy_proof && PROOF[r.proxy_proof] ? el("button", { type: "button", class: "link", title: tr("Show the decisions whose proof said the same"),
+      onclick: () => filterQuery("proxy_proof:" + r.proxy_proof) }, mark(PROOF[r.proxy_proof][0], PROOF[r.proxy_proof][1])) : null;
+    if (r.proxy || proof) {
+      facts.push([tr("came through"), el("span", { class: "acts" },
+        r.proxy ? el("button", { type: "button", class: "link", title: tr("Show the decisions that came through it"), onclick: () => filterQuery("proxy:" + r.proxy) }, r.proxy === "cloudflare" ? "Cloudflare" : tr("a trusted proxy"))
+          : el("span", { class: "meta" }, tr("not taken as the named proxy's")),
+        proof)]);
+    }
     if (r.backend) facts.push([tr("route"), el("button", { type: "button", class: "link", title: tr("Show the decisions this route took"), onclick: () => filterBy("backend", r.backend) }, clean(r.backend))]);
     if (c.feeds && c.feeds.length) facts.push([tr("on the lists"), clean(c.feeds.join(", "))]);
     for (const id of Object.keys(c.lookups || {}).sort()) {

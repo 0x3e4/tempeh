@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A header's value in a decision's trace looks like the trace's other
+  filters, a dotted link. The trace says what a named proxy's proof said
+  (`proxy_proof`: its proof holds, no proof, a wrong proof) beside *came
+  through*, as a filter too; the proof header itself is a secret and is
+  never kept.
+
 ## [0.33.0] - 2026-11-30
 
 ### Added
