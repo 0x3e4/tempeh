@@ -59,7 +59,8 @@ type Query struct {
 	Keep func(*events.Event) bool
 	// From and Until are the time every decision Keep takes is in (from
 	// inclusive, until exclusive, a zero end open): the search asks the
-	// log system for no time outside it.
+	// log system for no time outside it, but for both ends, which Keep
+	// must leave out by the decision's own time.
 	From, Until time.Time
 }
 
@@ -152,9 +153,12 @@ func (p *pager) page(ctx context.Context, q Query) (Page, error) {
 	if q.From.After(floor) {
 		floor = q.From.Add(-time.Nanosecond) // the floor itself is out: From is in
 	}
-	if !q.Until.IsZero() && !q.Until.After(c.Before) {
-		// Searches reach the cursor's time inclusive, the window's end not.
-		c = cursor{Before: q.Until.Add(-time.Nanosecond), Top: c.Top}
+	if !q.Until.IsZero() && q.Until.Before(c.Before) {
+		// Searches reach the cursor's time inclusive, the window's end not;
+		// a log system may round a decision's time up to its end (Graylog to
+		// the millisecond), so the end is read too and Keep, which takes
+		// the window by the decision's own time, decides.
+		c = cursor{Before: q.Until, Top: c.Top}
 	}
 	var out []events.Event
 	for range maxBatches {

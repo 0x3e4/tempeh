@@ -456,13 +456,16 @@ A relative time is `now`, or `now` minus (or plus) a number of `s`, `m`,
 Elasticsearch and Graylog read a date: `<=2026-11-30` takes that day,
 `<2026-11-30` ends before it, `[` `]` take the ends and `{` `}` leave them
 out. A relative time alone (`time:now-2h`) is a moment, not a stretch of
-time, and the search asks for a comparison instead.
+time, and the search asks for a comparison instead. Comparisons stand on
+their own, not inside a field group: write `time:>=now-2h AND
+time:<now-1h`, or the range `time:[now-2h TO now-1h}`.
 
 **Zones.** A date without an offset is on the dashboard's clock: it sends
 the browser's zone with every search (`tz=Europe/Vienna`). `GET
 /v1/events`, `tempeh ctl events -q` and MCP clients read it as UTC unless
 `tz=` says otherwise. A day where the clocks change is 23 or 25 hours
-long.
+long, and a time the clock shows twice that night is the first of them,
+as browsers read it.
 
 **In the log system.** Searching older decisions, tempeh sets the log
 system's time range to what the filter allows: the time menu's window and

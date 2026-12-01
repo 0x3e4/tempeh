@@ -85,18 +85,22 @@ func TestNarrowTime(t *testing.T) {
 	}
 }
 
-// A link's scope names its time as the moments it reached when it was
-// made, in UTC.
+// A link's scope names its time, from time= and the query, as the moments
+// it reached when it was made, in UTC.
 func TestTimeScope(t *testing.T) {
 	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
-	for _, c := range []struct{ v, tz, want string }{
-		{">=now-1h", "", "from 2026-12-01 15:00:00 UTC"},
-		{"<2026-12-01", "Europe/Vienna", "before 2026-11-30 23:00:00 UTC"},
-		{"[2026-11-30 TO 2026-11-30]", "Europe/Vienna", "from 2026-11-29 23:00:00 UTC to before 2026-11-30 23:00:00 UTC"},
-		{"gestern", "", ""},
+	for _, c := range []struct{ time, q, tz, want string }{
+		{">=now-1h", "", "", "from 2026-12-01 15:00:00 UTC"},
+		{"<2026-12-01", "", "Europe/Vienna", "before 2026-11-30 23:00:00 UTC"},
+		{"[2026-11-30 TO 2026-11-30]", "", "Europe/Vienna", "from 2026-11-29 23:00:00 UTC to before 2026-11-30 23:00:00 UTC"},
+		{"", "ip:192.0.2.1 AND time:>=now-2h", "", "from 2026-12-01 14:00:00 UTC"},
+		{">=now-2h", "ip:192.0.2.1 AND time:<now-1h", "", "from 2026-12-01 14:00:00 UTC to before 2026-12-01 15:00:00 UTC"},
+		{"", "ip:192.0.2.1 OR time:>=now-2h", "", ""},
+		{"gestern", "", "", ""},
 	} {
-		if got := timeScope(c.v, c.tz, now); got != c.want {
-			t.Errorf("%s %s: %q, want %q", c.v, c.tz, got, c.want)
+		q := url.Values{"time": {c.time}, "q": {c.q}, "tz": {c.tz}}
+		if got := timeScope(q, now); got != c.want {
+			t.Errorf("%s %s %s: %q, want %q", c.time, c.q, c.tz, got, c.want)
 		}
 	}
 }

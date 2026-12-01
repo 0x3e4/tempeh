@@ -88,11 +88,11 @@ func (p *parser) span(f *Field, s string) (sp span, relative bool, err error) {
 		}
 		loc = time.FixedZone("", off)
 	}
-	start := time.Date(y, time.Month(mo), d, h, mi, sec, ns, loc)
+	start := firstAt(y, mo, d, h, mi, sec, ns, loc)
 	var end time.Time
 	switch {
 	case m[4] == "":
-		end = time.Date(y, time.Month(mo), d+1, 0, 0, 0, 0, loc) // a day, 23 or 25 hours long where the clock changes
+		end = firstAt(y, mo, d+1, 0, 0, 0, 0, loc) // a day, 23 or 25 hours long where the clock changes
 	case m[5] == "":
 		end = start.Add(time.Hour)
 	case m[6] == "":
@@ -107,6 +107,20 @@ func (p *parser) span(f *Field, s string) (sp span, relative bool, err error) {
 		end = start.Add(step)
 	}
 	return span{start, end}, false, nil
+}
+
+// firstAt is a date and time on loc's clock: where the clock shows it
+// twice (the hour it goes back), the first time, as browsers read it, so
+// a time picked on the dashboard is the one searched.
+func firstAt(y, mo, d, h, mi, sec, ns int, loc *time.Location) time.Time {
+	t := time.Date(y, time.Month(mo), d, h, mi, sec, ns, loc)
+	for _, back := range []time.Duration{time.Hour, 30 * time.Minute} {
+		if e := t.Add(-back).In(loc); e.Year() == t.Year() && e.YearDay() == t.YearDay() && e.Hour() == t.Hour() &&
+			e.Minute() == t.Minute() && e.Second() == t.Second() {
+			return e
+		}
+	}
+	return t
 }
 
 // timeWord makes a single time a term: all of its span. A moment alone
@@ -216,7 +230,9 @@ func ParseTime(v string, now time.Time, loc *time.Location) (*Query, error) {
 	if err != nil {
 		return nil, err
 	}
-	if q.Empty() || len(q.root.clauses) != 1 || len(q.terms) != 1 || q.terms[0].field != timestamp {
+	// One time, as it stands: no group around it, no NOT before it.
+	if q.Empty() || len(q.root.clauses) != 1 || len(q.terms) != 1 || q.terms[0].field != timestamp ||
+		q.root.clauses[0].node != node(q.terms[0]) || q.root.clauses[0].occur == mustNot {
 		return nil, bad
 	}
 	return q, nil

@@ -928,12 +928,19 @@ func zone(name string) (*time.Location, error) {
 	if len(name) > 64 || name == "Local" {
 		return nil, errors.New("tz: a time zone such as Europe/Vienna or UTC")
 	}
+	if loc, ok := zones.Load(name); ok {
+		return loc.(*time.Location), nil
+	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return nil, errors.New("tz: a time zone such as Europe/Vienna or UTC")
 	}
+	zones.Store(name, loc) // bounded: only names the zone database has
 	return loc, nil
 }
+
+// zones are the zones ?tz= named, read once each.
+var zones sync.Map
 
 func matched(e *events.Event, rule string) bool {
 	for _, m := range e.Decision.Matches {

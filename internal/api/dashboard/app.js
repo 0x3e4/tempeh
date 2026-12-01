@@ -513,10 +513,14 @@
     for (const k of FILTERS) if (state[k]) p.set(k, state[k]);
   }
 
+  // The zone goes along only with a time to read in it: a zone the server
+  // does not know refuses the search, which needs it then only.
+  const needsTz = () => !!TZ && (!!state.time || /(^|[\s(+!-])(timestamp|time):/i.test(state.q));
+
   // The filters as the API reads them: with the zone their dates are in.
   function apiFilterParams(p) {
     filterParams(p);
-    if (TZ && (state.time || state.q)) p.set("tz", TZ);
+    if (needsTz()) p.set("tz", TZ);
   }
 
   function syncURL() {
@@ -1660,14 +1664,16 @@
     return clean(v);
   }
 
-  // A time picked: the list starts over at its newest, in memory.
-  function setTime(v) {
-    if (state.time === v) return;
+  // A time picked: the list starts over at its newest, in memory, or with
+  // older, at the newest the log system holds of that time.
+  function setTime(v, older = false) {
+    if (state.time === v && !older) return;
     state.time = v;
     $("ledger-time").open = false;
     if (state.page !== "decisions") setPage("decisions", false);
     state.event = "";
     resetPaging();
+    if (older && state.history) state.hist = { cursor: "", stack: [], next: "" };
     syncURL();
     renderScope();
     loadEvents();
@@ -1697,12 +1703,13 @@
     setTime(from && to ? "[" + from + " TO " + to + "]" : from ? ">=" + from : to ? "<=" + to : "");
   });
 
-  // The minutes around a decision, from its trace: what else happened then.
-  function timeAround(at) {
-    const t = new Date(at);
+  // The minutes around a decision, from its trace: what else happened then,
+  // read where the decision came from (memory, or the log system).
+  function timeAround(e) {
+    const t = new Date(e.request.time);
     if (isNaN(t)) return;
     const iso = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
-    setTime("[" + iso(new Date(t.getTime() - 5 * 60e3)) + " TO " + iso(new Date(t.getTime() + 5 * 60e3)) + "]");
+    setTime("[" + iso(new Date(t.getTime() - 5 * 60e3)) + " TO " + iso(new Date(t.getTime() + 5 * 60e3)) + "]", !!e.history);
   }
 
   function renderScope() {
@@ -2024,7 +2031,7 @@
     const facts = [
       [tr("request"), clean(r.method + " " + (r.scheme || "http") + "://" + r.host + uri(r) + "  " + r.proto)],
       [tr("time"), el("span", { class: "acts" }, stamp(r.time),
-        el("button", { type: "button", class: "link", title: tr("Show the decisions of the ten minutes around this one"), onclick: () => timeAround(r.time) }, tr("±5 min")))],
+        el("button", { type: "button", class: "link", title: tr("Show the decisions of the ten minutes around this one"), onclick: () => timeAround(e) }, tr("±5 min")))],
       [tr("client"), el("span", { class: "acts" },
         el("button", { type: "button", class: "link clip", title: tr("Show this client's decisions"), onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip)),
         allowed.enabled ? [
@@ -2543,7 +2550,7 @@
     const f = {};
     for (const k of [...FILTERS, "host"]) if (state[k]) f[k] = state[k];
     if (state.action !== "all") f.action = state.action;
-    if (TZ && (state.time || state.q)) f.tz = TZ;
+    if (needsTz()) f.tz = TZ;
     return f;
   }
   const groupKey = () => "group:" + JSON.stringify(groupFilter());

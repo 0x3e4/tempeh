@@ -317,7 +317,18 @@ func TestGraylogWindow(t *testing.T) {
 		f.msgs = append(f.msgs, shipped(i, now.Add(-time.Duration(i)*time.Second), "block"))
 	}
 	g := newTestSource(t, f, now)
-	p, err := g.Search(context.Background(), Query{Before: now, Limit: 50, From: now.Add(-20 * time.Second), Until: now.Add(-10 * time.Second)})
+	from, until := now.Add(-20*time.Second), now.Add(-10*time.Second)
+	// Keep takes the window by the decision's own time, as the API's filter
+	// does; the one at the window's end is read (a log system may have
+	// rounded an earlier time up to it) and left to Keep.
+	atEnd := false
+	keep := func(e *events.Event) bool {
+		if e.Request.ID == "r0010" {
+			atEnd = true
+		}
+		return !e.Request.Time.Before(from) && e.Request.Time.Before(until)
+	}
+	p, err := g.Search(context.Background(), Query{Before: now, Limit: 50, From: from, Until: until, Keep: keep})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,16 +336,16 @@ func TestGraylogWindow(t *testing.T) {
 	for _, ev := range p.Events {
 		ids = append(ids, ev.Request.ID)
 	}
-	if strings.Join(ids, ",") != "r0011,r0012,r0013,r0014,r0015,r0016,r0017,r0018,r0019,r0020" || p.Cursor != "" {
+	if strings.Join(ids, ",") != "r0011,r0012,r0013,r0014,r0015,r0016,r0017,r0018,r0019,r0020" || p.Cursor != "" || !atEnd {
 		t.Errorf("window read %v, cursor %q", ids, p.Cursor)
 	}
 	tr, _ := f.lastBody["timerange"].(map[string]any)
-	if tr["from"] != "2026-11-16T11:59:39.999Z" || tr["to"] != "2026-11-16T11:59:50.000Z" {
+	if tr["from"] != "2026-11-16T11:59:39.999Z" || tr["to"] != "2026-11-16T11:59:50.001Z" {
 		t.Errorf("asked for %v", tr)
 	}
 	// Paging on keeps to the window.
-	p, _ = g.Search(context.Background(), Query{Before: now, Limit: 4, From: now.Add(-20 * time.Second), Until: now.Add(-10 * time.Second)})
-	p, _ = g.Search(context.Background(), Query{Cursor: p.Cursor, Limit: 50, From: now.Add(-20 * time.Second), Until: now.Add(-10 * time.Second)})
+	p, _ = g.Search(context.Background(), Query{Before: now, Limit: 4, From: from, Until: until, Keep: keep})
+	p, _ = g.Search(context.Background(), Query{Cursor: p.Cursor, Limit: 50, From: from, Until: until, Keep: keep})
 	if len(p.Events) != 6 || p.Events[0].Request.ID != "r0015" || p.Events[5].Request.ID != "r0020" || p.Cursor != "" {
 		t.Errorf("the next page: %d %v", len(p.Events), p.Cursor)
 	}

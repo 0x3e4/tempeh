@@ -43,6 +43,12 @@ func TestTimeSpans(t *testing.T) {
 		// back 25.
 		{"time:2026-03-29", utc("2026-03-28T23:00:00Z"), utc("2026-03-29T22:00:00Z")},
 		{"time:2026-10-25", utc("2026-10-24T22:00:00Z"), utc("2026-10-25T23:00:00Z")},
+		// The clock shows 02:00 to 03:00 twice that night: the first, as a
+		// browser reads it. The hour skipped in spring is the next one's.
+		{"time:2026-10-25T02:30", utc("2026-10-25T00:30:00Z"), utc("2026-10-25T00:31:00Z")},
+		{"time:2026-10-25T02", utc("2026-10-25T00:00:00Z"), utc("2026-10-25T01:00:00Z")},
+		{"time:2026-10-25T03:00", utc("2026-10-25T02:00:00Z"), utc("2026-10-25T02:01:00Z")},
+		{"time:2026-03-29T02:30", utc("2026-03-29T01:30:00Z"), utc("2026-03-29T01:31:00Z")},
 		{"time:2026-11-30T14", utc("2026-11-30T13:00:00Z"), utc("2026-11-30T14:00:00Z")},
 		{"time:2026-11-30T14:05", utc("2026-11-30T13:05:00Z"), utc("2026-11-30T13:06:00Z")},
 		{`time:"2026-11-30 14:05"`, utc("2026-11-30T13:05:00Z"), utc("2026-11-30T13:06:00Z")},
@@ -236,7 +242,7 @@ func TestParseTime(t *testing.T) {
 		}
 	}
 	for _, v := range []string{"", " ", "now-1h", "gestern", ">=now-1h OR action:block", ">=now-1h action:block",
-		"(2026-11-28 OR 2026-11-30)", "2026-11-30) OR (action:block", ">=now-1h AND ip:192.0.2.1", strings.Repeat("9", 201)} {
+		"(2026-11-28 OR 2026-11-30)", "(-2026-11-30)", "(2026-11-30)", "2026-11-30) OR (action:block", ">=now-1h AND ip:192.0.2.1", strings.Repeat("9", 201)} {
 		if _, err := ParseTime(v, testNow, vienna); err == nil {
 			t.Errorf("%q taken", v)
 		}
