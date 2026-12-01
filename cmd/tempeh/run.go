@@ -427,7 +427,7 @@ func cmdRun(args []string) error {
 			if s.Client != "" {
 				key = s.Client
 			}
-			srv.Logins.SeenSession(*s, ev.Request.Login.Account, key, ev.Request.Swarm.ID, edge.DeviceOf(&ev.Request), ev.Request.Time)
+			srv.Logins.SeenSession(*s, edge.SessionAccount(&ev.Request.Login), key, ev.Request.Swarm.ID, edge.DeviceOf(&ev.Request), ev.Request.Time)
 			srv.Logins.MarkSessions(s.Started, ev.Request.Login.Unusual)
 		}
 	}
@@ -765,9 +765,7 @@ func cmdRun(args []string) error {
 	rolloutSaved := rolloutKeeper(srv.Rollout, rolloutFile(cfg)).keep(stopped, cl, log)
 	attacksSaved := attacksKeeper(srv.Attacks, attacksFile(cfg)).keep(stopped, cl, log)
 	scriptsSaved := pageScriptsKeeper(srv.PageScripts, pageScriptsFile(cfg)).keep(stopped, nil, log)
-	if cl != nil {
-		go syncPageScripts(ctx, srv.PageScripts, log)
-	}
+	go syncPageScripts(ctx, srv.PageScripts, cl != nil, log)
 	knownSaved := make(chan struct{})
 	if srv.Known != nil {
 		knownSaved = knownKeeper(srv.Known, knownFile(cfg)).keep(stopped, cl, log)

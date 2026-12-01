@@ -112,20 +112,21 @@ func TestSignals(t *testing.T) {
 
 	// One client works through a list.
 	var l = tr.Attempt(e, "c1", "a0", "s1", now)
+	tr.Answered(&l, "c1", "s1", now, false)
 	for i := 1; i < 6; i++ {
 		l = tr.Attempt(e, "c1", fmt.Sprintf("a%d", i), "s1", now)
-		tr.Failure(&l, "c1", "s1", now)
+		tr.Answered(&l, "c1", "s1", now, true)
 	}
 	if l.ClientAccounts != 6 || l.ClientAttempts != 6 || l.SwarmAccounts != 6 || l.SwarmAttempts != 6 || l.SwarmFailures != 4 || l.AccountClients != 1 {
 		t.Errorf("spray: %+v", l)
 	}
-	if p := l.SwarmFailurePercent(); p != 66 {
+	if p := l.SwarmFailurePercent(); p != 80 { // 4 of the 5 answered: the last is not yet
 		t.Errorf("the swarm's failure percent: %d", p)
 	}
 	// Many clients go for one account.
 	for i := range 4 {
 		l = tr.Attempt(e, fmt.Sprintf("c%d", i+10), "target", "", now)
-		tr.Failure(&l, fmt.Sprintf("c%d", i+10), "", now)
+		tr.Answered(&l, fmt.Sprintf("c%d", i+10), "", now, true)
 	}
 	l = tr.Attempt(e, "c20", "target", "", now)
 	if l.AccountClients != 5 || l.AccountFailures != 4 || l.ClientAccounts != 1 || l.ClientFailures != 0 {
@@ -146,7 +147,7 @@ func TestSignalsFade(t *testing.T) {
 	start := time.Unix(1_700_000_040, 0) // the start of a window
 	for range 10 {
 		l := tr.Attempt(e, "c", "a", "", start)
-		tr.Failure(&l, "c", "", start)
+		tr.Answered(&l, "c", "", start, true)
 	}
 	half := tr.Attempt(e, "c", "a", "", start.Add(90*time.Second))
 	if half.ClientFailures != 5 {
@@ -232,7 +233,7 @@ func TestDecoyAccount(t *testing.T) {
 	for i := range 6 {
 		decoy := tr.Account(fmt.Sprintf("decoy%d", i))
 		l := tr.AttemptAll(e, fmt.Sprintf("c%d", i), []string{decoy, tr.Account("victim@x")}, "", now)
-		tr.Failure(&l, fmt.Sprintf("c%d", i), "", now)
+		tr.Answered(&l, fmt.Sprintf("c%d", i), "", now, true)
 	}
 	l := tr.AttemptAll(e, "c9", []string{tr.Account("decoy9"), tr.Account("victim@x")}, "", now)
 	if l.AccountFailures != 6 || l.AccountClients != 7 {
@@ -292,7 +293,7 @@ func TestLongWindowSlowSwarm(t *testing.T) {
 	for at := start; at.Before(start.Add(8 * time.Hour)); at = at.Add(200 * time.Second) {
 		client := fmt.Sprintf("c%d", n)
 		l = tr.Attempt(e, client, fmt.Sprintf("a%d", n), "tool", at)
-		tr.Failure(&l, client, "tool", at)
+		tr.Answered(&l, client, "tool", at, true)
 		n++
 	}
 	if l.SwarmAccounts > 6 || l.SwarmFailures > 6 {
@@ -307,9 +308,7 @@ func TestLongWindowSlowSwarm(t *testing.T) {
 	// People on the same browser: many accounts, a few of them failing.
 	for i := range 300 {
 		l = tr.Attempt(e, fmt.Sprintf("p%d", i), fmt.Sprintf("u%d", i), "chrome", start.Add(time.Duration(i)*time.Minute))
-		if i%10 == 0 {
-			tr.Failure(&l, fmt.Sprintf("p%d", i), "chrome", start.Add(time.Duration(i)*time.Minute))
-		}
+		tr.Answered(&l, fmt.Sprintf("p%d", i), "chrome", start.Add(time.Duration(i)*time.Minute), i%10 == 0)
 	}
 	if l.SwarmLongAccounts < 20 || l.SwarmLongFailurePercent() > 15 {
 		t.Errorf("people: %+v, %d%%", l, l.SwarmLongFailurePercent())
@@ -324,11 +323,11 @@ func TestLongWindowFades(t *testing.T) {
 	start := time.Unix(1_700_002_800, 0) // the start of an hour
 	for i := range 10 {
 		l := tr.Attempt(e, "c", fmt.Sprintf("a%d", i), "s", start)
-		tr.Failure(&l, "c", "s", start)
+		tr.Answered(&l, "c", "s", start, true)
 	}
 	read := func(at time.Time) engine.LoginInfo {
-		attempts, failures, accounts := tr.swarmsLong.read("s", at)
-		return engine.LoginInfo{SwarmLongAttempts: attempts, SwarmLongFailures: failures, SwarmLongAccounts: accounts}
+		c := tr.swarmsLong.read("s", at)
+		return engine.LoginInfo{SwarmLongAttempts: c.attempts, SwarmLongFailures: c.failures, SwarmLongAnswered: c.answered, SwarmLongAccounts: c.seen}
 	}
 	if got := read(start.Add(23 * time.Hour)); got.SwarmLongFailures != 10 || got.SwarmLongAccounts != 10 {
 		t.Errorf("within the day: %+v", got)
@@ -348,7 +347,7 @@ func TestLongWindowOff(t *testing.T) {
 		tr, e := tracker(10 * time.Minute)
 		tr.WithLong(long)
 		l := tr.Attempt(e, "c", "a", "s", now)
-		tr.Failure(&l, "c", "s", now)
+		tr.Answered(&l, "c", "s", now, true)
 		tr.Seen(l, "c2", "s", now)
 		if l = tr.Attempt(e, "c", "b", "s", now); tr.Long() != 0 || l.SwarmLongAttempts != 0 || l.SwarmAccounts != 2 {
 			t.Errorf("%v: long %v, %+v", long, tr.Long(), l)
@@ -399,7 +398,7 @@ func TestLongWindowBounded(t *testing.T) {
 }
 
 func TestFailurePercentBounded(t *testing.T) {
-	l := engine.LoginInfo{SwarmLongAttempts: 2, SwarmLongFailures: 3, GlobalAttempts: 0, GlobalFailures: 4}
+	l := engine.LoginInfo{SwarmLongAnswered: 2, SwarmLongFailures: 3, GlobalAnswered: 0, GlobalFailures: 4}
 	if l.SwarmLongFailurePercent() != 100 || l.FailurePercent() != 0 {
 		t.Errorf("%d %d", l.SwarmLongFailurePercent(), l.FailurePercent())
 	}

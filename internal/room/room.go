@@ -127,6 +127,7 @@ type Room struct {
 	mu      sync.Mutex
 	queues  map[string]*queue
 	touched map[string]time.Time // host+" "+member: written down by this worker at
+	pruned  time.Time            // when touched last lost what is too old to use
 
 	// Failed counts what the store did not answer: the room lets the
 	// request through then, rather than keep everyone out.
@@ -183,14 +184,34 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 	} else if t > 0 {
 		return r.ticket(ctx, host, t, true, o, now)
 	}
+	// One place an address, as one ticket: a browser that comes again
+	// without its cookie gets the place its address holds, while it is
+	// still in use, not another. Else anyone could take every place.
+	if addr != "" {
+		if n, err := r.store.TicketOf(ctx, host, placeOf(addr)); err != nil {
+			return r.failed()
+		} else if n > 0 {
+			p := Pass{Inside: true, N: n}
+			if ok, err := r.still(ctx, host, p, o, now); err != nil {
+				return r.failed()
+			} else if ok {
+				return Verdict{In: true, Pass: &p}
+			}
+		}
+	}
 	if r.free(q, o) {
 		p := Pass{Inside: true, N: randomN()}
 		if err := r.store.Mark(ctx, host, now, p.member()); err != nil {
 			return r.failed()
 		}
+		if addr != "" {
+			if err := r.store.Hold(ctx, host, placeOf(addr), p.N, 24*time.Hour); err != nil {
+				return r.failed()
+			}
+		}
 		r.mu.Lock()
 		q.admitted++
-		r.touched[host+" "+p.member()] = now
+		r.touch(host+" "+p.member(), now)
 		r.mu.Unlock()
 		return Verdict{In: true, Pass: &p}
 	}
@@ -220,7 +241,7 @@ func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o O
 			return r.failed()
 		}
 		r.mu.Lock()
-		r.touched[host+" "+p.member()] = now
+		r.touch(host+" "+p.member(), now)
 		r.mu.Unlock()
 		return Verdict{In: true, Pass: &p}
 	}
@@ -250,13 +271,23 @@ func (r *Room) still(ctx context.Context, host string, p Pass, o Options, now ti
 		return false, err
 	}
 	r.mu.Lock()
-	if len(r.touched) >= maxTouched {
-		clear(r.touched)
-	}
-	r.touched[key] = now
+	r.touch(key, now)
 	r.mu.Unlock()
 	return true, nil
 }
+
+// touch notes that this worker wrote a place's activity down at now,
+// within maxTouched; caller holds mu.
+func (r *Room) touch(key string, now time.Time) {
+	if _, ok := r.touched[key]; !ok && len(r.touched) >= maxTouched {
+		clear(r.touched)
+	}
+	r.touched[key] = now
+}
+
+// placeOf is what the place an address holds is kept under, beside its
+// ticket.
+func placeOf(addr string) string { return "place " + addr }
 
 // free says whether there is a place for one without a ticket: fewer
 // inside than the room takes, and nobody waiting before it.
@@ -324,6 +355,17 @@ func (r *Room) read(ctx context.Context, host string, q *queue, o Options, now t
 // tickets as places came free, holding each for its visitor.
 func (r *Room) Tick(ctx context.Context, now time.Time) {
 	r.mu.Lock()
+	// A note older than touchEvery spares no store read: such go, every
+	// touchEvery, room open or not, so the notes hold the last half
+	// minute's visitors and nothing of a room long closed.
+	if now.Sub(r.pruned) >= touchEvery {
+		r.pruned = now
+		for k, t := range r.touched {
+			if now.Sub(t) >= touchEvery {
+				delete(r.touched, k)
+			}
+		}
+	}
 	hosts := make([]string, 0, len(r.queues))
 	for h, q := range r.queues {
 		if now.Sub(q.visited) <= 10*time.Minute {

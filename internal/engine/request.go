@@ -436,6 +436,14 @@ type LoginInfo struct {
 	SwarmLongAccounts int `json:"swarm_long_accounts,omitempty"`
 	GlobalAttempts    int `json:"global_attempts,omitempty"`
 	GlobalFailures    int `json:"global_failures,omitempty"`
+	// Answered: the upstream answered this login (Failed says how). The
+	// *Answered counts are the logins it answered: the shares of failures
+	// are of these, not of every attempt, as a login tempeh refused itself
+	// neither failed nor got in.
+	Answered          bool `json:"answered,omitempty"`
+	SwarmAnswered     int  `json:"swarm_answered,omitempty"`
+	SwarmLongAnswered int  `json:"swarm_long_answered,omitempty"`
+	GlobalAnswered    int  `json:"global_answered,omitempty"`
 	// What is new about the login's place for its account, once tempeh
 	// learned the account's good logins (login.Known): new_country,
 	// datacenter, tor, fast_travel. KnownLogins is how many it learned.
@@ -513,22 +521,23 @@ type SessionInfo struct {
 	LoginUnusual []string `json:"login_unusual,omitempty"`
 }
 
-// FailurePercent is the share of logins that failed, on all accounts.
-func (l *LoginInfo) FailurePercent() int { return percent(l.GlobalFailures, l.GlobalAttempts) }
+// FailurePercent is the share of logins the upstream answered that
+// failed, on all accounts.
+func (l *LoginInfo) FailurePercent() int { return Percent(l.GlobalFailures, l.GlobalAnswered) }
 
-// SwarmFailurePercent is the share of the swarm's logins that failed over
-// the window.
-func (l *LoginInfo) SwarmFailurePercent() int { return percent(l.SwarmFailures, l.SwarmAttempts) }
+// SwarmFailurePercent is the share of the swarm's logins the upstream
+// answered that failed, over the window.
+func (l *LoginInfo) SwarmFailurePercent() int { return Percent(l.SwarmFailures, l.SwarmAnswered) }
 
-// SwarmLongFailurePercent is the share of the swarm's logins that failed
-// over the long window.
+// SwarmLongFailurePercent is the share of the swarm's logins the upstream
+// answered that failed, over the long window.
 func (l *LoginInfo) SwarmLongFailurePercent() int {
-	return percent(l.SwarmLongFailures, l.SwarmLongAttempts)
+	return Percent(l.SwarmLongFailures, l.SwarmLongAnswered)
 }
 
-// percent is part of whole in percent, at most 100: a failure counted from
-// another worker's log can come before its attempt.
-func percent(part, whole int) int {
+// Percent is part of whole in percent, at most 100: a failure counted from
+// another worker's log can come before its answer.
+func Percent(part, whole int) int {
 	if whole <= 0 {
 		return 0
 	}

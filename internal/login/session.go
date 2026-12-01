@@ -303,8 +303,7 @@ func newSession(name, path, domain, id, account, client, swarm string, dev Devic
 }
 
 func (t *Tracker) callbackStarts(client string, now time.Time) int {
-	n, _, _ := t.sess.callbacks.read(client, now)
-	return n
+	return t.sess.callbacks.read(client, now).attempts
 }
 
 // start registers a session, unless another client or account got the
@@ -457,8 +456,8 @@ func (t *Tracker) Session(cookies, client, swarm string, dev Device, now time.Ti
 	info := engine.SessionInfo{ID: id, Via: ss.via, Age: int(now.Sub(ss.start) / time.Second),
 		DeviceChanged: changed, ClientChanged: ss.client != client, LoginUnusual: slices.Clone(ss.unusual)}
 	t.useSession(&ss, client, swarm, now)
-	_, _, info.ClientAccounts = s.clients.read(client, now)
-	_, _, info.SwarmAccounts = s.swarms.read(swarm, now)
+	info.ClientAccounts = s.clients.read(client, now).seen
+	info.SwarmAccounts = s.swarms.read(swarm, now).seen
 	info.LoginFailurePercent = t.swarmFailurePercent(ss.swarm, now)
 	return info
 }
@@ -471,17 +470,14 @@ func (t *Tracker) useSession(ss *session, client, swarm string, now time.Time) {
 	t.sess.swarms.add(swarm, who, now, false)
 }
 
-// swarmFailurePercent is the share of a swarm's logins that failed, over
-// the long window when there is one.
+// swarmFailurePercent is the share of a swarm's logins the upstream
+// answered that failed, over the long window when there is one.
 func (t *Tracker) swarmFailurePercent(swarm string, now time.Time) int {
-	attempts, failures, _ := t.swarmsLong.read(swarm, now)
+	c := t.swarmsLong.read(swarm, now)
 	if t.long == 0 {
-		attempts, failures, _ = t.swarms.read(swarm, now)
+		c = t.swarms.read(swarm, now)
 	}
-	if attempts <= 0 {
-		return 0
-	}
-	return min(failures*100/attempts, 100)
+	return engine.Percent(c.failures, c.answered)
 }
 
 // RotateSession follows a session to the new cookie an answer sets for it,

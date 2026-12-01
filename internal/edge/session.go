@@ -45,6 +45,18 @@ func (s *Server) noteSessionAnswer(resp *http.Response, rc *reqCtx) {
 	}
 }
 
+// SessionAccount is the account a good login's sessions are credited to:
+// its one account, as LearnLogin learns it. A login that names several, or
+// hides which one the app takes, starts sessions of no account, each
+// counting as itself: else the first of names its client chose would get
+// them all, and the counts of accounts per client and swarm would stop.
+func SessionAccount(l *engine.LoginInfo) string {
+	if len(l.Accounts) > 1 || l.AccountAmbiguous {
+		return ""
+	}
+	return l.Account
+}
+
 // noteSessionResult starts the sessions a good login's answer, or a
 // session path's, set the cookies of, and follows the carried session to
 // a cookie set anew. The upstream answered.
@@ -58,7 +70,7 @@ func (s *Server) noteSessionResult(rc *reqCtx) {
 	now := time.Now()
 	switch {
 	case rc.login != nil && req.Login.Attempt && rc.loginAnswer && !req.Login.Failed:
-		req.Session.Started = s.Logins.StartSessions(rc.setCookies, req.Login.Account, key, req.Swarm.ID, DeviceOf(req), login.ViaLogin, now)
+		req.Session.Started = s.Logins.StartSessions(rc.setCookies, SessionAccount(&req.Login), key, req.Swarm.ID, DeviceOf(req), login.ViaLogin, now)
 		req.Session.StartedVia = login.ViaLogin
 		s.Logins.MarkSessions(req.Session.Started, req.Login.Unusual) // its requests say the login was unusual
 	case rc.sessionPath && req.Status < 400:

@@ -443,3 +443,31 @@ func TestShareScopeMasksAddressInside(t *testing.T) {
 		t.Errorf("technical: %s", s)
 	}
 }
+
+// An address a header field names is a client's as client_ip is: a
+// summary masks it, and with pseudonyms it is matched as its pseudonym,
+// while a network or a pattern of them can't be.
+func TestShareHeaderAddresses(t *testing.T) {
+	q := url.Values{"q": {`headers.x-forwarded-for:203.0.113.7 OR headers.x-real-ip:198.51.100.2* OR headers.forwarded:"for=192.0.2.60;proto=https" OR headers.user-agent:curl`}}
+	s := shareScope(q, share.Summary)
+	for _, raw := range []string{"203.0.113.7", "198.51.100.2", "192.0.2.60"} {
+		if strings.Contains(s, raw) {
+			t.Errorf("%q in %s", raw, s)
+		}
+	}
+	if !strings.Contains(s, share.Mask("203.0.113.7")) || !strings.Contains(s, "headers.user-agent:curl") {
+		t.Errorf("%s", s)
+	}
+
+	e := setup(t)
+	e.a.Edge.Privacy, _ = privacy.New(nil)
+	held, err := e.a.asHeld(url.Values{"q": {"headers.x-forwarded-for:203.0.113.7 headers.user-agent:203.0.113.7"}})
+	if err != nil || held.Get("q") != "headers.x-forwarded-for:"+e.a.Edge.Privacy.Of("203.0.113.7")+" headers.user-agent:203.0.113.7" {
+		t.Errorf("held: %q %v", held.Get("q"), err)
+	}
+	for _, bad := range []string{"headers.x-real-ip:198.51.100.*", "headers.cf-connecting-ip:198.51.100.0/24", `headers.forwarded:"for=192.0.2.60"`} {
+		if _, err := e.a.asHeld(url.Values{"q": {bad}}); err == nil {
+			t.Errorf("%s was taken", bad)
+		}
+	}
+}

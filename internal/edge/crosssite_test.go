@@ -196,3 +196,47 @@ func TestCrossSiteFloodSparesOwnRequests(t *testing.T) {
 		t.Errorf("banned: %+v", b)
 	}
 }
+
+// A client's reputation counts on every host, so what another site's page
+// builds stays below the lowest block any host is decided by, and below
+// the reputation that bans or drops in the kernel: a page embedding a lax
+// host's URLs gets its visitor neither blocked on a strict host nor banned.
+func TestCrossSiteCeilingAcrossHosts(t *testing.T) {
+	onHost := func(h *harness, host, path string, hdr map[string]string) (*http.Response, events.Event) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+path, nil)
+		req.Host = host
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		return h.do(h.front.Client(), req)
+	}
+	for name, cfg := range map[string]string{
+		"hosts of their own": "thresholds: {hosts: {shop.example.com: {block: 60}, lax.example.com: {block: 200}}}\n",
+		"a ban below block":  "state: {block_penalty: 25, offender_bans: {penalty: 40, first: 10m, max: 24h}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			yaml := "trusted_proxies: [127.0.0.1]\nstate: {block_penalty: 25, offender_bans: {penalty: 300, first: 10m, max: 24h}}\n"
+			if strings.HasPrefix(cfg, "state:") {
+				yaml = "trusted_proxies: [127.0.0.1]\n"
+			}
+			h := newHarness(t, yaml+cfg)
+			h.srv.Offenders, _ = state.NewOffenders("", time.Hour)
+			const office = "203.0.113.50"
+			for i := range 50 {
+				if resp, _ := onHost(h, "lax.example.com", fmt.Sprintf("/.env?%d", i), imgEmbed(office)); resp.StatusCode != http.StatusForbidden {
+					t.Fatalf("embed %d not refused: %d", i, resp.StatusCode)
+				}
+			}
+			for _, host := range []string{"shop.example.com", "lax.example.com", "other.example.com"} {
+				resp, ev := onHost(h, host, "/", ownPage(office))
+				if resp.StatusCode != http.StatusOK || ev.Ban != "" {
+					t.Errorf("the visitor's own page on %s: %d %q", host, resp.StatusCode, ev.Decision.Reason)
+				}
+			}
+			if b := offenderBan(h, office); b != nil {
+				t.Errorf("banned for another site's embeds: %+v", b)
+			}
+		})
+	}
+}

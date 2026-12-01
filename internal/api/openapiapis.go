@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -120,9 +121,34 @@ func (a *API) listAPIsConfig(w http.ResponseWriter, _ *http.Request) {
 			y, _ := json.Marshal(inEffect[i])
 			f.Pending = string(x) != string(y)
 		}
+		for i := range f.APIs {
+			f.APIs[i].Spec = shownSpec(f.APIs[i].Spec)
+		}
 		rep.File = f
 	}
 	writeJSON(w, http.StatusOK, rep)
+}
+
+// specURL tells whether spec names a document elsewhere by URL.
+func specURL(spec string) bool {
+	return strings.HasPrefix(spec, "http://") || strings.HasPrefix(spec, "https://")
+}
+
+// shownSpec is a spec as the list shows it to everyone who may read it: a
+// URL without user, password, query and fragment, where a document host
+// takes its key (?access_token=), as the status shows it. A URL tempeh
+// can't read shows only its scheme. Paths, auto and none stay.
+func shownSpec(spec string) string {
+	if !specURL(spec) {
+		return spec
+	}
+	u, err := url.Parse(spec)
+	if err != nil || u.Host == "" {
+		scheme, _, _ := strings.Cut(spec, ":")
+		return scheme + "://…"
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
 }
 
 // checkAPI checks an API as the dashboard writes it; the checks tempeh
@@ -166,7 +192,12 @@ func (a *API) checkAPI(d *APIDoc, oldName string, old *APIDoc) error {
 		}
 	}
 	// Where the document comes from: the upstream, or what the file has.
-	keepURL := old != nil && old.Spec == d.Spec && (strings.HasPrefix(d.Spec, "http://") || strings.HasPrefix(d.Spec, "https://"))
+	// The list shows a URL without its key (shownSpec): sent back as shown,
+	// it keeps the file's URL with the key.
+	keepURL := old != nil && specURL(old.Spec) && (d.Spec == old.Spec || d.Spec == shownSpec(old.Spec))
+	if keepURL {
+		d.Spec = old.Spec
+	}
 	switch {
 	case d.File != "" && (old == nil || d.File != old.File):
 		return errors.New("file: a document on disk is set in tempeh.yaml, not here")

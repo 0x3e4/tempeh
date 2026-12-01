@@ -76,7 +76,8 @@ block. To keep forged reports from deciding what is new:
 | | |
 |---|---|
 | Networks | an origin counts only once `confirm` distinct networks reported it, every onion visitor one network. One that a single network reports while the host is learned stays *too few reports*, and comes up new later. |
-| Bounds | 60 reports a minute from one client, 1000 origins a host and 500 hosts; when a host is full, the oldest origin with too few reports makes room, never a learned or known one |
+| Bounds | 60 reports a minute from one client, 1000 origins a host and 500 hosts. A full host makes room for a new origin: the oldest with too few reports goes first, then pending, new and learned ones; a known one never. A full list makes room for a new host: of those with pending origins only, the one reported longest ago |
+| Age | a pending or new origin no network reported for 30 days is forgotten, and a host with nothing left; forged ones go, what the pages load is reported again |
 | Alerts | 5 an hour per host at most; past that, origins are flagged on the dashboard only |
 | Sites | a report about a page of another host is dropped |
 
@@ -86,7 +87,9 @@ false alarm, not a hole.
 
 With [Redis](several-hosts-redis.md#several-hosts-redis), the workers keep
 one inventory (`pagescripts`): each writes what it saw, read by the
-others every minute, and an alert goes out once. Each worker also keeps
+others every minute, and an alert goes out once. What a worker no longer
+keeps, it takes out of the inventory too; what no one reported for 30
+days any worker takes out. Each worker also keeps
 its copy next to the stats (`page-scripts.json`).
 
 `GET /v1/pagescripts` (viewer) returns the settings and each host's

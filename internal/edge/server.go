@@ -371,6 +371,13 @@ func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error
 		w.WriteHeader(http.StatusBadGateway) // the client is gone
 		return
 	}
+	// The client's doing, not the upstream's: its body broke off, or came
+	// too slowly. As the pool does, this counts against no upstream, nor
+	// opens the waiting room (waiting_room.auto).
+	if r.Context().Err() != nil || rc.bodyFailed.Load() || errors.As(err, new(errVisitorSlow)) {
+		s.errorPage(w, r, rc.req, http.StatusBadGateway)
+		return
+	}
 	rc.upstreamBad = true // no answer, not for the client's going: the upstream's
 	if errors.Is(err, errNoServer) {
 		w.Header().Set("Retry-After", "30")
@@ -768,8 +775,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// headers is still refused on every rule it meets.
 	cross := rc.cross
 	ceiling := math.Inf(1)
-	if th := rs.For(req.Host); cross && th.Block > 0 {
-		ceiling = float64(th.Block - 1) // taken under the tracker's lock: no burst gets past it
+	if cross {
+		ceiling = s.crossCeiling(rs) // taken under the tracker's lock: no burst gets past it
 	}
 	extra := 0
 	if proxied {
@@ -887,21 +894,20 @@ func (s *Server) noteLoginResult(rc *reqCtx) {
 	if rc.login == nil || !req.Login.Attempt {
 		return
 	}
-	// What the upstream answered, as the endpoint tells a failed login; an
-	// answer of tempeh's own only by its status.
-	failed := rc.login.FailedStatus(req.Status)
-	if rc.loginAnswer {
-		failed = rc.loginFailed
-	}
-	if !failed {
-		// The upstream let it in: its place becomes the account's usual.
-		if req.Login.Good = rc.loginAnswer && req.Status >= 200 && req.Status < 400; req.Login.Good {
-			s.loginGood(req)
-		}
+	// What the upstream answered, as the endpoint tells a failed login.
+	// Without its answer (it failed, the client went) the login neither
+	// failed nor got in: it counts as the attempt it was, never in the
+	// share of failures, as a login tempeh refused itself.
+	if !rc.loginAnswer {
 		return
 	}
-	req.Login.Failed = true
-	s.Logins.Failure(&req.Login, s.loginKey(req.ClientIP), req.Swarm.ID, time.Now())
+	failed := rc.loginFailed
+	req.Login.Answered, req.Login.Failed = true, failed
+	s.Logins.Answered(&req.Login, s.loginKey(req.ClientIP), req.Swarm.ID, time.Now(), failed)
+	// The upstream let it in: its place becomes the account's usual.
+	if req.Login.Good = !failed && req.Status >= 200 && req.Status < 400; req.Login.Good {
+		s.loginGood(req)
+	}
 }
 
 // loginGood learns a good login, and tells people when it was unusual:
@@ -1311,6 +1317,24 @@ func AIClient(c *engine.ClientInfo) string {
 		return ""
 	}
 	return BotName(c)
+}
+
+// crossCeiling is how much reputation a browser's request another site's
+// page made may build: just below whatever a client's own next request
+// would be blocked, banned or dropped in the kernel at. The reputation is
+// one for every host, so it stays below the lowest block any host is
+// decided by, not the block of the host the page named.
+func (s *Server) crossCeiling(rs *engine.RuleSet) float64 {
+	low := math.Inf(1)
+	if b := rs.LowestBlock(); b > 0 {
+		low = float64(b)
+	}
+	for _, p := range []float64{s.cfg.State.OffenderBans.Penalty, s.cfg.Kernel.EscalatePenalty} {
+		if p > 0 {
+			low = math.Min(low, p)
+		}
+	}
+	return low - 1
 }
 
 // escalate adds persistent offenders to the kernel blocklist. Only direct

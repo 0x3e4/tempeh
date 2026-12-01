@@ -109,8 +109,16 @@ func (m *Memory) TicketOf(_ context.Context, host, addr string) (int64, error) {
 func (m *Memory) Hold(_ context.Context, host, addr string, ticket int64, ttl time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	now := time.Now()
+	if len(m.held) >= maxMemoryMembers {
+		for k, h := range m.held {
+			if now.After(h.until) {
+				delete(m.held, k)
+			}
+		}
+	}
 	if len(m.held) < maxMemoryMembers {
-		m.held[host+" "+addr] = heldTicket{ticket, time.Now().Add(ttl)}
+		m.held[host+" "+addr] = heldTicket{ticket, now.Add(ttl)}
 	}
 	return nil
 }

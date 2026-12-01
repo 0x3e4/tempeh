@@ -76,7 +76,10 @@ Everything that goes by the thresholds goes by the host's: what a request
 gets, what a rule in shadow would have done, how much of a client's
 reputation counts (up to the host's block, whatever it earned elsewhere),
 what a tarpit or challenge rule holds against it after the response, and
-what counts as a good request when tempeh learns the host's traffic.
+what counts as a good request when tempeh learns the host's traffic. A
+request another site's page made builds reputation only to below the
+lowest block of all hosts, as the reputation counts on every one of them
+([more](#repeat-offenders)).
 
 **An allow rule overrules.** When an enforced `allow` rule matched, the
 other rules that matched did nothing: the decision shows them as
@@ -158,7 +161,10 @@ fetch. Each is refused, but a browser's request another site made
 (`Sec-Fetch-Site: cross-site` or `same-site`, from a client that looks
 like a browser) builds reputation only to just below the block
 threshold: never a ban, a kernel drop, or a penalty for its network or
-swarm. Otherwise a dozen `<img>` tags would ban each visitor and
+swarm. Below the lowest block any host has (`thresholds.hosts`), and
+below `state.offender_bans.penalty` and `kernel.escalate_penalty` where
+those are lower, so the visitor's own next request is blocked, banned or
+dropped on no host. Otherwise a dozen `<img>` tags would ban each visitor and
 everyone behind the visitor's address. A scanner that sends these headers
 is still refused by every rule it meets; it only builds no reputation
 (above the block threshold) and earns no ban.

@@ -185,10 +185,6 @@ func (e *Endpoint) Failed(a Answer) bool {
 	return false
 }
 
-// FailedStatus says whether a status tempeh answered with itself (the
-// upstream never saw the login) is a failed login: one in FailureStatus.
-func (e *Endpoint) FailedStatus(status int) bool { return slices.Contains(e.FailureStatus, status) }
-
 // FailureSays is what tells a failed login, in words, as Failed reads it:
 // "status 401 or 403, any status but 200, or a redirect to /login?error".
 func (e *Endpoint) FailureSays() string {
@@ -429,6 +425,10 @@ type entry struct {
 	slot     int64 // the newest bucket
 	attempts []int // [0] the newest bucket, [i] the one i before it: n+1
 	failures []int
+	// answered are the logins the upstream answered, failed or not (nil
+	// until one): a share of failures is of these, as a login tempeh
+	// refused itself was neither.
+	answered []int
 	seen     map[uint32]int64
 }
 
@@ -440,9 +440,13 @@ func (e *entry) rotate(slot int64, n int) {
 	case d > int64(n):
 		clear(e.attempts)
 		clear(e.failures)
+		clear(e.answered)
 	default:
 		k := int(d)
-		for _, v := range [][]int{e.attempts, e.failures} {
+		for _, v := range [][]int{e.attempts, e.failures, e.answered} {
+			if len(v) == 0 {
+				continue
+			}
 			copy(v[k:], v[:len(v)-k])
 			clear(v[:k])
 		}
@@ -524,6 +528,26 @@ func (t *table) add(key, other string, now time.Time, failure bool) {
 	e.see(other, slot)
 }
 
+// answer counts a login the upstream answered, in the bucket it happened
+// in.
+func (t *table) answer(key string, now time.Time) {
+	if key == "" || t.m == nil {
+		return
+	}
+	slot, _ := t.at(now)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.entry(key, slot)
+	i := int(e.slot - slot)
+	if i < 0 || i > t.n {
+		return
+	}
+	if e.answered == nil {
+		e.answered = make([]int, t.n+1)
+	}
+	e.answered[i]++
+}
+
 // note records other under key without counting an attempt: the second
 // account one login names.
 func (t *table) note(key, other string, now time.Time) {
@@ -552,20 +576,28 @@ func (e *entry) see(other string, slot int64) {
 	}
 }
 
+// counts are a key's counts over the last window.
+type counts struct {
+	attempts, failures, answered, seen int
+}
+
 // read returns the counts over the last window, as of now.
-func (t *table) read(key string, now time.Time) (attempts, failures, seen int) {
+func (t *table) read(key string, now time.Time) (c counts) {
 	if key == "" || t.m == nil {
-		return 0, 0, 0
+		return c
 	}
 	slot, into := t.at(now)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.m[key]
 	if e == nil {
-		return 0, 0, 0
+		return c
 	}
 	e.rotate(slot, t.n)
 	weigh := func(v []int) int {
+		if len(v) == 0 {
+			return 0
+		}
 		sum := 0
 		for _, c := range v[:t.n] {
 			sum += c
@@ -574,12 +606,13 @@ func (t *table) read(key string, now time.Time) (attempts, failures, seen int) {
 	}
 	for k, s := range e.seen {
 		if s >= slot-int64(t.n) {
-			seen++
+			c.seen++
 		} else {
 			delete(e.seen, k)
 		}
 	}
-	return weigh(e.attempts), weigh(e.failures), seen
+	c.attempts, c.failures, c.answered = weigh(e.attempts), weigh(e.failures), weigh(e.answered)
+	return c
 }
 
 // Tracker counts per client, account, swarm and endpoint.
@@ -721,20 +754,39 @@ func (t *Tracker) AttemptAll(e *Endpoint, client string, accounts []string, swar
 	if len(accounts) > 1 {
 		l.Accounts = accounts
 	}
-	l.ClientAttempts, l.ClientFailures, l.ClientAccounts = t.clients.read(client, now)
+	c := t.clients.read(client, now)
+	l.ClientAttempts, l.ClientFailures, l.ClientAccounts = c.attempts, c.failures, c.seen
 	for _, a := range accounts {
-		_, f, c := t.accounts.read(a, now)
-		l.AccountFailures, l.AccountClients = max(l.AccountFailures, f), max(l.AccountClients, c)
+		c := t.accounts.read(a, now)
+		l.AccountFailures, l.AccountClients = max(l.AccountFailures, c.failures), max(l.AccountClients, c.seen)
 	}
-	l.SwarmAttempts, l.SwarmFailures, l.SwarmAccounts = t.swarms.read(swarm, now)
-	l.SwarmLongAttempts, l.SwarmLongFailures, l.SwarmLongAccounts = t.swarmsLong.read(swarm, now)
-	l.GlobalAttempts, l.GlobalFailures, _ = t.global.read(name, now)
+	c = t.swarms.read(swarm, now)
+	l.SwarmAttempts, l.SwarmFailures, l.SwarmAnswered, l.SwarmAccounts = c.attempts, c.failures, c.answered, c.seen
+	c = t.swarmsLong.read(swarm, now)
+	l.SwarmLongAttempts, l.SwarmLongFailures, l.SwarmLongAnswered, l.SwarmLongAccounts = c.attempts, c.failures, c.answered, c.seen
+	c = t.global.read(name, now)
+	l.GlobalAttempts, l.GlobalFailures, l.GlobalAnswered = c.attempts, c.failures, c.answered
 	return l
 }
 
-// Failure counts a login the upstream refused.
-func (t *Tracker) Failure(l *engine.LoginInfo, client, swarm string, now time.Time) {
-	t.count(l.Endpoint, client, accountsOf(l), swarm, now, true)
+// Answered counts a login the upstream answered, and a failure when it
+// refused it. Only these make the share of failed logins: a login tempeh
+// answered itself (a rule's challenge or block, attack mode, the waiting
+// room) counts as an attempt, never in the share, so refusing a swarm's
+// logins doesn't lower the share that has it refused.
+func (t *Tracker) Answered(l *engine.LoginInfo, client, swarm string, now time.Time, failed bool) {
+	if failed {
+		t.count(l.Endpoint, client, accountsOf(l), swarm, now, true)
+	}
+	t.answer(l.Endpoint, swarm, now)
+}
+
+// answer counts an answered login for the swarm and the endpoint, whose
+// shares the rules read.
+func (t *Tracker) answer(name, swarm string, now time.Time) {
+	t.swarms.answer(swarm, now)
+	t.swarmsLong.answer(swarm, now)
+	t.global.answer(name, now)
 }
 
 // Seen counts a login of another worker, or one restored from the log.
@@ -754,6 +806,11 @@ func (t *Tracker) Seen(l engine.LoginInfo, client, swarm string, at time.Time) {
 	t.count(l.Endpoint, client, accounts, swarm, at, false)
 	if l.Failed {
 		t.count(l.Endpoint, client, accounts, swarm, at, true)
+	}
+	// Events from before Answered was kept: a failed or good login was
+	// answered.
+	if l.Answered || l.Failed || l.Good {
+		t.answer(l.Endpoint, swarm, at)
 	}
 }
 
@@ -788,7 +845,8 @@ func (t *Tracker) Status(now time.Time) []Status {
 		if e.slots != nil {
 			st.Busy = len(e.slots)
 		}
-		st.Attempts, st.Failures, st.Accounts = t.global.read(e.Name(), now)
+		c := t.global.read(e.Name(), now)
+		st.Attempts, st.Failures, st.Accounts = c.attempts, c.failures, c.seen
 		out = append(out, st)
 	}
 	return out

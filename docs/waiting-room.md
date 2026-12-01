@@ -38,6 +38,7 @@ nobody waits: a visitor comes straight in.
 | The page | refreshes itself every 15 seconds, without JavaScript, on the same address: when it is the visitor's turn, that address loads. |
 | Letting in | every second, one worker lets in as many tickets as places came free. A place let in is held for its visitor for 45 seconds; one who left does not come, and the place is free again. |
 | One ticket an address | an address (IPv6: its /64) that comes again without its cookie gets the ticket it holds, so a client cannot push the others back with many. |
+| One place an address | the same for a place inside: while the place its address holds is in use, a browser coming without its cookie gets that one, not another, so a client cannot take every place. People behind one address share it. |
 | Not a browser | an API client, a script or a crawler, verified bots too, comes through while there is room and holds no place; while visitors wait, it gets `503` with `Retry-After`. A request that carries a place, such as a page's own XHR, comes through. |
 
 The waiting room comes after the rules. What a rule blocks, challenges or
@@ -77,7 +78,8 @@ Any threshold that is set and crossed opens the room: `in_flight` at
 once, `latency` and `errors` once the last 30 seconds held 20 answers at
 least, so a few slow answers of a quiet host are no load. A failed answer
 is none at all, or 502, 503 or 504 from the upstream; a client that went
-away is not the upstream's failure, and a WebSocket is left out, being at
+away, or whose upload broke off or came too slowly, is not the upstream's
+failure, and a WebSocket is left out, being at
 the upstream for its whole life. Each worker measures what it sends, so
 `in_flight` is per worker.
 

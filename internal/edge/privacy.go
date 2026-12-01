@@ -3,6 +3,7 @@ package edge
 import (
 	"maps"
 	"net/netip"
+	"slices"
 
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/privacy"
@@ -18,6 +19,11 @@ import (
 // addressHeaders are the request headers that carry client addresses.
 var addressHeaders = []string{"x-forwarded-for", "x-real-ip", "forwarded", "cf-connecting-ip", "cf-connecting-ipv6",
 	"true-client-ip", "x-client-ip", "fastly-client-ip", "x-cluster-client-ip", "x-original-forwarded-for"}
+
+// IsAddressHeader says whether name (lowercase) is a header that carries
+// client addresses: one whose addresses an event holds as pseudonyms with
+// privacy.addresses: pseudonymize.
+func IsAddressHeader(name string) bool { return slices.Contains(addressHeaders, name) }
 
 // shown is an address (or network) as tempeh keeps and shows it: itself,
 // or its pseudonym.

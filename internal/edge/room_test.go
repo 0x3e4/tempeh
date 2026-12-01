@@ -2,7 +2,9 @@ package edge
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
@@ -139,5 +141,38 @@ func TestWaitingRoomOpensItself(t *testing.T) {
 	}
 	if m := h.srv.Load.Measures(time.Now())[host]; m.InFlight != 0 || m.Answers != 1 {
 		t.Errorf("after the answer: %+v", m)
+	}
+}
+
+// An upload the client breaks off is its doing, not the upstream's: it
+// counts as no failure of the upstream, and opens no waiting room.
+func TestAbortedUploadsAreNoUpstreamFailure(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\nwaiting_room: {auto: {errors: 30, for: 10m}}\n")
+	h.srv.Load = room.NewLoad()
+	addr := strings.TrimPrefix(h.front.URL, "http://")
+	const host = "shop.example.com"
+	for i := range 10 {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(conn, "POST /upload HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nContent-Type: application/octet-stream\r\nContent-Length: 1000000\r\nX-Forwarded-For: 198.51.100.%d\r\n\r\n", host, browserUA, 10+i)
+		conn.Write([]byte(strings.Repeat("a", 200<<10)))
+		time.Sleep(30 * time.Millisecond)
+		conn.Close()
+	}
+	var m room.Measure
+	for range 400 {
+		if m = h.srv.Load.Measures(time.Now())[host]; m.Answers >= 10 && m.InFlight == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if m.Answers < 10 || m.Failed != 0 {
+		t.Errorf("aborted uploads: %+v", m)
+	}
+	h.srv.WatchLoad(context.Background(), time.Now())
+	if b, ok := h.srv.Bypass.Active(host); ok {
+		t.Errorf("the waiting room opened: %+v", b)
 	}
 }

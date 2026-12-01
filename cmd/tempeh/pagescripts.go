@@ -64,25 +64,43 @@ func alertPageScript(cl *cluster.Cluster, n *notify.Notifier, e pagescripts.Entr
 	if e.Kind == pagescripts.Connect {
 		what = "sent a request to"
 	}
+	// What browsers reported, which anyone can send: made inert for the
+	// chat it goes to, as every alert does with such text.
 	lines := []string{
-		"the pages of " + e.Host + " " + what + " " + e.Origin + ", new to them",
+		"the pages of " + e.Host + " " + what + " " + notify.Untrusted(e.Origin, 300) + ", new to them",
 		"reported by " + strconv.Itoa(len(e.Networks)) + " networks, " + strconv.FormatInt(e.Count, 10) + " times since " + e.First.UTC().Format(time.RFC3339),
 	}
 	if len(e.Pages) > 0 {
-		lines = append(lines, "on "+strings.Join(e.Pages, ", "))
+		pages := make([]string, len(e.Pages))
+		for i, p := range e.Pages {
+			pages[i] = notify.Path(p, 200)
+		}
+		lines = append(lines, "on "+strings.Join(pages, ", "))
 	}
 	if len(e.URLs) > 0 {
-		lines = append(lines, "loading "+strings.Join(e.URLs, ", "))
+		urls := make([]string, len(e.URLs))
+		for i, u := range e.URLs {
+			urls[i] = notify.Untrusted(u, 300)
+		}
+		lines = append(lines, "loading "+strings.Join(urls, ", "))
 	}
 	lines = append(lines, "if it is the site's, mark it known on the dashboard (System, status: Page scripts)")
 	n.Notify(notify.Event{Kind: notify.PageScript, Severity: notify.Warning,
 		Title: "New " + e.Kind + " origin on " + e.Host, Lines: lines})
 }
 
-// syncPageScripts reads the other workers' inventory every minute.
-func syncPageScripts(ctx context.Context, s *pagescripts.Store, log *slog.Logger) {
+// syncPageScripts reads the other workers' inventory every minute, with a
+// cluster, and forgets what no one reported for long every hour.
+func syncPageScripts(ctx context.Context, s *pagescripts.Store, shared bool, log *slog.Logger) {
 	failing := false
+	minutes := 0
 	for range tickUntil(ctx, time.Minute) {
+		if minutes++; minutes%60 == 0 {
+			s.Tidy(time.Now())
+		}
+		if !shared {
+			continue
+		}
 		err := s.Sync()
 		if err != nil && !failing {
 			log.Warn("the other workers' page scripts not read", "err", err)

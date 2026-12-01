@@ -104,6 +104,53 @@ func TestOpenAPIs(t *testing.T) {
 	}
 }
 
+// A document URL's key (user, password, query) is never shown, to viewers
+// or admins; sent back as shown, the URL with its key stays in the file.
+func TestOpenAPISpecKeyHidden(t *testing.T) {
+	e := setupWith(t, `hosts: [shop.example.com]
+openapi:
+  apis:
+    - name: shop
+      host: shop.example.com
+      spec: https://docsuser:docspass@docs.example.com/shop/openapi.json?access_token=SECRET123#x
+`)
+	path := withConfigFile(t, e)
+	withAudit(t, e)
+	c := dashboardActions(t, e)
+
+	const shown = "https://docs.example.com/shop/openapi.json"
+	var viewer APIsConfig
+	if code := e.call("GET", "/v1/openapi/apis", "reader", nil, &viewer); code != 200 || viewer.File == nil {
+		t.Fatalf("a viewer's list: %d %+v", code, viewer.File)
+	}
+	rep := apisReport(t, c)
+	for who, f := range map[string]*APIsFile{"viewer": viewer.File, "admin": rep.File} {
+		b, _ := json.Marshal(f)
+		if f.APIs[0].Spec != shown || strings.Contains(string(b), "docspass") || strings.Contains(string(b), "SECRET123") {
+			t.Errorf("%s sees %s", who, b)
+		}
+	}
+
+	shop := rep.File.APIs[0]
+	shop.Refresh = "1h"
+	if code, b := c.do("PUT", "/api/openapi/apis/shop", apiBody(t, shop, rep.File.Version), nil); code != 200 {
+		t.Fatalf("change with the shown URL: %d %s", code, b)
+	}
+	fileHas(t, path, "spec: https://docsuser:docspass@docs.example.com/shop/openapi.json?access_token=SECRET123#x\n      refresh: 1h\n")
+
+	for in, want := range map[string]string{
+		"https://docsuser:docspass@docs.example.com/x": "https://docs.example.com/x",
+		"https://docs.example.com/a?k=1":               "https://docs.example.com/a",
+		"https://us%zzer@docs.example.com/":            "https://…",
+		"/v2/openapi.json":                             "/v2/openapi.json",
+		"none":                                         "none",
+	} {
+		if got := shownSpec(in); got != want {
+			t.Errorf("shownSpec(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // Where a document comes from is the upstream, from the dashboard: never a
 // URL or a file a page names, and the rest as tempeh would load it.
 func TestOpenAPIRefused(t *testing.T) {

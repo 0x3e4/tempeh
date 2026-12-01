@@ -2,7 +2,9 @@ package edge
 
 import (
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"fmt"
 	"net/http"
 	"os"
@@ -170,5 +172,40 @@ func TestOpenAPILearn(t *testing.T) {
 	}
 	if st := h.srv.APIs.Status()[0]; st.Undocumented != 1 {
 		t.Errorf("status %+v", st)
+	}
+}
+
+// A deflate body is zlib, as the body inspector reads it, else raw
+// DEFLATE; one that decodes as neither is unchecked, never an empty body
+// that passes the document.
+func TestDecodedDeflate(t *testing.T) {
+	body := []byte(`{"name":"x","role":"admin"}`)
+	var z, raw bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write(body)
+	zw.Close()
+	fw, _ := flate.NewWriter(&raw, flate.BestCompression)
+	fw.Write(body)
+	fw.Close()
+	for name, in := range map[string][]byte{"zlib": z.Bytes(), "raw": raw.Bytes()} {
+		if out, known := decoded(in, "deflate", 1<<20); !known || !bytes.Equal(out, body) {
+			t.Errorf("%s: %q %v", name, out, known)
+		}
+	}
+	for name, c := range map[string]struct {
+		data []byte
+		enc  string
+	}{
+		"corrupt deflate": {[]byte("not deflate at all"), "deflate"},
+		"corrupt gzip":    {[]byte("not gzip"), "gzip"},
+		"too big":         {z.Bytes(), "deflate"},
+	} {
+		max := int64(1 << 20)
+		if name == "too big" {
+			max = 4
+		}
+		if out, known := decoded(c.data, c.enc, max); known {
+			t.Errorf("%s: known, %q", name, out)
+		}
 	}
 }

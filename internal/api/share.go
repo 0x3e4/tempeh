@@ -323,13 +323,15 @@ func shareScope(q url.Values, detail string) string {
 		if err != nil || detail == share.Technical {
 			return "\"" + v + "\""
 		}
+		// In any field: headers.x-forwarded-for:203.0.113.7 names a
+		// client as client_ip does.
 		return "\"" + p.Rewrite(func(t search.Term) (string, bool) {
 			switch {
-			case (t.Field == "client_ip" || t.Field == "" && addressLike(t)) && t.Pattern:
+			case (t.Field == "client_ip" || addressLike(t)) && t.Pattern:
 				return maskPattern(t.Value), true
-			case t.Field == "client_ip" || t.Field == "" && (t.Address() || isPrefix(t.Value)):
+			case t.Field == "client_ip" || t.Address() || isPrefix(t.Value):
 				return addr(t.Value), true
-			case t.Field == "" && hidesAddress(t):
+			case hidesAddress(t):
 				// 203.0.113.7:443, [::1], "from 203.0.113.7": each address
 				// in it as a masked one shows.
 				return maskAddresses(t.Value, func(v string) string {

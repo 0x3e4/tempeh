@@ -79,6 +79,19 @@ func (s *RuleSet) For(host string) Thresholds {
 	return ThresholdsFor(s.Thresholds, s.Hosts, host)
 }
 
+// LowestBlock is the lowest block threshold any host is decided by (0:
+// none blocks by score). A client's reputation counts on every host, so
+// what must stay below every host's block stays below this.
+func (s *RuleSet) LowestBlock() int {
+	low := s.Thresholds.Block
+	for i := range s.Hosts {
+		if b := s.Hosts[i].Over(s.Thresholds).Block; b > 0 && (low <= 0 || b < low) {
+			low = b
+		}
+	}
+	return low
+}
+
 // Valid says what is wrong with th as tempeh.yaml takes it, "" for
 // nothing: block above 0, challenge 0 (off) or below tarpit (unless 0)
 // and block.

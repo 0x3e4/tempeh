@@ -341,9 +341,10 @@ func TestSessionHarvest(t *testing.T) {
 		client := fmt.Sprintf("c%d", i)
 		l := tr.Attempt(e, client, fmt.Sprintf("a%d", i), "stuffer", now)
 		if i%10 != 0 {
-			tr.Failure(&l, client, "stuffer", now)
+			tr.Answered(&l, client, "stuffer", now, true)
 			continue
 		}
+		tr.Answered(&l, client, "stuffer", now, false)
 		tr.StartSessions([]string{fmt.Sprintf("sid=%s%d", sid, i)}, fmt.Sprintf("a%d", i), client, "stuffer", script, ViaLogin, now)
 	}
 	var got engine.SessionInfo

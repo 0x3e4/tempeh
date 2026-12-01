@@ -83,7 +83,7 @@ The tools that act only go the safe way:
 | `tempeh_ban` | one address, or at most an IPv4 /24 or IPv6 /48, on the public internet; 1m to 7 days |
 | `tempeh_unban` | one ban by its id, and only one an MCP client or tempeh itself (a repeat offender's) made |
 | `tempeh_forgive` | one client |
-| `tempeh_challenge_everyone` | attack mode for one host or all, an hour at most; never shortens one in effect, never takes over one a person started |
+| `tempeh_challenge_everyone` | attack mode for one host or all, an hour at most; never shortens one in effect, never takes over an attack mode or a waiting room a person or tempeh started |
 | `tempeh_end_bypass` | back to normal: ends a bypass, or an attack mode an MCP client started |
 
 No tool turns protection off (no bypass, no rule modes, no always-allow),

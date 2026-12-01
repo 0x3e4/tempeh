@@ -292,6 +292,59 @@ func TestLoginSignals(t *testing.T) {
 	}
 }
 
+// The share of failed logins is of those the upstream answered: a rule
+// that refuses a swarm's logins on that share keeps refusing them, and
+// logins attack mode challenges don't lower it.
+func TestRefusedLoginsKeepFailureShare(t *testing.T) {
+	h := withRules(t, `  - id: swarm
+    when: login.attempt && login.swarm_failures >= 5 && login.swarm_failure_percent >= 50
+    action: block
+  - id: pressure
+    when: login.attempt && login.global_failure_percent >= 80
+    action: score
+    score: 1
+`, "")
+	ep := []login.Endpoint{{Path: "/status/401", Method: "POST", Account: "email", FailureStatus: []int{401}}}
+	h.srv.Logins = login.New(ep, 10*time.Minute, []byte("key"))
+
+	forwarded := 0
+	for i := range 40 {
+		hits := h.hits.Load()
+		_, ev := h.postLogin("/status/401", fmt.Sprintf("u%d@example.com", i))
+		if h.hits.Load() != hits {
+			forwarded++
+		}
+		if i >= 5 && (ev.Decision.Reason != "swarm" || ev.Request.Login.SwarmFailurePercent() != 100) {
+			t.Fatalf("login %d: %q, %d%% of %d answered", i, ev.Decision.Reason, ev.Request.Login.SwarmFailurePercent(), ev.Request.Login.SwarmAnswered)
+		}
+	}
+	if forwarded != 5 {
+		t.Errorf("%d of 40 reached the upstream, not the first 5", forwarded)
+	}
+
+	// Attack mode challenges logins: they lower no share either.
+	h2 := withRules(t, `  - id: pressure
+    when: login.attempt && login.global_failure_percent >= 80
+    action: score
+    score: 1
+`, "")
+	h2.srv.Logins = login.New(ep, 10*time.Minute, []byte("key"))
+	for i := range 6 {
+		h2.postLogin("/status/401", fmt.Sprintf("u%d@example.com", i))
+	}
+	h2.srv.Bypass.Set(state.Bypass{Host: state.AllHosts, Mode: state.ModeAttack, Until: time.Now().Add(time.Hour)})
+	for i := range 20 {
+		if resp, _ := h2.postLogin("/status/401", fmt.Sprintf("v%d@example.com", i)); resp.StatusCode == 401 {
+			t.Fatal("attack mode let a login through")
+		}
+	}
+	h2.srv.Bypass.Remove(state.AllHosts)
+	_, ev := h2.postLogin("/status/401", "w@example.com")
+	if l := ev.Request.Login; l.FailurePercent() != 100 || findMatch(ev, "pressure") == nil {
+		t.Errorf("after attack mode: %d%% (%d of %d answered, %d attempts)", l.FailurePercent(), l.GlobalFailures, l.GlobalAnswered, l.GlobalAttempts)
+	}
+}
+
 // A bound on logins at the upstream: each one costs a password hash.
 func TestLoginConcurrency(t *testing.T) {
 	h := newHarness(t, "")

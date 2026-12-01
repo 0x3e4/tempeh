@@ -287,6 +287,28 @@ func (f *fakeSet) Put(pairs ...string) error {
 	return nil
 }
 
+func (f *fakeSet) Delete(fields ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, k := range fields {
+		delete(f.m, k)
+	}
+	f.n++
+	return nil
+}
+
+func (f *fakeSet) DeleteIf(pairs ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if f.m[pairs[i]] == pairs[i+1] {
+			delete(f.m, pairs[i])
+		}
+	}
+	f.n++
+	return nil
+}
+
 // Two workers share one inventory: what one learned and what a person
 // confirmed on one, the other has after a Sync.
 func TestShared(t *testing.T) {
@@ -350,4 +372,105 @@ func mustURL(s string) *url.URL {
 		panic(err)
 	}
 	return u
+}
+
+// Forged reports can't make the inventory blind: a full host still takes
+// a real new origin in and flags it; what a worker writes to the shared
+// inventory stays as bounded as its own; what no network reported for
+// maxAge goes, here and there; a full list of hosts makes room for a new
+// one, never at the cost of a host that learned.
+func TestForgedFillForgotten(t *testing.T) {
+	set := &fakeSet{m: map[string]string{}}
+	s := NewStore(Options{Learn: time.Hour, Confirm: 3}, set, "w1")
+	s.Take(rep("https://shop.example.com/", "https://cdn.example.net/a.js", "script-src-elem"), site, "n1", "c1", t0)
+	for _, n := range []string{"n2", "n3"} {
+		s.Take(rep("https://shop.example.com/", "https://cdn.example.net/a.js", "script-src-elem"), site, n, n, t0)
+	}
+	// After learning, forged origins from three networks each fill it: all
+	// new, none pending to push out.
+	at := t0.Add(2 * time.Hour)
+	for i := range maxEntries {
+		for _, n := range []string{"f1", "f2", "f3"} {
+			s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://f%d.example.net/", i), "connect-src"), site, n, fmt.Sprintf("%s-%d", n, i), at.Add(time.Duration(i)*time.Second))
+		}
+	}
+	// The skimmer comes later: kept, and flagged once three networks saw it.
+	at = at.Add(time.Hour)
+	for _, n := range []string{"v1", "v2", "v3"} {
+		if ok, _ := s.Take(rep("https://shop.example.com/pay", "https://skim.example.org/x.js", "script-src-elem"), site, n, n, at); !ok {
+			t.Fatal("a full inventory refused a real new origin")
+		}
+	}
+	if e := entry(t, s, Script, "https://skim.example.org"); e.State != New {
+		t.Errorf("the skimmer: %+v", e)
+	}
+	if e := entry(t, s, Script, "https://cdn.example.net"); e.State != Learned {
+		t.Errorf("the learned origin went: %+v", e)
+	}
+	mine := 0
+	for f := range set.m {
+		if strings.HasPrefix(f, "w1|") {
+			mine++
+		}
+	}
+	if mine > maxEntries+1 || len(s.written) > maxEntries {
+		t.Errorf("shared: %d fields, %d written", mine, len(s.written))
+	}
+
+	// A month on, the forged new origins are forgotten, here and in the
+	// shared inventory; the learned one stays.
+	s.Tidy(at.Add(maxAge + time.Hour))
+	if sm := s.Summaries(at); len(sm) != 1 || len(sm[0].Entries) != 1 || sm[0].Entries[0].Origin != "https://cdn.example.net" {
+		t.Errorf("after a month: %+v", sm)
+	}
+	if len(set.m) != 2 || len(s.written) != 1 {
+		t.Errorf("shared after a month: %v, written %d", maps.Keys(set.m), len(s.written))
+	}
+
+	// A worker that is gone left a pending origin: Sync drops it when no
+	// one reported it for maxAge.
+	old, _ := json.Marshal(Entry{Host: site, Kind: Connect, Origin: "https://gone.example.net", First: time.Now().Add(-40 * 24 * time.Hour),
+		Last: time.Now().Add(-35 * 24 * time.Hour), Count: 1, State: Pending})
+	set.Put("w9|"+site+" connect https://gone.example.net", string(old))
+	if err := s.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := set.m["w9|"+site+" connect https://gone.example.net"]; ok {
+		t.Error("a stale field stayed")
+	}
+
+	// A full list of hosts: one with pending origins only makes room; the
+	// learned shop stays.
+	for i := range maxHosts {
+		h := fmt.Sprintf("h%d.example.com", i)
+		s.Take(rep("https://"+h+"/", "https://x.example.net/", "connect-src"), h, "z", fmt.Sprintf("z%d", i), at.Add(time.Duration(i)*time.Millisecond))
+	}
+	if ok, _ := s.Take(rep("https://new.example.com/", "https://x.example.net/", "connect-src"), "new.example.com", "y", "y", at.Add(time.Minute)); !ok {
+		t.Error("a full list of hosts refused a new one")
+	}
+	hosts := map[string]bool{}
+	for _, sm := range s.Summaries(at) {
+		hosts[sm.Host] = true
+	}
+	if !hosts[site] || !hosts["new.example.com"] || len(hosts) > maxHosts {
+		t.Errorf("hosts: %d, shop %v, new %v", len(hosts), hosts[site], hosts["new.example.com"])
+	}
+}
+
+// An origin's host is a host name or an address: nothing that reads as
+// markup on the dashboard or in an alert.
+func TestOriginHostLike(t *testing.T) {
+	doc := mustURL("https://shop.example.com/")
+	for in, want := range map[string]string{
+		"https://<!channel>/x":           "",
+		"https://a!b.example.net/":       "",
+		"https://xn--bcher-kva.example/": "https://xn--bcher-kva.example",
+		"https://[2001:db8::1]:8443/x":   "https://[2001:db8::1]:8443",
+		"https://192.0.2.7/x":            "https://192.0.2.7",
+		"https://a_b.example.net/":       "",
+	} {
+		if got := originOf(in, doc); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
 }

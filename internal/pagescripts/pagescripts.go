@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -78,6 +79,10 @@ const (
 	maxURLs        = 5
 	maxNetworks    = 8
 	maxOriginBytes = 300
+	// maxAge: a pending or new origin no network reported for this long
+	// is forgotten, and a host with nothing left. Forged origins, which
+	// nobody's browser loads, go; what the pages load is reported again.
+	maxAge = 30 * 24 * time.Hour
 )
 
 // Check fills in the defaults and checks the bounds.
@@ -135,11 +140,16 @@ func (e *Entry) Key() string { return e.Host + " " + e.id() }
 type Shared interface {
 	Load() (map[string]string, int64, error)
 	Put(pairs ...string) error
+	Delete(fields ...string) error
+	// DeleteIf removes each field (field, value, ...) that still holds
+	// its value.
+	DeleteIf(pairs ...string) error
 }
 
 // host is one host's inventory.
 type host struct {
 	since   time.Time         // its first report: its learning starts
+	last    time.Time         // its latest report
 	entries map[string]*Entry // by kind and origin
 	alerts  []time.Time       // within the last hour
 }
@@ -233,25 +243,38 @@ func (s *Store) Take(data []byte, site, network, client string, now time.Time) (
 	}
 	o := s.opt.Load()
 	var flagged *Entry
+	var gone, goneSites []string
 	alert := false
 	s.mu.Lock()
 	h := s.hosts[site]
 	if h == nil {
 		if len(s.hosts) >= maxHosts {
-			s.mu.Unlock()
-			s.Refused.Add(1)
-			return false, nil
+			old, keys := s.evictHost()
+			if old == "" {
+				s.mu.Unlock()
+				s.Refused.Add(1)
+				return false, nil
+			}
+			gone, goneSites = keys, []string{old}
 		}
 		h = &host{since: now, entries: map[string]*Entry{}}
 		s.hosts[site] = h
 	}
+	if now.After(h.last) {
+		h.last = now
+	}
 	id := kind + " " + origin
 	e := h.entries[id]
 	if e == nil {
-		if len(h.entries) >= maxEntries && !h.evict(o.Confirm) {
-			s.mu.Unlock()
-			s.Refused.Add(1)
-			return false, nil
+		if len(h.entries) >= maxEntries {
+			old := h.evict(o.Confirm)
+			if old == nil {
+				s.mu.Unlock()
+				s.forget(gone, goneSites)
+				s.Refused.Add(1)
+				return false, nil
+			}
+			gone = append(gone, old.Key())
 		}
 		e = &Entry{Host: site, Kind: kind, Origin: origin, First: now, State: Pending}
 		if isOwn(origin, site) {
@@ -283,6 +306,7 @@ func (s *Store) Take(data []byte, site, network, client string, now time.Time) (
 		}
 	}
 	s.mu.Unlock()
+	s.forget(gone, goneSites)
 	s.Accepted.Add(1)
 	s.share(e, changed, now)
 	if flagged != nil {
@@ -296,21 +320,112 @@ func (s *Store) Take(data []byte, site, network, client string, now time.Time) (
 	return true, nil
 }
 
-// evict drops the oldest pending entry that fewer than confirm networks
-// reported, for a new one: a flood of forged origins pushes out its own
-// kind, not the inventory. Caller holds mu.
-func (h *host) evict(confirm int) bool {
+// evict drops an entry for a new one and returns it: the oldest pending
+// one that fewer than confirm networks reported, so a flood of forged
+// origins pushes out its own kind first; else the oldest pending, then
+// new, then learned one. A full inventory never refuses a new origin,
+// which is what it is there to see, while it holds one a person did not
+// confirm; what was learned goes last. Caller holds mu.
+func (h *host) evict(confirm int) *Entry {
 	var oldest *Entry
+	order := func(e *Entry) int {
+		if e.State == Pending && len(e.Networks) < confirm {
+			return -1
+		}
+		return rank(e.State) // pending, new, learned
+	}
 	for _, e := range h.entries {
-		if e.State == Pending && len(e.Networks) < confirm && (oldest == nil || e.Last.Before(oldest.Last)) {
+		if e.State == Known {
+			continue
+		}
+		if oldest == nil || order(e) < order(oldest) || order(e) == order(oldest) && e.Last.Before(oldest.Last) {
 			oldest = e
 		}
 	}
-	if oldest == nil {
-		return false
+	if oldest != nil {
+		delete(h.entries, oldest.id())
 	}
-	delete(h.entries, oldest.id())
-	return true
+	return oldest
+}
+
+// evictHost drops a host for a new one and returns it and the keys of its
+// entries: the one reported longest ago of those whose pages showed
+// nothing yet beyond pending origins. A host that learned, or holds an
+// origin flagged or confirmed, stays: its learning must not start again.
+// "" when there is none. Caller holds mu.
+func (s *Store) evictHost() (string, []string) {
+	site := ""
+	var oldest *host
+	for name, h := range s.hosts {
+		settled := false
+		for _, e := range h.entries {
+			if e.State != Pending {
+				settled = true
+				break
+			}
+		}
+		if !settled && (oldest == nil || h.last.Before(oldest.last)) {
+			site, oldest = name, h
+		}
+	}
+	if oldest == nil {
+		return "", nil
+	}
+	keys := make([]string, 0, len(oldest.entries))
+	for _, e := range oldest.entries {
+		keys = append(keys, e.Key())
+	}
+	delete(s.hosts, site)
+	return site, keys
+}
+
+// forget drops entries (by key) and hosts this worker no longer keeps from
+// what it wrote, and from the workers' inventory.
+func (s *Store) forget(keys, sites []string) {
+	if len(keys) == 0 && len(sites) == 0 {
+		return
+	}
+	s.mu.Lock()
+	fields := make([]string, 0, len(keys)+len(sites))
+	for _, k := range keys {
+		delete(s.written, k)
+		fields = append(fields, s.node+"|"+k)
+	}
+	for _, site := range sites {
+		fields = append(fields, s.node+"|since "+site)
+	}
+	s.mu.Unlock()
+	if s.shared != nil {
+		_ = s.shared.Delete(fields...)
+	}
+}
+
+// stale says whether an entry is one to forget: pending or new, and no
+// network reported it for maxAge.
+func stale(e *Entry, now time.Time) bool {
+	return (e.State == Pending || e.State == New) && now.Sub(e.Last) >= maxAge
+}
+
+// Tidy forgets the pending and new origins no network reported for
+// maxAge, and the hosts with nothing left, here and in what this worker
+// wrote to the workers' inventory.
+func (s *Store) Tidy(now time.Time) {
+	var keys, sites []string
+	s.mu.Lock()
+	for site, h := range s.hosts {
+		for id, e := range h.entries {
+			if stale(e, now) {
+				keys = append(keys, e.Key())
+				delete(h.entries, id)
+			}
+		}
+		if len(h.entries) == 0 && now.Sub(h.since) >= maxAge && now.Sub(h.last) >= maxAge {
+			sites = append(sites, site)
+			delete(s.hosts, site)
+		}
+	}
+	s.mu.Unlock()
+	s.forget(keys, sites)
 }
 
 // alert counts one against the host's hour; caller holds mu.
@@ -374,7 +489,7 @@ func originOf(blocked string, doc *url.URL) string {
 	default:
 		return ""
 	}
-	if h := u.Hostname(); h == "" || strings.ContainsAny(h, " /\\@") {
+	if !hostLike(strings.ToLower(u.Hostname())) {
 		return ""
 	}
 	o := strings.ToLower(u.Scheme + "://" + u.Host)
@@ -382,6 +497,25 @@ func originOf(blocked string, doc *url.URL) string {
 		return ""
 	}
 	return o
+}
+
+// hostLike says whether h is a host name of letters, digits, dots and
+// dashes (an IDN as its xn-- form), or an IP address: what an origin shows
+// on the dashboard and in alerts, nothing that could be read as markup
+// there.
+func hostLike(h string) bool {
+	if _, err := netip.ParseAddr(h); err == nil {
+		return true
+	}
+	if h == "" {
+		return false
+	}
+	for _, r := range h {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func hashOf(s string) string {
@@ -451,6 +585,21 @@ func (s *Store) Sync() error {
 	if err != nil {
 		return err
 	}
+	// What no network reported for maxAge goes from the workers'
+	// inventory too, whoever wrote it (a worker that is gone included),
+	// unless it was written anew since.
+	now := time.Now()
+	var old []string
+	for f, v := range fields {
+		var e Entry
+		if _, k, _ := strings.Cut(f, "|"); !strings.HasPrefix(k, "since ") && json.Unmarshal([]byte(v), &e) == nil && stale(&e, now) {
+			old = append(old, f, v)
+			delete(fields, f)
+		}
+	}
+	if len(old) > 0 {
+		_ = s.shared.DeleteIf(old...)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, f := range slices.Sorted(maps.Keys(fields)) { // the hosts' since first
@@ -518,6 +667,9 @@ func (s *Store) merge(e *Entry) {
 	}
 	if e.Last.After(have.Last) {
 		have.Last = e.Last
+	}
+	if have.Last.After(h.last) {
+		h.last = have.Last
 	}
 	have.Count = max(have.Count, e.Count)
 	for _, n := range e.Networks {

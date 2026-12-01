@@ -687,13 +687,14 @@ func attackTool(a *API, c *toolCall) (any, error) {
 		return nil, fmt.Errorf("minutes: 1 to 60")
 	}
 	host := c.str("host")
-	if b, ok := a.bypassOf(host); ok && b.Mode == state.ModeAttack {
-		// One a person started stays theirs: taken over here, it could be
-		// ended through an MCP client next.
+	if b, ok := a.bypassOf(host); ok && (b.Mode == state.ModeAttack || b.Mode == state.ModeWait) {
+		// An attack mode or a waiting room a person started, or tempeh by
+		// itself, stays theirs: taken over here, it could be ended through
+		// an MCP client next.
 		if !strings.HasPrefix(b.Reason, mcpReason) {
-			return nil, fmt.Errorf("a person challenges everyone on %s already, until %s", clip(host, 64), b.Until.Format(time.RFC3339))
+			return nil, fmt.Errorf("%s is on for %s already, not by an MCP client, until %s", modeName(b.Mode), clip(host, 64), b.Until.Format(time.RFC3339))
 		}
-		if b.Until.After(time.Now().Add(time.Duration(minutes) * time.Minute)) {
+		if b.Mode == state.ModeAttack && b.Until.After(time.Now().Add(time.Duration(minutes)*time.Minute)) {
 			return nil, fmt.Errorf("everyone on %s is challenged until %s already", clip(host, 64), b.Until.Format(time.RFC3339))
 		}
 	}

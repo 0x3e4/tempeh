@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -156,5 +157,56 @@ func TestStoreDown(t *testing.T) {
 	}
 	if r.Failed.Load() == 0 {
 		t.Error("not counted")
+	}
+}
+
+// One address takes one place: coming again without its cookie, it gets
+// the place it holds while that is in use; others still find theirs.
+func TestOnePlaceAnAddress(t *testing.T) {
+	r := newRoom(3)
+	ctx := context.Background()
+	first := r.Visit(ctx, "shop", nil, "a", true, t0)
+	for i := range 50 {
+		v := r.Visit(ctx, "shop", nil, "a", true, t0.Add(time.Duration(i)*time.Second))
+		if !v.In || v.Pass == nil || v.Pass.N != first.Pass.N {
+			t.Fatalf("a's visit %d: %+v, held %d", i, v, first.Pass.N)
+		}
+	}
+	for _, addr := range []string{"b", "c"} {
+		if v := r.Visit(ctx, "shop", nil, addr, true, t0.Add(time.Minute)); !v.In {
+			t.Errorf("%s found no place: %+v", addr, v)
+		}
+	}
+	// Once its place went idle, the address takes a place as anyone.
+	now := t0.Add(7 * time.Minute)
+	r.Tick(ctx, now)
+	if v := r.Visit(ctx, "shop", nil, "a", true, now); !v.In || v.Pass == nil || v.Pass.N == first.Pass.N {
+		t.Errorf("a after idle: %+v", v)
+	}
+}
+
+// What a worker notes of the places it let in stays bounded, and goes
+// once too old to spare a store read, whether anyone comes back or not.
+func TestTouchedBounded(t *testing.T) {
+	r := New(NewMemory(), func(string) Options { return Options{Active: 1_000_000, Idle: 5 * time.Minute} })
+	ctx := context.Background()
+	for i := range 2000 {
+		r.Visit(ctx, "shop", nil, fmt.Sprintf("a%d", i), true, t0)
+	}
+	if n := len(r.touched); n != 2000 {
+		t.Fatalf("%d noted", n)
+	}
+	r.Tick(ctx, t0.Add(touchEvery))
+	if n := len(r.touched); n != 0 {
+		t.Errorf("%d notes after touchEvery", n)
+	}
+	r.mu.Lock()
+	for i := range maxTouched + 10 {
+		r.touch(fmt.Sprintf("k%d", i), t0)
+	}
+	n := len(r.touched)
+	r.mu.Unlock()
+	if n > maxTouched {
+		t.Errorf("%d notes past maxTouched", n)
 	}
 }

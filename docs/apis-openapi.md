@@ -101,7 +101,9 @@ The document comes from the upstream there: `auto`, a path on it, or
 `none`. A `spec` URL and a `file` are set in tempeh.yaml only, as they have
 tempeh fetch or read what a page would name, and its error tell what is
 there. An API that has one keeps it when it is changed on the page; a copy
-of it looks on the upstream.
+of it looks on the upstream. The page and `GET /v1/openapi/apis` show such a
+URL without its user, password, query and fragment, to admins too; sent
+back as shown, it keeps the URL tempeh.yaml has, key and all.
 
 As for [MCP endpoints](mcp-servers.md#adding-and-changing-mcp-endpoints):
 only hosts tempeh serves; a change keeps the API's place in the list, and
@@ -148,9 +150,10 @@ split by their `style`. A JSON or form body is checked against its schema;
 other types only by their media type.
 
 **Bodies.** A body is read whole, up to the API's `max_body` (1M), before
-the rules run, gzip and deflate taken off first. All bodies read that way
-share 64 MiB. A larger body is checked while it streams, as any other, and
-`api.body_unchecked` says its schema was not checked.
+the rules run, gzip and deflate taken off first (deflate as zlib, else raw
+DEFLATE). All bodies read that way share 64 MiB. A larger body is checked
+while it streams, as any other, and `api.body_unchecked` says its schema
+was not checked; so does a body whose encoding tempeh can't take off.
 
 ### Supported schema keywords
 

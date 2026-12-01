@@ -164,3 +164,26 @@ func TestSessionFromCallback(t *testing.T) {
 		t.Fatalf("not a callback: %+v", ev.Request.Session)
 	}
 }
+
+// A login that hides which account the app takes starts a session of no
+// account: four such logins with one decoy are four accounts' sessions to
+// whoever uses them, not one.
+func TestSessionAmbiguousLoginNoAccount(t *testing.T) {
+	h := newHarness(t, "")
+	h.srv.Logins = login.New([]login.Endpoint{{Path: "/cookie", Method: "POST", Account: "email"}}, 10*time.Minute, []byte("key")).
+		WithSessions(24*time.Hour, nil)
+	for i := range 4 {
+		sid := fmt.Sprintf("%s%d", testSID, i)
+		_, ev := h.postLogin("/cookie?email=decoy@example.com&set="+url.QueryEscape("sid="+sid+"; Path=/"), fmt.Sprintf("u%d@example.com", i))
+		if !ev.Request.Login.AccountAmbiguous || len(ev.Request.Session.Started) != 1 {
+			t.Fatalf("login %d: %+v %+v", i, ev.Request.Login, ev.Request.Session)
+		}
+	}
+	var ev events.Event
+	for i := range 4 {
+		ev = h.getWith("/account", fmt.Sprintf("sid=%s%d", testSID, i), aBrowser)
+	}
+	if s := ev.Request.Session; s.ClientAccounts != 4 || s.SwarmAccounts != 4 {
+		t.Errorf("the harvester: %+v", s)
+	}
+}

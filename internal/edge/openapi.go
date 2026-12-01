@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"errors"
 	"io"
@@ -88,7 +89,10 @@ func (s *Server) learnAPI(rc *reqCtx) {
 }
 
 // decoded is a body without its Content-Encoding, if tempeh can take it
-// off within max bytes.
+// off within max bytes. "deflate" is zlib, as HTTP defines it and the
+// body inspector and body.text read it, else raw DEFLATE, as some clients
+// send it and some frameworks read it. A body that does not decode is
+// unchecked, never an empty one: its upstream may read what tempeh can't.
 func decoded(raw []byte, encoding string, max int64) ([]byte, bool) {
 	var zr io.Reader
 	switch strings.ToLower(strings.TrimSpace(encoding)) {
@@ -97,20 +101,27 @@ func decoded(raw []byte, encoding string, max int64) ([]byte, bool) {
 	case "gzip", "x-gzip":
 		gz, err := gzip.NewReader(bytes.NewReader(raw))
 		if err != nil {
-			return nil, true // not gzip: the upstream can't read it either
+			return nil, false
 		}
 		zr = gz
 	case "deflate":
+		if z, err := zlib.NewReader(bytes.NewReader(raw)); err == nil {
+			if out, ok := readUpTo(z, max); ok {
+				return out, true
+			}
+		}
 		zr = flate.NewReader(bytes.NewReader(raw))
 	default:
 		return nil, false
 	}
-	out, err := io.ReadAll(io.LimitReader(zr, max+1))
-	if int64(len(out)) > max {
+	return readUpTo(zr, max)
+}
+
+// readUpTo reads r whole if it holds at most max bytes and ends cleanly.
+func readUpTo(r io.Reader, max int64) ([]byte, bool) {
+	out, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil || int64(len(out)) > max {
 		return nil, false
-	}
-	if err != nil {
-		return nil, true
 	}
 	return out, true
 }

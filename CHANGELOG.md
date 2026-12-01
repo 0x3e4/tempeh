@@ -7,6 +7,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The list of APIs to edit (`GET /v1/openapi/apis`, the dashboard's *apis*
+  page) showed a `spec` URL as tempeh.yaml has it, with its user, password
+  and query, to viewers too. It shows it as the status does, without them;
+  sent back as shown, it keeps the URL tempeh.yaml has.
+- With `thresholds.hosts`, a request another site's page made built
+  reputation up to below the block of the host it named, while the
+  reputation counts on every host: a page embedding a lax host's URLs got
+  its visitors blocked on a stricter host. It builds reputation only to
+  below the lowest block of all hosts, and below the reputation that bans
+  (`state.offender_bans.penalty`) or drops in the kernel
+  (`kernel.escalate_penalty`) where those are lower, which also held
+  without hosts of their own.
+- The shares of failed logins (`login.swarm_failure_percent`,
+  `swarm_long_failure_percent`, `global_failure_percent`,
+  `session.login_failure_percent`) counted every attempt, also those tempeh
+  answered itself: a rule that refused a swarm's logins lowered the share it
+  acted on, so login-swarm, login-swarm-slow and login-pressure, enforced,
+  let about half to four in five of a credential-stuffing run through, and
+  attack mode or a full waiting room hid a run from them and from
+  session-harvest. A share is now of the logins the upstream answered; a
+  login tempeh answers itself is an attempt only. A login whose answer
+  never came (the upstream failed, the client went) no longer counts as
+  failed by its status either.
+- Forged CSP reports could grow the workers' shared page-scripts
+  inventory in Redis without bound (an origin a worker pushed out of its
+  own stayed there), until reading it failed on every worker, and could
+  fill a host's inventory for good, after which a real new origin, a
+  skimmer, was refused and never flagged. A worker now takes out of the
+  shared inventory what it no longer keeps; a pending or new origin no
+  network reported for 30 days is forgotten, by every worker, and a host
+  with nothing left; a full host makes room for a new origin (the oldest
+  with too few reports first, a known one never), and a full list of
+  hosts for a new host (one with pending origins only).
+- One client could take every place of an open waiting room with requests
+  without a cookie, each getting a new place, and keep every real visitor
+  queued. An address (IPv6: its /64) now holds one place, as it holds one
+  ticket: coming again without its cookie, it gets that place while it is
+  in use.
+- What a worker notes of the waiting room's visitors (to spare a store
+  read for half a minute) kept an entry for everyone let in, also after
+  the room closed. Notes older than half a minute go, every half minute.
+- A page-script alert put the origin, pages and URLs browsers reported
+  into the message as they came, so a forged report could ping a chat's
+  everyone or show a link of its own. They are made inert as in every
+  other alert, and an origin's host must be a host name (letters, digits,
+  dots, dashes) or an address.
+- `tempeh_challenge_everyone` could replace a waiting room a person, or
+  tempeh by itself, had opened with an MCP client's attack mode, which
+  `tempeh_end_bypass` could then end. It is refused, as for a person's
+  attack mode.
+- A summary link to many decisions showed an address its query named in
+  a header field (`headers.x-forwarded-for:203.0.113.7`) in full; it is
+  masked as in `client_ip:`, in any field. With pseudonyms, such a term in
+  a header that carries addresses is matched by its pseudonym, and a
+  network or a pattern there is refused, as for `client_ip:`.
+- The OpenAPI check read a `deflate` body as raw DEFLATE, so a zlib one,
+  as HTTP defines it, was checked as an empty body and passed an enforced
+  schema rule. It reads zlib, else raw DEFLATE, and a body that decodes as
+  neither (or a broken gzip one) is `api.body_unchecked`, not empty.
+- An upload the client broke off, or sent too slowly, counted as the
+  upstream's failure, so a few clients could make `waiting_room.auto`
+  open the waiting room. It counts against no upstream, as in the pool's
+  health.
+- A session started by a login that named several accounts, or hid which
+  one the app takes, was credited to the first of the names its client
+  chose: with one decoy in every login, `session.client_accounts` and
+  `session.swarm_accounts` stayed at 1 for a harvester using many
+  accounts' sessions. Such a session has no account and counts as itself,
+  also when another worker or a restart reads it from the log.
+
+### Added
+
+- Decisions by time. The search takes `timestamp:` (`time:`), as Graylog
+  names the field: `timestamp:>=now-1h`, `time:2026-11-30` (the whole day),
+  `time:[now-1d TO now-6h]`, `time:<2026-11-30T14:00`. A date stands for
+  all of its precision, as Elasticsearch reads one, and is in the zone
+  `tz=` names (the dashboard sends the browser's), UTC without it. The
+  decisions page has a time menu beside the search (the last 15 minutes
+  to 30 days, or from and to), shown as a pill, and a decision's trace
+  has *±5 min* for what else happened then. `GET /v1/events`, the summary
+  and the history take `time=` and `tz=` too.
+- A search of older decisions asks the log system for the time the filter
+  takes and no other: `time=` and what the query requires of
+  `timestamp:` set the search's time range in Graylog, Loki, OpenSearch
+  and Elasticsearch. A time that starts after memory's oldest decision
+  asks the log system nothing.
+- A shared link can be narrowed to a time; its scope names the moments in
+  UTC, fixed when the link is made.
+
 ## [0.36.0] - 2026-11-30
 
 ### Added

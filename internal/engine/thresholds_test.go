@@ -76,3 +76,21 @@ func TestHostThresholds(t *testing.T) {
 		}
 	}
 }
+
+func TestLowestBlock(t *testing.T) {
+	n := func(v int) *int { return &v }
+	s := &RuleSet{Thresholds: Thresholds{Challenge: 50, Block: 80}}
+	if got := s.LowestBlock(); got != 80 {
+		t.Errorf("no hosts: %d", got)
+	}
+	s.Hosts = []HostRule{{Pattern: "lax.example.com", HostThresholds: HostThresholds{Block: n(200)}},
+		{Pattern: "*.example.com", HostThresholds: HostThresholds{Challenge: n(20)}},
+		{Pattern: "shop.example.com", HostThresholds: HostThresholds{Block: n(60)}}}
+	if got := s.LowestBlock(); got != 60 {
+		t.Errorf("hosts: %d", got)
+	}
+	s.Thresholds.Block = 0
+	if got := s.LowestBlock(); got != 60 {
+		t.Errorf("only hosts block: %d", got)
+	}
+}

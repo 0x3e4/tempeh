@@ -93,9 +93,10 @@ Requests carry the address to your upstream as before (`X-Forwarded-For`,
 **Filters.** `ip=` on the dashboard, `/v1/events` and `ctl events` takes a
 pseudonym, or an address, which tempeh turns into today's pseudonym, and so
 does the search for an address (`client_ip:203.0.113.7`, the address as a
-word, or written as `/32` or `/128`). A network or a pattern of addresses
+word, or written as `/32` or `/128`), also in a header that carries
+addresses (`headers.x-forwarded-for:203.0.113.7`). A network or a pattern of addresses
 (`203.0.113.0/24`, `203.0.113.*`) can't be filtered, with or without a
-field: the events name no address. Nor can an address inside other text
+field, nor in such a header: the events name no address. Nor can an address inside other text
 without a field (`203.0.113.7:443`, `[2001:db8::7]`, `"from 203.0.113.7"`):
 give the address alone, or the field it is written in (`path:`).
 

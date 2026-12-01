@@ -35,6 +35,12 @@ this attempt included:
 | `login.swarm_long_attempts`, `_failures`, `_accounts`, `_failure_percent` | the swarm over `long_window`, a day: [slow swarms](#slow-swarms) |
 | `login.global_attempts`, `_failures`, `_failure_percent` | everything at this endpoint |
 
+A `_failure_percent` is the share of the logins the upstream answered that
+failed. A login tempeh answers itself (a rule refused it, attack mode
+challenged it, the waiting room queued it) counts as an attempt, but neither
+fails nor gets in. So a rule that refuses a swarm on its share keeps
+refusing it: the logins it refuses don't lower the share it acts on.
+
 `policies/default.yaml` has rules for these, in shadow. No signal is proof
 by itself, and offices and mobile networks share addresses, so they add up
 or ask for a challenge. Watch them, then enforce them under *Rules*.
@@ -109,9 +115,9 @@ request that carries one later gets `session.*`:
 | `session.age` | seconds since the login |
 | `session.device_changed` | another User-Agent or TLS fingerprint than the login's |
 | `session.client_changed` | another address (IPv6: another /64) than the login's |
-| `session.client_accounts` | the accounts whose sessions this address used over `window` (a session without an account counts as one) |
+| `session.client_accounts` | the accounts whose sessions this address used over `window` (a session without an account counts as one, so does one a login started that named several accounts or hid which) |
 | `session.swarm_accounts` | the same for this request's swarm |
-| `session.login_failure_percent` | the share of failed logins in the swarm that logged in |
+| `session.login_failure_percent` | the share of failed logins in the swarm that logged in, of those the upstream answered |
 | `session.login_unusual` | what was new about the place of the login that started it ([Unusual logins](#unusual-logins)) |
 
 Three rules use them, in shadow. `session-moved` scores a session used
@@ -284,8 +290,9 @@ and the four combine:
 
 For `failure_body` tempeh asks the upstream for an uncompressed answer, so a
 client asking for Brotli can't hide its failures, and hands the answer on
-whole. Only that endpoint's answers are read. A login tempeh refuses itself
-counts by its status alone.
+whole. Only that endpoint's answers are read. A login the upstream never
+answered (tempeh refused it, the upstream failed, the client went) counts
+as an attempt only.
 
 ## Identity providers
 

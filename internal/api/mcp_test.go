@@ -609,6 +609,17 @@ func TestMCPToolLimits(t *testing.T) {
 	if _, isErr := call("tempeh_end_bypass", `{"host":"all"}`); !isErr {
 		t.Fatal("ended a person's attack mode")
 	}
+	// A waiting room a person, or tempeh by itself, opened is not taken
+	// over with attack mode (to be ended next).
+	for _, reason := range []string{"by hand", "upstream overloaded: upstream errors: 100%"} {
+		_ = e.a.Edge.Bypass.Set(state.Bypass{Host: state.AllHosts, Mode: state.ModeWait, Until: time.Now().Add(time.Hour), Reason: reason, Created: time.Now()})
+		if _, isErr := call("tempeh_challenge_everyone", `{"host":"all","minutes":5,"reason":"x"}`); !isErr {
+			t.Fatalf("took over a waiting room (%s)", reason)
+		}
+		if b, _ := e.a.bypassOf("all"); b.Mode != state.ModeWait || b.Reason != reason {
+			t.Fatalf("the waiting room became %+v", b)
+		}
+	}
 	// A bypass (protection off) any client may end.
 	_ = e.a.Edge.Bypass.Set(state.Bypass{Host: state.AllHosts, Until: time.Now().Add(time.Hour), Reason: "by hand", Created: time.Now()})
 	if sc, isErr := call("tempeh_end_bypass", `{"host":"all"}`); isErr {
