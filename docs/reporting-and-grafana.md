@@ -293,6 +293,7 @@ one 401.
 | `GET /v1/nel` | viewer | whether tempeh asks browsers for [network error reports](network-errors.md#network-errors-browsers-report), and what those of the last 24 hours say: counts by host and kind, the latest |
 | `GET /v1/pagescripts` | viewer | what the sites' pages load as browsers report it ([Page scripts](page-scripts.md#page-scripts)): the settings and each host's inventory, new origins first |
 | `POST /v1/pagescripts/known` | operator | marks an origin a host's pages load as the site's (`host`, `kind`: `script` or `connect`, `origin`): no longer new |
+| `POST /v1/pagescripts/forget` | operator | forgets an origin (`host`, `kind`, `origin`), or with `host` alone every origin of the host no one marked known, on every worker; answers `{"forgotten": n}` |
 | `GET /v1/patterns?window=1h` | viewer | [rules suggested](anomalies.md#patterns-rules-from-an-attack) from what the suspicious requests had in common and good ones did not, each with its rule if added already |
 | `GET /v1/tls/names` | viewer | the names of the cipher suites, extensions and signature algorithms tempeh knows, by 4-digit hex code, and which cipher suites are weak ([The TLS hello](client-signals.md#the-tls-hello)) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |

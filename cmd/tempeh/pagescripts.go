@@ -43,7 +43,34 @@ func newPageScripts(cfg *config.Config, cl *cluster.Cluster, n *notify.Notifier,
 		log.Warn("a site's pages load from a new origin", "host", e.Host, "kind", e.Kind, "origin", e.Origin)
 		alertPageScript(cl, n, e)
 	}
+	s.OnFull = func(site string) {
+		log.Warn("a site's page-scripts inventory is full: forged reports may be filling it", "host", site)
+		alertPagesFull(cl, n, site)
+	}
 	return s
+}
+
+// alertPagesFull tells people that a host's inventory is full: once a day,
+// whichever worker saw it first.
+func alertPagesFull(cl *cluster.Cluster, n *notify.Notifier, site string) {
+	if !n.Enabled(notify.PageScript) {
+		return
+	}
+	if cl != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		first, err := cl.Claim(ctx, "pagescripts:full:"+site, time.Now().Add(23*time.Hour))
+		cancel()
+		if err == nil && !first {
+			return
+		}
+	}
+	n.Notify(notify.Event{Kind: notify.PageScript, Severity: notify.Warning,
+		Title: "Page-scripts inventory of " + notify.Untrusted(site, 200) + " is full",
+		Lines: []string{
+			"it holds " + strconv.Itoa(pagescripts.MaxEntries) + " origins: each new one pushes out an old one, the oldest with too few reports first",
+			"forged reports may be filling it; real new origins are still listed and flagged",
+			"to clear what no one marked known: forget the host's origins on the dashboard (System, status: Page scripts)",
+		}})
 }
 
 // alertPageScript tells people of an origin new to a site's pages: once,

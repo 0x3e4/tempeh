@@ -62,3 +62,54 @@ func (a *API) knownOrigin(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// ForgetOrigins is POST /v1/pagescripts/forget: an origin dropped from a
+// host's inventory (host, kind and origin), or every origin of the host
+// no one marked known (host alone), on every worker. Reported again, an
+// origin comes back as new.
+type ForgetOrigins struct {
+	Host   string `json:"host"`
+	Kind   string `json:"kind,omitempty"`
+	Origin string `json:"origin,omitempty"`
+}
+
+// ForgotOrigins is what it dropped.
+type ForgotOrigins struct {
+	Forgotten int `json:"forgotten"`
+}
+
+func (a *API) forgetOrigins(w http.ResponseWriter, r *http.Request) {
+	var req ForgetOrigins
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	host := stats.Host(req.Host)
+	one := req.Kind != "" || req.Origin != ""
+	if host == "" || one && (req.Kind != pagescripts.Script && req.Kind != pagescripts.Connect || req.Origin == "") {
+		writeErr(w, http.StatusBadRequest, "host, and kind (script or connect) and origin as the inventory lists them for one origin")
+		return
+	}
+	note(r, "host", host)
+	if a.Edge == nil || a.Edge.PageScripts == nil {
+		writeErr(w, http.StatusNotFound, "the inventory has no such host")
+		return
+	}
+	ps, now := a.Edge.PageScripts, time.Now()
+	if one {
+		note(r, "origin", req.Kind+" "+req.Origin)
+		if !ps.Forget(host, req.Kind, req.Origin, now) {
+			writeErr(w, http.StatusNotFound, "the inventory has no such origin for this host")
+			return
+		}
+		writeJSON(w, http.StatusOK, ForgotOrigins{Forgotten: 1})
+		return
+	}
+	ok, n := ps.ForgetHost(host, now)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "the inventory has no such host")
+		return
+	}
+	note(r, "forgotten", n)
+	writeJSON(w, http.StatusOK, ForgotOrigins{Forgotten: n})
+}

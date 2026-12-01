@@ -59,3 +59,47 @@ func TestPageScripts(t *testing.T) {
 		t.Errorf("after: %+v", s)
 	}
 }
+
+// POST /v1/pagescripts/forget drops an origin, or a host's origins no one
+// marked known, for an operator.
+func TestPageScriptsForget(t *testing.T) {
+	e := setup(t)
+	ps := pagescripts.NewStore(pagescripts.Options{Learn: time.Hour, Confirm: 1}, nil, "w1")
+	e.a.Edge.PageScripts = ps
+	for _, o := range []string{"https://cdn.example.net/a.js", "https://f1.example.net/x", "https://f2.example.net/x"} {
+		body, _ := json.Marshal(map[string]any{"csp-report": map[string]string{
+			"document-uri": "https://shop.example.com/", "blocked-uri": o, "effective-directive": "script-src-elem",
+		}})
+		ps.Take(body, "shop.example.com", "n1", "c1", time.Now())
+	}
+	ps.Confirm("shop.example.com", "script", "https://cdn.example.net", "ann", time.Now())
+	one, _ := json.Marshal(ForgetOrigins{Host: "shop.example.com", Kind: "script", Origin: "https://f1.example.net"})
+	if code := e.call("POST", "/v1/pagescripts/forget", "reader", one, nil); code != 403 {
+		t.Errorf("a reader: %d", code)
+	}
+	var got ForgotOrigins
+	if code := e.call("POST", "/v1/pagescripts/forget", "admin", one, &got); code != 200 || got.Forgotten != 1 {
+		t.Fatalf("one: %d %+v", code, got)
+	}
+	if code := e.call("POST", "/v1/pagescripts/forget", "admin", one, nil); code != 404 {
+		t.Errorf("again: %d", code)
+	}
+	for name, b := range map[string]string{
+		"kind only": `{"host":"shop.example.com","kind":"script"}`,
+		"bad kind":  `{"host":"shop.example.com","kind":"img","origin":"https://x.example.net"}`,
+		"no host":   `{}`,
+	} {
+		if code := e.call("POST", "/v1/pagescripts/forget", "admin", []byte(b), nil); code != 400 {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+	if code := e.call("POST", "/v1/pagescripts/forget", "admin", []byte(`{"host":"shop.example.com"}`), &got); code != 200 || got.Forgotten != 1 {
+		t.Fatalf("the host: %d %+v", code, got)
+	}
+	if sm := ps.Summaries(time.Now()); len(sm) != 1 || len(sm[0].Entries) != 1 || sm[0].Entries[0].State != pagescripts.Known {
+		t.Errorf("left: %+v", sm)
+	}
+	if code := e.call("POST", "/v1/pagescripts/forget", "admin", []byte(`{"host":"blog.example.com"}`), nil); code != 404 {
+		t.Errorf("no such host: %d", code)
+	}
+}

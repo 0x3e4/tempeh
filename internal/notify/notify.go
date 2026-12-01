@@ -86,7 +86,7 @@ var Kinds = []struct{ Kind, Means string }{
 	{MCP, "an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"},
 	{Anomaly, "traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"},
 	{LoginUnusual, "a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels"},
-	{PageScript, "a site's pages ran a script from an origin new to them, or sent data to one, as several visitors' browsers reported"},
+	{PageScript, "a site's pages ran a script from an origin new to them, or sent data to one, as several visitors' browsers reported; and once a day when a host's inventory of them is full"},
 }
 
 // Notifier queues events and delivers them in batches. Its options can be

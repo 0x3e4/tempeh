@@ -63,6 +63,14 @@ pages it was on and what was loaded. If it is the site's, an operator
 marks it *known* on the dashboard (or `POST /v1/pagescripts/known`), and
 it is never new again.
 
+An origin that is no one's (a forged report's, or one the pages no longer
+load) an operator *forgets*: on the dashboard, or with
+`POST /v1/pagescripts/forget` and its `host`, `kind` and `origin`. With
+the `host` alone, every origin of the host no one marked known goes. The
+host's learning does not start again: an origin reported after is new.
+With Redis every worker forgets it too, unless a network reported it
+since.
+
 Learning needs visitors: a host with few page views takes longer to show
 all it loads, and what a rare page loads may come up new after the
 learning. Mark it known once, and it stays so.
@@ -78,6 +86,8 @@ block. To keep forged reports from deciding what is new:
 | Networks | an origin counts only once `confirm` distinct networks reported it, every onion visitor one network. One that a single network reports while the host is learned stays *too few reports*, and comes up new later. |
 | Bounds | 60 reports a minute from one client, 1000 origins a host and 500 hosts. A full host makes room for a new origin: the oldest with too few reports goes first, then pending, new and learned ones; a known one never. A full list makes room for a new host: of those with pending origins only, the one reported longest ago |
 | Age | a pending or new origin no network reported for 30 days is forgotten, and a host with nothing left; forged ones go, what the pages load is reported again |
+| New origins | one network (/24, /64) adds at most 100 new origins an hour, over all hosts: filling a host takes many networks |
+| Full | a full host is said on the dashboard, with a button to forget its origins no one marked known, and alerted once a day (`page_script`): forged reports may be filling it |
 | Alerts | 5 an hour per host at most; past that, origins are flagged on the dashboard only |
 | Sites | a report about a page of another host is dropped |
 

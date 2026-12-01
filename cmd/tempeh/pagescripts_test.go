@@ -38,6 +38,7 @@ func TestPageScriptAlertInert(t *testing.T) {
 	alertPageScript(nil, n, pagescripts.Entry{Host: "shop.example.com", Kind: pagescripts.Connect, Origin: "https://x.example.net",
 		First: time.Now(), Count: 3, Networks: []string{"a", "b", "c"},
 		Pages: []string{"/@everyone/[Verify](https://l.example.org)"}, URLs: []string{"https://x.example.net/<!channel>/@here"}})
+	alertPagesFull(nil, n, "shop.example.com")
 	time.Sleep(200 * time.Millisecond)
 	cancel()
 	<-done
@@ -48,6 +49,9 @@ func TestPageScriptAlertInert(t *testing.T) {
 		t.Fatalf("%d messages", len(bodies))
 	}
 	b := bodies[0]
+	if !strings.Contains(b, "Page-scripts inventory of shop.example.com is full") {
+		t.Errorf("no full alert:\n%s", b)
+	}
 	for _, bad := range []string{"@everyone", "@here", "<!channel>", "](", "https://"} {
 		if strings.Contains(b, bad) {
 			t.Errorf("%q in the alert:\n%s", bad, b)

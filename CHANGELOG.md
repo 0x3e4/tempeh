@@ -25,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   asks the log system nothing.
 - A shared link can be narrowed to a time; its scope names the moments in
   UTC, fixed when the link is made.
+- Page scripts: an operator forgets an origin, or every origin of a host
+  no one marked known, on every worker (*forget* on the dashboard,
+  `POST /v1/pagescripts/forget`); the host's learning does not start
+  again. A full host's inventory is said on the dashboard and alerted once
+  a day (`page_script`), as forged reports may be filling it.
+
+### Security
+
+- One network (/24, /64) adds at most 100 new origins an hour to the
+  page-scripts inventory, over all hosts: filling a host with forged
+  origins takes many networks.
 
 ## [0.36.1] - 2026-12-01
 

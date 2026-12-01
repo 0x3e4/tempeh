@@ -6346,17 +6346,23 @@
       : tr("page_scripts is off: this is what was reported while it was on."));
     const still = learning.length ? el("p", { class: "meta" }, tr("Still learning:") + " ",
       ...learning.flatMap((s, i) => [i ? ", " : "", el("span", { translate: "no" }, clean(s.host)), " (" + tr("until {when}", { when: relative(s.learned) }) + ")"])) : null;
+    // A full inventory: a new origin pushes out an old one. Forged reports
+    // may be filling it; an operator can forget what no one marked known.
+    const crowded = sites.filter((s) => s.full).map((s) => el("p", { class: "meta" },
+      tr("The inventory of {host} is full: each new origin pushes out an old one, the oldest with too few reports first. Forged reports may be filling it.", { host: clean(s.host) }),
+      allowed.enabled ? [" ", sureButton(tr("forget its origins not marked known"), () => forgetOrigins({ host: s.host }), "psh:" + s.host)] : null));
     if (!rows.length) {
-      full(box, note, still, el("p", { class: "meta" }, tr("No report yet.")));
+      full(box, note, still, ...crowded, el("p", { class: "meta" }, tr("No report yet.")));
       return;
     }
     const what = (e) => e.kind === "connect" ? tr("sends to") : tr("runs a script from");
     const origin = (e) => /^[a-z]+:\/\//.test(e.origin)
       ? el("span", { class: "mono", translate: "no" }, ...urlParts(e.origin))
       : el("span", {}, { inline: tr("inline scripts"), eval: tr("eval"), "wasm-eval": tr("WebAssembly compiled at run time"), data: tr("data: addresses"), blob: tr("blob: addresses"), "trusted-types-sink": tr("a Trusted Types sink") }[e.origin] || clean(e.origin));
-    const act = (e) => allowed.enabled && (e.state === "new" || e.state === "pending")
-      ? sureButton(tr("known"), () => knownOrigin(e), "ps:" + e.host + " " + e.kind + " " + e.origin) : null;
-    full(box, note, still,
+    const act = (e) => allowed.enabled ? [
+      e.state === "new" || e.state === "pending" ? [sureButton(tr("known"), () => knownOrigin(e), "ps:" + e.host + " " + e.kind + " " + e.origin), " "] : null,
+      sureButton(tr("forget"), () => forgetOrigins({ host: e.host, kind: e.kind, origin: e.origin }), "psf:" + e.host + " " + e.kind + " " + e.origin)] : null;
+    full(box, note, still, ...crowded,
       grid("page-scripts", rows, [
         { key: "host", label: tr("host"), sort: (e) => e.host },
         { key: "origin", label: tr("origin"), sort: (e) => e.kind + " " + e.origin },
@@ -6384,6 +6390,22 @@
       return;
     }
     say(tr("{origin} is {host}'s now: no longer new.", { origin: clean(e.origin), host: clean(e.host) }));
+    await refresh();
+  }
+
+  // Forgets an origin, or a host's origins no one marked known, on every
+  // worker: reported again, an origin is new.
+  async function forgetOrigins(what) {
+    let got;
+    try {
+      got = await write("POST", "api/pagescripts/forget", JSON.stringify(what));
+    } catch (err) {
+      say(clean(err.message), true);
+      return;
+    }
+    say(what.origin
+      ? tr("{origin} is forgotten on {host}: reported again, it is new.", { origin: clean(what.origin), host: clean(what.host) })
+      : tr("{n} origins of {host} forgotten; those marked known stay.", { n: fmt((got && got.forgotten) || 0), host: clean(what.host) }));
     await refresh();
   }
 

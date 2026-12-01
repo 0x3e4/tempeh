@@ -188,7 +188,7 @@ func TestBounds(t *testing.T) {
 	for i := range maxEntries + 10 {
 		c := fmt.Sprintf("c%d", i)
 		at := t0.Add(time.Duration(i) * time.Second)
-		if ok, _ := s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://f%d.example.net/", i), "connect-src"), site, "n9", c, at); !ok {
+		if ok, _ := s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://f%d.example.net/", i), "connect-src"), site, fmt.Sprintf("n9-%d", i/newPerNetwork), c, at); !ok {
 			t.Fatalf("forged %d not kept", i)
 		}
 	}
@@ -391,7 +391,7 @@ func TestForgedFillForgotten(t *testing.T) {
 	at := t0.Add(2 * time.Hour)
 	for i := range maxEntries {
 		for _, n := range []string{"f1", "f2", "f3"} {
-			s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://f%d.example.net/", i), "connect-src"), site, n, fmt.Sprintf("%s-%d", n, i), at.Add(time.Duration(i)*time.Second))
+			s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://f%d.example.net/", i), "connect-src"), site, fmt.Sprintf("%s-%d", n, i/newPerNetwork), fmt.Sprintf("%s-%d", n, i), at.Add(time.Duration(i)*time.Second))
 		}
 	}
 	// The skimmer comes later: kept, and flagged once three networks saw it.
@@ -472,5 +472,86 @@ func TestOriginHostLike(t *testing.T) {
 		if got := originOf(in, doc); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
+	}
+}
+
+// One network adds at most newPerNetwork new origins an hour; a full host
+// is told of once a day; a person forgets an origin, or a host's origins
+// no one marked known, on every worker, and what is reported again comes
+// back as new.
+func TestForgetCapFull(t *testing.T) {
+	s := store(Options{Confirm: 1})
+	for i := range newPerNetwork + 20 {
+		s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://c%d.example.net/", i), "connect-src"), site, "n1", fmt.Sprintf("c%d", i), t0)
+	}
+	if n := len(s.Summaries(t0)[0].Entries); n != newPerNetwork {
+		t.Errorf("one network added %d in an hour", n)
+	}
+	if ok, _ := s.Take(rep("https://shop.example.com/", "https://later.example.net/", "connect-src"), site, "n1", "x", t0.Add(time.Hour)); !ok {
+		t.Error("the next hour")
+	}
+
+	var full []string
+	s = store(Options{Confirm: 1})
+	s.OnFull = func(site string) { full = append(full, site) }
+	for i := range maxEntries + 50 {
+		n := fmt.Sprintf("n%d", i/newPerNetwork)
+		s.Take(rep("https://shop.example.com/", fmt.Sprintf("https://f%d.example.net/", i), "connect-src"), site, n, n+fmt.Sprint(i), t0.Add(time.Duration(i)*time.Second))
+	}
+	if sm := s.Summaries(t0); !sm[0].Full || len(full) != 1 || full[0] != site {
+		t.Errorf("full: %v, told %v", sm[0].Full, full)
+	}
+	s.Take(rep("https://shop.example.com/", "https://g.example.net/", "connect-src"), site, "m", "m", t0.Add(25*time.Hour))
+	if len(full) != 2 {
+		t.Errorf("told again a day later: %v", full)
+	}
+
+	// Two workers; one forgets, the other follows on Sync.
+	now := time.Now()
+	set := &fakeSet{m: map[string]string{}}
+	a := NewStore(Options{Learn: time.Hour, Confirm: 1}, set, "w1")
+	b := NewStore(Options{Learn: time.Hour, Confirm: 1}, set, "w2")
+	for _, o := range []string{"https://forged.example.net/", "https://cdn.example.net/x.js"} {
+		a.Take(rep("https://shop.example.com/", o, "script-src-elem"), site, "n1", "c1", now)
+	}
+	a.Confirm(site, Script, "https://cdn.example.net", "ann", now)
+	b.Sync()
+	if len(b.Summaries(now)[0].Entries) != 2 {
+		t.Fatalf("b has %+v", b.Summaries(now))
+	}
+	if !a.Forget(site, Script, "https://forged.example.net", now) || a.Forget(site, Script, "https://none.example.net", now) {
+		t.Fatal("forget")
+	}
+	b.Sync()
+	if sm := b.Summaries(now); len(sm[0].Entries) != 1 || sm[0].Entries[0].Origin != "https://cdn.example.net" {
+		t.Errorf("b after the forget: %+v", sm)
+	}
+	for f := range set.m {
+		if strings.Contains(f, "forged.example.net") && !strings.HasPrefix(f, forgotten) {
+			t.Errorf("a field stayed: %s", f)
+		}
+	}
+
+	// The host's origins, but the known one; its learning stays done.
+	since := a.Summaries(now)[0].Since
+	a.Take(rep("https://shop.example.com/", "https://f2.example.net/", "connect-src"), site, "n2", "c2", now)
+	b.Sync()
+	if ok, n := a.ForgetHost(site, now.Add(time.Second)); !ok || n != 1 {
+		t.Errorf("forget the host: %v %d", ok, n)
+	}
+	b.Sync()
+	for _, st := range []*Store{a, b} {
+		if sm := st.Summaries(now); len(sm) != 1 || len(sm[0].Entries) != 1 || sm[0].Entries[0].State != Known || !sm[0].Since.Equal(since) {
+			t.Errorf("after forgetting the host: %+v", sm)
+		}
+	}
+	// Reported again: new, as anything after the learning.
+	later := now.Add(2 * time.Hour)
+	a.Take(rep("https://shop.example.com/", "https://f2.example.net/", "connect-src"), site, "n3", "c3", later)
+	if e := entry(t, a, Connect, "https://f2.example.net"); e.State != New {
+		t.Errorf("back: %+v", e)
+	}
+	if ok, _ := a.ForgetHost("nowhere.example.com", now); ok {
+		t.Error("forgot a host it doesn't have")
 	}
 }

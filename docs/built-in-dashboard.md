@@ -29,7 +29,7 @@ at its right end opens the pages.
 | | *mcp* | the [MCP servers](mcp-servers.md#mcp-servers-on-the-dashboard) behind tempeh, which admins add and change; tempeh's own MCP server and the clients allowed |
 | | *integrations* | the services, each with its state, beside the one open ([more](#integrations-on-the-dashboard)) |
 | | *pages* | the editor for the challenge and blocked [pages](pages.md#pages), with a preview |
-| system | *status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads; the upstream addresses and whether each is in use; the waiting rooms and the upstreams' load; the network errors browsers reported; what the sites' pages load, with new origins first and *known* for an operator ([Page scripts](page-scripts.md#page-scripts)); folded away, where the data is kept (files, Redis or memory) |
+| system | *status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads; the upstream addresses and whether each is in use; the waiting rooms and the upstreams' load; the network errors browsers reported; what the sites' pages load, with new origins first, *known* and *forget* for an operator, and a note on a full host ([Page scripts](page-scripts.md#page-scripts)); folded away, where the data is kept (files, Redis or memory) |
 | | *audit* | for admins: who changed what ([Audit log](reporting-and-grafana.md#audit-log)) |
 
 ### Integrations on the dashboard

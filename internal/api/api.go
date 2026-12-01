@@ -216,6 +216,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/rooms", read(a.roomsReport))
 	mux.HandleFunc("GET /v1/pagescripts", read(a.pageScriptsReport))
 	mux.HandleFunc("POST /v1/pagescripts/known", op(a.knownOrigin))
+	mux.HandleFunc("POST /v1/pagescripts/forget", op(a.forgetOrigins))
 	mux.HandleFunc("GET /v1/tls/names", read(a.tlsNames))
 	mux.HandleFunc("POST /v1/bans", op(a.addBan))
 	mux.HandleFunc("DELETE /v1/bans/{id}", op(a.removeBan))

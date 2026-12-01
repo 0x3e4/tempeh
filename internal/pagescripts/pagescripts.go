@@ -63,6 +63,9 @@ type Options struct {
 	Confirm int `yaml:"confirm" json:"confirm"`
 }
 
+// MaxEntries is how many origins a host's inventory holds.
+const MaxEntries = 1000
+
 // Defaults and bounds.
 const (
 	DefaultSample  = 20
@@ -73,7 +76,7 @@ const (
 	AlertsPerHour  = 5        // alerts a host, the others are only listed
 	perClient      = 60       // reports a client may send a minute
 	maxClients     = 10_000
-	maxEntries     = 1000 // per host
+	maxEntries     = MaxEntries
 	maxHosts       = 500
 	maxPages       = 5
 	maxURLs        = 5
@@ -83,6 +86,18 @@ const (
 	// is forgotten, and a host with nothing left. Forged origins, which
 	// nobody's browser loads, go; what the pages load is reported again.
 	maxAge = 30 * 24 * time.Hour
+	// newPerNetwork: new origins one network (/24, /64) may add in an
+	// hour, over all hosts. A forger needs many networks to fill a host;
+	// a page whose visitors report it comes from many.
+	newPerNetwork = 100
+	// fullEvery: how often a full host is told of at most.
+	fullEvery = 24 * time.Hour
+	// forgottenFor: how long a note of what a person forgot stays among
+	// the workers', for each to forget it too.
+	forgottenFor = 24 * time.Hour
+	// forgotten is the node part of those notes' fields: no node's name,
+	// which a host name gives, starts with a dash.
+	forgotten = "-forgotten-"
 )
 
 // Check fills in the defaults and checks the bounds.
@@ -150,6 +165,7 @@ type Shared interface {
 type host struct {
 	since   time.Time         // its first report: its learning starts
 	last    time.Time         // its latest report
+	full    time.Time         // when it was told of as full
 	entries map[string]*Entry // by kind and origin
 	alerts  []time.Time       // within the last hour
 }
@@ -165,10 +181,16 @@ type Store struct {
 	written map[string]time.Time // entry key: when this worker last wrote it to shared
 	minute  int64
 	clients map[string]int
+	hour    int64
+	newBy   map[string]int // new origins a network added this hour
 
 	// OnNew is called once an origin is flagged new, outside the lock, at
 	// most AlertsPerHour times an hour for a host.
 	OnNew func(Entry)
+	// OnFull is called, outside the lock, when a host's inventory is full
+	// and a new origin pushed out an old one (or found none to push out):
+	// at most once a day for a host. Forged reports may be filling it.
+	OnFull func(site string)
 
 	Accepted atomic.Uint64 // reports kept
 	Refused  atomic.Uint64 // reports not kept: malformed, another site's, too many
@@ -179,7 +201,7 @@ type Store struct {
 // NewStore makes a store; shared may be nil, node is this worker's
 // (cluster.node).
 func NewStore(opt Options, shared Shared, node string) *Store {
-	s := &Store{shared: shared, node: strings.ReplaceAll(node, "|", "_"), hosts: map[string]*host{}, written: map[string]time.Time{}, clients: map[string]int{}}
+	s := &Store{shared: shared, node: strings.ReplaceAll(node, "|", "_"), hosts: map[string]*host{}, written: map[string]time.Time{}, clients: map[string]int{}, newBy: map[string]int{}}
 	s.Configure(opt)
 	return s
 }
@@ -244,7 +266,7 @@ func (s *Store) Take(data []byte, site, network, client string, now time.Time) (
 	o := s.opt.Load()
 	var flagged *Entry
 	var gone, goneSites []string
-	alert := false
+	alert, full := false, false
 	s.mu.Lock()
 	h := s.hosts[site]
 	if h == nil {
@@ -266,11 +288,21 @@ func (s *Store) Take(data []byte, site, network, client string, now time.Time) (
 	id := kind + " " + origin
 	e := h.entries[id]
 	if e == nil {
+		if !s.newFrom(hashOf(network), now) {
+			s.mu.Unlock()
+			s.forget(gone, goneSites)
+			s.Refused.Add(1)
+			return false, nil
+		}
 		if len(h.entries) >= maxEntries {
+			if now.Sub(h.full) >= fullEvery {
+				h.full, full = now, true
+			}
 			old := h.evict(o.Confirm)
 			if old == nil {
 				s.mu.Unlock()
 				s.forget(gone, goneSites)
+				s.tellFull(site, full)
 				s.Refused.Add(1)
 				return false, nil
 			}
@@ -307,6 +339,7 @@ func (s *Store) Take(data []byte, site, network, client string, now time.Time) (
 	}
 	s.mu.Unlock()
 	s.forget(gone, goneSites)
+	s.tellFull(site, full)
 	s.Accepted.Add(1)
 	s.share(e, changed, now)
 	if flagged != nil {
@@ -398,6 +431,95 @@ func (s *Store) forget(keys, sites []string) {
 	if s.shared != nil {
 		_ = s.shared.Delete(fields...)
 	}
+}
+
+// newFrom counts a new origin a network reports, within newPerNetwork an
+// hour. Past maxClients networks in the hour, a new one is let through
+// uncounted: what so many networks report is worth seeing. Caller holds mu.
+func (s *Store) newFrom(network string, now time.Time) bool {
+	if h := now.Unix() / 3600; h != s.hour {
+		s.hour, s.newBy = h, map[string]int{}
+	}
+	n, seen := s.newBy[network]
+	switch {
+	case n >= newPerNetwork:
+		return false
+	case seen || len(s.newBy) < maxClients:
+		s.newBy[network] = n + 1
+	}
+	return true
+}
+
+// tellFull tells of a full host, if it is time to.
+func (s *Store) tellFull(site string, now bool) {
+	if now && s.OnFull != nil {
+		s.OnFull(site)
+	}
+}
+
+// Forget drops an origin from a host's inventory, here and, with Redis,
+// on every worker: one forged reports put there, or one the pages no
+// longer load. Reported again, it comes back as any new origin. It
+// reports whether the inventory had it.
+func (s *Store) Forget(site, kind, origin string, now time.Time) bool {
+	id := kind + " " + origin
+	s.mu.Lock()
+	h := s.hosts[site]
+	var e *Entry
+	if h != nil {
+		e = h.entries[id]
+		delete(h.entries, id)
+	}
+	s.mu.Unlock()
+	if e == nil {
+		return false
+	}
+	s.forget([]string{e.Key()}, nil)
+	s.tombstone("origin "+e.Key(), now)
+	return true
+}
+
+// ForgetHost drops every origin of a host's inventory no person marked
+// known, here and on every worker: what forged reports filled it with.
+// Its learning is not started again: what comes after is new. It reports
+// whether the inventory has the host, and how many origins it dropped.
+func (s *Store) ForgetHost(site string, now time.Time) (bool, int) {
+	s.mu.Lock()
+	keys := s.forgetHost(site, now)
+	s.mu.Unlock()
+	if keys == nil {
+		return false, 0
+	}
+	s.forget(keys, nil)
+	s.tombstone("host "+site, now)
+	return true, len(keys)
+}
+
+// forgetHost drops a host's origins no person marked known and no network
+// reported after at; caller holds mu. It returns their keys, not nil when
+// the host is there.
+func (s *Store) forgetHost(site string, at time.Time) []string {
+	h := s.hosts[site]
+	if h == nil {
+		return nil
+	}
+	keys := []string{}
+	for id, e := range h.entries {
+		if e.State != Known && !e.Last.After(at) {
+			keys = append(keys, e.Key())
+			delete(h.entries, id)
+		}
+	}
+	return keys
+}
+
+// tombstone tells the other workers what a person forgot.
+func (s *Store) tombstone(what string, now time.Time) {
+	if s.shared == nil {
+		return
+	}
+	t, _ := json.Marshal(now)
+	_ = s.shared.Put(forgotten+"|"+what, string(t))
 }
 
 // stale says whether an entry is one to forget: pending or new, and no
@@ -585,14 +707,38 @@ func (s *Store) Sync() error {
 	if err != nil {
 		return err
 	}
-	// What no network reported for maxAge goes from the workers'
-	// inventory too, whoever wrote it (a worker that is gone included),
-	// unless it was written anew since.
+	// What a person forgot on any worker: gone here too, unless a network
+	// reported it since. The note itself goes after forgottenFor.
 	now := time.Now()
 	var old []string
+	origins, sites := map[string]time.Time{}, map[string]time.Time{}
 	for f, v := range fields {
+		node, k, _ := strings.Cut(f, "|")
+		if node != forgotten {
+			continue
+		}
+		delete(fields, f)
+		var t time.Time
+		if json.Unmarshal([]byte(v), &t) != nil || now.Sub(t) >= forgottenFor {
+			old = append(old, f, v)
+		} else if key, ok := strings.CutPrefix(k, "origin "); ok {
+			origins[key] = t
+		} else if site, ok := strings.CutPrefix(k, "host "); ok {
+			sites[site] = t
+		}
+	}
+	// What no network reported for maxAge goes from the workers'
+	// inventory too, whoever wrote it (a worker that is gone included),
+	// unless it was written anew since; and so does what was forgotten.
+	for f, v := range fields {
+		_, k, _ := strings.Cut(f, "|")
 		var e Entry
-		if _, k, _ := strings.Cut(f, "|"); !strings.HasPrefix(k, "since ") && json.Unmarshal([]byte(v), &e) == nil && stale(&e, now) {
+		if strings.HasPrefix(k, "since ") || json.Unmarshal([]byte(v), &e) != nil {
+			continue
+		}
+		t, byOrigin := origins[k]
+		ht, byHost := sites[e.Host]
+		if stale(&e, now) || byOrigin && !e.Last.After(t) || byHost && e.State != Known && !e.Last.After(ht) {
 			old = append(old, f, v)
 			delete(fields, f)
 		}
@@ -602,6 +748,22 @@ func (s *Store) Sync() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var keys []string
+	for key, t := range origins {
+		site, id, _ := strings.Cut(key, " ")
+		if h := s.hosts[site]; h != nil {
+			if e := h.entries[id]; e != nil && !e.Last.After(t) {
+				delete(h.entries, id)
+				keys = append(keys, key)
+			}
+		}
+	}
+	for site, t := range sites {
+		keys = append(keys, s.forgetHost(site, t)...)
+	}
+	for _, k := range keys {
+		delete(s.written, k)
+	}
 	for _, f := range slices.Sorted(maps.Keys(fields)) { // the hosts' since first
 		_, k, _ := strings.Cut(f, "|")
 		if site, ok := strings.CutPrefix(k, "since "); ok {
@@ -741,7 +903,10 @@ type Summary struct {
 	Learning bool      `json:"learning"`
 	Learned  time.Time `json:"learned"` // when its learning ends, or ended
 	New      int       `json:"new"`
-	Entries  []Entry   `json:"entries"`
+	// Full: it holds as many origins as it can; a new one pushes out an
+	// old one (or, all of them known, is refused).
+	Full    bool    `json:"full,omitempty"`
+	Entries []Entry `json:"entries"`
 }
 
 // Summaries are the hosts' inventories, those with new origins first.
@@ -750,7 +915,8 @@ func (s *Store) Summaries(now time.Time) []Summary {
 	s.mu.Lock()
 	out := make([]Summary, 0, len(s.hosts))
 	for site, h := range s.hosts {
-		sm := Summary{Host: site, Since: h.since, Learning: now.Sub(h.since) < o.Learn, Learned: h.since.Add(o.Learn), Entries: make([]Entry, 0, len(h.entries))}
+		sm := Summary{Host: site, Since: h.since, Learning: now.Sub(h.since) < o.Learn, Learned: h.since.Add(o.Learn),
+			Full: len(h.entries) >= maxEntries, Entries: make([]Entry, 0, len(h.entries))}
 		for _, e := range h.entries {
 			cp := *e
 			cp.Reports, cp.Networks = len(e.Networks), nil // only their number matters to a reader
