@@ -572,6 +572,15 @@ button.stat .figure__note { text-decoration: underline dotted; text-underline-of
 .query { gap: var(--space-sm); margin-bottom: var(--space-2xs); }
 .query .search { flex: 1 1 min(24rem, 100%); max-width: none; }
 .query .cols-menu { margin-left: 0; }
+/* the time the list shows: presets, then a range of this browser's clock */
+.time-panel { width: 23rem; }
+.time-menu summary.is-set { border-color: var(--color-accent); color: var(--color-accent); }
+.time-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2xs) var(--space-sm); }
+.time-presets .link { justify-self: start; min-height: 32px; font-size: var(--text-sm); }
+.time-presets .link[aria-pressed="true"] { color: var(--color-accent); }
+.time-range { display: grid; gap: var(--space-xs); }
+.time-range__end { display: grid; grid-template-columns: 3rem minmax(0, 1fr); align-items: center; gap: var(--space-xs); font-size: var(--text-sm); color: var(--color-ink-2); }
+.time-range .btn { justify-self: end; }
 .search__field { position: relative; flex: 1; min-width: 0; display: flex; }
 .input[aria-invalid="true"] { border-color: var(--color-error); }
 .query__foot { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2xs) var(--space-md); margin-bottom: var(--space-sm); }

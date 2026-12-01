@@ -758,14 +758,30 @@ func (a *API) listEvents(w http.ResponseWriter, r *http.Request) {
 // ?rule=, ?country=, ?asn= (24940 or AS24940), ?host=, ?path= (as the top-N
 // tables list it), ?category= (unknown for none), ?status= (404, or a class:
 // 4xx), ?mcp= (an endpoint, or a call as the MCP calls list names it),
-// ?bot= with ?verified= (yes, no: not verified, unverifiable) and ?q= (a query
-// in Lucene's syntax: package search).
-func eventFilter(q url.Values) (func(*events.Event) bool, error) {
+// ?bot= with ?verified= (yes, no: not verified, unverifiable), ?q= (a query
+// in Lucene's syntax: package search) and ?time= (as timestamp: takes it:
+// >=now-1h, [2026-11-30 TO 2026-12-01]), its dates in ?tz= (an IANA zone,
+// UTC without one).
+func eventFilter(q url.Values) (func(*events.Event) bool, error) { return eventFilterAt(q, time.Now()) }
+
+// eventFilterAt is eventFilter with now what the times count from, so a
+// search of older decisions narrows by the same window the filter takes.
+func eventFilterAt(q url.Values, now time.Time) (func(*events.Event) bool, error) {
 	action, ip, rule, country := q.Get("action"), q.Get("ip"), q.Get("rule"), strings.ToUpper(q.Get("country"))
 	host, path := stats.Host(q.Get("host")), q.Get("path")
-	query, err := search.Parse(q.Get("q"))
+	loc, err := zone(q.Get("tz"))
+	if err != nil {
+		return nil, err
+	}
+	query, err := search.ParseIn(q.Get("q"), now, loc)
 	if err != nil {
 		return nil, errors.New("q: " + err.Error())
+	}
+	var during *search.Query
+	if v := q.Get("time"); v != "" {
+		if during, err = search.ParseTime(v, now, loc); err != nil {
+			return nil, errors.New("time: " + strings.TrimPrefix(err.Error(), "timestamp: "))
+		}
 	}
 	category, mcpCall, bot, verified := q.Get("category"), q.Get("mcp"), q.Get("bot"), q.Get("verified")
 	if category == "unknown" {
@@ -894,11 +910,29 @@ func eventFilter(q url.Values) (func(*events.Event) bool, error) {
 				return false
 			}
 		}
-		if !query.Match(e) {
+		if !during.Match(e) || !query.Match(e) {
 			return false
 		}
 		return true
 	}, nil
+}
+
+// zone reads ?tz=: an IANA zone (Europe/Vienna) a query's dates without an
+// offset are in, as the dashboard sends the browser's; UTC without one.
+// Local is refused: what the server's clock is set to says nothing about
+// whoever asks.
+func zone(name string) (*time.Location, error) {
+	if name == "" {
+		return time.UTC, nil
+	}
+	if len(name) > 64 || name == "Local" {
+		return nil, errors.New("tz: a time zone such as Europe/Vienna or UTC")
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, errors.New("tz: a time zone such as Europe/Vienna or UTC")
+	}
+	return loc, nil
 }
 
 func matched(e *events.Event, rule string) bool {

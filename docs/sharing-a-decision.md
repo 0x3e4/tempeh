@@ -29,7 +29,8 @@ links and withdraws them.
 Filter the decisions (a client, a network, a country, a path, a host, a
 bot, an MCP call, a search), and the share button beside the search shares
 what the list shows, as one report. It takes every decision the filter
-picks in memory, the newest 10,000 at most.
+picks in memory, the newest 10,000 at most. A time from the time menu
+narrows it but picks nothing alone; the report names it in UTC.
 
 ```sh
 tempeh ctl share -ip 203.0.113.7 -action block -note "Everything we refused of yours today."

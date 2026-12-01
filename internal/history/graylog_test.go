@@ -306,3 +306,49 @@ func TestGraylogOneMomentHoldsMany(t *testing.T) {
 		t.Fatalf("read %d of 1280", len(seen))
 	}
 }
+
+// A window (From, Until) is the only time the search asks Graylog for: it
+// reads the decisions in it, From's in and Until's out, and none past it.
+// One that starts after the ring's oldest asks nothing at all.
+func TestGraylogWindow(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	f := &fakeGraylog{}
+	for i := range 40 {
+		f.msgs = append(f.msgs, shipped(i, now.Add(-time.Duration(i)*time.Second), "block"))
+	}
+	g := newTestSource(t, f, now)
+	p, err := g.Search(context.Background(), Query{Before: now, Limit: 50, From: now.Add(-20 * time.Second), Until: now.Add(-10 * time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, ev := range p.Events {
+		ids = append(ids, ev.Request.ID)
+	}
+	if strings.Join(ids, ",") != "r0011,r0012,r0013,r0014,r0015,r0016,r0017,r0018,r0019,r0020" || p.Cursor != "" {
+		t.Errorf("window read %v, cursor %q", ids, p.Cursor)
+	}
+	tr, _ := f.lastBody["timerange"].(map[string]any)
+	if tr["from"] != "2026-11-16T11:59:39.999Z" || tr["to"] != "2026-11-16T11:59:50.000Z" {
+		t.Errorf("asked for %v", tr)
+	}
+	// Paging on keeps to the window.
+	p, _ = g.Search(context.Background(), Query{Before: now, Limit: 4, From: now.Add(-20 * time.Second), Until: now.Add(-10 * time.Second)})
+	p, _ = g.Search(context.Background(), Query{Cursor: p.Cursor, Limit: 50, From: now.Add(-20 * time.Second), Until: now.Add(-10 * time.Second)})
+	if len(p.Events) != 6 || p.Events[0].Request.ID != "r0015" || p.Events[5].Request.ID != "r0020" || p.Cursor != "" {
+		t.Errorf("the next page: %d %v", len(p.Events), p.Cursor)
+	}
+	asked := f.requests
+	for _, q := range []Query{
+		{Before: now.Add(-30 * time.Second), Limit: 5, From: now.Add(-10 * time.Second)},             // starts after the ring's oldest
+		{Before: now, Limit: 5, From: now.Add(-10 * time.Second), Until: now.Add(-20 * time.Second)}, // ends before it starts
+		{Before: now, Limit: 5, Until: now.Add(-31 * 24 * time.Hour)},                                // ends past max_age
+	} {
+		if p, err := g.Search(context.Background(), q); err != nil || len(p.Events) != 0 || p.Cursor != "" {
+			t.Errorf("an empty window found %d, %v", len(p.Events), err)
+		}
+	}
+	if f.requests != asked {
+		t.Errorf("empty windows asked Graylog %d times", f.requests-asked)
+	}
+}

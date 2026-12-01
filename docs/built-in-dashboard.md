@@ -222,6 +222,12 @@ jumps to it.
 - **Count:** under the field stands how many decisions in memory match.
   With `events.history` set, a button searches [the log
   system](log-shipping-syslog-gelf-loki.md#older-decisions-from-the-log-system) for older ones.
+- **Time:** the clock beside the search picks the time the list shows:
+  the last 15 minutes to 30 days, which move with the clock, or from and
+  to on this browser's clock. It stands as a pill like the other filters,
+  and stays when a click picks another client or rule. In a decision's
+  trace, *±5 min* shows what else happened around it.
+  ([More](#times))
 - **Mistakes:** a query that does not read says why. One still being typed
   (`country:`, a trailing `AND`, an open quote) waits for Enter and says what
   it lacks; the list waits too.
@@ -361,6 +367,7 @@ finds something here finds the same where log shipping sends decisions.
 | `status:[400 TO 499]`, `status:4xx`, `score:>=50` | a range of numbers; `{ }` leave the ends out, `*` leaves one open |
 | `path:/wp-*`, `ua:*curl*` | `*` matches any run of characters within a value, `?` one |
 | `_exists_:bot` | the field is set |
+| `timestamp:>=now-1h`, `time:2026-11-30` | a time: [below](#times) |
 
 A word without a field is searched for as a part of the request id,
 client, network, JA4, host, path and query, user agent, bot and its
@@ -369,7 +376,8 @@ titles of matched rules: `sqlmap` finds `sqlmap/1.8.2`. A field's value is
 the whole value, as Graylog matches fields: `path:/wp-login.php` is that
 path, `path:/wp-*` every path that starts so. Neither cares about case.
 
-The fields, with shorter names in brackets: `request_id` (`id`),
+The fields, with shorter names in brackets: `timestamp` (`time`: when it
+was decided, [below](#times)), `request_id` (`id`),
 `client_ip` (`ip`: an address, a network such as `203.0.113.0/24`, or a
 pattern), `method`, `scheme`, `http_host` (`host`), `path` (as sent, or as
 the top lists show it), `query`, `proto`, `status`, `action`, `score`,
@@ -392,8 +400,8 @@ and `duration_ms`. Each
 the dashboard lists and suggests them only while that service looks
 addresses up (not while it is off, nor with `privacy.addresses:
 pseudonymize`).
-Ranges take `status`, `score`, `asn`, `duration_ms` and a lookup's
-numbers.
+Ranges take `status`, `score`, `asn`, `duration_ms`, a lookup's numbers
+and `timestamp`.
 
 A request header is a field by its name: `headers.<name>`, or
 `header.<name>`, such as `headers.via:*squid*` or
@@ -426,6 +434,46 @@ as typed, finds every decision the query matches and maybe more, and
 tempeh runs the whole query on what comes back. A [shared link](sharing-a-decision.md#sharing-a-decision)
 picked by a query needs one that names decisions: `NOT bot:Googlebot` alone
 picks none. Its summary masks the addresses in the query as it masks `ip=`.
+
+### Times
+
+`timestamp` (`time` for short) is when tempeh decided, as GELF and Graylog
+name it, so `timestamp:>=now-1h` finds the same there.
+
+| Query | Finds |
+| --- | --- |
+| `time:>=now-2h` | the last two hours |
+| `time:[now-1d TO now-6h]` | from a day ago to six hours ago |
+| `time:2026-11-30` | that whole day |
+| `time:[2026-11-28 TO 2026-11-30]` | the 28th to the end of the 30th |
+| `time:<2026-11-30T14:00` | before 14:00 |
+| `time:"2026-11-30 14:05"` | that minute; a space needs quotes, or write `T` |
+
+A relative time is `now`, or `now` minus (or plus) a number of `s`, `m`,
+`h`, `d` (24 hours) or `w`. A date is a day (`2026-11-30`), an hour
+(`2026-11-30T14`), a minute, a second or finer, with `Z` or an offset
+(`+01:00`) if you like. It stands for all of its precision, as
+Elasticsearch and Graylog read a date: `<=2026-11-30` takes that day,
+`<2026-11-30` ends before it, `[` `]` take the ends and `{` `}` leave them
+out. A relative time alone (`time:now-2h`) is a moment, not a stretch of
+time, and the search asks for a comparison instead.
+
+**Zones.** A date without an offset is on the dashboard's clock: it sends
+the browser's zone with every search (`tz=Europe/Vienna`). `GET
+/v1/events`, `tempeh ctl events -q` and MCP clients read it as UTC unless
+`tz=` says otherwise. A day where the clocks change is 23 or 25 hours
+long.
+
+**In the log system.** Searching older decisions, tempeh sets the log
+system's time range to what the filter allows: the time menu's window and
+what the query requires of `timestamp`, never a time under `OR` or `NOT`.
+A window older than memory finds nothing there, and the list offers the
+log system; one that starts after memory's oldest decision asks it
+nothing.
+
+**Shared links** can be narrowed to a time but not picked by one, as
+every decision of an hour is anyone's. The link's summary names its time
+in UTC, as it was when the link was made.
 
 ## What tempeh saved
 

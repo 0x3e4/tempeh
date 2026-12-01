@@ -181,6 +181,21 @@
         <button type="button" class="btn btn--icon" id="ledger-share" aria-pressed="false" aria-label="Share the decisions the list shows" title="Share the decisions the list shows" hidden>
           <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M12 1a3 3 0 1 1-2.8 4.1L6.9 6.4a3 3 0 0 1 0 3.2l2.3 1.3A3 3 0 1 1 8.8 13L6 11.4a3 3 0 1 1 0-6.8L8.8 3A3 3 0 0 1 12 1z"/></svg>
         </button>
+        <details class="menu time-menu" id="ledger-time">
+          <summary class="btn btn--icon" aria-label="Time of the decisions" title="Time">
+            <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1zm0 2a5 5 0 1 0 0 10A5 5 0 0 0 8 3zm1 1.5V7.6l2.2 2.2-1.4 1.4L7 8.4V4.5z"/></svg>
+          </summary>
+          <div class="menu__panel time-panel">
+            <p class="menu__state">The time the list shows. For a time before what memory holds, the list offers the log system.</p>
+            <div class="time-presets" id="ledger-time-presets"></div>
+            <form class="time-range" id="ledger-time-range">
+              <label class="time-range__end"><span>since</span> <input type="datetime-local" class="input" id="time-from"></label>
+              <label class="time-range__end"><span>until</span> <input type="datetime-local" class="input" id="time-to"></label>
+              <button type="submit" class="btn">apply</button>
+            </form>
+            <p class="meta">Times are this browser's clock. In the search: <code translate="no">timestamp:&gt;=now-1h</code>.</p>
+          </div>
+        </details>
         <details class="menu cols-menu" id="ledger-cols">
           <summary class="btn btn--icon" aria-label="Columns of the decisions" title="Columns">
             <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M1 2h14v12H1zm2 2v8h2V4zm4 0v8h2V4zm4 0v8h2V4z"/></svg>
@@ -208,6 +223,7 @@
             <tr><td translate="no"><button type="button" class="link" data-q="status:[400 TO 499] AND score:&gt;=50">status:[400 TO 499] AND score:&gt;=50</button></td><td>ranges of numbers</td></tr>
             <tr><td translate="no"><button type="button" class="link" data-q="path:/wp-*">path:/wp-*</button></td><td>* and ? within a value; a field matches the whole value</td></tr>
             <tr><td translate="no"><button type="button" class="link" data-q="_exists_:bot">_exists_:bot</button></td><td>the field is set</td></tr>
+            <tr><td translate="no"><button type="button" class="link" data-q="timestamp:&gt;=now-1h">timestamp:&gt;=now-1h</button></td><td>the last hour; also 2026-11-30, or [now-1d TO now-6h]</td></tr>
           </tbody>
         </table>
         <p class="query__fields-head">Fields, a click adds one:</p>

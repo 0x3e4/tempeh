@@ -59,6 +59,10 @@ func (t *term) match(e *events.Event) bool {
 	if f == nil {
 		return t.anywhere(e)
 	}
+	if f.kind == timeField {
+		at := e.Request.Time
+		return !at.IsZero() && (t.kind == exists || inSpan(at, t.from, t.until))
+	}
 	if f.kind == numberField {
 		v, ok := f.num(e)
 		switch {

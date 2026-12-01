@@ -161,7 +161,7 @@ func (a *API) createShare(w http.ResponseWriter, r *http.Request) {
 // narrow what those picked: every 4xx or every browser would be anyone's.
 var (
 	shareFilters = []string{"ip", "asn", "country", "host", "path", "rule", "q", "mcp", "bot", "api", "op", "backend"}
-	shareNarrows = []string{"action", "category", "status", "verified"}
+	shareNarrows = []string{"action", "category", "status", "verified", "time", "tz"}
 )
 
 // createShares makes a link to the report of several decisions: a client's,
@@ -282,6 +282,31 @@ func maskPattern(p string) string {
 	return strings.Join(groups, sep) + sep + "*"
 }
 
+// timeScope is a link's time= as the moments it reaches, in UTC: a window
+// that moves with the clock (>=now-1h) is fixed when the link is made, as
+// the decisions it holds are.
+func timeScope(v, tz string, now time.Time) string {
+	loc, err := zone(tz)
+	if err != nil {
+		loc = time.UTC
+	}
+	p, err := search.ParseTime(v, now, loc)
+	if err != nil {
+		return ""
+	}
+	const layout = "2006-01-02 15:04:05 UTC"
+	from, until := p.Window()
+	switch {
+	case !from.IsZero() && !until.IsZero():
+		return "from " + from.UTC().Format(layout) + " to before " + until.UTC().Format(layout)
+	case !from.IsZero():
+		return "from " + from.UTC().Format(layout)
+	case !until.IsZero():
+		return "before " + until.UTC().Format(layout)
+	}
+	return ""
+}
+
 // shareScope says how a link's decisions were picked, as the report shows
 // it: with the client's address masked in the summary.
 func shareScope(q url.Values, detail string) string {
@@ -363,6 +388,11 @@ func shareScope(q url.Values, detail string) string {
 	}
 	add("category", "category", same)
 	add("status", "status", same)
+	if v := q.Get("time"); v != "" {
+		if s := timeScope(v, q.Get("tz"), time.Now()); s != "" {
+			parts = append(parts, s)
+		}
+	}
 	switch q.Get("action") {
 	case "block":
 		parts = append(parts, "refused")

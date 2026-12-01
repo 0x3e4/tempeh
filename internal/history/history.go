@@ -57,6 +57,10 @@ type Query struct {
 	Match string
 	// Keep is the whole filter, applied to every decision read back.
 	Keep func(*events.Event) bool
+	// From and Until are the time every decision Keep takes is in (from
+	// inclusive, until exclusive, a zero end open): the search asks the
+	// log system for no time outside it.
+	From, Until time.Time
 }
 
 // Page is what a search found, newest first, and where the next starts.
@@ -145,6 +149,13 @@ func (p *pager) page(ctx context.Context, q Query) (Page, error) {
 	}
 	limit := min(max(q.Limit, 1), 500)
 	floor := p.now().Add(-p.maxAge)
+	if q.From.After(floor) {
+		floor = q.From.Add(-time.Nanosecond) // the floor itself is out: From is in
+	}
+	if !q.Until.IsZero() && !q.Until.After(c.Before) {
+		// Searches reach the cursor's time inclusive, the window's end not.
+		c = cursor{Before: q.Until.Add(-time.Nanosecond), Top: c.Top}
+	}
 	var out []events.Event
 	for range maxBatches {
 		if !c.Before.After(floor) {

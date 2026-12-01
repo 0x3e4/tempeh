@@ -50,7 +50,10 @@
   // pick decisions on their own; the rest only narrow, as a shared link
   // needs one of PICKS.
   const PICKS = ["ip", "rule", "country", "asn", "path", "q", "mcp", "bot", "api", "op", "backend"];
-  const FILTERS = [...PICKS, "verified", "category", "status"];
+  const FILTERS = [...PICKS, "verified", "category", "status", "time"];
+  // The browser's zone: a time filter's dates without an offset are in it
+  // (?tz=, which the URL leaves out: another browser has its own).
+  const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
 
   const q = new URLSearchParams(location.search);
   const state = {
@@ -76,6 +79,7 @@
     verified: VERIFIED.includes(q.get("verified")) ? q.get("verified") : "", // and whether that held
     category: q.get("category") || "", // a client category, unknown for none
     status: /^[1-5](xx|\d\d)$/.test(q.get("status") || "") ? q.get("status") : "", // a response status or class
+    time: (q.get("time") || "").slice(0, 200), // the time the list shows, as timestamp: takes it (>=now-1h)
     off: new Set((q.get("off") || "").split(",").filter((k) => LINES.includes(k))), // lines hidden on the chart
     event: q.get("event") || "",
     before: q.get("before") || "", // cursor: the page starts after this request id
@@ -507,6 +511,12 @@
 
   function filterParams(p) {
     for (const k of FILTERS) if (state[k]) p.set(k, state[k]);
+  }
+
+  // The filters as the API reads them: with the zone their dates are in.
+  function apiFilterParams(p) {
+    filterParams(p);
+    if (TZ && (state.time || state.q)) p.set("tz", TZ);
   }
 
   function syncURL() {
@@ -1190,7 +1200,7 @@
   function eventsPath() {
     const p = new URLSearchParams({ limit: String(pageSize("decisions", PAGE)) });
     if (state.action !== "all") p.set("action", state.action);
-    filterParams(p);
+    apiFilterParams(p);
     if (state.host) p.set("host", state.host);
     if (state.before) p.set("before", state.before);
     return "api/events?" + p;
@@ -1208,7 +1218,7 @@
   function historyPath() {
     const p = new URLSearchParams({ limit: String(pageSize("decisions", PAGE)) });
     if (state.action !== "all") p.set("action", state.action);
-    filterParams(p);
+    apiFilterParams(p);
     if (state.host) p.set("host", state.host);
     if (state.hist.cursor) p.set("cursor", state.hist.cursor);
     return "api/events/history?" + p;
@@ -1227,6 +1237,7 @@
   // one, what it holds, and the opt-in it needs: a field of one that is off
   // is neither listed nor suggested (shown()), though a query still reads it.
   const QUERY_FIELDS = [
+    ["timestamp", "time", tr("when: 2026-11-30, 2026-11-30T14:00, >=now-1h or [now-1d TO now-6h], in this browser's clock")],
     ["request_id", "id", tr("the request's id")],
     ["client_ip", "ip", tr("an address, a network or a pattern")],
     ["method", "", tr("GET, POST and the like")],
@@ -1619,6 +1630,81 @@
     openSuggest();
   }
 
+  // ---- the time the list shows ------------------------------------------------
+
+  // What the time menu offers: windows that move with the clock.
+  const TIME_PRESETS = [[">=now-15m", tr("last 15 minutes")], [">=now-1h", tr("last hour")], [">=now-6h", tr("last 6 hours")],
+    [">=now-24h", tr("last 24 hours")], [">=now-7d", tr("last 7 days")], [">=now-30d", tr("last 30 days")]];
+
+  // A time of a filter as this browser's clock shows it: one the menu or a
+  // trace wrote (2026-11-30T14:00, or 2026-11-30T13:00:00Z), else as typed.
+  function timeShown(s) {
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z?$/.test(s)) return clean(s);
+    const d = new Date(s);
+    return isNaN(d) ? clean(s) : d.toLocaleString([], { dateStyle: "short", timeStyle: /:\d\d:\d\dZ?$/.test(s) ? "medium" : "short" });
+  }
+
+  // A time filter in words.
+  function timeName(v) {
+    const preset = TIME_PRESETS.find(([k]) => k === v);
+    if (preset) return preset[1];
+    let m = /^\[(\S+) TO (\S+)\]$/.exec(v);
+    if (m) {
+      // The same day twice says the end's clock only.
+      const a = new Date(m[1]), b = new Date(m[2]), sec = /:\d\d:\d\dZ?$/.test(m[2]);
+      const sameDay = !isNaN(a) && !isNaN(b) && a.toDateString() === b.toDateString() && /T/.test(m[2]);
+      return timeShown(m[1]) + " – " + (sameDay ? b.toLocaleTimeString([], { timeStyle: sec ? "medium" : "short" }) : timeShown(m[2]));
+    }
+    if ((m = /^>=(\S+)$/.exec(v))) return tr("from {time}", { time: timeShown(m[1]) });
+    if ((m = /^<=(\S+)$/.exec(v))) return tr("until {time}", { time: timeShown(m[1]) });
+    return clean(v);
+  }
+
+  // A time picked: the list starts over at its newest, in memory.
+  function setTime(v) {
+    if (state.time === v) return;
+    state.time = v;
+    $("ledger-time").open = false;
+    if (state.page !== "decisions") setPage("decisions", false);
+    state.event = "";
+    resetPaging();
+    syncURL();
+    renderScope();
+    loadEvents();
+  }
+
+  // datetime-local's value (2026-11-30T14:00) is this browser's clock, as
+  // ?tz= tells the API; seconds, when the field shows them, are cut.
+  const localValue = (s) => (/^(\d{4}-\d\d-\d\dT\d\d:\d\d)/.exec(s) || [])[1] || "";
+
+  function renderTimeMenu() {
+    $("ledger-time").querySelector("summary").classList.toggle("is-set", !!state.time);
+    morph($("ledger-time-presets"), [
+      ...TIME_PRESETS.map(([v, label]) => el("button", { key: v, type: "button", class: "link", "aria-pressed": String(state.time === v), onclick: () => setTime(v) }, label)),
+      el("button", { key: ":any", type: "button", class: "link", "aria-pressed": String(!state.time), onclick: () => setTime("") }, tr("any time")),
+    ]);
+    // The range the filter names, when the menu wrote it, fills the fields.
+    const m = /^\[(\S+) TO (\S+)\]$/.exec(state.time) || [];
+    const from = $("time-from"), to = $("time-to");
+    if (document.activeElement !== from) from.value = /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(m[1] || "") ? m[1] : (/^>=(\d{4}-\d\d-\d\dT\d\d:\d\d)$/.exec(state.time) || [])[1] || "";
+    if (document.activeElement !== to) to.value = /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(m[2] || "") ? m[2] : (/^<=(\d{4}-\d\d-\d\dT\d\d:\d\d)$/.exec(state.time) || [])[1] || "";
+  }
+
+  $("ledger-time-range").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    let from = localValue($("time-from").value), to = localValue($("time-to").value);
+    if (from && to && from > to) [from, to] = [to, from]; // the same form: they compare as text
+    setTime(from && to ? "[" + from + " TO " + to + "]" : from ? ">=" + from : to ? "<=" + to : "");
+  });
+
+  // The minutes around a decision, from its trace: what else happened then.
+  function timeAround(at) {
+    const t = new Date(at);
+    if (isNaN(t)) return;
+    const iso = (d) => d.toISOString().replace(/\.\d+Z$/, "Z");
+    setTime("[" + iso(new Date(t.getTime() - 5 * 60e3)) + " TO " + iso(new Date(t.getTime() + 5 * 60e3)) + "]");
+  }
+
   function renderScope() {
     const scope = $("scope");
     const parts = [];
@@ -1637,6 +1723,8 @@
     if (state.backend) parts.push([tr("route"), state.backend === "-" ? tr("main upstream") : clean(state.backend), () => { state.backend = ""; }]);
     if (state.category) parts.push([tr("category"), clean(catName(state.category === "unknown" ? "" : state.category)), () => { state.category = ""; }]);
     if (state.status) parts.push([tr("response"), clean(statusName(state.status)), () => { state.status = ""; }]);
+    if (state.time) parts.push([tr("time"), timeName(state.time), () => { state.time = ""; }]);
+    renderTimeMenu();
     scope.hidden = parts.length === 0;
     // Beside the query, as Kibana sets its filters: each one a pill that
     // goes with its button.
@@ -1833,7 +1921,7 @@
         showEvents({ events: evs, total: evs.length, offset: 0 }, false, new Set());
       } catch (err) {
         if (gen !== state.ledgerGen) return;
-        if (/^q: /.test(err.message)) { queryFailed(err.message.slice(3)); return; }
+        if (/^(q|time|tz): /.test(err.message)) { queryFailed(err.message.replace(/^q: /, "")); return; }
         empty($("ledger"), tr("Could not read the older decisions: {error}", { error: clean(err.message) }),
           tr("events.history says where they are read from; the token needs search rights on the stream."), backToMemory());
       }
@@ -1855,7 +1943,7 @@
       showEvents(next, live, known);
     } catch (err) {
       if (gen !== state.ledgerGen) return;
-      if (/^q: /.test(err.message)) { queryFailed(err.message.slice(3)); return; }
+      if (/^(q|time|tz): /.test(err.message)) { queryFailed(err.message.replace(/^q: /, "")); return; }
       if (live) stale($("ledger"), "api/events", err);
       else failed($("ledger"), "api/events", err);
       if ($("why").getAttribute("aria-busy")) empty($("why"), tr("No decision to explain yet."), tr("The trace appears once decisions load."));
@@ -1935,7 +2023,8 @@
     const r = e.request, d = e.decision, c = r.client || {};
     const facts = [
       [tr("request"), clean(r.method + " " + (r.scheme || "http") + "://" + r.host + uri(r) + "  " + r.proto)],
-      [tr("time"), stamp(r.time)],
+      [tr("time"), el("span", { class: "acts" }, stamp(r.time),
+        el("button", { type: "button", class: "link", title: tr("Show the decisions of the ten minutes around this one"), onclick: () => timeAround(r.time) }, tr("±5 min")))],
       [tr("client"), el("span", { class: "acts" },
         el("button", { type: "button", class: "link clip", title: tr("Show this client's decisions"), onclick: () => filterBy("ip", r.client_ip) }, clean(r.client_ip)),
         allowed.enabled ? [
@@ -2454,6 +2543,7 @@
     const f = {};
     for (const k of [...FILTERS, "host"]) if (state[k]) f[k] = state[k];
     if (state.action !== "all") f.action = state.action;
+    if (TZ && (state.time || state.q)) f.tz = TZ;
     return f;
   }
   const groupKey = () => "group:" + JSON.stringify(groupFilter());
@@ -2870,7 +2960,7 @@
       pickHost(value);
       return;
     }
-    for (const k of FILTERS) state[k] = "";
+    for (const k of FILTERS) if (k !== "time") state[k] = ""; // the time stays, as the host does: the frame, not the pick
     setFilter(kind, value);
     $("q").value = state.q;
     showFiltered();
@@ -2984,7 +3074,7 @@
 
   // The decisions a query finds, and no other filter.
   function filterQuery(q) {
-    for (const k of FILTERS) state[k] = "";
+    for (const k of FILTERS) if (k !== "time") state[k] = "";
     state.q = q;
     $("q").value = state.q;
     showFiltered();
@@ -2992,7 +3082,7 @@
 
   // An API's decisions: one operation, or what its document lacks.
   function filterByAPI(name, op) {
-    for (const k of FILTERS) state[k] = "";
+    for (const k of FILTERS) if (k !== "time") state[k] = "";
     state.api = name;
     state.op = op || "";
     $("q").value = state.q;
@@ -4043,14 +4133,14 @@
       return;
     }
     const p = new URLSearchParams();
-    filterParams(p);
+    apiFilterParams(p);
     if (state.host) p.set("host", state.host);
     try {
       const { body } = await fetchJSON("api/events/summary?" + p);
       if (gen === state.focusGen) renderFocus(body);
     } catch (err) {
       if (gen !== state.focusGen) return;
-      if (/^q: /.test(err.message)) { $("focus").hidden = true; return; }
+      if (/^(q|time|tz): /.test(err.message)) { $("focus").hidden = true; return; }
       $("focus").hidden = false;
       stale($("focus-lists"), "api/events/summary", err);
     }

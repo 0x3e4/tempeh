@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Decisions by time. The search takes `timestamp:` (`time:`), as Graylog
+  names the field: `timestamp:>=now-1h`, `time:2026-11-30` (the whole day),
+  `time:[now-1d TO now-6h]`, `time:<2026-11-30T14:00`. A date stands for
+  all of its precision, as Elasticsearch reads one, and is in the zone
+  `tz=` names (the dashboard sends the browser's), UTC without it. The
+  decisions page has a time menu beside the search (the last 15 minutes
+  to 30 days, or from and to), shown as a pill, and a decision's trace
+  has *±5 min* for what else happened then. `GET /v1/events`, the summary
+  and the history take `time=` and `tz=` too.
+- A search of older decisions asks the log system for the time the filter
+  takes and no other: `time=` and what the query requires of
+  `timestamp:` set the search's time range in Graylog, Loki, OpenSearch
+  and Elasticsearch. A time that starts after memory's oldest decision
+  asks the log system nothing.
+- A shared link can be narrowed to a time; its scope names the moments in
+  UTC, fixed when the link is made.
+
 ## [0.36.1] - 2026-12-01
 
 ### Security
@@ -80,25 +99,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `session.swarm_accounts` stayed at 1 for a harvester using many
   accounts' sessions. Such a session has no account and counts as itself,
   also when another worker or a restart reads it from the log.
-
-### Added
-
-- Decisions by time. The search takes `timestamp:` (`time:`), as Graylog
-  names the field: `timestamp:>=now-1h`, `time:2026-11-30` (the whole day),
-  `time:[now-1d TO now-6h]`, `time:<2026-11-30T14:00`. A date stands for
-  all of its precision, as Elasticsearch reads one, and is in the zone
-  `tz=` names (the dashboard sends the browser's), UTC without it. The
-  decisions page has a time menu beside the search (the last 15 minutes
-  to 30 days, or from and to), shown as a pill, and a decision's trace
-  has *±5 min* for what else happened then. `GET /v1/events`, the summary
-  and the history take `time=` and `tz=` too.
-- A search of older decisions asks the log system for the time the filter
-  takes and no other: `time=` and what the query requires of
-  `timestamp:` set the search's time range in Graylog, Loki, OpenSearch
-  and Elasticsearch. A time that starts after memory's oldest decision
-  asks the log system nothing.
-- A shared link can be narrowed to a time; its scope names the moments in
-  UTC, fixed when the link is made.
 
 ## [0.36.0] - 2026-11-30
 

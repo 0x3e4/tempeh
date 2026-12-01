@@ -283,7 +283,10 @@ hours. tempeh keeps no more than that, in memory or anywhere, however
 large the site.
 
 With `events.history` it reads older ones back from the log system an
-output sends them to, when someone pages past the ring. tempeh is no part
+output sends them to, when someone pages past the ring. A search for a
+time (`timestamp:` or the dashboard's time menu, see
+[Times](built-in-dashboard.md#times)) asks the log system for that time
+only. tempeh is no part
 of that system: it reads with the system's own search API, with
 credentials you give it for that and nothing else.
 

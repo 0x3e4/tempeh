@@ -40,8 +40,8 @@
 | `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping), the Aho–Corasick prefilter, correlation rules |
 | `internal/state` | per-client counters (bounded), bans, hosts, routes, tokens and the other settings made at runtime |
 | `internal/events` | ring buffer and JSONL event log; reading the other workers' logs |
-| `internal/history` | decisions older than the ring, read back from Graylog, Loki, OpenSearch or Elasticsearch: one pager over their search APIs, a cursor by the time each sorts by |
-| `internal/search` | the decisions search: Lucene's query syntax as Graylog reads it, matched against decisions and turned into the part Graylog can match itself |
+| `internal/history` | decisions older than the ring, read back from Graylog, Loki, OpenSearch or Elasticsearch: one pager over their search APIs, a cursor by the time each sorts by, within the time a filter allows |
+| `internal/search` | the decisions search: Lucene's query syntax as Graylog reads it, with times (`timestamp:>=now-1h`), matched against decisions and turned into the part Graylog can match itself and the time a log system needs to search |
 | `internal/audit` | the audit log: records normalized (who, kind, outcome), written per worker, read back newest first across workers |
 | `internal/flock` | file locks between workers that share `/data` |
 | `internal/cluster` | state shared with workers on other hosts: counters, sets, secrets, the decision and audit streams |

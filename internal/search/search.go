@@ -28,6 +28,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -46,6 +47,10 @@ type Query struct {
 	src   string
 	root  *group
 	terms []*term // in the order they appear
+	// now is what now in a time is (now-2h), loc the zone of a date written
+	// without an offset.
+	now time.Time
+	loc *time.Location
 }
 
 type occur uint8
@@ -90,20 +95,30 @@ type term struct {
 	lo, hi       float64 // rng; ±Inf for an open end
 	incLo, incHi bool
 	addr         netip.Prefix // client_ip: an address or network
+	// from and until are a time's rng: from inclusive, until exclusive, a
+	// zero end open (time.go).
+	from, until time.Time
 }
 
 func (*group) node() {}
 func (*term) node()  {}
 
-// Parse reads a query.
-func Parse(s string) (*Query, error) {
+// Parse reads a query, its times from now in UTC.
+func Parse(s string) (*Query, error) { return ParseIn(s, time.Now(), time.UTC) }
+
+// ParseIn reads a query: now is what its times count from (now-2h), loc
+// the zone of a date written without an offset (nil: UTC).
+func ParseIn(s string, now time.Time, loc *time.Location) (*Query, error) {
 	if len(s) > MaxLen {
 		return nil, fmt.Errorf("the query is longer than %d characters", MaxLen)
 	}
 	if !utf8.ValidString(s) {
 		return nil, errors.New("the query is not UTF-8")
 	}
-	p := &parser{s: s, q: &Query{src: s}}
+	if loc == nil {
+		loc = time.UTC
+	}
+	p := &parser{s: s, q: &Query{src: s, now: now, loc: loc}}
 	g, err := p.group(0, nil)
 	if err != nil {
 		return nil, err
@@ -137,6 +152,9 @@ func (q *Query) Picks() bool { return !q.Empty() && picks(q.root) }
 func picks(n node) bool {
 	switch n := n.(type) {
 	case *term:
+		if n.field != nil && n.field.kind == timeField {
+			return false // a time keeps every decision of an hour, not some
+		}
 		return n.field != nil || n.kind != word || strings.Trim(n.low, "*") != ""
 	case *group:
 		required, optional, every := false, 0, true
@@ -556,7 +574,11 @@ func (p *parser) newWord(f *Field, text, pattern string, start, end int) (node, 
 		t.glob = true
 		t.pat = compile(strings.ToLower(pattern))
 	}
-	if f != nil {
+	if f != nil && f.kind == timeField {
+		if err := p.timeWord(t); err != nil {
+			return nil, err
+		}
+	} else if f != nil {
 		if err := f.check(t); err != nil {
 			return nil, err
 		}
@@ -599,6 +621,15 @@ func (p *parser) rangeOf(f *Field) (node, error) {
 	p.i++
 	t := &term{field: f, kind: rng, text: p.s[start:p.i], incLo: incLo, incHi: incHi, start: start, end: p.i}
 	var err error
+	if f.kind == timeField {
+		if t.from, err = p.timeBound(f, lo, -1, incLo, true); err != nil {
+			return nil, err
+		}
+		if t.until, err = p.timeBound(f, hi, 1, incHi, true); err != nil {
+			return nil, err
+		}
+		return p.add(t)
+	}
 	if t.lo, err = f.bound(lo, -1); err != nil {
 		return nil, err
 	}
@@ -620,6 +651,19 @@ func (p *parser) compare(f *Field) (node, error) {
 	s := p.i
 	for !p.ends(p.i) {
 		p.i++
+	}
+	if f.kind == timeField {
+		t := &term{field: f, kind: rng, text: p.s[start:p.i], start: start, end: p.i}
+		var err error
+		if op[0] == '>' {
+			t.from, err = p.timeBound(f, p.s[s:p.i], -1, op == ">=", false)
+		} else {
+			t.until, err = p.timeBound(f, p.s[s:p.i], 1, op == "<=", false)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return p.add(t)
 	}
 	v, err := f.bound(p.s[s:p.i], 0)
 	if err != nil {

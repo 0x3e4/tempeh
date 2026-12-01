@@ -25,6 +25,7 @@ const (
 	numberField
 	addrField
 	boolField
+	timeField
 )
 
 // Field is a field a query can name.
@@ -43,6 +44,10 @@ type Field struct {
 	num   func(*events.Event) (float64, bool) // false: not set
 }
 
+// timestamp is when a decision was made, as GELF and Graylog name it: a
+// time, a comparison or a range of them (time.go).
+var timestamp = &Field{Name: "timestamp", Aliases: []string{"time"}, kind: timeField}
+
 func one(f func(*events.Event) string) func(*events.Event) []string {
 	return func(e *events.Event) []string { return []string{f(e)} }
 }
@@ -50,6 +55,7 @@ func one(f func(*events.Event) string) func(*events.Event) []string {
 // fields are what a query can name, as log shipping (logship.eventRecord)
 // names them.
 var fields = []*Field{
+	timestamp,
 	{Name: "request_id", Aliases: []string{"id"}, text: one(func(e *events.Event) string { return e.Request.ID })},
 	{Name: "client_ip", Aliases: []string{"ip"}, kind: addrField, held: true,
 		text: one(func(e *events.Event) string { return e.Request.ClientIP })},

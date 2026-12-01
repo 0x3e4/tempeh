@@ -46,7 +46,8 @@ func (a *API) eventHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	filter, err := eventFilter(held)
+	now := time.Now() // what the filter's and the window's times count from
+	filter, err := eventFilterAt(held, now)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -58,8 +59,8 @@ func (a *API) eventHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.searching.Add(-1)
-	match, conds := narrow(held)
-	query := history.Query{Cursor: q.Get("cursor"), Limit: limit, Keep: filter, Match: match, Conds: conds}
+	match, conds, from, until := narrow(held, now)
+	query := history.Query{Cursor: q.Get("cursor"), Limit: limit, Keep: filter, Match: match, Conds: conds, From: from, Until: until}
 	if query.Cursor == "" {
 		query.Before, query.Skip = a.ringFloor()
 	}
@@ -104,9 +105,20 @@ func (a *API) ringFloor() (time.Time, []string) {
 // events hold them (asHeld): action=, status=, ip=, country= and asn=, and
 // of the query what package search says, in Graylog's query syntax
 // (search.Query.Graylog) and as conditions for the others
-// (search.Query.Musts). Each finds every decision the filters take, so the
-// whole filter can run on what comes back.
-func narrow(q url.Values) (match string, conds []search.Cond) {
+// (search.Query.Musts), and the time every decision they take is in, from
+// time= and the query's required timestamp: (search.Query.Window). Each
+// finds every decision the filters take, so the whole filter can run on
+// what comes back. now and tz= are as the filter read them.
+func narrow(q url.Values, now time.Time) (match string, conds []search.Cond, from, until time.Time) {
+	loc, err := zone(q.Get("tz"))
+	if err != nil {
+		loc = time.UTC // the filter refused it already
+	}
+	if v := q.Get("time"); v != "" {
+		if p, err := search.ParseTime(v, now, loc); err == nil {
+			from, until = p.Window()
+		}
+	}
 	var params []string
 	for _, f := range [][2]string{{"action", "action"}, {"status", "status"}, {"ip", "client_ip"}, {"country", "country"}, {"asn", "asn"}} {
 		if v := q.Get(f[0]); v != "" && !(f[0] == "action" && v == "shadow") {
@@ -115,12 +127,14 @@ func narrow(q url.Values) (match string, conds []search.Cond) {
 	}
 	var parts []string
 	for _, s := range []string{strings.Join(params, " "), q.Get("q")} {
-		if p, err := search.Parse(s); err == nil {
+		if p, err := search.ParseIn(s, now, loc); err == nil {
 			if m := p.Graylog(); m != "" {
 				parts = append(parts, m)
 			}
 			conds = append(conds, p.Musts()...)
+			f, u := p.Window()
+			from, until = search.Intersect(from, until, f, u)
 		}
 	}
-	return strings.Join(parts, " AND "), conds
+	return strings.Join(parts, " AND "), conds, from, until
 }

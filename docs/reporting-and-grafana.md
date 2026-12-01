@@ -340,6 +340,8 @@ one 401.
 | `api=`, `op=` | an API as `openapi.apis` names it; one of its operations as the trace names it (`GET /items/{id}`), or `unknown` for requests its document lacks |
 | `backend=` | the route that took the request, as `req.backend` names it (`-` for the main upstream and unnamed routes; see [Routes and backends](routes-and-backends.md#routes-and-backends)) |
 | `q=` | a query in Lucene's syntax, as Graylog takes it ([Searching decisions](built-in-dashboard.md#searching-decisions)); one that does not parse is a 400 saying why |
+| `time=` | a time as `timestamp:` takes it: `>=now-1h`, `2026-11-30`, `[2026-11-30T10:00 TO 2026-11-30T12:00]` ([Times](built-in-dashboard.md#times)) |
+| `tz=` | the zone of the dates in `time=` and `q=` without an offset (`Europe/Vienna`); UTC without it |
 | `limit=`, `before=` | the page size (50, up to 1000); `before=<request id>` returns the next page |
 
 `X-Total-Count` and `X-Offset` give the matches in memory and the page's
@@ -351,7 +353,8 @@ position.
 back from the log system
 ([events.history](log-shipping-syslog-gelf-loki.md#older-decisions-from-the-log-system)). It answers
 `{source, events, cursor}` (source: graylog, loki, opensearch or
-elasticsearch), newest first; `cursor=` goes on to older ones. 404 without
+elasticsearch), newest first; `cursor=` goes on to older ones. A time in
+`time=` or `q=` is the search's time range in the log system. 404 without
 `events.history`, 502 when the log system fails, 429 while two searches
 run.
 
