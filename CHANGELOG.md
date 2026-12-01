@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-01
+
 ### Security
 
 - The list of APIs to edit (`GET /v1/openapi/apis`, the dashboard's *apis*
@@ -2713,7 +2715,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.36.1...HEAD
+[0.36.1]: https://github.com/0x3e4/tempeh/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/0x3e4/tempeh/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/0x3e4/tempeh/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/0x3e4/tempeh/compare/v0.33.0...v0.34.0
