@@ -5,8 +5,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/cache"
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 func with(h map[string]string, more ...string) map[string]string {
@@ -129,5 +133,46 @@ func TestCacheSticky(t *testing.T) {
 	resp, _, ev = h.askFor("GET", path, browserHeaders)
 	if ev.Cache != string(cache.Hit) || strings.Contains(strings.Join(resp.Header.Values("Set-Cookie"), ";"), "tempeh_srv=") {
 		t.Errorf("second: %q %v", ev.Cache, resp.Header.Values("Set-Cookie"))
+	}
+}
+
+// A purge drops what the cache keeps of a host's paths under a prefix, on
+// this worker at once.
+func TestCachePurge(t *testing.T) {
+	h := newHarness(t, "cache:\n  hosts: [\"*\"]\n")
+	for _, p := range []string{"/html/a?cache=public,%20max-age=60", "/html?cache=public,%20max-age=60"} {
+		h.askFor("GET", p, browserHeaders)
+		if _, _, ev := h.askFor("GET", p, browserHeaders); ev.Cache != string(cache.Hit) {
+			t.Fatalf("%s: %q", p, ev.Cache)
+		}
+	}
+	if _, err := h.srv.CachePurges.Add(state.CachePurge{Host: "*", Path: "/html/"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.srv.ApplyPurges(); n != 1 {
+		t.Errorf("purged %d addresses, want 1", n)
+	}
+	if n := h.srv.ApplyPurges(); n != 0 {
+		t.Errorf("applied twice: %d", n)
+	}
+	if _, _, ev := h.askFor("GET", "/html/a?cache=public,%20max-age=60", browserHeaders); ev.Cache != string(cache.Miss) {
+		t.Errorf("purged path: %q", ev.Cache)
+	}
+	if _, _, ev := h.askFor("GET", "/html?cache=public,%20max-age=60", browserHeaders); ev.Cache != string(cache.Hit) {
+		t.Errorf("other path: %q", ev.Cache)
+	}
+
+	// The upstream's connections are counted, opened or kept open.
+	var n int64
+	for _, u := range h.srv.UpstreamTargets() {
+		n += u.ConnsNew + u.ConnsReused
+	}
+	if n == 0 {
+		t.Error("no upstream connections counted")
+	}
+	// What the cache answered goes into the statistics.
+	o := Observation(&events.Event{Request: engine.Request{Host: "example.com", Time: time.Now()}, Cache: "hit", ResponseBytes: 10})
+	if !o.CacheAsked || !o.Cached {
+		t.Errorf("observation %+v", o)
 	}
 }

@@ -26,18 +26,21 @@ type Observation struct {
 	Path          string
 	JA4           string
 	Country       string
-	Host          string   // as returned by Host
-	RefusedHost   string   // a host tempeh doesn't serve (hosts), counted here instead of Host
-	ResponseBytes int64    // the body of a forwarded response
-	Saved         bool     // tempeh answered in the upstream's place
-	SavedBytes    int64    // what the upstream would have sent, estimated
-	AIClient      string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (not verified)"
-	MCPCall       string   // "docs: tools/call search": an MCP endpoint and what was asked of it
-	Network       string   // "AS24940 Hetzner Online GmbH"
-	Bot           string   // any declared bot: "Googlebot (verified)", "(not verified)", "(unverifiable)"
-	BotBand       string   // the bot score's band: "80-100"
-	Rules         []string // ids of matched rules (enforced and shadow)
-	Status        int
+	Host          string // as returned by Host
+	RefusedHost   string // a host tempeh doesn't serve (hosts), counted here instead of Host
+	ResponseBytes int64  // the body of a forwarded response
+	Saved         bool   // tempeh answered in the upstream's place
+	SavedBytes    int64  // what the upstream would have sent, estimated
+	// CacheAsked: on a host the cache keeps (cache.hosts); Cached: answered
+	// from it, ResponseBytes of it sent without the upstream.
+	CacheAsked, Cached bool
+	AIClient           string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (not verified)"
+	MCPCall            string   // "docs: tools/call search": an MCP endpoint and what was asked of it
+	Network            string   // "AS24940 Hetzner Online GmbH"
+	Bot                string   // any declared bot: "Googlebot (verified)", "(not verified)", "(unverifiable)"
+	BotBand            string   // the bot score's band: "80-100"
+	Rules              []string // ids of matched rules (enforced and shadow)
+	Status             int
 	// Login is the login endpoint the request tried (login.endpoints),
 	// LoginFailed says the upstream refused it, LoginAccount is the
 	// account's pseudonym.
@@ -134,16 +137,19 @@ func (t *topK) add(key string) {
 }
 
 type bucket struct {
-	minute     int64
-	requests   uint64
-	response   uint64 // bytes of forwarded responses
-	saved      uint64 // requests kept from the upstream
-	savedBytes uint64 // what they would have cost, estimated
-	actions    map[string]uint64
-	categories map[string]uint64
-	statuses   map[string]uint64
-	countries  map[string]uint64 // exact, unlike top: see countCountry
-	top        map[string]*topK
+	minute      int64
+	requests    uint64
+	response    uint64 // bytes of forwarded responses
+	saved       uint64 // requests kept from the upstream
+	savedBytes  uint64 // what they would have cost, estimated
+	cacheAsked  uint64 // requests on the hosts the cache keeps
+	cached      uint64 // of them, answered from it
+	cachedBytes uint64 // and the bytes it sent
+	actions     map[string]uint64
+	categories  map[string]uint64
+	statuses    map[string]uint64
+	countries   map[string]uint64 // exact, unlike top: see countCountry
+	top         map[string]*topK
 }
 
 // Aggregator holds one bucket per minute for the retention period, and
@@ -361,6 +367,13 @@ func (a *Aggregator) Add(o Observation) {
 		b.saved++
 		b.savedBytes += uint64(max(o.SavedBytes, 0))
 	}
+	if o.CacheAsked {
+		b.cacheAsked++
+	}
+	if o.Cached {
+		b.cached++
+		b.cachedBytes += uint64(max(o.ResponseBytes, 0))
+	}
 	b.actions[o.Action]++
 	if o.Banned {
 		b.actions["banned"]++
@@ -440,6 +453,11 @@ type Point struct {
 	ResponseBytes uint64 `json:"response_bytes"`
 	SavedRequests uint64 `json:"saved_requests"`
 	SavedBytes    uint64 `json:"saved_bytes"`
+	// Requests on the hosts the cache keeps, those answered from it, and
+	// the bytes it sent.
+	CacheRequests  uint64 `json:"cache_requests,omitempty"`
+	CachedRequests uint64 `json:"cached_requests,omitempty"`
+	CachedBytes    uint64 `json:"cached_bytes,omitempty"`
 }
 
 // Report is the JSON served at /v1/stats.
@@ -502,6 +520,9 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			p.ResponseBytes += b.response
 			p.SavedRequests += b.saved
 			p.SavedBytes += b.savedBytes
+			p.CacheRequests += b.cacheAsked
+			p.CachedRequests += b.cached
+			p.CachedBytes += b.cachedBytes
 			for k, v := range b.actions {
 				rep.Totals[k] += v
 			}
@@ -509,6 +530,9 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			rep.Totals["response_bytes"] += b.response
 			rep.Totals["saved_requests"] += b.saved
 			rep.Totals["saved_bytes"] += b.savedBytes
+			rep.Totals["cache_requests"] += b.cacheAsked
+			rep.Totals["cached_requests"] += b.cached
+			rep.Totals["cached_bytes"] += b.cachedBytes
 			for k, v := range b.categories {
 				cats[k] += v
 			}

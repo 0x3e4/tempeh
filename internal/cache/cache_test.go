@@ -669,3 +669,34 @@ func TestFillBudget(t *testing.T) {
 		t.Errorf("%s %s %d", a.Outcome, a.Reason, len(body))
 	}
 }
+
+// An answer on its way from the upstream while a purge runs is given, not
+// kept: it may be what the purge was for.
+func TestPurgeWhileFetching(t *testing.T) {
+	o := &origin{answer: answer(200, "old", "Cache-Control", "public, max-age=600"), gate: make(chan struct{})}
+	tr, _ := setup(o)
+	done := make(chan string)
+	go func() {
+		_, body, _ := get(t, tr, Policy{}, "/app.js")
+		done <- body
+	}()
+	for o.calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	tr.Store.Purge(func(Key) bool { return true })
+	close(o.gate)
+	if body := <-done; body != "old" {
+		t.Fatalf("got %q", body)
+	}
+	if st := tr.Store.Stats(); st.Entries != 0 {
+		t.Errorf("kept after the purge: %+v", st)
+	}
+	o.gate = nil
+	o.answer = answer(200, "new", "Cache-Control", "public, max-age=600")
+	if _, body, a := get(t, tr, Policy{}, "/app.js"); body != "new" || a.Outcome != Miss {
+		t.Errorf("%s %q", a.Outcome, body)
+	}
+	if st := tr.Store.Stats(); st.Entries != 1 {
+		t.Errorf("entries %+v", st)
+	}
+}

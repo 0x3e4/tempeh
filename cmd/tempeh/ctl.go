@@ -82,6 +82,11 @@ Commands:
                                   stuck to it; maintenance: none at all; on
                                   every worker, in every upstream that has it
   servers ready <address>         let it take requests again
+  cache                           what the cache keeps on this worker, and the
+                                  purges of the last hour
+  cache purge <host>|all [<path prefix>]
+                                  drop what every worker's cache keeps of a
+                                  host, or of the paths under a prefix there
   tokens                          the API tokens made with a role
   tokens add <name> -role viewer|operator|admin [-ttl 90d]
                                   make one; it is shown once, here
@@ -191,6 +196,8 @@ func cmdCtl(args []string) error {
 		return c.backends(rest)
 	case "servers":
 		return c.servers(rest)
+	case "cache":
+		return c.cache(rest)
 	case "tokens":
 		return c.tokens(rest)
 	case "bots":
@@ -1361,4 +1368,53 @@ func bypassWhat(mode string) string {
 		return "waiting room open on"
 	}
 	return "not enforcing on"
+}
+
+// cache shows what the cache keeps on this worker, or purges a host's
+// answers on every worker.
+func (c *ctl) cache(args []string) error {
+	usage := fmt.Errorf("usage: tempeh ctl cache [purge <host>|all [<path prefix>]]")
+	if len(args) == 0 {
+		var v api.CacheView
+		if err := c.do("GET", "/v1/cache", nil, &v); err != nil {
+			return err
+		}
+		if len(v.Hosts) == 0 {
+			fmt.Println("the cache is off: cache.hosts names the hosts it keeps")
+			return nil
+		}
+		fmt.Printf("hosts: %s (%d rules)\n", clean(strings.Join(v.Hosts, ", ")), v.Rules)
+		worker := ""
+		if v.Node != "" {
+			worker = " on " + clean(v.Node)
+		}
+		fmt.Printf("kept%s: %d answers, %.1f of %d MiB\n", worker, v.Store.Entries, float64(v.Store.Bytes)/(1<<20), v.Store.Max>>20)
+		if len(v.Purges) > 0 {
+			w := table()
+			fmt.Fprintln(w, "PURGED\tHOST\tPATH\tBY")
+			for _, p := range v.Purges {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.At.Local().Format(time.DateTime), clean(p.Host), clean(cmp.Or(p.Path, "/")), clean(p.By))
+			}
+			return w.Flush()
+		}
+		return nil
+	}
+	if args[0] != "purge" || len(args) < 2 || len(args) > 3 {
+		return usage
+	}
+	req := api.PurgeRequest{Host: args[1]}
+	if req.Host == "all" {
+		req.Host = "*"
+	}
+	if len(args) == 3 {
+		req.Path = args[2]
+	}
+	var out struct {
+		Here int `json:"here"`
+	}
+	if err := c.do("POST", "/v1/cache/purge", req, &out); err != nil {
+		return err
+	}
+	fmt.Printf("purged: %d addresses on this worker, the others on their next sync\n", out.Here)
+	return nil
 }

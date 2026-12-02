@@ -64,6 +64,7 @@ is theirs together, and one worker takes each turn of the pace
 | **Kernel blocklist** | a client one worker escalates is on every worker's list, so `tempeh enforce` on each host blocks it. `ctl unblock` on any worker removes it everywhere. |
 | **Bans, rule modes and exceptions, rule hits** | as with a shared volume, without the files. A ban's hits and a rule's hits add up over the workers (`rule_hits`), and a rollout keeps them. |
 | **Upstream addresses drained or in maintenance** | in the `servers` hash: an address held on one worker is held on every one |
+| **Cache purges** | in the `cache_purges` hash for an hour: a purge asked of one worker empties every worker's [cache](caching.md#purging) on its next sync |
 | **Repeat offenders** | how many bans in a row each client had, in the `offenders` hash: a client one worker banned is banned longer by every worker next time |
 | **Privacy key** | with `privacy.addresses: pseudonymize`, the day's key of the pseudonyms, in the `privacy` hash, so every worker gives a client the same one |
 | **Uploaded Sigma rules** | written to every worker's `sigma.custom_dir` |

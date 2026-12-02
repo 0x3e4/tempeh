@@ -17,16 +17,19 @@ import (
 
 // minuteJSON is a bucket as it is kept.
 type minuteJSON struct {
-	Minute     int64                        `json:"m"`
-	Requests   uint64                       `json:"r,omitempty"`
-	Response   uint64                       `json:"rb,omitempty"`
-	Saved      uint64                       `json:"s,omitempty"`
-	SavedBytes uint64                       `json:"sb,omitempty"`
-	Actions    map[string]uint64            `json:"a,omitempty"`
-	Categories map[string]uint64            `json:"c,omitempty"`
-	Statuses   map[string]uint64            `json:"st,omitempty"`
-	Countries  map[string]uint64            `json:"co,omitempty"`
-	Top        map[string]map[string]uint64 `json:"t,omitempty"`
+	Minute      int64                        `json:"m"`
+	Requests    uint64                       `json:"r,omitempty"`
+	Response    uint64                       `json:"rb,omitempty"`
+	Saved       uint64                       `json:"s,omitempty"`
+	SavedBytes  uint64                       `json:"sb,omitempty"`
+	CacheAsked  uint64                       `json:"ca,omitempty"`
+	Cached      uint64                       `json:"ch,omitempty"`
+	CachedBytes uint64                       `json:"cb,omitempty"`
+	Actions     map[string]uint64            `json:"a,omitempty"`
+	Categories  map[string]uint64            `json:"c,omitempty"`
+	Statuses    map[string]uint64            `json:"st,omitempty"`
+	Countries   map[string]uint64            `json:"co,omitempty"`
+	Top         map[string]map[string]uint64 `json:"t,omitempty"`
 }
 
 // keptMinute is one minute of every host and of each host with
@@ -38,6 +41,7 @@ type keptMinute struct {
 
 func (b *bucket) kept() minuteJSON {
 	m := minuteJSON{Minute: b.minute, Requests: b.requests, Response: b.response, Saved: b.saved, SavedBytes: b.savedBytes,
+		CacheAsked: b.cacheAsked, Cached: b.cached, CachedBytes: b.cachedBytes,
 		Actions: b.actions, Categories: b.categories, Statuses: b.statuses, Countries: b.countries}
 	if len(b.top) > 0 {
 		m.Top = make(map[string]map[string]uint64, len(b.top))
@@ -52,6 +56,7 @@ func (b *bucket) kept() minuteJSON {
 
 func (m minuteJSON) bucket(k int) bucket {
 	b := bucket{minute: m.Minute, requests: m.Requests, response: m.Response, saved: m.Saved, savedBytes: m.SavedBytes,
+		cacheAsked: m.CacheAsked, cached: m.Cached, cachedBytes: m.CachedBytes,
 		actions: nonNil(m.Actions), categories: nonNil(m.Categories), statuses: nonNil(m.Statuses), countries: nonNil(m.Countries),
 		top: map[string]*topK{}}
 	for _, d := range dims {

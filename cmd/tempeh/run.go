@@ -169,6 +169,10 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	purges, err := state.NewCachePurges(stateFile(cfg, "cache-purges.json"))
+	if err != nil {
+		return err
+	}
 	botRules, err := state.NewBots(stateFile(cfg, "bots.json"))
 	if err != nil {
 		return err
@@ -289,6 +293,7 @@ func cmdRun(args []string) error {
 		hosts.Pend()
 		routes.Pend()
 		servers.Pend()
+		purges.Pend()
 		botRules.Pend()
 		ruleExceptions.Pend()
 		tokens.Pend()
@@ -309,6 +314,7 @@ func cmdRun(args []string) error {
 			func() error { return hosts.Share(cl.Set("hosts")) },
 			func() error { return routes.Share(cl.Set("routes")) },
 			func() error { return servers.Share(cl.Set("servers")) },
+			func() error { return purges.Share(cl.Set("cache_purges")) },
 			func() error { return botRules.Share(cl.Set("bot_rules")) },
 			func() error { return ruleExceptions.Share(cl.Set("rule_exceptions")) },
 			func() error { return tokens.Share(cl.Set("api_tokens")) },
@@ -487,6 +493,7 @@ func cmdRun(args []string) error {
 	srv.Hosts = hosts
 	srv.Routes = routes
 	srv.Servers = servers
+	srv.CachePurges = purges
 	srv.Offenders = offenders
 	srv.Privacy = pseudonyms
 	srv.Bots = botRules
@@ -957,6 +964,10 @@ func cmdRun(args []string) error {
 			if err := servers.Refresh(); err != nil {
 				log.Warn("server states not reloaded", "err", err)
 			}
+			if err := purges.Refresh(); err != nil {
+				log.Warn("cache purges not reloaded", "err", err)
+			}
+			srv.ApplyPurges()
 			if err := botRules.Refresh(); err != nil {
 				log.Warn("bot rules not reloaded", "err", err)
 			}

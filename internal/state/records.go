@@ -420,3 +420,31 @@ func (r *Records[T]) Fits(keys []string) error {
 	}
 	return nil
 }
+
+// Swap removes the keys drop names and puts entries, in one change: one
+// write of the file, one round to the store.
+func (r *Records[T]) Swap(drop []string, entries map[string]T) error {
+	return r.change(func(m map[string]T) ([]string, []string, error) {
+		var del, put []string
+		for _, k := range drop {
+			if _, ok := m[k]; ok {
+				delete(m, k)
+				del = append(del, k)
+			}
+		}
+		n := len(m)
+		for k := range entries {
+			if _, there := m[k]; !there {
+				n++
+			}
+			put = append(put, k)
+		}
+		if n > r.max {
+			return nil, nil, fmt.Errorf("at most %d entries", r.max)
+		}
+		for _, k := range put {
+			m[k] = entries[k]
+		}
+		return put, del, nil
+	}, entries)
+}

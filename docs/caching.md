@@ -14,6 +14,14 @@ cache:
 
 Off by default. Applied on reload.
 
+## On the dashboard
+
+*protect* → *cache* shows, for the window and host picked, the share of
+the requests on the cache's hosts it answered, and how many requests and
+bytes it spared the upstream, adding up over time. Under it stands what
+the worker answering keeps (answers, memory), and the purges of the last
+hour. An operator purges there.
+
 ## What is kept
 
 Only what the upstream makes public: an answer with `Cache-Control:
@@ -158,6 +166,29 @@ cache:
   stale_if_error: 1h   # 0s: never
 ```
 
+## Purging
+
+A new release of a site's files, under a rule's long `ttl`, would wait out
+the old ones. A purge drops what every worker keeps of a host, or of the
+paths under a prefix there, by the visitor's path:
+
+```sh
+tempeh ctl cache purge www.example.com /assets/
+tempeh ctl cache purge all          # every host
+tempeh ctl cache                    # what this worker keeps, and the purges
+```
+
+The path is a prefix as written, with every query: `/blog` takes
+`/blogroll` too, `/blog/` only what is under it. The host is a name,
+`*.domain` or `*` (`all`).
+
+The worker asked purges at once; the others on their next sync
+(`cluster.sync`, a second), through the data directory they share or
+Redis. An answer that was on its way from the upstream while a purge ran
+is given, not kept. A purge is kept an hour, so a worker that was away
+applies it when it comes back; past a thousand in that hour, the oldest
+go. `POST /v1/cache/purge` takes an operator.
+
 ## Seeing it
 
 Each decision says what the cache did, and why it kept nothing or let the
@@ -178,7 +209,14 @@ The search finds them (`cache:hit`, `cache_reason:set_cookie`), and
 [log shipping](log-shipping-syslog-gelf-loki.md#log-shipping-syslog-gelf-loki)
 sends both. Prometheus counts them in `tempeh_cache_total{outcome}` and
 `tempeh_cache_collapsed_total`, and shows the memory in
-`tempeh_cache_bytes` and `tempeh_cache_entries`.
+`tempeh_cache_bytes` and `tempeh_cache_entries`. `/v1/stats` has, per step
+and in `totals`, the requests on the cache's hosts (`cache_requests`),
+those it answered (`cached_requests`) and the bytes it sent
+(`cached_bytes`), for one host too.
+
+The connections tempeh keeps open to the upstream spare it work as well:
+*system* → *status* shows, for each address, how many of its requests'
+connections were reused ([Balancing](routes-and-backends.md#balancing)).
 
 An answer given from the cache costs the upstream nothing. The
 [cost model](costs.md#costs) learns nothing from it, and the

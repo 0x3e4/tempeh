@@ -17,6 +17,9 @@ type Key struct {
 	Site  string
 	Scope string
 	URI   string
+	// Path is the visitor's path, normalized, as purges name it (the URI
+	// may be another, past a route's mount).
+	Path string
 }
 
 // The bounds of what is kept.
@@ -103,6 +106,8 @@ type Store struct {
 	flights   map[Key]*flight
 	now       func() time.Time
 	tick      uint64
+	gen       uint64 // purges seen (Purge)
+	entries   int    // answers kept, not counting the marks of those not kept
 	// filling is what the answers being read to be kept hold now, bounded
 	// by fillBudget: many large answers at once stream on instead.
 	filling atomic.Int64
@@ -132,7 +137,7 @@ func (s *Store) unreserve(n int64) { s.filling.Add(-n) }
 // bodies is larger than maxObject.
 func NewStore(max, maxObject int64) *Store {
 	return &Store{max: max, maxObject: min(maxObject, max), lru: list.New(),
-		keys: map[Key][]*entry{}, flights: map[Key]*flight{}, now: time.Now}
+		keys: map[Key][]*entry{}, flights: map[Key]*flight{}, now: time.Now, gen: 1}
 }
 
 // Resize sets the bounds anew, dropping what no longer fits.
@@ -187,9 +192,26 @@ func (s *Store) lookup(k Key, r *http.Request) (found *entry, pass bool) {
 // put keeps e, in place of the answer for the same requests, and drops
 // the address's mark of answers not kept. It keeps nothing too large.
 func (s *Store) put(e *entry) {
-	e.size = entryOverhead + int64(len(e.key.Scope)+len(e.key.URI)+len(e.body)) + headerSize(e.header)
+	s.putSince(e, 0)
+}
+
+// Generation counts the purges the store has seen, from 1; putSince keeps an
+// answer asked for at gen only if none came since.
+func (s *Store) Generation() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.gen
+}
+
+// putSince is put for an answer asked for at gen: one a purge came after
+// while it was on its way is not kept (gen 0: whenever it was asked).
+func (s *Store) putSince(e *entry, gen uint64) {
+	e.size = entryOverhead + int64(len(e.key.Scope)+len(e.key.URI)+len(e.key.Path)+len(e.body)) + headerSize(e.header)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen != 0 && gen != s.gen {
+		return
+	}
 	if !e.pass && int64(len(e.body)) > s.maxObject || e.size > s.max {
 		return
 	}
@@ -214,6 +236,9 @@ func (s *Store) put(e *entry) {
 	s.tick++
 	e.el, e.used = s.lru.PushFront(e), s.tick
 	s.used += e.size
+	if !e.pass {
+		s.entries++
+	}
 	s.keys[e.key] = append(keep, e)
 	for s.used > s.max {
 		s.remove(s.lru.Back().Value.(*entry))
@@ -250,6 +275,10 @@ func (s *Store) unlink(e *entry) {
 	if e.el != nil {
 		s.lru.Remove(e.el)
 		s.used -= e.size
+		e.el = nil
+		if !e.pass {
+			s.entries--
+		}
 	}
 }
 
@@ -258,6 +287,7 @@ func (s *Store) unlink(e *entry) {
 func (s *Store) Purge(match func(Key) bool) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.gen++ // what is on its way now was asked before it
 	n := 0
 	for k, list := range s.keys {
 		if !match(k) {
@@ -284,15 +314,7 @@ type Stats struct {
 func (s *Store) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := 0
-	for _, list := range s.keys {
-		for _, e := range list {
-			if !e.pass {
-				n++
-			}
-		}
-	}
-	return Stats{Entries: n, Bytes: s.used, Max: s.max, MaxObject: s.maxObject}
+	return Stats{Entries: s.entries, Bytes: s.used, Max: s.max, MaxObject: s.maxObject}
 }
 
 // flight is a request of an address on its way upstream, which others

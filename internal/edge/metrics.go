@@ -196,6 +196,12 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	for _, t := range targets {
 		fmt.Fprintf(w, "tempeh_upstream_in_flight{%s} %d\n", where(t), t.InFlight)
 	}
+	fmt.Fprintln(w, "# HELP tempeh_upstream_connections_total Connections the requests to an upstream address took on this worker: opened for them, or kept open from one before (reused), since the upstream was set up.")
+	fmt.Fprintln(w, "# TYPE tempeh_upstream_connections_total counter")
+	for _, t := range targets {
+		fmt.Fprintf(w, "tempeh_upstream_connections_total{%s,reused=\"false\"} %d\n", where(t), t.ConnsNew)
+		fmt.Fprintf(w, "tempeh_upstream_connections_total{%s,reused=\"true\"} %d\n", where(t), t.ConnsReused)
+	}
 	fmt.Fprintln(w, "# HELP tempeh_upstream_held Whether an upstream address is drained or in maintenance (1), by state.")
 	fmt.Fprintln(w, "# TYPE tempeh_upstream_held gauge")
 	for _, t := range targets {

@@ -54,7 +54,7 @@ func (s *Server) askCache(rc *reqCtx, u *upstream) {
 	if rc.markdown != nil {
 		b.WriteString("\x00markdown")
 	}
-	rc.cache = &cache.Ask{Site: host, Scope: b.String(), Policy: pol}
+	rc.cache = &cache.Ask{Site: host, Scope: b.String(), Path: engine.NormalizePath(rc.req.Path), Policy: pol}
 }
 
 // cacheBackground is the context the cache asks the upstream again in, in
@@ -93,4 +93,45 @@ func (m *metrics) cacheOutcome(a *cache.Ask) {
 	if a.Collapsed {
 		m.cacheCollapsed.Add(1)
 	}
+}
+
+// ApplyPurges drops from this worker's cache what the purges it has not
+// applied yet name, here or from another worker. The sync calls it, and
+// the admin API at once after a purge.
+func (s *Server) ApplyPurges() int {
+	if s.CachePurges == nil || s.cache == nil {
+		return 0
+	}
+	s.purgeMu.Lock()
+	defer s.purgeMu.Unlock()
+	list := s.CachePurges.List() // under the lock: a list read before another call applied a purge would forget it
+	if s.purged == nil {
+		s.purged = map[string]bool{}
+	}
+	n := 0
+	live := map[string]bool{}
+	for _, p := range list {
+		live[p.ID] = true
+		if s.purged[p.ID] {
+			continue
+		}
+		s.purged[p.ID] = true
+		n += s.cache.Purge(func(k cache.Key) bool {
+			return (p.Host == "*" || config.HostMatches([]string{p.Host}, k.Site)) && strings.HasPrefix(k.Path, p.Path)
+		})
+	}
+	for id := range s.purged {
+		if !live[id] {
+			delete(s.purged, id) // gone from the table: never back
+		}
+	}
+	return n
+}
+
+// CacheStats is what this worker's cache holds.
+func (s *Server) CacheStats() cache.Stats {
+	if s.cache == nil {
+		return cache.Stats{}
+	}
+	return s.cache.Stats()
 }

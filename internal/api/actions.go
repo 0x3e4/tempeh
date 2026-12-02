@@ -1064,6 +1064,8 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/backends/{name}", adm(a.saveBackend))
 	mux.HandleFunc("DELETE /api/backends/{name}", adm(a.removeBackend))
 	mux.HandleFunc("POST /api/servers", op(a.setServer))
+	mux.HandleFunc("GET /api/cache", a.cacheView)
+	mux.HandleFunc("POST /api/cache/purge", op(a.purgeCache))
 	mux.HandleFunc("PUT /api/bots/{category}", adm(a.setBotRule))
 	mux.HandleFunc("DELETE /api/bots/{category}", adm(a.removeBotRule))
 	mux.HandleFunc("POST /api/bans", op(a.addBan))

@@ -154,6 +154,7 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | `tempeh_labyrinth_pages_total` | pages of the [labyrinth](ai-bots-and-agents.md#labyrinth) served: sent in by a rule, or a link of its pages followed |
 | `tempeh_upstream_up` | `upstream`, `route` (the host and route name, empty for the main upstream and a backend), `backend`: 1 while the address answers, 0 while it is left out after a failure |
 | `tempeh_upstream_in_flight` | the same labels: requests at the address whose responses are not done, on this worker |
+| `tempeh_upstream_connections_total` | the same labels and `reused` (`true`, `false`): connections the requests to the address took on this worker, kept open from one before or opened for them |
 | `tempeh_upstream_held` | the same labels and `state` (`drain`, `maintenance`): 1 while the address is held ([Draining and maintenance](routes-and-backends.md#draining-and-maintenance)) |
 | `tempeh_cluster_redis_up`, `tempeh_cluster_events_queued`, `tempeh_cluster_events_dropped_total` | with `cluster.redis`: the connection, and decisions waiting for or lost on the way to the shared stream |
 | `tempeh_log_records_total`, `tempeh_log_spool_records`, `tempeh_log_spool_bytes`, `tempeh_log_output_up` | `output`, `type`: [log shipping](log-shipping-syslog-gelf-loki.md#log-shipping-syslog-gelf-loki) records by `result` (sent, failed, dropped), what a spool holds, whether the last delivery worked |
@@ -289,6 +290,7 @@ one 401.
 | `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows |
 | `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go |
 | `GET/POST /v1/servers` | viewer / operator | the upstream addresses drained or in maintenance ([Draining and maintenance](routes-and-backends.md#draining-and-maintenance)) |
+| `GET /v1/cache`, `POST /v1/cache/purge` | viewer / operator | the hosts the [cache](caching.md#caching) keeps, what this worker holds, the purges of the last hour; a purge `{"host": "www.example.com", "path": "/assets/"}` (`*` every host, `*.domain`) for every worker |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans |
 | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | viewer | [anomalies](anomalies.md#anomalies), how far each host's normal got, the rules made from each, an open one's last hour; one with its minutes and evidence |

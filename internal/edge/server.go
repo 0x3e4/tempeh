@@ -234,6 +234,11 @@ type Server struct {
 	AgentSearch *agentsearch.Service
 	// cache keeps the answers of cache.hosts (one store, every upstream's).
 	cache *cache.Store
+	// CachePurges are the purges every worker applies to its cache
+	// (ApplyPurges); purged the ones this worker did.
+	CachePurges *state.CachePurges
+	purgeMu     sync.Mutex
+	purged      map[string]bool
 	// apiBuffered is how many bytes bodies read whole for their API's
 	// schema may take, against apiBufferBudget.
 	apiBuffered atomic.Int64
@@ -280,6 +285,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	s.Routes, _ = state.NewRoutes("")
 	s.Bypass, _ = state.NewBypasses("")
 	s.Servers, _ = state.NewServers("")
+	s.CachePurges, _ = state.NewCachePurges("")
 	s.routeControl = routeDialControl(ownPorts(cfg), func() config.Allow {
 		if l := s.limits.Load(); l != nil {
 			return l.upstreamAllow
@@ -1218,6 +1224,7 @@ func Observation(ev *events.Event) stats.Observation {
 		AIClient: AIClient(&r.Client), MCPCall: MCPCall(&r.MCP), Network: NetworkName(&r.Client),
 		Bot: BotName(&r.Client), BotBand: classify.ScoreBand(r.Client.BotScore),
 		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
+		CacheAsked: ev.Cache != "", Cached: cache.Outcome(ev.Cache).Served(),
 		Login: loginOf(&r.Login), LoginFailed: r.Login.Failed, LoginAccount: r.Login.Account,
 	}
 	TLSKeys(&o, &r.TLS)

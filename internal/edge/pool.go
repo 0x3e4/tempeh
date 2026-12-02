@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strings"
@@ -48,6 +49,9 @@ type target struct {
 	id       string
 	cookieID atomic.Pointer[keyedID] // its name in the sticky cookie, under the key it was made with
 	inflight atomic.Int64
+	// connsNew and connsReused count the connections its requests took:
+	// opened for them, or kept open from one before (keep-alive, HTTP/2).
+	connsNew, connsReused atomic.Int64
 	upSince  atomic.Int64
 	// addr is the address it is drained or put in maintenance under
 	// (state.ServerAddress); held says it was, last it was asked, so its
@@ -148,6 +152,13 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 // done, and makes a sticky visitor stay with t.
 func (u *upstream) send(t *target, r *http.Request, d time.Duration, rc *reqCtx) (*http.Response, error) {
 	t.inflight.Add(1)
+	r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) {
+		if c.Reused {
+			t.connsReused.Add(1)
+		} else {
+			t.connsNew.Add(1)
+		}
+	}}))
 	resp, err := roundTripWithin(t.rt, r, d)
 	if err != nil {
 		t.inflight.Add(-1)
@@ -383,6 +394,11 @@ type UpstreamTarget struct {
 	// one failed.
 	Why   string    `json:"why,omitempty"`
 	Until time.Time `json:"until,omitzero"`
+	// ConnsNew and ConnsReused count the connections its requests took on
+	// the worker answering since the upstream was set up (the last reload
+	// that changed it): opened for them, or kept open from one before.
+	ConnsNew    int64 `json:"conns_new"`
+	ConnsReused int64 `json:"conns_reused"`
 }
 
 // UpstreamTargets lists the addresses of the main upstream and of the
@@ -394,7 +410,7 @@ func (s *Server) UpstreamTargets() []UpstreamTarget {
 		for _, t := range u.targets {
 			x := UpstreamTarget{URL: redactedURL(t.url), Up: !t.out(now), Weight: t.weight, Backup: t.backup,
 				Checked: u.health.Path != "", Healthy: u.health.Path != "" && !t.sick.Load(), Host: host, Backend: backend, Route: route,
-				InFlight: t.inflight.Load(), Address: t.addr}
+				InFlight: t.inflight.Load(), Address: t.addr, ConnsNew: t.connsNew.Load(), ConnsReused: t.connsReused.Load()}
 			if w := t.warmth(now, u.slowStart); w < 1 {
 				x.Warming = int(w * 100)
 			}

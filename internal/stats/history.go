@@ -23,13 +23,16 @@ import (
 
 // Tally is what happened on a day, overall or on a host.
 type Tally struct {
-	Requests      uint64            `json:"requests"`
-	ResponseBytes uint64            `json:"response_bytes,omitempty"`
-	SavedRequests uint64            `json:"saved_requests,omitempty"`
-	SavedBytes    uint64            `json:"saved_bytes,omitempty"` // estimated
-	Actions       map[string]uint64 `json:"actions,omitempty"`
-	Categories    map[string]uint64 `json:"categories,omitempty"`
-	Statuses      map[string]uint64 `json:"statuses,omitempty"`
+	Requests       uint64            `json:"requests"`
+	ResponseBytes  uint64            `json:"response_bytes,omitempty"`
+	SavedRequests  uint64            `json:"saved_requests,omitempty"`
+	SavedBytes     uint64            `json:"saved_bytes,omitempty"` // estimated
+	CacheRequests  uint64            `json:"cache_requests,omitempty"`
+	CachedRequests uint64            `json:"cached_requests,omitempty"`
+	CachedBytes    uint64            `json:"cached_bytes,omitempty"`
+	Actions        map[string]uint64 `json:"actions,omitempty"`
+	Categories     map[string]uint64 `json:"categories,omitempty"`
+	Statuses       map[string]uint64 `json:"statuses,omitempty"`
 }
 
 func bump(m *map[string]uint64, key string) {
@@ -45,6 +48,13 @@ func (t *Tally) add(o *Observation) {
 	if o.Saved {
 		t.SavedRequests++
 		t.SavedBytes += uint64(max(o.SavedBytes, 0))
+	}
+	if o.CacheAsked {
+		t.CacheRequests++
+	}
+	if o.Cached {
+		t.CachedRequests++
+		t.CachedBytes += uint64(max(o.ResponseBytes, 0))
 	}
 	bump(&t.Actions, o.Action)
 	if o.Banned {
@@ -432,6 +442,9 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 			p.ResponseBytes += t.ResponseBytes
 			p.SavedRequests += t.SavedRequests
 			p.SavedBytes += t.SavedBytes
+			p.CacheRequests += t.CacheRequests
+			p.CachedRequests += t.CachedRequests
+			p.CachedBytes += t.CachedBytes
 			for k, v := range t.Actions {
 				rep.Totals[k] += v
 			}
@@ -439,6 +452,9 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 			rep.Totals["response_bytes"] += t.ResponseBytes
 			rep.Totals["saved_requests"] += t.SavedRequests
 			rep.Totals["saved_bytes"] += t.SavedBytes
+			rep.Totals["cache_requests"] += t.CacheRequests
+			rep.Totals["cached_requests"] += t.CachedRequests
+			rep.Totals["cached_bytes"] += t.CachedBytes
 			for k, v := range t.Categories {
 				cats[k] += v
 			}

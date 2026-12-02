@@ -123,6 +123,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it in `tempeh_cache_total{outcome}`, `tempeh_cache_collapsed_total`,
   `tempeh_cache_bytes` and `tempeh_cache_entries`. An answer from the
   cache teaches the cost model nothing and is no load of the upstream.
+- The dashboard's *protect* → *cache*: the share of requests answered
+  from the cache, and the requests and bytes it spared the upstream over
+  time (`/v1/stats`: `cache_requests`, `cached_requests`, `cached_bytes`,
+  kept by the minute and the day), what the worker keeps, and a purge.
+  `tempeh ctl cache [purge <host>|all [<path prefix>]]` and `GET /v1/cache`,
+  `POST /v1/cache/purge` (operator): a purge empties every worker's cache
+  of a host, or of the paths under a prefix, through the shared data
+  directory or Redis (`cache_purges`), and is kept an hour.
+- Each upstream address counts the connections its requests took, opened
+  or reused (`tempeh_upstream_connections_total{reused}`), and *status*
+  shows the share kept open.
 
 ### Changed
 

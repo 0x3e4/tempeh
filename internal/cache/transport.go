@@ -40,7 +40,9 @@ type Ask struct {
 	// Scope is what else the upstream is asked besides the address and
 	// the headers the transport keys itself (keyedHeaders): which upstream,
 	// in which form.
-	Scope  string
+	Scope string
+	// Path is the visitor's path, normalized: what a purge names.
+	Path   string
 	Policy Policy
 
 	Outcome   Outcome
@@ -109,7 +111,7 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 			}
 		}()
 	}
-	k := Key{Site: a.Site, Scope: a.Scope + keyed(r), URI: r.URL.RequestURI()}
+	k := Key{Site: a.Site, Scope: a.Scope + keyed(r), URI: r.URL.RequestURI(), Path: a.Path}
 	e, pass := t.Store.lookup(k, r)
 	now := t.Store.now()
 	switch {
@@ -249,6 +251,7 @@ func (t *Transport) fetch(r *http.Request, k Key, old *entry, a *Ask, f *flight)
 		}
 		asked = etag != "" || modified != ""
 	}
+	gen := t.Store.Generation() // a purge while it is on its way: not kept
 	requested := t.Store.now()
 	resp, err = t.send(out, a)
 	received := t.Store.now()
@@ -274,7 +277,7 @@ func (t *Transport) fetch(r *http.Request, k Key, old *entry, a *Ask, f *flight)
 	}
 	failed = false
 	if resp.StatusCode == http.StatusNotModified && asked {
-		return t.refreshed(r, out, resp, old, a, requested, received), nil
+		return t.refreshed(r, out, resp, old, a, gen, requested, received), nil
 	}
 	if resp.StatusCode == http.StatusNotModified {
 		return resp, nil // the upstream's own: nothing to keep, and no one else's to give
@@ -311,7 +314,7 @@ func (t *Transport) fetch(r *http.Request, k Key, old *entry, a *Ask, f *flight)
 	}
 	resp.Body.Close()
 	e := newEntry(k, out, resp.StatusCode, resp.Header, body, kp, received)
-	t.Store.put(e)
+	t.Store.putSince(e, gen)
 	if old != nil && !old.sameVariant(e) {
 		t.Store.drop(old) // this request's answer now: the old one would hide it
 	}
@@ -356,7 +359,7 @@ func (t *Transport) fill(body io.Reader) (got []byte, release func(), reason str
 // refreshed is the answer old, which the upstream said still holds (304,
 // resp): its header updated by resp's (RFC 9111 4.3.4) and kept anew, if
 // it may still be kept.
-func (t *Transport) refreshed(r, out *http.Request, resp *http.Response, old *entry, a *Ask, requested, received time.Time) *http.Response {
+func (t *Transport) refreshed(r, out *http.Request, resp *http.Response, old *entry, a *Ask, gen uint64, requested, received time.Time) *http.Response {
 	resp.Body.Close()
 	h := old.header.Clone()
 	for name, vs := range resp.Header {
@@ -376,7 +379,7 @@ func (t *Transport) refreshed(r, out *http.Request, resp *http.Response, old *en
 		t.Store.markPass(old.key)
 		return e.response(r, received)
 	}
-	t.Store.put(e)
+	t.Store.putSince(e, gen)
 	if !old.sameVariant(e) {
 		t.Store.drop(old)
 	}

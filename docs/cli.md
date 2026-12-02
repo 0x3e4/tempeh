@@ -19,6 +19,7 @@ tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode e
                  routes [add <host> <upstream> [-host upstream] [-tls-verify full|ignore_expiry|off] | rm <host> | show|versions <host> | plan|set <host> <file> | restore <host> <version>]
                  backends show|versions <name> | plan|set <name> <file> | restore <name> <version> | rm <name>
                  servers [drain|maintenance <address> [-reason text] [-for 2h] [-force] | ready <address>]
+                 cache [purge <host>|all [<path prefix>]]
                  tokens [add <name> -role viewer|operator|admin [-ttl 90d] | rm <id>]
                  bots [<category> allow|verified|challenge|block|rules | known]
                  bypass|attack|wait all|<host> -for 1h | bypass|attack|wait off all|<host>

@@ -38,7 +38,7 @@
   I18N.translateDOM(document.body);
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
-  const PAGES = ["overview", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit", "backups"];
+  const PAGES = ["overview", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit", "backups", "cache"];
   const SECTIONS = ["hosts", "upstreams", "access", "mcp", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25; // decisions a page, until one is picked (sizePick)
@@ -1184,6 +1184,111 @@
       showChart(saved);
     }
     renderSavedFigures();
+  }
+
+  // ---- cache -----------------------------------------------------------------
+
+  // What the cache answered without asking the upstream, adding up over the
+  // window, and what it keeps on the worker answering (api/cache).
+  const caching = { view: null, purged: 0 };
+
+  const cached = newChart({
+    region: "cache-chart", label: tr("Answered from the cache over time"), rows: [0.56, 0.44], gutter: 64, axes: [size, fmt], open: false,
+    series: [{ key: "cached_bytes", plot: 0 }, { key: "cached_requests", plot: 1 }],
+    values: (points) => ({ cached_bytes: running(points, "cached_bytes"), cached_requests: running(points, "cached_requests") }),
+    shows: () => true,
+    read: () => renderCacheFigures(),
+    spoken: () => {
+      const { bytes, hits, when } = cacheNow();
+      return tr("{size} and {n} requests answered from the cache {when}", { size: size(bytes), n: fmt(hits), when });
+    },
+  });
+
+  // The figures for the window, or up to the step under the cursor.
+  function cacheNow() {
+    const r = cached.report || {}, t = r.totals || {}, points = r.series || [];
+    if (cached.cursor == null) return { bytes: t.cached_bytes || 0, hits: t.cached_requests || 0, asked: t.cache_requests || 0, when: inWindow() };
+    const i = cached.target.times.indexOf(cached.cursor);
+    const upTo = points.slice(0, i + 1), sum = (key) => upTo.reduce((a, p) => a + (p[key] || 0), 0);
+    return { bytes: sum("cached_bytes"), hits: sum("cached_requests"), asked: sum("cache_requests"), when: tr("up to {time}", { time: stepEnd(cached, cached.cursor) }) };
+  }
+
+  function renderCacheFigures() {
+    const { bytes, hits, asked, when } = cacheNow();
+    const cell = (key, value, note) => el("div", { key, class: "stat" },
+      el("span", { class: "figure num" }, value),
+      key === "cached_bytes" || key === "cached_requests" ? el("span", { class: "swatch w-" + key, "aria-hidden": "true" }) : null,
+      el("span", { class: "figure__note" }, note));
+    $("cache-figures").dataset.n = "3";
+    full($("cache-figures"),
+      cell("cache_share", pct(hits, asked), tr("# of the requests on its hosts {when}", { when })),
+      cell("cached_requests", fmt(hits), tr("# requests answered without the upstream")),
+      cell("cached_bytes", size(bytes), tr("# sent from the cache")));
+  }
+
+  function renderCache(stats) {
+    const v = caching.view;
+    if (!v) return;
+    const on = (v.hosts || []).length > 0;
+    $("cache-meta").textContent = on ? tr("on {hosts}", { hosts: v.hosts.join(", ") }) : "";
+    cached.report = stats;
+    if (!on) {
+      hideChart(cached);
+      full($("cache-figures"));
+      empty($("cache-chart"), tr("The cache is off."),
+        tr("cache.hosts in tempeh.yaml names the hosts whose public answers tempeh keeps, to answer from them."));
+      return;
+    }
+    if (!stats || !((stats.totals || {}).cache_requests)) {
+      hideChart(cached);
+      empty($("cache-chart"), tr("No requests on the hosts the cache keeps {window}.", { window: inWindow() }),
+        tr("Requests the rules let through on cache.hosts add up here, and those answered from the cache."));
+    } else {
+      showChart(cached);
+    }
+    renderCacheFigures();
+  }
+
+  // What the worker answering keeps, and the purges of the last hour.
+  function renderCacheKept() {
+    const v = caching.view;
+    if (!v) return;
+    const s = v.store || {}, on = (v.hosts || []).length > 0;
+    $("cache-kept-meta").textContent = v.node ? tr("on worker {worker}", { worker: v.node }) : "";
+    $("cache-purge").hidden = !allowed.enabled || !on;
+    full($("cache-hosts"), ...(v.hosts || []).concat(["*"]).filter((h, i, all) => all.indexOf(h) === i).map((h) => el("option", { value: h })));
+    if (!on) {
+      empty($("cache-kept"), tr("Nothing kept."), tr("The cache keeps answers once cache.hosts names a host."));
+      return;
+    }
+    const facts = el("p", { class: "meta" },
+      tr("{n} answers kept, {used} of {max} ({share}); the largest kept is {object}. Each worker keeps its own.", {
+        n: fmt(s.entries), used: size(s.bytes), max: size(s.max), share: pct(s.bytes, s.max), object: size(s.max_object),
+      }));
+    const purges = v.purges || [];
+    full($("cache-kept"), facts, purges.length ? el("div", { class: "table-wrap" }, el("table", {},
+      el("caption", { class: "visually-hidden" }, tr("Purges of the last hour")),
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("purged")), el("th", { scope: "col" }, tr("host")),
+        el("th", { scope: "col" }, tr("path")), el("th", { scope: "col" }, tr("by")))),
+      el("tbody", {}, ...purges.map((p) => el("tr", { key: p.id },
+        el("td", {}, clock(Date.parse(p.at)).slice(0, 5)),
+        el("td", {}, el("code", {}, clean(p.host))),
+        el("td", {}, el("code", {}, clean(p.path || "/"))),
+        el("td", {}, clean(p.by || "")))))))
+      : el("p", { class: "meta" }, tr("No purge in the last hour.")));
+  }
+
+  function wireCache() {
+    $("cache-purge").onsubmit = (ev) => {
+      ev.preventDefault();
+      const host = $("cache-host").value.trim(), path = $("cache-path").value.trim();
+      if (!host) return;
+      doing(async () => {
+        const out = await write("POST", "api/cache/purge", JSON.stringify({ host, path }));
+        caching.purged = (out && out.here) || 0;
+        $("cache-path").value = "";
+      }, () => tr("Purged: {n} addresses on this worker; the others follow within seconds.", { n: fmt(caching.purged) }));
+    };
   }
 
   // ---- ledger ----------------------------------------------------------------
@@ -6441,7 +6546,9 @@
     if (!u.up) {
       return [tr("left out"), u.why || u.until ? el("span", { class: "meta" }, " (" + clean([u.why, u.until ? tr("tried again {when}", { when: relative(u.until) }) : ""].filter(Boolean).join(", ")) + ")") : null];
     }
-    return tr("in use") + (u.warming ? ", " + tr("warming up ({p}%)", { p: u.warming }) : "") + flight;
+    const conns = (u.conns_new || 0) + (u.conns_reused || 0);
+    const reuse = conns ? el("span", { class: "meta" }, " (" + tr("{p} of {n} connections kept open", { p: pct(u.conns_reused, conns), n: fmt(conns) }) + ")") : null;
+    return [tr("in use") + (u.warming ? ", " + tr("warming up ({p}%)", { p: u.warming }) : "") + flight, reuse];
   }
 
   // Drain, maintenance and ready for an address, on every worker and in
@@ -8450,7 +8557,7 @@
     const statsSeq = ++state.statsSeq;
     state.stale = "";
     const statsPath = "api/stats?window=" + state.window + "&top=10";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -8487,6 +8594,7 @@
       api("api/rooms"),
       state.page === "settings" && state.sec === "status" ? api("api/pagescripts") : null,
       state.page === "rules" ? api("api/thresholds") : null,
+      api("api/cache"),
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -8568,6 +8676,16 @@
       renderSaved(stats.value, all.status === "fulfilled" && all.value ? all.value.lifetime : null);
     } else {
       for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap"]) stale($(id), "api/stats", stats.reason);
+    }
+    if (cacheRep.status === "fulfilled" && cacheRep.value) {
+      caching.view = cacheRep.value;
+      $("cache-tab").hidden = !(caching.view.hosts || []).length && state.page !== "cache";
+      if (state.page === "cache") {
+        renderCache(stats.status === "fulfilled" ? stats.value : null);
+        renderCacheKept();
+      }
+    } else if (cacheRep.status === "rejected" && state.page === "cache") {
+      stale($("cache-kept"), "api/cache", cacheRep.reason);
     }
     if (swarms.status === "fulfilled") {
       renderSwarms(swarms.value);
@@ -8704,7 +8822,7 @@
     renderTabs();
     requestAnimationFrame(fitColumns); // the table was laid out hidden
     if (top) window.scrollTo({ top: 0 });
-    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks") refresh(); // their lists are only fetched while shown
+    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks" || page === "cache") refresh(); // their lists are only fetched while shown
     if (page === "audit") {
       pending($("audit"), 8);
       loadAudit();
@@ -8933,6 +9051,7 @@
   auditPicker($("audit-actor"), [], auditing.actor, tr("everyone"));
   auditPicker($("audit-action"), [], auditing.action, tr("every action"));
   wireBackups();
+  wireCache();
   $("audit-q").value = auditing.q;
   let auditTyping = 0;
   $("audit-q").addEventListener("input", (ev) => {
@@ -8951,7 +9070,7 @@
     search.select();
   });
   document.addEventListener("pointerdown", (ev) => {
-    for (const c of [traffic, saved]) if (c.target && !c.box.contains(ev.target)) moveCursor(c, null);
+    for (const c of [traffic, saved, cached]) if (c.target && !c.box.contains(ev.target)) moveCursor(c, null);
   });
   const release = () => { if (state.held) showEvents(state.held, true, new Set(state.events.map((e) => e.request.id))); };
   $("ledger-new").addEventListener("click", release);

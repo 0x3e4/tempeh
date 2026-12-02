@@ -278,7 +278,10 @@ How these go together:
 - **Backups** stay backups: they take requests only while every other
   address is out, sticky or not.
 - *system* → *status* and `tempeh ctl status` show each address's requests
-  in flight and, during a slow start, the share it takes.
+  in flight and, during a slow start, the share it takes, and how many
+  of the connections its requests took were kept open from one before
+  (`tempeh_upstream_connections_total`): reused, they spare the upstream
+  a TCP and TLS handshake each.
 
 ## Draining and maintenance
 
