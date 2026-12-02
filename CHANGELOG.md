@@ -57,6 +57,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - golang.org/x/crypto is a direct dependency (scrypt), at v0.59.0 as
   before.
 
+### Fixed
+
+- The rules page on 2K, 4K and ultrawide screens (2400 pixels and more):
+  the rule tester stood under the thresholds, beside a hole as tall as
+  itself, instead of beside the rules. The rules and their thresholds now
+  stand on the left, one under the other, and the tester beside both,
+  level with the rules.
+
 ## [0.37.0] - 2026-12-01
 
 ### Added
