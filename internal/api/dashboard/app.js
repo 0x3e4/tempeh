@@ -8152,6 +8152,7 @@
   }
 
   function closeSnapshot() {
+    backing.vgen++; // one still loading stays closed
     Object.assign(backing, { open: "", view: null, confirm: null, typed: "" });
     backing.picked.clear();
     syncURL();
@@ -8245,7 +8246,24 @@
     for (const box of $("backup-view").querySelectorAll('input[type="checkbox"][id^="bk-"]')) box.checked = backing.picked.has(box.id.slice(3));
   }
 
+  // One restore at a time: the button waits while it runs, and a request
+  // that fails on the way (the connection gone with the routes) says so.
   async function restoreSnapshot(passphrase) {
+    if (backing.busy) return;
+    backing.busy = true;
+    const button = document.querySelector(".backup__restore button[type=submit]");
+    if (button) button.disabled = true;
+    try {
+      await restoreNow(passphrase);
+    } catch (err) {
+      say(clean(err.message), true);
+    } finally {
+      backing.busy = false;
+      renderSnapshot();
+    }
+  }
+
+  async function restoreNow(passphrase) {
     const v = backing.view;
     if (!v || !backing.picked.size) return;
     const expect = {};
@@ -8289,12 +8307,10 @@
   // An archive, fetched with the header changes carry, handed to the
   // browser as a file to save.
   async function downloadBackup(id, passphrase) {
-    const headers = { "Tempeh-Action": "1" };
-    const opts = { method: "GET", headers, cache: "no-store" };
-    if (passphrase) {
-      headers["Content-Type"] = "application/json";
-      Object.assign(opts, { method: "POST", body: JSON.stringify({ passphrase }) });
-    }
+    // A POST: a browser's GET of its own page carries no Origin, which a
+    // change of the dashboard's needs. Without a passphrase, as kept.
+    const opts = { method: "POST", headers: { "Tempeh-Action": "1", "Content-Type": "application/json" }, cache: "no-store",
+      body: JSON.stringify({ passphrase: passphrase || "" }) };
     try {
       const r = await fetch("api/backups/" + encodeURIComponent(id) + "/export", opts);
       signedOut(r);

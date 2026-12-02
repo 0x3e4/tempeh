@@ -192,6 +192,12 @@ within a minute, the restored settings of tempeh.yaml go back as they
 were; rules and secrets put back stay. Through the admin API and ctl,
 whoever runs it decides, and nothing is asked.
 
+The confirmation is a change of the dashboard's own. A `dashboard`
+section put back that would not let this page change things (without
+`actions` or `hosts`, or giving you less than admin) cannot be confirmed
+from it, and always goes back: a way not to lock yourself out. Put such
+a section back with `tempeh ctl backup restore`.
+
 *export* saves the archive as kept; with a passphrase the secrets go in,
 sealed. *take it in* takes an export from a file and opens it.
 
@@ -269,7 +275,7 @@ and kept as long as you want it.
 | `GET /v1/backups/{id}` | one, its sections against the setup now |
 | `POST /v1/backups/{id}/restore` | `{"sections": ["hosts"], "expect": {"hosts": "<version>"}, "at": "<at>"}`; `"passphrase"` with `secrets` |
 | `GET /v1/backups/{id}/export` | the archive, as kept (`application/gzip`) |
-| `POST /v1/backups/{id}/export` | the archive with the secrets sealed: `{"passphrase": "..."}` |
+| `POST /v1/backups/{id}/export` | the archive with the secrets sealed: `{"passphrase": "..."}`; without one, as kept (the dashboard exports so) |
 | `POST /v1/backups/import` | the archive as the body; answers the new snapshot |
 | `DELETE /v1/backups/{id}` | remove one |
 

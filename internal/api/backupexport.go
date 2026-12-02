@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"regexp"
@@ -48,9 +49,9 @@ type BackupExport struct {
 	Passphrase string `json:"passphrase"`
 }
 
-// exportBackup answers the snapshot as an archive: GET as it is kept (an
-// imported one with the secrets it came with, still sealed); POST with
-// the secrets now, sealed with the passphrase.
+// exportBackup answers the snapshot as an archive: as it is kept (an
+// imported one with the secrets it came with, still sealed), by GET or a
+// POST without a passphrase; a POST with one seals the secrets now in it.
 func (a *API) exportBackup(w http.ResponseWriter, r *http.Request) {
 	snap, ok := a.openBackup(w, r)
 	if !ok {
@@ -58,12 +59,17 @@ func (a *API) exportBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	note(r, "snapshot", snap.ID)
 	var sealed []byte
+	var req BackupExport
 	if r.Method == http.MethodPost {
-		var req BackupExport
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 			writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 			return
 		}
+	}
+	// A POST without a passphrase is the archive as kept: what the
+	// dashboard sends, as a browser's GET of its own page carries no
+	// Origin, which its changes need.
+	if req.Passphrase != "" {
 		if err := backup.CheckPassphrase(req.Passphrase); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return

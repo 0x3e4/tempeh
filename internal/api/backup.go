@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -144,7 +145,12 @@ func guardedHost(r *http.Request, ops []ConfigOp) string {
 	}
 	for _, o := range ops {
 		if k := opKey(o); k != "" && slices.Contains(routingSections, k) {
+			// The name the browser opened the page under (its Origin, which
+			// dashboardAction checked), else the Host a proxy passed on.
 			h := r.Host
+			if u, err := url.Parse(r.Header.Get("Origin")); err == nil && u.Host != "" {
+				h = u.Host
+			}
 			if hh, _, err := net.SplitHostPort(h); err == nil {
 				h = hh
 			}
@@ -722,7 +728,7 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		out.Changed = out.Changed || changed
 		if err != nil {
 			a.Reload() // what was put back so far
-			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("restored in part (%s is kept): %v", before.ID, err))
+			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("restored in part (%s is kept): %v%s", before.ID, err, goesBack(out)))
 			return
 		}
 	}
@@ -734,14 +740,14 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 			if out.Changed {
 				a.Reload()
 			}
-			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("restored in part (%s is kept; secrets set: %d): %v", before.ID, len(set), err))
+			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("restored in part (%s is kept; secrets set: %d): %v%s", before.ID, len(set), err, goesBack(out)))
 			return
 		}
 		out.Secrets = len(set)
 	}
 	if out.Changed {
 		if _, err := a.Reload(); err != nil {
-			writeErr(w, http.StatusInternalServerError, "restored, but the reload failed: "+redactSecrets(err.Error()))
+			writeErr(w, http.StatusInternalServerError, "restored, but the reload failed: "+redactSecrets(err.Error())+goesBack(out))
 			return
 		}
 	}
@@ -900,4 +906,13 @@ func opKey(o ConfigOp) string {
 		return o.Delete[0]
 	}
 	return ""
+}
+
+// goesBack tells, after a restore that failed in part, that what it put
+// into tempeh.yaml goes back as well: the page gets no revert to confirm.
+func goesBack(out BackupRestored) string {
+	if out.Revert == "" {
+		return ""
+	}
+	return "; the restored settings of tempeh.yaml go back within a minute, as the page cannot confirm them now"
 }

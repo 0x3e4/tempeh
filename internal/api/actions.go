@@ -1053,7 +1053,6 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/backups/{id}", a.adminRead(a.getBackup))
 	mux.HandleFunc("POST /api/backups", adm(a.createBackup))
 	mux.HandleFunc("POST /api/backups/{id}/restore", adm(a.restoreBackup))
-	mux.HandleFunc("GET /api/backups/{id}/export", adm(a.exportBackup))
 	mux.HandleFunc("POST /api/backups/{id}/export", adm(a.exportBackup))
 	mux.HandleFunc("POST /api/backups/import", adm(a.importBackup))
 	mux.HandleFunc("DELETE /api/backups/{id}", adm(a.removeBackup))

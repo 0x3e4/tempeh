@@ -633,3 +633,32 @@ func TestBackupRestoreFromDashboard(t *testing.T) {
 		t.Fatalf("cross-site: %d", code)
 	}
 }
+
+// The dashboard exports by POST: a browser's GET of its own page carries
+// no Origin, and a change of the dashboard's needs one. Without a
+// passphrase it is the archive as kept.
+func TestBackupExportFromDashboard(t *testing.T) {
+	e, _ := withBackups(t)
+	c := dashboardActions(t, e)
+	m, err := e.a.Snapshot(backup.KindManual, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body := c.do("POST", "/api/backups/"+m.ID+"/export", `{"passphrase":""}`, nil)
+	if code != 200 {
+		t.Fatalf("as kept: %d %s", code, body)
+	}
+	snap, err := backup.Read(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.File(backup.SecretsPath); ok {
+		t.Fatal("secrets in an export without a passphrase")
+	}
+	if code, _ := c.do("POST", "/api/backups/"+m.ID+"/export", ``, nil); code != 200 {
+		t.Fatalf("an empty body: %d", code)
+	}
+	if code, _ := c.do("GET", "/api/backups/"+m.ID+"/export", "", nil); code == 200 {
+		t.Fatal("the dashboard still exports by GET")
+	}
+}
