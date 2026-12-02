@@ -1,17 +1,22 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/backup"
 	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 func withBackups(t *testing.T) (*env, string) {
@@ -425,5 +430,148 @@ func TestBackupGuards(t *testing.T) {
 	}
 	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{sectionPolicies}}, nil); code != 200 {
 		t.Fatalf("the rules of a file with aliases: %d", code)
+	}
+}
+
+// An export with the secrets sealed, taken into another tempeh: the
+// setup restores as any snapshot, the secrets only with the passphrase
+// and only when named.
+func TestBackupExportImport(t *testing.T) {
+	src, _ := withBackups(t)
+	src.a.Secrets, _ = state.NewSecrets("", nil)
+	src.a.Tokens, _ = state.NewTokens("")
+	src.a.Secrets.Set(state.SecretAppriseKey, "apprise-s3cret", "ops")
+	tok, id, hash := state.NewToken()
+	src.a.Tokens.Add(state.TokenEntry{ID: id, Name: "grafana", Role: "viewer", Hash: hash})
+	if code := src.call("POST", "/v1/policies", "admin", []byte(countryRule), nil); code != 201 {
+		t.Fatal(code)
+	}
+	m, err := src.a.Snapshot(backup.KindManual, "before the move", "ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Without a passphrase: the setup, no secret.
+	plain := rawCall(t, src, "GET", "/v1/backups/"+m.ID+"/export", nil, 200)
+	if bytes.Contains(plain, []byte("apprise-s3cret")) {
+		t.Fatal("a secret in an export without a passphrase")
+	}
+	if rawCall(t, src, "POST", "/v1/backups/"+m.ID+"/export", []byte(`{"passphrase":"short"}`), 400) == nil {
+		t.Fatal("a short passphrase")
+	}
+	sealed := rawCall(t, src, "POST", "/v1/backups/"+m.ID+"/export", []byte(`{"passphrase":"correct horse battery"}`), 200)
+
+	dst, path := withBackups(t)
+	dst.a.Secrets, _ = state.NewSecrets("", nil)
+	dst.a.Tokens, _ = state.NewTokens("")
+	dst.a.Secrets.Set(state.SecretGreyNoise, "keep-me", "ops") // not in the export: stays
+	var im backup.Manifest
+	if err := json.Unmarshal(rawCall(t, dst, "POST", "/v1/backups/import", sealed, 201), &im); err != nil {
+		t.Fatal(err)
+	}
+	if im.Kind != backup.KindImported || !strings.Contains(im.From, m.ID) {
+		t.Fatalf("%+v", im)
+	}
+	if rawCall(t, dst, "POST", "/v1/backups/import", []byte("not an archive"), 422) == nil {
+		t.Fatal("not an archive")
+	}
+	var v BackupView
+	dst.json("GET", "/v1/backups/"+im.ID, nil, &v)
+	if s := section(v, sectionSecrets); s.State != sectionSealed {
+		t.Fatalf("%+v", v.Sections)
+	}
+	// The secrets need the passphrase, the right one.
+	for pass, code := range map[string]int{"": 422, "wrong horse battery": 422} {
+		if c := dst.json("POST", "/v1/backups/"+im.ID+"/restore", BackupRestore{Sections: []string{sectionSecrets, "hosts"}, Passphrase: pass}, nil); c != code {
+			t.Fatalf("passphrase %q: %d", pass, c)
+		}
+	}
+	if len(dst.a.Backups.List()) != 1 {
+		t.Fatal("a refused restore made a snapshot")
+	}
+	var out BackupRestored
+	req := BackupRestore{Sections: []string{sectionPolicies, sectionSecrets}, Passphrase: "correct horse battery"}
+	if code := dst.json("POST", "/v1/backups/"+im.ID+"/restore", req, &out); code != 200 || out.Secrets != 2 {
+		t.Fatalf("%d %+v", code, out)
+	}
+	if got := dst.a.Secrets.Values(); got[state.SecretAppriseKey] != "apprise-s3cret" || got[state.SecretGreyNoise] != "keep-me" {
+		t.Fatalf("secrets %v", got)
+	}
+	if e, ok := dst.a.Tokens.Match(tok, time.Now()); !ok || e.Name != "grafana" {
+		t.Fatal("the token does not work here")
+	}
+	if _, ok := dst.a.findRule("geo-only-shop"); !ok {
+		t.Fatal("the rule did not come")
+	}
+	// The snapshot made before holds no secret.
+	before, _ := dst.a.Backups.Open(out.Before)
+	if _, ok := before.File(backup.SecretsPath); ok {
+		t.Fatal("a before-restore snapshot with secrets")
+	}
+	_ = path
+	// The audit log names what was set, never a value.
+	var page audit.Page
+	dst.call("GET", "/v1/audit?n=200", "admin", nil, &page)
+	b, _ := json.Marshal(page)
+	if bytes.Contains(b, []byte("apprise-s3cret")) || bytes.Contains(b, []byte("correct horse")) || !bytes.Contains(b, []byte(state.SecretAppriseKey)) {
+		t.Fatalf("audit: %s", b)
+	}
+}
+
+func rawCall(t *testing.T, e *env, method, path string, body []byte, want int) []byte {
+	t.Helper()
+	req, _ := http.NewRequest(method, e.admin.URL+path, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer admin")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != want {
+		t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, data)
+	}
+	return data
+}
+
+// Secrets that would not all fit are refused before anything is written:
+// no rule, no token, no snapshot.
+func TestBackupSecretsFitFirst(t *testing.T) {
+	src, _ := withBackups(t)
+	src.a.Secrets, _ = state.NewSecrets("", nil)
+	src.a.Tokens, _ = state.NewTokens("")
+	for i := 0; i < 5; i++ {
+		_, id, hash := state.NewToken()
+		src.a.Tokens.Add(state.TokenEntry{ID: id, Name: "ci", Role: "viewer", Hash: hash})
+	}
+	src.call("POST", "/v1/policies", "admin", []byte(countryRule), nil)
+	m, _ := src.a.Snapshot(backup.KindManual, "", "")
+	sealed := rawCall(t, src, "POST", "/v1/backups/"+m.ID+"/export", []byte(`{"passphrase":"correct horse battery"}`), 200)
+
+	dst, _ := withBackups(t)
+	dst.a.Secrets, _ = state.NewSecrets("", nil)
+	dst.a.Tokens, _ = state.NewTokens("")
+	for i := 0; i < 197; i++ {
+		_, id, hash := state.NewToken()
+		dst.a.Tokens.Add(state.TokenEntry{ID: id, Name: "many", Role: "viewer", Hash: hash})
+	}
+	var im backup.Manifest
+	json.Unmarshal(rawCall(t, dst, "POST", "/v1/backups/import", sealed, 201), &im)
+	req := BackupRestore{Sections: []string{sectionPolicies, sectionSecrets}, Passphrase: "correct horse battery"}
+	if code := dst.json("POST", "/v1/backups/"+im.ID+"/restore", req, nil); code != 422 {
+		t.Fatalf("over the tokens' room: %d", code)
+	}
+	if len(dst.a.Tokens.List()) != 197 {
+		t.Fatalf("tokens set before the refusal: %d", len(dst.a.Tokens.List()))
+	}
+	if _, ok := dst.a.findRule("geo-only-shop"); ok {
+		t.Fatal("the rule was written before the refusal")
+	}
+	if len(dst.a.Backups.List()) != 1 {
+		t.Fatal("a snapshot before a restore that did not happen")
+	}
+	// Without a place for them at all: refused too.
+	dst.a.Tokens = nil
+	if code := dst.json("POST", "/v1/backups/"+im.ID+"/restore", req, nil); code != 409 {
+		t.Fatalf("no tokens kept: %d", code)
 	}
 }

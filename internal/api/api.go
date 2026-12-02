@@ -282,6 +282,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/backups", write(a.createBackup))
 	mux.HandleFunc("GET /v1/backups/{id}", a.withRole(RoleAdmin, a.getBackup))
 	mux.HandleFunc("POST /v1/backups/{id}/restore", write(a.restoreBackup))
+	mux.HandleFunc("GET /v1/backups/{id}/export", write(a.exportBackup)) // audited: it holds the whole configuration
+	mux.HandleFunc("POST /v1/backups/{id}/export", write(a.exportBackup))
+	mux.HandleFunc("POST /v1/backups/import", write(a.importBackup))
 	mux.HandleFunc("DELETE /v1/backups/{id}", write(a.removeBackup))
 	mux.HandleFunc("POST /v1/tokens", write(a.createToken))
 	mux.HandleFunc("DELETE /v1/tokens/{id}", write(a.removeToken))

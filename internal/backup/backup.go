@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/0x3e4/tempeh/internal/flock"
 )
@@ -79,6 +80,9 @@ type Manifest struct {
 	// the same setup have the same one, whenever and by whom made.
 	Digest string `json:"digest"`
 	Bytes  int64  `json:"bytes,omitempty"` // the archive's size, as listed
+	// From names the snapshot an imported one was exported from: its id,
+	// the worker and tempeh that made it.
+	From string `json:"from,omitempty"`
 }
 
 // Snapshot is a snapshot read back: its manifest and its files.
@@ -117,7 +121,7 @@ func RuleName(name string) bool { return ruleName.MatchString(name) && !strings.
 
 // validPath reports whether an archive may hold a file at p.
 func validPath(p string) bool {
-	if p == ConfigPath {
+	if p == ConfigPath || p == SecretsPath {
 		return true
 	}
 	for _, dir := range []string{PoliciesDir, SigmaDir} {
@@ -222,6 +226,9 @@ func ReadRules(dir string, owned func(name string, data []byte) bool) (map[strin
 func Digest(files map[string][]byte) string {
 	paths := make([]string, 0, len(files))
 	for p := range files {
+		if p == SecretsPath {
+			continue // the setup is what it holds, with or without them
+		}
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
@@ -409,17 +416,20 @@ func (s *Store) Create(kind, name, by string, files map[string][]byte) (Manifest
 		return Manifest{}, err
 	}
 	defer unlock()
-	return s.create(kind, name, by, files)
+	return s.create(kind, name, by, "", files)
 }
 
-func (s *Store) create(kind, name, by string, files map[string][]byte) (Manifest, error) {
+func (s *Store) create(kind, name, by, from string, files map[string][]byte) (Manifest, error) {
 	switch kind {
 	case KindManual, KindDaily, KindBeforeRestore, KindImported:
 	default:
 		return Manifest{}, fmt.Errorf("no kind of snapshot %q", kind)
 	}
+	if _, sealed := files[SecretsPath]; sealed && kind != KindImported {
+		return Manifest{}, errors.New("a snapshot made here holds no secrets")
+	}
 	name = strings.TrimSpace(name)
-	if len(name) > MaxName || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+	if utf8.RuneCountInString(name) > MaxName || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return Manifest{}, fmt.Errorf("a name of %d characters at most, on one line", MaxName)
 	}
 	now := s.now().UTC()
@@ -430,7 +440,7 @@ func (s *Store) create(kind, name, by string, files map[string][]byte) (Manifest
 		}
 		id = now.Format("20060102T150405Z") + "-" + kind + "-" + strconv.Itoa(i)
 	}
-	m := Manifest{ID: id, Kind: kind, Name: name, By: by, Created: now, Version: s.Version, Node: s.Node}
+	m := Manifest{ID: id, Kind: kind, Name: name, By: by, Created: now, Version: s.Version, Node: s.Node, From: from}
 	var buf bytes.Buffer
 	if err := Write(&buf, m, files); err != nil {
 		return Manifest{}, err
@@ -591,7 +601,7 @@ func (s *Store) Daily(files map[string][]byte) (m Manifest, made bool, err error
 			break
 		}
 	}
-	m, err = s.create(KindDaily, "", "tempeh", files)
+	m, err = s.create(KindDaily, "", "tempeh", "", files)
 	return m, err == nil, err
 }
 
@@ -625,4 +635,75 @@ func writeAtomic(path string, data []byte) error {
 		os.Remove(tmp)
 	}
 	return werr
+}
+
+// MaxImport bounds an archive taken in, as it comes (gzipped).
+const MaxImport = MaxBytes + 1<<20
+
+// Import keeps an archive an export made (elsewhere, or long ago) as a
+// snapshot of its own, read and checked whole first. It keeps its name
+// and, in From, where it came from; sealed secrets stay sealed.
+func (s *Store) Import(r io.Reader, by string) (Manifest, error) {
+	snap, err := Read(io.LimitReader(r, MaxImport))
+	if err != nil {
+		return Manifest{}, err
+	}
+	from := snap.ID
+	if snap.Node != "" {
+		from += " on " + snap.Node
+	}
+	if snap.Version != "" {
+		from += " with tempeh " + snap.Version
+	}
+	name := clip(snap.Name)
+	from = clip(from)
+	unlock, err := s.lock()
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer unlock()
+	return s.create(KindImported, name, by, from, snap.files)
+}
+
+// Export writes snap as an archive to take elsewhere: as it is kept, with
+// sealed (Seal's) in place of any secrets it held when sealed is not nil.
+func Export(w io.Writer, snap *Snapshot, sealed []byte) error {
+	files := make(map[string][]byte, len(snap.files)+1)
+	for p, b := range snap.files {
+		if p != SecretsPath || sealed == nil {
+			files[p] = b
+		}
+	}
+	if sealed != nil {
+		files[SecretsPath] = sealed
+	}
+	m := snap.Manifest
+	m.Files, m.Bytes = nil, 0
+	// Read back before it goes: an export is one an import takes, or none.
+	var buf bytes.Buffer
+	if err := Write(&buf, m, files); err != nil {
+		return err
+	}
+	if buf.Len() > MaxImport {
+		return errors.New("the export would be larger than an import takes")
+	}
+	if _, err := Read(bytes.NewReader(buf.Bytes())); err != nil {
+		return fmt.Errorf("the export would not be taken in: %w", err)
+	}
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+// clip makes text from elsewhere a name: one line, MaxName at most.
+func clip(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == utf8.RuneError {
+			return ' '
+		}
+		return r
+	}, s)
+	if r := []rune(strings.TrimSpace(s)); len(r) > MaxName {
+		return string(r[:MaxName])
+	}
+	return strings.TrimSpace(s)
 }

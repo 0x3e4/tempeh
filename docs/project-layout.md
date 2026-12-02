@@ -43,7 +43,7 @@
 | `internal/history` | decisions older than the ring, read back from Graylog, Loki, OpenSearch or Elasticsearch: one pager over their search APIs, a cursor by the time each sorts by, within the time a filter allows |
 | `internal/search` | the decisions search: Lucene's query syntax as Graylog reads it, with times (`timestamp:>=now-1h`), matched against decisions and turned into the part Graylog can match itself and the time a log system needs to search |
 | `internal/audit` | the audit log: records normalized (who, kind, outcome), written per worker, read back newest first across workers |
-| `internal/backup` | snapshots of the setup: tempeh.yaml and the added rules in one archive, a manifest with each file's hash first, read back only whole; kept by kind, the daily one made once |
+| `internal/backup` | snapshots of the setup: tempeh.yaml and the added rules in one archive, a manifest with each file's hash first, read back only whole; kept by kind, the daily one made once; exports and imports, an export's secrets sealed (scrypt, AES-256-GCM) |
 | `internal/flock` | file locks between workers that share `/data` |
 | `internal/cluster` | state shared with workers on other hosts: counters, sets, secrets, the decision and audit streams |
 | `internal/redis` | a small Redis/Valkey client (RESP2, TLS, ACL users, pipelining) |

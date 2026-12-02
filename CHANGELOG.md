@@ -33,6 +33,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sigma.custom_dir`, ...) the snapshot has otherwise. `GET/POST
   /v1/backups`, `GET/DELETE /v1/backups/{id}`, `POST
   /v1/backups/{id}/restore` (admin).
+- Snapshots go elsewhere and come in: `tempeh ctl backup export <id>`
+  writes one as an archive, `import <file>` keeps one as an `imported`
+  snapshot with where it came from. `export -secrets` seals in the secrets
+  set on the dashboard and the API tokens (their hashes), with a
+  passphrase from a file or `TEMPEH_BACKUP_PASSPHRASE`: scrypt for the
+  key, AES-256-GCM bound to the setup, the snapshot sealed with and the
+  time. They are put back only when a restore names `secrets` with the
+  passphrase, checked and found to fit before anything is written, over
+  those of the same name; the others stay. `GET/POST /v1/backups/{id}/export`,
+  `POST /v1/backups/import` (admin, audited).
+
+### Changed
+
+- golang.org/x/crypto is a direct dependency (scrypt), at v0.59.0 as
+  before.
 
 ## [0.37.0] - 2026-12-01
 

@@ -397,3 +397,26 @@ func (r *Records[T]) Reload() error {
 	r.publish()
 	return nil
 }
+
+// Fits says whether entries under keys could be put now, without putting
+// them: the table shared (not waiting for its store), and room for those
+// not there yet. What changes it in between is caught by Put itself.
+func (r *Records[T]) Fits(keys []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending {
+		return ErrNotShared
+	}
+	n := len(r.m)
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if _, there := r.m[k]; !there && !seen[k] {
+			n++
+		}
+		seen[k] = true
+	}
+	if n > r.max {
+		return fmt.Errorf("at most %d entries", r.max)
+	}
+	return nil
+}

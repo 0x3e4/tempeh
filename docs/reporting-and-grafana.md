@@ -305,7 +305,8 @@ one 401.
 | `POST /v1/mcp/allow` | admin | allow what an endpoint refused: `{"endpoint", "kind", "value", "version"}`, `kind` `tool`, `method`, `origin` or `client` (an address or its pseudonym); names only as they are, never a pattern ([Allowing what an endpoint refused](mcp-servers.md#allowing-what-an-endpoint-refused)) |
 | `GET /v1/audit?…` | admin | the [audit log](#audit-log), newest first ([below](#older-decisions-and-the-audit-log)) |
 | `GET/POST /v1/backups`, `GET/DELETE /v1/backups/{id}` | admin | the [snapshots of the setup](backup-and-restore.md#backup-and-restore): list, make one (`{"name"}`), one against the setup now, remove one |
-| `POST /v1/backups/{id}/restore` | admin | put sections back: `{"sections": [...], "expect": {"<section>": "<version>"}}`; 409 when one changed since, 422 when the result would not load |
+| `POST /v1/backups/{id}/restore` | admin | put sections back: `{"sections": [...], "expect": {"<section>": "<version>"}, "at", "passphrase"}`; 409 when one changed since, 422 when the result would not load |
+| `GET/POST /v1/backups/{id}/export`, `POST /v1/backups/import` | admin | a snapshot as an archive, with `POST {"passphrase"}` the secrets and API tokens sealed in it; an archive taken in as a snapshot ([Export and import](backup-and-restore.md#export-and-import)) |
 
 ### What the status says
 

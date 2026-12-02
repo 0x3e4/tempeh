@@ -118,6 +118,9 @@ type BackupRestore struct {
 	// At, from the view the restore was chosen on (BackupView.At): refused
 	// when the setup changed since in any way.
 	At string `json:"at,omitempty"`
+	// Passphrase opens the secrets an imported snapshot came with, when
+	// Sections names them ("secrets").
+	Passphrase string `json:"passphrase,omitempty"`
 }
 
 // BackupRestored says what a restore did.
@@ -126,6 +129,8 @@ type BackupRestored struct {
 	Before   string   `json:"before"`
 	Restored []string `json:"restored"`
 	Changed  bool     `json:"changed"`
+	// Secrets is how many secrets and tokens were set from the sealed ones.
+	Secrets int `json:"secrets,omitempty"`
 }
 
 func (a *API) backups(w http.ResponseWriter) (*backup.Store, bool) {
@@ -313,6 +318,9 @@ func (a *API) backupView(snap *backup.Snapshot) (BackupView, error) {
 		}
 		fmt.Fprintf(at, "\x00%s\x00%s", key, backup.Digest(now))
 		view.Sections = append(view.Sections, ruleSection(d.key, now, snap.Under(d.key)))
+	}
+	if sec, ok := sealedSection(snap); ok {
+		view.Sections = append(view.Sections, sec)
 	}
 	view.At = hex.EncodeToString(at.Sum(nil))[:16]
 	return view, nil
@@ -532,6 +540,7 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	var ops []ConfigOp
 	var rules []BackupSection
 	var restored []string
+	var secrets *SealedSecrets
 	for _, k := range req.Sections {
 		s, ok := byKey[k]
 		switch {
@@ -555,6 +564,15 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		restored = append(restored, k)
 		if k == sectionPolicies || k == sectionSigma {
 			rules = append(rules, s)
+			continue
+		}
+		if k == sectionSecrets {
+			opened, err := openSecrets(snap, req.Passphrase)
+			if err != nil {
+				writeErr(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+			secrets = &opened
 			continue
 		}
 		op, err := sectionOp(snap, k, s)
@@ -589,6 +607,12 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if secrets != nil {
+		if code, err := a.secretsFit(*secrets); err != nil {
+			writeErr(w, code, "nothing restored: "+err.Error())
+			return
+		}
+	}
 	before, err := a.Snapshot(backup.KindBeforeRestore, "before restoring "+snap.ID, a.actor(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "nothing restored: what runs now could not be kept first: "+redactSecrets(err.Error()))
@@ -612,6 +636,19 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("restored in part (%s is kept): %v", before.ID, err))
 			return
 		}
+	}
+	if secrets != nil {
+		// Last: they take effect at once, and no reload needs them.
+		set, err := a.putSecrets(*secrets, a.actor(r))
+		note(r, "secrets", set)
+		if err != nil {
+			if out.Changed {
+				a.Reload()
+			}
+			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("restored in part (%s is kept; secrets set: %d): %v", before.ID, len(set), err))
+			return
+		}
+		out.Secrets = len(set)
 	}
 	if out.Changed {
 		if _, err := a.Reload(); err != nil {

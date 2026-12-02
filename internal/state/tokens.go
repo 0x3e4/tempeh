@@ -41,7 +41,7 @@ type Tokens struct {
 // keeps them in memory.
 func NewTokens(file string) (*Tokens, error) {
 	r, err := newRecords(file, maxTokens, func(id string, e TokenEntry) bool {
-		return e.ID == id && len(e.Hash) == 64 && (e.Role == "viewer" || e.Role == "operator" || e.Role == "admin")
+		return e.ID == id && ValidToken(e)
 	}, nil)
 	if err != nil {
 		return nil, err
@@ -112,3 +112,21 @@ func (x *Tokens) Gen() uint64 {
 	}
 	return x.r.Gen()
 }
+
+// ValidToken reports whether an entry is one a token can be: an id, the
+// hash of its token, a role.
+func ValidToken(e TokenEntry) bool {
+	return e.ID != "" && len(e.Hash) == 64 && (e.Role == "viewer" || e.Role == "operator" || e.Role == "admin")
+}
+
+// AddMany keeps the tokens, over those of the same ids, all or none.
+func (t *Tokens) AddMany(es []TokenEntry) error {
+	m := make(map[string]TokenEntry, len(es))
+	for _, e := range es {
+		m[e.ID] = e
+	}
+	return t.r.Put(m, false)
+}
+
+// Fits says whether tokens with these ids could be added now (AddMany).
+func (t *Tokens) Fits(ids []string) error { return t.r.Fits(ids) }

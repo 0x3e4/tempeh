@@ -1,21 +1,28 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/backup"
 )
 
 // Snapshots of the setup over the admin API: tempeh ctl backup
-// ls|create|show|restore|rm.
+// ls|create|show|restore|export|import|rm.
 
-const backupUsage = "usage: tempeh ctl backup ls | create [name] | show <id> | restore <id> [-at A] <section>...|all | rm <id>"
+const backupUsage = "usage: tempeh ctl backup ls | create [name] | show <id> | restore <id> [-at A] [-passphrase-file F] <section>...|all | " +
+	"export <id> [-o file] [-secrets [-passphrase-file F]] | import <file> | rm <id>"
 
 func (c *ctl) backup(args []string) error {
 	if len(args) == 0 {
@@ -64,6 +71,10 @@ func (c *ctl) backup(args []string) error {
 		return nil
 	case args[0] == "restore" && len(args) >= 3:
 		return c.restoreBackup(args[1], args[2:])
+	case args[0] == "export" && len(args) >= 2:
+		return c.exportBackup(args[1], args[2:])
+	case args[0] == "import" && len(args) == 2:
+		return c.importBackup(args[1])
 	case args[0] == "rm" && len(args) == 2:
 		if err := c.do("DELETE", "/v1/backups/"+url.PathEscape(args[1]), nil, nil); err != nil {
 			return err
@@ -132,6 +143,7 @@ func printBackup(v api.BackupView) {
 func (c *ctl) restoreBackup(id string, args []string) error {
 	fs := flag.NewFlagSet("backup restore", flag.ExitOnError)
 	at := fs.String("at", "", "the setup as show saw it (its last line names it)")
+	passFile := fs.String("passphrase-file", "", "for secrets: a file whose first line is the passphrase (else TEMPEH_BACKUP_PASSPHRASE)")
 	fs.Parse(args)
 	sections := fs.Args()
 	if len(sections) == 0 {
@@ -147,7 +159,8 @@ func (c *ctl) restoreBackup(id string, args []string) error {
 	req := api.BackupRestore{Expect: map[string]string{}, At: *at}
 	all := len(sections) == 1 && sections[0] == "all"
 	for _, s := range v.Sections {
-		if all && s.Refused == "" && s.State != "same" {
+		// all: not the sealed secrets, which are named on their own.
+		if all && s.Refused == "" && s.State != "same" && s.Key != "secrets" {
 			req.Sections = append(req.Sections, s.Key)
 		}
 		req.Expect[s.Key] = s.Version
@@ -159,6 +172,15 @@ func (c *ctl) restoreBackup(id string, args []string) error {
 		fmt.Println("nothing to restore: the setup now is what the snapshot holds")
 		return nil
 	}
+	for _, s := range req.Sections {
+		if s == "secrets" {
+			p, err := passphrase(*passFile)
+			if err != nil {
+				return err
+			}
+			req.Passphrase = p
+		}
+	}
 	var out api.BackupRestored
 	if err := c.quiet("POST", "/v1/backups/"+url.PathEscape(id)+"/restore", req, &out); err != nil {
 		return err
@@ -169,6 +191,134 @@ func (c *ctl) restoreBackup(id string, args []string) error {
 			return
 		}
 		fmt.Printf("restored %s from %s; what was there before is snapshot %s\n", strings.Join(out.Restored, ", "), id, out.Before)
+		if out.Secrets > 0 {
+			fmt.Printf("%d secrets and tokens set; those set before under their names are gone, a snapshot keeps no secrets\n", out.Secrets)
+		}
+	})
+	return nil
+}
+
+// passphrase is the one from file (its first line), or else from
+// TEMPEH_BACKUP_PASSPHRASE: never an argument, which the shell's history
+// and the process list keep.
+func passphrase(file string) (string, error) {
+	if file != "" {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return "", err
+		}
+		line, _, _ := strings.Cut(string(b), "\n")
+		return strings.TrimRight(line, "\r"), nil
+	}
+	if p := os.Getenv("TEMPEH_BACKUP_PASSPHRASE"); p != "" {
+		return p, nil
+	}
+	return "", errors.New("no passphrase: -passphrase-file, or TEMPEH_BACKUP_PASSPHRASE")
+}
+
+// raw makes a call whose answer is not JSON (an archive): what it sends is
+// sent as it is, what comes back is returned as it is.
+func (c *ctl) raw(method, path, ctype string, body io.Reader) ([]byte, error) {
+	req, err := http.NewRequest(method, c.base+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, backup.MaxImport+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > backup.MaxImport {
+		return nil, errors.New("the answer is larger than a snapshot's archive may be: nothing written")
+	}
+	if resp.StatusCode >= 300 {
+		var e struct{ Error string }
+		if json.Unmarshal(data, &e) == nil && e.Error != "" {
+			return nil, fmt.Errorf("%s (HTTP %d)", e.Error, resp.StatusCode)
+		}
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return data, nil
+}
+
+// exportBackup writes the snapshot as an archive to a file, never over
+// one. With -secrets, the secrets set now and the API tokens go in,
+// sealed with the passphrase.
+func (c *ctl) exportBackup(id string, args []string) error {
+	fs := flag.NewFlagSet("backup export", flag.ExitOnError)
+	out := fs.String("o", "tempeh-"+id+".tar.gz", "the file to write")
+	secrets := fs.Bool("secrets", false, "seal the secrets set on the dashboard and the API tokens into it")
+	passFile := fs.String("passphrase-file", "", "a file whose first line is the passphrase (else TEMPEH_BACKUP_PASSPHRASE)")
+	fs.Parse(args)
+	path := "/v1/backups/" + url.PathEscape(id) + "/export"
+	var data []byte
+	var err error
+	if *secrets {
+		p, perr := passphrase(*passFile)
+		if perr != nil {
+			return perr
+		}
+		body, _ := json.Marshal(api.BackupExport{Passphrase: p})
+		data, err = c.raw("POST", path, "application/json", bytes.NewReader(body))
+	} else {
+		data, err = c.raw("GET", path, "", nil)
+	}
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Printf("snapshot %s written to %s (%d bytes)", id, *out, len(data))
+	if *secrets {
+		fmt.Print(", with the secrets sealed")
+	}
+	fmt.Println()
+	return nil
+}
+
+// importBackup takes an export in as a snapshot of its own.
+func (c *ctl) importBackup(file string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	data, err := c.raw("POST", "/v1/backups/import", "application/gzip", f)
+	if err != nil {
+		return err
+	}
+	var m backup.Manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	c.result(m, func() {
+		fmt.Printf("taken in as snapshot %s", m.ID)
+		if m.From != "" {
+			fmt.Printf(", from %s", clean(m.From))
+		}
+		fmt.Println()
+		for _, f := range m.Files {
+			if f.Path == backup.SecretsPath {
+				fmt.Println("it holds sealed secrets: restore them with tempeh ctl backup restore", m.ID, "-passphrase-file F secrets")
+			}
+		}
 	})
 	return nil
 }

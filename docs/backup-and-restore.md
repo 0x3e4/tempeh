@@ -32,17 +32,21 @@ wrong. A rule file tempeh wrote is `<id>.yml` holding the one rule
 `<id>`; any other file in the directories was put there by hand, is left
 out, and a restore leaves it alone.
 
-Secrets never go into a snapshot. Those set on the dashboard (the Apprise
-server, service keys) live in `secrets.json` or Redis, and the tokens and
-the challenge key in their own files. A secret written inline in
-tempeh.yaml (an OIDC `client_secret`, a URL with a password) is in the
-file, and so in the snapshot: the archives are mode 0640, as the file is.
+Secrets never go into a snapshot made here. Those set on the dashboard
+(the Apprise server, service keys) live in `secrets.json` or Redis, and
+the tokens and the challenge key in their own files; only an
+[export](#export-and-import) carries them, sealed. A secret written
+inline in tempeh.yaml (an OIDC `client_secret`, a URL with a password)
+is in the file, and so in the snapshot and its export: the archives are
+mode 0640, as the file is. Keep such secrets in files or the environment
+(`client_secret_file`, `TEMPEH_OIDC_CLIENT_SECRET`), or on the dashboard.
 
 ## When snapshots are made
 
 | Kind | Made | Kept |
 | --- | --- | --- |
 | `manual` | by hand: `tempeh ctl backup create [name]` | until removed |
+| `imported` | from an export: `tempeh ctl backup import <file>` | until removed |
 | `daily` | once a day, when the setup changed since the newest snapshot | the newest `backup.keep` |
 | `before-restore` | by every restore, of what was there before it | the newest `backup.keep` |
 
@@ -166,6 +170,63 @@ A restore of tempeh.yaml needs the file to be writable
 Where it is not, the rules' sections can still be put back, and `show`
 says why the file cannot be.
 
+## Export and import
+
+A snapshot kept on the host goes with the host. An export takes it
+elsewhere: to keep it off the machine, or to set up another tempeh as
+this one.
+
+```sh
+tempeh ctl backup export 20261202T101500Z-manual -o tempeh-before-the-move.tar.gz
+TEMPEH_BACKUP_PASSPHRASE=... tempeh ctl backup export 20261202T101500Z-manual -secrets
+tempeh ctl backup import tempeh-before-the-move.tar.gz
+```
+
+An export is the snapshot's archive as it is kept, written to a file
+that is not there yet (mode 0600). An import reads it whole, checks it as
+every snapshot is checked, and keeps it as an `imported` snapshot with
+its name and where it came from (`from`: the id, the worker and the
+version of tempeh that made it). It restores as any other.
+
+#### With the secrets
+
+`-secrets` seals into the export what no snapshot holds: the secrets set
+on the dashboard (the Apprise server, its destinations and key, the
+services' keys, the lists' links with a token) and the [API
+tokens](reporting-and-grafana.md#tokens-with-a-role), as they are when
+the export is made. Of a token only its hash is kept, as tempeh keeps
+it.
+
+| | |
+|---|---|
+| Passphrase | from `-passphrase-file` (its first line) or `TEMPEH_BACKUP_PASSPHRASE`, never an argument; 12 characters at least |
+| Key | scrypt (N=2^17, r=8, p=1: 128 MiB and a fraction of a second) |
+| Seal | AES-256-GCM, bound to the setup the archive holds, the snapshot sealed with and the time: moved into an archive of another setup they do not open |
+
+An imported snapshot keeps them sealed, as `secrets.enc`: `show` lists
+them as the section `secrets`, sealed, with the snapshot and the time
+they were sealed with. An archive has no signature, and whoever may write
+it may rebuild it: until the passphrase opens them, that is what the
+archive says; once open, it is checked. A restore puts them back only
+when it names them, with the passphrase, and never as part of `all`:
+
+```sh
+tempeh ctl backup restore 20261203T080000Z-imported -passphrase-file pass.txt secrets
+```
+
+Each secret and token is checked before anything is written: a name a
+secret may have, a token as tempeh makes them, and room for all of them
+here (a restore while Redis has not answered yet waits for it). Then they
+are set, each table at once, over the one of the same name or id; those
+set here that the export does not hold stay. A secret set over is gone: the `before-restore` snapshot
+holds no secrets, so export what runs now with `-secrets` first when its
+secrets matter. The audit log names what was set, never a value.
+
+The challenge key, the admin and read tokens and the privacy key are not
+in it: they belong to the host and its deployment (files, the
+environment). A visitor who passed a challenge on the old host passes
+one again.
+
 ## Snapshots and config-history
 
 They do different jobs. `config-history/` keeps the file as it was before
@@ -181,8 +242,11 @@ and kept as long as you want it.
 | `GET /v1/backups` | the snapshots, newest first |
 | `POST /v1/backups` | make one: `{"name": "..."}` |
 | `GET /v1/backups/{id}` | one, its sections against the setup now |
-| `POST /v1/backups/{id}/restore` | `{"sections": ["hosts"], "expect": {"hosts": "<version>"}, "at": "<at>"}` |
+| `POST /v1/backups/{id}/restore` | `{"sections": ["hosts"], "expect": {"hosts": "<version>"}, "at": "<at>"}`; `"passphrase"` with `secrets` |
+| `GET /v1/backups/{id}/export` | the archive, as kept (`application/gzip`) |
+| `POST /v1/backups/{id}/export` | the archive with the secrets sealed: `{"passphrase": "..."}` |
+| `POST /v1/backups/import` | the archive as the body; answers the new snapshot |
 | `DELETE /v1/backups/{id}` | remove one |
 
-All of them need the admin token: a snapshot holds the whole
-configuration.
+All of them need the admin token, and the exports go into the audit
+log: a snapshot holds the whole configuration.

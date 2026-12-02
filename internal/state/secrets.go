@@ -61,9 +61,7 @@ func NewSecrets(file string, onChange func(map[string]string)) (*Secrets, error)
 		hook = func(m map[string]SecretEntry) { onChange(values(m)) }
 	}
 	r, err := newRecords(file, len(SecretNames)+maxFeedSecrets+maxIntelSecrets, func(name string, e SecretEntry) bool {
-		named := slices.Contains(SecretNames, name) || strings.HasPrefix(name, SecretFeedURL) && len(name) <= len(SecretFeedURL)+64 ||
-			SecretIntelKey.MatchString(name)
-		return named && e.Value != "" && len(e.Value) <= maxSecret
+		return ValidSecret(name, e.Value)
 	}, hook)
 	if err != nil {
 		return nil, err
@@ -114,3 +112,24 @@ func (x *Secrets) Gen() uint64 {
 	}
 	return x.r.Gen()
 }
+
+// ValidSecret reports whether a secret may be kept by this name, with this
+// value.
+func ValidSecret(name, value string) bool {
+	named := slices.Contains(SecretNames, name) || strings.HasPrefix(name, SecretFeedURL) && len(name) <= len(SecretFeedURL)+64 ||
+		SecretIntelKey.MatchString(name)
+	return named && value != "" && len(value) <= maxSecret
+}
+
+// SetMany keeps the secrets, over those of the same names, all or none.
+func (s *Secrets) SetMany(values map[string]string, by string) error {
+	now := time.Now().UTC()
+	m := make(map[string]SecretEntry, len(values))
+	for n, v := range values {
+		m[n] = SecretEntry{Value: v, By: by, Set: now}
+	}
+	return s.r.Put(m, false)
+}
+
+// Fits says whether secrets by these names could be set now (SetMany).
+func (s *Secrets) Fits(names []string) error { return s.r.Fits(names) }
