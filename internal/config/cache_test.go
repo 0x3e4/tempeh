@@ -76,3 +76,9 @@ func TestCacheConfigErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomHostsTwice(t *testing.T) {
+	if _, err := loadYAML(t, "waiting_room:\n  hosts:\n    Shop.example.com: {active: 5}\n    shop.example.com: {active: 6}\n"); err == nil || !strings.Contains(err.Error(), "same host") {
+		t.Errorf("two spellings of one host: %v", err)
+	}
+}

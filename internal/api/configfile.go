@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"net/netip"
 	"path/filepath"
@@ -121,6 +122,10 @@ func (a *API) changes(ops []ConfigOp) ([]confedit.Change, error) {
 				return nil, err
 			}
 			c.Value = v
+		} else if f, ok := o.Value.(float64); ok && f == math.Trunc(f) && math.Abs(f) < 1<<53 {
+			// A number another worker passed on came back from JSON as a
+			// float: written as one, 1000000 would read 1e+06.
+			c.Value = int64(f)
 		}
 		if o.Host != "" {
 			c.Match = sameHost(o.Host)

@@ -131,6 +131,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /v1/cache/purge` (operator): a purge empties every worker's cache
   of a host, or of the paths under a prefix, through the shared data
   directory or Redis (`cache_purges`), and is kept an hour.
+- How many visitors a waiting room takes is set on the dashboard: in the
+  protection menu before the room opens, and under *status* for every
+  host (`active`, `idle`) or a host's own, written into tempeh.yaml
+  (`waiting_room.active`, `idle`, `hosts`). `tempeh ctl wait <host> -for 1h
+  -active 300`, `PUT /v1/rooms/settings` and
+  `DELETE /v1/rooms/settings/hosts/{host}` (admin). A worker of an
+  earlier version, on Redis with this one, does not take a host's own
+  number: update them together. Two spellings of one host in
+  `waiting_room.hosts` are an error now, as in `routes`.
 - Each upstream address counts the connections its requests took, opened
   or reused (`tempeh_upstream_connections_total{reused}`), and *status*
   shows the share kept open.

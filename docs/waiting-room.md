@@ -29,6 +29,21 @@ waiting_room:
 Applied on reload. While the room is open and the host is not full,
 nobody waits: a visitor comes straight in.
 
+An admin changes the numbers without the file at hand: in the protection
+menu, *Open the waiting room* shows how many the host picked takes, and a
+number changed there is written into tempeh.yaml before the room opens
+(for *all hosts*, `active`). *System* → *status* lists the numbers, each
+host's own with × to take it out, and saves `active` and `idle` for every
+host or a host's own. Or:
+
+```sh
+tempeh ctl wait shop.example.com -for 2h -active 300
+```
+
+Like every change from the dashboard, it needs `dashboard.actions` and
+tempeh.yaml written ([Written into tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml)),
+reaches every worker, and a room open now takes the new number at once.
+
 ## How it works
 
 | | |

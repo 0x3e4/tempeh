@@ -59,8 +59,10 @@ Commands:
   attack all|<host> -for 1h [-reason text]
                                   challenge everyone for a while, at most 24h
   attack off all|<host>           stop that
-  wait all|<host> -for 1h [-reason text]
-                                  open the waiting room for a while, at most 24h
+  wait all|<host> -for 1h [-reason text] [-active 300]
+                                  open the waiting room for a while, at most 24h;
+                                  -active: the visitors it takes at once, written
+                                  into tempeh.yaml
   wait off all|<host>             close it
   hosts                           the names served: hosts from tempeh.yaml
                                   and those added at runtime
@@ -661,9 +663,27 @@ func (c *ctl) bypass(args []string, mode string) error {
 	fs := flag.NewFlagSet("bypass", flag.ExitOnError)
 	ttl := fs.String("for", "", "duration, e.g. 30m, at most 24h")
 	reason := fs.String("reason", "", "free text")
+	active := 0
+	if mode == state.ModeWait {
+		fs.IntVar(&active, "active", 0, "visitors the host takes at once, written into waiting_room in tempeh.yaml (all: every host's)")
+	}
 	fs.Parse(args)
 	if *ttl == "" {
+		if mode == state.ModeWait {
+			return fmt.Errorf("usage: tempeh ctl wait all|<host> -for 1h [-reason text] [-active 300]")
+		}
 		return fmt.Errorf("usage: tempeh ctl bypass|attack|wait all|<host> -for 1h [-reason text]")
+	}
+	if active > 0 {
+		// The room's time is checked here first: a number written and a
+		// room that does not open would be half of what was asked.
+		if d, err := time.ParseDuration(*ttl); err != nil || d < time.Minute || d > 24*time.Hour {
+			return fmt.Errorf("-for: from 1m to 24h, such as 2h")
+		}
+		if err := c.do("PUT", "/v1/rooms/settings", api.RoomSettings{Host: host, Active: active}, nil); err != nil {
+			return err
+		}
+		fmt.Printf("%s takes %d visitors at once\n", host, active)
 	}
 	var b state.Bypass
 	if err := c.do("POST", "/v1/bypass", api.BypassRequest{Host: host, Mode: mode, TTL: *ttl, Reason: *reason}, &b); err != nil {

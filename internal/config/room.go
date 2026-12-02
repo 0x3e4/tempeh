@@ -66,11 +66,17 @@ func (c *Config) loadWaitingRoom() error {
 		c.roomAuto = append(c.roomAuto, n)
 	}
 	c.roomHosts = nil
+	seen := map[string]string{}
 	for h, o := range w.Hosts {
 		n, ok := HostPattern(h)
 		if !ok {
 			return fmt.Errorf("waiting_room.hosts: %q is not a host name, an address or *.domain", h)
 		}
+		if other, dup := seen[n]; dup {
+			// Which of the two decides would change with every reload.
+			return fmt.Errorf("waiting_room.hosts: %q and %q are the same host: keep one", other, h)
+		}
+		seen[n] = h
 		if o.Active < 1 || o.Active > 10_000_000 {
 			return fmt.Errorf("waiting_room.hosts[%s].active: from 1 to 10000000, got %d", h, o.Active)
 		}

@@ -22,6 +22,9 @@ type RoomsReport struct {
 	Auto     room.Auto `json:"auto"`
 	AutoOn   bool      `json:"auto_on"`
 	Active   int       `json:"active"` // waiting_room.active, for hosts without their own
+	// Hosts are waiting_room.hosts: the hosts (and *.domain) with a number
+	// of their own.
+	Hosts []RoomHost `json:"hosts"`
 	Idle     string    `json:"idle"`
 	Measured string    `json:"measured"` // the window of the medians and errors
 }
@@ -40,7 +43,7 @@ type HostLoad struct {
 func (a *API) roomsReport(w http.ResponseWriter, _ *http.Request) {
 	cfg, now := a.Config(), time.Now()
 	rep := RoomsReport{Rooms: []room.Status{}, Load: []HostLoad{}, Auto: cfg.WaitingRoom.Auto.Auto,
-		Active: cfg.WaitingRoom.Active, Idle: cfg.WaitingRoom.Idle.String(), Measured: "30s"}
+		Active: cfg.WaitingRoom.Active, Idle: cfg.WaitingRoom.Idle.String(), Measured: "30s", Hosts: roomHosts(cfg)}
 	rep.AutoOn = rep.Auto.On()
 	if a.Edge != nil && a.Edge.Room != nil {
 		if st := a.Edge.Room.Statuses(now); st != nil {

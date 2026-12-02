@@ -113,6 +113,11 @@
         </div>
         <label for="guard-host" class="field__label">for</label>
         <select id="guard-host" class="select"></select>
+        <div class="guard-room" id="guard-room" hidden>
+          <label for="guard-active" class="field__label">visitors at once</label>
+          <input id="guard-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric">
+          <p class="meta" id="guard-room-note"></p>
+        </div>
         <div class="chips" role="group" aria-label="For how long">
           <button type="button" class="chip" data-bypass="5m0s">5 min</button>
           <button type="button" class="chip" data-bypass="30m0s">30 min</button>
@@ -912,6 +917,15 @@
     <div class="region" id="addresses"></div>
     <h3 class="storage-head" id="rooms-head" hidden>Waiting rooms and upstream load</h3>
     <div class="region" id="rooms"></div>
+    <form class="field-row room-settings" id="room-settings" aria-label="Visitors a waiting room takes" hidden>
+      <label class="field" for="room-host"><span class="field__label">host</span>
+        <input id="room-host" class="input" type="text" maxlength="253" autocomplete="off" value="all" placeholder="all, shop.example.com or *.example.com" required></label>
+      <label class="field" for="room-active"><span class="field__label">visitors at once</span>
+        <input id="room-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric" required></label>
+      <label class="field" for="room-idle"><span class="field__label">idle, every host</span>
+        <input id="room-idle" class="input" type="text" maxlength="10" autocomplete="off" placeholder="5m"></label>
+      <button class="btn" type="submit">Save</button>
+    </form>
     <h3 class="storage-head" id="nel-head" hidden>Network errors browsers reported</h3>
     <div class="region" id="nel"></div>
     <h3 class="storage-head" id="scripts-head" hidden>Page scripts</h3>

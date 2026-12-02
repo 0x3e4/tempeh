@@ -221,6 +221,8 @@ const (
 	ShapeBackend = "backend" // a BackendDoc
 	// ShapeThresholds: an engine.Thresholds, written challenge, tarpit, block.
 	ShapeThresholds = "thresholds"
+	// ShapeRoomHost: a RoomHostDoc, an entry of waiting_room.hosts.
+	ShapeRoomHost = "room_host"
 )
 
 // reshape decodes v, as JSON brought it, into the form shape names.
@@ -242,6 +244,10 @@ func reshape(shape string, v any) (any, error) {
 		var th engine.Thresholds
 		err = json.Unmarshal(b, &th)
 		return th, err
+	case ShapeRoomHost:
+		var d RoomHostDoc
+		err = json.Unmarshal(b, &d)
+		return d, err
 	}
 	return nil, fmt.Errorf("a change of a shape this worker does not know: %q", shape)
 }

@@ -1278,6 +1278,30 @@
       : el("p", { class: "meta" }, tr("No purge in the last hour.")));
   }
 
+  // How many visitors a waiting room takes (system → status): for every
+  // host, or a host's own, written into tempeh.yaml.
+  function wireRoomSettings() {
+    $("room-settings").onsubmit = (ev) => {
+      ev.preventDefault();
+      const host = $("room-host").value.trim() || "all", active = Number($("room-active").value), idle = $("room-idle").value.trim();
+      if (!(Number.isInteger(active) && active >= 1 && active <= 10000000)) {
+        say(tr("Visitors at once: a whole number from 1 to 10000000."), true);
+        return;
+      }
+      const every = host === "*" || host.toLowerCase() === "all";
+      if (idle && !every) {
+        say(tr("idle is for every host only: save it with the host all."), true);
+        return;
+      }
+      const body = { host, active };
+      if (idle) body.idle = idle;
+      doing(async () => {
+        await write("PUT", "api/rooms/settings", JSON.stringify(body));
+        $("room-idle").value = "";
+      }, every ? tr("A room takes {n} visitors at once now.", { n: fmt(active) }) : tr("{host} takes {n} visitors at once now.", { host, n: fmt(active) }));
+    };
+  }
+
   function wireCache() {
     $("cache-purge").onsubmit = (ev) => {
       ev.preventDefault();
@@ -5596,16 +5620,24 @@
   // what waiting_room.auto judges by, to pick its thresholds from.
   function renderRooms(rep) {
     const head = $("rooms-head"), box = $("rooms");
-    const rooms = (rep && rep.rooms) || [], load = (rep && rep.load) || [];
-    head.hidden = !rep || !rooms.length && !load.length && !rep.auto_on;
+    const rooms = (rep && rep.rooms) || [], load = (rep && rep.load) || [], own = (rep && rep.hosts) || [];
+    head.hidden = !rep || !rooms.length && !load.length && !rep.auto_on && !own.length && !roomEditable();
+    $("room-settings").hidden = head.hidden || !roomEditable();
     if (head.hidden) {
       box.replaceChildren();
       return;
     }
+    if (!$("room-active").value && rep.active) $("room-active").value = String(rep.active);
+    const takes = el("p", { class: "meta" },
+      tr("A room takes {n} visitors at once; one without a request for {idle} has left.", { n: fmt(rep.active), idle: clean(String(rep.idle || "").replace(/(\D)0s$/, "$1").replace(/h0m$/, "h")) }),
+      own.length ? " " + tr("Hosts with a number of their own:") : null,
+      ...own.map((h, i) => el("span", { key: h.host, class: "room-own" }, i ? ", " : " ", el("code", {}, clean(h.host)), " " + fmt(h.active),
+        roomEditable() ? el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {host}'s own number out", { host: h.host }),
+          onclick: () => doing(() => write("DELETE", "api/rooms/settings/hosts/" + encodeURIComponent(h.host)), tr("{host} takes waiting_room.active again.", { host: h.host })) }, "×") : null)));
     const a = rep.auto || {};
     const thresholds = [a.in_flight ? tr("{n} at once", { n: fmt(a.in_flight) }) : "", a.latency ? tr("a median of {d}", { d: dur(a.latency) }) : "",
       a.errors ? tr("{n}% failed", { n: a.errors }) : ""].filter(Boolean);
-    full(box,
+    full(box, takes,
       el("p", { class: "meta" }, rep.auto_on
         ? tr("waiting_room.auto opens a host's room when its upstream reaches {what}, and keeps it open {for} after.", { what: thresholds.join(", " + tr("or") + " "), for: dur(a.for) })
         : tr("waiting_room.auto is off: a room opens by hand only (tempeh ctl wait, the protection menu).")),
@@ -5636,9 +5668,11 @@
 
   function renderGuard() {
     const pick = $("guard-host");
+    const was = pick.value;
     morph(pick, [el("option", { key: ":all", value: "all" }, tr("all hosts")),
       ...(state.knownHosts || []).map((h) => el("option", { key: h, value: h }, clean(h)))]);
     if (state.host && !pick.dataset.touched) pick.value = state.host;
+    if (pick.value !== was) syncGuardRoom(); // the number shown is the host's picked
   }
 
   let guardMode = "";
@@ -5646,6 +5680,37 @@
   function pickGuard(mode) {
     guardMode = mode;
     for (const b of document.querySelectorAll("[data-guard]")) b.setAttribute("aria-pressed", String(b.dataset.guard === mode));
+    syncGuardRoom();
+  }
+
+  // How many visitors a host's room takes (api/rooms): its own entry of
+  // waiting_room.hosts, the closest first, else waiting_room.active.
+  function roomActiveFor(host) {
+    const rep = state.rooms;
+    if (!rep) return null;
+    if (host === "all") return rep.active;
+    const own = (rep.hosts || []).filter((h) => h.host === host || h.host.startsWith("*.") && host.endsWith(h.host.slice(1)))
+      .sort((a, b) => (a.host.startsWith("*.") - b.host.startsWith("*.")) || b.host.length - a.host.length);
+    return own.length ? own[0].active : rep.active;
+  }
+
+  const roomEditable = () => allowed.admin && writesConfig();
+
+  // With the waiting room picked: how many the host takes, which an admin
+  // changes before it opens.
+  function syncGuardRoom() {
+    const box = $("guard-room"), input = $("guard-active");
+    box.hidden = guardMode !== "wait";
+    if (box.hidden) return;
+    const host = $("guard-host").value, n = roomActiveFor(host);
+    input.value = n == null ? "" : String(n);
+    input.dataset.was = input.value;
+    input.disabled = !roomEditable();
+    $("guard-room-note").textContent = roomEditable()
+      ? (host === "all" ? tr("For every host without a number of its own; written into tempeh.yaml when it opens.") : tr("For {host}; written into tempeh.yaml when it opens.", { host }))
+      : allowed.admin
+        ? tr("Set in tempeh.yaml, under waiting_room: tempeh.yaml is not written here ({why}).", { why: clean((allowed.config && allowed.config.why) || "") })
+        : tr("Set in tempeh.yaml, under waiting_room; an admin changes it here.");
   }
 
   // The login endpoints over the window shown, from the stats; the accounts
@@ -5710,8 +5775,17 @@
       end.setHours(24, 0, 0, 0);
       ttl = Math.max(Math.round((end - Date.now()) / 60000), 1) + "m0s";
     }
+    const host = $("guard-host").value, input = $("guard-active");
+    const active = guardMode === "wait" && roomEditable() && input.value !== input.dataset.was ? Number(input.value) : 0;
+    if (active && !(Number.isInteger(active) && active >= 1 && active <= 10000000)) {
+      say(tr("Visitors at once: a whole number from 1 to 10000000."), true);
+      return;
+    }
     $("guard").open = false;
-    return doing(() => write("POST", "api/bypass", JSON.stringify({ host: $("guard-host").value, mode: guardMode, ttl })), "");
+    return doing(async () => {
+      if (active) await write("PUT", "api/rooms/settings", JSON.stringify({ host, active }));
+      await write("POST", "api/bypass", JSON.stringify({ host, mode: guardMode, ttl }));
+    }, "");
   }
 
   function renderBlocklist(rep) {
@@ -8607,7 +8681,11 @@
       renderRules();
       if (added.status === "fulfilled" && uploaded.status === "fulfilled") syncEditing(); // a list that failed to come says nothing of what was deleted
     }
-    if (roomsRep.status === "fulfilled" && roomsRep.value) state.rooms = roomsRep.value;
+    if (roomsRep.status === "fulfilled" && roomsRep.value) {
+      state.rooms = roomsRep.value;
+      const n = $("guard-active");
+      if (n.value === (n.dataset.was || "")) syncGuardRoom(); // a number nobody typed follows what the file says
+    }
     if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
     if (logins.status === "fulfilled") renderLogins(logins.value || [], stats.status === "fulfilled" ? stats.value : null);
     if (refusedStats.status === "fulfilled" && refusedStats.value) refusing.rows = (refusedStats.value.top || {}).misdirected_hosts || [];
@@ -9052,6 +9130,7 @@
   auditPicker($("audit-action"), [], auditing.action, tr("every action"));
   wireBackups();
   wireCache();
+  wireRoomSettings();
   $("audit-q").value = auditing.q;
   let auditTyping = 0;
   $("audit-q").addEventListener("input", (ev) => {
@@ -9128,7 +9207,8 @@
 
   for (const b of document.querySelectorAll("[data-bypass]")) b.addEventListener("click", () => startBypass(b.dataset.bypass));
   for (const b of document.querySelectorAll("[data-guard]")) b.addEventListener("click", () => pickGuard(b.dataset.guard));
-  $("guard-host").addEventListener("change", (ev) => { ev.target.dataset.touched = "1"; });
+  $("guard-host").addEventListener("change", (ev) => { ev.target.dataset.touched = "1"; syncGuardRoom(); });
+  $("guard").addEventListener("toggle", () => { if ($("guard").open) syncGuardRoom(); });
   document.addEventListener("pointerdown", (ev) => { if (!$("guard").contains(ev.target)) $("guard").open = false; });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("guard").open = false; });
   $("do-reload").addEventListener("click", reloadRules);

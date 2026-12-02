@@ -1025,6 +1025,8 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/thresholds", a.getThresholds)
 	mux.HandleFunc("PUT /api/thresholds", adm(a.setThresholds))
 	mux.HandleFunc("DELETE /api/thresholds/hosts/{host}", adm(a.removeHostThresholds))
+	mux.HandleFunc("PUT /api/rooms/settings", adm(a.setRoomSettings))
+	mux.HandleFunc("DELETE /api/rooms/settings/hosts/{host}", adm(a.removeRoomHost))
 	mux.HandleFunc("POST /api/sigma/sync", adm(a.syncSigma))
 	mux.HandleFunc("POST /api/clients/{ip}/forgive", op(a.forgiveClient))
 	mux.HandleFunc("POST /api/clients/{ip}/allow", op(a.allowClient))

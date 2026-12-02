@@ -22,7 +22,7 @@ tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode e
                  cache [purge <host>|all [<path prefix>]]
                  tokens [add <name> -role viewer|operator|admin [-ttl 90d] | rm <id>]
                  bots [<category> allow|verified|challenge|block|rules | known]
-                 bypass|attack|wait all|<host> -for 1h | bypass|attack|wait off all|<host>
+                 bypass|attack|wait all|<host> -for 1h [-active 300] | bypass|attack|wait off all|<host>
 ```
 
 The `ctl` commands talk to the admin API. They use `TEMPEH_ADMIN_URL`
