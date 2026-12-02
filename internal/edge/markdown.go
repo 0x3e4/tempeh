@@ -62,7 +62,7 @@ func (s *Server) markdownAnswer(resp *http.Response, rc *reqCtx) {
 	} else {
 		page.Path, page.RawPath = "/", ""
 	}
-	rc.markdown.outcome = markdown.Respond(resp, page, markdown.Options{ContentSignal: rc.markdown.signal})
+	rc.markdown.outcome = markdown.Respond(resp, page, markdown.Options{ContentSignal: rc.markdown.signal, More: s.searchMatter(rc)})
 	s.metrics.markdownOutcome(rc.markdown.outcome)
 }
 

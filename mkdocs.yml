@@ -98,6 +98,7 @@ nav:
   - Bots and AI:
       - ai-bots-and-agents.md
       - markdown-for-agents.md
+      - search-for-agents.md
       - bot-management.md
       - mcp-servers.md
       - apis-openapi.md

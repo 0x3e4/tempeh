@@ -59,6 +59,8 @@ var reloaded = map[string]bool{
 	"waiting_room":             true,  // SetLimits: Room.Configure, the cookie's name
 	"page_scripts":             true,  // SetLimits: PageScripts.Configure; the store is there from the start
 	"markdown":                 true,  // SetLimits: markdownFor
+	"agent_search":             true,  // configureSearch
+	"agent_search.dir":         false, // where the indexes are, from the start
 	"backup.daily":             true,  // the daily snapshot reads the current config; dir and keep stay as started
 }
 

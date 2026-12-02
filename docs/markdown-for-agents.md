@@ -109,6 +109,10 @@ its `<title>`. Its JSON-LD comes last, as a `json` code block.
 > page that says such things where people read them says them to
 > agents too.
 
+On a host that also offers [search](search-for-agents.md#search-for-agents),
+the front matter of every page says where it is (`agent:`, its
+`endpoint`).
+
 ## Content signals
 
 A site can say what its content may be used for: search, as input to an

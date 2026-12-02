@@ -186,6 +186,7 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 			if err := s.checkResponse(resp); err != nil {
 				return err
 			}
+			s.searchLink(resp, rc)
 			s.markdownAnswer(resp, rc) // what was checked is what came; only its form is the agent's
 			return nil
 		},

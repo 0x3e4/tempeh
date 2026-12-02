@@ -69,6 +69,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `content_signals`); the upstream's own wins. The search finds
   `markdown:converted` and the like, log shipping sends `markdown`, and
   `tempeh_markdown_total{outcome}` counts them.
+- Search for agents. tempeh crawls the hosts in `agent_search.hosts` from
+  the upstream as an anonymous visitor (`tempeh-search` in robots.txt;
+  sitemaps, then links on the host breadth first; noindex and nofollow
+  followed; `max_pages`, `depth`, `rate`, `every`), keeps their pages as
+  Markdown in pieces of about a thousand tokens under their headings,
+  and answers `/.well-known/search` (`GET ?q=`, `QUERY` or `POST` with the
+  query as the body) with the pieces that match best (BM25), as Markdown
+  or JSON, once the rules let the request through; the upstream never
+  sees it. The crawl reads only what an anonymous visitor from outside
+  may: each fetch is judged by the rules first (a page they would block
+  is not read), comes to the upstream from 192.0.2.10 in
+  X-Forwarded-For, and follows robots.txt as RFC 9309 has it (one that
+  cannot be read stops it). Workers on one data directory crawl a host
+  once between them; a crawl that reads nothing waits an hour; an index
+  holds 64 MiB of text. Words of writing without spaces are found by
+  their pairs of characters, and common words leave a large index cheap
+  to search. Pages name the search in a `Link` header, and in their
+  front matter when asked as Markdown; the HTML is not touched.
+  `GET /v1/agent-search` and `POST /v1/agent-search/{host}/crawl`.
 
 ### Changed
 

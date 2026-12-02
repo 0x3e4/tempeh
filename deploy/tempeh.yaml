@@ -344,6 +344,17 @@ markdown:
   content_signal: ""      # sent with a page converted when the upstream sends none,
                           # such as "search=yes, ai-input=yes, ai-train=no"; empty: none
   content_signals: {}     # a host's own, the closest name deciding
+# Search for agents: tempeh crawls these hosts as an anonymous visitor
+# (robots.txt for "tempeh-search", sitemaps, links on the host) and answers
+# /.well-known/search?q= with the pieces of their pages that match.
+# Applied on reload, but dir (docs "Search for agents").
+agent_search:
+  hosts: []               # names (not *.domain); empty: off
+  max_pages: 10000        # pages of a host read
+  depth: 5                # links followed from the start page or a sitemap
+  rate: 2                 # pages a second asked of the upstream
+  every: 24h              # each host crawled again
+  dir: ""                 # default: agent-search next to state.bans_file
 # The waiting room (tempeh ctl wait, the dashboard's protection menu): while
 # it is open for a host, the host takes this many visitors at once, and the
 # others wait their turn on a page; scripts get 503 with Retry-After.

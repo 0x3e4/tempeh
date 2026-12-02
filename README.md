@@ -45,7 +45,7 @@ dashboard serves them under `docs/`.
 
 **Detection:** [How a decision is made](docs/how-a-decision-is-made.md), [Policies (CEL)](docs/policies-cel.md), [Sigma rules](docs/sigma-rules.md), [Request bodies](docs/request-bodies.md), [Client signals](docs/client-signals.md), [Swarms](docs/swarms.md), [Anomalies](docs/anomalies.md), [Attacks](docs/attacks.md), [Logins](docs/logins.md), [Page scripts](docs/page-scripts.md), [Costs](docs/costs.md), [Countries](docs/countries-geoip.md)
 
-**Bots and AI:** [AI bots and agents](docs/ai-bots-and-agents.md), [Markdown for agents](docs/markdown-for-agents.md), [Bot management](docs/bot-management.md), [MCP servers](docs/mcp-servers.md), [APIs (OpenAPI)](docs/apis-openapi.md)
+**Bots and AI:** [AI bots and agents](docs/ai-bots-and-agents.md), [Markdown for agents](docs/markdown-for-agents.md), [Search for agents](docs/search-for-agents.md), [Bot management](docs/bot-management.md), [MCP servers](docs/mcp-servers.md), [APIs (OpenAPI)](docs/apis-openapi.md)
 
 **Visitors:** [Challenges](docs/challenges.md), [Waiting room](docs/waiting-room.md), [Pages](docs/pages.md), [Sharing a decision](docs/sharing-a-decision.md)
 

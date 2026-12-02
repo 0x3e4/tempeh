@@ -43,7 +43,15 @@ type Page struct {
 	Body     string   // the content, as Markdown
 	JSONLD   []string // the page's structured data, as it is
 	Markdown []byte   // all of it: front matter, body, JSON-LD
+	// Links are the web addresses the page links to, its navigation's
+	// too, absolute, each once (a crawler follows them); Robots is what
+	// its <meta name="robots"> says (noindex, nofollow).
+	Links  []string
+	Robots string
 }
+
+// maxLinks bounds the links a page gives.
+const maxLinks = 2000
 
 // Bounds on what the reader takes.
 const (
@@ -64,7 +72,7 @@ func Convert(src []byte, base *url.URL) (*Page, error) {
 	if head != nil {
 		c.readHead(head)
 	}
-	p := &Page{Meta: c.meta, JSONLD: c.jsonLD(doc)}
+	p := &Page{Meta: c.meta, JSONLD: c.jsonLD(doc), Links: c.links(doc), Robots: c.robots}
 	if body != nil {
 		p.Body = strings.Join(c.blocks(contentRoot(body), 0), "\n\n")
 	}
@@ -95,9 +103,41 @@ const (
 )
 
 type conv struct {
-	base *url.URL
-	meta Meta
-	left int // work left; below zero, the conversion stops
+	base   *url.URL
+	meta   Meta
+	robots string // <meta name="robots">
+	left   int    // work left; below zero, the conversion stops
+}
+
+// links are the http(s) addresses of every <a href> of the document,
+// navigation included, each once, in order; none with rel=nofollow.
+func (c *conv) links(doc *html.Node) []string {
+	var out []string
+	seen := map[string]bool{}
+	var walk func(n *html.Node, depth int)
+	walk = func(n *html.Node, depth int) {
+		if depth > maxDepth || len(out) >= maxLinks {
+			return
+		}
+		if n.Type == html.ElementNode && n.DataAtom == atom.A {
+			href, _ := attr(n, "href")
+			rel, _ := attr(n, "rel")
+			if l := c.link(href); l != "" && !strings.Contains(strings.ToLower(rel), "nofollow") {
+				if u, err := url.Parse(l); err == nil {
+					u.Fragment = ""
+					if l = u.String(); !seen[l] {
+						seen[l] = true
+						out = append(out, l)
+					}
+				}
+			}
+		}
+		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+			walk(ch, depth+1)
+		}
+	}
+	walk(doc, 0)
+	return out
 }
 
 // spend takes the work of making s from what is left, and says whether
@@ -163,6 +203,8 @@ func (c *conv) readHead(head *html.Node) {
 				title = first(title, content)
 			case "description":
 				desc = first(desc, content)
+			case "robots":
+				c.robots = strings.ToLower(clip(strings.TrimSpace(c.robots + " " + content)))
 			}
 			switch strings.ToLower(first(prop, name)) {
 			case "og:title":

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/agentsearch"
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/backup"
 	"github.com/0x3e4/tempeh/internal/confedit"
@@ -660,5 +661,30 @@ func TestBackupExportFromDashboard(t *testing.T) {
 	}
 	if code, _ := c.do("GET", "/api/backups/"+m.ID+"/export", "", nil); code == 200 {
 		t.Fatal("the dashboard still exports by GET")
+	}
+}
+
+// The search for agents over the admin API: the hosts' indexes, and a
+// crawl asked for.
+func TestAgentSearchAPI(t *testing.T) {
+	e := setup(t)
+	var st []agentsearch.Status
+	if code := e.call("GET", "/v1/agent-search", "reader", nil, &st); code != 200 || len(st) != 0 {
+		t.Fatalf("%d %+v", code, st)
+	}
+	svc := &agentsearch.Service{Dir: t.TempDir()}
+	svc.Configure([]string{"docs.example.com"}, agentsearch.Options{}, time.Hour, "https")
+	e.a.Edge.AgentSearch = svc
+	if code := e.call("GET", "/v1/agent-search", "reader", nil, &st); code != 200 || len(st) != 1 || st[0].Host != "docs.example.com" {
+		t.Fatalf("%d %+v", code, st)
+	}
+	if code := e.call("POST", "/v1/agent-search/docs.example.com/crawl", "reader", nil, nil); code != 403 {
+		t.Fatalf("a reader asked for a crawl: %d", code)
+	}
+	if code := e.call("POST", "/v1/agent-search/docs.example.com/crawl", "admin", nil, nil); code != 202 {
+		t.Fatalf("%d", code)
+	}
+	if code := e.call("POST", "/v1/agent-search/other.example.com/crawl", "admin", nil, nil); code != 404 {
+		t.Fatalf("%d", code)
 	}
 }

@@ -1,0 +1,141 @@
+# Search for agents
+
+An agent that wants to know what a site says about something would
+otherwise crawl it, page by page, through the same rules as everyone. A
+site that offers search answers it in one request: tempeh crawls the
+hosts you name as an anonymous visitor would see them, keeps their pages
+as Markdown in pieces, and answers `/.well-known/search` with the pieces
+that match best, each with its page's address.
+
+```yaml
+agent_search:
+  hosts: [docs.example.com]
+```
+
+Off by default. Applied on reload, but `dir`.
+
+```sh
+curl "https://docs.example.com/.well-known/search?q=install+with+docker"
+```
+
+```text
+---
+query: "install with docker"
+results: "2"
+---
+
+## 1. [Install › With Docker](https://docs.example.com/install)
+
+score: 4.218
+
+Run tempeh with `docker compose up`. ...
+```
+
+## Asking
+
+| | |
+|---|---|
+| `GET /.well-known/search?q=...` | the query in the address |
+| `QUERY` or `POST` | the query as the body: plain text, or `{"q": "..."}` (`application/json`), 4 KB at most |
+| `n=` | how many results, up to 10 (the default) |
+| `Accept: application/json` | `{"query", "results": [{"url", "title", "heading", "text", "score"}]}` instead of Markdown |
+| No query | how to search the site, as Markdown or JSON |
+
+The answer is the pieces of pages, not an answer written for the
+question: the agent reads them and answers itself. Each piece is about a
+thousand tokens of a page, under the headings it stands under, ranked by
+BM25 (the score, higher is better). Before the first crawl of a host is
+done, a search gets 503 with `Retry-After`.
+
+A search is a request like any other: the rules judge it first, rate
+limits count it, a client tempeh blocks is blocked. Only once they let it
+through does tempeh answer it, from its index; the upstream never sees
+it.
+
+## The crawl
+
+tempeh reads each host from the upstream a visitor's request reaches,
+under the name `tempeh-search`, without cookies or anything of a
+visitor's, so no page a person signed in sees goes into the index.
+
+It reads only what an anonymous visitor from outside may read:
+
+- **tempeh's rules first.** Before each fetch, the rules judge it as a
+  request from outside (nothing counted, as the rule tester asks). A page
+  they would block, or send into the labyrinth, is not read: a path kept
+  to an office's addresses or a country stays out of the search.
+- **From outside, to the upstream too.** The fetch carries
+  `X-Forwarded-For` and `X-Real-IP` of `192.0.2.10`, an address of no one,
+  so an app that opens a page to its own network or to tempeh's address
+  (Apache's `Require local`, an admin page for private networks) does not
+  open it to the crawl.
+
+| | |
+|---|---|
+| Starts at | the start page, and the sitemaps robots.txt names (or `/sitemap.xml`; an index of sitemaps one level deep) |
+| Follows | links of each page on the same host, breadth first, without their query (a calendar makes endless pages of one); a sitemap's addresses keep theirs |
+| Leaves out | what robots.txt disallows for `tempeh-search` (or `*`), pages with `noindex` (meta tag or `X-Robots-Tag`), links of pages with `nofollow`, other types than HTML, files by their name (images, PDFs, archives) |
+| Reads | each page as [Markdown for agents](markdown-for-agents.md#what-the-page-becomes) makes it: the content, without navigation, frame or what the page hides |
+
+```yaml
+agent_search:
+  hosts: [docs.example.com, shop.example.com]   # names, not *.domain: a crawl starts at a name
+  max_pages: 10000   # pages of a host read
+  depth: 5           # links followed from the start page or a sitemap
+  rate: 2            # pages a second asked of the upstream
+  every: 24h         # each host crawled again
+  dir: ""            # default: agent-search next to state.bans_file
+```
+
+robots.txt is read as RFC 9309 has it: none (a 4xx) allows everything,
+one that cannot be read (a 5xx, no answer) allows nothing and the crawl
+waits, a redirect on the host is followed. A path is checked against it
+as it is fetched: `/%61ccount/` is `/account/`.
+
+A crawl that reads no page (the upstream down, everything disallowed)
+keeps the index there was, and is tried again after an hour. An index
+holds 64 MiB of text at most; a site larger than that has the pages read
+until then. To keep part of a site out:
+
+```text
+User-agent: tempeh-search
+Disallow: /account/
+```
+
+Workers that share a data directory crawl a host once between them and
+each read the index the one that crawled wrote. On several hosts, each
+crawls its own.
+
+## Where agents find it
+
+tempeh does not touch a page's HTML. It says where the search is where
+an agent looks:
+
+| | |
+|---|---|
+| A page of the host | `Link: </.well-known/search>; rel="search"; type="text/markdown"` |
+| A page asked as [Markdown](markdown-for-agents.md#markdown-for-agents) | front matter with `agent:` and its `endpoint`, `method` and `instructions` |
+| `/.well-known/search` itself | without a query, how to search |
+
+## How it ranks
+
+Words are what the index keeps, lower case, by their letters and digits;
+writing without spaces between words (Chinese, Japanese, Korean, Thai)
+by each pair of characters in a row, so a word of two finds its text. In
+a large index (a thousand pieces and more), a word that stands in more
+than half of them says little of any and is left out of the score, unless
+the query has no other: a query of common words stays cheap to answer.
+
+## What it holds
+
+Only what an anonymous visitor reads goes in: index only what you want
+found. The index is a file per host (`<host>.jsonl.gz`) of its pieces,
+100 000 and 64 MiB of text at most; it is read back at the start. An
+onion service's pages are addressed by `http`, the others' by `https`.
+
+## Admin API
+
+| Call | Role | What |
+| --- | --- | --- |
+| `GET /v1/agent-search` | viewer | each host's index: its pages and pieces, when it was built, how the last crawl went, and why its file did not read if it did not |
+| `POST /v1/agent-search/{host}/crawl` | admin | crawl the host again within a minute |

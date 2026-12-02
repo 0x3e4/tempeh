@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/agentsearch"
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/campaign"
 	"github.com/0x3e4/tempeh/internal/certs"
@@ -227,6 +228,9 @@ type Server struct {
 	// Sites keeps the look read off each host's own pages, for
 	// pages.from_site (nil: none read).
 	Sites *sitestyle.Store
+	// AgentSearch answers agents' searches of the hosts that offer them
+	// (agent_search.hosts) from its index (nil: none).
+	AgentSearch *agentsearch.Service
 	// apiBuffered is how many bytes bodies read whole for their API's
 	// schema may take, against apiBufferBudget.
 	apiBuffered atomic.Int64
@@ -727,6 +731,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.challenge(rec, r, req, bits, !auth)
 	case auth:
 		s.authAllow(rec, rc)
+		s.Counters.Allowed.Add(1)
+	case r.URL.Path == agentsearch.Path && s.AgentSearch.Serves(stats.Host(req.Host)):
+		// A search of the site (agent_search.hosts), once the rules let it
+		// through: tempeh answers from its index, the upstream sees nothing.
+		s.AgentSearch.Serve(rec, r, stats.Host(req.Host))
 		s.Counters.Allowed.Add(1)
 	default:
 		if !s.forwardLogin(rec, r, rc) {

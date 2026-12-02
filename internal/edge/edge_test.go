@@ -95,6 +95,11 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 		if strings.HasPrefix(r.URL.Path, "/mcp") && r.Header.Get("Mcp-Session-Id") == "" {
 			w.Header().Set("Mcp-Session-Id", "srv-session-1") // an MCP server starting a session
 		}
+		if r.URL.Path == "/sitemap.xml" { // the site's pages, for the search's crawl
+			w.Header().Set("Content-Type", "application/xml")
+			io.WriteString(w, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>/article</loc></url></urlset>`)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/article") { // a page with content (markdown); ?native=1 answers Markdown itself, ?gz=1 gzips
 			if r.URL.Query().Get("native") != "" && strings.Contains(r.Header.Get("Accept"), "text/markdown") {
 				w.Header().Set("Content-Type", "text/markdown; charset=utf-8")

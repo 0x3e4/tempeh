@@ -290,6 +290,12 @@ type Config struct {
 	markdownHosts []string       // Markdown.Hosts, normalized; "*" every host served
 	markdownSigs  []hostValue    // Markdown.ContentSignals, normalized, the closest first
 
+	// AgentSearch lets AI agents search the content of the hosts it names
+	// at /.well-known/search, from an index tempeh crawls (docs "Search
+	// for agents"). Applied on reload, but dir.
+	AgentSearch      AgentSearchConfig `yaml:"agent_search"`
+	agentSearchHosts []string          // AgentSearch.Hosts, normalized
+
 	// WaitingRoom is how many visitors a host takes while its waiting room
 	// is open (tempeh ctl wait, the dashboard): those over it wait their
 	// turn (docs "Waiting room"). Applied on reload.
@@ -1454,6 +1460,9 @@ func Load(path string) (*Config, error) {
 		c.pageScriptsHosts = append(c.pageScriptsHosts, n)
 	}
 	if err := c.loadMarkdown(); err != nil {
+		return nil, err
+	}
+	if err := c.loadAgentSearch(); err != nil {
 		return nil, err
 	}
 	if err := c.loadWaitingRoom(); err != nil {

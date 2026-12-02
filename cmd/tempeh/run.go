@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/agentsearch"
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/backup"
@@ -492,6 +493,11 @@ func cmdRun(args []string) error {
 	srv.Shares = shares
 	// The look of each host's own pages, for pages.from_site.
 	srv.SetSites(sitestyle.New(srv.SiteGet, stateFile(cfg, "site-looks.json"), log))
+	if dir := cfg.AgentSearchDir(); dir != "" {
+		// Search for agents (agent_search): the indexes next to the bans.
+		srv.AgentSearch = &agentsearch.Service{Dir: dir, Get: srv.CrawlGet, Log: log}
+		configureSearch(srv.AgentSearch, cfg)
+	}
 	srv.Blocklist = state.NewBlocklist(cfg.Kernel.MaxEntries)
 	// What other workers escalated is taken as this worker would escalate
 	// it: nothing of kernel.never_escalate here (a worker on an older
@@ -737,6 +743,9 @@ func cmdRun(args []string) error {
 			cl.SetRouting(api.RoutingHash(fresh))
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
 			srv.SetAnomalySignal(fresh.Anomalies.Signal)
+			if srv.AgentSearch != nil {
+				configureSearch(srv.AgentSearch, fresh)
+			}
 			srv.Lookups.Update(fresh.Services(), func(id string) lookup.Options { return api.LookupOptions(fresh, secrets.Values(), id) })
 			srv.Reporter.Configure(api.ReportOptions(fresh, secrets.Values()))
 			shared.Store(sharedSigma(fresh))
@@ -910,6 +919,9 @@ func cmdRun(args []string) error {
 	if dir := cfg.BackupDir(); dir != "" {
 		admin.Backups = &backup.Store{Dir: dir, Keep: cfg.Backup.Keep, Version: version, Node: cfg.Cluster.Node}
 		go dailySnapshots(ctx, admin, current.Load, log)
+	}
+	if srv.AgentSearch != nil {
+		go srv.AgentSearch.Run(ctx)
 	}
 	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() error { return ruleHits.Flush(engineHits(eng)) }, func() bool { return sharedSigma(current.Load()) != shared.Load() },
 		more, admin.Reload, log)
@@ -1524,4 +1536,11 @@ func dailySnapshots(ctx context.Context, admin *api.API, cfg func() *config.Conf
 		case <-time.After(time.Hour):
 		}
 	}
+}
+
+// configureSearch gives the search for agents the hosts and bounds of a
+// (reloaded) configuration.
+func configureSearch(s *agentsearch.Service, cfg *config.Config) {
+	a := cfg.AgentSearch
+	s.Configure(cfg.AgentSearchHosts(), agentsearch.Options{MaxPages: a.MaxPages, Depth: a.Depth, Every: cfg.AgentSearchEvery()}, a.Every, "https")
 }

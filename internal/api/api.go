@@ -278,6 +278,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/policies/{id}", write(a.removePolicy))
 	mux.HandleFunc("GET /v1/tokens", a.withRole(RoleAdmin, a.listTokens))
 	mux.HandleFunc("GET /v1/audit", a.withRole(RoleAdmin, a.listAudit))
+	mux.HandleFunc("GET /v1/agent-search", read(a.agentSearch))
+	mux.HandleFunc("POST /v1/agent-search/{host}/crawl", write(a.crawlNow))
 	mux.HandleFunc("GET /v1/backups", a.withRole(RoleAdmin, a.listBackups))
 	mux.HandleFunc("POST /v1/backups", write(a.createBackup))
 	mux.HandleFunc("GET /v1/backups/{id}", a.withRole(RoleAdmin, a.getBackup))
