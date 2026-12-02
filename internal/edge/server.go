@@ -43,7 +43,6 @@ import (
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/lookup"
-	"github.com/0x3e4/tempeh/internal/markdown"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/nel"
 	"github.com/0x3e4/tempeh/internal/notify"
@@ -790,8 +789,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if rc.markdown != nil {
 			ev.Markdown = rc.markdown.outcome
 		}
-		if rc.markdown == nil || rc.markdown.outcome != markdown.Converted {
-			s.noteSize(req, rec.bytes) // a page made Markdown says nothing of what the upstream sends
+		if rc.markdown == nil {
+			s.noteSize(req, rec.bytes) // asked for Markdown, what came says nothing of what the upstream sends
 		}
 		s.noteLoginResult(rc)
 		s.noteSessionResult(rc)

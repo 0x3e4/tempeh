@@ -214,7 +214,7 @@ var fields = []*Field{
 		return out
 	}},
 	// What was done with the answer to a request an agent asked Markdown
-	// for (markdown.hosts): converted, native, not_html, too_large, unread.
+	// for (markdown.hosts): converted, native, not_html, too_large, unread, busy.
 	{Name: "markdown", held: true, text: one(func(e *events.Event) string { return e.Markdown })},
 	{Name: "node", Aliases: []string{"worker"}, text: one(func(e *events.Event) string { return e.Node })},
 	{Name: "duration_ms", kind: numberField, num: func(e *events.Event) (float64, bool) { return e.DurationMS, true }},

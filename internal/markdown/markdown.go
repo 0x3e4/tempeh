@@ -19,6 +19,7 @@ package markdown
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -47,7 +48,6 @@ type Page struct {
 // Bounds on what the reader takes.
 const (
 	maxDepth    = 256      // elements nested deeper are not read
-	maxIndent   = 12       // list levels indented; deeper ones stand at that
 	maxJSONLD   = 64 << 10 // one structured data block
 	maxMetaText = 2000     // a title, description or image URL
 )
@@ -59,7 +59,7 @@ func Convert(src []byte, base *url.URL) (*Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &conv{base: base}
+	c := &conv{base: base, left: workPerByte*len(src) + workFloor}
 	head, body := parts(doc)
 	if head != nil {
 		c.readHead(head)
@@ -68,13 +68,43 @@ func Convert(src []byte, base *url.URL) (*Page, error) {
 	if body != nil {
 		p.Body = strings.Join(c.blocks(contentRoot(body), 0), "\n\n")
 	}
+	if c.left < 0 {
+		return nil, ErrTooMuch
+	}
 	p.Markdown = assemble(p)
+	if len(p.Markdown) > 2*len(src)+workFloor {
+		return nil, ErrTooMuch
+	}
 	return p, nil
 }
+
+// ErrTooMuch means a page would take more work, or make more Markdown,
+// than its size allows: nested so that each level copies all it holds
+// again. Its HTML goes as it is.
+var ErrTooMuch = errors.New("the page takes more to convert than its size allows")
+
+// The work a page may take, in bytes of text made, copies included: a few
+// times its size, as quotes, lists and emphasis copy what they hold once
+// each, and more is a page built to cost.
+const (
+	workPerByte = 8
+	workFloor   = 256 << 10
+	maxPrefix   = 8    // quote and list levels that prefix their lines; deeper ones do not
+	maxRows     = 1000 // rows of a table
+	maxCols     = 32   // cells of a row
+)
 
 type conv struct {
 	base *url.URL
 	meta Meta
+	left int // work left; below zero, the conversion stops
+}
+
+// spend takes the work of making s from what is left, and says whether
+// there is any left.
+func (c *conv) spend(s string) bool {
+	c.left -= len(s)
+	return c.left >= 0
 }
 
 // parts finds <head> and <body> (the parser always makes both).
@@ -308,17 +338,17 @@ func isBlock(n *html.Node) bool { return n.Type == html.ElementNode && blockAtom
 // blocks renders what n holds as blocks of Markdown: a run of inline
 // content is a paragraph, each block element its own.
 func (c *conv) blocks(n *html.Node, depth int) []string {
-	if depth > maxDepth {
+	if depth > maxDepth || c.left < 0 {
 		return nil
 	}
 	var out, run []string
 	flush := func() {
-		if t := tidyInline(strings.Join(run, "")); t != "" {
+		if t := tidyInline(strings.Join(run, "")); t != "" && c.spend(t) {
 			out = append(out, t)
 		}
 		run = nil
 	}
-	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+	for ch := n.FirstChild; ch != nil && c.left >= 0; ch = ch.NextSibling {
 		if dropped(ch) {
 			continue
 		}
@@ -342,15 +372,26 @@ func (c *conv) block(n *html.Node, depth int) []string {
 		}
 		return nil
 	case atom.Hr:
-		return []string{"---"}
+		return []string{"* * *"} // not ---: a line of dashes next to text could pass for front matter
 	case atom.Pre:
-		return []string{fence(rawText(n, depth), codeLang(n))}
+		f := fence(rawText(n, depth), codeLang(n))
+		if !c.spend(f) {
+			return nil
+		}
+		return []string{f}
 	case atom.Blockquote:
 		inner := c.blocks(n, depth)
 		if len(inner) == 0 {
 			return nil
 		}
-		return []string{prefixLines(strings.Join(inner, "\n\n"), "> ", "> ")}
+		if quoteDepth(n) > maxPrefix { // deeper still: no more > before its lines
+			return inner
+		}
+		q := prefixLines(strings.Join(inner, "\n\n"), "> ", "> ")
+		if !c.spend(q) {
+			return nil
+		}
+		return []string{q}
 	case atom.Ul, atom.Ol, atom.Menu:
 		if l := c.list(n, depth); l != "" {
 			return []string{l}
@@ -391,7 +432,8 @@ func (c *conv) list(n *html.Node, depth int) string {
 		}
 	}
 	var items []string
-	for li := n.FirstChild; li != nil; li = li.NextSibling {
+	deep := listDepth(n) >= maxPrefix
+	for li := n.FirstChild; li != nil && c.left >= 0; li = li.NextSibling {
 		if li.Type != html.ElementNode || dropped(li) {
 			continue
 		}
@@ -410,12 +452,27 @@ func (c *conv) list(n *html.Node, depth int) string {
 			num++
 		}
 		pad := strings.Repeat(" ", len(marker))
-		if listDepth(n) > maxIndent {
+		if deep { // deeper still: its items stand at the margin, not indented again
 			pad = ""
 		}
-		items = append(items, prefixLines(strings.Join(inner, "\n\n"), marker, pad))
+		item := prefixLines(strings.Join(inner, "\n\n"), marker, pad)
+		if !c.spend(item) {
+			return ""
+		}
+		items = append(items, item)
 	}
 	return strings.Join(items, "\n")
+}
+
+// quoteDepth is how many quotes n stands in, itself included.
+func quoteDepth(n *html.Node) int {
+	d := 0
+	for p := n; p != nil; p = p.Parent {
+		if p.Type == html.ElementNode && p.DataAtom == atom.Blockquote {
+			d++
+		}
+	}
+	return d
 }
 
 // listDepth is how many lists n stands in.
@@ -435,10 +492,10 @@ func (c *conv) table(n *html.Node, depth int) string {
 	var rows [][]string
 	var walk func(n *html.Node, d int)
 	walk = func(n *html.Node, d int) {
-		if d > 4 || len(rows) > 2000 {
+		if d > 4 {
 			return
 		}
-		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+		for ch := n.FirstChild; ch != nil && len(rows) < maxRows && c.left >= 0; ch = ch.NextSibling {
 			if ch.Type != html.ElementNode || dropped(ch) {
 				continue
 			}
@@ -447,10 +504,11 @@ func (c *conv) table(n *html.Node, depth int) string {
 				walk(ch, d+1)
 			case atom.Tr:
 				var row []string
-				for cell := ch.FirstChild; cell != nil && len(row) < 64; cell = cell.NextSibling {
+				for cell := ch.FirstChild; cell != nil && len(row) < maxCols && c.left >= 0; cell = cell.NextSibling {
 					if cell.Type == html.ElementNode && (cell.DataAtom == atom.Td || cell.DataAtom == atom.Th) && !dropped(cell) {
-						t := oneLine(strings.Join(c.blocks(cell, depth+1), " "))
-						row = append(row, strings.ReplaceAll(t, "|", `\|`))
+						t := strings.ReplaceAll(oneLine(strings.Join(c.blocks(cell, depth+1), " ")), "|", `\|`)
+						c.spend(t)
+						row = append(row, t)
 					}
 				}
 				if len(row) > 0 {
@@ -470,7 +528,9 @@ func (c *conv) table(n *html.Node, depth int) string {
 	line := func(r []string) string {
 		cells := make([]string, cols)
 		copy(cells, r)
-		return "| " + strings.Join(cells, " | ") + " |"
+		l := "| " + strings.Join(cells, " | ") + " |"
+		c.spend(l)
+		return l
 	}
 	sep := make([]string, cols)
 	for i := range sep {
@@ -486,12 +546,16 @@ func (c *conv) table(n *html.Node, depth int) string {
 // inlineOf renders what n holds as inline text, blocks inside it as well.
 func (c *conv) inlineOf(n *html.Node, depth int) string {
 	var b strings.Builder
-	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+	for ch := n.FirstChild; ch != nil && c.left >= 0; ch = ch.NextSibling {
 		if !dropped(ch) {
 			b.WriteString(c.inline(ch, depth+1))
 		}
 	}
-	return b.String()
+	s := b.String()
+	if !c.spend(s) { // each level of emphasis copies what it holds: counted
+		return ""
+	}
+	return s
 }
 
 // inline renders a node as inline Markdown; its whitespace is collapsed by
@@ -517,6 +581,9 @@ func (c *conv) inline(n *html.Node, depth int) string {
 	case atom.A:
 		text := strings.TrimSpace(c.inlineOf(n, depth))
 		href, _ := attr(n, "href")
+		if h := strings.TrimSpace(href); h == "" || strings.HasPrefix(h, "#") {
+			return text // a place on this page (a permalink ¶): its text
+		}
 		link := c.link(href)
 		switch {
 		case link == "":
@@ -713,8 +780,10 @@ var listLike = regexp.MustCompile(`^(\d{1,9})([.)])(\s|$)`)
 // quote, list item or rule.
 func guardStart(l string) string {
 	switch {
-	case strings.HasPrefix(l, "#"), strings.HasPrefix(l, ">"), strings.HasPrefix(l, "- "), strings.HasPrefix(l, "+ "),
-		strings.HasPrefix(l, "="), l == "-", strings.HasPrefix(l, "---"):
+	case strings.HasPrefix(l, "#"), strings.HasPrefix(l, ">"), strings.HasPrefix(l, "-"), strings.HasPrefix(l, "+ "),
+		strings.HasPrefix(l, "="), strings.HasPrefix(l, "|"):
+		// A heading, quote or list item; a line of dashes (front matter, a
+		// heading's underline, a rule) or a table's row: text, escaped.
 		return `\` + l
 	}
 	if m := listLike.FindStringSubmatchIndex(l); m != nil {

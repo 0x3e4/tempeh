@@ -51,7 +51,9 @@ func (s *Server) markdownAnswer(resp *http.Response, rc *reqCtx) {
 		}
 		return
 	}
-	page := &url.URL{Scheme: "http", Host: rc.req.Host, RawPath: rc.req.Path, RawQuery: rc.req.Query}
+	// Without the query: a link to a place on the page (#top) resolves to
+	// the page, not to whatever query the request came with.
+	page := &url.URL{Scheme: "http", Host: rc.req.Host, RawPath: rc.req.Path}
 	if rc.req.Scheme == "https" {
 		page.Scheme = "https"
 	}

@@ -40,7 +40,7 @@ type Event struct {
 	SavedBytes int64 `json:"saved_bytes,omitempty"`
 	// Markdown says what was done with the answer to a request an agent
 	// asked Markdown for (markdown.hosts): converted, native (the upstream
-	// answered it), not_html, too_large, unread.
+	// answered it), not_html, too_large, unread, busy.
 	Markdown string `json:"markdown,omitempty"`
 	// History says where a decision older than the ring was read back from
 	// (events.history): "graylog", "loki", "opensearch" or "elasticsearch".

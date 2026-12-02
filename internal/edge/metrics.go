@@ -317,7 +317,7 @@ func truncateLabel(s string) string {
 
 // markdownOutcomes are what can be done with an answer an agent asked
 // Markdown for, as tempeh_markdown_total labels them.
-var markdownOutcomes = [...]string{markdown.Converted, markdown.Native, markdown.NotHTML, markdown.TooLarge, markdown.Unread}
+var markdownOutcomes = [...]string{markdown.Converted, markdown.Native, markdown.NotHTML, markdown.TooLarge, markdown.Unread, markdown.Busy}
 
 func (m *metrics) markdownOutcome(outcome string) {
 	for i, o := range markdownOutcomes {

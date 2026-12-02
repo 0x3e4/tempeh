@@ -138,3 +138,42 @@ func TestAskUpstreamEncoding(t *testing.T) {
 		}
 	}
 }
+
+// As many pages being converted as tempeh converts at once: the next goes
+// as it came, nothing read.
+func TestRespondBusy(t *testing.T) {
+	for i := 0; i < cap(converting); i++ {
+		converting <- struct{}{}
+	}
+	defer func() {
+		for len(converting) > 0 {
+			<-converting
+		}
+	}()
+	r := answer(200, map[string]string{"Content-Type": "text/html"}, []byte("<p>x</p>"))
+	if got := Respond(r, pageURL, Options{}); got != Busy || read(t, r) != "<p>x</p>" {
+		t.Fatal(got)
+	}
+}
+
+// A gzip header that does not read leaves the body as it came, every byte.
+func TestRespondBadGzip(t *testing.T) {
+	body := []byte("not gzip at all, but more than a header's worth of bytes to lose")
+	r := answer(200, map[string]string{"Content-Type": "text/html", "Content-Encoding": "gzip"}, body)
+	if got := Respond(r, pageURL, Options{}); got != Unread || read(t, r) != string(body) {
+		t.Fatal(got)
+	}
+}
+
+func TestPrivateCache(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                       "private",
+		"public, max-age=3600":                   "private, max-age=3600",
+		"s-maxage=600, max-age=60, no-transform": "private, max-age=60, no-transform",
+		"no-store":                               "private, no-store",
+	} {
+		if got := privateCache(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}

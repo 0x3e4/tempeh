@@ -136,7 +136,7 @@ Besides these, where they apply:
 | `mcp_endpoint` | an MCP endpoint |
 | `login`, `login_failed` | a login attempt: its endpoint, and whether it failed (the account is in the whole decision only) |
 | `session` | the [session](logins.md#sessions-after-the-login) a good login started that the request carried, by its pseudonym |
-| `markdown` | an agent asked the page as [Markdown](markdown-for-agents.md#seeing-it): `converted`, `native`, `not_html`, `too_large` or `unread` |
+| `markdown` | an agent asked the page as [Markdown](markdown-for-agents.md#seeing-it): `converted`, `native`, `not_html`, `too_large`, `unread` or `busy` |
 | `ban` | a ban applied |
 | `shadow_action`, `shadow_score` | a shadow rule would have decided otherwise |
 | `trusted`, `overruled` | an `allow` rule decided, and the rules it [overruled](how-a-decision-is-made.md#how-a-decision-is-made) (not in `rules`) |

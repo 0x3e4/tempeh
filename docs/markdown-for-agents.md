@@ -52,18 +52,34 @@ is one. Bots, rate limits and bans count it as they count the HTML.
 |---|---|
 | The request | goes to the upstream as `Accept: text/markdown, text/html;q=0.9, */*;q=0.1`, gzip or uncompressed, without `Range` or `If-*`: the whole page, never a part of it or a "not modified" |
 | Markdown from the upstream | passed on as it is, when the site serves its own |
-| An HTML page, 2xx | converted, up to 6 MiB of it decompressed; a larger page goes as HTML |
+| An HTML page, 2xx | converted, up to 2 MiB of it decompressed; a larger page goes as HTML |
 | Anything else | as it is: other types, errors, redirects, a page in brotli or zstd |
 
 The answer is `text/markdown; charset=utf-8`, with `Vary: Accept` and an
 estimate of its size in tokens (`X-Markdown-Tokens`, about four bytes a
 token). `ETag`, `Last-Modified` and `Content-Encoding` go, since they
-were the HTML's; cookies, cache and security headers stay.
+were the HTML's, and so does what speaks to a browser showing the page
+(`NEL`, `Report-To`, a report-only script policy, `Onion-Location`).
+Cookies and security headers stay.
+
+#### Caches in front
 
 On a host that serves Markdown, every page says `Vary: Accept`, the HTML
-too: a cache in front (a CDN, a proxy) then keeps a page's two forms
-apart, and never gives a browser the Markdown nor an agent the HTML it
-stored for another.
+too, so a cache in front that honours it keeps a page's two forms apart.
+Not every cache does: Cloudflare keys an HTML page by its URL alone. A
+converted page is therefore `Cache-Control: private` (the upstream's
+`max-age` kept, its `public` and `s-maxage` taken out): the agent may
+keep it, no shared cache does, and a browser never gets an agent's
+Markdown from one.
+
+#### Bounds
+
+Converting costs memory, about forty times a page's size while it is
+read. tempeh converts a few pages at once; a request that comes while
+they are being converted gets the HTML (`busy`). A page nested so that
+converting it would take more work than its size allows (quotes in
+quotes, hundreds deep) goes as HTML too (`too_large`), and so does one
+whose Markdown would come out larger than twice its HTML.
 
 ## What the page becomes
 
@@ -78,7 +94,10 @@ fuzzed, as a browser would parse it.
 Where the page has a `<main>`, or a single `<article>`, only that is
 read. Links and images resolve against the page's address (or its
 `<base href>`) and become absolute; a link that is no web address
-(`javascript:`, `data:`, `mailto:`) keeps its text only.
+(`javascript:`, `data:`, `mailto:`), or one to a place on the page
+itself (`#setup`, a heading's ¶), keeps its text only. A line of text
+that would read as Markdown it is not (a heading, a list item, a line of
+dashes, a table row) is escaped, and a rule is written `* * *`.
 
 The page's title, description and image come first as YAML front
 matter, from its `title` and `description` meta tags, Open Graph's, or
@@ -113,7 +132,7 @@ deciding) goes over `content_signal`.
 
 Each decision says what was done with an answer an agent asked
 Markdown for: the search finds `markdown:converted` (or `native`,
-`not_html`, `too_large`, `unread`), the decision's details say it, and
+`not_html`, `too_large`, `unread`, `busy`), the decision's details say it, and
 [log shipping](log-shipping-syslog-gelf-loki.md#log-shipping-syslog-gelf-loki) sends it as `markdown`.
 Prometheus counts them in `tempeh_markdown_total{outcome}`.
 

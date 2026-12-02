@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -187,5 +188,46 @@ func TestWanted(t *testing.T) {
 		if got := Wanted(accept); got != want {
 			t.Errorf("%q: %v, want %v", accept, got, want)
 		}
+	}
+}
+
+// A page built to cost: nested so that each level copies all it holds
+// again. Refused within a bound of work, quickly; its HTML goes instead.
+func TestConvertCostBound(t *testing.T) {
+	text := strings.Repeat("<p>x</p>", (1<<20)/8)
+	for name, src := range map[string]string{
+		"quotes": strings.Repeat("<blockquote>", 250) + text + strings.Repeat("</blockquote>", 250),
+		"lists":  strings.Repeat("<ul><li>", 200) + text + strings.Repeat("</li></ul>", 200),
+		"bold":   strings.Repeat("<b>", 250) + strings.Repeat("x ", 1<<19) + strings.Repeat("</b>", 250),
+		"table":  "<table><tr>" + strings.Repeat("<td>a</td>", 64) + "</tr>" + strings.Repeat("<tr><td>b</td></tr>", (1<<20)/20) + "</table>",
+	} {
+		start := time.Now()
+		p, err := Convert([]byte(src), nil)
+		if took := time.Since(start); took > 3*time.Second {
+			t.Errorf("%s: %v", name, took)
+		}
+		if err == nil && len(p.Markdown) > 2*len(src)+workFloor {
+			t.Errorf("%s: %d bytes out of %d", name, len(p.Markdown), len(src))
+		}
+	}
+	// A page of ordinary nesting converts.
+	if _, err := Convert([]byte(strings.Repeat("<blockquote><ul><li><b>x</b> y</li></ul></blockquote>", 2000)), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A link to a place on the page keeps its text, nothing of the request;
+// a line that could pass for front matter or a table row is text.
+func TestConvertAnchorsAndLines(t *testing.T) {
+	base, _ := url.Parse("https://shop.example.com/docs/page")
+	p, _ := Convert([]byte(`<h2 id="a">Setup <a href="#a">¶</a></h2><p><a href="">self</a></p><hr><p>title: "Injected"<br>-|-<br>| a | b |<br>-- x</p>`), base)
+	md := string(p.Markdown)
+	for _, want := range []string{"## Setup ¶\n", "self\n", "* * *", "\n\\-|-\n", "\n\\| a | b |\n", "\n\\-- x"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("lacks %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "](") || strings.Contains(md, "\n---\n") {
+		t.Errorf("%s", md)
 	}
 }

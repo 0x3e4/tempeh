@@ -3,6 +3,7 @@ package markdown
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -14,17 +15,23 @@ import (
 )
 
 // MaxBytes is the most HTML converted, decompressed; a larger page goes
-// as it is.
-const MaxBytes = 6 << 20
+// as it is. Parsing takes some forty times a page's size in memory.
+const MaxBytes = 2 << 20
 
 // What Respond did with an answer.
 const (
 	Converted = "converted" // HTML made Markdown
 	Native    = "native"    // the upstream answered Markdown itself
 	NotHTML   = "not_html"  // another type, or no success: as it is
-	TooLarge  = "too_large" // over MaxBytes: as it is
+	TooLarge  = "too_large" // over MaxBytes, or more work than its size allows: as it is
 	Unread    = "unread"    // an encoding tempeh does not read, or HTML that does not parse: as it is
+	Busy      = "busy"      // as many pages being converted as tempeh converts at once: as it is
 )
+
+// converting holds a place for each page being converted: a few at once,
+// whatever the number of agents asking, so a crowd of them costs the
+// upstream's HTML, not tempeh's memory.
+var converting = make(chan struct{}, 4)
 
 // AskUpstream makes the request to the upstream one whose answer can be
 // converted: Markdown first where the upstream serves it, else HTML; the
@@ -73,17 +80,31 @@ func Respond(resp *http.Response, page *url.URL, o Options) string {
 		return NotHTML
 	}
 	enc := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
-	var src io.Reader = resp.Body
 	switch enc {
-	case "", "identity":
-	case "gzip", "x-gzip":
-		zr, err := gzip.NewReader(resp.Body)
-		if err != nil {
-			return Unread // read nothing yet: as it is
-		}
-		src = zr
+	case "", "identity", "gzip", "x-gzip":
 	default:
 		return Unread // br, zstd: as it is
+	}
+	select {
+	case converting <- struct{}{}:
+		defer func() { <-converting }()
+	default:
+		return Busy // nothing read yet: as it came
+	}
+	var src io.Reader = resp.Body
+	if enc == "gzip" || enc == "x-gzip" {
+		// What the gzip reader takes of the body to read its header is
+		// kept: a header it cannot read leaves the body as it came.
+		var head bytes.Buffer
+		zr, err := gzip.NewReader(io.TeeReader(resp.Body, &head))
+		if err != nil {
+			resp.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(&head, resp.Body), resp.Body}
+			return Unread
+		}
+		src = zr
 	}
 	raw, err := io.ReadAll(io.LimitReader(src, MaxBytes+1))
 	if err != nil || len(raw) > MaxBytes {
@@ -114,6 +135,9 @@ func Respond(resp *http.Response, page *url.URL, o Options) string {
 		// As it is, decompressed.
 		setBody(resp, raw)
 		resp.Header.Del("Content-Encoding")
+		if errors.Is(err, ErrTooMuch) {
+			return TooLarge
+		}
 		return Unread
 	}
 	md := p.Markdown
@@ -123,9 +147,16 @@ func Respond(resp *http.Response, page *url.URL, o Options) string {
 	setBody(resp, md)
 	h := resp.Header
 	h.Set("Content-Type", "text/markdown; charset=utf-8")
-	for _, k := range []string{"Content-Encoding", "Content-Range", "ETag", "Last-Modified", "Accept-Ranges", "Content-MD5", "Digest", "Repr-Digest", "Content-Digest"} {
+	// The HTML's own (its validators, its encoding) and what speaks to a
+	// browser showing it (reports, a script policy, an onion address) go.
+	for _, k := range []string{"Content-Encoding", "Content-Range", "ETag", "Last-Modified", "Accept-Ranges", "Content-MD5", "Digest", "Repr-Digest",
+		"Content-Digest", "NEL", "Report-To", "Reporting-Endpoints", "Content-Security-Policy-Report-Only", "Onion-Location", "Refresh"} {
 		h.Del(k)
 	}
+	// Kept by the browser that asked, never by a shared cache: one in
+	// front that keys an HTML page by its URL alone (Cloudflare's does)
+	// would give browsers this Markdown.
+	h.Set("Cache-Control", privateCache(h.Get("Cache-Control")))
 	h.Set("X-Markdown-Tokens", strconv.Itoa(Tokens(md)))
 	if o.ContentSignal != "" && h.Get("Content-Signal") == "" {
 		h.Set("Content-Signal", o.ContentSignal)
@@ -191,4 +222,20 @@ func acceptsGzip(values []string) bool {
 		return gzip > 0
 	}
 	return star > 0
+}
+
+// privateCache is a Cache-Control for a converted page: the upstream's,
+// without what lets a shared cache keep it (public, s-maxage), and private.
+func privateCache(cc string) string {
+	out := []string{"private"}
+	for _, d := range strings.Split(cc, ",") {
+		d = strings.TrimSpace(d)
+		name, _, _ := strings.Cut(strings.ToLower(d), "=")
+		switch name {
+		case "", "public", "private", "s-maxage", "proxy-revalidate":
+			continue
+		}
+		out = append(out, d)
+	}
+	return strings.Join(out, ", ")
 }

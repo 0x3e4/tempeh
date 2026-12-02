@@ -351,10 +351,14 @@ func (s *Server) checkResponse(resp *http.Response) error {
 			}
 		}
 	}
-	if rc != nil && lim.visitor > 0 && !rc.req.Client.Returning && wantsPage(resp.Request) && !sharedCacheable(resp.Header) {
+	// A request an agent asked Markdown for is no page a browser shows,
+	// though tempeh asked the upstream for HTML: no visitor cookie, and an
+	// error goes as the upstream wrote it.
+	page := wantsPage(resp.Request) && (rc == nil || rc.markdown == nil)
+	if rc != nil && lim.visitor > 0 && !rc.req.Client.Returning && page && !sharedCacheable(resp.Header) {
 		setVisitor(resp.Header, lim.visitorName, s.visitorToken(rc.req, time.Now()), rc.req.Scheme == "https", lim.visitor)
 	}
-	if rc != nil && resp.StatusCode >= 400 && wantsPage(resp.Request) {
+	if rc != nil && resp.StatusCode >= 400 && page {
 		if th := lim.pages.For(rc.req.Host); th.Replaces(resp.StatusCode) {
 			replaceError(resp, s.theme(lim, rc.req.Host).In(resp.Request.Header.Get("Accept-Language")), rc.req.ID)
 		}
