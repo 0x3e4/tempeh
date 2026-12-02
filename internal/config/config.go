@@ -283,6 +283,13 @@ type Config struct {
 	PageScripts      pagescripts.Options `yaml:"page_scripts"`
 	pageScriptsHosts []string            // PageScripts.Hosts, normalized
 
+	// Markdown serves a site's pages as Markdown to the AI agents that
+	// ask for it (Accept: text/markdown), on the hosts it names (docs
+	// "Markdown for agents"). Applied on reload.
+	Markdown      MarkdownConfig `yaml:"markdown"`
+	markdownHosts []string       // Markdown.Hosts, normalized; "*" every host served
+	markdownSigs  []hostValue    // Markdown.ContentSignals, normalized, the closest first
+
 	// WaitingRoom is how many visitors a host takes while its waiting room
 	// is open (tempeh ctl wait, the dashboard): those over it wait their
 	// turn (docs "Waiting room"). Applied on reload.
@@ -1445,6 +1452,9 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("page_scripts.hosts: %q is not a host name, an address or *.domain", h)
 		}
 		c.pageScriptsHosts = append(c.pageScriptsHosts, n)
+	}
+	if err := c.loadMarkdown(); err != nil {
+		return nil, err
 	}
 	if err := c.loadWaitingRoom(); err != nil {
 		return nil, err

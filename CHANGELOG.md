@@ -51,6 +51,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   host goes asks for the host typed and is confirmed through the new
   route, or its settings go back within a minute, as the route editor's.
   In English and German.
+- Markdown for agents. An AI agent that asks for Markdown (`Accept`
+  naming `text/markdown` at least as high as HTML) gets the pages of the
+  hosts in `markdown.hosts` (`"*"` for all) as Markdown, once the rules let
+  it through: the upstream is asked for the whole page (its own Markdown
+  is passed on), and an HTML page of a success, up to 6 MiB, is converted
+  by tempeh's own fuzzed converter. The content without navigation,
+  page frame, scripts and form controls, nor what the page hides from
+  people; links absolute; front matter of the title, description and
+  image; JSON-LD at the end. `Vary: Accept` on every page of such a host,
+  `X-Markdown-Tokens` with each converted one, and a `Content-Signal`
+  only when one is set (`markdown.content_signal`, a host's own in
+  `content_signals`); the upstream's own wins. The search finds
+  `markdown:converted` and the like, log shipping sends `markdown`, and
+  `tempeh_markdown_total{outcome}` counts them.
 
 ### Changed
 

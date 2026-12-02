@@ -1287,6 +1287,7 @@
     ["login_account", "", tr("the account a login named")],
     ["login_unusual", "", tr("what was new about a login's place for its account: new_country, datacenter, tor or fast_travel")],
     ["session", "", tr("a session a good login started, by its id")],
+    ["markdown", "", tr("what was done with a page an agent asked as Markdown: converted, native, not_html, too_large or unread")],
     ["node", "worker", tr("the worker that decided")],
     ["duration_ms", "", tr("how long it took, in milliseconds")],
   ];
@@ -1339,6 +1340,7 @@
       bot_verified: () => ["true", "false"],
       login: () => keys("logins").concat(of((e) => ((e.request.login || {}).endpoint))),
       login_failed: () => ["true", "false"],
+      markdown: () => ["converted", "native", "not_html", "too_large", "unread"],
       login_unusual: () => ["new_country", "datacenter", "tor", "fast_travel"],
       login_account: () => keys("login_accounts").concat(of((e) => ((e.request.login || {}).account))),
       country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
@@ -2153,6 +2155,11 @@
     if (r.cost) {
       facts.push([tr("cost"), tr("{n} expected", { n: clean(r.cost) }) + (r.cost_spent ? ", " + tr("{n} spent", { n: clean(r.cost_spent) }) : "") +
         (r.route ? " (" + tr("route {route}", { route: clean(r.route) }) + ")" : "") + "; " + tr("{n} for this client in the last minute", { n: fmt(c.cost_1m) })]);
+    }
+    if (e.markdown) {
+      const MARKDOWN = { converted: tr("the page went as Markdown"), native: tr("the upstream answered Markdown itself"),
+        not_html: tr("not an HTML page: went as it was"), too_large: tr("larger than 6 MiB: went as HTML"), unread: tr("not readable as HTML: went as it was") };
+      facts.push([tr("Markdown asked"), MARKDOWN[e.markdown] || clean(e.markdown)]);
     }
     if (!e.partial) {
       facts.push([tr("behaviour"), tr("{n} requests, {notFound} not found, {errors} errors, {paths} paths in the last minute; penalty {penalty}", {

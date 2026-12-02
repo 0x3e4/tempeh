@@ -23,6 +23,7 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/markdown"
 	"github.com/0x3e4/tempeh/internal/netguard"
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -147,6 +148,9 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 			if rc.req.Scheme == "https" { // a trusted proxy in front terminated TLS
 				h.Set("X-Forwarded-Proto", "https")
 			}
+			if rc.markdown != nil {
+				markdown.AskUpstream(h) // the whole page, as HTML or the upstream's own Markdown
+			}
 			if rc.login != nil && rc.login.ReadsBody() {
 				// An answer tempeh can read: a client asking for one compressed
 				// otherwise (br, zstd) would hide its failed logins.
@@ -179,7 +183,11 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 			u.keepRedirect(resp)
 			rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx)
 			restorePrefix(resp, rc) // after keepRedirect: the visitor's host is the site's
-			return s.checkResponse(resp)
+			if err := s.checkResponse(resp); err != nil {
+				return err
+			}
+			s.markdownAnswer(resp, rc) // what was checked is what came; only its form is the agent's
+			return nil
 		},
 		ErrorHandler: s.upstreamError,
 	}

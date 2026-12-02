@@ -10,6 +10,9 @@ differently:
 | Fetches a person asked for | `ai_assistant`, `user` | ChatGPT-User, Claude-User, Perplexity-User, MistralAI-User |
 | Agents driving a browser | `ai_agent`, `agent` | ChatGPT agent (signs its requests) |
 
+Those you let in can read a site's pages as Markdown, asking for it with
+`Accept: text/markdown`: see [Markdown for agents](markdown-for-agents.md#markdown-for-agents).
+
 ## How bot claims are verified
 
 A name in the User-Agent is only a claim. tempeh checks it with what the

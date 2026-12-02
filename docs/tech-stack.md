@@ -10,6 +10,7 @@
 | Sign-in and tokens | OpenID Connect (code flow with PKCE) and Privacy Pass (RFC 9576 to 9578), both verified with the standard library only |
 | APIs | OpenAPI 3.0 and 3.1 documents, checked with tempeh's own JSON Schema validator (standard library only) |
 | Pages | `html/template` with a nonce CSP; a site's own look read with [x/net/html](https://pkg.go.dev/golang.org/x/net/html)'s tokenizer and tempeh's own fuzzed reader of CSS colors (hex, rgb, hsl, oklch, `light-dark()`, `var()`) |
+| Markdown for agents | pages parsed with [x/net/html](https://pkg.go.dev/golang.org/x/net/html) as a browser does, their charset read with x/net/html/charset, written as Markdown (GitHub's tables) by tempeh's own fuzzed converter |
 | Backups | snapshots as gzipped tar archives with a SHA-256 manifest (standard library); an export's secrets sealed with AES-256-GCM under a key from [x/crypto/scrypt](https://pkg.go.dev/golang.org/x/crypto/scrypt) |
 | Kernel | nftables (`nft -f`, interval sets with timeouts, prerouting at priority raw) |
 | Alerts | [apprise-api](https://github.com/caronc/apprise-api) |

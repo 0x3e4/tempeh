@@ -38,6 +38,10 @@ type Event struct {
 	// SavedBytes estimates what it would have sent (cost.Learner.Size).
 	Saved      bool  `json:"saved,omitempty"`
 	SavedBytes int64 `json:"saved_bytes,omitempty"`
+	// Markdown says what was done with the answer to a request an agent
+	// asked Markdown for (markdown.hosts): converted, native (the upstream
+	// answered it), not_html, too_large, unread.
+	Markdown string `json:"markdown,omitempty"`
 	// History says where a decision older than the ring was read back from
 	// (events.history): "graylog", "loki", "opensearch" or "elasticsearch".
 	// Partial: it holds only the fields log shipping sends, not the trace

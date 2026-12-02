@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"compress/gzip"
 	"crypto/tls"
 	"io"
 	"log/slog"
@@ -93,6 +94,25 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 		h.lastHdr = r.Header.Clone()
 		if strings.HasPrefix(r.URL.Path, "/mcp") && r.Header.Get("Mcp-Session-Id") == "" {
 			w.Header().Set("Mcp-Session-Id", "srv-session-1") // an MCP server starting a session
+		}
+		if strings.HasPrefix(r.URL.Path, "/article") { // a page with content (markdown); ?native=1 answers Markdown itself, ?gz=1 gzips
+			if r.URL.Query().Get("native") != "" && strings.Contains(r.Header.Get("Accept"), "text/markdown") {
+				w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+				io.WriteString(w, "# Native\n")
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("ETag", `"a1"`)
+			page := `<html><head><title>Article</title></head><body><nav>menu</nav><main><h1>Hello</h1><p>Read <a href="/more">more</a>.</p></main></body></html>`
+			if r.URL.Query().Get("gz") != "" {
+				w.Header().Set("Content-Encoding", "gzip")
+				zw := gzip.NewWriter(w)
+				io.WriteString(zw, page)
+				zw.Close()
+				return
+			}
+			io.WriteString(w, page)
+			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/html") { // an HTML page; ?own= sends its own Onion-Location
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")

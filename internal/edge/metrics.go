@@ -11,13 +11,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/0x3e4/tempeh/internal/markdown"
 	"github.com/0x3e4/tempeh/internal/room"
 )
 
 // metrics are the labelled Prometheus series. Label values are bounded
 // sets (actions, client categories, status classes), never client data.
 type metrics struct {
-	decisions sync.Map // "action\x00category" -> *atomic.Uint64
+	decisions sync.Map                             // "action\x00category" -> *atomic.Uint64
+	markdown  [len(markdownOutcomes)]atomic.Uint64 // by markdownOutcomes
 	statuses  [6]atomic.Uint64
 	evalTime  histogram
 }
@@ -122,6 +124,12 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	fmt.Fprintln(w, "# TYPE tempeh_responses_total counter")
 	for i := 1; i <= 5; i++ {
 		fmt.Fprintf(w, "tempeh_responses_total{class=\"%dxx\"} %d\n", i, s.metrics.statuses[i].Load())
+	}
+
+	fmt.Fprintln(w, "# HELP tempeh_markdown_total Answers to requests an agent asked Markdown for (markdown.hosts), by what was done with them.")
+	fmt.Fprintln(w, "# TYPE tempeh_markdown_total counter")
+	for i, o := range markdownOutcomes {
+		fmt.Fprintf(w, "tempeh_markdown_total{outcome=%q} %d\n", o, s.metrics.markdown[i].Load())
 	}
 
 	h := &s.metrics.evalTime
@@ -305,4 +313,17 @@ func truncateLabel(s string) string {
 		return string(r[:100])
 	}
 	return s
+}
+
+// markdownOutcomes are what can be done with an answer an agent asked
+// Markdown for, as tempeh_markdown_total labels them.
+var markdownOutcomes = [...]string{markdown.Converted, markdown.Native, markdown.NotHTML, markdown.TooLarge, markdown.Unread}
+
+func (m *metrics) markdownOutcome(outcome string) {
+	for i, o := range markdownOutcomes {
+		if o == outcome {
+			m.markdown[i].Add(1)
+			return
+		}
+	}
 }

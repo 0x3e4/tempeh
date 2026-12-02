@@ -11,7 +11,7 @@ A reload takes up:
 | Certificates | `tls` (but not `tls.reload`) |
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `rule_exceptions`, `bots.categories` |
 | Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers`, `onion_location`, `nel`, `page_scripts`, `waiting_room` |
-| Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
+| Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi`, `markdown` |
 | Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth`, `oidc` and `mcp.listen`, except `oidc.ask_name`), `write_config`, `backup.daily` |
 
@@ -30,6 +30,7 @@ the restart.
 | **`waiting_room`** | how many visitors a host takes while its waiting room is open (`tempeh ctl wait`), how long an idle one keeps its place, per host; `auto`: opening it by itself when the upstream is overloaded (see [Waiting room](waiting-room.md#waiting-room)) |
 | **`nel`** | ask browsers to report what fails on the way to the sites (Network Error Logging), shown under *status* (see [Network errors](network-errors.md#network-errors-browsers-report)) |
 | **`page_scripts`** | ask a sample of browsers what the sites' pages load, scripts and where they send data; learn it per host and alert on a new origin (see [Page scripts](page-scripts.md#page-scripts)) |
+| **`markdown`** | the hosts whose pages an AI agent that asks (`Accept: text/markdown`) gets as Markdown, and the Content-Signal sent with them (see [Markdown for agents](markdown-for-agents.md#markdown-for-agents)) |
 | **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
 | **`write_config`, `rule_modes`, `bots.categories`** | whether changes made on the dashboard or through the admin API go into this file; the modes of rules by id; what to do with each category of bots (see [Written into tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml)) |
 | **`rule_exceptions`** | where a rule is wrong, by its id: CEL that takes its matches there (see [Exceptions](policies-cel.md#exceptions)) |

@@ -43,6 +43,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/login"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/lookup"
+	"github.com/0x3e4/tempeh/internal/markdown"
 	"github.com/0x3e4/tempeh/internal/mcp"
 	"github.com/0x3e4/tempeh/internal/nel"
 	"github.com/0x3e4/tempeh/internal/notify"
@@ -454,6 +455,10 @@ type reqCtx struct {
 	// upstream took to send the response headers.
 	upstreamStart time.Time
 	ttfb          time.Duration
+	// markdown is set for a request an agent asks Markdown for, on a host
+	// that serves it (markdown.hosts); what was done with its answer goes
+	// into it.
+	markdown *markdownAsk
 }
 
 // ServeHTTP is called by net/http for every request, each on its own
@@ -782,7 +787,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if proxied {
 		extra = s.spend(req, rc)
 		ev.ResponseBytes = rec.bytes
-		s.noteSize(req, rec.bytes)
+		if rc.markdown != nil {
+			ev.Markdown = rc.markdown.outcome
+		}
+		if rc.markdown == nil || rc.markdown.outcome != markdown.Converted {
+			s.noteSize(req, rec.bytes) // a page made Markdown says nothing of what the upstream sends
+		}
 		s.noteLoginResult(rc)
 		s.noteSessionResult(rc)
 		s.learnAPI(rc)
@@ -1460,6 +1470,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		s.showPage(w, r, rc.req, http.StatusNotFound, http.StatusNotFound, "Nothing is served at this address.")
 		return
 	}
+	s.askMarkdown(r, rc)
 	out := r.WithContext(context.WithValue(r.Context(), reqKey{}, rc))
 	if p := rc.route.route; p != nil && p.strip != "" {
 		to := *r.URL // the visitor's path stays the request's: rules and events saw it

@@ -335,6 +335,15 @@ page_scripts:
   sample: 20              # one HTML page view in 20 asks
   learn: 168h             # what comes in a host's first week is how it is
   confirm: 3              # networks (/24, /64) that must report an origin
+# Markdown for agents: an AI agent that asks for Markdown (Accept:
+# text/markdown) gets the pages of these hosts as Markdown, once the rules
+# let it through; everyone else the HTML. Applied on reload (docs
+# "Markdown for agents").
+markdown:
+  hosts: []               # names or *.domain; ["*"] every host served; empty: off
+  content_signal: ""      # sent with a page converted when the upstream sends none,
+                          # such as "search=yes, ai-input=yes, ai-train=no"; empty: none
+  content_signals: {}     # a host's own, the closest name deciding
 # The waiting room (tempeh ctl wait, the dashboard's protection menu): while
 # it is open for a host, the host takes this many visitors at once, and the
 # others wait their turn on a page; scripts get 503 with Retry-After.

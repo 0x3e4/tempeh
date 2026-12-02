@@ -133,6 +133,9 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 		add("login", r.Login.Endpoint)
 		add("login_failed", r.Login.Failed)
 	}
+	if ev.Markdown != "" {
+		add("markdown", ev.Markdown) // what was done with an answer an agent asked Markdown for
+	}
 	if r.Session.ID != "" {
 		add("session", r.Session.ID)
 	}

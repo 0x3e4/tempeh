@@ -71,6 +71,7 @@
 | `internal/learn` | what each host's traffic looks like: per-minute counts per host and route, known values and routes learned from good requests, the normal per hour of the day, and the anomalies against it |
 | `internal/login` | login endpoints: attempts and failures per client, account and swarm, the sessions good logins start, and each account's usual places (unusual logins) |
 | `internal/logship` | log shipping to syslog, GELF, Loki and JSON lines, with a spool |
+| `internal/markdown` | a site's HTML pages as Markdown for the agents that ask: which requests want it (Accept), the page read as a browser parses it and written as Markdown (fuzzed), front matter and JSON-LD, the upstream asked for the whole page |
 | `internal/mcp` | MCP endpoints: matching, JSON-RPC parsing, their own checks |
 | `internal/oidc` | OpenID Connect sign-in for the dashboard (code flow with PKCE, ID token checks) |
 | `internal/onion` | the addresses tor gives an onion service's visitors: one client per circuit |

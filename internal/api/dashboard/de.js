@@ -2313,5 +2313,12 @@ self.tempehDE = {
   "Exported.": "Exportiert.",
   "Snapshot made.": "Snapshot angelegt.",
   "Taken in as a snapshot of its own.": "Als eigener Snapshot übernommen.",
-  "The same as now: {sections}": "Gleich wie jetzt: {sections}"
+  "The same as now: {sections}": "Gleich wie jetzt: {sections}",
+  "what was done with a page an agent asked as Markdown: converted, native, not_html, too_large or unread": "was mit einer Seite geschah, die ein Agent als Markdown wollte: converted, native, not_html, too_large oder unread",
+  "the page went as Markdown": "die Seite ging als Markdown",
+  "the upstream answered Markdown itself": "der Upstream antwortete selbst mit Markdown",
+  "not an HTML page: went as it was": "keine HTML-Seite: ging unverändert",
+  "larger than 6 MiB: went as HTML": "größer als 6 MiB: ging als HTML",
+  "not readable as HTML: went as it was": "nicht als HTML lesbar: ging unverändert",
+  "Markdown asked": "Markdown verlangt"
 };

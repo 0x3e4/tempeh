@@ -47,7 +47,8 @@ type hotLimits struct {
 	onionLocation  map[string]string // onion_location: host -> http://<name>.onion
 	nelFor         func(host string) bool
 	nelMaxAge      time.Duration
-	scriptsFor     func(host string) bool // page_scripts
+	scriptsFor     func(host string) bool           // page_scripts
+	markdownFor    func(host string) (bool, string) // markdown: on, and the Content-Signal
 	scriptsSample  int
 	roomCookie     string // waiting_room.cookie
 	roomAuto       func(host string) (room.Auto, bool)
@@ -97,7 +98,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
 	s.configureSites()
 	if s.Room != nil {
 		s.Room.Configure(cfg.RoomFor)
