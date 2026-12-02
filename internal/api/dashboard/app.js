@@ -2046,7 +2046,11 @@
         ] : null)],
     ];
     if (c.country) {
-      facts.push([tr("country"), el("button", { type: "button", class: "link", title: tr("Show decisions from this country"), onclick: () => filterBy("country", c.country) }, country(c.country, true))]);
+      // country_db: the GeoIP database places the client elsewhere than the proxy's header did.
+      facts.push([tr("country"), el("span", { class: "acts" },
+        el("button", { type: "button", class: "link", title: tr("Show decisions from this country"), onclick: () => filterBy("country", c.country) }, country(c.country, true)),
+        c.country_db ? el("span", { class: "meta", title: tr("The proxy's country header and the GeoIP database disagree. A VPN often registers its addresses in one country and routes them from another.") },
+          tr("the GeoIP database says"), " ", country(c.country_db, true)) : null)]);
     }
     if (c.onion) facts.push([tr("onion service"), tr("came through Tor: the address is the visitor's circuit, and a new circuit is a new client")]);
     if (c.asn) facts.push([tr("network"), el("button", { type: "button", class: "link", title: tr("Show decisions from this network"), onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "")) + (c.hosting ? ", " + tr("rents out servers") : ""))]);

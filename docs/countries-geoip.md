@@ -84,6 +84,18 @@ geoip:
 - **Attribution.** DB-IP's Lite data is CC BY 4.0. If you show it publicly,
   credit "IP Geolocation by DB-IP".
 
+## When the header and the database disagree
+
+With both sources set, the header still decides `client.country`. tempeh
+asks the database anyway, and when it names another country, the event
+keeps that one as `country_db`. The dashboard's "why" view shows it next
+to the country, e.g. *France FR · the GeoIP database says Montenegro ME*.
+
+This is common with VPNs. Many register an address in one country and
+route it from a data centre in another: Cloudflare goes by where the
+traffic enters its network, a database often by the registration. Neither
+is wrong. `country_db` is for reading only; rules don't see it.
+
 ## Using countries in policies
 
 ```yaml

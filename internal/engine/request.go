@@ -367,6 +367,11 @@ type ClientInfo struct {
 	// (listen.onion); its address is its circuit, and Country is "T1".
 	Onion   bool   `json:"onion,omitempty"`
 	Country string `json:"country,omitempty"` // ISO 3166-1 alpha-2, from geoip
+	// CountryDB is the country geoip.database names when it differs from
+	// the one geoip.header gave (a VPN whose address is registered in one
+	// country and routed from another, say); "" when they agree or either
+	// is unknown.
+	CountryDB string `json:"country_db,omitempty"`
 	// ASN and ASOrg are the client's network, from geoip.asn_database.
 	// Hosting: that network rents out servers.
 	ASN     uint32 `json:"asn,omitempty"`

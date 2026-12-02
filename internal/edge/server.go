@@ -1746,8 +1746,14 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, v via) *engine.R
 		// list knows a circuit; "T1" is what Cloudflare says for Tor.
 		req.Client.Onion, req.Client.Country = true, onion.Country
 	} else if err == nil {
-		if req.Client.Country == "" && s.Geo != nil {
-			req.Client.Country = s.Geo.Country(ip)
+		if s.Geo != nil {
+			// The header wins; the database is asked anyway, so a client
+			// the two place apart shows both (Client.CountryDB).
+			if db := s.Geo.Country(ip); req.Client.Country == "" {
+				req.Client.Country = db
+			} else if db != "" && db != req.Client.Country {
+				req.Client.CountryDB = db
+			}
 		}
 		req.Client.ASN, req.Client.ASOrg = s.Networks.Network(ip)
 		req.Client.Hosting = geo.Hosting(req.Client.ASN)

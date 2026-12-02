@@ -23,6 +23,8 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/geo"
+	"github.com/0x3e4/tempeh/internal/geo/geotest"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -604,6 +606,33 @@ func TestGeoIPHeader(t *testing.T) {
 	untrusted := newHarness(t, "geoip: {header: CF-IPCountry}\n")
 	if _, ev := untrusted.get("/", map[string]string{"CF-IPCountry": "DE"}); ev.Request.Client.Country != "" {
 		t.Errorf("untrusted peer set the country: %q", ev.Request.Client.Country)
+	}
+}
+
+// With a database as well, the header still wins; the database's country is
+// kept beside it only when the two disagree.
+func TestGeoIPHeaderAndDatabase(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\ngeoip: {header: CF-IPCountry}\n")
+	file := filepath.Join(t.TempDir(), "country.mmdb")
+	os.WriteFile(file, geotest.MMDB(), 0o644) // 127.0.0.1 is in its US half
+	db, err := geo.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.Geo = db
+	for _, c := range []struct{ header, country, db string }{
+		{"FR", "FR", "US"}, // a VPN routed through France, registered in the US
+		{"us", "US", ""},   // they agree
+		{"", "US", ""},     // no header: the database alone
+		{"XX", "US", ""},   // the proxy does not know: the database alone
+	} {
+		hdr := map[string]string{}
+		if c.header != "" {
+			hdr["CF-IPCountry"] = c.header
+		}
+		if _, ev := h.get("/", hdr); ev.Request.Client.Country != c.country || ev.Request.Client.CountryDB != c.db {
+			t.Errorf("header %q: country %q, country_db %q; want %q, %q", c.header, ev.Request.Client.Country, ev.Request.Client.CountryDB, c.country, c.db)
+		}
 	}
 }
 

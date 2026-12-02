@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- With both `geoip.header` and `geoip.database` set, the database is asked
+  as well, and the country it names is kept as `country_db` when the
+  header said another (a VPN registered in one country and routed from
+  another). The "why" view shows it next to the country.
 - Backup and restore. A snapshot keeps tempeh.yaml as it was written and
   the rules added on the dashboard or through the API (`policies_dir`,
   `sigma.custom_dir`), in one archive whose manifest has each file's

@@ -523,6 +523,8 @@ self.tempehDE = {
   "always allow": "immer erlauben",
   "Added a rule that lets {client} past every rule. Bans still apply.": "Regel hinzugefügt, die {client} an allen Regeln vorbeilässt. Sperren gelten weiter.",
   "Show decisions from this country": "Entscheidungen aus diesem Land zeigen",
+  "the GeoIP database says": "die GeoIP-Datenbank sagt",
+  "The proxy's country header and the GeoIP database disagree. A VPN often registers its addresses in one country and routes them from another.": "Der Länder-Header des Proxys und die GeoIP-Datenbank widersprechen sich. Ein VPN registriert seine Adressen oft in einem Land und leitet sie über ein anderes.",
   "onion service": "Onion-Dienst",
   "came through Tor: the address is the visitor's circuit, and a new circuit is a new client": "kam über Tor: Die Adresse ist der Circuit des Besuchers, und ein neuer Circuit ist ein neuer Client",
   "Show decisions from this network": "Entscheidungen aus diesem Netzwerk zeigen",
