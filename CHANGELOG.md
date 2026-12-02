@@ -43,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   passphrase, checked and found to fit before anything is written, over
   those of the same name; the others stay. `GET/POST /v1/backups/{id}/export`,
   `POST /v1/backups/import` (admin, audited).
+- The dashboard's *system* → *backups* page, for admins with
+  `dashboard.actions`: the snapshots kept, one made by name, one opened
+  against the setup now with each differing section ticked and put back,
+  its diff folded under it; exports and imports, sealed secrets with
+  their passphrase. A restore of what decides where the dashboard's own
+  host goes asks for the host typed and is confirmed through the new
+  route, or its settings go back within a minute, as the route editor's.
+  In English and German.
 
 ### Changed
 

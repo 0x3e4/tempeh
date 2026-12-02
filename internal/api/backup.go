@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -121,6 +123,62 @@ type BackupRestore struct {
 	// Passphrase opens the secrets an imported snapshot came with, when
 	// Sections names them ("secrets").
 	Passphrase string `json:"passphrase,omitempty"`
+	// Confirm is the host the dashboard is opened under, typed: a restore
+	// made there of what decides where that host goes (routingSections)
+	// needs it.
+	Confirm string `json:"confirm,omitempty"`
+}
+
+// routingSections decide where a host's requests go, and whether it is
+// served: a restore of them from the dashboard may cut the dashboard off.
+var routingSections = []string{"hosts", "routes", "backends", "upstream", "upstream_allow", "upstream_tls_verify", "upstream_sni_from_host",
+	"upstream_timeout", "upstream_balance", "upstream_health", "upstream_fail_timeout", "origin_lock", "trusted_proxies", "proxy_proof", "dashboard"}
+
+// guardedHost is the host a restore from the dashboard must be confirmed
+// for: the one the page is opened under, when the restore puts back what
+// decides where it goes; "" for none (through the admin API, whoever runs
+// it decides, as with the route editor's ctl).
+func guardedHost(r *http.Request, ops []ConfigOp) string {
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		return ""
+	}
+	for _, o := range ops {
+		if k := opKey(o); k != "" && slices.Contains(routingSections, k) {
+			h := r.Host
+			if hh, _, err := net.SplitHostPort(h); err == nil {
+				h = hh
+			}
+			return strings.ToLower(strings.TrimSuffix(h, "."))
+		}
+	}
+	return ""
+}
+
+// undoOps put the settings ops change back as the file has them now: what
+// a restore that is not confirmed in time is undone with.
+func (a *API) undoOps(ops []ConfigOp) ([]ConfigOp, error) {
+	now, err := os.ReadFile(a.ConfigFile.Path)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ConfigOp, 0, len(ops))
+	for _, o := range ops {
+		k := opKey(o)
+		text, ok, err := confedit.Section(now, k)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			out = append(out, ConfigOp{Delete: []string{k}})
+			continue
+		}
+		var v map[string]any
+		if err := yaml.Unmarshal([]byte(text), &v); err != nil {
+			return nil, err
+		}
+		out = append(out, ConfigOp{Set: []string{k}, Section: text, Value: jsonable(v[k])})
+	}
+	return out, nil
 }
 
 // BackupRestored says what a restore did.
@@ -131,6 +189,12 @@ type BackupRestored struct {
 	Changed  bool     `json:"changed"`
 	// Secrets is how many secrets and tokens were set from the sealed ones.
 	Secrets int `json:"secrets,omitempty"`
+	// Revert, with a restore from the dashboard of what decides where its
+	// own host goes: the page confirms it through the new route
+	// (POST /api/routing/confirm/{id}) by RevertAt, or tempeh.yaml's
+	// sections go back as they were.
+	Revert   string    `json:"revert,omitempty"`
+	RevertAt time.Time `json:"revert_at,omitzero"`
 }
 
 func (a *API) backups(w http.ResponseWriter) (*backup.Store, bool) {
@@ -613,6 +677,20 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	guard := guardedHost(r, ops)
+	var undo []ConfigOp
+	if guard != "" {
+		if !strings.EqualFold(strings.TrimSpace(req.Confirm), guard) {
+			writeJSON(w, http.StatusPreconditionRequired, map[string]any{"error": "the dashboard is opened under " + guard +
+				", and this restore puts back what decides where it goes: type the host to confirm; the settings go back unless the page confirms them through the new route within a minute",
+				"confirm": guard})
+			return
+		}
+		if undo, err = a.undoOps(ops); err != nil {
+			writeErr(w, http.StatusInternalServerError, "nothing restored: "+redactSecrets(err.Error()))
+			return
+		}
+	}
 	before, err := a.Snapshot(backup.KindBeforeRestore, "before restoring "+snap.ID, a.actor(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "nothing restored: what runs now could not be kept first: "+redactSecrets(err.Error()))
@@ -627,6 +705,17 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.Changed = res.Changed
+		if undo != nil && res.Changed {
+			// Each on what this restore left (read under the file's lock):
+			// never over a later edit.
+			for i := range undo {
+				if i < len(res.Versions) {
+					undo[i].Expect = res.Versions[i]
+				}
+			}
+			out.Revert, out.RevertAt = a.reverts.start(a, undo, "restore of "+snap.ID, a.actor(r))
+			note(r, "revert", out.Revert)
+		}
 	}
 	for _, s := range rules {
 		changed, err := a.putRules(s, snap)
@@ -800,4 +889,15 @@ func (a *API) putRules(s BackupSection, snap *backup.Snapshot) (changed bool, er
 		}
 	}
 	return changed, nil
+}
+
+// opKey is the top-level setting a restore's op sets or takes out.
+func opKey(o ConfigOp) string {
+	switch {
+	case len(o.Set) == 1:
+		return o.Set[0]
+	case len(o.Delete) == 1:
+		return o.Delete[0]
+	}
+	return ""
 }

@@ -38,7 +38,7 @@
   I18N.translateDOM(document.body);
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
-  const PAGES = ["overview", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit"];
+  const PAGES = ["overview", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit", "backups"];
   const SECTIONS = ["hosts", "upstreams", "access", "mcp", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25; // decisions a page, until one is picked (sizePick)
@@ -538,6 +538,7 @@
       if (state.event) p.set("event", state.event);
     }
     if (state.page === "audit") auditParams(p);
+    if (state.page === "backups" && backing.open) p.set("snap", backing.open);
     const s = p.toString();
     history.replaceState(null, "", s ? "?" + s : location.pathname);
   }
@@ -8057,6 +8058,286 @@
         sizePick("audit", AUDIT_PAGE, () => { a.offset = 0; a.until = ""; loadAudit(); })) : null);
   }
 
+  // ---- backups -------------------------------------------------------------------
+
+  // The snapshots of the setup (api/backups): the list, and one opened
+  // against what runs now (?snap=), its sections picked and put back. A
+  // restore of what decides where this page's own host goes asks for the
+  // host and is confirmed through the new route, as the route editor's.
+  const backing = (() => {
+    const p = new URLSearchParams(location.search);
+    const snap = p.get("snap") || "";
+    return {
+      open: /^[0-9]{8}T[0-9]{6}Z-[a-z-]+(-[0-9]{1,4})?$/.test(snap) ? snap : "",
+      view: null,
+      picked: new Set(),
+      confirm: null, // the host to type, once the server asked
+      typed: "",
+      gen: 0,
+      vgen: 0, // for the snapshot opened
+    };
+  })();
+  const BACKUP_KIND = { manual: tr("by hand"), daily: tr("daily"), "before-restore": tr("before a restore"), imported: tr("imported") };
+  const BACKUP_STATE = { same: tr("same"), changed: tr("changed"), added: tr("added"), removed: tr("removed"), sealed: tr("sealed") };
+
+  async function loadBackups() {
+    if (!allowed.backups) return;
+    const gen = ++backing.gen;
+    try {
+      const list = await api("api/backups");
+      if (gen !== backing.gen) return;
+      renderBackups(list || []);
+    } catch (err) {
+      if (gen === backing.gen) failed($("backups"), "api/backups", err);
+    }
+    if (backing.open) await openSnapshot(backing.open, false);
+  }
+
+  const backupWhen = (t) => {
+    const d = new Date(t);
+    return el("time", { datetime: t, title: d.toString() }, d.toLocaleDateString(I18N.lang, { year: "numeric", month: "short", day: "numeric" }) + " " + clock(d));
+  };
+  const kib = (n) => n >= 1048576 ? fmt(Math.round(n / 104857.6) / 10) + " MB" : fmt(Math.max(1, Math.round(n / 1024))) + " KB";
+
+  function renderBackups(list) {
+    $("backups-meta").textContent = list.length === 1 ? tr("1 snapshot kept") : tr("{n} snapshots kept", { n: fmt(list.length) });
+    if (!list.length) {
+      empty($("backups"), tr("No snapshot yet."), tr("Make one before a big change; tempeh makes one each day the setup changed."));
+      return;
+    }
+    full($("backups"), el("div", { class: "table-wrap" }, el("table", {},
+      el("caption", { class: "visually-hidden" }, tr("Snapshots, newest first")),
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, tr("made")), el("th", { scope: "col" }, tr("kind")), el("th", { scope: "col" }, tr("name")),
+        el("th", { scope: "col", class: "opt" }, tr("by")), el("th", { scope: "col", class: "opt num" }, tr("size")),
+        el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("actions"))))),
+      el("tbody", {}, list.map((s) => el("tr", { key: s.id, "aria-current": s.id === backing.open ? "true" : null },
+        el("td", { class: "nowrap" }, s.error ? el("code", {}, clean(s.id)) : backupWhen(s.created)),
+        el("td", { class: "nowrap" }, el("span", { class: "badge" }, BACKUP_KIND[s.kind] || clean(s.kind))),
+        el("td", {}, s.error ? el("span", { class: "is-error" }, tr("cannot be read: {error}", { error: clean(s.error) }))
+          : [clean(s.name || ""), s.from ? el("span", { class: "meta" }, " " + tr("from {where}", { where: clean(s.from) })) : null]),
+        el("td", { class: "meta opt" }, clean(s.by || "")),
+        el("td", { class: "meta opt num nowrap" }, s.bytes ? kib(s.bytes) : ""),
+        el("td", { class: "nowrap" },
+          s.error ? null : el("button", { type: "button", class: "link", onclick: () => openSnapshot(s.id, true) }, tr("look")), " ",
+          s.error ? null : el("button", { type: "button", class: "link", onclick: () => downloadBackup(s.id) }, tr("export")), " ",
+          sureButton(tr("remove"), () => doing(async () => {
+            await write("DELETE", "api/backups/" + encodeURIComponent(s.id));
+            if (backing.open === s.id) closeSnapshot();
+            await loadBackups();
+          }, tr("Snapshot {id} removed.", { id: clean(s.id) })), "backup:" + s.id))))))));
+  }
+
+  async function openSnapshot(id, scroll) {
+    const gen = ++backing.vgen;
+    if (backing.open !== id) {
+      backing.picked.clear();
+      backing.confirm = null;
+      backing.typed = "";
+    }
+    backing.open = id;
+    syncURL();
+    pending($("backup-view"), 6);
+    try {
+      const v = await api("api/backups/" + encodeURIComponent(id));
+      if (gen !== backing.vgen) return;
+      backing.view = v;
+      renderSnapshot();
+      if (scroll) $("backup-view").scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
+    } catch (err) {
+      if (gen !== backing.vgen) return;
+      if (/^no snapshot /.test(err.message)) { closeSnapshot(); return; } // removed meanwhile
+      failed($("backup-view"), "api/backups/" + id, err);
+    }
+  }
+
+  function closeSnapshot() {
+    Object.assign(backing, { open: "", view: null, confirm: null, typed: "" });
+    backing.picked.clear();
+    syncURL();
+    $("backup-view").replaceChildren();
+  }
+
+  // A diff, line by line: what goes marked -, what comes +.
+  function diffPre(text) {
+    return el("pre", { class: "route-yaml backup__diff" }, String(text || "").split("\n").map((l) =>
+      el("span", { class: l[0] === "+" ? "backup__add" : l[0] === "-" ? "backup__del" : l.startsWith("@@") ? "meta" : null }, clean(l) + "\n")));
+  }
+
+  function renderSnapshot() {
+    const v = backing.view;
+    if (!v) return;
+    const secs = v.sections || [];
+    const can = (s) => s.state !== "same" && !s.refused && !s.local;
+    for (const k of [...backing.picked]) if (!secs.some((s) => s.key === k && can(s))) backing.picked.delete(k);
+    const differ = secs.filter(can);
+    const pick = (s) => el("input", { type: "checkbox", id: "bk-" + s.key, "aria-describedby": "bk-why-" + s.key,
+      checked: backing.picked.has(s.key), disabled: !can(s), onchange: (ev) => {
+        if (ev.target.checked) backing.picked.add(s.key); else backing.picked.delete(s.key);
+        renderSnapshot();
+      } });
+    // A row for each section that differs; those the same as now in a line.
+    const same = secs.filter((s) => s.state === "same");
+    const rows = secs.filter((s) => s.state !== "same").map((s) => el("tr", { key: s.key },
+      el("td", {}, pick(s)),
+      el("td", {}, el("label", { for: "bk-" + s.key }, el("code", {}, clean(s.key)))),
+      el("td", { class: "nowrap" }, el("span", { class: "pill" + (s.state === "same" ? "" : s.state === "sealed" ? " pill--denied" : " pill--changed") }, BACKUP_STATE[s.state] || clean(s.state))),
+      el("td", { class: "meta", id: "bk-why-" + s.key }, s.local ? tr("a setting of this machine: change it in tempeh.yaml") : s.refused ? clean(s.refused)
+        : s.files ? s.files.map((f) => clean(f.name) + " " + (BACKUP_STATE[f.state] || clean(f.state))).join(", ") : "")));
+    const secrets = backing.picked.has("secrets");
+    const passphrase = el("input", { id: "bk-pass", class: "input", type: "password", autocomplete: "current-password", minlength: "12", required: true });
+    const host = backing.confirm ? el("input", { id: "bk-host", class: "input", type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "none",
+      value: backing.typed, oninput: (ev) => { backing.typed = ev.target.value; } }) : null;
+    // The forms' handlers read what they send when sent: morph() keeps a
+    // form drawn before, and its first handler with it.
+    const restore = el("form", { class: "backup__restore", onsubmit: (ev) => {
+      ev.preventDefault();
+      restoreSnapshot(backing.picked.has("secrets") && $("bk-pass") ? $("bk-pass").value : "");
+    } },
+      secrets ? el("div", { class: "field-row" }, el("label", { class: "field", for: "bk-pass" },
+        el("span", { class: "field__label" }, tr("the passphrase the secrets were sealed with")), passphrase)) : null,
+      host ? el("div", { class: "field-row" }, el("label", { class: "field", for: "bk-host" },
+        el("span", { class: "field__label" }, tr("type {host} to confirm", { host: clean(backing.confirm) })), host),
+      el("p", { class: "meta" }, tr("This page is opened under {host}, and the restore puts back what decides where it goes. Unless the page confirms it through the new route within a minute, those settings go back.", { host: clean(backing.confirm) }))) : null,
+      el("div", { class: "field-row" },
+        el("button", { type: "submit", class: "btn btn--primary", disabled: !backing.picked.size }, backing.picked.size
+          ? tr("restore {n} picked", { n: fmt(backing.picked.size) }) : tr("pick what to restore")),
+        differ.length ? el("button", { type: "button", class: "link", onclick: () => {
+          for (const s of differ) if (s.key !== "secrets") backing.picked.add(s.key);
+          renderSnapshot();
+        } }, tr("pick all that differ")) : null,
+        el("span", { class: "meta" }, tr("What runs now is kept as a snapshot first."))));
+    const exp = el("form", { class: "field-row backup__export", onsubmit: (ev) => {
+      ev.preventDefault();
+      const pass = ev.currentTarget.elements.namedItem("pass");
+      if (backing.view) downloadBackup(backing.view.id, pass.value).then(() => { pass.value = ""; });
+    } },
+    el("label", { class: "field", for: "bk-seal" }, el("span", { class: "field__label" }, tr("a passphrase, 12 characters at least")),
+      el("input", { id: "bk-seal", name: "pass", class: "input", type: "password", autocomplete: "new-password", minlength: "12", required: true })),
+    el("button", { type: "submit", class: "btn" }, tr("export with the secrets sealed")));
+    const about = [BACKUP_KIND[v.kind] || clean(v.kind), v.name ? "“" + clean(v.name) + "”" : null,
+      v.by ? tr("by {who}", { who: clean(v.by) }) : null, v.version ? "tempeh " + clean(v.version) : null,
+      v.from ? tr("from {where}", { where: clean(v.from) }) : null].filter(Boolean).join(" · ");
+    full($("backup-view"), el("div", { class: "backup" },
+      el("div", { class: "head" },
+        el("h3", {}, tr("Snapshot {id}", { id: clean(v.id) })),
+        el("button", { type: "button", class: "link", onclick: closeSnapshot }, tr("close"))),
+      el("p", { class: "meta" }, about),
+      !v.writes && v.why ? el("p", { class: "meta is-error" }, tr("tempeh.yaml cannot be written here: {why}", { why: clean(v.why) })) : null,
+      v.config_error ? el("p", { class: "meta is-error" }, tr("tempeh.yaml's settings cannot be set against the snapshot's: {error}", { error: clean(v.config_error) })) : null,
+      differ.length ? null : el("p", { class: "state__title" }, tr("The setup now is what the snapshot holds.")),
+      rows.length ? el("div", { class: "table-wrap" }, el("table", {},
+        el("caption", { class: "visually-hidden" }, tr("Its sections against the setup now")),
+        el("thead", {}, el("tr", {},
+          el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("pick"))), el("th", { scope: "col" }, tr("section")),
+          el("th", { scope: "col" }, tr("against now")), el("th", { scope: "col" }, tr("note")))),
+        el("tbody", {}, rows))) : null,
+      same.length ? el("p", { class: "meta backup__same" }, tr("The same as now: {sections}", { sections: same.map((s) => clean(s.key)).join(", ") })) : null,
+      secs.filter((s) => s.diff).map((s) => el("details", { class: "backup__part", key: "d-" + s.key },
+        el("summary", {}, el("code", {}, clean(s.key)), " ", el("span", { class: "meta" }, BACKUP_STATE[s.state] || clean(s.state))), diffPre(s.diff))),
+      restore,
+      el("h4", {}, tr("Export")),
+      el("p", { class: "meta" }, tr("The archive as kept, to keep off this host or to set up another tempeh. With a passphrase, the secrets set here and the API tokens go in, sealed.")),
+      el("div", { class: "field-row" }, el("button", { type: "button", class: "btn", onclick: () => downloadBackup(v.id) }, tr("export as kept"))),
+      exp));
+    // morph() keeps a checkbox the viewer ticked, and its ticked state with
+    // it: what is picked is what backing says.
+    for (const box of $("backup-view").querySelectorAll('input[type="checkbox"][id^="bk-"]')) box.checked = backing.picked.has(box.id.slice(3));
+  }
+
+  async function restoreSnapshot(passphrase) {
+    const v = backing.view;
+    if (!v || !backing.picked.size) return;
+    const expect = {};
+    for (const s of v.sections || []) expect[s.key] = s.version;
+    const body = { sections: [...backing.picked], expect, at: v.at };
+    if (passphrase) body.passphrase = passphrase;
+    if (backing.confirm) body.confirm = backing.typed.trim();
+    const r = await send("POST", "api/backups/" + encodeURIComponent(v.id) + "/restore", JSON.stringify(body));
+    if (r.status === 428) {
+      // Not a failure: the field to type the host in says why it is asked.
+      backing.confirm = r.out.confirm || "";
+      renderSnapshot();
+      if ($("bk-host")) $("bk-host").focus();
+      return;
+    }
+    if (!r.ok) {
+      say(clean(r.out.error || String(r.status)), true);
+      if (r.status === 409) await openSnapshot(v.id, false); // changed since: look again
+      return;
+    }
+    const out = r.out;
+    let note = (out.restored || []).length
+      ? tr("Restored {what}; what ran before is snapshot {id}.", { what: clean((out.restored || []).join(", ")), id: clean(out.before || "") })
+      : tr("Nothing to restore: those sections are as the snapshot holds them.");
+    let bad = false;
+    if (out.revert) {
+      const c = await send("POST", "api/routing/confirm/" + encodeURIComponent(out.revert)).catch(() => ({ ok: false }));
+      if (!c.ok) {
+        note += " " + tr("The page could not confirm it through the new route: the settings go back within a minute.");
+        bad = true;
+      }
+    }
+    say(note, bad);
+    backing.picked.clear();
+    backing.confirm = null;
+    backing.typed = "";
+    await refresh();
+    await loadBackups();
+  }
+
+  // An archive, fetched with the header changes carry, handed to the
+  // browser as a file to save.
+  async function downloadBackup(id, passphrase) {
+    const headers = { "Tempeh-Action": "1" };
+    const opts = { method: "GET", headers, cache: "no-store" };
+    if (passphrase) {
+      headers["Content-Type"] = "application/json";
+      Object.assign(opts, { method: "POST", body: JSON.stringify({ passphrase }) });
+    }
+    try {
+      const r = await fetch("api/backups/" + encodeURIComponent(id) + "/export", opts);
+      signedOut(r);
+      if (!r.ok) {
+        let msg = r.status + " " + r.statusText;
+        try { msg = (await r.json()).error || msg; } catch { /* not JSON */ }
+        throw new Error(msg);
+      }
+      const url = URL.createObjectURL(await r.blob());
+      const a = el("a", { href: url, download: "tempeh-" + id + (passphrase ? "-sealed" : "") + ".tar.gz", hidden: true });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      say(passphrase ? tr("Exported, with the secrets sealed.") : tr("Exported."));
+    } catch (err) {
+      say(clean(err.message), true);
+    }
+  }
+
+  function wireBackups() {
+    $("backups-make").onsubmit = (ev) => {
+      ev.preventDefault();
+      const name = $("backups-name").value.trim();
+      doing(async () => {
+        await write("POST", "api/backups", JSON.stringify({ name }));
+        $("backups-name").value = "";
+        await loadBackups();
+      }, tr("Snapshot made."));
+    };
+    $("backups-import").onsubmit = (ev) => {
+      ev.preventDefault();
+      const file = $("backups-file").files[0];
+      if (!file) return;
+      doing(async () => {
+        const m = await write("POST", "api/backups/import", file, "application/gzip");
+        $("backups-file").value = "";
+        await loadBackups();
+        if (m && m.id) await openSnapshot(m.id, true);
+      }, tr("Taken in as a snapshot of its own."));
+    };
+  }
+
   async function refresh() {
     clearTimeout(state.timer);
     const gen = ++state.gen;
@@ -8322,6 +8603,10 @@
       pending($("audit"), 8);
       loadAudit();
     }
+    if (page === "backups") {
+      pending($("backups"), 4);
+      loadBackups();
+    }
   }
   // The parts of settings, as the pages are: only the one shown is in view,
   // and what only it lists is fetched when it opens.
@@ -8541,6 +8826,7 @@
   $("audit-action").addEventListener("change", (ev) => auditFilter((a) => { a.action = ev.target.value; }));
   auditPicker($("audit-actor"), [], auditing.actor, tr("everyone"));
   auditPicker($("audit-action"), [], auditing.action, tr("every action"));
+  wireBackups();
   $("audit-q").value = auditing.q;
   let auditTyping = 0;
   $("audit-q").addEventListener("input", (ev) => {
@@ -8713,6 +8999,12 @@
     $("test-add").hidden = !allowed.admin;
     $("admin").hidden = !allowed.admin;
     $("audit-tab").hidden = !allowed.audit;
+    $("backups-tab").hidden = !allowed.backups;
+    if (state.page === "backups" && !allowed.backups) setPage("overview", false);
+    else if (state.page === "backups") {
+      pending($("backups"), 4);
+      loadBackups();
+    }
     renderConfigNote();
     if (state.page === "audit" && !allowed.audit) setPage("overview", false);
     else if (state.page === "audit") {

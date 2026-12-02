@@ -170,6 +170,31 @@ A restore of tempeh.yaml needs the file to be writable
 Where it is not, the rules' sections can still be put back, and `show`
 says why the file cannot be.
 
+## On the dashboard
+
+*system* → *backups* is the same for admins, with `dashboard.actions`
+on. It lists the snapshots kept, newest first, and makes one by name.
+*look* opens one against the setup now: a row and a box for each section
+that differs, those the same in a line under them, each diff folded
+under its section.
+
+Tick what should be as it was and *restore*. The page sends the versions
+it showed, so a section changed since is refused and the snapshot shown
+again. The secrets of an imported snapshot ask for their passphrase
+once ticked.
+
+A restore of what decides where the dashboard's own host goes (`hosts`,
+`routes`, `backends`, `upstream` and its settings, `origin_lock`,
+`trusted_proxies`, `proxy_proof`, `dashboard`) asks for that host typed,
+as the [route editor](routes-and-backends.md#routes-and-backends) does.
+The page then confirms the restore through the new route. If it cannot
+within a minute, the restored settings of tempeh.yaml go back as they
+were; rules and secrets put back stay. Through the admin API and ctl,
+whoever runs it decides, and nothing is asked.
+
+*export* saves the archive as kept; with a passphrase the secrets go in,
+sealed. *take it in* takes an export from a file and opens it.
+
 ## Export and import
 
 A snapshot kept on the host goes with the host. An export takes it

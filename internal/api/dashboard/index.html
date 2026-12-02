@@ -73,6 +73,7 @@
       <ul class="side__list" aria-labelledby="g-system">
         <li><a class="side__item" href="?page=settings&amp;sec=status" data-nav="settings" data-nav-sec="status" title="workers and storage"><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M1.5 8.5h3l1.75-4.5 3 8 1.75-3.5h3.5"/></svg><span class="side__text">status</span></a></li>
         <li><a class="side__item" href="?page=audit" data-nav="audit" id="audit-tab" hidden><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M13.75 8A5.75 5.75 0 1 1 2.25 8a5.75 5.75 0 0 1 11.5 0zM8 4.75V8l2.25 1.5"/></svg><span class="side__text">audit</span></a></li>
+        <li><a class="side__item" href="?page=backups" data-nav="backups" id="backups-tab" title="snapshots of the setup" hidden><svg class="side__icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M2.25 3.25h11.5v3H2.25zM3.25 6.25v6.5h9.5v-6.5M6.5 9h3"/></svg><span class="side__text">backups</span></a></li>
       </ul>
     </div>
     <div class="side__foot">
@@ -950,6 +951,28 @@
     </div>
     <p class="query__note" id="audit-note" aria-live="polite"></p>
     <div class="region" id="audit"></div>
+  </section>
+
+  <section class="block backups" data-pg="backups" aria-labelledby="h-backups">
+    <div class="head">
+      <h2 id="h-backups">Backups</h2>
+      <p class="meta" id="backups-meta"></p>
+    </div>
+    <p class="audit__lede">Snapshots of tempeh.yaml and the rules added here, made by hand, once a day and before every restore. Look at one against what runs now, and put back what should be as it was.</p>
+    <div class="backups__forms">
+      <form class="field-row" id="backups-make" aria-label="Make a snapshot">
+        <label class="field" for="backups-name"><span class="field__label">name</span>
+          <input id="backups-name" class="input" name="name" type="text" maxlength="200" autocomplete="off" placeholder="before the move"></label>
+        <button type="submit" class="btn btn--primary">make a snapshot</button>
+      </form>
+      <form class="field-row" id="backups-import" aria-label="Take in an export">
+        <label class="field" for="backups-file"><span class="field__label">an export</span>
+          <input id="backups-file" class="input" name="file" type="file" accept=".gz,.tgz,application/gzip" required></label>
+        <button type="submit" class="btn">take it in</button>
+      </form>
+    </div>
+    <div class="region" id="backups"></div>
+    <div class="region" id="backup-view"></div>
   </section>
 </main>
 

@@ -575,3 +575,61 @@ func TestBackupSecretsFitFirst(t *testing.T) {
 		t.Fatalf("no tokens kept: %d", code)
 	}
 }
+
+// From the dashboard, a restore of what decides where its own host goes
+// needs the host typed, and is undone unless the page confirms it through
+// the new route; one of the rules only needs neither.
+func TestBackupRestoreFromDashboard(t *testing.T) {
+	e, path := withBackups(t)
+	c := dashboardActions(t, e)
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("# served\nhosts: [shop.example.com]\n")
+	f.Close()
+	e.a.Reload()
+	m, err := e.a.Snapshot(backup.KindManual, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, []byte(strings.Replace(string(b), "hosts: [shop.example.com]", "hosts: [shop.example.com, blog.example.com]", 1)), 0o640)
+	e.a.Reload()
+	if code, b := c.do("GET", "/api/backups", "", nil); code != 200 || !strings.Contains(b, m.ID) {
+		t.Fatalf("list: %d %s", code, b)
+	}
+	restore := func(body string) (int, string) { return c.do("POST", "/api/backups/"+m.ID+"/restore", body, nil) }
+	if code, b := restore(`{"sections":["hosts"]}`); code != 428 || !strings.Contains(b, `"confirm": "`+dashHost+`"`) {
+		t.Fatalf("unconfirmed: %d %s", code, b)
+	}
+	fileHas(t, path, "blog.example.com")
+	revertAfter = 300 * time.Millisecond
+	t.Cleanup(func() { revertAfter = 60 * time.Second })
+	var out BackupRestored
+	code, body := restore(`{"sections":["hosts"],"confirm":"` + dashHost + `"}`)
+	if code != 200 || json.Unmarshal([]byte(body), &out) != nil || out.Revert == "" {
+		t.Fatalf("confirmed: %d %s", code, body)
+	}
+	fileLacks(t, path, "blog.example.com")
+	time.Sleep(time.Second)
+	fileHas(t, path, "# served\nhosts: [shop.example.com, blog.example.com]\n") // not confirmed through it: back as it was
+	// Confirmed in time, it stays.
+	code, body = restore(`{"sections":["hosts"],"confirm":"` + dashHost + `"}`)
+	if code != 200 || json.Unmarshal([]byte(body), &out) != nil {
+		t.Fatalf("again: %d %s", code, body)
+	}
+	if code, b := c.do("POST", "/api/routing/confirm/"+out.Revert, "", nil); code != 204 {
+		t.Fatalf("confirm: %d %s", code, b)
+	}
+	time.Sleep(time.Second)
+	fileLacks(t, path, "blog.example.com")
+	// The rules decide nothing of where the host goes.
+	if code, b := restore(`{"sections":["policies/"]}`); code != 200 {
+		t.Fatalf("rules: %d %s", code, b)
+	}
+	// A page of another site may not restore.
+	if code, _ := c.do("POST", "/api/backups/"+m.ID+"/restore", `{"sections":["hosts"],"confirm":"`+dashHost+`"}`, func(r *http.Request) {
+		r.Header.Set("Origin", "https://evil.example")
+		r.Header.Set("Sec-Fetch-Site", "cross-site")
+	}); code != 403 {
+		t.Fatalf("cross-site: %d", code)
+	}
+}

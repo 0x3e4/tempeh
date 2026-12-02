@@ -167,7 +167,8 @@ body[data-page="rules"] main [data-pg]:not([data-pg~="rules"]),
 body[data-page="bans"] main [data-pg]:not([data-pg~="bans"]),
 body[data-page="apis"] main [data-pg]:not([data-pg~="apis"]),
 body[data-page="settings"] main [data-pg]:not([data-pg~="settings"]),
-body[data-page="audit"] main [data-pg]:not([data-pg~="audit"]) { display: none; }
+body[data-page="audit"] main [data-pg]:not([data-pg~="audit"]),
+body[data-page="backups"] main [data-pg]:not([data-pg~="backups"]) { display: none; }
 
 /* settings: its parts are items in the sidebar; only the one picked shows */
 body[data-sec="hosts"] .settings__body [data-sec]:not([data-sec~="hosts"]),
@@ -713,6 +714,26 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .audit__filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); margin-bottom: var(--space-sm); }
 .audit__picks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-2xs); }
 .audit__picks .select { max-width: 24ch; }
+
+/* backups: the snapshots kept, one opened against the setup now, its sections picked and put back */
+.backups__forms { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm) var(--space-xl); margin-bottom: var(--space-md); }
+.backups__forms .field-row { align-items: end; }
+.backups__forms > form { flex: 1 1 24rem; flex-wrap: nowrap; }
+.backups__forms .field { flex: 1 1 auto; }
+.backup__same { margin-top: var(--space-xs); }
+.backups tr[aria-current="true"] td { background: var(--color-paper-2); }
+.backups .is-error { color: var(--color-error); }
+.backup { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
+.backup .head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); }
+.backup h4 { margin-top: var(--space-lg); }
+.backup__part { margin-top: var(--space-xs); }
+.backup__part > summary { cursor: pointer; }
+.backup__diff { white-space: pre; overflow-x: auto; }
+.backup__add { color: var(--color-ok); }
+.backup__del { color: var(--color-error); }
+.backup__restore, .backup__export { display: grid; gap: var(--space-sm); margin-top: var(--space-md); }
+.backup__restore .field, .backup__export .field { flex: 1 1 18rem; }
+.pill--changed { border-color: var(--color-warn); color: var(--color-warn); }
 .audit .search.audit__search { flex: 1 1 min(20rem, 100%); max-width: none; }
 #audit-note { margin-bottom: var(--space-sm); }
 .tab[data-count]:not([data-count=""])::after { content: attr(data-count); margin-left: var(--space-2xs); color: var(--color-muted); }

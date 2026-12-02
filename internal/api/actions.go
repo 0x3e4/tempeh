@@ -149,9 +149,10 @@ func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 		"docs":    a.docsLink(),
 		"user":    p.user,
 		"role":    p.role.String(),
-		"auth":    cfg.Auth,                              // oidc: the page offers to sign out
-		"audit":   a.Audit != nil && p.role >= RoleAdmin, // the Audit page
-		"config":  a.configFileState(),                   // where changes to what tempeh.yaml holds go
+		"auth":    cfg.Auth,                                      // oidc: the page offers to sign out
+		"audit":   a.Audit != nil && p.role >= RoleAdmin,         // the Audit page
+		"backups": a.Backups != nil && on && p.role >= RoleAdmin, // the Backups page
+		"config":  a.configFileState(),                           // where changes to what tempeh.yaml holds go
 	})
 }
 
@@ -1046,6 +1047,16 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/routes/{host}", adm(a.removeRoute))
 	mux.HandleFunc("PUT /api/routes/{host}", adm(a.saveRoutes))
 	mux.HandleFunc("POST /api/routing/confirm/{id}", adm(a.confirmRoutes))
+	// Snapshots of the setup (backup.go): read as the routes' sources are,
+	// made, restored, exported and taken in as admin changes.
+	mux.HandleFunc("GET /api/backups", a.adminRead(a.listBackups))
+	mux.HandleFunc("GET /api/backups/{id}", a.adminRead(a.getBackup))
+	mux.HandleFunc("POST /api/backups", adm(a.createBackup))
+	mux.HandleFunc("POST /api/backups/{id}/restore", adm(a.restoreBackup))
+	mux.HandleFunc("GET /api/backups/{id}/export", adm(a.exportBackup))
+	mux.HandleFunc("POST /api/backups/{id}/export", adm(a.exportBackup))
+	mux.HandleFunc("POST /api/backups/import", adm(a.importBackup))
+	mux.HandleFunc("DELETE /api/backups/{id}", adm(a.removeBackup))
 	mux.HandleFunc("PUT /api/backends/{name}", adm(a.saveBackend))
 	mux.HandleFunc("DELETE /api/backends/{name}", adm(a.removeBackend))
 	mux.HandleFunc("POST /api/servers", op(a.setServer))
