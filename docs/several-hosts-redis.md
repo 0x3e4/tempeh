@@ -88,6 +88,11 @@ answers; its tokens, after a restart.
 A secret changed on one worker reaches the others within `cluster.sync`.
 Whoever reads tempeh's keys reads the secrets too.
 
+[Snapshots](backup-and-restore.md#backup-and-restore) are not shared:
+each host keeps its own, of its own tempeh.yaml. A restore made on one
+passes its changes on like any other, the file's sections through the
+config stream and the rules through their hashes.
+
 `ctl status` lists the workers that are running. The dashboard's *system* →
 *status* shows each worker's state, version (marked when it differs from the
 one you look at), start and last heartbeat.

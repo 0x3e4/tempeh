@@ -26,6 +26,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/backup"
 	"github.com/0x3e4/tempeh/internal/campaign"
 	"github.com/0x3e4/tempeh/internal/clientmeta"
 	"github.com/0x3e4/tempeh/internal/cluster"
@@ -904,6 +905,12 @@ func cmdRun(args []string) error {
 			}
 		}
 	}()
+	// Snapshots of the setup (backup): the store is there when there is a
+	// place for it; the daily one is made when backup.daily is on now.
+	if dir := cfg.BackupDir(); dir != "" {
+		admin.Backups = &backup.Store{Dir: dir, Keep: cfg.Backup.Keep, Version: version, Node: cfg.Cluster.Node}
+		go dailySnapshots(ctx, admin, current.Load, log)
+	}
 	go syncShared(ctx, cfg.Cluster.Sync, bans, modes, func() error { return ruleHits.Flush(engineHits(eng)) }, func() bool { return sharedSigma(current.Load()) != shared.Load() },
 		more, admin.Reload, log)
 	go func() {
@@ -1490,6 +1497,31 @@ func keepMinutes(ctx context.Context, cl *cluster.Cluster, agg *stats.Aggregator
 				failing = false
 			}
 			last = m
+		}
+	}
+}
+
+// dailySnapshots makes the day's snapshot of the setup (backup.daily): a
+// minute after the start, then every hour, it is made when none was made
+// today and the setup changed since the newest one.
+func dailySnapshots(ctx context.Context, admin *api.API, cfg func() *config.Config, log *slog.Logger) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(time.Minute):
+	}
+	for {
+		if cfg().Backup.Daily {
+			if m, made, err := admin.DailySnapshot(); err != nil {
+				log.Warn("the daily snapshot of the setup was not made", "err", err)
+			} else if made {
+				log.Info("daily snapshot of the setup made", "snapshot", m.ID)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
 		}
 	}
 }

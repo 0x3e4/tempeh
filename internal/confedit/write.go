@@ -42,7 +42,11 @@ type Writer struct {
 type Change struct {
 	Set, Delete, Append, Remove, Replace []string
 	Value, Item                          any
-	Match                                func(*yaml.Node) bool
+	// Text, with a Set of one top-level key, is that setting as a section
+	// of a file holds it (Section): written as it is there, comments and
+	// all, rather than Value written anew.
+	Text  string
+	Match func(*yaml.Node) bool
 	// Unique appends Item only when the list holds no item Match takes
 	// (or, without Match, none equal to it): a change that may come twice
 	// is made once.
@@ -149,6 +153,11 @@ func (w *Writer) Apply(changes ...Change) (Result, error) {
 
 func (c Change) apply(d *Doc) error {
 	switch {
+	case c.Set != nil && c.Text != "":
+		if len(c.Set) != 1 {
+			return errors.New("a section is a top-level setting")
+		}
+		return d.SetSection(c.Set[0], c.Text)
 	case c.Set != nil:
 		return d.Set(c.Set, c.Value)
 	case c.Delete != nil:

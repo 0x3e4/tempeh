@@ -13,7 +13,7 @@ A reload takes up:
 | Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers`, `onion_location`, `nel`, `page_scripts`, `waiting_room` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi` |
 | Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
-| The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth`, `oidc` and `mcp.listen`, except `oidc.ask_name`), `write_config` |
+| The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth`, `oidc` and `mcp.listen`, except `oidc.ask_name`), `write_config`, `backup.daily` |
 
 Everything else is read once at the start and needs a restart, such as
 `listen.https`, `upstream_timeout.response`, `login.endpoints` or
@@ -33,6 +33,7 @@ the restart.
 | **`hosts`, `hide_response_headers`** | the names tempeh serves (others get 421); the response headers taken out so the software behind stays unnamed |
 | **`write_config`, `rule_modes`, `bots.categories`** | whether changes made on the dashboard or through the admin API go into this file; the modes of rules by id; what to do with each category of bots (see [Written into tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml)) |
 | **`rule_exceptions`** | where a rule is wrong, by its id: CEL that takes its matches there (see [Exceptions](policies-cel.md#exceptions)) |
+| **`backup`** | where snapshots of tempeh.yaml and the added rules are kept, the daily one, how many automatic ones (see [Backup and restore](backup-and-restore.md#backup-and-restore)) |
 | **`cluster`** | this worker's name when several share `/data` or Redis, how often they sync, and the Redis server for workers on several hosts |
 | **`admin`** | admin API address, admin and read-only tokens, `metrics_auth` |
 | **`trusted_proxies`, `proxy_proof`, `ja4_header`, `origin_lock`** | who may set `X-Forwarded-For` (addresses, or `cloudflare` for its ranges, with the proof that a request came through your account), for the requests tempeh checks and for the addresses in the [audit log](reporting-and-grafana.md#audit-log); JA4 from a TLS terminator in front; the hosts only to be reached through those (see [Behind a CDN](behind-a-cdn.md#lock-the-origin)) |

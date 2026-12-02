@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/backup"
 	"github.com/0x3e4/tempeh/internal/clientmeta"
 	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
@@ -124,6 +125,8 @@ type API struct {
 	// ConfigFile writes changes into tempeh.yaml (write_config); nil when
 	// tempeh runs without a config file.
 	ConfigFile *confedit.Writer
+	// Backups keeps the snapshots of the setup (backup.dir); nil keeps none.
+	Backups *backup.Store
 	// ShareConfig passes a change made in tempeh.yaml on to the workers on
 	// other hosts (cluster.redis), which make it in their own; nil alone.
 	ShareConfig func([]ConfigOp)
@@ -158,6 +161,7 @@ type API struct {
 	testing   atomic.Bool    // a rule test is running
 	searching atomic.Int32   // history searches running
 	auditing  atomic.Int32   // audit reads running
+	restoring sync.Mutex     // one restore at a time
 }
 
 func tokenMatches(got, want string) bool {
@@ -274,6 +278,11 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/policies/{id}", write(a.removePolicy))
 	mux.HandleFunc("GET /v1/tokens", a.withRole(RoleAdmin, a.listTokens))
 	mux.HandleFunc("GET /v1/audit", a.withRole(RoleAdmin, a.listAudit))
+	mux.HandleFunc("GET /v1/backups", a.withRole(RoleAdmin, a.listBackups))
+	mux.HandleFunc("POST /v1/backups", write(a.createBackup))
+	mux.HandleFunc("GET /v1/backups/{id}", a.withRole(RoleAdmin, a.getBackup))
+	mux.HandleFunc("POST /v1/backups/{id}/restore", write(a.restoreBackup))
+	mux.HandleFunc("DELETE /v1/backups/{id}", write(a.removeBackup))
 	mux.HandleFunc("POST /v1/tokens", write(a.createToken))
 	mux.HandleFunc("DELETE /v1/tokens/{id}", write(a.removeToken))
 	mux.HandleFunc("GET /v1/mcp/grants", a.withRole(RoleAdmin, a.listMCPGrants))

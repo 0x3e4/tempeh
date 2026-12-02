@@ -1,0 +1,429 @@
+package api
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/backup"
+	"github.com/0x3e4/tempeh/internal/confedit"
+	"github.com/0x3e4/tempeh/internal/engine"
+)
+
+func withBackups(t *testing.T) (*env, string) {
+	t.Helper()
+	e := setupWith(t, "policies_dir: "+filepath.Join(t.TempDir(), "policies")+"\n")
+	path := withConfigFile(t, e)
+	withAudit(t, e)
+	e.a.Backups = &backup.Store{Dir: filepath.Join(e.dir, "backups"), Version: "1.2.3"}
+	return e, path
+}
+
+func (e *env) json(method, path string, body any, out any) int {
+	e.t.Helper()
+	b, _ := json.Marshal(body)
+	if body == nil {
+		b = nil
+	}
+	return e.call(method, path, "admin", b, out)
+}
+
+func section(v BackupView, key string) BackupSection {
+	for _, s := range v.Sections {
+		if s.Key == key {
+			return s
+		}
+	}
+	return BackupSection{}
+}
+
+// A snapshot taken, the setup changed, and sections put back as they were:
+// the file's comments with them, the rules' files, each checked first, and
+// what was there before kept as a snapshot of its own.
+func TestBackupRestore(t *testing.T) {
+	e, path := withBackups(t)
+	// By hand: a host with a comment above it.
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("# the shop, and only the shop\nhosts: [shop.example.com]\nthresholds: {block: 70}\n")
+	f.Close()
+	e.a.Reload()
+	if code := e.call("POST", "/v1/policies", "admin", []byte(countryRule), nil); code != 201 {
+		t.Fatalf("policy: %d", code)
+	}
+	if code := e.call("POST", "/v1/sigma", "admin", []byte(customRule), nil); code != 201 {
+		t.Fatalf("sigma: %d", code)
+	}
+	var m backup.Manifest
+	if code := e.json("POST", "/v1/backups", BackupCreate{Name: "before the change"}, &m); code != 201 {
+		t.Fatalf("snapshot: %d", code)
+	}
+	if m.Kind != backup.KindManual || m.Name != "before the change" || len(m.Files) != 3 {
+		t.Fatalf("%+v", m)
+	}
+
+	// The change: other hosts, no thresholds, the policy changed, another
+	// added, the Sigma rule gone.
+	e.call("POST", "/v1/hosts", "admin", []byte(`{"names":["blog.example.com"]}`), nil)
+	e.call("DELETE", "/v1/hosts/shop.example.com", "admin", nil, nil)
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, []byte(strings.Replace(string(b), "thresholds: {block: 70}\n", "", 1)), 0o640)
+	e.a.Reload()
+	if code := e.call("POST", "/v1/policies", "admin", []byte(strings.ReplaceAll(countryRule, "block", "tarpit")), nil); code != 201 {
+		t.Fatal("policy changed", code)
+	}
+	if code := e.call("POST", "/v1/policies", "admin", []byte(strings.ReplaceAll(countryRule, "geo-only-shop", "geo-two")), nil); code != 201 {
+		t.Fatal("policy added", code)
+	}
+	if code := e.call("DELETE", "/v1/sigma/7e1f3b2a-0c4d-4e5f-8a9b-1c2d3e4f5a6b", "admin", nil, nil); code != 204 {
+		t.Fatal("sigma removed", code)
+	}
+
+	var v BackupView
+	if code := e.json("GET", "/v1/backups/"+m.ID, nil, &v); code != 200 {
+		t.Fatalf("show: %d", code)
+	}
+	hosts := section(v, "hosts")
+	if hosts.State != sectionChanged || !strings.Contains(hosts.Diff, "+hosts: [shop.example.com]") {
+		t.Fatalf("hosts: %+v", hosts)
+	}
+	if s := section(v, "thresholds"); s.State != sectionAdded {
+		t.Fatalf("thresholds: %+v", s)
+	}
+	if s := section(v, "events"); !s.Local || s.State != sectionSame {
+		t.Fatalf("events: %+v", s)
+	}
+	pol := section(v, sectionPolicies)
+	if pol.State != sectionChanged || len(pol.Files) != 2 ||
+		pol.Files[0] != (BackupFile{Name: "geo-only-shop.yml", State: sectionChanged}) ||
+		pol.Files[1] != (BackupFile{Name: "geo-two.yml", State: sectionRemoved}) {
+		t.Fatalf("policies: %+v", pol)
+	}
+	if s := section(v, sectionSigma); len(s.Files) != 1 || s.Files[0].State != sectionAdded {
+		t.Fatalf("sigma: %+v", s)
+	}
+
+	// Refused, and nothing changed: a setting of this machine, a section
+	// neither has, one changed since it was looked at.
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{"events"}}, nil); code != 400 {
+		t.Fatalf("a local setting: %d", code)
+	}
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{"nope"}}, nil); code != 400 {
+		t.Fatalf("no such section: %d", code)
+	}
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{"hosts"}, Expect: map[string]string{"hosts": "0123"}}, nil); code != 409 {
+		t.Fatalf("changed since: %d", code)
+	}
+	fileHas(t, path, "blog.example.com")
+
+	var out BackupRestored
+	req := BackupRestore{Sections: []string{"hosts", "thresholds", sectionPolicies, sectionSigma},
+		Expect: map[string]string{"hosts": hosts.Version, sectionPolicies: pol.Version}}
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", req, &out); code != 200 {
+		t.Fatalf("restore: %d", code)
+	}
+	if !out.Changed || len(out.Restored) != 4 || !strings.HasSuffix(out.Before, "-before-restore") {
+		t.Fatalf("%+v", out)
+	}
+	fileHas(t, path, "# the shop, and only the shop\nhosts: [shop.example.com]\n")
+	fileHas(t, path, "thresholds: {block: 70}\n")
+	fileLacks(t, path, "blog.example.com")
+	if !e.a.Edge.Serves("shop.example.com") || e.a.Config().Thresholds.Block != 70 {
+		t.Error("the restored settings are not in effect")
+	}
+	dir := e.a.Config().CustomPolicies()
+	if b, _ := os.ReadFile(filepath.Join(dir, "geo-only-shop.yml")); !strings.Contains(string(b), "action: block") {
+		t.Errorf("the policy is not as it was: %s", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "geo-two.yml")); !os.IsNotExist(err) {
+		t.Error("the policy added since stays")
+	}
+	if st, ok := e.a.findRule("geo-two"); ok {
+		t.Errorf("geo-two still loaded: %+v", st)
+	}
+	if st, ok := e.a.findRule("7e1f3b2a-0c4d-4e5f-8a9b-1c2d3e4f5a6b"); !ok || st.Mode == engine.ModeOff {
+		t.Errorf("the Sigma rule is not back: %+v %v", st, ok)
+	}
+
+	// What was there before is a snapshot, which brings it back.
+	before, err := e.a.Backups.Open(out.Before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := before.File(backup.ConfigPath); !strings.Contains(string(b), "blog.example.com") {
+		t.Fatalf("the snapshot before: %s", b)
+	}
+	if _, ok := before.Under(backup.PoliciesDir)["geo-two.yml"]; !ok {
+		t.Fatal("the snapshot before lacks the policy added since")
+	}
+
+	// Again: nothing left to do.
+	out = BackupRestored{}
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{"hosts", sectionPolicies}}, &out); code != 200 || out.Changed || len(out.Restored) != 0 {
+		t.Fatalf("again: %d %+v", code, out)
+	}
+
+	// The audit log says which snapshot, which sections, and where what
+	// was there before went.
+	var page audit.Page
+	e.call("GET", "/v1/audit?n=200", "admin", nil, &page)
+	found := false
+	for _, r := range page.Entries {
+		if r.Fields["snapshot"] == m.ID && r.Fields["before_snapshot"] != nil && r.Fields["config_diff"] != nil {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no audit record of the restore: %+v", page.Entries)
+	}
+	var l []backup.Listed
+	e.json("GET", "/v1/backups", nil, &l)
+	if len(l) != 2 {
+		t.Fatalf("list: %+v", l)
+	}
+	if code := e.call("DELETE", "/v1/backups/"+m.ID, "admin", nil, nil); code != 204 {
+		t.Fatalf("rm: %d", code)
+	}
+	if code := e.call("GET", "/v1/backups/"+m.ID, "admin", nil, nil); code != 404 {
+		t.Fatalf("removed: %d", code)
+	}
+	// Readers see no snapshot: they hold the whole configuration.
+	if code := e.call("GET", "/v1/backups", "reader", nil, nil); code != 403 {
+		t.Fatalf("reader: %d", code)
+	}
+}
+
+// A snapshot whose rules would not load, or that would not load as
+// tempeh.yaml, is refused before anything is written.
+func TestBackupRestoreChecksFirst(t *testing.T) {
+	e, path := withBackups(t)
+	now, _ := os.ReadFile(path)
+	bad := map[string][]byte{
+		backup.ConfigPath:                   append(append([]byte{}, now...), "hosts: [restored.example.com]\n"...),
+		backup.PoliciesDir + "wrong-id.yml": []byte("rules:\n  - id: other\n    when: 'true'\n    action: block\n"),
+	}
+	m, err := e.a.Backups.Create(backup.KindManual, "", "", bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := BackupRestore{Sections: []string{"hosts", sectionPolicies}}
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", req, nil); code != 422 {
+		t.Fatalf("a rule under another id: %d", code)
+	}
+	fileLacks(t, path, "restored.example.com")
+	if l := e.a.Backups.List(); len(l) != 1 {
+		t.Fatalf("a snapshot before a restore that did not happen: %+v", l)
+	}
+
+	unloadable := map[string][]byte{backup.ConfigPath: append(append([]byte{}, now...), "thresholds: {block: many}\n"...)}
+	m, _ = e.a.Backups.Create(backup.KindManual, "", "", unloadable)
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{"thresholds"}}, nil); code != 422 {
+		t.Fatalf("settings that would not load: %d", code)
+	}
+	fileLacks(t, path, "thresholds")
+}
+
+// A setting the snapshot lacks is taken out; the comment above it goes too.
+func TestBackupRestoreRemoves(t *testing.T) {
+	e, path := withBackups(t)
+	m, err := e.a.Snapshot(backup.KindManual, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("# stricter for a while\nthresholds: {block: 40}\n")
+	f.Close()
+	e.a.Reload()
+	var v BackupView
+	e.json("GET", "/v1/backups/"+m.ID, nil, &v)
+	if s := section(v, "thresholds"); s.State != sectionRemoved || !strings.Contains(s.Diff, "-thresholds: {block: 40}") {
+		t.Fatalf("%+v", s)
+	}
+	var out BackupRestored
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{"thresholds"}}, &out); code != 200 || !out.Changed {
+		t.Fatalf("%d %+v", code, out)
+	}
+	fileLacks(t, path, "thresholds")
+	fileLacks(t, path, "stricter")
+	if e.a.Config().Thresholds.Block == 40 {
+		t.Error("the setting taken out is still in effect")
+	}
+	if !slices.ContainsFunc(e.a.Backups.List(), func(l backup.Listed) bool { return l.Kind == backup.KindBeforeRestore }) {
+		t.Error("no snapshot before")
+	}
+}
+
+// Without a place for snapshots, the API says so.
+func TestBackupNone(t *testing.T) {
+	e := setup(t)
+	if code := e.call("GET", "/v1/backups", "admin", nil, nil); code != 409 {
+		t.Fatalf("%d", code)
+	}
+}
+
+// The preview shows what is to change, and no secret written inline.
+func TestMaskSecrets(t *testing.T) {
+	in := strings.Join([]string{
+		"dashboard:",
+		"  oidc:",
+		"    client_secret: s3cr3t-value",
+		"    issuer: https://id.example.com/realms/x?token=abc",
+		"  headers:",
+		"    Authorization: Bearer abc.def",
+		"  private_key: |",
+		"    -----BEGIN KEY-----",
+		"    MIIEsecret",
+		"  roles: {admin: [ops]}",
+		"  extra: {api_key: zzz}",
+		"  tokens:",
+		"  - listsecret1",
+		"  - listsecret2",
+		"  hosts: [shop.example.com]",
+		"  items:",
+		"    - name: a",
+		"      password: itempw",
+		"      host: a.example.com",
+		"  - https://user:pw@hooks.example.com/x?sig=1",
+		"  # old password was hunter2",
+		"upstream: http://10.0.0.5:8080",
+	}, "\n")
+	out := maskSecrets(in)
+	for _, secret := range []string{"s3cr3t", "token=abc", "Bearer", "MIIEsecret", "BEGIN KEY", "zzz", "listsecret", "itempw", "pw@", "sig=1", "hunter2"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("%q shows:\n%s", secret, out)
+		}
+	}
+	for _, shown := range []string{"  hosts: [shop.example.com]", "    issuer: https://id.example.com/realms/x?…",
+		"  roles: {admin: [ops]}", "upstream: http://10.0.0.5:8080", "    client_secret: …", "    Authorization: …",
+		"      host: a.example.com", "    - name: a"} {
+		if !strings.Contains(out, shown) {
+			t.Errorf("%q does not show:\n%s", shown, out)
+		}
+	}
+	// A secret changed far from its key still shows no part of it: the
+	// diff is made of the masked texts.
+	long := "notify:\n  key: |\n" + strings.Repeat("    line\n", 10) + "    SECRETLINE\n"
+	if d := confedit.Diff([]byte(maskSecrets(long)), []byte(maskSecrets(strings.Replace(long, "SECRETLINE", "OTHERLINE", 1)))); strings.Contains(d, "LINE") {
+		t.Errorf("a part inside a secret shows:\n%s", d)
+	}
+}
+
+// A rule put back that was gone comes in shadow, whatever it did when the
+// snapshot was made; one taken out loses its mode.
+func TestBackupRestoredRuleInShadow(t *testing.T) {
+	e, _ := withBackups(t)
+	if code := e.call("POST", "/v1/policies?mode=enforce", "admin", []byte(countryRule), nil); code != 201 {
+		t.Fatalf("policy: %d", code)
+	}
+	m, err := e.a.Snapshot(backup.KindManual, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := e.call("DELETE", "/v1/policies/geo-only-shop", "admin", nil, nil); code != 204 {
+		t.Fatal(code)
+	}
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{sectionPolicies}}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if st, ok := e.a.findRule("geo-only-shop"); !ok || st.Mode != engine.ModeShadow {
+		t.Fatalf("put back as %+v %v, not in shadow", st, ok)
+	}
+	// And taken out again by restoring a snapshot without it.
+	empty, _ := e.a.Backups.Create(backup.KindManual, "", "", map[string][]byte{})
+	if code := e.json("POST", "/v1/backups/"+empty.ID+"/restore", BackupRestore{Sections: []string{sectionPolicies}}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if mode, ok := e.a.Modes.All()["geo-only-shop"]; ok {
+		t.Fatalf("the rule taken out keeps its mode %s", mode)
+	}
+}
+
+// Files put in the rules' directories by hand are no part of a snapshot,
+// do not stop a restore, and stay.
+func TestBackupLeavesHandFiles(t *testing.T) {
+	e, _ := withBackups(t)
+	dir := e.a.Config().CustomPolicies()
+	os.MkdirAll(dir, 0o750)
+	hand := filepath.Join(dir, "by-hand.yml") // a name as tempeh writes them, another rule in it
+	os.WriteFile(hand, []byte("rules:\n  - id: someone-elses\n    when: 'false'\n    action: block\n"), 0o640)
+	if code := e.call("POST", "/v1/policies", "admin", []byte(countryRule), nil); code != 201 {
+		t.Fatal(code)
+	}
+	m, err := e.a.Snapshot(backup.KindManual, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := e.a.Backups.Open(m.ID)
+	if _, ok := snap.Under(backup.PoliciesDir)["by-hand.yml"]; ok {
+		t.Fatal("the hand-made file is in the snapshot")
+	}
+	e.call("DELETE", "/v1/policies/geo-only-shop", "admin", nil, nil)
+	var out BackupRestored
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{sectionPolicies}}, &out); code != 200 || !out.Changed {
+		t.Fatalf("%d %+v", code, out)
+	}
+	if _, err := os.Stat(hand); err != nil {
+		t.Fatal("the hand-made file went:", err)
+	}
+	// A snapshot's rule whose name a hand-made file has is not written
+	// over it.
+	os.Remove(filepath.Join(dir, "geo-only-shop.yml"))
+	os.WriteFile(filepath.Join(dir, "geo-only-shop.yml"), []byte("rules:\n  - id: mine\n    when: 'false'\n    action: block\n"), 0o640)
+	e.a.Reload()
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{sectionPolicies}}, nil); code != 422 {
+		t.Fatalf("over a hand-made file: %d", code)
+	}
+}
+
+// A tempeh.yaml tempeh does not edit (aliases) still lets the rules be
+// looked at and put back; the setup changed since show refuses a restore
+// sent with show's At; a section whose machine settings differ is refused.
+func TestBackupGuards(t *testing.T) {
+	e, path := withBackups(t)
+	if code := e.call("POST", "/v1/policies", "admin", []byte(countryRule), nil); code != 201 {
+		t.Fatal(code)
+	}
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, append(b, "dashboard: {listen: \":9100\", roles: {admin: [ops]}}\n"...), 0o640)
+	m, err := e.a.Snapshot(backup.KindManual, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v BackupView
+	e.json("GET", "/v1/backups/"+m.ID, nil, &v)
+	if v.At == "" {
+		t.Fatal("no At")
+	}
+	// A comment added: the At of show no longer holds.
+	os.WriteFile(path, append(append(b, "dashboard: {listen: \":9100\", roles: {admin: [ops]}}\n"...), "# a note\n"...), 0o640)
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{sectionPolicies}, At: v.At}, nil); code != 409 {
+		t.Fatalf("At after a change: %d", code)
+	}
+	// The dashboard's port moved: its section is not put back.
+	os.WriteFile(path, append(b, "dashboard: {listen: \":9200\", roles: {admin: [ops, sec]}}\n"...), 0o640)
+	e.json("GET", "/v1/backups/"+m.ID, nil, &v)
+	if s := section(v, "dashboard"); !strings.Contains(s.Refused, "dashboard.listen") {
+		t.Fatalf("%+v", s)
+	}
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{"dashboard"}}, nil); code != 400 {
+		t.Fatalf("a section with another port: %d", code)
+	}
+	fileHas(t, path, ":9200")
+	// Aliases in the file: its settings cannot be set against the
+	// snapshot's, the rules can.
+	os.WriteFile(path, append(b, "hosts: &h [a.example.com]\ndashboard: {hosts: *h}\n"...), 0o640)
+	e.call("DELETE", "/v1/policies/geo-only-shop", "admin", nil, nil)
+	v = BackupView{}
+	if code := e.json("GET", "/v1/backups/"+m.ID, nil, &v); code != 200 || v.ConfigError == "" || section(v, sectionPolicies).State != sectionChanged {
+		t.Fatalf("%d %+v", code, v)
+	}
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{"hosts"}}, nil); code != 422 {
+		t.Fatalf("a setting of a file with aliases: %d", code)
+	}
+	if code := e.json("POST", "/v1/backups/"+m.ID+"/restore", BackupRestore{Sections: []string{sectionPolicies}}, nil); code != 200 {
+		t.Fatalf("the rules of a file with aliases: %d", code)
+	}
+}

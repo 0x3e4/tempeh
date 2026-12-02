@@ -118,6 +118,9 @@ Commands:
                                   recent decisions, newest first; -older: older than those in memory, from events.history
   audit [-since 24h] [-kind change|sign-in|refused|automatic|view] [-actor NAME] [-action ROUTE] [-q text] [-n 50] [-offset N]
                                   who changed what, signed in, was refused, and what tempeh did itself (admin token)
+  backup ls | create [name] | show <id> | restore <id> [-at A] <section>...|all | rm <id>
+                                  snapshots of tempeh.yaml and the added rules; show sets one
+                                  against the setup now, restore puts sections back (admin token)
   why <request-id>                explain one decision
   share <request-id> [-ttl 24h] [-views 1] [-detail summary|technical] [-note text]
                                   a link that shows the decision to someone
@@ -211,6 +214,8 @@ func cmdCtl(args []string) error {
 		return c.events(rest)
 	case "audit":
 		return c.audit(rest)
+	case "backup":
+		return c.backup(rest)
 	case "why":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl why <request-id>")

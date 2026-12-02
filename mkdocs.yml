@@ -108,6 +108,7 @@ nav:
   - Operations:
       - built-in-dashboard.md
       - changing-things-from-the-dashboard.md
+      - backup-and-restore.md
       - signing-in-and-roles.md
       - mcp-access-to-tempeh.md
       - reporting-and-grafana.md

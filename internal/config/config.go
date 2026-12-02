@@ -437,6 +437,9 @@ type Config struct {
 	// (refuse a change it cannot write), or off (keep them in the data
 	// directory, as before). Applied on reload.
 	WriteConfig string `yaml:"write_config"`
+	// Backup keeps snapshots of tempeh.yaml and the rules added on the
+	// dashboard (docs "Backup and restore").
+	Backup BackupConfig `yaml:"backup"`
 
 	// Thresholds turn a request's score into an action; hosts gives some
 	// hosts their own (docs "How a decision is made"). Applied on reload.
@@ -934,6 +937,7 @@ func Default() *Config {
 	c.State.OffenderBans.PerMinute = 60
 	c.Audit.MaxSizeMB = 50
 	c.WriteConfig = "auto"
+	c.Backup.Daily, c.Backup.Keep = true, 14
 	c.AgentCanary.Enabled, c.AgentCanary.Ban = true, time.Hour
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
 		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token", "mcp-session-id"},
@@ -1922,6 +1926,9 @@ func (c *Config) checkWritten() error {
 	default:
 		return fmt.Errorf("write_config %q: auto, on or off", c.WriteConfig)
 	}
+	if c.Backup.Keep < 1 || c.Backup.Keep > 1000 {
+		return fmt.Errorf("backup.keep %d: 1 to 1000", c.Backup.Keep)
+	}
 	for cat, action := range c.Bots.Categories {
 		if !slices.Contains(classify.BotCategories, cat) {
 			return fmt.Errorf("bots.categories: %q is not a category (%s)", cat, strings.Join(classify.BotCategories, ", "))
@@ -2015,3 +2022,26 @@ const (
 	DefaultDocsURL = "https://github.com/0x3e4/tempeh#readme"
 	DefaultDocsDir = "/usr/share/tempeh/docs"
 )
+
+// BackupConfig is where snapshots of the configuration are kept, and how
+// many of the automatic ones.
+type BackupConfig struct {
+	// Dir holds the snapshots; default <data>/backups, next to the bans.
+	Dir string `yaml:"dir"`
+	// Daily makes a snapshot once a day when the setup changed since the
+	// newest one (default true).
+	Daily bool `yaml:"daily"`
+	// Keep is how many of each automatic kind are kept: the daily ones and
+	// those made before a restore (default 14). Those made by hand stay
+	// until removed.
+	Keep int `yaml:"keep"`
+}
+
+// BackupDir is where snapshots are kept: backup.dir, or backups next to
+// the bans; "" for none.
+func (c *Config) BackupDir() string {
+	if c.Backup.Dir != "" || c.State.BansFile == "" {
+		return c.Backup.Dir
+	}
+	return filepath.Join(filepath.Dir(c.State.BansFile), "backups")
+}

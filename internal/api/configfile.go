@@ -98,6 +98,11 @@ type ConfigOp struct {
 	// Shape: Value is a route list or a backend (routedoc.go), decoded back
 	// into that form from the JSON it came in, so every file writes it alike.
 	Shape string `json:"shape,omitempty"`
+	// Section: with a Set of one top-level key, the setting as a snapshot's
+	// file writes it (confedit.Section), put back comments and all. Value
+	// holds the same as data, for a worker of an older version, which
+	// knows no Section and writes Value.
+	Section string `json:"section,omitempty"`
 	// Expect: the version (confedit.ValueVersion) the value at Set or Delete
 	// must have in this worker's file, as an editor read it; never passed
 	// on, as the other files may differ.
@@ -109,7 +114,7 @@ func (a *API) changes(ops []ConfigOp) ([]confedit.Change, error) {
 	out := make([]confedit.Change, 0, len(ops))
 	for _, o := range ops {
 		c := confedit.Change{Set: o.Set, Delete: o.Delete, Append: o.Append, Remove: o.Remove, Replace: o.Replace,
-			Value: o.Value, Item: o.Item, Expect: o.Expect}
+			Value: o.Value, Item: o.Item, Text: o.Section, Expect: o.Expect}
 		if o.Shape != "" {
 			v, err := reshape(o.Shape, o.Value)
 			if err != nil {
@@ -174,43 +179,53 @@ func (a *API) inFile(w http.ResponseWriter, r *http.Request, ops ...ConfigOp) bo
 // inFileResult is inFile, with what the write did (the versions of what it
 // set, read under the file's lock).
 func (a *API) inFileResult(w http.ResponseWriter, r *http.Request, ops ...ConfigOp) (confedit.Result, bool) {
-	changes, err := a.changes(copyOps(ops))
+	res, code, err := a.writeOps(r, ops...)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return confedit.Result{}, false
-	}
-	res, err := a.ConfigFile.Apply(changes...)
-	// What would not load may quote a URL it holds: not its password.
-	switch {
-	case errors.Is(err, confedit.ErrChanged):
-		writeErr(w, http.StatusConflict, redactSecrets(err.Error())+": open it again to see what changed")
+		writeErr(w, code, err.Error())
 		return res, false
-	case errors.Is(err, confedit.ErrOddFile):
-		writeErr(w, http.StatusConflict, redactSecrets(err.Error()))
-		return res, false
-	case errors.Is(err, confedit.ErrNotWritable):
-		writeErr(w, http.StatusServiceUnavailable, redactSecrets(err.Error()))
-		return res, false
-	case err != nil:
-		writeErr(w, http.StatusBadRequest, redactSecrets(err.Error()))
-		return res, false
-	}
-	if a.ShareConfig != nil {
-		// Even when this file had it already: another may not.
-		a.ShareConfig(ops)
 	}
 	if !res.Changed {
 		return res, true
-	}
-	note(r, "config_file", a.ConfigFile.Path, "config_diff", redactDiff(res.Diff))
-	if res.Backup != "" {
-		note(r, "config_before", filepath.Base(res.Backup))
 	}
 	if _, err := a.Reload(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "written to tempeh.yaml, but the reload failed: "+redactSecrets(err.Error()))
 		return res, false
 	}
 	return res, true
+}
+
+// writeOps makes the changes in tempeh.yaml and passes them on to the
+// other workers, without taking them up (the caller reloads): the audit
+// record gets what changed in the file. On failure it says the status to
+// answer with, and why, with no secret in it.
+func (a *API) writeOps(r *http.Request, ops ...ConfigOp) (confedit.Result, int, error) {
+	changes, err := a.changes(copyOps(ops))
+	if err != nil {
+		return confedit.Result{}, http.StatusBadRequest, err
+	}
+	res, err := a.ConfigFile.Apply(changes...)
+	// What would not load may quote a URL it holds: not its password.
+	switch {
+	case errors.Is(err, confedit.ErrChanged):
+		return res, http.StatusConflict, errors.New(redactSecrets(err.Error()) + ": open it again to see what changed")
+	case errors.Is(err, confedit.ErrOddFile):
+		return res, http.StatusConflict, errors.New(redactSecrets(err.Error()))
+	case errors.Is(err, confedit.ErrNotWritable):
+		return res, http.StatusServiceUnavailable, errors.New(redactSecrets(err.Error()))
+	case err != nil:
+		return res, http.StatusBadRequest, errors.New(redactSecrets(err.Error()))
+	}
+	if a.ShareConfig != nil {
+		// Even when this file had it already: another may not.
+		a.ShareConfig(ops)
+	}
+	if res.Changed {
+		note(r, "config_file", a.ConfigFile.Path, "config_diff", redactDiff(res.Diff))
+		if res.Backup != "" {
+			note(r, "config_before", filepath.Base(res.Backup))
+		}
+	}
+	return res, 0, nil
 }
 
 // ApplyShared makes in this worker's tempeh.yaml the changes another

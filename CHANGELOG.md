@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Backup and restore. A snapshot keeps tempeh.yaml as it was written and
+  the rules added on the dashboard or through the API (`policies_dir`,
+  `sigma.custom_dir`), in one archive whose manifest has each file's
+  SHA-256; it is read back only whole. Snapshots are made by hand
+  (`tempeh ctl backup create [name]`), once a day when the setup changed
+  (`backup.daily`), and before every restore; the newest `backup.keep` (14)
+  of each automatic kind stay. No secret set on the dashboard goes in (one
+  written inline in tempeh.yaml does, with the file), nor bans or other
+  state; rule files put in the directories by hand are left alone.
+- `tempeh ctl backup show <id>` sets each top-level setting and each rule
+  directory against the setup now (same, changed, added, removed), with a
+  diff that leaves out what may be secret. `restore <id> [-at A]
+  <section>...|all` puts sections back as the snapshot wrote them,
+  comments included: tempeh.yaml is checked as it would load, each rule as
+  it would compile, a section changed since it was looked at (with `-at`,
+  anything) is refused, then what runs now becomes a `before-restore`
+  snapshot and tempeh reloads once. A rule put back that was gone comes in
+  shadow. The settings of the machine (`listen`, `tls`, `admin`,
+  `cluster`, `state`, `events`, `audit`, `logging`, `kernel`, `geoip`,
+  `backup`, `policies`, `policies_dir`, `write_config`) are never
+  restored, nor a section whose ports or paths in it (`dashboard.listen`,
+  `sigma.custom_dir`, ...) the snapshot has otherwise. `GET/POST
+  /v1/backups`, `GET/DELETE /v1/backups/{id}`, `POST
+  /v1/backups/{id}/restore` (admin).
+
 ## [0.37.0] - 2026-12-01
 
 ### Added

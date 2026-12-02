@@ -400,6 +400,16 @@ watch_rules: 10s
 # the data directory). Every comment and setting around them stays.
 write_config: auto
 
+# Snapshots of tempeh.yaml and the rules added on the dashboard (docs
+# "Backup and restore"): tempeh ctl backup create|show|restore. One is made
+# before every restore, and once a day when the setup changed (daily); the
+# newest keep of each of those two kinds stay, those made by hand until
+# removed. No secret set on the dashboard goes in, nor bans or other state.
+backup:
+  dir: ""        # default: backups next to state.bans_file
+  daily: true
+  keep: 14
+
 # The mode of rules by id, over the one in their file: enforce, shadow or
 # off. The dashboard's mode picker and `tempeh ctl rule -mode` write here.
 # rule_modes:

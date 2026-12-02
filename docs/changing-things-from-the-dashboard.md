@@ -223,7 +223,8 @@ The dashboard tells admins where their changes go once, at the foot of
   (tags, anchors, `?` keys) makes the dashboard say so, and the change is
   made in the file by hand.
 - **The version before** is kept in `config-history/` next to
-  `state.bans_file`, the newest 50. The [audit log](reporting-and-grafana.md#audit-log) has what
+  `state.bans_file`, the newest 50 (for the whole setup at a moment, rules
+  included, see [Backup and restore](backup-and-restore.md#backup-and-restore)). The [audit log](reporting-and-grafana.md#audit-log) has what
   changed, line by line (`config_diff`), without the user, password, query
   or fragment of an http URL in it, and of any other URL (an Apprise one)
   without what follows its scheme. The lines around a change, which come

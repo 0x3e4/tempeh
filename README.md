@@ -49,7 +49,7 @@ dashboard serves them under `docs/`.
 
 **Visitors:** [Challenges](docs/challenges.md), [Waiting room](docs/waiting-room.md), [Pages](docs/pages.md), [Sharing a decision](docs/sharing-a-decision.md)
 
-**Operations:** [Dashboard](docs/built-in-dashboard.md), [Changing things from the dashboard](docs/changing-things-from-the-dashboard.md), [Signing in and roles](docs/signing-in-and-roles.md), [MCP access](docs/mcp-access-to-tempeh.md), [Reporting and Grafana](docs/reporting-and-grafana.md), [Alerts](docs/alerts-apprise.md), [Log shipping](docs/log-shipping-syslog-gelf-loki.md), [Privacy](docs/privacy.md), [CLI](docs/cli.md)
+**Operations:** [Dashboard](docs/built-in-dashboard.md), [Changing things from the dashboard](docs/changing-things-from-the-dashboard.md), [Backup and restore](docs/backup-and-restore.md), [Signing in and roles](docs/signing-in-and-roles.md), [MCP access](docs/mcp-access-to-tempeh.md), [Reporting and Grafana](docs/reporting-and-grafana.md), [Alerts](docs/alerts-apprise.md), [Log shipping](docs/log-shipping-syslog-gelf-loki.md), [Privacy](docs/privacy.md), [CLI](docs/cli.md)
 
 **Project:** [Project layout](docs/project-layout.md), [Development](docs/development.md), [Tech stack](docs/tech-stack.md), [Releases and security](docs/releases-and-security.md), [Licenses](docs/licenses.md), [Support](docs/support.md)
 
