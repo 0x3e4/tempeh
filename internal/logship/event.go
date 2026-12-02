@@ -136,6 +136,12 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 	if ev.Markdown != "" {
 		add("markdown", ev.Markdown) // what was done with an answer an agent asked Markdown for
 	}
+	if ev.Cache != "" {
+		add("cache", ev.Cache) // what the cache did for it (cache.hosts)
+		if ev.CacheReason != "" {
+			add("cache_reason", ev.CacheReason)
+		}
+	}
 	if r.Session.ID != "" {
 		add("session", r.Session.ID)
 	}

@@ -1288,6 +1288,8 @@
     ["login_unusual", "", tr("what was new about a login's place for its account: new_country, datacenter, tor or fast_travel")],
     ["session", "", tr("a session a good login started, by its id")],
     ["markdown", "", tr("what was done with a page an agent asked as Markdown: converted, native, not_html, too_large, unread or busy")],
+    ["cache", "", tr("what the cache did for it: hit, miss, expired, revalidated, updating, stale, bypass or dynamic")],
+    ["cache_reason", "", tr("why the cache kept nothing, or let it past: cookie, not_public, set_cookie and the like")],
     ["node", "worker", tr("the worker that decided")],
     ["duration_ms", "", tr("how long it took, in milliseconds")],
   ];

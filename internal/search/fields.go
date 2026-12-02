@@ -216,6 +216,10 @@ var fields = []*Field{
 	// What was done with the answer to a request an agent asked Markdown
 	// for (markdown.hosts): converted, native, not_html, too_large, unread, busy.
 	{Name: "markdown", held: true, text: one(func(e *events.Event) string { return e.Markdown })},
+	// What the cache did for a request on a host it keeps (cache.hosts): hit,
+	// miss, expired, revalidated, updating, stale, bypass, dynamic; and why.
+	{Name: "cache", held: true, text: one(func(e *events.Event) string { return e.Cache })},
+	{Name: "cache_reason", held: true, text: one(func(e *events.Event) string { return e.CacheReason })},
 	{Name: "node", Aliases: []string{"worker"}, text: one(func(e *events.Event) string { return e.Node })},
 	{Name: "duration_ms", kind: numberField, num: func(e *events.Event) (float64, bool) { return e.DurationMS, true }},
 }

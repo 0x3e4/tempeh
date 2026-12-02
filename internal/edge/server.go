@@ -28,6 +28,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/agentsearch"
 	"github.com/0x3e4/tempeh/internal/body"
+	"github.com/0x3e4/tempeh/internal/cache"
 	"github.com/0x3e4/tempeh/internal/campaign"
 	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/classify"
@@ -231,6 +232,8 @@ type Server struct {
 	// AgentSearch answers agents' searches of the hosts that offer them
 	// (agent_search.hosts) from its index (nil: none).
 	AgentSearch *agentsearch.Service
+	// cache keeps the answers of cache.hosts (one store, every upstream's).
+	cache *cache.Store
 	// apiBuffered is how many bytes bodies read whole for their API's
 	// schema may take, against apiBufferBudget.
 	apiBuffered atomic.Int64
@@ -301,6 +304,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	s.APIs = openapi.NewSet(s.fetchDocument, log)
 	s.APIs.Mount = s.mountOf
 	s.APIs.SameRoute = s.sameRoute
+	s.cache = newCache(cfg)
 	s.SetLimits(cfg)
 	if cfg.Listen.HTTPS != "" {
 		if s.Certs, err = s.certificates(); err != nil {
@@ -462,6 +466,13 @@ type reqCtx struct {
 	// that serves it (markdown.hosts); what was done with its answer goes
 	// into it.
 	markdown *markdownAsk
+	// cache is set for a request the cache may answer (cache.hosts); what it
+	// did goes into it.
+	cache *cache.Ask
+	// stickCookie is the sticky cookie to send (balance.sticky: cookie), set
+	// when the request went to an address: added once the cache is past,
+	// so the upstream's answer can be kept.
+	stickCookie string
 }
 
 // ServeHTTP is called by net/http for every request, each on its own
@@ -797,6 +808,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ev.ResponseBytes = rec.bytes
 		if rc.markdown != nil {
 			ev.Markdown = rc.markdown.outcome
+		}
+		if rc.cache != nil {
+			ev.Cache, ev.CacheReason = string(rc.cache.Outcome), rc.cache.Reason
+			s.metrics.cacheOutcome(rc.cache)
 		}
 		if rc.markdown == nil {
 			s.noteSize(req, rec.bytes) // asked for Markdown, what came says nothing of what the upstream sends
@@ -1479,7 +1494,12 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		return
 	}
 	s.askMarkdown(r, rc)
-	out := r.WithContext(context.WithValue(r.Context(), reqKey{}, rc))
+	s.askCache(rc, u)
+	ctx := context.WithValue(r.Context(), reqKey{}, rc)
+	if rc.cache != nil {
+		ctx = cache.With(ctx, rc.cache)
+	}
+	out := r.WithContext(ctx)
 	if p := rc.route.route; p != nil && p.strip != "" {
 		to := *r.URL // the visitor's path stays the request's: rules and events saw it
 		if !stripPrefix(&to, p.strip) {
@@ -1493,7 +1513,13 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	}
 	if s.Load != nil && out.Header.Get("Upgrade") == "" { // a WebSocket is at it for its whole life: no load
 		done := s.Load.Begin(stats.Host(rc.req.Host), rc.upstreamStart)
-		defer func() { done(rc.ttfb, rc.upstreamBad, time.Now()) }()
+		defer func() {
+			ttfb := rc.ttfb
+			if rc.servedFromCache() && rc.cache.Outcome != cache.Stale {
+				ttfb = -1 // the upstream was not asked: no measure of it
+			}
+			done(ttfb, rc.upstreamBad, time.Now())
+		}()
 	}
 	u.proxy.ServeHTTP(w, out)
 }

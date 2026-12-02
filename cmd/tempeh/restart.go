@@ -61,6 +61,7 @@ var reloaded = map[string]bool{
 	"markdown":                 true,  // SetLimits: markdownFor
 	"agent_search":             true,  // configureSearch
 	"agent_search.dir":         false, // where the indexes are, from the start
+	"cache":                    true,  // SetLimits: cacheFor, and the store resized
 	"backup.daily":             true,  // the daily snapshot reads the current config; dir and keep stay as started
 }
 

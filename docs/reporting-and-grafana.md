@@ -134,6 +134,9 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | `tempeh_shadow_blocks_total`, `tempeh_ban_hits_total`, `tempeh_concurrency_limited_total`, `tempeh_challenges_solved_total`, `tempeh_challenges_failed_total`, `tempeh_challenges_automated_total`, `tempeh_challenges_harder_total`, `tempeh_private_tokens_redeemed_total`, `tempeh_private_tokens_refused_total` | counters |
 | `tempeh_responses_total` | `class` (2xx … 5xx) |
 | `tempeh_markdown_total` | `outcome`: what was done with an answer an agent asked [Markdown](markdown-for-agents.md#markdown-for-agents) for (`converted`, `native`, `not_html`, `too_large`, `unread`, `busy`) |
+| `tempeh_cache_total` | `outcome`: what the [cache](caching.md#seeing-it) did for a request on a host it keeps (`hit`, `miss`, `expired`, `revalidated`, `updating`, `stale`, `bypass`, `dynamic`) |
+| `tempeh_cache_collapsed_total` | requests that waited for another of the same address on its way upstream, and got its answer |
+| `tempeh_cache_bytes`, `tempeh_cache_entries` | gauges: the memory the answers kept take (`of`: `used`, `max`), and how many |
 | `tempeh_evaluation_seconds` | histogram of rule evaluation time per request |
 | `tempeh_upstream_errors_total`, `tempeh_engine_errors_total`, `tempeh_events_dropped_total` | counters |
 | `tempeh_untrusted_forwarded_total` | requests with `X-Forwarded-For` or `Forwarded` from peers not in `trusted_proxies` |

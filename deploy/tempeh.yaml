@@ -355,6 +355,18 @@ agent_search:
   rate: 2                 # pages a second asked of the upstream
   every: 24h              # each host crawled again
   dir: ""                 # default: agent-search next to state.bans_file
+# Caching: answers the upstream makes public (Cache-Control: public or
+# s-maxage), and those of the paths a rule names, are kept in memory and
+# given from there to the requests the rules let through; requests for a
+# page not kept yet go upstream once. Applied on reload (docs "Caching").
+cache:
+  hosts: []               # names or *.domain; ["*"] every host served; empty: off
+  max_mb: 256             # memory each worker keeps answers in
+  max_object_mb: 8        # the largest answer kept
+  stale_if_error: 1h      # past its time, an answer stands in while the upstream fails; 0: never
+  rules: []               # the first that matches decides, such as
+                          # - {path: "/assets/**", ttl: 24h, ignore_cookies: true}
+                          # - {host: shop.example.com, path: "/cart/**", bypass: true}
 # The waiting room (tempeh ctl wait, the dashboard's protection menu): while
 # it is open for a host, the host takes this many visitors at once, and the
 # others wait their turn on a page; scripts get 503 with Retry-After.

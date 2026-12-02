@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/0x3e4/tempeh/internal/cache"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/markdown"
 	"github.com/0x3e4/tempeh/internal/netguard"
@@ -68,6 +69,9 @@ type upstream struct {
 	// follows no redirect.
 	client *http.Client
 	robots func(ctx context.Context, host string) (*robots.File, error)
+	// cacheID tells its answers apart from another upstream's in the cache:
+	// its addresses.
+	cacheID string
 }
 
 // sendHost is the Host the upstream gets for a request naming host.
@@ -115,6 +119,9 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 		u.targets = append(u.targets, tg)
 	}
 	u.target = u.targets[0].url
+	for _, t := range u.targets {
+		u.cacheID += t.url.String() + " "
+	}
 	u.order = schedule(u.targets)
 	if host == "upstream" {
 		u.host, u.ownHost = u.target.Host, true
@@ -127,7 +134,8 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 		u.robots = robots.Fetcher(u.client, u.target.Scheme+"://"+u.target.Host)
 	}
 	u.proxy = &httputil.ReverseProxy{
-		Transport: u,
+		// The cache answers what it holds before an address is picked.
+		Transport: &cache.Transport{Next: u, Store: s.cache, Background: cacheBackground},
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Opaque = ""               // only the path the rules judged (oddTarget refuses one anyway)
 			pr.SetURL(u.target)                  // the address RoundTrip picks replaces its scheme and host
@@ -183,6 +191,9 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 			u.keepRedirect(resp)
 			rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx)
 			restorePrefix(resp, rc) // after keepRedirect: the visitor's host is the site's
+			if rc != nil && rc.stickCookie != "" {
+				resp.Header.Add("Set-Cookie", rc.stickCookie) // the visitor's own: never kept
+			}
 			if err := s.checkResponse(resp); err != nil {
 				return err
 			}

@@ -93,9 +93,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `agent_search.hosts` (a host `"*"` or a `*.domain` takes shows which,
   changed in the file), the search's index with its last crawl, and
   *crawl now*. In English and German.
+- Caching (`cache.hosts`, off by default). On the hosts named, the
+  answers the upstream makes public (`Cache-Control: public` or
+  `s-maxage`, with a time) are kept in memory and given to the requests
+  the rules let through, as a shared cache does (RFC 9111). Never kept:
+  `private`, `no-store`, `no-cache`, an answer that sets a cookie,
+  `Vary: *`, a part, an event stream; never answered from it: a request
+  with cookies, `Authorization`, an API key or a signed-in proxy's
+  `X-Forwarded-User` and the like, or a range, a login, a path that starts
+  a session, MCP. What a request says in the Host and the headers an app
+  writes its links or routes by (`X-Forwarded-Host`, `-Prefix`, `-Port`,
+  `X-Original-URL`, method overrides) keeps its answer apart, so it
+  poisons no one else's; a `POST` or the like that succeeds drops what is
+  kept of its address. Requests for a page not kept yet go upstream once
+  and share its answer; a quarter of `max_mb` bounds what is read at once
+  to be kept.
+  An answer past its time is asked for again with its validators, given
+  while it is (`stale-while-revalidate`), and while the upstream fails
+  (`stale-if-error`, else `cache.stale_if_error`, 1h). `Vary` and the
+  answer's coding pick the answer for a request. `cache.rules` keep a
+  path for a `ttl`, take the cookies off its requests
+  (`ignore_cookies`), or `bypass` it. `max_mb` (256) a worker,
+  `max_object_mb` (8). Decisions say what the cache did (`cache`,
+  `cache_reason`, in the search and log shipping), and Prometheus counts
+  it in `tempeh_cache_total{outcome}`, `tempeh_cache_collapsed_total`,
+  `tempeh_cache_bytes` and `tempeh_cache_entries`. An answer from the
+  cache teaches the cost model nothing and is no load of the upstream.
 
 ### Changed
 
+- A sticky upstream's cookie (`balance.sticky: cookie`) is added to the
+  answer after the cache, so it no longer keeps an answer from being
+  kept, and is never given to another visitor.
 - golang.org/x/crypto is a direct dependency (scrypt), at v0.59.0 as
   before.
 

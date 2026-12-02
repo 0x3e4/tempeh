@@ -105,6 +105,7 @@ nav:
   - Visitors:
       - challenges.md
       - waiting-room.md
+      - caching.md
       - pages.md
       - sharing-a-decision.md
   - Operations:

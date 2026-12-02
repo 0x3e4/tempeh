@@ -18,10 +18,12 @@ import (
 // metrics are the labelled Prometheus series. Label values are bounded
 // sets (actions, client categories, status classes), never client data.
 type metrics struct {
-	decisions sync.Map                             // "action\x00category" -> *atomic.Uint64
-	markdown  [len(markdownOutcomes)]atomic.Uint64 // by markdownOutcomes
-	statuses  [6]atomic.Uint64
-	evalTime  histogram
+	decisions      sync.Map                             // "action\x00category" -> *atomic.Uint64
+	markdown       [len(markdownOutcomes)]atomic.Uint64 // by markdownOutcomes
+	cache          [len(cacheOutcomes)]atomic.Uint64    // by cacheOutcomes
+	cacheCollapsed atomic.Uint64
+	statuses       [6]atomic.Uint64
+	evalTime       histogram
 }
 
 func (m *metrics) decision(action, category string) {
@@ -130,6 +132,24 @@ func (s *Server) WriteMetrics(w io.Writer) {
 	fmt.Fprintln(w, "# TYPE tempeh_markdown_total counter")
 	for i, o := range markdownOutcomes {
 		fmt.Fprintf(w, "tempeh_markdown_total{outcome=%q} %d\n", o, s.metrics.markdown[i].Load())
+	}
+
+	fmt.Fprintln(w, "# HELP tempeh_cache_total Requests on the hosts the cache keeps (cache.hosts), by what it did for them.")
+	fmt.Fprintln(w, "# TYPE tempeh_cache_total counter")
+	for i, o := range cacheOutcomes {
+		fmt.Fprintf(w, "tempeh_cache_total{outcome=%q} %d\n", o, s.metrics.cache[i].Load())
+	}
+	fmt.Fprintln(w, "# HELP tempeh_cache_collapsed_total Requests that waited for another of the same address on its way upstream, and got its answer.")
+	fmt.Fprintln(w, "# TYPE tempeh_cache_collapsed_total counter")
+	fmt.Fprintf(w, "tempeh_cache_collapsed_total %d\n", s.metrics.cacheCollapsed.Load())
+	if s.cache != nil {
+		st := s.cache.Stats()
+		fmt.Fprintln(w, "# HELP tempeh_cache_bytes Memory the answers kept take (used), and the most they may (max, cache.max_mb).")
+		fmt.Fprintln(w, "# TYPE tempeh_cache_bytes gauge")
+		fmt.Fprintf(w, "tempeh_cache_bytes{of=\"used\"} %d\ntempeh_cache_bytes{of=\"max\"} %d\n", st.Bytes, st.Max)
+		fmt.Fprintln(w, "# HELP tempeh_cache_entries Answers kept.")
+		fmt.Fprintln(w, "# TYPE tempeh_cache_entries gauge")
+		fmt.Fprintf(w, "tempeh_cache_entries %d\n", st.Entries)
 	}
 
 	h := &s.metrics.evalTime

@@ -42,6 +42,11 @@ type Event struct {
 	// asked Markdown for (markdown.hosts): converted, native (the upstream
 	// answered it), not_html, too_large, unread, busy.
 	Markdown string `json:"markdown,omitempty"`
+	// Cache says what the cache did for a request on a host it keeps
+	// (cache.hosts): hit, miss, expired, revalidated, updating, stale,
+	// bypass, dynamic; CacheReason why it bypassed it, or kept nothing.
+	Cache       string `json:"cache,omitempty"`
+	CacheReason string `json:"cache_reason,omitempty"`
 	// History says where a decision older than the ring was read back from
 	// (events.history): "graylog", "loki", "opensearch" or "elasticsearch".
 	// Partial: it holds only the fields log shipping sends, not the trace

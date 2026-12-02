@@ -220,12 +220,12 @@ func (f *inFlight) Write(p []byte) (int, error) {
 
 // stickTo makes the visitor's next requests go to t (sticky: cookie),
 // unless its cookie names t already.
-func (u *upstream) stickTo(resp *http.Response, rc *reqCtx, t *target) {
+func (u *upstream) stickTo(rc *reqCtx, t *target) {
 	id := u.cookieID(t)
 	if u.sticky != config.StickyCookie || rc == nil || rc.sticky == id {
 		return
 	}
 	c := &http.Cookie{Name: u.cookie, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		Secure: rc.req != nil && rc.req.Scheme == "https"}
-	resp.Header.Add("Set-Cookie", c.String())
+	rc.stickCookie = c.String() // the proxy adds it, past the cache (ModifyResponse)
 }

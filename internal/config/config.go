@@ -296,6 +296,13 @@ type Config struct {
 	AgentSearch      AgentSearchConfig `yaml:"agent_search"`
 	agentSearchHosts []string          // AgentSearch.Hosts, normalized
 
+	// Cache keeps the upstream answers of the hosts it names that may be
+	// shared, and answers from them (docs "Caching"). Applied on reload;
+	// the memory a worker takes too.
+	Cache      CacheConfig `yaml:"cache"`
+	cacheHosts []string    // Cache.Hosts, normalized; "*" every host served
+	cacheRules []cacheRule // Cache.Rules, compiled, in order
+
 	// WaitingRoom is how many visitors a host takes while its waiting room
 	// is open (tempeh ctl wait, the dashboard): those over it wait their
 	// turn (docs "Waiting room"). Applied on reload.
@@ -1463,6 +1470,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := c.loadAgentSearch(); err != nil {
+		return nil, err
+	}
+	if err := c.loadCache(); err != nil {
 		return nil, err
 	}
 	if err := c.loadWaitingRoom(); err != nil {

@@ -68,8 +68,8 @@ func (l *Load) host(h string, now time.Time) *hostLoad {
 }
 
 // Begin counts a request at host's upstream until done is called with how
-// long it took to the first byte (0 for none) and whether the upstream
-// failed it.
+// long it took to the first byte (0 for none, below 0 for an answer the upstream was
+// not asked for: not counted) and whether the upstream failed it.
 func (l *Load) Begin(host string, now time.Time) (done func(ttfb time.Duration, failed bool, at time.Time)) {
 	if l == nil {
 		return func(time.Duration, bool, time.Time) {}
@@ -89,6 +89,9 @@ func (l *Load) Begin(host string, now time.Time) (done func(ttfb time.Duration, 
 }
 
 func (hl *hostLoad) add(ttfb time.Duration, failed bool, at time.Time) {
+	if ttfb < 0 {
+		return // answered without the upstream (the cache): not its load
+	}
 	slot := at.Unix() / int64(loadBucket/time.Second)
 	hl.mu.Lock()
 	defer hl.mu.Unlock()

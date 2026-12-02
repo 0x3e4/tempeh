@@ -154,7 +154,7 @@ func (u *upstream) send(t *target, r *http.Request, d time.Duration, rc *reqCtx)
 		return nil, err
 	}
 	resp.Body = &inFlight{ReadCloser: resp.Body, done: func() { t.inflight.Add(-1) }}
-	u.stickTo(resp, rc, t)
+	u.stickTo(rc, t)
 	return resp, nil
 }
 

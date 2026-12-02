@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/body"
+	"github.com/0x3e4/tempeh/internal/cache"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -47,8 +48,9 @@ type hotLimits struct {
 	onionLocation  map[string]string // onion_location: host -> http://<name>.onion
 	nelFor         func(host string) bool
 	nelMaxAge      time.Duration
-	scriptsFor     func(host string) bool           // page_scripts
-	markdownFor    func(host string) (bool, string) // markdown: on, and the Content-Signal
+	scriptsFor     func(host string) bool                       // page_scripts
+	markdownFor    func(host string) (bool, string)             // markdown: on, and the Content-Signal
+	cacheFor       func(host, path string) (cache.Policy, bool) // cache: how a request is kept
 	scriptsSample  int
 	roomCookie     string // waiting_room.cookie
 	roomAuto       func(host string) (room.Auto, bool)
@@ -98,7 +100,10 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cfg.CacheFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+	if s.cache != nil {
+		s.cache.Resize(cacheSize(cfg))
+	}
 	s.configureSites()
 	if s.Room != nil {
 		s.Room.Configure(cfg.RoomFor)
@@ -324,11 +329,21 @@ var errWithheld = errors.New("response withheld")
 // And it replaces the errors pages.errors lists with the error page.
 func (s *Server) checkResponse(resp *http.Response) error {
 	rc, _ := resp.Request.Context().Value(reqKey{}).(*reqCtx)
-	if rc != nil && !rc.upstreamStart.IsZero() {
+	served := rc.servedFromCache() // the upstream was not asked for it
+	switch {
+	case rc == nil || served:
+	case rc.cache != nil && !rc.cache.Answered.IsZero():
+		// What the upstream took, not the wait for another request of the
+		// address, nor the cache reading the whole answer to keep it.
+		rc.ttfb = max(rc.cache.Answered.Sub(rc.cache.Sent), time.Nanosecond)
+	case !rc.upstreamStart.IsZero():
 		rc.ttfb = time.Since(rc.upstreamStart)
 	}
+	if rc != nil && rc.cache != nil && rc.cache.Outcome == cache.Stale {
+		rc.upstreamBad = true // it failed: a kept answer stood in
+	}
 	resp.Header.Del("Alt-Svc")
-	if rc != nil && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
+	if rc != nil && !served && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
 		rc.upstreamBad = true // the upstream says it is not coping (waiting_room.auto)
 	}
 	s.noteMCPSession(resp)
