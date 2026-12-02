@@ -8066,6 +8066,81 @@
         sizePick("audit", AUDIT_PAGE, () => { a.offset = 0; a.until = ""; loadAudit(); })) : null);
   }
 
+  // ---- AI agents ------------------------------------------------------------------
+
+  // The hosts' Markdown for agents and search (api/agents): a switch each,
+  // written into tempeh.yaml, and the search's index with its last crawl.
+  const agenting = { gen: 0 };
+
+  async function loadAgents() {
+    const gen = ++agenting.gen;
+    try {
+      const rep = await api("api/agents");
+      if (gen === agenting.gen) renderAgents(rep);
+    } catch (err) {
+      if (gen === agenting.gen) stale($("agents"), "api/agents", err);
+    }
+  }
+
+  function agentSwitch(h, what, on, why) {
+    const id = "ag-" + what + "-" + h.host;
+    const can = allowed.admin && !why;
+    return el("label", { class: "agents__switch", for: id, title: why || null },
+      el("input", { type: "checkbox", id, checked: on, disabled: !can, onchange: (ev) => {
+        const body = {};
+        body[what] = ev.target.checked;
+        doing(() => write("POST", "api/agents/" + encodeURIComponent(h.host), JSON.stringify(body)),
+          ev.target.checked ? tr("Turned on for {host}.", { host: clean(h.host) }) : tr("Turned off for {host}.", { host: clean(h.host) }))
+          .then(loadAgents);
+      } }),
+      el("span", { class: "visually-hidden" }, (what === "markdown" ? tr("Markdown for agents") : tr("search")) + " " + clean(h.host)));
+  }
+
+  function indexCell(h) {
+    const x = h.index;
+    if (!h.search) return el("span", { class: "meta" }, "");
+    if (!x) return el("span", { class: "meta" }, tr("on at the next reload"));
+    const parts = [];
+    if (x.running) parts.push(tr("crawling now"));
+    if (x.pages) parts.push(tr("{pages} pages, {chunks} pieces", { pages: fmt(x.pages), chunks: fmt(x.chunks) }));
+    if (x.built) parts.push(tr("built {time}", { time: since(x.built) }));
+    if (!x.pages && !x.running) parts.push(tr("not built yet"));
+    const r = x.report || {};
+    const err = x.load_error || r.error;
+    return el("span", { class: "meta" }, parts.join(" · "),
+      r.full ? [" · ", tr("full: the pages read until its bound")] : null,
+      err ? [" · ", el("span", { class: "is-error" }, clean(err))] : null);
+  }
+
+  function renderAgents(rep) {
+    const hosts = rep.hosts || [];
+    const md = hosts.filter((h) => h.markdown).length, se = hosts.filter((h) => h.search).length;
+    $("agents-meta").textContent = tr("Markdown on {md}, search on {se}", { md: fmt(md), se: fmt(se) });
+    if (!hosts.length) {
+      empty($("agents"), tr("No host named yet."), tr("Hosts served are listed here, each with its switches."));
+      return;
+    }
+    const writes = rep.config && rep.config.writes;
+    full($("agents"),
+      allowed.admin && !writes ? el("p", { class: "meta is-error" }, tr("tempeh.yaml is not written here: set markdown.hosts and agent_search.hosts there.")) : null,
+      el("div", { class: "table-wrap" }, el("table", {},
+        el("caption", { class: "visually-hidden" }, tr("Hosts, with Markdown for agents and search")),
+        el("thead", {}, el("tr", {},
+          el("th", { scope: "col" }, tr("host")), el("th", { scope: "col" }, tr("Markdown")), el("th", { scope: "col" }, tr("search")),
+          el("th", { scope: "col" }, tr("index")), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("actions"))))),
+        el("tbody", {}, hosts.map((h) => el("tr", { key: h.host },
+          el("td", {}, el("code", {}, clean(h.host))),
+          el("td", { class: "nowrap" }, agentSwitch(h, "markdown", h.markdown,
+            h.markdown_by ? tr("by markdown.hosts {entry}: change it in tempeh.yaml", { entry: clean(h.markdown_by) }) : !writes ? tr("tempeh.yaml is not written") : ""),
+            h.markdown_by ? el("span", { class: "meta" }, " " + tr("by {entry}", { entry: clean(h.markdown_by) })) : null),
+          el("td", { class: "nowrap" }, h.can_search ? agentSwitch(h, "search", h.search, !writes ? tr("tempeh.yaml is not written") : "")
+            : el("span", { class: "meta", title: tr("a search crawls a host by its name") }, "—")),
+          el("td", {}, indexCell(h)),
+          el("td", { class: "nowrap" }, allowed.admin && h.search && h.index ? el("button", { type: "button", class: "link", onclick: () =>
+            doing(() => write("POST", "api/agent-search/" + encodeURIComponent(h.host) + "/crawl"), tr("{host} is crawled again within a minute.", { host: clean(h.host) }))
+              .then(loadAgents) }, tr("crawl now")) : null)))))));
+  }
+
   // ---- backups -------------------------------------------------------------------
 
   // The snapshots of the setup (api/backups): the list, and one opened
@@ -8428,6 +8503,7 @@
     if (shared.status === "fulfilled" && shared.value) renderShares(shared.value.filter((s) => !isGone("share:" + s.id)));
     $("tokens-block").hidden = !allowed.admin;
     renderSections();
+    if (state.page === "settings" && state.sec === "hosts") loadAgents();
     $("alerts-block").hidden = !allowed.admin;
     if (alertRep.status === "fulfilled" && alertRep.value) renderAlerts(alertRep.value);
     $("keys-block").hidden = !allowed.admin;

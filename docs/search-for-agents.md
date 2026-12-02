@@ -31,6 +31,15 @@ score: 4.218
 Run tempeh with `docker compose up`. ...
 ```
 
+## On the dashboard
+
+*configure* → *hosts* lists each host under *AI agents* with a switch for
+search, for admins with `dashboard.actions`: it puts the host's name into
+`agent_search.hosts` in tempeh.yaml, or takes it out, and the first crawl
+starts within a minute. Beside it stands the host's index: its pages and
+pieces, when it was built, why the last crawl or its file failed, and
+*crawl now*.
+
 ## Asking
 
 | | |

@@ -196,6 +196,7 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 | MCP endpoints (*mcp*) | `mcp.endpoints`, each where it stands ([more](mcp-servers.md#adding-and-changing-mcp-endpoints)) |
 | APIs (*apis*) | `openapi.apis`, each where it stands ([more](apis-openapi.md#apis-on-the-dashboard)) |
 | The pages' look and texts | `pages`, or `pages.hosts.<host>` |
+| Markdown and search for AI agents (*hosts*) | `markdown.hosts`, `agent_search.hosts` |
 
 Bans, bypasses, upstream addresses drained or in maintenance, tokens and
 shared links are not settings of the file: they expire, or hold secrets,

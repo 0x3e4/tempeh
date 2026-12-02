@@ -1047,6 +1047,11 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/routes/{host}", adm(a.removeRoute))
 	mux.HandleFunc("PUT /api/routes/{host}", adm(a.saveRoutes))
 	mux.HandleFunc("POST /api/routing/confirm/{id}", adm(a.confirmRoutes))
+	// AI agents (agents.go): Markdown and search per host, switched into
+	// tempeh.yaml; a host's search crawled again now.
+	mux.HandleFunc("GET /api/agents", a.listAgents)
+	mux.HandleFunc("POST /api/agents/{host}", adm(a.setAgents))
+	mux.HandleFunc("POST /api/agent-search/{host}/crawl", adm(a.crawlNow))
 	// Snapshots of the setup (backup.go): read as the routes' sources are,
 	// made, restored, exported and taken in as admin changes.
 	mux.HandleFunc("GET /api/backups", a.adminRead(a.listBackups))

@@ -33,6 +33,13 @@ description: "How to set it up."
 Read [the reference](https://docs.example.com/reference) first.
 ```
 
+## On the dashboard
+
+*configure* → *hosts* lists each host under *AI agents* with a switch for
+Markdown, for admins with `dashboard.actions`: it puts the host's name
+into `markdown.hosts` in tempeh.yaml, or takes it out. A host that `"*"`
+or a `*.domain` there takes shows which, and is changed in the file.
+
 ## Who gets Markdown
 
 A request gets Markdown when its `Accept` header names `text/markdown`

@@ -688,3 +688,41 @@ func TestAgentSearchAPI(t *testing.T) {
 		t.Fatalf("%d", code)
 	}
 }
+
+// The AI agents block: a host's switches written into tempeh.yaml, one
+// named by "*" or a *.domain left to the file.
+func TestAgentsSwitches(t *testing.T) {
+	e := setupWith(t, "hosts: [docs.example.com, shop.example.com]\nmarkdown: {hosts: [\"*.example.org\"]}\n")
+	path := withConfigFile(t, e)
+	c := dashboardActions(t, e)
+	var rep AgentsReport
+	code, body := c.do("GET", "/api/agents", "", nil)
+	if code != 200 || json.Unmarshal([]byte(body), &rep) != nil || len(rep.Hosts) != 3 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if code, b := c.do("POST", "/api/agents/docs.example.com", `{"markdown":true,"search":true}`, nil); code != 204 {
+		t.Fatalf("%d %s", code, b)
+	}
+	fileHas(t, path, "markdown:\n  hosts:\n    - '*.example.org'\n    - docs.example.com\n")
+	fileHas(t, path, "agent_search:\n  hosts:\n    - docs.example.com")
+	_, body = c.do("GET", "/api/agents", "", nil)
+	json.Unmarshal([]byte(body), &rep)
+	for _, h := range rep.Hosts {
+		if h.Host == "docs.example.com" && (!h.Markdown || !h.Search || h.MarkdownBy != "") {
+			t.Fatalf("%+v", h)
+		}
+	}
+	if code, _ := c.do("POST", "/api/agents/docs.example.com", `{"markdown":false,"search":false}`, nil); code != 204 {
+		t.Fatal(code)
+	}
+	fileLacks(t, path, "docs.example.com\n")
+	fileLacks(t, path, "- docs.example.com")
+	// Named by a *.domain: its own switch cannot take it out.
+	if code, b := c.do("POST", "/api/agents/blog.example.org", `{"markdown":false}`, nil); code != 409 || !strings.Contains(b, "*.example.org") {
+		t.Fatalf("%d %s", code, b)
+	}
+	// A search crawls a name, not a *.domain.
+	if code, _ := c.do("POST", "/api/agents/*.example.org", `{"search":true}`, nil); code != 400 {
+		t.Fatal(code)
+	}
+}

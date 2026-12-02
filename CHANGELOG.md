@@ -88,6 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to search. Pages name the search in a `Link` header, and in their
   front matter when asked as Markdown; the HTML is not touched.
   `GET /v1/agent-search` and `POST /v1/agent-search/{host}/crawl`.
+- The dashboard's *hosts* has an *AI agents* block: per host a switch
+  for Markdown and one for search, written into `markdown.hosts` and
+  `agent_search.hosts` (a host `"*"` or a `*.domain` takes shows which,
+  changed in the file), the search's index with its last crawl, and
+  *crawl now*. In English and German.
 
 ### Changed
 

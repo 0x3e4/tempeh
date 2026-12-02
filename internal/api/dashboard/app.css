@@ -734,6 +734,10 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 .backup__restore, .backup__export { display: grid; gap: var(--space-sm); margin-top: var(--space-md); }
 .backup__restore .field, .backup__export .field { flex: 1 1 18rem; }
 .pill--changed { border-color: var(--color-warn); color: var(--color-warn); }
+
+/* AI agents (hosts): a switch for Markdown and one for search per host, the search's index beside them */
+#agents-block .is-error { color: var(--color-error); }
+.agents__switch input { accent-color: var(--color-accent); }
 .audit .search.audit__search { flex: 1 1 min(20rem, 100%); max-width: none; }
 #audit-note { margin-bottom: var(--space-sm); }
 .tab[data-count]:not([data-count=""])::after { content: attr(data-count); margin-left: var(--space-2xs); color: var(--color-muted); }

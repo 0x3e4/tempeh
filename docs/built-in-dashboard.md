@@ -23,7 +23,7 @@ at its right end opens the pages.
 | | *bans* | the active bans, each with the flag of where it came from |
 | protect | *rules* | the rules, the score thresholds ([changed here](changing-things-from-the-dashboard.md#the-score-thresholds), with a preview) and the rule tester |
 | | *apis* | with `openapi.apis`: each API's document and the endpoints learned from its traffic; admins add and change APIs there ([APIs](apis-openapi.md#apis-on-the-dashboard)) |
-| configure | *hosts* | the names served, and those refused with 421 |
+| configure | *hosts* | the names served, those refused with 421, and for AI agents each host's [Markdown](markdown-for-agents.md#on-the-dashboard) and [search](search-for-agents.md#on-the-dashboard) |
 | | *upstreams* | the routes |
 | | *access* | shared links and API tokens, for those who may see them |
 | | *mcp* | the [MCP servers](mcp-servers.md#mcp-servers-on-the-dashboard) behind tempeh, which admins add and change; tempeh's own MCP server and the clients allowed |
