@@ -17,19 +17,24 @@ import (
 
 // minuteJSON is a bucket as it is kept.
 type minuteJSON struct {
-	Minute      int64                        `json:"m"`
-	Requests    uint64                       `json:"r,omitempty"`
-	Response    uint64                       `json:"rb,omitempty"`
-	Saved       uint64                       `json:"s,omitempty"`
-	SavedBytes  uint64                       `json:"sb,omitempty"`
-	CacheAsked  uint64                       `json:"ca,omitempty"`
-	Cached      uint64                       `json:"ch,omitempty"`
-	CachedBytes uint64                       `json:"cb,omitempty"`
-	Actions     map[string]uint64            `json:"a,omitempty"`
-	Categories  map[string]uint64            `json:"c,omitempty"`
-	Statuses    map[string]uint64            `json:"st,omitempty"`
-	Countries   map[string]uint64            `json:"co,omitempty"`
-	Top         map[string]map[string]uint64 `json:"t,omitempty"`
+	Minute         int64                        `json:"m"`
+	Requests       uint64                       `json:"r,omitempty"`
+	Response       uint64                       `json:"rb,omitempty"`
+	Saved          uint64                       `json:"s,omitempty"`
+	SavedBytes     uint64                       `json:"sb,omitempty"`
+	CacheAsked     uint64                       `json:"ca,omitempty"`
+	Cached         uint64                       `json:"ch,omitempty"`
+	CachedBytes    uint64                       `json:"cb,omitempty"`
+	RoomLetIn      uint64                       `json:"rl,omitempty"`
+	RoomTurnedAway uint64                       `json:"rt,omitempty"`
+	RoomWaitedSum  uint64                       `json:"rws,omitempty"`
+	RoomWaitedN    uint64                       `json:"rwn,omitempty"`
+	RoomWaiting    uint64                       `json:"rw,omitempty"`
+	Actions        map[string]uint64            `json:"a,omitempty"`
+	Categories     map[string]uint64            `json:"c,omitempty"`
+	Statuses       map[string]uint64            `json:"st,omitempty"`
+	Countries      map[string]uint64            `json:"co,omitempty"`
+	Top            map[string]map[string]uint64 `json:"t,omitempty"`
 }
 
 // keptMinute is one minute of every host and of each host with
@@ -42,6 +47,7 @@ type keptMinute struct {
 func (b *bucket) kept() minuteJSON {
 	m := minuteJSON{Minute: b.minute, Requests: b.requests, Response: b.response, Saved: b.saved, SavedBytes: b.savedBytes,
 		CacheAsked: b.cacheAsked, Cached: b.cached, CachedBytes: b.cachedBytes,
+		RoomLetIn: b.roomLetIn, RoomTurnedAway: b.roomTurnedAway, RoomWaitedSum: b.roomWaitedSum, RoomWaitedN: b.roomWaitedN, RoomWaiting: b.roomWaiting,
 		Actions: b.actions, Categories: b.categories, Statuses: b.statuses, Countries: b.countries}
 	if len(b.top) > 0 {
 		m.Top = make(map[string]map[string]uint64, len(b.top))
@@ -57,6 +63,7 @@ func (b *bucket) kept() minuteJSON {
 func (m minuteJSON) bucket(k int) bucket {
 	b := bucket{minute: m.Minute, requests: m.Requests, response: m.Response, saved: m.Saved, savedBytes: m.SavedBytes,
 		cacheAsked: m.CacheAsked, cached: m.Cached, cachedBytes: m.CachedBytes,
+		roomLetIn: m.RoomLetIn, roomTurnedAway: m.RoomTurnedAway, roomWaitedSum: m.RoomWaitedSum, roomWaitedN: m.RoomWaitedN, roomWaiting: m.RoomWaiting,
 		actions: nonNil(m.Actions), categories: nonNil(m.Categories), statuses: nonNil(m.Statuses), countries: nonNil(m.Countries),
 		top: map[string]*topK{}}
 	for _, d := range dims {
@@ -88,7 +95,7 @@ func nonNil(m map[string]uint64) map[string]uint64 {
 func (a *Aggregator) Minute(minute int64) (data string, ok bool) {
 	a.mu.Lock()
 	b := &a.buckets[minute%int64(len(a.buckets))]
-	if b.minute != minute || b.requests == 0 {
+	if b.minute != minute || b.requests == 0 && b.roomWaiting == 0 {
 		a.mu.Unlock()
 		return "", false
 	}
@@ -102,7 +109,7 @@ func (a *Aggregator) Minute(minute int64) (data string, ok bool) {
 	a.hostsMu.Unlock()
 	for h, s := range slots {
 		s.agg.mu.Lock()
-		if hb := &s.agg.buckets[minute%int64(len(s.agg.buckets))]; hb.minute == minute && hb.requests > 0 {
+		if hb := &s.agg.buckets[minute%int64(len(s.agg.buckets))]; hb.minute == minute && (hb.requests > 0 || hb.roomWaiting > 0) {
 			if km.Hosts == nil {
 				km.Hosts = map[string]minuteJSON{}
 			}
@@ -190,4 +197,70 @@ func (a *Aggregator) Unseal() {
 	a.mu.Lock()
 	a.sealed = nil
 	a.mu.Unlock()
+}
+
+// MaxWaiting is the kept minute own with, for every host and each host,
+// the most waiting at once that it or kept (the same minute as another
+// worker kept it) says: each worker reads the queues of the hosts it
+// serves only, so the minute kept is the most any of them saw.
+func MaxWaiting(own, kept string) string {
+	a, err1 := decodeMinute(own)
+	b, err2 := decodeMinute(kept)
+	if err1 != nil || err2 != nil || a.All.Minute != b.All.Minute {
+		return own
+	}
+	a.All.RoomWaiting = max(a.All.RoomWaiting, b.All.RoomWaiting)
+	for h, kb := range b.Hosts {
+		ab, ok := a.Hosts[h]
+		if !ok {
+			if kb.RoomWaiting == 0 {
+				continue
+			}
+			ab = minuteJSON{Minute: kb.Minute}
+			if a.Hosts == nil {
+				a.Hosts = map[string]minuteJSON{}
+			}
+		}
+		ab.RoomWaiting = max(ab.RoomWaiting, kb.RoomWaiting)
+		a.Hosts[h] = ab
+	}
+	if out, err := encodeMinute(a); err == nil {
+		return out
+	}
+	return own
+}
+
+func encodeMinute(km keptMinute) (string, error) {
+	raw, err := json.Marshal(km)
+	if err != nil {
+		return "", err
+	}
+	var z bytes.Buffer
+	w := gzip.NewWriter(&z)
+	_, _ = w.Write(raw)
+	if err := w.Close(); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(z.Bytes()), nil
+}
+
+func decodeMinute(data string) (keptMinute, error) {
+	var km keptMinute
+	z, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return km, err
+	}
+	r, err := gzip.NewReader(bytes.NewReader(z))
+	if err != nil {
+		return km, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, maxKeptMinute+1))
+	if err != nil {
+		return km, err
+	}
+	if len(raw) > maxKeptMinute {
+		return km, errors.New("a kept minute too large")
+	}
+	err = json.Unmarshal(raw, &km)
+	return km, err
 }

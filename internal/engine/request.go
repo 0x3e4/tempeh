@@ -484,6 +484,8 @@ type RoomInfo struct {
 	State  string `json:"state,omitempty"`
 	Ticket int64  `json:"ticket,omitempty"`
 	Ahead  int64  `json:"ahead,omitempty"`
+	// Waited: let in from the queue, how long its ticket waited, in seconds.
+	Waited int64 `json:"waited,omitempty"`
 }
 
 // TravelKMH is how fast the account would have travelled since its last

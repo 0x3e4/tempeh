@@ -65,3 +65,91 @@ func TestKeptMinutes(t *testing.T) {
 		t.Error("a minute that does not read")
 	}
 }
+
+// The waiting room's figures: let in, turned away, how long those let in
+// from the queue waited (on average a step), the most waiting at once;
+// for every host and the host's own, and kept with the minute.
+func TestRoomFigures(t *testing.T) {
+	now := noon(0)
+	a := worker(t, t.TempDir(), nil, &now)
+	a.TrackHosts(nil, 10)
+	at := now.Add(-2 * time.Minute)
+	for _, o := range []Observation{
+		{Time: at, Host: "shop.example", Action: "allow", RoomState: "let_in", RoomWaited: 60},
+		{Time: at, Host: "shop.example", Action: "allow", RoomState: "let_in", RoomWaited: 120},
+		{Time: at, Host: "shop.example", Action: "allow", RoomState: "let_in"}, // straight in
+		{Time: at, Host: "shop.example", Action: "challenge", RoomState: "rejected"},
+		{Time: at, Host: "shop.example", Action: "challenge", RoomState: "waiting"},
+	} {
+		a.Add(o)
+	}
+	a.RoomWaiting(at, map[string]int64{"shop.example": 40})
+	a.RoomWaiting(at.Add(10*time.Second), map[string]int64{"shop.example": 25})
+	check := func(name string, rep Report) {
+		t.Helper()
+		tt := rep.Totals
+		if tt["room_let_in"] != 3 || tt["room_turned_away"] != 1 || tt["room_wait_seconds"] != 90 || tt["room_waiting"] != 40 {
+			t.Errorf("%s totals %v", name, tt)
+		}
+	}
+	check("every host", a.Query(time.Hour, time.Minute, 10))
+	rep, ok := a.QueryHost("shop.example", time.Hour, time.Minute, 10)
+	if !ok {
+		t.Fatal("no host report")
+	}
+	check("the host", rep)
+
+	data, ok := a.Minute(at.Unix() / 60)
+	if !ok {
+		t.Fatal("no kept minute")
+	}
+	b := worker(t, t.TempDir(), nil, &now)
+	b.TrackHosts(nil, 10)
+	if err := b.RestoreMinute(data); err != nil {
+		t.Fatal(err)
+	}
+	check("kept", b.Query(time.Hour, time.Minute, 10))
+}
+
+// A minute in which only the queues were read is kept too, and the kept
+// minute takes the most waiting at once that any worker saw: each reads
+// the queues of the hosts it serves.
+func TestRoomWaitingKept(t *testing.T) {
+	now := noon(0)
+	at := now.Add(-2 * time.Minute)
+	a := worker(t, t.TempDir(), nil, &now)
+	a.TrackHosts(nil, 10)
+	a.RoomWaiting(at, map[string]int64{"shop.example": 40})
+	own, ok := a.Minute(at.Unix() / 60)
+	if !ok {
+		t.Fatal("a minute with only the queue read is not kept")
+	}
+	c := worker(t, t.TempDir(), nil, &now)
+	c.TrackHosts(nil, 10)
+	c.RoomWaiting(at, map[string]int64{"shop.example": 10, "blog.example": 7})
+	if got := c.Query(time.Hour, time.Minute, 10).Totals["room_waiting"]; got != 17 {
+		t.Errorf("every host: %d waiting at once, want both rooms' 17", got)
+	}
+	other, ok := c.Minute(at.Unix() / 60)
+	if !ok {
+		t.Fatal("no minute of the other worker")
+	}
+	b := worker(t, t.TempDir(), nil, &now)
+	b.TrackHosts(nil, 10)
+	if err := b.RestoreMinute(MaxWaiting(other, own)); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Query(time.Hour, time.Minute, 10).Totals["room_waiting"]; got != 40 {
+		t.Errorf("every host: %d waiting at most, want 40", got)
+	}
+	for host, want := range map[string]uint64{"shop.example": 40, "blog.example": 7} {
+		rep, _ := b.QueryHost(host, time.Hour, time.Minute, 10)
+		if got := rep.Totals["room_waiting"]; got != want {
+			t.Errorf("%s: %d waiting at most, want %d", host, got, want)
+		}
+	}
+	// Another minute's, or what is no kept minute, changes nothing.
+	if MaxWaiting(own, "junk") != own {
+		t.Error("junk merged")
+	}
+}

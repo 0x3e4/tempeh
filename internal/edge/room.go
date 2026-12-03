@@ -54,20 +54,27 @@ func roomBinding(req *engine.Request) []byte {
 }
 
 // roomPass is the pass the request carries, nil for none that holds.
-func (s *Server) roomPass(r *http.Request, req *engine.Request, name string) *room.Pass {
+func (s *Server) roomPass(r *http.Request, req *engine.Request, name string) (*room.Pass, time.Time) {
 	c, err := r.Cookie(name)
 	if err != nil {
-		return nil
+		return nil, time.Time{}
 	}
 	data, ok := s.open("room", c.Value, roomPassSize)
-	if !ok || time.Now().Unix() > int64(binary.BigEndian.Uint64(data[9:])) || !hmac.Equal(data[17:], roomBinding(req)) {
-		return nil
+	if !ok {
+		return nil, time.Time{}
+	}
+	expires := int64(binary.BigEndian.Uint64(data[9:]))
+	if time.Now().Unix() > expires || !hmac.Equal(data[17:], roomBinding(req)) {
+		return nil, time.Time{}
 	}
 	n := int64(binary.BigEndian.Uint64(data[1:]))
 	if n <= 0 {
-		return nil
+		return nil, time.Time{}
 	}
-	return &room.Pass{Inside: data[0]&roomPassIn != 0, Ticket: data[0]&roomPassTkt != 0, N: n}
+	// Given when it expires less its life: a ticket's cookie is set once,
+	// when the ticket is, so this is when it began to wait.
+	given := time.Unix(expires, 0).Add(-roomPassTTL)
+	return &room.Pass{Inside: data[0]&roomPassIn != 0, Ticket: data[0]&roomPassTkt != 0, N: n}, given
 }
 
 // setRoomPass gives the visitor its pass.
@@ -99,7 +106,7 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	if name == "" { // a hand-made config
 		name = "tempeh_room"
 	}
-	pass := s.roomPass(r, req, name)
+	pass, given := s.roomPass(r, req, name)
 	host := stats.Host(req.Host)
 	// A client that asks for JSON, on a room that answers it, waits as a
 	// browser does: an app or a page's own script shows where it stands.
@@ -114,12 +121,19 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 		s.setRoomPass(w, r, rc, *v.Pass, name)
 	}
 	switch {
-	case v.In && v.Pass != nil && v.Pass.Inside:
+	case v.In && v.Admitted && v.Pass != nil && v.Pass.Inside:
+		// Let in now, once a place: counted as let in, and the wait of a
+		// ticket whose turn came.
 		req.Room = engine.RoomInfo{State: engine.RoomLetIn}
 		if v.Pass.Ticket {
 			req.Room.Ticket = v.Pass.N
+			if pass != nil && pass.Ticket && pass.N == v.Pass.N && !given.IsZero() {
+				req.Room.Waited = int64(max(time.Since(given), 0) / time.Second) // how long it waited its turn
+			}
 		}
-	case v.In && pass != nil && pass.Inside:
+	case v.In && (v.Pass != nil && v.Pass.Inside || pass != nil && pass.Inside):
+		// Its place already: one inside, the place its address holds, or a
+		// ticket let in before whose old cookie came again.
 		req.Room = engine.RoomInfo{State: engine.RoomInside}
 	case v.In:
 		req.Room = engine.RoomInfo{State: engine.RoomPassed}
@@ -333,4 +347,21 @@ func acceptsJSON(accept string) bool {
 		}
 	}
 	return false
+}
+
+// NoteRooms writes down, for the statistics, how many wait in each room
+// open lately: the most of each minute is what the dashboard shows.
+func (s *Server) NoteRooms(now time.Time) {
+	if s.Room == nil || s.Stats == nil {
+		return
+	}
+	st := s.Room.Statuses(now)
+	if len(st) == 0 {
+		return
+	}
+	waiting := make(map[string]int64, len(st))
+	for _, r := range st {
+		waiting[r.Host] = r.Waiting
+	}
+	s.Stats.RoomWaiting(now, waiting)
 }

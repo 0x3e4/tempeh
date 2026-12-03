@@ -1226,6 +1226,7 @@ func Observation(ev *events.Event) stats.Observation {
 		Bot: BotName(&r.Client), BotBand: classify.ScoreBand(r.Client.BotScore),
 		ResponseBytes: ev.ResponseBytes, Saved: ev.Saved, SavedBytes: ev.SavedBytes,
 		CacheAsked: ev.Cache != "", Cached: cache.Outcome(ev.Cache).Served(),
+		RoomState: r.Room.State, RoomWaited: r.Room.Waited,
 		Login: loginOf(&r.Login), LoginFailed: r.Login.Failed, LoginAccount: r.Login.Account,
 	}
 	TLSKeys(&o, &r.TLS)

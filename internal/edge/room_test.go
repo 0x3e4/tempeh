@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -320,5 +321,61 @@ func TestWaitingRoomJSONWaits(t *testing.T) {
 	resp, out = ask(http.DefaultClient, "203.0.113.9")
 	if resp.StatusCode != 503 || out.WaitingRoom.State != "rejected" || out.WaitingRoom.RetrySeconds < 30 {
 		t.Errorf("rejected: %d %+v", resp.StatusCode, out)
+	}
+}
+
+// A ticket let in says how long it waited: from when its cookie was given.
+func TestWaitingRoomWaited(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+	store := room.NewMemory()
+	h.srv.Room = room.New(store, func(string) room.Options { return room.Options{Active: 1, Idle: 10 * time.Minute} })
+	h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Mode: state.ModeWait, Until: time.Now().Add(time.Hour)})
+	h.srv.Room.Visit(context.Background(), "shop.example.com", nil, "198.51.100.1", true, time.Now()) // the one place
+	jar, _ := cookiejar.New(nil)
+	bob := &http.Client{Transport: h.front.Client().Transport, Jar: jar}
+	get := func() engine.Request {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+"/", nil)
+		req.Host = "shop.example.com"
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("X-Forwarded-For", "203.0.113.2")
+		resp, err := bob.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body) // the decision is kept once the answer is written
+		resp.Body.Close()
+		return h.srv.Events.Recent(1, nil)[0].Request
+	}
+	if r := get(); r.Room.State != engine.RoomWaiting || r.Room.Ticket != 1 {
+		t.Fatalf("bob waits: %+v", r.Room)
+	}
+	u, _ := url.Parse(h.front.URL)
+	ticket := jar.Cookies(u)
+	// Its turn: the place held for it, the queue moved past it.
+	ctx := context.Background()
+	store.Served(ctx, "shop.example.com", 1)
+	store.Mark(ctx, "shop.example.com", time.Now().Add(-10*time.Minute+45*time.Second), "t1") // held as the queue holds it
+	h.srv.Room.Tick(ctx, time.Now())
+	r := get()
+	if r.Room.State != engine.RoomLetIn || r.Room.Ticket != 1 || r.Room.Waited < 0 || r.Room.Waited > 5 {
+		t.Errorf("let in: %+v", r.Room)
+	}
+	if o := Observation(&h.srv.Events.Recent(1, nil)[0]); o.RoomState != engine.RoomLetIn {
+		t.Errorf("observation %+v", o.RoomState)
+	}
+	// Inside now: its next request is no second let-in.
+	if r := get(); r.Room.State != engine.RoomInside || r.Room.Waited != 0 {
+		t.Errorf("inside: %+v", r.Room)
+	}
+	// The old ticket cookie, sent again, finds its place: inside, not let
+	// in again, and no wait counted twice.
+	old, _ := cookiejar.New(nil)
+	old.SetCookies(u, ticket)
+	bob.Jar = old
+	if r := get(); r.Room.State != engine.RoomInside || r.Room.Waited != 0 {
+		t.Errorf("old ticket cookie: %+v", r.Room)
 	}
 }

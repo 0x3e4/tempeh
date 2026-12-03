@@ -1186,6 +1186,44 @@
     renderSavedFigures();
   }
 
+  // ---- waiting rooms over time (system → status) ----------------------------
+
+  // How the rooms went over the window: the most waiting at once, those let
+  // in, and how long those let in from the queue waited, on average.
+  const seconds = (s) => s >= 60 ? tr("{n} min", { n: fmt(Math.round(s / 6) / 10) }) : tr("{n} s", { n: fmt(s || 0) });
+
+  const roomsOverTime = newChart({
+    region: "room-chart", label: tr("The waiting rooms over time"), rows: [0.4, 0.3, 0.3], gutter: 64, axes: [fmt, fmt, seconds], open: false,
+    series: [{ key: "room_waiting", plot: 0 }, { key: "room_let_in", plot: 1 }, { key: "room_wait_seconds", plot: 2 }],
+    values: (points) => ({
+      room_waiting: points.map((p) => p.room_waiting || 0),
+      room_let_in: points.map((p) => p.room_let_in || 0),
+      room_wait_seconds: points.map((p) => p.room_wait_seconds || 0),
+    }),
+    // How many waited at once is kept with the minutes only: not for the
+    // days of window "all".
+    shows: (key) => key !== "room_waiting" || state.window !== "all",
+    read: () => {},
+    spoken: () => {
+      const t = (roomsOverTime.report || {}).totals || {};
+      const v = { n: fmt(t.room_waiting || 0), in: fmt(t.room_let_in || 0), away: fmt(t.room_turned_away || 0), when: inWindow(), wait: seconds(t.room_wait_seconds || 0) };
+      const said = state.window === "all" ? tr("{in} were let in, and {away} requests turned away, {when}.", v)
+        : tr("Up to {n} waited at once, {in} were let in, and {away} requests turned away, {when}.", v);
+      return t.room_wait_seconds ? said + " " + tr("Those let in from the queue waited {wait} on average.", v) : said;
+    },
+  });
+
+  function renderRoomsOverTime(stats) {
+    const t = (stats && stats.totals) || {};
+    const any = !!(t.room_let_in || t.room_waiting || t.room_turned_away);
+    $("room-chart").hidden = !any;
+    $("room-chart-note").hidden = !any;
+    if (any) $("rooms-head").hidden = false; // the rooms of the window, though none is open now
+    roomsOverTime.report = stats;
+    if (any) showChart(roomsOverTime);
+    else hideChart(roomsOverTime);
+  }
+
   // ---- cache -----------------------------------------------------------------
 
   // What the cache answered without asking the upstream, adding up over the
@@ -8798,8 +8836,9 @@
         renderMap(stats.value);
       }
       renderSaved(stats.value, all.status === "fulfilled" && all.value ? all.value.lifetime : null);
+      if (state.page === "settings" && state.sec === "status") renderRoomsOverTime(stats.value);
     } else {
-      for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap"]) stale($(id), "api/stats", stats.reason);
+      for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap", "room-chart"]) stale($(id), "api/stats", stats.reason);
     }
     if (cacheRep.status === "fulfilled" && cacheRep.value) {
       caching.view = cacheRep.value;

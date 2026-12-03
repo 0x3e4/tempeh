@@ -23,13 +23,19 @@ import (
 
 // Tally is what happened on a day, overall or on a host.
 type Tally struct {
-	Requests       uint64            `json:"requests"`
-	ResponseBytes  uint64            `json:"response_bytes,omitempty"`
-	SavedRequests  uint64            `json:"saved_requests,omitempty"`
-	SavedBytes     uint64            `json:"saved_bytes,omitempty"` // estimated
-	CacheRequests  uint64            `json:"cache_requests,omitempty"`
-	CachedRequests uint64            `json:"cached_requests,omitempty"`
-	CachedBytes    uint64            `json:"cached_bytes,omitempty"`
+	Requests       uint64 `json:"requests"`
+	ResponseBytes  uint64 `json:"response_bytes,omitempty"`
+	SavedRequests  uint64 `json:"saved_requests,omitempty"`
+	SavedBytes     uint64 `json:"saved_bytes,omitempty"` // estimated
+	CacheRequests  uint64 `json:"cache_requests,omitempty"`
+	CachedRequests uint64 `json:"cached_requests,omitempty"`
+	CachedBytes    uint64 `json:"cached_bytes,omitempty"`
+	// The waiting room: let in, turned away, and the seconds those let in
+	// from the queue waited.
+	RoomLetIn      uint64            `json:"room_let_in,omitempty"`
+	RoomTurnedAway uint64            `json:"room_turned_away,omitempty"`
+	RoomWaitedSum  uint64            `json:"room_waited_sum,omitempty"`
+	RoomWaitedN    uint64            `json:"room_waited_n,omitempty"`
 	Actions        map[string]uint64 `json:"actions,omitempty"`
 	Categories     map[string]uint64 `json:"categories,omitempty"`
 	Statuses       map[string]uint64 `json:"statuses,omitempty"`
@@ -55,6 +61,16 @@ func (t *Tally) add(o *Observation) {
 	if o.Cached {
 		t.CachedRequests++
 		t.CachedBytes += uint64(max(o.ResponseBytes, 0))
+	}
+	switch o.RoomState {
+	case "let_in":
+		t.RoomLetIn++
+		if o.RoomWaited > 0 {
+			t.RoomWaitedSum += uint64(o.RoomWaited)
+			t.RoomWaitedN++
+		}
+	case "full", "rejected":
+		t.RoomTurnedAway++
 	}
 	bump(&t.Actions, o.Action)
 	if o.Banned {
@@ -402,8 +418,10 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 	for _, dim := range dims {
 		top[dim] = map[string]uint64{}
 	}
+	var allSum, allN uint64
 	for start := first; start <= today; start += stepDays {
 		p := Point{Time: time.Unix(start*86400, 0).UTC()}
+		var wsum, wn uint64
 		for n := start; n < start+stepDays && n <= today; n++ {
 			d := a.hist.days[n]
 			if d == nil {
@@ -445,6 +463,11 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 			p.CacheRequests += t.CacheRequests
 			p.CachedRequests += t.CachedRequests
 			p.CachedBytes += t.CachedBytes
+			p.RoomLetIn += t.RoomLetIn
+			p.RoomTurnedAway += t.RoomTurnedAway
+			wsum, wn = wsum+t.RoomWaitedSum, wn+t.RoomWaitedN
+			rep.Totals["room_let_in"] += t.RoomLetIn
+			rep.Totals["room_turned_away"] += t.RoomTurnedAway
 			for k, v := range t.Actions {
 				rep.Totals[k] += v
 			}
@@ -462,7 +485,14 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 				statuses[k] += v
 			}
 		}
+		if wn > 0 {
+			p.RoomWaitSeconds = wsum / wn
+		}
+		allSum, allN = allSum+wsum, allN+wn
 		rep.Series = append(rep.Series, p)
+	}
+	if allN > 0 {
+		rep.Totals["room_wait_seconds"] = allSum / allN
 	}
 	rep.Categories, rep.Statuses = Sorted(cats, 0), Sorted(statuses, 0)
 	rep.Countries = Sorted(countries, 0)

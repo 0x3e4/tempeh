@@ -379,3 +379,27 @@ func TestDayCountriesExact(t *testing.T) {
 		t.Fatalf("read back: %d countries", len(rep.Countries))
 	}
 }
+
+// The days keep the waiting rooms' figures: let in, turned away, and how
+// long those let in from the queue waited, on average a day and over all.
+func TestQueryAllRooms(t *testing.T) {
+	now := noon(0)
+	a := worker(t, t.TempDir(), nil, &now)
+	room := func(state string, waited int64) Observation {
+		o := seen(now, "allow", 0)
+		o.RoomState, o.RoomWaited = state, waited
+		return o
+	}
+	a.Add(room("let_in", 60))
+	a.Add(room("rejected", 0))
+	now = noon(1)
+	a.Add(room("let_in", 180))
+	a.Add(room("let_in", 0)) // straight in
+	rep, _ := a.QueryAll("", 5)
+	if tt := rep.Totals; tt["room_let_in"] != 3 || tt["room_turned_away"] != 1 || tt["room_wait_seconds"] != 120 {
+		t.Errorf("totals %v", tt)
+	}
+	if len(rep.Series) != 2 || rep.Series[0].RoomWaitSeconds != 60 || rep.Series[1].RoomWaitSeconds != 180 {
+		t.Errorf("series %+v", rep.Series)
+	}
+}

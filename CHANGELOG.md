@@ -131,6 +131,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /v1/cache/purge` (operator): a purge empties every worker's cache
   of a host, or of the paths under a prefix, through the shared data
   directory or Redis (`cache_purges`), and is kept an hour.
+- The waiting rooms over time, under *status*: the most waiting at once,
+  those let in and how long those let in from the queue waited, on
+  average, for the window and host picked. `/v1/stats` has
+  `room_waiting`, `room_let_in`, `room_turned_away` and
+  `room_wait_seconds` per step and in `totals`, kept with the minutes and
+  (but the waiting) the days. A visitor counts as let in once, with the
+  first request of its place; for every host, the waiting is all rooms
+  together, and with Redis the most any worker saw. A decision let in
+  from the queue carries how long its ticket waited (`room.waited`).
 - `waiting_room.json` (and a host's own, off by default): a client that
   asks for JSON, an app or a page's own script, comes through holding no
   place while there is room, and otherwise waits with a ticket in the

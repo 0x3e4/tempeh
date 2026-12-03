@@ -791,9 +791,16 @@ func cmdRun(args []string) error {
 	}
 	go tickAttacks(ctx, srv.Attacks)
 	go func() {
+		var noted int64
 		for now := range tickUntil(ctx, time.Second) {
 			srv.Room.Tick(ctx, now)
 			srv.WatchLoad(ctx, now)
+			// The queues, for the statistics, once in every ten seconds: a
+			// tick that comes late or skips one second still takes its slot.
+			if slot := now.Unix() / 10; slot != noted {
+				noted = slot
+				srv.NoteRooms(now)
+			}
 		}
 	}()
 	go watchAnomalies(ctx, cl, srv.Learn, srv.Notifier, log)
@@ -1508,6 +1515,12 @@ func keepMinutes(ctx context.Context, cl *cluster.Cluster, agg *stats.Aggregator
 		for m := last + 1; m <= now-2; m++ {
 			if data, ok := agg.Minute(m); ok {
 				c, cancel := context.WithTimeout(ctx, 5*time.Second)
+				// How many waited at once is read off the queues each worker
+				// sees, not counted from the shared decisions: the most of
+				// what this worker and one that wrote the minute before saw.
+				if kept, err := cl.Get(c, minuteKey(m)); err == nil && kept != "" {
+					data = stats.MaxWaiting(data, kept)
+				}
 				err := cl.PutFor(c, minuteKey(m), data, retention+time.Hour)
 				cancel()
 				if err != nil {

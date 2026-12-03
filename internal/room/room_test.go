@@ -26,6 +26,9 @@ func TestQueue(t *testing.T) {
 	if !a.In || a.Pass == nil || !a.Pass.Inside || !b.In || b.Pass == nil || a.Pass.N == b.Pass.N {
 		t.Fatalf("the first two: %+v %+v", a, b)
 	}
+	if !a.Admitted || !b.Admitted {
+		t.Errorf("straight in counts as let in: %+v %+v", a, b)
+	}
 	c := r.Visit(ctx, "shop", nil, "c", true, t0)
 	if c.In || c.Ticket != 1 || c.Ahead != 0 || c.Pass == nil || !c.Pass.Ticket || !c.Full {
 		t.Fatalf("the third: %+v", c)
@@ -43,7 +46,7 @@ func TestQueue(t *testing.T) {
 		t.Errorf("a script: %+v", s)
 	}
 	// Those inside stay in.
-	if v := r.Visit(ctx, "shop", a.Pass, "a", true, t0.Add(time.Minute)); !v.In || v.Pass != nil {
+	if v := r.Visit(ctx, "shop", a.Pass, "a", true, t0.Add(time.Minute)); !v.In || v.Pass != nil || v.Admitted {
 		t.Errorf("a inside: %+v", v)
 	}
 	// Another host has its own room.
@@ -64,6 +67,14 @@ func TestQueue(t *testing.T) {
 	in := r.Visit(ctx, "shop", c.Pass, "c", true, now)
 	if !in.In || in.Pass == nil || !in.Pass.Inside || !in.Pass.Ticket || in.Pass.N != 1 {
 		t.Fatalf("c let in: %+v", in)
+	}
+	if !in.Admitted {
+		t.Errorf("c, its turn come, counts as let in: %+v", in)
+	}
+	// The ticket cookie again, as an old one sent anew: its place, no
+	// second let-in.
+	if v := r.Visit(ctx, "shop", c.Pass, "c", true, now.Add(500*time.Millisecond)); !v.In || v.Admitted {
+		t.Errorf("c's ticket again: %+v", v)
 	}
 	// Full again: d waits.
 	r.Tick(ctx, now.Add(time.Second))
@@ -340,6 +351,12 @@ func TestLottery(t *testing.T) {
 			}
 			v := r.Visit(ctx, "shop", p, []string{"c", "d", "e", "f"}[i], true, now.Add(time.Duration(round)*Poll))
 			if v.In {
+				if !v.Admitted {
+					t.Errorf("drawn, not counted as let in: %+v", v)
+				}
+				if again := r.Visit(ctx, "shop", p, "x", true, now.Add(time.Duration(round)*Poll+time.Second)); !again.In || again.Admitted {
+					t.Errorf("drawn, its ticket again: %+v", again)
+				}
 				in++
 				waiting[i] = nil
 			} else if v.Waiting < 1 {

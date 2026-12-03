@@ -218,6 +218,25 @@ the first byte and its share of failed answers over the last 30 seconds,
 marked where `auto` would open the room, with `auto`'s thresholds above.
 `GET /v1/rooms` (viewer) returns the same.
 
+Under them, for the window and host picked, the rooms over time: the
+most waiting at once, the visitors let in, and how long those let in
+from the queue waited on average, each step. A visitor counts as let in
+once, with the first request of its place, whether it came straight in
+or its turn came; turned away counts requests, each one a room refused
+with no ticket (`full` or `rejected`). The wait is measured on each
+ticket, from when it was given to when its turn came. `/v1/stats` has
+them per step and in `totals` (`room_waiting`, `room_let_in`,
+`room_turned_away`, `room_wait_seconds`). A decision let in from the
+queue says how long it waited, `room.waited`, in seconds.
+
+Those let in, turned away and the wait are kept for the days too. How
+many waited at once is read off the queues every ten seconds, for every
+host all rooms together, and kept with the minutes only
+(`stats.retention`): the window *all* leaves it out. Each worker reads
+the queues of the hosts it serves; with Redis, the minute kept holds the
+most any worker saw, so a host whose visitors reach only some workers
+is still counted.
+
 The queues are as this worker last read them, with Redis every worker's;
 the upstream's figures are this worker's. Prometheus has
 `tempeh_room_active`, `tempeh_room_capacity` and `tempeh_room_waiting`

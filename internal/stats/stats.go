@@ -34,13 +34,18 @@ type Observation struct {
 	// CacheAsked: on a host the cache keeps (cache.hosts); Cached: answered
 	// from it, ResponseBytes of it sent without the upstream.
 	CacheAsked, Cached bool
-	AIClient           string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (not verified)"
-	MCPCall            string   // "docs: tools/call search": an MCP endpoint and what was asked of it
-	Network            string   // "AS24940 Hetzner Online GmbH"
-	Bot                string   // any declared bot: "Googlebot (verified)", "(not verified)", "(unverifiable)"
-	BotBand            string   // the bot score's band: "80-100"
-	Rules              []string // ids of matched rules (enforced and shadow)
-	Status             int
+	// RoomState is what the waiting room did with it (engine.RoomInfo.State);
+	// RoomWaited how long its ticket waited, in seconds, when it was let in
+	// from the queue (0 not known).
+	RoomState  string
+	RoomWaited int64
+	AIClient   string   // AI bot or agent: "GPTBot (verified)", "ClaudeBot (not verified)"
+	MCPCall    string   // "docs: tools/call search": an MCP endpoint and what was asked of it
+	Network    string   // "AS24940 Hetzner Online GmbH"
+	Bot        string   // any declared bot: "Googlebot (verified)", "(not verified)", "(unverifiable)"
+	BotBand    string   // the bot score's band: "80-100"
+	Rules      []string // ids of matched rules (enforced and shadow)
+	Status     int
 	// Login is the login endpoint the request tried (login.endpoints),
 	// LoginFailed says the upstream refused it, LoginAccount is the
 	// account's pseudonym.
@@ -137,19 +142,22 @@ func (t *topK) add(key string) {
 }
 
 type bucket struct {
-	minute      int64
-	requests    uint64
-	response    uint64 // bytes of forwarded responses
-	saved       uint64 // requests kept from the upstream
-	savedBytes  uint64 // what they would have cost, estimated
-	cacheAsked  uint64 // requests on the hosts the cache keeps
-	cached      uint64 // of them, answered from it
-	cachedBytes uint64 // and the bytes it sent
-	actions     map[string]uint64
-	categories  map[string]uint64
-	statuses    map[string]uint64
-	countries   map[string]uint64 // exact, unlike top: see countCountry
-	top         map[string]*topK
+	minute                     int64
+	requests                   uint64
+	response                   uint64 // bytes of forwarded responses
+	saved                      uint64 // requests kept from the upstream
+	savedBytes                 uint64 // what they would have cost, estimated
+	cacheAsked                 uint64 // requests on the hosts the cache keeps
+	cached                     uint64 // of them, answered from it
+	cachedBytes                uint64 // and the bytes it sent
+	roomLetIn, roomTurnedAway  uint64 // the waiting room: let in, turned away (full, rejected)
+	roomWaitedSum, roomWaitedN uint64 // the seconds those let in from the queue waited
+	roomWaiting                uint64 // the most waiting at once (RoomWaiting)
+	actions                    map[string]uint64
+	categories                 map[string]uint64
+	statuses                   map[string]uint64
+	countries                  map[string]uint64 // exact, unlike top: see countCountry
+	top                        map[string]*topK
 }
 
 // Aggregator holds one bucket per minute for the retention period, and
@@ -374,6 +382,7 @@ func (a *Aggregator) Add(o Observation) {
 		b.cached++
 		b.cachedBytes += uint64(max(o.ResponseBytes, 0))
 	}
+	b.room(&o)
 	b.actions[o.Action]++
 	if o.Banned {
 		b.actions["banned"]++
@@ -458,6 +467,12 @@ type Point struct {
 	CacheRequests  uint64 `json:"cache_requests,omitempty"`
 	CachedRequests uint64 `json:"cached_requests,omitempty"`
 	CachedBytes    uint64 `json:"cached_bytes,omitempty"`
+	// The waiting room: those let in and turned away, the most that waited
+	// at once, and how long those let in from the queue waited, on average.
+	RoomLetIn       uint64 `json:"room_let_in,omitempty"`
+	RoomTurnedAway  uint64 `json:"room_turned_away,omitempty"`
+	RoomWaiting     uint64 `json:"room_waiting,omitempty"`
+	RoomWaitSeconds uint64 `json:"room_wait_seconds,omitempty"`
 }
 
 // Report is the JSON served at /v1/stats.
@@ -503,8 +518,10 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 	a.mu.Lock()
 	// Points are aligned to multiples of step so they are stable between
 	// refreshes.
+	var waitedSum, waitedN uint64
 	for start := first - first%stepMin; start <= last; start += stepMin {
 		p := Point{Time: time.Unix(start*60, 0).UTC()}
+		var sum, n uint64
 		for m := max(start, first); m < start+stepMin && m <= last; m++ {
 			b := &a.buckets[m%int64(len(a.buckets))]
 			if b.minute != m {
@@ -523,6 +540,13 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			p.CacheRequests += b.cacheAsked
 			p.CachedRequests += b.cached
 			p.CachedBytes += b.cachedBytes
+			p.RoomLetIn += b.roomLetIn
+			p.RoomTurnedAway += b.roomTurnedAway
+			p.RoomWaiting = max(p.RoomWaiting, b.roomWaiting)
+			sum, n = sum+b.roomWaitedSum, n+b.roomWaitedN
+			rep.Totals["room_let_in"] += b.roomLetIn
+			rep.Totals["room_turned_away"] += b.roomTurnedAway
+			rep.Totals["room_waiting"] = max(rep.Totals["room_waiting"], b.roomWaiting)
 			for k, v := range b.actions {
 				rep.Totals[k] += v
 			}
@@ -548,9 +572,16 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 				}
 			}
 		}
+		if n > 0 {
+			p.RoomWaitSeconds = sum / n
+		}
+		waitedSum, waitedN = waitedSum+sum, waitedN+n
 		rep.Series = append(rep.Series, p)
 	}
 	a.mu.Unlock()
+	if waitedN > 0 {
+		rep.Totals["room_wait_seconds"] = waitedSum / waitedN
+	}
 
 	rep.Categories = Sorted(cats, 0)
 	rep.Statuses = Sorted(statuses, 0)
@@ -582,4 +613,55 @@ func Sorted(m map[string]uint64, n int) []KV {
 		out = out[:n]
 	}
 	return out
+}
+
+// room counts what the waiting room did with a request: let in (and how
+// long its ticket waited), or turned away.
+func (b *bucket) room(o *Observation) {
+	switch o.RoomState {
+	case "let_in":
+		b.roomLetIn++
+		if o.RoomWaited > 0 {
+			b.roomWaitedSum += uint64(o.RoomWaited)
+			b.roomWaitedN++
+		}
+	case "full", "rejected":
+		b.roomTurnedAway++
+	}
+}
+
+// RoomWaiting notes how many wait in each host's waiting room at at, as
+// the rooms last read their queues: the most of a minute is kept, for each
+// host's own minutes and, all of them together, for every host's.
+func (a *Aggregator) RoomWaiting(at time.Time, waiting map[string]int64) {
+	minute := at.Unix() / 60
+	var all int64
+	for host, n := range waiting {
+		n = max(n, 0)
+		all += n
+		if s := a.slot(host, minute); s != nil {
+			s.agg.roomWaitingAt(minute, n)
+		}
+	}
+	a.roomWaitingAt(minute, all)
+}
+
+func (a *Aggregator) roomWaitingAt(minute, waiting int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sealed[minute] {
+		return
+	}
+	b := &a.buckets[minute%int64(len(a.buckets))]
+	if b.minute > minute {
+		return
+	}
+	if b.minute != minute {
+		*b = bucket{minute: minute, actions: map[string]uint64{}, categories: map[string]uint64{},
+			statuses: map[string]uint64{}, countries: map[string]uint64{}, top: map[string]*topK{}}
+		for _, d := range dims {
+			b.top[d] = &topK{k: a.k}
+		}
+	}
+	b.roomWaiting = max(b.roomWaiting, uint64(waiting))
 }

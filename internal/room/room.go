@@ -114,10 +114,14 @@ func (p Pass) member() string {
 
 // Verdict is what the room says of a request.
 type Verdict struct {
-	In     bool  // let it through
-	Pass   *Pass // what the visitor holds now, to set (nil: as it was)
-	Ticket int64 // waiting: its ticket
-	Ahead  int64 // waiting: the tickets before it
+	In bool // let it through
+	// Admitted: let in just now, the first request of a place: straight
+	// in, or a ticket whose turn came (not one inside already, nor one let
+	// in again by an old cookie).
+	Admitted bool
+	Pass     *Pass // what the visitor holds now, to set (nil: as it was)
+	Ticket   int64 // waiting: its ticket
+	Ahead    int64 // waiting: the tickets before it
 	// Wait estimates how long it waits yet, 0 when the queue has not moved
 	// lately to tell.
 	Wait time.Duration
@@ -278,7 +282,7 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 		r.mu.Lock()
 		r.touch(host+" "+p.member(), now)
 		r.mu.Unlock()
-		return Verdict{In: true, Pass: &p}
+		return Verdict{In: true, Pass: &p, Admitted: true}
 	}
 	if o.Queue == QueueReject {
 		// No queue: come back later. Those holding a ticket from before
@@ -325,7 +329,7 @@ func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o O
 		r.mu.Lock()
 		r.touch(host+" "+p.member(), now)
 		r.mu.Unlock()
-		return Verdict{In: true, Pass: &p}
+		return Verdict{In: true, Pass: &p, Admitted: held(seen, o, now)}
 	}
 	if o.Queue == QueueRandom {
 		return r.draw(ctx, host, n, given, o, now)
@@ -373,7 +377,7 @@ func (r *Room) draw(ctx context.Context, host string, n int64, given bool, o Opt
 		r.mu.Lock()
 		r.touch(host+" "+p.member(), now)
 		r.mu.Unlock()
-		return Verdict{In: true, Pass: &p}
+		return Verdict{In: true, Pass: &p, Admitted: held(seen, o, now)}
 	}
 	r.mu.Lock()
 	waiting := max(r.queues[host].waiters, 1)
@@ -416,6 +420,19 @@ func (r *Room) touch(key string, now time.Time) {
 	}
 	r.touched[key] = now
 }
+
+// held says whether a ticket's place, last seen at seen, is still as the
+// queue held it (move, pick mark it hold short of Idle) and its visitor
+// comes for the first time: one inside already was seen since. heldSlack
+// allows for the clocks of the worker that held it and this one; a
+// visitor idle for nearly Idle that comes back with its old ticket cookie
+// is taken for a first.
+func held(seen time.Time, o Options, now time.Time) bool {
+	return now.Sub(seen) >= o.Idle-hold-heldSlack
+}
+
+// heldSlack: see held.
+const heldSlack = 5 * time.Second
 
 // placeOf is what the place an address holds is kept under, beside its
 // ticket.
