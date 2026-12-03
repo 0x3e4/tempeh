@@ -59,11 +59,12 @@ Commands:
   attack all|<host> -for 1h [-reason text]
                                   challenge everyone for a while, at most 24h
   attack off all|<host>           stop that
-  wait all|<host> -for 1h [-reason text] [-active 300] [-per-minute 60] [-queue fifo|random|reject]
+  wait all|<host> -for 1h [-reason text] [-active 300] [-per-minute 60] [-queue fifo|random|reject] [-json-wait on|off]
                                   open the waiting room for a while, at most 24h;
                                   -active: the visitors it takes at once,
                                   -per-minute: those it lets in a minute,
-                                  -queue: in turn, by lot or none, written into
+                                  -queue: in turn, by lot or none, -json-wait:
+                                  apps asking JSON wait too, written into
                                   tempeh.yaml
   wait off all|<host>             close it
   hosts                           the names served: hosts from tempeh.yaml
@@ -665,26 +666,35 @@ func (c *ctl) bypass(args []string, mode string) error {
 	fs := flag.NewFlagSet("bypass", flag.ExitOnError)
 	ttl := fs.String("for", "", "duration, e.g. 30m, at most 24h")
 	reason := fs.String("reason", "", "free text")
-	active, perMin, queue := 0, -1, ""
+	active, perMin, queue, jsonWait := 0, -1, "", ""
 	if mode == state.ModeWait {
 		fs.StringVar(&queue, "queue", "", "how those who wait get in: fifo, random (by lot) or reject (no queue), written into waiting_room in tempeh.yaml")
+		fs.StringVar(&jsonWait, "json-wait", "", "on: a client asking for JSON waits with a ticket and is told where it stands; off: it is turned away (written into waiting_room in tempeh.yaml)")
 		fs.IntVar(&active, "active", 0, "visitors the host takes at once, written into waiting_room in tempeh.yaml (all: every host's)")
 		fs.IntVar(&perMin, "per-minute", -1, "visitors let in a minute at most, written into waiting_room in tempeh.yaml (0: no bound)")
 	}
 	fs.Parse(args)
 	if *ttl == "" {
 		if mode == state.ModeWait {
-			return fmt.Errorf("usage: tempeh ctl wait all|<host> -for 1h [-reason text] [-active 300] [-per-minute 60] [-queue fifo|random|reject]")
+			return fmt.Errorf("usage: tempeh ctl wait all|<host> -for 1h [-reason text] [-active 300] [-per-minute 60] [-queue fifo|random|reject] [-json-wait on|off]")
 		}
 		return fmt.Errorf("usage: tempeh ctl bypass|attack|wait all|<host> -for 1h [-reason text]")
 	}
-	if active > 0 || perMin >= 0 || queue != "" {
+	if active > 0 || perMin >= 0 || queue != "" || jsonWait != "" {
 		// The room's time is checked here first: a number written and a
 		// room that does not open would be half of what was asked.
 		if d, err := time.ParseDuration(*ttl); err != nil || d < time.Minute || d > 24*time.Hour {
 			return fmt.Errorf("-for: from 1m to 24h, such as 2h")
 		}
 		set := api.RoomSettings{Host: host, Active: active, Queue: queue}
+		switch jsonWait {
+		case "":
+		case "on", "off":
+			on := jsonWait == "on"
+			set.JSON = &on
+		default:
+			return fmt.Errorf("-json-wait: on or off")
+		}
 		if perMin >= 0 {
 			v := perMin
 			if every := host == "all" || host == "*"; v == 0 && !every {

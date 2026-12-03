@@ -131,6 +131,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /v1/cache/purge` (operator): a purge empties every worker's cache
   of a host, or of the paths under a prefix, through the shared data
   directory or Redis (`cache_purges`), and is kept an hour.
+- `waiting_room.json` (and a host's own, off by default): a client that
+  asks for JSON, an app or a page's own script, comes through holding no
+  place while there is room, and otherwise waits with a ticket in the
+  room's cookie as a browser does, told where it stands:
+  `{"waiting_room": {"state", "ticket", "ahead", "waiting",
+  "wait_seconds", "retry_seconds", "reference"}}` with `503` and
+  `Retry-After`. Set under *status*, with `tempeh ctl wait -json-wait
+  on|off` and `json` in `PUT /v1/rooms/settings`. A ticket holder is told
+  to ask again in 15 seconds, as its page does.
 - How those who wait get in, `waiting_room.queue` (and a host's own):
   `fifo` in the order they came, as before; `random` by lot, each second's
   free places drawn by one worker among those whose page asked lately, so

@@ -22,6 +22,7 @@ waiting_room:
   idle: 5m             # a visitor without a request this long has left
   new_per_minute: 0    # visitors let in over a minute at most; 0: no bound
   queue: fifo          # those who wait get in: fifo, random or reject
+  json: false          # a client asking for JSON (an app) waits too, told where it stands
   cookie: tempeh_room
   hosts:
     shop.example.com: { active: 300, new_per_minute: 60, queue: random }
@@ -30,8 +31,8 @@ waiting_room:
 
 Applied on reload. While the room is open and the host is not full,
 nobody waits: a visitor comes straight in. A host's own entry sets
-`active`, `new_per_minute`, `queue` or more of them; what it leaves out
-is every host's.
+`active`, `new_per_minute`, `queue`, `json` or more of them; what it
+leaves out is every host's.
 
 ## A pace, not only a number
 
@@ -81,6 +82,41 @@ the tickets as they are: drawn by lot, or let in by number.
 A host's own `queue` goes over every host's; `inherit` in the API, *as
 every host* on the dashboard, takes it out again.
 
+## Apps that ask for JSON
+
+A page is for a browser. An app, or a site whose pages fetch their data
+with their own scripts, asks for JSON and shows the answer itself: with
+`json: true`, such a request (`Accept: application/json`, or a `+json`
+type) that would be turned away waits as a browser does. While there is
+room, it comes through as any client that shows no page, holding no
+place. When it has to wait, it keeps its ticket in the room's cookie,
+which it sends back, and is told where it stands, with `503` and
+`Retry-After`, so nothing takes the answer for the site's data:
+
+```json
+{"waiting_room": {"state": "waiting", "ticket": 12, "ahead": 4,
+  "wait_seconds": 90, "retry_seconds": 15, "reference": "4b27a0b5a3868a78"}}
+```
+
+| `state` | |
+|---|---|
+| `waiting` | in turn: `ahead` before it, `wait_seconds` about how long yet (0 when not known) |
+| `drawing` | by lot: `waiting` others draw with it |
+| `rejected` | no queue (`queue: reject`): come back after `retry_seconds` |
+| `full` | no ticket to wait with: come back later (not expected with `json` on) |
+
+A ticket keeps its turn only by asking again every `retry_seconds` (15),
+as the waiting page does: one that comes back later, as a webhook's
+retries do, finds its turn gone, and starts at the back. Once its turn
+comes, the next request gets the site's answer, and the cookie its place
+inside, which counts towards `active` and `new_per_minute` as a
+visitor's. Off, the default, such a client is turned away with `503`
+while others wait, as before.
+
+Turn it on for the hosts of an app, not for an API that integrations
+call. The answer carries no CORS headers: a page's script on the same
+site reads it, one on another origin does not.
+
 ## Changed on the dashboard
 
 An admin changes the numbers without the file at hand: in the protection
@@ -88,13 +124,13 @@ menu, *Open the waiting room* shows how many the host picked takes, and
 lets in a minute, and how those who wait get in; what is changed there
 is written into tempeh.yaml before the room opens (for *all hosts*, every
 host's). *System* → *status* lists them, each host's own with × to take
-it out, and saves `active`, `new_per_minute`, `queue` and `idle` for
-every host, or all but `idle` for a host's own; a field left empty stays
-as it is.
+it out, and saves `active`, `new_per_minute`, `queue`, `json` and
+`idle` for every host, or all but `idle` for a host's own; a field left
+empty stays as it is.
 Or:
 
 ```sh
-tempeh ctl wait shop.example.com -for 2h -active 300 -per-minute 60 -queue random
+tempeh ctl wait shop.example.com -for 2h -active 300 -per-minute 60 -queue random -json-wait on
 ```
 
 Like every change from the dashboard, it needs `dashboard.actions` and
@@ -111,7 +147,7 @@ reaches every worker, and a room open now takes the new number at once.
 | Letting in | every second, one worker lets in as many tickets as places came free. A place let in is held for its visitor for 45 seconds; one who left does not come, and the place is free again. One who comes back after its place went has missed its turn: its ticket is void, and it takes a new one. |
 | One ticket an address | an address (IPv6: its /64) that comes again without its cookie gets the ticket it holds, so a client cannot push the others back with many. |
 | One place an address | the same for a place inside: while the place its address holds is in use, a browser coming without its cookie gets that one, not another, so a client cannot take every place. People behind one address share it. |
-| Not a browser | an API client, a script or a crawler, verified bots too, comes through while there is room and holds no place; while visitors wait, it gets `503` with `Retry-After`. A request that carries a place, such as a page's own XHR, comes through. |
+| Not a browser | an API client, a script or a crawler, verified bots too, comes through while there is room and holds no place; while visitors wait, it gets `503` with `Retry-After`. A request that carries a place, such as a page's own XHR, comes through. With `json`, one that asks for JSON waits too (see below). |
 
 The waiting room comes after the rules. What a rule blocks, challenges or
 tarpits is answered so; only what they let through waits. A request that

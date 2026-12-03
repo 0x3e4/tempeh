@@ -166,3 +166,28 @@ func TestRoomQueue(t *testing.T) {
 		t.Errorf("blog %+v", o)
 	}
 }
+
+// json: for every host and a host's own (false over every host's true).
+func TestRoomJSONSetting(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	var rep RoomsReport
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"json":true}`), &rep); code != 200 || !rep.JSON {
+		t.Fatalf("every host's: %d %+v", code, rep)
+	}
+	fileHas(t, path, "  json: true\n")
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"host":"shop.example.com","json":false}`), nil); code != 200 {
+		t.Fatalf("a host's: %d", code)
+	}
+	fileHas(t, path, "    shop.example.com:\n      json: false\n")
+	if o := e.a.Config().RoomFor("shop.example.com"); o.JSON {
+		t.Errorf("shop %+v", o)
+	}
+	if o := e.a.Config().RoomFor("blog.example.com"); !o.JSON {
+		t.Errorf("blog %+v", o)
+	}
+	// Unchanged: nothing written.
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"host":"shop.example.com","json":false}`), nil); code != 200 {
+		t.Errorf("again: %d", code)
+	}
+}

@@ -24,6 +24,7 @@ type RoomsReport struct {
 	Active       int       `json:"active"`                   // waiting_room.active, for hosts without their own
 	NewPerMinute int       `json:"new_per_minute,omitempty"` // waiting_room.new_per_minute; 0 no bound
 	Queue        string    `json:"queue,omitempty"`          // waiting_room.queue; "" fifo
+	JSON         bool      `json:"json,omitempty"`           // waiting_room.json
 	// Hosts are waiting_room.hosts: the hosts (and *.domain) with a number
 	// of their own.
 	Hosts    []RoomHost `json:"hosts"`
@@ -45,7 +46,7 @@ type HostLoad struct {
 func (a *API) roomsReport(w http.ResponseWriter, _ *http.Request) {
 	cfg, now := a.Config(), time.Now()
 	rep := RoomsReport{Rooms: []room.Status{}, Load: []HostLoad{}, Auto: cfg.WaitingRoom.Auto.Auto,
-		Active: cfg.WaitingRoom.Active, Idle: cfg.WaitingRoom.Idle.String(), Measured: "30s", Hosts: roomHosts(cfg), NewPerMinute: cfg.WaitingRoom.NewPerMinute, Queue: cfg.WaitingRoom.Queue}
+		Active: cfg.WaitingRoom.Active, Idle: cfg.WaitingRoom.Idle.String(), Measured: "30s", Hosts: roomHosts(cfg), NewPerMinute: cfg.WaitingRoom.NewPerMinute, Queue: cfg.WaitingRoom.Queue, JSON: cfg.WaitingRoom.JSON}
 	rep.AutoOn = rep.Auto.On()
 	if a.Edge != nil && a.Edge.Room != nil {
 		if st := a.Edge.Room.Statuses(now); st != nil {

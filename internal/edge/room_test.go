@@ -2,6 +2,7 @@ package edge
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -213,5 +214,111 @@ func TestWaitingRoomQueues(t *testing.T) {
 				t.Errorf("random: %d %q", resp.StatusCode, body[:min(len(body), 300)])
 			}
 		}
+	}
+}
+
+// waiting_room.json: a client that asks for JSON waits with a ticket and is
+// told where it stands; without it, such a client is turned away.
+func TestWaitingRoomJSON(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		h := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+		h.srv.Room = room.New(room.NewMemory(), func(string) room.Options { return room.Options{Active: 1, Idle: time.Minute, JSON: on} })
+		h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Mode: state.ModeWait, Until: time.Now().Add(time.Hour)})
+		ask := func(ip, accept string) (*http.Response, string) {
+			t.Helper()
+			req, _ := http.NewRequest("GET", h.front.URL+"/api/items", nil)
+			req.Host = "shop.example.com"
+			req.Header.Set("User-Agent", browserUA)
+			req.Header.Set("Accept", accept)
+			req.Header.Set("Sec-Fetch-Mode", "cors")
+			req.Header.Set("X-Forwarded-For", ip)
+			resp, err := h.front.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			return resp, string(b)
+		}
+		h.srv.Room.Visit(context.Background(), "shop.example.com", nil, "198.51.100.1", true, time.Now()) // a browser takes the one place
+		resp, body := ask("203.0.113.2", "application/json, text/plain;q=0.5")
+		if !on {
+			if resp.StatusCode != 503 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
+				t.Errorf("off: %d %q", resp.StatusCode, body)
+			}
+			continue
+		}
+		var out RoomJSON
+		if err := json.Unmarshal([]byte(body), &out); err != nil || resp.StatusCode != 503 || out.WaitingRoom.State != "waiting" ||
+			out.WaitingRoom.Ticket != 1 || out.WaitingRoom.RetrySeconds != 15 || resp.Header.Get("Retry-After") != "15" {
+			t.Errorf("on: %d %q %+v", resp.StatusCode, body, out)
+		}
+		if !strings.Contains(strings.Join(resp.Header.Values("Set-Cookie"), ";"), "tempeh_room=") {
+			t.Errorf("no ticket kept: %v", resp.Header.Values("Set-Cookie"))
+		}
+		// */* is no asking for JSON.
+		if resp, _ := ask("203.0.113.3", "*/*"); !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
+			t.Errorf("*/*: %v", resp.Header)
+		}
+	}
+}
+
+func TestAcceptsJSON(t *testing.T) {
+	for accept, want := range map[string]bool{
+		"application/json": true, "text/html, application/json;q=0.9": true, "application/problem+json": true,
+		"*/*": false, "application/json;q=0": false, "": false, "text/html": false,
+	} {
+		if acceptsJSON(accept) != want {
+			t.Errorf("%q: %v", accept, !want)
+		}
+	}
+}
+
+// With json on, a JSON client takes no place while there is room; when it
+// has to wait, it keeps its ticket by its cookie; with no queue it is told
+// it was turned away.
+func TestWaitingRoomJSONWaits(t *testing.T) {
+	queue := room.QueueFIFO
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+	h.srv.Room = room.New(room.NewMemory(), func(string) room.Options { return room.Options{Active: 1, Idle: time.Minute, JSON: true, Queue: queue} })
+	h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Mode: state.ModeWait, Until: time.Now().Add(time.Hour)})
+	jar, _ := cookiejar.New(nil)
+	app := &http.Client{Transport: h.front.Client().Transport, Jar: jar}
+	ask := func(c *http.Client, ip string) (*http.Response, RoomJSON) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+"/api/items", nil)
+		req.Host = "shop.example.com"
+		req.Header.Set("User-Agent", browserUA)
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("X-Forwarded-For", ip)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out RoomJSON
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		return resp, out
+	}
+	// Room to spare: through, and no place taken.
+	if resp, _ := ask(app, "203.0.113.2"); resp.StatusCode != 200 {
+		t.Fatalf("with room: %d", resp.StatusCode)
+	}
+	if v := h.srv.Room.Visit(context.Background(), "shop.example.com", nil, "198.51.100.1", true, time.Now()); !v.In {
+		t.Fatalf("the place was taken by the app: %+v", v)
+	}
+	// Full now: the app waits with a ticket, and keeps it.
+	resp, out := ask(app, "203.0.113.2")
+	if resp.StatusCode != 503 || out.WaitingRoom.State != "waiting" || out.WaitingRoom.Ticket != 1 {
+		t.Fatalf("full: %d %+v", resp.StatusCode, out)
+	}
+	if _, again := ask(app, "203.0.113.2"); again.WaitingRoom.Ticket != 1 {
+		t.Errorf("asked again: %+v", again)
+	}
+	// No queue: turned away, told when to come back.
+	queue = room.QueueReject
+	resp, out = ask(http.DefaultClient, "203.0.113.9")
+	if resp.StatusCode != 503 || out.WaitingRoom.State != "rejected" || out.WaitingRoom.RetrySeconds < 30 {
+		t.Errorf("rejected: %d %+v", resp.StatusCode, out)
 	}
 }

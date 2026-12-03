@@ -30,6 +30,10 @@ import (
 type Options struct {
 	Active int           // visitors inside at once
 	Idle   time.Duration // a visitor without a request this long has left
+	// JSON: a client that asks for JSON (an app, a page's own script) waits
+	// as a browser does, with a ticket, and is told where it stands in JSON
+	// (the edge answers it); else it is turned away while others wait.
+	JSON bool
 	// Queue is how those who wait get in: QueueFIFO ("", in the order they
 	// came), QueueRandom (by lot among those waiting, whenever they came) or
 	// QueueReject (no queue: a page that says to come back later).
@@ -190,6 +194,9 @@ func New(store Store, options func(host string) Options) *Room {
 
 // Configure takes the hosts' options anew (a reload).
 func (r *Room) Configure(options func(host string) Options) { r.options.Store(&options) }
+
+// For is host's room as it is set, its defaults filled in.
+func (r *Room) For(host string) Options { return r.opt(host) }
 
 func (r *Room) opt(host string) Options {
 	o := (*r.options.Load())(host)

@@ -940,6 +940,12 @@
           <option value="reject">are told to come back (no queue)</option>
           <option value="inherit">as every host (a host's own taken out)</option>
         </select></label>
+      <label class="field" for="room-json"><span class="field__label">apps asking JSON</span>
+        <select id="room-json" class="select">
+          <option value="">as it is</option>
+          <option value="on">wait with a ticket, told where they stand</option>
+          <option value="off">are turned away (503)</option>
+        </select></label>
       <label class="field" for="room-idle"><span class="field__label">idle, every host</span>
         <input id="room-idle" class="input" type="text" maxlength="10" autocomplete="off" placeholder="5m"></label>
       <button class="btn" type="submit">Save</button>

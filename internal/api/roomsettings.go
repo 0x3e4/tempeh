@@ -28,6 +28,9 @@ type RoomSettings struct {
 	Idle         string `json:"idle,omitempty"` // "5m"; for every host only
 	// Queue: fifo, random or reject; "" stays as it is.
 	Queue string `json:"queue,omitempty"`
+	// JSON: a client asking for JSON waits too, told where it stands; nil
+	// stays as it is.
+	JSON *bool `json:"json,omitempty"`
 }
 
 // RoomHost is an entry of waiting_room.hosts: 0 takes every host's.
@@ -36,6 +39,7 @@ type RoomHost struct {
 	Active       int    `json:"active,omitempty"`
 	NewPerMinute int    `json:"new_per_minute,omitempty"`
 	Queue        string `json:"queue,omitempty"`
+	JSON         *bool  `json:"json,omitempty"`
 }
 
 // RoomHostDoc is a waiting_room.hosts entry as tempeh.yaml writes it.
@@ -43,6 +47,7 @@ type RoomHostDoc struct {
 	Active       int    `yaml:"active,omitempty" json:"active,omitempty"`
 	NewPerMinute int    `yaml:"new_per_minute,omitempty" json:"new_per_minute,omitempty"`
 	Queue        string `yaml:"queue,omitempty" json:"queue,omitempty"`
+	JSON         *bool  `yaml:"json,omitempty" json:"json,omitempty"`
 }
 
 // roomHosts are waiting_room.hosts, normalized and sorted.
@@ -50,7 +55,7 @@ func roomHosts(cfg *config.Config) []RoomHost {
 	out := []RoomHost{}
 	for h, o := range cfg.WaitingRoom.Hosts {
 		if n, ok := config.HostPattern(h); ok {
-			out = append(out, RoomHost{Host: n, Active: o.Active, NewPerMinute: o.NewPerMinute, Queue: o.Queue})
+			out = append(out, RoomHost{Host: n, Active: o.Active, NewPerMinute: o.NewPerMinute, Queue: o.Queue, JSON: o.JSON})
 		}
 	}
 	slices.SortFunc(out, func(a, b RoomHost) int { return strings.Compare(a.Host, b.Host) })
@@ -90,8 +95,8 @@ func (a *API) setRoomSettings(w http.ResponseWriter, r *http.Request) {
 	case req.Queue != "" && req.Queue != queueInherit && req.Queue != room.QueueFIFO && req.Queue != room.QueueRandom && req.Queue != room.QueueReject:
 		writeErr(w, http.StatusBadRequest, "queue: fifo, random or reject (for a host, inherit: every host's)")
 		return
-	case req.Active == 0 && req.NewPerMinute == nil && req.Idle == "" && req.Queue == "":
-		writeErr(w, http.StatusBadRequest, "active, new_per_minute, queue or idle: what to change")
+	case req.Active == 0 && req.NewPerMinute == nil && req.Idle == "" && req.Queue == "" && req.JSON == nil:
+		writeErr(w, http.StatusBadRequest, "active, new_per_minute, queue, json or idle: what to change")
 		return
 	}
 	cfg := a.Config()
@@ -112,6 +117,12 @@ func (a *API) setRoomSettings(w http.ResponseWriter, r *http.Request) {
 			note(r, "new_per_minute", *n, "new_per_minute_before", cfg.WaitingRoom.NewPerMinute)
 			if *n != cfg.WaitingRoom.NewPerMinute {
 				ops = append(ops, ConfigOp{Set: []string{"waiting_room", "new_per_minute"}, Value: *n})
+			}
+		}
+		if j := req.JSON; j != nil {
+			note(r, "json", *j, "json_before", cfg.WaitingRoom.JSON)
+			if *j != cfg.WaitingRoom.JSON {
+				ops = append(ops, ConfigOp{Set: []string{"waiting_room", "json"}, Value: *j})
 			}
 		}
 		if req.Queue == queueInherit {
@@ -150,7 +161,7 @@ func (a *API) setRoomSettings(w http.ResponseWriter, r *http.Request) {
 		var was RoomHostDoc
 		for _, h := range roomHosts(cfg) {
 			if h.Host == p {
-				was = RoomHostDoc{Active: h.Active, NewPerMinute: h.NewPerMinute, Queue: h.Queue}
+				was = RoomHostDoc{Active: h.Active, NewPerMinute: h.NewPerMinute, Queue: h.Queue, JSON: h.JSON}
 			}
 		}
 		now := was
@@ -160,19 +171,22 @@ func (a *API) setRoomSettings(w http.ResponseWriter, r *http.Request) {
 		if req.NewPerMinute != nil {
 			now.NewPerMinute = *req.NewPerMinute
 		}
+		if req.JSON != nil {
+			now.JSON = req.JSON
+		}
 		if req.Queue != "" {
 			now.Queue = req.Queue
 			if req.Queue == queueInherit {
 				now.Queue = "" // every host's again
 			}
 		}
-		note(r, "host", p, "active", now.Active, "new_per_minute", now.NewPerMinute, "queue", now.Queue,
-			"before", fmt.Sprintf("active %d, new_per_minute %d, queue %q", was.Active, was.NewPerMinute, was.Queue))
+		note(r, "host", p, "active", now.Active, "new_per_minute", now.NewPerMinute, "queue", now.Queue, "json", jsonText(now.JSON),
+			"before", fmt.Sprintf("active %d, new_per_minute %d, queue %q, json %s", was.Active, was.NewPerMinute, was.Queue, jsonText(was.JSON)))
 		switch {
-		case now == (RoomHostDoc{}):
-			writeErr(w, http.StatusBadRequest, "a host's own entry sets active, new_per_minute, queue or more of them: DELETE it to take every host's")
+		case now.empty():
+			writeErr(w, http.StatusBadRequest, "a host's own entry sets active, new_per_minute, queue, json or more of them: DELETE it to take every host's")
 			return
-		case now != was:
+		case !now.same(was):
 			ops = append(ops, ConfigOp{Set: []string{"waiting_room", "hosts", p}, KeyHost: true, Shape: ShapeRoomHost, Value: now})
 		}
 	}
@@ -224,3 +238,22 @@ func shortDuration(d time.Duration) string {
 
 // queueInherit, as a host's queue, takes its own out: every host's again.
 const queueInherit = "inherit"
+
+// empty reports whether a host's entry sets nothing of its own.
+func (d RoomHostDoc) empty() bool {
+	return d.Active == 0 && d.NewPerMinute == 0 && d.Queue == "" && d.JSON == nil
+}
+
+// same reports whether two entries set the same.
+func (d RoomHostDoc) same(o RoomHostDoc) bool {
+	return d.Active == o.Active && d.NewPerMinute == o.NewPerMinute && d.Queue == o.Queue &&
+		(d.JSON == nil) == (o.JSON == nil) && (d.JSON == nil || *d.JSON == *o.JSON)
+}
+
+// jsonText is a host's json as the audit log says it.
+func jsonText(b *bool) string {
+	if b == nil {
+		return "every host's"
+	}
+	return fmt.Sprint(*b)
+}

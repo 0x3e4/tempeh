@@ -24,6 +24,7 @@ type roomHost struct {
 	active    int    // 0: waiting_room.active
 	newPerMin int    // 0: waiting_room.new_per_minute; -1: no bound
 	queue     string // "": waiting_room.queue
+	json      *bool  // nil: waiting_room.json
 }
 
 // loadWaitingRoom checks waiting_room and fills in its defaults.
@@ -91,10 +92,10 @@ func (c *Config) loadWaitingRoom() error {
 			return fmt.Errorf("waiting_room.hosts[%s].new_per_minute: from 1 to 10000000 (0: waiting_room.new_per_minute, -1: no bound), got %d", h, o.NewPerMinute)
 		case !validQueue(o.Queue):
 			return fmt.Errorf("waiting_room.hosts[%s].queue: fifo, random or reject, got %q", h, o.Queue)
-		case o.Active == 0 && o.NewPerMinute == 0 && o.Queue == "":
-			return fmt.Errorf("waiting_room.hosts[%s]: active, new_per_minute, queue or more of them", h)
+		case o.Active == 0 && o.NewPerMinute == 0 && o.Queue == "" && o.JSON == nil:
+			return fmt.Errorf("waiting_room.hosts[%s]: active, new_per_minute, queue, json or more of them", h)
 		}
-		c.roomHosts = append(c.roomHosts, roomHost{n, o.Active, o.NewPerMinute, o.Queue})
+		c.roomHosts = append(c.roomHosts, roomHost{n, o.Active, o.NewPerMinute, o.Queue, o.JSON})
 	}
 	// The exact names first, then the longest *.domain: the closest wins.
 	slices.SortFunc(c.roomHosts, func(a, b roomHost) int {
@@ -113,11 +114,14 @@ func (c *Config) loadWaitingRoom() error {
 // RoomFor is a host's waiting room (normalized host): waiting_room.hosts'
 // closest entry for it, else waiting_room.active.
 func (c *Config) RoomFor(host string) room.Options {
-	o := room.Options{Active: c.WaitingRoom.Active, Idle: c.WaitingRoom.Idle, NewPerMin: c.WaitingRoom.NewPerMinute, Queue: c.WaitingRoom.Queue}
+	o := room.Options{Active: c.WaitingRoom.Active, Idle: c.WaitingRoom.Idle, NewPerMin: c.WaitingRoom.NewPerMinute, Queue: c.WaitingRoom.Queue, JSON: c.WaitingRoom.JSON}
 	for _, h := range c.roomHosts {
 		if HostMatches([]string{h.pattern}, host) {
 			o.Active = cmp.Or(h.active, o.Active)
 			o.Queue = cmp.Or(h.queue, o.Queue)
+			if h.json != nil {
+				o.JSON = *h.json
+			}
 			switch {
 			case h.newPerMin < 0: // the host's own: no bound
 				o.NewPerMin = 0

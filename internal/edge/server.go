@@ -438,6 +438,7 @@ type reqCtx struct {
 	attack       bool            // everyone on this host has to pass a challenge
 	wait         bool            // the host's waiting room is open (state.ModeWait)
 	room         *room.Verdict   // the waiting room said to wait: answerRoom answers
+	roomJSON     bool            // and it waits as a client asking JSON (waiting_room.json)
 	upstreamBad  bool            // the upstream failed it: no answer, or 502, 503, 504 (room.Load)
 	cleared      bool            // solved a challenge earlier (clearance cookie)
 	privateToken bool            // cleared by a Privacy Pass token in place of a challenge

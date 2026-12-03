@@ -376,6 +376,7 @@ waiting_room:
   idle: 5m                # a visitor without a request this long has left
   new_per_minute: 0       # visitors let in over a minute at most, new and from the queue; 0: no bound
   queue: fifo             # those who wait get in: fifo (in turn), random (by lot) or reject (no queue)
+  json: false             # a client asking for JSON (an app) waits too, with a ticket, told where it stands
   cookie: tempeh_room
   hosts: {}               # shop.example.com: {active: 300, new_per_minute: 60, queue: random}
   # Opens a host's room by itself when its upstream is overloaded: any

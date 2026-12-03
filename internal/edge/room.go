@@ -5,10 +5,12 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -98,7 +100,16 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 		name = "tempeh_room"
 	}
 	pass := s.roomPass(r, req, name)
-	v := s.Room.Visit(r.Context(), stats.Host(req.Host), pass, s.loginKey(req.ClientIP), showsDocument(r), time.Now())
+	host := stats.Host(req.Host)
+	// A client that asks for JSON, on a room that answers it, waits as a
+	// browser does: an app or a page's own script shows where it stands.
+	rc.roomJSON = !showsDocument(r) && acceptsJSON(r.Header.Get("Accept")) && s.Room.For(host).JSON
+	// While there is room it comes through as any client that shows no
+	// page, holding no place; only one that would be turned away waits.
+	v := s.Room.Visit(r.Context(), host, pass, s.loginKey(req.ClientIP), showsDocument(r), time.Now())
+	if rc.roomJSON && !v.In && v.Ticket == 0 && !v.Rejected {
+		v = s.Room.Visit(r.Context(), host, pass, s.loginKey(req.ClientIP), true, time.Now())
+	}
 	if v.Pass != nil {
 		s.setRoomPass(w, r, rc, *v.Pass, name)
 	}
@@ -149,7 +160,16 @@ func (s *Server) answerRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 	h.Set("X-Tempeh-Request-Id", req.ID)
 	retry := int(v.Wait / time.Second)
 	retry = min(max(retry, roomRetryMin), roomRetryMost)
+	if v.Ticket > 0 {
+		// A ticket keeps its turn by asking as often as the waiting page does:
+		// told to wait longer, it would miss it.
+		retry = int(room.Poll / time.Second)
+	}
 	h.Set("Retry-After", strconv.Itoa(retry))
+	if rc.roomJSON {
+		s.answerRoomJSON(w, v, req, retry)
+		return
+	}
 	full := v.Rejected && showsDocument(r) // no queue: a page that says to come back
 	if !full && (v.Ticket == 0 || !showsDocument(r)) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
@@ -241,4 +261,76 @@ func (s *Server) WatchLoad(ctx context.Context, now time.Time) {
 			Title: "waiting room opened by tempeh on " + notify.Untrusted(host, 80),
 			Lines: []string{"upstream overloaded: " + why, "it stays open while it is, and " + a.For.String() + " after"}})
 	}
+}
+
+// RoomJSON is what a client that asked for JSON is told while it waits
+// (waiting_room.json): where it stands, and when to ask again. Its ticket
+// is in the room's cookie, which it sends back.
+type RoomJSON struct {
+	WaitingRoom struct {
+		// State: waiting (in turn), drawing (by lot), rejected (no queue:
+		// come back), full (no ticket).
+		State   string `json:"state"`
+		Ticket  int64  `json:"ticket,omitempty"`
+		Ahead   int64  `json:"ahead,omitempty"`   // in turn: tickets before it
+		Waiting int64  `json:"waiting,omitempty"` // by lot: those who draw with it
+		// WaitSeconds estimates how long it waits yet, 0 when not known;
+		// RetrySeconds is when to ask again: a ticket that stops asking
+		// leaves the queue.
+		WaitSeconds  int    `json:"wait_seconds,omitempty"`
+		RetrySeconds int    `json:"retry_seconds"`
+		Reference    string `json:"reference"`
+	} `json:"waiting_room"`
+}
+
+// answerRoomJSON tells a client that asked for JSON where it stands, with
+// 503 and Retry-After: nothing takes the answer for the site's.
+func (s *Server) answerRoomJSON(w http.ResponseWriter, v *room.Verdict, req *engine.Request, retry int) {
+	var out RoomJSON
+	o := &out.WaitingRoom
+	o.Reference, o.RetrySeconds = req.ID, retry
+	switch {
+	case v.Rejected:
+		o.State = "rejected"
+	case v.Lot:
+		o.State, o.Ticket, o.Waiting = engine.RoomDrawing, v.Ticket, max(v.Waiting-1, 0)
+	case v.Ticket > 0:
+		o.State, o.Ticket, o.Ahead = engine.RoomWaiting, v.Ticket, v.Ahead
+	default:
+		o.State = engine.RoomFull
+	}
+	if v.Ticket > 0 {
+		// A ticket keeps its place by asking: as the waiting page does.
+		o.RetrySeconds = int(room.Poll / time.Second)
+		w.Header().Set("Retry-After", strconv.Itoa(o.RetrySeconds))
+		o.WaitSeconds = int(v.Wait / time.Second)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// acceptsJSON reports whether an Accept header names JSON (application/json
+// or a +json type) with a weight above zero; */* alone is not asking for it.
+func acceptsJSON(accept string) bool {
+	for _, part := range strings.Split(accept, ",") {
+		mt, params, _ := strings.Cut(part, ";")
+		mt = strings.ToLower(strings.TrimSpace(mt))
+		if mt != "application/json" && !strings.HasSuffix(mt, "+json") {
+			continue
+		}
+		q := 1.0
+		for _, p := range strings.Split(params, ";") {
+			k, val, _ := strings.Cut(strings.TrimSpace(p), "=")
+			if strings.EqualFold(strings.TrimSpace(k), "q") {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil {
+					q = f
+				}
+			}
+		}
+		if q > 0 {
+			return true
+		}
+	}
+	return false
 }

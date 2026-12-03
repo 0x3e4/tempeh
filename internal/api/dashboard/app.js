@@ -1300,8 +1300,8 @@
         say(tr("idle is for every host only: save it with the host all."), true);
         return;
       }
-      const queue = $("room-queue").value;
-      if (!activeText && !perText && !idle && !queue) {
+      const queue = $("room-queue").value, jsonWait = $("room-json").value;
+      if (!activeText && !perText && !idle && !queue && !jsonWait) {
         say(tr("Nothing to save: fill in what to change."), true);
         return;
       }
@@ -1310,10 +1310,12 @@
       if (perText) body.new_per_minute = perMin === 0 && !every ? -1 : perMin; // a host's own "no bound"
       if (idle) body.idle = idle;
       if (queue) body.queue = queue;
+      if (jsonWait) body.json = jsonWait === "on";
       doing(async () => {
         await write("PUT", "api/rooms/settings", JSON.stringify(body));
         for (const id of ["room-active", "room-per-min", "room-idle"]) $(id).value = "";
         $("room-queue").value = "";
+        $("room-json").value = "";
       }, every ? tr("Saved for every host.") : tr("Saved for {host}.", { host }));
     };
   }
@@ -5649,9 +5651,10 @@
       tr("A room takes {n} visitors at once; one without a request for {idle} has left.", { n: fmt(rep.active), idle: clean(String(rep.idle || "").replace(/(\D)0s$/, "$1").replace(/h0m$/, "h")) }),
       " " + (rep.new_per_minute ? tr("It lets in {n} a minute at most, and {queue}.", { n: fmt(rep.new_per_minute), queue: queueText(rep.queue) })
         : tr("It lets in as many a minute as there are places, and {queue}.", { queue: queueText(rep.queue) })),
+      rep.json ? " " + tr("Apps asking for JSON wait too, told where they stand.") : null,
       own.length ? " " + tr("Hosts with a number of their own:") : null,
       ...own.map((h, i) => el("span", { key: h.host, class: "room-own" }, i ? ", " : " ", el("code", {}, clean(h.host)),
-        " " + [h.active ? fmt(h.active) : "", h.new_per_minute ? perMinText(Math.max(h.new_per_minute, 0)) : "", h.queue ? queueText(h.queue) : ""].filter(Boolean).join(", "),
+        " " + [h.active ? fmt(h.active) : "", h.new_per_minute ? perMinText(Math.max(h.new_per_minute, 0)) : "", h.queue ? queueText(h.queue) : "", h.json === true ? tr("apps asking JSON wait") : h.json === false ? tr("apps asking JSON are turned away") : ""].filter(Boolean).join(", "),
         roomEditable() ? el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {host}'s own number out", { host: h.host }),
           onclick: () => doing(() => write("DELETE", "api/rooms/settings/hosts/" + encodeURIComponent(h.host)), tr("{host} takes every host's numbers again.", { host: h.host })) }, "×") : null)));
     const a = rep.auto || {};
