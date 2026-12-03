@@ -313,11 +313,15 @@ type Config struct {
 		// NewPerMinute bounds the visitors let in over a minute, new and from
 		// the queue; 0, the default, none.
 		NewPerMinute int `yaml:"new_per_minute"`
-		// Hosts set Active, and NewPerMinute, for a host name or *.domain;
+		// Queue is how those who wait get in: fifo (the default, in the order
+		// they came), random (by lot) or reject (no queue).
+		Queue string `yaml:"queue"`
+		// Hosts set Active), and NewPerMinute, for a host name or *.domain;
 		// 0 takes every host's.
 		Hosts map[string]struct {
-			Active       int `yaml:"active"`
-			NewPerMinute int `yaml:"new_per_minute"` // 0: waiting_room.new_per_minute; -1: no bound
+			Active       int    `yaml:"active"`
+			NewPerMinute int    `yaml:"new_per_minute"` // 0: waiting_room.new_per_minute; -1: no bound
+			Queue        string `yaml:"queue"`          // "": waiting_room.queue
 		} `yaml:"hosts"`
 		// Auto opens a host's waiting room by itself when its upstream is
 		// overloaded, for For after the last overload; Hosts narrows it (as

@@ -131,6 +131,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /v1/cache/purge` (operator): a purge empties every worker's cache
   of a host, or of the paths under a prefix, through the shared data
   directory or Redis (`cache_purges`), and is kept an hour.
+- How those who wait get in, `waiting_room.queue` (and a host's own):
+  `fifo` in the order they came, as before; `random` by lot, each second's
+  free places drawn by one worker among those whose page asked lately, so
+  coming first or asking more often is no head start; `reject` no queue,
+  a page that says to come back (`503`, `Retry-After`) for one who comes
+  while the host is full. The
+  waiting page says so in its 11 languages, and its Chinese has the room's
+  texts now too. Set in the protection menu, under *status*, with `tempeh
+  ctl wait -queue` and `queue` in `PUT /v1/rooms/settings`. A queue whose
+  pages all stopped asking for `idle` counts as empty: the next visitor
+  comes straight in. Waiting-room decisions say `drawing` and `rejected`.
 - A waiting room lets visitors in at a pace: `waiting_room.new_per_minute`
   (and a host's own) bounds those let in over any minute, straight in and
   from the queue together, and the queue moves a sixtieth of it a second, so
@@ -156,6 +167,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A waiting room's ticket whose turn came while its holder was away (its
+  place held 45 seconds, then given on) is void: the holder takes a new
+  one, behind the others, instead of coming in later past the room.
 - A sticky upstream's cookie (`balance.sticky: cookie`) is added to the
   answer after the cache, so it no longer keeps an answer from being
   kept, and is never given to another visitor.

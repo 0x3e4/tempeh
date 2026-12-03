@@ -30,11 +30,22 @@ import (
 type Options struct {
 	Active int           // visitors inside at once
 	Idle   time.Duration // a visitor without a request this long has left
+	// Queue is how those who wait get in: QueueFIFO ("", in the order they
+	// came), QueueRandom (by lot among those waiting, whenever they came) or
+	// QueueReject (no queue: a page that says to come back later).
+	Queue string
 	// NewPerMin bounds the visitors let in over the last minute, new and
 	// from the queue together, so an upstream that just came up, or a
 	// launch, is not given every place at once; 0 for no bound.
 	NewPerMin int
 }
+
+// How a room lets those who wait in (Options.Queue).
+const (
+	QueueFIFO   = "fifo"
+	QueueRandom = "random"
+	QueueReject = "reject"
+)
 
 const (
 	// Poll is how often the waiting page asks again.
@@ -72,6 +83,14 @@ type Store interface {
 	// Admitted adds n to the visitors let in on host in minute (Unix
 	// minutes) and returns how many there are (n 0 reads).
 	Admitted(ctx context.Context, host string, minute, n int64) (int64, error)
+	// MarkWaiting notes that a ticket waiting by lot asked at at; Waiting
+	// counts those that asked since since, and forgets those before.
+	MarkWaiting(ctx context.Context, host string, at time.Time, member string) error
+	Waiting(ctx context.Context, host string, since time.Time) (int64, error)
+	// Pick draws up to n of those waiting since since at random, and drops
+	// those before; Unwait takes members out of the waiting.
+	Pick(ctx context.Context, host string, since time.Time, n int64) ([]string, error)
+	Unwait(ctx context.Context, host string, members ...string) error
 }
 
 // Pass is what a visitor holds, in its cookie: a place inside, or a
@@ -101,6 +120,13 @@ type Verdict struct {
 	// Full: no place for one without a pass, and others wait: a client
 	// that is no browser gets 503.
 	Full bool
+	// Lot: it waits by lot (QueueRandom): Ahead means nothing, Waiting is
+	// how many draw with it. Rejected: no place and no queue (QueueReject).
+	Lot      bool
+	Waiting  int64
+	Rejected bool
+	// void: the ticket asked with is no longer good (ticket); not an answer.
+	void bool
 }
 
 // Status is a host's room as this worker last read it.
@@ -112,9 +138,12 @@ type Status struct {
 	PerMin   float64 `json:"per_min"`  // tickets let in a minute, lately
 	// NewPerMin is Options.NewPerMin (0: no bound); NewLastMin the visitors
 	// let in over the last minute, as it counts them.
-	NewPerMin  int       `json:"new_per_min,omitempty"`
-	NewLastMin int64     `json:"new_last_min,omitempty"`
-	Read       time.Time `json:"read"`
+	NewPerMin  int   `json:"new_per_min,omitempty"`
+	NewLastMin int64 `json:"new_last_min,omitempty"`
+	// Queue is Options.Queue: "" (fifo), random or reject; waiting by lot,
+	// Waiting counts those whose page asked lately.
+	Queue string    `json:"queue,omitempty"`
+	Read  time.Time `json:"read"`
 }
 
 type point struct {
@@ -131,8 +160,10 @@ type queue struct {
 	// before, as read at read in minute newMinute; newLocal those this
 	// worker let in since.
 	newCur, newPrev, newMinute, newLocal int64
-	history                              []point
-	visited                              time.Time
+	// waiters are the tickets waiting by lot whose page asked lately.
+	waiters int64
+	history []point
+	visited time.Time
 }
 
 // Room keeps the waiting rooms of the hosts that have one on.
@@ -187,7 +218,10 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 		pass = nil // its place went: it comes in again as anyone
 	}
 	if pass != nil && pass.Ticket {
-		return r.ticket(ctx, host, pass.N, false, o, now)
+		if v := r.ticket(ctx, host, pass.N, false, o, now); !v.void {
+			return v
+		}
+		pass = nil // its ticket went void: it comes in again as anyone
 	}
 	if !browser {
 		if r.free(q, o) {
@@ -198,7 +232,9 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 	if t, err := r.store.TicketOf(ctx, host, addr); err != nil {
 		return r.failed()
 	} else if t > 0 {
-		return r.ticket(ctx, host, t, true, o, now)
+		if v := r.ticket(ctx, host, t, true, o, now); !v.void {
+			return v
+		}
 	}
 	// One place an address, as one ticket: a browser that comes again
 	// without its cookie gets the place its address holds, while it is
@@ -237,6 +273,11 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 		r.mu.Unlock()
 		return Verdict{In: true, Pass: &p}
 	}
+	if o.Queue == QueueReject {
+		// No queue: come back later. Those holding a ticket from before
+		// still get in in turn.
+		return Verdict{Full: true, Rejected: true, Wait: rejectWait}
+	}
 	n, err := r.store.Tickets(ctx, host, 1)
 	if err != nil {
 		return r.failed()
@@ -258,7 +299,67 @@ func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o O
 	served := r.queues[host].served
 	r.mu.Unlock()
 	if n <= served {
+		// Its turn came: in, while the place held for it is (move), or it
+		// is in use. A turn it missed, or a queue counted as empty (move)
+		// while it was away, leaves the ticket void: its holder comes in
+		// again as anyone, and no old ticket gets in past the room.
 		p := Pass{Inside: true, Ticket: true, N: n}
+		seen, ok, err := r.store.Seen(ctx, host, p.member())
+		if err != nil {
+			return r.failed()
+		}
+		if !ok || now.Sub(seen) > o.Idle {
+			return Verdict{void: true}
+		}
+		if err := r.store.Mark(ctx, host, now, p.member()); err != nil {
+			return r.failed()
+		}
+		_ = r.store.Unwait(ctx, host, p.member())
+		r.mu.Lock()
+		r.touch(host+" "+p.member(), now)
+		r.mu.Unlock()
+		return Verdict{In: true, Pass: &p}
+	}
+	if o.Queue == QueueRandom {
+		return r.draw(ctx, host, n, given, o, now)
+	}
+	// Still waiting: its page asks, so the queue is not empty (move).
+	if err := r.store.MarkWaiting(ctx, host, now, Pass{Ticket: true, N: n}.member()); err != nil {
+		return r.failed()
+	}
+	v := Verdict{Ticket: n, Ahead: n - served - 1, Full: true}
+	v.Wait = r.wait(host, v.Ahead+1)
+	if given {
+		v.Pass = &Pass{Ticket: true, N: n}
+	}
+	return v
+}
+
+// rejectWait is when a visitor turned away (QueueReject) is told to come
+// back.
+const rejectWait = 2 * time.Minute
+
+// draw is a visitor with ticket n waiting by lot (QueueRandom). The lot is
+// drawn by the worker that leads each second (pick): it takes as many of
+// those whose page asked lately as places came free, each with the same
+// chance whenever it came, and holds their places for them. Asking more
+// often wins nothing: it only keeps the ticket among those that draw.
+func (r *Room) draw(ctx context.Context, host string, n int64, given bool, o Options, now time.Time) Verdict {
+	p := Pass{Inside: true, Ticket: true, N: n}
+	// Among those who draw first, then whether it was drawn: the leader
+	// holds a place (Mark) before it takes the drawn out of the draw
+	// (Unwait), so one drawn meanwhile is found drawn here, and taken out.
+	if err := r.store.MarkWaiting(ctx, host, now, p.member()); err != nil {
+		return r.failed()
+	}
+	// Drawn, or inside already (a cookie lost, another browser of the
+	// address): its place, while it is held or in use.
+	if seen, ok, err := r.store.Seen(ctx, host, p.member()); err != nil {
+		return r.failed()
+	} else if ok && now.Sub(seen) <= o.Idle {
+		if err := r.store.Unwait(ctx, host, p.member()); err != nil {
+			return r.failed()
+		}
 		if err := r.store.Mark(ctx, host, now, p.member()); err != nil {
 			return r.failed()
 		}
@@ -267,8 +368,10 @@ func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o O
 		r.mu.Unlock()
 		return Verdict{In: true, Pass: &p}
 	}
-	v := Verdict{Ticket: n, Ahead: n - served - 1, Full: true}
-	v.Wait = r.wait(host, v.Ahead+1)
+	r.mu.Lock()
+	waiting := max(r.queues[host].waiters, 1)
+	r.mu.Unlock()
+	v := Verdict{Ticket: n, Full: true, Lot: true, Waiting: waiting}
 	if given {
 		v.Pass = &Pass{Ticket: true, N: n}
 	}
@@ -456,9 +559,18 @@ func (r *Room) read(ctx context.Context, host string, q *queue, o Options, now t
 			return
 		}
 	}
+	var waiters int64
+	if o.Queue == QueueRandom {
+		var err error
+		if waiters, err = r.store.Waiting(ctx, host, now.Add(-2*Poll)); err != nil {
+			r.Failed.Add(1)
+			return
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	q.active, q.tickets, q.served, q.read, q.admitted = active, tickets, served, now, 0
+	q.waiters = waiters
 	q.newCur, q.newPrev, q.newMinute, q.newLocal = cur, prev, m, 0
 	q.history = append(q.history, point{now, served})
 	for len(q.history) > 1 && now.Sub(q.history[0].at) > rateWindow {
@@ -505,6 +617,69 @@ func (r *Room) Tick(ctx context.Context, now time.Time) {
 }
 
 // move lets in as many tickets as places are free.
+// pick draws this second's lot (QueueRandom): as many of those whose page
+// asked lately as places are free, at the pace, at random, and holds
+// their places as the queue does (marked as if seen hold before Idle ran
+// out). They leave the waiting, and count towards the pace now.
+func (r *Room) pick(ctx context.Context, host string, o Options, active int64, now time.Time) {
+	since := now.Add(-2 * Poll)
+	waiting, err := r.store.Waiting(ctx, host, since)
+	if err != nil {
+		r.Failed.Add(1)
+		return
+	}
+	n := min(int64(o.Active)-active, waiting)
+	m := now.Unix() / 60
+	if o.NewPerMin > 0 && n > 0 {
+		cur, err4 := r.store.Admitted(ctx, host, m, 0)
+		prev, err5 := r.store.Admitted(ctx, host, m-1, 0)
+		if err4 != nil || err5 != nil {
+			r.Failed.Add(1)
+			return
+		}
+		left := int64(math.Ceil(float64(o.NewPerMin) - sliding(prev, cur, now)))
+		n = min(n, left, max(1, (int64(o.NewPerMin)+59)/60))
+	}
+	if n <= 0 {
+		return
+	}
+	picked, err := r.store.Pick(ctx, host, since, n)
+	if err != nil {
+		r.Failed.Add(1)
+		return
+	}
+	// One inside already (its draw came while it was taken out) is no
+	// waiter: out of the draw, its place not given twice.
+	var drawn, inside []string
+	for _, mb := range picked {
+		if seen, ok, err := r.store.Seen(ctx, host, mb); err == nil && ok && now.Sub(seen) <= o.Idle {
+			inside = append(inside, mb)
+		} else {
+			drawn = append(drawn, mb)
+		}
+	}
+	if len(inside) > 0 {
+		_ = r.store.Unwait(ctx, host, inside...)
+	}
+	if len(drawn) == 0 {
+		return
+	}
+	if o.NewPerMin > 0 {
+		if _, err := r.store.Admitted(ctx, host, m, int64(len(drawn))); err != nil {
+			r.Failed.Add(1)
+			return
+		}
+	}
+	// The member a ticket waits under is the one it is let in under.
+	if err := r.store.Mark(ctx, host, now.Add(-o.Idle+hold), drawn...); err != nil {
+		r.Failed.Add(1)
+		return
+	}
+	if err := r.store.Unwait(ctx, host, drawn...); err != nil {
+		r.Failed.Add(1)
+	}
+}
+
 func (r *Room) move(ctx context.Context, host string, o Options, now time.Time) {
 	_ = r.store.Forget(ctx, host, now.Add(-o.Idle))
 	active, err1 := r.store.Active(ctx, host, now.Add(-o.Idle))
@@ -512,6 +687,24 @@ func (r *Room) move(ctx context.Context, host string, o Options, now time.Time) 
 	served, err3 := r.store.Served(ctx, host, 0)
 	if err1 != nil || err2 != nil || err3 != nil {
 		r.Failed.Add(1)
+		return
+	}
+	if tickets > served {
+		// Tickets out, and no page of one asked for Idle: those who had them
+		// left (or were drawn by lot). The queue is empty: it counts as
+		// served, so whoever comes next comes straight in, and a queue
+		// switched to another way does not let in tickets nobody holds. Idle,
+		// not a few polls: a tab in the background asks seldom.
+		if w, err := r.store.Waiting(ctx, host, now.Add(-o.Idle)); err == nil && w == 0 {
+			if _, err := r.store.Served(ctx, host, tickets-served); err != nil {
+				r.Failed.Add(1)
+				return
+			}
+			served = tickets
+		}
+	}
+	if o.Queue == QueueRandom {
+		r.pick(ctx, host, o, active, now)
 		return
 	}
 	n := min(int64(o.Active)-active, tickets-served)
@@ -554,6 +747,7 @@ func (r *Room) move(ctx context.Context, host string, o Options, now time.Time) 
 	if _, err := r.store.Served(ctx, host, n); err != nil {
 		r.Failed.Add(1)
 	}
+	_ = r.store.Unwait(ctx, host, members...) // let in: they wait no more
 }
 
 // wait estimates how long ahead tickets take, from how fast the queue
@@ -585,6 +779,11 @@ func (r *Room) Statuses(now time.Time) []Status {
 		o := r.opt(h)
 		st := Status{Host: h, Active: q.active + q.admitted, Capacity: o.Active, Waiting: max(0, q.tickets-q.served), Read: q.read,
 			NewPerMin: o.NewPerMin}
+		if o.Queue == QueueRandom {
+			st.Queue, st.Waiting = o.Queue, q.waiters
+		} else if o.Queue == QueueReject {
+			st.Queue = o.Queue
+		}
 		if o.NewPerMin > 0 {
 			st.NewLastMin = int64(newLastMinute(q, now))
 		}

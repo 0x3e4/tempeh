@@ -21,15 +21,17 @@ waiting_room:
   active: 1000         # visitors inside at once, per host
   idle: 5m             # a visitor without a request this long has left
   new_per_minute: 0    # visitors let in over a minute at most; 0: no bound
+  queue: fifo          # those who wait get in: fifo, random or reject
   cookie: tempeh_room
   hosts:
-    shop.example.com: { active: 300, new_per_minute: 60 }
+    shop.example.com: { active: 300, new_per_minute: 60, queue: random }
     "*.example.net": { active: 50 }
 ```
 
 Applied on reload. While the room is open and the host is not full,
 nobody waits: a visitor comes straight in. A host's own entry sets
-`active`, `new_per_minute` or both; what it leaves out is every host's.
+`active`, `new_per_minute`, `queue` or more of them; what it leaves out
+is every host's.
 
 ## A pace, not only a number
 
@@ -54,19 +56,45 @@ A host's own `new_per_minute` goes over every host's; `-1` gives it none,
 under a pace for every host. A ticket let in whose visitor never comes
 back counts as one let in.
 
+## In turn, by lot, or not at all
+
+How those who wait get in, `queue`:
+
+| | |
+|---|---|
+| `fifo` | in the order they came, the default: the waiting page says how many are ahead |
+| `random` | by lot: each second, the places that came free are drawn among those waiting, each with the same chance whenever it came. Coming first is no head start, so a bot that is there at the second the room opens gains nothing. The page says how many wait with the visitor, not how many are ahead |
+| `reject` | no queue: one who comes while the host is full gets a page that says to come back in a few minutes (`503`, `Retry-After`), and no ticket. Those inside keep their places |
+
+By lot, the visitors do not draw themselves: each second, one worker
+draws as many as places came free, within `active` and the pace, among
+those whose page asked in the last half minute, and holds each one's
+place for it as the queue does (45 seconds). Its page finds it drawn the
+next time it asks. Asking more often than the page does wins nothing; a
+ticket whose page stopped asking leaves the draw.
+
+When no page of a ticket asked for `idle`, those who had tickets have
+left: the queue counts as empty, and the next visitor comes straight in,
+whichever way the room is set. A switch from one way to another takes
+the tickets as they are: drawn by lot, or let in by number.
+
+A host's own `queue` goes over every host's; `inherit` in the API, *as
+every host* on the dashboard, takes it out again.
+
 ## Changed on the dashboard
 
 An admin changes the numbers without the file at hand: in the protection
 menu, *Open the waiting room* shows how many the host picked takes, and
-lets in a minute; numbers changed there are written into tempeh.yaml
-before the room opens (for *all hosts*, every host's). *System* →
-*status* lists the numbers, each host's own with × to take it out, and
-saves `active`, `new_per_minute` and `idle` for every host, or `active`
-and `new_per_minute` for a host's own; a field left empty stays as it is.
+lets in a minute, and how those who wait get in; what is changed there
+is written into tempeh.yaml before the room opens (for *all hosts*, every
+host's). *System* → *status* lists them, each host's own with × to take
+it out, and saves `active`, `new_per_minute`, `queue` and `idle` for
+every host, or all but `idle` for a host's own; a field left empty stays
+as it is.
 Or:
 
 ```sh
-tempeh ctl wait shop.example.com -for 2h -active 300 -per-minute 60
+tempeh ctl wait shop.example.com -for 2h -active 300 -per-minute 60 -queue random
 ```
 
 Like every change from the dashboard, it needs `dashboard.actions` and
@@ -80,7 +108,7 @@ reaches every worker, and a room open now takes the new number at once.
 | Inside | a visitor who came in keeps its place while it is active: a request within `idle`. Its place is a cookie, bound to its network (/24, /64) and the host. |
 | Full | a browser that comes then gets a ticket, the next number in the host's queue, and the waiting page: how many are ahead and about how long it takes, measured on how fast the queue moved lately. |
 | The page | refreshes itself every 15 seconds, without JavaScript, on the same address: when it is the visitor's turn, that address loads. |
-| Letting in | every second, one worker lets in as many tickets as places came free. A place let in is held for its visitor for 45 seconds; one who left does not come, and the place is free again. |
+| Letting in | every second, one worker lets in as many tickets as places came free. A place let in is held for its visitor for 45 seconds; one who left does not come, and the place is free again. One who comes back after its place went has missed its turn: its ticket is void, and it takes a new one. |
 | One ticket an address | an address (IPv6: its /64) that comes again without its cookie gets the ticket it holds, so a client cannot push the others back with many. |
 | One place an address | the same for a place inside: while the place its address holds is in use, a browser coming without its cookie gets that one, not another, so a client cannot take every place. People behind one address share it. |
 | Not a browser | an API client, a script or a crawler, verified bots too, comes through while there is room and holds no place; while visitors wait, it gets `503` with `Retry-After`. A request that carries a place, such as a page's own XHR, comes through. |
@@ -89,7 +117,7 @@ The waiting room comes after the rules. What a rule blocks, challenges or
 tarpits is answered so; only what they let through waits. A request that
 waits is a decision like any other: *challenge*, by the rule
 `waiting-room`, with the ticket and how many are ahead in its reason and in
-`room` (`state`: `inside`, `let_in`, `waiting`, `full` or `passed`).
+`room` (`state`: `inside`, `let_in`, `waiting`, `drawing` (by lot), `full`, `rejected` (no queue) or `passed`).
 
 With [Redis](several-hosts-redis.md#several-hosts-redis), all workers keep
 one queue per host: the places, the tickets and the address that holds

@@ -141,3 +141,28 @@ func TestRoomNoBoundForAHost(t *testing.T) {
 		t.Errorf("blog %+v", o)
 	}
 }
+
+// queue: for every host and a host's own, kept beside its numbers.
+func TestRoomQueue(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"queue":"lifo"}`), nil); code != 400 {
+		t.Errorf("an unknown queue: %d", code)
+	}
+	var rep RoomsReport
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"queue":"random"}`), &rep); code != 200 || rep.Queue != "random" {
+		t.Fatalf("every host's: %d %+v", code, rep)
+	}
+	fileHas(t, path, "  queue: random\n")
+	e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"host":"shop.example.com","active":50}`), nil)
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"host":"shop.example.com","queue":"reject"}`), nil); code != 200 {
+		t.Fatalf("a host's: %d", code)
+	}
+	fileHas(t, path, "    shop.example.com:\n      active: 50\n      queue: reject\n")
+	if o := e.a.Config().RoomFor("shop.example.com"); o.Queue != "reject" || o.Active != 50 {
+		t.Errorf("shop %+v", o)
+	}
+	if o := e.a.Config().RoomFor("blog.example.com"); o.Queue != "random" {
+		t.Errorf("blog %+v", o)
+	}
+}

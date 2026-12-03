@@ -118,6 +118,12 @@
           <input id="guard-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric">
           <label for="guard-per-min" class="field__label">let in a minute, at most</label>
           <input id="guard-per-min" class="input" type="number" min="0" max="10000000" step="1" inputmode="numeric" placeholder="no bound">
+          <label for="guard-queue" class="field__label">those who wait</label>
+          <select id="guard-queue" class="select">
+            <option value="fifo">get in in turn</option>
+            <option value="random">get in by lot</option>
+            <option value="reject">are told to come back (no queue)</option>
+          </select>
           <p class="meta" id="guard-room-note"></p>
         </div>
         <div class="chips" role="group" aria-label="For how long">
@@ -926,6 +932,14 @@
         <input id="room-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric" placeholder="as it is"></label>
       <label class="field" for="room-per-min"><span class="field__label">let in a minute, at most</span>
         <input id="room-per-min" class="input" type="number" min="0" max="10000000" step="1" inputmode="numeric" placeholder="as it is"></label>
+      <label class="field" for="room-queue"><span class="field__label">those who wait</span>
+        <select id="room-queue" class="select">
+          <option value="">as it is</option>
+          <option value="fifo">get in in turn</option>
+          <option value="random">get in by lot</option>
+          <option value="reject">are told to come back (no queue)</option>
+          <option value="inherit">as every host (a host's own taken out)</option>
+        </select></label>
       <label class="field" for="room-idle"><span class="field__label">idle, every host</span>
         <input id="room-idle" class="input" type="text" maxlength="10" autocomplete="off" placeholder="5m"></label>
       <button class="btn" type="submit">Save</button>

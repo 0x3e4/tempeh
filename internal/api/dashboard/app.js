@@ -1300,7 +1300,8 @@
         say(tr("idle is for every host only: save it with the host all."), true);
         return;
       }
-      if (!activeText && !perText && !idle) {
+      const queue = $("room-queue").value;
+      if (!activeText && !perText && !idle && !queue) {
         say(tr("Nothing to save: fill in what to change."), true);
         return;
       }
@@ -1308,9 +1309,11 @@
       if (activeText) body.active = active;
       if (perText) body.new_per_minute = perMin === 0 && !every ? -1 : perMin; // a host's own "no bound"
       if (idle) body.idle = idle;
+      if (queue) body.queue = queue;
       doing(async () => {
         await write("PUT", "api/rooms/settings", JSON.stringify(body));
         for (const id of ["room-active", "room-per-min", "room-idle"]) $(id).value = "";
+        $("room-queue").value = "";
       }, every ? tr("Saved for every host.") : tr("Saved for {host}.", { host }));
     };
   }
@@ -2198,7 +2201,7 @@
     if (c.asn) facts.push([tr("network"), el("button", { type: "button", class: "link", title: tr("Show decisions from this network"), onclick: () => filterBy("asn", c.asn) }, clean("AS" + c.asn + " " + (c.as_org || "")) + (c.hosting ? ", " + tr("rents out servers") : ""))]);
     // What the waiting room said, while one was open for the host.
     if (r.room && r.room.state) {
-      const ROOM = { inside: tr("inside: it holds a place"), let_in: tr("let in now"), waiting: tr("waiting"), full: tr("full: no page to wait on, told to come back"), passed: tr("through, holding no place") };
+      const ROOM = { inside: tr("inside: it holds a place"), let_in: tr("let in now"), waiting: tr("waiting"), full: tr("full: no page to wait on, told to come back"), passed: tr("through, holding no place"), drawing: tr("waiting to be drawn by lot"), rejected: tr("full, and no queue: told to come back") };
       facts.push([tr("waiting room"), clean((ROOM[r.room.state] || r.room.state) +
         (r.room.ticket ? ", " + tr("ticket {n}", { n: fmt(r.room.ticket) }) : "") + (r.room.state === "waiting" ? ", " + tr("{n} ahead", { n: fmt(r.room.ahead || 0) }) : ""))]);
     }
@@ -5640,13 +5643,15 @@
       box.replaceChildren();
       return;
     }
+    const queueText = (q) => q === "random" ? tr("those who wait get in by lot") : q === "reject" ? tr("no queue: those who come when it is full are told to come back") : tr("those who wait get in in turn");
     const perMinText = (n) => n ? tr("{n} a minute", { n: fmt(n) }) : tr("no bound a minute");
     const takes = el("p", { class: "meta" },
       tr("A room takes {n} visitors at once; one without a request for {idle} has left.", { n: fmt(rep.active), idle: clean(String(rep.idle || "").replace(/(\D)0s$/, "$1").replace(/h0m$/, "h")) }),
-      " " + tr("It lets in {rate}.", { rate: perMinText(rep.new_per_minute) }),
+      " " + (rep.new_per_minute ? tr("It lets in {n} a minute at most, and {queue}.", { n: fmt(rep.new_per_minute), queue: queueText(rep.queue) })
+        : tr("It lets in as many a minute as there are places, and {queue}.", { queue: queueText(rep.queue) })),
       own.length ? " " + tr("Hosts with a number of their own:") : null,
       ...own.map((h, i) => el("span", { key: h.host, class: "room-own" }, i ? ", " : " ", el("code", {}, clean(h.host)),
-        " " + [h.active ? fmt(h.active) : "", h.new_per_minute ? perMinText(Math.max(h.new_per_minute, 0)) : ""].filter(Boolean).join(", "),
+        " " + [h.active ? fmt(h.active) : "", h.new_per_minute ? perMinText(Math.max(h.new_per_minute, 0)) : "", h.queue ? queueText(h.queue) : ""].filter(Boolean).join(", "),
         roomEditable() ? el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {host}'s own number out", { host: h.host }),
           onclick: () => doing(() => write("DELETE", "api/rooms/settings/hosts/" + encodeURIComponent(h.host)), tr("{host} takes every host's numbers again.", { host: h.host })) }, "×") : null)));
     const a = rep.auto || {};
@@ -5664,7 +5669,7 @@
       ], (r) => el("tr", { key: r.host },
         el("td", { class: "nowrap" }, hostCell(r.host)),
         el("td", { class: "num" }, fmt(r.active) + " / " + fmt(r.capacity)),
-        el("td", { class: "num" }, fmt(r.waiting)),
+        el("td", { class: "num" }, fmt(r.waiting), r.queue === "random" ? el("span", { class: "fact__sub" }, tr("by lot")) : r.queue === "reject" ? el("span", { class: "fact__sub" }, tr("no queue")) : null),
         el("td", { class: "num opt" }, r.new_per_min ? fmt(r.new_last_min) + " / " + fmt(r.new_per_min) : r.per_min >= 0.1 ? fmt(Math.round(r.per_min)) : "")), { cls: "compact", label: tr("Room pages") }) : null,
       load.length ? el("h4", { class: "storage-head" }, tr("The upstream, the last {window}, on this worker", { window: rep.measured })) : null,
       load.length ? grid("room-load", load, [
@@ -5703,11 +5708,12 @@
   function roomFor(host) {
     const rep = state.rooms;
     if (!rep) return null;
-    const every = { active: rep.active, perMin: rep.new_per_minute || 0 };
+    const every = { active: rep.active, perMin: rep.new_per_minute || 0, queue: rep.queue || "fifo" };
     if (host === "all") return every;
     const own = (rep.hosts || []).filter((h) => h.host === host || h.host.startsWith("*.") && host.endsWith(h.host.slice(1)))
       .sort((a, b) => (a.host.startsWith("*.") - b.host.startsWith("*.")) || b.host.length - a.host.length);
-    return own.length ? { active: own[0].active || every.active, perMin: own[0].new_per_minute < 0 ? 0 : own[0].new_per_minute || every.perMin } : every;
+    return own.length ? { active: own[0].active || every.active, perMin: own[0].new_per_minute < 0 ? 0 : own[0].new_per_minute || every.perMin,
+      queue: own[0].queue || every.queue } : every;
   }
 
   const roomEditable = () => allowed.admin && writesConfig();
@@ -5723,7 +5729,10 @@
     per.value = o && o.perMin ? String(o.perMin) : "";
     input.dataset.was = input.value;
     per.dataset.was = per.value;
-    input.disabled = per.disabled = !roomEditable();
+    const queue = $("guard-queue");
+    queue.value = o ? o.queue : "fifo";
+    queue.dataset.was = queue.value;
+    input.disabled = per.disabled = queue.disabled = !roomEditable();
     $("guard-room-note").textContent = roomEditable()
       ? (host === "all" ? tr("For every host without a number of its own; written into tempeh.yaml when it opens.") : tr("For {host}; written into tempeh.yaml when it opens.", { host }))
       : allowed.admin
@@ -5794,6 +5803,8 @@
       ttl = Math.max(Math.round((end - Date.now()) / 60000), 1) + "m0s";
     }
     const host = $("guard-host").value, input = $("guard-active"), per = $("guard-per-min");
+    const queueBox = $("guard-queue");
+    const queue = guardMode === "wait" && roomEditable() && queueBox.value !== queueBox.dataset.was ? queueBox.value : "";
     const edit = guardMode === "wait" && roomEditable();
     const active = edit && input.value !== input.dataset.was ? Number(input.value) : 0;
     if (active && !(Number.isInteger(active) && active >= 1 && active <= 10000000)) {
@@ -5809,10 +5820,11 @@
     if (perMin === 0 && host !== "all") perMin = -1; // the host's own "no bound", not every host's pace
     $("guard").open = false;
     return doing(async () => {
-      if (active || perMin != null) {
+      if (active || perMin != null || queue) {
         const body = { host };
         if (active) body.active = active;
         if (perMin != null) body.new_per_minute = perMin;
+        if (queue) body.queue = queue;
         await write("PUT", "api/rooms/settings", JSON.stringify(body));
       }
       await write("POST", "api/bypass", JSON.stringify({ host, mode: guardMode, ttl }));
@@ -8714,8 +8726,8 @@
     }
     if (roomsRep.status === "fulfilled" && roomsRep.value) {
       state.rooms = roomsRep.value;
-      const n = $("guard-active");
-      if (n.value === (n.dataset.was || "")) syncGuardRoom(); // a number nobody typed follows what the file says
+      // Numbers and a way nobody changed follow what the file says.
+      if (["guard-active", "guard-per-min", "guard-queue"].every((id) => $(id).value === ($(id).dataset.was || ""))) syncGuardRoom();
     }
     if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
     if (logins.status === "fulfilled") renderLogins(logins.value || [], stats.status === "fulfilled" ? stats.value : null);

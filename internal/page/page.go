@@ -142,6 +142,13 @@ type Texts struct {
 	RoomAhead   string `yaml:"room_ahead" json:"room_ahead"`
 	RoomNext    string `yaml:"room_next" json:"room_next"`
 	RoomWait    string `yaml:"room_wait" json:"room_wait"`
+	// By lot (waiting_room.queue: random): that places go by lot, and how
+	// many draw with the visitor ({n}). Full (queue: reject): the page that
+	// says to come back later.
+	RoomLot     string `yaml:"room_lot" json:"room_lot"`
+	RoomDrawing string `yaml:"room_drawing" json:"room_drawing"`
+	FullTitle   string `yaml:"full_title" json:"full_title"`
+	FullMessage string `yaml:"full_message" json:"full_message"`
 }
 
 // errorText is the heading and message of the error page for status, and
@@ -218,6 +225,10 @@ func Defaults() Theme {
 			RoomAhead:   "{n} ahead of you.",
 			RoomNext:    "You are next.",
 			RoomWait:    "About {minutes} min to wait.",
+			RoomLot:     "Many people want to visit this site right now, more than it can take at once. Places are given by lot: everyone waiting has the same chance at each place that comes free, whenever they came. Keep this page open: it refreshes by itself and takes you on when you are drawn.",
+			RoomDrawing: "{n} waiting with you.",
+			FullTitle:   "Full right now",
+			FullMessage: "Too many people are visiting this site at the same time, and it takes no more right now. Please come back in a few minutes.",
 		},
 	}
 }
@@ -668,6 +679,11 @@ type Room struct {
 	Ahead   int64
 	Minutes int
 	Every   int // seconds
+	// Lot: waiting by lot, Waiting how many draw. Full: no queue, no
+	// place: the page that says to come back.
+	Lot     bool
+	Waiting int64
+	Full    bool
 }
 
 // Replaces reports whether a browser loading a page gets the error page

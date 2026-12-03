@@ -375,8 +375,9 @@ waiting_room:
   active: 1000            # visitors inside at once, per host
   idle: 5m                # a visitor without a request this long has left
   new_per_minute: 0       # visitors let in over a minute at most, new and from the queue; 0: no bound
+  queue: fifo             # those who wait get in: fifo (in turn), random (by lot) or reject (no queue)
   cookie: tempeh_room
-  hosts: {}               # shop.example.com: {active: 300, new_per_minute: 60}
+  hosts: {}               # shop.example.com: {active: 300, new_per_minute: 60, queue: random}
   # Opens a host's room by itself when its upstream is overloaded: any
   # threshold set and crossed (0: left out); open while it is, and `for` after.
   auto:
@@ -553,7 +554,8 @@ pages:
   # dark:  {background: "#0c0b08", text: "#ebe7df", muted: "#9d988c", line: "#2b2823", accent: "#c99a5b", error: "#ef806f"}
   # texts: {title, message, noscript, no_cookies, failed, unreachable, blocked_title, blocked_message, reference,
   #   not_found_*, denied_*, unavailable_*, server_error_*, error_* (_title, _message), home,
-  #   share_title, share_message, share_button, share_gone_title, share_gone_message}
+  #   share_title, share_message, share_button, share_gone_title, share_gone_message,
+  #   room_title, room_message, room_ahead, room_next, room_wait, room_lot, room_drawing, full_title, full_message}
   # In the visitor's language (Accept-Language): tempeh has texts in en, de,
   # es, fr, it, ja, nl, pl, pt, sv and zh-Hans. Texts you changed stay as
   # written unless translations has them in that language.

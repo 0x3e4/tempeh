@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"testing"
 	"time"
 )
@@ -50,6 +51,9 @@ func TestQueue(t *testing.T) {
 		t.Errorf("another host: %+v", v)
 	}
 
+	// Their pages ask, as they do every Poll.
+	r.Visit(ctx, "shop", c.Pass, "c", true, t0.Add(3*time.Minute))
+	r.Visit(ctx, "shop", d.Pass, "d", true, t0.Add(3*time.Minute))
 	// b leaves: after Idle its place is free, and ticket 1 is let in.
 	now := t0.Add(5*time.Minute + 30*time.Second)
 	r.Visit(ctx, "shop", a.Pass, "a", true, now.Add(-time.Second)) // a is still active
@@ -84,6 +88,8 @@ func TestHeldPlaceFrees(t *testing.T) {
 	if !a.In || b.Ticket != 1 || c.Ticket != 2 {
 		t.Fatalf("%+v %+v %+v", a, b, c)
 	}
+	r.Visit(ctx, "shop", b.Pass, "b", true, t0.Add(4*time.Minute)) // their pages ask
+	r.Visit(ctx, "shop", c.Pass, "c", true, t0.Add(4*time.Minute))
 	// a leaves; b is let in but never comes back.
 	now := t0.Add(6 * time.Minute)
 	r.Tick(ctx, now)
@@ -96,8 +102,9 @@ func TestHeldPlaceFrees(t *testing.T) {
 	if v := r.Visit(ctx, "shop", c.Pass, "c", true, now.Add(time.Second)); !v.In {
 		t.Errorf("c after b's place freed: %+v", v)
 	}
-	// b, coming late, waited its turn: it is let in too.
-	if v := r.Visit(ctx, "shop", b.Pass, "b", true, now.Add(2*time.Second)); !v.In {
+	// b, coming after its place went, missed its turn: its ticket is void,
+	// and it takes a new one, behind the others.
+	if v := r.Visit(ctx, "shop", b.Pass, "b", true, now.Add(2*time.Second)); v.In || v.Ticket != 3 {
 		t.Errorf("b late: %+v", v)
 	}
 }
@@ -131,6 +138,7 @@ func TestWaitEstimate(t *testing.T) {
 	// One place a minute frees: the queue moves one a minute.
 	for m := 1; m <= 3; m++ {
 		now = t0.Add(time.Duration(m)*time.Minute + 5*time.Minute)
+		r.Visit(ctx, "shop", last.Pass, "wl", true, now.Add(-time.Second)) // its page asks
 		r.Tick(ctx, now)
 		now = now.Add(hold + time.Second) // nobody takes the place: it frees again
 		r.Tick(ctx, now)
@@ -298,5 +306,238 @@ func TestPaceUnderRush(t *testing.T) {
 	}
 	if in != 10 {
 		t.Errorf("%d let in at once, want 10", in)
+	}
+}
+
+// By lot: those who wait draw the places that came free, whenever they
+// came; as many get in as places were free.
+func TestLottery(t *testing.T) {
+	r := New(NewMemory(), func(string) Options { return Options{Active: 2, Idle: 5 * time.Minute, Queue: QueueRandom} })
+	ctx := context.Background()
+	a := r.Visit(ctx, "shop", nil, "a", true, t0)
+	r.Visit(ctx, "shop", nil, "b", true, t0)
+	var waiting []*Pass
+	for _, addr := range []string{"c", "d", "e", "f"} {
+		v := r.Visit(ctx, "shop", nil, addr, true, t0)
+		if v.In || !v.Lot || v.Pass == nil {
+			t.Fatalf("%s: %+v", addr, v)
+		}
+		waiting = append(waiting, v.Pass)
+	}
+	r.Visit(ctx, "shop", a.Pass, "a", true, t0.Add(3*time.Minute)) // a stays; b does not
+	// b leaves: one place, drawn among the four.
+	now := t0.Add(5*time.Minute + 10*time.Second)
+	for i, p := range waiting { // their pages ask: they draw, and are counted
+		r.Visit(ctx, "shop", p, []string{"c", "d", "e", "f"}[i], true, now.Add(-time.Second))
+	}
+	r.Visit(ctx, "shop", a.Pass, "a", true, now.Add(-time.Second))
+	r.Tick(ctx, now)
+	in := 0
+	for round := range 4 { // a minute of asking
+		for i, p := range waiting {
+			if p == nil {
+				continue
+			}
+			v := r.Visit(ctx, "shop", p, []string{"c", "d", "e", "f"}[i], true, now.Add(time.Duration(round)*Poll))
+			if v.In {
+				in++
+				waiting[i] = nil
+			} else if v.Waiting < 1 {
+				t.Errorf("waiting %+v", v)
+			}
+		}
+	}
+	if in != 1 {
+		t.Errorf("%d let in by lot, want the one place", in)
+	}
+	if st := r.Statuses(now); len(st) != 1 || st[0].Queue != QueueRandom || st[0].Waiting < 3 {
+		t.Errorf("status %+v", st)
+	}
+}
+
+// By lot, a ticket's number is no head start: a late one wins as often.
+func TestLotteryFair(t *testing.T) {
+	first, last := 0, 0
+	for range 400 {
+		r := New(NewMemory(), func(string) Options { return Options{Active: 1, Idle: time.Minute, Queue: QueueRandom} })
+		ctx := context.Background()
+		r.store.Mark(ctx, "shop", t0, "a1") // the one place, taken
+		var passes []*Pass
+		for i := range 20 {
+			v := r.Visit(ctx, "shop", nil, fmt.Sprintf("w%d", i), true, t0)
+			passes = append(passes, v.Pass)
+		}
+		now := t0.Add(2 * time.Minute) // a1 has left
+		for i, p := range passes {
+			r.Visit(ctx, "shop", p, fmt.Sprintf("w%d", i), true, now.Add(-time.Second))
+		}
+		r.Tick(ctx, now)
+		// They ask in an order of chance, as pages do; whoever draws first
+		// gets it.
+		order := rand.Perm(20)
+		for i := 0; i < 400; i++ {
+			k := order[i%20]
+			if v := r.Visit(ctx, "shop", passes[k], fmt.Sprintf("w%d", k), true, now); v.In {
+				if k < 10 {
+					first++
+				} else {
+					last++
+				}
+				break
+			}
+		}
+	}
+	if first == 0 || last == 0 || first > 3*last || last > 3*first {
+		t.Errorf("early %d, late %d: the lot favours one half", first, last)
+	}
+}
+
+// No queue: full is full, and the visitor is told to come back later.
+func TestReject(t *testing.T) {
+	r := New(NewMemory(), func(string) Options { return Options{Active: 1, Idle: 5 * time.Minute, Queue: QueueReject} })
+	ctx := context.Background()
+	a := r.Visit(ctx, "shop", nil, "a", true, t0)
+	if !a.In {
+		t.Fatalf("a: %+v", a)
+	}
+	b := r.Visit(ctx, "shop", nil, "b", true, t0)
+	if b.In || !b.Rejected || b.Pass != nil || b.Ticket != 0 || !b.Full {
+		t.Errorf("b: %+v", b)
+	}
+	if v := r.Visit(ctx, "shop", a.Pass, "a", true, t0.Add(time.Minute)); !v.In {
+		t.Errorf("a stays in: %+v", v)
+	}
+}
+
+// By lot, asking more often than the page does wins nothing.
+func TestLotteryFastAskerGainsNothing(t *testing.T) {
+	fast := 0
+	const trials = 300
+	for range trials {
+		r := New(NewMemory(), func(string) Options { return Options{Active: 1, Idle: time.Minute, Queue: QueueRandom} })
+		ctx := context.Background()
+		r.store.Mark(ctx, "shop", t0, "a1")
+		var passes []*Pass
+		for i := range 20 {
+			passes = append(passes, r.Visit(ctx, "shop", nil, fmt.Sprintf("w%d", i), true, t0).Pass)
+		}
+		now := t0.Add(2 * time.Minute) // a1 has left: one place
+		for s := 0; s < 15; s++ {      // w0 asks every second, the rest once
+			r.Visit(ctx, "shop", passes[0], "w0", true, now.Add(time.Duration(s-15)*time.Second))
+		}
+		for i := 1; i < 20; i++ {
+			r.Visit(ctx, "shop", passes[i], fmt.Sprintf("w%d", i), true, now.Add(-time.Duration(i%15)*time.Second))
+		}
+		r.Tick(ctx, now)
+		if v := r.Visit(ctx, "shop", passes[0], "w0", true, now.Add(time.Second)); v.In {
+			fast++
+		}
+	}
+	// A fair share is 1 in 20, 15 of 300; far more is an advantage.
+	if fast > 40 {
+		t.Errorf("the fast asker won %d of %d", fast, trials)
+	}
+}
+
+// By lot, the room lets in at the pace while many wait, and the drawn
+// are no longer counted as waiting.
+func TestLotteryPace(t *testing.T) {
+	r := New(NewMemory(), func(string) Options {
+		return Options{Active: 100_000, Idle: time.Hour, NewPerMin: 60, Queue: QueueRandom}
+	})
+	ctx := context.Background()
+	r.store.Mark(ctx, "shop", t0, "a0")
+	r.store.Tickets(ctx, "shop", 1) // someone waits: newcomers take tickets
+	var passes []*Pass
+	for i := range 300 {
+		passes = append(passes, r.Visit(ctx, "shop", nil, fmt.Sprintf("w%d", i), true, t0).Pass)
+	}
+	in := map[int]bool{}
+	for s := 1; s <= 120; s++ {
+		at := t0.Add(time.Duration(s) * time.Second)
+		for i, p := range passes { // each page asks every Poll
+			if !in[i] && (s+i)%15 == 0 {
+				if v := r.Visit(ctx, "shop", p, fmt.Sprintf("w%d", i), true, at); v.In {
+					in[i] = true
+				}
+			}
+		}
+		r.Tick(ctx, at)
+	}
+	// Two minutes at 60 a minute; those drawn in the last 15 s have not
+	// asked yet.
+	if len(in) < 100 || len(in) > 125 {
+		t.Errorf("%d let in by lot over two minutes at 60 a minute", len(in))
+	}
+	if w, _ := r.store.Waiting(ctx, "shop", t0); w > int64(300-len(in)) {
+		t.Errorf("%d still waiting, %d let in: the drawn still count", w, len(in))
+	}
+}
+
+// When nobody's page asked for Idle, the queue is empty: who comes next
+// comes straight in, whatever the way, and a switch to reject turns away
+// nobody for tickets nobody holds.
+func TestQueueEmptiesOfDeadTickets(t *testing.T) {
+	queue := QueueRandom
+	r := New(NewMemory(), func(string) Options { return Options{Active: 1, Idle: time.Minute, Queue: queue} })
+	ctx := context.Background()
+	r.Visit(ctx, "shop", nil, "a", true, t0)
+	for i := range 5 {
+		r.Visit(ctx, "shop", nil, fmt.Sprintf("w%d", i), true, t0) // and they all leave
+	}
+	later := t0.Add(3 * time.Minute)
+	r.Tick(ctx, later)
+	queue = QueueReject
+	if v := r.Visit(ctx, "shop", nil, "late", true, later.Add(time.Second)); !v.In {
+		t.Errorf("a newcomer to an empty room: %+v", v)
+	}
+}
+
+// Tickets of pages that stopped asking for a while (a tab in the
+// background), counted out when the queue looked empty, are void: they
+// do not all come in at once past the room.
+func TestCaughtUpTicketsAreVoid(t *testing.T) {
+	for _, q := range []string{QueueFIFO, QueueRandom} {
+		r := New(NewMemory(), func(string) Options { return Options{Active: 2, Idle: 5 * time.Minute, Queue: q} })
+		ctx := context.Background()
+		a := r.Visit(ctx, "shop", nil, "a", true, t0)
+		b := r.Visit(ctx, "shop", nil, "b", true, t0)
+		var passes []*Pass
+		for i := range 10 {
+			passes = append(passes, r.Visit(ctx, "shop", nil, fmt.Sprintf("w%d", i), true, t0).Pass)
+		}
+		// Long after, only a and b are still about, and nobody's page asked
+		// for Idle: the queue counts as empty.
+		for m := 1; m <= 7; m++ {
+			at := t0.Add(time.Duration(m) * time.Minute)
+			r.Visit(ctx, "shop", a.Pass, "a", true, at)
+			r.Visit(ctx, "shop", b.Pass, "b", true, at)
+			r.Tick(ctx, at)
+		}
+		back := t0.Add(7*time.Minute + time.Second)
+		in := 0
+		for i, p := range passes { // the background tabs wake up
+			if v := r.Visit(ctx, "shop", p, fmt.Sprintf("w%d", i), true, back); v.In {
+				in++
+			}
+		}
+		if in != 0 {
+			t.Errorf("%s: %d old tickets came in past a full room", q, in)
+		}
+	}
+}
+
+// A ticket taken while nobody waits is not counted out by the leader
+// reading it before its page is marked: a full room stays full.
+func TestNewTicketNotCaughtUp(t *testing.T) {
+	r := New(NewMemory(), func(string) Options { return Options{Active: 1, Idle: 5 * time.Minute} })
+	ctx := context.Background()
+	a := r.Visit(ctx, "shop", nil, "a", true, t0)
+	// The ticket exists, its page not marked yet: the leader moves now.
+	n, _ := r.store.Tickets(ctx, "shop", 1)
+	r.Visit(ctx, "shop", a.Pass, "a", true, t0.Add(time.Second))
+	r.Tick(ctx, t0.Add(time.Second))
+	if v := r.ticket(ctx, "shop", n, true, r.opt("shop"), t0.Add(2*time.Second)); v.In {
+		t.Errorf("a ticket counted out came in: %+v", v)
 	}
 }

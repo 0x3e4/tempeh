@@ -79,11 +79,12 @@ func TestWaitingRoom(t *testing.T) {
 	if resp, _, req := get(bob, "203.0.113.2", "blog.example.com", "/", true); resp.StatusCode != 200 || req.Room.State != "" {
 		t.Errorf("another host: %d %+v", resp.StatusCode, req.Room)
 	}
-	// The first leaves: after Idle and a tick, the second's turn.
+	// The first leaves: after Idle and a tick, the second's turn (its page did
+	// not ask meanwhile here, so it may come in as anyone: the room is free).
 	later := time.Now().Add(time.Minute + 2*time.Second)
 	h.srv.Room.Tick(context.Background(), later)
 	h.srv.Room.Tick(context.Background(), later.Add(time.Second))
-	if resp, _, req := get(bob, "203.0.113.2", "shop.example.com", "/", true); resp.StatusCode != 200 || req.Room.State != engine.RoomLetIn || req.Room.Ticket != 1 {
+	if resp, _, req := get(bob, "203.0.113.2", "shop.example.com", "/", true); resp.StatusCode != 200 || req.Room.State != engine.RoomLetIn {
 		t.Errorf("the second's turn: %d %+v", resp.StatusCode, req.Room)
 	}
 	// Closed: nobody waits.
@@ -174,5 +175,43 @@ func TestAbortedUploadsAreNoUpstreamFailure(t *testing.T) {
 	h.srv.WatchLoad(context.Background(), time.Now())
 	if b, ok := h.srv.Bypass.Active(host); ok {
 		t.Errorf("the waiting room opened: %+v", b)
+	}
+}
+
+// queue: reject turns away a browser when the host is full, with a page
+// that says to come back; queue: random has it wait by lot.
+func TestWaitingRoomQueues(t *testing.T) {
+	for _, q := range []string{room.QueueReject, room.QueueRandom} {
+		h := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+		h.srv.Room = room.New(room.NewMemory(), func(string) room.Options { return room.Options{Active: 1, Idle: time.Minute, Queue: q} })
+		h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Mode: state.ModeWait, Until: time.Now().Add(time.Hour)})
+		get := func(ip string) (*http.Response, string) {
+			t.Helper()
+			req, _ := http.NewRequest("GET", h.front.URL+"/", nil)
+			req.Host = "shop.example.com"
+			for k, v := range browserHeaders {
+				req.Header.Set(k, v)
+			}
+			req.Header.Set("X-Forwarded-For", ip)
+			resp, err := h.front.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			return resp, string(b)
+		}
+		get("198.51.100.1") // takes the one place
+		resp, body := get("203.0.113.2")
+		switch q {
+		case room.QueueReject:
+			if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "Full right now") || strings.Contains(body, `http-equiv="refresh"`) {
+				t.Errorf("reject: %d %q", resp.StatusCode, body[:min(len(body), 300)])
+			}
+		case room.QueueRandom:
+			if resp.StatusCode != 200 || !strings.Contains(body, "Places are given by lot") || !strings.Contains(body, `http-equiv="refresh"`) {
+				t.Errorf("random: %d %q", resp.StatusCode, body[:min(len(body), 300)])
+			}
+		}
 	}
 }

@@ -442,13 +442,14 @@ func (c *Cluster) Add(ctx context.Context, name string, n int64, ttl time.Durati
 }
 
 // Mark sets members of the scored set name, in pairs (score, member, ...),
-// and lets the set go ttl after its last change: who was seen when.
+// and lets the set go ttl after its last change: who was seen when. A
+// member's score never goes down (ZADD GT): seen later stays seen later.
 func (c *Cluster) Mark(ctx context.Context, name string, ttl time.Duration, pairs ...any) error {
 	if len(pairs) == 0 || len(pairs)%2 != 0 {
 		return nil
 	}
 	k := c.key(name)
-	vs, err := c.rdb.Pipeline(ctx, [][]any{append([]any{"ZADD", k}, pairs...), {"PEXPIRE", k, max(ttl.Milliseconds(), 1)}})
+	vs, err := c.rdb.Pipeline(ctx, [][]any{append([]any{"ZADD", k, "GT"}, pairs...), {"PEXPIRE", k, max(ttl.Milliseconds(), 1)}})
 	if err != nil {
 		return err
 	}
@@ -472,6 +473,36 @@ func (c *Cluster) Score(ctx context.Context, name, member string) (float64, bool
 	}
 	f, err := strconv.ParseFloat(v.String(), 64)
 	return f, err == nil, err
+}
+
+// Pick returns up to n distinct members of the scored set name, at
+// random (ZRANDMEMBER).
+func (c *Cluster) Pick(ctx context.Context, name string, n int64) ([]string, error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	v, err := c.rdb.Do(ctx, "ZRANDMEMBER", c.key(name), n)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(v.Array()))
+	for _, e := range v.Array() {
+		out = append(out, e.String())
+	}
+	return out, nil
+}
+
+// Drop removes members from the scored set name.
+func (c *Cluster) Drop(ctx context.Context, name string, members ...string) error {
+	if len(members) == 0 {
+		return nil
+	}
+	args := []any{"ZREM", c.key(name)}
+	for _, m := range members {
+		args = append(args, m)
+	}
+	_, err := c.rdb.Do(ctx, args...)
+	return err
 }
 
 // Unmark drops the members of the scored set name scored below below.

@@ -112,8 +112,12 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 		req.Room = engine.RoomInfo{State: engine.RoomInside}
 	case v.In:
 		req.Room = engine.RoomInfo{State: engine.RoomPassed}
+	case v.Lot:
+		req.Room = engine.RoomInfo{State: engine.RoomDrawing, Ticket: v.Ticket}
 	case v.Ticket > 0:
 		req.Room = engine.RoomInfo{State: engine.RoomWaiting, Ticket: v.Ticket, Ahead: v.Ahead}
+	case v.Rejected:
+		req.Room = engine.RoomInfo{State: engine.RoomRejected}
 	default:
 		req.Room = engine.RoomInfo{State: engine.RoomFull}
 	}
@@ -122,9 +126,14 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	}
 	rc.room = &v
 	d.Action = engine.ActionChallenge
-	if v.Ticket > 0 {
+	switch {
+	case v.Lot:
+		d.Reason = fmt.Sprintf("waiting room: ticket %d, by lot among %d", v.Ticket, v.Waiting)
+	case v.Ticket > 0:
 		d.Reason = fmt.Sprintf("waiting room: ticket %d, %d ahead", v.Ticket, v.Ahead)
-	} else {
+	case v.Rejected:
+		d.Reason = "waiting room: full, and no queue (queue: reject)"
+	default:
 		d.Reason = "waiting room: full, and no page to wait on"
 	}
 	d.Matches = append(d.Matches, engine.Match{Rule: "waiting-room", Title: "The waiting room is open, and the host is full",
@@ -141,7 +150,8 @@ func (s *Server) answerRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 	retry := int(v.Wait / time.Second)
 	retry = min(max(retry, roomRetryMin), roomRetryMost)
 	h.Set("Retry-After", strconv.Itoa(retry))
-	if v.Ticket == 0 || !showsDocument(r) {
+	full := v.Rejected && showsDocument(r) // no queue: a page that says to come back
+	if !full && (v.Ticket == 0 || !showsDocument(r)) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		fmt.Fprintf(w, "Too many visitors right now: try again in %d seconds.\nReference: %s\n", retry, req.ID)
@@ -152,19 +162,26 @@ func (s *Server) answerRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 	h.Set("Content-Security-Policy", page.CSP(nonce, false, false))
 	h.Set("Referrer-Policy", "no-referrer")
 	s.pageHeaders(h, req)
-	// 200: the page is the answer for now, and asks again by itself; a
-	// browser shows it either way, a crawler that got here is told 503.
-	w.WriteHeader(http.StatusOK)
+	if full {
+		// Not let in, and no turn to wait for: 503, so nothing takes the
+		// page for the site's.
+		w.WriteHeader(http.StatusServiceUnavailable)
+	} else {
+		// 200: the page is the answer for now, and asks again by itself; a
+		// browser shows it either way, a crawler that got here is told 503.
+		w.WriteHeader(http.StatusOK)
+	}
 	if r.Method == http.MethodHead {
 		return
 	}
 	minutes := 0
-	if v.Wait > 0 {
+	if v.Wait > 0 && !full {
 		minutes = max(1, int((v.Wait+time.Minute-1)/time.Minute))
 	}
 	lim := s.limits.Load()
 	_ = s.theme(lim, r.Host).In(r.Header.Get("Accept-Language")).Render(w, page.Page{Nonce: nonce, Reference: req.ID,
-		Room: &page.Room{Ahead: v.Ahead, Minutes: minutes, Every: int(room.Poll / time.Second)}})
+		Room: &page.Room{Ahead: v.Ahead, Minutes: minutes, Every: int(room.Poll / time.Second),
+			Lot: v.Lot, Waiting: max(v.Waiting-1, 0), Full: full}})
 }
 
 // AutoBy is who opened a waiting room tempeh opened by itself.

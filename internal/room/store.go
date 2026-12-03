@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,7 +16,8 @@ type Memory struct {
 	served   map[string]int64
 	seen     map[string]map[string]time.Time
 	held     map[string]heldTicket
-	admitted map[string]int64 // host+" "+minute: new visitors let in
+	admitted map[string]int64                // host+" "+minute: new visitors let in
+	waiting  map[string]map[string]time.Time // host: tickets waiting by lot, by when their page last asked
 }
 
 type heldTicket struct {
@@ -56,7 +58,9 @@ func (m *Memory) Mark(_ context.Context, host string, at time.Time, members ...s
 	}
 	for _, mb := range members {
 		if len(s) < maxMemoryMembers || !s[mb].IsZero() {
-			s[mb] = at
+			if at.After(s[mb]) { // seen later stays seen later, as ZADD GT has it
+				s[mb] = at
+			}
 		}
 	}
 	return nil
@@ -87,6 +91,11 @@ func (m *Memory) Forget(_ context.Context, host string, before time.Time) error 
 	for mb, t := range m.seen[host] {
 		if t.Before(before) {
 			delete(m.seen[host], mb)
+		}
+	}
+	for mb, t := range m.waiting[host] {
+		if t.Before(before) {
+			delete(m.waiting[host], mb)
 		}
 	}
 	now := time.Now()
@@ -137,6 +146,8 @@ type Cluster interface {
 	Score(ctx context.Context, name, member string) (float64, bool, error)
 	Unmark(ctx context.Context, name string, below float64) error
 	Claim(ctx context.Context, name string, until time.Time) (bool, error)
+	Pick(ctx context.Context, name string, n int64) ([]string, error)
+	Drop(ctx context.Context, name string, members ...string) error
 }
 
 // Shared keeps one queue per host for every worker, in Redis: room:<host>:
@@ -185,6 +196,9 @@ func (s *Shared) Active(ctx context.Context, host string, since time.Time) (int6
 }
 
 func (s *Shared) Forget(ctx context.Context, host string, before time.Time) error {
+	if err := s.c.Unmark(ctx, key(host, "waiting"), ms(before)); err != nil {
+		return err
+	}
 	return s.c.Unmark(ctx, key(host, "active"), ms(before))
 }
 
@@ -250,4 +264,78 @@ func (s *Shared) Admitted(ctx context.Context, host string, minute, n int64) (in
 		return c, nil
 	}
 	return s.c.Add(ctx, k, n, newKeep)
+}
+
+func (m *Memory) MarkWaiting(_ context.Context, host string, at time.Time, member string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.waiting == nil {
+		m.waiting = map[string]map[string]time.Time{}
+	}
+	w := m.waiting[host]
+	if w == nil {
+		w = map[string]time.Time{}
+		m.waiting[host] = w
+	}
+	if len(w) < maxMemoryMembers || !w[member].IsZero() {
+		w[member] = at
+	}
+	return nil
+}
+
+func (m *Memory) Waiting(_ context.Context, host string, since time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, t := range m.waiting[host] {
+		if !t.Before(since) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *Memory) Pick(_ context.Context, host string, since time.Time, n int64) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []string
+	for mb, t := range m.waiting[host] {
+		if t.Before(since) {
+			delete(m.waiting[host], mb) // its page stopped asking: it draws no more
+			continue
+		}
+		all = append(all, mb)
+	}
+	rand.Shuffle(len(all), func(i, j int) { all[i], all[j] = all[j], all[i] })
+	return all[:min(int64(len(all)), max(n, 0))], nil
+}
+
+func (m *Memory) Unwait(_ context.Context, host string, members ...string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, mb := range members {
+		delete(m.waiting[host], mb)
+	}
+	return nil
+}
+
+func (s *Shared) MarkWaiting(ctx context.Context, host string, at time.Time, member string) error {
+	return s.c.Mark(ctx, key(host, "waiting"), sharedTTL, ms(at), member)
+}
+
+func (s *Shared) Waiting(ctx context.Context, host string, since time.Time) (int64, error) {
+	return s.c.Marked(ctx, key(host, "waiting"), ms(since))
+}
+
+// Pick drops the waiting whose page stopped asking, then draws n of the
+// rest at random (ZRANDMEMBER).
+func (s *Shared) Pick(ctx context.Context, host string, since time.Time, n int64) ([]string, error) {
+	if err := s.c.Unmark(ctx, key(host, "waiting"), ms(since)); err != nil {
+		return nil, err
+	}
+	return s.c.Pick(ctx, key(host, "waiting"), n)
+}
+
+func (s *Shared) Unwait(ctx context.Context, host string, members ...string) error {
+	return s.c.Drop(ctx, key(host, "waiting"), members...)
 }

@@ -43,6 +43,10 @@ var builtin = map[string]Texts{
 		RoomAhead:   "{n} vor Ihnen.",
 		RoomNext:    "Sie sind als Nächstes dran.",
 		RoomWait:    "Etwa {minutes} Min. Wartezeit.",
+		RoomLot:     "Gerade möchten mehr Menschen diese Seite besuchen, als sie auf einmal aufnehmen kann. Die Plätze werden verlost: Wer wartet, hat bei jedem frei werdenden Platz dieselbe Chance, egal wann er kam. Lassen Sie diese Seite offen: Sie lädt sich selbst neu und bringt Sie weiter, wenn Sie gezogen werden.",
+		RoomDrawing: "{n} warten mit Ihnen.",
+		FullTitle:   "Gerade voll",
+		FullMessage: "Zu viele Menschen besuchen diese Seite gleichzeitig, und sie nimmt gerade niemanden mehr auf. Bitte kommen Sie in ein paar Minuten wieder.",
 	},
 	"es": {
 		Title:          "Comprobando tu navegador",
@@ -78,6 +82,10 @@ var builtin = map[string]Texts{
 		RoomAhead:   "{n} por delante de ti.",
 		RoomNext:    "Eres el siguiente.",
 		RoomWait:    "Unos {minutes} min de espera.",
+		RoomLot:     "Ahora mismo hay más personas queriendo visitar este sitio de las que puede atender a la vez. Las plazas se sortean: todos los que esperan tienen la misma oportunidad con cada plaza que se libera, sin importar cuándo llegaron. Mantén esta página abierta: se actualiza sola y te lleva adelante cuando salgas elegido.",
+		RoomDrawing: "{n} esperando contigo.",
+		FullTitle:   "Completo en este momento",
+		FullMessage: "Demasiadas personas visitan este sitio al mismo tiempo y ahora no admite a más. Vuelve dentro de unos minutos.",
 	},
 	"fr": {
 		Title:          "Vérification de votre navigateur",
@@ -113,6 +121,10 @@ var builtin = map[string]Texts{
 		RoomAhead:   "{n} avant vous.",
 		RoomNext:    "Vous êtes le prochain.",
 		RoomWait:    "Environ {minutes} min d'attente.",
+		RoomLot:     "Plus de personnes veulent visiter ce site en ce moment qu'il ne peut en accueillir à la fois. Les places sont tirées au sort : chaque personne qui attend a la même chance pour chaque place qui se libère, quel que soit le moment de son arrivée. Gardez cette page ouverte : elle se rafraîchit d'elle-même et vous emmène dès que vous êtes tiré au sort.",
+		RoomDrawing: "{n} attendent avec vous.",
+		FullTitle:   "Complet pour le moment",
+		FullMessage: "Trop de personnes visitent ce site en même temps et il n'en accepte plus pour l'instant. Revenez dans quelques minutes.",
 	},
 	"it": {
 		Title:          "Verifica del browser",
@@ -148,6 +160,10 @@ var builtin = map[string]Texts{
 		RoomAhead:   "{n} prima di te.",
 		RoomNext:    "Sei il prossimo.",
 		RoomWait:    "Circa {minutes} min di attesa.",
+		RoomLot:     "In questo momento più persone vogliono visitare questo sito di quante ne possa accogliere insieme. I posti vengono sorteggiati: chi aspetta ha la stessa probabilità per ogni posto che si libera, indipendentemente da quando è arrivato. Tieni aperta questa pagina: si aggiorna da sola e ti porta avanti quando vieni estratto.",
+		RoomDrawing: "{n} in attesa con te.",
+		FullTitle:   "Pieno al momento",
+		FullMessage: "Troppe persone visitano questo sito contemporaneamente e al momento non ne accetta altre. Torna tra qualche minuto.",
 	},
 	"ja": {
 		Title:          "ブラウザを確認しています",
@@ -183,6 +199,10 @@ var builtin = map[string]Texts{
 		RoomAhead:   "あなたの前に{n}人います。",
 		RoomNext:    "次はあなたの番です。",
 		RoomWait:    "待ち時間は約{minutes}分です。",
+		RoomLot:     "現在、このサイトが一度に受け入れられる以上の人が訪れようとしています。空いた枠は抽選で決まります。いつ来たかに関係なく、待っている全員に同じ確率があります。このページを開いたままにしてください。自動で更新され、当選すると先へ進みます。",
+		RoomDrawing: "あなたのほかに{n}人が待っています。",
+		FullTitle:   "ただいま満員です",
+		FullMessage: "このサイトには同時に多くの人が訪れており、現在これ以上受け付けていません。数分後にもう一度お越しください。",
 	},
 	"nl": {
 		Title:          "Je browser wordt gecontroleerd",
@@ -218,6 +238,10 @@ var builtin = map[string]Texts{
 		RoomAhead:   "{n} voor u.",
 		RoomNext:    "U bent de volgende.",
 		RoomWait:    "Ongeveer {minutes} min wachten.",
+		RoomLot:     "Er willen nu meer mensen deze site bezoeken dan hij tegelijk aankan. Plaatsen worden verloot: iedereen die wacht heeft bij elke plaats die vrijkomt dezelfde kans, ongeacht wanneer hij kwam. Houd deze pagina open: hij ververst zichzelf en brengt je verder zodra je wordt getrokken.",
+		RoomDrawing: "{n} wachten met je mee.",
+		FullTitle:   "Op dit moment vol",
+		FullMessage: "Te veel mensen bezoeken deze site tegelijk en er kan nu niemand meer bij. Kom over een paar minuten terug.",
 	},
 	"pl": {
 		Title:          "Sprawdzanie przeglądarki",
@@ -253,6 +277,10 @@ var builtin = map[string]Texts{
 		RoomAhead:   "Przed tobą: {n}.",
 		RoomNext:    "Jesteś następny.",
 		RoomWait:    "Około {minutes} min oczekiwania.",
+		RoomLot:     "Właśnie teraz więcej osób chce odwiedzić tę stronę, niż może ona przyjąć naraz. Miejsca są losowane: każdy, kto czeka, ma tę samą szansę na każde zwalniające się miejsce, niezależnie od tego, kiedy przyszedł. Nie zamykaj tej strony: odświeża się sama i przeniesie cię dalej, gdy zostaniesz wylosowany.",
+		RoomDrawing: "{n} czeka razem z tobą.",
+		FullTitle:   "Obecnie brak miejsc",
+		FullMessage: "Zbyt wiele osób odwiedza tę stronę jednocześnie i obecnie nie przyjmuje ona kolejnych. Wróć za kilka minut.",
 	},
 	"pt": {
 		Title:          "Verificação do navegador",
@@ -288,6 +316,10 @@ var builtin = map[string]Texts{
 		RoomAhead:   "{n} à sua frente.",
 		RoomNext:    "É o próximo.",
 		RoomWait:    "Cerca de {minutes} min de espera.",
+		RoomLot:     "Neste momento há mais pessoas a querer visitar este site do que ele consegue receber de uma vez. Os lugares são sorteados: todos os que esperam têm a mesma chance em cada lugar que fica livre, independentemente de quando chegaram. Mantenha esta página aberta: atualiza-se sozinha e leva-o em frente quando for sorteado.",
+		RoomDrawing: "{n} à espera consigo.",
+		FullTitle:   "Lotado neste momento",
+		FullMessage: "Demasiadas pessoas estão a visitar este site ao mesmo tempo e de momento não aceita mais. Volte dentro de alguns minutos.",
 	},
 	"sv": {
 		Title:          "Din webbläsare kontrolleras",
@@ -323,6 +355,10 @@ var builtin = map[string]Texts{
 		RoomAhead:   "{n} före dig.",
 		RoomNext:    "Du står näst på tur.",
 		RoomWait:    "Ungefär {minutes} min väntan.",
+		RoomLot:     "Just nu vill fler besöka den här webbplatsen än den kan ta emot på en gång. Platserna lottas ut: alla som väntar har samma chans till varje plats som blir ledig, oavsett när de kom. Låt sidan vara öppen: den uppdateras av sig själv och tar dig vidare när du blir dragen.",
+		RoomDrawing: "{n} väntar med dig.",
+		FullTitle:   "Fullt just nu",
+		FullMessage: "För många besöker den här webbplatsen samtidigt och den tar inte emot fler just nu. Kom tillbaka om några minuter.",
 	},
 	"zh-Hans": {
 		Title:          "正在检查您的浏览器",
@@ -352,6 +388,16 @@ var builtin = map[string]Texts{
 		ShareButton:      "打开报告",
 		ShareGoneTitle:   "此链接已失效",
 		ShareGoneMessage: "它已过期、已达到允许的打开次数，或已被撤回。请向发送者索取新的链接。",
+
+		RoomTitle:   "您正在排队",
+		RoomMessage: "现在有很多人想访问本网站。为了让网站对所有人都能正常运行，访问者将依次进入。请保持此页面打开：它会自动刷新，轮到您时会带您进入。",
+		RoomAhead:   "您前面还有 {n} 人。",
+		RoomNext:    "下一个就是您。",
+		RoomWait:    "大约还需等待 {minutes} 分钟。",
+		RoomLot:     "现在想访问本网站的人比它一次能接待的更多。名额通过抽签分配：无论何时到达，每个等待的人对每个空出的名额都有相同的机会。请保持此页面打开：它会自动刷新，抽中后会带您进入。",
+		RoomDrawing: "还有 {n} 人和您一起等待。",
+		FullTitle:   "目前已满",
+		FullMessage: "同时访问本网站的人太多，目前无法再接待更多访客。请几分钟后再来。",
 	},
 }
 
@@ -373,7 +419,8 @@ func (x *Texts) fields() []*string {
 		&x.UnavailableTitle, &x.UnavailableMessage, &x.ServerErrorTitle, &x.ServerErrorMessage,
 		&x.ErrorTitle, &x.ErrorMessage, &x.Home,
 		&x.ShareTitle, &x.ShareMessage, &x.ShareButton, &x.ShareGoneTitle, &x.ShareGoneMessage,
-		&x.RoomTitle, &x.RoomMessage, &x.RoomAhead, &x.RoomNext, &x.RoomWait}
+		&x.RoomTitle, &x.RoomMessage, &x.RoomAhead, &x.RoomNext, &x.RoomWait,
+		&x.RoomLot, &x.RoomDrawing, &x.FullTitle, &x.FullMessage}
 }
 
 // localize prepares the theme in every language it has texts for: tempeh's

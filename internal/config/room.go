@@ -23,6 +23,7 @@ type roomHost struct {
 	pattern   string // a host name or *.domain, normalized
 	active    int    // 0: waiting_room.active
 	newPerMin int    // 0: waiting_room.new_per_minute; -1: no bound
+	queue     string // "": waiting_room.queue
 }
 
 // loadWaitingRoom checks waiting_room and fills in its defaults.
@@ -42,6 +43,8 @@ func (c *Config) loadWaitingRoom() error {
 		return fmt.Errorf("waiting_room.active: from 1 to 10000000, got %d", w.Active)
 	case w.Idle < time.Minute || w.Idle > 24*time.Hour:
 		return fmt.Errorf("waiting_room.idle: from 1m to 24h, got %s", w.Idle)
+	case !validQueue(w.Queue):
+		return fmt.Errorf("waiting_room.queue: fifo, random or reject, got %q", w.Queue)
 	case w.NewPerMinute < 0 || w.NewPerMinute > 10_000_000:
 		return fmt.Errorf("waiting_room.new_per_minute: from 0 (no bound) to 10000000, got %d", w.NewPerMinute)
 	case !validCookieName(w.Cookie):
@@ -86,10 +89,12 @@ func (c *Config) loadWaitingRoom() error {
 			return fmt.Errorf("waiting_room.hosts[%s].active: from 1 to 10000000 (0: waiting_room.active), got %d", h, o.Active)
 		case o.NewPerMinute < -1 || o.NewPerMinute > 10_000_000:
 			return fmt.Errorf("waiting_room.hosts[%s].new_per_minute: from 1 to 10000000 (0: waiting_room.new_per_minute, -1: no bound), got %d", h, o.NewPerMinute)
-		case o.Active == 0 && o.NewPerMinute == 0:
-			return fmt.Errorf("waiting_room.hosts[%s]: active, new_per_minute or both", h)
+		case !validQueue(o.Queue):
+			return fmt.Errorf("waiting_room.hosts[%s].queue: fifo, random or reject, got %q", h, o.Queue)
+		case o.Active == 0 && o.NewPerMinute == 0 && o.Queue == "":
+			return fmt.Errorf("waiting_room.hosts[%s]: active, new_per_minute, queue or more of them", h)
 		}
-		c.roomHosts = append(c.roomHosts, roomHost{n, o.Active, o.NewPerMinute})
+		c.roomHosts = append(c.roomHosts, roomHost{n, o.Active, o.NewPerMinute, o.Queue})
 	}
 	// The exact names first, then the longest *.domain: the closest wins.
 	slices.SortFunc(c.roomHosts, func(a, b roomHost) int {
@@ -108,10 +113,11 @@ func (c *Config) loadWaitingRoom() error {
 // RoomFor is a host's waiting room (normalized host): waiting_room.hosts'
 // closest entry for it, else waiting_room.active.
 func (c *Config) RoomFor(host string) room.Options {
-	o := room.Options{Active: c.WaitingRoom.Active, Idle: c.WaitingRoom.Idle, NewPerMin: c.WaitingRoom.NewPerMinute}
+	o := room.Options{Active: c.WaitingRoom.Active, Idle: c.WaitingRoom.Idle, NewPerMin: c.WaitingRoom.NewPerMinute, Queue: c.WaitingRoom.Queue}
 	for _, h := range c.roomHosts {
 		if HostMatches([]string{h.pattern}, host) {
 			o.Active = cmp.Or(h.active, o.Active)
+			o.Queue = cmp.Or(h.queue, o.Queue)
 			switch {
 			case h.newPerMin < 0: // the host's own: no bound
 				o.NewPerMin = 0
@@ -122,6 +128,12 @@ func (c *Config) RoomFor(host string) room.Options {
 		}
 	}
 	return o
+}
+
+// validQueue: how a waiting room lets those who wait in, or "" for the
+// default.
+func validQueue(q string) bool {
+	return q == "" || q == room.QueueFIFO || q == room.QueueRandom || q == room.QueueReject
 }
 
 // validCookieName: a token, as a cookie's name must be.

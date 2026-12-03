@@ -470,11 +470,13 @@ type LoginInfo struct {
 
 // Waiting room states (RoomInfo.State).
 const (
-	RoomInside  = "inside"  // it holds a place
-	RoomLetIn   = "let_in"  // it took a place now: a free one, or its ticket's turn
-	RoomWaiting = "waiting" // a ticket, not its turn yet
-	RoomFull    = "full"    // no place, and it can't wait on a page: 503
-	RoomPassed  = "passed"  // not a browser, and places were free: through, holding none
+	RoomInside   = "inside"   // it holds a place
+	RoomLetIn    = "let_in"   // it took a place now: a free one, or its ticket's turn
+	RoomWaiting  = "waiting"  // a ticket, not its turn yet
+	RoomDrawing  = "drawing"  // a ticket, waiting to be drawn by lot (waiting_room.queue: random)
+	RoomFull     = "full"     // no place, and it can't wait on a page: 503
+	RoomRejected = "rejected" // no place, and no queue (waiting_room.queue: reject): 503
+	RoomPassed   = "passed"   // not a browser, and places were free: through, holding none
 )
 
 // RoomInfo is what the waiting room said of a request.

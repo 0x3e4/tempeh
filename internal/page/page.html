@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{{if .P.Room}}{{.T.Texts.RoomTitle}}{{else if .P.Challenge}}{{.T.Texts.Title}}{{else if .Err}}{{.Err.Title}}{{else}}{{.T.Texts.BlockedTitle}}{{end}}{{with .T.SiteName}} · {{.}}{{end}}</title>
-{{if and .P.Room (not .P.Preview)}}<meta http-equiv="refresh" content="{{.P.Room.Every}}">
+<title>{{if .P.Room}}{{if .P.Room.Full}}{{.T.Texts.FullTitle}}{{else}}{{.T.Texts.RoomTitle}}{{end}}{{else if .P.Challenge}}{{.T.Texts.Title}}{{else if .Err}}{{.Err.Title}}{{else}}{{.T.Texts.BlockedTitle}}{{end}}{{with .T.SiteName}} · {{.}}{{end}}</title>
+{{if and .P.Room (not .P.Room.Full) (not .P.Preview)}}<meta http-equiv="refresh" content="{{.P.Room.Every}}">
 {{end}}{{if and .P.Challenge .P.Challenge.Refresh (not .P.Challenge.Token) (not .P.Preview)}}<meta http-equiv="refresh" content="{{.P.Challenge.Wait}}; url={{.P.Challenge.Refresh}}">
 {{end}}<style nonce="{{.P.Nonce}}">
 :root { color-scheme: {{.Scheme}}; {{.Light}} }
@@ -53,9 +53,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 {{end}}</head>
 <body>
 {{if .P.Room}}<main id="room">
-{{template "site" .}}  <h1>{{.T.Texts.RoomTitle}}</h1>
-  {{range paras .T.Texts.RoomMessage}}<p>{{.}}</p>{{end}}
-  <div class="queue" role="status" aria-live="polite"><p>{{if .P.Room.Ahead}}{{fill .T.Texts.RoomAhead "n" .P.Room.Ahead}}{{else}}{{.T.Texts.RoomNext}}{{end}}</p>{{if .P.Room.Minutes}}<p>{{fill .T.Texts.RoomWait "minutes" .P.Room.Minutes}}</p>{{end}}</div>
+{{template "site" .}}{{if .P.Room.Full}}  <h1>{{.T.Texts.FullTitle}}</h1>
+  {{range paras .T.Texts.FullMessage}}<p>{{.}}</p>{{end}}
+{{else}}  <h1>{{.T.Texts.RoomTitle}}</h1>
+  {{if .P.Room.Lot}}{{range paras .T.Texts.RoomLot}}<p>{{.}}</p>{{end}}{{else}}{{range paras .T.Texts.RoomMessage}}<p>{{.}}</p>{{end}}{{end}}
+  <div class="queue" role="status" aria-live="polite">{{if .P.Room.Lot}}{{if .P.Room.Waiting}}<p>{{fill .T.Texts.RoomDrawing "n" .P.Room.Waiting}}</p>{{end}}{{else}}<p>{{if .P.Room.Ahead}}{{fill .T.Texts.RoomAhead "n" .P.Room.Ahead}}{{else}}{{.T.Texts.RoomNext}}{{end}}</p>{{end}}{{if .P.Room.Minutes}}<p>{{fill .T.Texts.RoomWait "minutes" .P.Room.Minutes}}</p>{{end}}</div>{{end}}
 {{else if .P.Challenge}}<main id="challenge"{{if .P.Challenge.Token}} data-token="{{.P.Challenge.Token}}" data-difficulty="{{.P.Challenge.Difficulty}}" data-path="{{.P.Challenge.Path}}"{{if .P.Challenge.Checks}} data-checks="1"{{end}}
   data-no-cookies="{{.T.Texts.NoCookies}}" data-failed="{{.T.Texts.Failed}}" data-unreachable="{{.T.Texts.Unreachable}}"{{end}}>
 {{template "site" .}}  <h1>{{.T.Texts.Title}}</h1>
