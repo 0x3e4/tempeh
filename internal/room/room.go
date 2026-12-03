@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"math"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,10 @@ import (
 type Options struct {
 	Active int           // visitors inside at once
 	Idle   time.Duration // a visitor without a request this long has left
+	// NewPerMin bounds the visitors let in over the last minute, new and
+	// from the queue together, so an upstream that just came up, or a
+	// launch, is not given every place at once; 0 for no bound.
+	NewPerMin int
 }
 
 const (
@@ -64,6 +69,9 @@ type Store interface {
 	Hold(ctx context.Context, host, addr string, ticket int64, ttl time.Duration) error
 	// Lead reports whether this worker moves host's queue this second.
 	Lead(ctx context.Context, host string, now time.Time) bool
+	// Admitted adds n to the visitors let in on host in minute (Unix
+	// minutes) and returns how many there are (n 0 reads).
+	Admitted(ctx context.Context, host string, minute, n int64) (int64, error)
 }
 
 // Pass is what a visitor holds, in its cookie: a place inside, or a
@@ -97,12 +105,16 @@ type Verdict struct {
 
 // Status is a host's room as this worker last read it.
 type Status struct {
-	Host     string    `json:"host"`
-	Active   int64     `json:"active"`   // visitors inside
-	Capacity int       `json:"capacity"` // Options.Active
-	Waiting  int64     `json:"waiting"`  // tickets not let in yet
-	PerMin   float64   `json:"per_min"`  // tickets let in a minute, lately
-	Read     time.Time `json:"read"`
+	Host     string  `json:"host"`
+	Active   int64   `json:"active"`   // visitors inside
+	Capacity int     `json:"capacity"` // Options.Active
+	Waiting  int64   `json:"waiting"`  // tickets not let in yet
+	PerMin   float64 `json:"per_min"`  // tickets let in a minute, lately
+	// NewPerMin is Options.NewPerMin (0: no bound); NewLastMin the visitors
+	// let in over the last minute, as it counts them.
+	NewPerMin  int       `json:"new_per_min,omitempty"`
+	NewLastMin int64     `json:"new_last_min,omitempty"`
+	Read       time.Time `json:"read"`
 }
 
 type point struct {
@@ -115,8 +127,12 @@ type queue struct {
 	active, tickets, served int64
 	read                    time.Time
 	admitted                int64 // let in by this worker since read
-	history                 []point
-	visited                 time.Time
+	// newCur and newPrev are the visitors let in this minute and the one
+	// before, as read at read in minute newMinute; newLocal those this
+	// worker let in since.
+	newCur, newPrev, newMinute, newLocal int64
+	history                              []point
+	visited                              time.Time
 }
 
 // Room keeps the waiting rooms of the hosts that have one on.
@@ -199,7 +215,14 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 			}
 		}
 	}
-	if r.free(q, o) {
+	in := r.reserve(q, o, now)
+	if in && o.NewPerMin > 0 {
+		var err error
+		if in, err = r.counted(ctx, host, q, o, now); err != nil {
+			return r.failed()
+		}
+	}
+	if in {
 		p := Pass{Inside: true, N: randomN()}
 		if err := r.store.Mark(ctx, host, now, p.member()); err != nil {
 			return r.failed()
@@ -210,7 +233,6 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 			}
 		}
 		r.mu.Lock()
-		q.admitted++
 		r.touch(host+" "+p.member(), now)
 		r.mu.Unlock()
 		return Verdict{In: true, Pass: &p}
@@ -289,12 +311,94 @@ func (r *Room) touch(key string, now time.Time) {
 // ticket.
 func placeOf(addr string) string { return "place " + addr }
 
-// free says whether there is a place for one without a ticket: fewer
-// inside than the room takes, and nobody waiting before it.
+// free says whether there is a place for one without a ticket that takes
+// none (no browser): fewer inside than the room takes, and nobody waiting
+// before it. NewPerMin counts only those who take a place (reserve).
 func (r *Room) free(q *queue, o Options) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return q.tickets <= q.served && q.active+q.admitted < int64(o.Active)
+}
+
+// reserve takes a place, and one of NewPerMin, for a browser that comes
+// without a ticket, if there is one: taken at once, under the lock, so
+// those who come while it is written down do not take the same.
+func (r *Room) reserve(q *queue, o Options, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if q.tickets > q.served || q.active+q.admitted >= int64(o.Active) {
+		return false
+	}
+	if o.NewPerMin > 0 && newLastMinute(q, now) >= float64(o.NewPerMin) {
+		return false
+	}
+	q.admitted++
+	q.newLocal++
+	return true
+}
+
+// counted counts a visitor reserve let in towards NewPerMin, where every
+// worker counts, and gives the reservation back when the count says the
+// minute is full already (other workers let in theirs meanwhile): the
+// visitor then takes a ticket.
+func (r *Room) counted(ctx context.Context, host string, q *queue, o Options, now time.Time) (bool, error) {
+	m := now.Unix() / 60
+	cur, err := r.store.Admitted(ctx, host, m, 1)
+	if err != nil {
+		return false, err
+	}
+	r.mu.Lock()
+	prev := q.newPrev
+	switch q.newMinute {
+	case m:
+	case m - 1:
+		prev = q.newCur
+	default:
+		prev = 0
+	}
+	// Counted in the store now: no longer this worker's own.
+	q.newLocal--
+	over := sliding(prev, cur-1, now) >= float64(o.NewPerMin)
+	if over {
+		// Full: the store says so, and this worker lets no one else try
+		// until it reads the minute again. Taken only then, so those
+		// counted while their reservation still stood are not two each.
+		q.admitted--
+		if q.newMinute != m { // the minute turned since the last read
+			q.newPrev, q.newCur, q.newMinute = prev, 0, m
+		}
+		q.newCur = max(q.newCur, cur)
+	}
+	r.mu.Unlock()
+	if over {
+		_, err = r.store.Admitted(ctx, host, m, -1)
+		return false, err
+	}
+	return true, nil
+}
+
+// sliding is the visitors let in over the minute up to now, from the
+// counts of this minute and the one before: the one before weighed by how
+// much of it is still within the minute, so no minute's turn lets in
+// twice as many.
+func sliding(prev, cur int64, now time.Time) float64 {
+	frac := float64(now.UnixMilli()%60_000) / 60_000
+	return float64(prev)*(1-frac) + float64(cur)
+}
+
+// newLastMinute is sliding for q as this worker last read it, with those
+// it let in since. Caller holds mu.
+func newLastMinute(q *queue, now time.Time) float64 {
+	m := now.Unix() / 60
+	prev, cur := q.newPrev, q.newCur
+	switch q.newMinute {
+	case m:
+	case m - 1: // read in the minute before: its count is the one before now
+		prev, cur = cur, 0
+	default:
+		prev, cur = 0, 0
+	}
+	return sliding(prev, cur+q.newLocal, now)
 }
 
 func (r *Room) failed() Verdict {
@@ -341,9 +445,21 @@ func (r *Room) read(ctx context.Context, host string, q *queue, o Options, now t
 		r.Failed.Add(1)
 		return
 	}
+	var cur, prev int64
+	m := now.Unix() / 60
+	if o.NewPerMin > 0 {
+		var err4, err5 error
+		cur, err4 = r.store.Admitted(ctx, host, m, 0)
+		prev, err5 = r.store.Admitted(ctx, host, m-1, 0)
+		if err4 != nil || err5 != nil {
+			r.Failed.Add(1)
+			return
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	q.active, q.tickets, q.served, q.read, q.admitted = active, tickets, served, now, 0
+	q.newCur, q.newPrev, q.newMinute, q.newLocal = cur, prev, m, 0
 	q.history = append(q.history, point{now, served})
 	for len(q.history) > 1 && now.Sub(q.history[0].at) > rateWindow {
 		q.history = q.history[1:]
@@ -399,6 +515,29 @@ func (r *Room) move(ctx context.Context, host string, o Options, now time.Time) 
 		return
 	}
 	n := min(int64(o.Active)-active, tickets-served)
+	m := now.Unix() / 60
+	if o.NewPerMin > 0 && n > 0 {
+		cur, err4 := r.store.Admitted(ctx, host, m, 0)
+		prev, err5 := r.store.Admitted(ctx, host, m-1, 0)
+		if err4 != nil || err5 != nil {
+			r.Failed.Add(1)
+			return
+		}
+		// What the minute has left, rounded up so the pace is kept and not
+		// one short; and at most a second's share of it each second, so the
+		// queue moves evenly rather than all at the minute's turn.
+		left := int64(math.Ceil(float64(o.NewPerMin) - sliding(prev, cur, now)))
+		n = min(n, left, max(1, (int64(o.NewPerMin)+59)/60))
+		if n <= 0 {
+			return
+		}
+		// Counted first: a worker reading meanwhile sees the minute as full
+		// as it is about to be, and a failure after errs on the safe side.
+		if _, err := r.store.Admitted(ctx, host, m, n); err != nil {
+			r.Failed.Add(1)
+			return
+		}
+	}
 	if n <= 0 {
 		return
 	}
@@ -443,7 +582,12 @@ func (r *Room) Statuses(now time.Time) []Status {
 		if now.Sub(q.visited) > 10*time.Minute {
 			continue
 		}
-		st := Status{Host: h, Active: q.active + q.admitted, Capacity: r.opt(h).Active, Waiting: max(0, q.tickets-q.served), Read: q.read}
+		o := r.opt(h)
+		st := Status{Host: h, Active: q.active + q.admitted, Capacity: o.Active, Waiting: max(0, q.tickets-q.served), Read: q.read,
+			NewPerMin: o.NewPerMin}
+		if o.NewPerMin > 0 {
+			st.NewLastMin = int64(newLastMinute(q, now))
+		}
 		if len(q.history) >= 2 {
 			first, last := q.history[0], q.history[len(q.history)-1]
 			if m := last.at.Sub(first.at).Minutes(); m > 0 {

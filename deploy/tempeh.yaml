@@ -374,8 +374,9 @@ cache:
 waiting_room:
   active: 1000            # visitors inside at once, per host
   idle: 5m                # a visitor without a request this long has left
+  new_per_minute: 0       # visitors let in over a minute at most, new and from the queue; 0: no bound
   cookie: tempeh_room
-  hosts: {}               # shop.example.com: {active: 300}
+  hosts: {}               # shop.example.com: {active: 300, new_per_minute: 60}
   # Opens a host's room by itself when its upstream is overloaded: any
   # threshold set and crossed (0: left out); open while it is, and `for` after.
   auto:

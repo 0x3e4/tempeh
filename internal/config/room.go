@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"slices"
@@ -19,8 +20,9 @@ const (
 )
 
 type roomHost struct {
-	pattern string // a host name or *.domain, normalized
-	active  int
+	pattern   string // a host name or *.domain, normalized
+	active    int    // 0: waiting_room.active
+	newPerMin int    // 0: waiting_room.new_per_minute; -1: no bound
 }
 
 // loadWaitingRoom checks waiting_room and fills in its defaults.
@@ -40,6 +42,8 @@ func (c *Config) loadWaitingRoom() error {
 		return fmt.Errorf("waiting_room.active: from 1 to 10000000, got %d", w.Active)
 	case w.Idle < time.Minute || w.Idle > 24*time.Hour:
 		return fmt.Errorf("waiting_room.idle: from 1m to 24h, got %s", w.Idle)
+	case w.NewPerMinute < 0 || w.NewPerMinute > 10_000_000:
+		return fmt.Errorf("waiting_room.new_per_minute: from 0 (no bound) to 10000000, got %d", w.NewPerMinute)
 	case !validCookieName(w.Cookie):
 		return fmt.Errorf("waiting_room.cookie: %q is not a cookie name", w.Cookie)
 	}
@@ -77,10 +81,15 @@ func (c *Config) loadWaitingRoom() error {
 			return fmt.Errorf("waiting_room.hosts: %q and %q are the same host: keep one", other, h)
 		}
 		seen[n] = h
-		if o.Active < 1 || o.Active > 10_000_000 {
-			return fmt.Errorf("waiting_room.hosts[%s].active: from 1 to 10000000, got %d", h, o.Active)
+		switch {
+		case o.Active < 0 || o.Active > 10_000_000:
+			return fmt.Errorf("waiting_room.hosts[%s].active: from 1 to 10000000 (0: waiting_room.active), got %d", h, o.Active)
+		case o.NewPerMinute < -1 || o.NewPerMinute > 10_000_000:
+			return fmt.Errorf("waiting_room.hosts[%s].new_per_minute: from 1 to 10000000 (0: waiting_room.new_per_minute, -1: no bound), got %d", h, o.NewPerMinute)
+		case o.Active == 0 && o.NewPerMinute == 0:
+			return fmt.Errorf("waiting_room.hosts[%s]: active, new_per_minute or both", h)
 		}
-		c.roomHosts = append(c.roomHosts, roomHost{n, o.Active})
+		c.roomHosts = append(c.roomHosts, roomHost{n, o.Active, o.NewPerMinute})
 	}
 	// The exact names first, then the longest *.domain: the closest wins.
 	slices.SortFunc(c.roomHosts, func(a, b roomHost) int {
@@ -99,10 +108,16 @@ func (c *Config) loadWaitingRoom() error {
 // RoomFor is a host's waiting room (normalized host): waiting_room.hosts'
 // closest entry for it, else waiting_room.active.
 func (c *Config) RoomFor(host string) room.Options {
-	o := room.Options{Active: c.WaitingRoom.Active, Idle: c.WaitingRoom.Idle}
+	o := room.Options{Active: c.WaitingRoom.Active, Idle: c.WaitingRoom.Idle, NewPerMin: c.WaitingRoom.NewPerMinute}
 	for _, h := range c.roomHosts {
 		if HostMatches([]string{h.pattern}, host) {
-			o.Active = h.active
+			o.Active = cmp.Or(h.active, o.Active)
+			switch {
+			case h.newPerMin < 0: // the host's own: no bound
+				o.NewPerMin = 0
+			case h.newPerMin > 0:
+				o.NewPerMin = h.newPerMin
+			}
 			break
 		}
 	}

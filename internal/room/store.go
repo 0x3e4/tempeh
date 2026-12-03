@@ -3,17 +3,19 @@ package room
 import (
 	"context"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
 // Memory keeps the queues in this worker's memory: each worker its own.
 type Memory struct {
-	mu      sync.Mutex
-	tickets map[string]int64
-	served  map[string]int64
-	seen    map[string]map[string]time.Time
-	held    map[string]heldTicket
+	mu       sync.Mutex
+	tickets  map[string]int64
+	served   map[string]int64
+	seen     map[string]map[string]time.Time
+	held     map[string]heldTicket
+	admitted map[string]int64 // host+" "+minute: new visitors let in
 }
 
 type heldTicket struct {
@@ -206,4 +208,46 @@ func (s *Shared) Hold(ctx context.Context, host, addr string, ticket int64, ttl 
 func (s *Shared) Lead(ctx context.Context, host string, now time.Time) bool {
 	ok, err := s.c.Claim(ctx, key(host, "lead:"+strconv.FormatInt(now.Unix(), 10)), now.Add(5*time.Second))
 	return err == nil && ok
+}
+
+// newKeep is how long a minute's count of new visitors is kept: the
+// minute itself and the one after, which weighs it in.
+const newKeep = 3 * time.Minute
+
+func (m *Memory) Admitted(_ context.Context, host string, minute, n int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.admitted == nil {
+		m.admitted = map[string]int64{}
+	}
+	k := host + " " + strconv.FormatInt(minute, 10)
+	if n != 0 {
+		// The minutes before the last two are of no use: they go with the
+		// first count of a new one.
+		if _, ok := m.admitted[k]; !ok {
+			for old := range m.admitted {
+				if mm, err := strconv.ParseInt(old[strings.LastIndexByte(old, ' ')+1:], 10, 64); err == nil && mm < minute-1 {
+					delete(m.admitted, old)
+				}
+			}
+		}
+		m.admitted[k] += n
+	}
+	return m.admitted[k], nil
+}
+
+func (s *Shared) Admitted(ctx context.Context, host string, minute, n int64) (int64, error) {
+	k := key(host, "new:"+strconv.FormatInt(minute, 10))
+	if n == 0 { // read only: no write for it
+		v, err := s.c.Get(ctx, k)
+		if err != nil || v == "" {
+			return 0, err
+		}
+		c, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return 0, nil // not ours to read: as none
+		}
+		return c, nil
+	}
+	return s.c.Add(ctx, k, n, newKeep)
 }

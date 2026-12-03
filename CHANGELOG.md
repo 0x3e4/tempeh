@@ -131,6 +131,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /v1/cache/purge` (operator): a purge empties every worker's cache
   of a host, or of the paths under a prefix, through the shared data
   directory or Redis (`cache_purges`), and is kept an hour.
+- A waiting room lets visitors in at a pace: `waiting_room.new_per_minute`
+  (and a host's own) bounds those let in over any minute, straight in and
+  from the queue together, and the queue moves a sixtieth of it a second, so
+  a launch or an upstream that just came back is not handed every place at
+  once. The minute slides, the workers count together with Redis; a host's
+  own `-1` is no bound under a pace for every host. Set in the protection menu, under
+  *status*, with `tempeh ctl wait -per-minute` and `new_per_minute` in
+  `PUT /v1/rooms/settings`; a number left out there stays as it is, and a
+  host's entry may set only one of the two. A worker of an earlier version
+  refuses an entry without `active`: update the workers before using it.
 - How many visitors a waiting room takes is set on the dashboard: in the
   protection menu before the room opens, and under *status* for every
   host (`active`, `idle`) or a host's own, written into tempeh.yaml

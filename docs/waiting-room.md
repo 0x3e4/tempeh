@@ -20,24 +20,53 @@ dashboard. Like a bypass, it ends by itself, after at most 24 hours, and
 waiting_room:
   active: 1000         # visitors inside at once, per host
   idle: 5m             # a visitor without a request this long has left
+  new_per_minute: 0    # visitors let in over a minute at most; 0: no bound
   cookie: tempeh_room
   hosts:
-    shop.example.com: { active: 300 }
+    shop.example.com: { active: 300, new_per_minute: 60 }
     "*.example.net": { active: 50 }
 ```
 
 Applied on reload. While the room is open and the host is not full,
-nobody waits: a visitor comes straight in.
+nobody waits: a visitor comes straight in. A host's own entry sets
+`active`, `new_per_minute` or both; what it leaves out is every host's.
+
+## A pace, not only a number
+
+`active` says how many a host serves at once. A room that opens on a
+launch, or an upstream that just came back, would still fill all of them
+at once, and every one starts by loading the whole site.
+`new_per_minute` lets them in at a pace: no more than that many over any
+minute, those who come straight in and those let in from the queue
+together. Past it, a visitor gets a ticket though places are free.
+
+The queue moves evenly: each second a sixtieth of the pace at most, so
+`new_per_minute: 60` lets one in a second. Those who come straight in, the
+queue empty, may come at once up to the minute's number. The minute
+slides: the one before counts for as much of it as still lies within the
+last sixty seconds, so the turn of a minute lets in no second batch. With
+Redis, the workers count together, and one let in past the number by
+another worker meanwhile takes a ticket; without Redis, each counts its
+own. A script that holds no place is not counted, and comes through while
+places are free and nobody waits.
+
+A host's own `new_per_minute` goes over every host's; `-1` gives it none,
+under a pace for every host. A ticket let in whose visitor never comes
+back counts as one let in.
+
+## Changed on the dashboard
 
 An admin changes the numbers without the file at hand: in the protection
-menu, *Open the waiting room* shows how many the host picked takes, and a
-number changed there is written into tempeh.yaml before the room opens
-(for *all hosts*, `active`). *System* → *status* lists the numbers, each
-host's own with × to take it out, and saves `active` and `idle` for every
-host or a host's own. Or:
+menu, *Open the waiting room* shows how many the host picked takes, and
+lets in a minute; numbers changed there are written into tempeh.yaml
+before the room opens (for *all hosts*, every host's). *System* →
+*status* lists the numbers, each host's own with × to take it out, and
+saves `active`, `new_per_minute` and `idle` for every host, or `active`
+and `new_per_minute` for a host's own; a field left empty stays as it is.
+Or:
 
 ```sh
-tempeh ctl wait shop.example.com -for 2h -active 300
+tempeh ctl wait shop.example.com -for 2h -active 300 -per-minute 60
 ```
 
 Like every change from the dashboard, it needs `dashboard.actions` and
@@ -119,7 +148,8 @@ While a room is open, the banner at the top of the dashboard says, under
 it, how many are inside of how many it takes, how many wait, and about
 how many are let in a minute, for each host it covers. *System* →
 *status* has *Waiting rooms and upstream load*: the rooms visited while
-open, and for every host what its upstream had at it, its median time to
+open (with `new_per_minute`, those let in over the last minute of how
+many it may), and for every host what its upstream had at it, its median time to
 the first byte and its share of failed answers over the last 30 seconds,
 marked where `auto` would open the room, with `auto`'s thresholds above.
 `GET /v1/rooms` (viewer) returns the same.

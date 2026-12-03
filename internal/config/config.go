@@ -310,9 +310,14 @@ type Config struct {
 		Active int           `yaml:"active"` // visitors inside at once, per host; default 1000
 		Idle   time.Duration `yaml:"idle"`   // a visitor without a request this long has left; default 5m
 		Cookie string        `yaml:"cookie"` // default tempeh_room
-		// Hosts set Active for a host name or *.domain.
+		// NewPerMinute bounds the visitors let in over a minute, new and from
+		// the queue; 0, the default, none.
+		NewPerMinute int `yaml:"new_per_minute"`
+		// Hosts set Active, and NewPerMinute, for a host name or *.domain;
+		// 0 takes every host's.
 		Hosts map[string]struct {
-			Active int `yaml:"active"`
+			Active       int `yaml:"active"`
+			NewPerMinute int `yaml:"new_per_minute"` // 0: waiting_room.new_per_minute; -1: no bound
 		} `yaml:"hosts"`
 		// Auto opens a host's waiting room by itself when its upstream is
 		// overloaded, for For after the last overload; Hosts narrows it (as

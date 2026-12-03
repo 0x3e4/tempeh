@@ -59,9 +59,10 @@ Commands:
   attack all|<host> -for 1h [-reason text]
                                   challenge everyone for a while, at most 24h
   attack off all|<host>           stop that
-  wait all|<host> -for 1h [-reason text] [-active 300]
+  wait all|<host> -for 1h [-reason text] [-active 300] [-per-minute 60]
                                   open the waiting room for a while, at most 24h;
-                                  -active: the visitors it takes at once, written
+                                  -active: the visitors it takes at once,
+                                  -per-minute: those it lets in a minute, written
                                   into tempeh.yaml
   wait off all|<host>             close it
   hosts                           the names served: hosts from tempeh.yaml
@@ -663,27 +664,41 @@ func (c *ctl) bypass(args []string, mode string) error {
 	fs := flag.NewFlagSet("bypass", flag.ExitOnError)
 	ttl := fs.String("for", "", "duration, e.g. 30m, at most 24h")
 	reason := fs.String("reason", "", "free text")
-	active := 0
+	active, perMin := 0, -1
 	if mode == state.ModeWait {
 		fs.IntVar(&active, "active", 0, "visitors the host takes at once, written into waiting_room in tempeh.yaml (all: every host's)")
+		fs.IntVar(&perMin, "per-minute", -1, "visitors let in a minute at most, written into waiting_room in tempeh.yaml (0: no bound)")
 	}
 	fs.Parse(args)
 	if *ttl == "" {
 		if mode == state.ModeWait {
-			return fmt.Errorf("usage: tempeh ctl wait all|<host> -for 1h [-reason text] [-active 300]")
+			return fmt.Errorf("usage: tempeh ctl wait all|<host> -for 1h [-reason text] [-active 300] [-per-minute 60]")
 		}
 		return fmt.Errorf("usage: tempeh ctl bypass|attack|wait all|<host> -for 1h [-reason text]")
 	}
-	if active > 0 {
+	if active > 0 || perMin >= 0 {
 		// The room's time is checked here first: a number written and a
 		// room that does not open would be half of what was asked.
 		if d, err := time.ParseDuration(*ttl); err != nil || d < time.Minute || d > 24*time.Hour {
 			return fmt.Errorf("-for: from 1m to 24h, such as 2h")
 		}
-		if err := c.do("PUT", "/v1/rooms/settings", api.RoomSettings{Host: host, Active: active}, nil); err != nil {
+		set := api.RoomSettings{Host: host, Active: active}
+		if perMin >= 0 {
+			v := perMin
+			if every := host == "all" || host == "*"; v == 0 && !every {
+				v = -1 // a host's own "no bound", not every host's pace
+			}
+			set.NewPerMinute = &v
+		}
+		if err := c.do("PUT", "/v1/rooms/settings", set, nil); err != nil {
 			return err
 		}
-		fmt.Printf("%s takes %d visitors at once\n", host, active)
+		if active > 0 {
+			fmt.Printf("%s takes %d visitors at once\n", host, active)
+		}
+		if perMin >= 0 {
+			fmt.Printf("%s lets in %d visitors a minute at most (0: no bound)\n", host, perMin)
+		}
 	}
 	var b state.Bypass
 	if err := c.do("POST", "/v1/bypass", api.BypassRequest{Host: host, Mode: mode, TTL: *ttl, Reason: *reason}, &b); err != nil {

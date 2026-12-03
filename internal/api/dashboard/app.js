@@ -1283,9 +1283,16 @@
   function wireRoomSettings() {
     $("room-settings").onsubmit = (ev) => {
       ev.preventDefault();
-      const host = $("room-host").value.trim() || "all", active = Number($("room-active").value), idle = $("room-idle").value.trim();
-      if (!(Number.isInteger(active) && active >= 1 && active <= 10000000)) {
+      // An empty field stays as it is.
+      const host = $("room-host").value.trim() || "all", idle = $("room-idle").value.trim();
+      const activeText = $("room-active").value.trim(), perText = $("room-per-min").value.trim();
+      const active = Number(activeText || 0), perMin = Number(perText || 0);
+      if (activeText && !(Number.isInteger(active) && active >= 1 && active <= 10000000)) {
         say(tr("Visitors at once: a whole number from 1 to 10000000."), true);
+        return;
+      }
+      if (perText && !(Number.isInteger(perMin) && perMin >= 0 && perMin <= 10000000)) {
+        say(tr("Let in a minute: a whole number from 0 (no bound) to 10000000, or empty to leave it."), true);
         return;
       }
       const every = host === "*" || host.toLowerCase() === "all";
@@ -1293,12 +1300,18 @@
         say(tr("idle is for every host only: save it with the host all."), true);
         return;
       }
-      const body = { host, active };
+      if (!activeText && !perText && !idle) {
+        say(tr("Nothing to save: fill in what to change."), true);
+        return;
+      }
+      const body = { host };
+      if (activeText) body.active = active;
+      if (perText) body.new_per_minute = perMin === 0 && !every ? -1 : perMin; // a host's own "no bound"
       if (idle) body.idle = idle;
       doing(async () => {
         await write("PUT", "api/rooms/settings", JSON.stringify(body));
-        $("room-idle").value = "";
-      }, every ? tr("A room takes {n} visitors at once now.", { n: fmt(active) }) : tr("{host} takes {n} visitors at once now.", { host, n: fmt(active) }));
+        for (const id of ["room-active", "room-per-min", "room-idle"]) $(id).value = "";
+      }, every ? tr("Saved for every host.") : tr("Saved for {host}.", { host }));
     };
   }
 
@@ -5627,13 +5640,15 @@
       box.replaceChildren();
       return;
     }
-    if (!$("room-active").value && rep.active) $("room-active").value = String(rep.active);
+    const perMinText = (n) => n ? tr("{n} a minute", { n: fmt(n) }) : tr("no bound a minute");
     const takes = el("p", { class: "meta" },
       tr("A room takes {n} visitors at once; one without a request for {idle} has left.", { n: fmt(rep.active), idle: clean(String(rep.idle || "").replace(/(\D)0s$/, "$1").replace(/h0m$/, "h")) }),
+      " " + tr("It lets in {rate}.", { rate: perMinText(rep.new_per_minute) }),
       own.length ? " " + tr("Hosts with a number of their own:") : null,
-      ...own.map((h, i) => el("span", { key: h.host, class: "room-own" }, i ? ", " : " ", el("code", {}, clean(h.host)), " " + fmt(h.active),
+      ...own.map((h, i) => el("span", { key: h.host, class: "room-own" }, i ? ", " : " ", el("code", {}, clean(h.host)),
+        " " + [h.active ? fmt(h.active) : "", h.new_per_minute ? perMinText(Math.max(h.new_per_minute, 0)) : ""].filter(Boolean).join(", "),
         roomEditable() ? el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {host}'s own number out", { host: h.host }),
-          onclick: () => doing(() => write("DELETE", "api/rooms/settings/hosts/" + encodeURIComponent(h.host)), tr("{host} takes waiting_room.active again.", { host: h.host })) }, "×") : null)));
+          onclick: () => doing(() => write("DELETE", "api/rooms/settings/hosts/" + encodeURIComponent(h.host)), tr("{host} takes every host's numbers again.", { host: h.host })) }, "×") : null)));
     const a = rep.auto || {};
     const thresholds = [a.in_flight ? tr("{n} at once", { n: fmt(a.in_flight) }) : "", a.latency ? tr("a median of {d}", { d: dur(a.latency) }) : "",
       a.errors ? tr("{n}% failed", { n: a.errors }) : ""].filter(Boolean);
@@ -5650,7 +5665,7 @@
         el("td", { class: "nowrap" }, hostCell(r.host)),
         el("td", { class: "num" }, fmt(r.active) + " / " + fmt(r.capacity)),
         el("td", { class: "num" }, fmt(r.waiting)),
-        el("td", { class: "num opt" }, r.per_min >= 0.1 ? fmt(Math.round(r.per_min)) : "")), { cls: "compact", label: tr("Room pages") }) : null,
+        el("td", { class: "num opt" }, r.new_per_min ? fmt(r.new_last_min) + " / " + fmt(r.new_per_min) : r.per_min >= 0.1 ? fmt(Math.round(r.per_min)) : "")), { cls: "compact", label: tr("Room pages") }) : null,
       load.length ? el("h4", { class: "storage-head" }, tr("The upstream, the last {window}, on this worker", { window: rep.measured })) : null,
       load.length ? grid("room-load", load, [
         { key: "host", label: tr("host"), sort: (l) => l.host },
@@ -5685,27 +5700,30 @@
 
   // How many visitors a host's room takes (api/rooms): its own entry of
   // waiting_room.hosts, the closest first, else waiting_room.active.
-  function roomActiveFor(host) {
+  function roomFor(host) {
     const rep = state.rooms;
     if (!rep) return null;
-    if (host === "all") return rep.active;
+    const every = { active: rep.active, perMin: rep.new_per_minute || 0 };
+    if (host === "all") return every;
     const own = (rep.hosts || []).filter((h) => h.host === host || h.host.startsWith("*.") && host.endsWith(h.host.slice(1)))
       .sort((a, b) => (a.host.startsWith("*.") - b.host.startsWith("*.")) || b.host.length - a.host.length);
-    return own.length ? own[0].active : rep.active;
+    return own.length ? { active: own[0].active || every.active, perMin: own[0].new_per_minute < 0 ? 0 : own[0].new_per_minute || every.perMin } : every;
   }
 
   const roomEditable = () => allowed.admin && writesConfig();
 
-  // With the waiting room picked: how many the host takes, which an admin
-  // changes before it opens.
+  // With the waiting room picked: how many the host takes, and lets in a
+  // minute, which an admin changes before it opens.
   function syncGuardRoom() {
-    const box = $("guard-room"), input = $("guard-active");
+    const box = $("guard-room"), input = $("guard-active"), per = $("guard-per-min");
     box.hidden = guardMode !== "wait";
     if (box.hidden) return;
-    const host = $("guard-host").value, n = roomActiveFor(host);
-    input.value = n == null ? "" : String(n);
+    const host = $("guard-host").value, o = roomFor(host);
+    input.value = o ? String(o.active) : "";
+    per.value = o && o.perMin ? String(o.perMin) : "";
     input.dataset.was = input.value;
-    input.disabled = !roomEditable();
+    per.dataset.was = per.value;
+    input.disabled = per.disabled = !roomEditable();
     $("guard-room-note").textContent = roomEditable()
       ? (host === "all" ? tr("For every host without a number of its own; written into tempeh.yaml when it opens.") : tr("For {host}; written into tempeh.yaml when it opens.", { host }))
       : allowed.admin
@@ -5775,15 +5793,28 @@
       end.setHours(24, 0, 0, 0);
       ttl = Math.max(Math.round((end - Date.now()) / 60000), 1) + "m0s";
     }
-    const host = $("guard-host").value, input = $("guard-active");
-    const active = guardMode === "wait" && roomEditable() && input.value !== input.dataset.was ? Number(input.value) : 0;
+    const host = $("guard-host").value, input = $("guard-active"), per = $("guard-per-min");
+    const edit = guardMode === "wait" && roomEditable();
+    const active = edit && input.value !== input.dataset.was ? Number(input.value) : 0;
     if (active && !(Number.isInteger(active) && active >= 1 && active <= 10000000)) {
       say(tr("Visitors at once: a whole number from 1 to 10000000."), true);
       return;
     }
+    // Emptied: no bound.
+    let perMin = edit && per.value !== per.dataset.was ? Number(per.value || 0) : null;
+    if (perMin != null && !(Number.isInteger(perMin) && perMin >= 0 && perMin <= 10000000)) {
+      say(tr("Let in a minute: a whole number from 1 to 10000000, or empty for no bound."), true);
+      return;
+    }
+    if (perMin === 0 && host !== "all") perMin = -1; // the host's own "no bound", not every host's pace
     $("guard").open = false;
     return doing(async () => {
-      if (active) await write("PUT", "api/rooms/settings", JSON.stringify({ host, active }));
+      if (active || perMin != null) {
+        const body = { host };
+        if (active) body.active = active;
+        if (perMin != null) body.new_per_minute = perMin;
+        await write("PUT", "api/rooms/settings", JSON.stringify(body));
+      }
       await write("POST", "api/bypass", JSON.stringify({ host, mode: guardMode, ttl }));
     }, "");
   }

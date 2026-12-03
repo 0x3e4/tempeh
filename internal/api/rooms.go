@@ -19,14 +19,15 @@ type RoomsReport struct {
 	Load  []HostLoad    `json:"load"`
 	// Auto is waiting_room.auto's thresholds (0: left out), and whether
 	// any is set.
-	Auto     room.Auto `json:"auto"`
-	AutoOn   bool      `json:"auto_on"`
-	Active   int       `json:"active"` // waiting_room.active, for hosts without their own
+	Auto         room.Auto `json:"auto"`
+	AutoOn       bool      `json:"auto_on"`
+	Active       int       `json:"active"`                   // waiting_room.active, for hosts without their own
+	NewPerMinute int       `json:"new_per_minute,omitempty"` // waiting_room.new_per_minute; 0 no bound
 	// Hosts are waiting_room.hosts: the hosts (and *.domain) with a number
 	// of their own.
-	Hosts []RoomHost `json:"hosts"`
-	Idle     string    `json:"idle"`
-	Measured string    `json:"measured"` // the window of the medians and errors
+	Hosts    []RoomHost `json:"hosts"`
+	Idle     string     `json:"idle"`
+	Measured string     `json:"measured"` // the window of the medians and errors
 }
 
 // HostLoad is a host's upstream as room.Load measured it.
@@ -43,7 +44,7 @@ type HostLoad struct {
 func (a *API) roomsReport(w http.ResponseWriter, _ *http.Request) {
 	cfg, now := a.Config(), time.Now()
 	rep := RoomsReport{Rooms: []room.Status{}, Load: []HostLoad{}, Auto: cfg.WaitingRoom.Auto.Auto,
-		Active: cfg.WaitingRoom.Active, Idle: cfg.WaitingRoom.Idle.String(), Measured: "30s", Hosts: roomHosts(cfg)}
+		Active: cfg.WaitingRoom.Active, Idle: cfg.WaitingRoom.Idle.String(), Measured: "30s", Hosts: roomHosts(cfg), NewPerMinute: cfg.WaitingRoom.NewPerMinute}
 	rep.AutoOn = rep.Auto.On()
 	if a.Edge != nil && a.Edge.Room != nil {
 		if st := a.Edge.Room.Statuses(now); st != nil {

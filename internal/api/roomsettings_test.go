@@ -83,3 +83,61 @@ func TestRoomSettingsEveryHost(t *testing.T) {
 		t.Errorf("passed on: %v %#v", err, ch[0].Value)
 	}
 }
+
+// new_per_minute: for every host and a host's own; a number left out
+// stays, and a host's entry keeps what the request does not change.
+func TestRoomNewPerMinute(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"new_per_minute":-1}`), nil); code != 400 {
+		t.Errorf("negative: %d", code)
+	}
+	var rep RoomsReport
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"new_per_minute":120}`), &rep); code != 200 || rep.NewPerMinute != 120 {
+		t.Fatalf("every host's: %d %+v", code, rep)
+	}
+	fileHas(t, path, "  new_per_minute: 120\n")
+	if o := e.a.Config().RoomFor("any.example.com"); o.NewPerMin != 120 || o.Active != 1000 {
+		t.Errorf("options %+v", o)
+	}
+	e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"host":"shop.example.com","active":50}`), nil)
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"host":"shop.example.com","new_per_minute":10}`), &rep); code != 200 {
+		t.Fatalf("a host's: %d", code)
+	}
+	fileHas(t, path, "    shop.example.com:\n      active: 50\n      new_per_minute: 10\n")
+	if o := e.a.Config().RoomFor("shop.example.com"); o.Active != 50 || o.NewPerMin != 10 {
+		t.Errorf("shop %+v", o)
+	}
+	// Only its rate: the host takes every host's number of visitors.
+	e.call("DELETE", "/v1/rooms/settings/hosts/shop.example.com", "admin", nil, nil)
+	e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"host":"blog.example.com","new_per_minute":5}`), nil)
+	if o := e.a.Config().RoomFor("blog.example.com"); o.Active != 1000 || o.NewPerMin != 5 {
+		t.Errorf("blog %+v", o)
+	}
+	// No bound for every host again.
+	e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"new_per_minute":0}`), nil)
+	if o := e.a.Config().RoomFor("any.example.com"); o.NewPerMin != 0 {
+		t.Errorf("off: %+v", o)
+	}
+}
+
+// A host's own "no bound" (-1) under every host's pace; -1 is no value for
+// every host.
+func TestRoomNoBoundForAHost(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"new_per_minute":60}`), nil)
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"new_per_minute":-1}`), nil); code != 400 {
+		t.Errorf("-1 for every host: %d", code)
+	}
+	if code := e.call("PUT", "/v1/rooms/settings", "admin", []byte(`{"host":"shop.example.com","new_per_minute":-1}`), nil); code != 200 {
+		t.Fatalf("a host's no bound: %d", code)
+	}
+	fileHas(t, path, "    shop.example.com:\n      new_per_minute: -1\n")
+	if o := e.a.Config().RoomFor("shop.example.com"); o.NewPerMin != 0 || o.Active != 1000 {
+		t.Errorf("shop %+v", o)
+	}
+	if o := e.a.Config().RoomFor("blog.example.com"); o.NewPerMin != 60 {
+		t.Errorf("blog %+v", o)
+	}
+}

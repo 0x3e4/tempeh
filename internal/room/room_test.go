@@ -210,3 +210,93 @@ func TestTouchedBounded(t *testing.T) {
 		t.Errorf("%d notes past maxTouched", n)
 	}
 }
+
+// NewPerMin bounds those let in over a minute: past it, visitors wait
+// though places are free, and the queue moves at that pace.
+func TestNewPerMinute(t *testing.T) {
+	r := New(NewMemory(), func(string) Options { return Options{Active: 100, Idle: 5 * time.Minute, NewPerMin: 3} })
+	ctx := context.Background()
+	at := t0.Add(10 * time.Second) // ten seconds into a minute
+	for i, addr := range []string{"a", "b", "c"} {
+		if v := r.Visit(ctx, "shop", nil, addr, true, at); !v.In {
+			t.Fatalf("visitor %d: %+v", i, v)
+		}
+	}
+	// A script holds no place: it comes through while places are free and
+	// nobody waits.
+	if s := r.Visit(ctx, "shop", nil, "s", false, at); !s.In {
+		t.Errorf("a script: %+v", s)
+	}
+	d := r.Visit(ctx, "shop", nil, "d", true, at)
+	if d.In || d.Ticket != 1 {
+		t.Fatalf("the fourth in a minute: %+v", d)
+	}
+	// The same minute on: still three in it, d waits.
+	r.Tick(ctx, at.Add(20*time.Second))
+	if v := r.Visit(ctx, "shop", d.Pass, "d", true, at.Add(20*time.Second)); v.In {
+		t.Errorf("d within the minute: %+v", v)
+	}
+	// The next minute, half through: the three weigh half, so one more.
+	next := t0.Add(90 * time.Second)
+	r.Tick(ctx, next)
+	if v := r.Visit(ctx, "shop", d.Pass, "d", true, next); !v.In {
+		t.Errorf("d the next minute: %+v", v)
+	}
+	st := r.Statuses(next)
+	if len(st) != 1 || st[0].NewPerMin != 3 || st[0].NewLastMin < 2 {
+		t.Errorf("status %+v", st)
+	}
+}
+
+func TestSliding(t *testing.T) {
+	at := t0.Add(15 * time.Second)
+	if got := sliding(40, 10, at); got != 40 {
+		t.Errorf("a quarter in: %v, want 30+10", got)
+	}
+}
+
+// With a full queue, the pace lets in what it says a minute, not one less:
+// N=1 one a minute, N=60 one a second.
+func TestPaceSteady(t *testing.T) {
+	for _, per := range []int{1, 3, 60} {
+		r := New(NewMemory(), func(string) Options { return Options{Active: 100_000, Idle: time.Hour, NewPerMin: per} })
+		ctx := context.Background()
+		for i := range 2000 { // a queue that never runs dry
+			r.Visit(ctx, "shop", nil, fmt.Sprintf("q%d", i), true, t0)
+		}
+		// The first minute went to those who came straight in: measured from
+		// the next, three whole minutes, a tick a second.
+		for s := 0; s <= 60; s++ {
+			r.Tick(ctx, t0.Add(time.Duration(s)*time.Second))
+		}
+		start, _ := r.store.Served(ctx, "shop", 0)
+		for s := 61; s <= 240; s++ {
+			r.Tick(ctx, t0.Add(time.Duration(s)*time.Second))
+		}
+		end, _ := r.store.Served(ctx, "shop", 0)
+		got, want := end-start, int64(3*per)
+		if got < want-1 || got > want+1 {
+			t.Errorf("pace %d: %d let in over three minutes, want about %d", per, got, want)
+		}
+	}
+}
+
+// Many browsers at once, the queue empty: no more than the pace come in.
+func TestPaceUnderRush(t *testing.T) {
+	r := New(NewMemory(), func(string) Options { return Options{Active: 1000, Idle: time.Hour, NewPerMin: 10} })
+	ctx := context.Background()
+	at := t0.Add(5 * time.Second)
+	results := make(chan bool, 200)
+	for i := range 200 {
+		go func() { results <- r.Visit(ctx, "shop", nil, fmt.Sprintf("r%d", i), true, at).In }()
+	}
+	in := 0
+	for range 200 {
+		if <-results {
+			in++
+		}
+	}
+	if in != 10 {
+		t.Errorf("%d let in at once, want 10", in)
+	}
+}
