@@ -35,6 +35,7 @@ type minuteJSON struct {
 	Statuses       map[string]uint64            `json:"st,omitempty"`
 	Countries      map[string]uint64            `json:"co,omitempty"`
 	Top            map[string]map[string]uint64 `json:"t,omitempty"`
+	Up             *Upstream                    `json:"up,omitempty"`
 }
 
 // keptMinute is one minute of every host and of each host with
@@ -48,7 +49,7 @@ func (b *bucket) kept() minuteJSON {
 	m := minuteJSON{Minute: b.minute, Requests: b.requests, Response: b.response, Saved: b.saved, SavedBytes: b.savedBytes,
 		CacheAsked: b.cacheAsked, Cached: b.cached, CachedBytes: b.cachedBytes,
 		RoomLetIn: b.roomLetIn, RoomTurnedAway: b.roomTurnedAway, RoomWaitedSum: b.roomWaitedSum, RoomWaitedN: b.roomWaitedN, RoomWaiting: b.roomWaiting,
-		Actions: b.actions, Categories: b.categories, Statuses: b.statuses, Countries: b.countries}
+		Actions: b.actions, Categories: b.categories, Statuses: b.statuses, Countries: b.countries, Up: b.up}
 	if len(b.top) > 0 {
 		m.Top = make(map[string]map[string]uint64, len(b.top))
 		for d, t := range b.top {
@@ -66,6 +67,10 @@ func (m minuteJSON) bucket(k int) bucket {
 		roomLetIn: m.RoomLetIn, roomTurnedAway: m.RoomTurnedAway, roomWaitedSum: m.RoomWaitedSum, roomWaitedN: m.RoomWaitedN, roomWaiting: m.RoomWaiting,
 		actions: nonNil(m.Actions), categories: nonNil(m.Categories), statuses: nonNil(m.Statuses), countries: nonNil(m.Countries),
 		top: map[string]*topK{}}
+	if m.Up != nil {
+		b.up = &Upstream{}
+		b.up.merge(m.Up) // held to the histogram's buckets and the kinds of failure
+	}
 	for _, d := range dims {
 		t := &topK{k: k}
 		if src := m.Top[d]; len(src) > 0 {
@@ -99,8 +104,17 @@ func (a *Aggregator) Minute(minute int64) (data string, ok bool) {
 		a.mu.Unlock()
 		return "", false
 	}
-	km := keptMinute{All: b.kept()}
+	// Marshalled under the lock: the minute shares its maps, and a late
+	// decision from another worker can still count in it.
+	all, err := json.Marshal(b.kept())
 	a.mu.Unlock()
+	if err != nil {
+		return "", false
+	}
+	km := struct {
+		All   json.RawMessage            `json:"all"`
+		Hosts map[string]json.RawMessage `json:"hosts,omitempty"`
+	}{All: all}
 	a.hostsMu.Lock()
 	slots := make(map[string]*hostSlot, len(a.hosts))
 	for h, s := range a.hosts {
@@ -110,10 +124,12 @@ func (a *Aggregator) Minute(minute int64) (data string, ok bool) {
 	for h, s := range slots {
 		s.agg.mu.Lock()
 		if hb := &s.agg.buckets[minute%int64(len(s.agg.buckets))]; hb.minute == minute && (hb.requests > 0 || hb.roomWaiting > 0) {
-			if km.Hosts == nil {
-				km.Hosts = map[string]minuteJSON{}
+			if raw, err := json.Marshal(hb.kept()); err == nil {
+				if km.Hosts == nil {
+					km.Hosts = map[string]json.RawMessage{}
+				}
+				km.Hosts[h] = raw
 			}
-			km.Hosts[h] = hb.kept()
 		}
 		s.agg.mu.Unlock()
 	}

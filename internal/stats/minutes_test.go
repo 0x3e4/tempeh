@@ -153,3 +153,28 @@ func TestRoomWaitingKept(t *testing.T) {
 		t.Error("junk merged")
 	}
 }
+
+// A minute is kept while late decisions still count in it (another
+// worker's, read from the log): what is kept is read under the lock, its
+// maps not while a decision writes them. Run with -race.
+func TestMinuteKeptWhileCounting(t *testing.T) {
+	a := New(time.Hour, 8)
+	base := time.Unix(1_700_000_000-1_700_000_000%60, 0)
+	a.now = func() time.Time { return base.Add(90 * time.Second) }
+	a.TrackHosts([]string{"app.example"}, 4)
+	a.Add(Observation{Time: base, Host: "app.example", Action: "allow", Status: 200})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 2000 {
+			a.Add(Observation{Time: base, Host: "app.example", Action: "allow", Category: "browser", Status: 200 + i%100,
+				Path: "/p", Client: "198.51.100.1", UpstreamMS: 10})
+		}
+	}()
+	for range 200 {
+		if _, ok := a.Minute(base.Unix() / 60); !ok {
+			t.Fatal("minute not kept")
+		}
+	}
+	<-done
+}

@@ -224,6 +224,11 @@ var fields = []*Field{
 	{Name: "content_type", held: true, text: one(func(e *events.Event) string { return e.ContentType })},
 	{Name: "node", Aliases: []string{"worker"}, text: one(func(e *events.Event) string { return e.Node })},
 	{Name: "duration_ms", kind: numberField, num: func(e *events.Event) (float64, bool) { return e.DurationMS, true }},
+	// What the upstream took to its answer's first byte, in ms (only those
+	// it answered), and why it gave none: connect, timeout, tls, closed,
+	// no_server, other.
+	{Name: "upstream_ms", kind: numberField, num: func(e *events.Event) (float64, bool) { return e.Upstream.MS, e.Upstream.MS > 0 }},
+	{Name: "upstream_error", held: true, text: one(func(e *events.Event) string { return e.Upstream.Error })},
 }
 
 var byName = func() map[string]*Field {

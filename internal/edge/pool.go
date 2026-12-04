@@ -52,7 +52,7 @@ type target struct {
 	// connsNew and connsReused count the connections its requests took:
 	// opened for them, or kept open from one before (keep-alive, HTTP/2).
 	connsNew, connsReused atomic.Int64
-	upSince  atomic.Int64
+	upSince               atomic.Int64
 	// addr is the address it is drained or put in maintenance under
 	// (state.ServerAddress); held says it was, last it was asked, so its
 	// return starts a slow start.
@@ -152,17 +152,15 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 // done, and makes a sticky visitor stay with t.
 func (u *upstream) send(t *target, r *http.Request, d time.Duration, rc *reqCtx) (*http.Response, error) {
 	t.inflight.Add(1)
-	r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) {
-		if c.Reused {
-			t.connsReused.Add(1)
-		} else {
-			t.connsNew.Add(1)
-		}
-	}}))
+	var c connTimes
+	r = r.WithContext(httptrace.WithClientTrace(r.Context(), c.trace(t)))
 	resp, err := roundTripWithin(t.rt, r, d)
 	if err != nil {
 		t.inflight.Add(-1)
 		return nil, err
+	}
+	if rc != nil {
+		rc.upOpened, rc.upConnect, rc.upTLS = c.got()
 	}
 	resp.Body = &inFlight{ReadCloser: resp.Body, done: func() { t.inflight.Add(-1) }}
 	u.stickTo(rc, t)

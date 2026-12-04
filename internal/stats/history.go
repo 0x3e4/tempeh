@@ -39,6 +39,7 @@ type Tally struct {
 	Actions        map[string]uint64 `json:"actions,omitempty"`
 	Categories     map[string]uint64 `json:"categories,omitempty"`
 	Statuses       map[string]uint64 `json:"statuses,omitempty"`
+	Upstream       *Upstream         `json:"upstream,omitempty"`
 }
 
 func bump(m *map[string]uint64, key string) {
@@ -82,6 +83,12 @@ func (t *Tally) add(o *Observation) {
 	bump(&t.Categories, o.Category)
 	if o.Status > 0 {
 		bump(&t.Statuses, statusClass(o.Status))
+	}
+	if o.UpstreamMS > 0 || o.UpstreamError != "" {
+		if t.Upstream == nil {
+			t.Upstream = &Upstream{}
+		}
+		t.Upstream.add(o)
 	}
 }
 
@@ -389,9 +396,11 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 		top[dim] = map[string]uint64{}
 	}
 	var allSum, allN uint64
+	var allUp Upstream
 	for start := first; start <= today; start += stepDays {
 		p := Point{Time: time.Unix(start*86400, 0).UTC()}
 		var wsum, wn uint64
+		var up Upstream
 		for n := start; n < start+stepDays && n <= today; n++ {
 			d := a.hist.days[n]
 			if d == nil {
@@ -435,6 +444,7 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 			p.CachedBytes += t.CachedBytes
 			p.RoomLetIn += t.RoomLetIn
 			p.RoomTurnedAway += t.RoomTurnedAway
+			up.merge(t.Upstream)
 			wsum, wn = wsum+t.RoomWaitedSum, wn+t.RoomWaitedN
 			rep.Totals["room_let_in"] += t.RoomLetIn
 			rep.Totals["room_turned_away"] += t.RoomTurnedAway
@@ -459,8 +469,11 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 			p.RoomWaitSeconds = wsum / wn
 		}
 		allSum, allN = allSum+wsum, allN+wn
+		p.Upstream = up.report()
+		allUp.merge(&up)
 		rep.Series = append(rep.Series, p)
 	}
+	rep.Upstream = allUp.report()
 	if allN > 0 {
 		rep.Totals["room_wait_seconds"] = allSum / allN
 	}

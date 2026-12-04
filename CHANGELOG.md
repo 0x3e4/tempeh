@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the User-Agent says, `user_agents` whole, and `blocked_countries`. A
   decision keeps the media type of its answer in `content_type`, which
   the search finds and log shipping sends.
+- Stats: what the upstream took to answer and what it failed, in
+  `/v1/stats` as `upstream` for the window and each point: the answers,
+  their time to the first byte as `p50_ms`, `p95_ms` and `p99_ms` (from a
+  histogram every worker keeps per minute and day, within a tenth of the
+  true percentile), the mean, what connections opened for them took and
+  their TLS handshakes, and the requests it gave no answer by why
+  (`connect`, `timeout`, `tls`, `closed`, `no_server`, `other`); with
+  `upstream_status_codes` among the tables. A decision keeps it in
+  `upstream`; the search finds `upstream_ms` and `upstream_error`, log
+  shipping sends them, and the trace shows them.
 - MCP: `tempeh_search_history` searches the decisions older than those
   in memory, in the log system `events.history` reads (Graylog, Loki,
   OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`
@@ -244,6 +254,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keeping a minute of the stats for the other workers read its tables
+  after letting them go: a late decision from another worker counting in
+  the same minute at that moment could end the process.
 - A path longer than 200 characters, counted in the stats, kept the
   whole of it in memory as long as its minute or day was kept, not only
   the 200 characters counted: a client sending long paths grew the

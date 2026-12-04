@@ -34,6 +34,8 @@ type Event struct {
 	Node            string          `json:"node,omitempty"` // the worker that decided
 	// ResponseBytes is the body of a forwarded response, as sent.
 	ResponseBytes int64 `json:"response_bytes,omitempty"`
+	// Upstream is what the upstream did for a request tempeh sent it.
+	Upstream Upstream `json:"upstream,omitzero"`
 	// ContentType is the media type of the answer the client got, the
 	// upstream's or tempeh's own, without its parameters ("text/html").
 	ContentType string `json:"content_type,omitempty"`
@@ -57,6 +59,19 @@ type Event struct {
 	History string `json:"history,omitempty"`
 	Partial bool   `json:"partial,omitempty"`
 	Link    string `json:"link,omitempty"`
+}
+
+// Upstream is what the upstream did for a request: how long it took to the
+// first byte of its answer, in ms; whether that came on a connection
+// opened for it, and how long that connection (the name looked up and
+// connected) and its TLS handshake took; or why it gave no answer:
+// connect, timeout, tls, closed, no_server or other.
+type Upstream struct {
+	MS        float64 `json:"ms,omitempty"`
+	Opened    bool    `json:"opened,omitempty"`
+	ConnectMS float64 `json:"connect_ms,omitempty"`
+	TLSMS     float64 `json:"tls_ms,omitempty"`
+	Error     string  `json:"error,omitempty"`
 }
 
 // HistoryOptions say where decisions older than the ring are read back

@@ -189,6 +189,12 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 	add("reputation", c.Penalty)
 	add("rate_1m", c.Rate1m)
 	add("duration_ms", ev.DurationMS)
+	if ev.Upstream.MS > 0 {
+		add("upstream_ms", ev.Upstream.MS) // the upstream's time to the first byte of its answer
+	}
+	if ev.Upstream.Error != "" {
+		add("upstream_error", ev.Upstream.Error) // why it gave no answer
+	}
 	if ev.Node != "" {
 		add("node", ev.Node)
 	}

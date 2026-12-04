@@ -1707,6 +1707,8 @@
     ["content_type", "", tr("the media type of the answer: text/html, application/json")],
     ["node", "worker", tr("the worker that decided")],
     ["duration_ms", "", tr("how long it took, in milliseconds")],
+    ["upstream_ms", "", tr("how long the upstream took to answer, in milliseconds")],
+    ["upstream_error", "", tr("why the upstream gave no answer: connect, timeout, tls, closed, no_server or other")],
   ];
   const optIn = {}; // set from api/status: "lookup:<id>" for each lookup turned on
   // The lookups' fields (lookup_<service>_<field>), as api/status names
@@ -2638,7 +2640,19 @@
       el("dl", { class: "trace" },
         el("dt", {}, tr("response")), el("dd", {}, r.status ? statusName(r.status) : tr("none")),
         el("dt", {}, tr("handled in")), el("dd", {}, (e.duration_ms || 0).toFixed(2) + " ms"),
+        upstreamFacts(e.upstream),
         e.node ? [el("dt", {}, tr("worker")), el("dd", {}, clean(e.node))] : null));
+  }
+
+  // What the upstream did for a decision: its answer's time, and the
+  // connection opened for it; or why it gave none.
+  function upstreamFacts(u) {
+    if (!u) return null;
+    if (u.error) return [el("dt", {}, tr("upstream")), el("dd", {}, tr("no answer: {why}", { why: clean(u.error) }))];
+    if (!(u.ms > 0)) return null;
+    const conn = u.opened ? tr("{ms} ms, of them {connect} ms to connect and {tls} ms for TLS, on a connection opened for it",
+      { ms: u.ms.toFixed(1), connect: (u.connect_ms || 0).toFixed(1), tls: (u.tls_ms || 0).toFixed(1) }) : tr("{ms} ms", { ms: u.ms.toFixed(1) });
+    return [el("dt", {}, tr("upstream answered in")), el("dd", {}, conn)];
   }
 
   // Copies a value; the label says what happened for a moment.

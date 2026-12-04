@@ -393,6 +393,7 @@ func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error
 		return
 	}
 	rc.upstreamBad = true // no answer, not for the client's going: the upstream's
+	rc.upFailed = upstreamFailure(err)
 	if errors.Is(err, errNoServer) {
 		w.Header().Set("Retry-After", "30")
 		s.errorPage(w, r, rc.req, http.StatusServiceUnavailable)
@@ -471,6 +472,12 @@ type reqCtx struct {
 	// upstream took to send the response headers.
 	upstreamStart time.Time
 	ttfb          time.Duration
+	// upOpened: the answer came on a connection opened for it, which took
+	// upConnect to look up and connect and upTLS for its handshake (send).
+	// upFailed says why the upstream gave no answer (upstreamFailure).
+	upOpened         bool
+	upConnect, upTLS time.Duration
+	upFailed         string
 	// markdown is set for a request an agent asks Markdown for, on a host
 	// that serves it (markdown.hosts); what was done with its answer goes
 	// into it.
@@ -863,6 +870,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.Body = rc.body.Info() // the whole body now, not just what the rules saw
 	}
 	ev.ContentType = mediaType(rec.Header().Get("Content-Type"))
+	ev.Upstream = upstreamOf(rc)
 	ev.Request = req.Snapshot()
 	ev.Decision = *d
 	s.pseudonymize(&ev) // privacy.addresses: from here on the event names no address
@@ -1236,6 +1244,8 @@ func Observation(ev *events.Event) stats.Observation {
 		RoomState: r.Room.State, RoomWaited: r.Room.Waited,
 		Login: loginOf(&r.Login), LoginFailed: r.Login.Failed, LoginAccount: r.Login.Account,
 		UserAgent: userAgent(r.Header("user-agent")), Proto: r.Proto, ContentType: ev.ContentType, CacheStatus: ev.Cache,
+		UpstreamMS: ev.Upstream.MS, UpstreamOpened: ev.Upstream.Opened, UpstreamConnectMS: ev.Upstream.ConnectMS,
+		UpstreamTLSMS: ev.Upstream.TLSMS, UpstreamError: ev.Upstream.Error,
 	}
 	TLSKeys(&o, &r.TLS)
 	return o

@@ -168,7 +168,9 @@ reduced motion nothing glides.
 
 The latest decisions, 25 a page, each with its client's country flag. Click
 one for its trace, the same one `tempeh ctl why` prints, with buttons to copy
-the command or the whole trace.
+the command or the whole trace. Its end says how long tempeh took, and for
+a request sent upstream what the upstream took to answer (with the
+connection opened for it, if one was) or why it gave none.
 
 **The headers.** The trace lists the request's headers in the order the
 client sent them, but only those worth a look: the ones everyday browsers
@@ -396,7 +398,7 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `mcp_endpoint` (`mcp`), `login` (a [login endpoint](logins.md#logins),
 as the Logins panel names it), `login_failed` (`true` or `false`),
 `login_account`, `login_unusual` (`new_country`, `datacenter`, `tor`, `fast_travel`: see [Unusual logins](logins.md#unusual-logins)), `session` (a [session](logins.md#sessions-after-the-login)
-by its id: its requests and the login that started it), `markdown` (what was done with a page an agent asked as Markdown: `converted`, `native`, `not_html`, `too_large`, `unread`, `busy`; see [Markdown for agents](markdown-for-agents.md#seeing-it)), `cache` and `cache_reason` (what the cache did for a request, `hit`, `miss`, `stale` and the like, and why it kept nothing; see [Caching](caching.md#seeing-it)), `content_type` (the media type of the answer, `text/html`), `node` (`worker`)
+by its id: its requests and the login that started it), `markdown` (what was done with a page an agent asked as Markdown: `converted`, `native`, `not_html`, `too_large`, `unread`, `busy`; see [Markdown for agents](markdown-for-agents.md#seeing-it)), `cache` and `cache_reason` (what the cache did for a request, `hit`, `miss`, `stale` and the like, and why it kept nothing; see [Caching](caching.md#seeing-it)), `content_type` (the media type of the answer, `text/html`), `upstream_ms` (what the upstream took to answer, a number: `upstream_ms:>500`), `upstream_error` (why it gave none: `connect`, `timeout`, `tls`, `closed`, `no_server`, `other`), `node` (`worker`)
 and `duration_ms`. Each
 [lookup](sigma-rules.md#lookups) turned on adds `lookup_<service>` (`found` or
 `not_found`) and `lookup_<service>_<field>`, such as

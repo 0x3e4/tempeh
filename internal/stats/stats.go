@@ -63,6 +63,13 @@ type Observation struct {
 	// (HTTP/1.1, HTTP/2), the answer's media type ("text/html") and what
 	// the cache did (cache.hosts: hit, miss, bypass, ...).
 	UserAgent, Proto, ContentType, CacheStatus string
+	// What the upstream did: the time to its answer's first byte, in ms (0:
+	// it did not answer, or was not asked); whether the answer came on a
+	// connection opened for it, and that connection's time and its TLS
+	// handshake's; or why there was no answer (connect, timeout, ...).
+	UpstreamMS, UpstreamConnectMS, UpstreamTLSMS float64
+	UpstreamOpened                               bool
+	UpstreamError                                string
 }
 
 // Dimensions of the top-N tables.
@@ -125,8 +132,7 @@ const maxCiphers = 64
 var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts, Bots, BotScores,
 	Logins, LoginFailures, LoginAccounts, TLSVersions, ALPNs, CipherSuites, CipherHashes, ExtensionHashes,
 	StatusCodes, Protocols, ContentTypes, CacheStatuses, CachedPaths, CachedTypes, PathBytes,
-	Browsers, OSes, Devices, UserAgents, BlockedCountries}
-
+	Browsers, OSes, Devices, UserAgents, BlockedCountries, UpstreamStatusCodes}
 
 // whole are the dimensions shown whole, never cut to the top n: their keys
 // are the configured login endpoints, few.
@@ -174,15 +180,16 @@ func (t *topK) addN(key string, n uint64) {
 type bucket struct {
 	minute                     int64
 	requests                   uint64
-	response                   uint64 // bytes of forwarded responses
-	saved                      uint64 // requests kept from the upstream
-	savedBytes                 uint64 // what they would have cost, estimated
-	cacheAsked                 uint64 // requests on the hosts the cache keeps
-	cached                     uint64 // of them, answered from it
-	cachedBytes                uint64 // and the bytes it sent
-	roomLetIn, roomTurnedAway  uint64 // the waiting room: let in, turned away (full, rejected)
-	roomWaitedSum, roomWaitedN uint64 // the seconds those let in from the queue waited
-	roomWaiting                uint64 // the most waiting at once (RoomWaiting)
+	response                   uint64    // bytes of forwarded responses
+	saved                      uint64    // requests kept from the upstream
+	savedBytes                 uint64    // what they would have cost, estimated
+	cacheAsked                 uint64    // requests on the hosts the cache keeps
+	cached                     uint64    // of them, answered from it
+	cachedBytes                uint64    // and the bytes it sent
+	roomLetIn, roomTurnedAway  uint64    // the waiting room: let in, turned away (full, rejected)
+	roomWaitedSum, roomWaitedN uint64    // the seconds those let in from the queue waited
+	roomWaiting                uint64    // the most waiting at once (RoomWaiting)
+	up                         *Upstream // what the upstream did; nil while it did nothing
 	actions                    map[string]uint64
 	categories                 map[string]uint64
 	statuses                   map[string]uint64
@@ -371,6 +378,7 @@ func (a *Aggregator) Add(o Observation) {
 	o.Bot, o.BotBand = cutPath(o.Bot), cutPath(o.BotBand)
 	o.RefusedHost = cutPath(o.RefusedHost)
 	o.Login, o.LoginAccount = cutPath(o.Login), cutPath(o.LoginAccount)
+	o.UpstreamError = cutPath(o.UpstreamError)
 	blocked := o.Action == "block"
 	s := a.slot(o.Host, minute)
 	a.mu.Lock()
@@ -415,6 +423,12 @@ func (a *Aggregator) Add(o Observation) {
 		b.cachedBytes += uint64(max(o.ResponseBytes, 0))
 	}
 	b.room(&o)
+	if o.UpstreamMS > 0 || o.UpstreamError != "" {
+		if b.up == nil {
+			b.up = &Upstream{}
+		}
+		b.up.add(&o)
+	}
 	b.actions[o.Action]++
 	if o.Banned {
 		b.actions["banned"]++
@@ -469,6 +483,9 @@ func keys(o *Observation, path string, add func(dim, key string, n uint64)) {
 	if o.Status >= 100 && o.Status <= 599 {
 		one(StatusCodes, strconv.Itoa(o.Status))
 		one(ContentTypes, ContentKind(o.ContentType))
+		if o.UpstreamMS > 0 {
+			one(UpstreamStatusCodes, strconv.Itoa(o.Status))
+		}
 	}
 	one(Protocols, ProtoName(o.Proto))
 	one(CacheStatuses, o.CacheStatus)
@@ -529,6 +546,8 @@ type Point struct {
 	RoomTurnedAway  uint64 `json:"room_turned_away,omitempty"`
 	RoomWaiting     uint64 `json:"room_waiting,omitempty"`
 	RoomWaitSeconds uint64 `json:"room_wait_seconds,omitempty"`
+	// What the upstream did in the step: its answers' times and its failures.
+	Upstream *UpstreamReport `json:"upstream,omitempty"`
 }
 
 // Report is the JSON served at /v1/stats.
@@ -552,6 +571,8 @@ type Report struct {
 	HostRequests map[string]uint64 `json:"host_requests,omitempty"`
 	// Lifetime is on the overall report, over all days.
 	Lifetime *Lifetime `json:"lifetime,omitempty"`
+	// Upstream is what the upstream did in the window; nil if nothing.
+	Upstream *UpstreamReport `json:"upstream,omitempty"`
 }
 
 // Query aggregates the last window, with series points every step and n
@@ -575,9 +596,11 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 	// Points are aligned to multiples of step so they are stable between
 	// refreshes.
 	var waitedSum, waitedN uint64
+	var allUp Upstream
 	for start := first - first%stepMin; start <= last; start += stepMin {
 		p := Point{Time: time.Unix(start*60, 0).UTC()}
 		var sum, n uint64
+		var up Upstream
 		for m := max(start, first); m < start+stepMin && m <= last; m++ {
 			b := &a.buckets[m%int64(len(a.buckets))]
 			if b.minute != m {
@@ -599,6 +622,7 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			p.RoomLetIn += b.roomLetIn
 			p.RoomTurnedAway += b.roomTurnedAway
 			p.RoomWaiting = max(p.RoomWaiting, b.roomWaiting)
+			up.merge(b.up)
 			sum, n = sum+b.roomWaitedSum, n+b.roomWaitedN
 			rep.Totals["room_let_in"] += b.roomLetIn
 			rep.Totals["room_turned_away"] += b.roomTurnedAway
@@ -632,9 +656,12 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			p.RoomWaitSeconds = sum / n
 		}
 		waitedSum, waitedN = waitedSum+sum, waitedN+n
+		p.Upstream = up.report()
+		allUp.merge(&up)
 		rep.Series = append(rep.Series, p)
 	}
 	a.mu.Unlock()
+	rep.Upstream = allUp.report()
 	if waitedN > 0 {
 		rep.Totals["room_wait_seconds"] = waitedSum / waitedN
 	}

@@ -187,6 +187,9 @@ the last `stats.retention` (24 h):
   `cache_statuses`, `cached_paths`, `cached_content_types`, `path_bytes`,
   `browsers`, `os`, `devices`, `user_agents` and `blocked_countries` (see
   [What answered, who asked](#what-answered-who-asked));
+- `upstream`, for the window and in each point of the series: what the
+  upstream took to answer and what it failed (see [The
+  upstream](#the-upstream)), with `upstream_status_codes` among the tables;
 - `countries`: the requests of every country seen, counted exactly, not only
   the top ones (at most 300 codes; empty for one host with `window=all`);
 - without `host=`, the hosts with stats of their own (`hosts`) and their
@@ -211,6 +214,30 @@ follows `compatible;` (`Googlebot`), and its device is `other`; `none`
 counts requests without a User-Agent. It is what the client claims, not
 proof: [Bot management](bot-management.md) says what it is.
 `user_agents` has the User-Agents whole, cut at 200 characters.
+
+#### The upstream
+
+`upstream` counts the requests tempeh sent upstream: `answers`, and
+`failed` with `failed_by`, why there was no answer (`connect`: it could
+not be reached; `timeout`; `tls`: the handshake failed; `closed`: it
+closed or reset the connection; `no_server`: every address in
+maintenance; `other`). An answer the cache gave without the upstream is
+neither.
+
+`p50_ms`, `p95_ms` and `p99_ms` are the times to the first byte of the
+answers, under which half, 95 and 99 in 100 came. They come from a
+histogram every worker keeps per minute and day, its steps a fifth
+apart, so a percentile is within a tenth of the true one, for any window
+and over every worker. `mean_ms` is the mean; `connect_ms` and `tls_ms`
+what a connection opened for an answer took (its name looked up and
+connected) and its TLS handshake, of the `opened` answers that had one;
+`wait_ms` the wait for an answer beyond its share of those.
+`upstream_status_codes` has the codes the upstream sent, where
+`status_codes` has tempeh's own answers too.
+
+A decision keeps it in `upstream` (`ms`, `opened`, `connect_ms`,
+`tls_ms`, `error`); the search finds `upstream_ms:>500` and
+`upstream_error:timeout`.
 
 In Grafana, use it with the
 [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/)
