@@ -70,6 +70,11 @@ type Observation struct {
 	UpstreamMS, UpstreamConnectMS, UpstreamTLSMS float64
 	UpstreamOpened                               bool
 	UpstreamError                                string
+	// PageView: the view of a page (a GET answered with HTML, loaded as a
+	// document); Visit: one from outside the site, Referrer the host it
+	// came from ("" without a Referer).
+	PageView, Visit bool
+	Referrer        string
 }
 
 // Dimensions of the top-N tables.
@@ -132,7 +137,7 @@ const maxCiphers = 64
 var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts, Bots, BotScores,
 	Logins, LoginFailures, LoginAccounts, TLSVersions, ALPNs, CipherSuites, CipherHashes, ExtensionHashes,
 	StatusCodes, Protocols, ContentTypes, CacheStatuses, CachedPaths, CachedTypes, PathBytes,
-	Browsers, OSes, Devices, UserAgents, BlockedCountries, UpstreamStatusCodes}
+	Browsers, OSes, Devices, UserAgents, BlockedCountries, UpstreamStatusCodes, Pages, Referrers}
 
 // whole are the dimensions shown whole, never cut to the top n: their keys
 // are the configured login endpoints, few.
@@ -190,6 +195,7 @@ type bucket struct {
 	roomWaitedSum, roomWaitedN uint64    // the seconds those let in from the queue waited
 	roomWaiting                uint64    // the most waiting at once (RoomWaiting)
 	up                         *Upstream // what the upstream did; nil while it did nothing
+	views                      Views
 	actions                    map[string]uint64
 	categories                 map[string]uint64
 	statuses                   map[string]uint64
@@ -378,7 +384,7 @@ func (a *Aggregator) Add(o Observation) {
 	o.Bot, o.BotBand = cutPath(o.Bot), cutPath(o.BotBand)
 	o.RefusedHost = cutPath(o.RefusedHost)
 	o.Login, o.LoginAccount = cutPath(o.Login), cutPath(o.LoginAccount)
-	o.UpstreamError = cutPath(o.UpstreamError)
+	o.UpstreamError, o.Referrer = cutPath(o.UpstreamError), cutPath(o.Referrer)
 	blocked := o.Action == "block"
 	s := a.slot(o.Host, minute)
 	a.mu.Lock()
@@ -429,6 +435,7 @@ func (a *Aggregator) Add(o Observation) {
 		}
 		b.up.add(&o)
 	}
+	b.views.add(&o)
 	b.actions[o.Action]++
 	if o.Banned {
 		b.actions["banned"]++
@@ -498,6 +505,7 @@ func keys(o *Observation, path string, add func(dim, key string, n uint64)) {
 	one(OSes, OS(o.UserAgent))
 	one(Devices, Device(o.UserAgent))
 	one(UserAgents, cutPath(userAgentKey(o.UserAgent)))
+	viewKeys(o, path, one)
 }
 
 func statusClass(s int) string {
@@ -548,6 +556,22 @@ type Point struct {
 	RoomWaitSeconds uint64 `json:"room_wait_seconds,omitempty"`
 	// What the upstream did in the step: its answers' times and its failures.
 	Upstream *UpstreamReport `json:"upstream,omitempty"`
+	// The page views of people and their visits, and those of the others.
+	PageViews    uint64 `json:"page_views,omitempty"`
+	Visits       uint64 `json:"visits,omitempty"`
+	BotPageViews uint64 `json:"bot_page_views,omitempty"`
+}
+
+func (p *Point) addViews(v Views) {
+	p.PageViews += v.PageViews
+	p.Visits += v.Visits
+	p.BotPageViews += v.BotPageViews
+}
+
+func (v Views) total(t map[string]uint64) {
+	t["page_views"] += v.PageViews
+	t["visits"] += v.Visits
+	t["bot_page_views"] += v.BotPageViews
 }
 
 // Report is the JSON served at /v1/stats.
@@ -623,6 +647,8 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			p.RoomTurnedAway += b.roomTurnedAway
 			p.RoomWaiting = max(p.RoomWaiting, b.roomWaiting)
 			up.merge(b.up)
+			p.addViews(b.views)
+			b.views.total(rep.Totals)
 			sum, n = sum+b.roomWaitedSum, n+b.roomWaitedN
 			rep.Totals["room_let_in"] += b.roomLetIn
 			rep.Totals["room_turned_away"] += b.roomTurnedAway

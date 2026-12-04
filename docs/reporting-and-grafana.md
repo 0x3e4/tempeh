@@ -190,6 +190,9 @@ the last `stats.retention` (24 h):
 - `upstream`, for the window and in each point of the series: what the
   upstream took to answer and what it failed (see [The
   upstream](#the-upstream)), with `upstream_status_codes` among the tables;
+- `page_views`, `visits` and `bot_page_views`, in the totals and each point,
+  with the tables `pages` and `referrers` (see [Page views and
+  visits](#page-views-and-visits));
 - `countries`: the requests of every country seen, counted exactly, not only
   the top ones (at most 300 codes; empty for one host with `window=all`);
 - without `host=`, the hosts with stats of their own (`hosts`) and their
@@ -238,6 +241,36 @@ connected) and its TLS handshake, of the `opened` answers that had one;
 A decision keeps it in `upstream` (`ms`, `opened`, `connect_ms`,
 `tls_ms`, `error`); the search finds `upstream_ms:>500` and
 `upstream_error:timeout`.
+
+#### Page views and visits
+
+A page view is a `GET` let through and answered with HTML (`2xx`,
+`text/html`), or a page the browser asked again and got `304 Not
+Modified`, loaded as a page: not in a frame, not fetched by a
+script (`Sec-Fetch-Dest` other than `document`), not a prefetch
+(`Sec-Purpose`). A visit is a page view from outside the site: without
+a `Referer`, or with one of another host. A browser that sends no
+`Referer` within its own site still says it came from there
+(`Sec-Fetch-Site: same-origin`), and that view is no visit.
+
+`page_views` and `visits` count those of people: a browser, or one an
+AI drives for a user. Bots and other clients come without a `Referer`
+every time, so each of their views would be a visit; `bot_page_views`
+counts their views apart, and they have no visits. `pages` has the
+pages people viewed, `referrers` the hosts their visits came from,
+`(direct)` for those without a `Referer`. A host is all that is kept
+of a `Referer`.
+
+The category comes from [Bot management](bot-management.md), so a bot
+that passes for a browser counts as a person until tempeh knows
+better, and a client can write any host in its `Referer`: `referrers`
+says what clients claim. A move to another subdomain, or back from a
+sign-in at your identity provider, is a visit from that host.
+
+The numbers count what came through tempeh: a page the browser took
+from its own cache without asking is not in them. With
+[auth requests](auth-requests-nginx-traefik-caddy.md) tempeh never sees the answer, so there
+are no page views.
 
 In Grafana, use it with the
 [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/)

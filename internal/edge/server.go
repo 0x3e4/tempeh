@@ -1247,6 +1247,7 @@ func Observation(ev *events.Event) stats.Observation {
 		UpstreamMS: ev.Upstream.MS, UpstreamOpened: ev.Upstream.Opened, UpstreamConnectMS: ev.Upstream.ConnectMS,
 		UpstreamTLSMS: ev.Upstream.TLSMS, UpstreamError: ev.Upstream.Error,
 	}
+	o.PageView, o.Visit, o.Referrer = pageView(r, d.Action == engine.ActionAllow, ev.ContentType, host)
 	TLSKeys(&o, &r.TLS)
 	return o
 }

@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `upstream_status_codes` among the tables. A decision keeps it in
   `upstream`; the search finds `upstream_ms` and `upstream_error`, log
   shipping sends them, and the trace shows them.
+- Stats: page views and visits, per minute and per day, in `/v1/stats`
+  as `page_views` and `visits` in the totals and each point, with the
+  tables `pages` and `referrers` (the hosts visits came from). A page
+  view is a `GET` let through and answered with HTML (or `304` to a page
+  the browser asks again), loaded as a page (no frame, fetch or prefetch); a visit is one without a `Referer` from
+  the same host. They count people's browsers; bots' views are
+  `bot_page_views`, without visits.
 - MCP: `tempeh_search_history` searches the decisions older than those
   in memory, in the log system `events.history` reads (Graylog, Loki,
   OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`
