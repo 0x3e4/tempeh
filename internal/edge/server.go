@@ -437,6 +437,8 @@ type reqCtx struct {
 	loginFailed  bool
 	attack       bool            // everyone on this host has to pass a challenge
 	wait         bool            // the host's waiting room is open (state.ModeWait)
+	inRoom       bool            // the request waits its turn in roomKey's room, if full
+	roomKey      string          // the room it is in: its host's, or one of waiting_room.rooms (room.KeyOf)
 	room         *room.Verdict   // the waiting room said to wait: answerRoom answers
 	roomJSON     bool            // and it waits as a client asking JSON (waiting_room.json)
 	upstreamBad  bool            // the upstream failed it: no answer, or 502, 503, 504 (room.Load)
@@ -579,6 +581,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if (!bypassed || rc.attack) && s.Room != nil && s.Room.Scheduled(stats.Host(req.Host), time.Now()) {
 		rc.wait = true // an event holds the room open (waiting_room.events); a bypass a person set goes over it
 	}
+	s.pickRoom(r, rc, !bypassed || rc.attack || rc.wait)
 	bypassed = bypassed && !rc.attack && !rc.wait
 	rc.bypassed = bypassed
 	rec := &statusRecorder{ResponseWriter: w}

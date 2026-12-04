@@ -221,7 +221,7 @@ func (s *Server) WriteMetrics(w io.Writer) {
 			} {
 				fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n", m.name, m.help, m.name)
 				for _, st := range rooms {
-					fmt.Fprintf(w, "%s{host=%s} %g\n", m.name, label(st.Host), m.v(st))
+					fmt.Fprintf(w, "%s{host=%s,room=%s} %g\n", m.name, label(st.Host), label(st.Room), m.v(st))
 				}
 			}
 		}

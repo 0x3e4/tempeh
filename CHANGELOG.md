@@ -136,6 +136,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /v1/cache/purge` (operator): a purge empties every worker's cache
   of a host, or of the paths under a prefix, through the shared data
   directory or Redis (`cache_purges`), and is kept an hour.
+- Waiting rooms for some paths, `waiting_room.rooms`: a checkout, a
+  search or a login gets a room of its own, with its own queue, cookie
+  and numbers, open while the host's room is, while an event names it
+  (`room` in the event) or `always` (on a host name, not a `*.domain`).
+  Paths take `*` and a trailing `**` and are matched however they are
+  spelled (case, `//`, `\`, dot segments, `;` parameters, escapes, twice
+  too). `waiting_room.except` names paths that never
+  wait, matched only as written. Decisions say `room.room`; the status,
+  `/v1/rooms` and the `tempeh_room_*` gauges (label `room`) list each
+  room.
 - Waiting rooms set for a time, `waiting_room.events`: for a launch or a
   sale, an event opens a host's room from `start` less `prequeue` to
   `end`, with `active`, `new_per_minute` and `queue` of its own. Before

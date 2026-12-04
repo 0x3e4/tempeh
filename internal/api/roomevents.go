@@ -25,6 +25,8 @@ type RoomEvent struct {
 	Active       int    `json:"active,omitempty"`
 	NewPerMinute int    `json:"new_per_minute,omitempty"`
 	Queue        string `json:"queue,omitempty"`
+	// Room: one of waiting_room.rooms, of the same host; "" the host's own.
+	Room string `json:"room,omitempty"`
 	// As listed: when the room opens, and where the event stands now:
 	// to_come, prequeue, on or over.
 	Opens string `json:"opens,omitempty"`
@@ -48,7 +50,7 @@ func roomEvents(cfg *config.Config, now time.Time) []RoomEvent {
 			continue // a reload refuses it: not in the config that runs
 		}
 		r := RoomEvent{Name: ev.Name, Host: p, Start: ev.Start.Format(time.RFC3339), End: ev.End.Format(time.RFC3339),
-			Shuffle: ev.Shuffle, Active: ev.Active, NewPerMinute: ev.NewPerMin, Queue: ev.Queue, Opens: ev.Opens().Format(time.RFC3339)}
+			Shuffle: ev.Shuffle, Active: ev.Active, NewPerMinute: ev.NewPerMin, Queue: ev.Queue, Room: e.Room, Opens: ev.Opens().Format(time.RFC3339)}
 		if ev.Prequeue > 0 {
 			r.Prequeue = shortDuration(ev.Prequeue)
 		}
@@ -86,6 +88,9 @@ func (e RoomEvent) doc(prequeue time.Duration) map[string]any {
 	if e.Queue != "" {
 		m["queue"] = e.Queue
 	}
+	if e.Room != "" {
+		m["room"] = e.Room
+	}
 	return m
 }
 
@@ -108,7 +113,7 @@ func (a *API) setRoomEvent(w http.ResponseWriter, r *http.Request) {
 		prequeue = d
 	}
 	ce := config.RoomEvent{Name: req.Name, Host: strings.TrimSpace(req.Host), Start: req.Start, End: req.End, Prequeue: prequeue,
-		Shuffle: req.Shuffle, Active: req.Active, NewPerMinute: req.NewPerMinute, Queue: req.Queue}
+		Shuffle: req.Shuffle, Active: req.Active, NewPerMinute: req.NewPerMinute, Queue: req.Queue, Room: req.Room}
 	p, ev, err := ce.Check()
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -123,12 +128,12 @@ func (a *API) setRoomEvent(w http.ResponseWriter, r *http.Request) {
 	cfg := a.Config()
 	all := slices.DeleteFunc(slices.Clone(cfg.WaitingRoom.Events), func(e config.RoomEvent) bool { return e.Name == req.Name })
 	had := len(all) < len(cfg.WaitingRoom.Events)
-	if err := config.CheckRoomEvents(append(all, ce)); err != nil {
+	if err := config.CheckRoomEvents(append(all, ce), cfg.WaitingRoom.Rooms); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
 	note(r, "name", req.Name, "host", p, "start", req.Start, "end", req.End, "prequeue", shortDuration(prequeue), "shuffle", req.Shuffle,
-		"active", req.Active, "new_per_minute", req.NewPerMinute, "queue", req.Queue, "changed", had)
+		"active", req.Active, "new_per_minute", req.NewPerMinute, "queue", req.Queue, "room", req.Room, "changed", had)
 	// By name, whatever the file holds: one there and not yet running is
 	// replaced too, never kept beside the new.
 	ops := []ConfigOp{{Remove: []string{"waiting_room", "events"}, Named: req.Name},

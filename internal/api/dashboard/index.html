@@ -979,6 +979,8 @@
         <input id="room-event-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric" placeholder="the host's"></label>
       <label class="field" for="room-event-per-min"><span class="field__label">let in a minute, at most</span>
         <input id="room-event-per-min" class="input" type="number" min="0" max="10000000" step="1" inputmode="numeric" placeholder="the host's"></label>
+      <label class="field" for="room-event-room"><span class="field__label">room</span>
+        <input id="room-event-room" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="the host's own"></label>
       <label class="field" for="room-event-queue"><span class="field__label">those who wait</span>
         <select id="room-event-queue" class="select">
           <option value="">as for the host</option>

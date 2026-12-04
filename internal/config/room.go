@@ -99,6 +99,9 @@ func (c *Config) loadWaitingRoom() error {
 	}
 	// The exact names first, then the longest *.domain: the closest wins.
 	slices.SortFunc(c.roomHosts, func(a, b roomHost) int { return closestFirst(a.pattern, b.pattern) })
+	if err := c.loadRooms(); err != nil {
+		return err
+	}
 	return c.loadRoomEvents()
 }
 
@@ -133,10 +136,14 @@ type RoomEvent struct {
 	Active       int    `yaml:"active"`
 	NewPerMinute int    `yaml:"new_per_minute"`
 	Queue        string `yaml:"queue"`
+	// Room names one of waiting_room.rooms, of the same host: the event is
+	// that room's, not the host's.
+	Room string `yaml:"room"`
 }
 
 type roomEvent struct {
 	pattern string
+	room    string // one of waiting_room.rooms; "": the host's own
 	event   room.Event
 }
 
@@ -206,7 +213,7 @@ func (e RoomEvent) Check() (pattern string, ev room.Event, err error) {
 // and no two of the same host at once, as which would hold the room would
 // be a matter of order.
 func (c *Config) loadRoomEvents() error {
-	evs, err := checkRoomEvents(c.WaitingRoom.Events)
+	evs, err := checkRoomEvents(c.WaitingRoom.Events, c.WaitingRoom.Rooms)
 	if err != nil {
 		return fmt.Errorf("waiting_room.events: %w", err)
 	}
@@ -214,14 +221,15 @@ func (c *Config) loadRoomEvents() error {
 	return nil
 }
 
-// CheckRoomEvents checks events as waiting_room.events takes them: what
-// the API checks before it writes them.
-func CheckRoomEvents(events []RoomEvent) error {
-	_, err := checkRoomEvents(events)
+// CheckRoomEvents checks events as waiting_room.events takes them, with
+// the rooms of waiting_room.rooms: what the API checks before it writes
+// them.
+func CheckRoomEvents(events []RoomEvent, rooms []RoomPaths) error {
+	_, err := checkRoomEvents(events, rooms)
 	return err
 }
 
-func checkRoomEvents(events []RoomEvent) ([]roomEvent, error) {
+func checkRoomEvents(events []RoomEvent, rooms []RoomPaths) ([]roomEvent, error) {
 	if len(events) > MaxRoomEvents {
 		return nil, fmt.Errorf("up to %d, got %d: take out those that are over", MaxRoomEvents, len(events))
 	}
@@ -236,12 +244,21 @@ func checkRoomEvents(events []RoomEvent) ([]roomEvent, error) {
 			return nil, fmt.Errorf("two are named %s", ev.Name)
 		}
 		names[ev.Name] = true
-		for _, o := range out {
-			if o.pattern == p && ev.Opens().Before(o.event.End) && o.event.Opens().Before(ev.End) {
-				return nil, fmt.Errorf("%s and %s hold %s's room at the same time", o.event.Name, ev.Name, p)
+		if e.Room != "" {
+			i := slices.IndexFunc(rooms, func(r RoomPaths) bool { return r.Name == e.Room })
+			if i < 0 {
+				return nil, fmt.Errorf("%s: room %s is not one of waiting_room.rooms", ev.Name, e.Room)
+			}
+			if rp, ok := HostPattern(rooms[i].Host); !ok || rp != p {
+				return nil, fmt.Errorf("%s: host %s is not the one of room %s (%s)", ev.Name, p, e.Room, rooms[i].Host)
 			}
 		}
-		out = append(out, roomEvent{p, ev})
+		for _, o := range out {
+			if o.pattern == p && o.room == e.Room && ev.Opens().Before(o.event.End) && o.event.Opens().Before(ev.End) {
+				return nil, fmt.Errorf("%s and %s hold %s at the same time", o.event.Name, ev.Name, RoomKeyOf(p, e.Room))
+			}
+		}
+		out = append(out, roomEvent{p, e.Room, ev})
 	}
 	slices.SortStableFunc(out, func(a, b roomEvent) int {
 		if d := closestFirst(a.pattern, b.pattern); d != 0 {
@@ -254,26 +271,38 @@ func checkRoomEvents(events []RoomEvent) ([]roomEvent, error) {
 
 // RoomFor is a host's waiting room (normalized host): waiting_room.hosts'
 // closest entry for it, else waiting_room.active.
-func (c *Config) RoomFor(host string) room.Options {
+func (c *Config) RoomFor(key string) room.Options {
 	o := room.Options{Active: c.WaitingRoom.Active, Idle: c.WaitingRoom.Idle, NewPerMin: c.WaitingRoom.NewPerMinute, Queue: c.WaitingRoom.Queue, JSON: c.WaitingRoom.JSON}
-	for _, h := range c.roomHosts {
-		if HostMatches([]string{h.pattern}, host) {
-			o.Active = cmp.Or(h.active, o.Active)
-			o.Queue = cmp.Or(h.queue, o.Queue)
-			if h.json != nil {
-				o.JSON = *h.json
+	own := func(active, newPerMin int, queue string, json *bool) {
+		o.Active = cmp.Or(active, o.Active)
+		o.Queue = cmp.Or(queue, o.Queue)
+		if json != nil {
+			o.JSON = *json
+		}
+		switch {
+		case newPerMin < 0: // its own: no bound
+			o.NewPerMin = 0
+		case newPerMin > 0:
+			o.NewPerMin = newPerMin
+		}
+	}
+	// A room of waiting_room.rooms takes its own numbers over
+	// waiting_room's, not the host's: those are for the host's room.
+	host, name := SplitRoomKey(key)
+	if name != "" {
+		if r, ok := c.roomNamed(host, name); ok {
+			own(r.Active, r.NewPerMinute, r.Queue, r.JSON)
+		}
+	} else {
+		for _, h := range c.roomHosts {
+			if HostMatches([]string{h.pattern}, host) {
+				own(h.active, h.newPerMin, h.queue, h.json)
+				break
 			}
-			switch {
-			case h.newPerMin < 0: // the host's own: no bound
-				o.NewPerMin = 0
-			case h.newPerMin > 0:
-				o.NewPerMin = h.newPerMin
-			}
-			break
 		}
 	}
 	for _, e := range c.roomEvents {
-		if HostMatches([]string{e.pattern}, host) {
+		if e.room == name && HostMatches([]string{e.pattern}, host) {
 			o.Events = append(o.Events, e.event)
 		}
 	}

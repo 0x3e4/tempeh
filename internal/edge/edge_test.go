@@ -41,6 +41,7 @@ type harness struct {
 	hits     atomic.Int64  // requests that reached the upstream
 	hold     chan struct{} // /slow requests wait until this is closed
 	fetched  sync.Map      // Host -> true, for tempeh's own robots.txt and document fetches
+	cfg      *config.Config
 }
 
 // newHarness runs the repository's default policies and local Sigma rules
@@ -205,6 +206,7 @@ events: {path: ""}
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.cfg = cfg
 	rs, diag := cfg.BuildRules(nil, nil)
 	if !diag.OK() {
 		t.Fatalf("rules failed to load: %v %+v", diag.PolicyErrors, diag.Sigma.Failed)

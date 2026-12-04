@@ -489,6 +489,9 @@ type RoomInfo struct {
 	Waited int64 `json:"waited,omitempty"`
 	// Event: the event that holds the room open (waiting_room.events).
 	Event string `json:"event,omitempty"`
+	// Room: the host's room of its own the request was in
+	// (waiting_room.rooms); "" the host's.
+	Room string `json:"room,omitempty"`
 }
 
 // TravelKMH is how fast the account would have travelled since its last

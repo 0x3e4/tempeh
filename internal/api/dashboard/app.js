@@ -1417,6 +1417,7 @@
       if (activeText) body.active = active;
       if (perText) body.new_per_minute = perMin === 0 ? -1 : perMin; // the event's own "no bound"
       if ($("room-event-queue").value) body.queue = $("room-event-queue").value;
+      if ($("room-event-room").value.trim()) body.room = $("room-event-room").value.trim();
       doing(async () => {
         await write("PUT", "api/rooms/events/" + encodeURIComponent(name), JSON.stringify(body));
         $("room-event").reset();
@@ -1441,6 +1442,7 @@
     $("room-event-active").value = e.active || "";
     $("room-event-per-min").value = e.new_per_minute < 0 ? "0" : e.new_per_minute || "";
     $("room-event-queue").value = e.queue || "";
+    $("room-event-room").value = e.room || "";
     $("room-event-name").focus();
   }
 
@@ -1467,7 +1469,7 @@
       { key: "act", label: tr("change") },
     ], (e) => el("tr", { key: e.name },
       el("td", {}, el("code", {}, clean(e.name))),
-      el("td", { class: "nowrap" }, el("code", {}, clean(e.host))),
+      el("td", { class: "nowrap" }, el("code", {}, clean(e.host)), e.room ? el("span", { class: "room-name" }, " · ", el("code", {}, clean(e.room))) : null),
       el("td", {}, at(e.start) + " – " + at(e.end), e.prequeue ? el("span", { class: "fact__sub" }, tr("opens {time}", { time: at(e.opens) })) : null),
       el("td", { class: "opt" }, [e.shuffle ? tr("order drawn at the start") : "", nums(e)].filter(Boolean).join("; ") || tr("as for the host")),
       el("td", {}, eventState(e.state)),
@@ -5837,12 +5839,13 @@
         ? tr("waiting_room.auto opens a host's room when its upstream reaches {what}, and keeps it open {for} after.", { what: thresholds.join(", " + tr("or") + " "), for: dur(a.for) })
         : tr("waiting_room.auto is off: a room opens by hand only (tempeh ctl wait, the protection menu).")),
       rooms.length ? grid("rooms", rooms, [
-        { key: "host", label: tr("host"), sort: (r) => r.host },
+        { key: "host", label: tr("host"), sort: (r) => r.host + "/" + (r.room || "") },
         { key: "inside", label: tr("inside"), cls: "num", sort: (r) => r.active },
         { key: "waiting", label: tr("waiting"), cls: "num", sort: (r) => r.waiting },
         { key: "rate", label: tr("let in a minute"), cls: "num opt", sort: (r) => r.per_min },
-      ], (r) => el("tr", { key: r.host },
-        el("td", { class: "nowrap" }, hostCell(r.host), r.event ? el("span", { class: "fact__sub" }, r.prequeue
+      ], (r) => el("tr", { key: r.host + "/" + (r.room || "") },
+        el("td", { class: "nowrap" }, hostCell(r.host), r.room ? el("span", { class: "room-name" }, " · ", el("code", {}, clean(r.room))) : null,
+          r.event ? el("span", { class: "fact__sub" }, r.prequeue
           ? tr("{name}: nobody new before {time}", { name: r.event.name, time: clock(Date.parse(r.event.start)).slice(0, 5) })
           : tr("{name}, until {time}", { name: r.event.name, time: clock(Date.parse(r.event.end)).slice(0, 5) })) : null),
         el("td", { class: "num" }, fmt(r.active) + " / " + fmt(r.capacity)),

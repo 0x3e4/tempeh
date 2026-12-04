@@ -54,8 +54,10 @@ type hotLimits struct {
 	scriptsSample  int
 	roomCookie     string // waiting_room.cookie
 	roomAuto       func(host string) (room.Auto, bool)
-	canary         bool          // agent_canary.enabled
-	canaryBan      time.Duration // agent_canary.ban
+	// waiting_room.rooms, .except: config.RoomKey
+	roomKey   func(host, path string, encoded bool) (key string, always, except bool)
+	canary    bool          // agent_canary.enabled
+	canaryBan time.Duration // agent_canary.ban
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -100,7 +102,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cfg.CacheFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cfg.CacheFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
 	if s.cache != nil {
 		s.cache.Resize(cacheSize(cfg))
 	}

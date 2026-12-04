@@ -37,8 +37,9 @@ const (
 )
 
 // roomBinding ties a pass to the client's network (/24, /64; a Tor
-// circuit by itself) and the host.
-func roomBinding(req *engine.Request) []byte {
+// circuit by itself) and the room: the host's (its name), or one of its
+// own (host/name), so a pass of one room is none in another.
+func roomBinding(req *engine.Request, key string) []byte {
 	h := sha256.New()
 	if a, err := netip.ParseAddr(req.ClientIP); err == nil {
 		a = a.Unmap()
@@ -49,12 +50,47 @@ func roomBinding(req *engine.Request) []byte {
 		h.Write([]byte(onion.Prefix(a, bits).String()))
 	}
 	h.Write([]byte{0})
-	h.Write([]byte(stats.Host(req.Host)))
+	h.Write([]byte(key))
 	return h.Sum(nil)[:16]
 }
 
+// pickRoom finds the room a request is in (waiting_room.rooms, or its
+// host's), and whether it waits there: in the host's room while that is
+// open, in one of the host's own while the host's is, while an event of
+// that room holds it, or always with always: true; in none on a path of
+// waiting_room.except. may: no bypass a person set goes over it.
+func (s *Server) pickRoom(r *http.Request, rc *reqCtx, may bool) {
+	host := stats.Host(rc.req.Host)
+	key, always, except := host, false, false
+	if f := s.limits.Load().roomKey; f != nil {
+		key, always, except = f(host, r.URL.Path, r.URL.RawPath != "")
+	}
+	rc.roomKey = key
+	switch {
+	case except || s.Room == nil:
+		rc.inRoom = false
+	case key == host:
+		rc.inRoom = rc.wait
+	default:
+		rc.inRoom = rc.wait || may && (always || s.Room.Scheduled(key, time.Now()))
+	}
+}
+
+// roomCookie is the cookie of a room's pass: waiting_room.cookie for a
+// host's room, with _name for one of its own.
+func (s *Server) roomCookie(key string) string {
+	name := s.limits.Load().roomCookie
+	if name == "" { // a hand-made config
+		name = "tempeh_room"
+	}
+	if _, room := room.SplitKey(key); room != "" {
+		name += "_" + room
+	}
+	return name
+}
+
 // roomPass is the pass the request carries, nil for none that holds.
-func (s *Server) roomPass(r *http.Request, req *engine.Request, name string) (*room.Pass, time.Time) {
+func (s *Server) roomPass(r *http.Request, req *engine.Request, name, key string) (*room.Pass, time.Time) {
 	c, err := r.Cookie(name)
 	if err != nil {
 		return nil, time.Time{}
@@ -64,7 +100,7 @@ func (s *Server) roomPass(r *http.Request, req *engine.Request, name string) (*r
 		return nil, time.Time{}
 	}
 	expires := int64(binary.BigEndian.Uint64(data[9:]))
-	if time.Now().Unix() > expires || !hmac.Equal(data[17:], roomBinding(req)) {
+	if time.Now().Unix() > expires || !hmac.Equal(data[17:], roomBinding(req, key)) {
 		return nil, time.Time{}
 	}
 	n := int64(binary.BigEndian.Uint64(data[1:]))
@@ -78,7 +114,7 @@ func (s *Server) roomPass(r *http.Request, req *engine.Request, name string) (*r
 }
 
 // setRoomPass gives the visitor its pass.
-func (s *Server) setRoomPass(w http.ResponseWriter, r *http.Request, rc *reqCtx, p room.Pass, name string) {
+func (s *Server) setRoomPass(w http.ResponseWriter, r *http.Request, rc *reqCtx, p room.Pass, name, key string) {
 	data := make([]byte, roomPassSize)
 	if p.Inside {
 		data[0] |= roomPassIn
@@ -88,7 +124,7 @@ func (s *Server) setRoomPass(w http.ResponseWriter, r *http.Request, rc *reqCtx,
 	}
 	binary.BigEndian.PutUint64(data[1:], uint64(p.N))
 	binary.BigEndian.PutUint64(data[9:], uint64(time.Now().Add(roomPassTTL).Unix()))
-	copy(data[17:], roomBinding(rc.req))
+	copy(data[17:], roomBinding(rc.req, key))
 	http.SetCookie(w, &http.Cookie{Name: name, Value: s.seal("room", data), Path: "/", HttpOnly: true,
 		Secure: s.https(r, rc), SameSite: http.SameSiteLaxMode, MaxAge: int(roomPassTTL / time.Second)})
 }
@@ -98,28 +134,25 @@ func (s *Server) setRoomPass(w http.ResponseWriter, r *http.Request, rc *reqCtx,
 // waiting its turn (rc.room, answered by answerRoom).
 func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	d := &rc.decision
-	if !rc.wait || s.Room == nil || d.Action != engine.ActionAllow || r.URL.Path == ChallengePath || r.URL.Path == nel.Path {
+	if !rc.inRoom || s.Room == nil || d.Action != engine.ActionAllow || r.URL.Path == ChallengePath || r.URL.Path == nel.Path {
 		return
 	}
 	req := rc.req
-	name := s.limits.Load().roomCookie
-	if name == "" { // a hand-made config
-		name = "tempeh_room"
-	}
-	pass, given := s.roomPass(r, req, name)
-	host := stats.Host(req.Host)
+	key := rc.roomKey
+	name := s.roomCookie(key)
+	pass, given := s.roomPass(r, req, name, key)
 	// A client that asks for JSON, on a room that answers it, waits as a
 	// browser does: an app or a page's own script shows where it stands.
-	opts := s.Room.For(host, time.Now())
+	opts := s.Room.For(key, time.Now())
 	rc.roomJSON = !showsDocument(r) && acceptsJSON(r.Header.Get("Accept")) && opts.JSON
 	// While there is room it comes through as any client that shows no
 	// page, holding no place; only one that would be turned away waits.
-	v := s.Room.Visit(r.Context(), host, pass, s.loginKey(req.ClientIP), showsDocument(r), time.Now())
+	v := s.Room.Visit(r.Context(), key, pass, s.loginKey(req.ClientIP), showsDocument(r), time.Now())
 	if rc.roomJSON && !v.In && v.Ticket == 0 && !v.Rejected {
-		v = s.Room.Visit(r.Context(), host, pass, s.loginKey(req.ClientIP), true, time.Now())
+		v = s.Room.Visit(r.Context(), key, pass, s.loginKey(req.ClientIP), true, time.Now())
 	}
 	if v.Pass != nil {
-		s.setRoomPass(w, r, rc, *v.Pass, name)
+		s.setRoomPass(w, r, rc, *v.Pass, name, key)
 	}
 	switch {
 	case v.In && v.Admitted && v.Pass != nil && v.Pass.Inside:
@@ -152,6 +185,7 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	if e, ok := opts.Event(); ok {
 		req.Room.Event = e.Name
 	}
+	_, req.Room.Room = room.SplitKey(key)
 	if v.In {
 		return
 	}
@@ -391,7 +425,7 @@ func (s *Server) NoteRooms(now time.Time) {
 	}
 	waiting := make(map[string]int64, len(st))
 	for _, r := range st {
-		waiting[r.Host] = r.Waiting
+		waiting[r.Host] += r.Waiting // a host's rooms of their own with its own
 	}
 	s.Stats.RoomWaiting(now, waiting)
 }

@@ -270,6 +270,61 @@ tempeh ctl room-events off launch
 A decision of a room an event holds says so in `room.event`; one that
 waits for the start has `room.state` `prequeue`.
 
+## Rooms for some paths
+
+Often only part of a site can't take the crowd: the checkout, a search,
+the login. A room of its own for those paths has its own queue and its
+own numbers, and the rest of the host doesn't wait for it:
+
+```yaml
+waiting_room:
+  rooms:
+    - name: checkout
+      host: shop.example.com     # a host name, an address or *.domain
+      paths: [/checkout/**, /cart]
+      always: true               # open all the time: visitors wait only once it is full
+      active: 200                # 0: waiting_room's
+      new_per_minute: 30         # 0: waiting_room's; -1: no bound
+      queue: fifo                # "": waiting_room's
+  except: [/assets/**, /api/health]
+```
+
+A room is open while the host's room is (by hand, `auto` or an event of
+the host), while an event names it, and with `always` all the time.
+`always` takes a host name or an address, not a `*.domain`: each host
+has its own queue, and one open all the time on a `*.domain` would let
+anyone make new queues by naming new hosts. Its
+numbers that are left out are `waiting_room`'s, not the host's entry
+under `hosts`: those are for the host's own room. A visitor holds a place
+in each room separately, with a cookie of its own
+(`tempeh_room_checkout`, which may not be the name of another of
+tempeh's cookies), so one let into the host's room still waits at
+the checkout if that is full. Requests for the checkout count only
+there, never in the host's room.
+
+`*` in a path stands for one segment, `**` (only at the end) for any
+rest, none included, so `/checkout/**` holds `/checkout` too. A path is
+in the first room of its host that holds it: the rooms of the exact host
+name first, then those of the longest `*.domain`, each host's in the
+order listed. Up to 100 rooms with 20 paths each.
+
+The paths are matched the way an upstream might read them: case aside,
+dot segments resolved, `//` and `\` taken as `/`, `;` parameters
+dropped, and escapes undone again for an upstream that decodes twice. Spelling `/Checkout//pay;x=1` does not get anyone past the
+checkout's room.
+
+`except` names the paths that wait in no room at all, of any host:
+assets, a health check, a webhook. Unlike the rooms, it holds a path
+only as written: same case, no dot segments, no `//`, `\`, `;` or `%`. Otherwise the path waits as it
+would without it, so a spelling of a path that an upstream takes for
+another can't slip past a room.
+
+An event can hold a path room instead of the host's: `room: checkout`
+in the event, with the room's `host` as written. Two events may hold
+different rooms of a host at the same time, not the same one. A
+decision in a path room has its name in `room.room`; the status, the
+banner and `/v1/rooms` list each room as `host · name`.
+
 ## Watching it
 
 While a room is open, the banner at the top of the dashboard says, under
@@ -304,5 +359,5 @@ is still counted.
 The queues are as this worker last read them, with Redis every worker's;
 the upstream's figures are this worker's. Prometheus has
 `tempeh_room_active`, `tempeh_room_capacity` and `tempeh_room_waiting`
-per host. The decisions page finds those that waited with
+per host and `room` (empty for the host's own). The decisions page finds those that waited with
 `rule:waiting-room`.

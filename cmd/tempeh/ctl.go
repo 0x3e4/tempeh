@@ -68,9 +68,10 @@ Commands:
                                   tempeh.yaml
   wait off all|<host>             close it
   room-events                     the waiting rooms set for a time (events)
-  room-events set <name> -host <host> -start <time> -end <time> [-prequeue 30m] [-shuffle] [-active 500] [-per-minute 100] [-queue fifo|random|reject]
+  room-events set <name> -host <host> -start <time> -end <time> [-prequeue 30m] [-shuffle] [-active 500] [-per-minute 100] [-queue fifo|random|reject] [-room <name>]
                                   set one, or change the one of that name: from
                                   -start less -prequeue to -end the host's room
+                                  (with -room, that one of waiting_room.rooms)
                                   is open; times as 2026-12-24T18:00:00+01:00;
                                   -shuffle draws the pre-queue's order at the
                                   start; written into tempeh.yaml

@@ -2465,5 +2465,7 @@ self.tempehDE = {
   "let in a minute, at most": "Einlass pro Minute, höchstens",
   "no bound": "keine Grenze",
   "no bound a minute": "ohne Grenze pro Minute",
-  "{n} a minute": "{n} pro Minute"
+  "{n} a minute": "{n} pro Minute",
+  "room": "Raum",
+  "the host's own": "der des Hosts"
 };

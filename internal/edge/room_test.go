@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -352,8 +353,11 @@ func TestWaitingRoomWaited(t *testing.T) {
 	if r := get(); r.Room.State != engine.RoomWaiting || r.Room.Ticket != 1 {
 		t.Fatalf("bob waits: %+v", r.Room)
 	}
-	u, _ := url.Parse(h.front.URL)
+	u, _ := url.Parse("http://shop.example.com/") // the client keeps cookies by Host
 	ticket := jar.Cookies(u)
+	if len(ticket) == 0 {
+		t.Fatal("no ticket cookie")
+	}
 	// Its turn: the place held for it, the queue moved past it.
 	ctx := context.Background()
 	store.Served(ctx, "shop.example.com", 1)
@@ -438,5 +442,96 @@ func TestWaitingRoomEvent(t *testing.T) {
 	h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Until: time.Now().Add(time.Hour)})
 	if resp, _, r := get("shop.example.com", "203.0.113.4", ""); resp.StatusCode != 200 || r.Room.State != "" {
 		t.Errorf("bypassed: %d %+v", resp.StatusCode, r.Room)
+	}
+}
+
+// A room of its own for a host's paths (waiting_room.rooms): always open,
+// it lets in up to its own number and queues the rest, whatever the host's
+// room does; its pass is its own; no spelling of its paths goes past it; a
+// path of waiting_room.except waits nowhere, though the host's room is
+// open; one not always open is open with the host's; a bypass a person set
+// goes over it.
+func TestWaitingRoomPaths(t *testing.T) {
+	const rooms = "trusted_proxies: [127.0.0.1]\nwaiting_room:\n  active: 100\n  rooms:\n" +
+		"    - {name: checkout, host: shop.example.com, paths: [/checkout/**, /cart], always: true, active: 1}\n" +
+		"    - {name: account, host: shop.example.com, paths: [/account/**], active: 1}\n" +
+		"  except: [/assets/**, /checkout/ping]\n"
+	h := newHarness(t, rooms)
+	h.srv.Room = room.New(room.NewMemory(), h.cfg.RoomFor)
+	jarOf := func() *http.Client {
+		jar, _ := cookiejar.New(nil)
+		return &http.Client{Transport: h.front.Client().Transport, Jar: jar}
+	}
+	get := func(c *http.Client, ip, path string) (*http.Response, engine.Request) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+path, nil)
+		req.Host = "shop.example.com"
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("X-Forwarded-For", ip)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp, h.srv.Events.Recent(1, nil)[0].Request
+	}
+	ann, bob := jarOf(), jarOf()
+	// The host's room is shut: the checkout room is open by itself.
+	if resp, r := get(ann, "198.51.100.1", "/checkout/pay"); resp.StatusCode != 200 || r.Room.State != engine.RoomLetIn || r.Room.Room != "checkout" {
+		t.Fatalf("the first at checkout: %d %+v", resp.StatusCode, r.Room)
+	}
+	if resp, r := get(bob, "203.0.113.2", "/cart"); resp.StatusCode != 200 || r.Room.State != engine.RoomWaiting || r.Room.Room != "checkout" {
+		t.Fatalf("the second, full: %d %+v", resp.StatusCode, r.Room)
+	}
+	if resp, r := get(bob, "203.0.113.2", "/"); resp.StatusCode != 200 || r.Room.State != "" {
+		t.Errorf("the rest of the host, its room shut: %d %+v", resp.StatusCode, r.Room)
+	}
+	u, _ := url.Parse("http://shop.example.com/") // the client keeps cookies by Host
+	var names []string
+	for _, c := range ann.Jar.Cookies(u) {
+		names = append(names, c.Name)
+	}
+	if !slices.Contains(names, "tempeh_room_checkout") || slices.Contains(names, "tempeh_room") {
+		t.Errorf("cookies %v", names)
+	}
+	// Spelled otherwise, still the checkout room's.
+	for i, p := range []string{"//checkout/pay", "/Checkout/pay", "/checkout;jsessionid=1/pay", "/x/../checkout/pay", "/CART"} {
+		c := jarOf()
+		if _, r := get(c, fmt.Sprintf("192.0.2.%d", i+1), p); r.Room.Room != "checkout" || r.Room.State != engine.RoomWaiting {
+			t.Errorf("%s: %+v", p, r.Room)
+		}
+	}
+	// Except: no room; but not spelled otherwise.
+	if _, r := get(jarOf(), "192.0.2.50", "/checkout/ping"); r.Room.State != "" {
+		t.Errorf("an except path: %+v", r.Room)
+	}
+	for i, p := range []string{"/checkout/./ping", "/checkout%2Fping", "/checkout/p%69ng", "/Checkout/ping"} {
+		if _, r := get(jarOf(), fmt.Sprintf("192.0.2.%d", 60+i), p); r.Room.State != engine.RoomWaiting {
+			t.Errorf("an except path spelled otherwise, %s: %+v", p, r.Room)
+		}
+	}
+	// The host's room open: its pass is none in the checkout room, and the
+	// account room opens with it; except still waits nowhere.
+	h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Mode: state.ModeWait, Until: time.Now().Add(time.Hour)})
+	carl := jarOf()
+	if _, r := get(carl, "198.51.100.9", "/"); r.Room.State != engine.RoomLetIn || r.Room.Room != "" {
+		t.Fatalf("the host's room: %+v", r.Room)
+	}
+	if _, r := get(carl, "198.51.100.9", "/checkout/pay"); r.Room.State != engine.RoomWaiting {
+		t.Errorf("a pass of the host's room at checkout: %+v", r.Room)
+	}
+	if _, r := get(carl, "198.51.100.9", "/account/orders"); r.Room.State != engine.RoomLetIn || r.Room.Room != "account" {
+		t.Errorf("the account room, open with the host's: %+v", r.Room)
+	}
+	if _, r := get(jarOf(), "192.0.2.52", "/assets/app.js"); r.Room.State != "" {
+		t.Errorf("assets: %+v", r.Room)
+	}
+	// A bypass a person set: no room at all.
+	h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Until: time.Now().Add(time.Hour)})
+	if _, r := get(jarOf(), "192.0.2.53", "/checkout/pay"); r.Room.State != "" {
+		t.Errorf("bypassed: %+v", r.Room)
 	}
 }

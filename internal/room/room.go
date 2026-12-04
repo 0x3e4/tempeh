@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"math"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -119,6 +120,25 @@ type Store interface {
 	Draw(ctx context.Context, host string, start int64, order string, ttl time.Duration) (string, error)
 }
 
+// A room is known by its key: its host's name, or for one of a host's
+// rooms of their own, host/name (KeyOf). The queue, its store keys and the
+// passes are the key's.
+
+// KeyOf is the key of the room named name at host; host's own with no
+// name.
+func KeyOf(host, name string) string {
+	if name == "" {
+		return host
+	}
+	return host + "/" + name
+}
+
+// SplitKey is KeyOf's inverse.
+func SplitKey(key string) (host, name string) {
+	host, name, _ = strings.Cut(key, "/")
+	return host, name
+}
+
 // Pass is what a visitor holds, in its cookie: a place inside, or a
 // ticket.
 type Pass struct {
@@ -166,7 +186,10 @@ type Verdict struct {
 
 // Status is a host's room as this worker last read it.
 type Status struct {
-	Host     string  `json:"host"`
+	Host string `json:"host"`
+	// Room: one of the host's rooms of their own (waiting_room.rooms); ""
+	// the host's.
+	Room     string  `json:"room,omitempty"`
 	Active   int64   `json:"active"`   // visitors inside
 	Capacity int     `json:"capacity"` // Options.Active
 	Waiting  int64   `json:"waiting"`  // tickets not let in yet
@@ -928,7 +951,8 @@ func (r *Room) Statuses(now time.Time) []Status {
 			continue
 		}
 		o := r.opt(h, now)
-		st := Status{Host: h, Active: q.active + q.admitted, Capacity: o.Active, Waiting: max(0, q.tickets-q.served), Read: q.read,
+		host, name := SplitKey(h)
+		st := Status{Host: host, Room: name, Active: q.active + q.admitted, Capacity: o.Active, Waiting: max(0, q.tickets-q.served), Read: q.read,
 			NewPerMin: o.NewPerMin}
 		if o.Queue == QueueRandom {
 			st.Queue, st.Waiting = o.Queue, q.waiters

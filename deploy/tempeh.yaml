@@ -401,6 +401,18 @@ waiting_room:
   #   active: 500           # 0: the host's
   #   new_per_minute: 100   # 0: the host's; -1: no bound
   #   queue: fifo           # "": the host's
+  #   room: ""              # one of rooms (same host) instead of the host's room
+  # Rooms of their own for some paths, with their own queue and numbers
+  # (left out: waiting_room's); open while the host's room is, while an
+  # event names them, or always. * is a segment, ** (at the end) any rest.
+  rooms: []
+  # - name: checkout
+  #   host: shop.example.com
+  #   paths: [/checkout/**, /cart]
+  #   always: false
+  #   active: 200
+  # Paths that never wait, of any host; matched only as written.
+  except: []              # [/assets/**, /api/health]
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
 # client.country (ISO 3166-1 alpha-2) for policies, events, stats and the

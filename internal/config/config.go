@@ -339,10 +339,16 @@ type Config struct {
 		// less prequeue to end the host's room is open, with the event's
 		// numbers; before start, those who come wait for it.
 		Events []RoomEvent `yaml:"events"`
+		// Rooms are rooms of their own for some paths of a host; Except are
+		// the paths that wait in no room, every host's.
+		Rooms  []RoomPaths `yaml:"rooms"`
+		Except []string    `yaml:"except"`
 	} `yaml:"waiting_room"`
 	roomHosts  []roomHost  // WaitingRoom.Hosts, normalized, the exact names first
 	roomAuto   []string    // WaitingRoom.Auto.Hosts, normalized
 	roomEvents []roomEvent // WaitingRoom.Events, checked, the exact names first
+	roomPaths  []roomPaths // WaitingRoom.Rooms, checked, the exact names first
+	roomExcept [][]string  // WaitingRoom.Except, as segments
 
 	// HideResponseHeaders are taken out of every upstream response: the
 	// headers that name the software and version behind tempeh. An empty
