@@ -50,8 +50,9 @@ keys.
 
 **Wide screens.** The pages take the whole width of the window, on 2K, 4K
 and ultrawide screens too, with margins that grow a little with it. From
-2400 pixels the rules and their thresholds stand beside the tester,
-level with the rules, and it stays in view as the list scrolls; the
+2400 pixels the rules and their thresholds, one right under the other,
+stand beside the tester, level with the rules, and it stays in view as
+the list scrolls; the
 decisions give their trace more room, and the world
 map takes two thirds beside its countries.
 

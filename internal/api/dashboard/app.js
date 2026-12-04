@@ -8840,8 +8840,8 @@
       restore,
       el("h4", {}, tr("Export")),
       el("p", { class: "meta" }, tr("The archive as kept, to keep off this host or to set up another tempeh. With a passphrase, the secrets set here and the API tokens go in, sealed.")),
-      el("div", { class: "field-row" }, el("button", { type: "button", class: "btn", onclick: () => downloadBackup(v.id) }, tr("export as kept"))),
-      exp));
+      el("div", { class: "backup__exports" },
+        el("button", { type: "button", class: "btn", onclick: () => downloadBackup(v.id) }, tr("export as kept")), exp)));
     // morph() keeps a checkbox the viewer ticked, and its ticked state with
     // it: what is picked is what backing says.
     for (const box of $("backup-view").querySelectorAll('input[type="checkbox"][id^="bk-"]')) box.checked = backing.picked.has(box.id.slice(3));

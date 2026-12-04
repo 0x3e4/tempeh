@@ -759,8 +759,12 @@ details.room-form[open] > summary { color: inherit; }
 .backup__diff { white-space: pre; overflow-x: auto; }
 .backup__add { color: var(--color-ok); }
 .backup__del { color: var(--color-error); }
-.backup__restore, .backup__export { display: grid; gap: var(--space-sm); margin-top: var(--space-md); }
-.backup__restore .field, .backup__export .field { flex: 1 1 18rem; }
+.backup__restore { display: grid; gap: var(--space-sm); margin-top: var(--space-md); }
+.backup__restore .field { flex: 1 1 18rem; }
+/* the two exports in one row, their buttons on the line of the passphrase field, not on its label */
+.backup__exports { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm) var(--space-xl); margin-top: var(--space-sm); }
+.backup__exports .field-row { flex: 1 1 28rem; align-items: end; }
+.backup__exports .field { flex: 1 1 16rem; }
 .pill--changed { border-color: var(--color-warn); color: var(--color-warn); }
 
 /* AI agents (hosts): a switch for Markdown and one for search per host, the search's index beside them */
@@ -1014,13 +1018,15 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 }
 /* 2400px and more (2K and 4K at 100%, ultrawide): the rules beside their tester, not under it */
 @media (min-width: 150rem) {
-  /* The rules and their thresholds on the left, one under the other; the tester beside both, level with the rules: dense
-     placing puts it in the first rows its column has free, the rows of the two it stands beside, whatever comes before
-     them (an alarm across the page). Placed in turn, it went under the thresholds, a hole beside it (2026-12-02). */
-  body[data-page="rules"] main { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); grid-auto-flow: row dense; column-gap: var(--space-2xl); align-items: start; }
+  /* The rules and their thresholds on the left, one under the other; the tester beside both, level with the rules.
+     Row 1 is what comes before them across the page (the alarm), empty most of the time. The thresholds' row is 1fr:
+     a tester taller than the rules grows that row alone, below the thresholds. With both rows auto the grid shared
+     the excess, a hole between the rules and their thresholds (2026-12-04). */
+  body[data-page="rules"] main { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); grid-template-rows: auto auto 1fr; column-gap: var(--space-2xl); align-items: start; }
   body[data-page="rules"] main > * { grid-column: 1 / -1; }
-  body[data-page="rules"] main > [aria-labelledby="h-rules"], body[data-page="rules"] main > [aria-labelledby="h-thresholds"] { grid-column: 1; }
-  body[data-page="rules"] main > [aria-labelledby="h-test"] { grid-column: 2; grid-row: span 2; align-self: stretch; margin-top: var(--space-xl); }
+  body[data-page="rules"] main > [aria-labelledby="h-rules"] { grid-column: 1; grid-row: 2; }
+  body[data-page="rules"] main > [aria-labelledby="h-thresholds"] { grid-column: 1; grid-row: 3; }
+  body[data-page="rules"] main > [aria-labelledby="h-test"] { grid-column: 2; grid-row: 2 / span 2; align-self: stretch; margin-top: var(--space-xl); }
   /* it stays in view as the list scrolls, scrolling itself when taller than the window */
   body[data-page="rules"] main > [aria-labelledby="h-test"] { position: sticky; top: calc(var(--bar-h) + var(--space-md)); max-height: calc(100dvh - var(--bar-h) - var(--space-xl)); overflow-y: auto; overscroll-behavior: contain; }
   .work { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); } /* 4K: the trace gets the room the row cannot use */
