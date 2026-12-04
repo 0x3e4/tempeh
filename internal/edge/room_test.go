@@ -379,3 +379,64 @@ func TestWaitingRoomWaited(t *testing.T) {
 		t.Errorf("old ticket cookie: %+v", r.Room)
 	}
 }
+
+// An event opens the room by itself, no bypass set: before it starts, a
+// browser waits on the page that says when it opens, an app asking JSON
+// is told it waits for the event, and the decision names it. A bypass a
+// person set for the host goes over the event.
+func TestWaitingRoomEvent(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\n")
+	start := time.Now().Add(20 * time.Minute)
+	ev := room.Event{Name: "launch", Start: start, End: start.Add(time.Hour), Prequeue: time.Hour, Shuffle: true}
+	h.srv.Room = room.New(room.NewMemory(), func(host string) room.Options {
+		o := room.Options{Active: 100, Idle: time.Minute, JSON: true}
+		if host == "shop.example.com" {
+			o.Events = []room.Event{ev}
+		}
+		return o
+	})
+	get := func(host, ip, accept string) (*http.Response, string, engine.Request) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+"/", nil)
+		req.Host = host
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+			req.Header.Set("Sec-Fetch-Mode", "cors")
+			req.Header.Set("Sec-Fetch-Dest", "empty")
+		}
+		req.Header.Set("X-Forwarded-For", ip)
+		resp, err := h.front.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(b), h.srv.Events.Recent(1, nil)[0].Request
+	}
+	resp, body, r := get("shop.example.com", "203.0.113.2", "")
+	if resp.StatusCode != 200 || r.Room.State != engine.RoomPrequeue || r.Room.Event != "launch" || r.Room.Ticket != 1 {
+		t.Fatalf("a browser before the start: %d %+v", resp.StatusCode, r.Room)
+	}
+	if !strings.Contains(body, "drawn by lot") || !strings.Contains(body, "Opens in about 20 min") {
+		t.Errorf("the page: %s", body)
+	}
+	resp, body, _ = get("shop.example.com", "203.0.113.3", "application/json")
+	var out RoomJSON
+	if err := json.Unmarshal([]byte(body), &out); err != nil || resp.StatusCode != 503 || out.WaitingRoom.State != "prequeue" ||
+		strings.Contains(body, "launch") || !out.WaitingRoom.Shuffle || out.WaitingRoom.StartsAt != start.UTC().Format(time.RFC3339) ||
+		out.WaitingRoom.Ticket != 2 || out.WaitingRoom.Waiting != 1 {
+		t.Errorf("an app before the start: %d %s", resp.StatusCode, body)
+	}
+	// Another host: no event, no room.
+	if resp, _, r := get("blog.example.com", "203.0.113.2", ""); resp.StatusCode != 200 || r.Room.State != "" {
+		t.Errorf("another host: %d %+v", resp.StatusCode, r.Room)
+	}
+	// A bypass a person set goes over the event.
+	h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Until: time.Now().Add(time.Hour)})
+	if resp, _, r := get("shop.example.com", "203.0.113.4", ""); resp.StatusCode != 200 || r.Room.State != "" {
+		t.Errorf("bypassed: %d %+v", resp.StatusCode, r.Room)
+	}
+}

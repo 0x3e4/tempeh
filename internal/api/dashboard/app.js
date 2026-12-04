@@ -1358,6 +1358,126 @@
     };
   }
 
+  // A datetime-local value as a time with the browser's offset, as
+  // waiting_room.events takes it: 2026-12-24T18:00:00+01:00.
+  function withOffset(value) {
+    const d = new Date(value);
+    if (isNaN(d)) return "";
+    const pad = (n) => String(Math.abs(n)).padStart(2, "0");
+    const off = -d.getTimezoneOffset();
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":00" +
+      (off < 0 ? "-" : "+") + pad(Math.trunc(off / 60)) + ":" + pad(off % 60);
+  }
+
+  // An RFC 3339 time as a datetime-local value, in the browser's time.
+  function localInput(s) {
+    const d = new Date(s);
+    if (isNaN(d)) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  // The times of the event the form was filled with, as set and as shown:
+  // one left as shown is sent as set, seconds and offset and all, so a
+  // change to something else moves no start (a new draw of its order).
+  let roomEventTimes = null;
+  const keptTime = (id, key) => roomEventTimes && $(id).value === roomEventTimes[key + "In"] ? roomEventTimes[key] : withOffset($(id).value);
+
+  // Waiting rooms set for a time (system → status): one set, or the one of
+  // that name changed, written into tempeh.yaml.
+  function wireRoomEvents() {
+    $("room-event").onreset = () => { roomEventTimes = null; };
+    $("room-event").onsubmit = (ev) => {
+      ev.preventDefault();
+      const name = $("room-event-name").value.trim();
+      const start = keptTime("room-event-start", "start"), end = keptTime("room-event-end", "end");
+      if (!start || !end) {
+        say(tr("Starts and ends: a date and a time."), true);
+        return;
+      }
+      if (Date.parse(end) <= Date.parse(start)) {
+        say(tr("It ends before it starts."), true);
+        return;
+      }
+      if ($("room-event-shuffle").checked && !$("room-event-prequeue").value) {
+        say(tr("Drawing the order of those who came before needs the room open before the start."), true);
+        return;
+      }
+      const activeText = $("room-event-active").value.trim(), perText = $("room-event-per-min").value.trim();
+      const active = Number(activeText || 0), perMin = Number(perText || 0);
+      if (activeText && !(Number.isInteger(active) && active >= 1 && active <= 10000000)) {
+        say(tr("Visitors at once: a whole number from 1 to 10000000."), true);
+        return;
+      }
+      if (perText && !(Number.isInteger(perMin) && perMin >= 0 && perMin <= 10000000)) {
+        say(tr("Let in a minute: a whole number from 0 (no bound) to 10000000, or empty for the host's."), true);
+        return;
+      }
+      const body = { host: $("room-event-host").value.trim(), start, end, prequeue: $("room-event-prequeue").value, shuffle: $("room-event-shuffle").checked };
+      if (activeText) body.active = active;
+      if (perText) body.new_per_minute = perMin === 0 ? -1 : perMin; // the event's own "no bound"
+      if ($("room-event-queue").value) body.queue = $("room-event-queue").value;
+      doing(async () => {
+        await write("PUT", "api/rooms/events/" + encodeURIComponent(name), JSON.stringify(body));
+        $("room-event").reset();
+      }, tr("{name} is set.", { name }));
+    };
+  }
+
+  // The form filled with an event, to change it.
+  function editRoomEvent(e) {
+    $("room-event-name").value = e.name;
+    $("room-event-host").value = e.host;
+    $("room-event-start").value = localInput(e.start);
+    $("room-event-end").value = localInput(e.end);
+    roomEventTimes = { start: e.start, end: e.end, startIn: $("room-event-start").value, endIn: $("room-event-end").value };
+    const pre = $("room-event-prequeue");
+    pre.value = e.prequeue || "";
+    if (pre.value !== (e.prequeue || "")) { // a length the list does not offer: offered for this one
+      pre.append(el("option", { value: e.prequeue }, clean(e.prequeue)));
+      pre.value = e.prequeue;
+    }
+    $("room-event-shuffle").checked = !!e.shuffle;
+    $("room-event-active").value = e.active || "";
+    $("room-event-per-min").value = e.new_per_minute < 0 ? "0" : e.new_per_minute || "";
+    $("room-event-queue").value = e.queue || "";
+    $("room-event-name").focus();
+  }
+
+  const eventState = (s) => s === "prequeue" ? mark("warn", tr("waiting for the start")) : s === "on" ? mark("ok", tr("on")) : s === "over" ? mark("off", tr("over")) : mark("off", tr("to come"));
+
+  function renderRoomEvents(rep) {
+    const events = (rep && rep.events) || [], edit = roomEditable();
+    $("room-events-head").hidden = !events.length && !edit;
+    $("room-event").hidden = !edit;
+    if (!events.length) {
+      $("room-events").replaceChildren();
+      if (edit) full($("room-events"), el("p", { class: "meta" }, tr("None set. An event opens a host's room by itself for a launch or a sale: before it starts, those who come wait for it.")));
+      return;
+    }
+    const at = (s) => new Date(s).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+    const nums = (e) => [e.active ? tr("{n} at once", { n: fmt(e.active) }) : "", e.new_per_minute < 0 ? tr("no bound a minute") : e.new_per_minute ? tr("{n} a minute", { n: fmt(e.new_per_minute) }) : "",
+      e.queue === "random" ? tr("by lot") : e.queue === "reject" ? tr("no queue") : e.queue === "fifo" ? tr("in turn") : ""].filter(Boolean).join(", ");
+    full($("room-events"), grid("room-events", events, [
+      { key: "name", label: tr("event"), sort: (e) => e.name },
+      { key: "host", label: tr("host"), sort: (e) => e.host },
+      { key: "when", label: tr("when"), sort: (e) => e.start },
+      { key: "how", label: tr("how"), cls: "opt" },
+      { key: "state", label: tr("now"), sort: (e) => e.state },
+      { key: "act", label: tr("change") },
+    ], (e) => el("tr", { key: e.name },
+      el("td", {}, el("code", {}, clean(e.name))),
+      el("td", { class: "nowrap" }, el("code", {}, clean(e.host))),
+      el("td", {}, at(e.start) + " – " + at(e.end), e.prequeue ? el("span", { class: "fact__sub" }, tr("opens {time}", { time: at(e.opens) })) : null),
+      el("td", { class: "opt" }, [e.shuffle ? tr("order drawn at the start") : "", nums(e)].filter(Boolean).join("; ") || tr("as for the host")),
+      el("td", {}, eventState(e.state)),
+      el("td", { class: "nowrap" }, edit ? [
+        el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Change {name}", { name: e.name }), onclick: () => editRoomEvent(e) }, tr("change")),
+        el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {name} out", { name: e.name }),
+          onclick: () => doing(() => write("DELETE", "api/rooms/events/" + encodeURIComponent(e.name)), tr("{name} is taken out.", { name: e.name })) }, "×"),
+      ] : null)), { cls: "compact", label: tr("Event pages") }));
+  }
+
   function wireCache() {
     $("cache-purge").onsubmit = (ev) => {
       ev.preventDefault();
@@ -5617,11 +5737,20 @@
       : b.mode === "wait" ? tr("Waiting room open on {host} until {time}", v)
         : tr("Not enforcing on {host} until {time}", v);
   }
+  // The events that hold a room open now (waiting_room.events).
+  const eventsOn = () => ((state.rooms && state.rooms.events) || []).filter((e) => e.state === "prequeue" || e.state === "on");
+  function eventLine(e) {
+    const v = { host: hostName(e.host), name: e.name, time: clock(Date.parse(e.state === "prequeue" ? e.start : e.end)).slice(0, 5) };
+    return e.state === "prequeue" ? tr("Waiting room open on {host} for {name}: nobody new before {time}", v)
+      : tr("Waiting room open on {host} for {name} until {time}", v);
+  }
   function renderGuardState(list) {
     const attack = list.find((b) => b.mode === "attack"), wait = list.find((b) => b.mode === "wait"), bypass = list.find((b) => !b.mode);
-    const st = attack ? "attack" : bypass ? "bypass" : wait ? "wait" : "enforcing";
-    const b = attack || bypass || wait;
-    const text = !b ? tr("Enforcing on all hosts.") : bypassLine(b) + (list.length > 1 ? ", " + tr("and {n} more", { n: list.length - 1 }) : "") + ".";
+    const events = eventsOn();
+    const st = attack ? "attack" : bypass ? "bypass" : wait || events.length ? "wait" : "enforcing";
+    const b = attack || bypass || wait, n = list.length + events.length;
+    const text = !b && !events.length ? tr("Enforcing on all hosts.")
+      : (b ? bypassLine(b) : eventLine(events[0])) + (n > 1 ? ", " + tr("and {n} more", { n: n - 1 }) : "") + ".";
     $("guard").dataset.state = st;
     const label = st === "attack" ? tr("Protection: challenging everyone") : st === "bypass" ? tr("Protection: not enforcing")
       : st === "wait" ? tr("Protection: enforcing, waiting room open") : tr("Protection: enforcing");
@@ -5632,8 +5761,8 @@
 
   function renderBypass(list) {
     renderGuardState(list);
-    const alarm = $("alarm");
-    alarm.hidden = !list.length;
+    const alarm = $("alarm"), events = eventsOn();
+    alarm.hidden = !list.length && !events.length;
     morph(alarm, list.map((b) => {
       const attack = b.mode === "attack", wait = b.mode === "wait", name = b.host === "*" ? "all" : b.host;
       return el("div", { key: b.host, class: "alarm__row" + (attack || wait ? " alarm__row--attack" : "") },
@@ -5643,7 +5772,11 @@
         allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), tr("Back to normal on {host}.", { host: hostName(b.host) })) },
           attack ? tr("stop challenging") : wait ? tr("close the waiting room") : tr("enforce again"))
           : el("code", {}, "tempeh ctl " + (attack ? "attack" : wait ? "wait" : "bypass") + " off " + clean(name)));
-    }));
+    }).concat(events.map((e) => el("div", { key: "event:" + e.name, class: "alarm__row alarm__row--attack" },
+      el("p", {}, eventLine(e) + ".", roomLines(e.host)),
+      roomEditable() ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/rooms/events/" + encodeURIComponent(e.name)), tr("{name} is taken out.", { name: e.name })) },
+        tr("take the event out"))
+        : el("code", {}, "tempeh ctl room-events off " + clean(e.name))))));
   }
 
   // The rooms an open waiting room covers (a host, *.domain or all), as the
@@ -5677,8 +5810,9 @@
   function renderRooms(rep) {
     const head = $("rooms-head"), box = $("rooms");
     const rooms = (rep && rep.rooms) || [], load = (rep && rep.load) || [], own = (rep && rep.hosts) || [];
-    head.hidden = !rep || !rooms.length && !load.length && !rep.auto_on && !own.length && !roomEditable();
+    head.hidden = !rep || !rooms.length && !load.length && !rep.auto_on && !own.length && !roomEditable() && !(rep.events || []).length;
     $("room-settings").hidden = head.hidden || !roomEditable();
+    renderRoomEvents(head.hidden ? null : rep);
     if (head.hidden) {
       box.replaceChildren();
       return;
@@ -5708,7 +5842,9 @@
         { key: "waiting", label: tr("waiting"), cls: "num", sort: (r) => r.waiting },
         { key: "rate", label: tr("let in a minute"), cls: "num opt", sort: (r) => r.per_min },
       ], (r) => el("tr", { key: r.host },
-        el("td", { class: "nowrap" }, hostCell(r.host)),
+        el("td", { class: "nowrap" }, hostCell(r.host), r.event ? el("span", { class: "fact__sub" }, r.prequeue
+          ? tr("{name}: nobody new before {time}", { name: r.event.name, time: clock(Date.parse(r.event.start)).slice(0, 5) })
+          : tr("{name}, until {time}", { name: r.event.name, time: clock(Date.parse(r.event.end)).slice(0, 5) })) : null),
         el("td", { class: "num" }, fmt(r.active) + " / " + fmt(r.capacity)),
         el("td", { class: "num" }, fmt(r.waiting), r.queue === "random" ? el("span", { class: "fact__sub" }, tr("by lot")) : r.queue === "reject" ? el("span", { class: "fact__sub" }, tr("no queue")) : null),
         el("td", { class: "num opt" }, r.new_per_min ? fmt(r.new_last_min) + " / " + fmt(r.new_per_min) : r.per_min >= 0.1 ? fmt(Math.round(r.per_min)) : "")), { cls: "compact", label: tr("Room pages") }) : null,
@@ -9216,6 +9352,7 @@
   wireBackups();
   wireCache();
   wireRoomSettings();
+  wireRoomEvents();
   $("audit-q").value = auditing.q;
   let auditTyping = 0;
   $("audit-q").addEventListener("input", (ev) => {

@@ -131,6 +131,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /v1/cache/purge` (operator): a purge empties every worker's cache
   of a host, or of the paths under a prefix, through the shared data
   directory or Redis (`cache_purges`), and is kept an hour.
+- Waiting rooms set for a time, `waiting_room.events`: for a launch or a
+  sale, an event opens a host's room from `start` less `prequeue` to
+  `end`, with `active`, `new_per_minute` and `queue` of its own. Before
+  `start` nobody new comes in: those who come wait on a page that says
+  when the site opens (in its 11 languages: `room_prequeue`,
+  `room_shuffle`, `room_opens`). With `shuffle`, the order of everyone
+  who came before `start` is drawn at `start` (it needs a `prequeue`),
+  the same for every worker through Redis. Set, changed and taken out
+  under *status* (an admin), with `tempeh ctl room-events` and
+  `PUT`/`DELETE /v1/rooms/events/{name}`;
+  `GET /v1/rooms` lists them, and the banner says while one holds a room
+  open. Decisions say `room.event`, and `room.state` `prequeue` before the
+  start; an app asking JSON is told `prequeue` and `starts_at`.
 - The waiting rooms over time, under *status*: the most waiting at once,
   those let in and how long those let in from the queue waited, on
   average, for the window and host picked. `/v1/stats` has

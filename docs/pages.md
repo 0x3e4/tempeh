@@ -63,7 +63,7 @@ Each page has texts of its own under `texts`:
 | the blocked page | `blocked_title`, `blocked_message` |
 | the error pages | `not_found_*`, `denied_*`, `unavailable_*`, `server_error_*`, `error_*` (each `_title` and `_message`), `home` |
 | a [shared link](sharing-a-decision.md#sharing-a-decision) | `share_title`, `share_message`, `share_button`, `share_gone_title`, `share_gone_message` |
-| the [waiting room](waiting-room.md#waiting-room) | `room_title`, `room_message`, `room_ahead` (`{n}`), `room_next`, `room_wait` (`{minutes}`); by lot `room_lot`, `room_drawing` (`{n}`); with no queue `full_title`, `full_message` |
+| the [waiting room](waiting-room.md#waiting-room) | `room_title`, `room_message`, `room_ahead` (`{n}`), `room_next`, `room_wait` (`{minutes}`); by lot `room_lot`, `room_drawing` (`{n}`); before an event `room_prequeue`, `room_shuffle`, `room_opens` (`{minutes}`); with no queue `full_title`, `full_message` |
 | every page | `reference`, the label of the request id |
 
 ## Settings, not markup

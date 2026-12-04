@@ -56,8 +56,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 {{template "site" .}}{{if .P.Room.Full}}  <h1>{{.T.Texts.FullTitle}}</h1>
   {{range paras .T.Texts.FullMessage}}<p>{{.}}</p>{{end}}
 {{else}}  <h1>{{.T.Texts.RoomTitle}}</h1>
-  {{if .P.Room.Lot}}{{range paras .T.Texts.RoomLot}}<p>{{.}}</p>{{end}}{{else}}{{range paras .T.Texts.RoomMessage}}<p>{{.}}</p>{{end}}{{end}}
-  <div class="queue" role="status" aria-live="polite">{{if .P.Room.Lot}}{{if .P.Room.Waiting}}<p>{{fill .T.Texts.RoomDrawing "n" .P.Room.Waiting}}</p>{{end}}{{else}}<p>{{if .P.Room.Ahead}}{{fill .T.Texts.RoomAhead "n" .P.Room.Ahead}}{{else}}{{.T.Texts.RoomNext}}{{end}}</p>{{end}}{{if .P.Room.Minutes}}<p>{{fill .T.Texts.RoomWait "minutes" .P.Room.Minutes}}</p>{{end}}</div>{{end}}
+  {{if .P.Room.Lot}}{{range paras .T.Texts.RoomLot}}<p>{{.}}</p>{{end}}{{else if .P.Room.Shuffle}}{{range paras .T.Texts.RoomShuffle}}<p>{{.}}</p>{{end}}{{else if .P.Room.Opens}}{{range paras .T.Texts.RoomPrequeue}}<p>{{.}}</p>{{end}}{{else}}{{range paras .T.Texts.RoomMessage}}<p>{{.}}</p>{{end}}{{end}}
+  <div class="queue" role="status" aria-live="polite">{{if or .P.Room.Lot .P.Room.Shuffle}}{{if .P.Room.Waiting}}<p>{{fill .T.Texts.RoomDrawing "n" .P.Room.Waiting}}</p>{{end}}{{else}}<p>{{if .P.Room.Ahead}}{{fill .T.Texts.RoomAhead "n" .P.Room.Ahead}}{{else}}{{.T.Texts.RoomNext}}{{end}}</p>{{end}}{{if .P.Room.Opens}}<p>{{fill .T.Texts.RoomOpens "minutes" .P.Room.Opens}}</p>{{else if .P.Room.Minutes}}<p>{{fill .T.Texts.RoomWait "minutes" .P.Room.Minutes}}</p>{{end}}</div>{{end}}
 {{else if .P.Challenge}}<main id="challenge"{{if .P.Challenge.Token}} data-token="{{.P.Challenge.Token}}" data-difficulty="{{.P.Challenge.Difficulty}}" data-path="{{.P.Challenge.Path}}"{{if .P.Challenge.Checks}} data-checks="1"{{end}}
   data-no-cookies="{{.T.Texts.NoCookies}}" data-failed="{{.T.Texts.Failed}}" data-unreachable="{{.T.Texts.Unreachable}}"{{end}}>
 {{template "site" .}}  <h1>{{.T.Texts.Title}}</h1>

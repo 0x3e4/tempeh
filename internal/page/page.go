@@ -147,8 +147,14 @@ type Texts struct {
 	// says to come back later.
 	RoomLot     string `yaml:"room_lot" json:"room_lot"`
 	RoomDrawing string `yaml:"room_drawing" json:"room_drawing"`
-	FullTitle   string `yaml:"full_title" json:"full_title"`
-	FullMessage string `yaml:"full_message" json:"full_message"`
+	// An event's pre-queue (waiting_room.events): that the site opens at a
+	// set time and the visitor waits for it, in turn or (shuffle) for the
+	// order drawn when it opens, and about when ({minutes}).
+	RoomPrequeue string `yaml:"room_prequeue" json:"room_prequeue"`
+	RoomShuffle  string `yaml:"room_shuffle" json:"room_shuffle"`
+	RoomOpens    string `yaml:"room_opens" json:"room_opens"`
+	FullTitle    string `yaml:"full_title" json:"full_title"`
+	FullMessage  string `yaml:"full_message" json:"full_message"`
 }
 
 // errorText is the heading and message of the error page for status, and
@@ -220,15 +226,18 @@ func Defaults() Theme {
 			ShareGoneTitle:   "This link is no longer valid",
 			ShareGoneMessage: "It has expired, was opened as often as it allows, or was withdrawn. Ask whoever sent it for a new one.",
 
-			RoomTitle:   "You are in the queue",
-			RoomMessage: "Many people want to visit this site right now. To keep it working for everyone, visitors come in one after another. Keep this page open: it refreshes by itself and takes you on when it is your turn.",
-			RoomAhead:   "{n} ahead of you.",
-			RoomNext:    "You are next.",
-			RoomWait:    "About {minutes} min to wait.",
-			RoomLot:     "Many people want to visit this site right now, more than it can take at once. Places are given by lot: everyone waiting has the same chance at each place that comes free, whenever they came. Keep this page open: it refreshes by itself and takes you on when you are drawn.",
-			RoomDrawing: "{n} waiting with you.",
-			FullTitle:   "Full right now",
-			FullMessage: "Too many people are visiting this site at the same time, and it takes no more right now. Please come back in a few minutes.",
+			RoomTitle:    "You are in the queue",
+			RoomMessage:  "Many people want to visit this site right now. To keep it working for everyone, visitors come in one after another. Keep this page open: it refreshes by itself and takes you on when it is your turn.",
+			RoomAhead:    "{n} ahead of you.",
+			RoomNext:     "You are next.",
+			RoomWait:     "About {minutes} min to wait.",
+			RoomLot:      "Many people want to visit this site right now, more than it can take at once. Places are given by lot: everyone waiting has the same chance at each place that comes free, whenever they came. Keep this page open: it refreshes by itself and takes you on when you are drawn.",
+			RoomDrawing:  "{n} waiting with you.",
+			RoomPrequeue: "This site opens at a set time, and you are in the queue for it. When it opens, visitors come in one after another, in the order they came. Keep this page open: it refreshes by itself and takes you on when it is your turn.",
+			RoomShuffle:  "This site opens at a set time. Everyone who comes before then waits here, and when it opens, their order is drawn by lot: coming earlier is no head start. Keep this page open: it refreshes by itself and takes you on when it is your turn.",
+			RoomOpens:    "Opens in about {minutes} min.",
+			FullTitle:    "Full right now",
+			FullMessage:  "Too many people are visiting this site at the same time, and it takes no more right now. Please come back in a few minutes.",
 		},
 	}
 }
@@ -684,6 +693,10 @@ type Room struct {
 	Lot     bool
 	Waiting int64
 	Full    bool
+	// Opens: in an event's pre-queue, the minutes until the site opens (at
+	// least 1); Shuffle: the order is drawn then (Waiting: how many wait).
+	Opens   int
+	Shuffle bool
 }
 
 // Replaces reports whether a browser loading a page gets the error page

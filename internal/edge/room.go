@@ -110,7 +110,8 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	host := stats.Host(req.Host)
 	// A client that asks for JSON, on a room that answers it, waits as a
 	// browser does: an app or a page's own script shows where it stands.
-	rc.roomJSON = !showsDocument(r) && acceptsJSON(r.Header.Get("Accept")) && s.Room.For(host).JSON
+	opts := s.Room.For(host, time.Now())
+	rc.roomJSON = !showsDocument(r) && acceptsJSON(r.Header.Get("Accept")) && opts.JSON
 	// While there is room it comes through as any client that shows no
 	// page, holding no place; only one that would be turned away waits.
 	v := s.Room.Visit(r.Context(), host, pass, s.loginKey(req.ClientIP), showsDocument(r), time.Now())
@@ -137,6 +138,8 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 		req.Room = engine.RoomInfo{State: engine.RoomInside}
 	case v.In:
 		req.Room = engine.RoomInfo{State: engine.RoomPassed}
+	case v.Ticket > 0 && !v.Starts.IsZero():
+		req.Room = engine.RoomInfo{State: engine.RoomPrequeue, Ticket: v.Ticket, Ahead: v.Ahead}
 	case v.Lot:
 		req.Room = engine.RoomInfo{State: engine.RoomDrawing, Ticket: v.Ticket}
 	case v.Ticket > 0:
@@ -146,12 +149,19 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	default:
 		req.Room = engine.RoomInfo{State: engine.RoomFull}
 	}
+	if e, ok := opts.Event(); ok {
+		req.Room.Event = e.Name
+	}
 	if v.In {
 		return
 	}
 	rc.room = &v
 	d.Action = engine.ActionChallenge
 	switch {
+	case !v.Starts.IsZero() && v.Ticket > 0:
+		d.Reason = fmt.Sprintf("waiting room: ticket %d, waiting for the event %s to start at %s", v.Ticket, req.Room.Event, v.Starts.UTC().Format(time.RFC3339))
+	case !v.Starts.IsZero():
+		d.Reason = fmt.Sprintf("waiting room: nobody comes in before the event %s starts at %s", req.Room.Event, v.Starts.UTC().Format(time.RFC3339))
 	case v.Lot:
 		d.Reason = fmt.Sprintf("waiting room: ticket %d, by lot among %d", v.Ticket, v.Waiting)
 	case v.Ticket > 0:
@@ -208,14 +218,20 @@ func (s *Server) answerRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 	if r.Method == http.MethodHead {
 		return
 	}
-	minutes := 0
+	minutes, opens := 0, 0
 	if v.Wait > 0 && !full {
 		minutes = max(1, int((v.Wait+time.Minute-1)/time.Minute))
+	}
+	if !v.Starts.IsZero() {
+		minutes = 0
+		if until := time.Until(v.Starts); until > 0 { // past: being drawn, no time to tell
+			opens = max(1, int((until+time.Minute-1)/time.Minute))
+		}
 	}
 	lim := s.limits.Load()
 	_ = s.theme(lim, r.Host).In(r.Header.Get("Accept-Language")).Render(w, page.Page{Nonce: nonce, Reference: req.ID,
 		Room: &page.Room{Ahead: v.Ahead, Minutes: minutes, Every: int(room.Poll / time.Second),
-			Lot: v.Lot, Waiting: max(v.Waiting-1, 0), Full: full}})
+			Lot: v.Lot, Waiting: max(v.Waiting-1, 0), Full: full, Opens: opens, Shuffle: v.Shuffle && !v.Lot}})
 }
 
 // AutoBy is who opened a waiting room tempeh opened by itself.
@@ -282,12 +298,18 @@ func (s *Server) WatchLoad(ctx context.Context, now time.Time) {
 // is in the room's cookie, which it sends back.
 type RoomJSON struct {
 	WaitingRoom struct {
-		// State: waiting (in turn), drawing (by lot), rejected (no queue:
-		// come back), full (no ticket).
+		// State: waiting (in turn), drawing (by lot), prequeue (waiting for
+		// an event to start), rejected (no queue: come back), full (no
+		// ticket).
 		State   string `json:"state"`
 		Ticket  int64  `json:"ticket,omitempty"`
 		Ahead   int64  `json:"ahead,omitempty"`   // in turn: tickets before it
-		Waiting int64  `json:"waiting,omitempty"` // by lot: those who draw with it
+		Waiting int64  `json:"waiting,omitempty"` // by lot, or for the shuffle: those who wait with it
+		// Before an event starts: StartsAt when, Shuffle whether the order
+		// is drawn then (Ahead means nothing yet). The event's name is the
+		// operator's, not told: it may be a launch not yet announced.
+		StartsAt string `json:"starts_at,omitempty"`
+		Shuffle  bool   `json:"shuffle,omitempty"`
 		// WaitSeconds estimates how long it waits yet, 0 when not known;
 		// RetrySeconds is when to ask again: a ticket that stops asking
 		// leaves the queue.
@@ -303,9 +325,17 @@ func (s *Server) answerRoomJSON(w http.ResponseWriter, v *room.Verdict, req *eng
 	var out RoomJSON
 	o := &out.WaitingRoom
 	o.Reference, o.RetrySeconds = req.ID, retry
+	if !v.Starts.IsZero() {
+		o.StartsAt = v.Starts.UTC().Format(time.RFC3339)
+	}
 	switch {
 	case v.Rejected:
 		o.State = "rejected"
+	case v.Ticket > 0 && !v.Starts.IsZero():
+		o.State, o.Ticket, o.Ahead, o.Shuffle = engine.RoomPrequeue, v.Ticket, v.Ahead, v.Shuffle && !v.Lot
+		if v.Lot || v.Shuffle {
+			o.Ahead, o.Waiting = 0, max(v.Waiting-1, 0)
+		}
 	case v.Lot:
 		o.State, o.Ticket, o.Waiting = engine.RoomDrawing, v.Ticket, max(v.Waiting-1, 0)
 	case v.Ticket > 0:

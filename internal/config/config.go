@@ -335,9 +335,14 @@ type Config struct {
 			room.Auto `yaml:",inline"`
 			Hosts     []string `yaml:"hosts"`
 		} `yaml:"auto"`
+		// Events are rooms set for a time, a launch or a sale: from start
+		// less prequeue to end the host's room is open, with the event's
+		// numbers; before start, those who come wait for it.
+		Events []RoomEvent `yaml:"events"`
 	} `yaml:"waiting_room"`
-	roomHosts []roomHost // WaitingRoom.Hosts, normalized, the exact names first
-	roomAuto  []string   // WaitingRoom.Auto.Hosts, normalized
+	roomHosts  []roomHost  // WaitingRoom.Hosts, normalized, the exact names first
+	roomAuto   []string    // WaitingRoom.Auto.Hosts, normalized
+	roomEvents []roomEvent // WaitingRoom.Events, checked, the exact names first
 
 	// HideResponseHeaders are taken out of every upstream response: the
 	// headers that name the software and version behind tempeh. An empty

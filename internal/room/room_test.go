@@ -554,7 +554,7 @@ func TestNewTicketNotCaughtUp(t *testing.T) {
 	n, _ := r.store.Tickets(ctx, "shop", 1)
 	r.Visit(ctx, "shop", a.Pass, "a", true, t0.Add(time.Second))
 	r.Tick(ctx, t0.Add(time.Second))
-	if v := r.ticket(ctx, "shop", n, true, r.opt("shop"), t0.Add(2*time.Second)); v.In {
+	if v := r.ticket(ctx, "shop", n, true, r.opt("shop", t0.Add(2*time.Second)), t0.Add(2*time.Second)); v.In {
 		t.Errorf("a ticket counted out came in: %+v", v)
 	}
 }

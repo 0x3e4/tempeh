@@ -18,6 +18,8 @@ type Memory struct {
 	held     map[string]heldTicket
 	admitted map[string]int64                // host+" "+minute: new visitors let in
 	waiting  map[string]map[string]time.Time // host: tickets waiting by lot, by when their page last asked
+	orders   map[string]string               // host: the orders of its pre-queues
+	draws    map[string]string               // host+" "+start: the order drawn for the event's pre-queue
 }
 
 type heldTicket struct {
@@ -148,6 +150,7 @@ type Cluster interface {
 	Claim(ctx context.Context, name string, until time.Time) (bool, error)
 	Pick(ctx context.Context, name string, n int64) ([]string, error)
 	Drop(ctx context.Context, name string, members ...string) error
+	PutNew(ctx context.Context, name, value string, ttl time.Duration) (string, error)
 }
 
 // Shared keeps one queue per host for every worker, in Redis: room:<host>:
@@ -338,4 +341,58 @@ func (s *Shared) Pick(ctx context.Context, host string, since time.Time, n int64
 
 func (s *Shared) Unwait(ctx context.Context, host string, members ...string) error {
 	return s.c.Drop(ctx, key(host, "waiting"), members...)
+}
+
+func (m *Memory) Orders(_ context.Context, host string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.orders[host], nil
+}
+
+func (m *Memory) Keep(_ context.Context, host, orders string, _ time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.orders == nil {
+		m.orders = map[string]string{}
+	}
+	if _, ok := m.orders[host]; !ok && len(m.orders) >= maxMemoryOrders {
+		clear(m.orders) // hosts of long ago: the queues hold theirs (loadOrders)
+	}
+	m.orders[host] = orders
+	return nil
+}
+
+func (m *Memory) Draw(_ context.Context, host string, start int64, order string, _ time.Duration) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.draws == nil {
+		m.draws = map[string]string{}
+	}
+	k := host + " " + strconv.FormatInt(start, 10)
+	if kept, ok := m.draws[k]; ok {
+		return kept, nil
+	}
+	if len(m.draws) >= maxMemoryOrders {
+		clear(m.draws) // events of long ago: a worker without Redis keeps a few
+	}
+	m.draws[k] = order
+	return order, nil
+}
+
+// maxMemoryOrders bounds the hosts and draws whose orders memory keeps.
+const maxMemoryOrders = 1000
+
+// Orders and Keep: room:<host>:orders.
+func (s *Shared) Orders(ctx context.Context, host string) (string, error) {
+	return s.c.Get(ctx, key(host, "orders"))
+}
+
+func (s *Shared) Keep(ctx context.Context, host, orders string, ttl time.Duration) error {
+	return s.c.PutFor(ctx, key(host, "orders"), orders, max(ttl, time.Minute))
+}
+
+// Draw: SET NX GET of room:<host>:draw:<start>, so the first worker's
+// order is every worker's.
+func (s *Shared) Draw(ctx context.Context, host string, start int64, order string, ttl time.Duration) (string, error) {
+	return s.c.PutNew(ctx, key(host, "draw:"+strconv.FormatInt(start, 10)), order, max(ttl, time.Minute))
 }

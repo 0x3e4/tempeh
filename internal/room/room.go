@@ -42,6 +42,20 @@ type Options struct {
 	// from the queue together, so an upstream that just came up, or a
 	// launch, is not given every place at once; 0 for no bound.
 	NewPerMin int
+	// Events are the host's rooms set for a time (Event).
+	Events []Event
+
+	// event is the event on now, its numbers applied; drawn the one whose
+	// pre-queue's order counts (at).
+	event, drawn *Event
+}
+
+// Event is the event that holds the room open now, if one does.
+func (o Options) Event() (Event, bool) {
+	if o.event == nil {
+		return Event{}, false
+	}
+	return *o.event, true
 }
 
 // How a room lets those who wait in (Options.Queue).
@@ -95,6 +109,14 @@ type Store interface {
 	// those before; Unwait takes members out of the waiting.
 	Pick(ctx context.Context, host string, since time.Time, n int64) ([]string, error)
 	Unwait(ctx context.Context, host string, members ...string) error
+	// Orders is the orders drawn for host's pre-queues ("": none), Keep
+	// keeps them, for ttl. Draw keeps the order drawn for the pre-queue of
+	// the event that starts at start (Unix seconds), for ttl, unless one
+	// was kept already: it returns the one kept, so every worker takes the
+	// first.
+	Orders(ctx context.Context, host string) (string, error)
+	Keep(ctx context.Context, host, orders string, ttl time.Duration) error
+	Draw(ctx context.Context, host string, start int64, order string, ttl time.Duration) (string, error)
 }
 
 // Pass is what a visitor holds, in its cookie: a place inside, or a
@@ -133,6 +155,11 @@ type Verdict struct {
 	Lot      bool
 	Waiting  int64
 	Rejected bool
+	// Starts: it waits in an event's pre-queue (Event), and nobody comes
+	// in before Starts; Shuffle: the order of the pre-queue is drawn then,
+	// so Ahead means nothing yet, and Waiting is how many wait for it.
+	Starts  time.Time
+	Shuffle bool
 	// void: the ticket asked with is no longer good (ticket); not an answer.
 	void bool
 }
@@ -150,8 +177,21 @@ type Status struct {
 	NewLastMin int64 `json:"new_last_min,omitempty"`
 	// Queue is Options.Queue: "" (fifo), random or reject; waiting by lot,
 	// Waiting counts those whose page asked lately.
-	Queue string    `json:"queue,omitempty"`
-	Read  time.Time `json:"read"`
+	Queue string `json:"queue,omitempty"`
+	// Event is the event that holds the room open, if one does; Prequeue
+	// whether it holds its pre-queue now.
+	Event    *EventStatus `json:"event,omitempty"`
+	Prequeue bool         `json:"prequeue,omitempty"`
+	Read     time.Time    `json:"read"`
+}
+
+// EventStatus is an event as Status tells it.
+type EventStatus struct {
+	Name    string    `json:"name"`
+	Opens   time.Time `json:"opens"`
+	Start   time.Time `json:"start"`
+	End     time.Time `json:"end"`
+	Shuffle bool      `json:"shuffle,omitempty"`
 }
 
 type point struct {
@@ -170,8 +210,14 @@ type queue struct {
 	newCur, newPrev, newMinute, newLocal int64
 	// waiters are the tickets waiting by lot whose page asked lately.
 	waiters int64
-	history []point
-	visited time.Time
+	// orders are the orders drawn for pre-queues not all let in yet, as
+	// read with served; drawFails counts the draws for the event starting
+	// at drawFailStart this worker failed to keep in a row.
+	orders        orders
+	drawFails     int
+	drawFailStart int64
+	history       []point
+	visited       time.Time
 }
 
 // Room keeps the waiting rooms of the hosts that have one on.
@@ -199,16 +245,18 @@ func New(store Store, options func(host string) Options) *Room {
 // Configure takes the hosts' options anew (a reload).
 func (r *Room) Configure(options func(host string) Options) { r.options.Store(&options) }
 
-// For is host's room as it is set, its defaults filled in.
-func (r *Room) For(host string) Options { return r.opt(host) }
+// For is host's room as it is set at now, its defaults filled in and the
+// event on then applied.
+func (r *Room) For(host string, now time.Time) Options { return r.opt(host, now) }
 
-func (r *Room) opt(host string) Options {
+func (r *Room) opt(host string, now time.Time) Options {
 	o := (*r.options.Load())(host)
-	if o.Active <= 0 {
-		o.Active = 1
-	}
 	if o.Idle <= 0 {
 		o.Idle = 5 * time.Minute
+	}
+	o = o.at(now)
+	if o.Active <= 0 {
+		o.Active = 1
 	}
 	return o
 }
@@ -218,7 +266,7 @@ func (r *Room) opt(host string) Options {
 // as one ticket is kept for (a network for IPv6), browser whether it is a
 // browser that can wait on a page.
 func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, browser bool, now time.Time) Verdict {
-	o := r.opt(host)
+	o := r.opt(host, now)
 	q := r.queue(ctx, host, now)
 	if pass != nil && pass.Inside {
 		if ok, err := r.still(ctx, host, *pass, o, now); err != nil {
@@ -234,7 +282,12 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 		}
 		pass = nil // its ticket went void: it comes in again as anyone
 	}
+	pre := o.prequeue(now)
 	if !browser {
+		if pre {
+			// Nobody new before the event starts, a script neither.
+			return Verdict{Full: true, Wait: o.event.Start.Sub(now), Starts: o.event.Start}
+		}
 		if r.free(q, o) {
 			return Verdict{In: true} // no place taken: it holds no cookie to keep one by
 		}
@@ -262,7 +315,7 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 			}
 		}
 	}
-	in := r.reserve(q, o, now)
+	in := !pre && r.reserve(q, o, now)
 	if in && o.NewPerMin > 0 {
 		var err error
 		if in, err = r.counted(ctx, host, q, o, now); err != nil {
@@ -284,9 +337,9 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 		r.mu.Unlock()
 		return Verdict{In: true, Pass: &p, Admitted: true}
 	}
-	if o.Queue == QueueReject {
+	if o.Queue == QueueReject && !pre {
 		// No queue: come back later. Those holding a ticket from before
-		// still get in in turn.
+		// still get in in turn, those of an event's pre-queue too.
 		return Verdict{Full: true, Rejected: true, Wait: rejectWait}
 	}
 	n, err := r.store.Tickets(ctx, host, 1)
@@ -307,9 +360,13 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 // waiting. given: the ticket is new to its cookie.
 func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o Options, now time.Time) Verdict {
 	r.mu.Lock()
-	served := r.queues[host].served
+	q := r.queues[host]
+	served, tickets, ord := q.served, q.tickets, q.orders
 	r.mu.Unlock()
-	if n <= served {
+	// Once an event with Shuffle started, its pre-queue goes in the order
+	// drawn: until this worker has it, a ticket not let in yet waits.
+	drawing := o.drawn != nil && !ord.has(o.drawn.Start.Unix())
+	if ord.place(n) <= served {
 		// Its turn came: in, while the place held for it is (move), or it
 		// is in use. A turn it missed, or a queue counted as empty (move)
 		// while it was away, leaves the ticket void: its holder comes in
@@ -319,17 +376,21 @@ func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o O
 		if err != nil {
 			return r.failed()
 		}
-		if !ok || now.Sub(seen) > o.Idle {
+		if ok && now.Sub(seen) <= o.Idle {
+			if err := r.store.Mark(ctx, host, now, p.member()); err != nil {
+				return r.failed()
+			}
+			_ = r.store.Unwait(ctx, host, p.member())
+			r.mu.Lock()
+			r.touch(host+" "+p.member(), now)
+			r.mu.Unlock()
+			return Verdict{In: true, Pass: &p, Admitted: held(seen, o, now)}
+		}
+		// Unless the order its place may be in is still being drawn: then
+		// it waits for it rather than going void.
+		if !drawing {
 			return Verdict{void: true}
 		}
-		if err := r.store.Mark(ctx, host, now, p.member()); err != nil {
-			return r.failed()
-		}
-		_ = r.store.Unwait(ctx, host, p.member())
-		r.mu.Lock()
-		r.touch(host+" "+p.member(), now)
-		r.mu.Unlock()
-		return Verdict{In: true, Pass: &p, Admitted: held(seen, o, now)}
 	}
 	if o.Queue == QueueRandom {
 		return r.draw(ctx, host, n, given, o, now)
@@ -338,8 +399,19 @@ func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o O
 	if err := r.store.MarkWaiting(ctx, host, now, Pass{Ticket: true, N: n}.member()); err != nil {
 		return r.failed()
 	}
-	v := Verdict{Ticket: n, Ahead: n - served - 1, Full: true}
+	v := Verdict{Ticket: n, Ahead: max(ord.place(n)-served-1, 0), Full: true}
 	v.Wait = r.wait(host, v.Ahead+1)
+	switch e := o.event; {
+	case o.prequeue(now):
+		// Nobody goes in before the event: about the time until it starts,
+		// and with Shuffle, no place yet but how many wait for the draw.
+		v.Starts, v.Wait = e.Start, e.Start.Sub(now)
+		if v.Shuffle = e.Shuffle; v.Shuffle {
+			v.Ahead, v.Waiting = 0, max(tickets-served, 1)
+		}
+	case drawing:
+		v.Starts, v.Shuffle, v.Ahead, v.Waiting, v.Wait = o.drawn.Start, true, 0, max(tickets-served, 1), 0
+	}
 	if given {
 		v.Pass = &Pass{Ticket: true, N: n}
 	}
@@ -383,6 +455,11 @@ func (r *Room) draw(ctx context.Context, host string, n int64, given bool, o Opt
 	waiting := max(r.queues[host].waiters, 1)
 	r.mu.Unlock()
 	v := Verdict{Ticket: n, Full: true, Lot: true, Waiting: waiting}
+	if o.prequeue(now) {
+		// The lot is drawn from the event's start: those who came before
+		// it draw with the same chance as one another.
+		v.Starts, v.Wait = o.event.Start, o.event.Start.Sub(now)
+	}
 	if given {
 		v.Pass = &Pass{Ticket: true, N: n}
 	}
@@ -549,7 +626,7 @@ func (r *Room) queue(ctx context.Context, host string, now time.Time) *queue {
 	fresh := !q.read.IsZero()
 	r.mu.Unlock()
 	if !fresh {
-		r.read(ctx, host, q, r.opt(host), now)
+		r.read(ctx, host, q, r.opt(host, now), now)
 	}
 	return q
 }
@@ -561,6 +638,13 @@ func (r *Room) dropQuiet(now time.Time) {
 			delete(r.queues, h)
 		}
 	}
+}
+
+// ordered reports whether q may go by orders drawn: an event set, or
+// orders known, or not read yet (a worker new to a queue some went by).
+// Caller holds r.mu.
+func (q *queue) ordered(o Options) bool {
+	return len(o.Events) > 0 || len(q.orders) > 0 || q.read.IsZero()
 }
 
 // read takes host's queue from the store.
@@ -591,8 +675,21 @@ func (r *Room) read(ctx context.Context, host string, q *queue, o Options, now t
 			return
 		}
 	}
+	// After served: an order that served went by is among them.
+	var ords orders
+	ok := true
+	r.mu.Lock()
+	need := q.ordered(o)
+	r.mu.Unlock()
+	if need {
+		ords, ok = r.loadOrders(ctx, host, q, o, served, tickets, now)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !ok {
+		return // as read last, orders and served together
+	}
+	q.orders = ords
 	q.active, q.tickets, q.served, q.read, q.admitted = active, tickets, served, now, 0
 	q.waiters = waiters
 	q.newCur, q.newPrev, q.newMinute, q.newLocal = cur, prev, m, 0
@@ -626,7 +723,7 @@ func (r *Room) Tick(ctx context.Context, now time.Time) {
 	}
 	r.mu.Unlock()
 	for _, h := range hosts {
-		o := r.opt(h)
+		o := r.opt(h, now)
 		r.mu.Lock()
 		q := r.queues[h]
 		r.mu.Unlock()
@@ -727,11 +824,41 @@ func (r *Room) move(ctx context.Context, host string, o Options, now time.Time) 
 			served = tickets
 		}
 	}
+	if o.prequeue(now) {
+		return // nobody goes in before the event starts
+	}
 	if o.Queue == QueueRandom {
 		r.pick(ctx, host, o, active, now)
 		return
 	}
 	n := min(int64(o.Active)-active, tickets-served)
+	if n <= 0 {
+		return
+	}
+	// The pre-queues go in in the orders drawn, as kept now (read after
+	// served: one another worker drew meanwhile is among them) and as this
+	// worker knows them; that of an event with Shuffle that started not
+	// before this worker has it (read).
+	var ords orders
+	r.mu.Lock()
+	q := r.queues[host]
+	need := q != nil && q.ordered(o)
+	if need {
+		ords = q.orders
+	}
+	r.mu.Unlock()
+	if need {
+		s, err := r.store.Orders(ctx, host)
+		if err != nil {
+			r.Failed.Add(1)
+			return
+		}
+		stored, _ := parseOrders(s)
+		ords = stored.with(ords...)
+	}
+	if o.drawn != nil && !ords.has(o.drawn.Start.Unix()) {
+		return
+	}
 	m := now.Unix() / 60
 	if o.NewPerMin > 0 && n > 0 {
 		cur, err4 := r.store.Admitted(ctx, host, m, 0)
@@ -761,8 +888,8 @@ func (r *Room) move(ctx context.Context, host string, o Options, now time.Time) 
 	// Each place let in counts as taken until its visitor comes, for hold:
 	// marked as if it had been seen that long before Idle ran out.
 	members := make([]string, 0, n)
-	for t := served + 1; t <= served+n; t++ {
-		members = append(members, Pass{Ticket: true, N: t}.member())
+	for p := served + 1; p <= served+n; p++ {
+		members = append(members, Pass{Ticket: true, N: ords.ticketAt(p)}.member())
 	}
 	if err := r.store.Mark(ctx, host, now.Add(-o.Idle+hold), members...); err != nil {
 		r.Failed.Add(1)
@@ -800,7 +927,7 @@ func (r *Room) Statuses(now time.Time) []Status {
 		if now.Sub(q.visited) > 10*time.Minute {
 			continue
 		}
-		o := r.opt(h)
+		o := r.opt(h, now)
 		st := Status{Host: h, Active: q.active + q.admitted, Capacity: o.Active, Waiting: max(0, q.tickets-q.served), Read: q.read,
 			NewPerMin: o.NewPerMin}
 		if o.Queue == QueueRandom {
@@ -810,6 +937,10 @@ func (r *Room) Statuses(now time.Time) []Status {
 		}
 		if o.NewPerMin > 0 {
 			st.NewLastMin = int64(newLastMinute(q, now))
+		}
+		if e := o.event; e != nil {
+			st.Event = &EventStatus{Name: e.Name, Opens: e.Opens(), Start: e.Start, End: e.End, Shuffle: e.Shuffle && o.Queue != QueueRandom}
+			st.Prequeue = o.prequeue(now)
 		}
 		if len(q.history) >= 2 {
 			first, last := q.history[0], q.history[len(q.history)-1]

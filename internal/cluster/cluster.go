@@ -412,6 +412,20 @@ func (c *Cluster) PutFor(ctx context.Context, name, value string, ttl time.Durat
 	return err
 }
 
+// PutNew sets key name to value for ttl unless it is set already, and
+// returns what it holds then: value, or the one some worker set first
+// (SET NX GET, Redis 7).
+func (c *Cluster) PutNew(ctx context.Context, name, value string, ttl time.Duration) (string, error) {
+	v, err := c.rdb.Do(ctx, "SET", c.key(name), value, "NX", "PX", max(ttl.Milliseconds(), 1), "GET")
+	if err != nil {
+		return "", err
+	}
+	if v.IsNil() {
+		return value, nil
+	}
+	return v.String(), nil
+}
+
 // Incr adds one to the counter name and returns it; a new counter lives
 // for ttl. For what all workers count together, such as a daily quota.
 func (c *Cluster) Incr(ctx context.Context, name string, ttl time.Duration) (int64, error) {

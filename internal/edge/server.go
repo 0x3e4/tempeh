@@ -576,6 +576,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	bypass, bypassed := s.Bypass.Active(stats.Host(req.Host))
 	rc.attack = bypassed && bypass.Mode == state.ModeAttack
 	rc.wait = bypassed && bypass.Mode == state.ModeWait
+	if (!bypassed || rc.attack) && s.Room != nil && s.Room.Scheduled(stats.Host(req.Host), time.Now()) {
+		rc.wait = true // an event holds the room open (waiting_room.events); a bypass a person set goes over it
+	}
 	bypassed = bypassed && !rc.attack && !rc.wait
 	rc.bypassed = bypassed
 	rec := &statusRecorder{ResponseWriter: w}

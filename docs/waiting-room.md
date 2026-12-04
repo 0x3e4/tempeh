@@ -102,6 +102,7 @@ which it sends back, and is told where it stands, with `503` and
 |---|---|
 | `waiting` | in turn: `ahead` before it, `wait_seconds` about how long yet (0 when not known) |
 | `drawing` | by lot: `waiting` others draw with it |
+| `prequeue` | waiting for an event to start at `starts_at`: `ahead` before it, or with `shuffle` the order not drawn yet and `waiting` others with it |
 | `rejected` | no queue (`queue: reject`): come back after `retry_seconds` |
 | `full` | no ticket to wait with: come back later (not expected with `json` on) |
 
@@ -153,7 +154,7 @@ The waiting room comes after the rules. What a rule blocks, challenges or
 tarpits is answered so; only what they let through waits. A request that
 waits is a decision like any other: *challenge*, by the rule
 `waiting-room`, with the ticket and how many are ahead in its reason and in
-`room` (`state`: `inside`, `let_in`, `waiting`, `drawing` (by lot), `full`, `rejected` (no queue) or `passed`).
+`room` (`state`: `inside`, `let_in`, `waiting`, `drawing` (by lot), `prequeue` (before an event), `full`, `rejected` (no queue) or `passed`).
 
 With [Redis](several-hosts-redis.md#several-hosts-redis), all workers keep
 one queue per host: the places, the tickets and the address that holds
@@ -205,6 +206,69 @@ are easiest to pick from what the host does on a normal day:
 `tempeh_host_upstream_in_flight`, `tempeh_host_upstream_median_seconds`
 and `tempeh_host_upstream_failed_ratio` per host are what `auto` judges
 by.
+
+## Set for a time
+
+A launch, a ticket sale or a drop has a time everyone knows, and the
+crowd comes at that second. An event opens the host's room by itself for
+it, with numbers of its own:
+
+```yaml
+waiting_room:
+  events:
+    - name: launch
+      host: shop.example.com
+      start: 2026-12-24T18:00:00+01:00
+      end: 2026-12-24T22:00:00+01:00
+      prequeue: 30m        # the room opens this long before start
+      shuffle: true        # the order of those who came before start is drawn at start
+      active: 500          # 0: the host's
+      new_per_minute: 100  # 0: the host's; -1: no bound
+      queue: fifo          # "": the host's
+```
+
+From `start` less `prequeue` to `end` the room is open, whatever else is
+set; a bypass a person set for the host goes over it. Before `start`
+nobody new comes in, though places are free: those who come take a
+ticket and wait on a page that says when the site opens. Those inside
+from before keep their places. A script gets `503` until then.
+
+Without `shuffle`, the pre-queue goes in in the order it came. With it,
+the order of every ticket taken before `start` is drawn at `start`, so
+coming first, or a bot there the second the room opened, is no head
+start; those who come after `start` come after them, in turn. The
+first worker to read the queue after `start` draws the order, with a
+secret seed it keeps in Redis, and every worker takes that one. Without
+Redis each worker draws its own, as each keeps its own queue. With
+`queue: random` there is no order to draw: from `start`, places are
+drawn by lot among all who wait.
+
+An order drawn holds until all its tickets are in, whatever happens to
+the event meanwhile: taken out, its `shuffle` turned off or its `start`
+moved, nobody waiting loses the place it was given. A later event's draw
+starts after it. Should Redis not keep the order (it needs Redis or
+Valkey 7), the pre-queue goes in in turn rather than not at all.
+
+`start` and `end` are times with their offset. An event lasts up to
+7 days, `prequeue` up to 12 hours (`shuffle` needs one), and two events of one host may not
+hold its room at the same time. One that is over stays listed until it
+is taken out. Run the same tempeh on every worker before setting one: an
+older worker refuses a file with `events`, keeps the config it had and
+lets everyone through.
+
+On the dashboard, *System* → *status* lists the events, with when each
+opens, and sets, changes or takes one out (an admin, with tempeh.yaml
+written). The banner at the top says while one holds a room open. Or:
+
+```sh
+tempeh ctl room-events set launch -host shop.example.com \
+  -start 2026-12-24T18:00:00+01:00 -end 2026-12-24T22:00:00+01:00 -prequeue 30m -shuffle
+tempeh ctl room-events
+tempeh ctl room-events off launch
+```
+
+A decision of a room an event holds says so in `room.event`; one that
+waits for the start has `room.state` `prequeue`.
 
 ## Watching it
 

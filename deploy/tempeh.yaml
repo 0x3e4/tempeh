@@ -387,6 +387,20 @@ waiting_room:
     errors: 0             # percent of answers the upstream failed over the last 30s
     for: 10m
     hosts: []             # as hosts takes them; empty: every host
+  # Rooms set for a time, a launch or a sale: from start less prequeue to
+  # end the host's room is open with the event's numbers; before start,
+  # nobody new comes in, and with shuffle the order of those who came
+  # before is drawn at start.
+  events: []
+  # - name: launch
+  #   host: shop.example.com
+  #   start: 2026-12-24T18:00:00+01:00
+  #   end: 2026-12-24T22:00:00+01:00
+  #   prequeue: 30m
+  #   shuffle: true
+  #   active: 500           # 0: the host's
+  #   new_per_minute: 100   # 0: the host's; -1: no bound
+  #   queue: fifo           # "": the host's
 # ja4_header: X-JA4       # JA4 computed by a TLS terminator in front of tempeh
 
 # client.country (ISO 3166-1 alpha-2) for policies, events, stats and the
@@ -556,7 +570,7 @@ pages:
   # texts: {title, message, noscript, no_cookies, failed, unreachable, blocked_title, blocked_message, reference,
   #   not_found_*, denied_*, unavailable_*, server_error_*, error_* (_title, _message), home,
   #   share_title, share_message, share_button, share_gone_title, share_gone_message,
-  #   room_title, room_message, room_ahead, room_next, room_wait, room_lot, room_drawing, full_title, full_message}
+  #   room_title, room_message, room_ahead, room_next, room_wait, room_lot, room_drawing, room_prequeue, room_shuffle, room_opens, full_title, full_message}
   # In the visitor's language (Accept-Language): tempeh has texts in en, de,
   # es, fr, it, ja, nl, pl, pt, sv and zh-Hans. Texts you changed stay as
   # written unless translations has them in that language.

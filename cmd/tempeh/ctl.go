@@ -67,6 +67,14 @@ Commands:
                                   apps asking JSON wait too, written into
                                   tempeh.yaml
   wait off all|<host>             close it
+  room-events                     the waiting rooms set for a time (events)
+  room-events set <name> -host <host> -start <time> -end <time> [-prequeue 30m] [-shuffle] [-active 500] [-per-minute 100] [-queue fifo|random|reject]
+                                  set one, or change the one of that name: from
+                                  -start less -prequeue to -end the host's room
+                                  is open; times as 2026-12-24T18:00:00+01:00;
+                                  -shuffle draws the pre-queue's order at the
+                                  start; written into tempeh.yaml
+  room-events off <name>          take one out
   hosts                           the names served: hosts from tempeh.yaml
                                   and those added at runtime
   hosts add <name...>             serve these too (a host name or *.domain);
@@ -193,6 +201,8 @@ func cmdCtl(args []string) error {
 		return c.bypass(rest, state.ModeAttack)
 	case "wait":
 		return c.bypass(rest, state.ModeWait)
+	case "room-events":
+		return c.roomEvents(rest)
 	case "hosts":
 		return c.hosts(rest)
 	case "routes":

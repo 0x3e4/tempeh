@@ -474,6 +474,7 @@ const (
 	RoomLetIn    = "let_in"   // it took a place now: a free one, or its ticket's turn
 	RoomWaiting  = "waiting"  // a ticket, not its turn yet
 	RoomDrawing  = "drawing"  // a ticket, waiting to be drawn by lot (waiting_room.queue: random)
+	RoomPrequeue = "prequeue" // a ticket, waiting for an event to start (waiting_room.events)
 	RoomFull     = "full"     // no place, and it can't wait on a page: 503
 	RoomRejected = "rejected" // no place, and no queue (waiting_room.queue: reject): 503
 	RoomPassed   = "passed"   // not a browser, and places were free: through, holding none
@@ -486,6 +487,8 @@ type RoomInfo struct {
 	Ahead  int64  `json:"ahead,omitempty"`
 	// Waited: let in from the queue, how long its ticket waited, in seconds.
 	Waited int64 `json:"waited,omitempty"`
+	// Event: the event that holds the room open (waiting_room.events).
+	Event string `json:"event,omitempty"`
 }
 
 // TravelKMH is how fast the account would have travelled since its last

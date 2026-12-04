@@ -952,6 +952,42 @@
         <input id="room-idle" class="input" type="text" maxlength="10" autocomplete="off" placeholder="5m"></label>
       <button class="btn" type="submit">Save</button>
     </form>
+    <h4 class="storage-head" id="room-events-head" hidden>Waiting rooms set for a time</h4>
+    <div class="region" id="room-events"></div>
+    <form class="field-row room-settings" id="room-event" aria-label="Set a waiting room for a time" hidden>
+      <label class="field" for="room-event-name"><span class="field__label">name</span>
+        <input id="room-event-name" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="launch" required></label>
+      <label class="field" for="room-event-host"><span class="field__label">host</span>
+        <input id="room-event-host" class="input" type="text" maxlength="253" autocomplete="off" placeholder="shop.example.com or *.example.com" required></label>
+      <label class="field" for="room-event-start"><span class="field__label">starts</span>
+        <input id="room-event-start" class="input" type="datetime-local" required></label>
+      <label class="field" for="room-event-end"><span class="field__label">ends</span>
+        <input id="room-event-end" class="input" type="datetime-local" required></label>
+      <label class="field" for="room-event-prequeue"><span class="field__label">opens before, to wait for it</span>
+        <select id="room-event-prequeue" class="select">
+          <option value="">not before the start</option>
+          <option value="15m">15 minutes</option>
+          <option value="30m" selected>30 minutes</option>
+          <option value="1h">1 hour</option>
+          <option value="2h">2 hours</option>
+          <option value="6h">6 hours</option>
+          <option value="12h">12 hours</option>
+        </select></label>
+      <label class="check" for="room-event-shuffle"><input id="room-event-shuffle" type="checkbox" checked>
+        <span>draw the order of those who came before, at the start</span></label>
+      <label class="field" for="room-event-active"><span class="field__label">visitors at once</span>
+        <input id="room-event-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric" placeholder="the host's"></label>
+      <label class="field" for="room-event-per-min"><span class="field__label">let in a minute, at most</span>
+        <input id="room-event-per-min" class="input" type="number" min="0" max="10000000" step="1" inputmode="numeric" placeholder="the host's"></label>
+      <label class="field" for="room-event-queue"><span class="field__label">those who wait</span>
+        <select id="room-event-queue" class="select">
+          <option value="">as for the host</option>
+          <option value="fifo">get in in turn</option>
+          <option value="random">get in by lot</option>
+          <option value="reject">are told to come back (no queue)</option>
+        </select></label>
+      <button class="btn" type="submit">Set</button>
+    </form>
     <h3 class="storage-head" id="nel-head" hidden>Network errors browsers reported</h3>
     <div class="region" id="nel"></div>
     <h3 class="storage-head" id="scripts-head" hidden>Page scripts</h3>
