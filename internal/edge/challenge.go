@@ -438,17 +438,17 @@ func (s *Server) https(r *http.Request, rc *reqCtx) bool {
 // withoutOwnCookies removes tempeh's cookies (the clearance, the visitor
 // cookie and a sticky cookie, by their configured names) from Cookie header
 // lines, so the upstream never sees them.
-func withoutOwnCookies(lines []string, names ...string) []string {
+func withoutOwnCookies(lines []string, prefix string, names ...string) []string {
 	var out []string
 	for _, line := range lines {
-		if !slices.ContainsFunc(names, func(n string) bool { return strings.Contains(line, n) }) {
+		if !slices.ContainsFunc(names, func(n string) bool { return strings.Contains(line, n) }) && (prefix == "" || !strings.Contains(line, prefix)) {
 			out = append(out, line)
 			continue
 		}
 		var keep []string
 		for _, c := range strings.Split(line, ";") {
 			name, _, _ := strings.Cut(strings.TrimSpace(c), "=")
-			if !slices.Contains(names, name) {
+			if !slices.Contains(names, name) && (prefix == "" || !strings.HasPrefix(name, prefix)) {
 				keep = append(keep, strings.TrimSpace(c))
 			}
 		}

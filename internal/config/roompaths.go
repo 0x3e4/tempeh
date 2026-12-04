@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"path"
@@ -219,4 +220,28 @@ func (c *Config) roomNamed(host, name string) (roomPaths, bool) {
 		}
 	}
 	return roomPaths{}, false
+}
+
+// CheckRoomsChange checks rooms and except as the config c would take
+// them in place of waiting_room.rooms and .except: each one, their
+// cookies against tempeh's others, and the events that name a room (one
+// gone, or of another host now, is refused). What the API checks before
+// it writes them; c nil checks the rooms alone.
+func CheckRoomsChange(c *Config, rooms []RoomPaths, except []string) error {
+	n := &Config{}
+	n.WaitingRoom.Cookie = DefaultRoomCookie
+	var events []RoomEvent
+	if c != nil {
+		n.Challenge.Cookie, n.VisitorCookie.Name = c.Challenge.Cookie, c.VisitorCookie.Name
+		n.WaitingRoom.Cookie = cmp.Or(c.WaitingRoom.Cookie, DefaultRoomCookie)
+		events = c.WaitingRoom.Events
+	}
+	n.WaitingRoom.Rooms, n.WaitingRoom.Except = rooms, except
+	if err := n.loadRooms(); err != nil {
+		return err
+	}
+	if _, err := checkRoomEvents(events, rooms); err != nil {
+		return fmt.Errorf("waiting_room.events: %w", err)
+	}
+	return nil
 }

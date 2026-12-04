@@ -213,14 +213,19 @@ func TestChallengeHead(t *testing.T) {
 }
 
 func TestWithoutOwnCookies(t *testing.T) {
-	got := withoutOwnCookies([]string{"a=1; tempeh_clearance=x; b=2", "tempeh_clearance=y; tempeh_visit=z", "c=3", "tempeh_other=4"}, clearanceCookie, visitorCookie)
+	got := withoutOwnCookies([]string{"a=1; tempeh_clearance=x; b=2", "tempeh_clearance=y; tempeh_visit=z", "c=3", "tempeh_other=4"}, "", clearanceCookie, visitorCookie)
 	if strings.Join(got, "|") != "a=1; b=2|c=3|tempeh_other=4" {
 		t.Fatalf("got %q", got)
 	}
 	// Configured names: those go, the defaults are someone else's cookies then.
-	got = withoutOwnCookies([]string{"a=1; cf=x; tempeh_clearance=y", "sid=z", "sidx=1"}, "cf", "sid")
+	got = withoutOwnCookies([]string{"a=1; cf=x; tempeh_clearance=y", "sid=z", "sidx=1"}, "", "cf", "sid")
 	if strings.Join(got, "|") != "a=1; tempeh_clearance=y|sidx=1" {
 		t.Fatalf("configured names: got %q", got)
+	}
+	// A prefix: every cookie that starts with it goes, the name alone stays.
+	got = withoutOwnCookies([]string{"room_a=1; room=2; roomy=3", "x=1; room_gone=2"}, "room_", "room")
+	if strings.Join(got, "|") != "roomy=3|x=1" {
+		t.Fatalf("prefix: got %q", got)
 	}
 }
 

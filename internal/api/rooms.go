@@ -29,9 +29,12 @@ type RoomsReport struct {
 	// of their own.
 	Hosts []RoomHost `json:"hosts"`
 	// Events are waiting_room.events, by start.
-	Events   []RoomEvent `json:"events"`
-	Idle     string      `json:"idle"`
-	Measured string      `json:"measured"` // the window of the medians and errors
+	Events []RoomEvent `json:"events"`
+	// Paths are waiting_room.rooms, as listed; Except waiting_room.except.
+	Paths    []RoomPath `json:"paths"`
+	Except   []string   `json:"except"`
+	Idle     string     `json:"idle"`
+	Measured string     `json:"measured"` // the window of the medians and errors
 }
 
 // HostLoad is a host's upstream as room.Load measured it.
@@ -48,7 +51,7 @@ type HostLoad struct {
 func (a *API) roomsReport(w http.ResponseWriter, _ *http.Request) {
 	cfg, now := a.Config(), time.Now()
 	rep := RoomsReport{Rooms: []room.Status{}, Load: []HostLoad{}, Auto: cfg.WaitingRoom.Auto.Auto,
-		Active: cfg.WaitingRoom.Active, Idle: cfg.WaitingRoom.Idle.String(), Measured: "30s", Hosts: roomHosts(cfg), Events: roomEvents(cfg, now), NewPerMinute: cfg.WaitingRoom.NewPerMinute, Queue: cfg.WaitingRoom.Queue, JSON: cfg.WaitingRoom.JSON}
+		Active: cfg.WaitingRoom.Active, Idle: cfg.WaitingRoom.Idle.String(), Measured: "30s", Hosts: roomHosts(cfg), Events: roomEvents(cfg, now), Paths: roomPaths(cfg), Except: append([]string{}, cfg.WaitingRoom.Except...), NewPerMinute: cfg.WaitingRoom.NewPerMinute, Queue: cfg.WaitingRoom.Queue, JSON: cfg.WaitingRoom.JSON}
 	rep.AutoOn = rep.Auto.On()
 	if a.Edge != nil && a.Edge.Room != nil {
 		if st := a.Edge.Room.Statuses(now); st != nil {
@@ -58,7 +61,7 @@ func (a *API) roomsReport(w http.ResponseWriter, _ *http.Request) {
 			if x.Waiting != y.Waiting {
 				return cmp.Compare(y.Waiting, x.Waiting)
 			}
-			return cmp.Compare(x.Host, y.Host)
+			return cmp.Or(cmp.Compare(x.Host, y.Host), cmp.Compare(x.Room, y.Room))
 		})
 	}
 	if a.Edge != nil && a.Edge.Load != nil {

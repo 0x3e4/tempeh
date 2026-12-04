@@ -110,6 +110,31 @@ type ConfigOp struct {
 	Expect string `json:"-"`
 }
 
+// wholeNumbers is v with each whole number in it an int64: a number
+// another worker passed on came back from JSON as a float, and written as
+// one, 1000000 would read 1e+06. Anything but JSON's own shapes stays.
+func wholeNumbers(v any) any {
+	switch x := v.(type) {
+	case float64:
+		if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
+			return int64(x)
+		}
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = wholeNumbers(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = wholeNumbers(e)
+		}
+		return out
+	}
+	return v
+}
+
 // changes makes ops changes to this file: host keys as it writes them.
 func (a *API) changes(ops []ConfigOp) ([]confedit.Change, error) {
 	out := make([]confedit.Change, 0, len(ops))
@@ -122,11 +147,10 @@ func (a *API) changes(ops []ConfigOp) ([]confedit.Change, error) {
 				return nil, err
 			}
 			c.Value = v
-		} else if f, ok := o.Value.(float64); ok && f == math.Trunc(f) && math.Abs(f) < 1<<53 {
-			// A number another worker passed on came back from JSON as a
-			// float: written as one, 1000000 would read 1e+06.
-			c.Value = int64(f)
+		} else {
+			c.Value = wholeNumbers(o.Value)
 		}
+		c.Item = wholeNumbers(o.Item)
 		if o.Host != "" {
 			c.Match = sameHost(o.Host)
 			c.Unique = o.Append != nil

@@ -1472,14 +1472,17 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	}
 	if c := r.Header.Values("Cookie"); len(c) > 0 {
 		lim := s.limits.Load()
-		names := []string{lim.clearanceName, lim.visitorName}
+		// The rooms': the host's and, by its prefix, each of its own, of
+		// rooms renamed or taken out too.
+		room := s.roomCookie("")
+		names := []string{lim.clearanceName, lim.visitorName, room}
 		if u := rc.route.up; u != nil && u.sticky == config.StickyCookie {
 			if sc, err := r.Cookie(u.cookie); err == nil {
 				rc.sticky = sc.Value // read here: the upstream never sees it
 			}
 			names = append(names, u.cookie)
 		}
-		if c = withoutOwnCookies(c, names...); len(c) > 0 {
+		if c = withoutOwnCookies(c, room+"_", names...); len(c) > 0 {
 			r.Header["Cookie"] = c
 		} else {
 			r.Header.Del("Cookie")

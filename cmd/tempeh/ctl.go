@@ -76,6 +76,16 @@ Commands:
                                   -shuffle draws the pre-queue's order at the
                                   start; written into tempeh.yaml
   room-events off <name>          take one out
+  room-paths                      the rooms for some paths, and those that never wait
+  room-paths set <name> -host <host> -paths /checkout/**,/cart [-always] [-active 200] [-per-minute 30] [-queue fifo|random|reject] [-json-wait on|off]
+                                  set one, or change the one of that name where
+                                  it stands (the first of a host's that holds
+                                  a path takes it); -always: open all the time,
+                                  for a host name; written into tempeh.yaml
+  room-paths off <name>           take one out (not while an event names it)
+  room-paths except <path>...|-none
+                                  the paths that never wait, every host's,
+                                  matched only as written
   hosts                           the names served: hosts from tempeh.yaml
                                   and those added at runtime
   hosts add <name...>             serve these too (a host name or *.domain);
@@ -204,6 +214,8 @@ func cmdCtl(args []string) error {
 		return c.bypass(rest, state.ModeWait)
 	case "room-events":
 		return c.roomEvents(rest)
+	case "room-paths":
+		return c.roomPaths(rest)
 	case "hosts":
 		return c.hosts(rest)
 	case "routes":

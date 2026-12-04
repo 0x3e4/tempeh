@@ -146,6 +146,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wait, matched only as written. Decisions say `room.room`; the status,
   `/v1/rooms` and the `tempeh_room_*` gauges (label `room`) list each
   room.
+- The rooms for some paths are set, changed (where they stand in the
+  list) and taken out under *status* (an admin), with `tempeh ctl
+  room-paths` and `PUT`/`DELETE /v1/rooms/paths/{name}`; the paths that
+  never wait with `PUT /v1/rooms/except` and `room-paths except`. One an
+  event names is not taken out, nor moved to another host. The event form
+  offers the rooms by name.
 - Waiting rooms set for a time, `waiting_room.events`: for a launch or a
   sale, an event opens a host's room from `start` less `prequeue` to
   `end`, with `active`, `new_per_minute` and `queue` of its own. Before
@@ -213,6 +219,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The waiting room's forms under *status* line up in one grid; those for
+  an event and a room for some paths fold away until opened, or until
+  one is changed.
+- The waiting rooms' cookies are no longer sent on to the upstream, as
+  tempeh's clearance and visitor cookies are not: `waiting_room.cookie`
+  and every cookie named with it and `_`, of rooms taken out too.
 - A waiting room's ticket whose turn came while its holder was away (its
   place held 45 seconds, then given on) is void: the holder takes a new
   one, behind the others, instead of coming in later past the room.
@@ -224,6 +236,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Taking the last item out of a list in tempeh.yaml that has another key
+  after it (a change from the dashboard or the API) made tempeh fail the
+  request instead of writing `[]`.
+- A large number in a list item another worker wrote (an event's or a
+  room's `active`) stood as `1e+06` in that worker's tempeh.yaml.
 - The rules page on 2K, 4K and ultrawide screens (2400 pixels and more):
   the rule tester stood under the thresholds, beside a hole as tall as
   itself, instead of beside the rules. The rules and their thresholds now

@@ -529,6 +529,22 @@ func TestWaitingRoomPaths(t *testing.T) {
 	if _, r := get(jarOf(), "192.0.2.52", "/assets/app.js"); r.Room.State != "" {
 		t.Errorf("assets: %+v", r.Room)
 	}
+	// The rooms' cookies stay with tempeh; the site's own go on.
+	req, _ := http.NewRequest("GET", h.front.URL+"/", nil)
+	req.Host = "shop.example.com"
+	for k, v := range browserHeaders {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("X-Forwarded-For", "198.51.100.10")
+	req.Header.Set("Cookie", "tempeh_room=a; app=1; tempeh_room_checkout=b; tempeh_room_account=c; tempeh_room_gone=d")
+	if resp, err := h.front.Client().Do(req); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("with cookies: %v %v", resp, err)
+	} else {
+		resp.Body.Close()
+	}
+	if c := h.lastHdr.Values("Cookie"); fmt.Sprint(c) != "[app=1]" {
+		t.Errorf("cookies the upstream got: %q", c)
+	}
 	// A bypass a person set: no room at all.
 	h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Until: time.Now().Add(time.Hour)})
 	if _, r := get(jarOf(), "192.0.2.53", "/checkout/pay"); r.Room.State != "" {

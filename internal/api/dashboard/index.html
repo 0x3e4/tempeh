@@ -927,7 +927,7 @@
     <div class="region" id="rooms"></div>
     <p class="meta" id="room-chart-note" hidden>From the top: the most waiting at once (not kept for all days), the visitors let in, and how long those let in from the queue waited, on average, each step.</p>
     <div class="charts region" id="room-chart" hidden></div>
-    <form class="field-row room-settings" id="room-settings" aria-label="Visitors a waiting room takes" hidden>
+    <form class="room-settings" id="room-settings" aria-label="Visitors a waiting room takes" hidden>
       <label class="field" for="room-host"><span class="field__label">host</span>
         <input id="room-host" class="input" type="text" maxlength="253" autocomplete="off" value="all" placeholder="all, shop.example.com or *.example.com" required></label>
       <label class="field" for="room-active"><span class="field__label">visitors at once</span>
@@ -950,45 +950,87 @@
         </select></label>
       <label class="field" for="room-idle"><span class="field__label">idle, every host</span>
         <input id="room-idle" class="input" type="text" maxlength="10" autocomplete="off" placeholder="5m"></label>
-      <button class="btn" type="submit">Save</button>
+      <div class="room-settings__go"><button class="btn" type="submit">Save</button></div>
     </form>
     <h4 class="storage-head" id="room-events-head" hidden>Waiting rooms set for a time</h4>
     <div class="region" id="room-events"></div>
-    <form class="field-row room-settings" id="room-event" aria-label="Set a waiting room for a time" hidden>
-      <label class="field" for="room-event-name"><span class="field__label">name</span>
-        <input id="room-event-name" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="launch" required></label>
-      <label class="field" for="room-event-host"><span class="field__label">host</span>
-        <input id="room-event-host" class="input" type="text" maxlength="253" autocomplete="off" placeholder="shop.example.com or *.example.com" required></label>
-      <label class="field" for="room-event-start"><span class="field__label">starts</span>
-        <input id="room-event-start" class="input" type="datetime-local" required></label>
-      <label class="field" for="room-event-end"><span class="field__label">ends</span>
-        <input id="room-event-end" class="input" type="datetime-local" required></label>
-      <label class="field" for="room-event-prequeue"><span class="field__label">opens before, to wait for it</span>
-        <select id="room-event-prequeue" class="select">
-          <option value="">not before the start</option>
-          <option value="15m">15 minutes</option>
-          <option value="30m" selected>30 minutes</option>
-          <option value="1h">1 hour</option>
-          <option value="2h">2 hours</option>
-          <option value="6h">6 hours</option>
-          <option value="12h">12 hours</option>
-        </select></label>
-      <label class="check" for="room-event-shuffle"><input id="room-event-shuffle" type="checkbox" checked>
-        <span>draw the order of those who came before, at the start</span></label>
-      <label class="field" for="room-event-active"><span class="field__label">visitors at once</span>
-        <input id="room-event-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric" placeholder="the host's"></label>
-      <label class="field" for="room-event-per-min"><span class="field__label">let in a minute, at most</span>
-        <input id="room-event-per-min" class="input" type="number" min="0" max="10000000" step="1" inputmode="numeric" placeholder="the host's"></label>
-      <label class="field" for="room-event-room"><span class="field__label">room</span>
-        <input id="room-event-room" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="the host's own"></label>
-      <label class="field" for="room-event-queue"><span class="field__label">those who wait</span>
-        <select id="room-event-queue" class="select">
-          <option value="">as for the host</option>
-          <option value="fifo">get in in turn</option>
-          <option value="random">get in by lot</option>
-          <option value="reject">are told to come back (no queue)</option>
-        </select></label>
-      <button class="btn" type="submit">Set</button>
+    <details class="room-form" id="room-event-box" hidden>
+      <summary>Set an event, or change one</summary>
+      <form class="room-settings" id="room-event" aria-label="Set a waiting room for a time">
+        <label class="field" for="room-event-name"><span class="field__label">name</span>
+          <input id="room-event-name" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="launch" required></label>
+        <label class="field" for="room-event-host"><span class="field__label">host</span>
+          <input id="room-event-host" class="input" type="text" maxlength="253" autocomplete="off" placeholder="shop.example.com or *.example.com" required></label>
+        <label class="field" for="room-event-room"><span class="field__label">room</span>
+          <input id="room-event-room" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="the host's own" list="room-path-names"></label>
+        <datalist id="room-path-names"></datalist>
+        <label class="field" for="room-event-start"><span class="field__label">starts</span>
+          <input id="room-event-start" class="input" type="datetime-local" required></label>
+        <label class="field" for="room-event-end"><span class="field__label">ends</span>
+          <input id="room-event-end" class="input" type="datetime-local" required></label>
+        <label class="field" for="room-event-prequeue"><span class="field__label">opens before, to wait for it</span>
+          <select id="room-event-prequeue" class="select">
+            <option value="">not before the start</option>
+            <option value="15m">15 minutes</option>
+            <option value="30m" selected>30 minutes</option>
+            <option value="1h">1 hour</option>
+            <option value="2h">2 hours</option>
+            <option value="6h">6 hours</option>
+            <option value="12h">12 hours</option>
+          </select></label>
+        <label class="field" for="room-event-active"><span class="field__label">visitors at once</span>
+          <input id="room-event-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric" placeholder="the host's"></label>
+        <label class="field" for="room-event-per-min"><span class="field__label">let in a minute, at most</span>
+          <input id="room-event-per-min" class="input" type="number" min="0" max="10000000" step="1" inputmode="numeric" placeholder="the host's"></label>
+        <label class="field" for="room-event-queue"><span class="field__label">those who wait</span>
+          <select id="room-event-queue" class="select">
+            <option value="">as for the host</option>
+            <option value="fifo">get in in turn</option>
+            <option value="random">get in by lot</option>
+            <option value="reject">are told to come back (no queue)</option>
+          </select></label>
+        <label class="check" for="room-event-shuffle"><input id="room-event-shuffle" type="checkbox" checked>
+          <span>draw the order of those who came before, at the start</span></label>
+        <div class="room-settings__go"><button class="btn" type="submit">Set</button><button class="btn btn--link" type="reset">clear</button></div>
+      </form>
+    </details>
+    <h4 class="storage-head" id="room-paths-head" hidden>Rooms for some paths</h4>
+    <div class="region" id="room-paths"></div>
+    <details class="room-form" id="room-path-box" hidden>
+      <summary>Set a room for some paths, or change one</summary>
+      <form class="room-settings" id="room-path" aria-label="Set a room for some paths">
+        <label class="field" for="room-path-name"><span class="field__label">name</span>
+          <input id="room-path-name" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="checkout" required></label>
+        <label class="field" for="room-path-host"><span class="field__label">host</span>
+          <input id="room-path-host" class="input" type="text" maxlength="253" autocomplete="off" placeholder="shop.example.com or *.example.com" required></label>
+        <label class="field" for="room-path-active"><span class="field__label">visitors at once</span>
+          <input id="room-path-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric" placeholder="every host's"></label>
+        <label class="field" for="room-path-per-min"><span class="field__label">let in a minute, at most</span>
+          <input id="room-path-per-min" class="input" type="number" min="0" max="10000000" step="1" inputmode="numeric" placeholder="every host's"></label>
+        <label class="field" for="room-path-queue"><span class="field__label">those who wait</span>
+          <select id="room-path-queue" class="select">
+            <option value="">as for every host</option>
+            <option value="fifo">get in in turn</option>
+            <option value="random">get in by lot</option>
+            <option value="reject">are told to come back (no queue)</option>
+          </select></label>
+        <label class="field" for="room-path-json"><span class="field__label">apps asking JSON</span>
+          <select id="room-path-json" class="select">
+            <option value="">as for every host</option>
+            <option value="on">wait with a ticket, told where they stand</option>
+            <option value="off">are turned away (503)</option>
+          </select></label>
+        <label class="field field--wide" for="room-path-paths"><span class="field__label">paths, * a segment, ** the rest</span>
+          <input id="room-path-paths" class="input" type="text" maxlength="6000" autocomplete="off" placeholder="/checkout/** /cart" required></label>
+        <label class="check" for="room-path-always"><input id="room-path-always" type="checkbox">
+          <span>open all the time: visitors wait only once it is full</span></label>
+        <div class="room-settings__go"><button class="btn" type="submit">Set</button><button class="btn btn--link" type="reset">clear</button></div>
+      </form>
+    </details>
+    <form class="room-settings" id="room-except" aria-label="Paths that never wait" hidden>
+      <label class="field field--wide" for="room-except-paths"><span class="field__label">paths that never wait, every host's, as written</span>
+        <input id="room-except-paths" class="input" type="text" maxlength="13000" autocomplete="off" placeholder="/assets/** /api/health"></label>
+      <div class="room-settings__go"><button class="btn" type="submit">Save</button></div>
     </form>
     <h3 class="storage-head" id="nel-head" hidden>Network errors browsers reported</h3>
     <div class="region" id="nel"></div>

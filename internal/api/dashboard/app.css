@@ -724,8 +724,20 @@ tr[aria-current="true"] td { background: var(--color-accent-wash); }
 /* the waiting room: how many it takes, in the protection menu and on status */
 .guard-room { margin-top: var(--space-sm); }
 .guard-room .input { width: 100%; }
-.room-settings { flex-wrap: wrap; align-items: end; margin-top: var(--space-sm); }
-.room-settings .field { flex: 1 1 10rem; }
+/* The waiting room's forms: one grid, so fields line up in columns
+   whatever their labels; a long field, a check and the buttons take a
+   row each. */
+.room-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); align-items: end; gap: var(--space-sm) var(--space-md); margin-top: var(--space-sm); }
+.room-settings[hidden] { display: none; }
+.room-settings .field { min-width: 0; }
+.room-settings .field > .input, .room-settings .field > .select { width: 100%; }
+.room-settings .field--wide, .room-settings .check, .room-settings__go { grid-column: 1 / -1; }
+.room-settings__go { display: flex; align-items: center; gap: var(--space-sm); }
+details.room-form { margin-top: var(--space-sm); }
+#room-except { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
+details.room-form > summary { cursor: pointer; width: fit-content; color: var(--color-muted); font-size: var(--text-sm); }
+details.room-form > summary::marker { color: var(--color-muted); }
+details.room-form[open] > summary { color: inherit; }
 
 /* cache: what it answered, what it keeps, purges */
 .cache-purge { flex-wrap: wrap; align-items: end; margin-bottom: var(--space-md); }

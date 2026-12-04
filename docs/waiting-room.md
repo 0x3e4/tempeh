@@ -325,6 +325,27 @@ different rooms of a host at the same time, not the same one. A
 decision in a path room has its name in `room.room`; the status, the
 banner and `/v1/rooms` list each room as `host · name`.
 
+On the dashboard, *System* → *status* lists the rooms with their paths,
+numbers and the events that name them, and sets, changes or takes one
+out (an admin, with tempeh.yaml written). A room changed stays where it
+stands in the list, so it keeps the paths it took first; to change the
+order, move it in tempeh.yaml. One an event names is taken out only
+after the event, and gets no other host while it is there. The paths
+that never wait are one field under it. Or:
+
+```sh
+tempeh ctl room-paths set checkout -host shop.example.com \
+  -paths /checkout/**,/cart -always -active 200 -per-minute 30
+tempeh ctl room-paths
+tempeh ctl room-paths except /assets/** /api/health
+tempeh ctl room-paths off checkout
+```
+
+The rooms' cookies stay with tempeh: like its clearance and visitor
+cookies, they are taken out of the requests it sends on, `tempeh_room`
+and every cookie whose name starts with `tempeh_room_` (of rooms taken
+out too).
+
 ## Watching it
 
 While a room is open, the banner at the top of the dashboard says, under

@@ -429,10 +429,14 @@ func (d *Doc) remove(path []string, match func(item *yaml.Node) bool) (int, erro
 			}
 		}
 	}
+	// The nodes read before are stale now: their lines moved.
+	if err := d.reparse(); err != nil {
+		return 0, err
+	}
 	if keep == nil {
 		return n, d.set(path, []any{}) // no items left: an empty list, as it stays valid
 	}
-	return n, d.reparse()
+	return n, nil
 }
 
 // ErrNoItem means no item of the list matched a Replace; ErrItems that more

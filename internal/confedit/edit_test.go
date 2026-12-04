@@ -125,6 +125,10 @@ func TestEditsOfEmptyAndOdd(t *testing.T) {
 			_, err := d.Remove([]string{"hosts"}, func(n *yaml.Node) bool { return true })
 			return err
 		}, "hosts: []\n"},
+		{"the last item of a nested list with a key after it", "waiting_room:\n  rooms:\n    - name: x\n      paths:\n        - /x\n  events: []\nz: 1\n", func(d *Doc) error {
+			_, err := d.Remove([]string{"waiting_room", "rooms"}, func(n *yaml.Node) bool { return true })
+			return err
+		}, "waiting_room:\n  rooms: []\n  events: []\nz: 1\n"},
 		{"CRLF line ends stay", "listen:\r\n  http: ':8080'\r\nhosts: [a.example]\r\n", func(d *Doc) error { return d.Append([]string{"hosts"}, "b.example") },
 			"listen:\r\n  http: ':8080'\r\nhosts: [a.example, b.example]\r\n"},
 		{"a long flow list becomes a block", "hosts: [a.example]\n", func(d *Doc) error {

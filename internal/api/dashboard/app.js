@@ -1421,6 +1421,7 @@
       doing(async () => {
         await write("PUT", "api/rooms/events/" + encodeURIComponent(name), JSON.stringify(body));
         $("room-event").reset();
+        $("room-event-box").open = false;
       }, tr("{name} is set.", { name }));
     };
   }
@@ -1443,6 +1444,7 @@
     $("room-event-per-min").value = e.new_per_minute < 0 ? "0" : e.new_per_minute || "";
     $("room-event-queue").value = e.queue || "";
     $("room-event-room").value = e.room || "";
+    $("room-event-box").open = true;
     $("room-event-name").focus();
   }
 
@@ -1451,7 +1453,7 @@
   function renderRoomEvents(rep) {
     const events = (rep && rep.events) || [], edit = roomEditable();
     $("room-events-head").hidden = !events.length && !edit;
-    $("room-event").hidden = !edit;
+    $("room-event-box").hidden = !edit;
     if (!events.length) {
       $("room-events").replaceChildren();
       if (edit) full($("room-events"), el("p", { class: "meta" }, tr("None set. An event opens a host's room by itself for a launch or a sale: before it starts, those who come wait for it.")));
@@ -1478,6 +1480,111 @@
         el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {name} out", { name: e.name }),
           onclick: () => doing(() => write("DELETE", "api/rooms/events/" + encodeURIComponent(e.name)), tr("{name} is taken out.", { name: e.name })) }, "×"),
       ] : null)), { cls: "compact", label: tr("Event pages") }));
+  }
+
+  // Rooms for some paths (system → status): one set, or the one of that
+  // name changed where it stands, and the paths that never wait; written
+  // into tempeh.yaml.
+  function wireRoomPaths() {
+    $("room-path").onsubmit = (ev) => {
+      ev.preventDefault();
+      const name = $("room-path-name").value.trim();
+      const paths = $("room-path-paths").value.split(/[\s,]+/).filter(Boolean);
+      if (!paths.length || paths.some((p) => !p.startsWith("/"))) {
+        say(tr("Paths: at least one, each from /."), true);
+        return;
+      }
+      const activeText = $("room-path-active").value.trim(), perText = $("room-path-per-min").value.trim();
+      const active = Number(activeText || 0), perMin = Number(perText || 0);
+      if (activeText && !(Number.isInteger(active) && active >= 1 && active <= 10000000)) {
+        say(tr("Visitors at once: a whole number from 1 to 10000000."), true);
+        return;
+      }
+      if (perText && !(Number.isInteger(perMin) && perMin >= 0 && perMin <= 10000000)) {
+        say(tr("Let in a minute: a whole number from 0 (no bound) to 10000000, or empty for every host's."), true);
+        return;
+      }
+      const body = { host: $("room-path-host").value.trim(), paths, always: $("room-path-always").checked };
+      if (activeText) body.active = active;
+      if (perText) body.new_per_minute = perMin === 0 ? -1 : perMin; // the room's own "no bound"
+      if ($("room-path-queue").value) body.queue = $("room-path-queue").value;
+      if ($("room-path-json").value) body.json = $("room-path-json").value === "on";
+      doing(async () => {
+        await write("PUT", "api/rooms/paths/" + encodeURIComponent(name), JSON.stringify(body));
+        $("room-path").reset();
+        $("room-path-box").open = false;
+      }, tr("{name} is set.", { name }));
+    };
+    $("room-except").onsubmit = (ev) => {
+      ev.preventDefault();
+      const paths = $("room-except-paths").value.split(/[\s,]+/).filter(Boolean);
+      if (paths.some((p) => !p.startsWith("/"))) {
+        say(tr("Paths: each from /."), true);
+        return;
+      }
+      doing(() => write("PUT", "api/rooms/except", JSON.stringify({ paths })), tr("Saved."));
+    };
+  }
+
+  // The form filled with a room, to change it.
+  function editRoomPath(r) {
+    $("room-path-name").value = r.name;
+    $("room-path-host").value = r.host;
+    $("room-path-paths").value = (r.paths || []).join(" ");
+    $("room-path-always").checked = !!r.always;
+    $("room-path-active").value = r.active || "";
+    $("room-path-per-min").value = r.new_per_minute < 0 ? "0" : r.new_per_minute || "";
+    $("room-path-queue").value = r.queue || "";
+    $("room-path-json").value = r.json == null ? "" : r.json ? "on" : "off";
+    $("room-path-box").open = true;
+    $("room-path-name").focus();
+  }
+
+  function renderRoomPaths(rep) {
+    const rooms = (rep && rep.paths) || [], except = (rep && rep.except) || [], edit = roomEditable();
+    $("room-path-names").replaceChildren(...rooms.map((r) => el("option", { value: r.name })));
+    $("room-paths-head").hidden = !rep || !rooms.length && !except.length && !edit;
+    $("room-path-box").hidden = $("room-except").hidden = !rep || !edit;
+    // The list as saved, unless someone is changing it.
+    const inp = $("room-except-paths"), shown = except.join(" ");
+    if (inp.value === (inp.dataset.shown || "")) inp.value = shown;
+    inp.dataset.shown = shown;
+    if (!rep) {
+      $("room-paths").replaceChildren();
+      return;
+    }
+    const never = !edit && except.length
+      ? el("p", { class: "meta" }, tr("Never wait, every host's:"), " ", except.map((p, i) => [i ? " " : "", el("code", {}, clean(p))]))
+      : null;
+    if (!rooms.length) {
+      $("room-paths").replaceChildren();
+      if (edit) full($("room-paths"), el("p", { class: "meta" }, tr("None set. A checkout, a search or a login can have a room of its own, with its own queue: those who wait for it don't hold up the rest of the host.")));
+      else if (never) full($("room-paths"), never);
+      return;
+    }
+    const how = (r) => [r.always ? tr("open all the time") : tr("open with the host's room"),
+      r.active ? tr("{n} at once", { n: fmt(r.active) }) : "",
+      r.new_per_minute < 0 ? tr("no bound a minute") : r.new_per_minute ? tr("{n} a minute", { n: fmt(r.new_per_minute) }) : "",
+      r.queue === "random" ? tr("by lot") : r.queue === "reject" ? tr("no queue") : r.queue === "fifo" ? tr("in turn") : "",
+      r.json == null ? "" : r.json ? tr("apps asking JSON wait") : tr("apps asking JSON are turned away")].filter(Boolean).join(", ");
+    full($("room-paths"), [grid("room-paths", rooms, [
+      { key: "name", label: tr("room"), sort: (r) => r.name },
+      { key: "host", label: tr("host"), sort: (r) => r.host },
+      { key: "paths", label: tr("paths") },
+      { key: "how", label: tr("how"), cls: "opt" },
+      { key: "events", label: tr("events"), cls: "opt" },
+      { key: "act", label: tr("change") },
+    ], (r) => el("tr", { key: r.name },
+      el("td", {}, el("code", {}, clean(r.name))),
+      el("td", { class: "nowrap" }, el("code", {}, clean(r.host))),
+      el("td", {}, (r.paths || []).map((p, i) => [i ? " " : "", el("code", {}, clean(p))])),
+      el("td", { class: "opt" }, how(r)),
+      el("td", { class: "opt" }, (r.events || []).map((e) => clean(e)).join(", ") || "–"),
+      el("td", { class: "nowrap" }, edit ? [
+        el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Change {name}", { name: r.name }), onclick: () => editRoomPath(r) }, tr("change")),
+        el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {name} out", { name: r.name }),
+          onclick: () => doing(() => write("DELETE", "api/rooms/paths/" + encodeURIComponent(r.name)), tr("{name} is taken out.", { name: r.name })) }, "×"),
+      ] : null)), { cls: "compact", label: tr("Rooms for some paths") }), never]);
   }
 
   function wireCache() {
@@ -5812,9 +5919,10 @@
   function renderRooms(rep) {
     const head = $("rooms-head"), box = $("rooms");
     const rooms = (rep && rep.rooms) || [], load = (rep && rep.load) || [], own = (rep && rep.hosts) || [];
-    head.hidden = !rep || !rooms.length && !load.length && !rep.auto_on && !own.length && !roomEditable() && !(rep.events || []).length;
+    head.hidden = !rep || !rooms.length && !load.length && !rep.auto_on && !own.length && !roomEditable() && !(rep.events || []).length && !(rep.paths || []).length && !(rep.except || []).length;
     $("room-settings").hidden = head.hidden || !roomEditable();
     renderRoomEvents(head.hidden ? null : rep);
+    renderRoomPaths(head.hidden ? null : rep);
     if (head.hidden) {
       box.replaceChildren();
       return;
@@ -9356,6 +9464,7 @@
   wireCache();
   wireRoomSettings();
   wireRoomEvents();
+  wireRoomPaths();
   $("audit-q").value = auditing.q;
   let auditTyping = 0;
   $("audit-q").addEventListener("input", (ev) => {
