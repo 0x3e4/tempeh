@@ -421,7 +421,8 @@ sinks:
 Once the decisions in memory end, the dashboard offers *older, from Loki*
 (or Graylog, OpenSearch, Elasticsearch), page by page, with the filters
 set. `tempeh ctl events -older` does the same (`-cursor` goes on), and so
-does `GET /v1/events/history`. A decision read back says where from in its
+do `GET /v1/events/history` and the MCP tool
+[`tempeh_search_history`](mcp-access-to-tempeh.md#what-a-client-may-do). A decision read back says where from in its
 trace, and links to it in Graylog.
 
 **What comes back.** By default, the fields the output sends: time,

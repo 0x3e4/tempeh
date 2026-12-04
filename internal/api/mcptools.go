@@ -42,6 +42,9 @@ type mcpTool struct {
 	idempotent        bool
 	schema            map[string]any
 	run               func(a *API, c *toolCall) (any, error)
+	// offered, when set, says whether tempeh offers the tool now (what it
+	// reads is set up).
+	offered func(a *API) bool
 }
 
 // toolCall is one call: who makes it, and its arguments.
@@ -81,15 +84,27 @@ var mcpTools = []mcpTool{
 			"host":   hostArg,
 		}), run: readTool("/api/stats", []string{"window", "host"})},
 	{name: "tempeh_search_decisions", title: "Search decisions",
-		desc: "The latest decisions, newest first, matching a query in Lucene syntax with the fields of the dashboard's search " +
+		desc: "The latest decisions tempeh keeps in memory, newest first, matching a query in Lucene syntax with the fields of the dashboard's search " +
 			"(action:block, ip:203.0.113.7, path:/wp-*, status:[400 TO 499], country:CN, bot:GPTBot, rule:..., ua:*curl*, " +
 			"timestamp:>=now-1h or timestamp:[2026-11-30T14:00Z TO 2026-11-30T16:00Z], dates in UTC; " +
-			"lookup_greynoise_classification:malicious and lookup_abuseipdb_score:>=75 where those lookups are on).",
+			"lookup_greynoise_classification:malicious and lookup_abuseipdb_score:>=75 where those lookups are on). " +
+			"Older ones, where the log system keeps them: tempeh_search_history.",
 		schema: obj(map[string]any{
 			"query":  str("a Lucene query; empty for all", 1000),
 			"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "at most this many (default 20)"},
 			"before": str("a request id: the page after it", 64),
 		}), run: searchTool},
+	{name: "tempeh_search_history", title: "Search older decisions",
+		desc: "Decisions older than those tempeh keeps in memory, read back from the log system tempeh ships them to " +
+			"(events.history: Graylog, Loki, OpenSearch or Elasticsearch), newest first, as far back as it keeps them " +
+			"(events.history.max_age, 30 days unless set). The query is the one tempeh_search_decisions takes; " +
+			"a timestamp: range (timestamp:[2026-11-01T00:00Z TO 2026-11-02T00:00Z], timestamp:>=now-7d) goes straight to that time. " +
+			"Each call is a search in the log system: narrow it, and page on with the cursor of the answer before.",
+		schema: obj(map[string]any{
+			"query":  str("a Lucene query; empty for all", 1000),
+			"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "at most this many (default 20)"},
+			"cursor": str("the cursor of the answer before: the older decisions after it", maxCursor),
+		}), run: historyTool, offered: func(a *API) bool { return a.History != nil }},
 	{name: "tempeh_decision", title: "Why a decision",
 		desc:   "One decision by its request id: the client, the request, every rule that matched and the points each added, as tempeh ctl why prints it.",
 		schema: obj(map[string]any{"id": str("the request id", 64)}, "id"), run: decisionTool},
@@ -157,7 +172,7 @@ func (a *API) toolList(g state.MCPGrant, role Role) []map[string]any {
 	acts := hasScope(g.Scope, scopeOperate) && role >= RoleOperator && a.mcpConf().Write
 	out := []map[string]any{}
 	for _, t := range mcpTools {
-		if t.act && !acts {
+		if t.act && !acts || t.offered != nil && !t.offered(a) {
 			continue
 		}
 		ann := map[string]any{"title": t.title, "readOnlyHint": !t.act, "openWorldHint": false}
@@ -372,6 +387,7 @@ func (a *API) readMux() *http.ServeMux {
 		mux.HandleFunc("GET /api/bans", a.listBans)
 		mux.HandleFunc("GET /api/bypass", a.listBypass)
 		mux.HandleFunc("GET /api/events", a.listEvents)
+		mux.HandleFunc("GET /api/events/history", a.eventHistory)
 		mux.HandleFunc("GET /api/events/{id}", a.getEvent)
 		mux.HandleFunc("GET /api/events/{id}/trace", a.eventTrace)
 		mux.HandleFunc("GET /api/swarms", a.swarms)
@@ -449,6 +465,38 @@ func searchTool(a *API, c *toolCall) (any, error) {
 		q.Set("before", s)
 	}
 	return a.readJSON(c, "/api/events?"+q.Encode())
+}
+
+// maxCursor bounds a history cursor as a tool takes it: what the history
+// writes (up to 64 KiB of JSON) in base64.
+const maxCursor = 88 << 10
+
+// historySearches is how many history searches one client makes an hour:
+// each asks the log system for up to a thousand decisions.
+const historySearches = 60
+
+func historyTool(a *API, c *toolCall) (any, error) {
+	if !a.mcpLimit.grants.allow("history:"+c.g.ID, historySearches, time.Hour, time.Now()) {
+		return nil, fmt.Errorf("at most %d searches of the older decisions an hour for one client: narrow them, or search on the dashboard", historySearches)
+	}
+	q := url.Values{"limit": {fmt.Sprint(c.num("limit", 20))}}
+	if s := c.str("query"); s != "" {
+		q.Set("q", s)
+	}
+	if s := c.str("cursor"); s != "" {
+		q.Set("cursor", s)
+	}
+	v, err := a.readJSON(c, "/api/events/history?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	// The dashboard's route answers a failed search with 200 and why.
+	if m, ok := v.(map[string]any); ok {
+		if e, _ := m["error"].(string); e != "" {
+			return nil, fmt.Errorf("the log system (%v) was not searched: %s", clean(m["source"]), clip(e, 300))
+		}
+	}
+	return v, nil
 }
 
 func decisionTool(a *API, c *toolCall) (any, error) {

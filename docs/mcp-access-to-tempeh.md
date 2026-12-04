@@ -69,11 +69,18 @@ Reading is always allowed, as the person may on the dashboard (roles and
 | --- | --- |
 | `tempeh_status` | workers, versions, sync, rules and lists loaded, upstreams |
 | `tempeh_stats` | figures and top lists for 1h, 6h, 24h or all days |
-| `tempeh_search_decisions` | decisions matching a [Lucene query](built-in-dashboard.md#searching-decisions), 50 at most |
+| `tempeh_search_decisions` | decisions in memory matching a [Lucene query](built-in-dashboard.md#searching-decisions), 50 at most |
+| `tempeh_search_history` | older ones, the same query, from [the log system](log-shipping-syslog-gelf-loki.md#older-decisions-from-the-log-system); only with `events.history` |
 | `tempeh_decision` | one decision with its trace, as `tempeh ctl why` prints it |
 | `tempeh_bans`, `tempeh_bypasses` | active bans; bypasses and attack mode |
 | `tempeh_swarms`, `tempeh_rules`, `tempeh_logins`, `tempeh_costs` | as the dashboard lists them |
 | `tempeh_attacks` | the [attacks](attacks.md#attacks) under way and ended, in the order they matter; with an id, one at length and the rules that would stop it |
+
+`tempeh_search_history` reaches back as far as `events.history.max_age`
+(30 days unless set), page by page with the cursor each answer gives. A
+`timestamp:` range in the query goes straight to that time. Each call is
+a search in Graylog, Loki, OpenSearch or Elasticsearch, so a client makes
+at most 60 an hour, and tempeh runs two at once.
 
 With `write: true`, operators may also tick **act** on the consent page.
 The tools that act only go the safe way:

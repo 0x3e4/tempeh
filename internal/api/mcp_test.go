@@ -18,6 +18,8 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/clientmeta"
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/state"
 )
@@ -734,5 +736,68 @@ func TestMCPListenerOffAfterReload(t *testing.T) {
 		if resp, _ := e.do("GET", p, nil, ""); resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("%s: %d", p, resp.StatusCode)
 		}
+	}
+}
+
+// tempeh_search_history: offered only with events.history; it searches the
+// log system with the query and pages on with the cursor; a failed search
+// is an error, and one client searches it a bounded number of times.
+func TestMCPHistory(t *testing.T) {
+	e := setupMCP(t)
+	_, access, _ := e.signIn("ada", "ops", "tempeh:read", true)
+	call := func(name, args string) (map[string]any, bool, string) {
+		t.Helper()
+		_, out := e.rpc(access, nil, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"`+name+`","arguments":`+args+`}}`)
+		if out["error"] != nil {
+			return nil, true, fmt.Sprint(out["error"])
+		}
+		sc, isErr := toolResult(t, out)
+		text, _ := json.Marshal(out)
+		return sc, isErr, string(text)
+	}
+	listed := func() bool {
+		_, out := e.rpc(access, nil, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+		list, _ := json.Marshal(out)
+		return strings.Contains(string(list), `"tempeh_search_history"`)
+	}
+	if listed() {
+		t.Fatal("offered without events.history")
+	}
+	if _, isErr, _ := call("tempeh_search_history", `{}`); !isErr {
+		t.Fatal("called without events.history")
+	}
+
+	old := time.Now().Add(-72 * time.Hour)
+	st := &stubHistory{held: []events.Event{
+		{Request: engine.Request{ID: "old1", Time: old, ClientIP: "203.0.113.7", Host: "shop.example.com", Path: "/wp-login.php"},
+			Decision: engine.Decision{Action: engine.ActionBlock}, History: "graylog", Partial: true},
+		{Request: engine.Request{ID: "old2", Time: old, ClientIP: "198.51.100.1", Host: "shop.example.com", Path: "/"},
+			Decision: engine.Decision{Action: engine.ActionAllow}, History: "graylog", Partial: true},
+	}}
+	e.a.History = st
+	if !listed() {
+		t.Fatal("not offered with events.history")
+	}
+	sc, isErr, text := call("tempeh_search_history", `{"query":"action:block","limit":5}`)
+	if isErr || !strings.Contains(text, "old1") || strings.Contains(text, "old2") || !strings.Contains(text, `"cursor":"next"`) {
+		t.Fatalf("search: %v %s", isErr, text)
+	}
+	if sc["untrusted"] == nil || st.got.Limit != 5 || st.got.Match == "" {
+		t.Errorf("result %v, asked %+v", sc, st.got)
+	}
+	if _, isErr, _ := call("tempeh_search_history", `{"cursor":"next"}`); isErr || st.got.Cursor != "next" {
+		t.Errorf("the cursor: %+v", st.got)
+	}
+	st.err = fmt.Errorf("graylog: 401 Unauthorized")
+	st.held = nil
+	if _, isErr, text := call("tempeh_search_history", `{}`); !isErr || !strings.Contains(text, "401") {
+		t.Errorf("a failed search: %s", text)
+	}
+	st.err = nil
+	for range historySearches {
+		call("tempeh_search_history", `{}`)
+	}
+	if _, isErr, text := call("tempeh_search_history", `{}`); !isErr || !strings.Contains(text, "an hour") {
+		t.Errorf("past the bound: %s", text)
 	}
 }

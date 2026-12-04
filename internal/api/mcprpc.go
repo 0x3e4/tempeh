@@ -278,7 +278,7 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request, g state.MCPGrant, 
 			return
 		}
 		t, ok := toolNamed(p.Name)
-		if !ok {
+		if !ok || t.offered != nil && !t.offered(a) {
 			fail(rpcInvalidParams, "no tool "+clip(p.Name, 64))
 			return
 		}

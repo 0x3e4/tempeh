@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MCP: `tempeh_search_history` searches the decisions older than those
+  in memory, in the log system `events.history` reads (Graylog, Loki,
+  OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`
+  and a cursor, as far back as `max_age`. Offered only with
+  `events.history`; 60 searches an hour per client.
 - With both `geoip.header` and `geoip.database` set, the database is asked
   as well, and the country it names is kept as `country_db` when the
   header said another (a VPN registered in one country and routed from
