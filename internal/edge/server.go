@@ -862,6 +862,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rc.body.Release()
 		req.Body = rc.body.Info() // the whole body now, not just what the rules saw
 	}
+	ev.ContentType = mediaType(rec.Header().Get("Content-Type"))
 	ev.Request = req.Snapshot()
 	ev.Decision = *d
 	s.pseudonymize(&ev) // privacy.addresses: from here on the event names no address
@@ -1234,6 +1235,7 @@ func Observation(ev *events.Event) stats.Observation {
 		CacheAsked: ev.Cache != "", Cached: cache.Outcome(ev.Cache).Served(),
 		RoomState: r.Room.State, RoomWaited: r.Room.Waited,
 		Login: loginOf(&r.Login), LoginFailed: r.Login.Failed, LoginAccount: r.Login.Account,
+		UserAgent: userAgent(r.Header("user-agent")), Proto: r.Proto, ContentType: ev.ContentType, CacheStatus: ev.Cache,
 	}
 	TLSKeys(&o, &r.TLS)
 	return o
@@ -1332,6 +1334,40 @@ func MCPCall(m *engine.MCPInfo) string {
 		return m.Endpoint + ": " + m.Methods[0]
 	}
 	return ""
+}
+
+// maxUserAgent bounds the User-Agent the stats read: a client's header can
+// have 64 KB, and its tables read and keep less (stats.Browser,
+// stats.UserAgents).
+const maxUserAgent = 512
+
+// userAgent is the start of a User-Agent the stats read, a copy of it.
+func userAgent(ua string) string {
+	if len(ua) <= maxUserAgent {
+		return ua
+	}
+	return strings.Clone(ua[:maxUserAgent])
+}
+
+// maxMediaType bounds the media type an event keeps: the upstream's to
+// write, as long as it likes.
+const maxMediaType = 100
+
+// mediaType is a Content-Type without its parameters, lower case, only
+// printable ASCII of it, and cut: what an event keeps of it.
+func mediaType(ct string) string {
+	ct = ct[:min(len(ct), 4*maxMediaType)] // the upstream's, as long as it likes: read no more of it
+	ct, _, _ = strings.Cut(ct, ";")
+	ct = strings.Map(func(c rune) rune {
+		if c <= ' ' || c > '~' {
+			return -1
+		}
+		return c
+	}, strings.ToLower(ct))
+	if len(ct) > maxMediaType {
+		ct = ct[:maxMediaType]
+	}
+	return strings.Clone(ct) // kept in the ring: not the header it was cut from
 }
 
 // NetworkName names a client's network for the stats.

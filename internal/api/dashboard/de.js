@@ -2321,6 +2321,7 @@ self.tempehDE = {
   "what was done with a page an agent asked as Markdown: converted, native, not_html, too_large, unread or busy": "was mit einer Seite geschah, die ein Agent als Markdown wollte: converted, native, not_html, too_large, unread oder busy",
   "what the cache did for it: hit, miss, expired, revalidated, updating, stale, bypass or dynamic": "was der Cache damit tat: hit, miss, expired, revalidated, updating, stale, bypass oder dynamic",
   "why the cache kept nothing, or let it past: cookie, not_public, set_cookie and the like": "warum der Cache nichts behielt oder sie vorbeiließ: cookie, not_public, set_cookie und dergleichen",
+  "the media type of the answer: text/html, application/json": "der Medientyp der Antwort: text/html, application/json",
   "the page went as Markdown": "die Seite ging als Markdown",
   "the upstream answered Markdown itself": "der Upstream antwortete selbst mit Markdown",
   "not an HTML page: went as it was": "keine HTML-Seite: ging unverändert",

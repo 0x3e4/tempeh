@@ -183,10 +183,34 @@ the last `stats.retention` (24 h):
   them, `t13`; `alpn`; `ciphers`, each hello counting every cipher suite it
   offers; `ja4_b` and `ja4_c`, the hashes), with `logins` and `login_failures` whole: every login
   endpoint, not only the top N;
+- what answered and who asked: `status_codes`, `protocols`, `content_types`,
+  `cache_statuses`, `cached_paths`, `cached_content_types`, `path_bytes`,
+  `browsers`, `os`, `devices`, `user_agents` and `blocked_countries` (see
+  [What answered, who asked](#what-answered-who-asked));
 - `countries`: the requests of every country seen, counted exactly, not only
   the top ones (at most 300 codes; empty for one host with `window=all`);
 - without `host=`, the hosts with stats of their own (`hosts`) and their
   requests in the window (`host_requests`).
+
+#### What answered, who asked
+
+`status_codes` counts the codes as sent (`200`, `403`), where the series
+has their classes. `protocols` names the client's HTTP version
+(`HTTP/1.1`, `HTTP/2`, `HTTP/3`): behind a proxy, the proxy's to tempeh.
+`content_types` names the answers by kind (`html`, `json`, `js`, `png`,
+`empty` without a type), from the media type an event keeps in
+`content_type`; `cached_content_types` and `cached_paths` are those the
+[cache](caching.md) answered, `cache_statuses` what it did on the hosts
+it keeps. `path_bytes` counts bytes, not requests: the paths that sent
+the most.
+
+`browsers`, `os` and `devices` read the User-Agent: `Firefox`, `Windows`,
+`desktop`. A client that is no browser is named by the product it names
+first (`curl`, `Uptime-Kuma`), a crawler in a browser's clothes by what
+follows `compatible;` (`Googlebot`), and its device is `other`; `none`
+counts requests without a User-Agent. It is what the client claims, not
+proof: [Bot management](bot-management.md) says what it is.
+`user_agents` has the User-Agents whole, cut at 200 characters.
 
 In Grafana, use it with the
 [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/)

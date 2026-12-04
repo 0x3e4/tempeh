@@ -142,6 +142,9 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 			add("cache_reason", ev.CacheReason)
 		}
 	}
+	if ev.ContentType != "" {
+		add("content_type", ev.ContentType) // the media type of the answer the client got
+	}
 	if r.Session.ID != "" {
 		add("session", r.Session.ID)
 	}

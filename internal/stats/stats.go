@@ -9,6 +9,8 @@ package stats
 import (
 	"maps"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,6 +59,10 @@ type Observation struct {
 	// it offered by name ("other" for one not known).
 	TLSVersion, ALPN, CipherHash, ExtensionHash string
 	Ciphers                                     []string
+	// What the client sent and what it got: its User-Agent and protocol
+	// (HTTP/1.1, HTTP/2), the answer's media type ("text/html") and what
+	// the cache did (cache.hosts: hit, miss, bypass, ...).
+	UserAgent, Proto, ContentType, CacheStatus string
 }
 
 // Dimensions of the top-N tables.
@@ -93,6 +99,23 @@ const (
 	CipherSuites    = "ciphers"
 	CipherHashes    = "ja4_b"
 	ExtensionHashes = "ja4_c"
+	// What answered and how: the status codes, the clients' protocols, the
+	// media types of the answers (ContentKind), what the cache did, the
+	// paths it answered and their types; and the paths by the bytes sent.
+	StatusCodes   = "status_codes"
+	Protocols     = "protocols"
+	ContentTypes  = "content_types"
+	CacheStatuses = "cache_statuses"
+	CachedPaths   = "cached_paths"
+	CachedTypes   = "cached_content_types"
+	PathBytes     = "path_bytes"
+	// Who sent it, as its User-Agent says (Browser, OS, Device), and the
+	// User-Agents whole; BlockedCountries the countries of blocked requests.
+	Browsers         = "browsers"
+	OSes             = "os"
+	Devices          = "devices"
+	UserAgents       = "user_agents"
+	BlockedCountries = "blocked_countries"
 )
 
 // maxCiphers bounds the cipher suites one hello counts: a browser offers
@@ -100,7 +123,10 @@ const (
 const maxCiphers = 64
 
 var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts, Bots, BotScores,
-	Logins, LoginFailures, LoginAccounts, TLSVersions, ALPNs, CipherSuites, CipherHashes, ExtensionHashes}
+	Logins, LoginFailures, LoginAccounts, TLSVersions, ALPNs, CipherSuites, CipherHashes, ExtensionHashes,
+	StatusCodes, Protocols, ContentTypes, CacheStatuses, CachedPaths, CachedTypes, PathBytes,
+	Browsers, OSes, Devices, UserAgents, BlockedCountries}
+
 
 // whole are the dimensions shown whole, never cut to the top n: their keys
 // are the configured login endpoints, few.
@@ -120,15 +146,19 @@ type topK struct {
 	k int
 }
 
-func (t *topK) add(key string) {
-	if key == "" {
+func (t *topK) add(key string) { t.addN(key, 1) }
+
+// addN counts n for key: the weighted form of Space-Saving, which keeps
+// its bound, a key's count overestimated by at most the smallest counter.
+func (t *topK) addN(key string, n uint64) {
+	if key == "" || n == 0 {
 		return
 	}
 	if t.m == nil {
 		t.m = make(map[string]uint64, t.k)
 	}
 	if _, ok := t.m[key]; ok || len(t.m) < t.k {
-		t.m[key]++
+		t.m[key] += n
 		return
 	}
 	minKey, minVal := "", ^uint64(0)
@@ -138,7 +168,7 @@ func (t *topK) add(key string) {
 		}
 	}
 	delete(t.m, minKey)
-	t.m[key] = minVal + 1
+	t.m[key] = minVal + n
 }
 
 type bucket struct {
@@ -325,7 +355,9 @@ func PathKey(path string) string { return cutPath(engine.NormalizePath(path)) }
 
 func cutPath(path string) string {
 	if len(path) > maxPathLen {
-		return path[:maxPathLen]
+		// A copy: the cut alone would keep the whole string, a header of
+		// 64 KB, alive as long as its key is counted.
+		return strings.Clone(path[:maxPathLen])
 	}
 	return path
 }
@@ -394,37 +426,61 @@ func (a *Aggregator) Add(o Observation) {
 	if o.Status > 0 {
 		b.statuses[statusClass(o.Status)]++
 	}
-	b.top[Clients].add(o.Client)
-	b.top[Paths].add(path)
-	b.top[JA4].add(o.JA4)
-	b.top[Countries].add(o.Country)
 	countCountry(b.countries, o.Country)
-	b.top[Hosts].add(o.Host)
-	b.top[AIClients].add(o.AIClient)
-	b.top[MCPCalls].add(o.MCPCall)
-	b.top[Networks].add(o.Network)
-	b.top[MisdirectedHosts].add(o.RefusedHost)
-	b.top[Bots].add(o.Bot)
-	b.top[BotScores].add(o.BotBand)
-	b.top[TLSVersions].add(o.TLSVersion)
-	b.top[ALPNs].add(o.ALPN)
-	b.top[CipherHashes].add(o.CipherHash)
-	b.top[ExtensionHashes].add(o.ExtensionHash)
+	keys(&o, path, func(dim, key string, n uint64) { b.top[dim].addN(key, n) })
+}
+
+// keys gives each top-N table its key of an observation, n the count (1
+// but for the weighted tables), for the minutes and the days alike. path
+// is o.Path cut; the observation's other keys are cut already (Add).
+func keys(o *Observation, path string, add func(dim, key string, n uint64)) {
+	one := func(dim, key string) { add(dim, key, 1) }
+	one(Clients, o.Client)
+	one(Paths, path)
+	one(JA4, o.JA4)
+	one(Countries, o.Country)
+	one(Hosts, o.Host)
+	one(AIClients, o.AIClient)
+	one(MCPCalls, o.MCPCall)
+	one(Networks, o.Network)
+	one(MisdirectedHosts, o.RefusedHost)
+	one(Bots, o.Bot)
+	one(BotScores, o.BotBand)
+	one(TLSVersions, o.TLSVersion)
+	one(ALPNs, o.ALPN)
+	one(CipherHashes, o.CipherHash)
+	one(ExtensionHashes, o.ExtensionHash)
 	for _, c := range o.Ciphers[:min(len(o.Ciphers), maxCiphers)] {
-		b.top[CipherSuites].add(c)
+		one(CipherSuites, c)
 	}
-	b.top[Logins].add(o.Login)
+	one(Logins, o.Login)
 	if o.Login != "" && o.LoginFailed {
-		b.top[LoginFailures].add(o.Login)
-		b.top[LoginAccounts].add(o.LoginAccount)
+		one(LoginFailures, o.Login)
+		one(LoginAccounts, o.LoginAccount)
 	}
-	if blocked {
-		b.top[BlockedClients].add(o.Client)
-		b.top[BlockedPaths].add(path)
+	if o.Action == "block" {
+		one(BlockedClients, o.Client)
+		one(BlockedPaths, path)
+		one(BlockedCountries, o.Country)
 	}
 	for _, r := range o.Rules {
-		b.top[Rules].add(r)
+		one(Rules, r)
 	}
+	if o.Status >= 100 && o.Status <= 599 {
+		one(StatusCodes, strconv.Itoa(o.Status))
+		one(ContentTypes, ContentKind(o.ContentType))
+	}
+	one(Protocols, ProtoName(o.Proto))
+	one(CacheStatuses, o.CacheStatus)
+	if o.Cached {
+		one(CachedPaths, path)
+		one(CachedTypes, ContentKind(o.ContentType))
+	}
+	add(PathBytes, path, uint64(max(o.ResponseBytes, 0)))
+	one(Browsers, Browser(o.UserAgent))
+	one(OSes, OS(o.UserAgent))
+	one(Devices, Device(o.UserAgent))
+	one(UserAgents, cutPath(userAgentKey(o.UserAgent)))
 }
 
 func statusClass(s int) string {

@@ -34,6 +34,9 @@ type Event struct {
 	Node            string          `json:"node,omitempty"` // the worker that decided
 	// ResponseBytes is the body of a forwarded response, as sent.
 	ResponseBytes int64 `json:"response_bytes,omitempty"`
+	// ContentType is the media type of the answer the client got, the
+	// upstream's or tempeh's own, without its parameters ("text/html").
+	ContentType string `json:"content_type,omitempty"`
 	// Saved: tempeh answered and the upstream never saw the request.
 	// SavedBytes estimates what it would have sent (cost.Learner.Size).
 	Saved      bool  `json:"saved,omitempty"`

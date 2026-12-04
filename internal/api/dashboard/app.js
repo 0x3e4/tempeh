@@ -1704,6 +1704,7 @@
     ["markdown", "", tr("what was done with a page an agent asked as Markdown: converted, native, not_html, too_large, unread or busy")],
     ["cache", "", tr("what the cache did for it: hit, miss, expired, revalidated, updating, stale, bypass or dynamic")],
     ["cache_reason", "", tr("why the cache kept nothing, or let it past: cookie, not_public, set_cookie and the like")],
+    ["content_type", "", tr("the media type of the answer: text/html, application/json")],
     ["node", "worker", tr("the worker that decided")],
     ["duration_ms", "", tr("how long it took, in milliseconds")],
   ];

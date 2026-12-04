@@ -396,7 +396,7 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `mcp_endpoint` (`mcp`), `login` (a [login endpoint](logins.md#logins),
 as the Logins panel names it), `login_failed` (`true` or `false`),
 `login_account`, `login_unusual` (`new_country`, `datacenter`, `tor`, `fast_travel`: see [Unusual logins](logins.md#unusual-logins)), `session` (a [session](logins.md#sessions-after-the-login)
-by its id: its requests and the login that started it), `markdown` (what was done with a page an agent asked as Markdown: `converted`, `native`, `not_html`, `too_large`, `unread`, `busy`; see [Markdown for agents](markdown-for-agents.md#seeing-it)), `cache` and `cache_reason` (what the cache did for a request, `hit`, `miss`, `stale` and the like, and why it kept nothing; see [Caching](caching.md#seeing-it)), `node` (`worker`)
+by its id: its requests and the login that started it), `markdown` (what was done with a page an agent asked as Markdown: `converted`, `native`, `not_html`, `too_large`, `unread`, `busy`; see [Markdown for agents](markdown-for-agents.md#seeing-it)), `cache` and `cache_reason` (what the cache did for a request, `hit`, `miss`, `stale` and the like, and why it kept nothing; see [Caching](caching.md#seeing-it)), `content_type` (the media type of the answer, `text/html`), `node` (`worker`)
 and `duration_ms`. Each
 [lookup](sigma-rules.md#lookups) turned on adds `lookup_<service>` (`found` or
 `not_found`) and `lookup_<service>_<field>`, such as

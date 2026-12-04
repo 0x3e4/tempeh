@@ -338,43 +338,13 @@ func (a *Aggregator) tallyDay(o *Observation, path string, hosted bool) {
 		}
 		t.add(o)
 	}
-	add := func(dim, key string) {
+	keys(o, path, func(dim, key string, n uint64) {
 		t := topK{m: d.Top[dim], k: a.k * dayTopFactor}
-		t.add(key)
+		t.addN(key, n)
 		if t.m != nil {
 			d.Top[dim] = t.m
 		}
-	}
-	add(Clients, o.Client)
-	add(Paths, path)
-	add(JA4, o.JA4)
-	add(Countries, o.Country)
-	add(Hosts, o.Host)
-	add(AIClients, o.AIClient)
-	add(MCPCalls, o.MCPCall)
-	add(Networks, o.Network)
-	add(MisdirectedHosts, o.RefusedHost)
-	add(Bots, o.Bot)
-	add(BotScores, o.BotBand)
-	add(TLSVersions, o.TLSVersion)
-	add(ALPNs, o.ALPN)
-	add(CipherHashes, o.CipherHash)
-	add(ExtensionHashes, o.ExtensionHash)
-	for _, c := range o.Ciphers[:min(len(o.Ciphers), maxCiphers)] {
-		add(CipherSuites, c)
-	}
-	add(Logins, o.Login)
-	if o.Login != "" && o.LoginFailed {
-		add(LoginFailures, o.Login)
-		add(LoginAccounts, o.LoginAccount)
-	}
-	if o.Action == "block" {
-		add(BlockedClients, o.Client)
-		add(BlockedPaths, path)
-	}
-	for _, r := range o.Rules {
-		add(Rules, r)
-	}
+	})
 }
 
 // HistoryEmpty says no day has been kept yet, as after an upgrade: the event

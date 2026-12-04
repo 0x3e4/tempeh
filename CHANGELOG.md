@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Stats: what answered and who asked, per minute and per day, in
+  `/v1/stats`: `status_codes` (the codes as sent), `protocols` (HTTP/1.1,
+  HTTP/2, HTTP/3), `content_types` (`html`, `json`, `js`),
+  `cache_statuses`, `cached_paths`, `cached_content_types`, `path_bytes`
+  (the paths that sent the most bytes), `browsers`, `os` and `devices` as
+  the User-Agent says, `user_agents` whole, and `blocked_countries`. A
+  decision keeps the media type of its answer in `content_type`, which
+  the search finds and log shipping sends.
 - MCP: `tempeh_search_history` searches the decisions older than those
   in memory, in the log system `events.history` reads (Graylog, Loki,
   OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`
@@ -236,6 +244,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A path longer than 200 characters, counted in the stats, kept the
+  whole of it in memory as long as its minute or day was kept, not only
+  the 200 characters counted: a client sending long paths grew the
+  memory well past what the tables hold.
+- A decision from the event log that a counter could not take (read from
+  another worker, or replayed at a start) ended the process, and every
+  start that replayed it. It is skipped and logged now.
 - Taking the last item out of a list in tempeh.yaml that has another key
   after it (a change from the dashboard or the API) made tempeh fail the
   request instead of writing `[]`.

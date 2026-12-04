@@ -414,6 +414,14 @@ func cmdRun(args []string) error {
 	// period from the event logs (this worker's and the others') so a
 	// restart or an image update keeps them.
 	observe := func(ev *events.Event) {
+		// One event that breaks a counter is skipped: here it would end the
+		// process, the other workers' with it (they all follow the log),
+		// and every restart that replays it.
+		defer func() {
+			if p := recover(); p != nil {
+				log.Error("an event could not be counted; skipped", "panic", fmt.Sprint(p), "request_id", ev.Request.ID)
+			}
+		}()
 		if srv.Stats != nil {
 			srv.Stats.Add(edge.Observation(ev))
 		}
