@@ -105,6 +105,8 @@ type Day struct {
 	// Countries counts every country exactly (countCountry), where Top
 	// keeps the busiest; a day written before it has only Top's.
 	Countries map[string]uint64 `json:"countries,omitempty"`
+	// Endpoints are the day's busiest endpoints, of all hosts.
+	Endpoints map[string]*endpoint `json:"endpoints,omitempty"`
 }
 
 // HistoryStore is where workers on different hosts leave closed days: a
@@ -163,6 +165,9 @@ func (a *Aggregator) OpenHistory(dir string, store HistoryStore) error {
 func (a *Aggregator) adopt(n int64, d *Day) {
 	h := a.hist
 	if cur := h.days[n]; cur == nil || d.Requests > cur.Requests {
+		// Another worker's writing: as many endpoints as an open day
+		// keeps, their histograms in bounds.
+		d.Endpoints = heldEndpoints(d.Endpoints, a.k*dayTopFactor)
 		h.days[n], h.floors[n] = d, d.Through
 	}
 }
@@ -303,6 +308,7 @@ func writeDay(path string, data []byte) error {
 
 // trim keeps the k busiest keys of each table.
 func (d *Day) trim(k int) {
+	d.Endpoints = trimEndpoints(d.Endpoints, k)
 	for dim, m := range d.Top {
 		if len(m) <= k {
 			continue
@@ -317,7 +323,7 @@ func (d *Day) trim(k int) {
 
 // tallyDay counts an observation on its day. hosted says the host has
 // aggregates of its own. Called with a.mu held.
-func (a *Aggregator) tallyDay(o *Observation, path string, hosted bool) {
+func (a *Aggregator) tallyDay(o *Observation, path, end string, hosted bool) {
 	h := a.hist
 	n := dayNumber(o.Time)
 	if !o.Time.After(h.floors[n]) {
@@ -346,6 +352,11 @@ func (a *Aggregator) tallyDay(o *Observation, path string, hosted bool) {
 			d.Hosts[o.Host] = t
 		}
 		t.add(o)
+	}
+	if end != "" {
+		t := endpoints{m: d.Endpoints, k: a.k * dayTopFactor}
+		t.add(end, o)
+		d.Endpoints = t.m
 	}
 	keys(o, path, func(dim, key string, n uint64) {
 		t := topK{m: d.Top[dim], k: a.k * dayTopFactor}
@@ -399,6 +410,7 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 	}
 	var allSum, allN uint64
 	var allUp Upstream
+	ends := map[string]uint64{}
 	for start := first; start <= today; start += stepDays {
 		p := Point{Time: time.Unix(start*86400, 0).UTC()}
 		var wsum, wn uint64
@@ -408,6 +420,7 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 			if d == nil {
 				continue
 			}
+			countEndpoints(ends, endpointsOfHost(d.Endpoints, host))
 			t := &d.Tally
 			if host != "" {
 				if t = d.Hosts[host]; t == nil {
@@ -484,6 +497,13 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 		allUp.merge(&up)
 		rep.Series = append(rep.Series, p)
 	}
+	rep.Endpoints = endpointRows(ends, n, len(rep.Series), func(add func(int, map[string]*endpoint)) {
+		for d, day := range a.hist.days {
+			if d >= first && d <= today {
+				add(int((d-first)/stepDays), endpointsOfHost(day.Endpoints, host))
+			}
+		}
+	})
 	rep.Upstream = allUp.report()
 	if allN > 0 {
 		rep.Totals["room_wait_seconds"] = allSum / allN

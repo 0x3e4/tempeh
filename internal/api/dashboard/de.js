@@ -2567,5 +2567,14 @@ self.tempehDE = {
   "All came on connections kept open.": "Alle kamen auf offen gehaltenen Verbindungen.",
   "{opened} of {answers} came on a new connection, which took {connect} to connect and {tls} for TLS.": "{opened} von {answers} kamen auf einer neuen Verbindung, die {connect} zum Verbinden und {tls} für TLS brauchte.",
   "{opened} of {answers} came on a new connection, which took {connect} to connect.": "{opened} von {answers} kamen auf einer neuen Verbindung, die {connect} zum Verbinden brauchte.",
-  "Why it gave no answer": "Warum keine Antwort kam"
+  "Why it gave no answer": "Warum keine Antwort kam",
+  "Endpoints": "Endpunkte",
+  "the {n} busiest, {window}": "die {n} meistgefragten, {window}",
+  "No endpoints {window}.": "Keine Endpunkte {window}.",
+  "An endpoint is a method and a route the upstream or the cache answered: /api/items/:id stands for every item.": "Ein Endpunkt ist eine Methode und eine Route, die der Upstream oder der Cache beantwortet hat: /api/items/:id steht für jedes Item.",
+  "over time": "im Verlauf",
+  "half the upstream's answers came within": "die Hälfte der Antworten des Upstreams kam innerhalb",
+  "95 in 100 of the upstream's answers came within": "95 von 100 Antworten des Upstreams kamen innerhalb",
+  "5xx or none": "5xx oder keine",
+  "answered 5xx, or no answer from the upstream": "mit 5xx beantwortet, oder keine Antwort vom Upstream"
 };

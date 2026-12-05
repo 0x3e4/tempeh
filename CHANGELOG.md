@@ -41,6 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window as `previous`; the minutes leaving the retention are kept once
   more without their tables (about a kilobyte a minute), so 24 h compares
   with the 24 h before. Each point has its status classes (`statuses`).
+- Stats: the busiest endpoints (method, host and route, such as
+  `GET /api/items/:id`) the upstream or the cache answered, per minute
+  and per day, in `/v1/stats` as `endpoints`: requests, 4xx, 5xx, from
+  the cache, no answer, p50 and p95 from a latency histogram of their
+  own, and the requests of each step. The statistics page lists them on
+  requests, performance and upstream, in a table to sort by any column.
 - MCP: `tempeh_search_history` searches the decisions older than those
   in memory, in the log system `events.history` reads (Graylog, Loki,
   OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`

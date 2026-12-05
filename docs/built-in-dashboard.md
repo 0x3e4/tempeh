@@ -188,6 +188,14 @@ They live in memory only: after a start, a rollout's too, the window
 before is not all there for a while, and the figure says so instead of
 a change. *all* has none.
 
+On requests, performance and upstream, a table lists the ten busiest
+[endpoints](reporting-and-grafana.md#endpoints) the upstream or the
+cache answered: method and route (`/api/items/:id` for every item),
+the requests with their line over the window, p50 and p95, and the
+shares answered 4xx, 5xx or not at all, and from the cache. A click on
+a column head sorts by it, so the slowest or the most failing are on
+top.
+
 Point at the chart, or focus it and use the arrow keys, and the figures
 show that step. Lines that share a row stay apart with color blindness
 too: 4xx blue by 5xx red, the percentiles one hue from dark (p50) to

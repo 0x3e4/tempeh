@@ -1248,6 +1248,14 @@ func Observation(ev *events.Event) stats.Observation {
 		UpstreamTLSMS: ev.Upstream.TLSMS, UpstreamError: ev.Upstream.Error,
 	}
 	o.PageView, o.Visit, o.Referrer = pageView(r, d.Action == engine.ActionAllow, ev.ContentType, host)
+	if o.UpstreamMS > 0 || o.UpstreamError != "" || o.Cached {
+		// An endpoint: what the upstream or the cache answered. The route
+		// is the one priced on arrival; an event from before had none.
+		o.Method, o.Route = r.Method, r.Route
+		if o.Route == "" {
+			o.Route = cost.Template(o.Path)
+		}
+	}
 	TLSKeys(&o, &r.TLS)
 	return o
 }

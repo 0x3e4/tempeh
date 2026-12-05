@@ -1003,6 +1003,10 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 .kpi__delta[data-trend="better"] .kpi__change { color: var(--color-ok); }
 .kpi__delta[data-trend="worse"] .kpi__change { color: var(--color-error); }
 .kpi__change { font-variant-numeric: tabular-nums; color: var(--color-ink-2); }
+/* the endpoints: the host under the route, the line of its requests beside the count */
+.endpoint { white-space: nowrap; }
+.endpoint__host { display: block; font-size: var(--text-xs); }
+#stats-endpoints td .kpi__spark { display: block; width: 6rem; height: 1.25rem; }
 .statistics__chart { min-height: var(--plot-h); }
 .s-s4xx { stroke: var(--color-cool); } .s-s5xx { stroke: var(--color-error); } .d-s4xx { fill: var(--color-cool); } .d-s5xx { fill: var(--color-error); } .w-s4xx { background: var(--color-cool); } .w-s5xx { background: var(--color-error); }
 .s-page_views { stroke: var(--color-accent); } .s-visits { stroke: var(--color-cool); } .s-bot_page_views { stroke: var(--glyph-3); }

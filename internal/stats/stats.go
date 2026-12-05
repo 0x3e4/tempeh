@@ -75,6 +75,9 @@ type Observation struct {
 	// came from ("" without a Referer).
 	PageView, Visit bool
 	Referrer        string
+	// The request's method and the route its path belongs to
+	// (cost.Template), for the endpoints.
+	Method, Route string
 }
 
 // Dimensions of the top-N tables.
@@ -196,6 +199,7 @@ type bucket struct {
 	roomWaiting                uint64    // the most waiting at once (RoomWaiting)
 	up                         *Upstream // what the upstream did; nil while it did nothing
 	views                      Views
+	ends                       endpoints // the busiest endpoints
 	actions                    map[string]uint64
 	categories                 map[string]uint64
 	statuses                   map[string]uint64
@@ -376,7 +380,7 @@ func (a *Aggregator) claim(minute int64) *bucket {
 	a.retire(i, minute)
 	b := &a.buckets[i]
 	*b = bucket{minute: minute, actions: map[string]uint64{}, categories: map[string]uint64{},
-		statuses: map[string]uint64{}, countries: map[string]uint64{}, top: map[string]*topK{}}
+		statuses: map[string]uint64{}, countries: map[string]uint64{}, top: map[string]*topK{}, ends: endpoints{k: a.k}}
 	for _, d := range dims {
 		b.top[d] = &topK{k: a.k}
 	}
@@ -388,7 +392,7 @@ func (a *Aggregator) claim(minute int64) *bucket {
 // minute, another one. Its maps go with them: the slot gets new ones.
 func (a *Aggregator) retire(i, minute int64) {
 	if b := a.buckets[i]; b.minute != 0 && b.minute != minute && a.older != nil {
-		b.top, b.countries = nil, nil
+		b.top, b.countries, b.ends = nil, nil, endpoints{}
 		a.older[i] = b
 	}
 }
@@ -426,6 +430,7 @@ func (a *Aggregator) Add(o Observation) {
 	o.RefusedHost = cutPath(o.RefusedHost)
 	o.Login, o.LoginAccount = cutPath(o.Login), cutPath(o.LoginAccount)
 	o.UpstreamError, o.Referrer = cutPath(o.UpstreamError), cutPath(o.Referrer)
+	end := endpointKey(&o)
 	blocked := o.Action == "block"
 	s := a.slot(o.Host, minute)
 	a.mu.Lock()
@@ -438,7 +443,7 @@ func (a *Aggregator) Add(o Observation) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.hist != nil {
-		a.tallyDay(&o, path, s != nil)
+		a.tallyDay(&o, path, end, s != nil)
 	}
 	if sealed {
 		return // the minute came back from the store with this decision in it
@@ -486,6 +491,7 @@ func (a *Aggregator) Add(o Observation) {
 	}
 	countCountry(b.countries, o.Country)
 	keys(&o, path, func(dim, key string, n uint64) { b.top[dim].addN(key, n) })
+	b.ends.add(end, &o)
 }
 
 // keys gives each top-N table its key of an observation, n the count (1
@@ -656,6 +662,9 @@ type Report struct {
 	Upstream *UpstreamReport `json:"upstream,omitempty"`
 	// Previous is the window before, with ?compare (api).
 	Previous *Previous `json:"previous,omitempty"`
+	// Endpoints are the busiest endpoints of the window, as many as the
+	// rows of a top table.
+	Endpoints []EndpointReport `json:"endpoints"`
 }
 
 // Query aggregates the last window, with series points every step and n
@@ -680,6 +689,7 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 	// refreshes.
 	var waitedSum, waitedN uint64
 	var allUp Upstream
+	ends := map[string]uint64{}
 	for start := first - first%stepMin; start <= last; start += stepMin {
 		p := Point{Time: time.Unix(start*60, 0).UTC()}
 		var sum, n uint64
@@ -730,6 +740,7 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 					top[d][k] += v
 				}
 			}
+			countEndpoints(ends, b.ends.m)
 		}
 		if n > 0 {
 			p.RoomWaitSeconds = sum / n
@@ -739,6 +750,13 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 		allUp.merge(&up)
 		rep.Series = append(rep.Series, p)
 	}
+	rep.Endpoints = endpointRows(ends, n, len(rep.Series), func(add func(int, map[string]*endpoint)) {
+		for m := first; m <= last; m++ {
+			if b := &a.buckets[m%int64(len(a.buckets))]; b.minute == m {
+				add(int((m-(first-first%stepMin))/stepMin), b.ends.m)
+			}
+		}
+	})
 	a.mu.Unlock()
 	rep.Upstream = allUp.report()
 	if waitedN > 0 {

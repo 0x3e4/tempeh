@@ -1440,7 +1440,47 @@
           : u.tls_ms ? tr("{opened} of {answers} came on a new connection, which took {connect} to connect and {tls} for TLS.", v)
             : tr("{opened} of {answers} came on a new connection, which took {connect} to connect.", v));
     }
+    renderStatEndpoints(rep);
     renderStatTops(rep);
+  }
+
+  // The busiest endpoints (method, host, route) the upstream or the cache
+  // answered, on the tabs about answers: how many, how fast, how well.
+  const ENDPOINT_TABS = new Set(["requests", "performance", "upstream"]);
+  function renderStatEndpoints(rep) {
+    const block = $("stats-endpoints-block"), box = $("stats-endpoints");
+    block.hidden = !ENDPOINT_TABS.has(state.stab);
+    if (block.hidden) return;
+    const rows = rep.endpoints || [];
+    $("stats-endpoints-meta").textContent = rows.length ? tr("the {n} busiest, {window}", { n: rows.length, window: inWindow() }) : "";
+    if (!rows.length) {
+      empty(box, tr("No endpoints {window}.", { window: inWindow() }),
+        tr("An endpoint is a method and a route the upstream or the cache answered: /api/items/:id stands for every item."));
+      return;
+    }
+    const share = (r, n) => (r.counted ? n / r.counted : null);
+    const failed = (r) => share(r, r.status_5xx + r.failed);
+    const shown = (v) => (v == null ? "–" : pct(v * 1e6, 1e6));
+    const name = (r) => r.method + " " + (state.host ? "" : r.host) + r.route;
+    glide(box, () => full(box, grid("stats-endpoints", rows, [
+      { key: "endpoint", label: tr("endpoint"), sort: name },
+      { key: "requests", label: tr("requests"), cls: "num", sort: (r) => r.requests },
+      { key: "trend", label: tr("over time"), cls: "opt" },
+      { key: "p50", label: "p50", cls: "num opt", title: tr("half the upstream's answers came within"), sort: (r) => (r.answers ? r.p50_ms : null) },
+      { key: "p95", label: "p95", cls: "num", title: tr("95 in 100 of the upstream's answers came within"), sort: (r) => (r.answers ? r.p95_ms : null) },
+      { key: "s4xx", label: "4xx", cls: "num", title: tr("answered 4xx"), sort: (r) => share(r, r.status_4xx) },
+      { key: "s5xx", label: tr("5xx or none"), cls: "num", title: tr("answered 5xx, or no answer from the upstream"), sort: failed },
+      { key: "cached", label: tr("cache"), cls: "num opt", title: tr("answered from the cache"), sort: (r) => share(r, r.cached) },
+    ], (r) => el("tr", { key: name(r) },
+      el("td", { class: "endpoint" }, el("span", { class: "badge" }, clean(r.method)), " ", el("code", {}, clean(r.route)),
+        state.host ? null : el("span", { class: "meta endpoint__host" }, clean(r.host))),
+      el("td", { class: "num" }, fmt(r.requests)),
+      el("td", { class: "opt" }, sparkOf(r.series || [])),
+      el("td", { class: "num opt" }, r.answers ? latency(r.p50_ms) : "–"),
+      el("td", { class: "num" }, r.answers ? latency(r.p95_ms) : "–"),
+      el("td", { class: "num" }, shown(share(r, r.status_4xx))),
+      el("td", { class: "num" }, shown(failed(r))),
+      el("td", { class: "num opt" }, shown(share(r, r.cached)))), { cls: "compact", size: 10, label: tr("Endpoints") })));
   }
 
   function renderStatTops(rep) {
@@ -9387,7 +9427,7 @@
       if (state.page === "settings" && state.sec === "status") renderRoomsOverTime(stats.value);
       if (state.page === "statistics") renderStatistics(stats.value);
     } else {
-      for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap", "room-chart", "stats-kpis", "stats-chart", "stats-tops"]) stale($(id), "api/stats", stats.reason);
+      for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap", "room-chart", "stats-kpis", "stats-chart", "stats-endpoints", "stats-tops"]) stale($(id), "api/stats", stats.reason);
     }
     if (cacheRep.status === "fulfilled" && cacheRep.value) {
       caching.view = cacheRep.value;

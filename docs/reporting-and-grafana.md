@@ -193,6 +193,9 @@ the last `stats.retention` (24 h):
 - `page_views`, `visits` and `bot_page_views`, in the totals and each point,
   with the tables `pages` and `referrers` (see [Page views and
   visits](#page-views-and-visits));
+- `endpoints`: the busiest endpoints the upstream or the cache answered,
+  as many as `top`, with their times and shares (see
+  [Endpoints](#endpoints));
 - `previous`, with `compare=1`: the window before, as long, with its
   `totals`, `statuses` and `upstream`, and `partial` when counting began
   within it; none for `window=all` or a window longer than
@@ -276,6 +279,33 @@ The numbers count what came through tempeh: a page the browser took
 from its own cache without asking is not in them. With
 [auth requests](auth-requests-nginx-traefik-caddy.md) tempeh never sees the answer, so there
 are no page views.
+
+#### Endpoints
+
+An endpoint is a method, a host and a route: the path with the
+segments that name one thing among many (numbers, hashes, UUIDs,
+tokens) as `:id`, so `/api/items/:id` stands for every item. The route
+is the one [anomalies](anomalies.md) and [costs](costs.md) use. Only what the
+upstream answered, failed or the cache answered counts: a request tempeh
+blocked or challenged is none, nor one a rule on the answer blocked, or
+a scanner's guesses would push the site's own endpoints out. For the
+same reason a `404` or `405` from the upstream counts only for an
+endpoint already in the table. A method other than the common seven is
+`OTHER`.
+
+Each row has `method`, `host` and `route`; `requests`; `status_4xx`,
+`status_5xx`, `cached` and `failed` (no answer from the upstream);
+`answers`, the upstream's answers timed, with `p50_ms` and `p95_ms` from
+the same histogram as `upstream`; and `series`, the requests of each
+step of the report's series.
+
+A minute and a day keep their busiest endpoints, `stats.top_k` a
+minute and four times that while a day is open, the way the top tables
+do. `requests` is approximate in the same way: an endpoint that took a
+place in a full table carries the count of the one it replaced.
+`counted` are the requests counted with their classes, so a share is
+`status_5xx / counted`. With `host=` and `window=all`, the days give
+the host's own endpoints from the table of all hosts.
 
 In Grafana, use it with the
 [Infinity](https://grafana.com/grafana/plugins/yesoreyeram-infinity-datasource/)

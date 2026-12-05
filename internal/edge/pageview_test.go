@@ -98,3 +98,24 @@ func TestObservationPageView(t *testing.T) {
 		t.Error("a challenge counted as a page view")
 	}
 }
+
+// An observation names its endpoint when the upstream (or the cache)
+// answered: its method and its path's route.
+func TestObservationEndpoint(t *testing.T) {
+	ev := events.Event{
+		Request:  engine.Request{Method: "GET", Host: "app.example", Path: "/api/items/12345", Status: 200},
+		Decision: engine.Decision{Action: engine.ActionAllow},
+	}
+	if o := Observation(&ev); o.Route != "" || o.Method != "" {
+		t.Errorf("tempeh's own answer: %q %q", o.Method, o.Route)
+	}
+	ev.Upstream.MS = 12
+	if o := Observation(&ev); o.Method != "GET" || o.Route != "/api/items/:id" {
+		t.Errorf("upstream's answer: %q %q", o.Method, o.Route)
+	}
+	ev.Request.Route = "/api/items/:id" // priced on arrival: taken as it is
+	ev.Request.Path = "/elsewhere"
+	if o := Observation(&ev); o.Route != "/api/items/:id" {
+		t.Errorf("priced route: %q", o.Route)
+	}
+}
