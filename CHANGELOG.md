@@ -34,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the browser asks again), loaded as a page (no frame, fetch or prefetch); a visit is one without a `Referer` from
   the same host. They count people's browsers; bots' views are
   `bot_page_views`, without visits.
+- Dashboard: a *statistics* page under monitor, with tabs for requests,
+  visitors, performance, security, the cache and the upstream: four
+  figures each with a sparkline and the change against the window before,
+  a chart, and the tab's top lists. `/v1/stats?compare=1` adds that
+  window as `previous`; the minutes leaving the retention are kept once
+  more without their tables (about a kilobyte a minute), so 24 h compares
+  with the 24 h before. Each point has its status classes (`statuses`).
 - MCP: `tempeh_search_history` searches the decisions older than those
   in memory, in the log system `events.history` reads (Graylog, Loki,
   OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`

@@ -66,7 +66,7 @@ func (m minuteJSON) bucket(k int) bucket {
 	b := bucket{minute: m.Minute, requests: m.Requests, response: m.Response, saved: m.Saved, savedBytes: m.SavedBytes,
 		cacheAsked: m.CacheAsked, cached: m.Cached, cachedBytes: m.CachedBytes,
 		roomLetIn: m.RoomLetIn, roomTurnedAway: m.RoomTurnedAway, roomWaitedSum: m.RoomWaitedSum, roomWaitedN: m.RoomWaitedN, roomWaiting: m.RoomWaiting,
-		actions: nonNil(m.Actions), categories: nonNil(m.Categories), statuses: nonNil(m.Statuses), countries: nonNil(m.Countries),
+		actions: held(m.Actions, maxKinds), categories: held(m.Categories, maxKinds), statuses: classes(m.Statuses), countries: nonNil(m.Countries),
 		views: m.Views, top: map[string]*topK{}}
 	if m.Up != nil {
 		b.up = &Upstream{}
@@ -87,6 +87,39 @@ func (m minuteJSON) bucket(k int) bucket {
 	}
 	return b
 }
+
+// maxKinds bounds the actions and categories of a minute from the store:
+// tempeh has a handful of each, and the minute is another worker's
+// writing, kept for two retention periods (older).
+const maxKinds = 32
+
+// held is m with at most n keys, never nil.
+func held(m map[string]uint64, n int) map[string]uint64 {
+	if len(m) <= n {
+		return nonNil(m)
+	}
+	out := make(map[string]uint64, n)
+	for k, v := range m {
+		if len(out) == n {
+			break
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// classes is m with the status classes alone (1xx to 5xx), never nil.
+func classes(m map[string]uint64) map[string]uint64 {
+	out := make(map[string]uint64, 5)
+	for k, v := range m {
+		if statusClasses[k] {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+var statusClasses = map[string]bool{"1xx": true, "2xx": true, "3xx": true, "4xx": true, "5xx": true}
 
 func nonNil(m map[string]uint64) map[string]uint64 {
 	if m == nil {
@@ -187,7 +220,9 @@ func (a *Aggregator) RestoreMinute(data string) error {
 		a.mu.Unlock()
 		return nil // counted here already
 	}
+	a.retire(minute%int64(len(a.buckets)), minute)
 	*b = km.All.bucket(a.k)
+	a.knows(minute)
 	if a.sealed == nil {
 		a.sealed = map[int64]bool{}
 	}
@@ -202,7 +237,12 @@ func (a *Aggregator) RestoreMinute(data string) error {
 			continue // no slot for it (pinned hosts, or none free)
 		}
 		s.agg.mu.Lock()
-		*(&s.agg.buckets[minute%int64(len(s.agg.buckets))]) = hm.bucket(s.agg.k)
+		i := minute % int64(len(s.agg.buckets))
+		if s.agg.buckets[i].minute != minute || s.agg.buckets[i].requests == 0 {
+			s.agg.retire(i, minute)
+			s.agg.buckets[i] = hm.bucket(s.agg.k)
+			s.agg.knows(minute)
+		}
 		s.agg.mu.Unlock()
 	}
 	return nil

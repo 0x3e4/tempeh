@@ -193,6 +193,11 @@ the last `stats.retention` (24 h):
 - `page_views`, `visits` and `bot_page_views`, in the totals and each point,
   with the tables `pages` and `referrers` (see [Page views and
   visits](#page-views-and-visits));
+- `previous`, with `compare=1`: the window before, as long, with its
+  `totals`, `statuses` and `upstream`, and `partial` when counting began
+  within it; none for `window=all` or a window longer than
+  `stats.retention`;
+- `statuses` in each point: the answers of the step by class;
 - `countries`: the requests of every country seen, counted exactly, not only
   the top ones (at most 300 codes; empty for one host with `window=all`);
 - without `host=`, the hosts with stats of their own (`hosts`) and their

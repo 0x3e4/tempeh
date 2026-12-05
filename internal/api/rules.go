@@ -363,6 +363,8 @@ func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 	if top <= 0 || top > 100 {
 		top = 10
 	}
+	// compare: the window before too, to set the figures against.
+	compare := q.Get("compare") == "1" || q.Get("compare") == "true"
 	if host := q.Get("host"); host != "" {
 		rep, ok := a.Edge.Stats.QueryHost(host, window, step, top)
 		if all {
@@ -374,10 +376,16 @@ func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rep.Host = stats.Host(host)
+		if compare && !all {
+			rep.Previous = a.Edge.Stats.PreviousHost(host, window)
+		}
 		writeJSON(w, http.StatusOK, rep)
 		return
 	}
 	rep := a.Edge.Stats.Query(window, step, top)
+	if compare && !all {
+		rep.Previous = a.Edge.Stats.Previous(window)
+	}
 	rep.Hosts = a.Edge.Stats.TrackedHosts()
 	rep.HostRequests = a.Edge.Stats.HostRequests(window)
 	if all {

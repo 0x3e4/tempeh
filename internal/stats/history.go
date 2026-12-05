@@ -467,6 +467,13 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 			}
 			for k, v := range t.Statuses {
 				statuses[k] += v
+				if !statusClasses[k] {
+					continue // a day from the store: another worker's writing
+				}
+				if p.Statuses == nil {
+					p.Statuses = map[string]uint64{}
+				}
+				p.Statuses[k] += v
 			}
 		}
 		if wn > 0 {

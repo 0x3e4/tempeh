@@ -38,7 +38,8 @@
   I18N.translateDOM(document.body);
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
-  const PAGES = ["overview", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit", "backups", "cache"];
+  const PAGES = ["overview", "statistics", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit", "backups", "cache"];
+  const STAT_TABS = ["requests", "visitors", "performance", "security", "cache", "upstream"]; // the statistics page's tabs
   const SECTIONS = ["hosts", "upstreams", "access", "mcp", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25; // decisions a page, until one is picked (sizePick)
@@ -61,6 +62,7 @@
     page: PAGES.includes(q.get("page")) ? q.get("page")
       : FILTERS.some((k) => q.get(k)) || q.get("event") || q.get("before") || ACTIONS.includes(q.get("action")) && q.get("action") !== "block" ? "decisions" : "overview",
     sec: SECTIONS.includes(q.get("sec")) ? q.get("sec") : "hosts", // which part of settings shows
+    stab: STAT_TABS.includes(q.get("tab")) ? q.get("tab") : "requests", // which tab of the statistics shows
     int: q.get("int") || "", // which integration is open (alerts, lookup:<id>, reports, keys, feeds)
     window: WINDOWS.includes(q.get("window")) ? q.get("window") : "1h",
     action: ACTIONS.includes(q.get("action")) ? q.get("action") : "block",
@@ -528,6 +530,7 @@
     if (state.page !== "overview") p.set("page", state.page);
     if (state.page === "settings" && state.sec !== "hosts") p.set("sec", state.sec);
     if (state.page === "settings" && state.sec === "integrations" && state.int) p.set("int", state.int);
+    if (state.page === "statistics" && state.stab !== "requests") p.set("tab", state.stab);
     if (state.window !== "1h") p.set("window", state.window);
     if (state.host) p.set("host", state.host);
     if (state.off.size) p.set("off", [...state.off].join(","));
@@ -1184,6 +1187,287 @@
       showChart(saved);
     }
     renderSavedFigures();
+  }
+
+  // ---- statistics ------------------------------------------------------------
+
+  // One report of the window, with the window before it (?compare), in
+  // tabs: figures with a sparkline and what changed since, a chart, and the
+  // tables of the tab. A tab is a link (?tab=), to be shared.
+  const statsView = { rep: null, charts: {}, drawn: "" };
+
+  // What a figure is read from: the totals, the status classes and what the
+  // upstream did, of the window, of the window before, or of one step.
+  const statusMap = (rows) => Object.fromEntries((rows || []).map((r) => [r.key, r.count]));
+  const fromReport = (r) => ({ t: r.totals || {}, s: statusMap(r.statuses), u: r.upstream || null });
+  const fromPrevious = (p) => ({ t: p.totals || {}, s: p.statuses || {}, u: p.upstream || null });
+  const fromStep = (p) => ({ t: p, s: p.statuses || {}, u: p.upstream || null });
+  const part = (a, b) => (b ? (a || 0) / b : null);
+  const latency = (v) => !v ? "0 ms" : v >= 1000 ? tr("{n} s", { n: fmt(Math.round(v / 100) / 10) }) : (v < 10 ? pctFmt[1].format(v) : fmt(Math.round(v))) + " ms";
+  const upOf = (key) => (s) => (s.u ? s.u[key] || 0 : null);
+
+  // Why the upstream gave no answer, as the stats name it.
+  const FAILED_WORDS = {
+    connect: tr("could not connect"), timeout: tr("no answer in time"), tls: tr("TLS handshake failed"),
+    closed: tr("closed the connection"), no_server: tr("every address in maintenance"), other: tr("other"),
+  };
+
+  // Each tab: its figures (good says which way is better, if any), its
+  // chart's lines and rows, what a step plots for a line, and its tables.
+  const STATS = {
+    requests: {
+      title: tr("Requests"),
+      kpis: [
+        { key: "requests", label: tr("requests"), kind: "count", v: (s) => s.t.requests || 0, swatch: "requests" },
+        { key: "response_bytes", label: tr("sent to clients"), kind: "bytes", v: (s) => s.t.response_bytes || 0 },
+        { key: "s4xx", label: tr("answered 4xx"), kind: "share", good: "down", v: (s) => part(s.s["4xx"], s.t.requests), swatch: "s4xx" },
+        { key: "s5xx", label: tr("answered 5xx"), kind: "share", good: "down", v: (s) => part(s.s["5xx"], s.t.requests), swatch: "s5xx" },
+      ],
+      series: [{ key: "requests", plot: 0 }, { key: "s4xx", plot: 1 }, { key: "s5xx", plot: 1 }],
+      rows: [0.56, 0.44], axes: [fmt, fmt],
+      point: (p, key) => key === "requests" ? p.requests : (p.statuses || {})[key.slice(1)],
+      any: (r) => (r.totals || {}).requests > 0,
+      none: () => tr("No requests {window}.", { window: inWindow() }),
+      hint: () => tr("Point a site at tempeh, or pick a longer window."),
+      tops: [["status_codes", tr("Status codes"), "status"], ["paths", tr("Busiest paths"), "path"], ["path_bytes", tr("Paths by bytes sent"), "path", size],
+        ["content_types", tr("Content types")], ["protocols", tr("HTTP versions")], ["hosts", tr("Hosts"), "host"], ["countries", tr("Countries"), "country"]],
+    },
+    visitors: {
+      title: tr("Visitors"),
+      kpis: [
+        { key: "visits", label: tr("visits"), kind: "count", good: "up", v: (s) => s.t.visits || 0, swatch: "visits" },
+        { key: "page_views", label: tr("page views"), kind: "count", good: "up", v: (s) => s.t.page_views || 0, swatch: "page_views" },
+        { key: "per_visit", label: tr("page views a visit"), kind: "ratio", v: (s) => part(s.t.page_views, s.t.visits) },
+        { key: "bot_page_views", label: tr("page views of bots"), kind: "count", v: (s) => s.t.bot_page_views || 0, swatch: "bot_page_views" },
+      ],
+      series: [{ key: "page_views", plot: 0 }, { key: "visits", plot: 0 }, { key: "bot_page_views", plot: 1 }],
+      rows: [0.6, 0.4], axes: [fmt, fmt],
+      point: (p, key) => p[key],
+      any: (r) => (r.totals || {}).page_views > 0 || (r.totals || {}).bot_page_views > 0,
+      none: () => tr("No page views {window}.", { window: inWindow() }),
+      hint: () => tr("A page view is a page a browser loaded through tempeh: a GET answered with HTML. With auth requests tempeh never sees the answer."),
+      tops: [["pages", tr("Pages people viewed"), "path"], ["referrers", tr("Where visits came from")], ["browsers", tr("Browsers")],
+        ["os", tr("Operating systems")], ["devices", tr("Devices")], ["countries", tr("Countries"), "country"]],
+    },
+    performance: {
+      title: tr("Performance"),
+      kpis: [
+        { key: "p50", label: tr("half the answers within"), kind: "ms", good: "down", v: upOf("p50_ms"), swatch: "p50" },
+        { key: "p95", label: tr("95 in 100 within"), kind: "ms", good: "down", v: upOf("p95_ms"), swatch: "p95" },
+        { key: "p99", label: tr("99 in 100 within"), kind: "ms", good: "down", v: upOf("p99_ms"), swatch: "p99" },
+        { key: "mean", label: tr("on average"), kind: "ms", good: "down", v: upOf("mean_ms") },
+      ],
+      series: [{ key: "p50", plot: 0 }, { key: "p95", plot: 0 }, { key: "p99", plot: 0 }],
+      rows: [1], axes: [latency], open: false, fill: true,
+      point: (p, key) => (p.upstream ? p.upstream[key + "_ms"] : null),
+      any: (r) => !!(r.upstream && r.upstream.answers),
+      none: () => tr("No answers from the upstream {window}.", { window: inWindow() }),
+      hint: () => tr("The times are those to the first byte of the upstream's answers; the cache's answers are not among them."),
+      tops: [["upstream_status_codes", tr("Status codes the upstream sent"), "status"], ["hosts", tr("Hosts"), "host"]],
+    },
+    security: {
+      title: tr("Security"),
+      kpis: [
+        { key: "block", label: tr("blocked"), kind: "count", v: (s) => s.t.block || 0, swatch: "block" },
+        { key: "challenge", label: tr("challenged"), kind: "count", v: (s) => s.t.challenge || 0, swatch: "challenge" },
+        { key: "tarpit", label: tr("tarpitted"), kind: "count", v: (s) => s.t.tarpit || 0, swatch: "tarpit" },
+        { key: "shadow_block", label: tr("shadow rules would have blocked"), kind: "count", v: (s) => s.t.shadow_block || 0, swatch: "shadow" },
+      ],
+      series: [{ key: "block", plot: 0 }, { key: "tarpit", plot: 0 }, { key: "challenge", plot: 0 }, { key: "shadow_block", plot: 0 }],
+      rows: [1], axes: [fmt],
+      point: (p, key) => p[key],
+      any: (r) => { const t = r.totals || {}; return t.block > 0 || t.challenge > 0 || t.tarpit > 0 || t.shadow_block > 0; },
+      none: () => tr("Nothing stopped {window}.", { window: inWindow() }),
+      hint: () => tr("Blocks, challenges and tarpits add up here, and what shadow rules would have blocked."),
+      tops: [["blocked_clients", tr("Blocked clients"), "ip"], ["blocked_paths", tr("Blocked paths"), "path"], ["blocked_countries", tr("Blocked countries"), "country"],
+        ["rules", tr("Rules that matched"), "rule"], ["bots", tr("Bots"), "bot"], ["networks", tr("Networks (ASN)"), "asn"]],
+    },
+    cache: {
+      title: tr("Cache"),
+      kpis: [
+        { key: "hits", label: tr("answered from the cache"), kind: "share", good: "up", v: (s) => part(s.t.cached_requests, s.t.cache_requests) },
+        { key: "cached_requests", label: tr("requests without the upstream"), kind: "count", good: "up", v: (s) => s.t.cached_requests || 0, swatch: "cached_requests" },
+        { key: "cached_bytes", label: tr("sent from the cache"), kind: "bytes", good: "up", v: (s) => s.t.cached_bytes || 0 },
+        { key: "cache_requests", label: tr("requests on its hosts"), kind: "count", v: (s) => s.t.cache_requests || 0, swatch: "cache_requests" },
+      ],
+      series: [{ key: "cache_requests", plot: 0 }, { key: "cached_requests", plot: 1 }],
+      rows: [0.5, 0.5], axes: [fmt, fmt],
+      point: (p, key) => p[key],
+      any: (r) => (r.totals || {}).cache_requests > 0,
+      none: () => tr("No requests on the hosts the cache keeps {window}.", { window: inWindow() }),
+      hint: () => tr("cache.hosts in tempeh.yaml names the hosts whose public answers tempeh keeps, to answer from them."),
+      tops: [["cache_statuses", tr("What the cache did")], ["cached_paths", tr("Paths answered from the cache"), "path"], ["cached_content_types", tr("Types answered from the cache")]],
+    },
+    upstream: {
+      title: tr("Upstream"),
+      kpis: [
+        { key: "answers", label: tr("answers"), kind: "count", v: upOf("answers"), swatch: "answers" },
+        { key: "failed", label: tr("no answer"), kind: "count", good: "down", v: upOf("failed"), swatch: "failed" },
+        { key: "failed_share", label: tr("share without an answer"), kind: "share", good: "down", v: (s) => s.u ? part(s.u.failed, s.u.answers + s.u.failed) : null },
+        { key: "opened", label: tr("answers on a new connection"), kind: "share", v: (s) => s.u ? part(s.u.opened, s.u.answers) : null },
+      ],
+      series: [{ key: "answers", plot: 0 }, { key: "failed", plot: 1 }],
+      rows: [0.56, 0.44], axes: [fmt, fmt],
+      point: (p, key) => (p.upstream ? p.upstream[key] : 0),
+      any: (r) => !!r.upstream,
+      none: () => tr("Nothing sent upstream {window}.", { window: inWindow() }),
+      hint: () => tr("Requests the rules let through and the cache did not answer go to the upstream."),
+      tops: [["upstream_status_codes", tr("Status codes the upstream sent"), "status"]],
+    },
+  };
+
+  const showKind = (kind, v) => kind === "bytes" ? size(v) : kind === "share" ? pct(v * 1e6, 1e6) : kind === "ms" ? latency(v)
+    : kind === "ratio" ? pctFmt[1].format(v) : fmt(Math.round(v));
+
+  // What changed since the window before: a share in points, the rest in
+  // percent; better or worse where one way is better.
+  function changeOf(k, now, before) {
+    if (now == null || before == null) return null;
+    const sign = (d) => (d > 0 ? "+" : d < 0 ? "−" : "±");
+    let d, text;
+    if (k.kind === "share") {
+      d = (now - before) * 100;
+      text = sign(d) + pctFmt[1].format(Math.abs(d)) + " " + tr("points");
+    } else if (!before) {
+      if (!now) return { text: "±0%", trend: "" };
+      d = 1;
+      text = tr("new");
+    } else {
+      d = ((now - before) / before) * 100;
+      text = sign(d) + pctFmt[Math.abs(d) < 10 ? 1 : 0].format(Math.abs(d)) + "%";
+    }
+    // Better or worse past a change worth a look: the window counts the
+    // minute still running, the one before only whole minutes, so a
+    // count reads up to a sixtieth low early in a minute of 1h.
+    const dir = Math.abs(d) < (k.kind === "share" ? 0.1 : 2) ? 0 : Math.sign(d);
+    return { text, trend: !dir || !k.good ? "" : (dir > 0) === (k.good === "up") ? "better" : "worse" };
+  }
+
+  // The figure's line over the window: steps without a value are gaps.
+  function sparkOf(values) {
+    const pts = values.map((v, i) => [i, v]).filter(([, v]) => v != null && Number.isFinite(v));
+    if (pts.length < 2) return el("span", { class: "kpi__spark", "aria-hidden": "true" });
+    const W = 96, H = 28, n = Math.max(values.length - 1, 1), top = Math.max(...pts.map(([, v]) => v)) || 1;
+    const xy = ([i, v]) => [(i / n) * W, H - 1 - (v / top) * (H - 2)];
+    const [lx, ly] = xy(pts[pts.length - 1]);
+    return svg("svg", { class: "kpi__spark", viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" },
+      svg("polyline", { points: pts.map((p) => xy(p).map((c) => c.toFixed(1)).join(",")).join(" "), "vector-effect": "non-scaling-stroke" }),
+      svg("circle", { cx: lx.toFixed(1), cy: ly.toFixed(1), r: "2" }));
+  }
+
+  function statChart(tab) {
+    if (statsView.charts[tab]) return statsView.charts[tab];
+    const d = STATS[tab];
+    const c = newChart({
+      region: "stats-chart", label: tr("{what} over time", { what: d.title }), rows: d.rows, gutter: 64, axes: d.axes, open: d.open !== false,
+      series: d.series,
+      values: (points) => Object.fromEntries(d.series.map((s) => {
+        let last = 0; // a step without a value keeps the one before (the percentiles of a step without answers)
+        return [s.key, points.map((p) => {
+          const v = d.point(p, s.key);
+          if (v == null) return d.fill ? last : 0;
+          return (last = v);
+        })];
+      })),
+      shows: () => true,
+      read: () => renderStatKPIs(),
+      spoken: () => {
+        const at = point(c), src = at ? fromStep(at) : fromReport(c.report);
+        const when = at ? stepLabel(c, c.cursor) : state.window === "all" ? tr("All days") : tr("Last {window}", { window: state.window });
+        return when + ": " + d.kpis.map((k) => { const v = k.v(src); return k.label + " " + (v == null ? "–" : showKind(k.kind, v)); }).join(", ");
+      },
+    });
+    return (statsView.charts[tab] = c);
+  }
+
+  // The figures of the tab: the window's, or the step's under the cursor.
+  function renderStatKPIs() {
+    const rep = statsView.rep;
+    if (!rep) return;
+    const d = STATS[state.stab], c = statChart(state.stab), at = c.target ? point(c) : null;
+    const prev = rep.previous, points = rep.series || [];
+    const tile = (k) => {
+      const now = k.v(at ? fromStep(at) : fromReport(rep));
+      let delta = null;
+      if (at) {
+        delta = el("p", { class: "kpi__delta" }, stepLabel(c, c.cursor));
+      } else if (state.window !== "all") {
+        const ch = prev && !prev.partial ? changeOf(k, now, k.v(fromPrevious(prev))) : null;
+        delta = el("p", { class: "kpi__delta", "data-trend": ch && ch.trend ? ch.trend : null },
+          ch ? [el("span", { class: "kpi__change" }, ch.text), " ", tr("against the {window} before", { window: state.window })]
+            : prev ? tr("{window} before: not all counted yet", { window: state.window }) : tr("no window before kept to compare with"));
+      }
+      return el("div", { class: "kpi", key: k.key },
+        el("p", { class: "kpi__label" }, k.swatch ? el("span", { class: "swatch w-" + k.swatch, "aria-hidden": "true" }) : null, k.label),
+        el("p", { class: "kpi__value num" }, now == null ? "–" : showKind(k.kind, now)),
+        sparkOf(points.map((p) => k.v(fromStep(p)))),
+        delta);
+    };
+    full($("stats-kpis"), d.kpis.map(tile));
+  }
+
+  function renderStatistics(rep) {
+    statsView.rep = rep;
+    const tab = state.stab, d = STATS[tab], c = statChart(tab);
+    c.report = rep;
+    const q = new URLSearchParams(location.search);
+    for (const a of document.querySelectorAll("[data-stab]")) {
+      if (a.dataset.stab === "requests") q.delete("tab"); else q.set("tab", a.dataset.stab);
+      a.href = "?" + q;
+      if (a.dataset.stab === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    }
+    const per = minutes(rep.step);
+    const step = per === 1 ? tr("per minute") : per === DAY ? tr("per day") : per > DAY ? tr("per week") : tr("per {n} minutes", { n: per });
+    $("stats-meta").textContent = (state.host ? state.host + ", " : "") + step;
+    if (statsView.drawn !== tab) { // another tab's chart: its own SVG, not that one patched
+      $("stats-chart").replaceChildren();
+      statsView.drawn = tab;
+    }
+    if (!d.any(rep)) {
+      hideChart(c);
+      empty($("stats-chart"), d.none(), d.hint());
+    } else {
+      showChart(c);
+    }
+    renderStatKPIs();
+    // Performance: what the mean answer is made of.
+    const u = rep.upstream, note = $("stats-note");
+    note.hidden = !(tab === "performance" && u && u.answers);
+    if (!note.hidden) {
+      const v = { mean: latency(u.mean_ms), connect: latency(u.connect_ms), tls: latency(u.tls_ms), wait: latency(u.wait_ms), opened: fmt(u.opened), answers: fmt(u.answers) };
+      note.textContent = tr("An answer took {mean} on average, {wait} of it waiting for the answer.", v) + " " +
+        (!u.opened ? tr("All came on connections kept open.")
+          : u.tls_ms ? tr("{opened} of {answers} came on a new connection, which took {connect} to connect and {tls} for TLS.", v)
+            : tr("{opened} of {answers} came on a new connection, which took {connect} to connect.", v));
+    }
+    renderStatTops(rep);
+  }
+
+  function renderStatTops(rep) {
+    const d = STATS[state.stab], top = rep.top || {};
+    $("stats-tops-meta").textContent = state.window === "all" ? tr("all days") : tr("last {window}", { window: state.window });
+    if (state.window === "all" && state.host) {
+      empty($("stats-tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or all hosts for every day."));
+      return;
+    }
+    const lists = d.tops.filter(([dim]) => dim !== "hosts" || !state.host)
+      .map(([dim, title, kind, show]) => topList(dim, title, kind || null, top[dim] || [], filterBy, show));
+    if (state.stab === "upstream" && rep.upstream && rep.upstream.failed_by) {
+      const rows = Object.entries(rep.upstream.failed_by).sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ key: Object.hasOwn(FAILED_WORDS, k) ? FAILED_WORDS[k] : k, count: n }));
+      lists.push(topList("failed_by", tr("Why it gave no answer"), null, rows));
+    }
+    glide($("stats-tops"), () => full($("stats-tops"), lists));
+  }
+
+  for (const a of document.querySelectorAll("[data-stab]")) {
+    a.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return; // a new tab gets its own
+      ev.preventDefault();
+      if (state.stab === a.dataset.stab) return;
+      state.stab = a.dataset.stab;
+      syncURL();
+      if (statsView.rep) renderStatistics(statsView.rep);
+    });
   }
 
   // ---- waiting rooms over time (system → status) ----------------------------
@@ -3573,7 +3857,7 @@
     return clean(key);
   }
 
-  function topList(dim, title, kind, rows, pick = filterBy) {
+  function topList(dim, title, kind, rows, pick = filterBy, show = fmt) {
     const max = Math.max(1, ...rows.map((r) => r.count));
     let body;
     if (rows.length) {
@@ -3590,7 +3874,7 @@
         return el("tr", { key: dim + ":" + r.key },
           el("td", {}, dim === "ja4" ? el("span", { class: "top__line" }, name, ja4Help(r.key, null, true))
             : dim === "ciphers" && r.key !== "other" ? el("span", { class: "top__line" }, name, cipherHelp(r.key, true)) : name, meter),
-          el("td", { class: "num" }, fmt(r.count)));
+          el("td", { class: "num" }, show(r.count)));
       })));
     } else if (dim === "countries") {
       body = el("p", { class: "meta" }, tr("No countries yet. Set geoip.header (CF-IPCountry behind Cloudflare) or geoip.database in tempeh.yaml."));
@@ -8976,10 +9260,12 @@
     state.ledgerGen++; state.focusGen++; // a quick refresh in flight is for what was shown before
     const statsSeq = ++state.statsSeq;
     state.stale = "";
+    // The statistics compare with the window before; the rest need not.
     const statsPath = "api/stats?window=" + state.window + "&top=10";
+    const compare = state.page === "statistics" ? "&compare=1" : "";
     const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep] = await Promise.allSettled([
       api("api/status"),
-      api(statsPath + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
+      api(statsPath + compare + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
       api("api/bans"),
       state.host ? api(statsPath) : null, // for the host picker
@@ -9099,8 +9385,9 @@
       }
       renderSaved(stats.value, all.status === "fulfilled" && all.value ? all.value.lifetime : null);
       if (state.page === "settings" && state.sec === "status") renderRoomsOverTime(stats.value);
+      if (state.page === "statistics") renderStatistics(stats.value);
     } else {
-      for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap", "room-chart"]) stale($(id), "api/stats", stats.reason);
+      for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap", "room-chart", "stats-kpis", "stats-chart", "stats-tops"]) stale($(id), "api/stats", stats.reason);
     }
     if (cacheRep.status === "fulfilled" && cacheRep.value) {
       caching.view = cacheRep.value;
@@ -9247,7 +9534,7 @@
     renderTabs();
     requestAnimationFrame(fitColumns); // the table was laid out hidden
     if (top) window.scrollTo({ top: 0 });
-    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks" || page === "cache") refresh(); // their lists are only fetched while shown
+    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks" || page === "cache" || page === "statistics") refresh(); // their lists are only fetched while shown
     if (page === "audit") {
       pending($("audit"), 8);
       loadAudit();

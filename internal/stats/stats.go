@@ -210,6 +210,14 @@ type Aggregator struct {
 	buckets []bucket
 	k       int
 	now     func() time.Time
+	// older holds, for each slot of buckets, the minute it held before
+	// the one it holds, without its tables and countries: the counts to
+	// compare the last window with the one before it (Previous), for
+	// another retention period at about a kilobyte a minute. known is the
+	// first minute counted: when the counting began, or the oldest minute
+	// put back from the store; 0 before.
+	older []bucket
+	known int64
 
 	hist *history // the days; nil on a host's aggregates
 	// sealed are minutes put back from the store (RestoreMinute): a replayed
@@ -265,7 +273,7 @@ func (a *Aggregator) TrackHosts(hosts []string, limit int) {
 }
 
 func (a *Aggregator) newSlot() *hostSlot {
-	return &hostSlot{agg: &Aggregator{buckets: make([]bucket, len(a.buckets)), k: min(a.k, hostTopK), now: a.now}}
+	return &hostSlot{agg: &Aggregator{buckets: make([]bucket, len(a.buckets)), older: make([]bucket, len(a.buckets)), k: min(a.k, hostTopK), now: a.now}}
 }
 
 // slot returns the aggregates for host, claiming a free slot if allowed.
@@ -358,7 +366,40 @@ func (a *Aggregator) span(window time.Duration) (first, last int64) {
 // per top-N dimension.
 func New(retention time.Duration, k int) *Aggregator {
 	n := max(int(retention/time.Minute), 1)
-	return &Aggregator{buckets: make([]bucket, n), k: k, now: time.Now}
+	return &Aggregator{buckets: make([]bucket, n), older: make([]bucket, n), k: k, now: time.Now}
+}
+
+// claim starts minute in its slot of buckets, the slot's minute before
+// kept in older; the caller holds a.mu.
+func (a *Aggregator) claim(minute int64) *bucket {
+	i := minute % int64(len(a.buckets))
+	a.retire(i, minute)
+	b := &a.buckets[i]
+	*b = bucket{minute: minute, actions: map[string]uint64{}, categories: map[string]uint64{},
+		statuses: map[string]uint64{}, countries: map[string]uint64{}, top: map[string]*topK{}}
+	for _, d := range dims {
+		b.top[d] = &topK{k: a.k}
+	}
+	a.knows(minute)
+	return b
+}
+
+// retire keeps the counts of slot i in older before the slot takes
+// minute, another one. Its maps go with them: the slot gets new ones.
+func (a *Aggregator) retire(i, minute int64) {
+	if b := a.buckets[i]; b.minute != 0 && b.minute != minute && a.older != nil {
+		b.top, b.countries = nil, nil
+		a.older[i] = b
+	}
+}
+
+// knows notes that minute is counted: when the counting began, at the
+// latest.
+func (a *Aggregator) knows(minute int64) {
+	minute = min(minute, a.now().Unix()/60)
+	if a.known == 0 || minute < a.known {
+		a.known = minute
+	}
 }
 
 const maxPathLen = 200
@@ -409,11 +450,7 @@ func (a *Aggregator) Add(o Observation) {
 		return
 	}
 	if b.minute != minute {
-		*b = bucket{minute: minute, actions: map[string]uint64{}, categories: map[string]uint64{},
-			statuses: map[string]uint64{}, countries: map[string]uint64{}, top: map[string]*topK{}}
-		for _, d := range dims {
-			b.top[d] = &topK{k: a.k}
-		}
+		b = a.claim(minute)
 	}
 	b.requests++
 	b.response += uint64(max(o.ResponseBytes, 0))
@@ -556,10 +593,30 @@ type Point struct {
 	RoomWaitSeconds uint64 `json:"room_wait_seconds,omitempty"`
 	// What the upstream did in the step: its answers' times and its failures.
 	Upstream *UpstreamReport `json:"upstream,omitempty"`
+	// The answers of the step by status class: 2xx, 4xx, ...
+	Statuses map[string]uint64 `json:"statuses,omitempty"`
 	// The page views of people and their visits, and those of the others.
 	PageViews    uint64 `json:"page_views,omitempty"`
 	Visits       uint64 `json:"visits,omitempty"`
 	BotPageViews uint64 `json:"bot_page_views,omitempty"`
+}
+
+// total adds a minute to a report's totals.
+func (b *bucket) total(t map[string]uint64) {
+	t["room_let_in"] += b.roomLetIn
+	t["room_turned_away"] += b.roomTurnedAway
+	t["room_waiting"] = max(t["room_waiting"], b.roomWaiting)
+	for k, v := range b.actions {
+		t[k] += v
+	}
+	t["requests"] += b.requests
+	t["response_bytes"] += b.response
+	t["saved_requests"] += b.saved
+	t["saved_bytes"] += b.savedBytes
+	t["cache_requests"] += b.cacheAsked
+	t["cached_requests"] += b.cached
+	t["cached_bytes"] += b.cachedBytes
+	b.views.total(t)
 }
 
 func (p *Point) addViews(v Views) {
@@ -597,6 +654,8 @@ type Report struct {
 	Lifetime *Lifetime `json:"lifetime,omitempty"`
 	// Upstream is what the upstream did in the window; nil if nothing.
 	Upstream *UpstreamReport `json:"upstream,omitempty"`
+	// Previous is the window before, with ?compare (api).
+	Previous *Previous `json:"previous,omitempty"`
 }
 
 // Query aggregates the last window, with series points every step and n
@@ -648,26 +707,20 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			p.RoomWaiting = max(p.RoomWaiting, b.roomWaiting)
 			up.merge(b.up)
 			p.addViews(b.views)
-			b.views.total(rep.Totals)
 			sum, n = sum+b.roomWaitedSum, n+b.roomWaitedN
-			rep.Totals["room_let_in"] += b.roomLetIn
-			rep.Totals["room_turned_away"] += b.roomTurnedAway
-			rep.Totals["room_waiting"] = max(rep.Totals["room_waiting"], b.roomWaiting)
-			for k, v := range b.actions {
-				rep.Totals[k] += v
-			}
-			rep.Totals["requests"] += b.requests
-			rep.Totals["response_bytes"] += b.response
-			rep.Totals["saved_requests"] += b.saved
-			rep.Totals["saved_bytes"] += b.savedBytes
-			rep.Totals["cache_requests"] += b.cacheAsked
-			rep.Totals["cached_requests"] += b.cached
-			rep.Totals["cached_bytes"] += b.cachedBytes
+			b.total(rep.Totals)
 			for k, v := range b.categories {
 				cats[k] += v
 			}
 			for k, v := range b.statuses {
 				statuses[k] += v
+				if !statusClasses[k] {
+					continue
+				}
+				if p.Statuses == nil {
+					p.Statuses = map[string]uint64{}
+				}
+				p.Statuses[k] += v
 			}
 			for k, v := range b.countries {
 				countries[k] += v
@@ -766,11 +819,7 @@ func (a *Aggregator) roomWaitingAt(minute, waiting int64) {
 		return
 	}
 	if b.minute != minute {
-		*b = bucket{minute: minute, actions: map[string]uint64{}, categories: map[string]uint64{},
-			statuses: map[string]uint64{}, countries: map[string]uint64{}, top: map[string]*topK{}}
-		for _, d := range dims {
-			b.top[d] = &topK{k: a.k}
-		}
+		b = a.claim(minute)
 	}
 	b.roomWaiting = max(b.roomWaiting, uint64(waiting))
 }

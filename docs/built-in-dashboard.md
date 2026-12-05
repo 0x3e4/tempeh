@@ -17,6 +17,7 @@ at its right end opens the pages.
 | Group | Page | What it shows |
 | --- | --- | --- |
 | monitor | *overview* | traffic, the world map, what was saved, the top lists, the TLS of the clients ([The TLS hello](client-signals.md#the-tls-hello)), logins and routes |
+| | *statistics* | requests, visitors, performance, security, the cache and the upstream over the window, each a tab of figures set against the window before, a chart and its top lists ([more](#statistics)) |
 | | *decisions* | the decisions, searched and filtered, each with why beside it |
 | | *anomalies* | where traffic left what is normal for the hour, the rules made from it, and the last week at a glance ([Anomalies](anomalies.md#anomalies)) |
 | | *bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
@@ -159,6 +160,38 @@ narrower one every panel is full width. Hidden panels are listed under the
 panels, each with a link that shows it again. All of it is kept in your
 browser; *Put the panels back as they were at first* undoes it. With
 reduced motion nothing glides.
+
+## Statistics
+
+*statistics* takes the window and the host of the overview and splits
+what happened into six tabs. Each has four figures, a chart and its top
+lists; the tab is in the address (`?page=statistics&tab=visitors`).
+
+| Tab | Figures | Top lists |
+| --- | --- | --- |
+| requests | requests, bytes sent, shares answered 4xx and 5xx | status codes, paths, paths by bytes, content types, HTTP versions |
+| visitors | [visits and page views](reporting-and-grafana.md#page-views-and-visits), views a visit, bots' views | pages, referrers, browsers, systems, devices |
+| performance | the upstream's p50, p95, p99 and mean | the upstream's status codes |
+| security | blocked, challenged, tarpitted, shadow blocks | blocked clients, paths, countries; rules, bots |
+| cache | the share from the cache, its requests and bytes | what it did, its paths and types |
+| upstream | answers, no answer, its share, new connections | the upstream's status codes, why it failed |
+
+Under each figure is its line over the window and what changed against
+the window before, as long: in percent, or in points for a share. Green
+or red says better or worse where one way is better, from a change of
+2 % (a tenth of a point for a share), and the sign says which way. The 4xx share counts tempeh's own 403s too: the security tab
+says how many were blocks.
+
+The minutes that leave the retention are kept once more without their
+top lists, about a kilobyte a minute, so 24 h has the 24 h before it.
+They live in memory only: after a start, a rollout's too, the window
+before is not all there for a while, and the figure says so instead of
+a change. *all* has none.
+
+Point at the chart, or focus it and use the arrow keys, and the figures
+show that step. Lines that share a row stay apart with color blindness
+too: 4xx blue by 5xx red, the percentiles one hue from dark (p50) to
+light (p99).
 
 ## Decisions
 
