@@ -115,3 +115,52 @@ func TestHTTP3Retry(t *testing.T) {
 		t.Errorf("HTTP/%d", resp.ProtoMajor)
 	}
 }
+
+// tls.require_post_quantum holds over HTTP/3 as over TCP: a classical
+// QUIC client of such a host is refused in the handshake.
+func TestHTTP3RequirePostQuantum(t *testing.T) {
+	h := newHarness(t, "")
+	cert, err := SelfSigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.Certs = certs.Static(cert, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h.srv.cfg.Listen.HTTPS = "127.0.0.1:0"
+	h.srv.cfg.Listen.HTTP3Retry = 1000
+	h.srv.pq.set([]string{"secure.example.com"})
+	h3, err := h.srv.listenHTTP3()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go h3.serve()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		h3.shutdown(ctx)
+	}()
+	addr := h3.ln.Addr().String()
+	get := func(name string, curves []tls.CurveID) error {
+		t.Helper()
+		tr := &http3.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: name, CurvePreferences: curves}}
+		defer tr.Close()
+		req, _ := http.NewRequest("GET", "https://"+addr+"/", nil)
+		req.Host = name
+		resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	if err := get("secure.example.com", nil); err != nil {
+		t.Errorf("post-quantum client refused: %v", err)
+	}
+	if err := get("secure.example.com", []tls.CurveID{tls.X25519}); err == nil {
+		t.Error("classical client let in")
+	}
+	if err := get("other.example.com", []tls.CurveID{tls.X25519}); err != nil {
+		t.Errorf("a host that requires nothing refused: %v", err)
+	}
+	if n := h.srv.pq.refused.Load(); n != 1 {
+		t.Errorf("refused %d", n)
+	}
+}

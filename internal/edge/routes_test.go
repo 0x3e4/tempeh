@@ -197,7 +197,7 @@ func TestUpstreamTLSVerify(t *testing.T) {
 			"stranger": true, "oldstranger": true},
 	}
 	for verify, passes := range want {
-		client := &http.Client{Transport: upstreamTransport(target, true, verify, trusted, nil, 0)}
+		client := &http.Client{Transport: upstreamTransport(target, true, verify, false, trusted, nil, 0)}
 		for _, name := range []string{"good", "expired", "future", "wrong", "expiredwrong", "stranger", "oldstranger"} {
 			req, _ := http.NewRequest("GET", up.URL+"/", nil)
 			req.Host = name + ".example.com"
@@ -236,7 +236,7 @@ func TestIgnoreExpiryByAddress(t *testing.T) {
 	for ip, ok := range map[string]bool{"127.0.0.1": true, "192.0.2.1": false} {
 		up, roots := serve(net.ParseIP(ip))
 		target, _ := url.Parse(up.URL)
-		client := &http.Client{Transport: upstreamTransport(target, false, config.TLSVerifyIgnoreExpiry, roots, nil, 0)}
+		client := &http.Client{Transport: upstreamTransport(target, false, config.TLSVerifyIgnoreExpiry, false, roots, nil, 0)}
 		resp, err := client.Get(up.URL)
 		if err == nil {
 			resp.Body.Close()
@@ -255,7 +255,7 @@ func TestUpstreamLinks(t *testing.T) {
 		roots := x509.NewCertPool()
 		roots.AddCert(up.Certificate())
 		target, _ := url.Parse(up.URL)
-		tr := upstreamTransport(target, false, verify, roots, nil, 0)
+		tr := upstreamTransport(target, false, verify, false, roots, nil, 0)
 		resp, err := (&http.Client{Transport: tr}).Get(up.URL)
 		if err != nil {
 			t.Fatalf("%s: %v", verify, err)

@@ -43,6 +43,7 @@ type hotLimits struct {
 	backends       map[string]config.Backend
 	botCategories  map[string]string // bots.categories: the bot rules in tempeh.yaml
 	tlsVerify      string            // upstream_tls_verify, for routes added at runtime
+	upstreamPQ     string            // upstream_post_quantum, for routes added at runtime
 	upstreamAllow  config.Allow      // upstream_allow: what guarded routes may reach anyway
 	originLock     []string          // origin_lock, normalized
 	onionLocation  map[string]string // onion_location: host -> http://<name>.onion
@@ -101,7 +102,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
-		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
+		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamPQ: cfg.UpstreamPostQuantum, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
 		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cfg.CacheFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
 	if s.cache != nil {
 		s.cache.Resize(cacheSize(cfg))

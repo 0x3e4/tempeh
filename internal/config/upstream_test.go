@@ -77,3 +77,59 @@ func TestRoutes(t *testing.T) {
 		t.Errorf("%+v %v", c, err)
 	}
 }
+
+// upstream_post_quantum and a route's or backend's post_quantum: prefer by
+// default, require only over https, inherited where a route says nothing;
+// tls.require_post_quantum takes names, *.domains and "*".
+func TestPostQuantum(t *testing.T) {
+	load := func(yaml string) (*Config, error) {
+		f := filepath.Join(t.TempDir(), "c.yaml")
+		os.WriteFile(f, []byte(yaml), 0o644)
+		return Load(f)
+	}
+	c, err := load("{}")
+	if err != nil || c.UpstreamPostQuantum != PostQuantumPrefer || len(c.TLS.RequirePostQuantum) != 0 {
+		t.Fatalf("default: %v", err)
+	}
+	for _, c := range []struct {
+		yaml string
+		ok   bool
+	}{
+		{`{upstream_post_quantum: always}`, false},
+		{`{upstream: "http://app", upstream_post_quantum: require}`, false},
+		{`{upstream: "https://app", upstream_post_quantum: require}`, true},
+		{`{routes: {a.example.com: {upstream: "http://a", post_quantum: require}}}`, false},
+		{`{routes: {a.example.com: {upstream: "https://a", post_quantum: maybe}}}`, false},
+		{`{backends: {api: {upstream: "http://a", post_quantum: require}}}`, false},
+		{`{backends: {api: {upstream: "https://a"}}, routes: {a.example.com: {backend: api, post_quantum: require}}}`, false},
+		{`{upstream: "https://app", upstream_post_quantum: require, routes: {a.example.com: {upstream: "http://a"}}}`, false},
+		{`{upstream: "https://app", upstream_post_quantum: require, routes: {a.example.com: {upstream: "http://a", post_quantum: prefer}}}`, true},
+		{`{listen: {https: ":8443"}, tls: {self_signed: true, require_post_quantum: ["not a name!"]}}`, false},
+		{`{listen: {https: ":8443"}, tls: {self_signed: true, require_post_quantum: ["192.0.2.1"]}}`, false},
+		{`{tls: {require_post_quantum: [a.example.com]}}`, false}, // no listen.https
+	} {
+		if _, err := load(c.yaml); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.yaml, err)
+		}
+	}
+	c, err = load(`{upstream: "https://app", upstream_post_quantum: require, backends: {api: {upstream: "https://b"}},
+routes: {a.example.com: {upstream: "https://a"}, b.example.com: {upstream: "https://c", post_quantum: prefer}},
+listen: {https: ":8443"}, tls: {self_signed: true, require_post_quantum: ["Secure.Example.com.", "*.bank.example", " * "]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Backends["api"].PostQuantum != PostQuantumRequire || c.Routes["a.example.com"][0].PostQuantum != PostQuantumRequire ||
+		c.Routes["b.example.com"][0].PostQuantum != PostQuantumPrefer {
+		t.Errorf("inherited: %+v %+v", c.Backends, c.Routes)
+	}
+	if got := c.TLS.RequirePostQuantum; len(got) != 3 || got[0] != "secure.example.com" || got[1] != "*.bank.example" || got[2] != "*" {
+		t.Errorf("names %q", got)
+	}
+	// A route the dashboard adds takes the default it is given.
+	if _, _, err := CheckRoute("x.example.com", Route{Upstream: Upstreams{{URL: "http://x"}}}, TLSVerifyFull, PostQuantumRequire); err == nil {
+		t.Error("an http route added under require")
+	}
+	if _, r, err := CheckRoute("x.example.com", Route{Upstream: Upstreams{{URL: "https://x"}}}, TLSVerifyFull, PostQuantumRequire); err != nil || r.PostQuantum != PostQuantumRequire {
+		t.Errorf("added route: %+v %v", r, err)
+	}
+}

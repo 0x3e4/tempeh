@@ -320,6 +320,7 @@ routes:
 | `host` | The `Host` the upstream gets. Empty keeps the visitor's, `upstream` sends the upstream's own name, and anything else is sent as it is. |
 | `sni_from_host` | Asks for the `Host` above in the handshake and checks the certificate against it, instead of the name in `upstream`. |
 | `tls_verify` | `upstream_tls_verify` for this route. |
+| `post_quantum` | `upstream_post_quantum` for this route: `require` refuses an upstream that cannot agree a post-quantum key exchange ([Post-quantum TLS](post-quantum.md#requiring-it)). |
 | `guarded` | Every connection to its addresses is checked, as for a route added on the dashboard (below), which writes it. |
 
 Point the host's DNS at tempeh. Keys are host names or `*.domain`, which

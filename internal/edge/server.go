@@ -199,6 +199,7 @@ type Server struct {
 
 	upstream  *upstream
 	routing   atomic.Pointer[routeTable] // hosts with an upstream of their own
+	pq        pqHosts                    // tls.require_post_quantum
 	routingMu sync.Mutex
 	limits    atomic.Pointer[hotLimits]
 	tarpit    chan struct{}
@@ -317,6 +318,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			return nil, err
 		}
 	}
+	s.pq.set(cfg.TLS.RequirePostQuantum)
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	s.SetChallengeKey(key)
@@ -332,13 +334,13 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		return nil, err
 	}
 
-	if s.upstream, err = s.newUpstream(cfg.Upstream, cfg.UpstreamHealth, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, false, cfg.UpstreamTimeout); err != nil {
+	if s.upstream, err = s.newUpstream(cfg.Upstream, cfg.UpstreamHealth, "", cfg.UpstreamSNIFromHost, cfg.UpstreamTLSVerify, cfg.UpstreamPostQuantum == config.PostQuantumRequire, false, cfg.UpstreamTimeout); err != nil {
 		return nil, err
 	}
 	s.upstream.setBalance(cfg.UpstreamBalance, "tempeh_srv")
 	// Checked now, so a bad one stops the start.
 	for name, b := range cfg.Backends {
-		if _, err = s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, false, b.Timeout); err != nil {
+		if _, err = s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, b.PostQuantum == config.PostQuantumRequire, false, b.Timeout); err != nil {
 			return nil, fmt.Errorf("backends: %s: %w", name, err)
 		}
 	}
@@ -347,7 +349,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			if r.Backend != "" {
 				continue
 			}
-			if _, err = s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, false, r.Timeout); err != nil {
+			if _, err = s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, r.PostQuantum == config.PostQuantumRequire, false, r.Timeout); err != nil {
 				return nil, fmt.Errorf("routes: %s: %w", host, err)
 			}
 		}
@@ -429,6 +431,7 @@ type reqCtx struct {
 	cross        bool        // a browser's request another site's page made (crossSite)
 	bypassed     bool        // enforcement is suspended for this host
 	misdirected  bool        // a host tempeh does not serve (hosts)
+	classicalPQ  bool        // a host of tls.require_post_quantum over a classical connection (also misdirected)
 	relay        bool        // of those, one asked to pass on to it, as of a proxy (relayed)
 	canary       bool        // the agent canary's URL, asked for (canary.go)
 	canaryHeld   bool        // and that is held against the client (canaryHeld)
@@ -513,7 +516,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid method", http.StatusBadRequest)
 		return
 	}
-	if s.Shares != nil && !auth && strings.HasPrefix(r.URL.Path, SharePath) {
+	// A shared link of a host that requires post-quantum TLS, asked over a
+	// classical connection, goes on to the 421 below like any request.
+	if s.Shares != nil && !auth && strings.HasPrefix(r.URL.Path, SharePath) && !(s.pq.required(stats.Host(r.Host)) && classicalTLS(r)) {
 		s.serveShare(w, r)
 		return
 	}
@@ -613,6 +618,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rc.decision.Matches = []engine.Match{{Rule: "relay", Title: "asked to pass the request on to another site, as a proxy would",
 				Source: "state", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: engine.PhaseRequest.String(), Tags: []string{"relay"}}}
 		}
+	} else if s.pq.required(h) && classicalTLS(r) {
+		// A connection made for another name, which a browser may reuse
+		// for this one (HTTP/2 and HTTP/3 coalescing): 421 has it ask
+		// again on a connection of this name's own, whose handshake must
+		// then be post-quantum.
+		s.pq.refused.Add(1)
+		rc.misdirected, rc.classicalPQ = true, true
+		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+			Reason: ReasonClassicalTLS}
 	} else if s.roundTheProxy(req) {
 		rc.originLocked = true
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
@@ -732,6 +746,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(rec, r) // nothing to tell it
 		case rc.relay && !auth:
 			http.Error(rec, "this is no proxy", http.StatusForbidden)
+		case rc.classicalPQ && !auth:
+			s.showPage(rec, r, req, http.StatusMisdirectedRequest, http.StatusMisdirectedRequest, "This site takes post-quantum connections only.")
 		case rc.misdirected && !auth:
 			s.showPage(rec, r, req, http.StatusMisdirectedRequest, http.StatusMisdirectedRequest, "This site is not served here.")
 		case limited && !auth: // a proxy takes nothing but 2xx, 401 and 403 for an answer
@@ -1201,6 +1217,11 @@ func waive(d *engine.Decision, by state.Bypass) {
 // ReasonMisdirected is the reason of a request for a host tempeh does not
 // serve (hosts). The stats count such hosts on a list of their own.
 const ReasonMisdirected = "a host tempeh does not serve"
+
+// ReasonClassicalTLS is the reason of a request for a host of
+// tls.require_post_quantum that came over a classical TLS connection, one
+// made for another name: answered 421, to be asked again on its own.
+const ReasonClassicalTLS = "post-quantum TLS required"
 
 // ReasonRelay is the reason of a request that asked tempeh to pass it on
 // to a host it does not serve, as a proxy: in absolute form (GET

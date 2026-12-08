@@ -80,6 +80,10 @@ func upstreamFailure(err error) string {
 		return "no_server"
 	case errors.As(err, &cert) || errors.As(err, &record) || errors.As(err, &alert):
 		return "tls"
+	case errors.As(err, &op) && op.Op == "remote error":
+		// An alert the upstream sent in the handshake: crypto/tls's type
+		// for it is not exported (AlertError is QUIC's).
+		return "tls"
 	case errors.As(err, &op) && op.Op == "dial":
 		return "connect"
 	case errors.As(err, &ne) && ne.Timeout():

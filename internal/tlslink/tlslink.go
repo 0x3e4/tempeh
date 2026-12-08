@@ -41,6 +41,19 @@ const maxLinks = 64
 // maxTarget bounds a target's length: a host name and port.
 const maxTarget = 260
 
+// PostQuantumGroups are the key exchanges a connection that must be
+// post-quantum may agree: the hybrids of ML-KEM with a classical curve,
+// as browsers and TLS libraries offer them, best known first.
+var PostQuantumGroups = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
+
+// RequirePostQuantum makes c (changed in place) refuse a classical
+// handshake: TLS 1.3, and only the post-quantum groups.
+func RequirePostQuantum(c *tls.Config) *tls.Config {
+	c.MinVersion = tls.VersionTLS13
+	c.CurvePreferences = slices.Clone(PostQuantumGroups)
+	return c
+}
+
 // Link is a link's latest handshake.
 type Link struct {
 	Kind   string `json:"kind"`

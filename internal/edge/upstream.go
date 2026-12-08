@@ -87,7 +87,7 @@ func (u *upstream) sendHost(host string) string {
 // host is config.Route.Host. guarded refuses connections to the addresses
 // RefusedRouteAddr names, on every dial: for routes added at runtime, whose
 // names may resolve to anything, now or later.
-func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host string, sniFromHost bool, verify string, guarded bool, timeout config.Timeouts) (*upstream, error) {
+func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host string, sniFromHost bool, verify string, pq bool, guarded bool, timeout config.Timeouts) (*upstream, error) {
 	if len(addrs) == 0 {
 		return nil, errors.New("no upstream address")
 	}
@@ -106,16 +106,21 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 		if err != nil || t.Scheme == "" || t.Host == "" {
 			return nil, fmt.Errorf("invalid upstream %q", a.URL)
 		}
+		if pq && t.Scheme != "https" {
+			// A route kept from before upstream_post_quantum: require:
+			// unused rather than plain text.
+			return nil, fmt.Errorf("upstream %q: post_quantum: require needs https://", t.Host)
+		}
 		if verify != config.TLSVerifyFull && t.Scheme == "https" {
 			s.log.Warn("upstream certificates are not fully checked", "upstream", t.Host, "tls_verify", verify)
 		}
-		tg := &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, nil, control, timeout.Connect), weight: max(a.Weight, 1), backup: a.Backup}
+		tg := &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, pq, nil, control, timeout.Connect), weight: max(a.Weight, 1), backup: a.Backup}
 		tg.addr, _ = state.ServerAddress(a.URL)
 		tg.checkRT, tg.checkURL = tg.rt, t
 		if health.Path != "" && health.Port != 0 {
 			c := *t
 			c.Host = net.JoinHostPort(t.Hostname(), strconv.Itoa(health.Port))
-			tg.checkRT, tg.checkURL = upstreamTransport(&c, sniFromHost, verify, nil, control, timeout.Connect), &c
+			tg.checkRT, tg.checkURL = upstreamTransport(&c, sniFromHost, verify, pq, nil, control, timeout.Connect), &c
 		}
 		u.targets = append(u.targets, tg)
 	}
@@ -297,7 +302,7 @@ func redactedURL(u *url.URL) string {
 // the certificate is checked against that name. Connections are pooled per
 // site. verify says how much of the certificate is checked. roots is nil
 // outside tests: the system's. control, if set, sees every address dialed.
-func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *x509.CertPool, control func(string, string, syscall.RawConn) error, connect time.Duration) http.RoundTripper {
+func upstreamTransport(target *url.URL, sniFromHost bool, verify string, pq bool, roots *x509.CertPool, control func(string, string, syscall.RawConn) error, connect time.Duration) http.RoundTripper {
 	connect = cmp.Or(connect, defaultConnectTimeout)
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConns = 512
@@ -312,6 +317,13 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *
 	addr := net.JoinHostPort(target.Hostname(), port)
 	dialer := &net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second, Control: control}
 	t.DialContext = dialer.DialContext
+	// Each handshake noted as a link; with pq, a classical one refused.
+	link := func(c *tls.Config) *tls.Config {
+		if pq {
+			tlslink.RequirePostQuantum(c)
+		}
+		return tlslink.Config(tlslink.Upstream, addr, c)
+	}
 	switch verify {
 	case config.TLSVerifyIgnoreExpiry:
 		// The check needs the name the connection is for, which a dial
@@ -325,7 +337,7 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *
 			if err != nil {
 				return nil, err
 			}
-			conn := tls.Client(raw, tlslink.Config(tlslink.Upstream, addr, &tls.Config{ServerName: name, InsecureSkipVerify: true, // VerifyConnection checks instead
+			conn := tls.Client(raw, link(&tls.Config{ServerName: name, InsecureSkipVerify: true, // VerifyConnection checks instead
 				VerifyConnection: ignoreExpiry(name, roots), MinVersion: tls.VersionTLS12}))
 			if err := conn.HandshakeContext(ctx); err != nil {
 				raw.Close()
@@ -335,11 +347,11 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *
 		}
 		t.ForceAttemptHTTP2 = false
 	case config.TLSVerifyOff:
-		t.TLSClientConfig = tlslink.Config(tlslink.Upstream, addr, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) // the operator's choice
+		t.TLSClientConfig = link(&tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) // the operator's choice
 	default:
 		// Not the clone's, which may offer HTTP/2 already: sniFromHost
 		// turns it off. ForceAttemptHTTP2 offers it again otherwise.
-		t.TLSClientConfig = tlslink.Config(tlslink.Upstream, addr, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
+		t.TLSClientConfig = link(&tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
 	}
 	if !sniFromHost {
 		return t

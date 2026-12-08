@@ -123,6 +123,7 @@ func (s *Server) WriteMetrics(w io.Writer) {
 		}
 	}
 
+	counter("tempeh_tls_post_quantum_refused_total", "TLS handshakes to a host of tls.require_post_quantum refused for want of a post-quantum key exchange.", s.pq.refused.Load())
 	if links := tlslink.Default.List(); len(links) > 0 {
 		fmt.Fprintln(w, "# HELP tempeh_tls_link_post_quantum Whether the latest handshake of a TLS connection this worker opened itself was post-quantum (1) or classical (0), by kind and target.")
 		fmt.Fprintln(w, "# TYPE tempeh_tls_link_post_quantum gauge")

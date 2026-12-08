@@ -19,10 +19,11 @@ import (
 type Backend struct {
 	Upstream Upstreams `yaml:"upstream"`
 	Health   Health    `yaml:"health"`
-	// Host, SNIFromHost and TLSVerify as for a route.
+	// Host, SNIFromHost, TLSVerify and PostQuantum as for a route.
 	Host        string `yaml:"host"`
 	SNIFromHost bool   `yaml:"sni_from_host"`
 	TLSVerify   string `yaml:"tls_verify"`
+	PostQuantum string `yaml:"post_quantum"`
 	// Timeout bounds the waits for its addresses (connect) and for the
 	// requests that go there; a route can wait longer or less.
 	Timeout Timeouts `yaml:"timeout"`
@@ -85,7 +86,7 @@ var (
 
 // own is the route's own upstream, as a backend.
 func (r *Route) own() Backend {
-	return Backend{Upstream: r.Upstream, Health: r.Health, Host: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify, Timeout: r.Timeout, Balance: r.Balance}
+	return Backend{Upstream: r.Upstream, Health: r.Health, Host: r.Host, SNIFromHost: r.SNIFromHost, TLSVerify: r.TLSVerify, PostQuantum: r.PostQuantum, Timeout: r.Timeout, Balance: r.Balance}
 }
 
 // Conditional says the route picks requests: it has a path, methods or when.
@@ -95,7 +96,7 @@ func (r *Route) Conditional() bool {
 
 // check validates a backend (of backends, or a route's own) and fills in
 // its defaults.
-func (b *Backend) check(key, defaultVerify string) error {
+func (b *Backend) check(key, defaultVerify, defaultPQ string) error {
 	if err := b.Upstream.check(key+": upstream", false); err != nil {
 		return err
 	}
@@ -116,6 +117,19 @@ func (b *Backend) check(key, defaultVerify string) error {
 	if err := checkSendHost(key+": host", b.Host); err != nil {
 		return err
 	}
+	if b.PostQuantum == "" {
+		b.PostQuantum = defaultPQ
+	}
+	if b.PostQuantum != "" {
+		if err := checkPostQuantum(key+": post_quantum", b.PostQuantum); err != nil {
+			return err
+		}
+	}
+	if b.PostQuantum == PostQuantumRequire {
+		if err := b.Upstream.check(key+": post_quantum: require needs an https:// upstream", true); err != nil {
+			return err
+		}
+	}
 	if b.TLSVerify == "" {
 		b.TLSVerify = defaultVerify
 	}
@@ -127,7 +141,7 @@ func (c *Config) checkBackends() error {
 		if !backendName.MatchString(name) {
 			return fmt.Errorf("backends: %q: a name of lowercase letters, digits, '.', '_' and '-', up to 63", name)
 		}
-		if err := b.check("backends: "+name, c.UpstreamTLSVerify); err != nil {
+		if err := b.check("backends: "+name, c.UpstreamTLSVerify, c.UpstreamPostQuantum); err != nil {
 			return err
 		}
 		c.Backends[name] = b
@@ -196,8 +210,8 @@ func (c *Config) checkRoute(at string, r Route) (Route, error) {
 	}
 	switch {
 	case r.Backend != "":
-		if r.own().Upstream != nil || r.Health.set() || r.Host != "" || r.SNIFromHost || r.TLSVerify != "" || r.Balance != (Balance{}) || r.Guarded {
-			return r, fmt.Errorf("%s: backend %q or an upstream of the route's own, not both (host, health, sni_from_host, tls_verify, balance and guarded belong to the backend)", at, r.Backend)
+		if r.own().Upstream != nil || r.Health.set() || r.Host != "" || r.SNIFromHost || r.TLSVerify != "" || r.PostQuantum != "" || r.Balance != (Balance{}) || r.Guarded {
+			return r, fmt.Errorf("%s: backend %q or an upstream of the route's own, not both (host, health, sni_from_host, tls_verify, post_quantum, balance and guarded belong to the backend)", at, r.Backend)
 		}
 		if _, ok := c.Backends[r.Backend]; !ok {
 			return r, fmt.Errorf("%s: backend %q is not in backends", at, r.Backend)
@@ -207,10 +221,10 @@ func (c *Config) checkRoute(at string, r Route) (Route, error) {
 		}
 	default:
 		b := r.own()
-		if err := b.check(at, c.UpstreamTLSVerify); err != nil {
+		if err := b.check(at, c.UpstreamTLSVerify, c.UpstreamPostQuantum); err != nil {
 			return r, err
 		}
-		r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify = b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify
+		r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, r.PostQuantum = b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, b.PostQuantum
 	}
 	if r.Name != "" && !backendName.MatchString(r.Name) {
 		return r, fmt.Errorf("%s: name %q: lowercase letters, digits, '.', '_' and '-', up to 63", at, r.Name)
@@ -243,16 +257,16 @@ func RoutePath(p string) (string, error) {
 
 // CheckRoute validates a single route of a host's own upstream, as the
 // dashboard adds them, and normalizes the host.
-func CheckRoute(host string, r Route, defaultVerify string) (string, Route, error) {
+func CheckRoute(host string, r Route, defaultVerify, defaultPQ string) (string, Route, error) {
 	key, err := RouteKey(host)
 	if err != nil {
 		return "", r, err
 	}
 	b := r.own()
-	if err := b.check(key, defaultVerify); err != nil {
+	if err := b.check(key, defaultVerify, defaultPQ); err != nil {
 		return "", r, err
 	}
-	r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify = b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify
+	r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, r.PostQuantum = b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, b.PostQuantum
 	return key, r, nil
 }
 

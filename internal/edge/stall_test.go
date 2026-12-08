@@ -37,7 +37,7 @@ func (s *stalled) Read(p []byte) (int, error) {
 func TestStalledBodyKeepsAddresses(t *testing.T) {
 	h := newHarness(t, "limits: {buffer_body: 1024}\n")
 	a, b := countedServer(t), countedServer(t)
-	u, err := h.srv.newUpstream(addrs(a.URL, b.URL), config.Health{}, "", false, config.TLSVerifyFull, false,
+	u, err := h.srv.newUpstream(addrs(a.URL, b.URL), config.Health{}, "", false, config.TLSVerifyFull, false, false,
 		config.Timeouts{Response: time.Second})
 	if err != nil {
 		t.Fatal(err)

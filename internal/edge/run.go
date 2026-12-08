@@ -152,6 +152,10 @@ func (s *Server) httpServer() *http.Server {
 func (s *Server) tlsListener(srv *http.Server, ln net.Listener) net.Listener {
 	srv.TLSConfig = &tls.Config{GetCertificate: s.Certs.GetCertificate, MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"h2", "http/1.1"}}
+	strict := strictConfig(srv.TLSConfig)
+	srv.TLSConfig.GetConfigForClient = func(hi *tls.ClientHelloInfo) (*tls.Config, error) {
+		return s.pq.forClient(strict, hi), nil
+	}
 	return tlsListener{Listener: ln, config: srv.TLSConfig.Clone()}
 }
 
@@ -182,13 +186,18 @@ func (s *Server) certificates() (*certs.Store, error) {
 
 // ReloadCertificates applies the certificate lists of a reloaded config
 // and reads the files again. On an error, or with none configured, the
-// certificates served so far stay.
+// certificates served so far stay, and so does tls.require_post_quantum,
+// as the rest of the config: otherwise it applies to the handshakes from
+// then on.
 func (s *Server) ReloadCertificates(cfg *config.Config) error {
 	t := cfg.TLS
-	if s.Certs == nil || t.Cert == "" && len(t.Certificates) == 0 && t.Dir == "" {
-		return nil
+	if s.Certs != nil && (t.Cert != "" || len(t.Certificates) > 0 || t.Dir != "") {
+		if err := s.Certs.Configure(certs.Pair{Cert: t.Cert, Key: t.Key}, t.Certificates, t.Dir); err != nil {
+			return err
+		}
 	}
-	return s.Certs.Configure(certs.Pair{Cert: t.Cert, Key: t.Key}, t.Certificates, t.Dir)
+	s.pq.set(t.RequirePostQuantum)
+	return nil
 }
 
 // SelfSigned generates a throwaway certificate for localhost.

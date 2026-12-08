@@ -4283,7 +4283,8 @@
         field(tr("ask the servers for"), choose(doc.host === "upstream" ? "upstream" : doc.host ? "other" : "", [["", tr("the site’s name")], ["upstream", tr("their own name")], ["other", tr("another name…")]],
           (v) => { doc._otherHost = v === "other"; doc.host = v === "other" ? (doc.host && doc.host !== "upstream" ? doc.host : "") : v; renderEditors(); }, "host")),
         doc.host && doc.host !== "upstream" || doc._otherHost ? field(tr("name"), textIn(doc.host, (v) => { doc.host = v; })) : null,
-        field(tr("certificate"), choose(doc.tls_verify, [["", tr("as upstream_tls_verify")], ["full", tr("must be valid")], ["ignore_expiry", tr("may have expired")], ["off", tr("is not checked")]], (v) => { doc.tls_verify = v; }, "tls_verify"))),
+        field(tr("certificate"), choose(doc.tls_verify, [["", tr("as upstream_tls_verify")], ["full", tr("must be valid")], ["ignore_expiry", tr("may have expired")], ["off", tr("is not checked")]], (v) => { doc.tls_verify = v; }, "tls_verify")),
+        field(tr("key exchange"), choose(doc.post_quantum, [["", tr("as upstream_post_quantum")], ["prefer", tr("post-quantum where it can")], ["require", tr("post-quantum only")]], (v) => { doc.post_quantum = v; }, "post_quantum"))),
       el("details", { class: "route-more" }, el("summary", {}, tr("health check, timeouts, balancing")),
         el("div", { class: "field-row" },
           field(tr("health check path"), textIn(doc.health.path, (v) => { doc.health.path = v; }, { placeholder: "/healthz" })),
@@ -4329,7 +4330,7 @@
         rt.backend = v;
         if (v) {
           // What belongs to the backend goes from the route.
-          delete rt.upstream; delete rt.host; delete rt.tls_verify; delete rt.sni_from_host; delete rt.health; delete rt.balance;
+          delete rt.upstream; delete rt.host; delete rt.tls_verify; delete rt.post_quantum; delete rt.sni_from_host; delete rt.health; delete rt.balance;
           if (rt.timeout) delete rt.timeout.connect;
         }
         renderEditors();

@@ -103,9 +103,10 @@ func (s *Server) routes() *routeTable {
 			return nil
 		}
 		cookie := "tempeh_srv_" + name
-		key := upstreamKey("backend "+name, b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, guard(b.Guarded), b.Timeout, b.Balance, cookie)
+		pq := b.PostQuantum == config.PostQuantumRequire
+		key := upstreamKey("backend "+name, b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, pq, guard(b.Guarded), b.Timeout, b.Balance, cookie)
 		u, err := upstreamFor(key, func() (*upstream, error) {
-			u, err := s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, b.Guarded, b.Timeout)
+			u, err := s.newUpstream(b.Upstream, b.Health, b.Host, b.SNIFromHost, b.TLSVerify, pq, b.Guarded, b.Timeout)
 			if err == nil {
 				u.setBalance(b.Balance, cookie)
 			}
@@ -150,9 +151,10 @@ func (s *Server) routes() *routeTable {
 				}
 				// Two routes of a host with the same settings share one
 				// upstream: the same addresses, checked once.
-				key := upstreamKey("route "+host, r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, guard(r.Guarded), r.Timeout, r.Balance, cookie)
+				pq := r.PostQuantum == config.PostQuantumRequire
+				key := upstreamKey("route "+host, r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, pq, guard(r.Guarded), r.Timeout, r.Balance, cookie)
 				u, err := upstreamFor(key, func() (*upstream, error) {
-					u, err := s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, r.Guarded, r.Timeout)
+					u, err := s.newUpstream(r.Upstream, r.Health, r.Host, r.SNIFromHost, r.TLSVerify, pq, r.Guarded, r.Timeout)
 					if err == nil {
 						u.setBalance(r.Balance, cookie)
 					}
@@ -179,9 +181,11 @@ func (s *Server) routes() *routeTable {
 			verify = hot.tlsVerify
 		}
 		addrs := config.Upstreams{{URL: e.Upstream, Weight: 1}}
-		key := upstreamKey("added "+host, addrs, config.Health{}, e.SendHost, e.SNIFromHost, verify, guard(true), config.Timeouts{}, config.Balance{}, "")
+		// upstream_post_quantum as it is now: such a route has none of its own.
+		pq := hot.upstreamPQ == config.PostQuantumRequire
+		key := upstreamKey("added "+host, addrs, config.Health{}, e.SendHost, e.SNIFromHost, verify, pq, guard(true), config.Timeouts{}, config.Balance{}, "")
 		u, err := upstreamFor(key, func() (*upstream, error) {
-			return s.newUpstream(addrs, config.Health{}, e.SendHost, e.SNIFromHost, verify, true, config.Timeouts{})
+			return s.newUpstream(addrs, config.Health{}, e.SendHost, e.SNIFromHost, verify, pq, true, config.Timeouts{})
 		})
 		if err != nil {
 			s.log.Error("route not used", "host", host, "err", err)
@@ -203,7 +207,7 @@ func (s *Server) routes() *routeTable {
 // upstreamKey says what an upstream is made of: two with the same key are
 // the same upstream. owner keeps apart the upstreams of different backends
 // and hosts.
-func upstreamKey(owner string, addrs config.Upstreams, health config.Health, host string, sni bool, verify string, guarded string,
+func upstreamKey(owner string, addrs config.Upstreams, health config.Health, host string, sni bool, verify string, pq bool, guarded string,
 	timeout config.Timeouts, balance config.Balance, cookie string) string {
 	if balance.Sticky != "cookie" {
 		cookie = "" // unused: a route's place in its list changes nothing
@@ -217,11 +221,12 @@ func upstreamKey(owner string, addrs config.Upstreams, health config.Health, hos
 		Host    string
 		SNI     bool
 		Verify  string
+		PQ      bool
 		Guarded string
 		Timeout config.Timeouts
 		Balance config.Balance
 		Cookie  string
-	}{owner, addrs, health, host, sni, verify, guarded, timeout, balance, cookie})
+	}{owner, addrs, health, host, sni, verify, pq, guarded, timeout, balance, cookie})
 	return string(b)
 }
 

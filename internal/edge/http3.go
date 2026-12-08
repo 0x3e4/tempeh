@@ -82,6 +82,7 @@ func (s *Server) listenHTTP3() (*http3Server, error) {
 			return h.newConns.Add(1) > retry
 		},
 	}
+	var strict *tls.Config // for the hosts that require post-quantum
 	tlsConf := &tls.Config{
 		GetCertificate: s.Certs.GetCertificate,
 		MinVersion:     tls.VersionTLS13,
@@ -90,9 +91,10 @@ func (s *Server) listenHTTP3() (*http3Server, error) {
 			if c := h3From(hi.Context()); c != nil {
 				c.set(fingerprint.FromInfo(hi, true))
 			}
-			return nil, nil
+			return s.pq.forClient(strict, hi), nil
 		},
 	}
+	strict = strictConfig(tlsConf)
 	quicConf := &quic.Config{
 		Allow0RTT:            false, // replayable: a POST could run twice
 		HandshakeIdleTimeout: 10 * time.Second,

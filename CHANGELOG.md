@@ -68,6 +68,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handshake's version and key exchange, and marks a classical one.
   `/v1/status` has them as `tls_links`, `/metrics` as
   `tempeh_tls_link_post_quantum`.
+- Post-quantum TLS required where you say so. `tls.require_post_quantum`
+  names hosts whose clients must agree a post-quantum key exchange (TLS
+  1.3 with ML-KEM), over HTTPS and HTTP/3: others are refused in the
+  handshake, before their request, and counted in
+  `tempeh_tls_post_quantum_refused_total`. A request over a classical
+  connection a browser reused from another name gets a 421. The list
+  needs `listen.https` and takes no IP addresses. `upstream_post_quantum:
+  require`, or `post_quantum` on a route or backend, refuses an https
+  upstream that cannot; `prefer` stays the default. The routes and
+  backends editors offer it as *key exchange*.
 - MCP: `tempeh_search_history` searches the decisions older than those
   in memory, in the log system `events.history` reads (Graylog, Loki,
   OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`
@@ -314,6 +324,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pre-queue of a waiting room's event (`room_prequeue`,
   `room_shuffle`, `room_opens`) was in the theme's language for every
   visitor: tempeh's translations of it were never used.
+- An upstream that refused tempeh's TLS handshake with an alert (no
+  common key exchange or version, a name it has no certificate for) was
+  counted as `upstream_error:other`, not `tls`.
 - Keeping a minute of the stats for the other workers read its tables
   after letting them go: a late decision from another worker counting in
   the same minute at that moment could end the process.

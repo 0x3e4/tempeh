@@ -132,7 +132,7 @@ type BackupRestore struct {
 
 // routingSections decide where a host's requests go, and whether it is
 // served: a restore of them from the dashboard may cut the dashboard off.
-var routingSections = []string{"hosts", "routes", "backends", "upstream", "upstream_allow", "upstream_tls_verify", "upstream_sni_from_host",
+var routingSections = []string{"hosts", "routes", "backends", "upstream", "upstream_allow", "upstream_tls_verify", "upstream_post_quantum", "upstream_sni_from_host",
 	"upstream_timeout", "upstream_balance", "upstream_health", "upstream_fail_timeout", "origin_lock", "trusted_proxies", "proxy_proof", "dashboard"}
 
 // guardedHost is the host a restore from the dashboard must be confirmed

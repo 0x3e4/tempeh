@@ -84,7 +84,8 @@ and `tempeh_route_errors_total` counts it.
 ### Backends and route keys
 
 A route names a backend (`backend: api`) or has an upstream of its own
-(`upstream`, with `health`, `host`, `sni_from_host` and `tls_verify` as in
+(`upstream`, with `health`, `host`, `sni_from_host`, `tls_verify` and
+`post_quantum` as in
 [Services hosted elsewhere](quick-start.md#services-hosted-elsewhere) and
 [Several upstreams](quick-start.md#several-upstreams)), not both. A backend takes the
 same settings. Every route naming it shares its addresses, its health
@@ -97,12 +98,12 @@ however many routes.
 | `path`, `methods`, `when` | The conditions above; all must hold |
 | `strip_prefix` | Takes `path` off before the request goes upstream ([Taking a path prefix off](#taking-a-path-prefix-off)) |
 | `backend` | An entry of `backends`, in place of an upstream of its own |
-| `upstream`, `health`, `host`, `sni_from_host`, `tls_verify` | An upstream of its own |
+| `upstream`, `health`, `host`, `sni_from_host`, `tls_verify`, `post_quantum` | An upstream of its own ([Post-quantum TLS](post-quantum.md#requiring-it)) |
 | `timeout` | How long to wait ([Timeouts](#timeouts)); over its backend's |
 | `balance` | How to spread requests over an upstream of its own ([Balancing](#balancing)) |
 
 A route that names a backend can't set `host`, `health`, `sni_from_host`,
-`tls_verify` or `balance` itself: they belong to the backend. Route and
+`tls_verify`, `post_quantum` or `balance` itself: they belong to the backend. Route and
 backend names are lowercase letters, digits, `.`, `_` and `-`, up to 63. A
 key a route doesn't have fails the load, so a typo can't leave a condition
 out unnoticed.

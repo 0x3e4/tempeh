@@ -21,7 +21,7 @@ func balancedUpstream(t *testing.T, b config.Balance, weights ...int) *upstream 
 	for i, w := range weights {
 		up = append(up, config.Address{URL: "http://10.0.0." + string(rune('1'+i)) + ":80", Weight: w})
 	}
-	u, err := poolServer().newUpstream(up, config.Health{}, "", false, config.TLSVerifyFull, false, config.Timeouts{})
+	u, err := poolServer().newUpstream(up, config.Health{}, "", false, config.TLSVerifyFull, false, false, config.Timeouts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestInFlightCounted(t *testing.T) {
 		<-release
 	}))
 	t.Cleanup(srv.Close)
-	u, _ := poolServer().newUpstream(config.Upstreams{{URL: srv.URL, Weight: 1}}, config.Health{}, "", false, config.TLSVerifyFull, false, config.Timeouts{})
+	u, _ := poolServer().newUpstream(config.Upstreams{{URL: srv.URL, Weight: 1}}, config.Health{}, "", false, config.TLSVerifyFull, false, false, config.Timeouts{})
 	req, _ := http.NewRequest("GET", srv.URL+"/", nil)
 	resp, err := u.RoundTrip(req)
 	if err != nil {
@@ -91,7 +91,7 @@ func TestInFlightRefusedUpgrade(t *testing.T) {
 		go func() { time.Sleep(50 * time.Millisecond); conn.Close() }()
 	}))
 	t.Cleanup(ws.Close)
-	u, err := h.srv.newUpstream(addrs(ws.URL, ws.URL+"/"), config.Health{}, "", false, config.TLSVerifyFull, false, config.Timeouts{})
+	u, err := h.srv.newUpstream(addrs(ws.URL, ws.URL+"/"), config.Health{}, "", false, config.TLSVerifyFull, false, false, config.Timeouts{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -68,6 +68,66 @@ The targets are host names and ports, never a password or path; with
 `admin.metrics_auth` off, whoever reaches `/metrics` sees them, the Redis
 and log system's addresses among them.
 
+## Requiring it
+
+For a host whose traffic must not be read later, tempeh can refuse every
+client that cannot agree a post-quantum key exchange:
+
+```yaml
+tls:
+  require_post_quantum: [vault.example.com, "*.internal.example.com"]
+```
+
+A client of such a name gets TLS 1.3 with an ML-KEM group or nothing,
+over HTTPS and HTTP/3. The handshake decides, before the client sends a
+request, so not even the request of a classical client crosses the wire:
+it gets a TLS alert (`handshake_failure`, or `protocol_version` for TLS
+1.2) and the browser an error page of its own, not tempeh's. A name the
+list does not cover takes classical clients as before; `"*"` covers every
+name and a connection without one. A reload takes up the list; one that
+fails keeps the old list, as it keeps the rest.
+
+A browser can also reuse a connection it made for another name on the
+same certificate for this one. tempeh checks the request too: one that
+came over a classical connection gets a 421, which makes the browser
+open a connection of its own for the name. Its decision reason is
+`post-quantum TLS required`, it counts as no attack and bans nobody.
+
+The list needs `listen.https`, since tempeh ends no TLS without it, and
+takes names only: an IP address fails the load. Plain HTTP on
+`listen.http` is not covered, so send it to HTTPS and set HSTS for the
+name.
+
+That shuts out current browsers on old systems, curl and Python with an
+OpenSSL before 3.5, most Java and most monitoring tools. Look at
+`tls_pq_offered:false` for the host first: those are the clients it
+would turn away. `/metrics` counts the handshakes refused for it as
+`tempeh_tls_post_quantum_refused_total`. Behind a CDN the list applies to
+the CDN's connection to tempeh, not the visitor's: require it there only
+once the CDN connects to origins post-quantum.
+
+The upstream side works the same way:
+
+```yaml
+upstream_post_quantum: require   # prefer is the default
+routes:
+  vault.example.com:
+    upstream: "https://10.0.0.20"
+    post_quantum: require        # for this route; empty takes upstream_post_quantum
+```
+
+With `require`, a connection to the upstream is TLS 1.3 with an ML-KEM
+group or none: an upstream that cannot is answered as unreachable (502,
+`upstream_error:tls`), its health check fails too, and the *status*
+page's connection list shows why. It needs an `https://` upstream; a
+plain `http://` one with `require` fails the load, and a route added on
+the dashboard with one is not used (`route not used` in the log). A
+route or backend
+says `prefer` to keep a classical upstream under `require`. Routes and
+backends take a changed value on reload, the main upstream at the
+restart. On the dashboard, the routes and backends editors offer it
+as *key exchange*, beside the certificate check.
+
 ## Seeing it
 
 Each client request tempeh ended TLS for carries the group agreed and whether it

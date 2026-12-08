@@ -69,7 +69,7 @@ func TestRoutesEditor(t *testing.T) {
 // its addresses, and gets one when it changes them; a URL's password is
 // never shown, and stays in the file when sent back as shown.
 func TestRoutesEditorKeepsFile(t *testing.T) {
-	e := setupWith(t, "routes:\n  shop.example.com: {upstream: \"https://u:pw@origin.example.net:8443/?t=1\"}\n")
+	e := setupWith(t, "routes:\n  shop.example.com: {upstream: \"https://u:pw@origin.example.net:8443/?t=1\", post_quantum: require}\n")
 	path := withConfigFile(t, e)
 	c := dashboardActions(t, e)
 	var src RoutesSource
@@ -83,10 +83,11 @@ func TestRoutesEditorKeepsFile(t *testing.T) {
 		t.Fatalf("save: %d %s", code, b)
 	}
 	fileHas(t, path, "https://u:pw@origin.example.net:8443/?t=1")
+	fileHas(t, path, "post_quantum: require") // a field the page shows no more than any other stays
 	fileLacks(t, path, "guarded")
 	_, b = c.do("GET", "/api/routes/shop.example.com/source", "", nil)
 	_ = json.Unmarshal([]byte(b), &src)
-	src.Routes[0].Upstream = UpstreamDoc{{URL: "http://192.0.2.20:8080"}}
+	src.Routes[0].Upstream = UpstreamDoc{{URL: "https://192.0.2.20:8443"}} // https: post_quantum: require stays
 	body, _ = json.Marshal(RoutesChange{Routes: src.Routes, Version: src.Version})
 	if code, b := c.do("PUT", "/api/routes/shop.example.com", string(body), nil); code != 200 {
 		t.Fatalf("new address: %d %s", code, b)
@@ -99,6 +100,9 @@ func TestBackendsEditor(t *testing.T) {
 	e := setup(t)
 	path := withConfigFile(t, e)
 	c := dashboardActions(t, e)
+	if code, b := c.do("PUT", "/api/backends/api", `{"version":"absent","backend":{"upstream":"http://192.0.2.30:8080","post_quantum":"require"}}`, nil); code != 400 || !strings.Contains(b, "https") {
+		t.Errorf("post-quantum required of a plain upstream: %d %s", code, b)
+	}
 	if code, b := c.do("PUT", "/api/backends/api", `{"version":"absent","backend":{"upstream":"http://192.0.2.30:8080","health":{"path":"/healthz"}}}`, nil); code != 200 {
 		t.Fatalf("save: %d %s", code, b)
 	}

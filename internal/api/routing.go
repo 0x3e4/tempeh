@@ -99,7 +99,7 @@ type RoutesSaved struct {
 var revertAfter = 60 * time.Second
 
 func (a *API) routesHost(w http.ResponseWriter, r *http.Request) (string, bool) {
-	host, _, err := config.CheckRoute(r.PathValue("host"), config.Route{Upstream: config.Upstreams{{URL: "http://x"}}}, config.TLSVerifyFull)
+	host, _, err := config.CheckRoute(r.PathValue("host"), config.Route{Upstream: config.Upstreams{{URL: "http://x"}}}, config.TLSVerifyFull, "")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "host must be a host name or *.domain")
 		return "", false

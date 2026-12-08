@@ -99,6 +99,11 @@ type Config struct {
 		Dir        string        `yaml:"dir"`
 		Reload     time.Duration `yaml:"reload"`      // 0: only on config reload
 		SelfSigned bool          `yaml:"self_signed"` // generate a certificate if none is configured (testing only)
+		// RequirePostQuantum names the hosts whose clients must agree a
+		// post-quantum key exchange: TLS 1.3 with an ML-KEM group, over
+		// HTTPS and HTTP/3. A host name, *.domain for its subdomains, or
+		// "*" for every name and connections without one.
+		RequirePostQuantum []string `yaml:"require_post_quantum"`
 	} `yaml:"tls"`
 	// Upstream is where requests go: a URL, or a list of URLs that serve the
 	// same sites, which tempeh spreads requests over (docs "Several
@@ -125,6 +130,11 @@ type Config struct {
 	// is checked: TLSVerifyFull, TLSVerifyIgnoreExpiry or TLSVerifyOff (or
 	// TEMPEH_UPSTREAM_TLS_VERIFY).
 	UpstreamTLSVerify string `yaml:"upstream_tls_verify"`
+	// UpstreamPostQuantum says whether a connection to an https upstream
+	// may be classical: PostQuantumPrefer offers the post-quantum groups
+	// first and takes what the upstream can, PostQuantumRequire refuses
+	// an upstream that cannot (TLS 1.3 with an ML-KEM group only).
+	UpstreamPostQuantum string `yaml:"upstream_post_quantum"`
 	// Routes send the requests for a host to an upstream of its own, such
 	// as a service hosted elsewhere. Keys are host names or *.domain, which
 	// stands for the subdomains. A key holds one route, or a list whose
@@ -938,6 +948,7 @@ func Default() *Config {
 	c.Upstream = Upstreams{{URL: "http://127.0.0.1:80"}}
 	c.UpstreamFailTimeout = 10 * time.Second
 	c.UpstreamTLSVerify = TLSVerifyFull
+	c.UpstreamPostQuantum = PostQuantumPrefer
 	c.Feeds.Every = 6 * time.Hour
 	c.Login.Window = 10 * time.Minute
 	c.Login.LongWindow = 24 * time.Hour
@@ -1042,6 +1053,9 @@ const (
 	TLSVerifyFull         = "full"          // the chain, the name and the dates
 	TLSVerifyIgnoreExpiry = "ignore_expiry" // the chain and the name: an expired certificate passes
 	TLSVerifyOff          = "off"           // nothing: self-signed certificates, any name
+
+	PostQuantumPrefer  = "prefer"  // post-quantum groups first, a classical one if that is all the other side can
+	PostQuantumRequire = "require" // TLS 1.3 with a post-quantum group, or no connection
 )
 
 // Route takes a host's requests, or those of them its conditions pick (a
@@ -1081,6 +1095,8 @@ type Route struct {
 	SNIFromHost bool `yaml:"sni_from_host"`
 	// TLSVerify is upstream_tls_verify for this route; empty inherits it.
 	TLSVerify string `yaml:"tls_verify"`
+	// PostQuantum is upstream_post_quantum for this route; empty inherits it.
+	PostQuantum string `yaml:"post_quantum"`
 	// Guarded: every connection to its addresses (and its health check's)
 	// is refused to loopback, link-local and metadata addresses and to
 	// tempeh's own ports, after the name was resolved, unless
@@ -1196,6 +1212,14 @@ func checkTLSVerify(key, v string) error {
 	return fmt.Errorf("%s must be %s, %s or %s, not %q", key, TLSVerifyFull, TLSVerifyIgnoreExpiry, TLSVerifyOff, v)
 }
 
+func checkPostQuantum(key, v string) error {
+	switch v {
+	case PostQuantumPrefer, PostQuantumRequire:
+		return nil
+	}
+	return fmt.Errorf("%s must be %s or %s, not %q", key, PostQuantumPrefer, PostQuantumRequire, v)
+}
+
 // checkUpstreams validates the routes and normalizes their keys and
 // defaults.
 func (c *Config) checkUpstreams() error {
@@ -1206,6 +1230,14 @@ func (c *Config) checkUpstreams() error {
 	c.upstreamAllow = allow
 	if err := checkTLSVerify("upstream_tls_verify", c.UpstreamTLSVerify); err != nil {
 		return err
+	}
+	if err := checkPostQuantum("upstream_post_quantum", c.UpstreamPostQuantum); err != nil {
+		return err
+	}
+	if c.UpstreamPostQuantum == PostQuantumRequire {
+		if err := c.Upstream.check("upstream_post_quantum: require needs an https:// upstream", true); err != nil {
+			return err
+		}
 	}
 	if err := c.checkBackends(); err != nil {
 		return err
@@ -1629,6 +1661,21 @@ func Load(path string) (*Config, error) {
 	}
 	if r := c.TLS.Reload; r != 0 && r < 10*time.Second {
 		return nil, errors.New("tls.reload must be 0 or at least 10s")
+	}
+	for i, h := range c.TLS.RequirePostQuantum {
+		if strings.TrimSpace(h) == "*" {
+			c.TLS.RequirePostQuantum[i] = "*"
+			continue
+		}
+		n, ok := HostPattern(h)
+		if _, err := netip.ParseAddr(strings.Trim(n, "[]")); !ok || err == nil {
+			// A client sends no name in the handshake for an address.
+			return nil, fmt.Errorf("tls.require_post_quantum: %q is not a host name, *.domain or *", h)
+		}
+		c.TLS.RequirePostQuantum[i] = n
+	}
+	if len(c.TLS.RequirePostQuantum) > 0 && c.Listen.HTTPS == "" {
+		return nil, errors.New("tls.require_post_quantum needs listen.https: without it tempeh ends no TLS of its own")
 	}
 	if c.Auth.Enabled && !slices.ContainsFunc(c.trusted, func(r proxyRange) bool { return r.name == "trusted" }) {
 		return nil, errors.New("auth.enabled needs trusted_proxies with the address of the proxy that asks: only it may (a named range such as cloudflare does not count, anyone can connect from it)")

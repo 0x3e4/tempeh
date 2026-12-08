@@ -165,11 +165,11 @@ func TestIdleTimeout(t *testing.T) {
 // connect bounds the dial and the TLS handshake.
 func TestConnectTimeout(t *testing.T) {
 	u, _ := url.Parse("http://203.0.113.1:80")
-	tr, ok := upstreamTransport(u, false, config.TLSVerifyFull, nil, nil, 2*time.Second).(*http.Transport)
+	tr, ok := upstreamTransport(u, false, config.TLSVerifyFull, false, nil, nil, 2*time.Second).(*http.Transport)
 	if !ok || tr.TLSHandshakeTimeout != 2*time.Second || tr.ResponseHeaderTimeout != 0 {
 		t.Fatalf("transport: %T %v", tr, tr)
 	}
-	tr, _ = upstreamTransport(u, false, config.TLSVerifyFull, nil, nil, 0).(*http.Transport)
+	tr, _ = upstreamTransport(u, false, config.TLSVerifyFull, false, nil, nil, 0).(*http.Transport)
 	if tr.TLSHandshakeTimeout != defaultConnectTimeout {
 		t.Errorf("default: %s", tr.TLSHandshakeTimeout)
 	}

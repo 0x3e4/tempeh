@@ -146,6 +146,7 @@ type RouteDoc struct {
 	Host        string      `yaml:"host,omitempty" json:"host,omitempty"`
 	SNIFromHost bool        `yaml:"sni_from_host,omitempty" json:"sni_from_host,omitempty"`
 	TLSVerify   string      `yaml:"tls_verify,omitempty" json:"tls_verify,omitempty"`
+	PostQuantum string      `yaml:"post_quantum,omitempty" json:"post_quantum,omitempty"`
 	Health      *HealthDoc  `yaml:"health,omitempty" json:"health,omitempty"`
 	Timeout     *TimeoutDoc `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 	Balance     *BalanceDoc `yaml:"balance,omitempty" json:"balance,omitempty"`
@@ -208,6 +209,7 @@ type BackendDoc struct {
 	Host        string      `yaml:"host,omitempty" json:"host,omitempty"`
 	SNIFromHost bool        `yaml:"sni_from_host,omitempty" json:"sni_from_host,omitempty"`
 	TLSVerify   string      `yaml:"tls_verify,omitempty" json:"tls_verify,omitempty"`
+	PostQuantum string      `yaml:"post_quantum,omitempty" json:"post_quantum,omitempty"`
 	Health      *HealthDoc  `yaml:"health,omitempty" json:"health,omitempty"`
 	Timeout     *TimeoutDoc `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 	Balance     *BalanceDoc `yaml:"balance,omitempty" json:"balance,omitempty"`
