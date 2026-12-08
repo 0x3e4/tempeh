@@ -179,7 +179,10 @@ The country is `client.country`, as the rules see it: from
 `geoip.header` where a trusted proxy sends one, otherwise from
 `geoip.database`. Without either, every client's is `XX`. The header
 may have any name but one HTTP or tempeh already uses (`X-Real-IP`,
-`X-Forwarded-*`, `Content-*`, `X-Tempeh-*` but `X-Tempeh-Country`).
+`X-Forwarded-*`, `Content-*`, `X-Tempeh-*` but `X-Tempeh-Country`), or
+one where a proxy names the client or who signed in (`CF-Connecting-IP`,
+`X-Original-URL`, `Remote-User`, `X-Auth-Request-*`): an app that reads
+the client there would read its country, on every host.
 
 A pseudo IPv4 is for an application that keeps only IPv4 addresses. It
 lies in 240.0.0.0/4, which no host on the Internet has, and comes from
@@ -202,3 +205,24 @@ your proxy must set or clear these headers itself.
 > [!NOTE]
 > A page your app makes by country needs `Vary` for the header, or the
 > [cache](caching.md#which-answer-for-which-request) gives the first visitor's page to all.
+
+## On the dashboard
+
+*configure → network* shows what `network` says for every host, the
+hosts with settings of their own, and how tempeh listens: its
+addresses, IPv4 and IPv6, HTTP/3, the largest request body, network
+error logging and an onion service. An admin changes the settings
+there, for every host or one; a host's value can be *as for every host*
+again, and × takes its entry out. It is written into tempeh.yaml
+([Written into tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml)).
+
+`ctl` does the same:
+
+```sh
+tempeh ctl network
+tempeh ctl network set all -grpc on -country-header CF-IPCountry
+tempeh ctl network set api.example.com -pseudo-ipv4 add -true-client-ip inherit
+tempeh ctl network off api.example.com
+```
+
+The API is `GET` and `PUT /v1/network` ([Admin API](reporting-and-grafana.md#admin-api-reference)).

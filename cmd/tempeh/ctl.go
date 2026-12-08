@@ -86,6 +86,14 @@ Commands:
   room-paths except <path>...|-none
                                   the paths that never wait, every host's,
                                   matched only as written
+  network                         what the upstream is told (country, True-Client-IP,
+                                  pseudo IPv4) and whether gRPC passes, for every
+                                  host and each of its own, and how tempeh listens
+  network set all|<host> [-grpc on|off] [-country-header <name>|off] [-true-client-ip on|off] [-pseudo-ipv4 off|add|overwrite]
+                                  change it, for every host or one (name or
+                                  *.domain; inherit: every host's); written
+                                  into tempeh.yaml
+  network off <host>              take a host's own entry out
   hosts                           the names served: hosts from tempeh.yaml
                                   and those added at runtime
   hosts add <name...>             serve these too (a host name or *.domain);
@@ -216,6 +224,8 @@ func cmdCtl(args []string) error {
 		return c.roomEvents(rest)
 	case "room-paths":
 		return c.roomPaths(rest)
+	case "network":
+		return c.network(rest)
 	case "hosts":
 		return c.hosts(rest)
 	case "routes":

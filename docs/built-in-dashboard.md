@@ -28,6 +28,7 @@ at its right end opens the pages.
 | | *waiting rooms* | the rooms open and the visitors inside and waiting, how many each takes (changed there by an admin), the upstreams' load `auto` judges by, the rooms over time (waiting, let in, the wait), the rooms set for a time and those for some paths, set there by an admin ([Waiting room](waiting-room.md#watching-it)) |
 | configure | *hosts* | the names served, those refused with 421, and for AI agents each host's [Markdown](markdown-for-agents.md#on-the-dashboard) and [search](search-for-agents.md#on-the-dashboard) |
 | | *upstreams* | the routes |
+| | *network* | what the upstream is told of the client (country, True-Client-IP, pseudo IPv4) and whether gRPC passes, for every host and a host's own, changed there by an admin; how tempeh listens ([Network](network.md#on-the-dashboard)) |
 | | *access* | shared links and API tokens, for those who may see them |
 | | *mcp* | the [MCP servers](mcp-servers.md#mcp-servers-on-the-dashboard) behind tempeh, which admins add and change; tempeh's own MCP server and the clients allowed |
 | | *integrations* | the services, each with its state, beside the one open ([more](#integrations-on-the-dashboard)) |

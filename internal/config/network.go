@@ -123,6 +123,10 @@ func checkNetwork(where string, o *NetworkOptions) error {
 	return nil
 }
 
+// CountryHeaderName is name in its canonical form if network.country_header
+// may take it, or why not.
+func CountryHeaderName(name string) (string, error) { return countryHeader(name) }
+
 // notCountryHeaders are headers that say something else to the upstream,
 // or that tempeh sets itself: a country header must not take their place.
 var notCountryHeaders = map[string]bool{
@@ -131,6 +135,18 @@ var notCountryHeaders = map[string]bool{
 	"Authorization": true, "Cookie": true, "Origin": true, "Referer": true, "User-Agent": true,
 	"Accept": true, "Accept-Encoding": true, "Accept-Language": true, "Forwarded": true,
 	"X-Real-Ip": true, "True-Client-Ip": true, "Via": true, "Expect": true, "Range": true,
+	// Where a proxy in front names the client or the path it asked for
+	// (edge clientSaid): an app that reads its address there would read
+	// a country, on every host, as the names are dropped on all.
+	"X-Client-Ip": true, "Cf-Connecting-Ip": true, "Cf-Connecting-Ipv6": true, "Fastly-Client-Ip": true,
+	"X-Cluster-Client-Ip": true, "X-Original-Forwarded-For": true, "X-Original-Url": true, "X-Rewrite-Url": true,
+	"X-Remote-Addr": true, "X-Remote-Ip": true,
+	// Who the visitor is, as a proxy that signed them in tells the app
+	// (cache credentialHeaders): every client would be the user "AT".
+	"X-Api-Key": true, "Api-Key": true, "X-Auth-Token": true, "X-Access-Token": true, "X-Id-Token": true,
+	"Remote-User": true, "Remote-Email": true, "Remote-Groups": true, "Remote-Name": true, "X-Remote-User": true,
+	"X-Webauth-User": true, "X-Authenticated-User": true, "X-User": true, "X-User-Id": true, "X-Email": true,
+	"X-Amz-Security-Token": true,
 }
 
 // countryHeader is name in its canonical form, if it may carry the
@@ -145,7 +161,8 @@ func countryHeader(name string) (string, error) {
 	c := textproto.CanonicalMIMEHeaderKey(name)
 	switch {
 	case notCountryHeaders[c], strings.HasPrefix(c, "Content-"), strings.HasPrefix(c, "X-Forwarded-"),
-		strings.HasPrefix(c, "Sec-"), strings.HasPrefix(c, "If-"),
+		strings.HasPrefix(c, "Sec-"), strings.HasPrefix(c, "If-"), strings.HasPrefix(c, "X-Auth-Request-"),
+		strings.HasPrefix(c, "Cf-Access-"),
 		strings.HasPrefix(c, "X-Tempeh-") && c != "X-Tempeh-Country":
 		return "", fmt.Errorf("%s says something else to the upstream", c)
 	}

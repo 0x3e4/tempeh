@@ -176,6 +176,7 @@ body[data-page="backups"] main [data-pg]:not([data-pg~="backups"]) { display: no
 /* settings: its parts are items in the sidebar; only the one picked shows */
 body[data-sec="hosts"] .settings__body [data-sec]:not([data-sec~="hosts"]),
 body[data-sec="upstreams"] .settings__body [data-sec]:not([data-sec~="upstreams"]),
+body[data-sec="network"] .settings__body [data-sec]:not([data-sec~="network"]),
 body[data-sec="access"] .settings__body [data-sec]:not([data-sec~="access"]),
 body[data-sec="mcp"] .settings__body [data-sec]:not([data-sec~="mcp"]),
 body[data-sec="integrations"] .settings__body [data-sec]:not([data-sec~="integrations"]),

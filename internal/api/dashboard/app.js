@@ -40,7 +40,7 @@
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
   const PAGES = ["overview", "statistics", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit", "backups", "cache", "rooms"];
   const STAT_TABS = ["requests", "visitors", "performance", "security", "cache", "upstream"]; // the statistics page's tabs
-  const SECTIONS = ["hosts", "upstreams", "access", "mcp", "integrations", "pages", "status"]; // the settings page's parts, hosts first
+  const SECTIONS = ["hosts", "upstreams", "network", "access", "mcp", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
   const PAGE = 25; // decisions a page, until one is picked (sizePick)
   const TWEEN_MS = 220; // --dur-short
@@ -1920,6 +1920,136 @@
         el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {name} out", { name: r.name }),
           onclick: () => doing(() => write("DELETE", "api/rooms/paths/" + encodeURIComponent(r.name)), tr("{name} is taken out.", { name: r.name })) }, "×"),
       ] : null)), { cls: "compact", label: tr("Rooms for some paths") }), never]);
+  }
+
+  // Network (configure → network): what the upstream is told of the client
+  // and whether gRPC passes, for every host and a host's own entry, and how
+  // tempeh listens; an admin changes it where tempeh.yaml is written here.
+  const networking = { gen: 0 };
+
+  async function loadNetwork() {
+    const gen = ++networking.gen;
+    try {
+      const rep = await api("api/network");
+      if (gen === networking.gen) renderNetwork(rep);
+    } catch (err) {
+      if (gen === networking.gen) stale($("network-hosts"), "api/network", err);
+    }
+  }
+
+  const networkEditable = () => allowed.admin && writesConfig();
+
+  // A host's value, or that it takes every host's.
+  const netOnOff = (v) => v == null ? el("span", { class: "meta" }, tr("as for every host")) : v ? mark("ok", tr("on")) : mark("off", tr("off"));
+  const netCountry = (v) => v == null ? el("span", { class: "meta" }, tr("as for every host")) : v ? el("code", {}, clean(v)) : mark("off", tr("not told"));
+  const netPseudo = (v) => v == null ? el("span", { class: "meta" }, tr("as for every host"))
+    : v === "add" ? trn("in {header}", { header: el("code", {}, "X-Tempeh-Pseudo-IPv4") }) : v === "overwrite" ? tr("in the client's place") : mark("off", tr("not told"));
+
+  function renderNetwork(rep) {
+    const edit = networkEditable(), item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
+    $("network-meta").textContent = edit ? tr("Written into tempeh.yaml, under network.")
+      : allowed.admin ? tr("Set in tempeh.yaml, under network: tempeh.yaml is not written here ({why}).", { why: clean((allowed.config && allowed.config.why) || "") })
+        : tr("Set in tempeh.yaml, under network.");
+    $("network-box").hidden = !edit;
+    const from = { header: tr("a trusted proxy's header (geoip.header)"), database: tr("the country database"), both: tr("a trusted proxy's header, else the country database") }[rep.country_from];
+    full($("network-all"),
+      item("gRPC", rep.grpc ? mark("ok", tr("passes as gRPC, judged on its first messages")) : mark("off", tr("goes on as any request"))),
+      item(tr("the client's country"), rep.country_header ? trn("in {header}", { header: el("code", {}, clean(rep.country_header)) }) : mark("off", tr("not told")),
+        rep.country_header ? el("span", { class: "fact__sub" }, from ? tr("from {where}", { where: from }) : tr("none known: XX for every client")) : null),
+      item("True-Client-IP", rep.true_client_ip ? mark("ok", tr("the client's address")) : mark("off", tr("not sent"))),
+      item(tr("an IPv6 client's pseudo IPv4"), netPseudo(rep.pseudo_ipv4 || "off")));
+    const hosts = rep.hosts || [];
+    if (!hosts.length) {
+      full($("network-hosts"), el("p", { class: "meta" }, tr("No host has settings of its own.")));
+    } else {
+      full($("network-hosts"), grid("network-hosts", hosts, [
+        { key: "host", label: tr("host"), sort: (h) => h.host },
+        { key: "grpc", label: "gRPC" },
+        { key: "country", label: tr("country header") },
+        { key: "tcip", label: "True-Client-IP" },
+        { key: "pseudo", label: tr("pseudo IPv4") },
+        edit ? { key: "act", label: el("span", {}, tr("change")) } : null, // an element: no label before the buttons in a stacked row
+      ], (h) => el("tr", { key: h.host },
+        el("td", { class: "fill" }, el("code", {}, clean(h.host))),
+        el("td", {}, netOnOff(h.grpc)),
+        el("td", {}, netCountry(h.country_header)),
+        el("td", {}, netOnOff(h.true_client_ip)),
+        el("td", {}, netPseudo(h.pseudo_ipv4)),
+        edit ? el("td", { class: "nowrap" },
+          el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Change {name}", { name: h.host }), onclick: () => editNetworkHost(h) }, tr("change")),
+          el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {name} out", { name: h.host }),
+            onclick: () => doing(() => write("DELETE", "api/network/hosts/" + encodeURIComponent(h.host)), tr("{name} is taken out.", { name: h.host })) }, "×")) : null),
+      { cls: "compact", label: tr("Hosts with settings of their own"), stack: true }));
+    }
+    const yes = (b) => b ? mark("ok", tr("yes")) : mark("off", tr("no"));
+    const mib = rep.max_size / (1 << 20);
+    full($("network-listen"),
+      item(tr("addresses"), (rep.listen || []).length ? (rep.listen || []).map((l, i) => [i ? " " : "", el("code", {}, clean(l))]) : "–"),
+      item(tr("IPv4 and IPv6"), yes(rep.dual_stack), rep.dual_stack ? null : el("span", { class: "fact__sub" }, tr("as the address names it"))),
+      item("HTTP/3", yes(rep.http3)),
+      item(tr("largest request body"), rep.max_size > 0 ? (Number.isInteger(mib) ? fmt(mib) + " MiB" : tr("{n} bytes", { n: fmt(rep.max_size) })) : tr("no bound"),
+        el("span", { class: "fact__sub" }, "limits.body.max_size")),
+      item(tr("network error logging"), yes(rep.nel)),
+      item(tr("onion service"), yes(rep.onion)));
+  }
+
+  // The form filled with a host's entry, to change it.
+  function editNetworkHost(h) {
+    $("network-host").value = h.host;
+    syncNetworkForm();
+    const how = (v) => v == null ? "inherit" : v ? "on" : "off";
+    $("network-grpc").value = how(h.grpc);
+    $("network-tcip").value = how(h.true_client_ip);
+    $("network-pseudo").value = h.pseudo_ipv4 == null ? "inherit" : h.pseudo_ipv4;
+    $("network-country-how").value = h.country_header == null ? "inherit" : h.country_header ? "set" : "off";
+    $("network-country").value = h.country_header || "";
+    syncNetworkForm();
+    $("network-box").open = true;
+    $("network-host").focus();
+  }
+
+  // inherit is for a host's own entry; the name only with "in the header named".
+  function syncNetworkForm() {
+    const host = $("network-host").value.trim(), every = !host || host === "*" || host.toLowerCase() === "all";
+    for (const id of ["network-grpc", "network-country-how", "network-tcip", "network-pseudo"]) {
+      const s = $(id), opt = s.querySelector("option[value=inherit]");
+      opt.disabled = every;
+      if (every && s.value === "inherit") s.value = "";
+    }
+    const named = $("network-country-how").value === "set";
+    $("network-country").disabled = !named;
+    $("network-country").required = named;
+  }
+
+  function wireNetwork() {
+    $("network-host").addEventListener("input", syncNetworkForm);
+    $("network-country-how").addEventListener("change", syncNetworkForm);
+    $("network-form").addEventListener("reset", () => setTimeout(syncNetworkForm));
+    $("network-form").onsubmit = (ev) => {
+      ev.preventDefault();
+      const host = $("network-host").value.trim(), body = {};
+      if (host) body.host = host;
+      for (const [id, key] of [["network-grpc", "grpc"], ["network-tcip", "true_client_ip"], ["network-pseudo", "pseudo_ipv4"]]) {
+        if ($(id).value) body[key] = $(id).value;
+      }
+      const how = $("network-country-how").value;
+      if (how === "set") body.country_header = $("network-country").value.trim();
+      else if (how === "off") body.country_header = "";
+      else if (how === "inherit") body.country_header = "inherit";
+      if (Object.keys(body).length === (host ? 1 : 0)) {
+        say(tr("Nothing to change: pick what to change."), true);
+        return;
+      }
+      if (how === "set" && !body.country_header) {
+        say(tr("Country header: the header's name, such as CF-IPCountry."), true);
+        return;
+      }
+      doing(async () => {
+        renderNetwork(await write("PUT", "api/network", JSON.stringify(body)));
+        $("network-form").reset();
+        $("network-box").open = false;
+      }, tr("Saved."));
+    };
   }
 
   function wireCache() {
@@ -9470,6 +9600,7 @@
     $("tokens-block").hidden = !allowed.admin;
     renderSections();
     if (state.page === "settings" && state.sec === "hosts") loadAgents();
+    if (state.page === "settings" && state.sec === "network") loadNetwork();
     $("alerts-block").hidden = !allowed.admin;
     if (alertRep.status === "fulfilled" && alertRep.value) renderAlerts(alertRep.value);
     $("keys-block").hidden = !allowed.admin;
@@ -9698,7 +9829,7 @@
     renderTabs();
     requestAnimationFrame(fitColumns);
     if (top) window.scrollTo({ top: 0 });
-    if (sec === "hosts" || sec === "access" || sec === "mcp" || sec === "integrations") refresh();
+    if (sec === "hosts" || sec === "network" || sec === "access" || sec === "mcp" || sec === "integrations") refresh();
   }
   // Access holds shared links and tokens; with neither allowed it goes.
   function renderSections() {
@@ -9912,6 +10043,7 @@
   wireRoomSettings();
   wireRoomEvents();
   wireRoomPaths();
+  wireNetwork();
   $("audit-q").value = auditing.q;
   let auditTyping = 0;
   $("audit-q").addEventListener("input", (ev) => {

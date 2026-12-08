@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Network page: *configure → network* on the dashboard shows what
+  `network` says for every host and the hosts with their own, with how
+  tempeh listens (addresses, IPv4 and IPv6, HTTP/3, the largest request
+  body, network error logging, an onion service); admins change it there,
+  written into tempeh.yaml. `GET`/`PUT /v1/network`,
+  `DELETE /v1/network/hosts/{host}` and `tempeh ctl network` do the same.
+  `network.country_header` takes no name where a proxy names the client
+  or who signed in (`CF-Connecting-IP`, `X-Original-URL`, `Remote-User`,
+  `X-Auth-Request-*` and the like).
 - Network: what the upstream is told of the client, each off by default,
   for every host or one under `network.hosts`. `network.country_header`
   names a header for the client's country (`client.country`: `XX` where

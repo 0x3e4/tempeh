@@ -225,6 +225,8 @@ const (
 	ShapeThresholds = "thresholds"
 	// ShapeRoomHost: a RoomHostDoc, an entry of waiting_room.hosts.
 	ShapeRoomHost = "room_host"
+	// ShapeNetworkHost: a NetworkHostDoc, an entry of network.hosts.
+	ShapeNetworkHost = "network_host"
 )
 
 // reshape decodes v, as JSON brought it, into the form shape names.
@@ -248,6 +250,10 @@ func reshape(shape string, v any) (any, error) {
 		return th, err
 	case ShapeRoomHost:
 		var d RoomHostDoc
+		err = json.Unmarshal(b, &d)
+		return d, err
+	case ShapeNetworkHost:
+		var d NetworkHostDoc
 		err = json.Unmarshal(b, &d)
 		return d, err
 	}

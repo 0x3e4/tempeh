@@ -70,17 +70,22 @@ func TestNetworkHeaders(t *testing.T) {
 		t.Errorf("default: %+v", n)
 	}
 	for in, want := range map[string]string{
-		"network: {pseudo_ipv4: yes}":                                "not off, add or overwrite",
-		"network: {hosts: {a.example.com: {pseudo_ipv4: on}}}":       "not off, add or overwrite",
-		"network: {country_header: \"X Country\"}":                   "not a header name",
-		"network: {country_header: X_Country}":                       "not a header name",
-		"network: {country_header: -X-Country}":                      "not a header name",
-		"network: {country_header: x-real-ip}":                       "something else",
-		"network: {country_header: X-Forwarded-Country}":             "something else",
-		"network: {country_header: x-tempeh-score}":                  "something else",
-		"network: {country_header: Content-Language}":                "something else",
-		"network: {hosts: {a.example.com: {country_header: host}}}":  "something else",
-		"network: {country_header: " + strings.Repeat("x", 65) + "}": "not a header name",
+		"network: {pseudo_ipv4: yes}":                                   "not off, add or overwrite",
+		"network: {hosts: {a.example.com: {pseudo_ipv4: on}}}":          "not off, add or overwrite",
+		"network: {country_header: \"X Country\"}":                      "not a header name",
+		"network: {country_header: X_Country}":                          "not a header name",
+		"network: {country_header: -X-Country}":                         "not a header name",
+		"network: {country_header: x-real-ip}":                          "something else",
+		"network: {country_header: X-Forwarded-Country}":                "something else",
+		"network: {country_header: x-tempeh-score}":                     "something else",
+		"network: {country_header: Content-Language}":                   "something else",
+		"network: {hosts: {a.example.com: {country_header: host}}}":     "something else",
+		"network: {country_header: CF-Connecting-IP}":                   "something else",
+		"network: {country_header: x-original-url}":                     "something else",
+		"network: {country_header: Remote-User}":                        "something else",
+		"network: {country_header: X-Auth-Request-User}":                "something else",
+		"network: {country_header: Cf-Access-Authenticated-User-Email}": "something else",
+		"network: {country_header: " + strings.Repeat("x", 65) + "}":    "not a header name",
 	} {
 		if _, err := loadYAML(t, in+"\n"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in, err, want)
