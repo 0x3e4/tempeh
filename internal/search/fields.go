@@ -147,6 +147,22 @@ var fields = []*Field{
 	{Name: "ja4_r", text: one(func(e *events.Event) string { return e.Request.TLS.JA4R })},
 	{Name: "tls_version", text: one(func(e *events.Event) string { return e.Request.TLS.Version })},
 	{Name: "alpn", text: one(func(e *events.Event) string { return e.Request.TLS.ALPN })},
+	// The key exchange agreed, and whether it and the hello were
+	// post-quantum: set where tempeh ended TLS itself, as log shipping
+	// sends them.
+	{Name: "tls_group", held: true, text: one(func(e *events.Event) string { return e.Request.TLS.Group })},
+	{Name: "tls_pq", kind: boolField, held: true, text: one(func(e *events.Event) string {
+		if e.Request.TLS.Group == "" {
+			return ""
+		}
+		return strconv.FormatBool(e.Request.TLS.PQ)
+	})},
+	{Name: "tls_pq_offered", kind: boolField, held: true, text: one(func(e *events.Event) string {
+		if e.Request.TLS.Group == "" {
+			return ""
+		}
+		return strconv.FormatBool(e.Request.TLS.PQOffered)
+	})},
 	// The cipher suites the hello offered, as ja4_r has them: each by its
 	// hex code and, where it is known, by its name.
 	{Name: "cipher", text: func(e *events.Event) []string {

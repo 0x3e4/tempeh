@@ -470,7 +470,8 @@
   function tlsFacts(t, c, link) {
     if (!t || !t.present) return [];
     const go = (q, title, text) => link ? el("button", { type: "button", class: "link", title, onclick: () => filterQuery(q) }, text) : text;
-    const said = [t.version ? JA4_VERSION[t.version] || clean(t.version) : null, t.alpn ? "alpn " + clean(t.alpn) : tr("no alpn"), t.sni ? clean("sni " + t.sni) : tr("no sni"),
+    const kex = t.group ? clean(t.group) + (t.pq ? " (" + tr("post-quantum") + ")" : t.pq_offered ? " (" + tr("classical, though post-quantum was offered") + ")" : " (" + tr("classical") + ")") : null;
+    const said = [t.version ? JA4_VERSION[t.version] || clean(t.version) : null, kex, t.alpn ? "alpn " + clean(t.alpn) : tr("no alpn"), t.sni ? clean("sni " + t.sni) : tr("no sni"),
       t.cipher_count ? tr("{n} ciphers", { n: fmt(t.cipher_count) }) : null, t.source === "header" ? null : t.grease ? "GREASE" : tr("no GREASE"),
       t.rtt_ms ? tr("round trip {ms} ms", { ms: clean(t.rtt_ms) }) : null, t.source === "header" ? tr("from the proxy's header") : null].filter(Boolean);
     const facts = [["tls", said.join(", ")]];
@@ -1190,6 +1191,10 @@
   }
 
   // ---- statistics ------------------------------------------------------------
+  // The key exchanges that hold against a quantum computer: ML-KEM, alone
+  // or hybrid (fingerprint.PostQuantum).
+  const PQ_GROUPS = new Set(["MLKEM512", "MLKEM768", "MLKEM1024", "SecP256r1MLKEM768", "X25519MLKEM768", "SecP384r1MLKEM1024"]);
+  const groupLabel = (k) => PQ_GROUPS.has(k) ? clean(k) + " · " + tr("post-quantum") : clean(k);
 
   // One report of the window, with the window before it (?compare), in
   // tabs: figures with a sparkline and what changed since, a chart, and the
@@ -1272,6 +1277,7 @@
         { key: "challenge", label: tr("challenged"), kind: "count", v: (s) => s.t.challenge || 0, swatch: "challenge" },
         { key: "tarpit", label: tr("tarpitted"), kind: "count", v: (s) => s.t.tarpit || 0, swatch: "tarpit" },
         { key: "shadow_block", label: tr("shadow rules would have blocked"), kind: "count", v: (s) => s.t.shadow_block || 0, swatch: "shadow" },
+        { key: "tls_pq", label: tr("TLS key exchanges post-quantum"), kind: "share", good: "up", v: (s) => part(s.t.tls_pq, (s.t.tls_pq || 0) + (s.t.tls_pq_offered || 0) + (s.t.tls_classical || 0)) },
       ],
       series: [{ key: "block", plot: 0 }, { key: "tarpit", plot: 0 }, { key: "challenge", plot: 0 }, { key: "shadow_block", plot: 0 }],
       rows: [1], axes: [fmt],
@@ -1280,7 +1286,7 @@
       none: () => tr("Nothing stopped {window}.", { window: inWindow() }),
       hint: () => tr("Blocks, challenges and tarpits add up here, and what shadow rules would have blocked."),
       tops: [["blocked_clients", tr("Blocked clients"), "ip"], ["blocked_paths", tr("Blocked paths"), "path"], ["blocked_countries", tr("Blocked countries"), "country"],
-        ["rules", tr("Rules that matched"), "rule"], ["bots", tr("Bots"), "bot"], ["networks", tr("Networks (ASN)"), "asn"]],
+        ["rules", tr("Rules that matched"), "rule"], ["bots", tr("Bots"), "bot"], ["networks", tr("Networks (ASN)"), "asn"], ["tls_groups", tr("Key exchange")]],
     },
     cache: {
       title: tr("Cache"),
@@ -2014,6 +2020,9 @@
     ["ja4_r", "", tr("the TLS fingerprint unhashed: its ciphers, extensions and signature algorithms as hex")],
     ["tls_version", "", tr("the TLS version agreed, as JA4 writes it: 13 for TLS 1.3, 12 for TLS 1.2")],
     ["alpn", "", tr("the first protocol the TLS hello offered, such as h2")],
+    ["tls_group", "", tr("the TLS key exchange agreed: x25519, X25519MLKEM768")],
+    ["tls_pq", "", tr("true where the key exchange was post-quantum, false where it was not")],
+    ["tls_pq_offered", "", tr("true where the hello offered a post-quantum key exchange")],
     ["cipher", "", tr("a cipher suite the hello offered, by name or hex: TLS_RSA_WITH_RC4_128_SHA, 0005")],
     ["sni", "", tr("the name in the TLS hello")],
     ["api", "", tr("an API, as openapi.apis names it")],
@@ -3888,6 +3897,7 @@
   function topLabel(dim, key) {
     if (dim === "rules") return clean(state.rules.get(key) || key);
     if (dim === "countries") return country(key, true);
+    if (dim === "tls_groups") return groupLabel(key);
     if (dim === "ciphers") {
       if (key === "other") return tr("others, not known to tempeh");
       const weak = [...tlsNames.weak].some((c) => tlsNames.ciphers[c] === key);
@@ -4724,8 +4734,10 @@
         (kind, key) => filterQuery(key === "none" ? "ja4:????????00_*" : key === "other" ? "_exists_:ja4 AND NOT _exists_:alpn AND NOT ja4:????????00_*" : "alpn:" + quoteQ(key))),
       topList("ciphers", tr("Cipher suites offered"), "tls", top.ciphers || [], (kind, key) => filterQuery("cipher:" + key)),
       hashes("ja4_b", tr("Cipher suite hashes"), (h) => "ja4:*_" + h + "_*"),
-      hashes("ja4_c", tr("Extension hashes"), (h) => "ja4:*_" + h));
+      hashes("ja4_c", tr("Extension hashes"), (h) => "ja4:*_" + h),
+      (top.tls_groups || []).length ? mix(tr("Key exchange"), top.tls_groups, sum(top.tls_groups), groupLabel, "tls_group", (kind, key) => filterQuery("tls_group:" + quoteQ(key))) : null);
   }
+
 
   // ---- bots ------------------------------------------------------------------
 

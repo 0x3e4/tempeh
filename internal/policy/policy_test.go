@@ -373,6 +373,40 @@ func TestTLSFields(t *testing.T) {
 	if got, err := empty.Eval(&engine.Request{Headers: map[string]string{}}, engine.PhaseRequest); err != nil || got != engine.True {
 		t.Fatalf("without TLS: %v, %v", got, err)
 	}
+	// The key exchange: post-quantum or not, and what the hello offered.
+	kex, err := Compile(Spec{ID: "k", When: `tls.present && !tls.pq && tls.pq_offered && tls.group == "x25519"`, Action: "block"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		tls  engine.TLSInfo
+		want engine.Tri
+	}{
+		{engine.TLSInfo{Present: true, Group: "x25519", PQOffered: true}, engine.True},
+		{engine.TLSInfo{Present: true, Group: "X25519MLKEM768", PQ: true, PQOffered: true}, engine.False},
+		{engine.TLSInfo{Present: true, Group: "x25519"}, engine.False},
+	} {
+		if got, err := kex.Eval(&engine.Request{Headers: map[string]string{}, TLS: c.tls}, engine.PhaseRequest); err != nil || got != c.want {
+			t.Errorf("%+v: %v, %v", c.tls, got, err)
+		}
+	}
+	// The rule docs/post-quantum.md gives: a JA4 from a proxy's header has
+	// no group, and is not a browser without a post-quantum offer.
+	doc, err := Compile(Spec{ID: "d", When: `tls.group != "" && !tls.pq_offered && client.claims_browser`, Action: "block"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := func(ti engine.TLSInfo) *engine.Request {
+		r := &engine.Request{Headers: map[string]string{}, TLS: ti}
+		r.Client.ClaimsBrowser = true
+		return r
+	}
+	if got, _ := doc.Eval(browser(engine.TLSInfo{Source: "header", Present: true, JA4: "t13d1516h2_8daaf6152771_e5627efa2ab1"}), engine.PhaseRequest); got != engine.False {
+		t.Errorf("behind a proxy: %v", got)
+	}
+	if got, _ := doc.Eval(browser(engine.TLSInfo{Source: "edge", Present: true, Group: "x25519"}), engine.PhaseRequest); got != engine.True {
+		t.Errorf("a classical hello: %v", got)
+	}
 }
 
 // What the dashboard's quick rule writes of a handshake (tlsPicks in

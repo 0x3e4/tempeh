@@ -15,6 +15,7 @@ import (
 // TLS extension IDs we care about.
 const (
 	extServerName          = 0x0000
+	extSupportedGroups     = 0x000a
 	extSignatureAlgorithms = 0x000d
 	extALPN                = 0x0010
 	extSupportedVersions   = 0x002b
@@ -33,6 +34,9 @@ type ClientHello struct {
 	ALPN              []string
 	SupportedVersions []uint16
 	SignatureAlgs     []uint16
+	// Groups are the key exchange groups it supports (supported_groups):
+	// x25519, X25519MLKEM768, ...
+	Groups []uint16
 }
 
 var errShort = errors.New("clienthello: truncated")
@@ -118,6 +122,12 @@ func ParseClientHello(msg []byte) (*ClientHello, error) {
 			for len(list) >= 2 {
 				v, _ := list.u16()
 				h.SupportedVersions = append(h.SupportedVersions, v)
+			}
+		case extSupportedGroups:
+			list, _ := data.vec16()
+			for len(list) >= 2 && len(h.Groups) < maxGroups {
+				v, _ := list.u16()
+				h.Groups = append(h.Groups, v)
 			}
 		case extSignatureAlgorithms:
 			list, _ := data.vec16()

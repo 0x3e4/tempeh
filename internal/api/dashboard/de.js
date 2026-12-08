@@ -1808,7 +1808,7 @@ self.tempehDE = {
   "Cipher suites offered": "Angebotene Cipher-Suites",
   "Extension hashes": "Hashes der Erweiterungen",
   "First protocol (ALPN)": "Erstes Protokoll (ALPN)",
-  "How clients said hello: the TLS versions and first protocols, the cipher suites they offered, and the JA4's hashes of their cipher suites and extensions. A hash is one TLS library and its settings: the same hash from many addresses is the same software.": "Wie Clients gegrüßt haben: TLS-Versionen und erste Protokolle, die angebotenen Cipher-Suites und die Hashes des JA4 über Cipher-Suites und Erweiterungen. Ein Hash steht für eine TLS-Bibliothek mit ihren Einstellungen: Derselbe Hash von vielen Adressen ist dieselbe Software.",
+  "How clients said hello: the TLS versions and first protocols, the cipher suites they offered, the JA4's hashes of their cipher suites and extensions, and the key exchange agreed, post-quantum or not. A hash is one TLS library and its settings: the same hash from many addresses is the same software.": "Wie Clients gegrüßt haben: TLS-Versionen und erste Protokolle, die angebotenen Cipher-Suites, die Hashes des JA4 über Cipher-Suites und Erweiterungen und der vereinbarte Schlüsseltausch, post-quanten-sicher oder nicht. Ein Hash steht für eine TLS-Bibliothek mit ihren Einstellungen: Derselbe Hash von vielen Adressen ist dieselbe Software.",
   "No TLS hellos {window}.": "Keine TLS-Handshakes {window}.",
   "Show the decisions that offered it": "Entscheidungen zeigen, die sie angeboten haben",
   "Show the decisions with the same cipher suites": "Entscheidungen mit denselben Cipher-Suites zeigen",
@@ -2584,5 +2584,13 @@ self.tempehDE = {
   "visitors waiting their turn": "Besucher, die warten, bis sie dran sind",
   "Set for a time": "Für eine Zeit gesetzt",
   "{n} open": "{n} offen",
-  "none open": "keiner offen"
+  "none open": "keiner offen",
+  "post-quantum": "post-quanten-sicher",
+  "classical, though post-quantum was offered": "klassisch, obwohl post-quanten-sicher angeboten",
+  "classical": "klassisch",
+  "TLS key exchanges post-quantum": "TLS-Schlüsseltausch post-quanten-sicher",
+  "Key exchange": "Schlüsseltausch",
+  "the TLS key exchange agreed: x25519, X25519MLKEM768": "der vereinbarte TLS-Schlüsseltausch: x25519, X25519MLKEM768",
+  "true where the key exchange was post-quantum, false where it was not": "true, wo der Schlüsseltausch post-quanten-sicher war, false, wo nicht",
+  "true where the hello offered a post-quantum key exchange": "true, wo das Hello einen post-quanten-sicheren Schlüsseltausch angeboten hat"
 };

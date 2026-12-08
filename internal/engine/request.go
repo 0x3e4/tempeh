@@ -161,6 +161,13 @@ type TLSInfo struct {
 	// "header" when the JA4 came from a trusted proxy (GREASE and the
 	// cipher count are then unknown).
 	Source string `json:"source,omitempty"`
+	// Group is the key exchange agreed, by its IANA name (x25519,
+	// X25519MLKEM768), and PQ says it holds against a quantum computer
+	// (fingerprint.PostQuantum); PQOffered says the hello offered such a
+	// group. Only where tempeh ended TLS itself.
+	Group     string `json:"group,omitempty"`
+	PQ        bool   `json:"pq,omitempty"`
+	PQOffered bool   `json:"pq_offered,omitempty"`
 }
 
 // TCPInfo describes the client's TCP connection, when tempeh accepted it
@@ -771,6 +778,9 @@ func (t *TLSInfo) activation() map[string]any {
 		"extensions":   list(raw.Extensions),
 		"sig_algs":     list(raw.Sigs),
 		"rtt_ms":       t.RTTms,
+		"group":        t.Group,
+		"pq":           t.PQ,
+		"pq_offered":   t.PQOffered,
 	}
 }
 

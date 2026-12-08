@@ -1851,9 +1851,13 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, v via) *engine.R
 		if len(h.ALPN) > 0 {
 			req.TLS.ALPN = h.ALPN[0]
 		}
+		req.TLS.Group, req.TLS.PQ = tlsGroup(r.TLS)
+		req.TLS.PQOffered = h.OffersPostQuantum()
 	} else if r.TLS != nil && !proxied {
 		// TLS terminated here, but the ClientHello could not be parsed.
 		req.TLS = engine.TLSInfo{Source: "edge", Present: true, Version: tlsVersionName(r.TLS)}
+		req.TLS.Group, req.TLS.PQ = tlsGroup(r.TLS)
+		req.TLS.PQOffered = req.TLS.PQ // it offered the one agreed, at least
 	} else if vouched && s.cfg.JA4Header != "" {
 		if ja4 := r.Header.Get(s.cfg.JA4Header); ja4 != "" {
 			req.TLS = engine.TLSInfo{Source: "header", Present: true, JA4: ja4, ALPN: alpnFromJA4(ja4)}
@@ -1990,6 +1994,16 @@ func alpnFromJA4(ja4 string) string {
 		return "http/1.1"
 	}
 	return ""
+}
+
+// tlsGroup is the key exchange a TLS connection agreed, by name, and
+// whether it is post-quantum; "" when none was (TLS 1.2 with RSA key
+// exchange) or the connection is not known.
+func tlsGroup(cs *tls.ConnectionState) (string, bool) {
+	if cs == nil || cs.CurveID == 0 {
+		return "", false
+	}
+	return fingerprint.GroupName(uint16(cs.CurveID)), fingerprint.PostQuantum(uint16(cs.CurveID))
 }
 
 func tlsVersionName(cs *tls.ConnectionState) string {

@@ -181,7 +181,8 @@ the last `stats.retention` (24 h):
 - totals, a time series by action, categories and status classes;
 - every top-N table, the TLS ones among them (`tls_versions` as JA4 writes
   them, `t13`; `alpn`; `ciphers`, each hello counting every cipher suite it
-  offers; `ja4_b` and `ja4_c`, the hashes), with `logins` and `login_failures` whole: every login
+  offers; `ja4_b` and `ja4_c`, the hashes; `tls_groups`, the key exchanges
+  agreed), with `logins` and `login_failures` whole: every login
   endpoint, not only the top N;
 - what answered and who asked: `status_codes`, `protocols`, `content_types`,
   `cache_statuses`, `cached_paths`, `cached_content_types`, `path_bytes`,

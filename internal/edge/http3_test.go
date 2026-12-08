@@ -58,6 +58,9 @@ func TestHTTP3(t *testing.T) {
 	if !tl.Present || !strings.HasPrefix(tl.JA4, "q13") || tl.ALPN != "h3" || ev.Request.Client.UATLSMismatch == false {
 		t.Errorf("tls info over QUIC: %+v (ua_tls_mismatch %v)", tl, ev.Request.Client.UATLSMismatch)
 	}
+	if tl.Group == "" || tl.PQ != strings.Contains(tl.Group, "MLKEM") {
+		t.Errorf("key exchange over QUIC: %q pq %v", tl.Group, tl.PQ)
+	}
 	if ev.Request.ClientIP != "127.0.0.1" || h.lastHdr.Get("X-Real-IP") != "127.0.0.1" {
 		t.Errorf("client %q, upstream saw %q", ev.Request.ClientIP, h.lastHdr.Get("X-Real-IP"))
 	}

@@ -163,6 +163,11 @@ func eventRecord(ev *events.Event, headers, full bool) *Record {
 		if r.TLS.SNI != "" {
 			add("sni", r.TLS.SNI)
 		}
+		if r.TLS.Group != "" {
+			add("tls_group", r.TLS.Group) // the key exchange agreed
+			add("tls_pq", r.TLS.PQ)
+			add("tls_pq_offered", r.TLS.PQOffered)
+		}
 	}
 	// The services' answers, for each service that looked the client up:
 	// lookup_<id> is found or not_found, and only a found answer ships its

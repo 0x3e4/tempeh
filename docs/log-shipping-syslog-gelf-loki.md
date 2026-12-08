@@ -145,6 +145,7 @@ Besides these, where they apply:
 | `trusted`, `overruled` | an `allow` rule decided, and the rules it [overruled](how-a-decision-is-made.md#how-a-decision-is-made) (not in `rules`) |
 | `sni` | the server name of the TLS handshake |
 | `alpn`, `ja4_r` | the first protocol the hello offered, and the hello unhashed (where tempeh ended TLS; see [The TLS hello](client-signals.md#the-tls-hello)) |
+| `tls_group`, `tls_pq`, `tls_pq_offered` | the key exchange agreed, whether it was post-quantum, and whether the hello offered one (where tempeh ended TLS; see [Post-quantum TLS](post-quantum.md#seeing-it)) |
 | `node` | the worker |
 | `headers` | with `include_headers: true` |
 | `lookup_<service>`, `lookup_<service>_<field>` | a client a service's [lookup](sigma-rules.md#lookups) asked about (below) |

@@ -82,6 +82,11 @@ type Observation struct {
 	// The request's method and the route its path belongs to
 	// (cost.Template), for the endpoints.
 	Method, Route string
+	// The TLS key exchange agreed (TLSInfo.Group), whether it is
+	// post-quantum, and whether the client offered such a group; "" where
+	// tempeh did not end TLS.
+	TLSGroup            string
+	TLSPQ, TLSPQOffered bool
 }
 
 // Dimensions of the top-N tables.
@@ -144,7 +149,7 @@ const maxCiphers = 64
 var dims = []string{Clients, BlockedClients, Rules, Paths, BlockedPaths, JA4, Countries, Hosts, AIClients, MCPCalls, Networks, MisdirectedHosts, Bots, BotScores,
 	Logins, LoginFailures, LoginAccounts, TLSVersions, ALPNs, CipherSuites, CipherHashes, ExtensionHashes,
 	StatusCodes, Protocols, ContentTypes, CacheStatuses, CachedPaths, CachedTypes, PathBytes,
-	Browsers, OSes, Devices, UserAgents, BlockedCountries, UpstreamStatusCodes, Pages, Referrers}
+	Browsers, OSes, Devices, UserAgents, BlockedCountries, UpstreamStatusCodes, Pages, Referrers, TLSGroups}
 
 // whole are the dimensions shown whole, never cut to the top n: their keys
 // are the configured login endpoints, few.
@@ -203,6 +208,7 @@ type bucket struct {
 	roomWaiting                uint64    // the most waiting at once (RoomWaiting)
 	up                         *Upstream // what the upstream did; nil while it did nothing
 	views                      Views
+	kex                        Kex       // how the TLS key exchanges went
 	ends                       endpoints // the busiest endpoints
 	actions                    map[string]uint64
 	categories                 map[string]uint64
@@ -434,6 +440,7 @@ func (a *Aggregator) Add(o Observation) {
 	o.RefusedHost = cutPath(o.RefusedHost)
 	o.Login, o.LoginAccount = cutPath(o.Login), cutPath(o.LoginAccount)
 	o.UpstreamError, o.Referrer = cutPath(o.UpstreamError), cutPath(o.Referrer)
+	o.TLSGroup = cutPath(o.TLSGroup)
 	end := endpointKey(&o)
 	blocked := o.Action == "block"
 	s := a.slot(o.Host, minute)
@@ -482,6 +489,7 @@ func (a *Aggregator) Add(o Observation) {
 		b.up.add(&o)
 	}
 	b.views.add(&o)
+	b.kex.add(&o)
 	b.actions[o.Action]++
 	if o.Banned {
 		b.actions["banned"]++
@@ -518,6 +526,7 @@ func keys(o *Observation, path string, add func(dim, key string, n uint64)) {
 	one(ALPNs, o.ALPN)
 	one(CipherHashes, o.CipherHash)
 	one(ExtensionHashes, o.ExtensionHash)
+	one(TLSGroups, o.TLSGroup)
 	for _, c := range o.Ciphers[:min(len(o.Ciphers), maxCiphers)] {
 		one(CipherSuites, c)
 	}
@@ -609,6 +618,11 @@ type Point struct {
 	PageViews    uint64 `json:"page_views,omitempty"`
 	Visits       uint64 `json:"visits,omitempty"`
 	BotPageViews uint64 `json:"bot_page_views,omitempty"`
+	// The requests whose TLS key exchange was post-quantum, classical
+	// though the client offered post-quantum, and classical (Kex).
+	TLSPQ        uint64 `json:"tls_pq,omitempty"`
+	TLSPQOffered uint64 `json:"tls_pq_offered,omitempty"`
+	TLSClassical uint64 `json:"tls_classical,omitempty"`
 }
 
 // total adds a minute to a report's totals.
@@ -627,6 +641,7 @@ func (b *bucket) total(t map[string]uint64) {
 	t["cached_requests"] += b.cached
 	t["cached_bytes"] += b.cachedBytes
 	b.views.total(t)
+	b.kex.total(t)
 }
 
 func (p *Point) addViews(v Views) {
@@ -721,6 +736,7 @@ func (a *Aggregator) Query(window, step time.Duration, n int) Report {
 			p.RoomWaiting = max(p.RoomWaiting, b.roomWaiting)
 			up.merge(b.up)
 			p.addViews(b.views)
+			p.addKex(b.kex)
 			sum, n = sum+b.roomWaitedSum, n+b.roomWaitedN
 			b.total(rep.Totals)
 			for k, v := range b.categories {

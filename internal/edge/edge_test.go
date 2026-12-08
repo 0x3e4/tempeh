@@ -526,6 +526,21 @@ func TestTLSFingerprint(t *testing.T) {
 	if !tl.Present || tl.Source != "edge" || !strings.HasPrefix(tl.JA4, "t13i") || tl.ALPN != "h2" || tl.GREASE {
 		t.Fatalf("tls info: %+v", tl)
 	}
+	// Go offers and agrees to the hybrid post-quantum key exchange.
+	if tl.Group != "X25519MLKEM768" || !tl.PQ || !tl.PQOffered {
+		t.Errorf("key exchange: %q pq %v offered %v", tl.Group, tl.PQ, tl.PQOffered)
+	}
+	if o := Observation(&ev); o.TLSGroup != "X25519MLKEM768" || !o.TLSPQ {
+		t.Errorf("observed key exchange: %q %v", o.TLSGroup, o.TLSPQ)
+	}
+	// A client of classical curves only.
+	classic := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}}}}
+	creq, _ := http.NewRequest("GET", "https://"+ln.Addr().String()+"/", nil)
+	if cresp, cev := h.do(classic, creq); cev.Request.TLS.Group != "x25519" || cev.Request.TLS.PQ || cev.Request.TLS.PQOffered {
+		t.Errorf("classical key exchange: %+v", cev.Request.TLS)
+	} else {
+		cresp.Body.Close()
+	}
 	if ev.Request.Proto != "HTTP/2.0" || ev.Request.Scheme != "https" {
 		t.Errorf("proto %s scheme %s", ev.Request.Proto, ev.Request.Scheme)
 	}

@@ -41,6 +41,7 @@ type Tally struct {
 	Statuses       map[string]uint64 `json:"statuses,omitempty"`
 	Upstream       *Upstream         `json:"upstream,omitempty"`
 	Views          Views             `json:"views,omitzero"`
+	Kex            Kex               `json:"kex,omitzero"`
 }
 
 func bump(m *map[string]uint64, key string) {
@@ -92,6 +93,7 @@ func (t *Tally) add(o *Observation) {
 		t.Upstream.add(o)
 	}
 	t.Views.add(o)
+	t.Kex.add(o)
 }
 
 // Day is one UTC day. Top keeps the busiest keys of each table; hosts have
@@ -462,6 +464,8 @@ func (a *Aggregator) QueryAll(host string, n int) (rep Report, ok bool) {
 			up.merge(t.Upstream)
 			p.addViews(t.Views)
 			t.Views.total(rep.Totals)
+			p.addKex(t.Kex)
+			t.Kex.total(rep.Totals)
 			wsum, wn = wsum+t.RoomWaitedSum, wn+t.RoomWaitedN
 			rep.Totals["room_let_in"] += t.RoomLetIn
 			rep.Totals["room_turned_away"] += t.RoomTurnedAway

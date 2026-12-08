@@ -80,6 +80,7 @@ nav:
       - several-workers-updates-without-downtime.md
       - several-hosts-redis.md
       - onion-services-tor.md
+      - post-quantum.md
       - network-errors.md
       - kernel-blocking.md
   - Detection:

@@ -427,6 +427,39 @@ func TestTLSFields(t *testing.T) {
 	}
 }
 
+// The key exchange: the group agreed, and whether it or the hello was
+// post-quantum; a request without a group known is neither true nor false.
+func TestKexFields(t *testing.T) {
+	m := func(q, group string, pq, offered bool) bool {
+		t.Helper()
+		p, err := Parse(q)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", q, err)
+		}
+		e := decisions()["scan"]
+		e.Request.TLS.Group, e.Request.TLS.PQ, e.Request.TLS.PQOffered = group, pq, offered
+		return p.Match(e)
+	}
+	for _, c := range []struct {
+		q, group    string
+		pq, offered bool
+		want        bool
+	}{
+		{"tls_group:X25519MLKEM768", "X25519MLKEM768", true, true, true},
+		{"tls_group:*MLKEM*", "x25519", false, true, false},
+		{"tls_pq:true", "X25519MLKEM768", true, true, true},
+		{"tls_pq:false", "x25519", false, true, true},
+		{"tls_pq:false", "", false, false, false},
+		{"tls_pq_offered:true", "x25519", false, true, true},
+		{"tls_pq_offered:false", "x25519", false, false, true},
+		{"tls_pq_offered:false", "", false, false, false},
+	} {
+		if got := m(c.q, c.group, c.pq, c.offered); got != c.want {
+			t.Errorf("%s on %q: %v", c.q, c.group, got)
+		}
+	}
+}
+
 // An allow rule decided: rules holds the rules that counted, overruled
 // those it overruled, trusted the allow rule.
 func TestTrustedFields(t *testing.T) {

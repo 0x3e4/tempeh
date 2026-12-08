@@ -52,6 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the cache, no answer, p50 and p95 from a latency histogram of their
   own, and the requests of each step. The statistics page lists them on
   requests, performance and upstream, in a table to sort by any column.
+- Post-quantum TLS made visible. Where tempeh ends TLS, a decision keeps
+  the key exchange agreed (`tls.group`, `X25519MLKEM768` or `x25519`),
+  whether it was post-quantum (`tls.pq`) and whether the hello offered a
+  post-quantum group (`tls.pq_offered`, from its `supported_groups`). The
+  search finds `tls_group`, `tls_pq` and `tls_pq_offered`, log shipping
+  sends them, and rules read them. `/v1/stats` counts `tls_pq`,
+  `tls_pq_offered` and `tls_classical` in the totals and each point, with
+  the table `tls_groups`; the statistics page shows the share post-quantum
+  on the security tab and the overview's TLS panel the key exchanges. See
+  [Post-quantum TLS](docs/post-quantum.md).
 - MCP: `tempeh_search_history` searches the decisions older than those
   in memory, in the log system `events.history` reads (Graylog, Loki,
   OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`

@@ -165,7 +165,7 @@ reduced motion nothing glides.
 ## Statistics
 
 *statistics* takes the window and the host of the overview and splits
-what happened into six tabs. Each has four figures, a chart and its top
+what happened into six tabs. Each has four figures (security five), a chart and its top
 lists; the tab is in the address (`?page=statistics&tab=visitors`).
 
 | Tab | Figures | Top lists |
@@ -173,7 +173,7 @@ lists; the tab is in the address (`?page=statistics&tab=visitors`).
 | requests | requests, bytes sent, the upstream's shares of 4xx and 5xx | status codes, paths, paths by bytes, content types, HTTP versions |
 | visitors | [visits and page views](reporting-and-grafana.md#page-views-and-visits), views a visit, bots' views | pages, referrers, browsers, systems, devices |
 | performance | the upstream's p50, p95, p99 and mean | the upstream's status codes |
-| security | blocked, challenged, tarpitted, shadow blocks | blocked clients, paths, countries; rules, bots |
+| security | blocked, challenged, tarpitted, shadow blocks, the share of [TLS post-quantum](post-quantum.md#seeing-it) | blocked clients, paths, countries; rules, bots, networks, key exchanges |
 | cache | the share from the cache, its requests and bytes | what it did, its paths and types |
 | upstream | answers, no answer, its share, new connections | the upstream's status codes, why it failed |
 
@@ -437,6 +437,7 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `proxy` (`cloudflare`, or `trusted` for another; see [Behind a CDN](behind-a-cdn.md#in-the-rules)), `proxy_proof` (`ok`, `missing`, `wrong`),
 `swarm` (a [swarm](swarms.md#swarms) by its id), `intent_family` and `intent_step` (an agent run's framework and step numbers, `intent_step:[8900 TO 9000]`; see [Agent runs](attacks.md#what-an-attack-is)),
 `user_agent` (`ua`), `ja4`, `ja4_r`, `tls_version` (`13` for TLS 1.3), `alpn`,
+`tls_group` (the key exchange agreed), `tls_pq` and `tls_pq_offered` (`true` or `false`; see [Post-quantum TLS](post-quantum.md#seeing-it)),
 `cipher` (a cipher suite the hello offered, by hex or name), `sni`, `api`, `api_operation` (`op`),
 `mcp_endpoint` (`mcp`), `login` (a [login endpoint](logins.md#logins),
 as the Logins panel names it), `login_failed` (`true` or `false`),

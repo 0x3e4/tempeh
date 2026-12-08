@@ -994,6 +994,11 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 /* statistics: a tab picks what the figures, the chart and the tables show. The colours of the lines that share a row are told apart under colour blindness too (4xx blue by 5xx red, views by visits); the percentiles are one hue, light for the slowest */
 .statistics__tabs { flex-wrap: wrap; margin-bottom: var(--space-md); }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0 var(--gap-columns); border-block: var(--rule-hair) solid var(--color-rule); margin-bottom: var(--space-lg); }
+/* Five figures (security) share one row where four would. */
+.kpis:has(> .kpi:nth-child(5)) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+/* The tiles of a row share their rows, so a label on two lines keeps the
+   values beside it level. */
+.kpis > .kpi { grid-row: span 3; grid-template-rows: subgrid; }
 .kpi { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: var(--space-2xs) var(--space-sm); padding: var(--space-sm) 0; min-width: 0; }
 .kpi__label { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-xs); color: var(--color-muted); font-size: var(--text-xs); }
 .kpi__value { font-weight: 400; font-stretch: var(--stretch-display); font-size: var(--text-2xl); line-height: 1.1; min-width: 0; overflow-wrap: break-word; }

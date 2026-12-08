@@ -38,6 +38,7 @@ type minuteJSON struct {
 	Up             *Upstream                    `json:"up,omitempty"`
 	Views          Views                        `json:"v,omitzero"`
 	Endpoints      map[string]*endpoint         `json:"e,omitempty"`
+	Kex            Kex                          `json:"k,omitzero"`
 }
 
 // keptMinute is one minute of every host and of each host with
@@ -51,7 +52,7 @@ func (b *bucket) kept() minuteJSON {
 	m := minuteJSON{Minute: b.minute, Requests: b.requests, Response: b.response, Saved: b.saved, SavedBytes: b.savedBytes,
 		CacheAsked: b.cacheAsked, Cached: b.cached, CachedBytes: b.cachedBytes,
 		RoomLetIn: b.roomLetIn, RoomTurnedAway: b.roomTurnedAway, RoomWaitedSum: b.roomWaitedSum, RoomWaitedN: b.roomWaitedN, RoomWaiting: b.roomWaiting,
-		Actions: b.actions, Categories: b.categories, Statuses: b.statuses, Countries: b.countries, Up: b.up, Views: b.views, Endpoints: b.ends.m}
+		Actions: b.actions, Categories: b.categories, Statuses: b.statuses, Countries: b.countries, Up: b.up, Views: b.views, Endpoints: b.ends.m, Kex: b.kex}
 	if len(b.top) > 0 {
 		m.Top = make(map[string]map[string]uint64, len(b.top))
 		for d, t := range b.top {
@@ -68,7 +69,7 @@ func (m minuteJSON) bucket(k int) bucket {
 		cacheAsked: m.CacheAsked, cached: m.Cached, cachedBytes: m.CachedBytes,
 		roomLetIn: m.RoomLetIn, roomTurnedAway: m.RoomTurnedAway, roomWaitedSum: m.RoomWaitedSum, roomWaitedN: m.RoomWaitedN, roomWaiting: m.RoomWaiting,
 		actions: held(m.Actions, maxKinds), categories: held(m.Categories, maxKinds), statuses: classes(m.Statuses), countries: nonNil(m.Countries),
-		views: m.Views, top: map[string]*topK{}, ends: endpoints{m: heldEndpoints(m.Endpoints, k), k: k}}
+		views: m.Views, kex: m.Kex, top: map[string]*topK{}, ends: endpoints{m: heldEndpoints(m.Endpoints, k), k: k}}
 	if m.Up != nil {
 		b.up = &Upstream{}
 		b.up.merge(m.Up) // held to the histogram's buckets and the kinds of failure

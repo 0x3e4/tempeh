@@ -74,6 +74,11 @@ a CDN or another proxy that ends TLS, the handshake tempeh sees is the
 proxy's, and tempeh takes the client's JA4 only from the proxy's header
 (`ja4_header`).
 
+The hello's `supported_groups` say which key exchanges a client can do,
+and the handshake which one it got: `tls.group`, with `tls.pq` and
+`tls.pq_offered` for post-quantum. [Post-quantum TLS](post-quantum.md)
+has the details.
+
 ### Cipher suites
 
 A cipher suite is one way to secure a connection: how both sides agree on a

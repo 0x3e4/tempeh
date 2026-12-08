@@ -18,8 +18,11 @@ var tlsVersions = map[string]bool{"13": true, "12": true, "11": true, "10": true
 // by name, one not known as "other". The version is the JA4's first three
 // characters, t13 for TLS 1.3 over TCP, q13 over QUIC: the search finds it
 // as ja4:t13*. Nothing for a request without TLS, or with a JA4 that is
-// not one.
+// not one. And the key exchange agreed, where tempeh ended TLS itself.
 func TLSKeys(o *stats.Observation, t *engine.TLSInfo) {
+	if t.Present && t.Group != "" {
+		o.TLSGroup, o.TLSPQ, o.TLSPQOffered = t.Group, t.PQ, t.PQOffered || t.PQ
+	}
 	if !t.Present || !ja4Format.MatchString(t.JA4) {
 		return
 	}
