@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/body"
+	"github.com/0x3e4/tempeh/internal/netguard"
 )
 
 // API is one API whose requests are checked against its OpenAPI document,
@@ -239,13 +240,26 @@ type entry struct {
 
 // NewSet fetches documents on upstreams with fetch.
 func NewSet(fetch Fetch, log *slog.Logger) *Set {
-	return &Set{upstream: fetch, log: log, now: time.Now, inflight: make(chan struct{}, 4),
-		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("too many redirects")
-			}
-			return nil
-		}}}
+	return &Set{upstream: fetch, log: log, now: time.Now, inflight: make(chan struct{}, 4), client: specClient()}
+}
+
+// specClient fetches a document from a URL elsewhere (spec: https://...).
+// Never from the cloud's instance metadata, nor by a redirect to it or to
+// another scheme; loopback stays, where an internal docs server on the
+// same host may serve it.
+func specClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: netguard.MetadataControl}
+	t.DialContext = d.DialContext
+	return &http.Client{Timeout: 15 * time.Second, Transport: t, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errors.New("too many redirects")
+		}
+		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+			return fmt.Errorf("a redirect to a %s URL", req.URL.Scheme)
+		}
+		return nil
+	}}
 }
 
 // Configure takes up the APIs of a (reloaded) configuration. Documents

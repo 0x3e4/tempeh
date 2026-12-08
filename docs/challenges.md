@@ -252,7 +252,11 @@ challenge:
 ```
 
 `private_tokens` is read at startup. `issuers` are the issuers' server
-names; `max_age` is 1m to 1h.
+names; `max_age` is 1m to 1h. Their keys are fetched over https from
+public addresses only, a redirect included: never tempeh's own host, a
+private network or the cloud's metadata. Only tempeh.yaml sets them; a
+[restore](backup-and-restore.md#putting-sections-back) leaves them as
+they are.
 
 ### How a Private Access Token is redeemed
 

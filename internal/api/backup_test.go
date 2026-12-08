@@ -294,17 +294,21 @@ func TestMaskSecrets(t *testing.T) {
 		"      host: a.example.com",
 		"  - https://user:pw@hooks.example.com/x?sig=1",
 		"  # old password was hunter2",
+		"tls:",
+		"  key_file: |",
+		"    PEMINLINE",
+		"  client_secret_file: /run/secrets/oidc",
 		"upstream: http://10.0.0.5:8080",
 	}, "\n")
 	out := maskSecrets(in)
-	for _, secret := range []string{"s3cr3t", "token=abc", "Bearer", "MIIEsecret", "BEGIN KEY", "zzz", "listsecret", "itempw", "pw@", "sig=1", "hunter2"} {
+	for _, secret := range []string{"s3cr3t", "token=abc", "Bearer", "MIIEsecret", "BEGIN KEY", "zzz", "listsecret", "itempw", "pw@", "sig=1", "hunter2", "PEMINLINE"} {
 		if strings.Contains(out, secret) {
 			t.Errorf("%q shows:\n%s", secret, out)
 		}
 	}
 	for _, shown := range []string{"  hosts: [shop.example.com]", "    issuer: https://id.example.com/realms/x?…",
 		"  roles: {admin: [ops]}", "upstream: http://10.0.0.5:8080", "    client_secret: …", "    Authorization: …",
-		"      host: a.example.com", "    - name: a"} {
+		"      host: a.example.com", "    - name: a", "  client_secret_file: /run/secrets/oidc"} {
 		if !strings.Contains(out, shown) {
 			t.Errorf("%q does not show:\n%s", shown, out)
 		}

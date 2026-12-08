@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -34,10 +33,12 @@ import (
 
 // localSections are the settings of tempeh.yaml a restore never touches:
 // those of this machine (its ports, certificates, paths, its link to the
-// other workers), and write_config, which decides whether the file is
-// written at all. They show in a snapshot, and stay as they are.
+// other workers), write_config, which decides whether the file is written
+// at all, and upstream and upstream_allow, the addresses only tempeh.yaml
+// may send to past the route guard. They show in a snapshot, and stay as
+// they are.
 var localSections = []string{"listen", "tls", "admin", "cluster", "state", "events", "audit", "logging", "write_config",
-	"kernel", "geoip", "backup", "policies", "policies_dir"}
+	"kernel", "geoip", "backup", "policies", "policies_dir", "upstream", "upstream_allow"}
 
 // localPaths are settings of this machine inside sections a restore puts
 // back: a section whose snapshot has another value at one of them is not
@@ -455,12 +456,7 @@ func configSections(now, then []byte) ([]BackupSection, error) {
 		if sec.Local {
 			sec.Refused = k + " is a setting of this machine, which a restore leaves alone: change it in tempeh.yaml"
 		} else if sec.State != sectionSame {
-			for _, p := range localPaths {
-				if p[0] == k && !reflect.DeepEqual(valueAt(nowData, p), valueAt(thenData, p)) {
-					sec.Refused = fmt.Sprintf("%s is a setting of this machine, and the snapshot has it otherwise: change it in tempeh.yaml to what the snapshot has first, or put %s back by hand", strings.Join(p, "."), k)
-					break
-				}
-			}
+			sec.Refused = restoreRefused(k, nowData, thenData, "the snapshot")
 		}
 		out = append(out, sec)
 	}
@@ -507,7 +503,10 @@ func maskSecrets(text string) string {
 		case m != nil:
 			key := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m[1]), "-"))
 			key = strings.TrimSuffix(strings.TrimSpace(strings.TrimSuffix(key, ":")), ":")
-			if diffSecretKey.MatchString(key) || strings.ToLower(key) != key {
+			if v := strings.TrimSpace(m[2]); machinePathKey(key) && v != "" && !strings.ContainsAny(v[:1], "{[|>&*!") {
+				// A file's or directory's path: no secret, and what a
+				// restore would point tempeh at must show.
+			} else if diffSecretKey.MatchString(key) || strings.ToLower(key) != key {
 				lines[i] = m[1] + " …"
 				under = len(m[1]) - len(strings.TrimLeft(strings.TrimPrefix(strings.TrimLeft(m[1], " "), "-"), " ")) // the key's column
 			} else if diffSecretKey.MatchString(m[2]) {

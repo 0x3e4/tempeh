@@ -155,15 +155,33 @@ the file (`config_diff`, redacted as for every change).
 > `listen`, `tls`, `admin`, `cluster`, `state`, `events`, `audit`,
 > `logging`, `kernel`, `geoip`, `backup`, `policies`, `policies_dir`, and
 > `write_config`. They name ports, certificates and paths of this host,
-> which a snapshot made elsewhere or long ago gets wrong. Change them in
-> the file.
+> which a snapshot made elsewhere or long ago gets wrong. `upstream` and
+> `upstream_allow` stay too: only the file sends past the
+> [route guard](routes-and-backends.md#routes-and-backends). Change them
+> in the file.
 
 Some sections hold such a setting among others: `dashboard` (`listen`,
 `docs_dir`, `mcp.listen`), `sigma` (`paths`, `custom_dir`, `sync.dir`),
 `feeds.dir`, `integrations.dir`, `challenge.key_file` and
-`stats.history_dir`. Where the snapshot has another value there, the
-section is not put back, and `show` says which: set it in the file to
-what the snapshot has first, or change the section by hand.
+`stats.history_dir`. So does every key named `dir` or `file`, or ending
+in `_dir` or `_file`, wherever it stands (`dashboard.oidc.client_secret_file`,
+a CA file of an integration). Where the snapshot has another value there,
+the section is not put back, and `show` says which: set it in the file to
+what the snapshot has first, or change the section by hand. The diff
+shows such a path as it is, a secret's file too: a path is no secret.
+
+A restore puts back no more than the dashboard and the API could set,
+or what the file already has. So `show` also refuses:
+
+| Section | Refused when the snapshot has |
+| --- | --- |
+| `routes`, `backends` | one off the guard (no `guarded: true`) whose addresses, health check, Host or SNI the file has no such one off the guard for |
+| `openapi` | a document fetched from a URL (`spec: https://...`) the file does not name |
+| `challenge` | other `private_tokens` (the issuers whose tokens clear a challenge) |
+
+A snapshot is not signed. One taken in from elsewhere is as good as
+who made it, and these guards keep it from reaching where only the file
+may: this machine's files, its loopback and the cloud's metadata.
 
 A restore of tempeh.yaml needs the file to be writable
 ([write_config](changing-things-from-the-dashboard.md#written-into-tempehyaml)).
@@ -184,7 +202,7 @@ again. The secrets of an imported snapshot ask for their passphrase
 once ticked.
 
 A restore of what decides where the dashboard's own host goes (`hosts`,
-`routes`, `backends`, `upstream` and its settings, `origin_lock`,
+`routes`, `backends`, the `upstream_...` settings, `origin_lock`,
 `trusted_proxies`, `proxy_proof`, `dashboard`) asks for that host typed,
 as the [route editor](routes-and-backends.md#routes-and-backends) does.
 The page then confirms the restore through the new route. If it cannot

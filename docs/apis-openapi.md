@@ -68,8 +68,12 @@ in the log, in `tempeh check` and in the answer to a reload.
 
 `spec` can also be a path on the upstream, or an `http(s)://` URL. A user
 and password or a key in its query are kept out of the status, the
-dashboard and the log. `file` reads one from disk, which `tempeh check`
-already loads.
+dashboard and the log. A URL is never fetched from the cloud's instance
+metadata, nor by a redirect there or to another scheme (at most three
+redirects); loopback stays, for docs served on the same host. Only
+tempeh.yaml names such a URL: a [restore](backup-and-restore.md#putting-sections-back)
+does not bring in one the file lacks. `file` reads one from disk, which
+`tempeh check` already loads.
 
 A `*.` host that fetches its document from the upstream (`spec: auto` or a
 path) names in `document_host` the served name it is fetched under. One

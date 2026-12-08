@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Restore: a snapshot puts back no more than the dashboard and the API
+  could set, or what tempeh.yaml already has. `upstream` and
+  `upstream_allow` are left alone like the machine's other settings. A
+  section is refused when the snapshot has a route or backend off the
+  route guard that the file has no such one off the guard for, a
+  document fetched from a URL the file does not name (`openapi`), other
+  `challenge.private_tokens`, or another value at any key named `dir` or
+  `file` or ending in `_dir` or `_file` (`dashboard.oidc.client_secret_file`
+  and the like). The diff shows such paths unmasked. An archive is not
+  signed, so one imported from elsewhere could point tempeh at the
+  machine's files, its loopback or the cloud's metadata.
+- Several hosts: each worker checks a change another worker passes on
+  against its own file. A section put back elsewhere that a restore here
+  would refuse (this worker's machine settings, a route off the guard),
+  or a change of a section a restore leaves alone, is not written; the
+  audit log has it as failed.
+- An OpenAPI document fetched from a URL is never fetched from the
+  cloud's instance metadata, nor by a redirect there or to a scheme
+  other than http(s).
+- Privacy Pass issuer directories are fetched from public addresses only,
+  over https, a redirect included.
+
 ## [0.39.0] - 2026-12-08
 
 ### Added

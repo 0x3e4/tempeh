@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/netguard"
 )
 
 // DirectoryPaths are where an issuer lists its keys: RFC 9578's path, then
@@ -41,7 +44,7 @@ type issuer struct {
 
 // NewIssuers takes the tokens of the issuers named (their server names).
 func NewIssuers(names []string, refresh time.Duration, log *slog.Logger) *Issuers {
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := issuerClient()
 	is := &Issuers{names: names, refresh: refresh, log: log, now: time.Now, state: map[string]*issuer{}}
 	is.Fetch = func(ctx context.Context, url string) ([]byte, error) {
 		req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
@@ -63,6 +66,24 @@ func NewIssuers(names []string, refresh time.Duration, log *slog.Logger) *Issuer
 		is.state[n] = &issuer{}
 	}
 	return is
+}
+
+// issuerClient reads issuer directories: public addresses only (an issuer
+// is a server on the internet, never tempeh's own host, the network it
+// stands in or the cloud's metadata), over https, a redirect included.
+func issuerClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: netguard.PublicControl}
+	t.DialContext = d.DialContext
+	return &http.Client{Timeout: 15 * time.Second, Transport: t, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errors.New("too many redirects")
+		}
+		if req.URL.Scheme != "https" {
+			return fmt.Errorf("a redirect to a %s URL, not https", req.URL.Scheme)
+		}
+		return nil
+	}}
 }
 
 // Offer is an issuer a challenge can name, with the key it names.

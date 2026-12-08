@@ -267,6 +267,14 @@ func (a *API) ApplyShared(from string, ops []ConfigOp) error {
 		log.Warn("config change from another worker not written", "outcome", "failure", "err", err)
 		return err
 	}
+	why, err := a.sharedRefused(ops)
+	if err == nil && why != "" {
+		err = errors.New(why + ": change it here by hand")
+	}
+	if err != nil {
+		log.Warn("config change from another worker not written", "outcome", "failure", "err", redactSecrets(err.Error()))
+		return err
+	}
 	var res confedit.Result
 	changes, err := a.changes(copyOps(ops))
 	if err == nil {

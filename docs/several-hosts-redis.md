@@ -94,6 +94,15 @@ each host keeps its own, of its own tempeh.yaml. A restore made on one
 passes its changes on like any other, the file's sections through the
 config stream and the rules through their hashes.
 
+Each worker checks what comes in against its own file, as ports, paths,
+key files and routes off the guard differ from host to host. A section
+put back elsewhere is not written here when a restore here would be
+refused too ([what a restore refuses](backup-and-restore.md#putting-sections-back)):
+it would change this worker's machine settings (`dashboard.listen`, a
+key ending in `_file` ...) or take a route off the guard this file has
+on it. Nor is a change of a section a restore leaves alone. The audit log has it as failed, with
+the setting: change it on that host by hand.
+
 `ctl status` lists the workers that are running. The dashboard's *system* →
 *status* shows each worker's state, version (marked when it differs from the
 one you look at), start and last heartbeat.
