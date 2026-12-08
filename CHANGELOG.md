@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-08
+
 ### Added
 
 - Network page: *configure → network* on the dashboard shows what
@@ -3137,7 +3139,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/0x3e4/tempeh/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/0x3e4/tempeh/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/0x3e4/tempeh/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/0x3e4/tempeh/compare/v0.36.0...v0.36.1
