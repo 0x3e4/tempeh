@@ -927,6 +927,8 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 .pages__group { display: grid; gap: var(--space-sm); min-width: 0; margin: 0; padding: 0; border: 0; }
 .pages__group + .pages__group { margin-top: var(--space-md); padding-top: var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); }
 .pages__legend { margin-bottom: var(--space-xs); padding: 0; color: var(--color-ink); font-size: var(--text-sm); }
+.pages__framed { display: grid; gap: var(--space-sm); min-width: 0; }
+.pages__framed[hidden] { display: none; }
 @container main (min-width: 67.01rem) {
   .tester.pages .pages__out { position: sticky; top: calc(var(--bar-h) + var(--space-md)); }
 }

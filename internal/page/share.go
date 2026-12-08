@@ -99,18 +99,8 @@ func ShareCSP(nonce string) string {
 // RenderShare writes the page at a shared link in the theme's colors,
 // font, logo and site name. Its texts are English.
 func (t *Theme) RenderShare(w io.Writer, p SharePage) error {
-	scheme := template.CSS("light dark")
-	light, dark := palette(t.Light), palette(t.Dark)
-	switch p.Scheme {
-	case "light":
-		scheme, dark = "light", ""
-	case "dark":
-		scheme, light, dark = "dark", palette(t.Dark), ""
-	}
-	data := map[string]any{
-		"T": t, "P": p, "Logo": t.logo, "Font": fonts[t.Font],
-		"Scheme": scheme, "Light": light, "Dark": dark,
-	}
+	data := t.frame(p.Scheme)
+	data["P"] = p
 	if r := p.Report; r != nil && len(r.Items) > 0 {
 		data["Title"] = groupTitle(r.Action)
 		data["Status"] = groupStatus(r)
@@ -188,6 +178,7 @@ var verbs = map[string]string{"block": "refused", "labyrinth": "answered with ge
 
 var shares = template.Must(template.New("").Funcs(template.FuncMap{
 	"paras": paragraphs,
+	"fill":  fill,
 	"result": func(it Item) string {
 		s := verbs[it.Action]
 		if it.Status > 0 {
@@ -234,4 +225,4 @@ var shares = template.Must(template.New("").Funcs(template.FuncMap{
 		}
 		return fmt.Sprintf("It can be opened %d times.", n)
 	},
-}).ParseFS(files, "share.html"))
+}).ParseFS(files, "share.html", "layout.html"))

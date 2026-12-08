@@ -15,6 +15,12 @@ pages:
   logo: /etc/tempeh/logo.svg       # PNG, JPEG, GIF, WebP or SVG, up to 64 KB
   lang: en                         # the language of texts
   font: sans                       # sans, serif or mono, the system's own
+  template: split                  # minimal (default), split or panel
+  contact:                         # the card of split and panel
+    phone: "+43 1 234 56 78"
+    email: help@example.com
+    link: {text: All contacts, url: "https://example.com/support"}
+  footer: "© {year} Example Shop"  # the line at the foot of split and panel
   light: {background: "#f6f5f1", text: "#1d1d1b", muted: "#5c5b56", line: "#d9d7cf", accent: "#2f6f3e", error: "#a8261d"}
   dark:  {accent: "#7cc48a"}       # each color can be set alone
   texts:
@@ -65,6 +71,56 @@ Each page has texts of its own under `texts`:
 | a [shared link](sharing-a-decision.md#sharing-a-decision) | `share_title`, `share_message`, `share_button`, `share_gone_title`, `share_gone_message` |
 | the [waiting room](waiting-room.md#waiting-room) | `room_title`, `room_message`, `room_ahead` (`{n}`), `room_next`, `room_wait` (`{minutes}`); by lot `room_lot`, `room_drawing` (`{n}`); before an event `room_prequeue`, `room_shuffle`, `room_opens` (`{minutes}`); with no queue `full_title`, `full_message` |
 | every page | `reference`, the label of the request id |
+| the contact card | `contact_title`, `contact_message`, `contact_hours` (a line each, `Mon–Fri: 9:00–17:00`) |
+
+## Templates
+
+`template` sets the layout of every page: the challenge, a block, the
+error pages, the waiting room and a shared link. All three are built in
+and use the same colors, font, logo and texts.
+
+| Template | Looks like |
+|---|---|
+| `minimal` | the page alone, small and centered (the default) |
+| `split` | the logo above; the status big, the page beside a contact card; a footer below |
+| `panel` | a panel in the accent color with the logo and the status big; the page and the contact card beside it |
+
+<p align="center">
+  <img src="pages-templates.png" alt="The 404 page as split and as panel: split with a big 404, the heading over a rule, the start page button and a contact card with phone, email and office hours on the right; panel with the logo and a big 404 on an amber panel, the page and the contact card beside it" width="100%" />
+</p>
+
+On a narrow screen both stack: the contact card goes under the page, and
+`panel`'s panel becomes a band at the top.
+
+**The contact card** shows on `split` and `panel` once it has something
+to show: `contact.phone`, `contact.email`, `contact.link`, or office hours
+in `texts.contact_hours`. Its heading and message (`contact_title`,
+`contact_message`) come in tempeh's languages like the other texts. The
+office hours take a line each, and the part before `: ` is the label:
+
+```yaml
+pages:
+  texts:
+    contact_hours: |
+      Mon–Thu: 8:00–17:00
+      Fri: 8:00–14:30
+  translations:
+    de: {contact_hours: "Mo–Do: 8:00–17:00\nFr: 8:00–14:30"}
+```
+
+The phone becomes a `tel:` link of its digits, the email a `mailto:` link
+of the plain address. Both are checked like the rest: a phone number of 3
+to 20 digits with spaces, `+ ( ) . / -`; an address with no name, query
+or percent sign.
+
+**The footer** is one line at the foot of `split` (beside the links) and
+in `panel`'s panel; `{year}` in it is the current year. `minimal` shows
+neither the card nor the footer, so a theme can switch back without
+losing them.
+
+The decoration (tiles on `split`, rings on `panel`) is drawn in the
+theme's colors and is the same for every site. Windows' high contrast
+mode leaves it out.
 
 ## Settings, not markup
 
@@ -213,8 +269,10 @@ well:
 *pages*. Pick a host and a page: the challenge, the blocked page, an error
 page by its status, the shared link and its report, the link gone.
 
-The fields are that page's texts first, then what every page shares (name,
-language, font, colors and the links at the foot). The preview beside them
+The fields are that page's texts first, then the layout (the template,
+and for `split` and `panel` the footer and the contact card), then what
+every page shares (name, language, font, colors and the links at the
+foot). The preview beside them
 shows it in light and dark and as a visitor asking for a language sees it.
 Texts of the other pages keep what you typed while you look at another.
 

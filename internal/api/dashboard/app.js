@@ -8450,6 +8450,17 @@
     ["share_gone_title", tr("shared link no longer valid: heading"), 1, 200, ["gone"]],
     ["share_gone_message", tr("shared link no longer valid: message"), 3, 2000, ["gone"]],
   ];
+  // The contact card's texts: on every page of the templates split and
+  // panel, so beside the template, not with one page's texts.
+  const CONTACT_TEXTS = [
+    ["contact_title", tr("heading"), 1, 200],
+    ["contact_message", tr("message"), 2, 2000],
+    ["contact_hours", tr("office hours, a line each (Mon–Fri: 9:00–17:00)"), 3, 500],
+  ];
+  const ALL_TEXTS = [...PAGE_TEXTS, ...CONTACT_TEXTS];
+  const PAGE_TEMPLATES = [["minimal", tr("minimal: the page alone")], ["split", tr("split: the page beside a contact card, a footer below")],
+    ["panel", tr("panel: a panel in the accent color, the page beside it")]];
+  const CONTACT_KEYS = ["phone", "email"];
   const MAX_LINKS = 8;
   const pages = { host: "", rep: null, draft: null, page: "challenge", status: "404", scheme: "light", lang: "", timer: 0 };
 
@@ -8468,7 +8479,20 @@
       dark: Object.fromEntries(PAGE_COLORS.map(([k]) => [k, hex6(theme.dark[k])])),
       texts: { ...theme.texts },
       links: (theme.links || []).map((l) => ({ text: l.text, url: l.url })),
+      template: theme.template || "minimal", footer: theme.footer || "",
+      contact: contactOf(theme.contact),
     };
+  }
+
+  const contactOf = (c) => ({ phone: (c && c.phone) || "", email: (c && c.email) || "",
+    link: { text: (c && c.link && c.link.text) || "", url: (c && c.link && c.link.url) || "" } });
+
+  // What the draft's contact changes against base's, key by key.
+  function contactChanges(d, base) {
+    const out = {};
+    for (const k of CONTACT_KEYS) if (d.contact[k] !== base.contact[k]) out[k] = d.contact[k];
+    if (JSON.stringify(d.contact.link) !== JSON.stringify(base.contact.link)) out.link = { ...d.contact.link };
+    return out;
   }
 
   // Links left empty are not links yet.
@@ -8480,11 +8504,16 @@
     const d = sent(), base = draftOf(pages.rep.base), q = JSON.stringify, out = [];
     for (const k of ["site_name", "lang", "font", "translate"]) if (d[k] !== base[k]) out.push(k + ": " + q(d[k]));
     if (q(d.from_site) !== q(base.from_site)) out.push("from_site: " + q(d.from_site));
+    for (const k of ["template", "footer"]) if (d[k] !== base[k]) out.push(k + ": " + q(d[k]));
+    const contact = contactChanges(d, base);
+    if (Object.keys(contact).length) {
+      out.push("contact:", ...Object.entries(contact).map(([k, v]) => k === "link" ? "  link: {text: " + q(v.text) + ", url: " + q(v.url) + "}" : "  " + k + ": " + q(v)));
+    }
     for (const scheme of ["light", "dark"]) {
       const changed = PAGE_COLORS.filter(([k]) => d[scheme][k] !== base[scheme][k]);
       if (changed.length) out.push(scheme + ":", ...changed.map(([k]) => "  " + k + ": " + q(d[scheme][k])));
     }
-    const texts = PAGE_TEXTS.filter(([k]) => d.texts[k] !== base.texts[k]);
+    const texts = ALL_TEXTS.filter(([k]) => d.texts[k] !== base.texts[k]);
     if (texts.length) out.push("texts:", ...texts.map(([k]) => "  " + k + ": " + q(d.texts[k])));
     if (q(d.links) !== q(base.links)) {
       if (!d.links.length) out.push("links: []");
@@ -8552,6 +8581,28 @@
       d.links.length < MAX_LINKS ? el("button", { type: "button", class: "btn", onclick: () => { d.links.push({ text: "", url: "" }); renderLinks(); } }, tr("add a link")) : null);
     };
     renderLinks();
+    // The template, and what split and panel show beside the page: the
+    // contact card and the footer. minimal shows neither, so it hides them.
+    const framed = el("div", { class: "pages__framed" },
+      pageField(tr("footer ({year} is the current year)"), text("pf-footer", () => d.footer, (v) => { d.footer = v; }, 200, 1)),
+      el("div", { class: "field-row" },
+        pageField(tr("phone"), bind(el("input", { id: "pf-phone", class: "input", type: "tel", maxlength: 40, autocomplete: "off", placeholder: "+43 1 234 56 78" }),
+          () => d.contact.phone, (v) => { d.contact.phone = v; })),
+        pageField(tr("email"), bind(el("input", { id: "pf-email", class: "input", type: "email", maxlength: 254, autocomplete: "off", placeholder: "help@example.com" }),
+          () => d.contact.email, (v) => { d.contact.email = v; }))),
+      el("div", { class: "field-row" },
+        pageField(tr("link text"), text("pf-contact-link-text", () => d.contact.link.text, (v) => { d.contact.link.text = v; }, 100, 1)),
+        pageField(tr("link address (http, https or mailto)"), bind(el("input", { id: "pf-contact-link-url", class: "input", type: "url", maxlength: 2000, autocomplete: "off", placeholder: "https://example.com/support" }),
+          () => d.contact.link.url, (v) => { d.contact.link.url = v; }))),
+      ...CONTACT_TEXTS.map(([k, label, rows, max]) => pageField(tr("contact card: {field}", { field: label }), text("pf-" + k, () => d.texts[k], (v) => { d.texts[k] = v; }, max, rows))),
+      el("p", { class: "meta" }, tr("The card shows once it has a phone, an email, a link or office hours. Office hours stay as written in every language, unless pages.translations has them.")));
+    const template = el("select", { id: "pf-template", class: "select" }, PAGE_TEMPLATES.map(([k, label]) => el("option", { value: k }, label)));
+    framed.hidden = d.template === "minimal";
+    bind(template, () => d.template, (v) => { d.template = v; framed.hidden = v === "minimal"; });
+    const layout = el("fieldset", { class: "pages__group" },
+      el("legend", { class: "pages__legend" }, tr("layout")),
+      pageField(tr("template"), template),
+      framed);
     // The texts of the page in the preview first, then what all pages share.
     const texts = PAGE_TEXTS.map(([k, label, rows, max, on]) => {
       const f = pageField(label, text("pf-" + k, () => d.texts[k], (v) => { d.texts[k] = v; }, max, rows));
@@ -8563,6 +8614,7 @@
         el("legend", { class: "pages__legend", id: "pages-texts-head" }, tr("texts")),
         ...texts,
         el("p", { class: "meta", id: "pages-no-texts", hidden: "" }, tr("The report has no texts to change: it shows the shared decision, in English."))),
+      layout,
       el("fieldset", { class: "pages__group" },
         el("legend", { class: "pages__legend" }, tr("on every page")),
         el("div", { class: "field-row" },
@@ -8771,11 +8823,14 @@
     const d = sent(), base = draftOf(pages.rep.base), q = JSON.stringify, out = {};
     for (const k of ["site_name", "lang", "font", "translate"]) if (d[k] !== base[k]) out[k] = d[k];
     if (q(d.from_site) !== q(base.from_site)) out.from_site = d.from_site;
+    for (const k of ["template", "footer"]) if (d[k] !== base[k]) out[k] = d[k];
+    const contact = contactChanges(d, base);
+    if (Object.keys(contact).length) out.contact = contact;
     for (const scheme of ["light", "dark"]) {
       const changed = PAGE_COLORS.filter(([k]) => d[scheme][k] !== base[scheme][k]);
       if (changed.length) out[scheme] = Object.fromEntries(changed.map(([k]) => [k, d[scheme][k]]));
     }
-    const texts = PAGE_TEXTS.filter(([k]) => d.texts[k] !== base.texts[k]);
+    const texts = ALL_TEXTS.filter(([k]) => d.texts[k] !== base.texts[k]);
     if (texts.length) out.texts = Object.fromEntries(texts.map(([k]) => [k, d.texts[k]]));
     if (q(d.links) !== q(base.links)) out.links = d.links.map((l) => ({ text: l.text, url: l.url }));
     return out;

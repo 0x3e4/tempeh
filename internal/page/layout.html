@@ -1,0 +1,142 @@
+{{/* The parts of the templates (pages.template) that every page shares:
+the page itself (page.html) and the page at a shared link (share.html).
+minimal is the page alone; split and panel set it in a frame. Every value
+in here is escaped or checked before (colors, the logo, tel: and mailto:). */}}
+
+{{define "site"}}{{if or .Logo .T.SiteName}}  <div class="site">{{with .Logo}}<img src="{{.}}" alt="">{{end}}{{with .T.SiteName}}<span>{{.}}</span>{{end}}</div>
+{{end}}{{end}}
+
+{{define "links"}}{{with .T.Links}}  <ul class="links">{{range .}}<li><a href="{{.URL}}">{{.Text}}</a></li>{{end}}</ul>
+{{end}}{{end}}
+
+{{/* open is the frame before <main>, close the frame after it. */}}
+{{define "open"}}{{if eq .Tpl "split"}}<header class="top">
+{{template "site" .}}</header>
+<div class="wrap">
+{{else if eq .Tpl "panel"}}<div class="panel">
+{{template "site" .}}{{template "deco" .}}{{with .Big}}  <p class="big">{{.}}</p>
+{{end}}{{with .Footer}}  <p class="foot-text">{{.}}</p>
+{{end}}</div>
+<div class="body">
+{{end}}{{end}}
+
+{{define "close"}}{{if eq .Tpl "split"}}<aside class="side">
+{{template "deco" .}}{{template "card" .}}</aside>
+</div>
+{{if or .Footer .T.Links}}<footer class="foot">
+{{with .Footer}}  <p>{{.}}</p>
+{{end}}{{template "links" .}}</footer>
+{{end}}{{else if eq .Tpl "panel"}}{{template "card" .}}{{template "links" .}}{{with .Footer}}  <p class="foot-narrow">{{.}}</p>
+{{end}}</div>
+{{end}}{{end}}
+
+{{/* top opens main's content: the site on minimal, the status big on split. end closes it. */}}
+{{define "top"}}{{if eq .Tpl "minimal"}}{{template "site" .}}{{else if eq .Tpl "split"}}{{with .Big}}  <p class="big">{{.}}</p>
+{{end}}{{end}}{{end}}
+
+{{define "end"}}{{if eq .Tpl "minimal"}}{{template "links" .}}{{end}}{{end}}
+
+{{define "card"}}{{if .Contact}}  <section class="card" aria-labelledby="contact-title">
+    <h2 id="contact-title">{{.T.Texts.ContactTitle}}</h2>
+    {{range paras .T.Texts.ContactMessage}}<p>{{.}}</p>{{end}}
+{{if or .Tel .Mailto}}    <ul class="ways">
+{{with .Tel}}      <li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg><a href="{{.}}">{{$.T.Contact.Phone}}</a></li>
+{{end}}{{with .Mailto}}      <li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><a href="{{.}}">{{$.T.Contact.Email}}</a></li>
+{{end}}    </ul>
+{{end}}{{with .Hours}}    <ul class="hours">{{range .}}<li>{{if .Label}}<span class="day">{{.Label}}</span><span>{{.Time}}</span>{{else}}<span class="wide">{{.Time}}</span>{{end}}</li>{{end}}</ul>
+{{end}}{{with .T.Contact.Link}}{{if .URL}}    <p class="more"><a href="{{.URL}}">{{.Text}}</a></p>
+{{end}}{{end}}  </section>
+{{end}}{{end}}
+
+{{/* deco is an ornament in the theme's colors, the same for every site. */}}
+{{define "deco"}}{{if eq .Tpl "split"}}  <svg class="deco" viewBox="0 0 184 184" aria-hidden="true" focusable="false">
+    <rect class="d0" x="1" y="1" width="42" height="42" rx="9"/><rect class="d1" x="48" y="0" width="40" height="40" rx="8"/><rect class="d0" x="97" y="1" width="42" height="42" rx="9"/>
+    <rect class="d1" x="0" y="48" width="40" height="40" rx="8"/><rect class="d3" x="48" y="48" width="40" height="40" rx="8"/><rect class="d2" x="96" y="48" width="40" height="40" rx="8"/><rect class="d0" x="145" y="49" width="38" height="38" rx="8"/>
+    <rect class="d0" x="1" y="97" width="38" height="38" rx="8"/><rect class="d2" x="48" y="96" width="40" height="40" rx="8"/><rect class="d4" x="96" y="96" width="40" height="40" rx="8"/><rect class="d1" x="144" y="96" width="40" height="40" rx="8"/>
+    <rect class="d0" x="49" y="145" width="38" height="38" rx="8"/><rect class="d1" x="96" y="144" width="40" height="40" rx="8"/><rect class="d0" x="145" y="145" width="38" height="38" rx="8"/>
+  </svg>
+{{else if eq .Tpl "panel"}}  <svg class="deco" viewBox="0 0 240 240" aria-hidden="true" focusable="false">
+    <circle cx="240" cy="0" r="60"/><circle cx="240" cy="0" r="110"/><circle cx="240" cy="0" r="160"/><circle cx="240" cy="0" r="210"/>
+  </svg>
+{{end}}{{end}}
+
+{{define "homeicon"}}{{if ne .Tpl "minimal"}}<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>{{end}}{{end}}
+
+{{/* The templates' style, after the page's own. */}}
+{{define "layout-css"}}{{if ne .Tpl "minimal"}}
+.links a, .card a, .foot a { color: var(--ink); text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.links a:hover, .card a:hover, .foot a:hover { color: var(--accent); text-decoration-color: currentColor; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+.big { margin: 0 0 0.75rem; color: var(--accent); font-size: clamp(4.5rem, 3rem + 6vw, 8rem); font-weight: 300; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: lining-nums; }
+.home a { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.875rem 1.5rem; border-radius: 8px; }
+.home svg { inline-size: 1.125rem; block-size: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.card { padding: 1.75rem; border-radius: 4px; background: color-mix(in oklab, var(--rule) 35%, var(--bg)); }
+.card h2 { margin: 0 0 0.375rem; font-size: 1.0625rem; font-weight: 700; line-height: 1.3; }
+.card p { margin: 0 0 1rem; font-size: 0.9375rem; }
+.ways { display: grid; gap: 0.625rem; margin: 0 0 1.25rem; padding: 0; list-style: none; font-weight: 600; }
+.ways li { display: flex; align-items: center; gap: 0.75rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.ways svg { flex: none; inline-size: 1.125rem; block-size: 1.125rem; fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
+.hours { display: grid; grid-template-columns: max-content 1fr; gap: 0.375rem 1.25rem; margin: 0 0 1.25rem; padding: 1.25rem 0 0; list-style: none; border-top: 1px solid var(--rule); font-size: 0.9375rem; }
+.hours li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+.hours span { font-weight: 600; }
+.hours .day { color: var(--muted); font-weight: 400; }
+.hours .wide { grid-column: 1 / -1; }
+.card .more { margin: 0; font-size: 0.875rem; font-weight: 600; }
+.card > :last-child { margin-bottom: 0; }
+.deco { display: block; }
+.deco .d0 { fill: none; stroke: var(--rule); stroke-width: 1.5; }
+.deco .d1 { fill: var(--rule); opacity: 0.55; }
+.deco .d2 { fill: var(--muted); opacity: 0.45; }
+.deco .d3 { fill: var(--accent); }
+.deco .d4 { fill: var(--ink); opacity: 0.8; }
+@media (forced-colors: active) { .deco { display: none; } .card { border: 1px solid CanvasText; } }
+{{end}}{{if eq .Tpl "split"}}
+body.t-split { display: grid; grid-template-rows: auto 1fr auto; place-items: stretch; min-block-size: 100dvh; padding: 0; }
+.top { padding: 2rem clamp(1.25rem, 4vw, 4rem); }
+.top .site { margin: 0; }
+.wrap { display: grid; grid-template-columns: minmax(0, 36rem) minmax(16rem, 24rem); justify-content: space-between; align-items: center; gap: 3rem 4rem; inline-size: 100%; max-inline-size: 76rem; margin: 0 auto; padding: 2rem clamp(1.25rem, 6vw, 6rem) 4rem; }
+.t-split main { max-inline-size: none; }
+.t-split h1 { font-size: clamp(1.75rem, 1.25rem + 1.6vw, 2.75rem); font-weight: 700; line-height: 1.15; letter-spacing: -0.01em; }
+.t-split h1::after { content: ""; display: block; inline-size: min(28rem, 100%); margin: 1.25rem 0 1.5rem; border-top: 1px solid var(--ink); }
+.t-split main > p:not([class]), .t-split #status p, .t-split .queue p { color: var(--ink); font-size: 1.0625rem; line-height: 1.7; }
+.t-split .home { margin: 1.75rem 0 1rem; }
+.side { display: grid; gap: 2.5rem; justify-items: center; }
+.side .deco { inline-size: min(184px, 60%); block-size: auto; }
+.side .card { justify-self: stretch; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 2rem; padding: 1.25rem clamp(1.25rem, 4vw, 4rem); border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.8125rem; }
+.foot p { margin: 0; }
+.foot .links { margin: 0; font-size: 0.8125rem; }
+.foot .links a { color: var(--muted); }
+@media (max-width: 52rem) {
+  .wrap { grid-template-columns: minmax(0, 1fr); align-items: start; padding-block: 0.5rem 3rem; }
+  .side .deco { display: none; }
+}
+{{else if eq .Tpl "panel"}}
+body.t-panel { display: grid; grid-template-columns: minmax(16rem, 38%) minmax(0, 1fr); place-items: stretch; min-block-size: 100dvh; padding: 0; }
+.panel { position: relative; display: flex; flex-direction: column; gap: 2rem; padding: clamp(1.5rem, 4vw, 3rem); overflow: clip; background: var(--accent); color: var(--bg); }
+.panel .site { position: relative; margin: 0; }
+.panel .site img { padding: 0.5rem 0.625rem; border-radius: 6px; background: var(--bg); box-sizing: content-box; }
+.panel .big { position: relative; margin: auto 0 0; color: var(--bg); font-size: clamp(5rem, 3rem + 7vw, 10rem); font-weight: 700; letter-spacing: -0.04em; }
+.panel .foot-text { position: relative; margin: auto 0 0; color: var(--bg); font-size: 0.8125rem; }
+.panel .big + .foot-text { margin-top: 0; }
+.panel .deco { position: absolute; inset-block-start: 0; inset-inline-end: 0; inline-size: min(240px, 70%); block-size: auto; }
+.panel .deco circle { fill: none; stroke: var(--bg); stroke-width: 1.5; opacity: 0.28; }
+.body { display: flex; flex-direction: column; justify-content: center; gap: 2rem; padding: clamp(1.5rem, 6vw, 6rem); }
+.body > * { inline-size: 100%; max-inline-size: 36rem; }
+.t-panel main { max-inline-size: 36rem; }
+.t-panel h1 { margin-bottom: 1rem; font-size: clamp(1.625rem, 1.25rem + 1.2vw, 2.25rem); font-weight: 700; line-height: 1.2; }
+.t-panel main > p:not([class]), .t-panel #status p, .t-panel .queue p { color: var(--ink); font-size: 1.0625rem; line-height: 1.7; }
+.t-panel .home { margin: 1.5rem 0 1rem; }
+.body .links { margin: 0; color: var(--muted); }
+.body .links a { color: var(--muted); }
+.foot-narrow { display: none; margin: 0; color: var(--muted); font-size: 0.8125rem; }
+@media (max-width: 48rem) {
+  body.t-panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .panel { gap: 1.25rem; }
+  .panel .big { font-size: 4.5rem; }
+  .panel .foot-text { display: none; }
+  .foot-narrow { display: block; }
+  .body { justify-content: flex-start; }
+}
+@media (forced-colors: active) { .panel { border-inline-end: 1px solid CanvasText; } .panel .site img { border: 1px solid CanvasText; } }
+{{end}}{{end}}

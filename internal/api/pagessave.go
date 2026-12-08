@@ -20,7 +20,7 @@ type PagesSave struct {
 
 // pageKeys are what the editor changes; the rest of pages: is changed in
 // the file.
-var pageKeys = []string{"site_name", "lang", "font", "translate", "light", "dark", "texts", "links", "from_site"}
+var pageKeys = []string{"site_name", "lang", "font", "translate", "light", "dark", "texts", "links", "from_site", "template", "footer", "contact"}
 
 // savePages writes the editor's changes into tempeh.yaml: for every host
 // key by key, so what the file sets beside them stays; for one host its
@@ -37,7 +37,7 @@ func (a *API) savePages(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, fmt.Sprintf("settings: %s is not one of %s", k, strings.Join(pageKeys, ", ")))
 			return
 		}
-		if k == "light" || k == "dark" || k == "texts" {
+		if k == "light" || k == "dark" || k == "texts" || k == "contact" {
 			if _, ok := v.(map[string]any); !ok {
 				writeErr(w, http.StatusBadRequest, "settings: "+k+" is a mapping")
 				return

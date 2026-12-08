@@ -45,43 +45,40 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .queue p + p { margin-top: 0.25rem; color: var(--muted); }
 @keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (prefers-reduced-motion: reduce) { .bar::after, .wait .bar::after { width: 100%; opacity: 0.5; animation: none; } }
+{{template "layout-css" .}}
 </style>
 {{if and .P.Challenge .P.Challenge.Refresh .P.Challenge.Token (not .P.Preview)}}<noscript><meta http-equiv="refresh" content="{{.P.Challenge.Wait}}; url={{.P.Challenge.Refresh}}"><style nonce="{{.P.Nonce}}">
 .bar { display: block; }
 @media (prefers-reduced-motion: no-preference) { .bar::after { width: 100%; transform-origin: left; animation: fill {{.P.Challenge.Wait}}s linear both; } }
 </style></noscript>
 {{end}}</head>
-<body>
-{{if .P.Room}}<main id="room">
-{{template "site" .}}{{if .P.Room.Full}}  <h1>{{.T.Texts.FullTitle}}</h1>
+<body class="t-{{.Tpl}}">
+{{template "open" .}}{{if .P.Room}}<main id="room">
+{{template "top" .}}{{if .P.Room.Full}}  <h1>{{.T.Texts.FullTitle}}</h1>
   {{range paras .T.Texts.FullMessage}}<p>{{.}}</p>{{end}}
 {{else}}  <h1>{{.T.Texts.RoomTitle}}</h1>
   {{if .P.Room.Lot}}{{range paras .T.Texts.RoomLot}}<p>{{.}}</p>{{end}}{{else if .P.Room.Shuffle}}{{range paras .T.Texts.RoomShuffle}}<p>{{.}}</p>{{end}}{{else if .P.Room.Opens}}{{range paras .T.Texts.RoomPrequeue}}<p>{{.}}</p>{{end}}{{else}}{{range paras .T.Texts.RoomMessage}}<p>{{.}}</p>{{end}}{{end}}
   <div class="queue" role="status" aria-live="polite">{{if or .P.Room.Lot .P.Room.Shuffle}}{{if .P.Room.Waiting}}<p>{{fill .T.Texts.RoomDrawing "n" .P.Room.Waiting}}</p>{{end}}{{else}}<p>{{if .P.Room.Ahead}}{{fill .T.Texts.RoomAhead "n" .P.Room.Ahead}}{{else}}{{.T.Texts.RoomNext}}{{end}}</p>{{end}}{{if .P.Room.Opens}}<p>{{fill .T.Texts.RoomOpens "minutes" .P.Room.Opens}}</p>{{else if .P.Room.Minutes}}<p>{{fill .T.Texts.RoomWait "minutes" .P.Room.Minutes}}</p>{{end}}</div>{{end}}
 {{else if .P.Challenge}}<main id="challenge"{{if .P.Challenge.Token}} data-token="{{.P.Challenge.Token}}" data-difficulty="{{.P.Challenge.Difficulty}}" data-path="{{.P.Challenge.Path}}"{{if .P.Challenge.Checks}} data-checks="1"{{end}}
   data-no-cookies="{{.T.Texts.NoCookies}}" data-failed="{{.T.Texts.Failed}}" data-unreachable="{{.T.Texts.Unreachable}}"{{end}}>
-{{template "site" .}}  <h1>{{.T.Texts.Title}}</h1>
+{{template "top" .}}  <h1>{{.T.Texts.Title}}</h1>
   <div id="status" role="status" aria-live="polite">{{range paras .T.Texts.Message}}<p>{{.}}</p>{{end}}</div>
   <div class="bar" aria-hidden="true"></div>
 {{if and .P.Challenge.Token (not .P.Challenge.Refresh) (not .P.Preview)}}  <noscript>{{range paras .T.Texts.NoScript}}<p>{{.}}</p>{{end}}</noscript>
 {{end}}{{else if .Err}}<main>
-{{template "site" .}}  <p class="status">{{.P.Error}}</p>
-  <h1>{{.Err.Title}}</h1>
+{{template "top" .}}{{if eq .Tpl "minimal"}}  <p class="status">{{.P.Error}}</p>
+{{end}}  <h1>{{.Err.Title}}</h1>
   {{range paras .Err.Message}}<p>{{.}}</p>{{end}}
-{{if .Err.Home}}  <p class="home"><a href="/">{{.T.Texts.Home}}</a></p>
+{{if .Err.Home}}  <p class="home"><a href="/">{{template "homeicon" .}}{{.T.Texts.Home}}</a></p>
 {{end}}{{else}}<main>
-{{template "site" .}}  <h1>{{.T.Texts.BlockedTitle}}</h1>
+{{template "top" .}}  <h1>{{.T.Texts.BlockedTitle}}</h1>
   {{range paras .T.Texts.BlockedMessage}}<p>{{.}}</p>{{end}}
 {{with .P.Notice}}  <p class="agents" aria-hidden="true">{{.}}</p>
 {{end}}{{end}}  <small>{{.T.Texts.Reference}} <code>{{.P.Reference}}</code></small>
-{{with .T.Links}}  <ul class="links">{{range .}}<li><a href="{{.URL}}">{{.Text}}</a></li>{{end}}</ul>
-{{end}}</main>
-{{if and .P.Challenge .P.Challenge.Token (not .P.Preview)}}{{template "script" .}}{{end}}</body>
+{{template "end" .}}</main>
+{{template "close" .}}{{if and .P.Challenge .P.Challenge.Token (not .P.Preview)}}{{template "script" .}}{{end}}</body>
 </html>
 {{end}}
-
-{{define "site"}}{{if or .Logo .T.SiteName}}  <div class="site">{{with .Logo}}<img src="{{.}}" alt="">{{end}}{{with .T.SiteName}}<span>{{.}}</span>{{end}}</div>
-{{end}}{{end}}
 
 {{define "script"}}
 <script nonce="{{.P.Nonce}}">

@@ -20,6 +20,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
@@ -62,6 +64,13 @@ type Theme struct {
 	// error page in this theme instead. tempeh's own error, the upstream
 	// not answering, always gets one.
 	Errors []int `yaml:"errors" json:"errors"`
+	// Template is the layout every page has: minimal (default), split or
+	// panel. Each is built in; none takes markup.
+	Template string `yaml:"template" json:"template"`
+	// Contact is the card with ways to reach the site, and Footer the line
+	// at the foot (with {year}): both shown by split and panel.
+	Contact Contact `yaml:"contact" json:"contact"`
+	Footer  string  `yaml:"footer" json:"footer"`
 	// FromSite takes what it names from the host's own start page, read
 	// in the background (package sitestyle): colors, font, logo, name.
 	// A value a host's override sets itself wins over the site's; the
@@ -73,6 +82,8 @@ type Theme struct {
 	Hosts map[string]yaml.Node `yaml:"hosts" json:"-"`
 
 	logo template.URL // the logo as a data: URI
+	// tel and mailto are the contact's phone and email as checked links.
+	tel, mailto template.URL
 	// preview is the logo as an image a chat app shows in a link preview,
 	// and its type: a PNG of tempeh's, or a raster logo of yours. An SVG
 	// logo has none: chat apps don't show SVG.
@@ -109,6 +120,13 @@ type Texts struct {
 	BlockedMessage string `yaml:"blocked_message" json:"blocked_message"`
 
 	Reference string `yaml:"reference" json:"reference"` // the label of the request id on every page
+
+	// The contact card (templates split and panel): its heading, its
+	// message, and the office hours, a line each ("Mon–Fri: 9:00–17:00",
+	// the part before ": " as the label).
+	ContactTitle   string `yaml:"contact_title" json:"contact_title"`
+	ContactMessage string `yaml:"contact_message" json:"contact_message"`
+	ContactHours   string `yaml:"contact_hours" json:"contact_hours"`
 
 	// The error pages, by status: 404 and 410 (not found), 403 (denied),
 	// 502, 503 and 504 (unavailable), other 5xx (server error) and other
@@ -183,12 +201,100 @@ type Link struct {
 	URL  string `yaml:"url" json:"url"`
 }
 
+// Contact is how visitors reach the site, on the contact card of the
+// templates split and panel. The card shows when any of it, or the
+// office hours (texts.contact_hours), is set.
+type Contact struct {
+	Phone string `yaml:"phone" json:"phone"` // "+43 1 234 56 78"
+	Email string `yaml:"email" json:"email"` // a plain address
+	Link  Link   `yaml:"link" json:"link"`   // more ways, such as a support page
+}
+
+// Templates are the layouts a theme can have.
+var Templates = []string{"minimal", "split", "panel"}
+
+var (
+	phoneChars = regexp.MustCompile(`^\+?[0-9][0-9 ()./-]*$`)
+	digits     = regexp.MustCompile(`[0-9]`)
+)
+
+// checkLink checks a link: a text, and an http, https or mailto address.
+func checkLink(name string, l Link) error {
+	if err := text(name+": text", l.Text, 100, true); err != nil {
+		return err
+	}
+	u, err := url.Parse(l.URL)
+	web := err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+	mail := err == nil && u.Scheme == "mailto" && u.Opaque != ""
+	if len(l.URL) > 2000 || !web && !mail {
+		return fmt.Errorf("%s: %q: use an http, https or mailto address", name, l.URL)
+	}
+	return nil
+}
+
+// check checks the contact and makes its phone and email links: tel: with
+// only the digits (and a leading +), mailto: with the address alone.
+func (c Contact) check() (tel, mailto template.URL, err error) {
+	if c.Phone != "" {
+		n := len(digits.FindAllString(c.Phone, -1))
+		if len(c.Phone) > 40 || !phoneChars.MatchString(c.Phone) || n < 3 || n > 20 {
+			return "", "", fmt.Errorf("contact.phone: %q is not a phone number such as +43 1 234 56 78", c.Phone)
+		}
+		s := "tel:"
+		if strings.HasPrefix(c.Phone, "+") {
+			s += "+"
+		}
+		tel = template.URL(s + strings.Join(digits.FindAllString(c.Phone, -1), ""))
+	}
+	if c.Email != "" {
+		a, err := mail.ParseAddress(c.Email)
+		// Nothing a mail client reads as more than the address: no query
+		// (?, &) and no percent-encoding (%0A would start a header).
+		if err != nil || a.Name != "" || a.Address != c.Email || len(c.Email) > 254 || strings.ContainsAny(c.Email, " \t\r\n<>\"?&%") {
+			return "", "", fmt.Errorf("contact.email: %q is not a plain address such as help@example.com", c.Email)
+		}
+		mailto = template.URL("mailto:" + c.Email)
+	}
+	if c.Link != (Link{}) {
+		if err := checkLink("contact.link", c.Link); err != nil {
+			return "", "", err
+		}
+	}
+	return tel, mailto, nil
+}
+
+// HasContact reports whether the contact card has anything to show.
+func (t *Theme) HasContact() bool {
+	return t.Contact != (Contact{}) || strings.TrimSpace(t.Texts.ContactHours) != ""
+}
+
+// Hour is a line of the office hours.
+type Hour struct{ Label, Time string }
+
+// hours splits the office hours into lines, each at its first ": ".
+func hours(s string) []Hour {
+	var out []Hour
+	for _, line := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		label, rest, ok := strings.Cut(line, ": ")
+		if !ok {
+			out = append(out, Hour{Time: line})
+			continue
+		}
+		out = append(out, Hour{strings.TrimSpace(label), strings.TrimSpace(rest)})
+	}
+	return out
+}
+
 // Defaults is the theme tempeh ships with.
 func Defaults() Theme {
 	return Theme{
 		SiteName:  "Tempeh",
 		Lang:      "en",
 		Font:      "sans",
+		Template:  "minimal",
 		Translate: true,
 		// tempeh's colors, as the dashboard's: amber on warm dark, and the
 		// same warmth in light. Every text color has a contrast of 5:1 or
@@ -207,6 +313,9 @@ func Defaults() Theme {
 			BlockedTitle:   "Request blocked",
 			BlockedMessage: "This site did not accept the request. If you think that is a mistake, contact the site and give the reference below.",
 			Reference:      "Reference",
+
+			ContactTitle:   "Need help?",
+			ContactMessage: "Get in touch with us and give the reference on this page, so we can find your request.",
 
 			NotFoundTitle:      "Page not found",
 			NotFoundMessage:    "There is no page at this address. Check it for typos, or start again from the start page.",
@@ -370,6 +479,19 @@ func (t *Theme) check() error {
 	if err := text("site_name", t.SiteName, 100, false); err != nil {
 		return err
 	}
+	if t.Template == "" {
+		t.Template = "minimal"
+	}
+	if !slices.Contains(Templates, t.Template) {
+		return fmt.Errorf("template must be %s, got %q", strings.Join(Templates, ", "), t.Template)
+	}
+	if err := text("footer", t.Footer, 200, false); err != nil {
+		return err
+	}
+	var err error
+	if t.tel, t.mailto, err = t.Contact.check(); err != nil {
+		return err
+	}
 	for i, f := range t.FromSite {
 		if !slices.Contains(SiteParts, f) {
 			return fmt.Errorf("from_site: %q is not one of %s", f, strings.Join(SiteParts, ", "))
@@ -412,14 +534,8 @@ func (t *Theme) check() error {
 		return fmt.Errorf("links: at most %d", maxLinks)
 	}
 	for _, l := range t.Links {
-		if err := text("links: text", l.Text, 100, true); err != nil {
+		if err := checkLink("links", l); err != nil {
 			return err
-		}
-		u, err := url.Parse(l.URL)
-		web := err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
-		mail := err == nil && u.Scheme == "mailto" && u.Opaque != ""
-		if len(l.URL) > 2000 || !web && !mail {
-			return fmt.Errorf("links: %q: use an http, https or mailto address", l.URL)
 		}
 	}
 	return nil
@@ -440,13 +556,21 @@ func (x Texts) check(prefix string, required bool) error {
 		{"server_error_title", x.ServerErrorTitle, 200}, {"server_error_message", x.ServerErrorMessage, 2000},
 		{"error_title", x.ErrorTitle, 200}, {"error_message", x.ErrorMessage, 2000}, {"home", x.Home, 100},
 		{"share_title", x.ShareTitle, 200}, {"share_message", x.ShareMessage, 2000}, {"share_button", x.ShareButton, 50},
-		{"share_gone_title", x.ShareGoneTitle, 200}, {"share_gone_message", x.ShareGoneMessage, 2000}} {
+		{"share_gone_title", x.ShareGoneTitle, 200}, {"share_gone_message", x.ShareGoneMessage, 2000},
+		{"contact_title", x.ContactTitle, 200}, {"contact_message", x.ContactMessage, 2000}} {
 		if !required && f.v == "" {
 			continue
 		}
 		if err := text(prefix+"."+f.name, f.v, f.max, true); err != nil {
 			return err
 		}
+	}
+	// The office hours may be empty, in every language.
+	if err := text(prefix+".contact_hours", x.ContactHours, 500, false); err != nil {
+		return err
+	}
+	if len(hours(x.ContactHours)) > 10 {
+		return fmt.Errorf("%s.contact_hours: at most 10 lines", prefix)
 	}
 	return nil
 }
@@ -639,13 +763,13 @@ func CSP(nonce string, script, preview bool) string {
 	return s + "frame-ancestors 'none'"
 }
 
-//go:embed page.html share.html
+//go:embed page.html share.html layout.html
 var files embed.FS
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"paras": paragraphs,
 	"fill":  fill,
-}).ParseFS(files, "page.html"))
+}).ParseFS(files, "page.html", "layout.html"))
 
 var blankLine = regexp.MustCompile(`\n\s*\n`)
 
@@ -722,23 +846,38 @@ type Page struct {
 	Scheme  string
 }
 
+// frame is what every page's layout needs: the theme, its colors in the
+// scheme asked for ("light", "dark", or "" as the browser prefers), and
+// the template's parts.
+func (t *Theme) frame(scheme string) map[string]any {
+	cs := template.CSS("light dark")
+	light, dark := palette(t.Light), palette(t.Dark)
+	switch scheme {
+	case "light":
+		cs, dark = "light", ""
+	case "dark":
+		cs, light, dark = "dark", palette(t.Dark), ""
+	}
+	tpl := t.Template
+	if !slices.Contains(Templates, tpl) {
+		tpl = "minimal"
+	}
+	return map[string]any{
+		"T": t, "Logo": t.logo, "Font": fonts[t.Font],
+		"Scheme": cs, "Light": light, "Dark": dark,
+		"Tpl": tpl, "Contact": t.HasContact(), "Tel": t.tel, "Mailto": t.mailto,
+		"Hours": hours(t.Texts.ContactHours), "Footer": fill(t.Footer, "year", time.Now().Year()),
+	}
+}
+
 // Render writes the page in the theme.
 func (t *Theme) Render(w io.Writer, p Page) error {
-	scheme := template.CSS("light dark")
-	light, dark := palette(t.Light), palette(t.Dark)
-	switch p.Scheme {
-	case "light":
-		scheme, dark = "light", ""
-	case "dark":
-		scheme, light, dark = "dark", palette(t.Dark), ""
-	}
-	data := map[string]any{
-		"T": t, "P": p, "Logo": t.logo, "Font": fonts[t.Font],
-		"Scheme": scheme, "Light": light, "Dark": dark,
-	}
+	data := t.frame(p.Scheme)
+	data["P"] = p
 	if p.Error != 0 && p.Challenge == nil {
 		title, message, home := t.Texts.errorText(p.Error)
 		data["Err"] = map[string]any{"Title": title, "Message": message, "Home": home}
+		data["Big"] = p.Error
 	}
 	return pages.ExecuteTemplate(w, "page", data)
 }

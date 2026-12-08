@@ -19,6 +19,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "Anfrage blockiert",
 		BlockedMessage: "Diese Seite hat die Anfrage nicht angenommen. Wenn Sie das für einen Fehler halten, wenden Sie sich an die Seite und nennen Sie die Referenz unten.",
 		Reference:      "Referenz",
+		ContactTitle:   "Brauchen Sie Hilfe?",
+		ContactMessage: "Schreiben oder rufen Sie uns an und nennen Sie die Referenz auf dieser Seite, damit wir Ihre Anfrage finden.",
 
 		NotFoundTitle:      "Seite nicht gefunden",
 		NotFoundMessage:    "Unter dieser Adresse gibt es keine Seite. Prüfen Sie die Adresse auf Tippfehler oder beginnen Sie auf der Startseite.",
@@ -61,6 +63,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "Solicitud bloqueada",
 		BlockedMessage: "Este sitio no aceptó la solicitud. Si crees que es un error, ponte en contacto con el sitio e indica la referencia de abajo.",
 		Reference:      "Referencia",
+		ContactTitle:   "¿Necesitas ayuda?",
+		ContactMessage: "Ponte en contacto con nosotros e indica la referencia de esta página para que podamos encontrar tu solicitud.",
 
 		NotFoundTitle:      "Página no encontrada",
 		NotFoundMessage:    "No hay ninguna página en esta dirección. Comprueba que esté bien escrita o empieza de nuevo desde la página de inicio.",
@@ -103,6 +107,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "Requête bloquée",
 		BlockedMessage: "Ce site n'a pas accepté la requête. Si vous pensez qu'il s'agit d'une erreur, contactez le site en indiquant la référence ci-dessous.",
 		Reference:      "Référence",
+		ContactTitle:   "Besoin d'aide ?",
+		ContactMessage: "Contactez-nous en indiquant la référence de cette page, pour que nous puissions retrouver votre requête.",
 
 		NotFoundTitle:      "Page introuvable",
 		NotFoundMessage:    "Il n'y a aucune page à cette adresse. Vérifiez qu'elle ne contient pas de faute de frappe, ou repartez de la page d'accueil.",
@@ -145,6 +151,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "Richiesta bloccata",
 		BlockedMessage: "Questo sito non ha accettato la richiesta. Se pensi che sia un errore, contatta il sito indicando il riferimento qui sotto.",
 		Reference:      "Riferimento",
+		ContactTitle:   "Serve aiuto?",
+		ContactMessage: "Contattaci indicando il riferimento in questa pagina, così possiamo trovare la tua richiesta.",
 
 		NotFoundTitle:      "Pagina non trovata",
 		NotFoundMessage:    "A questo indirizzo non c'è nessuna pagina. Controlla che sia scritto correttamente o ricomincia dalla pagina iniziale.",
@@ -187,6 +195,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "リクエストがブロックされました",
 		BlockedMessage: "このサイトはリクエストを受け付けませんでした。誤りだと思われる場合は、下記の参照番号を添えてサイトにお問い合わせください。",
 		Reference:      "参照番号",
+		ContactTitle:   "お困りですか？",
+		ContactMessage: "このページの参照番号を添えてお問い合わせください。リクエストを確認いたします。",
 
 		NotFoundTitle:      "ページが見つかりません",
 		NotFoundMessage:    "このアドレスにはページがありません。アドレスに誤りがないか確認するか、トップページからやり直してください。",
@@ -229,6 +239,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "Verzoek geblokkeerd",
 		BlockedMessage: "Deze site heeft het verzoek niet geaccepteerd. Denk je dat dit een vergissing is, neem dan contact op met de site en vermeld de referentie hieronder.",
 		Reference:      "Referentie",
+		ContactTitle:   "Hulp nodig?",
+		ContactMessage: "Neem contact met ons op en vermeld de referentie op deze pagina, zodat we je verzoek kunnen vinden.",
 
 		NotFoundTitle:      "Pagina niet gevonden",
 		NotFoundMessage:    "Op dit adres staat geen pagina. Controleer het adres op typefouten of begin opnieuw op de startpagina.",
@@ -271,6 +283,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "Żądanie zablokowane",
 		BlockedMessage: "Ta strona nie przyjęła żądania. Jeśli uważasz, że to pomyłka, skontaktuj się ze stroną i podaj poniższy numer referencyjny.",
 		Reference:      "Numer referencyjny",
+		ContactTitle:   "Potrzebujesz pomocy?",
+		ContactMessage: "Skontaktuj się z nami i podaj numer referencyjny z tej strony, abyśmy mogli odnaleźć Twoje żądanie.",
 
 		NotFoundTitle:      "Nie znaleziono strony",
 		NotFoundMessage:    "Pod tym adresem nie ma żadnej strony. Sprawdź, czy adres nie zawiera literówki, albo zacznij od strony głównej.",
@@ -313,6 +327,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "Pedido bloqueado",
 		BlockedMessage: "Este site não aceitou o pedido. Se achar que é um erro, fale com o site e indique a referência abaixo.",
 		Reference:      "Referência",
+		ContactTitle:   "Precisa de ajuda?",
+		ContactMessage: "Fale connosco e indique a referência desta página, para que possamos encontrar o seu pedido.",
 
 		NotFoundTitle:      "Página não encontrada",
 		NotFoundMessage:    "Não existe nenhuma página neste endereço. Verifique se o endereço está correto ou recomece a partir da página inicial.",
@@ -355,6 +371,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "Begäran blockerad",
 		BlockedMessage: "Webbplatsen tog inte emot begäran. Om du tror att det är ett misstag, kontakta webbplatsen och ange referensen nedan.",
 		Reference:      "Referens",
+		ContactTitle:   "Behöver du hjälp?",
+		ContactMessage: "Kontakta oss och ange referensen på den här sidan, så att vi kan hitta din begäran.",
 
 		NotFoundTitle:      "Sidan hittades inte",
 		NotFoundMessage:    "Det finns ingen sida på den här adressen. Kontrollera att adressen är rätt skriven, eller börja om från startsidan.",
@@ -397,6 +415,8 @@ var builtin = map[string]Texts{
 		BlockedTitle:   "请求已被拦截",
 		BlockedMessage: "本网站未接受此请求。如果您认为这是误判，请联系网站并提供下方的参考编号。",
 		Reference:      "参考编号",
+		ContactTitle:   "需要帮助？",
+		ContactMessage: "请联系我们并提供本页上的参考编号，以便我们找到您的请求。",
 
 		NotFoundTitle:      "找不到页面",
 		NotFoundMessage:    "此地址没有页面。请检查地址是否有误，或从首页重新开始。",
@@ -444,13 +464,13 @@ func Languages() []string {
 // fields lists a Texts' fields, for merging translations field by field.
 func (x *Texts) fields() []*string {
 	return []*string{&x.Title, &x.Message, &x.NoScript, &x.NoCookies, &x.Failed, &x.Unreachable,
-		&x.BlockedTitle, &x.BlockedMessage, &x.Reference,
+		&x.BlockedTitle, &x.BlockedMessage, &x.Reference, &x.ContactTitle, &x.ContactMessage, &x.ContactHours,
 		&x.NotFoundTitle, &x.NotFoundMessage, &x.DeniedTitle, &x.DeniedMessage,
 		&x.UnavailableTitle, &x.UnavailableMessage, &x.ServerErrorTitle, &x.ServerErrorMessage,
 		&x.ErrorTitle, &x.ErrorMessage, &x.Home,
 		&x.ShareTitle, &x.ShareMessage, &x.ShareButton, &x.ShareGoneTitle, &x.ShareGoneMessage,
 		&x.RoomTitle, &x.RoomMessage, &x.RoomAhead, &x.RoomNext, &x.RoomWait,
-		&x.RoomLot, &x.RoomDrawing, &x.FullTitle, &x.FullMessage}
+		&x.RoomLot, &x.RoomDrawing, &x.RoomPrequeue, &x.RoomShuffle, &x.RoomOpens, &x.FullTitle, &x.FullMessage}
 }
 
 // localize prepares the theme in every language it has texts for: tempeh's

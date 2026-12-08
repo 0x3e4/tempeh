@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -317,5 +319,174 @@ func TestPreviewImage(t *testing.T) {
 		if logo == filepath.Join(dir, "logo.png") && !bytes.Equal(img, png) {
 			t.Errorf("a raster logo was not taken as it is")
 		}
+	}
+}
+
+// Every text is merged when translating: a text fields() leaves out stays
+// in the theme's language in every other.
+func TestFieldsListsEveryText(t *testing.T) {
+	var x Texts
+	if n := reflect.TypeOf(x).NumField(); len(x.fields()) != n {
+		t.Fatalf("fields() lists %d of the %d texts", len(x.fields()), n)
+	}
+	th, err := load(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := render(t, th.In("de"), Page{Nonce: "n", Reference: "r", Room: &Room{Opens: 5, Every: 5}})
+	if !strings.Contains(out, "Öffnet in etwa 5 Min.") || !strings.Contains(out, "Diese Seite öffnet zu einer festen Zeit") {
+		t.Errorf("the pre-queue is not in German:\n%s", out)
+	}
+}
+
+func TestTemplates(t *testing.T) {
+	src := `
+template: split
+footer: "© {year} Example Shop"
+links: [{text: Imprint, url: "https://example.com/imprint"}]
+contact:
+  phone: "+43 (1) 234 56-78"
+  email: help@example.com
+  link: {text: All contacts, url: "https://example.com/support"}
+texts:
+  contact_hours: "Mon–Thu: 8:00–17:00\nFri: 8:00–14:30\nClosed on holidays"
+hosts:
+  panel.example.com: {template: panel}
+  plain.example.com: {template: minimal}
+`
+	th, err := load(t, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	year := strconv.Itoa(time.Now().Year())
+	out := render(t, th, Page{Nonce: "n", Reference: "r-1", Error: 404})
+	for _, want := range []string{`<body class="t-split">`, `<header class="top">`, `<p class="big">404</p>`, "<h1>Page not found</h1>",
+		`<aside class="side">`, `class="deco"`, `<h2 id="contact-title">Need help?</h2>`,
+		`<a href="tel:&#43;4312345678">&#43;43 (1) 234 56-78</a>`,
+		`<a href="mailto:help@example.com">help@example.com</a>`,
+		`<span class="day">Mon–Thu</span><span>8:00–17:00</span>`, `<span class="wide">Closed on holidays</span>`,
+		`<a href="https://example.com/support">All contacts</a>`, `<footer class="foot">`, "<p>© " + year + " Example Shop</p>",
+		`href="https://example.com/imprint"`, `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 11`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("split 404 lacks %q", want)
+		}
+	}
+	if strings.Contains(out, `<p class="status">`) {
+		t.Error("split shows the status twice")
+	}
+
+	out = render(t, th.For("panel.example.com"), Page{Nonce: "n", Reference: "r-1", Error: 503})
+	for _, want := range []string{`<body class="t-panel">`, `<div class="panel">`, `<p class="big">503</p>`, `<p class="foot-text">© ` + year,
+		`<div class="body">`, `<section class="card"`, `<ul class="links">`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("panel 503 lacks %q", want)
+		}
+	}
+	if strings.Index(out, `<p class="big">`) > strings.Index(out, "<main>") {
+		t.Error("panel puts the status in main, not in the panel")
+	}
+
+	// minimal is the page as it was: no frame, no card, no footer.
+	out = render(t, th.For("plain.example.com"), Page{Nonce: "n", Reference: "r-1", Error: 404})
+	for _, unwanted := range []string{`class="big"`, `class="card"`, "© ", `class="deco"`, "<header", "<aside", "<svg"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("minimal shows %q", unwanted)
+		}
+	}
+	if !strings.Contains(out, `<p class="status">404</p>`) || !strings.Contains(out, `href="https://example.com/imprint"`) {
+		t.Errorf("minimal lost its status or links:\n%s", out)
+	}
+
+	// Every page wears the template: the challenge (its script still finds
+	// its main), the block, the waiting room, the shared link.
+	for name, p := range map[string]Page{
+		"challenge": {Nonce: "n", Reference: "r", Challenge: &Challenge{Token: "t", Difficulty: 8, Path: "/x"}},
+		"blocked":   {Nonce: "n", Reference: "r"},
+		"room":      {Nonce: "n", Reference: "r", Room: &Room{Ahead: 3, Every: 5}},
+	} {
+		out := render(t, th, p)
+		if !strings.Contains(out, `<aside class="side">`) || !strings.Contains(out, `<footer class="foot">`) || strings.Contains(out, `class="big"`) {
+			t.Errorf("split %s:\n%s", name, out)
+		}
+		if name == "challenge" && (!strings.Contains(out, `<main id="challenge" data-token="t"`) || !strings.Contains(out, `<script nonce="n">`)) {
+			t.Errorf("split challenge lost its main or script")
+		}
+	}
+	var b bytes.Buffer
+	if err := th.For("panel.example.com").RenderShare(&b, SharePage{Nonce: "n", State: ShareGone, Left: -1}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `<body class="t-panel">`) || !strings.Contains(b.String(), `<section class="card"`) {
+		t.Errorf("panel share page:\n%s", b.String())
+	}
+	b.Reset()
+	if err := th.For("plain.example.com").RenderShare(&b, SharePage{Nonce: "n", State: ShareGone, Left: -1}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), `<ul class="links">`) || strings.Contains(b.String(), `class="card"`) {
+		t.Errorf("minimal share page changed:\n%s", b.String())
+	}
+
+	// Translated: the card's texts; the hours as the theme has them unless a
+	// translation has its own.
+	th, err = load(t, src+"translations: {de: {contact_hours: \"Mo–Do: 8–17 Uhr\"}}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = render(t, th.In("de"), Page{Nonce: "n", Reference: "r-1", Error: 404})
+	if !strings.Contains(out, "<h2 id=\"contact-title\">Brauchen Sie Hilfe?</h2>") || !strings.Contains(out, `<span class="day">Mo–Do</span><span>8–17 Uhr</span>`) {
+		t.Errorf("German card:\n%s", out)
+	}
+
+	// The card only with something to show.
+	th, err = load(t, "template: split")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := render(t, th, Page{Nonce: "n", Reference: "r", Error: 404}); strings.Contains(out, `class="card"`) || strings.Contains(out, "<footer") {
+		t.Errorf("an empty card or footer:\n%s", out)
+	}
+}
+
+func TestTemplateSettingsChecked(t *testing.T) {
+	for _, src := range []string{
+		"template: fancy",
+		"template: \"<b>\"",
+		"contact: {phone: \"javascript:alert(1)\"}",
+		"contact: {phone: \"12\"}",
+		"contact: {phone: \"+43 1 234 56 78 ext. 9\"}",
+		"contact: {phone: \"" + strings.Repeat("1", 41) + "\"}",
+		"contact: {email: \"Help <help@example.com>\"}",
+		"contact: {email: \"help@example.com?cc=x@example.com\"}",
+		"contact: {email: \"not an address\"}",
+		"contact: {email: \"a%0d%0abcc%3ax@example.com\"}",
+		"contact: {link: {text: x, url: \"javascript:alert(1)\"}}",
+		"contact: {link: {text: \"\", url: \"https://example.com\"}}",
+		"contact: {link: {text: x}}",
+		"footer: \"" + strings.Repeat("x", 201) + "\"",
+		"texts: {contact_title: \"\"}",
+		"texts: {contact_hours: \"" + strings.Repeat("a\\n", 11) + "\"}",
+		"hosts: {x.example.com: {template: big}}",
+		"hosts: {x.example.com: {contact: {email: \"a b@example.com\"}}}",
+	} {
+		if _, err := load(t, src); err == nil {
+			t.Errorf("%q: accepted", src)
+		}
+	}
+	th, err := load(t, "contact: {phone: \"0800 123 456\", email: \"a.b+c@example.co.uk\"}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if th.tel != "tel:0800123456" || th.mailto != "mailto:a.b+c@example.co.uk" || !th.HasContact() {
+		t.Errorf("tel %q, mailto %q", th.tel, th.mailto)
+	}
+	// A draft from the editor is checked the same way and leaves the theme
+	// as it is.
+	if _, err := th.Draft([]byte(`{"template": "panel", "contact": {"phone": "x"}}`), nil); err == nil {
+		t.Error("a draft's bad phone accepted")
+	}
+	d, err := th.Draft([]byte(`{"template": "panel", "footer": "© {year}"}`), nil)
+	if err != nil || d.Template != "panel" || th.Template != "minimal" {
+		t.Errorf("draft: %v, %q, live %q", err, d.Template, th.Template)
 	}
 }

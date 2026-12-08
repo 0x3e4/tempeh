@@ -275,6 +275,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each upstream address counts the connections its requests took, opened
   or reused (`tempeh_upstream_connections_total{reused}`), and *status*
   shows the share kept open.
+- Pages: `pages.template` picks the layout of every page tempeh shows
+  (the challenge, a block, the error pages, the waiting room, a shared
+  link): `minimal`, the page as it was and still the default; `split`, a
+  big status, the page beside a contact card, a footer below; `panel`, a
+  panel in the accent color with the logo and the status, the page beside
+  it. Per host too, built in, and as strict as before: no markup, no
+  request elsewhere, the same CSP.
+- Pages: a contact card for `split` and `panel`, `pages.contact` (`phone`,
+  `email`, `link`) with `texts.contact_title`, `contact_message` and
+  `contact_hours` (a line each, `Mon–Fri: 9:00–17:00`), translated like
+  the other texts; and `pages.footer`, a line at the foot with `{year}`.
+  The page editor on the dashboard sets all of it, with a preview.
 
 ### Changed
 
@@ -299,6 +311,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The pre-queue of a waiting room's event (`room_prequeue`,
+  `room_shuffle`, `room_opens`) was in the theme's language for every
+  visitor: tempeh's translations of it were never used.
 - Keeping a minute of the stats for the other workers read its tables
   after letting them go: a late decision from another worker counting in
   the same minute at that moment could end the process.

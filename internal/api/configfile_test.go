@@ -229,8 +229,18 @@ func TestConfigFilePages(t *testing.T) {
 		t.Fatalf("for a host: %d %s", code, body)
 	}
 	fileHas(t, path, "  hosts:\n    blog.example.com:\n      site_name: Blog\n")
+	// The template, its contact card and footer, key by key as well.
+	if code, body := c.do("POST", "/api/pages", `{"settings":{"template":"split","footer":"© {year} Shop","contact":{"phone":"+43 1 234","link":{"text":"Support","url":"https://example.com/support"}},"texts":{"contact_hours":"Mon–Fri: 9–17"}}}`, nil); code != 200 {
+		t.Fatalf("template and contact: %d %s", code, body)
+	}
+	fileHas(t, path, "  template: split\n")
+	fileHas(t, path, "  contact:\n    link:\n      text: Support\n      url: https://example.com/support\n    phone: +43 1 234\n")
+	if p := e.a.Config().Pages; p.Template != "split" || p.Contact.Phone != "+43 1 234" || p.Footer != "© {year} Shop" {
+		t.Errorf("not applied: %q %q %q", p.Template, p.Contact.Phone, p.Footer)
+	}
 	before, _ := os.ReadFile(path)
-	for _, body := range []string{`{"settings":{"light":{"accent":"red"}}}`, `{"settings":{"logo":"x"}}`, `{"settings":{"texts":"x"}}`} {
+	for _, body := range []string{`{"settings":{"light":{"accent":"red"}}}`, `{"settings":{"logo":"x"}}`, `{"settings":{"texts":"x"}}`,
+		`{"settings":{"template":"fancy"}}`, `{"settings":{"contact":"x"}}`, `{"settings":{"contact":{"email":"a b@example.com"}}}`} {
 		if code, _ := c.do("POST", "/api/pages", body, nil); code != http.StatusBadRequest {
 			t.Errorf("%s: %d", body, code)
 		}

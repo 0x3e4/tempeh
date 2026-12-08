@@ -52,12 +52,12 @@ button {
 }
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 @media (max-width: 30rem) { dl { grid-template-columns: 1fr; gap: 0 0; } dd { margin: 0 0 0.5rem; } }
+{{template "layout-css" .}}
 </style>
 </head>
-<body>
-<main>
-{{if or .Logo .T.SiteName}}  <div class="site">{{with .Logo}}<img src="{{.}}" alt="">{{end}}{{with .T.SiteName}}<span>{{.}}</span>{{end}}</div>
-{{end}}{{if eq .P.State "open"}}  <h1>{{.T.Texts.ShareTitle}}</h1>
+<body class="t-{{.Tpl}}">
+{{template "open" .}}<main>
+{{template "top" .}}{{if eq .P.State "open"}}  <h1>{{.T.Texts.ShareTitle}}</h1>
   {{range paras .T.Texts.ShareMessage}}<p>{{.}}</p>{{end}}
   <form method="post"><button type="submit">{{.T.Texts.ShareButton}}</button></form>
   <small lang="en">{{.P.Host}}{{with .Until}}, until {{.}}{{end}}. {{times .P.Left}}</small>
@@ -96,6 +96,6 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 {{else}}  <h1>{{.T.Texts.ShareGoneTitle}}</h1>
   {{range paras .T.Texts.ShareGoneMessage}}<p>{{.}}</p>{{end}}
 {{end}}</main>
-</body>
+{{template "close" .}}</body>
 </html>
 {{end}}
