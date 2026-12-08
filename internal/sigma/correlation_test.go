@@ -106,6 +106,23 @@ func TestEventCount(t *testing.T) {
 		}
 	}
 
+	// A request judged again (a gRPC call on its first messages) was
+	// counted the first time: the count stands as it is with it.
+	for i, want := range []engine.Tri{engine.False, engine.False, engine.True} {
+		at := t0.Add(time.Duration(10+i) * time.Second)
+		first := from("192.0.2.11", "/wp-login.php", at)
+		if got := eval(first); got != want {
+			t.Fatalf("judged again, attempt %d: %v, want %v", i+1, got, want)
+		}
+		re := first.Snapshot()
+		for range 3 {
+			re.SetBodyText([]byte("more"), "")
+			if got := eval(&re); got != want {
+				t.Fatalf("attempt %d judged again: %v, want %v", i+1, got, want)
+			}
+		}
+	}
+
 	// A reload that keeps the rule keeps its counts.
 	again, _ := loadLinked(t, loginRules)
 	c2 := again["corr-login"]

@@ -466,3 +466,41 @@ func TestBodyText(t *testing.T) {
 		}
 	}
 }
+
+// bodyRule matches once the request has a body text.
+type bodyRule struct{ meta Meta }
+
+func (b *bodyRule) Meta() *Meta { return &b.meta }
+func (b *bodyRule) Eval(r *Request, _ Phase) (Tri, error) {
+	if r.bodyText != "" {
+		return True, nil
+	}
+	return False, nil
+}
+
+// A request the rules judge again (a gRPC call on its first messages)
+// counts a rule's hit once: one that hit the first time not again, one
+// that hits only on the body then, and on no later turn.
+func TestHitsCountedOnce(t *testing.T) {
+	body := &bodyRule{Meta{ID: "body", Action: ActionScore, Score: 1, Mode: ModeEnforce, Source: "test"}}
+	s := NewRuleSet([]Rule{rule("always", ActionScore, 1, ModeEnforce, True), body}, Thresholds{Tarpit: 50, Block: 80})
+	req := &Request{Path: "/x", Headers: map[string]string{}}
+	s.Evaluate(req)
+	again := req.Snapshot()
+	for range 3 {
+		again.SetBodyText([]byte("x"), "")
+		if d := s.Evaluate(&again); len(d.Matches) != 2 {
+			t.Fatalf("judged again: %d matches, want 2", len(d.Matches))
+		}
+	}
+	hits := map[string]uint64{}
+	for _, st := range s.Stats() {
+		hits[st.ID] = st.Hits
+	}
+	if hits["always"] != 1 || hits["body"] != 1 {
+		t.Fatalf("hits %v, want each once", hits)
+	}
+	if len(req.counted) != 1 {
+		t.Fatalf("the snapshot's counts went into the original's: %v", req.counted)
+	}
+}

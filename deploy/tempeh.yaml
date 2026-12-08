@@ -332,6 +332,15 @@ nel:
   enabled: false
   hosts: []               # as hosts takes them; empty: every host served
   max_age: 168h           # how long a browser keeps the policy (and reports after it is off)
+# Network: gRPC calls (HTTP/2, Content-Type application/grpc) passed on as
+# gRPC: over HTTP/2 to the upstream (h2c to an http:// one), their bodies
+# streamed from the start, tempeh's own answers as a gRPC status. Off: such
+# a call goes on as any request, over HTTP/1.1 to an http:// upstream.
+# hosts change it for a host or *.domain, the closest name deciding.
+# Applied on reload (docs "Network").
+network:
+  grpc: false
+  hosts: {}               # such as api.example.com: {grpc: true}
 # Page scripts: on one HTML page view in sample, browsers report every script
 # the page runs and every address it sends data to (CSP report-only, nothing
 # blocked) to /.tempeh/csp. tempeh learns what each host's pages load and

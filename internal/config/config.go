@@ -300,6 +300,11 @@ type Config struct {
 	markdownHosts []string       // Markdown.Hosts, normalized; "*" every host served
 	markdownSigs  []hostValue    // Markdown.ContentSignals, normalized, the closest first
 
+	// Network is how requests travel to the upstream for what needs more
+	// than plain HTTP: gRPC (docs "Network"). Applied on reload.
+	Network      NetworkConfig `yaml:"network"`
+	networkHosts []networkHost // Network.Hosts, normalized, the closest first
+
 	// AgentSearch lets AI agents search the content of the hosts it names
 	// at /.well-known/search, from an index tempeh crawls (docs "Search
 	// for agents"). Applied on reload, but dir.
@@ -1524,6 +1529,9 @@ func Load(path string) (*Config, error) {
 		c.pageScriptsHosts = append(c.pageScriptsHosts, n)
 	}
 	if err := c.loadMarkdown(); err != nil {
+		return nil, err
+	}
+	if err := c.loadNetwork(); err != nil {
 		return nil, err
 	}
 	if err := c.loadAgentSearch(); err != nil {

@@ -241,7 +241,13 @@ func (c *correlation) Eval(req *engine.Request, phase engine.Phase) (engine.Tri,
 	if now.IsZero() {
 		now = time.Now()
 	}
-	n := c.state.add(c, c.groupOf(req), matched, value, now, req.DryRun || req.Uncounted)
+	var n int
+	group := c.groupOf(req)
+	if dry := req.DryRun || req.Uncounted; !dry && !req.CountOnce(corrKey{c.state, group}) {
+		n = c.state.peek(c, group, now) // judged again, and counted: as it stands
+	} else {
+		n = c.state.add(c, group, matched, value, now, dry)
+	}
 	return tri(c.cond.holds(n)), nil
 }
 
@@ -391,6 +397,36 @@ func (s *corrState) add(c *correlation, group string, matched []int, value strin
 		}
 	}
 	return g.total(c.kind, id)
+}
+
+// corrKey is what a request is counted in a correlation under (CountOnce).
+type corrKey struct {
+	state *corrState
+	group string
+}
+
+// peek is what add said last for group, as it stands at now: nothing is
+// added, for a request judged again that was counted (Request.CountOnce).
+func (s *corrState) peek(c *correlation, group string, now time.Time) int {
+	width := c.timespan.Nanoseconds() / corrBuckets
+	if width <= 0 {
+		width = 1
+	}
+	at := now.UnixNano()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.groups[group]
+	if g == nil {
+		return 0
+	}
+	switch c.kind {
+	case "temporal", "temporal_ordered":
+		if g.last == nil {
+			return 0
+		}
+		return g.temporal(c, at)
+	}
+	return g.total(c.kind, at/width)
 }
 
 // total sums the buckets still inside the timespan: the events, or the

@@ -10,7 +10,7 @@ A reload takes up:
 | --- | --- |
 | Certificates | `tls` (but not `tls.reload`) |
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `rule_exceptions`, `bots.categories` |
-| Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers`, `onion_location`, `nel`, `page_scripts`, `waiting_room`, `cache` |
+| Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers`, `onion_location`, `nel`, `network`, `page_scripts`, `waiting_room`, `cache` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi`, `markdown`, `agent_search` (but not `dir`) |
 | Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth`, `oidc` and `mcp.listen`, except `oidc.ask_name`), `write_config`, `backup.daily` |
@@ -29,6 +29,7 @@ the restart.
 | **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](routes-and-backends.md#routes-and-backends)); `guarded` on what the dashboard writes, and `upstream_allow` for what those may reach anyway |
 | **`waiting_room`** | how many visitors a host takes while its waiting room is open (`tempeh ctl wait`), how long an idle one keeps its place, per host; `auto`: opening it by itself when the upstream is overloaded; `events`: for a time; `rooms`: for some paths, `except`: paths that never wait (see [Waiting room](waiting-room.md#waiting-room)) |
 | **`nel`** | ask browsers to report what fails on the way to the sites (Network Error Logging), shown under *status* (see [Network errors](network-errors.md#network-errors-browsers-report)) |
+| **`network`** | gRPC calls passed on as gRPC: HTTP/2 to the upstream, bodies that stream from the start, tempeh's own answers as a gRPC status; for every host or one (see [Network](network.md#grpc)) |
 | **`page_scripts`** | ask a sample of browsers what the sites' pages load, scripts and where they send data; learn it per host and alert on a new origin (see [Page scripts](page-scripts.md#page-scripts)) |
 | **`markdown`** | the hosts whose pages an AI agent that asks (`Accept: text/markdown`) gets as Markdown, and the Content-Signal sent with them (see [Markdown for agents](markdown-for-agents.md#markdown-for-agents)) |
 | **`agent_search`** | the hosts AI agents may search at `/.well-known/search`, and how tempeh crawls them for it: pages, depth, rate, how often (see [Search for agents](search-for-agents.md#search-for-agents)) |

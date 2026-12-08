@@ -24,8 +24,9 @@ import (
 type target struct {
 	url    *url.URL
 	rt     http.RoundTripper
-	weight int  // its share of the requests, 1 to 100
-	backup bool // only while every other address is out
+	grpcRT http.RoundTripper // for gRPC calls (network.grpc): HTTP/2 only
+	weight int               // its share of the requests, 1 to 100
+	backup bool              // only while every other address is out
 	// down is when the address may be tried again after a request failed
 	// there, in Unix nanoseconds; 0 while it answers.
 	down atomic.Int64
@@ -134,10 +135,12 @@ func (u *upstream) RoundTrip(r *http.Request) (*http.Response, error) {
 			u.answered(t)
 			return resp, nil
 		}
-		if r.Context().Err() != nil || rc != nil && rc.bodyFailed.Load() || errors.As(err, new(errVisitorSlow)) {
+		if r.Context().Err() != nil || rc != nil && rc.bodyFailed.Load() || errors.As(err, new(errVisitorSlow)) || grpcNotTheUpstreams(rc, err) {
 			// The client went away, or its body ended on its side (tempeh
 			// refused the rest, or it stopped sending): not the address's
 			// fault, and no other address would fare better.
+			// A gRPC call the upstream did not take (grpcNotTheUpstreams)
+			// neither.
 			return nil, err
 		}
 		u.failed(t, err)
@@ -154,7 +157,11 @@ func (u *upstream) send(t *target, r *http.Request, d time.Duration, rc *reqCtx)
 	t.inflight.Add(1)
 	var c connTimes
 	r = r.WithContext(httptrace.WithClientTrace(r.Context(), c.trace(t)))
-	resp, err := roundTripWithin(t.rt, r, d)
+	rt := t.rt
+	if rc != nil && rc.grpc && t.grpcRT != nil {
+		rt = t.grpcRT
+	}
+	resp, err := roundTripWithin(rt, r, d)
 	if err != nil {
 		t.inflight.Add(-1)
 		return nil, err

@@ -114,7 +114,8 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 		if verify != config.TLSVerifyFull && t.Scheme == "https" {
 			s.log.Warn("upstream certificates are not fully checked", "upstream", t.Host, "tls_verify", verify)
 		}
-		tg := &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, pq, nil, control, timeout.Connect), weight: max(a.Weight, 1), backup: a.Backup}
+		tg := &target{url: t, rt: upstreamTransport(t, sniFromHost, verify, pq, nil, control, timeout.Connect), weight: max(a.Weight, 1), backup: a.Backup,
+			grpcRT: grpcTransport(t, sniFromHost, verify, pq, nil, control, timeout.Connect)}
 		tg.addr, _ = state.ServerAddress(a.URL)
 		tg.checkRT, tg.checkURL = tg.rt, t
 		if health.Path != "" && health.Port != 0 {
@@ -303,6 +304,19 @@ func redactedURL(u *url.URL) string {
 // site. verify says how much of the certificate is checked. roots is nil
 // outside tests: the system's. control, if set, sees every address dialed.
 func upstreamTransport(target *url.URL, sniFromHost bool, verify string, pq bool, roots *x509.CertPool, control func(string, string, syscall.RawConn) error, connect time.Duration) http.RoundTripper {
+	return newTransport(target, sniFromHost, verify, pq, roots, control, connect, false)
+}
+
+// grpcTransport is upstreamTransport for gRPC calls (network.grpc): HTTP/2
+// only, without TLS (h2c, with prior knowledge) to an http:// address,
+// over TLS to an https:// one, the site's name in the handshake with
+// sniFromHost too. An upstream that speaks no HTTP/2 fails the call,
+// which no gRPC server would have answered over HTTP/1.1 either.
+func grpcTransport(target *url.URL, sniFromHost bool, verify string, pq bool, roots *x509.CertPool, control func(string, string, syscall.RawConn) error, connect time.Duration) http.RoundTripper {
+	return newTransport(target, sniFromHost, verify, pq, roots, control, connect, true)
+}
+
+func newTransport(target *url.URL, sniFromHost bool, verify string, pq bool, roots *x509.CertPool, control func(string, string, syscall.RawConn) error, connect time.Duration, h2 bool) http.RoundTripper {
 	connect = cmp.Or(connect, defaultConnectTimeout)
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConns = 512
@@ -337,8 +351,12 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, pq bool
 			if err != nil {
 				return nil, err
 			}
-			conn := tls.Client(raw, link(&tls.Config{ServerName: name, InsecureSkipVerify: true, // VerifyConnection checks instead
-				VerifyConnection: ignoreExpiry(name, roots), MinVersion: tls.VersionTLS12}))
+			c := &tls.Config{ServerName: name, InsecureSkipVerify: true, // VerifyConnection checks instead
+				VerifyConnection: ignoreExpiry(name, roots), MinVersion: tls.VersionTLS12}
+			if h2 {
+				c.NextProtos = []string{"h2"} // the transport takes the connection as HTTP/2 when it was agreed
+			}
+			conn := tls.Client(raw, link(c))
 			if err := conn.HandshakeContext(ctx); err != nil {
 				raw.Close()
 				return nil, err
@@ -353,6 +371,15 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, pq bool
 		// turns it off. ForceAttemptHTTP2 offers it again otherwise.
 		t.TLSClientConfig = link(&tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
 	}
+	if h2 {
+		p := new(http.Protocols)
+		if target.Scheme == "https" {
+			p.SetHTTP2(true)
+		} else {
+			p.SetUnencryptedHTTP2(true)
+		}
+		t.Protocols = p
+	}
 	if !sniFromHost {
 		return t
 	}
@@ -361,9 +388,11 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, pq bool
 			return dialer.DialContext(ctx, network, addr)
 		}
 	}
-	// HTTP/1.1, as to a plain upstream.
-	t.ForceAttemptHTTP2 = false
-	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	if !h2 {
+		// HTTP/1.1, as to a plain upstream.
+		t.ForceAttemptHTTP2 = false
+		t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	}
 	return siteNames{next: t, port: port}
 }
 
@@ -491,7 +520,7 @@ func (u *upstream) closeIdle() {
 	}
 	type idler interface{ CloseIdleConnections() }
 	for _, t := range u.targets {
-		for _, rt := range []http.RoundTripper{t.rt, t.checkRT} {
+		for _, rt := range []http.RoundTripper{t.rt, t.grpcRT, t.checkRT} {
 			if c, ok := rt.(idler); ok {
 				c.CloseIdleConnections()
 			}

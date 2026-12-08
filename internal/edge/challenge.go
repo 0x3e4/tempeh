@@ -158,10 +158,9 @@ func (s *Server) cleared(r *http.Request, req *engine.Request) bool {
 	return hmac.Equal(data[8:], binding(req))
 }
 
-// clear turns a challenge decision into an allow for a client that solved
-// one earlier. The trace keeps what it was cleared of.
-func (s *Server) clear(r *http.Request, rc *reqCtx) {
-	d := &rc.decision
+// clearDecision turns a challenge decision d into an allow for a client
+// that solved one earlier. The trace keeps what it was cleared of.
+func (s *Server) clearDecision(rc *reqCtx, d *engine.Decision) {
 	// Noted too where only a rule in shadow matched: what it would have
 	// done enforced is worked out from the matches (internal/rollout), and
 	// a challenge it would have made is spared a cleared client.

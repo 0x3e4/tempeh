@@ -59,6 +59,8 @@ type hotLimits struct {
 	roomKey   func(host, path string, encoded bool) (key string, always, except bool)
 	canary    bool          // agent_canary.enabled
 	canaryBan time.Duration // agent_canary.ban
+	// networkFor is network for a host: gRPC (grpc.go).
+	networkFor func(host string) config.Network
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -103,7 +105,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamPQ: cfg.UpstreamPostQuantum, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cfg.CacheFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cfg.CacheFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban, networkFor: cfg.NetworkFor})
 	if s.cache != nil {
 		s.cache.Resize(cacheSize(cfg))
 	}
@@ -215,11 +217,19 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 	in := body.NewInspector(r.Header, r.ContentLength, lim)
 	rc.body, rc.enforceBody = in, lim.Mode == body.Enforce && !rc.bypassed
 	max := s.cfg.Limits.BufferBody
+	hold := int64(0) // a gRPC call's: what of its body the rules judge again (grpcFirst)
+	if rc.grpc {
+		// A gRPC client that streams may send one message and wait for the
+		// answer: a body read ahead would keep it waiting until its read
+		// timeout. The rules judge the call again once its first message
+		// came, before the upstream gets it.
+		hold, max = max, 0
+	}
 	if rc.mcp != nil && rc.req.MCP.Kind == "message" {
-		max = int64(rc.mcp.MaxBody) // a message is read whole, so every method in it is checked
+		max, hold = int64(rc.mcp.MaxBody), 0 // a message is read whole, so every method in it is checked
 	}
 	if rc.apiReserved > 0 {
-		max = rc.apiReserved // read whole, to check it against its API's schema
+		max, hold = rc.apiReserved, 0 // read whole, to check it against its API's schema
 	}
 	var data []byte
 	if max > 0 {
@@ -240,10 +250,22 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 		r.TransferEncoding = nil
 	} else {
 		// Larger than the buffer: send what we have, inspect the rest.
+		var rd io.Reader = io.MultiReader(bytes.NewReader(data), &inspected{r.Body, in, rc.enforceBody, &rc.bodyFailed})
+		if hold > 0 {
+			rd = &grpcFirst{r: rd, max: hold, check: s.grpcCheck(rc), encoding: r.Header.Get("Grpc-Encoding"),
+				refuse: func(detail string) error {
+					v := in.Refuse("grpc_encoding", detail)
+					if !rc.enforceBody {
+						return nil // recorded, as any violation in shadow
+					}
+					rc.bodyFailed.Store(true)
+					return v
+				}}
+		}
 		r.Body = struct {
 			io.Reader
 			io.Closer
-		}{io.MultiReader(bytes.NewReader(data), &inspected{r.Body, in, rc.enforceBody, &rc.bodyFailed}), r.Body}
+		}{rd, r.Body}
 	}
 	rc.req.Body = in.Info()
 	// body.text: the rules' alone, never kept, and decompressed as the
@@ -289,6 +311,9 @@ func (b *inspected) Read(p []byte) (int, error) {
 // whether it turned the decision into a block.
 func (s *Server) noteBody(rc *reqCtx, status int) bool {
 	streamed := status != 0
+	if s.noteLate(rc, status) {
+		return true
+	}
 	if rc.body == nil || rc.bodyNoted {
 		return false
 	}
@@ -351,6 +376,11 @@ func (s *Server) checkResponse(resp *http.Response) error {
 	resp.Header.Del("Alt-Svc")
 	if rc != nil && !served && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
 		rc.upstreamBad = true // the upstream says it is not coping (waiting_room.auto)
+	}
+	if rc != nil && rc.grpc && rc.loadDone != nil && !served {
+		// A gRPC stream may last for hours: in the host's load it counts
+		// until its headers came, as a WebSocket counts not at all.
+		rc.loadDone(rc.ttfb, rc.upstreamBad, time.Now())
 	}
 	s.noteMCPSession(resp)
 	if rc != nil {

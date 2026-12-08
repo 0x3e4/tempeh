@@ -8,7 +8,9 @@ inspects the rest while it streams to the upstream. Form
 parsed as they go.
 
 What is checked does not depend on the application behind tempeh, the HTTP
-version (1.1 or 2), or whether the client sent a Content-Length.
+version (1.1 or 2), or whether the client sent a Content-Length. A gRPC
+call, where `network.grpc` is on, is the one body not read ahead: the
+rules judge it again as its first messages come ([Network](network.md#what-the-rules-see)).
 
 ```yaml
 limits:

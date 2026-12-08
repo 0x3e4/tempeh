@@ -221,6 +221,21 @@ func (s *RuleSet) exception(i int, req *Request, d *Decision) *Exception {
 	return nil
 }
 
+// countKey is what one of a rule's counters counts a request under
+// (Request.CountOnce).
+type countKey struct {
+	set   *RuleSet
+	i     int
+	what  byte // 'h' a hit, 'e' an error, 'x' an exception
+	phase Phase
+}
+
+// counts says whether rule i's counter what counts req: never a request the
+// rule tester made up, and once for a request the rules judge again.
+func (s *RuleSet) counts(req *Request, i int, what byte, p Phase) bool {
+	return !req.DryRun && req.CountOnce(countKey{s, i, what, p})
+}
+
 // except1 records what rule i did where its exception ex held: a match,
 // overruled and named after the exception, and no hit. One that waits for
 // the response is deferred (deferred nil: in the response phase), and the
@@ -228,7 +243,7 @@ func (s *RuleSet) exception(i int, req *Request, d *Decision) *Exception {
 // match: the operator said the rule is wrong here.
 func (s *RuleSet) except1(i int, m *Meta, p Phase, res Tri, err error, ex *Exception, req *Request, d *Decision, matches *[]Match, deferred *[]int) {
 	if err != nil {
-		if !req.DryRun {
+		if s.counts(req, i, 'e', p) {
 			s.errs[i].Add(1)
 		}
 		if len(d.Errors) < maxErrors {
@@ -242,7 +257,7 @@ func (s *RuleSet) except1(i int, m *Meta, p Phase, res Tri, err error, ex *Excep
 			*deferred = append(*deferred, i)
 		}
 	case True:
-		if !req.DryRun {
+		if s.counts(req, i, 'x', p) {
 			s.excepted[i].Add(1)
 		}
 		mt := matchOf(m, p)
@@ -572,7 +587,7 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 			continue
 		}
 		if err != nil {
-			if !req.DryRun {
+			if s.counts(req, i, 'e', PhaseRequest) {
 				s.errs[i].Add(1)
 			}
 			if len(d.Errors) < maxErrors {
@@ -609,11 +624,9 @@ func (s *RuleSet) Evaluate(req *Request) Decision {
 			d.Matches[i].Overruled = d.Matches[i].Overruled || d.Matches[i].Action != ActionAllow
 		}
 	}
-	if !req.DryRun {
-		for _, i := range hit {
-			if d.Trusted == "" || s.Rules[i].Meta().Action == ActionAllow {
-				s.hits[i].Add(1)
-			}
+	for _, i := range hit {
+		if (d.Trusted == "" || s.Rules[i].Meta().Action == ActionAllow) && s.counts(req, i, 'h', PhaseRequest) {
+			s.hits[i].Add(1)
 		}
 	}
 
@@ -643,7 +656,7 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 			continue
 		}
 		if err != nil {
-			if !req.DryRun {
+			if s.counts(req, i, 'e', PhaseResponse) {
 				s.errs[i].Add(1)
 			}
 			if !s.closedOn(err) || m.Action == ActionScore || m.Action == ActionAllow {
@@ -661,7 +674,7 @@ func (s *RuleSet) EvaluateResponse(req *Request, d *Decision) ([]Match, float64)
 		if mt.Overruled {
 			continue // the operator trusts the request: nothing held against its client
 		}
-		if !req.DryRun {
+		if s.counts(req, i, 'h', PhaseResponse) {
 			s.hits[i].Add(1)
 		}
 		if m.Mode != ModeEnforce {

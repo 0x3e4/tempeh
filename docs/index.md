@@ -136,6 +136,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | | |
 | --- | --- |
 | **Routes** | A host's requests go to named backends by path, method, header or country, with health checks and failover, least-connections, slow start and sticky visitors, prefixes taken off, timeouts per route, and addresses drained from the dashboard. Edited on the dashboard too, checked before they are saved. [More](routes-and-backends.md#routes-and-backends) |
+| **gRPC** | Calls stream both ways through the rules, over HTTP/2 to the upstream (h2c too), and what tempeh refuses reaches the client as a gRPC status with its reference. [More](network.md#grpc) |
 | **Auth requests** | nginx `auth_request`, Traefik `forwardAuth` and Caddy `forward_auth` ask tempeh about each request and keep forwarding it themselves. [More](auth-requests-nginx-traefik-caddy.md#auth-requests-nginx-traefik-caddy) |
 | **Updates without downtime** | Several workers share bans, rules, decisions, counters and reputation, through the data volume or Redis, and `scripts/rollout.sh` updates them one at a time. [More](several-workers-updates-without-downtime.md#several-workers-updates-without-downtime) |
 | **Dashboard** | Built in and read-only unless you turn on changes, which go into tempeh.yaml itself. OpenID Connect or your login proxy, viewer, operator and admin roles, a Lucene search, live updates and an audit log. [More](built-in-dashboard.md#built-in-dashboard) |

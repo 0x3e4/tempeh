@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Network: gRPC, with `network.grpc` for every host or, under
+  `network.hosts`, for a host or `*.domain`. A gRPC call (HTTP/2, the
+  `Content-Type` `application/grpc`) goes to the upstream over HTTP/2:
+  without TLS (h2c) to an `http://` address, over TLS to an `https://` one,
+  also with `upstream_sni_from_host`. Its body is not read ahead before
+  the rules, so a call that streams both ways gets each answer while it
+  still sends; until now such a call waited for `limits.read_timeout` and
+  got 408. As each of its first messages comes, the rules judge the call
+  again with them as `body.text` (until it is full, eight times at most),
+  and the upstream gets a message only once they let it through: a client
+  cannot get a body past the rules by labeling its request gRPC. A rate or
+  correlation counts a call once, also one that holds only on its
+  messages. Compressed messages are judged decompressed (`grpc-encoding`
+  gzip or deflate); one tempeh cannot read breaks `limits.body` as
+  `grpc_encoding`. An upstream that speaks no HTTP/2 fails such a call
+  without counting as failing: no address is left out for it, nor does it
+  open the waiting room. What tempeh answers it itself
+  (blocked, challenged, rate-limited, the upstream unreachable), and an
+  upstream's answer that is no gRPC answer, comes as a gRPC status
+  (Trailers-Only) with the request's reference in `grpc-message`; the
+  decision keeps the HTTP status. A call counts in a host's load (for
+  `waiting_room.auto`) until its answer's headers came. Off by default:
+  without it a gRPC call goes on as any request, as before. New page
+  [Network](docs/network.md).
+
 ## [0.38.0] - 2026-12-08
 
 ### Added

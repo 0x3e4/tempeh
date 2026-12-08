@@ -225,6 +225,16 @@ func (in *Inspector) Err() *Violation {
 	return in.err
 }
 
+// Refuse records a violation found outside the inspector's own reading (a
+// gRPC message tempeh cannot decompress), unless one came first, and
+// returns the first.
+func (in *Inspector) Refuse(limit, detail string) *Violation {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.fail(limit, "%s", detail)
+	return in.err
+}
+
 func (in *Inspector) result() error {
 	if in.err == nil {
 		return nil

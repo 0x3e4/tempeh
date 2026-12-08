@@ -181,10 +181,19 @@ func (r *rateRule) over(req *engine.Request) (bool, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	if req.DryRun || req.Uncounted { // what an allow rule trusts counts toward no limit
+	switch {
+	case req.DryRun || req.Uncounted: // what an allow rule trusts counts toward no limit
 		return r.counter.peek(key, now) > r.limit, nil
+	case !req.CountOnce(rateKey{r.counter, key}): // judged again: the rate as it stands, with it
+		return r.counter.peek(key, now)-1 > r.limit, nil
 	}
 	return r.counter.add(key, now) > r.limit, nil
+}
+
+// rateKey is what a request is counted in a rate under (CountOnce).
+type rateKey struct {
+	c   *rateCounter
+	key string
 }
 
 // rateDef is a rate as it takes part in a rule's definition (Meta.Def).

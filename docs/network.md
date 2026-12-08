@@ -1,0 +1,153 @@
+# Network
+
+How requests travel from the client through tempeh to the upstream, for
+what needs more than plain HTTP. Most of it works without a setting:
+tempeh listens on IPv4 and IPv6, WebSockets pass, and bodies are bounded
+by [`limits.body.max_size`](request-bodies.md#request-bodies). The
+`network` section turns on what does not: gRPC.
+
+```yaml
+network:
+  grpc: true                     # every host
+  hosts:
+    "*.example.com": {grpc: false}
+    api.example.com: {grpc: true}  # the closest name decides
+```
+
+Applied on reload. A host's entry changes only the keys it names; the
+rest stay as for every host.
+
+| | Where |
+|---|---|
+| IPv4 and IPv6 | tempeh listens on both where `listen.https` and `listen.http` name a port only (`:443`). An IPv6 client is tracked, capped and banned by its /64 ([How a decision is made](how-a-decision-is-made.md#how-a-decision-is-made)). |
+| WebSockets | pass as they are, with `timeout.idle` per route ([Timeouts](routes-and-backends.md#timeouts)) |
+| Upload size | `limits.body.max_size`, for every host or one ([Request bodies](request-bodies.md#body-limits-per-host)) |
+| gRPC | `network.grpc`, below |
+| Network errors | browsers report what failed on the way ([Network errors](network-errors.md#network-errors-browsers-report)) |
+| Onion services | Tor Browser is pointed to your onion service ([Onion services](onion-services-tor.md#onion-services-tor)) |
+
+## gRPC
+
+A gRPC call is an HTTP/2 POST with the `Content-Type`
+`application/grpc` (or `application/grpc+proto` and the like) whose
+answer ends in trailers. Without `network.grpc`, such a call goes on as
+any request: to an `http://` upstream over HTTP/1.1, which no gRPC server
+takes. Where it is on, tempeh changes three things for these calls.
+
+**HTTP/2 to the upstream.** To an `http://` address without TLS (h2c,
+with prior knowledge), to an `https://` one over TLS, also with
+`upstream_sni_from_host`. An upstream that speaks no HTTP/2 fails the
+call. Other requests to the same upstream keep their HTTP version.
+
+Any client may label a request gRPC, so a call the upstream fails does
+not count against it: no address is left out for it, and it opens no
+[waiting room](waiting-room.md#opening-by-itself). Only an upstream that
+cannot be reached, or does not answer in time, counts as failing then.
+The call's event says why it failed.
+
+**The body streams from the start.** Other bodies are read up to
+`limits.buffer_body` before the rules run. A client that streams may send
+one message and wait for the answer, or wait for the upstream to speak
+first, so the rules judge a call before its body. As each of its first
+messages comes, they judge it again with what came, and only then does
+the upstream get it ([What the rules see](#what-the-rules-see)). What
+follows is inspected as it streams: `limits.body` holds all the same, `max_size`
+included, and a body that breaks a limit is cut off.
+
+**tempeh's own answers come as a gRPC status.** Blocked, challenged, the
+upstream not reachable: a gRPC client could only report such an answer as
+an unexpected HTTP status. tempeh answers with HTTP 200, `grpc-status` and
+`grpc-message` in the headers (the Trailers-Only form), and no body. The
+message carries the request's reference, as `tempeh ctl why` takes it. An
+upstream's answer that is no gRPC answer, an error page of a proxy behind
+tempeh, becomes a status the same way.
+
+| HTTP status | gRPC status |
+|---|---|
+| 400 | 13 `INTERNAL` |
+| 401 | 16 `UNAUTHENTICATED` |
+| 403 | 7 `PERMISSION_DENIED` |
+| 404 | 12 `UNIMPLEMENTED` |
+| 429 | 8 `RESOURCE_EXHAUSTED` |
+| 502, 503, 504 | 14 `UNAVAILABLE` |
+| any other, and a 200 that is no gRPC answer | 2 `UNKNOWN` |
+
+The mapping is gRPC's own, with one change: gRPC maps 429 to
+`UNAVAILABLE`, which a client retries at once. `RESOURCE_EXHAUSTED` is
+what gRPC servers give for a rate limit. The decision, the statistics and
+the search keep the HTTP status.
+
+### Long streams
+
+A call that streams for long meets the limits of any request:
+
+| | |
+|---|---|
+| Sending | the whole request, its stream included, has `limits.read_timeout` (60 s). A route's `timeout.read` gives a stream up to 24 hours. |
+| Answering | `timeout.response` bounds the wait for the answer's headers. What follows takes as long as it takes. |
+| Open calls | each counts against `limits.max_inflight_per_client` (256) while it is open. |
+| Waiting room | a call counts in the host's load until its answer's headers came, as a stream may stay open for hours ([Opening by itself](waiting-room.md#opening-by-itself)). |
+
+```yaml
+routes:
+  api.example.com:
+    - path: /chat.Chat/          # a service whose calls stream for hours
+      upstream: http://chat:50051
+      timeout: {read: 8h}
+```
+
+### What the rules see
+
+The rules judge a call first on its path (`/package.Service/Method`),
+its headers and the client, with an empty `body.text`. Then, as each of
+its first messages comes whole, they judge it again with all its messages
+so far as `body.text`, without their 5-byte prefixes. A protobuf message
+carries its strings as they are, so a rule on `body.text` finds them.
+Each message is held back meanwhile: the upstream gets it only once the
+rules let it through.
+
+They judge it so until `body.text` is full (4 KB, as for any body), eight
+times at most, or the body ends. A client that sends more small messages
+than that has the rest pass unjudged; a rule that must see every message
+belongs in the service itself. Later messages are inspected for
+`limits.body` as they stream, and not judged by the rules again. A
+message larger than `limits.buffer_body` is judged as far as that; its
+rest passes on, and the message after it is judged as one.
+
+A compressed message is judged as the upstream reads it, decompressed by
+the call's `grpc-encoding` (gzip or deflate). One tempeh cannot read
+(another encoding, none declared, or not what it says) breaks
+`limits.body` as `grpc_encoding`: refused, or noted in shadow, as a JSON
+body in UTF-16 is. `Content-Encoding` means nothing to gRPC, and tempeh
+applies none.
+
+Judging again counts nothing twice. A rate or a correlation counts the
+call once: where it held at first, it is not counted again, and where it
+holds only on the messages, it counts the call then. The bots page and a
+challenge the client solved earlier hold as they did. What the
+rules refuse then, or would challenge, refuses the call: the decision is
+theirs, with the reason starting "on the call's first messages". What
+they would refuse in shadow is noted beside the decision. Where the
+upstream answered before (a stream it opens, or an answer to an earlier
+message), the client has had that answer, and the decision says the call
+was cut off after it.
+
+This is also why a client gains nothing by labeling another request as
+gRPC: its body is judged before the upstream gets it, as any body is. Nor
+by sending empty messages before its payload: they are neither judged
+nor counted among the eight. Nor by compressing them.
+
+A gRPC client solves no challenge. A challenge reaches it as
+`PERMISSION_DENIED`, so allow your API clients by a rule (an API key
+header, an address range) where the bot score would challenge them.
+
+### What does not pass
+
+gRPC needs HTTP/2 from the client to tempeh: on `listen.https`, or HTTP/3
+on `listen.http3`. `listen.http` speaks HTTP/1.1 only, so a proxy in front
+that hands on plain HTTP cannot pass gRPC to tempeh. A CDN that speaks
+HTTP/2 to its origin over TLS can. A client's `Upgrade: h2c` is never
+passed on: requests on such a connection would never pass tempeh.
+
+gRPC-Web (`application/grpc-web`) is an ordinary HTTP request and passes
+as one, with or without `network.grpc`.

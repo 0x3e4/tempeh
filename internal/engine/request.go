@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -90,14 +91,30 @@ type Request struct {
 	// Snapshot: a login's password is in it, and nothing stores, ships or
 	// shows it.
 	bodyText string
+	// counted is what the request was counted in so far (CountOnce).
+	counted []any
 }
 
 // Snapshot returns a copy without the per-request caches and the body's
-// text, for storing.
+// text, for storing. It keeps what the request was counted in, as its own.
 func (r Request) Snapshot() Request {
 	r.memo = nil
 	r.bodyText = ""
+	r.counted = slices.Clone(r.counted)
 	return r
+}
+
+// CountOnce says whether to count the request under key (a rule's hit, a
+// rate's key, a correlation's group): true the first time, false after,
+// for the request and its snapshots. The rules may judge a request again
+// (a gRPC call, once its first messages came): it is counted then where
+// it was not yet, and nowhere twice. key must be comparable.
+func (r *Request) CountOnce(key any) bool {
+	if slices.Contains(r.counted, key) {
+		return false
+	}
+	r.counted = append(r.counted, key)
+	return true
 }
 
 type memo struct {

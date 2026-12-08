@@ -381,6 +381,10 @@ func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error
 		rc.bodyDenied = true
 		s.deny(w, r, rc.req) // the body was cut off: the upstream never saw the rest
 		return
+	case lateRefused(rc):
+		rc.bodyDenied = true
+		s.deny(w, r, rc.req) // refused on its first message (grpcCheck), which the upstream never got
+		return
 	}
 	s.Counters.UpstreamErrs.Add(1)
 	if errors.Is(err, context.Canceled) {
@@ -391,6 +395,14 @@ func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error
 	// too slowly. As the pool does, this counts against no upstream, nor
 	// opens the waiting room (waiting_room.auto).
 	if r.Context().Err() != nil || rc.bodyFailed.Load() || errors.As(err, new(errVisitorSlow)) {
+		s.errorPage(w, r, rc.req, http.StatusBadGateway)
+		return
+	}
+	// Nor a gRPC call the upstream did not take (one that speaks no
+	// HTTP/2): its event says why.
+	if grpcNotTheUpstreams(rc, err) {
+		rc.upFailed = upstreamFailure(err)
+		s.log.Debug("gRPC call failed at the upstream", "err", err)
 		s.errorPage(w, r, rc.req, http.StatusBadGateway)
 		return
 	}
@@ -465,7 +477,18 @@ type reqCtx struct {
 	apiIn        *openapi.Request // what was checked, kept to learn from
 	apiResult    *openapi.Result
 	auth         bool // asked about by a reverse proxy (auth.enabled): answered, never forwarded
-	fixedCost    bool // req.Cost comes from costs.routes
+	grpc         bool // a gRPC call to a host of network.grpc (grpc.go)
+	// lateReq is a gRPC call as the rules judged it, which they judge
+	// again with its first message (grpcCheck); late is what they said
+	// then, if it refuses the call or would have in shadow.
+	lateReq   *engine.Request
+	late      atomic.Pointer[engine.Decision]
+	lateNoted bool // late is in the decision (noteLate)
+	// loadDone ends the request's count in the host's load (room.Load):
+	// for a gRPC call once the response headers came, as a stream may
+	// last for hours.
+	loadDone  func(ttfb time.Duration, failed bool, at time.Time)
+	fixedCost bool // req.Cost comes from costs.routes
 	// route is where the request goes: chosen before the rules, so they
 	// see req.backend.
 	route routeChoice
@@ -538,6 +561,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !auth { // a proxy's question is never forwarded: it has no route
 		rc.route = s.chooseRoute(req, false)
 		req.Backend = rc.route.backendName()
+		rc.grpc = s.grpcCall(r)
 		// The time for the request to arrive, body included: the route's
 		// own (an upload) in place of limits.read_timeout. HTTP/1.1 and
 		// HTTP/2 hold limits.read_timeout themselves (http.Server); an
@@ -600,6 +624,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	bypassed = bypassed && !rc.attack && !rc.wait
 	rc.bypassed = bypassed
 	rec := &statusRecorder{ResponseWriter: w}
+	if rc.grpc {
+		rec.ResponseWriter = &grpcAnswer{ResponseWriter: w, id: req.ID}
+	}
 	rs := s.Engine.Rules()
 	ev := events.Event{}
 	received := true
@@ -689,7 +716,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.noteBody(rc, 0)
 		s.applyBots(rc)
 		underAttack(rc)
-		s.clear(r, rc)
+		s.clearDecision(rc, &rc.decision)
 		if rc.privateToken && rc.decision.Action != engine.ActionBlock {
 			s.setClearance(rec, r, rc, time.Now()) // the token is spent: the cookie clears what follows
 		}
@@ -1130,7 +1157,11 @@ func underAttack(rc *reqCtx) {
 // does over attack mode; block and challenge never soften what the rules
 // decided, and allow lets a verified bot past them.
 func (s *Server) applyBots(rc *reqCtx) {
-	c := &rc.req.Client
+	s.botsTo(&rc.req.Client, &rc.decision)
+}
+
+// botsTo applies the bots page's rule for client c's category to d.
+func (s *Server) botsTo(c *engine.ClientInfo, d *engine.Decision) {
 	if c.Bot == "" {
 		return
 	}
@@ -1138,7 +1169,6 @@ func (s *Server) applyBots(rc *reqCtx) {
 	if !ok {
 		return
 	}
-	d := &rc.decision
 	var to engine.Action
 	switch {
 	case rule.Action == state.BotAllow && c.BotVerified, rule.Action == state.BotVerified && c.BotVerified:
@@ -1590,6 +1620,12 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 		s.showPage(w, r, rc.req, http.StatusNotFound, http.StatusNotFound, "Nothing is served at this address.")
 		return
 	}
+	if rc.grpc && !rc.bypassed {
+		// As the rules judged it, for grpcCheck: its own copy, read by the
+		// body's reader alone, as the upstream takes the body.
+		late := rc.req.Snapshot()
+		rc.lateReq = &late
+	}
 	s.askMarkdown(r, rc)
 	s.askCache(rc, u)
 	ctx := context.WithValue(r.Context(), reqKey{}, rc)
@@ -1610,6 +1646,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	}
 	if s.Load != nil && out.Header.Get("Upgrade") == "" { // a WebSocket is at it for its whole life: no load
 		done := s.Load.Begin(stats.Host(rc.req.Host), rc.upstreamStart)
+		rc.loadDone = done
 		defer func() {
 			ttfb := rc.ttfb
 			if rc.servedFromCache() && rc.cache.Outcome != cache.Stale {

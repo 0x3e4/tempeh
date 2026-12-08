@@ -158,3 +158,42 @@ func TestRateUncounted(t *testing.T) {
 		t.Fatal("the first other client is over the limit")
 	}
 }
+
+// A request the rules judge again (a gRPC call on its first messages) is
+// counted once: where the first judgement counted it, the rate holds as
+// it stands with it; where its condition held only the second time (on
+// the body), it is counted then, and on no later turn again.
+func TestRateJudgedAgain(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	r := rated(t, Spec{ID: "again-busy", When: `true`, Action: "block", Rate: &Rate{Limit: 2}}, "again.yaml")
+	for i := range 3 {
+		req := &engine.Request{ClientIP: "203.0.113.1", Path: "/x", Time: now}
+		first, _ := r.Eval(req, engine.PhaseRequest)
+		again := req.Snapshot()
+		for turn := range 3 {
+			if res, _ := r.Eval(&again, engine.PhaseRequest); res != first {
+				t.Fatalf("request %d, turn %d: %v judged again, %v the first time", i+1, turn+1, res, first)
+			}
+		}
+		if want := i == 2; (first == engine.True) != want {
+			t.Fatalf("request %d: over the limit %v, want %v", i+1, first == engine.True, want)
+		}
+	}
+
+	body := rated(t, Spec{ID: "again-secret", When: `body.text.contains("secret")`, Action: "block", Rate: &Rate{Limit: 2}}, "again.yaml")
+	for i := range 4 {
+		req := &engine.Request{ClientIP: "203.0.113.2", Path: "/x", Time: now}
+		if res, _ := body.Eval(req, engine.PhaseRequest); res != engine.False {
+			t.Fatalf("call %d: over the limit before its body", i+1)
+		}
+		again := req.Snapshot()
+		var res engine.Tri
+		for range 3 {
+			again.SetBodyText([]byte("a secret"), "")
+			res, _ = body.Eval(&again, engine.PhaseRequest)
+		}
+		if want := i >= 2; (res == engine.True) != want {
+			t.Fatalf("call %d: over the limit %v, want %v", i+1, res == engine.True, want)
+		}
+	}
+}
