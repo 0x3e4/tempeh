@@ -761,10 +761,16 @@
       return el("th", attrs, el("button", { type: "button", class: "th-sort", onclick: () => sortBy(c) }, el("span", {}, label), sortMark(on ? pref.dir : 0)));
     };
     const turn = (n) => () => { tablePages[name] = n; again(); };
+    // o.stack: on a phone each row is a block (app.css .stack), its cells
+    // after the one that fills the row named by their column.
+    const labelled = (tr) => {
+      [...tr.children].forEach((td, i) => { if (all[i] && typeof all[i].label === "string") td.dataset.label = all[i].label; });
+      return tr;
+    };
     return el("div", { class: "grid", "data-grid": name },
-      el("div", { class: "table-wrap" }, el("table", { class: o.cls || null },
+      el("div", { class: "table-wrap" }, el("table", { class: [o.cls, o.stack ? "stack" : null].filter(Boolean).join(" ") || null },
         el("thead", {}, el("tr", {}, all.map(head))),
-        el("tbody", {}, shown.map(row)))),
+        el("tbody", {}, shown.map(o.stack ? (r) => labelled(row(r)) : row)))),
       list.length > SIZES[0] ? pager(o.label || tr("Pages"), start + 1, start + shown.length, list.length,
         page > 0 ? turn(page - 1) : null, page < pages - 1 ? turn(page + 1) : null,
         sizePick(name, size, () => { tablePages[name] = 0; again(); })) : null);
@@ -1473,8 +1479,8 @@
       { key: "requests", label: tr("requests"), cls: "num", sort: (r) => r.requests },
       { key: "trend", label: tr("over time"), cls: "opt" },
       { key: "p50", label: "p50", cls: "num opt", title: tr("half the upstream's answers came within"), sort: (r) => (r.answers ? r.p50_ms : null) },
-      { key: "p95", label: "p95", cls: "num", title: tr("95 in 100 of the upstream's answers came within"), sort: (r) => (r.answers ? r.p95_ms : null) },
-      { key: "s4xx", label: "4xx", cls: "num", title: tr("answered 4xx"), sort: (r) => share(r, r.status_4xx) },
+      { key: "p95", label: "p95", cls: "num opt--tiny", title: tr("95 in 100 of the upstream's answers came within"), sort: (r) => (r.answers ? r.p95_ms : null) },
+      { key: "s4xx", label: "4xx", cls: "num opt", title: tr("answered 4xx"), sort: (r) => share(r, r.status_4xx) },
       { key: "s5xx", label: tr("5xx or none"), cls: "num", title: tr("answered 5xx, or no answer from the upstream"), sort: failed },
       { key: "cached", label: tr("cache"), cls: "num opt", title: tr("answered from the cache"), sort: (r) => share(r, r.cached) },
     ], (r) => el("tr", { key: name(r) },
@@ -1483,8 +1489,8 @@
       el("td", { class: "num" }, fmt(r.requests)),
       el("td", { class: "opt" }, sparkOf(r.series || [])),
       el("td", { class: "num opt" }, r.answers ? latency(r.p50_ms) : "–"),
-      el("td", { class: "num" }, r.answers ? latency(r.p95_ms) : "–"),
-      el("td", { class: "num" }, shown(share(r, r.status_4xx))),
+      el("td", { class: "num opt--tiny" }, r.answers ? latency(r.p95_ms) : "–"),
+      el("td", { class: "num opt" }, shown(share(r, r.status_4xx))),
       el("td", { class: "num" }, shown(failed(r))),
       el("td", { class: "num opt" }, shown(share(r, r.cached)))), { cls: "compact", size: 10, label: tr("Endpoints") })));
   }
@@ -5421,7 +5427,7 @@
         a.got_through ? [" ", el("span", { class: "badge badge--weak" }, tr("got past"))] : null),
       el("td", { class: "nowrap" }, el("time", { datetime: a.start, title: stamp(a.start) }, since(a.start))),
       el("td", { class: "num" }, tr("{minutes} min", { minutes: fmt(Math.max(1, Math.round((Date.parse(a.last) - Date.parse(a.start)) / 60000))) })),
-      el("td", { class: "num" }, fmt(a.requests)))));
+      el("td", { class: "num" }, fmt(a.requests))), { stack: true }));
   }
 
   // ---- anomalies ---------------------------------------------------------------
@@ -5504,7 +5510,7 @@
         : tr("{what} far above normal", { what: METRIC_WORDS[a.metric] || clean(a.metric) }))),
       el("td", { class: "nowrap" }, el("time", { datetime: a.start, title: stamp(a.start) }, since(a.start))),
       el("td", { class: "num" }, tr("{minutes} min", { minutes: fmt(Math.max(1, Math.round((Date.parse(a.end) - Date.parse(a.start)) / 60000))) })),
-      el("td", { class: "num opt" }, tr("{peak}, normally {normal}", { peak: perMin(a.peak), normal: perMin(a.normal) })))));
+      el("td", { class: "num opt" }, tr("{peak}, normally {normal}", { peak: perMin(a.peak), normal: perMin(a.normal) }))), { stack: true }));
   }
 
   // The open anomalies of one host and route: where, since when, each
@@ -5667,7 +5673,8 @@
     const latest = (as) => Math.max(...as.map((a) => Date.parse(a.end || a.last || a.start)));
     const shown8 = [...rows].sort((p, q) => latest(q[1]) - latest(p[1])).slice(0, 8);
     const days = bounds.slice(0, 7);
-    const dayName = (d) => d.toLocaleDateString([], { weekday: "short", day: "numeric" });
+    // The weekday and the date apart, so a phone can put one over the other.
+    const dayName = (d) => [el("span", { class: "week__wd" }, d.toLocaleDateString([], { weekday: "short" })), " ", d.toLocaleDateString([], { day: "numeric" })];
     const nowX = x(Date.now());
     const track = (as) => svg("svg", { class: "week__track", viewBox: "0 0 " + W + " 10", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" },
       days.slice(1).map((d) => svg("line", { x1: x(d.getTime()).toFixed(0), x2: x(d.getTime()).toFixed(0), y1: "0", y2: "10", class: "week__day" })),
@@ -9129,7 +9136,8 @@
 
   const backupWhen = (t) => {
     const d = new Date(t);
-    return el("time", { datetime: t, title: d.toString() }, d.toLocaleDateString(I18N.lang, { year: "numeric", month: "short", day: "numeric" }) + " " + clock(d));
+    return el("time", { datetime: t, title: d.toString() }, d.toLocaleDateString(I18N.lang, { year: "numeric", month: "short", day: "numeric" }) + " ",
+      el("span", { class: "when-time" }, clock(d)));
   };
   const kib = (n) => n >= 1048576 ? fmt(Math.round(n / 104857.6) / 10) + " MB" : fmt(Math.max(1, Math.round(n / 1024))) + " KB";
 
@@ -9146,13 +9154,13 @@
         el("th", { scope: "col", class: "opt" }, tr("by")), el("th", { scope: "col", class: "opt num" }, tr("size")),
         el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("actions"))))),
       el("tbody", {}, list.map((s) => el("tr", { key: s.id, "aria-current": s.id === backing.open ? "true" : null },
-        el("td", { class: "nowrap" }, s.error ? el("code", {}, clean(s.id)) : backupWhen(s.created)),
-        el("td", { class: "nowrap" }, el("span", { class: "badge" }, BACKUP_KIND[s.kind] || clean(s.kind))),
+        el("td", { class: "nowrap wrap-narrow" }, s.error ? el("code", {}, clean(s.id)) : backupWhen(s.created)),
+        el("td", { class: "nowrap wrap-narrow" }, el("span", { class: "badge" }, BACKUP_KIND[s.kind] || clean(s.kind))),
         el("td", {}, s.error ? el("span", { class: "is-error" }, tr("cannot be read: {error}", { error: clean(s.error) }))
           : [clean(s.name || ""), s.from ? el("span", { class: "meta" }, " " + tr("from {where}", { where: clean(s.from) })) : null]),
         el("td", { class: "meta opt" }, clean(s.by || "")),
         el("td", { class: "meta opt num nowrap" }, s.bytes ? kib(s.bytes) : ""),
-        el("td", { class: "nowrap" },
+        el("td", { class: "nowrap acts-stack" },
           s.error ? null : el("button", { type: "button", class: "link", onclick: () => openSnapshot(s.id, true) }, tr("look")), " ",
           s.error ? null : el("button", { type: "button", class: "link", onclick: () => downloadBackup(s.id) }, tr("export")), " ",
           sureButton(tr("remove"), () => doing(async () => {

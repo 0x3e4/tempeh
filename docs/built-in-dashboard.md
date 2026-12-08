@@ -69,6 +69,12 @@ browser keeps each table's sort and page size.
 The decisions and the audit log come a page at a time from the server,
 newest first. They have the page size, not the sort.
 
+On a phone a table keeps to the screen. Columns that matter less go, a long
+head takes two lines, and a row's actions stand one under the other. The
+attacks and anomalies of the last week show each row as a block: the kind
+and host first, then the sentence, then when it started, how long it lasted
+and how much, each named. Their heads stay as a row of sort buttons.
+
 *status* shows state as a dot beside its word: green for fine, yellow for a
 look (a list that kept its last copy, a worker on another version), red for
 down.

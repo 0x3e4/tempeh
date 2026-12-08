@@ -326,6 +326,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The dashboard on a phone: in the attacks and anomalies of the last week
+  the sentence ran over the next column. They show each row as a block
+  now. The backups' actions, the endpoints, the bot categories' choices
+  and the room load no longer reach past the screen, a long column head
+  takes two lines, a panel's ⋯ stays beside its heading, and the days
+  over the week of anomalies no longer run into each other.
 - The pre-queue of a waiting room's event (`room_prequeue`,
   `room_shuffle`, `room_opens`) was in the theme's language for every
   visitor: tempeh's translations of it were never used.
