@@ -44,6 +44,10 @@ type Upstream struct {
 	ConnectUS uint64 `json:"connect_us,omitempty"`
 	TLSUS     uint64 `json:"tls_us,omitempty"`
 	TLSN      uint64 `json:"tls_n,omitempty"`
+	// C4 and C5 count its answers of class 4xx and 5xx, by the status it
+	// sent (upstreamStatus), not the one tempeh may have put in its place.
+	C4 uint64 `json:"c4,omitempty"`
+	C5 uint64 `json:"c5,omitempty"`
 	// Failed counts the requests it gave no answer, by why: connect,
 	// timeout, tls, closed, no_server, other.
 	Failed map[string]uint64 `json:"failed,omitempty"`
@@ -52,6 +56,15 @@ type Upstream struct {
 // maxFailures bounds the kinds of failure counted: the edge names a
 // handful (UpstreamError), and a minute from the store is held to it.
 const maxFailures = 16
+
+// upstreamStatus is the status the upstream answered o with: the client's
+// for an event from a worker that did not keep it.
+func upstreamStatus(o *Observation) int {
+	if o.UpstreamStatus >= 100 && o.UpstreamStatus <= 599 {
+		return o.UpstreamStatus
+	}
+	return o.Status
+}
 
 func latencyBucket(ms float64) int {
 	return min(sort.SearchFloat64s(latencyBounds[:], ms), latencyBuckets-1)
@@ -80,6 +93,12 @@ func (u *Upstream) add(o *Observation) bool {
 		}
 		u.Latency[i]++
 		u.TimeUS += us(o.UpstreamMS)
+		switch s := upstreamStatus(o); {
+		case s >= 400 && s <= 499:
+			u.C4++
+		case s >= 500 && s <= 599:
+			u.C5++
+		}
 		if o.UpstreamOpened {
 			u.Opened++
 			u.ConnectUS += us(o.UpstreamConnectMS)
@@ -118,6 +137,8 @@ func (u *Upstream) merge(o *Upstream) {
 	u.ConnectUS += o.ConnectUS
 	u.TLSUS += o.TLSUS
 	u.TLSN += o.TLSN
+	u.C4 += o.C4
+	u.C5 += o.C5
 	for k, v := range o.Failed {
 		if u.Failed == nil {
 			u.Failed = map[string]uint64{}
@@ -183,6 +204,9 @@ type UpstreamReport struct {
 	TLSMS     float64 `json:"tls_ms"`
 	WaitMS    float64 `json:"wait_ms"`
 	Opened    uint64  `json:"opened"` // answers on a connection opened for them
+	// The answers of class 4xx and 5xx, the upstream's own.
+	Status4xx uint64 `json:"status_4xx"`
+	Status5xx uint64 `json:"status_5xx"`
 }
 
 func round1(x float64) float64 { return math.Round(x*10) / 10 }
@@ -197,7 +221,7 @@ func (u *Upstream) report() *UpstreamReport {
 	if n == 0 && failed == 0 {
 		return nil
 	}
-	r := &UpstreamReport{Answers: n, Failed: failed, Opened: u.Opened}
+	r := &UpstreamReport{Answers: n, Failed: failed, Opened: u.Opened, Status4xx: u.C4, Status5xx: u.C5}
 	if len(u.Failed) > 0 {
 		r.FailedBy = make(map[string]uint64, len(u.Failed))
 		for k, v := range u.Failed {

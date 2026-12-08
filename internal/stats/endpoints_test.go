@@ -39,13 +39,12 @@ func TestEndpoints(t *testing.T) {
 	noHost := answered(base, "GET", "/x", 200, 5)
 	noHost.Host = ""
 	a.Add(noHost)
-	// A guess the upstream answered 404 or 405 takes no place; a rule on
-	// the answer blocked one: tempeh's 403.
+	// A guess the upstream answered 404 or 405 takes no place, though
+	// tempeh put its own page in place of the answer.
 	a.Add(answered(base, "GET", "/.env", 404, 5))
-	a.Add(answered(base, "PUT", "/api/items/:id", 405, 5))
-	onAnswer := answered(base, "GET", "/admin", 403, 5)
-	onAnswer.Action = "block"
-	a.Add(onAnswer)
+	guess := answered(base, "PUT", "/api/items/:id", 502, 5)
+	guess.UpstreamStatus = 405
+	a.Add(guess)
 
 	rep := a.Query(20*time.Minute, 10*time.Minute, 10)
 	if len(rep.Endpoints) != 3 {

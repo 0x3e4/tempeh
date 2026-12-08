@@ -109,9 +109,9 @@ func TestObservationEndpoint(t *testing.T) {
 	if o := Observation(&ev); o.Route != "" || o.Method != "" {
 		t.Errorf("tempeh's own answer: %q %q", o.Method, o.Route)
 	}
-	ev.Upstream.MS = 12
-	if o := Observation(&ev); o.Method != "GET" || o.Route != "/api/items/:id" {
-		t.Errorf("upstream's answer: %q %q", o.Method, o.Route)
+	ev.Upstream.MS, ev.Upstream.Status = 12, 201
+	if o := Observation(&ev); o.Method != "GET" || o.Route != "/api/items/:id" || o.UpstreamStatus != 201 {
+		t.Errorf("upstream's answer: %q %q %d", o.Method, o.Route, o.UpstreamStatus)
 	}
 	ev.Request.Route = "/api/items/:id" // priced on arrival: taken as it is
 	ev.Request.Path = "/elsewhere"

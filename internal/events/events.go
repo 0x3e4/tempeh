@@ -62,12 +62,14 @@ type Event struct {
 }
 
 // Upstream is what the upstream did for a request: how long it took to the
-// first byte of its answer, in ms; whether that came on a connection
+// first byte of its answer, in ms, and the status it answered with (the
+// client may have got tempeh's own: a response withheld); whether that came on a connection
 // opened for it, and how long that connection (the name looked up and
 // connected) and its TLS handshake took; or why it gave no answer:
 // connect, timeout, tls, closed, no_server or other.
 type Upstream struct {
 	MS        float64 `json:"ms,omitempty"`
+	Status    int     `json:"status,omitempty"`
 	Opened    bool    `json:"opened,omitempty"`
 	ConnectMS float64 `json:"connect_ms,omitempty"`
 	TLSMS     float64 `json:"tls_ms,omitempty"`

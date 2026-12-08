@@ -243,10 +243,14 @@ and over every worker. `mean_ms` is the mean; `connect_ms` and `tls_ms`
 what a connection opened for an answer took (its name looked up and
 connected) and its TLS handshake, of the `opened` answers that had one;
 `wait_ms` the wait for an answer beyond its share of those.
-`upstream_status_codes` has the codes the upstream sent, where
-`status_codes` has tempeh's own answers too.
+`status_4xx` and `status_5xx` count its answers of those classes, per
+minute and day like the times, by the status it sent: a response tempeh
+withheld (`limits.session_cookies`) is its own 502 to the client, not
+the upstream's. Minutes and days kept before tempeh counted them have no classes and
+read as none. `upstream_status_codes` has the codes the upstream
+sent, where `status_codes` has tempeh's own answers too.
 
-A decision keeps it in `upstream` (`ms`, `opened`, `connect_ms`,
+A decision keeps it in `upstream` (`ms`, `status`, `opened`, `connect_ms`,
 `tls_ms`, `error`); the search finds `upstream_ms:>500` and
 `upstream_error:timeout`.
 
@@ -287,10 +291,10 @@ segments that name one thing among many (numbers, hashes, UUIDs,
 tokens) as `:id`, so `/api/items/:id` stands for every item. The route
 is the one [anomalies](anomalies.md) and [costs](costs.md) use. Only what the
 upstream answered, failed or the cache answered counts: a request tempeh
-blocked or challenged is none, nor one a rule on the answer blocked, or
-a scanner's guesses would push the site's own endpoints out. For the
-same reason a `404` or `405` from the upstream counts only for an
-endpoint already in the table. A method other than the common seven is
+blocked or challenged is none, or a scanner's guesses would push the
+site's own endpoints out. For the same reason a `404` or `405` from the
+upstream counts only for an endpoint already in the table. The classes
+are those of the status the upstream sent. A method other than the common seven is
 `OTHER`.
 
 Each row has `method`, `host` and `route`; `requests`; `status_4xx`,

@@ -341,6 +341,9 @@ func (s *Server) checkResponse(resp *http.Response) error {
 	case !rc.upstreamStart.IsZero():
 		rc.ttfb = time.Since(rc.upstreamStart)
 	}
+	if rc != nil && !served {
+		rc.upStatus = resp.StatusCode // before an error page or a withheld answer takes its place
+	}
 	if rc != nil && rc.cache != nil && rc.cache.Outcome == cache.Stale {
 		rc.upstreamBad = true // it failed: a kept answer stood in
 	}

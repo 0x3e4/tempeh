@@ -160,3 +160,41 @@ func TestUpstreamTimeBounded(t *testing.T) {
 		t.Errorf("report %+v", r)
 	}
 }
+
+// The upstream's own answers by class, by the status it sent: a response
+// withheld is tempeh's 502, not the upstream's, and one let through
+// after a tarpit counts like any; the classes add up over the minutes and
+// the days, and the window before has them.
+func TestUpstreamClasses(t *testing.T) {
+	var u Upstream
+	u.add(&Observation{Action: "allow", Status: 404, UpstreamMS: 5})
+	u.add(&Observation{Action: "allow", Status: 503, UpstreamStatus: 503, UpstreamMS: 5})
+	u.add(&Observation{Action: "allow", Status: 502, UpstreamStatus: 200, UpstreamMS: 5})
+	u.add(&Observation{Action: "tarpit", Status: 404, UpstreamStatus: 404, UpstreamMS: 5})
+	u.add(&Observation{Action: "allow", Status: 502, UpstreamError: "timeout"})
+	r := u.report()
+	if r.Status4xx != 2 || r.Status5xx != 1 || r.Answers != 4 {
+		t.Errorf("classes %+v", r)
+	}
+	var sum Upstream
+	sum.merge(&u)
+	sum.merge(&u)
+	if sum.C4 != 4 || sum.C5 != 2 {
+		t.Errorf("merged %+v", sum)
+	}
+
+	a := New(time.Hour, 8)
+	base := time.Unix(1_700_000_000-1_700_000_000%60, 0)
+	now := base.Add(119*time.Minute + 30*time.Second)
+	a.now = func() time.Time { return base.Add(30 * time.Second) }
+	a.Add(Observation{Time: base, Action: "allow", Status: 500, UpstreamMS: 5})
+	a.now = func() time.Time { return now }
+	a.Add(Observation{Time: now, Action: "allow", Status: 404, UpstreamMS: 5})
+	rep := a.Query(time.Hour, time.Hour, 5)
+	if rep.Upstream == nil || rep.Upstream.Status4xx != 1 || rep.Series[len(rep.Series)-1].Upstream.Status4xx != 1 {
+		t.Errorf("last window %+v", rep.Upstream)
+	}
+	if p := a.Previous(time.Hour); p == nil || p.Upstream == nil || p.Upstream.Status5xx != 1 {
+		t.Errorf("window before %+v", p)
+	}
+}

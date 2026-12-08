@@ -474,10 +474,13 @@ type reqCtx struct {
 	ttfb          time.Duration
 	// upOpened: the answer came on a connection opened for it, which took
 	// upConnect to look up and connect and upTLS for its handshake (send).
-	// upFailed says why the upstream gave no answer (upstreamFailure).
+	// upFailed says why the upstream gave no answer (upstreamFailure);
+	// upStatus is the status it answered with, where the client may get
+	// tempeh's own (a response withheld).
 	upOpened         bool
 	upConnect, upTLS time.Duration
 	upFailed         string
+	upStatus         int
 	// markdown is set for a request an agent asks Markdown for, on a host
 	// that serves it (markdown.hosts); what was done with its answer goes
 	// into it.
@@ -1245,7 +1248,7 @@ func Observation(ev *events.Event) stats.Observation {
 		Login: loginOf(&r.Login), LoginFailed: r.Login.Failed, LoginAccount: r.Login.Account,
 		UserAgent: userAgent(r.Header("user-agent")), Proto: r.Proto, ContentType: ev.ContentType, CacheStatus: ev.Cache,
 		UpstreamMS: ev.Upstream.MS, UpstreamOpened: ev.Upstream.Opened, UpstreamConnectMS: ev.Upstream.ConnectMS,
-		UpstreamTLSMS: ev.Upstream.TLSMS, UpstreamError: ev.Upstream.Error,
+		UpstreamTLSMS: ev.Upstream.TLSMS, UpstreamError: ev.Upstream.Error, UpstreamStatus: ev.Upstream.Status,
 	}
 	o.PageView, o.Visit, o.Referrer = pageView(r, d.Action == engine.ActionAllow, ev.ContentType, host)
 	if o.UpstreamMS > 0 || o.UpstreamError != "" || o.Cached {

@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window as `previous`; the minutes leaving the retention are kept once
   more without their tables (about a kilobyte a minute), so 24 h compares
   with the 24 h before. Each point has its status classes (`statuses`).
+  The 4xx and 5xx shares are those of the upstream's answers, counted
+  as `status_4xx` and `status_5xx` in `upstream` by the status it sent
+  (a decision keeps it as `upstream.status`): tempeh's own 403s are the
+  security tab's. Minutes from before have no classes, so for a window
+  after the upgrade the change against the window before reads high.
 - Stats: the busiest endpoints (method, host and route, such as
   `GET /api/items/:id`) the upstream or the cache answered, per minute
   and per day, in `/v1/stats` as `endpoints`: requests, 4xx, 5xx, from

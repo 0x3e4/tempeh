@@ -169,7 +169,7 @@ lists; the tab is in the address (`?page=statistics&tab=visitors`).
 
 | Tab | Figures | Top lists |
 | --- | --- | --- |
-| requests | requests, bytes sent, shares answered 4xx and 5xx | status codes, paths, paths by bytes, content types, HTTP versions |
+| requests | requests, bytes sent, the upstream's shares of 4xx and 5xx | status codes, paths, paths by bytes, content types, HTTP versions |
 | visitors | [visits and page views](reporting-and-grafana.md#page-views-and-visits), views a visit, bots' views | pages, referrers, browsers, systems, devices |
 | performance | the upstream's p50, p95, p99 and mean | the upstream's status codes |
 | security | blocked, challenged, tarpitted, shadow blocks | blocked clients, paths, countries; rules, bots |
@@ -179,8 +179,9 @@ lists; the tab is in the address (`?page=statistics&tab=visitors`).
 Under each figure is its line over the window and what changed against
 the window before, as long: in percent, or in points for a share. Green
 or red says better or worse where one way is better, from a change of
-2 % (a tenth of a point for a share), and the sign says which way. The 4xx share counts tempeh's own 403s too: the security tab
-says how many were blocks.
+2 % (a tenth of a point for a share), and the sign says which way. The
+4xx and 5xx shares are of the upstream's answers, so tempeh's own 403s
+are not in them: the security tab counts those.
 
 The minutes that leave the retention are kept once more without their
 top lists, about a kilobyte a minute, so 24 h has the 24 h before it.

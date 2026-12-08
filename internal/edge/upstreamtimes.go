@@ -99,7 +99,7 @@ func upstreamOf(rc *reqCtx) events.Upstream {
 	var u events.Upstream
 	switch {
 	case rc.ttfb > 0 && !rc.servedFromCache():
-		u.MS = ms(rc.ttfb)
+		u.MS, u.Status = ms(rc.ttfb), rc.upStatus
 		if rc.upOpened {
 			u.Opened, u.ConnectMS, u.TLSMS = true, ms(rc.upConnect), ms(rc.upTLS)
 		}

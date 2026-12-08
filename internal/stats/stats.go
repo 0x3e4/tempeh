@@ -70,6 +70,10 @@ type Observation struct {
 	UpstreamMS, UpstreamConnectMS, UpstreamTLSMS float64
 	UpstreamOpened                               bool
 	UpstreamError                                string
+	// UpstreamStatus is the status the upstream answered with, where
+	// Status is what the client got (0: not known, an older worker's
+	// event; Status stands in).
+	UpstreamStatus int
 	// PageView: the view of a page (a GET answered with HTML, loaded as a
 	// document); Visit: one from outside the site, Referrer the host it
 	// came from ("" without a Referer).
@@ -534,7 +538,7 @@ func keys(o *Observation, path string, add func(dim, key string, n uint64)) {
 		one(StatusCodes, strconv.Itoa(o.Status))
 		one(ContentTypes, ContentKind(o.ContentType))
 		if o.UpstreamMS > 0 {
-			one(UpstreamStatusCodes, strconv.Itoa(o.Status))
+			one(UpstreamStatusCodes, strconv.Itoa(upstreamStatus(o)))
 		}
 	}
 	one(Protocols, ProtoName(o.Proto))

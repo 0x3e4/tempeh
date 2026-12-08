@@ -2576,5 +2576,7 @@ self.tempehDE = {
   "half the upstream's answers came within": "die Hälfte der Antworten des Upstreams kam innerhalb",
   "95 in 100 of the upstream's answers came within": "95 von 100 Antworten des Upstreams kamen innerhalb",
   "5xx or none": "5xx oder keine",
-  "answered 5xx, or no answer from the upstream": "mit 5xx beantwortet, oder keine Antwort vom Upstream"
+  "answered 5xx, or no answer from the upstream": "mit 5xx beantwortet, oder keine Antwort vom Upstream",
+  "upstream answered 4xx": "Upstream antwortete 4xx",
+  "upstream answered 5xx": "Upstream antwortete 5xx"
 };

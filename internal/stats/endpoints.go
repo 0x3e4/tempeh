@@ -36,11 +36,9 @@ type endpoint struct {
 var endpointMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true}
 
 // endpointKey names the endpoint of an observation: method, host and
-// route; "" for one the upstream did not answer and the cache did not,
-// and for one a rule on the answer blocked (tempeh's 403, not the
-// upstream's answer).
+// route; "" for one the upstream did not answer and the cache did not.
 func endpointKey(o *Observation) string {
-	if o.Route == "" || o.Host == "" || o.Action != "allow" || o.UpstreamMS <= 0 && o.UpstreamError == "" && !o.Cached {
+	if o.Route == "" || o.Host == "" || o.UpstreamMS <= 0 && o.UpstreamError == "" && !o.Cached {
 		return ""
 	}
 	m := o.Method
@@ -50,14 +48,20 @@ func endpointKey(o *Observation) string {
 	return cutPath(m + " " + o.Host + o.Route)
 }
 
-// count adds an observation to e, not its N (the table's).
+// count adds an observation to e, not its N (the table's): the classes
+// of the upstream's answers by the status it sent, of the cache's by the
+// one the client got.
 func (e *endpoint) count(o *Observation) {
+	s := o.Status
+	if o.UpstreamMS > 0 {
+		s = upstreamStatus(o)
+	}
 	switch {
 	case o.UpstreamError != "":
 		e.Failed++
-	case o.Status >= 500 && o.Status <= 599:
+	case s >= 500 && s <= 599:
 		e.C5++
-	case o.Status >= 400 && o.Status <= 499:
+	case s >= 400 && s <= 499:
 		e.C4++
 	}
 	if o.Cached {
@@ -138,7 +142,7 @@ func (t *endpoints) add(key string, o *Observation) {
 	}
 	e := t.m[key]
 	if e == nil {
-		if o.Status == 404 || o.Status == 405 {
+		if s := upstreamStatus(o); s == 404 || s == 405 {
 			return
 		}
 		if len(t.m) < t.k {

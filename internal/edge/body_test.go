@@ -147,6 +147,11 @@ func TestSessionCookieLeakWithheld(t *testing.T) {
 		if withheld != (c.want == 502) || (withheld && resp.Header.Get("Set-Cookie") != "") {
 			t.Errorf("%.40s: withheld %v, Set-Cookie %q", c.set, withheld, resp.Header.Get("Set-Cookie"))
 		}
+		// The upstream answered 200 all the same: its status is kept apart
+		// from tempeh's 502, for the stats.
+		if withheld && (ev.Upstream.Status != 200 || ev.Upstream.MS <= 0) {
+			t.Errorf("withheld: upstream %+v", ev.Upstream)
+		}
 	}
 	if s, _ := h.srv.Tracker.Lookup(netip.MustParseAddr("127.0.0.1")); s.Penalty < 80 {
 		t.Errorf("penalty after the leak: %.0f", s.Penalty)
