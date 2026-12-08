@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // API is AbuseIPDB's report endpoint.
@@ -103,7 +104,7 @@ type Status struct {
 	Failed      int64     `json:"failed"`
 	Dropped     int64     `json:"dropped,omitempty"`
 	ByHand      int64     `json:"by_hand,omitempty"` // reported by hand since this worker started
-	Recent      []Outcome `json:"recent"` // this worker's; Latest has every worker's
+	Recent      []Outcome `json:"recent"`            // this worker's; Latest has every worker's
 }
 
 const (
@@ -152,7 +153,7 @@ func New(opt Options, shared Shared, check Check, transport http.RoundTripper, l
 		log = slog.New(slog.DiscardHandler)
 	}
 	r := &Reporter{shared: shared, check: check, log: log, now: time.Now, queue: make(chan want, queueSize), seen: map[netip.Addr]time.Time{}, byHand: map[netip.Addr]time.Time{},
-		http: &http.Client{Timeout: 15 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		http: &http.Client{Timeout: 15 * time.Second, Transport: tlslink.Transport(tlslink.Report, transport), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	r.latest, _ = shared.(Latest)
 	r.Configure(opt)
 	return r

@@ -27,6 +27,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/lookup"
 	"github.com/0x3e4/tempeh/internal/search"
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // Source is where older decisions come from.
@@ -253,7 +254,7 @@ func New(o events.HistoryOptions) (Source, error) {
 		return nil, fmt.Errorf("events.history: %w", err)
 	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.Proxy, t.TLSClientConfig, t.MaxIdleConnsPerHost = nil, tc, 2
+	t.Proxy, t.TLSClientConfig, t.MaxIdleConnsPerHost = nil, tlslink.Config(tlslink.History, "", tc), 2
 	client := &http.Client{Transport: t, Timeout: o.Timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	switch o.From {

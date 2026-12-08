@@ -2592,5 +2592,15 @@ self.tempehDE = {
   "Key exchange": "Schlüsseltausch",
   "the TLS key exchange agreed: x25519, X25519MLKEM768": "der vereinbarte TLS-Schlüsseltausch: x25519, X25519MLKEM768",
   "true where the key exchange was post-quantum, false where it was not": "true, wo der Schlüsseltausch post-quanten-sicher war, false, wo nicht",
-  "true where the hello offered a post-quantum key exchange": "true, wo das Hello einen post-quanten-sicheren Schlüsseltausch angeboten hat"
+  "true where the hello offered a post-quantum key exchange": "true, wo das Hello einen post-quanten-sicheren Schlüsseltausch angeboten hat",
+  "sign-in (OIDC)": "Anmeldung (OIDC)",
+  "log shipping": "Log-Versand",
+  "lookup": "Abfrage",
+  "AbuseIPDB reports": "AbuseIPDB-Meldungen",
+  "alerts": "Alarme",
+  "Connections worker {worker} makes": "Verbindungen, die Worker {worker} aufbaut",
+  "Connections tempeh makes": "Verbindungen, die tempeh aufbaut",
+  "latest": "zuletzt",
+  "Connection pages": "Seiten der Verbindungen",
+  "The TLS of the connections tempeh opens itself, as their latest handshake went: post-quantum, or classical, which someone who records it now could read once a quantum computer can break it. Connections without TLS are not here.": "Das TLS der Verbindungen, die tempeh selbst öffnet, wie ihr letzter Handshake lief: post-quanten-sicher oder klassisch. Klassisch kann, wer heute mitschneidet, lesen, sobald ein Quantencomputer es brechen kann. Verbindungen ohne TLS stehen hier nicht."
 };

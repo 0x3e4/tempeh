@@ -62,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the table `tls_groups`; the statistics page shows the share post-quantum
   on the security tab and the overview's TLS panel the key exchanges. See
   [Post-quantum TLS](docs/post-quantum.md).
+- The TLS of tempeh's own connections: the *status* page lists each one
+  that carries data (the upstream addresses, Redis, OIDC, log shipping,
+  `events.history`, lookups, AbuseIPDB reports, alerts) with its latest
+  handshake's version and key exchange, and marks a classical one.
+  `/v1/status` has them as `tls_links`, `/metrics` as
+  `tempeh_tls_link_post_quantum`.
 - MCP: `tempeh_search_history` searches the decisions older than those
   in memory, in the log system `events.history` reads (Graylog, Loki,
   OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`

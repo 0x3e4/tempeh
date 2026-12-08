@@ -39,6 +39,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/swarm"
+	"github.com/0x3e4/tempeh/internal/tlslink"
 	"github.com/0x3e4/tempeh/internal/verify"
 )
 
@@ -435,6 +436,10 @@ type Status struct {
 	// Upstreams are the addresses requests go to, the main upstream's and
 	// the routes', and whether this worker sends them requests.
 	Upstreams []edge.UpstreamTarget `json:"upstreams,omitempty"`
+	// TLSLinks are the TLS connections this worker opened itself, the
+	// upstream's, Redis' and the log system's among them, with how their
+	// latest handshake went: post-quantum or classical.
+	TLSLinks []tlslink.Link `json:"tls_links,omitempty"`
 	// Cluster is how the workers share their state, with cluster.node.
 	Cluster *ClusterStatus `json:"cluster,omitempty"`
 	// Lookups are the services' lookups turned on in tempeh.yaml: how
@@ -533,6 +538,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 		st.Storage = a.Storage()
 	}
 	st.Upstreams = a.Edge.UpstreamTargets()
+	st.TLSLinks = tlslink.Default.List()
 	st.Lookups = a.lookupStates()
 	if p := a.Edge.Privacy; p != nil {
 		st.Privacy = "pseudonymized, key of " + p.Day()

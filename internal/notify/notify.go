@@ -26,6 +26,7 @@ import (
 	"unicode"
 
 	"github.com/0x3e4/tempeh/internal/netguard"
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // Event kinds; Options.Events selects which are sent.
@@ -123,7 +124,7 @@ func New(opt Options, log *slog.Logger) *Notifier {
 	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: netguard.MetadataControl}
 	t.DialContext = d.DialContext
 	n := &Notifier{log: log, queue: make(chan Event, 1024), retryDelay: 5 * time.Second,
-		client: &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		client: &http.Client{Transport: tlslink.Transport(tlslink.Alert, t), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	n.Configure(opt)
 	return n
 }

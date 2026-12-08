@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // Shipper fans records out to the configured outputs. A nil *Shipper is
@@ -96,6 +97,7 @@ func start(opt Output, log *slog.Logger) (*output, error) {
 		if tlsCfg, err = tlsConfig(opt.TLS, u.Hostname()); err != nil {
 			return nil, err
 		}
+		tlsCfg = tlslink.Config(tlslink.Logs, u.Host, tlsCfg)
 	}
 
 	var run func()

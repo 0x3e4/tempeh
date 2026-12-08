@@ -404,7 +404,7 @@ body[data-page="decisions"] .block.work { margin-top: var(--space-lg); }
 .rule-failed { color: var(--color-error); }
 /* A rule in shadow, worked out as if enforced (internal/rollout): its verdict in the table, its week under it */
 .rollout-sum { margin: 0 0 var(--space-sm); }
-.rollout-verdict, .rollout-verdict .mark { white-space: nowrap; }
+.rollout-verdict, .rollout-verdict .mark, .link-kex .mark { white-space: nowrap; }
 .rollout { display: grid; gap: var(--space-sm); padding: var(--space-sm) 0 var(--space-md); }
 .rollout p { margin: 0; max-width: none; }
 .rollout__said { color: var(--color-ink); }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/markdown"
 	"github.com/0x3e4/tempeh/internal/room"
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // metrics are the labelled Prometheus series. Label values are bounded
@@ -119,6 +120,18 @@ func (s *Server) WriteMetrics(w io.Writer) {
 			}{{ProofOK, p.OK}, {ProofMissing, p.Missing}, {ProofWrong, p.Wrong}} {
 				fmt.Fprintf(w, "tempeh_proxy_proof_total{proxy=%q,result=%q} %d\n", p.Proxy, c.result, c.n)
 			}
+		}
+	}
+
+	if links := tlslink.Default.List(); len(links) > 0 {
+		fmt.Fprintln(w, "# HELP tempeh_tls_link_post_quantum Whether the latest handshake of a TLS connection this worker opened itself was post-quantum (1) or classical (0), by kind and target.")
+		fmt.Fprintln(w, "# TYPE tempeh_tls_link_post_quantum gauge")
+		for _, l := range links {
+			pq := 0
+			if l.PQ {
+				pq = 1
+			}
+			fmt.Fprintf(w, "tempeh_tls_link_post_quantum{kind=%s,target=%s} %d\n", label(l.Kind), label(l.Target), pq)
 		}
 	}
 

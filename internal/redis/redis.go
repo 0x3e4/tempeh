@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // Options configure a Client.
@@ -93,6 +95,9 @@ func New(opt Options) (*Client, error) {
 		port = "6379"
 	}
 	c.addr = net.JoinHostPort(u.Hostname(), port)
+	if c.tls != nil {
+		c.tls = tlslink.Config(tlslink.Redis, c.addr, c.tls)
+	}
 	if u.User != nil {
 		c.user = u.User.Username()
 		c.password, _ = u.User.Password()

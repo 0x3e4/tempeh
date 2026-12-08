@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // Config is what the provider was registered with.
@@ -74,7 +76,7 @@ const (
 // New returns a provider for cfg. client may be nil.
 func New(cfg Config, client *http.Client) *Provider {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: 10 * time.Second, Transport: tlslink.Transport(tlslink.OIDC, nil)}
 	}
 	if !slices.Contains(cfg.Scopes, "openid") {
 		cfg.Scopes = append([]string{"openid"}, cfg.Scopes...)

@@ -29,6 +29,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // upstream is one place requests go: the main upstream, or a route's. It
@@ -324,8 +325,8 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *
 			if err != nil {
 				return nil, err
 			}
-			conn := tls.Client(raw, &tls.Config{ServerName: name, InsecureSkipVerify: true, // VerifyConnection checks instead
-				VerifyConnection: ignoreExpiry(name, roots), MinVersion: tls.VersionTLS12})
+			conn := tls.Client(raw, tlslink.Config(tlslink.Upstream, addr, &tls.Config{ServerName: name, InsecureSkipVerify: true, // VerifyConnection checks instead
+				VerifyConnection: ignoreExpiry(name, roots), MinVersion: tls.VersionTLS12}))
 			if err := conn.HandshakeContext(ctx); err != nil {
 				raw.Close()
 				return nil, err
@@ -334,12 +335,11 @@ func upstreamTransport(target *url.URL, sniFromHost bool, verify string, roots *
 		}
 		t.ForceAttemptHTTP2 = false
 	case config.TLSVerifyOff:
-		t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} // the operator's choice
+		t.TLSClientConfig = tlslink.Config(tlslink.Upstream, addr, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) // the operator's choice
 	default:
-		// Not the clone's: it offers HTTP/2, which sniFromHost turns off.
-		if roots != nil || sniFromHost {
-			t.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-		}
+		// Not the clone's, which may offer HTTP/2 already: sniFromHost
+		// turns it off. ForceAttemptHTTP2 offers it again otherwise.
+		t.TLSClientConfig = tlslink.Config(tlslink.Upstream, addr, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
 	}
 	if !sniFromHost {
 		return t

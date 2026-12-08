@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/onion"
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // Options configure a service's lookups. The key is set on the dashboard
@@ -185,7 +186,7 @@ func New[A any](svc Service[A], opt Options, shared Shared, log *slog.Logger) *C
 		log = slog.New(slog.DiscardHandler)
 	}
 	c := &Client[A]{svc: svc, shared: shared, log: log, now: time.Now,
-		http: &http.Client{Timeout: 15 * time.Second, Transport: svc.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		http: &http.Client{Timeout: 15 * time.Second, Transport: tlslink.Transport(tlslink.Lookup, svc.Transport), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		wake: make(chan struct{}, 1), cache: map[netip.Addr]entry[A]{}, pending: map[netip.Addr]want{}}
 	c.day.Store("")
 	c.Configure(opt)

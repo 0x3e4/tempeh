@@ -6825,6 +6825,7 @@
     renderWorkers(nodes, s.cluster, s.version);
     renderChecks(s);
     renderAddresses(s.upstreams || [], s.node);
+    renderLinks(s.tls_links || [], s.node);
     renderStorage(s.storage || []);
   }
 
@@ -6990,6 +6991,35 @@
         el("td", { class: "opt nowrap" }, !u.checked ? el("span", { class: "meta" }, tr("none")) : u.healthy ? mark("ok", tr("passes")) : mark("bad", tr("fails"))),
         el("td", { class: "addr-state" }, mark(u.held ? "warn" : u.up ? "ok" : "bad", addressState(u))),
         allowed.enabled ? el("td", { class: "nowrap wrap-narrow" }, addressActions(u)) : null), { cls: "compact", label: tr("Address pages") }));
+  }
+
+  // The TLS connections tempeh opens itself, by kind and target: the
+  // latest handshake's version and key exchange, classical marked.
+  const LINK_KINDS = {
+    upstream: tr("upstream"), redis: "Redis", oidc: tr("sign-in (OIDC)"), logs: tr("log shipping"),
+    history: tr("older decisions"), lookup: tr("lookup"), report: tr("AbuseIPDB reports"), alert: tr("alerts"),
+  };
+  function renderLinks(list, node) {
+    $("links-head").hidden = $("links-note").hidden = !list.length;
+    $("links-head").textContent = node ? tr("Connections worker {worker} makes", { worker: clean(node) }) : tr("Connections tempeh makes");
+    if (!list.length) {
+      $("links").replaceChildren();
+      return;
+    }
+    const kind = (l) => Object.hasOwn(LINK_KINDS, l.kind) ? LINK_KINDS[l.kind] : clean(l.kind);
+    const kex = (l) => l.pq ? mark("ok", tr("post-quantum")) : mark("warn", tr("classical"));
+    full($("links"), grid("links", list, [
+      { key: "what", label: tr("what"), sort: kind },
+      { key: "to", label: tr("to"), sort: (l) => l.target },
+      { key: "tls", label: "TLS", cls: "opt", sort: (l) => l.version + " " + (l.group || "") },
+      { key: "kex", label: tr("key exchange"), sort: (l) => (l.pq ? 0 : 1) },
+      { key: "at", label: tr("latest"), cls: "opt", sort: (l) => -new Date(l.at).getTime() },
+    ], (l) => el("tr", { key: l.kind + " " + l.target },
+        el("td", { class: "nowrap" }, kind(l)),
+        el("td", { class: "fill-wide" }, el("span", { class: "clip mono", title: clean(l.target) }, l.target ? clean(l.target) : "–")),
+        el("td", { class: "opt nowrap meta" }, [l.version ? "TLS " + clean(l.version) : "", l.group ? clean(l.group) : ""].filter(Boolean).join(", ")),
+        el("td", { class: "link-kex" }, kex(l)),
+        el("td", { class: "opt nowrap meta" }, since(l.at))), { cls: "compact", label: tr("Connection pages") }));
   }
 
   // What browsers reported failing on the way to the sites (nel), the last

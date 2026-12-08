@@ -142,6 +142,7 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | `tempeh_untrusted_forwarded_total` | requests with `X-Forwarded-For` or `Forwarded` from peers not in `trusted_proxies` |
 | `tempeh_route_misses_total`, `tempeh_route_errors_total` | requests no route of their host took (answered 404); route conditions (`when`) that failed to evaluate |
 | `tempeh_offender_bans_skipped_total` | repeat offenders left unbanned at `state.offender_bans.max_active` or `per_minute` (their reputation still blocks them) |
+| `tempeh_tls_link_post_quantum` | gauge: `kind` (`upstream`, `redis`, `oidc`, `logs`, `history`, `lookup`, `report`, `alert`), `target`: whether the latest handshake of a TLS connection the worker opened itself was [post-quantum](post-quantum.md#tempehs-own-connections), 1 or 0 |
 | `tempeh_onion_refused_total` | connections to `listen.onion` closed for want of a PROXY header naming a Tor circuit |
 | `tempeh_nel_reports_total`, `tempeh_nel_reports_refused_total` | [network error reports](network-errors.md#network-errors-browsers-report) from browsers kept by this worker, and dropped |
 | `tempeh_page_scripts_reports_total`, `tempeh_page_scripts_reports_refused_total`, `tempeh_page_scripts_flagged_total`, `tempeh_page_scripts_new` | [reports of what a page loaded](page-scripts.md#page-scripts) kept by this worker and dropped, origins it flagged new, and those new and not yet marked known |
@@ -373,7 +374,7 @@ one 401.
 |---|---|---|
 | `GET /healthz` | none | health; 503 `draining` while the worker stops |
 | `GET /metrics` | none, or viewer with `admin.metrics_auth` | Prometheus |
-| `GET /v1/status` | viewer | counters, loaded rules, the workers, how they share their state, the upstream addresses, where the data is kept ([below](#what-the-status-says)) |
+| `GET /v1/status` | viewer | counters, loaded rules, the workers, how they share their state, the upstream addresses, the TLS of tempeh's own connections, where the data is kept ([below](#what-the-status-says)) |
 | `GET /v1/stats?window=&step=&top=&host=` | viewer | aggregates and top-N tables; `host=` for one host's own (404 when it has none), `hosts` lists the hosts that have them |
 | `GET /v1/rules?source=` | viewer | rules with hit counters, and for a rule in shadow what it would have done enforced this week (`if_enforced`, [When a rule in shadow is ready](running-it-for-real.md#when-a-rule-in-shadow-is-ready)); its `exceptions` and the matches they took (`excepted`) |
 | `GET /v1/rules/{id}/source` | viewer | a loaded rule as its file has it, comments kept: a Sigma rule's file, a policy's entry; 404 for a built-in rule |
@@ -456,6 +457,10 @@ one 401.
 - `upstreams`: the upstream addresses, each with its backend or route,
   weight, health check, whether it is in use, its requests in flight, its
   share during a slow start, and why and until when one is left out;
+- `tls_links`: the TLS connections the worker opened itself, by `kind`
+  and `target`, with the latest handshake's `version`, `group` and `pq`,
+  when it was (`at`) and how many there were (`handshakes`); see
+  [Post-quantum TLS](post-quantum.md#tempehs-own-connections);
 - `storage`: where the data is kept (files, Redis or memory, with the paths
   and keys);
 - `lookups`: each lookup turned on, whether it looks up

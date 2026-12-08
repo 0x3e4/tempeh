@@ -50,6 +50,7 @@
 | `internal/campaign` | what was refused, and what got past, gathered into attacks: one actor, one kind, one host; what got past and what is new first |
 | `internal/rollout` | for each rule in shadow, what it would have done enforced, day by day for a week, and whether it is safe to enforce |
 | `internal/stats` | per-minute aggregates and top-N tables for reporting |
+| `internal/tlslink` | the TLS connections tempeh opens itself (upstream, Redis, OIDC, log system, lookups): each target's latest handshake, post-quantum or classical |
 | `internal/verify` | verification of crawler claims: address lists, reverse DNS, Web Bot Auth |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |
 | `internal/nel` | the network error reports browsers send (Network Error Logging): the policy headers, the checks, the counts |

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/config"
+	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
 // A service hosted elsewhere: it says which Host it got and sends redirects
@@ -243,5 +244,39 @@ func TestIgnoreExpiryByAddress(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("certificate for %s: %v", ip, err)
 		}
+	}
+}
+
+// Each handshake with the upstream is noted as a link to its address,
+// whichever check its certificate gets, with its key exchange.
+func TestUpstreamLinks(t *testing.T) {
+	for _, verify := range []string{config.TLSVerifyFull, config.TLSVerifyIgnoreExpiry, config.TLSVerifyOff} {
+		up := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		roots := x509.NewCertPool()
+		roots.AddCert(up.Certificate())
+		target, _ := url.Parse(up.URL)
+		tr := upstreamTransport(target, false, verify, roots, nil, 0)
+		resp, err := (&http.Client{Transport: tr}).Get(up.URL)
+		if err != nil {
+			t.Fatalf("%s: %v", verify, err)
+		}
+		resp.Body.Close()
+		up.Close()
+		var link *tlslink.Link
+		for _, l := range tlslink.Default.List() {
+			if l.Kind == tlslink.Upstream && l.Target == target.Host {
+				link = &l
+			}
+		}
+		if link == nil || link.Version != "1.3" || link.Group != "X25519MLKEM768" || !link.PQ || link.Handshakes != 1 {
+			t.Errorf("%s: %+v", verify, link)
+		}
+	}
+	// In the metrics, each with its kind and target.
+	tlslink.Default.Observe(tlslink.Redis, "redis\"x:6379", tls.ConnectionState{Version: tls.VersionTLS13, CurveID: tls.X25519})
+	var metrics strings.Builder
+	newHarness(t, "").srv.WriteMetrics(&metrics)
+	if !strings.Contains(metrics.String(), `tempeh_tls_link_post_quantum{kind="redis",target="redis\"x:6379"} 0`) {
+		t.Errorf("metrics:\n%s", metrics.String())
 	}
 }
