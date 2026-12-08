@@ -173,3 +173,39 @@ User-Agent without a post-quantum offer as one more sign of a script:
 
 Leave it in shadow first: older browsers, some company proxies that end
 TLS and a few embedded browsers offer no post-quantum group.
+
+## What tempeh keeps secret itself
+
+Apart from TLS, tempeh signs and encrypts a few things with keys of its
+own. All of that is symmetric, where a quantum computer does much less
+harm: the best known attack, Grover's search, halves a key's strength
+instead of breaking it.
+
+| What | How |
+| --- | --- |
+| dashboard sign-ins, challenge clearances, MCP consent | HMAC-SHA256 with a random key |
+| pseudonyms of addresses, accounts and sessions | HMAC-SHA256 with a random key |
+| MCP access and refresh tokens | 256 random bits, kept only as SHA-256 |
+| [backup export](backup-and-restore.md) of secrets | AES-256-GCM, its key made from the passphrase with scrypt |
+| TLS session tickets | Go's own: AES-128 and HMAC-SHA256, keys in memory, new each day |
+
+The keys tempeh makes have 192 bits. Even with Grover's search that is
+harder to find than an AES-128 key, which NIST counts as post-quantum at
+its first level. A key or token you set yourself (`challenge.key_file`,
+`TEMPEH_ADMIN_TOKEN`) is the weak spot: tempeh warns at the start when one
+has fewer than 32 characters. Make one with `openssl rand -hex 32`. For the
+backup export, the passphrase sets the strength, not AES.
+
+A session ticket only lets a client resume. tempeh's TLS 1.3 resumption
+still runs a fresh key exchange, post-quantum where the client can, and
+HTTP/3 takes no 0-RTT data, so a ticket broken later opens none of the
+recorded traffic. Workers share their keys through Redis: use `rediss://`
+for it, and they travel post-quantum like the rest.
+
+Signatures stay classical: certificates (ECDSA or RSA, since browsers
+take no ML-DSA certificates yet), the ID tokens of your identity provider,
+Web Bot Auth (Ed25519) and Privacy Pass (RSA). These are checked while
+the connection or sign-in happens, so recording traffic now gains an
+attacker nothing; a forgery needs a working quantum computer at that
+moment. They move to post-quantum when certificate authorities, identity
+providers and those standards do.

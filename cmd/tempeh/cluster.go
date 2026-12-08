@@ -24,7 +24,12 @@ import (
 // every worker uses the same one, and the file follows it, so `tempeh ctl`
 // on this host reads the token in use. random makes one up when there is
 // neither (the challenge key).
-func sharedToken(cl *cluster.Cluster, name, value, file string, perm os.FileMode, random bool, log *slog.Logger) (string, error) {
+func sharedToken(cl *cluster.Cluster, name, value, file string, perm os.FileMode, random bool, log *slog.Logger) (tok string, err error) {
+	defer func() {
+		if err == nil {
+			warnShortToken(name, file, tok, log)
+		}
+	}()
 	if value != "" || cl == nil {
 		t, err := loadToken(value, file, perm, log)
 		if t == "" && err == nil && random && cl != nil {
@@ -32,7 +37,7 @@ func sharedToken(cl *cluster.Cluster, name, value, file string, perm os.FileMode
 		}
 		return t, err
 	}
-	tok, err := cl.Secret(name, func() (string, error) {
+	tok, err = cl.Secret(name, func() (string, error) {
 		t, err := loadToken("", file, perm, log)
 		if t == "" && err == nil && random {
 			t = randomToken()
@@ -49,6 +54,22 @@ func sharedToken(cl *cluster.Cluster, name, value, file string, perm os.FileMode
 		log.Info("token taken from the cluster", "file", file)
 	}
 	return tok, nil
+}
+
+// minToken is the shortest key or token taken without a warning: 32
+// characters, 128 bits as hex. The ones tempeh makes have 48 (192 bits).
+const minToken = 32
+
+// warnShortToken warns of a key or token set by hand too short to resist
+// guessing: a key signs what clients hold (clearances, sign-ins), so one
+// of them is enough to try keys against it offline. Taken all the same,
+// so a setup keeps running.
+func warnShortToken(name, file, tok string, log *slog.Logger) {
+	if tok == "" || len(tok) >= minToken {
+		return
+	}
+	log.Warn("this key or token is short enough to be guessed: give it 32 random bytes, as openssl rand -hex 32 makes them",
+		"name", name, "file", file, "length", len(tok))
 }
 
 func randomToken() string {

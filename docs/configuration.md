@@ -80,7 +80,7 @@ Environment variables override the file where secrets or per-deployment values b
 | `TEMPEH_NODE` | this worker's name (`cluster.node`) |
 | `TEMPEH_REDIS_URL` | `cluster.redis.url`, password included |
 | `TEMPEH_TRUSTED_PROXIES`, `TEMPEH_PROXY_PROTOCOL` | `trusted_proxies` (comma-separated) and `listen.proxy_protocol` (`true`/`false`) |
-| `TEMPEH_ADMIN_TOKEN` | admin token (otherwise generated in `/data/admin.token`) |
+| `TEMPEH_ADMIN_TOKEN` | admin token (otherwise generated in `/data/admin.token`); under 32 characters gets a warning |
 | `TEMPEH_READ_TOKEN` | read-only token for dashboards and the enforcer |
 | `TEMPEH_APPRISE_URL`, `TEMPEH_APPRISE_URLS` | apprise-api address and stateless Apprise URLs |
 | `TEMPEH_GREYNOISE_KEY` | GreyNoise's API key (its lookups and lists); wins over one set on the dashboard |

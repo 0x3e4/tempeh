@@ -78,6 +78,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   require`, or `post_quantum` on a route or backend, refuses an https
   upstream that cannot; `prefer` stays the default. The routes and
   backends editors offer it as *key exchange*.
+- A warning at the start for a key or token set by hand with fewer than
+  32 characters (`challenge.key_file`, `TEMPEH_ADMIN_TOKEN` and the other
+  key files): it signs what clients hold and can be guessed offline. The
+  post-quantum page tells what tempeh signs and encrypts itself and what
+  stays classical.
 - MCP: `tempeh_search_history` searches the decisions older than those
   in memory, in the log system `events.history` reads (Graylog, Loki,
   OpenSearch, Elasticsearch), with the query of `tempeh_search_decisions`

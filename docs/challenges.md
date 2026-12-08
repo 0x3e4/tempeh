@@ -151,6 +151,10 @@ challenge again.
 
 **Several workers** must share `key_file`. Otherwise a client that moves to
 another worker is challenged again; tempeh warns about it at startup.
+A key you write into the file yourself should be 32 random bytes
+(`openssl rand -hex 32`): every clearance is signed with it, so a short
+one can be guessed from a single cookie. tempeh warns about one under 32
+characters.
 
 ## The wait without JavaScript
 
