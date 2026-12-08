@@ -169,6 +169,7 @@ body[data-page="apis"] main [data-pg]:not([data-pg~="apis"]),
 body[data-page="settings"] main [data-pg]:not([data-pg~="settings"]),
 body[data-page="audit"] main [data-pg]:not([data-pg~="audit"]),
 body[data-page="cache"] main [data-pg]:not([data-pg~="cache"]),
+body[data-page="rooms"] main [data-pg]:not([data-pg~="rooms"]),
 body[data-page="statistics"] main [data-pg]:not([data-pg~="statistics"]),
 body[data-page="backups"] main [data-pg]:not([data-pg~="backups"]) { display: none; }
 

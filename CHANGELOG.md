@@ -262,7 +262,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The waiting room's forms under *status* line up in one grid; those for
+- Dashboard: the waiting rooms have a page of their own under protect,
+  *waiting rooms*, with the rooms open, the upstreams' load, the rooms
+  over time, the numbers, the rooms set for a time and those for some
+  paths; *status* keeps the workers and what they load.
+- The waiting room's forms line up in one grid; those for
   an event and a room for some paths fold away until opened, or until
   one is changed.
 - The waiting rooms' cookies are no longer sent on to the upstream, as

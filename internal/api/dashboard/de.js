@@ -2578,5 +2578,11 @@ self.tempehDE = {
   "5xx or none": "5xx oder keine",
   "answered 5xx, or no answer from the upstream": "mit 5xx beantwortet, oder keine Antwort vom Upstream",
   "upstream answered 4xx": "Upstream antwortete 4xx",
-  "upstream answered 5xx": "Upstream antwortete 5xx"
+  "upstream answered 5xx": "Upstream antwortete 5xx",
+  "Waiting rooms": "Warteräume",
+  "waiting rooms": "Warteräume",
+  "visitors waiting their turn": "Besucher, die warten, bis sie dran sind",
+  "Set for a time": "Für eine Zeit gesetzt",
+  "{n} open": "{n} offen",
+  "none open": "keiner offen"
 };

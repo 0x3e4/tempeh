@@ -38,7 +38,7 @@
   I18N.translateDOM(document.body);
   const WINDOWS = ["1h", "6h", "24h", "all"];
   const ACTIONS = ["block", "tarpit", "challenge", "labyrinth", "shadow", "all"];
-  const PAGES = ["overview", "statistics", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit", "backups", "cache"];
+  const PAGES = ["overview", "statistics", "attacks", "decisions", "anomalies", "bots", "rules", "bans", "apis", "settings", "audit", "backups", "cache", "rooms"];
   const STAT_TABS = ["requests", "visitors", "performance", "security", "cache", "upstream"]; // the statistics page's tabs
   const SECTIONS = ["hosts", "upstreams", "access", "mcp", "integrations", "pages", "status"]; // the settings page's parts, hosts first
   const REFRESH_MS = 15000;
@@ -1510,7 +1510,7 @@
     });
   }
 
-  // ---- waiting rooms over time (system → status) ----------------------------
+  // ---- waiting rooms over time (protect → waiting rooms) ------------------
 
   // How the rooms went over the window: the most waiting at once, those let
   // in, and how long those let in from the queue waited, on average.
@@ -1541,8 +1541,7 @@
     const t = (stats && stats.totals) || {};
     const any = !!(t.room_let_in || t.room_waiting || t.room_turned_away);
     $("room-chart").hidden = !any;
-    $("room-chart-note").hidden = !any;
-    if (any) $("rooms-head").hidden = false; // the rooms of the window, though none is open now
+    $("room-chart-note").hidden = $("room-chart-head").hidden = !any;
     roomsOverTime.report = stats;
     if (any) showChart(roomsOverTime);
     else hideChart(roomsOverTime);
@@ -1640,7 +1639,7 @@
       : el("p", { class: "meta" }, tr("No purge in the last hour.")));
   }
 
-  // How many visitors a waiting room takes (system → status): for every
+  // How many visitors a waiting room takes (protect → waiting rooms): for every
   // host, or a host's own, written into tempeh.yaml.
   function wireRoomSettings() {
     $("room-settings").onsubmit = (ev) => {
@@ -1707,7 +1706,7 @@
   let roomEventTimes = null;
   const keptTime = (id, key) => roomEventTimes && $(id).value === roomEventTimes[key + "In"] ? roomEventTimes[key] : withOffset($(id).value);
 
-  // Waiting rooms set for a time (system → status): one set, or the one of
+  // Waiting rooms set for a time (protect → waiting rooms): one set, or the one of
   // that name changed, written into tempeh.yaml.
   function wireRoomEvents() {
     $("room-event").onreset = () => { roomEventTimes = null; };
@@ -1806,7 +1805,7 @@
       ] : null)), { cls: "compact", label: tr("Event pages") }));
   }
 
-  // Rooms for some paths (system → status): one set, or the one of that
+  // Rooms for some paths (protect → waiting rooms): one set, or the one of that
   // name changed where it stands, and the paths that never wait; written
   // into tempeh.yaml.
   function wireRoomPaths() {
@@ -6253,19 +6252,16 @@
     return tr("{n} h", { n: fmt(Math.round(ms / 360000) / 10) });
   }
 
-  // The waiting rooms and how each host's upstream copes (system → status):
-  // what waiting_room.auto judges by, to pick its thresholds from.
+  // The waiting rooms and how each host's upstream copes (protect →
+  // waiting rooms): what waiting_room.auto judges by, to pick its
+  // thresholds from.
   function renderRooms(rep) {
-    const head = $("rooms-head"), box = $("rooms");
-    const rooms = (rep && rep.rooms) || [], load = (rep && rep.load) || [], own = (rep && rep.hosts) || [];
-    head.hidden = !rep || !rooms.length && !load.length && !rep.auto_on && !own.length && !roomEditable() && !(rep.events || []).length && !(rep.paths || []).length && !(rep.except || []).length;
-    $("room-settings").hidden = head.hidden || !roomEditable();
-    renderRoomEvents(head.hidden ? null : rep);
-    renderRoomPaths(head.hidden ? null : rep);
-    if (head.hidden) {
-      box.replaceChildren();
-      return;
-    }
+    const box = $("rooms");
+    const rooms = rep.rooms || [], load = rep.load || [], own = rep.hosts || [];
+    $("rooms-meta").textContent = rooms.length ? tr("{n} open", { n: rooms.length }) : tr("none open");
+    $("room-settings").hidden = !roomEditable();
+    renderRoomEvents(rep);
+    renderRoomPaths(rep);
     const queueText = (q) => q === "random" ? tr("those who wait get in by lot") : q === "reject" ? tr("no queue: those who come when it is full are told to come back") : tr("those who wait get in in turn");
     const perMinText = (n) => n ? tr("{n} a minute", { n: fmt(n) }) : tr("no bound a minute");
     const takes = el("p", { class: "meta" },
@@ -6298,7 +6294,7 @@
         el("td", { class: "num" }, fmt(r.active) + " / " + fmt(r.capacity)),
         el("td", { class: "num" }, fmt(r.waiting), r.queue === "random" ? el("span", { class: "fact__sub" }, tr("by lot")) : r.queue === "reject" ? el("span", { class: "fact__sub" }, tr("no queue")) : null),
         el("td", { class: "num opt" }, r.new_per_min ? fmt(r.new_last_min) + " / " + fmt(r.new_per_min) : r.per_min >= 0.1 ? fmt(Math.round(r.per_min)) : "")), { cls: "compact", label: tr("Room pages") }) : null,
-      load.length ? el("h4", { class: "storage-head" }, tr("The upstream, the last {window}, on this worker", { window: rep.measured })) : null,
+      load.length ? el("h3", { class: "storage-head" }, tr("The upstream, the last {window}, on this worker", { window: rep.measured })) : null,
       load.length ? grid("room-load", load, [
         { key: "host", label: tr("host"), sort: (l) => l.host },
         { key: "flight", label: tr("at it now"), cls: "num", sort: (l) => l.in_flight },
@@ -9414,7 +9410,10 @@
     if (thRep.status === "fulfilled" && thRep.value) renderThresholds(thRep.value);
     if (nelRep.status === "fulfilled" && nelRep.value) renderNEL(nelRep.value);
     if (scriptsRep.status === "fulfilled" && scriptsRep.value) renderPageScripts(scriptsRep.value);
-    if (state.page === "settings" && state.sec === "status" && roomsRep.status === "fulfilled") renderRooms(roomsRep.value);
+    if (state.page === "rooms") {
+      if (roomsRep.status === "fulfilled" && roomsRep.value) renderRooms(roomsRep.value);
+      else if (roomsRep.status === "rejected") stale($("rooms"), "api/rooms", roomsRep.reason); // a page in its place (a proxy's sign-in) is no list
+    }
     if (stats.status === "fulfilled") {
       if (statsSeq > state.statsShown) { // not over newer figures a quick refresh drew
         state.statsShown = statsSeq;
@@ -9424,7 +9423,7 @@
         renderMap(stats.value);
       }
       renderSaved(stats.value, all.status === "fulfilled" && all.value ? all.value.lifetime : null);
-      if (state.page === "settings" && state.sec === "status") renderRoomsOverTime(stats.value);
+      if (state.page === "rooms") renderRoomsOverTime(stats.value);
       if (state.page === "statistics") renderStatistics(stats.value);
     } else {
       for (const id of ["totals", "charts", "tops", "saved-figures", "saved-chart", "worldmap", "room-chart", "stats-kpis", "stats-chart", "stats-endpoints", "stats-tops"]) stale($(id), "api/stats", stats.reason);
@@ -9574,7 +9573,7 @@
     renderTabs();
     requestAnimationFrame(fitColumns); // the table was laid out hidden
     if (top) window.scrollTo({ top: 0 });
-    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks" || page === "cache" || page === "statistics") refresh(); // their lists are only fetched while shown
+    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks" || page === "cache" || page === "statistics" || page === "rooms") refresh(); // their lists are only fetched while shown
     if (page === "audit") {
       pending($("audit"), 8);
       loadAudit();

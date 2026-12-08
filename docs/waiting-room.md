@@ -124,7 +124,7 @@ An admin changes the numbers without the file at hand: in the protection
 menu, *Open the waiting room* shows how many the host picked takes, and
 lets in a minute, and how those who wait get in; what is changed there
 is written into tempeh.yaml before the room opens (for *all hosts*, every
-host's). *System* → *status* lists them, each host's own with × to take
+host's). *Protect* → *waiting rooms* lists them, each host's own with × to take
 it out, and saves `active`, `new_per_minute`, `queue`, `json` and
 `idle` for every host, or all but `idle` for a host's own; a field left
 empty stays as it is.
@@ -256,7 +256,7 @@ is taken out. Run the same tempeh on every worker before setting one: an
 older worker refuses a file with `events`, keeps the config it had and
 lets everyone through.
 
-On the dashboard, *System* → *status* lists the events, with when each
+On the dashboard, *Protect* → *waiting rooms* lists the events, with when each
 opens, and sets, changes or takes one out (an admin, with tempeh.yaml
 written). The banner at the top says while one holds a room open. Or:
 
@@ -325,7 +325,7 @@ different rooms of a host at the same time, not the same one. A
 decision in a path room has its name in `room.room`; the status, the
 banner and `/v1/rooms` list each room as `host · name`.
 
-On the dashboard, *System* → *status* lists the rooms with their paths,
+On the dashboard, *Protect* → *waiting rooms* lists the rooms with their paths,
 numbers and the events that name them, and sets, changes or takes one
 out (an admin, with tempeh.yaml written). A room changed stays where it
 stands in the list, so it keeps the paths it took first; to change the
@@ -350,8 +350,8 @@ out too).
 
 While a room is open, the banner at the top of the dashboard says, under
 it, how many are inside of how many it takes, how many wait, and about
-how many are let in a minute, for each host it covers. *System* →
-*status* has *Waiting rooms and upstream load*: the rooms visited while
+how many are let in a minute, for each host it covers. *Protect* →
+*waiting rooms* is their page: the rooms visited while
 open (with `new_per_minute`, those let in over the last minute of how
 many it may), and for every host what its upstream had at it, its median time to
 the first byte and its share of failed answers over the last 30 seconds,
