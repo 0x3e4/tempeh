@@ -144,10 +144,11 @@ upstream forgot `Vary: Accept-Encoding`.
 
 > [!WARNING]
 > tempeh sends the upstream who the client is (`X-Real-IP`,
-> `X-Forwarded-For`) and what it judged (`X-Tempeh-Category`,
-> `X-Tempeh-Score`). An app that makes a public answer by them (a page
-> by country, another for bots) must say `Vary` for them, or not make it
-> public: otherwise the first visitor's answer is everyone's.
+> `X-Forwarded-For`, and with `network` its country) and what it
+> judged (`X-Tempeh-Category`, `X-Tempeh-Score`). An app that makes a
+> public answer by them (a page by country, another for bots) must say
+> `Vary` for them, or not make it public: otherwise the first visitor's
+> answer is everyone's.
 
 ## Memory
 

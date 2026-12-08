@@ -4,14 +4,16 @@ How requests travel from the client through tempeh to the upstream, for
 what needs more than plain HTTP. Most of it works without a setting:
 tempeh listens on IPv4 and IPv6, WebSockets pass, and bodies are bounded
 by [`limits.body.max_size`](request-bodies.md#request-bodies). The
-`network` section turns on what does not: gRPC.
+`network` section turns on what does not: gRPC, and what tempeh tells
+the upstream of the client beyond its address.
 
 ```yaml
 network:
   grpc: true                     # every host
+  country_header: X-Tempeh-Country
   hosts:
     "*.example.com": {grpc: false}
-    api.example.com: {grpc: true}  # the closest name decides
+    api.example.com: {grpc: true, pseudo_ipv4: add}  # the closest name decides
 ```
 
 Applied on reload. A host's entry changes only the keys it names; the
@@ -23,6 +25,7 @@ rest stay as for every host.
 | WebSockets | pass as they are, with `timeout.idle` per route ([Timeouts](routes-and-backends.md#timeouts)) |
 | Upload size | `limits.body.max_size`, for every host or one ([Request bodies](request-bodies.md#body-limits-per-host)) |
 | gRPC | `network.grpc`, below |
+| The client's country, True-Client-IP, a pseudo IPv4 | `network.country_header`, `true_client_ip`, `pseudo_ipv4` ([What the upstream is told](#what-the-upstream-is-told)) |
 | Network errors | browsers report what failed on the way ([Network errors](network-errors.md#network-errors-browsers-report)) |
 | Onion services | Tor Browser is pointed to your onion service ([Onion services](onion-services-tor.md#onion-services-tor)) |
 
@@ -151,3 +154,51 @@ passed on: requests on such a connection would never pass tempeh.
 
 gRPC-Web (`application/grpc-web`) is an ordinary HTTP request and passes
 as one, with or without `network.grpc`.
+
+## What the upstream is told
+
+tempeh tells the upstream who the client is in `X-Real-IP` and
+`X-Forwarded-For` ([In front of your reverse proxy](quick-start.md#in-front-of-your-reverse-proxy)).
+Three settings tell it more, for every host or one, each off by default:
+
+```yaml
+network:
+  country_header: CF-IPCountry   # a name your app reads
+  true_client_ip: true
+  pseudo_ipv4: add               # off, add or overwrite
+```
+
+| Setting | The upstream gets |
+|---|---|
+| `country_header` | the client's country under that name: its ISO code, `XX` where none is known, `T1` for Tor |
+| `true_client_ip` | `True-Client-IP`, the address `X-Real-IP` has |
+| `pseudo_ipv4: add` | for an IPv6 client, `X-Tempeh-Pseudo-IPv4` |
+| `pseudo_ipv4: overwrite` | for an IPv6 client, the pseudo IPv4 where its address was: `X-Real-IP`, `X-Forwarded-For`, `True-Client-IP`, and what a trusted proxy names it in (`CF-Connecting-IP` and the like); its address in `X-Tempeh-Client-IPv6` |
+
+The country is `client.country`, as the rules see it: from
+`geoip.header` where a trusted proxy sends one, otherwise from
+`geoip.database`. Without either, every client's is `XX`. The header
+may have any name but one HTTP or tempeh already uses (`X-Real-IP`,
+`X-Forwarded-*`, `Content-*`, `X-Tempeh-*` but `X-Tempeh-Country`).
+
+A pseudo IPv4 is for an application that keeps only IPv4 addresses. It
+lies in 240.0.0.0/4, which no host on the Internet has, and comes from
+a hash of the client's /64, so a network's addresses share it, as
+tempeh counts them. A Tor circuit gets one of its own. It holds 28 bits:
+now and then, two networks share one. An IPv4 client keeps its address.
+The formula is public: the pseudo IPv4 is no secret, and an app should
+not hold one against more than the network it stands for.
+
+What a client sends under these names never reaches the upstream, in
+any spelling (`X_Country` as well, which CGI-style servers read as
+`X-Country`). A country header one host names is taken out on every
+host, as another host's app may read it too. From a trusted proxy,
+`True-Client-IP` and the country header are replaced by tempeh's.
+
+With [auth requests](auth-requests-nginx-traefik-caddy.md#auth-requests-nginx-traefik-caddy),
+your proxy passes the request on, not tempeh: none of this applies, and
+your proxy must set or clear these headers itself.
+
+> [!NOTE]
+> A page your app makes by country needs `Vary` for the header, or the
+> [cache](caching.md#which-answer-for-which-request) gives the first visitor's page to all.

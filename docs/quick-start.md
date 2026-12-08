@@ -153,6 +153,7 @@ passes on, for nginx to log or route on:
 | `X-Real-IP` | the client's address as tempeh resolved it |
 | `X-Forwarded-Host`, `X-Forwarded-Proto` | the request's host and scheme |
 | `X-Tempeh-Request-Id`, `-Score`, `-Category`, `-JA4` | tempeh's decision; `-JA4` only when there is one |
+| The client's country, `True-Client-IP`, a pseudo IPv4 | where `network` asks for them ([Network](network.md#what-the-upstream-is-told)) |
 
 **What a client sends that never arrives:**
 

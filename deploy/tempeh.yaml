@@ -336,10 +336,17 @@ nel:
 # gRPC: over HTTP/2 to the upstream (h2c to an http:// one), their bodies
 # streamed from the start, tempeh's own answers as a gRPC status. Off: such
 # a call goes on as any request, over HTTP/1.1 to an http:// upstream.
-# hosts change it for a host or *.domain, the closest name deciding.
+# What the upstream is told of the client: its country under a header of
+# that name (XX unknown, T1 Tor), True-Client-IP, and for an IPv6 client
+# a pseudo IPv4 of 240.0.0.0/4 by its /64 (add: X-Tempeh-Pseudo-IPv4;
+# overwrite: in X-Real-IP, True-Client-IP and X-Forwarded-For).
+# hosts change them for a host or *.domain, the closest name deciding.
 # Applied on reload (docs "Network").
 network:
   grpc: false
+  country_header: ""      # such as X-Tempeh-Country or CF-IPCountry
+  true_client_ip: false
+  pseudo_ipv4: off        # off, add or overwrite
   hosts: {}               # such as api.example.com: {grpc: true}
 # Page scripts: on one HTML page view in sample, browsers report every script
 # the page runs and every address it sends data to (CSP report-only, nothing

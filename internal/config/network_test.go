@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -41,5 +42,62 @@ func TestNetworkFor(t *testing.T) {
 		if _, err := loadYAML(t, in+"\n"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in, err, want)
 		}
+	}
+}
+
+// What network tells the upstream: a country header by a name of its own,
+// True-Client-IP and the pseudo IPv4, for every host or one.
+func TestNetworkHeaders(t *testing.T) {
+	c, err := loadYAML(t, "network:\n  country_header: cf-ipcountry\n  pseudo_ipv4: add\n  hosts:\n    api.example.com: {country_header: \"\", true_client_ip: true, pseudo_ipv4: overwrite}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.NetworkFor("www.example.com"); n.CountryHeader != "Cf-Ipcountry" || n.TrueClientIP || n.PseudoIPv4 != "add" {
+		t.Errorf("every host: %+v", n)
+	}
+	if n := c.NetworkFor("api.example.com"); n.CountryHeader != "" || !n.TrueClientIP || n.PseudoIPv4 != "overwrite" {
+		t.Errorf("api: %+v", n)
+	}
+	if got := c.CountryHeaders(); len(got) != 1 || got[0] != "Cf-Ipcountry" {
+		t.Errorf("country headers %q", got)
+	}
+	c, _ = loadYAML(t, "network: {country_header: X-Country, hosts: {a.example.com: {country_header: x-country}, b.example.com: {country_header: X-Land}}}\n")
+	if got := c.CountryHeaders(); len(got) != 2 || !slices.Contains(got, "X-Country") || !slices.Contains(got, "X-Land") {
+		t.Errorf("country headers %q", got)
+	}
+	c, _ = loadYAML(t, "")
+	if n := c.NetworkFor("www.example.com"); n.CountryHeader != "" || n.TrueClientIP || n.PseudoIPv4 != "off" {
+		t.Errorf("default: %+v", n)
+	}
+	for in, want := range map[string]string{
+		"network: {pseudo_ipv4: yes}":                                "not off, add or overwrite",
+		"network: {hosts: {a.example.com: {pseudo_ipv4: on}}}":       "not off, add or overwrite",
+		"network: {country_header: \"X Country\"}":                   "not a header name",
+		"network: {country_header: X_Country}":                       "not a header name",
+		"network: {country_header: -X-Country}":                      "not a header name",
+		"network: {country_header: x-real-ip}":                       "something else",
+		"network: {country_header: X-Forwarded-Country}":             "something else",
+		"network: {country_header: x-tempeh-score}":                  "something else",
+		"network: {country_header: Content-Language}":                "something else",
+		"network: {hosts: {a.example.com: {country_header: host}}}":  "something else",
+		"network: {country_header: " + strings.Repeat("x", 65) + "}": "not a header name",
+	} {
+		if _, err := loadYAML(t, in+"\n"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in, err, want)
+		}
+	}
+	if _, err := loadYAML(t, "network: {country_header: X-Tempeh-Country}\n"); err != nil {
+		t.Errorf("X-Tempeh-Country: %v", err)
+	}
+}
+
+// The network block as deploy/tempeh.yaml ships it: everything off.
+func TestNetworkShipped(t *testing.T) {
+	c, err := loadYAML(t, "network:\n  grpc: false\n  country_header: \"\"\n  true_client_ip: false\n  pseudo_ipv4: off\n  hosts: {}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.NetworkFor("www.example.com"); n != (Network{PseudoIPv4: "off"}) {
+		t.Errorf("%+v", n)
 	}
 }

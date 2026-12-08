@@ -182,6 +182,9 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 				h.Set("X-Forwarded-Prefix", prefix)
 			}
 			h.Set("X-Real-IP", rc.req.ClientIP)
+			if lim := s.limits.Load(); lim != nil && lim.networkFor != nil {
+				tellUpstream(h, lim.networkFor(stats.Host(pr.In.Host)), lim.countryHeaders, rc.req)
+			}
 			h.Set("X-Tempeh-Request-Id", rc.req.ID)
 			h.Set("X-Tempeh-Score", strconv.Itoa(rc.decision.Score))
 			h.Set("X-Tempeh-Category", rc.req.Client.Category)

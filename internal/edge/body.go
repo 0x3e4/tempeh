@@ -61,6 +61,8 @@ type hotLimits struct {
 	canaryBan time.Duration // agent_canary.ban
 	// networkFor is network for a host: gRPC (grpc.go).
 	networkFor func(host string) config.Network
+	// countryHeaders are every network.country_header (tellUpstream).
+	countryHeaders []string
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -105,7 +107,7 @@ func (s *Server) SetLimits(cfg *config.Config) {
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamPQ: cfg.UpstreamPostQuantum, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cfg.CacheFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban, networkFor: cfg.NetworkFor})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cfg.CacheFor, scriptsSample: cfg.PageScripts.Sample, roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban, networkFor: cfg.NetworkFor, countryHeaders: cfg.CountryHeaders()})
 	if s.cache != nil {
 		s.cache.Resize(cacheSize(cfg))
 	}

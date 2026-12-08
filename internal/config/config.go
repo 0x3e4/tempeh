@@ -301,9 +301,11 @@ type Config struct {
 	markdownSigs  []hostValue    // Markdown.ContentSignals, normalized, the closest first
 
 	// Network is how requests travel to the upstream for what needs more
-	// than plain HTTP: gRPC (docs "Network"). Applied on reload.
-	Network      NetworkConfig `yaml:"network"`
-	networkHosts []networkHost // Network.Hosts, normalized, the closest first
+	// than plain HTTP (gRPC), and what the upstream is told of the client
+	// (docs "Network"). Applied on reload.
+	Network        NetworkConfig `yaml:"network"`
+	networkHosts   []networkHost // Network.Hosts, normalized, the closest first
+	countryHeaders []string      // every network.country_header, of every host
 
 	// AgentSearch lets AI agents search the content of the hosts it names
 	// at /.well-known/search, from an index tempeh crawls (docs "Search

@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Network: what the upstream is told of the client, each off by default,
+  for every host or one under `network.hosts`. `network.country_header`
+  names a header for the client's country (`client.country`: `XX` where
+  none is known, `T1` for Tor), such as `CF-IPCountry` for an app made
+  for Cloudflare. `network.true_client_ip` sends `True-Client-IP`.
+  `network.pseudo_ipv4` gives an IPv6 client an IPv4 address of the
+  reserved 240.0.0.0/4 by its /64, for apps that keep only IPv4: `add`
+  sends it as `X-Tempeh-Pseudo-IPv4`, `overwrite` puts it where the
+  address was (`X-Real-IP`, `X-Forwarded-For`, `True-Client-IP`, a
+  trusted proxy's `CF-Connecting-IP` and the like) and the address in
+  `X-Tempeh-Client-IPv6`. What a client sends under these names, in any
+  spelling, never reaches the upstream, a country header any host names
+  on every host.
+
 - Network: gRPC, with `network.grpc` for every host or, under
   `network.hosts`, for a host or `*.domain`. A gRPC call (HTTP/2, the
   `Content-Type` `application/grpc`) goes to the upstream over HTTP/2:
