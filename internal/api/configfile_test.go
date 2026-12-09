@@ -275,7 +275,7 @@ func TestConfigFileShared(t *testing.T) {
 	// This worker's file writes the host in capitals and quoted.
 	os.WriteFile(path, append(first, []byte("\nroutes:\n  \"Shop.Example.com\":\n    upstream: http://192.0.2.1\nhosts: [Shop.Example.com]\n")...), 0o640)
 	ops := []ConfigOp{
-		{Set: []string{"routes", "shop.example.com"}, Value: map[string]any{"upstream": "http://192.0.2.2"}, KeyHost: true},
+		{Set: []string{"routes", "shop.example.com"}, Value: map[string]any{"upstream": "http://192.0.2.2", "guarded": true}, KeyHost: true}, // moved: the editor guards it
 		{Append: []string{"hosts"}, Item: "shop.example.com", Host: "shop.example.com"},
 		{Append: []string{"hosts"}, Item: "blog.example.com", Host: "blog.example.com"},
 	}
@@ -284,7 +284,7 @@ func TestConfigFileShared(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fileHas(t, path, "  \"Shop.Example.com\":\n    upstream: http://192.0.2.2\n")
+	fileHas(t, path, "  \"Shop.Example.com\":\n    guarded: true\n    upstream: http://192.0.2.2\n")
 	fileHas(t, path, "hosts: [Shop.Example.com, blog.example.com]\n")
 	if !e.a.Edge.Serves("blog.example.com") {
 		t.Error("the change is not in effect")

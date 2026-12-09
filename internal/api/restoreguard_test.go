@@ -132,6 +132,42 @@ func TestRestorePutsBackWhatTheFileHas(t *testing.T) {
 	fileLacks(t, path, "blog.example.com")
 }
 
+// What the review of the guard found: keys the loader reads as text but
+// yaml.v3 alone not, a route naming no backend, files and trust under
+// keys of other names.
+func TestRestoreGuardEdges(t *testing.T) {
+	base := "routes:\n  shop.example.com: {upstream: http://192.0.2.1, guarded: true}\n"
+	for _, c := range []struct{ key, then, want string }{
+		{"routes", "routes:\n  1: {upstream: http://192.0.2.10, guarded: true}\n  meta.example.com: {upstream: http://169.254.169.254}\n", "meta.example.com"},
+		{"backends", "backends:\n  1: {upstream: http://192.0.2.10, guarded: true}\n  app: {upstream: http://127.0.0.1:9000}\n", "app"},
+		{"routes", "routes:\n  meta.example.com: {backend: \"\", upstream: http://169.254.169.254}\n", "meta.example.com"},
+		{"bots", "bots:\n  ranges:\n    cache: /etc/passwd\n", "bots.ranges"},
+		{"bots", "bots:\n  ranges:\n    sources: [{url: http://169.254.169.254/, bots: [x]}]\n", "bots.ranges"},
+		{"labyrinth", "labyrinth:\n  corpus: /etc/passwd\n", "labyrinth.corpus"},
+		{"pages", "pages:\n  logo: /etc/hostname\n", "pages.logo"},
+		{"pages", "pages:\n  hosts:\n    shop.example.com: {logo: /etc/hostname}\n", "pages.hosts.shop.example.com.logo"},
+		{"sigma", "sigma:\n  sync: {url: http://169.254.169.254/rules.zip}\n", "sigma.sync"},
+		{"upstream_health", "upstream_health: {port: 22}\n", "upstream_health"},
+		{"upstream_tls_verify", "upstream_tls_verify: \"off\"\n", "upstream_tls_verify"},
+		{"dashboard", "dashboard:\n  roles: {admin: [mallory]}\n", "dashboard"},
+		{"trusted_proxies", "trusted_proxies: [0.0.0.0/0]\n", "trusted_proxies"},
+	} {
+		now, _ := decodeConfig([]byte(base))
+		then, err := decodeConfig([]byte(c.then))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if why := restoreRefused(c.key, now, then, "the snapshot"); !strings.Contains(why, c.want) {
+			t.Errorf("%q: refused %q, want %q", c.then, why, c.want)
+		}
+	}
+	// A route of the snapshot's own name for a backend, guarded: put back.
+	then, _ := decodeConfig([]byte("routes:\n  1: {upstream: http://192.0.2.10, guarded: true}\n"))
+	if why := restoreRefused("routes", map[string]any{}, then, "the snapshot"); why != "" {
+		t.Errorf("a guarded route keyed 1: %q", why)
+	}
+}
+
 // Paths of this machine anywhere in a section: in maps, in lists, added,
 // taken out.
 func TestMachinePathDiff(t *testing.T) {
@@ -170,6 +206,8 @@ func TestApplySharedKeepsMachineSettings(t *testing.T) {
 		{{Set: []string{"upstream_allow"}, Value: []any{"169.254.169.254"}}},
 		{{Append: []string{"upstream_allow"}, Item: "127.0.0.1"}},
 		{{Set: []string{"routes"}, Section: "routes:\n  meta.example.com:\n    upstream: http://169.254.169.254\n"}}, // off the guard
+		{{Set: []string{"routes", "meta.example.com"}, Value: map[string]any{"upstream": "http://169.254.169.254"}}}, // the editor there kept it off
+		{{Set: []string{"routes"}, Section: "routes:\n  1: {upstream: http://192.0.2.1, guarded: true}\n  meta.example.com: {upstream: http://169.254.169.254}\n"}},
 	} {
 		if err := e.a.ApplyShared("tempeh-b", ops); err == nil {
 			t.Errorf("%+v applied", ops)
@@ -181,12 +219,18 @@ func TestApplySharedKeepsMachineSettings(t *testing.T) {
 	fileLacks(t, path, "169.254")
 	var page audit.Page
 	e.call("GET", "/v1/audit?q=tempeh-b", "admin", nil, &page)
-	if page.Total != 7 || page.Entries[0].Outcome != audit.OutcomeFailure {
+	if page.Total != 9 || page.Entries[0].Outcome != audit.OutcomeFailure {
 		t.Errorf("audit: %d %+v", page.Total, page.Entries)
 	}
-	// The same machine settings, other roles: taken up.
-	if err := e.a.ApplyShared("tempeh-b", []ConfigOp{{Set: []string{"dashboard"}, Section: "dashboard:\n  listen: \":9100\"\n  roles: {admin: [ops, sec]}\n"}}); err != nil {
+	// Who may sign in is set by hand on each host: other roles from there
+	// are not taken up.
+	if err := e.a.ApplyShared("tempeh-b", []ConfigOp{{Set: []string{"dashboard"}, Section: "dashboard:\n  listen: \":9100\"\n  roles: {admin: [ops, mallory]}\n"}}); err == nil {
+		t.Error("other dashboard roles taken up")
+	}
+	// A section put back there that changes nothing of this machine's:
+	// taken up.
+	if err := e.a.ApplyShared("tempeh-b", []ConfigOp{{Set: []string{"thresholds"}, Section: "thresholds: {block: 90}\n"}}); err != nil {
 		t.Fatal(err)
 	}
-	fileHas(t, path, "admin: [ops, sec]")
+	fileHas(t, path, "thresholds: {block: 90}")
 }

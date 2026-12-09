@@ -100,7 +100,9 @@ put back elsewhere is not written here when a restore here would be
 refused too ([what a restore refuses](backup-and-restore.md#putting-sections-back)):
 it would change this worker's machine settings (`dashboard.listen`, a
 key ending in `_file` ...) or take a route off the guard this file has
-on it. Nor is a change of a section a restore leaves alone. The audit log has it as failed, with
+on it. Nor is a change of a section a restore leaves alone, nor a route
+or backend saved in the editor there that keeps off the guard what this
+file does not have off it. The audit log has it as failed, with
 the setting: change it on that host by hand.
 
 `ctl status` lists the workers that are running. The dashboard's *system* →

@@ -419,11 +419,12 @@ func configSections(now, then []byte) ([]BackupSection, error) {
 			keys = append(keys, k)
 		}
 	}
-	var nowData, thenData map[string]any
-	if err := yaml.Unmarshal(now, &nowData); err != nil {
+	nowData, err := decodeConfig(now)
+	if err != nil {
 		return nil, err
 	}
-	if err := yaml.Unmarshal(then, &thenData); err != nil {
+	thenData, err := decodeConfig(then)
+	if err != nil {
 		return nil, err
 	}
 	out := make([]BackupSection, 0, len(keys))
@@ -503,7 +504,7 @@ func maskSecrets(text string) string {
 		case m != nil:
 			key := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m[1]), "-"))
 			key = strings.TrimSuffix(strings.TrimSpace(strings.TrimSuffix(key, ":")), ":")
-			if v := strings.TrimSpace(m[2]); machinePathKey(key) && v != "" && !strings.ContainsAny(v[:1], "{[|>&*!") {
+			if v := strings.TrimSpace(m[2]); machinePathKey(key) && strings.ToLower(key) == key && v != "" && !strings.ContainsAny(v[:1], "{[|>&*!") {
 				// A file's or directory's path: no secret, and what a
 				// restore would point tempeh at must show.
 			} else if diffSecretKey.MatchString(key) || strings.ToLower(key) != key {

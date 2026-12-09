@@ -17,19 +17,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   document fetched from a URL the file does not name (`openapi`), other
   `challenge.private_tokens`, or another value at any key named `dir` or
   `file` or ending in `_dir` or `_file` (`dashboard.oidc.client_secret_file`
-  and the like). The diff shows such paths unmasked. An archive is not
-  signed, so one imported from elsewhere could point tempeh at the
-  machine's files, its loopback or the cloud's metadata.
+  and the like). The diff shows such paths unmasked. What only the file
+  sets is refused too: `dashboard` (who signs in, and as what),
+  `trusted_proxies`, `proxy_proof`, `upstream_health`,
+  `upstream_sni_from_host`, `upstream_tls_verify`, and `pages` logos,
+  `bots.ranges`, `labyrinth.corpus` and `sigma.sync`. Keys yaml reads
+  as numbers (`1:`) and `backend: ""` no longer slip past the route
+  guard. An archive is not signed, so one imported from elsewhere could
+  point tempeh at the machine's files, its loopback or the cloud's
+  metadata, or hand the dashboard to someone else.
 - Several hosts: each worker checks a change another worker passes on
   against its own file. A section put back elsewhere that a restore here
   would refuse (this worker's machine settings, a route off the guard),
-  or a change of a section a restore leaves alone, is not written; the
-  audit log has it as failed.
+  a change of a section a restore leaves alone, or a route or backend
+  saved in the editor there that keeps off the guard what this file does
+  not, is not written; the audit log has it as failed.
 - An OpenAPI document fetched from a URL is never fetched from the
   cloud's instance metadata, nor by a redirect there or to a scheme
   other than http(s).
 - Privacy Pass issuer directories are fetched from public addresses only,
-  over https, a redirect included.
+  over https, a redirect included, and never through `HTTPS_PROXY`.
 
 ## [0.39.0] - 2026-12-08
 

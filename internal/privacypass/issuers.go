@@ -73,6 +73,7 @@ func NewIssuers(names []string, refresh time.Duration, log *slog.Logger) *Issuer
 // stands in or the cloud's metadata), over https, a redirect included.
 func issuerClient() *http.Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil // through a proxy, the guard would judge the proxy's address, not the issuer's
 	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: netguard.PublicControl}
 	t.DialContext = d.DialContext
 	return &http.Client{Timeout: 15 * time.Second, Transport: t, CheckRedirect: func(req *http.Request, via []*http.Request) error {

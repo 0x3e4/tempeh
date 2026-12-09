@@ -178,6 +178,16 @@ or what the file already has. So `show` also refuses:
 | `routes`, `backends` | one off the guard (no `guarded: true`) whose addresses, health check, Host or SNI the file has no such one off the guard for |
 | `openapi` | a document fetched from a URL (`spec: https://...`) the file does not name |
 | `challenge` | other `private_tokens` (the issuers whose tokens clear a challenge) |
+| `pages` | another `logo`, the page's or a host's (a file read) |
+| `bots` | other `ranges` (where the crawlers' ranges are fetched from and kept) |
+| `labyrinth` | another `corpus` (a file read) |
+| `sigma` | another `sync` (where the rules are fetched from) |
+
+Some sections only the file sets, whole: `dashboard` (who signs in, and
+as what), `trusted_proxies` and `proxy_proof` (who names the client),
+and `upstream_health`, `upstream_sni_from_host` and `upstream_tls_verify`
+(how the default upstream is reached). The dashboard and the API change
+none of them, and a restore of one that differs is refused.
 
 A snapshot is not signed. One taken in from elsewhere is as good as
 who made it, and these guards keep it from reaching where only the file
@@ -202,19 +212,13 @@ again. The secrets of an imported snapshot ask for their passphrase
 once ticked.
 
 A restore of what decides where the dashboard's own host goes (`hosts`,
-`routes`, `backends`, the `upstream_...` settings, `origin_lock`,
-`trusted_proxies`, `proxy_proof`, `dashboard`) asks for that host typed,
+`routes`, `backends`, the `upstream_...` settings, `origin_lock`) asks
+for that host typed,
 as the [route editor](routes-and-backends.md#routes-and-backends) does.
 The page then confirms the restore through the new route. If it cannot
 within a minute, the restored settings of tempeh.yaml go back as they
 were; rules and secrets put back stay. Through the admin API and ctl,
 whoever runs it decides, and nothing is asked.
-
-The confirmation is a change of the dashboard's own. A `dashboard`
-section put back that would not let this page change things (without
-`actions` or `hosts`, or giving you less than admin) cannot be confirmed
-from it, and always goes back: a way not to lock yourself out. Put such
-a section back with `tempeh ctl backup restore`.
 
 *export* saves the archive as kept; with a passphrase the secrets go in,
 sealed. *take it in* takes an export from a file and opens it.

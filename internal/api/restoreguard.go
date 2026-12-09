@@ -21,11 +21,21 @@ import (
 // refused; the worker that restores asks it of the snapshot, and every
 // other worker asks it again of its own file (sharedRefused).
 
-// fileOnlyPaths are settings inside sections a restore puts back that only
-// tempeh.yaml sets, by hand: the dashboard and the API never write them.
-// The issuers whose tokens clear a challenge are such: a restore may not
-// add one, nor change where their keys are read.
-var fileOnlyPaths = [][]string{{"challenge", "private_tokens"}}
+// fileOnlyPaths are settings only tempeh.yaml sets, by hand: the
+// dashboard and the API never write them, and each decides who is
+// trusted, or where tempeh reads, writes or connects. A restore leaves
+// them as the file has them. They are who may sign in to the dashboard
+// and as what (dashboard), which peers name the client (trusted_proxies,
+// proxy_proof), how the default upstream is checked and verified, the
+// issuers whose tokens clear a challenge, where the crawlers' ranges are
+// fetched from and kept, the labyrinth's text, the error pages' logo,
+// and where the Sigma rules are synced from.
+var fileOnlyPaths = [][]string{
+	{"dashboard"}, {"trusted_proxies"}, {"proxy_proof"},
+	{"upstream_health"}, {"upstream_sni_from_host"}, {"upstream_tls_verify"},
+	{"challenge", "private_tokens"}, {"bots", "ranges"}, {"labyrinth", "corpus"},
+	{"pages", "logo"}, {"sigma", "sync"},
+}
 
 // machinePathKey reports a key that names a file or a directory of this
 // machine: dir, file, and any ..._dir or ..._file. Whatever section it is
@@ -48,6 +58,17 @@ func restoreRefused(k string, now, then map[string]any, from string) string {
 		}
 	}
 	switch k {
+	case "pages":
+		// A host's own logo is a file read as the page's is.
+		nh, _ := valueAt(now, []string{"pages", "hosts"}).(map[string]any)
+		th, _ := valueAt(then, []string{"pages", "hosts"}).(map[string]any)
+		for _, hosts := range []map[string]any{nh, th} {
+			for h := range hosts {
+				if !reflect.DeepEqual(valueAt(nh, []string{h, "logo"}), valueAt(th, []string{h, "logo"})) {
+					return fmt.Sprintf("pages.hosts.%s.logo is set only in tempeh.yaml, by hand, and %s has it otherwise: change it there, or put pages back by hand", h, from)
+				}
+			}
+		}
 	case "openapi":
 		if u := newSpecURL(valueAt(now, []string{k}), valueAt(then, []string{k})); u != "" {
 			return fmt.Sprintf("openapi: %s fetches a document from %s, which this file does not name: a URL elsewhere is set only in tempeh.yaml, by hand", from, redactURL(u))
@@ -194,8 +215,8 @@ func unguardedOf(v any, routes bool) []string {
 	var out []string
 	for _, e := range list {
 		m, ok := e.(map[string]any)
-		if !ok || m["backend"] != nil || m["upstream"] == nil {
-			continue // a route to a backend is the backend's
+		if !ok || m["upstream"] == nil {
+			continue // a route to a backend is the backend's (the loader takes no route with both)
 		}
 		if g, _ := m["guarded"].(bool); g {
 			continue
@@ -244,8 +265,8 @@ func (a *API) sharedRefused(ops []ConfigOp) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var own map[string]any
-	if err := yaml.Unmarshal(b, &own); err != nil {
+	own, err := decodeConfig(b)
+	if err != nil {
 		return "", err
 	}
 	for _, o := range ops {
@@ -261,7 +282,7 @@ func (a *API) sharedRefused(ops []ConfigOp) (string, error) {
 		in := map[string]any{}
 		switch {
 		case o.Section != "":
-			if err := yaml.Unmarshal([]byte(o.Section), &in); err != nil {
+			if in, err = decodeConfig([]byte(o.Section)); err != nil {
 				return "", err
 			}
 		case len(o.Set) == 1:
@@ -273,7 +294,41 @@ func (a *API) sharedRefused(ops []ConfigOp) (string, error) {
 			return why, nil
 		}
 	}
+	// A route or backend saved in the editor there kept off the guard
+	// what that worker's file had off it: here, only what this file has.
+	changes, err := a.changes(copyOps(ops))
+	if err != nil {
+		return "", nil // Apply says why
+	}
+	_, after, err := a.ConfigFile.Plan(changes...)
+	if err != nil {
+		return "", nil
+	}
+	then, err := decodeConfig(after)
+	if err != nil {
+		return "", nil
+	}
+	for _, k := range []string{"routes", "backends"} {
+		if n := newUnguarded(own[k], then[k], k == "routes"); n != "" {
+			return fmt.Sprintf("%s: the change has %s off the route guard, to addresses this file does not have it off the guard for: only tempeh.yaml does that (guarded: false)", k, n), nil
+		}
+	}
 	return "", nil
+}
+
+// decodeConfig is tempeh.yaml (or a part of it) as the guards walk it:
+// every mapping keyed by text, as the loader reads a key such as 1: as
+// "1" where yaml.v3 alone would make it a map[any]any the walk passes by.
+func decodeConfig(b []byte) (map[string]any, error) {
+	var v any
+	if err := yaml.Unmarshal(b, &v); err != nil {
+		return nil, err
+	}
+	m, _ := jsonable(v).(map[string]any)
+	if m == nil {
+		m = map[string]any{}
+	}
+	return m, nil
 }
 
 // yamlShaped is v as yaml.v3 decodes the same into an any: whole numbers
