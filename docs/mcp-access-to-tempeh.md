@@ -72,6 +72,7 @@ Reading is always allowed, as the person may on the dashboard (roles and
 | `tempeh_status` | workers, versions, sync, rules and lists loaded, upstreams |
 | `tempeh_stats` | figures and top lists for 1h, 6h, 24h or all days |
 | `tempeh_thresholds` | the score thresholds, for every host and the hosts with their own |
+| `tempeh_waiting_rooms` | the waiting rooms open now, the upstreams' load, the rooms' numbers and events |
 | `tempeh_search_decisions` | decisions in memory matching a [Lucene query](built-in-dashboard.md#searching-decisions), 50 at most |
 | `tempeh_search_history` | older ones, the same query, from [the log system](log-shipping-syslog-gelf-loki.md#older-decisions-from-the-log-system); only with `events.history` |
 | `tempeh_decision` | one decision with its trace, as `tempeh ctl why` prints it |
@@ -135,6 +136,7 @@ needs `dashboard.actions`.
 | `tempeh_propose_rule_mode` | proposes a rule's mode: enforce, shadow or off, with a reason |
 | `tempeh_propose_rule` | proposes a new CEL rule, which starts in shadow |
 | `tempeh_propose_bot_action` | proposes to challenge or block a [category of bots](bot-management.md) |
+| `tempeh_propose_room_event` | proposes a new [waiting-room event](waiting-room.md#set-for-a-time) for one host |
 | `tempeh_propose_thresholds` | proposes lower [thresholds](changing-things-from-the-dashboard.md#the-score-thresholds), for every host or one |
 | `tempeh_proposals` | what this client proposed in the last day, and what became of it |
 
@@ -177,6 +179,18 @@ shows what decides it now. Opened, *what they would have changed* tries
 them on the last day's decisions, as the thresholds page does. This takes the admin role and a `tempeh.yaml` that
 tempeh writes.
 
+**Waiting-room events.** `tempeh_propose_room_event` proposes a new event
+for one host, with its times, pre-queue and shuffle. Its own numbers
+(`active`, `new_per_minute`) are at most the room's, and the room's
+bound on how many come in a minute is never lifted. It never changes or
+takes out an event there is, is never for a `*.domain`, and may not
+overlap another event of the host or of a `*.domain` over it. A name that
+`tempeh.yaml` already holds, even one not yet loaded, is never written
+over, on this worker or any other. All this is checked again when it is confirmed and right before
+tempeh writes it; a room's numbers lowered after that leave the event as
+it was confirmed. This takes the admin role
+and a `tempeh.yaml` that tempeh writes.
+
 Read the condition of a proposed rule as you would your own. Even in shadow, a rule tells
 the client which requests it matched, through the decisions it may read.
 A condition that tests a header such as `authorization` or `cookie`
@@ -184,7 +198,7 @@ character by character would leak it, a match at a time.
 
 **Who confirms.** By default, the person who allowed the client, with the
 role the change takes on the dashboard (operator for a rule's mode, admin
-for a new rule, a category of bots or thresholds). With
+for a new rule, a category of bots, thresholds or a waiting-room event). With
 `four_eyes: true`, an admin other than that person confirms, never the
 person themselves. Turn it on only with two admins or more. A client
 allowed before tempeh kept whose grant it is by the provider's subject is

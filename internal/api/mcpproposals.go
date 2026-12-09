@@ -240,6 +240,36 @@ var proposalKinds = map[string]proposalKind{
 			a.setThresholds(w, req)
 		},
 	},
+	"room_event": {
+		role: RoleAdmin, // as on the waiting rooms page
+		now:  roomEventNow,
+		valid: func(a *API, name, v string) error {
+			_, err := a.proposedRoomEvent(name, v)
+			return err
+		},
+		fresh: func(base, _ string) string {
+			if base != ruleNew {
+				return "an event of that name is there already: a proposal adds a new one only"
+			}
+			return ""
+		},
+		title: roomEventTitle,
+		apply: func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal) {
+			roomEventMu.Lock()
+			defer roomEventMu.Unlock()
+			if now, _ := roomEventNow(a, nil, p.Target); now != p.Base {
+				writeErr(w, http.StatusConflict, "an event of that name came since it was proposed")
+				return
+			}
+			// The room's numbers now, and the other events of the host.
+			e, err := a.proposedRoomEvent(p.Target, p.Value)
+			if err != nil {
+				writeErr(w, http.StatusConflict, err.Error())
+				return
+			}
+			a.addRoomEvent(w, r, e)
+		},
+	},
 }
 
 var botActionMu sync.Mutex

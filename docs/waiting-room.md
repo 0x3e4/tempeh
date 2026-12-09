@@ -273,8 +273,11 @@ starts after it. Should Redis not keep the order (it needs Redis or
 Valkey 7), the pre-queue goes in in turn rather than not at all.
 
 `start` and `end` are times with their offset. An event lasts up to
-7 days, `prequeue` up to 12 hours (`shuffle` needs one), and two events of one host may not
-hold its room at the same time. One that is over stays listed until it
+7 days, `prequeue` up to 12 hours (`shuffle` needs one), and two events
+of the same host, or of the same `*.domain`, may not hold its room at the
+same time. One of a host may fall in the time of one of a `*.domain` over
+it: while it runs, it holds the host's room in that one's place, with its
+own numbers. One that is over stays listed until it
 is taken out. Run the same tempeh on every worker before setting one: an
 older worker refuses a file with `events`, keeps the config it had and
 lets everyone through.

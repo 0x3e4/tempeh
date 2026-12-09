@@ -228,6 +228,12 @@ func (a *API) inFileResult(w http.ResponseWriter, r *http.Request, ops ...Config
 // record gets what changed in the file. On failure it says the status to
 // answer with, and why, with no secret in it.
 func (a *API) writeOps(r *http.Request, ops ...ConfigOp) (confedit.Result, int, error) {
+	return a.writeOpsShared(r, true, ops...)
+}
+
+// writeOpsShared is writeOps; with unchanged false, what left this file
+// as it was is not passed on either: a change made here or nowhere.
+func (a *API) writeOpsShared(r *http.Request, unchanged bool, ops ...ConfigOp) (confedit.Result, int, error) {
 	changes, err := a.changes(copyOps(ops))
 	if err != nil {
 		return confedit.Result{}, http.StatusBadRequest, err
@@ -244,7 +250,7 @@ func (a *API) writeOps(r *http.Request, ops ...ConfigOp) (confedit.Result, int, 
 	case err != nil:
 		return res, http.StatusBadRequest, errors.New(redactSecrets(err.Error()))
 	}
-	if a.ShareConfig != nil {
+	if a.ShareConfig != nil && (res.Changed || unchanged) {
 		// Even when this file had it already: another may not.
 		a.ShareConfig(ops)
 	}

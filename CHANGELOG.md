@@ -14,25 +14,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer: a slow download and a stream that waits on its upstream
   between writes go on. Needs a restart.
 - MCP proposals (`dashboard.mcp.propose`, off by default): operators
-  may let a client propose a rule's mode, a new rule, a stricter
-  setting for a category of bots or lower thresholds, with the new scope
-  `tempeh:propose` (`tempeh_propose_rule_mode`, `tempeh_propose_rule`,
-  `tempeh_propose_bot_action`, `tempeh_propose_thresholds`,
-  `tempeh_proposals`). A bot category is only ever proposed to be
-  challenged or blocked, never less than it is, and thresholds only go
-  down (the tarpit's only with `tarpit.then: block`); the dashboard
-  shows what they would have changed over the last day. `tempeh_thresholds` reads them.
-  A new rule starts in
-  shadow, never allows, never lowers a score and reports no one; tempeh
-  writes its YAML from the tool's arguments, and the dashboard shows it
-  before it is confirmed. A new rule, a bot category and thresholds
-  take an admin, as on the dashboard.
+  may let a client propose changes with the new scope `tempeh:propose`.
   Nothing changes until the person who allowed the client confirms it
   on *configure / mcp*. With `dashboard.mcp.four_eyes`, an admin other
-  than that person confirms it. A proposal waits 30 minutes, is
-  decided once across workers and hosts, and is not made when its target
-  changed since or the client was taken back. It is made through the
-  dashboard's own handler, as the person who confirmed it, and is
+  than that person confirms it. A client may propose:
+  - a rule's mode (`tempeh_propose_rule_mode`);
+  - a new rule (`tempeh_propose_rule`), which starts in shadow, never
+    allows, never lowers a score and reports no one; tempeh writes its
+    YAML from the tool's arguments, and the dashboard shows it;
+  - a stricter setting for a category of bots
+    (`tempeh_propose_bot_action`): challenge or block, never less than
+    it is;
+  - lower thresholds (`tempeh_propose_thresholds`); the tarpit's moves
+    only with `tarpit.then: block`, and the dashboard shows what they
+    would have changed over the last day;
+  - a new waiting-room event for one host (`tempeh_propose_room_event`),
+    within the room's numbers.
+
+  All but a rule's mode take an admin, as on the dashboard.
+  `tempeh_proposals` tells a client what became of its proposals;
+  `tempeh_thresholds` and `tempeh_waiting_rooms` read what they change.
+  A proposal waits 30 minutes, is decided once across workers and
+  hosts, is checked again when confirmed, and is not made when its
+  target changed since or the client was taken back. It is made through
+  the dashboard's own handler, as the person who confirmed it, and is
   audited with the client and whom it came from. Admins list and reject
   proposals with `/v1/mcp/proposals`.
 - MCP: two more tools that act, for operators who ticked **act**.

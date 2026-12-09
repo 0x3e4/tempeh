@@ -3609,6 +3609,28 @@
         .then((r) => full(box, ...thresholdsPreviewNodes(r)), (err) => { asked = false; full(box, el("p", { class: "meta" }, mark("warn", clean(err.message)))); });
     } }, el("summary", {}, tr("what they would have changed")), box)];
   }
+  // A proposed waiting-room event: its host and times, then what it sets
+  // of its own.
+  // A duration as tempeh writes it (1h30m, 45s), in milliseconds.
+  const durationMS = (d) => [["h", 3600e3], ["m", 60e3], ["s", 1e3]]
+    .reduce((ms, [u, f]) => ms + Number((new RegExp("([0-9]+)" + u).exec(d || "") || [0, 0])[1]) * f, 0);
+  function roomEventProposal(p) {
+    let e = {};
+    try { e = JSON.parse(p.value || "{}") || {}; } catch { e = {}; }
+    // The times in the line that wraps: never cut off, on a phone either.
+    const own = [
+      tr("{from} to {to}", { from: stamp(e.start), to: stamp(e.end) }),
+      e.room ? tr("room {name}", { name: clean(e.room) }) : null,
+      e.prequeue ? tr("opens {time}, nobody new in before the start", { time: stamp(Date.parse(e.start) - durationMS(e.prequeue)) }) : null,
+      e.shuffle ? tr("order drawn at start") : null,
+      e.active ? tr("{n} inside at once", { n: fmt(e.active) }) : null,
+      e.new_per_minute ? tr("{n} in a minute", { n: fmt(e.new_per_minute) }) : null,
+      e.queue ? tr("queue {queue}", { queue: clean(e.queue) }) : null,
+    ].filter(Boolean);
+    return [el("span", { class: "clip", title: tr("waiting-room event {name} for {host}", { name: clean(p.target), host: clean(e.host || "") }) },
+      tr("waiting-room event {name} for {host}", { name: clean(p.target), host: clean(e.host || "") })),
+      el("span", { class: "meta" }, " " + own.join(", "))];
+  }
   function renderMCPProposals(rep) {
     const list = (rep.proposals || []).filter((p) => !isGone("proposal:" + p.id));
     const block = $("mcp-proposals-block");
@@ -3632,10 +3654,12 @@
           el("details", { class: "route-more" }, el("summary", {}, tr("the rule")),
             el("pre", { class: "route-yaml route-yaml--wrap" }, String(p.value || "").split("\n").map(clean).join("\n")))]
         : p.kind === "thresholds" ? thresholdsProposal(p)
+        : p.kind === "room_event" ? roomEventProposal(p)
         : p.kind === "bot_action"
           ? [el("span", {}, tr("{category}: {from} to {to}", { category: catName(p.target), from: botActionName(p.base), to: botActionName(p.value) }))]
           : [clean(p.kind) + " " + clean(p.target) + ": " + clean(p.value)];
-    const made = (p) => p.kind === "thresholds" ? tr("Confirmed and made: {change}.", { change: thresholdsWhom(p.target) + ": " + clean(p.value) })
+    const made = (p) => p.kind === "room_event" ? tr("Confirmed: event {name} set.", { name: clean(p.target) })
+      : p.kind === "thresholds" ? tr("Confirmed and made: {change}.", { change: thresholdsWhom(p.target) + ": " + clean(p.value) })
       : p.kind === "new_rule" ? tr("Confirmed: rule {rule} added in shadow.", { rule: clean(p.target) })
       : p.kind === "bot_action" ? tr("Confirmed and made: {change}.", { change: catName(p.target) + " " + botActionName(p.value) })
       : tr("Confirmed and made: {change}.", { change: clean(p.target) + " " + modeName(p.value) });
