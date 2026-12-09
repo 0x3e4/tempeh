@@ -96,6 +96,13 @@ func TestServe(t *testing.T) {
 	if code != 200 || json.Unmarshal([]byte(body), &ans) != nil || len(ans.Results) != 1 || ans.Results[0].URL != "https://docs.example.com/install" {
 		t.Fatalf("%d %s", code, body)
 	}
+	// No score: it is reckoned over pages the asker may not read too.
+	if strings.Contains(body, "score") {
+		t.Errorf("the answer gives a score: %s", body)
+	}
+	if _, _, md := ask("GET", Path+"?q=docker", "", "", ""); strings.Contains(md, "score") {
+		t.Errorf("the answer gives a score: %s", md)
+	}
 	if code, _, body = ask("POST", Path, "text/plain", "", "install"); code != 200 || !strings.Contains(body, "/install") {
 		t.Fatalf("%d %s", code, body)
 	}

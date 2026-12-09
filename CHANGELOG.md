@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `/.well-known/search` answers give no score any more, in Markdown or
+  JSON: BM25 reckons it over the whole site, pages the asker may not
+  read too. Results still come best first.
+
 ### Fixed
 
 - Connect streaming calls compressed with `Connect-Content-Encoding`,
@@ -40,6 +46,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   traffic the ban would stop and showed decisions that merely carried
   that text. It now shows the decisions from that network or
   fingerprint.
+- `/.well-known/search` handed out the text of pages under an OpenAPI
+  API that a GET of them is refused for (`api.unknown`,
+  `api.violations`): the crawl and the per-client check judged the
+  page without the API's say. Both now check it as the GET does.
+- A search that kept pages from a client filled its answer only from
+  the next few hits, so the number of results told the client whether
+  pages it may not read held a word it guessed. The answer now fills up
+  from as far down as it takes, up to 32 pages judged; a query counts
+  its first 16 words, so a word only on such pages no longer pushes out
+  one that finds a page the client may read.
 - A ban a person made with a reason that began with `MCP: ` or
   `repeat offender: ` read as an MCP client's or as tempeh's own for a
   client's reputation, so `tempeh_unban` could lift it, and the second

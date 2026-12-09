@@ -251,3 +251,97 @@ func TestLoadSkipsBadLines(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+// How many results a query gets, and which, does not tell whether pages
+// the asker may not read hold one of its words: the answer is the same
+// whether the refused pages hold the guessed word or not.
+func TestSearchForCountKeepsRefusedWords(t *testing.T) {
+	build := func(refused string) *Index {
+		return Build([]Chunk{
+			{URL: "https://x.example.com/pub/one", Text: "Welcome to the shop."},
+			{URL: "https://x.example.com/pub/two", Text: "Welcome back, and a welcome again."},
+			{URL: "https://x.example.com/internal/a", Text: refused},
+			{URL: "https://x.example.com/internal/b", Text: refused},
+			{URL: "https://x.example.com/internal/c", Text: refused + " welcome"},
+		})
+	}
+	allow := func(page string) bool { return !strings.Contains(page, "/internal/") }
+	with, without := build("zebracode zebracode zebracode"), build("otherword otherword otherword")
+	for _, q := range []string{"welcome zebracode", "zebracode welcome", "zebracode"} {
+		for n := 1; n <= 5; n++ {
+			a, b := with.SearchFor(q, n, allow), without.SearchFor(q, n, allow)
+			if urls(a) != urls(b) {
+				t.Errorf("%q n=%d: %s with the word, %s without", q, n, urls(a), urls(b))
+			}
+		}
+	}
+	if got := urls(with.SearchFor("welcome zebracode", 1, allow)); got != "https://x.example.com/pub/two" {
+		t.Errorf("n=1: %s", got)
+	}
+}
+
+// Where the best few chunks are all on pages the asker may not read,
+// SearchFor goes on down every match; it judges at most searchJudged
+// pages, each once.
+func TestSearchForWalksOn(t *testing.T) {
+	var chunks []Chunk
+	for p := range 10 {
+		for range 10 {
+			chunks = append(chunks, Chunk{URL: fmt.Sprintf("https://x.example.com/internal/%d", p), Text: "zebra zebra zebra"})
+		}
+	}
+	chunks = append(chunks, Chunk{URL: "https://x.example.com/pub", Text: "a zebra among many other words of a long public page"})
+	asked := map[string]int{}
+	allow := func(page string) bool {
+		asked[page]++
+		return !strings.Contains(page, "/internal/")
+	}
+	if got := urls(Build(chunks).SearchFor("zebra", 1, allow)); got != "https://x.example.com/pub" {
+		t.Fatalf("got %s", got)
+	}
+	for p, n := range asked {
+		if n != 1 {
+			t.Errorf("%s judged %d times", p, n)
+		}
+	}
+	// More refused pages than it judges: it stops, with what it has.
+	chunks = chunks[:0]
+	for p := range 2 * searchJudged {
+		chunks = append(chunks, Chunk{URL: fmt.Sprintf("https://x.example.com/internal/%d", p), Text: "zebra zebra zebra"})
+	}
+	chunks = append(chunks, Chunk{URL: "https://x.example.com/pub", Text: "a zebra among many other words of a long public page"})
+	clear(asked)
+	if hits := Build(chunks).SearchFor("zebra", 1, allow); len(hits) != 0 || len(asked) != searchJudged {
+		t.Errorf("%d hits, %d pages judged", len(hits), len(asked))
+	}
+}
+
+func urls(hits []Hit) string {
+	var s []string
+	for _, h := range hits {
+		s = append(s, h.URL)
+	}
+	return strings.Join(s, " ")
+}
+
+// A guessed word only on pages the asker may not read does not take one
+// of a query's maxTerms places from a word that finds a page it may.
+func TestSearchForTermPlaces(t *testing.T) {
+	var fill []string
+	for i := range maxTerms - 1 {
+		fill = append(fill, "filler"+string(rune('a'+i)))
+	}
+	build := func(refused string) *Index {
+		return Build([]Chunk{
+			{URL: "https://x.example.com/pub/f", Text: strings.Join(fill, " ")},
+			{URL: "https://x.example.com/pub/p", Text: "probeword here"},
+			{URL: "https://x.example.com/internal/a", Text: refused},
+		})
+	}
+	allow := func(page string) bool { return !strings.Contains(page, "/internal/") }
+	q := "zebracode " + strings.Join(fill, " ") + " probeword"
+	a, b := build("zebracode").SearchFor(q, 5, allow), build("otherword").SearchFor(q, 5, allow)
+	if urls(a) != urls(b) {
+		t.Errorf("%s with the word, %s without", urls(a), urls(b))
+	}
+}

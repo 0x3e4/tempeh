@@ -54,12 +54,9 @@ func (s *Server) checkAPI(r *http.Request, rc *reqCtx) {
 		return
 	}
 	req := rc.req
-	q, _ := url.ParseQuery(req.Query) // what does not parse is left out, as the upstream would
-	in := &openapi.Request{Method: req.Method, Path: b.Path, Segments: b.Segments(req.Path), Query: q,
-		Header:      func(n string) (string, bool) { v, ok := req.Headers[n]; return v, ok },
-		ContentType: r.Header.Get("Content-Type"),
-		SkipBody:    rc.auth, // a reverse proxy's question has no body
-	}
+	in := apiRequest(b, req)
+	in.ContentType = r.Header.Get("Content-Type")
+	in.SkipBody = rc.auth // a reverse proxy's question has no body
 	if rc.body != nil {
 		in.HasBody = rc.raw == nil || len(rc.raw) > 0
 		if rc.raw != nil {
@@ -73,6 +70,28 @@ func (s *Server) checkAPI(r *http.Request, rc *reqCtx) {
 	res := b.Spec.Check(in)
 	rc.apiResult = &res
 	req.API = engine.APIInfo{Name: b.Name, Operation: res.Operation, Unknown: res.Unknown,
+		Violations: res.Violations, BodyUnchecked: res.BodyUnchecked}
+}
+
+// apiRequest is what of req its API's operation is checked by, but for
+// its body.
+func apiRequest(b *openapi.Bound, req *engine.Request) *openapi.Request {
+	q, _ := url.ParseQuery(req.Query) // what does not parse is left out, as the upstream would
+	return &openapi.Request{Method: req.Method, Path: b.Path, Segments: b.Segments(req.Path), Query: q,
+		Header: func(n string) (string, bool) { v, ok := req.Headers[n]; return v, ok }}
+}
+
+// apiOf is what checkAPI says of req, a request without a body: the
+// search's probe of a page and the crawl's dry run ask the rules about a
+// GET, which its API checks as it checks any (an undocumented path is
+// api.unknown).
+func (s *Server) apiOf(req *engine.Request) engine.APIInfo {
+	b := s.APIs.For(req.Host, engine.NormalizePath(req.Path))
+	if b == nil || b.Spec == nil {
+		return engine.APIInfo{}
+	}
+	res := b.Spec.Check(apiRequest(b, req))
+	return engine.APIInfo{Name: b.Name, Operation: res.Operation, Unknown: res.Unknown,
 		Violations: res.Violations, BodyUnchecked: res.BodyUnchecked}
 }
 

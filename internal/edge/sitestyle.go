@@ -110,6 +110,7 @@ func (s *Server) crawlRefused(host, target string) bool {
 		Scheme: "https", Host: host, Path: path, Query: query, Proto: "HTTP/1.1",
 		Headers: map[string]string{"host": host, "user-agent": agentsearch.Token, "accept": "text/html"}}
 	req.Backend = s.chooseRoute(req, true).backendName() // a rule may keep a backend's pages to some
+	req.API = s.apiOf(req)                               // and an API's check its undocumented ones
 	d := s.evaluate(s.Engine.Rules(), req)
 	return d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth ||
 		d.Action == engine.ActionTarpit && s.cfg.Tarpit.Then == "block" // refused after the wait

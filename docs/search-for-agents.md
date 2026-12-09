@@ -26,8 +26,6 @@ results: "2"
 
 ## 1. [Install › With Docker](https://docs.example.com/install)
 
-score: 4.218
-
 Run tempeh with `docker compose up`. ...
 ```
 
@@ -47,13 +45,13 @@ pieces, when it was built, why the last crawl or its file failed, and
 | `GET /.well-known/search?q=...` | the query in the address |
 | `QUERY` or `POST` | the query as the body: plain text, or `{"q": "..."}` (`application/json`), 4 KB at most |
 | `n=` | how many results, up to 10 (the default) |
-| `Accept: application/json` | `{"query", "results": [{"url", "title", "heading", "text", "score"}]}` instead of Markdown |
+| `Accept: application/json` | `{"query", "results": [{"url", "title", "heading", "text"}]}` instead of Markdown |
 | No query | how to search the site, as Markdown or JSON |
 
 The answer is the pieces of pages, not an answer written for the
 question: the agent reads them and answers itself. Each piece is about a
 thousand tokens of a page, under the headings it stands under, ranked by
-BM25 (the score, higher is better). Before the first crawl of a host is
+BM25, the best first. Before the first crawl of a host is
 done, a search gets 503 with `Retry-After`.
 
 A search is a request like any other: the rules judge it first, rate
@@ -66,10 +64,21 @@ them as an anonymous visitor, but a rule may keep a page from some
 clients: by their network, their country or their bot category, or
 behind a challenge. For each page among the hits, the rules judge the
 client's own request as a GET of that page, as the rule tester does,
-with nothing counted, and with the backend the page's route takes. A
+with nothing counted, with the backend the page's route takes, and
+with what an OpenAPI document says of that GET (`api.unknown`,
+`api.violations`). A
 page they would block, challenge, tarpit or send into the labyrinth is
-left out, and the answer fills up with the hits that come after it. A challenge the client already solved counts here as it
-does on the page itself.
+left out, and the answer fills up with the hits that come after it,
+from as far down as it takes, up to 32 pages judged. A challenge the
+client already solved counts here as it does on the page itself.
+
+So how many results a client gets does not tell it whether a few pages
+it may not read hold a word it guessed. An answer gives no score, as
+BM25 reckons over the whole site. A query counts its first 16 words,
+whether the site has them or not. Some traces stay: a query whose best
+matches are more than 32 pages the client may not read gets fewer
+results, the order of the results comes from the whole site, and on a
+large site a word in more than half its pieces counts for little.
 
 ## The crawl
 
@@ -80,9 +89,10 @@ visitor's, so no page a person signed in sees goes into the index.
 It reads only what an anonymous visitor from outside may read:
 
 - **tempeh's rules first.** Before each fetch, the rules judge it as a
-  request from outside (nothing counted, as the rule tester asks). A page
-  they would block, or send into the labyrinth, is not read: a path kept
-  to an office's addresses or a country stays out of the search.
+  request from outside (nothing counted, as the rule tester asks), with
+  what an OpenAPI document says of it. A page they would block, or send
+  into the labyrinth, is not read: a path kept to an office's addresses
+  or a country stays out of the search.
 - **From outside, to the upstream too.** The fetch carries
   `X-Forwarded-For` and `X-Real-IP` of `192.0.2.10`, an address of no one,
   so an app that opens a page to its own network or to tempeh's address

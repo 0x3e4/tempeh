@@ -198,3 +198,64 @@ func TestAgentSearchKeepsBackendPages(t *testing.T) {
 		t.Fatalf("search %d %q", resp.StatusCode, body)
 	}
 }
+
+// A page under an API that its document does not list is refused as
+// api.unknown on a GET, so neither the crawl nor a search hands its text
+// out: the crawl and the probe check the API as that GET does.
+func TestAgentSearchKeepsAPIPages(t *testing.T) {
+	const doc = `{"openapi":"3.1.0","info":{"title":"Shop","version":"1.0"},"servers":[{"url":"/api"}],"paths":{"/items":{"get":{"operationId":"list_items"}}}}`
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/openapi.json":
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, doc)
+		case "/api/items":
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `[]`)
+		case "/sitemap.xml":
+			io.WriteString(w, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>/api/staff/notes</loc></url><url><loc>/about</loc></url></urlset>`)
+		case "/api/staff/notes":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, `<html><head><title>Notes</title></head><body><main><h1>Notes</h1><p>Wombat ledger figure 9137.</p></main></body></html>`)
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, `<html><head><title>About</title></head><body><main><h1>About</h1><p>A wombat ledger of the shop.</p></main></body></html>`)
+		}
+	}))
+	t.Cleanup(site.Close)
+	h := withRules(t, "  - id: api-unknown-test\n    when: api.unknown\n    action: block\n",
+		"openapi:\n  apis:\n    - {host: 127.0.0.1}\nroutes:\n  \"127.0.0.1\": {upstream: "+site.URL+"}\n")
+	h.askFor("GET", "/api/items", agentHeaders) // loads the document
+	for i := 0; ; i++ {
+		if st := h.srv.APIs.Status(); len(st) == 1 && st[0].Loaded {
+			break
+		}
+		if i == 400 {
+			t.Fatalf("the API document did not load: %+v", h.srv.APIs.Status())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if resp, _, ev := h.askFor("GET", "/api/staff/notes", agentHeaders); resp.StatusCode != 403 {
+		t.Fatalf("the page itself: %d %+v", resp.StatusCode, ev.Decision)
+	}
+	if !h.srv.crawlRefused("127.0.0.1", "/api/staff/notes") {
+		t.Error("the crawl reads a page the API check refuses")
+	}
+	svc := &agentsearch.Service{Dir: t.TempDir(), Get: h.srv.CrawlGet}
+	svc.Configure([]string{"127.0.0.1"}, agentsearch.Options{Every: time.Millisecond}, time.Hour, "http")
+	h.srv.AgentSearch = svc
+	svc.Refresh(context.Background())
+	resp, body, ev := h.askFor("GET", agentsearch.Path+"?q=wombat+ledger", agentHeaders)
+	if resp.StatusCode != 200 || !strings.Contains(body, "/about") {
+		t.Fatalf("search: %d %q", resp.StatusCode, body)
+	}
+	if strings.Contains(body, "9137") || strings.Contains(body, "/api/staff/notes") {
+		t.Errorf("the search hands out a page the API check refuses: %q", body)
+	}
+	// The probe alone, for an index that holds the page all the same.
+	ix := agentsearch.Build([]agentsearch.Chunk{{URL: "http://127.0.0.1/api/staff/notes", Text: "wombat ledger 9137"}})
+	rc := &reqCtx{req: &ev.Request}
+	if hits := ix.SearchFor("wombat", 1, func(page string) bool { return h.srv.searchPageAllowed(rc, page) }); len(hits) != 0 {
+		t.Errorf("the probe lets an asker read a page the API check refuses: %+v", hits)
+	}
+}

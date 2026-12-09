@@ -391,7 +391,7 @@ func wantsJSON(accept string) bool {
 }
 
 // resultsMarkdown writes the hits as Markdown: each with its page and
-// where on it, its score, and its text.
+// where on it, and its text.
 func resultsMarkdown(q string, hits []Hit) string {
 	var b strings.Builder
 	b.WriteString(markdown.FrontMatter(markdown.Meta{}, [][2]any{{"query", q}, {"results", strconv.Itoa(len(hits))}}))
@@ -409,7 +409,6 @@ func resultsMarkdown(q string, hits []Hit) string {
 		}
 		name = strings.NewReplacer("[", "(", "]", ")", "\n", " ").Replace(name)
 		b.WriteString("\n## " + strconv.Itoa(i+1) + ". [" + name + "](" + h.URL + ")\n\n")
-		b.WriteString("score: " + strconv.FormatFloat(h.Score, 'f', -1, 64) + "\n\n")
 		b.WriteString(h.Text)
 		b.WriteString("\n")
 	}
@@ -431,7 +430,7 @@ func (s *Service) howTo(w http.ResponseWriter, host string, asJSON bool) {
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	io.WriteString(w, markdown.FrontMatter(markdown.Meta{Title: "Search " + host}, [][2]any{{"agent", [][2]string{{"endpoint", endpoint}, {"method", "GET"}}}})+
 		"\nSearch this site's content: `GET "+Path+"?q=your+question`, or `QUERY`/`POST` with the query as the body (plain text, or `{\"q\": \"...\"}`).\n\n"+
-		"Each result is a piece of a page, as Markdown, with its address and a score (BM25, higher is better). `Accept: application/json` answers JSON; `n=` takes up to 10 results.\n")
+		"Each result is a piece of a page, as Markdown, with its address, the best first. `Accept: application/json` answers JSON; `n=` takes up to 10 results.\n")
 }
 
 // Refresh reads the indexes other workers wrote, and crawls the hosts

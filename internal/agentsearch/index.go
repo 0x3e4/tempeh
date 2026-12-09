@@ -24,10 +24,11 @@ type Chunk struct {
 }
 
 // Hit is a chunk that matches a query, and how well (BM25, higher is
-// better).
+// better). An answer leaves the score out: it is reckoned over every
+// page, those the asker may not read too.
 type Hit struct {
 	Chunk
-	Score float64 `json:"score"`
+	Score float64 `json:"-"`
 }
 
 // Index is an inverted index of a host's chunks. It is built once and
@@ -156,51 +157,102 @@ func (ix *Index) Search(q string, n int) []Hit {
 	return ix.rank(q, max(1, min(n, MaxHits)))
 }
 
-// searchPool is how many chunks SearchFor ranks for n of them: more, so
-// an answer stays full where some pages are not the asker's to read; few,
-// as each page among them is judged for the asker.
-const searchPool = 2
+// searchJudged is how many pages SearchFor judges for the asker at most:
+// each is a dry run of the rules, so a query that matches many pages the
+// asker may not read stops there, with fewer hits.
+const searchJudged = 32
 
-// SearchFor is Search of the pages allow lets the asker read: of the best
-// searchPool×n chunks, the first n whose page (Chunk.URL) it allows, in
-// order. allow is asked once a page, and nil allows every one.
+// SearchFor is Search of the pages allow lets the asker read: the best n
+// chunks whose page (Chunk.URL) it allows, in order. It walks the ranked
+// chunks until it has n or has judged searchJudged pages, so an answer
+// is short only where that many pages before its hits are not the
+// asker's: how many results a query gets does not tell whether a few
+// pages the asker may not read hold its words. allow is asked once a
+// page, and nil allows every one.
 func (ix *Index) SearchFor(q string, n int, allow func(page string) bool) []Hit {
 	if allow == nil {
 		return ix.Search(q, n)
 	}
 	n = max(1, min(n, MaxHits))
-	pool := ix.rank(q, searchPool*n)
 	pages := map[string]bool{}
-	hits := pool[:0]
-	for _, h := range pool {
-		ok, asked := pages[h.URL]
-		if !asked {
-			ok = allow(h.URL)
-			pages[h.URL] = ok
-		}
-		if ok {
-			if hits = append(hits, h); len(hits) == n {
-				break
+	// The best few first, as they mostly do; every match where they do
+	// not, the pages judged then not judged again.
+	scores, touched := ix.score(q)
+	for _, k := range []int{4 * n, 0} {
+		best := ix.pick(scores, touched, k)
+		var hits []Hit
+		for _, i := range best {
+			page := ix.Chunks[i].URL
+			ok, asked := pages[page]
+			if !asked {
+				if len(pages) == searchJudged {
+					return hits
+				}
+				ok = allow(page)
+				pages[page] = ok
+			}
+			if ok {
+				if hits = append(hits, ix.hit(i, scores)); len(hits) == n {
+					return hits
+				}
 			}
 		}
+		if len(best) < k || k == 0 { // every chunk that matches
+			return hits
+		}
 	}
-	return hits
+	return nil
 }
 
 // rank is the best n chunks for q (Search), n not bounded here.
 func (ix *Index) rank(q string, n int) []Hit {
-	if ix == nil || len(ix.Chunks) == 0 {
+	best, scores := ix.order(q, n)
+	if len(best) == 0 {
 		return nil
+	}
+	hits := make([]Hit, len(best))
+	for k, i := range best {
+		hits[k] = ix.hit(i, scores)
+	}
+	return hits
+}
+
+// hit is chunk i as an answer gives it.
+func (ix *Index) hit(i int32, scores []float64) Hit {
+	h := Hit{Chunk: ix.Chunks[i], Score: math.Round(scores[i]*1000) / 1000}
+	h.Text = cutText(h.Text, snippetAt)
+	return h
+}
+
+// order is the chunks that match q, best first, at most n (0: every one),
+// and the score of each chunk.
+func (ix *Index) order(q string, n int) ([]int32, []float64) {
+	scores, touched := ix.score(q)
+	return ix.pick(scores, touched, n), scores
+}
+
+// score is the BM25 score of each chunk for q, and the chunks that match.
+func (ix *Index) score(q string) ([]float64, []int32) {
+	if ix == nil || len(ix.Chunks) == 0 {
+		return nil, nil
 	}
 	if len(q) > maxQuery {
 		q = q[:maxQuery]
 	}
+	// The first maxTerms words of the query, then those the index has: a
+	// word only on pages an asker may not read must not take the place
+	// of one that finds a page it may.
 	var terms []string
 	seen := map[string]bool{}
 	for _, t := range Tokens(q) {
-		if !seen[t] && len(ix.terms[t]) > 0 && len(terms) < maxTerms {
+		if len(seen) == maxTerms {
+			break
+		}
+		if !seen[t] {
 			seen[t] = true
-			terms = append(terms, t)
+			if len(ix.terms[t]) > 0 {
+				terms = append(terms, t)
+			}
 		}
 	}
 	common := len(ix.Chunks) / 2
@@ -232,14 +284,26 @@ func (ix *Index) rank(q string, n int) []Hit {
 			scores[p.chunk] += idf * tf * (k1 + 1) / (tf + k1*(1-b+b*l/ix.avg))
 		}
 	}
-	// The best n, kept in order as they come: n is small.
-	best := make([]int32, 0, n+1)
+	return scores, touched
+}
+
+// pick is the best n of the chunks touched, by their scores; 0: every
+// one, touched itself sorted.
+func (ix *Index) pick(scores []float64, touched []int32, n int) []int32 {
 	better := func(a, c int32) bool {
 		if scores[a] != scores[c] {
 			return scores[a] > scores[c]
 		}
 		return ix.Chunks[a].URL < ix.Chunks[c].URL
 	}
+	if n <= 0 || n >= len(touched) {
+		// Every one: sorted once, stable as the few below keep the
+		// order chunks come in where they tie.
+		sort.SliceStable(touched, func(x, y int) bool { return better(touched[x], touched[y]) })
+		return touched
+	}
+	// The best n, kept in order as they come: n is small.
+	best := make([]int32, 0, n+1)
 	for _, i := range touched {
 		if len(best) == n && !better(i, best[n-1]) {
 			continue
@@ -252,12 +316,7 @@ func (ix *Index) rank(q string, n int) []Hit {
 			best = best[:n]
 		}
 	}
-	hits := make([]Hit, len(best))
-	for k, i := range best {
-		hits[k] = Hit{Chunk: ix.Chunks[i], Score: math.Round(scores[i]*1000) / 1000}
-		hits[k].Text = cutText(hits[k].Text, snippetAt)
-	}
-	return hits
+	return best
 }
 
 func cutText(s string, n int) string {
