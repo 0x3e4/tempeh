@@ -56,6 +56,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from as far down as it takes, up to 32 pages judged; a query counts
   its first 16 words, so a word only on such pages no longer pushes out
   one that finds a page the client may read.
+- Forged CSP reports whose page paths and URLs were made of `&` grew
+  each origin of the page-scripts inventory to some 15 KB in Redis, as
+  JSON wrote six bytes for each `&`. Two workers' inventories then
+  outgrew what tempeh reads of Redis at once, and every worker's sync
+  failed. Entries are now written byte for byte, and past 2 MB a worker
+  shares further origins without their pages and URLs.
 - A ban a person made with a reason that began with `MCP: ` or
   `repeat offender: ` read as an MCP client's or as tempeh's own for a
   client's reputation, so `tempeh_unban` could lift it, and the second

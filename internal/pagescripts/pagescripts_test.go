@@ -616,3 +616,85 @@ func TestNewFromPastMaxClients(t *testing.T) {
 		t.Error("a counted network past newPerNetwork")
 	}
 }
+
+// Forged reports whose pages and URLs are made of & take as many bytes
+// in the workers' inventory as they have, and past maxShared a worker
+// shares its entries without pages and URLs: what it writes there stays
+// bounded by bytes, not only by origins.
+func TestSharedBytes(t *testing.T) {
+	set := &fakeSet{m: map[string]string{}}
+	s := NewStore(Options{Learn: time.Hour, Confirm: 3}, set, "w1")
+	const origins = 1200
+	amps := func(n int) string { return strings.Repeat("&", n) }
+	for i := range origins {
+		h := fmt.Sprintf("h%d.example.com", i%10)
+		for k := range 6 {
+			at := t0
+			if k == 5 {
+				at = t0.Add(11 * time.Minute) // written again, with all five
+			}
+			page := fmt.Sprintf("https://%s/%d%s", h, k%5, amps(250))
+			blocked := fmt.Sprintf("https://f%d.example.net/%d%s", i, k%5, amps(350))
+			network := fmt.Sprintf("n%d-%d", i/50, k%3)
+			if ok, _ := s.Take(rep(page, blocked, "connect-src"), h, network, fmt.Sprintf("c%d-%d", i, k), at); !ok {
+				t.Fatalf("report %d/%d not kept", i, k)
+			}
+		}
+	}
+	total, bare := 0, 0
+	for f, v := range set.m {
+		if !strings.HasPrefix(f, "w1|") || strings.HasPrefix(f, "w1|since ") {
+			continue
+		}
+		total += len(v)
+		if strings.Contains(v, `\u0026`) {
+			t.Fatalf("an & escaped: %.200s", v)
+		}
+		if len(v) > 3500 {
+			t.Errorf("%d bytes for one origin", len(v))
+		}
+		if !strings.Contains(v, `"pages"`) {
+			bare++
+		}
+	}
+	s.mu.Lock()
+	wrote := s.wrote
+	s.mu.Unlock()
+	if wrote != total {
+		t.Errorf("counted %d bytes, wrote %d", wrote, total)
+	}
+	if total > maxShared+origins*1024 || bare == 0 {
+		t.Errorf("%d bytes shared, %d without pages", total, bare)
+	}
+	// What a person forgets is no longer counted.
+	if !s.Forget("h0.example.com", Connect, "https://f0.example.net", t0) {
+		t.Fatal("not forgotten")
+	}
+	s.mu.Lock()
+	after := s.wrote
+	s.mu.Unlock()
+	if after >= wrote {
+		t.Errorf("%d bytes counted after Forget, %d before", after, wrote)
+	}
+	if b, _ := s.Snapshot(); strings.Contains(string(b), `\u0026`) || len(b) > origins*3500 {
+		t.Errorf("snapshot of %d bytes", len(b))
+	}
+	// Started again, the worker counts what it wrote before: it does not
+	// share another maxShared with pages.
+	again := NewStore(Options{Learn: time.Hour, Confirm: 3}, set, "w1")
+	if err := again.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	mine := 0
+	for f, v := range set.m {
+		if strings.HasPrefix(f, "w1|") && !strings.HasPrefix(f, "w1|since ") {
+			mine += len(v)
+		}
+	}
+	again.mu.Lock()
+	counted := again.wrote
+	again.mu.Unlock()
+	if counted != mine {
+		t.Errorf("counted %d bytes after a start, %d there", counted, mine)
+	}
+}

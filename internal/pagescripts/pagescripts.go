@@ -17,6 +17,7 @@
 package pagescripts
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -86,6 +87,13 @@ const (
 	maxURLs        = 5
 	maxNetworks    = 8
 	maxOriginBytes = 300
+	// maxShared: bytes of entries a worker writes to the workers'
+	// inventory with their pages and URLs; past it, an entry goes there
+	// without them (under 2 KB), so a worker's fields stay under some
+	// 18 MB even when forged, and what each worker reads of every
+	// worker's in one reply stays within what tempeh takes of Redis at
+	// once (256 MB) for a dozen workers flooded at once.
+	maxShared = 2 << 20
 	// maxAge: a pending or new origin no network reported for this long
 	// is forgotten, and a host with nothing left. Forged origins, which
 	// nobody's browser loads, go; what the pages load is reported again.
@@ -183,6 +191,8 @@ type Store struct {
 	mu      sync.Mutex
 	hosts   map[string]*host
 	written map[string]time.Time // entry key: when this worker last wrote it to shared
+	sizes   map[string]int       // entry key: the bytes it wrote of it
+	wrote   int                  // their sum
 	minute  int64
 	clients map[string]int
 	hour    int64
@@ -205,7 +215,7 @@ type Store struct {
 // NewStore makes a store; shared may be nil, node is this worker's
 // (cluster.node).
 func NewStore(opt Options, shared Shared, node string) *Store {
-	s := &Store{shared: shared, node: strings.ReplaceAll(node, "|", "_"), hosts: map[string]*host{}, written: map[string]time.Time{}, clients: map[string]int{}, newBy: map[string]int{}}
+	s := &Store{shared: shared, node: strings.ReplaceAll(node, "|", "_"), hosts: map[string]*host{}, written: map[string]time.Time{}, sizes: map[string]int{}, clients: map[string]int{}, newBy: map[string]int{}}
 	s.Configure(opt)
 	return s
 }
@@ -467,7 +477,7 @@ func (s *Store) forget(keys, sites []string) {
 	s.mu.Lock()
 	fields := make([]string, 0, len(keys)+len(sites))
 	for _, k := range keys {
-		delete(s.written, k)
+		s.unwrite(k)
 		fields = append(fields, s.node+"|"+k)
 	}
 	for _, site := range sites {
@@ -737,13 +747,38 @@ func (s *Store) share(e *Entry, changed bool, now time.Time) {
 		return
 	}
 	s.written[key] = now
-	data, _ := json.Marshal(e)
+	data := encode(e)
+	if s.wrote-s.sizes[key]+len(data) > maxShared && (len(e.Pages) > 0 || len(e.URLs) > 0) {
+		bare := *e
+		bare.Pages, bare.URLs = nil, nil
+		data = encode(&bare)
+	}
+	s.wrote += len(data) - s.sizes[key]
+	s.sizes[key] = len(data)
 	var since []byte
 	if h := s.hosts[e.Host]; h != nil {
 		since, _ = json.Marshal(h.since)
 	}
 	s.mu.Unlock()
 	_ = s.shared.Put(s.node+"|"+key, string(data), s.node+"|since "+e.Host, string(since))
+}
+
+// unwrite notes that this worker's field of an entry is gone from the
+// workers' inventory; caller holds mu.
+func (s *Store) unwrite(key string) {
+	delete(s.written, key)
+	s.wrote -= s.sizes[key]
+	delete(s.sizes, key)
+}
+
+// encode is v as JSON without HTML's escapes: a page's path or a URL
+// takes as many bytes as it has, not six for each & of a forged one.
+func encode(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
 // Sync reads what the other workers wrote, keeping the most of both.
@@ -778,8 +813,9 @@ func (s *Store) Sync() error {
 	// What no network reported for maxAge goes from the workers'
 	// inventory too, whoever wrote it (a worker that is gone included),
 	// unless it was written anew since; and so does what was forgotten.
+	var mine []string // of this worker's fields, those taken out
 	for f, v := range fields {
-		_, k, _ := strings.Cut(f, "|")
+		node, k, _ := strings.Cut(f, "|")
 		var e Entry
 		if strings.HasPrefix(k, "since ") || json.Unmarshal([]byte(v), &e) != nil {
 			continue
@@ -789,6 +825,9 @@ func (s *Store) Sync() error {
 		if stale(&e, now) || byOrigin && !e.Last.After(t) || byHost && e.State != Known && !e.Last.After(ht) {
 			old = append(old, f, v)
 			delete(fields, f)
+			if node == s.node {
+				mine = append(mine, k)
+			}
 		}
 	}
 	if len(old) > 0 {
@@ -796,6 +835,18 @@ func (s *Store) Sync() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, k := range mine {
+		s.unwrite(k)
+	}
+	// What this worker wrote before it started, counted against maxShared
+	// as what it writes now.
+	for f, v := range fields {
+		node, k, _ := strings.Cut(f, "|")
+		if _, counted := s.sizes[k]; node == s.node && !counted && !strings.HasPrefix(k, "since ") {
+			s.sizes[k] = len(v)
+			s.wrote += len(v)
+		}
+	}
 	var keys []string
 	for key, t := range origins {
 		site, id, _ := strings.Cut(key, " ")
@@ -810,7 +861,7 @@ func (s *Store) Sync() error {
 		keys = append(keys, s.forgetHost(site, t)...)
 	}
 	for _, k := range keys {
-		delete(s.written, k)
+		s.unwrite(k)
 	}
 	for _, f := range slices.Sorted(maps.Keys(fields)) { // the hosts' since first
 		_, k, _ := strings.Cut(f, "|")
@@ -1037,7 +1088,7 @@ func (s *Store) Snapshot() ([]byte, error) {
 	}
 	s.mu.Unlock()
 	slices.SortFunc(sn.Entries, func(a, b Entry) int { return strings.Compare(a.Key(), b.Key()) })
-	return json.Marshal(sn)
+	return encode(sn), nil
 }
 
 // Restore merges a snapshot in.

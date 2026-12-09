@@ -102,6 +102,11 @@ keeps, it takes out of the inventory too; what no one reported for 30
 days any worker takes out. Each worker also keeps
 its copy next to the stats (`page-scripts.json`).
 
+What one worker writes there is bounded in bytes too: past 2 MB, it
+shares further origins without their pages and URLs, which it still
+shows itself. So forged reports with long addresses cannot make the
+inventory too large for the others to read.
+
 `GET /v1/pagescripts` (viewer) returns the settings and each host's
 inventory. Prometheus has `tempeh_page_scripts_reports_total`,
 `tempeh_page_scripts_reports_refused_total`,
