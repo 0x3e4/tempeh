@@ -29,6 +29,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tempeh's Redis keys could change file-only and machine settings on
   every worker. Each worker now judges a change by what it does to its
   own file, whatever its path or kind.
+- `tempeh_end_bypass` checked this worker's copy of the bypasses and then
+  removed the host's entry without looking again, so it could end an
+  attack mode or a waiting room a person had just started on another
+  worker in the MCP client's place. The removal is now checked again
+  under the lock, with what every worker set, as setting one is; with
+  Redis, only the entry the check saw is removed.
+- *show its decisions* on a proposed wide ban quoted its query twice, so
+  it searched for the text `ip:…` instead of the network: it hid the
+  traffic the ban would stop and showed decisions that merely carried
+  that text. It now shows the decisions from that network or
+  fingerprint.
 - A ban a person made with a reason that began with `MCP: ` or
   `repeat offender: ` read as an MCP client's or as tempeh's own for a
   client's reputation, so `tempeh_unban` could lift it, and the second

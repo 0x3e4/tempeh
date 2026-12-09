@@ -3643,7 +3643,9 @@
       bits >= 0 && bits <= 32 ? tr("{n} addresses", { n: fmt(2 ** (32 - bits)) }) : null].filter(Boolean);
     const show = () => {
       state.host = "";
-      filterBy("q", (kind === "ja4" ? "ja4:" : "ip:") + quoteQ(value));
+      // A fielded query: the value quoted once, the field left a field
+      // (filterBy("q") would quote it all again, as one value).
+      filterQuery((kind === "ja4" ? "ja4:" : "ip:") + quoteQ(value));
     };
     return [el("span", { class: "clip", title: what }, what), el("span", { class: "meta" }, " " + meta.join(", ") + " "),
       el("button", { type: "button", class: "btn btn--link", onclick: show }, tr("show its decisions"))];

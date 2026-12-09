@@ -43,6 +43,7 @@ type Bypasses struct {
 	mu     sync.Mutex
 	tombs  tombs // what it removed just after its store lost its data
 	m      map[string]Bypass
+	raw    map[string]string // with a store: each entry as it holds it
 	active atomic.Pointer[map[string]Bypass]
 	file   string
 	seen   os.FileInfo
@@ -176,6 +177,18 @@ func (b *Bypasses) Remove(host string) (bool, error) {
 	return true, b.change(host, nil, nil)
 }
 
+// RemoveChecked ends the bypass for host if check, shown the entries in
+// effect as they are under the lock, allows it, as SetChecked sets one. It
+// reports whether there was one in effect then.
+func (b *Bypasses) RemoveChecked(host string, check func(entries map[string]Bypass) error) (bool, error) {
+	found := false
+	err := b.change(host, nil, func(entries map[string]Bypass) error {
+		_, found = entries[host]
+		return check(entries)
+	})
+	return found, err
+}
+
 // live is m without what ended by now.
 func (b *Bypasses) live(m map[string]Bypass) map[string]Bypass {
 	now := b.now()
@@ -211,6 +224,9 @@ func (b *Bypasses) change(host string, e *Bypass, check func(map[string]Bypass) 
 			if err := check(b.live(b.m)); err != nil {
 				return err
 			}
+		}
+		if e == nil && check != nil {
+			return b.removeChecked(host, check)
 		}
 		if e == nil {
 			if old, ok := b.m[host]; ok {
@@ -336,6 +352,38 @@ func (b *Bypasses) Share(st Store) error {
 	return b.reloadShared(true)
 }
 
+// removeChecked removes host's entry from the store only as check saw it:
+// one another worker wrote since is judged again, not removed unseen.
+// The bypasses are read anew and check passed; caller holds mu.
+func (b *Bypasses) removeChecked(host string, check func(map[string]Bypass) error) error {
+	for try := 0; ; try++ {
+		raw, ok := b.raw[host]
+		if !ok {
+			return nil
+		}
+		if old, ok := b.m[host]; ok {
+			if data, err := json.Marshal(old); err == nil {
+				b.tombs.removed(host, string(data))
+			}
+		}
+		if err := b.store.DeleteIf(host, raw); err != nil {
+			return err
+		}
+		if err := b.reloadShared(true); err != nil {
+			return err
+		}
+		if _, still := b.raw[host]; !still {
+			return nil
+		}
+		if try == 2 {
+			return fmt.Errorf("bypasses: %s changed while it was being removed", host)
+		}
+		if err := check(b.live(b.m)); err != nil {
+			return err
+		}
+	}
+}
+
 func (b *Bypasses) reloadShared(always bool) error {
 	if !always {
 		ver, err := b.store.Version()
@@ -378,7 +426,7 @@ func (b *Bypasses) reloadShared(always bool) error {
 			m[host] = e
 		}
 	}
-	b.m, b.ver = m, ver
+	b.m, b.raw, b.ver = m, fields, ver
 	b.keepFile()
 	b.publish()
 	return nil

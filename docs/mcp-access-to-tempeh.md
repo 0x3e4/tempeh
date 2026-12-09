@@ -104,7 +104,8 @@ with `MCP: `. tempeh refuses a reason a person gives that begins so, for
 a ban too, and a ban reason that begins as tempeh's own for a client's
 reputation (`repeat offender: `): `tempeh_unban` lifts only those. Whether a
 client may start or end attack mode or a waiting room is checked again
-where it is set, with what every worker set.
+where it is set or ended, with what every worker set: a person who put
+their own in its place through another worker a moment ago keeps it.
 
 No tool that acts turns protection off (no bypass, no rule modes, no
 always-allow), and none touches rules, hosts, routes, tokens, secrets or the

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -161,5 +162,55 @@ func TestMCPBypassCheckedWhereSet(t *testing.T) {
 	}
 	if code := byPage("by hand, again"); code != 201 {
 		t.Fatalf("a person's attack mode: %d", code)
+	}
+	// Ending it is checked where it is removed, too: the tool's look at
+	// this worker's copy may be older than a person's attack mode put in
+	// the MCP client's place on another worker.
+	if _, err := e.a.asGrant(c, "DELETE", "/api/bypass/shop.example.com", nil); err == nil || !strings.Contains(err.Error(), "a person started attack mode") {
+		t.Fatalf("a person's attack mode ended past the tool: %v", err)
+	}
+	if b, ok := e.a.bypassOf("shop.example.com"); !ok || b.Mode != state.ModeAttack {
+		t.Fatalf("in effect: %+v", b)
+	}
+	// One an MCP client started, and a plain bypass, it ends.
+	for _, b := range []state.Bypass{
+		{Host: "blog.example.com", Mode: state.ModeWait, Reason: mcpReason + "busy"},
+		{Host: "docs.example.com", Reason: "by hand"},
+	} {
+		b.Until, b.Created = time.Now().Add(time.Hour), time.Now()
+		_ = e.a.Edge.Bypass.Set(b)
+		if _, err := e.a.asGrant(c, "DELETE", "/api/bypass/"+b.Host, nil); err != nil {
+			t.Fatalf("%s: %v", b.Host, err)
+		}
+		if _, ok := e.a.bypassOf(b.Host); ok {
+			t.Fatalf("%s still in effect", b.Host)
+		}
+	}
+	// A person ends their own on the dashboard as before.
+	if found, err := e.a.Edge.Bypass.Remove("shop.example.com"); !found || err != nil {
+		t.Fatalf("%v %v", found, err)
+	}
+}
+
+// RemoveChecked asks its check about the entries as they are under the
+// lock, removes nothing it refuses, and reports what was in effect.
+func TestBypassRemoveChecked(t *testing.T) {
+	b, err := state.NewBypasses("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = b.Set(state.Bypass{Host: "shop.example.com", Mode: state.ModeAttack, Until: time.Now().Add(time.Hour)})
+	no := errors.New("no")
+	if found, err := b.RemoveChecked("shop.example.com", func(map[string]state.Bypass) error { return no }); !errors.Is(err, no) || !found {
+		t.Fatalf("%v %v", found, err)
+	}
+	if len(b.List()) != 1 {
+		t.Fatal("removed though refused")
+	}
+	if found, err := b.RemoveChecked("shop.example.com", func(map[string]state.Bypass) error { return nil }); err != nil || !found || len(b.List()) != 0 {
+		t.Fatalf("%v %v %d", found, err, len(b.List()))
+	}
+	if found, err := b.RemoveChecked("shop.example.com", func(map[string]state.Bypass) error { return nil }); err != nil || found {
+		t.Fatalf("nothing there: %v %v", found, err)
 	}
 }

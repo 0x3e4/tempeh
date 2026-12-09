@@ -650,8 +650,25 @@ func (a *API) removeBypass(w http.ResponseWriter, r *http.Request) {
 			ended = "waiting room closed on "
 		}
 	}
-	found, err := a.Edge.Bypass.Remove(host)
+	remove := a.Edge.Bypass.Remove
+	if _, fromMCP := r.Context().Value(mcpGrantKey{}).(state.MCPGrant); fromMCP {
+		// The tool checked this worker's copy; checked again here with
+		// what every worker set, under the lock: a person may have put
+		// their own attack mode or waiting room in its place since.
+		remove = func(host string) (bool, error) {
+			return a.Edge.Bypass.RemoveChecked(host, func(entries map[string]state.Bypass) error {
+				if b, ok := entries[host]; ok && (b.Mode == state.ModeAttack || b.Mode == state.ModeWait) && !strings.HasPrefix(b.Reason, mcpReason) {
+					return refusal("a person started %s on %s: end it on the dashboard", modeName(b.Mode), clip(host, 64))
+				}
+				return nil
+			})
+		}
+	}
+	found, err := remove(host)
+	var refused mcpRefusal
 	switch {
+	case errors.As(err, &refused):
+		writeErr(w, http.StatusConflict, err.Error())
 	case err != nil:
 		failed(w, err)
 	case !found:

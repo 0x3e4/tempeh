@@ -1,9 +1,11 @@
 package state
 
 import (
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -314,5 +316,59 @@ func TestBanCountryShared(t *testing.T) {
 	list := b.List()
 	if len(list) != 1 || list[0].Country != "AT" {
 		t.Errorf("the other worker's bans: %+v", list)
+	}
+}
+
+// racingStore lets another worker write a field just before a DeleteIf.
+type racingStore struct {
+	*memStore
+	before func()
+}
+
+func (s *racingStore) DeleteIf(p ...string) error {
+	if f := s.before; f != nil {
+		s.before = nil
+		f()
+	}
+	return s.memStore.DeleteIf(p...)
+}
+
+// A checked removal takes out only the entry its check saw: one another
+// worker wrote in its place a moment before is judged again, and kept
+// where the check refuses it.
+func TestBypassRemoveCheckedRace(t *testing.T) {
+	st := &racingStore{memStore: &memStore{m: map[string]string{}}}
+	w, _ := NewBypasses("")
+	if err := w.Share(st); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour)
+	if err := w.Set(Bypass{Host: "shop.example.com", Mode: ModeWait, Reason: "MCP: launch", Until: until}); err != nil {
+		t.Fatal(err)
+	}
+	person, _ := json.Marshal(Bypass{Host: "shop.example.com", Mode: ModeAttack, Reason: "by hand", Until: until})
+	st.before = func() { _ = st.memStore.Put("shop.example.com", string(person)) }
+	refused := errors.New("a person's")
+	check := func(host string) func(map[string]Bypass) error {
+		return func(m map[string]Bypass) error {
+			if e, ok := m[host]; ok && !strings.HasPrefix(e.Reason, "MCP: ") {
+				return refused
+			}
+			return nil
+		}
+	}
+	if _, err := w.RemoveChecked("shop.example.com", check("shop.example.com")); !errors.Is(err, refused) {
+		t.Fatalf("removed: %v", err)
+	}
+	if e, ok := w.Active("shop.example.com"); !ok || e.Reason != "by hand" {
+		t.Fatalf("the person's attack mode is gone: %+v %v", e, ok)
+	}
+	// Unraced, the MCP client's own entry goes.
+	_ = w.Set(Bypass{Host: "blog.example.com", Mode: ModeWait, Reason: "MCP: launch", Until: until})
+	if found, err := w.RemoveChecked("blog.example.com", check("blog.example.com")); err != nil || !found {
+		t.Fatalf("%v %v", found, err)
+	}
+	if _, ok := w.Active("blog.example.com"); ok {
+		t.Fatal("not removed")
 	}
 }
