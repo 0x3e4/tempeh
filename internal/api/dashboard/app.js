@@ -3608,8 +3608,11 @@
         ? [el("span", { class: "clip", title: clean(p.target) }, tr("new rule {rule}, in shadow", { rule: clean(p.target) })),
           el("details", { class: "route-more" }, el("summary", {}, tr("the rule")),
             el("pre", { class: "route-yaml route-yaml--wrap" }, String(p.value || "").split("\n").map(clean).join("\n")))]
-        : [clean(p.kind) + " " + clean(p.target) + ": " + clean(p.value)];
+        : p.kind === "bot_action"
+          ? [el("span", {}, tr("{category}: {from} to {to}", { category: catName(p.target), from: botActionName(p.base), to: botActionName(p.value) }))]
+          : [clean(p.kind) + " " + clean(p.target) + ": " + clean(p.value)];
     const made = (p) => p.kind === "new_rule" ? tr("Confirmed: rule {rule} added in shadow.", { rule: clean(p.target) })
+      : p.kind === "bot_action" ? tr("Confirmed and made: {change}.", { change: catName(p.target) + " " + botActionName(p.value) })
       : tr("Confirmed and made: {change}.", { change: clean(p.target) + " " + modeName(p.value) });
     const when = (p) => p.state === "open" ? tr("until {time}", { time: stamp(p.expires) })
       : p.decided_by ? tr("by {user}, {time}", { user: clean(p.decided_by), time: stamp(p.decided) }) : stamp(p.expires);
@@ -4957,7 +4960,8 @@
   };
   const BANDS = { "0-19": tr("0–19, people"), "20-39": "20–39", "40-59": tr("40–59, unsure"), "60-79": "60–79", "80-100": tr("80–100, bots") };
   const bots = { rep: null, stats: null };
-  const catName = (cat) => (BOT_CATEGORIES[cat] || [cat || tr("unknown")])[0];
+  const catName = (cat) => ((Object.hasOwn(BOT_CATEGORIES, cat || "") && BOT_CATEGORIES[cat]) || [clean(cat) || tr("unknown")])[0];
+  const botActionName = (a) => (BOT_ACTIONS.find(([k]) => k === (a || "")) || [a, clean(a)])[1];
 
   // What happens to each category, the bots that came and how the clients
   // score. The rules come with every refresh; the lists only while the page

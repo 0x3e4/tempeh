@@ -734,6 +734,7 @@ self.tempehDE = {
   "confirm": "bestätigen",
   "reject": "ablehnen",
   "Confirmed and made: {change}.": "Bestätigt und umgesetzt: {change}.",
+  "{category}: {from} to {to}": "{category}: {from} zu {to}",
   "new rule {rule}, in shadow": "neue Regel {rule}, im Shadow-Modus",
   "Confirmed: rule {rule} added in shadow.": "Bestätigt: Regel {rule} im Shadow-Modus hinzugefügt.",
   "Rejected: nothing changed.": "Abgelehnt: Nichts wurde geändert.",

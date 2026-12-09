@@ -133,6 +133,7 @@ needs `dashboard.actions`.
 | --- | --- |
 | `tempeh_propose_rule_mode` | proposes a rule's mode: enforce, shadow or off, with a reason |
 | `tempeh_propose_rule` | proposes a new CEL rule, which starts in shadow |
+| `tempeh_propose_bot_action` | proposes to challenge or block a [category of bots](bot-management.md) |
 | `tempeh_proposals` | what this client proposed in the last day, and what became of it |
 
 *configure / mcp* lists the proposals under the grants: the rule, its
@@ -152,14 +153,23 @@ loaded rule or a file in `policies_dir` already has. It checks the id again righ
 overwrites a rule. Adding a rule takes the admin role, as on the
 dashboard: without `four_eyes`, only an admin's client may propose one.
 
-Read the condition as you would your own. Even in shadow, a rule tells
+**Bot categories.** `tempeh_propose_bot_action` proposes `challenge` or
+`block` for every bot of a category, verified or not. It never proposes
+`allow` or `verified`: both let verified bots past the rules. It only
+makes a category stricter: never `challenge` where it is `block` or
+`verified`, which block the unverified ones. tempeh does not make it when
+the category's setting changed since, and checks what a proposal holds
+again when it is confirmed, whatever kind it is. Like on the
+*bots* page, this takes the admin role.
+
+Read the condition of a proposed rule as you would your own. Even in shadow, a rule tells
 the client which requests it matched, through the decisions it may read.
 A condition that tests a header such as `authorization` or `cookie`
 character by character would leak it, a match at a time.
 
 **Who confirms.** By default, the person who allowed the client, with the
 role the change takes on the dashboard (operator for a rule's mode, admin
-for a new rule). With
+for a new rule or a category of bots). With
 `four_eyes: true`, an admin other than that person confirms, never the
 person themselves. Turn it on only with two admins or more. A client
 allowed before tempeh kept whose grant it is by the provider's subject is
@@ -167,7 +177,7 @@ allowed again before it proposes under `four_eyes`. The person or an admin
 may reject a proposal.
 
 **What tempeh checks.** A proposal waits 30 minutes, then expires. tempeh
-does not make it when the rule changed since it was proposed, when the
+does not make it when what it changes changed since it was proposed, when the
 client was taken back or may no longer propose (its scope, the role of
 whoever allowed it, `dashboard.mcp.clients`), or when `propose` is off by
 then. It is decided

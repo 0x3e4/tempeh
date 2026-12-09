@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
@@ -48,6 +50,8 @@ type proposalKind struct {
 	fresh func(base, value string) string
 	// title is the proposal in a line, for the notification.
 	title func(target, value string) string
+	// name is how a value reads in a message (nil: as it is).
+	name func(value string) string
 	// apply makes the change through the dashboard's own handler.
 	apply func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal)
 }
@@ -133,6 +137,71 @@ var proposalKinds = map[string]proposalKind{
 			a.storePolicy(w, r.Clone(r.Context()), dir, p.Value, string(engine.ModeShadow))
 		},
 	},
+	"bot_action": {
+		role: RoleAdmin, // as on the dashboard's bots page
+		now:  botActionNow,
+		valid: func(_ *API, cat, v string) error {
+			if !slices.Contains(classify.BotCategories, cat) {
+				return errors.New("category must be one of " + strings.Join(classify.BotCategories, ", "))
+			}
+			// Never allow or verified: both let bots past the rules.
+			if v != state.BotChallenge && v != state.BotBlock {
+				return errors.New("a proposal challenges or blocks a category, nothing else")
+			}
+			return nil
+		},
+		fresh: func(base, v string) string {
+			switch {
+			case base == v:
+				return "it is " + v + " already"
+			case v == state.BotChallenge && (base == state.BotBlock || base == state.BotVerified):
+				// Unverified bots would be challenged where they are blocked.
+				return "it is " + base + ": challenge would let more through; a proposal only makes a category stricter"
+			}
+			return ""
+		},
+		title: func(cat, v string) string { return "bots " + cat + " to " + v },
+		name: func(v string) string {
+			if v == "" {
+				return "rules decide"
+			}
+			return v
+		},
+		apply: func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal) {
+			// One at a time here, with what the other workers set taken up
+			// first: two proposals for a category, confirmed at once,
+			// would each find it as it was.
+			botActionMu.Lock()
+			defer botActionMu.Unlock()
+			if b := a.Edge.Bots; b != nil {
+				if err := b.Refresh(); err != nil {
+					failed(w, err)
+					return
+				}
+			}
+			if now, _ := botActionNow(a, nil, p.Target); now != p.Base {
+				writeErr(w, http.StatusConflict, "the category's setting changed since it was proposed")
+				return
+			}
+			body, _ := json.Marshal(BotRuleRequest{Action: p.Value})
+			req := r.Clone(r.Context())
+			req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+			req.SetPathValue("category", p.Target)
+			a.setBotRule(w, req)
+		},
+	},
+}
+
+var botActionMu sync.Mutex
+
+// botActionNow is what a category of bots gets now: its setting, "" when
+// the rules decide.
+func botActionNow(a *API, _ ruleIndex, cat string) (string, bool) {
+	if !slices.Contains(classify.BotCategories, cat) {
+		return "", false
+	}
+	r, _ := a.Edge.BotRule(cat)
+	return r.Action, true
 }
 
 // ruleNew is the Base of a new rule's proposal: no rule has its id.
@@ -335,7 +404,11 @@ func (a *API) confirmRefused(pr state.MCPProposal, p who, rules ruleIndex) strin
 		return "tempeh no longer has " + pr.Target
 	}
 	if now != pr.Base {
-		return fmt.Sprintf("it changed since it was proposed (%s then, %s now)", pr.Base, now)
+		name := k.name
+		if name == nil {
+			name = func(v string) string { return v }
+		}
+		return fmt.Sprintf("it changed since it was proposed (%s then, %s now)", name(pr.Base), name(now))
 	}
 	return ""
 }
@@ -411,6 +484,12 @@ func (a *API) confirmProposal(w http.ResponseWriter, r *http.Request) {
 	rules := a.ruleIndex()
 	if why := a.confirmRefused(pr, p, rules); why != "" {
 		writeErr(w, http.StatusConflict, why)
+		return
+	}
+	// What it holds is checked as when it was proposed: the table is
+	// shared, and an older tempeh may have taken what this one does not.
+	if err := proposalKinds[pr.Kind].valid(a, pr.Target, pr.Value); err != nil {
+		writeErr(w, http.StatusConflict, "tempeh does not make this proposal: "+err.Error())
 		return
 	}
 	// Taken out of waiting once, whatever worker and host: then made.
@@ -618,6 +697,11 @@ func proposeRuleTool(a *API, c *toolCall) (any, error) {
 		return nil, err
 	}
 	return a.asGrant(c, http.MethodPost, "/api/mcp/proposals", ProposalRequest{Kind: "new_rule", Target: rule.ID, Value: string(src), Reason: c.str("reason")})
+}
+
+// proposeBotActionTool proposes what a category of bots gets.
+func proposeBotActionTool(a *API, c *toolCall) (any, error) {
+	return a.asGrant(c, http.MethodPost, "/api/mcp/proposals", ProposalRequest{Kind: "bot_action", Target: c.str("category"), Value: c.str("action"), Reason: c.str("reason")})
 }
 
 // proposalsTool lists what the calling client proposed, and what became of

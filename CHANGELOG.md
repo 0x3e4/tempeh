@@ -14,17 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer: a slow download and a stream that waits on its upstream
   between writes go on. Needs a restart.
 - MCP proposals (`dashboard.mcp.propose`, off by default): operators
-  may let a client propose a rule's mode or a new rule with the new
-  scope `tempeh:propose` (`tempeh_propose_rule_mode`,
-  `tempeh_propose_rule`, `tempeh_proposals`). A new rule starts in
+  may let a client propose a rule's mode, a new rule or a stricter
+  setting for a category of bots, with the new scope `tempeh:propose`
+  (`tempeh_propose_rule_mode`, `tempeh_propose_rule`,
+  `tempeh_propose_bot_action`, `tempeh_proposals`). A bot category is
+  only ever proposed to be challenged or blocked, never less than it is.
+  A new rule starts in
   shadow, never allows, never lowers a score and reports no one; tempeh
   writes its YAML from the tool's arguments, and the dashboard shows it
-  before it is confirmed. Adding one takes an admin, as on the
-  dashboard.
+  before it is confirmed. A new rule and a bot category take an
+  admin, as on the dashboard.
   Nothing changes until the person who allowed the client confirms it
   on *configure / mcp*. With `dashboard.mcp.four_eyes`, an admin other
   than that person confirms it. A proposal waits 30 minutes, is
-  decided once across workers and hosts, and is not made when the rule
+  decided once across workers and hosts, and is not made when its target
   changed since or the client was taken back. It is made through the
   dashboard's own handler, as the person who confirmed it, and is
   audited with the client and whom it came from. Admins list and reject
