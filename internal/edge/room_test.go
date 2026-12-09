@@ -165,15 +165,17 @@ func TestAbortedUploadsAreNoUpstreamFailure(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 		conn.Close()
 	}
+	// Not even counted as answers: the client ended them, and answers
+	// that did not fail would thin the share of those that did.
 	var m room.Measure
 	for range 400 {
-		if m = h.srv.Load.Measures(time.Now())[host]; m.Answers >= 10 && m.InFlight == 0 {
+		if m = h.srv.Load.Measures(time.Now())[host]; h.srv.Counters.UpstreamErrs.Load() >= 10 && m.InFlight == 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if m.Answers < 10 || m.Failed != 0 {
-		t.Errorf("aborted uploads: %+v", m)
+	if h.srv.Counters.UpstreamErrs.Load() < 10 || m.InFlight != 0 || m.Answers != 0 || m.Failed != 0 {
+		t.Errorf("aborted uploads: %d ended, %+v", h.srv.Counters.UpstreamErrs.Load(), m)
 	}
 	h.srv.WatchLoad(context.Background(), time.Now())
 	if b, ok := h.srv.Bypass.Active(host); ok {

@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Waiting room: a visitor's pace no longer opens a host's automatic
+  waiting room for everyone, nor keeps it shut. A request counts in
+  `in_flight` only until the upstream's answer begins (a WebSocket's
+  101 included) or tempeh's own error page takes its place, so one
+  that stops reading holds nothing (an HTTP/2 client that opens no
+  window), and not while tempeh waits for more of the visitor's body.
+  A request the visitor paced (its answer began before all of the body
+  came, or tempeh waited more than 50 ms for it) gives no time to
+  `latency` or to learned costs, on a cache's hosts too; it pays its
+  own time, and the route learns nothing of it. `latency` needs 20
+  answers with a time. An answer that began while the body was still
+  awaited, or a request the client ended, is not counted as an answer
+  at all, so neither can thin the share of failures for `errors`. A
+  lone `Upgrade` header no longer takes a request out of the measure.
+  Events and statistics leave the wait for the body out of the
+  upstream's time.
 - Restore: a snapshot puts back no more than the dashboard and the API
   could set, or what tempeh.yaml already has. `upstream` and
   `upstream_allow` are left alone like the machine's other settings. A

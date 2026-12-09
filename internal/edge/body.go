@@ -365,9 +365,9 @@ func (s *Server) checkResponse(resp *http.Response) error {
 	case rc.cache != nil && !rc.cache.Answered.IsZero():
 		// What the upstream took, not the wait for another request of the
 		// address, nor the cache reading the whole answer to keep it.
-		rc.ttfb = max(rc.cache.Answered.Sub(rc.cache.Sent), time.Nanosecond)
+		rc.measureAnswer(rc.cache.Sent, rc.cache.Answered)
 	case !rc.upstreamStart.IsZero():
-		rc.ttfb = time.Since(rc.upstreamStart)
+		rc.measureAnswer(rc.upstreamStart, time.Now())
 	}
 	if rc != nil && !served {
 		rc.upStatus = resp.StatusCode // before an error page or a withheld answer takes its place
@@ -376,13 +376,18 @@ func (s *Server) checkResponse(resp *http.Response) error {
 		rc.upstreamBad = true // it failed: a kept answer stood in
 	}
 	resp.Header.Del("Alt-Svc")
-	if rc != nil && !served && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
-		rc.upstreamBad = true // the upstream says it is not coping (waiting_room.auto)
+	if rc != nil && !served && !rc.visitor.open() && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
+		// The upstream says it is not coping (waiting_room.auto); not when
+		// it answered so while the visitor's body was still awaited, as a
+		// proxy behind gives a slow upload a 502 or 504 when tired of it.
+		rc.upstreamBad = true
 	}
-	if rc != nil && rc.grpc && rc.loadDone != nil && !served {
-		// A gRPC stream may last for hours: in the host's load it counts
-		// until its headers came, as a WebSocket counts not at all.
-		rc.loadDone(rc.ttfb, rc.upstreamBad, time.Now())
+	if rc != nil {
+		// The answer began: in the host's load the request counts no
+		// longer. Its copy to the client goes at the client's pace (one
+		// that stops reading, a gRPC stream that lasts for hours, a
+		// WebSocket after its 101).
+		rc.endFlight()
 	}
 	s.noteMCPSession(resp)
 	if rc != nil {

@@ -184,13 +184,36 @@ waiting_room:
 ```
 
 Any threshold that is set and crossed opens the room: `in_flight` at
-once, `latency` and `errors` once the last 30 seconds held 20 answers at
-least, so a few slow answers of a quiet host are no load. A failed answer
-is none at all, or 502, 503 or 504 from the upstream; a client that went
-away, or whose upload broke off or came too slowly, is not the upstream's
-failure, and a WebSocket is left out, being at
-the upstream for its whole life. Each worker measures what it sends, so
-`in_flight` is per worker.
+once, `latency` once the last 30 seconds held 20 answers with a time,
+`errors` once they held 20 answers, so a few slow answers of a quiet
+host are no load. A failed answer is none at all, or 502, 503 or 504
+from the upstream; a client that went away, or whose upload broke off
+or came too slowly, is not the upstream's failure, nor is an answer
+that came while its body was still awaited. Each worker measures what
+it sends, so `in_flight` is per worker.
+
+What the measure takes is the upstream's time, never the visitor's. A
+request is at the upstream from when tempeh sends it until the answer
+begins (a WebSocket's 101, a gRPC stream's headers), or tempeh's own
+error page in its place, but not while tempeh waits for the visitor to
+send more of its body: a slow or paused upload is not at it. The copy
+of the answer to the visitor is not counted either, so one that stops
+reading (an HTTP/2 client that opens no window, say) holds nothing.
+
+A request the visitor paced gives no time to the first byte: its answer
+began before all of the body came, or tempeh waited more than 50 ms for
+the body. Then how long the upstream took is the visitor's pace as much
+as the upstream's, and taking the wait out would let a body held back
+while the upstream works make it look fast. One paced by the wait still
+counts as an answer, and as a failure if it failed. One whose answer
+began while its body was still awaited counts not at all (an upstream
+that sheds load answers 503 without reading, and a client holding its
+body open would thin the share of failures; a gRPC stream that answers
+while the call still sends is such a one), nor does one the client
+ended: it went, or its body broke off or was refused. So no visitor's
+pace can open the room for everyone, nor keep it shut. An upstream
+that works on a request while its body is still coming is not in
+`in_flight` meanwhile.
 
 It opens as *waiting room open*, by `tempeh`, with the reason, and
 `notify` says so once (`bypass`). It stays open while the upstream is

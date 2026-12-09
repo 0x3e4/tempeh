@@ -238,7 +238,10 @@ maintenance; `other`). An answer the cache gave without the upstream is
 neither.
 
 `p50_ms`, `p95_ms` and `p99_ms` are the times to the first byte of the
-answers, under which half, 95 and 99 in 100 came. They come from a
+answers, under which half, 95 and 99 in 100 came. A time leaves out
+what tempeh waited for the client to send its request body, as best it
+can be told: for a body held back while the upstream worked, it is
+lower than the upstream's. They come from a
 histogram every worker keeps per minute and day, its steps a fifth
 apart, so a percentile is within a tenth of the true one, for any window
 and over every worker. `mean_ms` is the mean; `connect_ms` and `tls_ms`

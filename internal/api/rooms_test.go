@@ -21,7 +21,7 @@ func TestRooms(t *testing.T) {
 	now := time.Now()
 	e.a.Edge.Room.Visit(context.Background(), "shop.example.com", nil, "a", true, now)
 	e.a.Edge.Room.Visit(context.Background(), "shop.example.com", nil, "b", true, now)
-	e.a.Edge.Load.Begin("shop.example.com", now)(120*time.Millisecond, false, now)
+	e.a.Edge.Load.Begin("shop.example.com", now).Done(120*time.Millisecond, false, now)
 	if code := e.call("GET", "/v1/rooms", "reader", nil, &rep); code != 200 || len(rep.Rooms) != 1 || len(rep.Load) != 1 {
 		t.Fatalf("%d %+v", code, rep)
 	}

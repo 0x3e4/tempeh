@@ -168,8 +168,9 @@ func TestGRPCStreamsBothWays(t *testing.T) {
 		}
 	}
 	// The stream is open, its answer's headers came: the host's load no
-	// longer counts it.
-	if m := h.srv.Load.Measures(time.Now())["127.0.0.1"]; m.InFlight != 0 || m.Answers != 1 {
+	// longer counts it. Begun while the call still sends, the answer is
+	// none to go by (loadTTFB), as for any body still awaited.
+	if m := h.srv.Load.Measures(time.Now())["127.0.0.1"]; m.InFlight != 0 || m.Answers != 0 {
 		t.Errorf("load while the stream is open: %+v", m)
 	}
 	pw.Close()

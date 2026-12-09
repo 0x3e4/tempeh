@@ -67,25 +67,75 @@ func (l *Load) host(h string, now time.Time) *hostLoad {
 	return hl
 }
 
-// Begin counts a request at host's upstream until done is called with how
-// long it took to the first byte (0 for none, below 0 for an answer the upstream was
-// not asked for: not counted) and whether the upstream failed it.
-func (l *Load) Begin(host string, now time.Time) (done func(ttfb time.Duration, failed bool, at time.Time)) {
+// Flight is one request in a host's load: counted at its upstream from
+// Begin until Done, but for while it waits on the visitor (Away to Back).
+// A nil Flight counts nothing.
+type Flight struct {
+	hl   *hostLoad
+	mu   sync.Mutex
+	away bool
+	done bool
+}
+
+// Begin counts a request at host's upstream until Done.
+func (l *Load) Begin(host string, now time.Time) *Flight {
 	if l == nil {
-		return func(time.Duration, bool, time.Time) {}
+		return nil
 	}
 	hl := l.host(host, now)
 	if hl == nil {
-		return func(time.Duration, bool, time.Time) {}
+		return nil
 	}
 	hl.inflight.Add(1)
-	var once sync.Once
-	return func(ttfb time.Duration, failed bool, at time.Time) {
-		once.Do(func() {
-			hl.inflight.Add(-1)
-			hl.add(ttfb, failed, at)
-		})
+	return &Flight{hl: hl}
+}
+
+// Away takes the request out of the count while tempeh waits for the
+// visitor to send more of its body: the upstream cannot be working on
+// what has not come, and a visitor's slowness is not the host's load.
+func (f *Flight) Away() {
+	if f == nil {
+		return
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.done && !f.away {
+		f.away = true
+		f.hl.inflight.Add(-1)
+	}
+}
+
+// Back counts it again: what came is the upstream's to take.
+func (f *Flight) Back() {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.done && f.away {
+		f.away = false
+		f.hl.inflight.Add(1)
+	}
+}
+
+// Done ends the count, once, with how long the upstream took to the first
+// byte (0 for none, below 0 for an answer the upstream was not asked for:
+// not counted) and whether it failed the request.
+func (f *Flight) Done(ttfb time.Duration, failed bool, at time.Time) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	if f.done {
+		f.mu.Unlock()
+		return
+	}
+	f.done = true
+	if !f.away {
+		f.hl.inflight.Add(-1)
+	}
+	f.mu.Unlock()
+	f.hl.add(ttfb, failed, at)
 }
 
 func (hl *hostLoad) add(ttfb time.Duration, failed bool, at time.Time) {
@@ -118,6 +168,7 @@ type Measure struct {
 	InFlight int64         // requests at its upstream now
 	Answers  int           // over the window
 	Failed   int           // of them, failed by the upstream
+	Timed    int           // of them, with a time to the first byte to go by (Median's)
 	Median   time.Duration // the median time to the first byte, as a bin's upper edge; 0 without answers
 }
 
@@ -153,6 +204,7 @@ func (l *Load) Measures(now time.Time) map[string]Measure {
 			}
 		}
 		hl.mu.Unlock()
+		m.Timed = timed
 		if timed > 0 {
 			half, sum := (timed+1)/2, 0
 			for i, c := range bins {
@@ -192,7 +244,9 @@ func (a Auto) Over(m Measure) string {
 	switch {
 	case a.InFlight > 0 && m.InFlight >= int64(a.InFlight):
 		return "requests at the upstream at once: " + strconv.FormatInt(m.InFlight, 10)
-	case a.Latency > 0 && m.Answers-m.Failed >= MinAnswers && m.Median >= a.Latency:
+	case a.Latency > 0 && m.Timed >= MinAnswers && m.Median >= a.Latency:
+		// Answers without a time (paced by the visitor) do not make up the
+		// number: a few slow ones of a quiet host decide nothing.
 		return "the median time to the first byte: " + m.Median.String()
 	case a.Errors > 0 && m.Answers >= MinAnswers && m.Failed*100 >= a.Errors*m.Answers:
 		return "upstream errors: " + strconv.Itoa(m.Failed*100/m.Answers) + "%"

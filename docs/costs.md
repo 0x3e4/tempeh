@@ -42,6 +42,11 @@ median of the per-minute medians over the last hour.
   slow for good becomes typical within the hour.
 - **Relative.** A slow forge and a fast static site use the same scale.
 - **Capped** at 50. 5xx answers teach nothing.
+- **The upstream's time only.** A request the client paced (its answer
+  began before all of the body came, or tempeh waited more than 50 ms
+  for the body) teaches nothing: a slow upload is no expensive page, and
+  a body held back while the upstream works makes no page look cheap.
+  The client still pays for the whole time it took.
 - **Routes** are the path with its ids collapsed: numbers, commit hashes,
   UUIDs and tokens become `:id`, so `/alice/shop/blame/74b95be/go.mod` is
   the route `/alice/shop/blame/:id/go.mod`. Once a route has 20 answers

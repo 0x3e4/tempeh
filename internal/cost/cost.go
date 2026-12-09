@@ -320,6 +320,19 @@ func (l *Learner) Observe(hostname, rt string, d time.Duration) int {
 	return cost
 }
 
+// Cost is what a request to host that took d cost, as Observe says, but
+// learning nothing of it: for a time the visitor had a part in (a slow
+// upload), which it pays itself and which teaches nothing of the route.
+func (l *Learner) Cost(hostname string, d time.Duration) int {
+	x := logSeconds(d)
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if h := l.hosts[hostname]; h != nil && h.warm {
+		return relative(x, h.base)
+	}
+	return 0
+}
+
 // sweep forgets routes nobody asked for in an hour, at most once a minute.
 func (l *Learner) sweep(now time.Time) {
 	if now.Sub(l.swept) < time.Minute {

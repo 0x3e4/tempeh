@@ -36,10 +36,19 @@ func (s *Server) priceRequest(req *engine.Request, rc *reqCtx) {
 // less is not refunded: it was asked for at the expected price.
 func (s *Server) spend(req *engine.Request, rc *reqCtx) int {
 	req.CostSpent = req.Cost
-	if s.Costs == nil || rc.ttfb <= 0 || req.Status >= 500 {
-		return 0 // nothing measured, or the upstream failing: no measure of the work
+	var measured int
+	switch ttfb := rc.loadTTFB(); {
+	case s.Costs == nil || req.Status >= 500:
+		return 0 // the upstream failing: no measure of the work
+	case ttfb > 0:
+		measured = s.Costs.Observe(stats.Host(req.Host), req.Route, ttfb)
+	case rc.paced && !rc.servedFromCache():
+		// The visitor had a part in the time (a slow upload): it pays for
+		// all of it, and the route learns nothing of it.
+		measured = s.Costs.Cost(stats.Host(req.Host), rc.wall)
+	default:
+		return 0 // nothing measured
 	}
-	measured := s.Costs.Observe(stats.Host(req.Host), req.Route, rc.ttfb)
 	if rc.fixedCost || measured == 0 {
 		return 0
 	}

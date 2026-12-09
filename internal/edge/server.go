@@ -373,21 +373,27 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 // upstreamError answers for an upstream that failed.
 func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error) {
 	rc := r.Context().Value(reqKey{}).(*reqCtx)
+	// The page tempeh answers with goes at the client's pace: the request
+	// leaves the host's load before it, as failed or not as decided below.
+	w = flightEnd{ResponseWriter: w, rc: rc}
 	switch {
 	case rc.withheld != "":
 		s.errorPage(w, r, rc.req, http.StatusBadGateway)
 		return
 	case rc.enforceBody && rc.body.Err() != nil:
 		rc.bodyDenied = true
+		rc.clientEnded = true
 		s.deny(w, r, rc.req) // the body was cut off: the upstream never saw the rest
 		return
 	case lateRefused(rc):
 		rc.bodyDenied = true
+		rc.clientEnded = true
 		s.deny(w, r, rc.req) // refused on its first message (grpcCheck), which the upstream never got
 		return
 	}
 	s.Counters.UpstreamErrs.Add(1)
 	if errors.Is(err, context.Canceled) {
+		rc.clientEnded = true
 		w.WriteHeader(http.StatusBadGateway) // the client is gone
 		return
 	}
@@ -395,6 +401,7 @@ func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error
 	// too slowly. As the pool does, this counts against no upstream, nor
 	// opens the waiting room (waiting_room.auto).
 	if r.Context().Err() != nil || rc.bodyFailed.Load() || errors.As(err, new(errVisitorSlow)) {
+		rc.clientEnded = true
 		s.errorPage(w, r, rc.req, http.StatusBadGateway)
 		return
 	}
@@ -484,11 +491,22 @@ type reqCtx struct {
 	lateReq   *engine.Request
 	late      atomic.Pointer[engine.Decision]
 	lateNoted bool // late is in the decision (noteLate)
-	// loadDone ends the request's count in the host's load (room.Load):
-	// for a gRPC call once the response headers came, as a stream may
-	// last for hours.
-	loadDone  func(ttfb time.Duration, failed bool, at time.Time)
-	fixedCost bool // req.Cost comes from costs.routes
+	// flight is the request in the host's load (room.Load), over once the
+	// response headers came: what follows goes at the client's pace (a
+	// slow reader, a stream), not the upstream's.
+	flight *room.Flight
+	// visitor is the request's body as the upstream takes it, which knows
+	// how long tempeh waited for the visitor to send it (pacedBody).
+	visitor *pacedBody
+	// paced: the visitor had a part in how long the answer took
+	// (measureAnswer); wall is that time, the wait on it included.
+	paced bool
+	wall  time.Duration
+	early bool // the answer began while the visitor's body was still awaited
+	// clientEnded: the request ended on the client's side (it went, its
+	// body broke off or was refused): no answer of the upstream's.
+	clientEnded bool
+	fixedCost   bool // req.Cost comes from costs.routes
 	// route is where the request goes: chosen before the rules, so they
 	// see req.backend.
 	route routeChoice
@@ -1644,16 +1662,15 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	if d := rc.route.idleTimeout(); d > 0 && out.Header.Get("Upgrade") != "" {
 		w = idleHijacker{ResponseWriter: w, idle: d} // a WebSocket that falls silent is closed
 	}
-	if s.Load != nil && out.Header.Get("Upgrade") == "" { // a WebSocket is at it for its whole life: no load
-		done := s.Load.Begin(stats.Host(rc.req.Host), rc.upstreamStart)
-		rc.loadDone = done
-		defer func() {
-			ttfb := rc.ttfb
-			if rc.servedFromCache() && rc.cache.Outcome != cache.Stale {
-				ttfb = -1 // the upstream was not asked: no measure of it
-			}
-			done(ttfb, rc.upstreamBad, time.Now())
-		}()
+	if s.Load != nil {
+		// Counted until the answer begins (checkResponse), a WebSocket's
+		// 101 too, or tempeh's own page in its place (flightEnd).
+		rc.flight = s.Load.Begin(stats.Host(rc.req.Host), rc.upstreamStart)
+		defer rc.endFlight() // no answer, no page: the client went
+	}
+	if out.Body != nil && out.Body != http.NoBody && out.ContentLength != 0 { // as the proxy sends one
+		rc.visitor = &pacedBody{ReadCloser: out.Body, flight: rc.flight}
+		out.Body = rc.visitor
 	}
 	u.proxy.ServeHTTP(w, out)
 }
