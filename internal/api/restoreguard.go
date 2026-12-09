@@ -49,7 +49,14 @@ func machinePathKey(k string) bool {
 // or what another worker passed on) may not be put over the file (now),
 // "" when it may.
 func restoreRefused(k string, now, then map[string]any, from string) string {
-	if why := machineRefused(k, now, then, from); why != "" {
+	return refusedBy(k, now, then, from, machinePathDiff)
+}
+
+// refusedBy is restoreRefused, with the files and directories of the
+// section compared by paths: machinePathDiff for a section put back whole,
+// machinePathAdded for what a change did to it.
+func refusedBy(k string, now, then map[string]any, from string, paths func(at string, a, b any) string) string {
+	if why := machineRefused(k, now, then, from, paths); why != "" {
 		return why
 	}
 	for _, p := range fileOnlyPaths {
@@ -88,13 +95,13 @@ func restoreRefused(k string, now, then map[string]any, from string) string {
 // machineRefused says why section k as in (the snapshot's, or what another
 // worker passed on) would change a setting of this machine in now: one of
 // localPaths, or a file or directory named anywhere in it.
-func machineRefused(k string, now, in map[string]any, from string) string {
+func machineRefused(k string, now, in map[string]any, from string, paths func(at string, a, b any) string) string {
 	for _, p := range localPaths {
 		if p[0] == k && !reflect.DeepEqual(valueAt(now, p), valueAt(in, p)) {
 			return fmt.Sprintf("%s is a setting of this machine, and %s has it otherwise: change it in tempeh.yaml to what %s has first, or put %s back by hand", strings.Join(p, "."), from, from, k)
 		}
 	}
-	if p := machinePathDiff(k, valueAt(now, []string{k}), valueAt(in, []string{k})); p != "" {
+	if p := paths(k, valueAt(now, []string{k}), valueAt(in, []string{k})); p != "" {
 		return fmt.Sprintf("%s names a file or directory of this machine, and %s has it otherwise: change it in tempeh.yaml to what %s has first, or put %s back by hand", p, from, from, k)
 	}
 	return ""
@@ -122,6 +129,51 @@ func machinePathDiff(at string, a, b any) string {
 		}
 	}
 	return ""
+}
+
+// machinePathAdded is the first file or directory that b (a section as a
+// change left it) names and a (as the file has it) does not, at the same
+// setting, "" for none: a list's items are matched by what they hold, not
+// where they stand, so one taken out before another moves nothing. What a
+// change takes away names nothing more of this machine.
+func machinePathAdded(at string, a, b any) string {
+	have := map[string][]any{}
+	pa, pb := map[string]any{}, map[string]any{}
+	machinePaths(at, a, pa)
+	machinePaths(at, b, pb)
+	for k, v := range pa {
+		have[unindexed(k)] = append(have[unindexed(k)], v)
+	}
+	keys := make([]string, 0, len(pb))
+	for k := range pb {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		u := unindexed(k)
+		i := slices.IndexFunc(have[u], func(v any) bool { return reflect.DeepEqual(v, pb[k]) })
+		if i < 0 {
+			return k
+		}
+		have[u] = slices.Delete(have[u], i, i+1) // each the file has counts once
+	}
+	return ""
+}
+
+// unindexed is a setting's path without its list positions.
+func unindexed(p string) string {
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] == '[' {
+			if j := strings.IndexByte(p[i:], ']'); j > 0 {
+				b.WriteString("[]")
+				i += j
+				continue
+			}
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
 }
 
 func machinePaths(at string, v any, out map[string]any) {
@@ -258,8 +310,10 @@ func addressURLs(v any) []string {
 // setting of this machine in this worker's own file, or give more than
 // the API could, "" when they would not. The worker that restored checked
 // its own file only, and this one's ports, paths, key files and routes
-// off the guard may well differ (docs "Several hosts"). A change inside a
-// section is the API's, which every worker takes alike.
+// off the guard may well differ (docs "Several hosts"). The config stream
+// has no signature, so an op is judged by what it does to this file, not
+// by its shape: one that sets a key deep inside a section, or appends to
+// a list, is held to the same rules as one that puts back the section.
 func (a *API) sharedRefused(ops []ConfigOp) (string, error) {
 	b, err := os.ReadFile(a.ConfigFile.Path)
 	if err != nil {
@@ -277,7 +331,7 @@ func (a *API) sharedRefused(ops []ConfigOp) (string, error) {
 		}
 		k := opKey(o)
 		if k == "" {
-			continue // a change inside a section, as the API makes them
+			continue // a change inside a section: judged below by what it does
 		}
 		in := map[string]any{}
 		switch {
@@ -296,17 +350,37 @@ func (a *API) sharedRefused(ops []ConfigOp) (string, error) {
 	}
 	// A route or backend saved in the editor there kept off the guard
 	// what that worker's file had off it: here, only what this file has.
+	// What cannot be planned is not judged, and not made.
 	changes, err := a.changes(copyOps(ops))
 	if err != nil {
-		return "", nil // Apply says why
+		return "", err
 	}
 	_, after, err := a.ConfigFile.Plan(changes...)
 	if err != nil {
-		return "", nil
+		return "", err
 	}
 	then, err := decodeConfig(after)
 	if err != nil {
-		return "", nil
+		return "", err
+	}
+	// Whatever their path or kind, what the ops do to a section's
+	// file-only settings, this machine's settings, and the URLs API
+	// documents are fetched from is judged as a restore of it would be;
+	// its files and directories by what they add (sharedPaths). Only what
+	// they change can differ, so a change the API makes passes.
+	var touched []string
+	for _, o := range ops {
+		for _, p := range [][]string{o.Set, o.Delete, o.Append, o.Remove, o.Replace} {
+			if len(p) > 0 && !slices.Contains(touched, p[0]) && p[0] != "routes" && p[0] != "backends" {
+				touched = append(touched, p[0])
+			}
+		}
+	}
+	slices.Sort(touched)
+	for _, k := range touched {
+		if why := refusedBy(k, own, then, "the change", machinePathAdded); why != "" {
+			return why, nil
+		}
 	}
 	for _, k := range []string{"routes", "backends"} {
 		if n := newUnguarded(own[k], then[k], k == "routes"); n != "" {

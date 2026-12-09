@@ -2,6 +2,7 @@ package api
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -233,4 +234,97 @@ func TestApplySharedKeepsMachineSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	fileHas(t, path, "thresholds: {block: 90}")
+}
+
+// A change passed on with a deeper path, or an append, is judged by what it
+// does to this file, as a whole section would be: the config stream has no
+// signature, and its shape must not be the way past the guard.
+func TestApplySharedJudgesDeepPaths(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	withAudit(t, e)
+	b, _ := os.ReadFile(path)
+	list, spec := filepath.Join(e.dir, "list.txt"), filepath.Join(e.dir, "spec.json")
+	os.WriteFile(list, []byte("192.0.2.66\n"), 0o640)
+	os.WriteFile(spec, []byte(`{"openapi":"3.0.3","info":{"title":"pay","version":"1"},"paths":{}}`), 0o640)
+	os.WriteFile(path, append(b, "dashboard:\n  listen: \":9100\"\n  roles: {admin: [ops]}\n"+
+		"trusted_proxies: [192.0.2.10]\n"+
+		"feeds:\n  dir: /var/lib/tempeh/feeds\n  lists:\n    - {name: a, url: \"https://lists.example.com/a.txt\"}\n    - {name: b, file: "+list+"}\n"+
+		"openapi:\n  apis:\n    - {name: shop, host: shop.example.com, base: /api, spec: auto}\n"+
+		"    - {name: pay, host: shop.example.com, base: /pay, file: "+spec+"}\n"...), 0o640)
+	before, _ := os.ReadFile(path)
+	refused := [][]ConfigOp{
+		// Files of this machine outside the file-only sections: a new one,
+		// or another in an item's place.
+		{{Append: []string{"feeds", "lists"}, Item: map[string]any{"name": "c", "file": "/etc/shadow"}, Named: "c"}},
+		{{Set: []string{"feeds", "lists"}, Value: []any{map[string]any{"name": "a", "url": "https://lists.example.com/a.txt"}, map[string]any{"name": "b", "file": "/etc/passwd"}}}},
+		{{Set: []string{"dashboard", "roles", "admin"}, Value: []any{"ops", "mallory"}}},
+		{{Set: []string{"dashboard", "listen"}, Value: ":9200"}},
+		{{Set: []string{"dashboard", "oidc", "client_secret_file"}, Value: "/etc/shadow"}},
+		{{Delete: []string{"dashboard", "roles"}}},
+		{{Append: []string{"trusted_proxies"}, Item: "0.0.0.0/0"}},
+		{{Set: []string{"feeds", "dir"}, Value: "/etc"}},
+		{{Set: []string{"openapi", "apis"}, Value: []any{map[string]any{"name": "shop", "host": "shop.example.com", "base": "/api", "spec": "https://spec.example.com/shop.json"}}}},
+		{{Append: []string{"openapi", "apis"}, Item: map[string]any{"name": "meta", "host": "shop.example.com", "base": "/meta", "spec": "http://169.254.169.254/latest"}, API: "meta"}},
+		// The guarded op after a harmless one: the whole list is refused.
+		{{Set: []string{"thresholds", "block"}, Value: 95}, {Set: []string{"dashboard", "listen"}, Value: ":9200"}},
+	}
+	for _, ops := range refused {
+		// Refused by the guard, not because the file would not load.
+		if err := e.a.ApplyShared("tempeh-b", ops); err == nil {
+			t.Errorf("%+v applied", ops)
+		} else if !strings.Contains(err.Error(), "by hand") {
+			t.Errorf("%+v: %v", ops, err)
+		}
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatalf("the file changed:\n%s", after)
+	}
+	var page audit.Page
+	e.call("GET", "/v1/audit?q=tempeh-b", "admin", nil, &page)
+	if page.Total != len(refused) || page.Entries[0].Outcome != audit.OutcomeFailure {
+		t.Errorf("audit: %d %+v", page.Total, page.Entries)
+	}
+	// What the API changes inside a section is taken up as before: taking
+	// out an item before one that names a file moves that file in the list,
+	// and taking out the one that names it names one file less.
+	for _, ops := range [][]ConfigOp{
+		{{Set: []string{"thresholds", "block"}, Value: 90}},
+		{{Set: []string{"pages", "site_name"}, Value: "Shop"}},
+		{{Remove: []string{"openapi", "apis"}, API: "shop"}},
+		{{Remove: []string{"feeds", "lists"}, Named: "a"}},
+		{{Remove: []string{"feeds", "lists"}, Named: "b"}},
+		{{Remove: []string{"openapi", "apis"}, API: "pay"}},
+	} {
+		if err := e.a.ApplyShared("tempeh-b", ops); err != nil {
+			t.Errorf("%+v: %v", ops, err)
+		}
+	}
+	fileHas(t, path, "block: 90")
+	fileHas(t, path, "site_name: Shop")
+	fileHas(t, path, "listen: \":9100\"")
+	fileLacks(t, path, "name: pay")
+	fileLacks(t, path, "name: b")
+}
+
+// machinePathAdded matches list items by what they hold: moved or taken
+// away is nothing new, another file or one more is.
+func TestMachinePathAdded(t *testing.T) {
+	two := []any{map[string]any{"name": "a"}, map[string]any{"name": "b", "file": "/x"}}
+	for _, c := range []struct {
+		a, b any
+		want string
+	}{
+		{two, []any{map[string]any{"name": "b", "file": "/x"}}, ""},                                          // moved up
+		{two, []any{map[string]any{"name": "a"}}, ""},                                                        // taken away
+		{two, []any{map[string]any{"name": "b", "file": "/y"}}, "s[0].file"},                                 // another
+		{two, append(two, map[string]any{"name": "c", "file": "/x"}), "s[2].file"},                           // the same file once more
+		{map[string]any{"dir": "/a"}, map[string]any{"dir": "/b"}, "s.dir"},                                  // changed
+		{map[string]any{"dir": "/a"}, map[string]any{}, ""},                                                  // taken away
+		{map[string]any{"l": []any{"x"}}, map[string]any{"l": []any{"x"}, "cache_dir": "/c"}, "s.cache_dir"}, // added
+	} {
+		if got := machinePathAdded("s", c.a, c.b); got != c.want {
+			t.Errorf("%v / %v: %q, want %q", c.a, c.b, got, c.want)
+		}
+	}
 }

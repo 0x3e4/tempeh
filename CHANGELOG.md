@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another codec than gzip or deflate (`br`, `zstd`) are refused now
   where `limits.body` is enforced. Two `Connect-Content-Encoding`
   headers are refused.
+- A change passed on through the config stream in Redis that set a key
+  deep inside a section (`dashboard.roles.admin`, `dashboard.listen`,
+  `feeds.dir`) or added to a list (`trusted_proxies`, `openapi.apis`)
+  skipped the checks a whole section gets, so whoever could write
+  tempeh's Redis keys could change file-only and machine settings on
+  every worker. Each worker now judges a change by what it does to its
+  own file, whatever its path or kind.
 - A ban a person made with a reason that began with `MCP: ` or
   `repeat offender: ` read as an MCP client's or as tempeh's own for a
   client's reputation, so `tempeh_unban` could lift it, and the second

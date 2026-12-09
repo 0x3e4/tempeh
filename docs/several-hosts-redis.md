@@ -105,6 +105,13 @@ or backend saved in the editor there that keeps off the guard what this
 file does not have off it. The audit log has it as failed, with
 the setting: change it on that host by hand.
 
+A change is judged by what it does to this worker's file, not by how it
+is written. The config stream in Redis has no signature, and a change
+that sets one key deep inside a section (`dashboard.roles.admin`), or
+adds to a list (`trusted_proxies`), is held to the same rules as one that
+puts back the whole section. What the dashboard and the API change
+inside a section passes as before.
+
 `ctl status` lists the workers that are running. The dashboard's *system* →
 *status* shows each worker's state, version (marked when it differs from the
 one you look at), start and last heartbeat.
