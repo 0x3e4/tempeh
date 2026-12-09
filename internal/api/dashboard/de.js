@@ -734,6 +734,8 @@ self.tempehDE = {
   "confirm": "bestätigen",
   "reject": "ablehnen",
   "Confirmed and made: {change}.": "Bestätigt und umgesetzt: {change}.",
+  "new rule {rule}, in shadow": "neue Regel {rule}, im Shadow-Modus",
+  "Confirmed: rule {rule} added in shadow.": "Bestätigt: Regel {rule} im Shadow-Modus hinzugefügt.",
   "Rejected: nothing changed.": "Abgelehnt: Nichts wurde geändert.",
   "Proposal pages": "Seiten der Vorschläge",
   "{client} taken back: it can no longer use tempeh.": "{client} widerrufen: Er kann tempeh nicht mehr nutzen.",

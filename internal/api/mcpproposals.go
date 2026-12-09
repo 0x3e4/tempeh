@@ -7,13 +7,19 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/policy"
+	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/state"
+	"gopkg.in/yaml.v3"
 )
 
 // Proposals (dashboard.mcp.propose): an MCP client with the scope
@@ -33,9 +39,15 @@ type proposalKind struct {
 	role Role
 	// now is the target's value now (what Base is compared with); false
 	// when there is no such target.
-	now func(rules ruleIndex, target string) (string, bool)
-	// valid checks a proposed value.
-	valid func(value string) bool
+	now func(a *API, rules ruleIndex, target string) (string, bool)
+	// valid checks a proposed value for its target; the error is told the
+	// client.
+	valid func(a *API, target, value string) error
+	// fresh says why a change may not be proposed while its target is base
+	// ("" when it may).
+	fresh func(base, value string) string
+	// title is the proposal in a line, for the notification.
+	title func(target, value string) string
 	// apply makes the change through the dashboard's own handler.
 	apply func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal)
 }
@@ -43,13 +55,23 @@ type proposalKind struct {
 var proposalKinds = map[string]proposalKind{
 	"rule_mode": {
 		role: RoleOperator,
-		now: func(rules ruleIndex, id string) (string, bool) {
+		now: func(_ *API, rules ruleIndex, id string) (string, bool) {
 			st, ok := rules[id]
 			return string(st.Mode), ok
 		},
-		valid: func(v string) bool {
-			return v == string(engine.ModeEnforce) || v == string(engine.ModeShadow) || v == string(engine.ModeOff)
+		valid: func(_ *API, _, v string) error {
+			if v == string(engine.ModeEnforce) || v == string(engine.ModeShadow) || v == string(engine.ModeOff) {
+				return nil
+			}
+			return errors.New("not a value this proposal may have")
 		},
+		fresh: func(base, v string) string {
+			if base == v {
+				return "it is " + base + " already"
+			}
+			return ""
+		},
+		title: func(id, v string) string { return "rule " + id + " to " + v },
 		apply: func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal) {
 			// Once more, just before: what changed since the check is not
 			// overwritten. A change on another host this worker has not
@@ -66,6 +88,129 @@ var proposalKinds = map[string]proposalKind{
 			a.setRuleMode(w, req)
 		},
 	},
+	"new_rule": {
+		role: RoleAdmin, // as adding a rule on the dashboard
+		now:  newRuleNow,
+		valid: func(a *API, id, src string) error {
+			_, err := a.proposedRule(id, src)
+			return err
+		},
+		fresh: func(base, _ string) string {
+			if base != ruleNew {
+				return "a rule with this id is there already: a proposal adds a new rule only"
+			}
+			return ""
+		},
+		title: func(id, _ string) string { return "new rule " + id + " in shadow" },
+		apply: func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal) {
+			// One at a time here: two proposals of the same id, confirmed
+			// at once, would each find it free.
+			newRuleMu.Lock()
+			defer newRuleMu.Unlock()
+			if _, err := a.proposedRule(p.Target, p.Value); err != nil {
+				writeErr(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+			if now, _ := newRuleNow(a, a.ruleIndex(), p.Target); now != p.Base {
+				writeErr(w, http.StatusConflict, "a rule with this id came since it was proposed")
+				return
+			}
+			if a.PolicyStore != nil { // added on another host, not taken up here yet
+				shared, _, err := a.PolicyStore.Load()
+				if err != nil {
+					failed(w, err)
+					return
+				}
+				if _, ok := shared[p.Target]; ok {
+					writeErr(w, http.StatusConflict, "a rule with this id came since it was proposed")
+					return
+				}
+			}
+			dir, ok := a.policyDir(w)
+			if !ok {
+				return
+			}
+			a.storePolicy(w, r.Clone(r.Context()), dir, p.Value, string(engine.ModeShadow))
+		},
+	},
+}
+
+// ruleNew is the Base of a new rule's proposal: no rule has its id.
+const ruleNew = "new"
+
+var newRuleMu sync.Mutex
+
+// newRuleNow says whether a rule has the id: loaded, or a file of the
+// rules added on the dashboard (one that does not load is still there).
+func newRuleNow(a *API, rules ruleIndex, id string) (string, bool) {
+	if _, ok := rules[id]; ok {
+		return "exists", true
+	}
+	if dir := a.Config().CustomPolicies(); dir != "" && ruleID.MatchString(id) && fileThere(filepath.Join(dir, id+".yml")) {
+		return "exists", true
+	}
+	return ruleNew, true
+}
+
+// maxProposedRule bounds a proposed rule's YAML.
+const maxProposedRule = 8 << 10
+
+// proposedRule checks a new rule an MCP client proposes, as YAML of one
+// rule: it parses and compiles as on the dashboard, has the id proposed,
+// starts in shadow, and never lets anything through: no allow, no score
+// below zero, and no reports to AbuseIPDB. Whoever turns it to enforce
+// later decides that on its own.
+func (a *API) proposedRule(id, src string) (policy.Spec, error) {
+	if a.Config().CustomPolicies() == "" {
+		return policy.Spec{}, errors.New("rules can't be added here: policies_dir (or state.bans_file) is not set")
+	}
+	if len(src) > maxProposedRule {
+		return policy.Spec{}, fmt.Errorf("the rule is longer than %d bytes", maxProposedRule)
+	}
+	if wrappedRule(src) {
+		return policy.Spec{}, errors.New("one rule, without rules: around it")
+	}
+	if strings.ContainsAny(src, "\r\u0085  ") {
+		// Line breaks to YAML that wrapRule does not indent: what is
+		// stored would read otherwise than what was checked.
+		return policy.Spec{}, errors.New("the rule has line breaks other than \n")
+	}
+	spec, err := policySpec(src)
+	switch {
+	case err != nil:
+		return spec, errors.New("invalid rule: " + err.Error())
+	case !ruleID.MatchString(id):
+		return spec, errors.New("the rule needs an id of letters, digits, '.', '_' or '-'")
+	case spec.ID != id:
+		return spec, errors.New("the rule's id is not the one proposed")
+	case spec.Mode != string(engine.ModeShadow):
+		return spec, errors.New("a proposed rule starts in shadow")
+	case spec.Action == string(engine.ActionAllow):
+		return spec, errors.New("a proposed rule never allows")
+	case spec.Score < 0:
+		return spec, errors.New("a proposed rule never lowers a score")
+	case len(spec.Report) > 0:
+		return spec, errors.New("a proposed rule reports no one to AbuseIPDB")
+	}
+	// What is stored is the rule wrapped in rules:, and that must read
+	// as what was checked, to the last field.
+	var stored policy.File
+	dec := yaml.NewDecoder(strings.NewReader(wrapRule(src)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&stored); err != nil || len(stored.Rules) != 1 || !reflect.DeepEqual(stored.Rules[0], spec) {
+		return spec, errors.New("the rule reads otherwise once stored")
+	}
+	if _, err := policy.Compile(spec, ""); err != nil {
+		return spec, errors.New("invalid rule: " + err.Error())
+	}
+	// reports.abuseipdb.rules reports by id, pattern or tag as well:
+	// whether reporting is on now or not, it may be later.
+	for k, c := range a.Config().Reports.AbuseIPDB.RuleCategories() {
+		if len(c) > 0 && report.Fits(k, id, spec.Tags) {
+			return spec, fmt.Errorf("reports.abuseipdb.rules reports what it blocks (%s): pick another id or tags", clip(k, 64))
+		}
+	}
+	return spec, nil
 }
 
 // ruleIndex is the loaded rules by id, read once for a whole list.
@@ -185,7 +330,7 @@ func (a *API) confirmRefused(pr state.MCPProposal, p who, rules ruleIndex) strin
 			return fmt.Sprintf("this takes the %s role", k.role)
 		}
 	}
-	now, ok := k.now(rules, pr.Target)
+	now, ok := k.now(a, rules, pr.Target)
 	if !ok {
 		return "tempeh no longer has " + pr.Target
 	}
@@ -242,7 +387,7 @@ func callerName(r *http.Request) string {
 }
 
 func (a *API) noteProposal(r *http.Request, pr state.MCPProposal) {
-	note(r, "kind", pr.Kind, "target", pr.Target, "value", pr.Value,
+	note(r, "kind", pr.Kind, "target", pr.Target, "value", clip(strings.ReplaceAll(pr.Value, "\n", "; "), 1024), // a new rule whole is in its file
 		"proposed_by", pr.User, "client", pr.Client, "mcp_grant", pr.Grant)
 }
 
@@ -361,7 +506,7 @@ type ProposalRequest struct {
 // tools that propose call it, behind the grant's own checks).
 func (a *API) addProposal(w http.ResponseWriter, r *http.Request, g state.MCPGrant) {
 	var req ProposalRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*maxProposedRule+4<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
@@ -372,21 +517,28 @@ func (a *API) addProposal(w http.ResponseWriter, r *http.Request, g state.MCPGra
 		writeErr(w, http.StatusBadRequest, "tempeh does not take this kind of proposal")
 		return
 	}
-	if !k.valid(req.Value) {
-		writeErr(w, http.StatusBadRequest, "not a value this proposal may have")
-		return
-	}
-	if a.mcpConf().FourEyes && g.Owner == "" {
+	m := a.mcpConf()
+	if m.FourEyes && g.Owner == "" {
 		writeErr(w, http.StatusForbidden, "with dashboard.mcp.four_eyes, the person allows this client again before it proposes")
 		return
 	}
-	base, ok := k.now(a.ruleIndex(), req.Target)
+	if !m.FourEyes && roleFor(a.Config().Dashboard.Roles, g.Auth, g.Names) < k.role {
+		// Only they confirm it, and they could not.
+		writeErr(w, http.StatusForbidden, fmt.Sprintf("this takes the %s role, which %s does not have", k.role, g.User))
+		return
+	}
+	// After who may: checking a rule compiles it.
+	if err := k.valid(a, req.Target, req.Value); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	base, ok := k.now(a, a.ruleIndex(), req.Target)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "tempeh has no "+clip(req.Target, 128))
 		return
 	}
-	if base == req.Value {
-		writeErr(w, http.StatusConflict, "it is "+base+" already")
+	if why := k.fresh(base, req.Value); why != "" {
+		writeErr(w, http.StatusConflict, why)
 		return
 	}
 	pr, existed, err := a.MCP.Propose(state.MCPProposal{Grant: g.ID, User: g.User, Owner: g.Owner, Client: clientLabel(g),
@@ -400,7 +552,6 @@ func (a *API) addProposal(w http.ResponseWriter, r *http.Request, g state.MCPGra
 		return
 	}
 	note(r, "proposal", pr.ID, "existed", existed)
-	m := a.mcpConf()
 	link := m.DashboardURL + "?page=settings&sec=mcp"
 	whom := "the person who allowed this client (" + g.User + ")"
 	if m.FourEyes {
@@ -408,7 +559,7 @@ func (a *API) addProposal(w http.ResponseWriter, r *http.Request, g state.MCPGra
 	}
 	if !existed && a.Edge != nil && a.Edge.Notifier.Enabled(notify.MCP) {
 		a.Edge.Notifier.Notify(notify.Event{Kind: notify.MCP, Severity: notify.Info,
-			Title: "MCP proposal: " + notify.Untrusted(req.Kind+" "+req.Target+" to "+req.Value, 120),
+			Title: "MCP proposal: " + notify.Untrusted(k.title(req.Target, req.Value), 120),
 			Lines: []string{"from " + notify.Untrusted(clientLabel(g), 80) + " for " + notify.Untrusted(g.User, 80),
 				"confirm or reject by " + pr.Expires.UTC().Format("15:04 UTC") + ": " + link}})
 	}
@@ -420,6 +571,53 @@ func (a *API) addProposal(w http.ResponseWriter, r *http.Request, g state.MCPGra
 // proposeRuleModeTool proposes a rule's mode.
 func proposeRuleModeTool(a *API, c *toolCall) (any, error) {
 	return a.asGrant(c, http.MethodPost, "/api/mcp/proposals", ProposalRequest{Kind: "rule_mode", Target: c.str("rule"), Value: c.str("mode"), Reason: c.str("reason")})
+}
+
+// newRuleYAML is a proposed rule as tempeh writes it: in this order,
+// without what is not set.
+type newRuleYAML struct {
+	ID          string       `yaml:"id"`
+	Title       string       `yaml:"title,omitempty"`
+	Description string       `yaml:"description,omitempty"`
+	When        string       `yaml:"when"`
+	Action      string       `yaml:"action"`
+	Score       int          `yaml:"score,omitempty"`
+	Mode        string       `yaml:"mode"`
+	Phase       string       `yaml:"phase,omitempty"`
+	Tags        []string     `yaml:"tags,omitempty,flow"`
+	Rate        *newRateYAML `yaml:"rate,omitempty"`
+}
+
+type newRateYAML struct {
+	Limit  int    `yaml:"limit"`
+	Window string `yaml:"window,omitempty"`
+	By     string `yaml:"by,omitempty"`
+}
+
+// proposeRuleTool proposes a new rule, in shadow. tempeh writes its YAML
+// from the arguments: what the person confirms is what is stored.
+func proposeRuleTool(a *API, c *toolCall) (any, error) {
+	rule := newRuleYAML{ID: c.str("id"), Title: c.str("title"), Description: c.str("description"), When: c.str("when"),
+		Action: c.str("action"), Mode: string(engine.ModeShadow), Phase: c.str("phase")}
+	if t := c.str("tags"); t != "" {
+		rule.Tags = strings.Split(t, ",")
+	}
+	if n := c.num("score", 0); n > 0 {
+		if rule.Action != string(engine.ActionScore) {
+			return nil, errors.New("score: only with action score")
+		}
+		rule.Score = n
+	}
+	if n := c.num("rate_limit", 0); n > 0 {
+		rule.Rate = &newRateYAML{Limit: n, Window: c.str("rate_window"), By: c.str("rate_by")}
+	} else if c.str("rate_window") != "" || c.str("rate_by") != "" {
+		return nil, errors.New("rate_window and rate_by: only with rate_limit")
+	}
+	src, err := yaml.Marshal(rule)
+	if err != nil {
+		return nil, err
+	}
+	return a.asGrant(c, http.MethodPost, "/api/mcp/proposals", ProposalRequest{Kind: "new_rule", Target: rule.ID, Value: string(src), Reason: c.str("reason")})
 }
 
 // proposalsTool lists what the calling client proposed, and what became of

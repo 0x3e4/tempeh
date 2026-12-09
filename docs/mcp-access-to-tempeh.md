@@ -132,14 +132,34 @@ needs `dashboard.actions`.
 | Tool | What it does |
 | --- | --- |
 | `tempeh_propose_rule_mode` | proposes a rule's mode: enforce, shadow or off, with a reason |
+| `tempeh_propose_rule` | proposes a new CEL rule, which starts in shadow |
 | `tempeh_proposals` | what this client proposed in the last day, and what became of it |
 
 *configure / mcp* lists the proposals under the grants: the rule, its
 title, action and mode now, its hits, and the client's reason. That reason
 is the client's own text, and so is a rule title from a shared rule set.
 
+**New rules.** `tempeh_propose_rule` takes the parts of a [CEL
+rule](policies-cel.md): an id, a title, the condition `when`, an action
+and optionally a score, a phase, tags and a rate. tempeh writes the rule's
+YAML from them, and the proposal shows that YAML under *the rule*: what you
+confirm is what is stored. The rule starts in shadow and only logs what it
+would do; turning it to enforce is your own step on *rules*. tempeh refuses
+a rule that allows, lowers a score or reports to AbuseIPDB (by its own
+`report:`, or because `reports.abuseipdb.rules` names its id, a pattern
+of it or one of its tags), one that does not compile, and an id that a
+loaded rule or a file in `policies_dir` already has. It checks the id again right before it writes, and never
+overwrites a rule. Adding a rule takes the admin role, as on the
+dashboard: without `four_eyes`, only an admin's client may propose one.
+
+Read the condition as you would your own. Even in shadow, a rule tells
+the client which requests it matched, through the decisions it may read.
+A condition that tests a header such as `authorization` or `cookie`
+character by character would leak it, a match at a time.
+
 **Who confirms.** By default, the person who allowed the client, with the
-role the change takes on the dashboard (operator for a rule's mode). With
+role the change takes on the dashboard (operator for a rule's mode, admin
+for a new rule). With
 `four_eyes: true`, an admin other than that person confirms, never the
 person themselves. Turn it on only with two admins or more. A client
 allowed before tempeh kept whose grant it is by the provider's subject is

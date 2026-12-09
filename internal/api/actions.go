@@ -861,15 +861,18 @@ func (a *API) storePolicy(w http.ResponseWriter, r *http.Request, dir, src, mode
 		failed(w, err)
 		return
 	}
+	// Its mode first: another worker takes the rule up from the store
+	// the moment it is there, and must not load it in an override left
+	// over from an earlier rule of the id.
+	if err := a.setAddedMode(id, mode, replaced); err != nil {
+		failed(w, err)
+		return
+	}
 	if a.PolicyStore != nil {
 		if err := a.PolicyStore.Put(id, file); err != nil {
 			writeErr(w, http.StatusInternalServerError, "rule saved here, not passed on to the other workers: "+err.Error())
 			return
 		}
-	}
-	if err := a.setAddedMode(id, mode, replaced); err != nil {
-		failed(w, err)
-		return
 	}
 	if _, err := a.Reload(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "rule saved, reload failed: "+err.Error())

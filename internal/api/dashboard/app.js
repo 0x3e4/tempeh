@@ -3603,7 +3603,14 @@
       ? [el("span", { class: "clip", title: clean(p.target) }, tr("rule {rule}: {from} to {to}", { rule: clean(p.target), from: modeName(p.base), to: modeName(p.value) })),
         p.rule ? el("span", { class: "meta" }, " " + [clean(p.rule.title || ""), tr("action {action}", { action: clean(p.rule.action) }),
           tr("{n} hits since loaded", { n: fmt(p.rule.hits) })].filter(Boolean).join(", ")) : el("span", { class: "meta" }, " " + tr("not loaded now"))]
-      : [clean(p.kind) + " " + clean(p.target) + ": " + clean(p.value)];
+      : p.kind === "new_rule"
+        // The rule as tempeh would store it, line by line: the breaks are its own.
+        ? [el("span", { class: "clip", title: clean(p.target) }, tr("new rule {rule}, in shadow", { rule: clean(p.target) })),
+          el("details", { class: "route-more" }, el("summary", {}, tr("the rule")),
+            el("pre", { class: "route-yaml route-yaml--wrap" }, String(p.value || "").split("\n").map(clean).join("\n")))]
+        : [clean(p.kind) + " " + clean(p.target) + ": " + clean(p.value)];
+    const made = (p) => p.kind === "new_rule" ? tr("Confirmed: rule {rule} added in shadow.", { rule: clean(p.target) })
+      : tr("Confirmed and made: {change}.", { change: clean(p.target) + " " + modeName(p.value) });
     const when = (p) => p.state === "open" ? tr("until {time}", { time: stamp(p.expires) })
       : p.decided_by ? tr("by {user}, {time}", { user: clean(p.decided_by), time: stamp(p.decided) }) : stamp(p.expires);
     full($("mcp-proposals"), grid("mcp-proposals", list, [
@@ -3624,7 +3631,7 @@
         el("td", { class: "meta opt--mid nowrap" }, when(p)),
         el("td", { class: "nowrap" },
           p.can_confirm ? sureButton(tr("confirm"), () => doing(() => write("POST", "api/mcp/proposals/" + encodeURIComponent(p.id) + "/confirm"),
-            tr("Confirmed and made: {change}.", { change: clean(p.target) + " " + modeName(p.value) })), "proposal-ok:" + p.id) : null,
+            made(p)), "proposal-ok:" + p.id) : null,
           p.can_confirm && p.can_reject ? " " : null,
           p.can_reject ? sureButton(tr("reject"), () => doing(() => write("POST", "api/mcp/proposals/" + encodeURIComponent(p.id) + "/reject"),
             tr("Rejected: nothing changed.")), "proposal-no:" + p.id) : null,

@@ -19,7 +19,7 @@ type MCPProposal struct {
 	Client string `json:"client"`          // the client, as the dashboard names it
 	Kind   string `json:"kind"`            // what kind of change: "rule_mode"
 	Target string `json:"target"`          // what it changes: the rule's id
-	Value  string `json:"value"`           // what to: the mode
+	Value  string `json:"value"`           // what to: the mode, or a new rule's YAML
 	// Base is what the target was when the client proposed it: if it is
 	// otherwise by the time someone confirms, the proposal is stale and
 	// tempeh does not make it.

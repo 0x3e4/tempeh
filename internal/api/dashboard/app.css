@@ -1355,6 +1355,7 @@ a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color
 .route-plan { display: grid; gap: var(--space-sm); margin-top: var(--space-md); }
 .route-warnings { margin: 0; padding-left: 1.2em; display: grid; gap: var(--space-2xs); }
 .route-yaml { margin: var(--space-xs) 0; padding: var(--space-sm); overflow-x: auto; max-height: 24rem; background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); white-space: pre; }
+.route-yaml--wrap { white-space: pre-wrap; overflow-wrap: anywhere; } /* a proposed rule: nothing past the right edge */
 
 /* What a JA4 says (ja4Help): a modal on paper-2 over the dimmed page, the code's three parts in their own inks,
    the parts as a list of what each says; the ? beside a JA4 quiet until pointed at */
