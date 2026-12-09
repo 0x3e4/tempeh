@@ -247,6 +247,19 @@ func TestMCPDiscovery(t *testing.T) {
 		`resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"`) {
 		t.Fatalf("no token: %d %v %s", resp.StatusCode, resp.Header, data)
 	}
+	// The challenge names every scope offered: a client asks for those, and
+	// a grant to read alone would never see the tools to step up to.
+	if h := resp.Header.Get("WWW-Authenticate"); !strings.Contains(h, `scope="tempeh:read tempeh:operate"`) {
+		t.Errorf("challenge: %s", h)
+	}
+	p := setupMCPWith(t, proposeYAML)
+	if resp, _ := p.do("POST", "/mcp", http.Header{"Content-Type": {"application/json"}}, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`); !strings.Contains(resp.Header.Get("WWW-Authenticate"), `scope="tempeh:read tempeh:operate tempeh:propose"`) {
+		t.Errorf("challenge with propose: %s", resp.Header.Get("WWW-Authenticate"))
+	}
+	r := setupMCPWith(t, strings.Replace(mcpYAML, "    write: true\n", "", 1))
+	if resp, _ := r.do("POST", "/mcp", http.Header{"Content-Type": {"application/json"}}, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`); !strings.Contains(resp.Header.Get("WWW-Authenticate"), `scope="tempeh:read"`) {
+		t.Errorf("challenge to read only: %s", resp.Header.Get("WWW-Authenticate"))
+	}
 	_, data = e.do("GET", "/.well-known/oauth-protected-resource/mcp", nil, "")
 	var prm map[string]any
 	_ = json.Unmarshal(data, &prm)

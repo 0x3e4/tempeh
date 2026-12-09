@@ -131,7 +131,11 @@ func (a *API) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 		if bearer(r) != "" {
 			code = "invalid_token"
 		}
-		a.challenge(w, http.StatusUnauthorized, code, "the access token is not valid, or has run out", scopeRead)
+		// Every scope offered: a client asks for what the challenge names,
+		// and a grant to read hides the tools to act or propose, so it
+		// would never step up to them. The person ticks them on the
+		// consent page, or not.
+		a.challenge(w, http.StatusUnauthorized, code, "the access token is not valid, or has run out", strings.Join(a.scopesOffered(), " "))
 		return
 	}
 	role := a.grantRole(g)

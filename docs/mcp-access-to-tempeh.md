@@ -326,9 +326,13 @@ DELETE get 405, batches are refused.
 
 The authorization endpoint is the dashboard's `/oauth/authorize`. A call
 without a valid token gets 401 with `WWW-Authenticate` naming the
-metadata; a call that would act or propose without the scope gets 403
-`insufficient_scope`, so the client can ask for it. Scopes: `tempeh:read`,
-`tempeh:operate`, `tempeh:propose`.
+metadata and every scope offered, so a client asks for them all and the
+consent page lets the person tick what it may do. A call that would act
+or propose without the scope gets 403 `insufficient_scope`, so the
+client can ask for it. A client allowed only to read before `write` or
+`propose` was turned on is taken back on *configure / access* and
+connected again, as it does not see the tools it lacks. Scopes:
+`tempeh:read`, `tempeh:operate`, `tempeh:propose`.
 
 Claude connects from `160.79.104.0/21` (`allow_from`). Claude Code calls
 from your own machine, and comes back to it on a port of its own.

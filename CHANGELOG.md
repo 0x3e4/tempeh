@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An MCP client could not be allowed to act or propose: the 401
+  challenge named only `tempeh:read`, so clients such as Claude asked
+  for that alone, and a grant to read never lists the tools it could
+  step up from. The challenge now names every scope offered; the
+  consent page still lets the person tick only what the client may do.
 - Connect streaming calls compressed with `Connect-Content-Encoding`,
   and gRPC-Web bodies sent as base64 text (`application/grpc-web-text`),
   reached the upstream with their messages unread by the rules on
