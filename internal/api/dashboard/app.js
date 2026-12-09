@@ -3586,6 +3586,29 @@
     rejected: () => tr("rejected"), expired: () => tr("expired"), failed: () => tr("failed"),
   };
   const modeName = (m) => m === "enforce" ? tr("enforce") : m === "shadow" ? tr("shadow") : m === "off" ? tr("off") : clean(m);
+  // Whose thresholds a proposal changes: every host's, or an entry of
+  // thresholds.hosts.
+  const thresholdsWhom = (target) => target === "thresholds" ? tr("thresholds for every host")
+    : tr("thresholds for {host}", { host: clean(String(target || "").replace(/^thresholds\.hosts\./, "")) });
+  // A proposal of thresholds, with what they would have changed over the
+  // last day, asked when opened (an admin's: who else may confirm one).
+  function thresholdsProposal(p) {
+    const m = /^challenge (\d+), tarpit (\d+), block (\d+)$/.exec(p.value || "");
+    const line = el("span", { class: "clip", title: clean(p.target) }, tr("{what}: {from} to {to}", {
+      what: thresholdsWhom(p.target), to: clean(p.value),
+      from: p.base !== "none of its own" ? clean(p.base) : p.deciding ? tr("none of its own ({deciding} now)", { deciding: clean(p.deciding) }) : tr("none of its own") }));
+    if (!m || p.state !== "open" || !p.can_confirm) return [line];
+    const box = el("div", {});
+    const host = p.target === "thresholds" ? "" : String(p.target).replace(/^thresholds\.hosts\./, "");
+    let asked = false;
+    return [line, el("details", { class: "route-more", ontoggle: (ev) => {
+      if (!ev.target.open || asked) return;
+      asked = true;
+      full(box, el("p", { class: "meta" }, tr("Trying them on the last day's decisions…")));
+      write("POST", "api/thresholds/preview", JSON.stringify({ host, challenge: +m[1], tarpit: +m[2], block: +m[3] }))
+        .then((r) => full(box, ...thresholdsPreviewNodes(r)), (err) => { asked = false; full(box, el("p", { class: "meta" }, mark("warn", clean(err.message)))); });
+    } }, el("summary", {}, tr("what they would have changed")), box)];
+  }
   function renderMCPProposals(rep) {
     const list = (rep.proposals || []).filter((p) => !isGone("proposal:" + p.id));
     const block = $("mcp-proposals-block");
@@ -3608,10 +3631,12 @@
         ? [el("span", { class: "clip", title: clean(p.target) }, tr("new rule {rule}, in shadow", { rule: clean(p.target) })),
           el("details", { class: "route-more" }, el("summary", {}, tr("the rule")),
             el("pre", { class: "route-yaml route-yaml--wrap" }, String(p.value || "").split("\n").map(clean).join("\n")))]
+        : p.kind === "thresholds" ? thresholdsProposal(p)
         : p.kind === "bot_action"
           ? [el("span", {}, tr("{category}: {from} to {to}", { category: catName(p.target), from: botActionName(p.base), to: botActionName(p.value) }))]
           : [clean(p.kind) + " " + clean(p.target) + ": " + clean(p.value)];
-    const made = (p) => p.kind === "new_rule" ? tr("Confirmed: rule {rule} added in shadow.", { rule: clean(p.target) })
+    const made = (p) => p.kind === "thresholds" ? tr("Confirmed and made: {change}.", { change: thresholdsWhom(p.target) + ": " + clean(p.value) })
+      : p.kind === "new_rule" ? tr("Confirmed: rule {rule} added in shadow.", { rule: clean(p.target) })
       : p.kind === "bot_action" ? tr("Confirmed and made: {change}.", { change: catName(p.target) + " " + botActionName(p.value) })
       : tr("Confirmed and made: {change}.", { change: clean(p.target) + " " + modeName(p.value) });
     const when = (p) => p.state === "open" ? tr("until {time}", { time: stamp(p.expires) })
@@ -7350,12 +7375,15 @@
   }
   const ACTION_WORD = { allow: () => tr("let through"), challenge: () => tr("challenged"), tarpit: () => tr("tarpitted"), block: () => tr("blocked"), labyrinth: () => tr("sent into the labyrinth") };
   function renderThresholdsPreview(p) {
-    const box = $("thresholds-preview");
+    full($("thresholds-preview"), ...thresholdsPreviewNodes(p));
+  }
+  // What other thresholds would have changed, as POST thresholds/preview
+  // answers it: on the thresholds page, and under a proposal of them.
+  function thresholdsPreviewNodes(p) {
     if (!p.checked) {
-      full(box, el("p", { class: "meta" }, p.host
+      return [el("p", { class: "meta" }, p.host
         ? tr("No decision of the rules for {host} in the last 24 hours in memory to try them on.", { host: clean(p.host) })
-        : tr("No decision of the rules in the last 24 hours in memory to try them on.")));
-      return;
+        : tr("No decision of the rules in the last 24 hours in memory to try them on."))];
     }
     const vars = { n: fmt(p.checked), when: relative(p.since), changed: fmt(p.changed), host: clean(p.host || "") };
     const head = p.host
@@ -7365,14 +7393,14 @@
         : tr("Of the {n} decisions the rules made since {when}, none would have ended differently.", vars));
     const word = (a) => (ACTION_WORD[a] ? ACTION_WORD[a]() : clean(a));
     const hosts = (thresholding.rep && thresholding.rep.hosts) || [];
-    full(box, el("p", {}, head),
+    return [el("p", {}, head),
       p.shifts.length ? el("ul", {}, ...p.shifts.map((s) => el("li", {},
         tr("{n} {from}, now {to}", { n: fmt(s.count), from: word(s.from), to: word(s.to) }), " ",
         el("button", { type: "button", class: "link", title: tr("Show some of them"),
           onclick: () => { filterQuery(s.samples.map((id) => "id:" + quoteQ(id)).join(" OR ")); } }, tr("some of them"))))) : null,
       p.partial ? el("p", { class: "meta" }, tr("Stopped early: more decisions than it could go through in time.")) : null,
       el("p", { class: "meta" }, tr("Worked out from the rules that matched each request. A client with a solved challenge is not challenged again; a client's reputation counts up to block."),
-        !p.host && hosts.length ? " " + tr("Hosts of their own keep their thresholds.") : ""));
+        !p.host && hosts.length ? " " + tr("Hosts of their own keep their thresholds.") : "")];
   }
   function thresholdsTyped() {
     thresholding.editing = true;

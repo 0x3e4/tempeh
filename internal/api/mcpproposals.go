@@ -16,6 +16,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/classify"
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
@@ -190,6 +191,55 @@ var proposalKinds = map[string]proposalKind{
 			a.setBotRule(w, req)
 		},
 	},
+	"thresholds": {
+		role: RoleAdmin, // as on the dashboard's thresholds page
+		now:  thresholdsNow,
+		valid: func(a *API, target, v string) error {
+			if _, ok := thresholdsNow(a, nil, target); !ok {
+				return errors.New("thresholds for every host, or a host name, an address or *.domain")
+			}
+			th, ok := parseThresholds(v)
+			if !ok {
+				return errors.New("thresholds as: challenge N, tarpit N, block N")
+			}
+			if err := checkThresholds(th); err != nil {
+				return err
+			}
+			cfg := a.Config()
+			return stricterThresholds(th, thresholdsDeciding(cfg, target), cfg.Tarpit.Then == "block")
+		},
+		fresh: func(base, v string) string {
+			if base == v {
+				return "it is " + v + " already"
+			}
+			return ""
+		},
+		title: func(target, v string) string { return target + " to " + v },
+		apply: func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal) {
+			thresholdsMu.Lock()
+			defer thresholdsMu.Unlock()
+			if now, _ := thresholdsNow(a, nil, p.Target); now != p.Base {
+				writeErr(w, http.StatusConflict, "the thresholds changed since they were proposed")
+				return
+			}
+			th, _ := parseThresholds(p.Value) // valid, checked before
+			// What decides those hosts may have gone lower meanwhile (every
+			// host's, or a *.domain's): still stricter than that?
+			cfg := a.Config()
+			if err := stricterThresholds(th, thresholdsDeciding(cfg, p.Target), cfg.Tarpit.Then == "block"); err != nil {
+				writeErr(w, http.StatusConflict, err.Error())
+				return
+			}
+			var host string // "": every host's
+			if h, ok := strings.CutPrefix(p.Target, thTargetHost); ok {
+				host = h
+			}
+			body, _ := json.Marshal(ThresholdsRequest{Host: host, Thresholds: th})
+			req := r.Clone(r.Context())
+			req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+			a.setThresholds(w, req)
+		},
+	},
 }
 
 var botActionMu sync.Mutex
@@ -202,6 +252,85 @@ func botActionNow(a *API, _ ruleIndex, cat string) (string, bool) {
 	}
 	r, _ := a.Edge.BotRule(cat)
 	return r.Action, true
+}
+
+// A proposal of thresholds is for thTargetAll, every host, or
+// thTargetHost and a pattern of thresholds.hosts. Its values read as
+// thresholdsText writes them; thNone is the Base of a host without an
+// entry of its own.
+const (
+	thTargetAll  = "thresholds"
+	thTargetHost = "thresholds.hosts."
+	thNone       = "none of its own"
+)
+
+var thresholdsMu sync.Mutex
+
+func thresholdsNow(a *API, _ ruleIndex, target string) (string, bool) {
+	cfg := a.Config()
+	if target == thTargetAll {
+		return thresholdsText(cfg.Thresholds.Thresholds), true
+	}
+	p, ok := strings.CutPrefix(target, thTargetHost)
+	if q, valid := config.HostPattern(p); !ok || !valid || q != p {
+		return "", false
+	}
+	for _, h := range cfg.ThresholdHosts() {
+		if h.Pattern == p {
+			return thresholdsText(h.Over(cfg.Thresholds.Thresholds)), true
+		}
+	}
+	return thNone, true
+}
+
+// thresholdsDeciding are the thresholds target's hosts are decided by now:
+// its own entry, else the closest entry over it, else thresholds. (A host
+// under a *.domain with an entry of its own keeps it either way.)
+func thresholdsDeciding(cfg *config.Config, target string) engine.Thresholds {
+	all := cfg.Thresholds.Thresholds
+	p, ok := strings.CutPrefix(target, thTargetHost)
+	if !ok {
+		return all
+	}
+	name := strings.TrimPrefix(p, "*.")
+	for _, h := range cfg.ThresholdHosts() { // the closest first
+		rest, wild := strings.CutPrefix(h.Pattern, "*.")
+		if h.Pattern == p || wild && strings.HasSuffix(name, "."+rest) {
+			return h.Over(all)
+		}
+	}
+	return all
+}
+
+func parseThresholds(v string) (engine.Thresholds, bool) {
+	var th engine.Thresholds
+	if _, err := fmt.Sscanf(v, "challenge %d, tarpit %d, block %d", &th.Challenge, &th.Tarpit, &th.Block); err != nil || thresholdsText(th) != v {
+		return th, false
+	}
+	return th, true
+}
+
+// stricterThresholds: a proposal only acts earlier, never later, and
+// changes something. No threshold goes up, and none that acts is turned
+// off (0); one that is off may be turned on. The tarpit's only where a
+// tarpitted request is blocked after the wait (tarpit.then: block): with
+// forward it goes on to the upstream, and a request challenged before
+// would get through, slowly, where it was stopped.
+func stricterThresholds(th, now engine.Thresholds, tarpitBlocks bool) error {
+	later := func(to, from int) bool { return from > 0 && (to == 0 || to > from) }
+	switch {
+	case th == now:
+		return fmt.Errorf("those hosts are decided by %s already", thresholdsText(now))
+	case !tarpitBlocks && th.Tarpit != now.Tarpit:
+		return fmt.Errorf("tarpit stays %d: with tarpit.then forward, a tarpitted request goes on after the wait, where a challenge stops it", now.Tarpit)
+	case later(th.Block, now.Block):
+		return fmt.Errorf("block %d now: a proposal only lowers thresholds", now.Block)
+	case later(th.Tarpit, now.Tarpit):
+		return fmt.Errorf("tarpit %d now: a proposal only lowers thresholds, and never turns one off", now.Tarpit)
+	case later(th.Challenge, now.Challenge):
+		return fmt.Errorf("challenge %d now: a proposal only lowers thresholds, and never turns one off", now.Challenge)
+	}
+	return nil
 }
 
 // ruleNew is the Base of a new rule's proposal: no rule has its id.
@@ -336,6 +465,9 @@ type MCPProposalView struct {
 	DecidedBy string           `json:"decided_by,omitempty"`
 	Note      string           `json:"note,omitempty"`
 	Rule      *MCPProposalRule `json:"rule,omitempty"`
+	// Deciding: for thresholds, those the target's hosts are decided by
+	// now (for a host without its own, every host's or a *.domain's).
+	Deciding string `json:"deciding,omitempty"`
 	// Why says why the one asking may not confirm it now ("" when they
 	// may); CanReject whether they may reject it.
 	Why        string `json:"why,omitempty"`
@@ -420,6 +552,11 @@ func (a *API) proposalView(pr state.MCPProposal, p who, rules ruleIndex) MCPProp
 	if pr.Kind == "rule_mode" {
 		if st, ok := rules[pr.Target]; ok {
 			v.Rule = &MCPProposalRule{Title: st.Title, Action: string(st.Action), Mode: string(st.Mode), Level: st.Level, Hits: st.Hits}
+		}
+	}
+	if pr.Kind == "thresholds" {
+		if _, ok := thresholdsNow(a, nil, pr.Target); ok {
+			v.Deciding = thresholdsText(thresholdsDeciding(a.Config(), pr.Target))
 		}
 	}
 	if pr.Open(time.Now()) {
@@ -702,6 +839,20 @@ func proposeRuleTool(a *API, c *toolCall) (any, error) {
 // proposeBotActionTool proposes what a category of bots gets.
 func proposeBotActionTool(a *API, c *toolCall) (any, error) {
 	return a.asGrant(c, http.MethodPost, "/api/mcp/proposals", ProposalRequest{Kind: "bot_action", Target: c.str("category"), Value: c.str("action"), Reason: c.str("reason")})
+}
+
+// proposeThresholdsTool proposes thresholds, for every host or one.
+func proposeThresholdsTool(a *API, c *toolCall) (any, error) {
+	target := thTargetAll
+	if h := c.str("host"); h != "" {
+		p, ok := config.HostPattern(h)
+		if !ok {
+			return nil, errors.New("host: a host name, an address or *.domain, or none for every host")
+		}
+		target = thTargetHost + p
+	}
+	th := engine.Thresholds{Challenge: c.num("challenge", 0), Tarpit: c.num("tarpit", 0), Block: c.num("block", 0)}
+	return a.asGrant(c, http.MethodPost, "/api/mcp/proposals", ProposalRequest{Kind: "thresholds", Target: target, Value: thresholdsText(th), Reason: c.str("reason")})
 }
 
 // proposalsTool lists what the calling client proposed, and what became of

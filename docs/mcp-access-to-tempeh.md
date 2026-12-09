@@ -71,6 +71,7 @@ Reading is always allowed, as the person may on the dashboard (roles and
 | --- | --- |
 | `tempeh_status` | workers, versions, sync, rules and lists loaded, upstreams |
 | `tempeh_stats` | figures and top lists for 1h, 6h, 24h or all days |
+| `tempeh_thresholds` | the score thresholds, for every host and the hosts with their own |
 | `tempeh_search_decisions` | decisions in memory matching a [Lucene query](built-in-dashboard.md#searching-decisions), 50 at most |
 | `tempeh_search_history` | older ones, the same query, from [the log system](log-shipping-syslog-gelf-loki.md#older-decisions-from-the-log-system); only with `events.history` |
 | `tempeh_decision` | one decision with its trace, as `tempeh ctl why` prints it |
@@ -134,6 +135,7 @@ needs `dashboard.actions`.
 | `tempeh_propose_rule_mode` | proposes a rule's mode: enforce, shadow or off, with a reason |
 | `tempeh_propose_rule` | proposes a new CEL rule, which starts in shadow |
 | `tempeh_propose_bot_action` | proposes to challenge or block a [category of bots](bot-management.md) |
+| `tempeh_propose_thresholds` | proposes lower [thresholds](changing-things-from-the-dashboard.md#the-score-thresholds), for every host or one |
 | `tempeh_proposals` | what this client proposed in the last day, and what became of it |
 
 *configure / mcp* lists the proposals under the grants: the rule, its
@@ -162,6 +164,19 @@ the category's setting changed since, and checks what a proposal holds
 again when it is confirmed, whatever kind it is. Like on the
 *bots* page, this takes the admin role.
 
+**Thresholds.** `tempeh_propose_thresholds` proposes the scores at which
+tempeh challenges, tarpits and blocks, for every host or for one host or
+`*.domain` with thresholds of its own. A proposal only lowers them: none
+goes up, and none that acts is turned off. The tarpit's moves only with
+`tarpit.then: block`. With `forward`, a tarpitted request goes on to the
+upstream after the wait, so a request a challenge stops would get
+through. All this is measured against what decides those hosts now, also
+again right before tempeh writes them, and a proposal that changes
+nothing for them is refused. For a host without its own, the proposal
+shows what decides it now. Opened, *what they would have changed* tries
+them on the last day's decisions, as the thresholds page does. This takes the admin role and a `tempeh.yaml` that
+tempeh writes.
+
 Read the condition of a proposed rule as you would your own. Even in shadow, a rule tells
 the client which requests it matched, through the decisions it may read.
 A condition that tests a header such as `authorization` or `cookie`
@@ -169,7 +184,7 @@ character by character would leak it, a match at a time.
 
 **Who confirms.** By default, the person who allowed the client, with the
 role the change takes on the dashboard (operator for a rule's mode, admin
-for a new rule or a category of bots). With
+for a new rule, a category of bots or thresholds). With
 `four_eyes: true`, an admin other than that person confirms, never the
 person themselves. Turn it on only with two admins or more. A client
 allowed before tempeh kept whose grant it is by the provider's subject is
