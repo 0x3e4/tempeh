@@ -305,6 +305,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/tokens/{id}", write(a.removeToken))
 	mux.HandleFunc("GET /v1/mcp/grants", a.withRole(RoleAdmin, a.listMCPGrants))
 	mux.HandleFunc("DELETE /v1/mcp/grants/{id}", write(a.endMCPGrant))
+	mux.HandleFunc("GET /v1/mcp/proposals", a.withRole(RoleAdmin, a.listProposals))
+	mux.HandleFunc("POST /v1/mcp/proposals/{id}/reject", write(a.rejectProposal)) // confirmed only on the dashboard, by a person
 	mux.HandleFunc("GET /v1/mcp/endpoints", read(a.listMCPEndpoints))
 	mux.HandleFunc("POST /v1/mcp/endpoints", write(a.addMCPEndpoint))
 	mux.HandleFunc("PUT /v1/mcp/endpoints/{name...}", write(a.setMCPEndpoint))

@@ -40,6 +40,9 @@ import (
 const (
 	scopeRead    = "tempeh:read"
 	scopeOperate = "tempeh:operate"
+	// scopePropose: the client may propose changes a person confirms on
+	// the dashboard (mcpproposals.go).
+	scopePropose = "tempeh:propose"
 
 	mcpCodeTTL      = time.Minute
 	maxTokenBody    = 8 << 10
@@ -188,7 +191,7 @@ func sameResource(got, want string) bool {
 func scopes(s string) []string {
 	var out []string
 	for _, f := range strings.Fields(s) {
-		if (f == scopeRead || f == scopeOperate) && !slices.Contains(out, f) {
+		if (f == scopeRead || f == scopeOperate || f == scopePropose) && !slices.Contains(out, f) {
 			out = append(out, f)
 		}
 	}
@@ -350,10 +353,14 @@ func (a *API) resourceMetadata(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) scopesOffered() []string {
+	out := []string{scopeRead}
 	if a.mcpConf().Write {
-		return []string{scopeRead, scopeOperate}
+		out = append(out, scopeOperate)
 	}
-	return []string{scopeRead}
+	if a.mcpConf().Propose {
+		out = append(out, scopePropose)
+	}
+	return out
 }
 
 // serverMetadata is the authorization server's metadata (RFC 8414).
@@ -684,7 +691,8 @@ type MCPGrantView struct {
 	Registered   bool      `json:"registered"` // dynamically, without a URL of its own
 	RedirectHost string    `json:"redirect_host"`
 	Scope        string    `json:"scope"`
-	Role         string    `json:"role"` // what it may do now
+	Role         string    `json:"role"`              // what it may do now
+	Propose      bool      `json:"propose,omitempty"` // and whether it may propose changes now
 	Created      time.Time `json:"created"`
 	Refreshed    time.Time `json:"refreshed"`
 	Expires      time.Time `json:"expires"`
@@ -692,15 +700,18 @@ type MCPGrantView struct {
 
 // MCPGrants is what GET /api/mcp/grants and /v1/mcp/grants answer.
 type MCPGrants struct {
-	Enabled bool           `json:"enabled"`
-	URL     string         `json:"url,omitempty"`
-	Write   bool           `json:"write"`
-	Grants  []MCPGrantView `json:"grants"`
+	Enabled bool   `json:"enabled"`
+	URL     string `json:"url,omitempty"`
+	Write   bool   `json:"write"`
+	// Propose: dashboard.mcp.propose; FourEyes: dashboard.mcp.four_eyes.
+	Propose  bool           `json:"propose,omitempty"`
+	FourEyes bool           `json:"four_eyes,omitempty"`
+	Grants   []MCPGrantView `json:"grants"`
 }
 
 func (a *API) grantViews(keep func(state.MCPGrant) bool) MCPGrants {
 	m := a.mcpConf()
-	out := MCPGrants{Enabled: m.Enabled() && a.MCP != nil, Write: m.Write, Grants: []MCPGrantView{}}
+	out := MCPGrants{Enabled: m.Enabled() && a.MCP != nil, Write: m.Write, Propose: m.Propose, FourEyes: m.FourEyes, Grants: []MCPGrantView{}}
 	if !out.Enabled {
 		return out
 	}
@@ -711,7 +722,7 @@ func (a *API) grantViews(keep func(state.MCPGrant) bool) MCPGrants {
 		}
 		out.Grants = append(out.Grants, MCPGrantView{ID: g.ID, User: g.User, Client: g.ClientName, ClientID: g.ClientID,
 			Registered: !clientmeta.IsURL(g.ClientID), RedirectHost: g.RedirectHost, Scope: g.Scope, Role: a.grantRole(g).String(),
-			Created: g.Created, Refreshed: g.Refreshed, Expires: g.Expires})
+			Propose: a.mayPropose(g), Created: g.Created, Refreshed: g.Refreshed, Expires: g.Expires})
 	}
 	return out
 }

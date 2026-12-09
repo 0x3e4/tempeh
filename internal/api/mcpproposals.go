@@ -1,0 +1,457 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/audit"
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/state"
+)
+
+// Proposals (dashboard.mcp.propose): an MCP client with the scope
+// tempeh:propose proposes a change, and tempeh makes it only when a person
+// confirms it on the dashboard: the person who allowed the client, or with
+// dashboard.mcp.four_eyes an admin other than them. It is made through the
+// dashboard's own handler for that change, as the person who confirmed it,
+// with their role and the page's checks (dashboard.actions, Origin); the
+// audit record names the proposal, the client and whom it came from. A
+// proposal that waits longer than 30 minutes, or whose target changed
+// since, is never made.
+
+// proposalKind is what tempeh knows of a kind of proposal.
+type proposalKind struct {
+	// role is what confirming it takes: what the same change takes on the
+	// dashboard.
+	role Role
+	// now is the target's value now (what Base is compared with); false
+	// when there is no such target.
+	now func(rules ruleIndex, target string) (string, bool)
+	// valid checks a proposed value.
+	valid func(value string) bool
+	// apply makes the change through the dashboard's own handler.
+	apply func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal)
+}
+
+var proposalKinds = map[string]proposalKind{
+	"rule_mode": {
+		role: RoleOperator,
+		now: func(rules ruleIndex, id string) (string, bool) {
+			st, ok := rules[id]
+			return string(st.Mode), ok
+		},
+		valid: func(v string) bool {
+			return v == string(engine.ModeEnforce) || v == string(engine.ModeShadow) || v == string(engine.ModeOff)
+		},
+		apply: func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal) {
+			// Once more, just before: what changed since the check is not
+			// overwritten. A change on another host this worker has not
+			// loaded yet is out of its sight (it takes them up within
+			// moments).
+			if st, ok := a.findRule(p.Target); !ok || string(st.Mode) != p.Base {
+				writeErr(w, http.StatusConflict, "the rule changed since it was proposed")
+				return
+			}
+			body, _ := json.Marshal(ModeRequest{Mode: p.Value})
+			req := r.Clone(r.Context()) // the same audit record
+			req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+			req.SetPathValue("id", p.Target)
+			a.setRuleMode(w, req)
+		},
+	},
+}
+
+// ruleIndex is the loaded rules by id, read once for a whole list.
+type ruleIndex map[string]engine.RuleStat
+
+func (a *API) ruleIndex() ruleIndex {
+	stats := a.Edge.Engine.Rules().Stats()
+	out := make(ruleIndex, len(stats))
+	for _, st := range stats {
+		out[st.ID] = st
+	}
+	return out
+}
+
+// mayPropose reports whether grant g may propose now: the scope,
+// dashboard.mcp.propose, and its person an operator as dashboard.roles
+// reads them today. The scope to act has no part in it.
+func (a *API) mayPropose(g state.MCPGrant) bool {
+	d := &a.Config().Dashboard
+	return hasScope(g.Scope, scopePropose) && d.MCP.Propose && roleFor(d.Roles, g.Auth, g.Names) >= RoleOperator
+}
+
+// proposedBy is the grant a proposal came from, as far as ownedBy asks.
+func proposedBy(p state.MCPProposal) state.MCPGrant {
+	return state.MCPGrant{User: p.User, Owner: p.Owner}
+}
+
+// MCPProposalRule is what a proposal to change a rule's mode changes, as
+// tempeh has it now. Title comes from the rule's file: from a shared rule
+// set, someone else wrote it.
+type MCPProposalRule struct {
+	Title  string `json:"title,omitempty"`
+	Action string `json:"action"`
+	Mode   string `json:"mode"`
+	Level  string `json:"level,omitempty"`
+	Hits   uint64 `json:"hits"` // since the rules were loaded, on this worker
+}
+
+// MCPProposalView is a proposal as GET /api/mcp/proposals lists it.
+type MCPProposalView struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+	Value  string `json:"value"`
+	Base   string `json:"base"`
+	// Reason is what the client gave as its reason: its own text.
+	Reason    string           `json:"reason,omitempty"`
+	User      string           `json:"user"`
+	Client    string           `json:"client"`
+	State     string           `json:"state"`
+	Created   time.Time        `json:"created"`
+	Expires   time.Time        `json:"expires"`
+	Decided   time.Time        `json:"decided,omitzero"`
+	DecidedBy string           `json:"decided_by,omitempty"`
+	Note      string           `json:"note,omitempty"`
+	Rule      *MCPProposalRule `json:"rule,omitempty"`
+	// Why says why the one asking may not confirm it now ("" when they
+	// may); CanReject whether they may reject it.
+	Why        string `json:"why,omitempty"`
+	CanConfirm bool   `json:"can_confirm"`
+	CanReject  bool   `json:"can_reject"`
+}
+
+// MCPProposals is what GET /api/mcp/proposals and /v1/mcp/proposals
+// answer.
+type MCPProposals struct {
+	Enabled   bool              `json:"enabled"`
+	Propose   bool              `json:"propose"`
+	FourEyes  bool              `json:"four_eyes"`
+	Proposals []MCPProposalView `json:"proposals"`
+}
+
+// confirmRefused says why p may not confirm proposal pr now, "" when they
+// may. The page's own checks (dashboard.actions, Origin) are the
+// handler's.
+func (a *API) confirmRefused(pr state.MCPProposal, p who, rules ruleIndex) string {
+	m := a.mcpConf()
+	k, ok := proposalKinds[pr.Kind]
+	switch {
+	case !ok:
+		return "tempeh does not know this kind of proposal"
+	case !pr.Open(time.Now()):
+		return "it is no longer open"
+	case !m.Propose:
+		return "dashboard.mcp.propose is off"
+	case !a.Config().Dashboard.Actions:
+		return "changes through the dashboard are off (dashboard.actions)"
+	}
+	// The client's standing as it is now: what it could no longer propose
+	// is not made either.
+	g, alive := a.MCP.Grant(pr.Grant)
+	switch {
+	case !alive:
+		return "the client that proposed it was taken back"
+	case !a.mayPropose(g):
+		return "the client may no longer propose: its scope, or the role of whoever allowed it, changed"
+	case !a.grantClientAllowed(g):
+		return "dashboard.mcp.clients no longer lets the client in"
+	}
+	if m.FourEyes {
+		if pr.Owner == "" {
+			// Allowed before tempeh kept whom a grant belongs to stably:
+			// a name alone cannot tell two people apart for certain.
+			return "with dashboard.mcp.four_eyes, the client must be allowed again first"
+		}
+		if p.role < RoleAdmin {
+			return "with dashboard.mcp.four_eyes, an admin confirms proposals"
+		}
+		if ownedBy(proposedBy(pr), p) {
+			return "with dashboard.mcp.four_eyes, another admin confirms what your own client proposed"
+		}
+	} else {
+		if !ownedBy(proposedBy(pr), p) {
+			return "only " + pr.User + ", who allowed the client, confirms it"
+		}
+		if p.role < k.role {
+			return fmt.Sprintf("this takes the %s role", k.role)
+		}
+	}
+	now, ok := k.now(rules, pr.Target)
+	if !ok {
+		return "tempeh no longer has " + pr.Target
+	}
+	if now != pr.Base {
+		return fmt.Sprintf("it changed since it was proposed (%s then, %s now)", pr.Base, now)
+	}
+	return ""
+}
+
+func (a *API) proposalView(pr state.MCPProposal, p who, rules ruleIndex) MCPProposalView {
+	v := MCPProposalView{ID: pr.ID, Kind: pr.Kind, Target: pr.Target, Value: pr.Value, Base: pr.Base, Reason: pr.Reason,
+		User: pr.User, Client: pr.Client, State: pr.State, Created: pr.Created, Expires: pr.Expires,
+		Decided: pr.Decided, DecidedBy: pr.DecidedBy, Note: pr.Note}
+	if pr.Kind == "rule_mode" {
+		if st, ok := rules[pr.Target]; ok {
+			v.Rule = &MCPProposalRule{Title: st.Title, Action: string(st.Action), Mode: string(st.Mode), Level: st.Level, Hits: st.Hits}
+		}
+	}
+	if pr.Open(time.Now()) {
+		v.Why = a.confirmRefused(pr, p, rules)
+		v.CanConfirm = v.Why == ""
+		v.CanReject = p.role >= RoleAdmin || ownedBy(proposedBy(pr), p)
+	}
+	return v
+}
+
+// listProposals: an admin sees every proposal, everyone else those of
+// their own clients.
+func (a *API) listProposals(w http.ResponseWriter, r *http.Request) {
+	p := whoFrom(r)
+	if !strings.HasPrefix(r.URL.Path, "/api/") { // the admin API: its token's role decides (withRole)
+		p = who{user: callerName(r), role: RoleAdmin}
+	}
+	m := a.mcpConf()
+	out := MCPProposals{Enabled: m.Enabled() && a.MCP != nil, Propose: m.Propose, FourEyes: m.FourEyes, Proposals: []MCPProposalView{}}
+	if out.Enabled {
+		rules := a.ruleIndex()
+		for _, pr := range a.MCP.Proposals() {
+			if p.role >= RoleAdmin || ownedBy(proposedBy(pr), p) {
+				out.Proposals = append(out.Proposals, a.proposalView(pr, p, rules))
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// callerName is the admin API token a request came with, for the record
+// of who decided.
+func callerName(r *http.Request) string {
+	if c, ok := r.Context().Value(callerKey{}).(caller); ok {
+		return "token:" + c.name
+	}
+	return "token"
+}
+
+func (a *API) noteProposal(r *http.Request, pr state.MCPProposal) {
+	note(r, "kind", pr.Kind, "target", pr.Target, "value", pr.Value,
+		"proposed_by", pr.User, "client", pr.Client, "mcp_grant", pr.Grant)
+}
+
+// confirmProposal confirms a proposal and makes the change, as the person
+// confirming. Only on the dashboard, behind its checks (dashboardAction):
+// a person decides there, with the change in front of them.
+func (a *API) confirmProposal(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	note(r, "proposal", id)
+	if a.MCP == nil {
+		writeErr(w, http.StatusNotFound, "no such proposal")
+		return
+	}
+	p := whoFrom(r)
+	pr, ok := a.MCP.Proposal(id)
+	if !ok || p.role < RoleAdmin && !ownedBy(proposedBy(pr), p) {
+		writeErr(w, http.StatusNotFound, "no such proposal")
+		return
+	}
+	a.noteProposal(r, pr)
+	rules := a.ruleIndex()
+	if why := a.confirmRefused(pr, p, rules); why != "" {
+		writeErr(w, http.StatusConflict, why)
+		return
+	}
+	// Taken out of waiting once, whatever worker and host: then made.
+	took, err := a.MCP.Decide(id, p.user, true, "", func(e state.MCPProposal) error {
+		if why := a.confirmRefused(e, p, rules); why != "" {
+			return errors.New(why)
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, state.ErrProposalGone) {
+			writeErr(w, http.StatusConflict, err.Error())
+		} else {
+			failed(w, err)
+		}
+		return
+	}
+	mw := &memWriter{h: http.Header{}}
+	proposalKinds[took.Kind].apply(a, mw, r, took)
+	made, why := mw.code < 300, ""
+	if !made {
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(mw.buf.Bytes(), &e)
+		why = clip(cmpOr(e.Error, fmt.Sprintf("tempeh answered %d", mw.code)), 300)
+		if mw.code >= 500 {
+			// Saved, then the reload failed, say: it may be in effect.
+			why = "it may have been made, look: " + why
+		}
+	}
+	note(r, "made", made)
+	fin, err := a.MCP.Finish(id, made, why)
+	if err != nil {
+		note(r, "finish_error", err.Error()) // the proposal shows as failed after two minutes
+		fin = took
+	}
+	if !made {
+		writeErr(w, http.StatusConflict, "confirmed, but not made: "+why)
+		return
+	}
+	writeJSON(w, http.StatusOK, a.proposalView(fin, p, a.ruleIndex()))
+}
+
+// rejectProposal: the person whose client proposed it, or an admin. On
+// the dashboard, like taking a grant back, it takes no dashboard.actions
+// (refusing a change is always safe) but a request from its pages.
+func (a *API) rejectProposal(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	note(r, "proposal", id)
+	dash := strings.HasPrefix(r.URL.Path, "/api/")
+	p := whoFrom(r)
+	if dash {
+		note(r, "user", p.user, "role", p.role.String())
+		if !actionAsked(r) || !sameOrigin(r, a.Config().Dashboard.Hosts) {
+			writeErr(w, http.StatusForbidden, "not from a page of this dashboard")
+			return
+		}
+	} else {
+		p = who{user: callerName(r), role: RoleAdmin}
+	}
+	if a.MCP == nil {
+		writeErr(w, http.StatusNotFound, "no such proposal")
+		return
+	}
+	pr, ok := a.MCP.Proposal(id)
+	if !ok || p.role < RoleAdmin && !ownedBy(proposedBy(pr), p) {
+		writeErr(w, http.StatusNotFound, "no such proposal")
+		return
+	}
+	a.noteProposal(r, pr)
+	took, err := a.MCP.Decide(id, p.user, false, "", nil)
+	if err != nil {
+		if errors.Is(err, state.ErrProposalGone) {
+			writeErr(w, http.StatusConflict, err.Error())
+		} else {
+			failed(w, err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, a.proposalView(took, p, a.ruleIndex()))
+}
+
+// ProposalRequest is what the tools that propose send, in process.
+type ProposalRequest struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+	Value  string `json:"value"`
+	Reason string `json:"reason"`
+}
+
+// addProposal keeps what an MCP client proposes (in process only: the
+// tools that propose call it, behind the grant's own checks).
+func (a *API) addProposal(w http.ResponseWriter, r *http.Request, g state.MCPGrant) {
+	var req ProposalRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	reason, _ := clean(clip(req.Reason, 200)).(string)
+	note(r, "kind", req.Kind, "target", clip(req.Target, 128), "value", clip(req.Value, 32), "reason", reason)
+	k, ok := proposalKinds[req.Kind]
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "tempeh does not take this kind of proposal")
+		return
+	}
+	if !k.valid(req.Value) {
+		writeErr(w, http.StatusBadRequest, "not a value this proposal may have")
+		return
+	}
+	if a.mcpConf().FourEyes && g.Owner == "" {
+		writeErr(w, http.StatusForbidden, "with dashboard.mcp.four_eyes, the person allows this client again before it proposes")
+		return
+	}
+	base, ok := k.now(a.ruleIndex(), req.Target)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "tempeh has no "+clip(req.Target, 128))
+		return
+	}
+	if base == req.Value {
+		writeErr(w, http.StatusConflict, "it is "+base+" already")
+		return
+	}
+	pr, existed, err := a.MCP.Propose(state.MCPProposal{Grant: g.ID, User: g.User, Owner: g.Owner, Client: clientLabel(g),
+		Kind: req.Kind, Target: req.Target, Value: req.Value, Base: base, Reason: reason})
+	if errors.Is(err, state.ErrProposalLimit) || errors.Is(err, state.ErrProposalsFull) {
+		writeErr(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
+	if err != nil {
+		failed(w, err)
+		return
+	}
+	note(r, "proposal", pr.ID, "existed", existed)
+	m := a.mcpConf()
+	link := m.DashboardURL + "?page=settings&sec=mcp"
+	whom := "the person who allowed this client (" + g.User + ")"
+	if m.FourEyes {
+		whom = "an admin other than " + g.User
+	}
+	if !existed && a.Edge != nil && a.Edge.Notifier.Enabled(notify.MCP) {
+		a.Edge.Notifier.Notify(notify.Event{Kind: notify.MCP, Severity: notify.Info,
+			Title: "MCP proposal: " + notify.Untrusted(req.Kind+" "+req.Target+" to "+req.Value, 120),
+			Lines: []string{"from " + notify.Untrusted(clientLabel(g), 80) + " for " + notify.Untrusted(g.User, 80),
+				"confirm or reject by " + pr.Expires.UTC().Format("15:04 UTC") + ": " + link}})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"proposal": pr.ID, "state": pr.State, "expires": pr.Expires,
+		"already_proposed": existed, "confirm_at": link,
+		"next": "Nothing changed yet: " + whom + " confirms or rejects it on the dashboard, by " + pr.Expires.UTC().Format(time.RFC3339) + ". tempeh_proposals tells what became of it."})
+}
+
+// proposeRuleModeTool proposes a rule's mode.
+func proposeRuleModeTool(a *API, c *toolCall) (any, error) {
+	return a.asGrant(c, http.MethodPost, "/api/mcp/proposals", ProposalRequest{Kind: "rule_mode", Target: c.str("rule"), Value: c.str("mode"), Reason: c.str("reason")})
+}
+
+// proposalsTool lists what the calling client proposed, and what became of
+// it.
+func proposalsTool(a *API, c *toolCall) (any, error) {
+	out := []map[string]any{}
+	for _, pr := range a.MCP.Proposals() {
+		if pr.Grant != c.g.ID {
+			continue
+		}
+		e := map[string]any{"proposal": pr.ID, "kind": pr.Kind, "target": pr.Target, "value": pr.Value, "state": pr.State,
+			"created": pr.Created, "expires": pr.Expires}
+		if !pr.Decided.IsZero() {
+			e["decided"] = pr.Decided // not by whom: the model needs no names of the people deciding
+		}
+		if pr.Note != "" {
+			e["note"] = pr.Note
+		}
+		out = append(out, e)
+	}
+	return map[string]any{"proposals": out}, nil
+}
+
+// proposeHandler is the in-process endpoint the tools that propose call.
+func (a *API) proposeHandler() http.HandlerFunc {
+	return a.audited(func(w http.ResponseWriter, r *http.Request) {
+		g, ok := r.Context().Value(mcpGrantKey{}).(state.MCPGrant)
+		if !ok || g.ID == "" || !a.mayPropose(g) || a.MCP == nil {
+			writeErr(w, http.StatusForbidden, "a proposal takes an operator's grant with tempeh:propose") // again here: no path to it without one
+			return
+		}
+		note(r, "actor_type", audit.ActorMCP, "actor", g.User, "client", clientLabel(g), "mcp_grant", g.ID)
+		a.addProposal(w, r, g)
+	})
+}

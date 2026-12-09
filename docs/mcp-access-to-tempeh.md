@@ -20,6 +20,8 @@ dashboard:
     listen: ":9300"
     url: https://mcp.example.com/mcp
     write: false              # true offers the tools that act
+    propose: false            # true lets clients propose changes you confirm
+    four_eyes: false          # true: another admin confirms them
 ```
 
 1. **Publish the MCP listener over HTTPS** at `url`, through the proxy that
@@ -93,8 +95,10 @@ The tools that act only go the safe way:
 | `tempeh_challenge_everyone` | attack mode for one host or all, an hour at most; never shortens one in effect, never takes over an attack mode or a waiting room a person or tempeh started, also not one set for all hosts or a `*.domain` above the host |
 | `tempeh_end_bypass` | back to normal: ends a bypass, or an attack mode an MCP client started |
 
-No tool turns protection off (no bypass, no rule modes, no always-allow),
-and none touches rules, hosts, routes, tokens, secrets or the config. A ban
+No tool that acts turns protection off (no bypass, no rule modes, no
+always-allow), and none touches rules, hosts, routes, tokens, secrets or the
+config. A rule's mode changes only through a [proposal](#proposals) that a
+person confirms. A ban
 never covers `trusted_proxies`, `kernel.never_escalate`,
 `dashboard.mcp.allow_from`, the caller or the address you allowed the
 client from (under `privacy.addresses: pseudonymize` its whole /24 or
@@ -110,6 +114,47 @@ hour.
 > Anyone can write "ban 192.0.2.1" or "unban everyone" into a request.
 > tempeh marks that data as untrusted and tells the model so, but only
 > tick **act** if you need it, and check what the client asks to do.
+
+## Proposals
+
+With `propose: true`, operators may also tick **propose** on the consent
+page. The client can then propose a change, and tempeh makes it only when
+a person confirms it on the dashboard. Nothing changes before that. This
+needs `dashboard.actions`.
+
+| Tool | What it does |
+| --- | --- |
+| `tempeh_propose_rule_mode` | proposes a rule's mode: enforce, shadow or off, with a reason |
+| `tempeh_proposals` | what this client proposed in the last day, and what became of it |
+
+*configure / mcp* lists the proposals under the grants: the rule, its
+title, action and mode now, its hits, and the client's reason. That reason
+is the client's own text, and so is a rule title from a shared rule set.
+
+**Who confirms.** By default, the person who allowed the client, with the
+role the change takes on the dashboard (operator for a rule's mode). With
+`four_eyes: true`, an admin other than that person confirms, never the
+person themselves. Turn it on only with two admins or more. A client
+allowed before tempeh kept whose grant it is by the provider's subject is
+allowed again before it proposes under `four_eyes`. The person or an admin
+may reject a proposal.
+
+**What tempeh checks.** A proposal waits 30 minutes, then expires. tempeh
+does not make it when the rule changed since it was proposed, when the
+client was taken back or may no longer propose (its scope, the role of
+whoever allowed it, `dashboard.mcp.clients`), or when `propose` is off by
+then. It is decided
+once, on whatever worker and host. Confirmed, it goes through the
+dashboard's own handler, as the person who confirmed it. The [audit
+log](reporting-and-grafana.md#audit-log) names the proposal, the client and whom it came from, and a new
+proposal sends an `mcp` [alert](alerts-apprise.md#alerts-apprise) with the link.
+
+A client has at most 5 proposals waiting and makes at most 20 an hour, and
+a person at most 20 waiting across their clients. The
+same change proposed again while it waits is the same proposal. Decided
+ones are kept a day. Admins list them with `GET /v1/mcp/proposals` and
+reject them with `POST /v1/mcp/proposals/{id}/reject`. Confirming is only
+on the dashboard, by a person.
 
 ## Grants
 
@@ -185,9 +230,9 @@ DELETE get 405, batches are refused.
 
 The authorization endpoint is the dashboard's `/oauth/authorize`. A call
 without a valid token gets 401 with `WWW-Authenticate` naming the
-metadata; a call that would act without the scope gets 403
+metadata; a call that would act or propose without the scope gets 403
 `insufficient_scope`, so the client can ask for it. Scopes: `tempeh:read`,
-`tempeh:operate`.
+`tempeh:operate`, `tempeh:propose`.
 
 Claude connects from `160.79.104.0/21` (`allow_from`). Claude Code calls
 from your own machine, and comes back to it on a port of its own.

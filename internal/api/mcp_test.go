@@ -46,7 +46,12 @@ type mcpEnv struct {
 
 func setupMCP(t *testing.T) *mcpEnv {
 	t.Helper()
-	e := &mcpEnv{env: setupWith(t, mcpYAML)}
+	return setupMCPWith(t, mcpYAML)
+}
+
+func setupMCPWith(t *testing.T, conf string) *mcpEnv {
+	t.Helper()
+	e := &mcpEnv{env: setupWith(t, conf)}
 	e.cfg.Store(e.a.Config())
 	e.a.Config = e.cfg.Load
 	var err error
@@ -130,14 +135,25 @@ var goRe = regexp.MustCompile(`auth__go" href="([^"]+)"`)
 // browser back to.
 func (e *mcpEnv) allow(q url.Values, user, groups string, operate bool) *url.URL {
 	e.t.Helper()
+	var ticks []string
+	if operate {
+		ticks = append(ticks, "operate")
+	}
+	return e.allowTicked(q, user, groups, ticks...)
+}
+
+// allowTicked walks the consent page as user with the scopes ticked
+// (operate, propose).
+func (e *mcpEnv) allowTicked(q url.Values, user, groups string, ticks ...string) *url.URL {
+	e.t.Helper()
 	resp, page := e.browse("GET", "/oauth/authorize?"+q.Encode(), user, groups, nil, nil)
 	m := consentRe.FindStringSubmatch(page)
 	if resp.StatusCode != 200 || m == nil {
 		e.t.Fatalf("consent page: %d %s", resp.StatusCode, page)
 	}
 	form := url.Values{"consent": {html.UnescapeString(m[1])}, "decision": {"allow"}}
-	if operate {
-		form.Set("operate", "on")
+	for _, k := range ticks {
+		form.Set(k, "on")
 	}
 	resp, page = e.browse("POST", "/oauth/authorize?"+q.Encode(), user, groups, form,
 		http.Header{"Origin": {"null"}, "Sec-Fetch-Site": {"same-origin"}}) // as a browser sends it under Referrer-Policy no-referrer
@@ -176,9 +192,19 @@ func (e *mcpEnv) token(form url.Values) (int, map[string]any) {
 // signIn runs the whole flow for user and returns the tokens.
 func (e *mcpEnv) signIn(user, groups string, scope string, operate bool) (clientID, access, refresh string) {
 	e.t.Helper()
+	var ticks []string
+	if operate {
+		ticks = append(ticks, "operate")
+	}
+	return e.signInTicked(user, groups, scope, ticks...)
+}
+
+// signInTicked runs the whole flow for user with the scopes ticked.
+func (e *mcpEnv) signInTicked(user, groups string, scope string, ticks ...string) (clientID, access, refresh string) {
+	e.t.Helper()
 	redirect := "https://client.example.org/cb"
 	clientID = e.register(redirect)
-	back := e.allow(authorizeQuery(clientID, redirect, scope), user, groups, operate)
+	back := e.allowTicked(authorizeQuery(clientID, redirect, scope), user, groups, ticks...)
 	if back.Query().Get("state") != "xyz" || back.Query().Get("iss") != "https://mcp.example.com" || back.Host != "client.example.org" {
 		e.t.Fatalf("sent back to %s", back)
 	}

@@ -189,6 +189,8 @@ dashboard:
   #   dashboard_url: ""                  # where browsers reach the dashboard (the consent page); default from oidc.redirect_url or hosts
   #   hosts: []                          # more Host headers the listener answers to
   #   write: false                       # offer the tools that act, to operators who tick them
+  #   propose: false                     # let clients propose changes (a rule's mode) a person confirms on the dashboard; needs dashboard.actions
+  #   four_eyes: false                   # a proposal is confirmed by another admin, never by whoever allowed the client
   #   clients: []                        # only these clients: client_id URLs, or their hosts (claude.ai)
   #   registration: false                # dynamic client registration (RFC 7591), for older clients only
   #   allow_from: []                     # only these addresses: 160.79.104.0/21 for claude.ai (Claude Code calls from your machine)

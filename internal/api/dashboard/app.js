@@ -3570,11 +3570,66 @@
         el("td", { class: "fill-wide" }, el("span", { class: "clip", title: clean(g.client_id) + (g.redirect_host ? ", " + tr("back to {host}", { host: clean(g.redirect_host) }) : "") },
           clean(g.client)), el("span", { class: "meta" }, " " + (g.registered ? tr("registered") : clean(urlHost(g.client_id))))),
         others ? el("td", { class: "nowrap" }, el("span", { class: "clip clip--short", title: clean(g.user) }, clean(g.user))) : null,
-        el("td", { class: "nowrap" }, g.role === "none" ? tr("nothing (no role)") : g.role === "operator" ? tr("read, act") : tr("read")),
+        el("td", { class: "nowrap" }, g.role === "none" ? tr("nothing (no role)") : g.role === "operator" ? (g.propose ? tr("read, act, propose") : tr("read, act")) : g.propose ? tr("read, propose") : tr("read")),
         el("td", { class: "meta opt nowrap" }, stamp(g.refreshed)),
         el("td", { class: "meta opt--mid nowrap" }, stamp(g.expires)),
         el("td", { class: "nowrap" }, sureButton(tr("take back"), () => doing(removal("mcp:" + g.id, "api/mcp/grants/" + encodeURIComponent(g.id)),
           tr("{client} taken back: it can no longer use tempeh.", { client: clean(g.client) })), "mcp:" + g.id))), { label: tr("MCP client pages") }));
+  }
+
+  // What MCP clients proposed (dashboard.mcp.propose): tempeh makes a change
+  // only when a person confirms it here, as that person. The reason is the
+  // client's own text, and a rule's title may come from a shared rule set:
+  // both are shown as text, for what they are.
+  const PROPOSAL_STATES = {
+    open: () => tr("waiting"), applying: () => tr("being made"), confirmed: () => tr("confirmed"),
+    rejected: () => tr("rejected"), expired: () => tr("expired"), failed: () => tr("failed"),
+  };
+  const modeName = (m) => m === "enforce" ? tr("enforce") : m === "shadow" ? tr("shadow") : m === "off" ? tr("off") : clean(m);
+  function renderMCPProposals(rep) {
+    const list = (rep.proposals || []).filter((p) => !isGone("proposal:" + p.id));
+    const block = $("mcp-proposals-block");
+    block.hidden = !rep.enabled || !rep.propose && !list.length;
+    if (block.hidden) return;
+    $("mcp-proposals-meta").textContent = rep.four_eyes
+      ? tr("Changes MCP clients proposed. tempeh makes one only when an admin other than whoever allowed the client confirms it, within 30 minutes.")
+      : tr("Changes MCP clients proposed. tempeh makes one only when whoever allowed the client confirms it, within 30 minutes.");
+    if (!list.length) {
+      empty($("mcp-proposals"), tr("No proposals."), tr("A client allowed to propose asks here before anything changes."));
+      return;
+    }
+    const others = list.some((p) => p.user !== list[0].user);
+    const what = (p) => p.kind === "rule_mode"
+      ? [el("span", { class: "clip", title: clean(p.target) }, tr("rule {rule}: {from} to {to}", { rule: clean(p.target), from: modeName(p.base), to: modeName(p.value) })),
+        p.rule ? el("span", { class: "meta" }, " " + [clean(p.rule.title || ""), tr("action {action}", { action: clean(p.rule.action) }),
+          tr("{n} hits since loaded", { n: fmt(p.rule.hits) })].filter(Boolean).join(", ")) : el("span", { class: "meta" }, " " + tr("not loaded now"))]
+      : [clean(p.kind) + " " + clean(p.target) + ": " + clean(p.value)];
+    const when = (p) => p.state === "open" ? tr("until {time}", { time: stamp(p.expires) })
+      : p.decided_by ? tr("by {user}, {time}", { user: clean(p.decided_by), time: stamp(p.decided) }) : stamp(p.expires);
+    full($("mcp-proposals"), grid("mcp-proposals", list, [
+      { key: "change", label: tr("proposed change"), sort: (p) => p.target },
+      { key: "client", label: tr("client"), sort: (p) => p.client },
+      others ? { key: "for", label: tr("for"), sort: (p) => p.user } : null,
+      { key: "reason", label: tr("the client's reason"), cls: "opt" },
+      { key: "state", label: tr("state"), sort: (p) => p.state },
+      { key: "when", label: tr("when"), cls: "opt--mid", sort: (p) => Date.parse(p.created) },
+      actionsCol(),
+    ], (p) => el("tr", { key: p.id },
+        el("td", { class: "fill-wide" }, what(p)),
+        el("td", { class: "nowrap" }, el("span", { class: "clip clip--short", title: clean(p.client) }, clean(p.client))),
+        others ? el("td", { class: "nowrap" }, el("span", { class: "clip clip--short", title: clean(p.user) }, clean(p.user))) : null,
+        el("td", { class: "meta opt" }, p.reason ? el("span", { class: "clip", title: clean(p.reason) }, clean(p.reason)) : ""),
+        el("td", { class: "nowrap" }, (PROPOSAL_STATES[p.state] || (() => clean(p.state)))(),
+          p.note ? el("span", { class: "meta clip clip--short", title: clean(p.note) }, " " + clean(p.note)) : null),
+        el("td", { class: "meta opt--mid nowrap" }, when(p)),
+        el("td", { class: "nowrap" },
+          p.can_confirm ? sureButton(tr("confirm"), () => doing(() => write("POST", "api/mcp/proposals/" + encodeURIComponent(p.id) + "/confirm"),
+            tr("Confirmed and made: {change}.", { change: clean(p.target) + " " + modeName(p.value) })), "proposal-ok:" + p.id) : null,
+          p.can_confirm && p.can_reject ? " " : null,
+          p.can_reject ? sureButton(tr("reject"), () => doing(() => write("POST", "api/mcp/proposals/" + encodeURIComponent(p.id) + "/reject"),
+            tr("Rejected: nothing changed.")), "proposal-no:" + p.id) : null,
+          p.state === "open" && !p.can_confirm && p.why ? el("span", { class: "meta clip clip--short", title: clean(p.why) }, " " + clean(p.why)) : null)),
+    { label: tr("Proposal pages") }));
   }
 
   // ---- MCP servers -----------------------------------------------------------
@@ -9535,7 +9590,7 @@
     // The statistics compare with the window before; the rest need not.
     const statsPath = "api/stats?window=" + state.window + "&top=10";
     const compare = state.page === "statistics" ? "&compare=1" : "";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep, proposalRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + compare + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -9573,6 +9628,7 @@
       state.page === "settings" && state.sec === "status" ? api("api/pagescripts") : null,
       state.page === "rules" ? api("api/thresholds") : null,
       api("api/cache"),
+      state.page === "settings" && state.sec === "mcp" ? api("api/mcp/proposals") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -9618,6 +9674,8 @@
     if (tokenList.status === "fulfilled" && tokenList.value) renderTokens(tokenList.value.filter((t) => !isGone("token:" + t.id)));
     if (mcpRep.status === "fulfilled" && mcpRep.value) renderMCP(mcpRep.value);
     else if (state.page === "settings" && state.sec === "mcp") $("mcp-block").hidden = true;
+    if (proposalRep.status === "fulfilled" && proposalRep.value) renderMCPProposals(proposalRep.value);
+    else if (proposalRep.status === "rejected") stale($("mcp-proposals"), "api/mcp/proposals", proposalRep.reason);
     if (mcpEndpoints.status === "fulfilled" && mcpEndpoints.value) {
       renderMCPOwn(mcpEndpoints.value.server);
       await renderMCPServers(mcpEndpoints.value, mcpStats.status === "fulfilled" ? mcpStats.value : null, gen);

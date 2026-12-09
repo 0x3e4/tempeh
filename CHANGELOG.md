@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer for that long is cut off. It bounds each write, not the
   answer: a slow download and a stream that waits on its upstream
   between writes go on. Needs a restart.
+- MCP proposals (`dashboard.mcp.propose`, off by default): operators
+  may let a client propose a rule's mode with the new scope
+  `tempeh:propose` (`tempeh_propose_rule_mode`, `tempeh_proposals`).
+  Nothing changes until the person who allowed the client confirms it
+  on *configure / mcp*. With `dashboard.mcp.four_eyes`, an admin other
+  than that person confirms it. A proposal waits 30 minutes, is
+  decided once across workers and hosts, and is not made when the rule
+  changed since or the client was taken back. It is made through the
+  dashboard's own handler, as the person who confirmed it, and is
+  audited with the client and whom it came from. Admins list and reject
+  proposals with `/v1/mcp/proposals`.
 
 ### Security
 

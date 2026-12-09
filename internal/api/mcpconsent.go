@@ -38,6 +38,7 @@ type authzRequest struct {
 	challenge  string
 	scopes     []string
 	operate    bool // the scope to act may be offered: asked for, dashboard.mcp.write, an operator
+	propose    bool // the scope to propose may be offered: asked for, dashboard.mcp.propose, an operator
 }
 
 // authzFail is why a request did not check out: shown on a page (before
@@ -118,6 +119,7 @@ func (a *API) checkAuthz(r *http.Request, p who) (authzRequest, *authzFail) {
 	req.challenge = q.Get("code_challenge")
 	req.scopes = scopes(q.Get("scope"))
 	req.operate = hasScope(strings.Join(req.scopes, " "), scopeOperate) && m.Write && p.role >= RoleOperator
+	req.propose = hasScope(strings.Join(req.scopes, " "), scopePropose) && m.Propose && p.role >= RoleOperator
 	return req, nil
 }
 
@@ -254,6 +256,9 @@ func (a *API) oauthAuthorize(w http.ResponseWriter, r *http.Request, p who, sign
 	if req.operate && r.PostForm.Get("operate") == "on" {
 		scope += " " + scopeOperate
 	}
+	if req.propose && r.PostForm.Get("propose") == "on" {
+		scope += " " + scopePropose
+	}
 	m := a.mcpConf()
 	now := time.Now()
 	code := state.MCPSecret("", "")
@@ -286,7 +291,7 @@ type consentView struct {
 	L                                                             lang // the language shown
 	Name, ClientID, ClientHost, RedirectHost, User, Role, Consent string
 	Registered, LoopbackOnly, OtherSite, Operate, OperateAsked    bool
-	Write                                                         bool
+	Write, Propose, ProposeAsked, Proposals, FourEyes             bool
 }
 
 var consentTemplate = template.Must(template.New("consent").Funcs(pageFuncs).Parse(`<!doctype html>
@@ -321,6 +326,8 @@ var consentTemplate = template.Must(template.New("consent").Funcs(pageFuncs).Par
 <label class="consent__scope"><input type="checkbox" checked disabled> {{.L.Tr "read: traffic, decisions and their traces, bans, rules, status"}}</label>
 {{if .Operate}}<label class="consent__scope"><input type="checkbox" name="operate" value="on"> {{.L.Tr "act: ban and unban addresses, forgive clients, challenge everyone, end a bypass. Text in requests can try to steer the app into these; tick only if you need them."}}</label>
 {{else if .OperateAsked}}<p class="auth__note">{{.L.Tr "It also asked to act on tempeh."}} {{if .Write}}{{.L.Tr "That takes the operator role."}}{{else}}{{.L.Tr "dashboard.mcp.write is off."}}{{end}}</p>
+{{end}}{{if .Propose}}<label class="consent__scope"><input type="checkbox" name="propose" value="on"> {{if .FourEyes}}{{.L.Tr "propose: changes to rules (a rule's mode) that tempeh makes only when another admin confirms them on the dashboard."}}{{else}}{{.L.Tr "propose: changes to rules (a rule's mode) that tempeh makes only when you confirm them on the dashboard."}}{{end}}</label>
+{{else if .ProposeAsked}}<p class="auth__note">{{.L.Tr "It also asked to propose changes."}} {{if .Proposals}}{{.L.Tr "That takes the operator role."}}{{else}}{{.L.Tr "dashboard.mcp.propose is off."}}{{end}}</p>
 {{end}}</fieldset>
 <p class="auth__note">{{.L.Tr "Only allow it if you started this yourself, just now, in that app. You can take it back on the dashboard under configure / access."}}</p>
 <div class="consent__buttons">
@@ -351,6 +358,10 @@ func (a *API) consentPage(w http.ResponseWriter, r *http.Request, p who, req aut
 		Operate:      req.operate,
 		OperateAsked: !req.operate && hasScope(strings.Join(req.scopes, " "), scopeOperate),
 		Write:        a.mcpConf().Write,
+		Propose:      req.propose,
+		ProposeAsked: !req.propose && hasScope(strings.Join(req.scopes, " "), scopePropose),
+		Proposals:    a.mcpConf().Propose,
+		FourEyes:     a.mcpConf().FourEyes,
 	}, template.HTML(iconLinks("../"))} // #nosec G203 -- made here
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

@@ -1093,6 +1093,9 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/tokens", a.adminRead(a.listTokens))
 	mux.HandleFunc("GET /api/mcp/grants", a.listMCPGrants) // enabled: false without dashboard.mcp
 	mux.HandleFunc("DELETE /api/mcp/grants/{id}", a.audited(a.endMCPGrant))
+	mux.HandleFunc("GET /api/mcp/proposals", a.listProposals)
+	mux.HandleFunc("POST /api/mcp/proposals/{id}/confirm", op(a.confirmProposal)) // the kind's role and four_eyes: confirmRefused
+	mux.HandleFunc("POST /api/mcp/proposals/{id}/reject", a.audited(a.rejectProposal))
 	mux.HandleFunc("GET /api/mcp/endpoints", a.listMCPEndpoints)
 	mux.HandleFunc("POST /api/mcp/endpoints", adm(a.addMCPEndpoint))
 	mux.HandleFunc("PUT /api/mcp/endpoints/{name...}", adm(a.setMCPEndpoint))

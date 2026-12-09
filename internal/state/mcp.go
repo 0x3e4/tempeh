@@ -134,9 +134,12 @@ type MCP struct {
 	codes    *Records[MCPCode]
 	requests *Records[MCPRequest]
 	clients  *Records[MCPClient]
-	now      func() time.Time
-	missed   atomic.Int64 // when a lookup that missed last refreshed (UnixNano)
-	checked  atomic.Int64 // when Access last looked at the file or the store (UnixNano)
+	// proposals are the changes clients proposed, waiting for a person
+	// or decided (mcpproposals.go).
+	proposals *Records[MCPProposal]
+	now       func() time.Time
+	missed    atomic.Int64 // when a lookup that missed last refreshed (UnixNano)
+	checked   atomic.Int64 // when Access last looked at the file or the store (UnixNano)
 
 	// Claim, with workers on several hosts (Redis), records name until
 	// then unless a worker did already, and reports whether this one was
@@ -177,9 +180,13 @@ func NewMCP(file func(name string) string) (*MCP, error) {
 	if err != nil {
 		return nil, err
 	}
-	g.perm, c.perm, q.perm, cl.perm = 0o600, 0o600, 0o600, 0o600
-	g.fresh, c.fresh, q.fresh, cl.fresh = true, true, true, true
-	return &MCP{grants: g, codes: c, requests: q, clients: cl, now: time.Now}, nil
+	pr, err := newRecords(file("mcp-proposals.json"), maxMCPProposals, validProposal, nil)
+	if err != nil {
+		return nil, err
+	}
+	g.perm, c.perm, q.perm, cl.perm, pr.perm = 0o600, 0o600, 0o600, 0o600, 0o600
+	g.fresh, c.fresh, q.fresh, cl.fresh, pr.fresh = true, true, true, true, true
+	return &MCP{grants: g, codes: c, requests: q, clients: cl, proposals: pr, now: time.Now}, nil
 }
 
 // MCPSecret is a new random token or code with prefix: 32 random bytes,
@@ -671,7 +678,7 @@ func (s *MCP) Grants() []MCPGrant {
 
 // Refresh picks up what other workers changed.
 func (s *MCP) Refresh() error {
-	return errors.Join(s.grants.Refresh(), s.codes.Refresh(), s.requests.Refresh(), s.clients.Refresh())
+	return errors.Join(s.grants.Refresh(), s.codes.Refresh(), s.requests.Refresh(), s.clients.Refresh(), s.proposals.Refresh())
 }
 
 // Share moves the tables to stores, for workers on different hosts.
@@ -688,6 +695,9 @@ func (s *MCP) Share(set func(name string) Store) error {
 	if err := s.clients.Share(set("mcp_clients")); err != nil {
 		return fmt.Errorf("mcp clients: %w", err)
 	}
+	if err := s.proposals.Share(set("mcp_proposals")); err != nil {
+		return fmt.Errorf("mcp proposals: %w", err)
+	}
 	return nil
 }
 
@@ -697,15 +707,16 @@ func (s *MCP) Pend() {
 	s.codes.Pend()
 	s.requests.Pend()
 	s.clients.Pend()
+	s.proposals.Pend()
 }
 
-// Gen grows with every change to the grants: the dashboard's live stream
-// watches it. A nil MCP has none.
+// Gen grows with every change to the grants and the proposals: the
+// dashboard's live stream watches it. A nil MCP has none.
 func (s *MCP) Gen() uint64 {
 	if s == nil {
 		return 0
 	}
-	return s.grants.Gen()
+	return s.grants.Gen() + s.proposals.Gen()
 }
 
 // MCPClient is a client registered dynamically (RFC 7591), for clients

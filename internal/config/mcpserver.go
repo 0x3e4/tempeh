@@ -36,6 +36,14 @@ type MCPServer struct {
 	// Write offers the tools that act (ban, unban, forgive, attack mode,
 	// ending a bypass): to operators who tick them on the consent page.
 	Write bool `yaml:"write"`
+	// Propose lets operators allow a client to propose changes (a rule's
+	// mode) that tempeh makes only when a person confirms them on the
+	// dashboard: the person who allowed the client, or with FourEyes
+	// another admin.
+	Propose bool `yaml:"propose"`
+	// FourEyes: a proposal is confirmed by an admin other than the person
+	// who allowed the client that made it.
+	FourEyes bool `yaml:"four_eyes"`
 	// Clients, if set, are the only clients people may allow: client_id
 	// URLs exactly, or their hosts ("claude.ai").
 	Clients []string `yaml:"clients"`
@@ -101,6 +109,9 @@ func (c *Config) checkMCPServer() error {
 	}
 	if d.Listen == "" {
 		return errors.New("dashboard.mcp needs dashboard.listen: people allow clients on the dashboard")
+	}
+	if m.Propose && !d.Actions {
+		return errors.New("dashboard.mcp.propose needs dashboard.actions: people confirm proposals on the dashboard")
 	}
 	u, err := url.Parse(m.URL)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path == "" || u.Path == "/" ||
