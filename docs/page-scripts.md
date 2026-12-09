@@ -84,7 +84,7 @@ block. To keep forged reports from deciding what is new:
 | | |
 |---|---|
 | Networks | an origin counts only once `confirm` distinct networks reported it, every onion visitor one network. One that a single network reports while the host is learned stays *too few reports*, and comes up new later. |
-| Bounds | 60 reports a minute from one client, 1000 origins a host and 500 hosts. A full host makes room for a new origin: the oldest with too few reports goes first, then pending, new and learned ones; a known one never. A full list makes room for a new host: of those with pending origins only, the one reported longest ago |
+| Bounds | 60 reports a minute from one client, 1000 origins a host, 500 hosts and 10,000 origins a worker. A full host, or a full worker, makes room for a new origin: the oldest with too few reports goes first, then pending, new and learned ones; a known one never. A full list makes room for a new host: of those with pending origins only, the one reported longest ago |
 | Age | a pending or new origin no network reported for 30 days is forgotten, and a host with nothing left; forged ones go, what the pages load is reported again |
 | New origins | one network (/24, /64) adds at most 100 new origins an hour, over all hosts: filling a host takes many networks |
 | Full | a full host is said on the dashboard, with a button to forget its origins no one marked known, and alerted once a day (`page_script`): forged reports may be filling it |

@@ -795,6 +795,7 @@ audit:
 # bodies and responses no application should see.
 limits:
   read_timeout: 60s             # whole request incl. body; raise for slow large uploads
+  send_timeout: 60s             # each write of an answer: a client that takes none of it this long is cut off; 0 disables
   buffer_body: 65536            # read before the rules run (they see the form fields) and before going upstream
   max_inflight_per_client: 256  # concurrent requests per IP (/64 for IPv6); 0 disables
   # The shape of request bodies, checked while they stream, with or without

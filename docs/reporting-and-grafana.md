@@ -490,7 +490,7 @@ one 401.
 | `backend=` | the route that took the request, as `req.backend` names it (`-` for the main upstream and unnamed routes; see [Routes and backends](routes-and-backends.md#routes-and-backends)) |
 | `q=` | a query in Lucene's syntax, as Graylog takes it ([Searching decisions](built-in-dashboard.md#searching-decisions)); one that does not parse is a 400 saying why |
 | `time=` | a time as `timestamp:` takes it: `>=now-1h`, `2026-11-30`, `[2026-11-30T10:00 TO 2026-11-30T12:00]` ([Times](built-in-dashboard.md#times)) |
-| `tz=` | the zone of the dates in `time=` and `q=` without an offset (`Europe/Vienna`); UTC without it |
+| `tz=` | the zone of the dates in `time=` and `q=` without an offset, as the zone database spells it (`Europe/Vienna`); UTC without it |
 | `limit=`, `before=` | the page size (50, up to 1000); `before=<request id>` returns the next page |
 
 `X-Total-Count` and `X-Offset` give the matches in memory and the page's

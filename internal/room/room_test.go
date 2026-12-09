@@ -558,3 +558,33 @@ func TestNewTicketNotCaughtUp(t *testing.T) {
 		t.Errorf("a ticket counted out came in: %+v", v)
 	}
 }
+
+// A full store of holds, of other rooms' places, weakens no room's one
+// place an address: the new hold is kept, another goes.
+func TestOnePlaceAnAddressWhenFull(t *testing.T) {
+	old := maxMemoryMembers
+	maxMemoryMembers = 64
+	defer func() { maxMemoryMembers = old }()
+	r := newRoom(3)
+	ctx := context.Background()
+	m := r.store.(*Memory)
+	for i := range maxMemoryMembers {
+		m.Hold(ctx, fmt.Sprintf("other%d.example.com", i), "x", 1, 24*time.Hour)
+	}
+	first := r.Visit(ctx, "shop", nil, "a", true, t0)
+	if !first.In || first.Pass == nil {
+		t.Fatalf("a: %+v", first)
+	}
+	for i := range 20 {
+		v := r.Visit(ctx, "shop", nil, "a", true, t0.Add(time.Duration(i)*time.Second))
+		if !v.In || v.Pass == nil || v.Pass.N != first.Pass.N {
+			t.Fatalf("a's visit %d took another place: %+v, held %d", i, v, first.Pass.N)
+		}
+	}
+	if v := r.Visit(ctx, "shop", nil, "b", true, t0.Add(time.Minute)); !v.In {
+		t.Errorf("b found no place: %+v", v)
+	}
+	if n := len(m.held); n > maxMemoryMembers {
+		t.Errorf("%d holds, bound %d", n, maxMemoryMembers)
+	}
+}

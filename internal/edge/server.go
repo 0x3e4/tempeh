@@ -542,6 +542,11 @@ type reqCtx struct {
 // goroutine.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	if d := s.cfg.Limits.SendTimeout; d > 0 {
+		sd := newSendDeadline(w, d)
+		defer sd.finish()
+		w = sd
+	}
 	auth := s.cfg.Auth.Enabled && (r.URL.Path == AuthPath || r.URL.Path == PagePath)
 	if auth {
 		if r = s.askedByProxy(w, r); r == nil {

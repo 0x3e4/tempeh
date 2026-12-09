@@ -88,6 +88,12 @@ converting it would take more work than its size allows (quotes in
 quotes, hundreds deep) goes as HTML too (`too_large`), and so does one
 whose Markdown would come out larger than twice its HTML.
 
+A page can also be written to make the parser build far more than its
+size: formatting tags left open (`<b>`, `<font>`, `<em>`) before many
+paragraphs are opened again in each, as a browser does. Before parsing,
+tempeh counts what that could copy, at most about one element per byte
+of the page; a page built to cost more goes as HTML (`too_large`).
+
 ## What the page becomes
 
 tempeh reads the page with its own converter, written for this and

@@ -6,9 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -117,11 +117,11 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 	switch {
 	case e != nil && e.fresh(now):
 		a.Outcome = Hit
-		return e.response(r, now), nil
+		return e.response(t.Store, r, now), nil
 	case e != nil && e.staleFor(now) < e.swr:
 		a.Outcome = Updating
 		t.revalidate(k, e, r)
-		return e.response(r, now), nil
+		return e.response(t.Store, r, now), nil
 	case pass:
 		a.Outcome, a.Reason = Dynamic, ReasonPass
 		return t.send(r, a)
@@ -147,10 +147,10 @@ func (t *Transport) RoundTrip(r *http.Request) (resp *http.Response, err error) 
 		switch {
 		case got.fresh(now):
 			a.Outcome, a.Collapsed = Hit, true
-			return got.response(r, now), nil
+			return got.response(t.Store, r, now), nil
 		case f.failed && got.staleFor(now) < got.sie:
 			a.Outcome, a.Collapsed = Stale, true
-			return got.response(r, now), nil
+			return got.response(t.Store, r, now), nil
 		}
 	}
 	// Not for this request (another variant, an answer not kept, a
@@ -194,7 +194,7 @@ func (t *Transport) invalidate(site string, r *http.Request, resp *http.Response
 			uris = append(uris, r.URL.ResolveReference(u).RequestURI())
 		}
 	}
-	t.Store.Purge(func(k Key) bool { return k.Site == site && slices.Contains(uris, k.URI) })
+	t.Store.Invalidate(site, uris)
 }
 
 // keyedHeaders are request headers an app may answer by that a cache in
@@ -271,13 +271,13 @@ func (t *Transport) fetch(r *http.Request, k Key, old *entry, a *Ask, f *flight)
 				resp.Body.Close()
 			}
 			a.Outcome = Stale
-			return old.response(r, received), nil
+			return old.response(t.Store, r, received), nil
 		}
 		return resp, err
 	}
 	failed = false
 	if resp.StatusCode == http.StatusNotModified && asked {
-		return t.refreshed(r, out, resp, old, a, gen, requested, received), nil
+		return t.refreshed(r, out, resp, old, a, gen, f, requested, received), nil
 	}
 	if resp.StatusCode == http.StatusNotModified {
 		return resp, nil // the upstream's own: nothing to keep, and no one else's to give
@@ -294,13 +294,14 @@ func (t *Transport) fetch(r *http.Request, k Key, old *entry, a *Ask, f *flight)
 		}
 		return notModified(r, resp), nil
 	}
+	// What was read stays in the fill budget until the client has it, or
+	// until it is kept: slow clients cannot hold more than the budget.
 	body, release, reason, rerr := t.fill(resp.Body)
-	defer release()
 	switch {
 	case rerr != nil:
 		// The body broke off: the client gets what came, and the break.
 		a.Outcome, a.Reason = Dynamic, ReasonUnfinished
-		resp.Body = readCloser{io.MultiReader(bytes.NewReader(body), errReader{rerr}), resp.Body}
+		resp.Body = &releasing{prefix: bytes.NewReader(body), rest: errReader{rerr}, Closer: resp.Body, release: release}
 		failed = true
 		return resp, nil
 	case reason != "":
@@ -309,16 +310,61 @@ func (t *Transport) fetch(r *http.Request, k Key, old *entry, a *Ask, f *flight)
 		if reason == ReasonTooLarge {
 			t.Store.markPass(k)
 		}
-		resp.Body = readCloser{io.MultiReader(bytes.NewReader(body), resp.Body), resp.Body}
+		resp.Body = &releasing{prefix: bytes.NewReader(body), rest: resp.Body, Closer: resp.Body, release: release}
 		return resp, nil
 	}
 	resp.Body.Close()
 	e := newEntry(k, out, resp.StatusCode, resp.Header, body, kp, received)
-	t.Store.putSince(e, gen)
+	if !t.Store.putSince(e, gen, f) {
+		// Not kept (a request changed the address meanwhile, or no room
+		// beside what slow clients read): this request's own, in the budget.
+		resp = e.response(nil, r, received)
+		if resp.Body == http.NoBody {
+			release()
+		} else {
+			resp.Body = &releasing{prefix: resp.Body, Closer: resp.Body, release: release}
+		}
+		return resp, nil
+	}
+	release() // kept: it counts in the store from here
 	if old != nil && !old.sameVariant(e) {
 		t.Store.drop(old) // this request's answer now: the old one would hide it
 	}
-	return e.response(r, received), nil
+	return e.response(t.Store, r, received), nil
+}
+
+// releasing is a body whose first part, prefix, was read into the fill
+// budget, and rest what follows (nil: nothing). The room goes back once
+// the client has read the prefix, or closed the body: not held for the
+// rest of a long download.
+type releasing struct {
+	prefix, rest io.Reader
+	io.Closer
+	release func()
+	once    sync.Once
+}
+
+func (b *releasing) Read(p []byte) (int, error) {
+	if b.prefix != nil {
+		n, err := b.prefix.Read(p)
+		if err != io.EOF {
+			return n, err
+		}
+		b.prefix = nil // its memory too
+		b.once.Do(b.release)
+		if n > 0 {
+			return n, nil
+		}
+	}
+	if b.rest == nil {
+		return 0, io.EOF
+	}
+	return b.rest.Read(p)
+}
+
+func (b *releasing) Close() error {
+	b.once.Do(b.release)
+	return b.Closer.Close()
 }
 
 // fill reads a body to keep it: up to the largest answer kept, within
@@ -359,7 +405,7 @@ func (t *Transport) fill(body io.Reader) (got []byte, release func(), reason str
 // refreshed is the answer old, which the upstream said still holds (304,
 // resp): its header updated by resp's (RFC 9111 4.3.4) and kept anew, if
 // it may still be kept.
-func (t *Transport) refreshed(r, out *http.Request, resp *http.Response, old *entry, a *Ask, gen uint64, requested, received time.Time) *http.Response {
+func (t *Transport) refreshed(r, out *http.Request, resp *http.Response, old *entry, a *Ask, gen uint64, f *flight, requested, received time.Time) *http.Response {
 	resp.Body.Close()
 	h := old.header.Clone()
 	for name, vs := range resp.Header {
@@ -377,13 +423,13 @@ func (t *Transport) refreshed(r, out *http.Request, resp *http.Response, old *en
 		a.Reason = reason
 		t.Store.drop(old)
 		t.Store.markPass(old.key)
-		return e.response(r, received)
+		return e.response(t.Store, r, received)
 	}
-	t.Store.putSince(e, gen)
+	t.Store.putSince(e, gen, f)
 	if !old.sameVariant(e) {
 		t.Store.drop(old)
 	}
-	return e.response(r, received)
+	return e.response(t.Store, r, received)
 }
 
 // keptFromOld are the header fields a 304 does not change of the answer
@@ -444,15 +490,20 @@ func newEntry(k Key, out *http.Request, status int, h http.Header, body []byte, 
 }
 
 // response is the answer e gives r at now: a copy, with its age, without
-// a body for a HEAD, and 304 where r's conditions hold.
-func (e *entry) response(r *http.Request, now time.Time) *http.Response {
+// a body for a HEAD, and 304 where r's conditions hold. Its body counts
+// in s while it is read (Store.reading); with s nil, it counts nowhere.
+func (e *entry) response(s *Store, r *http.Request, now time.Time) *http.Response {
 	h := e.header.Clone()
 	h.Set("Age", strconv.FormatInt(int64(e.age(now)/time.Second), 10))
 	resp := &http.Response{Status: strconv.Itoa(e.status) + " " + http.StatusText(e.status), StatusCode: e.status,
 		Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: h, Request: r,
-		ContentLength: int64(len(e.body)), Body: io.NopCloser(bytes.NewReader(e.body))}
-	if r.Method == http.MethodHead {
-		resp.Body = http.NoBody
+		ContentLength: int64(len(e.body)), Body: http.NoBody}
+	switch {
+	case r.Method == http.MethodHead:
+	case s != nil:
+		resp.Body = s.reading(e)
+	default:
+		resp.Body = io.NopCloser(bytes.NewReader(e.body))
 	}
 	return notModified(r, resp)
 }
@@ -504,12 +555,6 @@ func etagListed(list, etag string) bool {
 		}
 	}
 	return false
-}
-
-// readCloser reads from one reader and closes another.
-type readCloser struct {
-	io.Reader
-	io.Closer
 }
 
 // errReader fails every read with err.

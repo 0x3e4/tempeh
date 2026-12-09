@@ -63,7 +63,11 @@ const (
 // Convert reads an HTML page fetched from base (the page's own URL: its
 // relative links resolve against it, or against its <base href>).
 func Convert(src []byte, base *url.URL) (*Page, error) {
-	doc, err := html.Parse(bytes.NewReader(src))
+	safe, ok := reconstructWithin(src, reconstructPerByte*len(src)+reconstructFloor)
+	if !ok {
+		return nil, ErrTooMuch
+	}
+	doc, err := html.Parse(bytes.NewReader(safe))
 	if err != nil {
 		return nil, err
 	}

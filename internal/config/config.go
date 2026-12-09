@@ -649,6 +649,12 @@ type Config struct {
 		// ReadTimeout bounds reading a whole request, body included. Large
 		// uploads over slow links need it raised.
 		ReadTimeout time.Duration `yaml:"read_timeout"`
+		// SendTimeout bounds each write of an answer to the client: one
+		// that takes nothing of it for this long is cut off, so a client
+		// that stops reading holds no answer and no upstream connection.
+		// The whole answer, and the wait between two writes of a stream,
+		// may take longer. 0 sets no bound.
+		SendTimeout time.Duration `yaml:"send_timeout"`
 		// BufferBody: request bodies up to this size are read completely
 		// before the rules run (they see the form fields) and before
 		// anything is sent upstream, so a slow sender never ties up an
@@ -1007,6 +1013,7 @@ func Default() *Config {
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
 	c.FailOpen = true
 	c.Limits.ReadTimeout = 60 * time.Second
+	c.Limits.SendTimeout = 60 * time.Second
 	c.HideResponseHeaders = []string{"Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version", "X-Generator"}
 	c.Listen.Drain = 5 * time.Second
 	c.Listen.HTTP3Retry = 200
@@ -1762,6 +1769,9 @@ func Load(path string) (*Config, error) {
 	}
 	if err := c.Limits.Body.Prepare(); err != nil {
 		return nil, fmt.Errorf("limits.body: %w", err)
+	}
+	if t := c.Limits.SendTimeout; t < 0 || t > 0 && t < time.Second {
+		return nil, fmt.Errorf("limits.send_timeout: 0 (no bound) or 1s and more, got %s", t)
 	}
 	if err := c.Pages.Prepare(); err != nil {
 		return nil, fmt.Errorf("pages: %w", err)

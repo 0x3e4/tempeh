@@ -152,6 +152,16 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 			io.WriteString(w, strings.Repeat("x", 32<<20))
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/drip") { // a stream that waits between its writes
+			for i := range 2 {
+				if i > 0 {
+					time.Sleep(1500 * time.Millisecond)
+				}
+				io.WriteString(w, "data: tick\n\n")
+				w.(http.Flusher).Flush()
+			}
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/missing") {
 			http.NotFound(w, r)
 			return

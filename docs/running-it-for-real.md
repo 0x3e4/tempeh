@@ -147,10 +147,17 @@ behind a cheap condition.
 | --- | --- | --- |
 | `limits.buffer_body` | 64 KiB | request bodies up to this are received completely before anything goes upstream; of larger ones, this much is read first |
 | `limits.read_timeout` | 60 s | every request must arrive within it; 0 sets no bound, also not on a visitor that stops sending its body |
+| `limits.send_timeout` | 60 s | each write of an answer: a client that takes nothing of it for this long is cut off; 0 sets no bound |
 | `limits.max_inflight_per_client` | 256 | requests in flight for one client; beyond that it gets 429 |
 
 Raise the timeout if you accept large uploads over slow links. Raise the cap
 if many users share one address and you can't set `trusted_proxies`.
+
+`send_timeout` bounds a write, not the answer: a large download over a
+slow link takes as long as it needs, and a stream (server-sent events,
+gRPC) may wait on its upstream between two writes for longer. A client
+that stops reading is cut off, so it does not hold the answer, its
+upstream connection or the cache's memory. Needs a restart.
 
 ## HTTP/3 behind a CDN
 

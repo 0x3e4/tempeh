@@ -1,7 +1,9 @@
 package cache
 
 import (
+	"bytes"
 	"container/list"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -59,6 +61,12 @@ type entry struct {
 	size int64
 	el   *list.Element
 	used uint64 // when it was used last, in the store's ticks (under its lock)
+
+	// readers are its bodies being read now; out: its body is counted in
+	// the store's delivering, read while out of the store (both under the
+	// store's lock).
+	readers int
+	out     bool
 }
 
 // age is how old the answer is at now (RFC 9111 4.2.3).
@@ -108,6 +116,12 @@ type Store struct {
 	tick      uint64
 	gen       uint64 // purges seen (Purge)
 	entries   int    // answers kept, not counting the marks of those not kept
+	// addrs are the keys kept of each address (Site and URI), so a request
+	// that changes something drops those of its address without a scan.
+	addrs map[string]map[Key]struct{}
+	// delivering is what the bodies of answers out of the store hold
+	// while a client still reads them: within max, with what is kept.
+	delivering int64
 	// filling is what the answers being read to be kept hold now, bounded
 	// by fillBudget: many large answers at once stream on instead.
 	filling atomic.Int64
@@ -137,7 +151,7 @@ func (s *Store) unreserve(n int64) { s.filling.Add(-n) }
 // bodies is larger than maxObject.
 func NewStore(max, maxObject int64) *Store {
 	return &Store{max: max, maxObject: min(maxObject, max), lru: list.New(),
-		keys: map[Key][]*entry{}, flights: map[Key]*flight{}, now: time.Now, gen: 1}
+		keys: map[Key][]*entry{}, flights: map[Key]*flight{}, addrs: map[string]map[Key]struct{}{}, now: time.Now, gen: 1}
 }
 
 // Resize sets the bounds anew, dropping what no longer fits.
@@ -152,7 +166,14 @@ func (s *Store) Resize(max, maxObject int64) {
 		}
 		e = prev
 	}
-	for s.used > s.max {
+	s.fit()
+}
+
+// fit drops the answers used least lately until what is kept, and what
+// is read of answers no longer kept, are within max (under the lock).
+// What is read stays: a store whose clients read slowly keeps less.
+func (s *Store) fit() {
+	for s.used+s.delivering > s.max && s.lru.Len() > 0 {
 		s.remove(s.lru.Back().Value.(*entry))
 	}
 }
@@ -192,7 +213,7 @@ func (s *Store) lookup(k Key, r *http.Request) (found *entry, pass bool) {
 // put keeps e, in place of the answer for the same requests, and drops
 // the address's mark of answers not kept. It keeps nothing too large.
 func (s *Store) put(e *entry) {
-	s.putSince(e, 0)
+	s.putSince(e, 0, nil)
 }
 
 // Generation counts the purges the store has seen, from 1; putSince keeps an
@@ -203,17 +224,19 @@ func (s *Store) Generation() uint64 {
 	return s.gen
 }
 
-// putSince is put for an answer asked for at gen: one a purge came after
-// while it was on its way is not kept (gen 0: whenever it was asked).
-func (s *Store) putSince(e *entry, gen uint64) {
+// putSince is put for an answer asked for at gen, by the flight f: one a
+// purge came after while it was on its way is not kept (gen 0: whenever
+// it was asked), nor one whose address a request changed meanwhile
+// (f.void). It reports whether e is kept.
+func (s *Store) putSince(e *entry, gen uint64, f *flight) bool {
 	e.size = entryOverhead + int64(len(e.key.Scope)+len(e.key.URI)+len(e.key.Path)+len(e.body)) + headerSize(e.header)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if gen != 0 && gen != s.gen {
-		return
+	if gen != 0 && gen != s.gen || f != nil && f.void {
+		return false
 	}
 	if !e.pass && int64(len(e.body)) > s.maxObject || e.size > s.max {
-		return
+		return false
 	}
 	var keep []*entry
 	for _, o := range s.keys[e.key] {
@@ -239,9 +262,28 @@ func (s *Store) putSince(e *entry, gen uint64) {
 	if !e.pass {
 		s.entries++
 	}
+	if _, ok := s.keys[e.key]; !ok {
+		a := addrOf(e.key)
+		if s.addrs[a] == nil {
+			s.addrs[a] = map[Key]struct{}{}
+		}
+		s.addrs[a][e.key] = struct{}{}
+	}
 	s.keys[e.key] = append(keep, e)
-	for s.used > s.max {
-		s.remove(s.lru.Back().Value.(*entry))
+	s.fit()
+	return e.el != nil
+}
+
+// addrOf is the address of k: its Site and URI.
+func addrOf(k Key) string { return k.Site + "\x00" + k.URI }
+
+// forgetKey drops k, whose answers are all unlinked (under the lock).
+func (s *Store) forgetKey(k Key) {
+	delete(s.keys, k)
+	a := addrOf(k)
+	delete(s.addrs[a], k)
+	if len(s.addrs[a]) == 0 {
+		delete(s.addrs, a)
 	}
 }
 
@@ -264,13 +306,14 @@ func (s *Store) remove(e *entry) {
 	s.unlink(e)
 	list := slices.DeleteFunc(s.keys[e.key], func(o *entry) bool { return o == e })
 	if len(list) == 0 {
-		delete(s.keys, e.key)
+		s.forgetKey(e.key)
 	} else {
 		s.keys[e.key] = list
 	}
 }
 
-// unlink takes e out of the order and the count, not out of its key's list.
+// unlink takes e out of the order and the count, not out of its key's
+// list. A body still read counts in delivering until it is read.
 func (s *Store) unlink(e *entry) {
 	if e.el != nil {
 		s.lru.Remove(e.el)
@@ -279,7 +322,46 @@ func (s *Store) unlink(e *entry) {
 		if !e.pass {
 			s.entries--
 		}
+		if e.readers > 0 && !e.out {
+			e.out = true
+			s.delivering += int64(len(e.body))
+		}
 	}
+}
+
+// reading is a body of e, read from what it holds. While a client reads
+// it, it counts: in what is kept, or in delivering once out of the store,
+// so slow clients cannot hold answers beyond the store's bounds.
+func (s *Store) reading(e *entry) io.ReadCloser {
+	s.mu.Lock()
+	e.readers++
+	if e.el == nil && !e.out {
+		e.out = true
+		s.delivering += int64(len(e.body))
+		s.fit()
+	}
+	s.mu.Unlock()
+	return &entryBody{Reader: bytes.NewReader(e.body), s: s, e: e}
+}
+
+// entryBody is a body of an entry being read (reading).
+type entryBody struct {
+	*bytes.Reader
+	s    *Store
+	e    *entry
+	once sync.Once
+}
+
+func (b *entryBody) Close() error {
+	b.once.Do(func() {
+		b.s.mu.Lock()
+		defer b.s.mu.Unlock()
+		if b.e.readers--; b.e.readers == 0 && b.e.out {
+			b.e.out = false
+			b.s.delivering -= int64(len(b.e.body))
+		}
+	})
+	return nil
 }
 
 // Purge drops every answer whose address match says to, and returns how
@@ -296,10 +378,32 @@ func (s *Store) Purge(match func(Key) bool) int {
 		for _, e := range list {
 			s.unlink(e)
 		}
-		delete(s.keys, k)
+		s.forgetKey(k)
 		n++
 	}
 	return n
+}
+
+// Invalidate drops what is kept of the addresses uris of site, and keeps
+// none of the answers to them on their way now (RFC 9111 4.4): what a
+// request that changed something there makes old. Unlike Purge it
+// scans neither the store nor stops what else is on its way.
+func (s *Store) Invalidate(site string, uris []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range uris {
+		for k := range s.addrs[site+"\x00"+u] { // forgetKey deletes as it goes, as a range allows
+			for _, e := range s.keys[k] {
+				s.unlink(e)
+			}
+			s.forgetKey(k)
+		}
+	}
+	for k, f := range s.flights {
+		if k.Site == site && slices.Contains(uris, k.URI) {
+			f.void = true
+		}
+	}
 }
 
 // Stats is what a store holds.
@@ -308,13 +412,16 @@ type Stats struct {
 	Bytes     int64 `json:"bytes"`
 	Max       int64 `json:"max"`
 	MaxObject int64 `json:"max_object"`
+	// Delivering is what answers no longer kept hold while clients still
+	// read them; within Max, with Bytes.
+	Delivering int64 `json:"delivering"`
 }
 
 // Stats says what the store holds now.
 func (s *Store) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Stats{Entries: s.entries, Bytes: s.used, Max: s.max, MaxObject: s.maxObject}
+	return Stats{Entries: s.entries, Bytes: s.used, Max: s.max, MaxObject: s.maxObject, Delivering: s.delivering}
 }
 
 // flight is a request of an address on its way upstream, which others
@@ -324,6 +431,9 @@ type flight struct {
 	// failed: the upstream did not answer, or answered with an error; set
 	// before done closes.
 	failed bool
+	// void: a request changed the address while it was on its way, so its
+	// answer is not kept (under the store's lock).
+	void bool
 }
 
 // join makes the caller the one to ask the upstream for k (leader), or

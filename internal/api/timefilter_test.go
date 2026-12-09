@@ -104,3 +104,30 @@ func TestTimeScope(t *testing.T) {
 		}
 	}
 }
+
+// TestZoneSpelling: ?tz= takes a zone only as the zone database spells
+// it, so a zoneinfo directory's other spellings of one zone are not each
+// a new name to keep, and past maxZones nothing more is kept.
+func TestZoneSpelling(t *testing.T) {
+	for _, name := range []string{"Europe/Vienna", "UTC", "Etc/GMT+5", "America/Port-au-Prince", "EST5EDT"} {
+		if _, err := zone(name); err != nil {
+			t.Errorf("zone(%q) = %v", name, err)
+		}
+	}
+	for _, name := range []string{"Europe/./Vienna", "Europe//Vienna", "./Europe/Vienna", "Europe/Vienna/",
+		"/etc/localtime", "../zoneinfo/UTC", "Europe/Vienna\x00", "Local", `Europe\Vienna`} {
+		if _, err := zone(name); err == nil {
+			t.Errorf("zone(%q) took it", name)
+		}
+	}
+	old := zoneCount.Load()
+	zoneCount.Store(maxZones)
+	defer zoneCount.Store(old)
+	zones.Delete("Asia/Tokyo")
+	if _, err := zone("Asia/Tokyo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := zones.Load("Asia/Tokyo"); kept || zoneCount.Load() != maxZones {
+		t.Fatalf("kept past maxZones: %v, count %d", kept, zoneCount.Load())
+	}
+}

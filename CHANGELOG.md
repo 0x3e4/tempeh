@@ -7,8 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `limits.send_timeout` (60 s): a client that takes nothing of an
+  answer for that long is cut off. It bounds each write, not the
+  answer: a slow download and a stream that waits on its upstream
+  between writes go on. Needs a restart.
+
 ### Security
 
+- Cache: what slow clients have not read yet counts within the cache's
+  bounds. An answer read but not kept holds its part of the fill budget
+  until its visitor has it, and an answer pushed out while visitors
+  still read it counts within `max_mb` until they are done, so many
+  slow readers can no longer hold gigabytes of a worker's memory. A
+  successful `POST` drops only what is kept of its own address and
+  the answers on their way to it, without a scan of the whole cache
+  and without stopping every other fill.
+- Markdown for agents: a page that leaves formatting tags open before
+  many paragraphs, which the parser would copy into each until the tree
+  is thousands of times the page's size, goes as HTML (`too_large`).
+  tempeh counts what the parser could copy before it parses.
+- Page scripts: a worker holds at most 10,000 origins over all its
+  hosts, forged ones pushing out their own kind first. Forged reports
+  across many hosts could fill about 1.6 GB and break the workers'
+  sync.
+- Waiting room: a full memory store of places drops another at random
+  for a new one, so one address no longer gets in again and again as
+  someone new once a million places are held.
+- API: `?tz=` takes a zone only as the zone database spells it, and
+  keeps at most 1024, so other spellings of one zone no longer grow the
+  cache without bound.
 - Waiting room: a visitor's pace no longer opens a host's automatic
   waiting room for everyone, nor keeps it shut. A request counts in
   `in_flight` only until the upstream's answer begins (a WebSocket's

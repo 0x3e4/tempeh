@@ -50,7 +50,10 @@ heeded, or anyone could send every request past the cache.
 
 A `POST`, `PUT`, `PATCH` or `DELETE` the upstream answers without an
 error drops what is kept of its address, and of the address its
-`Location` or `Content-Location` names on the host.
+`Location` or `Content-Location` names on the host. An answer to one of
+those addresses that was on its way meanwhile is not kept; nothing else
+is touched, so a busy form does not keep the rest of the site from
+being kept.
 
 ## The rules first
 
@@ -159,6 +162,14 @@ empties the cache.
 An answer is read whole before it is kept, so only so much is read at
 once: a quarter of `max_mb` between all the answers on their way. Past
 it, an answer streams to its visitor and is not kept (`busy`).
+
+What a slow visitor has not read yet counts too. An answer read but not
+kept (too large, too slow) holds its part of that quarter until its
+visitor has it, and an answer pushed out of the cache while visitors
+still read it counts within `max_mb` until they are done: the cache
+keeps less meanwhile. So clients that read slowly cannot hold more
+than `max_mb` and its quarter, and `limits.send_timeout` cuts off one
+that reads nothing.
 
 ```yaml
 cache:

@@ -27,9 +27,9 @@ type heldTicket struct {
 	until time.Time
 }
 
-// maxMemoryMembers bounds a host's members in memory; Forget drops the
-// old ones every second anyway.
-const maxMemoryMembers = 1_000_000
+// maxMemoryMembers bounds a host's members in memory, and the holds of all
+// hosts; Forget drops the old ones every second anyway.
+var maxMemoryMembers = 1_000_000 // a var for the tests
 
 // NewMemory makes an empty store.
 func NewMemory() *Memory {
@@ -122,17 +122,19 @@ func (m *Memory) TicketOf(_ context.Context, host, addr string) (int64, error) {
 func (m *Memory) Hold(_ context.Context, host, addr string, ticket int64, ttl time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Now()
-	if len(m.held) >= maxMemoryMembers {
-		for k, h := range m.held {
-			if now.After(h.until) {
-				delete(m.held, k)
-			}
+	k := host + " " + addr
+	if _, ok := m.held[k]; !ok && len(m.held) >= maxMemoryMembers {
+		// Full: another hold goes, one at random, and this one is kept.
+		// A full map is almost all the holds of whoever filled it, so the
+		// one place an address holds stays; refusing it would let that
+		// address in again and again as someone new (Forget drops the
+		// expired ones every second).
+		for other := range m.held {
+			delete(m.held, other)
+			break
 		}
 	}
-	if len(m.held) < maxMemoryMembers {
-		m.held[host+" "+addr] = heldTicket{ticket, now.Add(ttl)}
-	}
+	m.held[k] = heldTicket{ticket, time.Now().Add(ttl)}
 	return nil
 }
 

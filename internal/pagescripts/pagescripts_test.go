@@ -555,3 +555,64 @@ func TestForgetCapFull(t *testing.T) {
 		t.Error("forgot a host it doesn't have")
 	}
 }
+
+// Forged reports spread over many hosts fill no more than maxTotal
+// origins a worker: they push out their own kind, never what several
+// networks reported, and the inventory's snapshot stays bounded.
+func TestTotalBound(t *testing.T) {
+	s := store(Options{Confirm: 2})
+	for _, n := range []string{"n1", "n2"} {
+		s.Take(rep("https://h0.example.com/", "https://cdn.example.net/a.js", "script-src-elem"), "h0.example.com", n, n, t0)
+	}
+	for i := range maxTotal + 2000 {
+		h := fmt.Sprintf("h%d.example.com", i%100)
+		page := fmt.Sprintf("https://%s/%s", h, strings.Repeat("p", 150))
+		if ok, _ := s.Take(rep(page, fmt.Sprintf("https://f%d.example.net/%s", i, strings.Repeat("u", 250)), "connect-src"),
+			h, fmt.Sprintf("n9-%d", i/newPerNetwork), fmt.Sprintf("c%d", i/50), t0.Add(time.Duration(i)*time.Millisecond)); !ok {
+			t.Fatalf("forged %d not kept", i)
+		}
+	}
+	s.mu.Lock()
+	n := s.entryCount()
+	s.mu.Unlock()
+	if n != maxTotal {
+		t.Errorf("%d origins held, bound %d", n, maxTotal)
+	}
+	found := false
+	for _, sm := range s.Summaries(t0) {
+		for _, e := range sm.Entries {
+			if e.Origin == "https://cdn.example.net" {
+				found = e.State == Learned
+			}
+		}
+	}
+	if !found {
+		t.Error("the learned origin was pushed out")
+	}
+	if b, _ := s.Snapshot(); len(b) > maxTotal*3000 {
+		t.Errorf("snapshot of %d bytes", len(b))
+	}
+}
+
+// Past maxClients networks in an hour, another is let through uncounted:
+// forged reports from that many networks cannot keep real visitors'
+// reports of a new script out, and the count does not grow.
+func TestNewFromPastMaxClients(t *testing.T) {
+	s := store(Options{})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range maxClients {
+		if !s.newFrom(fmt.Sprintf("n%d", i), t0) {
+			t.Fatalf("network %d refused", i)
+		}
+	}
+	if !s.newFrom("visitor", t0) || len(s.newBy) != maxClients {
+		t.Errorf("a network past maxClients: refused, or counted (%d)", len(s.newBy))
+	}
+	for range newPerNetwork {
+		s.newFrom("n7", t0)
+	}
+	if s.newFrom("n7", t0) {
+		t.Error("a counted network past newPerNetwork")
+	}
+}

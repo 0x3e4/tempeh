@@ -87,7 +87,7 @@ A call that streams for long meets the limits of any request:
 | | |
 |---|---|
 | Sending | the whole request, its stream included, has `limits.read_timeout` (60 s). A route's `timeout.read` gives a stream up to 24 hours. |
-| Answering | `timeout.response` bounds the wait for the answer's headers. What follows takes as long as it takes. |
+| Answering | `timeout.response` bounds the wait for the answer's headers. What follows takes as long as it takes, but a write the client takes nothing of for `limits.send_timeout` (60 s) ends the call. |
 | Open calls | each counts against `limits.max_inflight_per_client` (256) while it is open. |
 | Waiting room | a call counts in the host's load until its answer's headers came, as a stream may stay open for hours ([Opening by itself](waiting-room.md#opening-by-itself)). |
 

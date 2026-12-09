@@ -953,12 +953,15 @@ func eventFilterAt(q url.Values, now time.Time) (func(*events.Event) bool, error
 // zone reads ?tz=: an IANA zone (Europe/Vienna) a query's dates without an
 // offset are in, as the dashboard sends the browser's; UTC without one.
 // Local is refused: what the server's clock is set to says nothing about
-// whoever asks.
+// whoever asks. Only a name as the zone database spells it is read
+// (letters, digits, '_', '-' and '+' between single slashes): a system's
+// zoneinfo directory would take ./Europe/Vienna or Europe//Vienna too,
+// each a new name to keep.
 func zone(name string) (*time.Location, error) {
 	if name == "" {
 		return time.UTC, nil
 	}
-	if len(name) > 64 || name == "Local" {
+	if len(name) > 64 || name == "Local" || !zoneName(name) {
 		return nil, errors.New("tz: a time zone such as Europe/Vienna or UTC")
 	}
 	if loc, ok := zones.Load(name); ok {
@@ -968,12 +971,40 @@ func zone(name string) (*time.Location, error) {
 	if err != nil {
 		return nil, errors.New("tz: a time zone such as Europe/Vienna or UTC")
 	}
-	zones.Store(name, loc) // bounded: only names the zone database has
+	// Bounded however a file system folds the names' case: past
+	// maxZones a zone is read each time it is asked for.
+	if zoneCount.Load() < maxZones {
+		if _, loaded := zones.LoadOrStore(name, loc); !loaded {
+			zoneCount.Add(1) // counted once, however many read it at once
+		}
+	}
 	return loc, nil
 }
 
-// zones are the zones ?tz= named, read once each.
-var zones sync.Map
+// zoneName reports whether name is spelled as the zone database spells
+// its names.
+func zoneName(name string) bool {
+	for _, seg := range strings.Split(name, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+		for _, c := range seg {
+			if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '-' || c == '+') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// zones are the zones ?tz= named, read once each, at most maxZones (the
+// zone database has some 600 names).
+var (
+	zones     sync.Map
+	zoneCount atomic.Int64
+)
+
+const maxZones = 1024
 
 func matched(e *events.Event, rule string) bool {
 	for _, m := range e.Decision.Matches {

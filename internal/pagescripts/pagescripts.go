@@ -72,12 +72,16 @@ const (
 	DefaultLearn   = 7 * 24 * time.Hour
 	DefaultConfirm = 3
 
-	MaxBody        = 16 << 10 // one report
-	AlertsPerHour  = 5        // alerts a host, the others are only listed
-	perClient      = 60       // reports a client may send a minute
-	maxClients     = 10_000
-	maxEntries     = MaxEntries
-	maxHosts       = 500
+	MaxBody       = 16 << 10 // one report
+	AlertsPerHour = 5        // alerts a host, the others are only listed
+	perClient     = 60       // reports a client may send a minute
+	maxClients    = 10_000
+	maxEntries    = MaxEntries
+	maxHosts      = 500
+	// maxTotal: origins a worker holds over all its hosts, some 3 KB each
+	// with their pages and URLs, and as much in the workers' shared
+	// inventory: forged reports across every host fill no more.
+	maxTotal       = 10_000
 	maxPages       = 5
 	maxURLs        = 5
 	maxNetworks    = 8
@@ -307,6 +311,15 @@ func (s *Store) Take(data []byte, site, network, client string, now time.Time) (
 				return false, nil
 			}
 			gone = append(gone, old.Key())
+		} else if s.entryCount() >= maxTotal {
+			old := s.evictAny(o.Confirm)
+			if old == nil {
+				s.mu.Unlock()
+				s.forget(gone, goneSites)
+				s.Refused.Add(1)
+				return false, nil
+			}
+			gone = append(gone, old.Key())
 		}
 		e = &Entry{Host: site, Kind: kind, Origin: origin, First: now, State: Pending}
 		if isOwn(origin, site) {
@@ -361,22 +374,55 @@ func (s *Store) Take(data []byte, site, network, client string, now time.Time) (
 // confirm; what was learned goes last. Caller holds mu.
 func (h *host) evict(confirm int) *Entry {
 	var oldest *Entry
+	for _, e := range h.entries {
+		if e.State != Known && (oldest == nil || evictsFirst(e, oldest, confirm)) {
+			oldest = e
+		}
+	}
+	if oldest != nil {
+		delete(h.entries, oldest.id())
+	}
+	return oldest
+}
+
+// evictsFirst reports whether a goes before b when one must make room:
+// pending ones fewer than confirm networks reported first, then pending,
+// new and learned ones; of alike, the one reported longest ago.
+func evictsFirst(a, b *Entry, confirm int) bool {
 	order := func(e *Entry) int {
 		if e.State == Pending && len(e.Networks) < confirm {
 			return -1
 		}
 		return rank(e.State) // pending, new, learned
 	}
-	for _, e := range h.entries {
-		if e.State == Known {
-			continue
-		}
-		if oldest == nil || order(e) < order(oldest) || order(e) == order(oldest) && e.Last.Before(oldest.Last) {
-			oldest = e
+	return order(a) < order(b) || order(a) == order(b) && a.Last.Before(b.Last)
+}
+
+// entryCount is how many origins the worker holds; caller holds mu.
+func (s *Store) entryCount() int {
+	n := 0
+	for _, h := range s.hosts {
+		n += len(h.entries)
+	}
+	return n
+}
+
+// evictAny drops an entry of any host for a new one, as host.evict picks
+// it, once the worker holds maxTotal: forged origins spread over every
+// host push out their own kind. nil when only confirmed ones are left.
+// Caller holds mu.
+func (s *Store) evictAny(confirm int) *Entry {
+	var oldest *Entry
+	var from *host
+	for _, h := range s.hosts {
+		for _, e := range h.entries {
+			if e.State != Known && (oldest == nil || evictsFirst(e, oldest, confirm)) {
+				oldest, from = e, h
+			}
 		}
 	}
 	if oldest != nil {
-		delete(h.entries, oldest.id())
+		delete(from.entries, oldest.id())
 	}
 	return oldest
 }
@@ -435,7 +481,9 @@ func (s *Store) forget(keys, sites []string) {
 
 // newFrom counts a new origin a network reports, within newPerNetwork an
 // hour. Past maxClients networks in the hour, a new one is let through
-// uncounted: what so many networks report is worth seeing. Caller holds mu.
+// uncounted: what so many networks report is worth seeing, and refusing
+// it would let forged reports from 10,000 networks blind the inventory
+// for the hour; maxTotal bounds what it adds. Caller holds mu.
 func (s *Store) newFrom(network string, now time.Time) bool {
 	if h := now.Unix() / 3600; h != s.hour {
 		s.hour, s.newBy = h, map[string]int{}
@@ -773,6 +821,7 @@ func (s *Store) Sync() error {
 			}
 		}
 	}
+	room := maxTotal - s.entryCount()
 	for f, v := range fields {
 		_, k, _ := strings.Cut(f, "|")
 		if strings.HasPrefix(k, "since ") {
@@ -780,7 +829,7 @@ func (s *Store) Sync() error {
 		}
 		var e Entry
 		if json.Unmarshal([]byte(v), &e) == nil && e.Key() == k {
-			s.merge(&e)
+			s.merge(&e, &room)
 		}
 	}
 	return nil
@@ -805,8 +854,10 @@ func (s *Store) mergeSince(site string, t time.Time) *host {
 	return h
 }
 
-// merge takes an entry from elsewhere in; caller holds mu.
-func (s *Store) merge(e *Entry) {
+// merge takes an entry from elsewhere in, an origin not held here only
+// while room (what more the worker may hold, of maxTotal) lasts; caller
+// holds mu.
+func (s *Store) merge(e *Entry, room *int) {
 	if e.Host == "" || e.Origin == "" || rank(e.State) < 0 || e.Kind != Script && e.Kind != Connect {
 		return
 	}
@@ -818,9 +869,10 @@ func (s *Store) merge(e *Entry) {
 	}
 	have := h.entries[e.id()]
 	if have == nil {
-		if len(h.entries) >= maxEntries {
+		if len(h.entries) >= maxEntries || *room <= 0 {
 			return
 		}
+		*room--
 		have = &Entry{Host: e.Host, Kind: e.Kind, Origin: e.Origin, First: e.First, Last: e.Last, State: Pending}
 		h.entries[e.id()] = have
 	}
@@ -999,8 +1051,9 @@ func (s *Store) Restore(data []byte) error {
 	for _, site := range slices.Sorted(maps.Keys(sn.Since)) {
 		s.mergeSince(site, sn.Since[site])
 	}
+	room := maxTotal - s.entryCount()
 	for i := range sn.Entries {
-		s.merge(&sn.Entries[i])
+		s.merge(&sn.Entries[i], &room)
 	}
 	return nil
 }
