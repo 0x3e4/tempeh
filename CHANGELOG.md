@@ -24,9 +24,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dashboard's own handler, as the person who confirmed it, and is
   audited with the client and whom it came from. Admins list and reject
   proposals with `/v1/mcp/proposals`.
+- MCP: two more tools that act, for operators who ticked **act**.
+  `tempeh_open_waiting_room` opens a host's waiting room for an hour at
+  most. It never goes in place of an attack mode, and never over a
+  waiting room a person or tempeh opened. `tempeh_purge_cache` drops
+  what the cache keeps of one host or a path prefix there, never every
+  host or a `*.domain` at once. `tempeh_end_bypass` also closes a waiting
+  room an MCP client opened.
 
 ### Security
 
+- MCP: whether a client may start attack mode or a waiting room is
+  checked again where it is set, under the lock, with what every worker
+  set. A person's attack mode started on another worker moments before
+  can no longer be taken over. A reason a person gives may no longer
+  begin with `MCP: `, which marks what a client started.
+- Waiting room: tempeh, opening a host's waiting room by itself
+  (`waiting_room.auto`), took a person's entry named as it is (`tempeh`)
+  for its own, and could turn their attack mode into a waiting room. It
+  now also asks the mode and its own reason.
 - Cache: what slow clients have not read yet counts within the cache's
   bounds. An answer read but not kept holds its part of the fill budget
   until its visitor has it, and an answer pushed out while visitors

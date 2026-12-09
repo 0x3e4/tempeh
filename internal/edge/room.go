@@ -271,6 +271,9 @@ func (s *Server) answerRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 // AutoBy is who opened a waiting room tempeh opened by itself.
 const AutoBy = "tempeh"
 
+// autoRoomReason begins the reason of a waiting room tempeh opened by itself.
+const autoRoomReason = "upstream overloaded: "
+
 // WatchLoad opens a host's waiting room when its upstream is overloaded
 // (waiting_room.auto), and keeps it open while it is and for For after:
 // the queue eases the load, and the room does not close and open again
@@ -292,12 +295,12 @@ func (s *Server) WatchLoad(ctx context.Context, now time.Time) {
 		}
 		cur, open := s.Bypass.Active(host)
 		switch {
-		case open && (cur.By != AutoBy || cur.Host != host):
-			continue // someone else's
+		case open && (cur.By != AutoBy || cur.Host != host || cur.Mode != state.ModeWait || !strings.HasPrefix(cur.Reason, autoRoomReason)):
+			continue // someone else's (a person may be named as tempeh is: the mode and the reason say it too)
 		case open && cur.Until.Sub(now) > a.For/2:
 			continue // open long enough: written again only now and then
 		}
-		e := state.Bypass{Host: host, Mode: state.ModeWait, Until: now.Add(a.For), Reason: "upstream overloaded: " + why, By: AutoBy, Created: now}
+		e := state.Bypass{Host: host, Mode: state.ModeWait, Until: now.Add(a.For), Reason: autoRoomReason + why, By: AutoBy, Created: now}
 		if open {
 			e.Created = cur.Created
 		}

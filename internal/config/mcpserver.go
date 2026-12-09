@@ -33,8 +33,9 @@ type MCPServer struct {
 	// Hosts are further Host headers the listener answers to, besides
 	// URL's host.
 	Hosts []string `yaml:"hosts"`
-	// Write offers the tools that act (ban, unban, forgive, attack mode,
-	// ending a bypass): to operators who tick them on the consent page.
+	// Write offers the tools that act (ban, unban, forgive, attack mode, the
+	// waiting room, a host's cache purged, ending a bypass): to operators
+	// who tick them on the consent page.
 	Write bool `yaml:"write"`
 	// Propose lets operators allow a client to propose changes (a rule's
 	// mode) that tempeh makes only when a person confirms them on the

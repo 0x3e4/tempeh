@@ -576,11 +576,39 @@ func (a *API) setBypass(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "mode must be empty, attack or wait")
 		return
 	}
+	// What an MCP client set is told by its reason: nobody else's starts so.
+	_, fromMCP := r.Context().Value(mcpGrantKey{}).(state.MCPGrant)
+	if !fromMCP && strings.HasPrefix(req.Reason, mcpReason) {
+		writeErr(w, http.StatusBadRequest, "reason: "+strings.TrimSpace(mcpReason)+" at its start marks what an MCP client set")
+		return
+	}
+	if fromMCP && req.Mode == "" {
+		writeErr(w, http.StatusForbidden, "an MCP client never turns protection off") // no tool asks it; again here
+		return
+	}
 	now := time.Now()
 	by := a.actor(r)
 	e := state.Bypass{Host: host, Mode: req.Mode, Until: now.Add(ttl), Reason: req.Reason, By: by, Created: now}
 	note(r, "host", host, "mode", req.Mode, "ttl", req.TTL, "reason", req.Reason)
-	if err := a.Edge.Bypass.Set(e); err != nil {
+	set := a.Edge.Bypass.Set
+	if fromMCP {
+		// The tool checked this worker's copy; checked again here with
+		// what every worker set, under the lock.
+		set = func(e state.Bypass) error {
+			return a.Edge.Bypass.SetChecked(e, func(entries map[string]state.Bypass) error {
+				list := make([]state.Bypass, 0, len(entries))
+				for _, b := range entries {
+					list = append(list, b)
+				}
+				return mcpBypassRefused(covering(host, list), host, e.Mode, e.Until)
+			})
+		}
+	}
+	var refused mcpRefusal
+	if err := set(e); errors.As(err, &refused) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	} else if err != nil {
 		failed(w, err)
 		return
 	}

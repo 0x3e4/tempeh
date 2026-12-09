@@ -93,7 +93,14 @@ The tools that act only go the safe way:
 | `tempeh_unban` | one ban by its id, and only one an MCP client or tempeh itself (a repeat offender's) made |
 | `tempeh_forgive` | one client |
 | `tempeh_challenge_everyone` | attack mode for one host or all, an hour at most; never shortens one in effect, never takes over an attack mode or a waiting room a person or tempeh started, also not one set for all hosts or a `*.domain` above the host |
-| `tempeh_end_bypass` | back to normal: ends a bypass, or an attack mode an MCP client started |
+| `tempeh_open_waiting_room` | the [waiting room](waiting-room.md#waiting-room) for one host or all, an hour at most; never in place of an attack mode, whoever started it, and never over a waiting room a person or tempeh opened |
+| `tempeh_purge_cache` | what the [cache](caching.md#caching) keeps of one host, or of a path prefix there; never every host or a `*.domain` at once; only with `cache.hosts` |
+| `tempeh_end_bypass` | back to normal: ends a bypass, or an attack mode or a waiting room an MCP client started |
+
+What an MCP client started is told by its reason, which begins with
+`MCP: `. tempeh refuses a reason a person gives that begins so. Whether a
+client may start or end attack mode or a waiting room is checked again
+where it is set, with what every worker set.
 
 No tool that acts turns protection off (no bypass, no rule modes, no
 always-allow), and none touches rules, hosts, routes, tokens, secrets or the

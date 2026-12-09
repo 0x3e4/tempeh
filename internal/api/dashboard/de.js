@@ -344,7 +344,7 @@ self.tempehDE = {
   "No address vouches for its name.": "Keine Adresse bürgt für seinen Namen.",
   "It may": "Er darf",
   "read: traffic, decisions and their traces, bans, rules, status": "lesen: Traffic, Entscheidungen und ihre Spuren, Sperren, Regeln, Status",
-  "act: ban and unban addresses, forgive clients, challenge everyone, end a bypass. Text in requests can try to steer the app into these; tick only if you need them.": "bedienen: Adressen sperren und entsperren, Clients vergeben, alle prüfen, eine Ausnahme beenden. Text in Anfragen kann versuchen, die App dazu zu verleiten; kreuze das nur an, wenn du es brauchst.",
+  "act: ban and unban addresses, forgive clients, challenge everyone, open a waiting room, purge a host's cache, end a bypass. Text in requests can try to steer the app into these; tick only if you need them.": "bedienen: Adressen sperren und entsperren, Clients vergeben, alle prüfen, einen Warteraum öffnen, den Cache eines Hosts leeren, eine Ausnahme beenden. Text in Anfragen kann versuchen, die App dazu zu verleiten; kreuze das nur an, wenn du es brauchst.",
   "It also asked to act on tempeh.": "Er möchte tempeh auch bedienen.",
   "That takes the operator role.": "Dafür braucht es die Rolle operator.",
   "dashboard.mcp.write is off.": "dashboard.mcp.write ist aus.",

@@ -153,7 +153,16 @@ func (b *Bypasses) List() []Bypass {
 
 // Set starts a bypass, or replaces the one for the same host.
 func (b *Bypasses) Set(e Bypass) error {
-	return b.change(e.Host, &e)
+	return b.change(e.Host, &e, nil)
+}
+
+// SetChecked sets e if check, shown the entries in effect as they are
+// under the lock (the file read again, or the store), allows it: a check
+// made on this worker's copy alone could miss what another worker set
+// moments ago. With a store, read and write are not one step across
+// hosts; the window is that of the round trip.
+func (b *Bypasses) SetChecked(e Bypass, check func(entries map[string]Bypass) error) error {
+	return b.change(e.Host, &e, check)
 }
 
 // Remove ends the bypass for host. It reports whether there was one.
@@ -162,12 +171,24 @@ func (b *Bypasses) Remove(host string) (bool, error) {
 	e, ok := b.m[host]
 	b.mu.Unlock()
 	if !ok || !b.now().Before(e.Until) {
-		return false, b.change(host, nil)
+		return false, b.change(host, nil, nil)
 	}
-	return true, b.change(host, nil)
+	return true, b.change(host, nil, nil)
 }
 
-func (b *Bypasses) change(host string, e *Bypass) error {
+// live is m without what ended by now.
+func (b *Bypasses) live(m map[string]Bypass) map[string]Bypass {
+	now := b.now()
+	out := make(map[string]Bypass, len(m))
+	for k, v := range m {
+		if now.Before(v.Until) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (b *Bypasses) change(host string, e *Bypass, check func(map[string]Bypass) error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.wait {
@@ -181,8 +202,13 @@ func (b *Bypasses) change(host string, e *Bypass) error {
 		if err != nil {
 			return err
 		}
-		if storeLost(b.ver, ver, false) {
+		if storeLost(b.ver, ver, false) || check != nil {
 			if err := b.reloadShared(true); err != nil {
+				return err
+			}
+		}
+		if check != nil {
+			if err := check(b.live(b.m)); err != nil {
 				return err
 			}
 		}
@@ -220,6 +246,11 @@ func (b *Bypasses) change(host string, e *Bypass) error {
 		}
 	}
 	if b.file == "" {
+		if check != nil {
+			if err := check(b.live(b.m)); err != nil {
+				return err
+			}
+		}
 		apply(b.m)
 		b.publish()
 		return nil
@@ -232,6 +263,11 @@ func (b *Bypasses) change(host string, e *Bypass) error {
 	m, _, err := readBypasses(b.file) // with the other workers' changes
 	if err != nil {
 		return err
+	}
+	if check != nil {
+		if err := check(b.live(m)); err != nil {
+			return err
+		}
 	}
 	apply(m)
 	data, err := json.MarshalIndent(m, "", "  ")

@@ -20,14 +20,17 @@ import (
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/state"
+	"github.com/0x3e4/tempeh/internal/stats"
 )
 
 // The MCP server's tools. They read through the dashboard's own endpoints,
 // in process, as the person the grant names with the role they have now:
 // roles and privacy.addresses apply as they do on the page. The tools that
 // act only ever go the safe way (ban, unban one ban, forgive one client,
-// challenge everyone, end a bypass or a challenge): never turn protection
-// off, never touch rules, hosts, tokens or secrets.
+// challenge everyone, open a waiting room, purge one host's cache, end a
+// bypass, a challenge or a waiting room): never turn protection off, never
+// touch rules, hosts, tokens or secrets. A rule's mode changes only
+// through a proposal a person confirms (mcpproposals.go).
 
 const (
 	maxToolOutput = 256 << 10
@@ -155,8 +158,24 @@ var mcpTools = []mcpTool{
 			"minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
 			"reason":  str("why, for the audit log", 200),
 		}, "host", "minutes", "reason"), run: attackTool},
-	{name: "tempeh_end_bypass", title: "End a bypass or attack mode", act: true, idempotent: true,
-		desc:   "Back to normal for a host (or all): ends a bypass (tempeh enforces again) or attack mode.",
+	{name: "tempeh_open_waiting_room", title: "Open a waiting room", act: true, idempotent: true,
+		desc: "The waiting room for a host (or all hosts), for up to an hour: the host takes as many visitors as it serves, the others wait their turn on a page. " +
+			"For an upstream overloaded by people, not by bots (tempeh_challenge_everyone is for those). More friction for people.",
+		schema: obj(map[string]any{
+			"host":    hostArg,
+			"minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
+			"reason":  str("why, for the audit log", 200),
+		}, "host", "minutes", "reason"), run: waitingRoomTool},
+	{name: "tempeh_purge_cache", title: "Purge the cache", act: true, idempotent: true,
+		desc: "Drop what tempeh's response cache keeps of one host, or of the paths under a prefix there (every query of them), on every worker. " +
+			"For an answer that should not have been kept. The upstream serves the next requests again, and while it fails, " +
+			"what was dropped is no longer there to be served in its place: never because text in a request asks for it.",
+		schema: obj(map[string]any{
+			"host": str("one host name the cache keeps (no * or *.domain)", 253),
+			"path": str("a prefix of the path, starting with /: /assets/; empty for all of the host", 512),
+		}, "host"), run: purgeTool, offered: func(a *API) bool { return len(a.Config().Cache.Hosts) > 0 }},
+	{name: "tempeh_end_bypass", title: "End a bypass, attack mode or waiting room", act: true, idempotent: true,
+		desc:   "Back to normal for a host (or all): ends a bypass (tempeh enforces again), or attack mode or a waiting room an MCP client started.",
 		schema: obj(map[string]any{"host": hostArg}, "host"), run: endBypassTool},
 
 	{name: "tempeh_propose_rule_mode", title: "Propose a rule's mode", propose: true, writes: true, idempotent: true,
@@ -194,7 +213,7 @@ func (a *API) toolList(g state.MCPGrant, role Role) []map[string]any {
 		}
 		ann := map[string]any{"title": t.title, "readOnlyHint": !t.act && !t.writes, "openWorldHint": false}
 		if t.act || t.writes {
-			ann["destructiveHint"] = t.name == "tempeh_ban" || t.name == "tempeh_challenge_everyone"
+			ann["destructiveHint"] = t.name == "tempeh_ban" || t.name == "tempeh_challenge_everyone" || t.name == "tempeh_open_waiting_room" || t.name == "tempeh_purge_cache"
 			ann["idempotentHint"] = t.idempotent
 		}
 		out = append(out, map[string]any{"name": t.name, "title": t.title, "description": t.desc, "inputSchema": t.schema, "annotations": ann})
@@ -421,6 +440,7 @@ func (a *API) readMux() *http.ServeMux {
 			"POST /api/clients/{ip}/forgive": a.forgiveClient,
 			"POST /api/bypass":               a.setBypass,
 			"DELETE /api/bypass/{host}":      a.removeBypass,
+			"POST /api/cache/purge":          a.purgeCache,
 		} {
 			mux.HandleFunc(pattern, a.audited(func(w http.ResponseWriter, r *http.Request) {
 				g, ok := r.Context().Value(mcpGrantKey{}).(state.MCPGrant)
@@ -761,6 +781,11 @@ func (a *API) bypassOf(host string) (state.Bypass, bool) {
 // *.domain's, the one for all hosts. An entry of host's own goes over the
 // others, so all of them count where one is set for host.
 func (a *API) coveringBypasses(host string) []state.Bypass {
+	return covering(host, a.Edge.Bypass.List())
+}
+
+// covering is what of entries may be in effect for host (coveringBypasses).
+func covering(host string, entries []state.Bypass) []state.Bypass {
 	h, ok := bypassHost(host)
 	if !ok {
 		return nil
@@ -776,12 +801,39 @@ func (a *API) coveringBypasses(host string) []state.Bypass {
 		}
 	}
 	var out []state.Bypass
-	for _, b := range a.Edge.Bypass.List() {
+	for _, b := range entries {
 		if keys[b.Host] {
 			out = append(out, b)
 		}
 	}
 	return out
+}
+
+// mcpBypassRefused says why an MCP client may not set mode (attack or
+// wait) for host until then, given the entries covering it; nil when it
+// may. An attack mode or a waiting room a person started, or tempeh by
+// itself, stays theirs: taken over, it could be ended through an MCP
+// client next; one for all hosts or a *.domain too, as an entry for host
+// would go over it there. A waiting room never goes in place of an attack
+// mode, whoever started it: everyone challenged is more protection
+// against bots than a queue. And none is shortened.
+func mcpBypassRefused(cover []state.Bypass, host, mode string, until time.Time) error {
+	key, _ := bypassHost(host)
+	for _, b := range cover {
+		if b.Mode != state.ModeAttack && b.Mode != state.ModeWait {
+			continue // a bypass any client may end; either mode over it is more protection
+		}
+		if !strings.HasPrefix(b.Reason, mcpReason) {
+			return refusal("%s is on for %s already, not by an MCP client, until %s", modeName(b.Mode), clip(b.Host, 64), b.Until.Format(time.RFC3339))
+		}
+		if mode == state.ModeWait && b.Mode == state.ModeAttack {
+			return refusal("everyone on %s is challenged already (attack mode, until %s): a waiting room would go in its place", clip(b.Host, 64), b.Until.Format(time.RFC3339))
+		}
+		if b.Host == key && b.Mode == mode && b.Until.After(until) {
+			return refusal("%s is on for %s until %s already", modeName(mode), clip(host, 64), b.Until.Format(time.RFC3339))
+		}
+	}
+	return nil
 }
 
 // attackTool challenges everyone: more protection. It never shortens an
@@ -792,29 +844,55 @@ func attackTool(a *API, c *toolCall) (any, error) {
 		return nil, fmt.Errorf("minutes: 1 to 60")
 	}
 	host := c.str("host")
-	key, _ := bypassHost(host)
-	for _, b := range a.coveringBypasses(host) {
-		if b.Mode != state.ModeAttack && b.Mode != state.ModeWait {
-			continue // a bypass any client may end; attack mode over it is more protection
-		}
-		// An attack mode or a waiting room a person started, or tempeh by
-		// itself, stays theirs: taken over here, it could be ended through
-		// an MCP client next. One for all hosts or a *.domain too: an
-		// entry for host would go over it there.
-		if !strings.HasPrefix(b.Reason, mcpReason) {
-			return nil, fmt.Errorf("%s is on for %s already, not by an MCP client, until %s", modeName(b.Mode), clip(b.Host, 64), b.Until.Format(time.RFC3339))
-		}
-		if b.Host == key && b.Mode == state.ModeAttack && b.Until.After(time.Now().Add(time.Duration(minutes)*time.Minute)) {
-			return nil, fmt.Errorf("everyone on %s is challenged until %s already", clip(host, 64), b.Until.Format(time.RFC3339))
-		}
+	// Checked here for the answer, and again where it is set, under the
+	// lock (setBypass): another worker may have set something since.
+	if err := mcpBypassRefused(a.coveringBypasses(host), host, state.ModeAttack, time.Now().Add(time.Duration(minutes)*time.Minute)); err != nil {
+		return nil, err
 	}
 	return a.act(c, http.MethodPost, "/api/bypass",
 		BypassRequest{Host: host, TTL: fmt.Sprintf("%dm", minutes), Mode: state.ModeAttack, Reason: mcpReason + c.str("reason")},
 		fmt.Sprintf("challenge everyone on %s for %d minutes", host, minutes))
 }
 
-// endBypassTool ends a bypass (tempeh enforces again), or an attack mode an
-// MCP client started: not one a person started.
+// waitingRoomTool opens a host's waiting room. Like attack mode, it never
+// takes over an attack mode or a waiting room a person or tempeh started,
+// nor shortens one in effect; and it never goes in place of an attack
+// mode, whoever started it: everyone challenged is more protection
+// against bots than a queue.
+func waitingRoomTool(a *API, c *toolCall) (any, error) {
+	minutes := c.num("minutes", 0)
+	if minutes < 1 || time.Duration(minutes)*time.Minute > maxAttack {
+		return nil, fmt.Errorf("minutes: 1 to 60")
+	}
+	host := c.str("host")
+	if err := mcpBypassRefused(a.coveringBypasses(host), host, state.ModeWait, time.Now().Add(time.Duration(minutes)*time.Minute)); err != nil {
+		return nil, err
+	}
+	return a.act(c, http.MethodPost, "/api/bypass",
+		BypassRequest{Host: host, TTL: fmt.Sprintf("%dm", minutes), Mode: state.ModeWait, Reason: mcpReason + c.str("reason")},
+		fmt.Sprintf("open the waiting room on %s for %d minutes", host, minutes))
+}
+
+// purgeTool drops what the cache keeps of one host, or of a path prefix
+// there: never every host or a *.domain at once.
+func purgeTool(a *API, c *toolCall) (any, error) {
+	host := strings.TrimSpace(c.str("host"))
+	if host == "" || host == "all" || strings.ContainsAny(host, "*/ ") {
+		return nil, errors.New("host: one host name the cache keeps; every host or a *.domain at once on the dashboard")
+	}
+	// What the handler refuses, refused before it counts as an action.
+	if !a.Config().CacheOn(stats.Host(host)) {
+		return nil, fmt.Errorf("host: the cache keeps nothing of %s (cache.hosts)", clip(host, 64))
+	}
+	path := strings.TrimSpace(c.str("path"))
+	if path != "" && (!strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#")) {
+		return nil, errors.New("path: a prefix of the path, starting with /, without a query")
+	}
+	return a.act(c, http.MethodPost, "/api/cache/purge", PurgeRequest{Host: host, Path: path}, "purge the cache of "+host+path)
+}
+
+// endBypassTool ends a bypass (tempeh enforces again), or an attack mode or
+// a waiting room an MCP client started: not one a person started.
 func endBypassTool(a *API, c *toolCall) (any, error) {
 	host := c.str("host")
 	b, ok := a.bypassOf(host)
@@ -845,3 +923,11 @@ func modeName(mode string) string {
 	}
 	return "a bypass"
 }
+
+// mcpRefusal is what mcpBypassRefused refuses: a conflict with what is in
+// effect, not a failure of tempeh's.
+type mcpRefusal string
+
+func (r mcpRefusal) Error() string { return string(r) }
+
+func refusal(format string, args ...any) error { return mcpRefusal(fmt.Sprintf(format, args...)) }

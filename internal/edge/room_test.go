@@ -139,6 +139,14 @@ func TestWaitingRoomOpensItself(t *testing.T) {
 	if b2, _ := h.srv.Bypass.Active(host); b2.By != "ann" || b2.Mode != "" {
 		t.Errorf("a person's bypass: %+v", b2)
 	}
+	// A person named as tempeh is: their attack mode, near its end, stays
+	// theirs and stays attack mode.
+	h.srv.Bypass.Remove(state.AllHosts)
+	h.srv.Bypass.Set(state.Bypass{Host: host, Mode: state.ModeAttack, Until: now.Add(time.Minute), By: AutoBy, Reason: "by hand"})
+	h.srv.WatchLoad(context.Background(), now)
+	if b2, _ := h.srv.Bypass.Active(host); b2.Mode != state.ModeAttack || b2.Reason != "by hand" {
+		t.Errorf("a person's attack mode, as tempeh's: %+v", b2)
+	}
 	close(h.hold)
 	for i := 0; i < 400 && h.srv.Load.Measures(time.Now())[host].InFlight != 0; i++ {
 		time.Sleep(5 * time.Millisecond)
