@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -19,22 +18,28 @@ import (
 	"github.com/0x3e4/tempeh/internal/stats"
 )
 
-// gRPC calls (network.grpc, docs "Network"): HTTP/2 requests with the
+// gRPC calls (network.grpc, docs "Network"): requests with the
 // Content-Type application/grpc. Where network.grpc is on for their host,
 // they go to the upstream over HTTP/2 (grpcTransport), their bodies stream
 // from the start (readBody), and what tempeh answers itself comes as a
-// gRPC status (grpcAnswer).
+// gRPC status (grpcAnswer). Elsewhere their messages are read for the
+// rules as the upstream reads them all the same (grpcText).
 
-// isGRPC reports whether r is a gRPC call: a POST over HTTP/2 or HTTP/3
-// whose Content-Type is application/grpc or application/grpc+<codec>.
-// gRPC-Web (application/grpc-web) is an ordinary HTTP request and passes
-// as one.
+// isGRPC reports whether r is a gRPC call: a POST whose Content-Type a
+// gRPC server takes as gRPC's (grpcTyped), over any HTTP version. A gRPC
+// client speaks HTTP/2, but what decides is what the upstream gets: a
+// call over HTTP/1.1 reaches it over HTTP/2 all the same (an https://
+// upstream that offers h2, a proxy that bridges), so it must not pass as
+// an ordinary request. gRPC-Web (application/grpc-web) is an ordinary
+// HTTP request and passes as one.
 func isGRPC(r *http.Request) bool {
-	if r.ProtoMajor < 2 || r.Method != http.MethodPost {
-		return false
-	}
-	ct := r.Header.Values("Content-Type")
-	return len(ct) == 1 && isGRPCType(ct[0])
+	return r.Method == http.MethodPost && grpcTyped(r.Header)
+}
+
+// grpcTyped reports whether any of a request's Content-Type values is
+// gRPC's: a gRPC server takes the call as gRPC on any one of them.
+func grpcTyped(h http.Header) bool {
+	return slices.ContainsFunc(h.Values("Content-Type"), isGRPCType)
 }
 
 // grpcCall reports whether r is a gRPC call to a host network.grpc is on
@@ -107,11 +112,14 @@ func (g *grpcAnswer) Flush() {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (g *grpcAnswer) Unwrap() http.ResponseWriter { return g.ResponseWriter }
 
-// isGRPCType reports whether a Content-Type is gRPC's: application/grpc,
-// or application/grpc+<codec> (proto, json).
+// isGRPCType reports whether a Content-Type is gRPC's as gRPC servers read
+// it (grpc-go, grpc-java): application/grpc in any case, alone or followed
+// by "+" (a codec: proto, json) or ";" (parameters, whatever they say), and
+// spaces, which no server needs but none must get past. Not a strict
+// media type: "application/grpc;x" is a gRPC call to grpc-go.
 func isGRPCType(ct string) bool {
-	mt, _, err := mime.ParseMediaType(ct)
-	return err == nil && (mt == "application/grpc" || strings.HasPrefix(mt, "application/grpc+"))
+	rest, ok := strings.CutPrefix(strings.ToLower(strings.TrimLeft(ct, " \t")), "application/grpc")
+	return ok && (rest == "" || strings.ContainsRune("+; \t", rune(rest[0])))
 }
 
 // gRPC status codes (grpc/grpc doc/statuscodes.md).
@@ -192,6 +200,7 @@ type grpcFirst struct {
 	// is enforced.
 	encoding string
 	refuse   func(detail string) error
+	inflate  grpcInflater
 	text     []byte // the messages judged so far, without their prefixes
 	turns    int    // judgements made
 	held     []byte
@@ -257,7 +266,7 @@ func (g *grpcFirst) next() {
 		if len(msg) >= 5 && msg[0] == 1 && len(p) > 0 {
 			// Compressed: judged as the upstream reads it. What tempeh
 			// cannot read would show the rules nothing.
-			if out, ok := grpcInflate(g.encoding, p, int64(len(msg)) >= want); ok {
+			if out, ok := g.inflate.inflate(g.encoding, p, int64(len(msg)) >= want); ok {
 				p = out
 			} else if g.refuse != nil {
 				enc := g.encoding
@@ -285,26 +294,56 @@ func (g *grpcFirst) next() {
 }
 
 // grpcInflate is a compressed gRPC message's payload as the upstream reads
+// it (grpcInflater.inflate), for one message.
+func grpcInflate(encoding string, p []byte, whole bool) (out []byte, ok bool) {
+	var f grpcInflater
+	return f.inflate(encoding, p, whole)
+}
+
+// grpcInflater inflates a call's compressed messages with one reader of
+// each kind, reset for each: a reader holds tens of KB, and a body of many
+// tiny compressed messages must not cost that each.
+type grpcInflater struct {
+	gz *gzip.Reader
+	zl io.ReadCloser // zlib's, a zlib.Resetter
+}
+
+// inflate is a compressed gRPC message's payload as the upstream reads
 // it, by the call's grpc-encoding (gzip or deflate), engine.MaxBodyText
 // bytes at most. ok is false where tempeh cannot read it: another
 // encoding, none, or a payload that is not what it says. A message cut
-// short (not whole: longer than tempeh holds) gives what came out of it.
-func grpcInflate(encoding string, p []byte, whole bool) (out []byte, ok bool) {
+// short (not whole: longer than tempeh holds) gives what came out of it,
+// nothing where the cut came before the end of its header.
+func (f *grpcInflater) inflate(encoding string, p []byte, whole bool) (out []byte, ok bool) {
 	var zr io.Reader
 	var err error
+	src := bytes.NewReader(p)
 	switch strings.ToLower(strings.TrimSpace(encoding)) {
 	case "gzip":
-		zr, err = gzip.NewReader(bytes.NewReader(p)) // every member, as the upstream's reader takes them
+		if f.gz == nil {
+			f.gz, err = gzip.NewReader(src) // every member, as the upstream's reader takes them
+		} else {
+			err = f.gz.Reset(src)
+		}
+		zr = f.gz
 	case "deflate":
-		zr, err = zlib.NewReader(bytes.NewReader(p))
+		if f.zl == nil {
+			f.zl, err = zlib.NewReader(src)
+		} else {
+			err = f.zl.(zlib.Resetter).Reset(src, nil)
+		}
+		zr = f.zl
 	default:
 		return nil, false
 	}
+	cut := func(err error) bool { return !whole && (errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)) }
 	if err != nil {
-		return nil, false
+		// A reader that failed to start is nil, made anew next time; one
+		// that failed a Reset takes the next.
+		return nil, cut(err)
 	}
 	out, err = io.ReadAll(io.LimitReader(zr, engine.MaxBodyText))
-	if err != nil && (whole || !errors.Is(err, io.ErrUnexpectedEOF)) {
+	if err != nil && !cut(err) {
 		return nil, false
 	}
 	return out, true
@@ -318,6 +357,49 @@ func grpcPayload(b []byte) []byte {
 		return b[5:]
 	}
 	return b
+}
+
+// grpcText is what the buffered start of a gRPC call's body says to the
+// rules (body.text) where network.grpc is off for its host and it goes on
+// as any request: its messages without their prefixes, a compressed one
+// inflated by the call's grpc-encoding, as grpcFirst reads them; what is
+// no message (a prefix that is none) as it came. The upstream may still
+// be a gRPC server (an https:// one that offers h2), and compression must
+// not hide a message from the rules there either. unreadable names a
+// compressed message tempeh cannot read, "" where there is none; the text
+// stops before it.
+func grpcText(encoding string, data []byte) (text []byte, unreadable string) {
+	var f grpcInflater
+	for len(data) > 0 && len(text) < engine.MaxBodyText {
+		if len(data) < 5 || data[0] > 1 {
+			text = append(text, data...) // no message: as it came
+			break
+		}
+		end := min(5+int64(binary.BigEndian.Uint32(data[1:5])), int64(len(data)))
+		p := data[5:end]
+		if data[0] == 1 && len(p) > 0 {
+			out, ok := f.inflate(encoding, p, end == 5+int64(binary.BigEndian.Uint32(data[1:5])))
+			if !ok {
+				if len(encoding) > 32 {
+					encoding = encoding[:32]
+				}
+				return text, fmt.Sprintf("a compressed gRPC message (grpc-encoding %q) tempeh cannot read", encoding)
+			}
+			p = out
+		}
+		text = append(text, p...)
+		data = data[end:]
+	}
+	return text[:min(len(text), engine.MaxBodyText)], ""
+}
+
+// grpcCompressing reports whether a grpc-encoding says the messages may
+// come compressed: any but identity. Every gRPC implementation needs it
+// to compress, and some take a call as gRPC whatever its Content-Type
+// (gRPC's C core checks the method and te: trailers).
+func grpcCompressing(encoding string) bool {
+	e := strings.ToLower(strings.TrimSpace(encoding))
+	return e != "" && e != "identity"
 }
 
 // grpcCheck judges a gRPC call again with what came of its first messages

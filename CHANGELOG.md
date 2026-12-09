@@ -82,6 +82,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other than http(s).
 - Privacy Pass issuer directories are fetched from public addresses only,
   over https, a redirect included, and never through `HTTPS_PROXY`.
+- gRPC: a call is recognized as gRPC servers recognize it, over any HTTP
+  version and with a `Content-Type` such as `application/grpc;x` or in
+  upper case. A compressed message sent over HTTP/1.1 or so labeled no
+  longer reaches an upstream that speaks HTTP/2 without the rules
+  reading it. On a host without `network.grpc`, a call's messages are
+  read for the rules decompressed by its `grpc-encoding` too, as are
+  those of any request with a `grpc-encoding`, and one tempeh cannot
+  read breaks `limits.body` as `grpc_encoding`. Two `grpc-encoding`
+  headers are refused, as two `Content-Type` headers are. A body of many
+  tiny compressed messages no longer costs a decompressor each.
+- Search for agents: an answer holds only pages the client asking may
+  read. Each page among the hits is judged for that client as a GET of
+  it, with the backend its route takes and nothing counted, and one the
+  rules would block, challenge, tarpit or send into the labyrinth is
+  left out. The crawl judges a page with its backend too. Before, a client blocked from a page
+  by its network or country, or one a page challenged, got its text
+  through `/.well-known/search`.
+- Waiting room: a path room holds a path under both readings an
+  upstream may give `..;` (Tomcat, Jetty and Spring drop `;` parameters
+  before the dots) and folds case as a lenient router does (`ſ` as `s`),
+  so `/x/..;/checkout/pay` no longer skips the checkout's room.
+- MCP: `tempeh_challenge_everyone` no longer puts attack mode for one
+  host over a waiting room or attack mode that a person or tempeh
+  opened for all hosts or a `*.domain` above it.
+
+### Fixed
+
+- HTTP/3: `tls.pq_offered` reads the hello's groups over QUIC too.
+  Every HTTP/3 request had it `false`, ML-KEM agreed or not.
 
 ## [0.39.0] - 2026-12-08
 

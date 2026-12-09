@@ -1,6 +1,9 @@
 package fingerprint
 
-import "testing"
+import (
+	"crypto/tls"
+	"testing"
+)
 
 // The hello's groups are read in order, GREASE and all, bounded; a group
 // is named as IANA does, and post-quantum only for the ML-KEM ones.
@@ -42,5 +45,19 @@ func TestGroups(t *testing.T) {
 	big := buildClientHello([]uint16{0x1301}, map[uint16][]byte{0x000a: long}, []uint16{0x000a})
 	if h, _ := ParseClientHello(big[5:]); len(h.Groups) != maxGroups {
 		t.Errorf("kept %d groups", len(h.Groups))
+	}
+}
+
+// A QUIC hello, read by crypto/tls, gives its groups as the TCP parser
+// does: in order, bounded, and what post-quantum reads.
+func TestFromInfoGroups(t *testing.T) {
+	hi := &tls.ClientHelloInfo{SupportedCurves: []tls.CurveID{0x2a2a, tls.X25519MLKEM768, tls.X25519}}
+	h := FromInfo(hi, true)
+	if len(h.Groups) != 3 || h.Groups[1] != uint16(tls.X25519MLKEM768) || !h.OffersPostQuantum() {
+		t.Errorf("groups %x, post-quantum %v", h.Groups, h.OffersPostQuantum())
+	}
+	many := make([]tls.CurveID, 1000)
+	if h := FromInfo(&tls.ClientHelloInfo{SupportedCurves: many}, true); len(h.Groups) != maxGroups {
+		t.Errorf("%d groups kept", len(h.Groups))
 	}
 }

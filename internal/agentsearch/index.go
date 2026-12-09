@@ -148,17 +148,53 @@ func denseScript(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
 }
 
-// Search finds the chunks that match q best, at most n. A term in more
-// than half the chunks says little of any (BM25 gives it almost nothing)
-// and costs the most: it is left out, unless the query has no other.
+// Search finds the chunks that match q best, at most n (MaxHits). A term
+// in more than half the chunks says little of any (BM25 gives it almost
+// nothing) and costs the most: it is left out, unless the query has no
+// other.
 func (ix *Index) Search(q string, n int) []Hit {
+	return ix.rank(q, max(1, min(n, MaxHits)))
+}
+
+// searchPool is how many chunks SearchFor ranks for n of them: more, so
+// an answer stays full where some pages are not the asker's to read; few,
+// as each page among them is judged for the asker.
+const searchPool = 2
+
+// SearchFor is Search of the pages allow lets the asker read: of the best
+// searchPool×n chunks, the first n whose page (Chunk.URL) it allows, in
+// order. allow is asked once a page, and nil allows every one.
+func (ix *Index) SearchFor(q string, n int, allow func(page string) bool) []Hit {
+	if allow == nil {
+		return ix.Search(q, n)
+	}
+	n = max(1, min(n, MaxHits))
+	pool := ix.rank(q, searchPool*n)
+	pages := map[string]bool{}
+	hits := pool[:0]
+	for _, h := range pool {
+		ok, asked := pages[h.URL]
+		if !asked {
+			ok = allow(h.URL)
+			pages[h.URL] = ok
+		}
+		if ok {
+			if hits = append(hits, h); len(hits) == n {
+				break
+			}
+		}
+	}
+	return hits
+}
+
+// rank is the best n chunks for q (Search), n not bounded here.
+func (ix *Index) rank(q string, n int) []Hit {
 	if ix == nil || len(ix.Chunks) == 0 {
 		return nil
 	}
 	if len(q) > maxQuery {
 		q = q[:maxQuery]
 	}
-	n = max(1, min(n, MaxHits))
 	var terms []string
 	seen := map[string]bool{}
 	for _, t := range Tokens(q) {

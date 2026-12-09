@@ -131,8 +131,10 @@ as *key exchange*, beside the certificate check.
 ## Seeing it
 
 Each client request tempeh ended TLS for carries the group agreed and whether it
-was post-quantum. tempeh reads the hello's `supported_groups` too, so it
-tells a client that could not from one that could and was not given it.
+was post-quantum. tempeh reads the hello's `supported_groups` too, over
+TCP and over HTTP/3, so it tells a client that could not from one that
+could and was not given it. A post-quantum group agreed always counts as
+offered.
 
 | Where | What |
 | --- | --- |

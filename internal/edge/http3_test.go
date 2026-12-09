@@ -61,6 +61,11 @@ func TestHTTP3(t *testing.T) {
 	if tl.Group == "" || tl.PQ != strings.Contains(tl.Group, "MLKEM") {
 		t.Errorf("key exchange over QUIC: %q pq %v", tl.Group, tl.PQ)
 	}
+	// The hello's groups are read over QUIC too: a client that offers
+	// ML-KEM (Go's default) is one that offered it, as over TCP.
+	if !tl.PQ || !tl.PQOffered {
+		t.Errorf("post-quantum over QUIC: pq %v offered %v", tl.PQ, tl.PQOffered)
+	}
 	if ev.Request.ClientIP != "127.0.0.1" || h.lastHdr.Get("X-Real-IP") != "127.0.0.1" {
 		t.Errorf("client %q, upstream saw %q", ev.Request.ClientIP, h.lastHdr.Get("X-Real-IP"))
 	}

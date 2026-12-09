@@ -2,7 +2,9 @@ package edge
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -69,5 +71,130 @@ func TestAgentSearch(t *testing.T) {
 	h.askFor("GET", agentsearch.Path+"?q=hello", agentHeaders)
 	if h.hits.Load() != before+1 {
 		t.Fatal("not passed to the upstream")
+	}
+}
+
+// A search gives a client no page the rules keep from it: a rule that
+// refuses it a page by its network, or makes it prove itself first, holds
+// for the page's text in an answer, though the crawl, as an anonymous
+// visitor, read it. Judging the pages counts nothing: a rate on them is
+// not used up by searches.
+func TestAgentSearchKeepsRefusedPages(t *testing.T) {
+	for _, c := range []struct {
+		name, rules string
+		shown       bool
+	}{
+		{"blocked by network", `  - id: no-net-articles
+    when: req.path.startsWith("/article") && cidr("127.0.0.0/8").containsIP(req.ip)
+    action: block
+`, false},
+		{"challenged", `  - id: challenge-articles
+    when: req.path.startsWith("/article")
+    action: challenge
+`, false},
+		{"tarpitted", `  - id: tarpit-articles
+    when: req.path.startsWith("/article") && cidr("127.0.0.0/8").containsIP(req.ip)
+    action: tarpit
+`, false},
+		{"another network blocked", `  - id: no-net-articles
+    when: req.path.startsWith("/article") && cidr("198.51.100.0/24").containsIP(req.ip)
+    action: block
+`, true},
+		{"a rate on the page", `  - id: article-rate
+    when: req.path.startsWith("/article")
+    action: block
+    rate: {limit: 2, window: 1m, by: req.ip}
+`, true},
+	} {
+		h := withRules(t, c.rules, "markdown:\n  hosts: [\"*\"]\n")
+		svc := &agentsearch.Service{Dir: t.TempDir(), Get: h.srv.CrawlGet}
+		svc.Configure([]string{"127.0.0.1"}, agentsearch.Options{Every: time.Millisecond}, time.Hour, "http")
+		h.srv.AgentSearch = svc
+		svc.Refresh(context.Background())
+		if st := svc.Statuses(); len(st) != 1 || st[0].Pages < 1 {
+			t.Fatalf("%s: crawl %+v", c.name, st)
+		}
+		for range 3 {
+			resp, body, _ := h.askFor("GET", agentsearch.Path+"?q=hello+read", agentHeaders)
+			if resp.StatusCode != 200 || strings.Contains(body, "/article") != c.shown || strings.Contains(body, "Read [more]") != c.shown {
+				t.Fatalf("%s: search %d %q", c.name, resp.StatusCode, body)
+			}
+		}
+		if !c.shown {
+			// The page itself is refused this client as well, or slowed
+			// (a tarpit, which a search must not get round).
+			if resp, _, ev := h.askFor("GET", "/article", agentHeaders); resp.StatusCode == 200 && ev.Decision.Action != "tarpit" {
+				t.Errorf("%s: the page itself: %d %s", c.name, resp.StatusCode, ev.Decision.Action)
+			}
+			continue
+		}
+		if resp, _, ev := h.askFor("GET", "/article", agentHeaders); resp.StatusCode != 200 {
+			t.Errorf("%s: the page after searches: %d %+v", c.name, resp.StatusCode, ev.Decision)
+		}
+	}
+}
+
+// SearchFor fills its answer from further down where pages are not the
+// asker's, and asks once a page.
+func TestSearchForFills(t *testing.T) {
+	var chunks []agentsearch.Chunk
+	for i := range 20 {
+		chunks = append(chunks, agentsearch.Chunk{URL: "https://x.example.com/p" + string(rune('a'+i%5)), Text: "zebra page"})
+	}
+	ix := agentsearch.Build(chunks)
+	asked := map[string]int{}
+	hits := ix.SearchFor("zebra", 4, func(page string) bool {
+		asked[page]++
+		return page == "https://x.example.com/pb"
+	})
+	if len(hits) != 4 {
+		t.Fatalf("%d hits", len(hits))
+	}
+	for _, h := range hits {
+		if h.URL != "https://x.example.com/pb" {
+			t.Errorf("hit of %s", h.URL)
+		}
+	}
+	for p, n := range asked {
+		if n != 1 {
+			t.Errorf("%s asked %d times", p, n)
+		}
+	}
+}
+
+// A rule on the backend a page's route takes holds for the page in a
+// search: the probe's backend is the page's, not the search's.
+func TestAgentSearchKeepsBackendPages(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/sitemap.xml":
+			io.WriteString(w, `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>/internal/plan</loc></url></urlset>`)
+		case strings.HasPrefix(r.URL.Path, "/internal/"):
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, `<html><head><title>Plan</title></head><body><main><h1>Plan</h1><p>The secret roadmap zebra.</p></main></body></html>`)
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, `<html><body><main><p>Start.</p></main></body></html>`)
+		}
+	}))
+	t.Cleanup(site.Close)
+	h := withRules(t, `  - id: intranet-office-only
+    when: req.backend == "intranet" && cidr("127.0.0.0/8").containsIP(req.ip)
+    action: block
+`, "backends: {intranet: {upstream: "+site.URL+"}, www: {upstream: "+site.URL+"}}\n"+
+		"routes:\n  \"127.0.0.1\": [{path: /internal, backend: intranet}, {backend: www}]\n")
+	svc := &agentsearch.Service{Dir: t.TempDir(), Get: h.srv.CrawlGet}
+	svc.Configure([]string{"127.0.0.1"}, agentsearch.Options{Every: time.Millisecond}, time.Hour, "http")
+	h.srv.AgentSearch = svc
+	svc.Refresh(context.Background())
+	if st := svc.Statuses(); len(st) != 1 || st[0].Pages < 2 {
+		t.Fatalf("crawl %+v", st)
+	}
+	if resp, _, _ := h.askFor("GET", "/internal/plan", agentHeaders); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("the page itself: %d", resp.StatusCode)
+	}
+	resp, body, _ := h.askFor("GET", agentsearch.Path+"?q=roadmap+zebra", agentHeaders)
+	if resp.StatusCode != 200 || strings.Contains(body, "secret") || strings.Contains(body, "/internal") {
+		t.Fatalf("search %d %q", resp.StatusCode, body)
 	}
 }

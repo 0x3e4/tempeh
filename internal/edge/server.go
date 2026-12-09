@@ -835,7 +835,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == agentsearch.Path && s.AgentSearch.Serves(stats.Host(req.Host)):
 		// A search of the site (agent_search.hosts), once the rules let it
 		// through: tempeh answers from its index, the upstream sees nothing.
-		s.AgentSearch.Serve(rec, r, stats.Host(req.Host))
+		s.AgentSearch.Serve(rec, r, stats.Host(req.Host), s.searchAllows(rc))
 		s.Counters.Allowed.Add(1)
 	default:
 		if !s.forwardLogin(rec, r, rc) {
@@ -1572,8 +1572,10 @@ var ja4Format = regexp.MustCompile(`^[tqd][0-9a-z]{9}_[0-9a-f]{12}_[0-9a-f]{12}$
 func (s *Server) evaluate(rs *engine.RuleSet, req *engine.Request) (d engine.Decision) {
 	defer func() {
 		if p := recover(); p != nil {
-			s.Counters.EngineErrors.Add(1)
-			s.log.Error("engine panic", "panic", p, "request", req.ID)
+			if !req.DryRun { // a search asks for up to 20 pages: the page's own request tells it
+				s.Counters.EngineErrors.Add(1)
+				s.log.Error("engine panic", "panic", p, "request", req.ID)
+			}
 			d = engine.Decision{Action: engine.ActionAllow, ShadowAction: engine.ActionAllow, Reason: "engine error (fail open)"}
 			if !s.cfg.FailOpen {
 				d.Action, d.ShadowAction, d.Reason = engine.ActionBlock, engine.ActionBlock, "engine error (fail closed)"
@@ -1581,7 +1583,10 @@ func (s *Server) evaluate(rs *engine.RuleSet, req *engine.Request) (d engine.Dec
 		}
 	}()
 	d = rs.Evaluate(req)
-	if len(d.Errors) > 0 {
+	if len(d.Errors) > 0 && !req.DryRun {
+		// A request made up to ask the rules (a search's pages, a crawl)
+		// is no request that failed: a rule that errs would count many
+		// times for one search.
 		s.Counters.EngineErrors.Add(1)
 	}
 	return d
@@ -1821,9 +1826,10 @@ func (s *Server) servesName(host string) bool {
 }
 
 // doubled names a header that says how to read the body and comes twice:
-// tempeh reads the first, some apps the last.
+// tempeh reads the first, some apps the last (grpc-go takes the last
+// grpc-encoding).
 func doubled(h http.Header) string {
-	for _, k := range []string{"Content-Type", "Content-Encoding"} {
+	for _, k := range []string{"Content-Type", "Content-Encoding", "Grpc-Encoding"} {
 		if len(h.Values(k)) > 1 {
 			return k
 		}
@@ -1932,7 +1938,8 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, v via) *engine.R
 			req.TLS.ALPN = h.ALPN[0]
 		}
 		req.TLS.Group, req.TLS.PQ = tlsGroup(r.TLS)
-		req.TLS.PQOffered = h.OffersPostQuantum()
+		// A group agreed is one offered, whatever the hello was read from.
+		req.TLS.PQOffered = h.OffersPostQuantum() || req.TLS.PQ
 	} else if r.TLS != nil && !proxied {
 		// TLS terminated here, but the ClientHello could not be parsed.
 		req.TLS = engine.TLSInfo{Source: "edge", Present: true, Version: tlsVersionName(r.TLS)}

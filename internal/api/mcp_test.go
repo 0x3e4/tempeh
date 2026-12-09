@@ -622,6 +622,36 @@ func TestMCPToolLimits(t *testing.T) {
 			t.Fatalf("the waiting room became %+v", b)
 		}
 	}
+	// Nor one for all hosts or a *.domain, by attack mode for a host under
+	// it, which would go over it there; a person's on another domain, or
+	// on a host under the one named, is no matter.
+	for _, wide := range []string{state.AllHosts, "*.example.com"} {
+		e.a.Edge.Bypass.Remove(state.AllHosts)
+		_ = e.a.Edge.Bypass.Set(state.Bypass{Host: wide, Mode: state.ModeWait, Until: time.Now().Add(time.Hour), Reason: "by hand", Created: time.Now()})
+		for _, host := range []string{"shop.example.com", "*.shop.example.com"} {
+			if _, isErr := call("tempeh_challenge_everyone", `{"host":"`+host+`","minutes":5,"reason":"x"}`); !isErr {
+				t.Fatalf("attack mode on %s over a person's waiting room on %s", host, wide)
+			}
+		}
+		if b, _ := e.a.Edge.Bypass.Active("shop.example.com"); b.Host != wide || b.Mode != state.ModeWait {
+			t.Fatalf("in effect for shop.example.com: %+v", b)
+		}
+		e.a.Edge.Bypass.Remove(wide)
+	}
+	for _, other := range []string{"*.example.org", "shop.example.com"} {
+		_ = e.a.Edge.Bypass.Set(state.Bypass{Host: other, Mode: state.ModeWait, Until: time.Now().Add(time.Hour), Reason: "by hand", Created: time.Now()})
+	}
+	if sc, isErr := call("tempeh_challenge_everyone", `{"host":"*.example.com","minutes":5,"reason":"x"}`); isErr {
+		t.Fatalf("attack mode beside a person's waiting rooms elsewhere: %v", sc)
+	}
+	// An MCP client's own on all hosts: attack mode for one host over it.
+	_ = e.a.Edge.Bypass.Set(state.Bypass{Host: state.AllHosts, Mode: state.ModeAttack, Until: time.Now().Add(2 * time.Hour), Reason: mcpReason + "y", Created: time.Now()})
+	if sc, isErr := call("tempeh_challenge_everyone", `{"host":"blog.example.net","minutes":5,"reason":"x"}`); isErr {
+		t.Fatalf("attack mode for a host under an MCP client's own: %v", sc)
+	}
+	for _, k := range []string{"*.example.org", "shop.example.com", "*.example.com", "blog.example.net"} {
+		e.a.Edge.Bypass.Remove(k)
+	}
 	// A bypass (protection off) any client may end.
 	_ = e.a.Edge.Bypass.Set(state.Bypass{Host: state.AllHosts, Until: time.Now().Add(time.Hour), Reason: "by hand", Created: time.Now()})
 	if sc, isErr := call("tempeh_end_bypass", `{"host":"all"}`); isErr {

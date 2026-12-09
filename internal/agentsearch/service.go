@@ -318,8 +318,12 @@ type Answer struct {
 
 // Serve answers a search of host: the query in ?q= (GET), or as the body
 // of a QUERY or POST, plain text or {"q": "..."}. Without a query it says
-// how to search. The answer is Markdown, or JSON when asked for it.
-func (s *Service) Serve(w http.ResponseWriter, r *http.Request, host string) {
+// how to search. The answer is Markdown, or JSON when asked for it, of the
+// pages allow lets the asker read (Index.SearchFor; nil: every one): the
+// crawl read them as an anonymous visitor, and what the site's rules
+// keep from this client (its network, its country, a challenge) must not
+// reach it through a search.
+func (s *Service) Serve(w http.ResponseWriter, r *http.Request, host string, allow func(page string) bool) {
 	q := r.URL.Query().Get("q")
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
@@ -367,7 +371,7 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, host string) {
 	if v, err := strconv.Atoi(r.URL.Query().Get("n")); err == nil && v > 0 {
 		n = min(v, MaxHits)
 	}
-	hits := ix.Search(q, n)
+	hits := ix.SearchFor(q, n, allow)
 	if hits == nil {
 		hits = []Hit{}
 	}

@@ -76,7 +76,7 @@ func TestServe(t *testing.T) {
 			r.Header.Set("Accept", accept)
 		}
 		w := httptest.NewRecorder()
-		s.Serve(w, r, "docs.example.com")
+		s.Serve(w, r, "docs.example.com", nil)
 		b, _ := io.ReadAll(w.Result().Body)
 		return w.Code, w.Result().Header, string(b)
 	}

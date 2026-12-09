@@ -336,6 +336,13 @@ dot segments resolved, `//` and `\` taken as `/`, `;` parameters
 dropped, and escapes undone again for an upstream that decodes twice. Spelling `/Checkout//pay;x=1` does not get anyone past the
 checkout's room.
 
+Dot segments and `;` parameters are read in both orders. Most servers
+resolve the dots first, so `/checkout/..;/x` is a checkout path to them.
+Tomcat, Jetty and Spring drop the parameters first, so `/x/..;/checkout/pay`
+is `/checkout/pay` to them. A path is in a room when either reading puts it
+there. Case is folded the way a lenient router folds it, so `ſ` (long s)
+counts as `s`.
+
 `except` names the paths that wait in no room at all, of any host:
 assets, a health check, a webhook. Unlike the rooms, it holds a path
 only as written: same case, no dot segments, no `//`, `\`, `;` or `%`. Otherwise the path waits as it

@@ -19,5 +19,10 @@ func FromInfo(hi *tls.ClientHelloInfo, quic bool) *ClientHello {
 	for _, s := range hi.SignatureSchemes {
 		h.SignatureAlgs = append(h.SignatureAlgs, uint16(s))
 	}
+	// The groups it offers (supported_groups), bounded as the TCP parser
+	// bounds them: what tls.pq_offered reads (OffersPostQuantum).
+	for _, g := range hi.SupportedCurves[:min(len(hi.SupportedCurves), maxGroups)] {
+		h.Groups = append(h.Groups, uint16(g))
+	}
 	return h
 }

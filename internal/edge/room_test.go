@@ -500,7 +500,8 @@ func TestWaitingRoomPaths(t *testing.T) {
 		t.Errorf("cookies %v", names)
 	}
 	// Spelled otherwise, still the checkout room's.
-	for i, p := range []string{"//checkout/pay", "/Checkout/pay", "/checkout;jsessionid=1/pay", "/x/../checkout/pay", "/CART"} {
+	for i, p := range []string{"//checkout/pay", "/Checkout/pay", "/checkout;jsessionid=1/pay", "/x/../checkout/pay", "/CART",
+		"/x/..;/checkout/pay", "/assets/..;x=1/checkout/pay", "/checkout/..;/public", "/chec%E2%84%AAout/pay"} {
 		c := jarOf()
 		if _, r := get(c, fmt.Sprintf("192.0.2.%d", i+1), p); r.Room.Room != "checkout" || r.Room.State != engine.RoomWaiting {
 			t.Errorf("%s: %+v", p, r.Room)

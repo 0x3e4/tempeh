@@ -728,6 +728,34 @@ func (a *API) bypassOf(host string) (state.Bypass, bool) {
 	return state.Bypass{}, false
 }
 
+// coveringBypasses is every entry that may be in effect for host now
+// (state.Bypasses.Active takes the closest): its own, each broader
+// *.domain's, the one for all hosts. An entry of host's own goes over the
+// others, so all of them count where one is set for host.
+func (a *API) coveringBypasses(host string) []state.Bypass {
+	h, ok := bypassHost(host)
+	if !ok {
+		return nil
+	}
+	keys := map[string]bool{h: true, state.AllHosts: true}
+	if h != state.AllHosts {
+		for d := strings.TrimPrefix(h, "*."); ; {
+			_, rest, ok := strings.Cut(d, ".")
+			if !ok {
+				break
+			}
+			keys["*."+rest], d = true, rest
+		}
+	}
+	var out []state.Bypass
+	for _, b := range a.Edge.Bypass.List() {
+		if keys[b.Host] {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // attackTool challenges everyone: more protection. It never shortens an
 // attack mode already in effect for longer.
 func attackTool(a *API, c *toolCall) (any, error) {
@@ -736,14 +764,19 @@ func attackTool(a *API, c *toolCall) (any, error) {
 		return nil, fmt.Errorf("minutes: 1 to 60")
 	}
 	host := c.str("host")
-	if b, ok := a.bypassOf(host); ok && (b.Mode == state.ModeAttack || b.Mode == state.ModeWait) {
+	key, _ := bypassHost(host)
+	for _, b := range a.coveringBypasses(host) {
+		if b.Mode != state.ModeAttack && b.Mode != state.ModeWait {
+			continue // a bypass any client may end; attack mode over it is more protection
+		}
 		// An attack mode or a waiting room a person started, or tempeh by
 		// itself, stays theirs: taken over here, it could be ended through
-		// an MCP client next.
+		// an MCP client next. One for all hosts or a *.domain too: an
+		// entry for host would go over it there.
 		if !strings.HasPrefix(b.Reason, mcpReason) {
-			return nil, fmt.Errorf("%s is on for %s already, not by an MCP client, until %s", modeName(b.Mode), clip(host, 64), b.Until.Format(time.RFC3339))
+			return nil, fmt.Errorf("%s is on for %s already, not by an MCP client, until %s", modeName(b.Mode), clip(b.Host, 64), b.Until.Format(time.RFC3339))
 		}
-		if b.Mode == state.ModeAttack && b.Until.After(time.Now().Add(time.Duration(minutes)*time.Minute)) {
+		if b.Host == key && b.Mode == state.ModeAttack && b.Until.After(time.Now().Add(time.Duration(minutes)*time.Minute)) {
 			return nil, fmt.Errorf("everyone on %s is challenged until %s already", clip(host, 64), b.Until.Format(time.RFC3339))
 		}
 	}

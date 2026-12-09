@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"compress/zlib"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -276,11 +278,16 @@ func TestIsGRPC(t *testing.T) {
 		{2, "POST", []string{"application/grpc"}, true},
 		{2, "POST", []string{"application/grpc+proto"}, true},
 		{3, "POST", []string{"application/grpc; charset=utf-8"}, true},
-		{1, "POST", []string{"application/grpc"}, false}, // no gRPC over HTTP/1.1
+		{1, "POST", []string{"application/grpc"}, true},   // what the upstream gets decides, not the client's HTTP version
+		{2, "POST", []string{"application/grpc;x"}, true}, // no media type, a gRPC call to grpc-go
+		{2, "POST", []string{"Application/GRPC+proto"}, true},
+		{2, "POST", []string{" application/grpc "}, true},
 		{2, "GET", []string{"application/grpc"}, false},
 		{2, "POST", []string{"application/grpc-web"}, false},
+		{2, "POST", []string{"application/grpc-web+proto"}, false},
 		{2, "POST", []string{"application/grpcx"}, false},
-		{2, "POST", []string{"application/grpc", "text/html"}, false},
+		{2, "POST", []string{"text/html", "application/grpc"}, true}, // gRPC on any one of them
+		{2, "POST", []string{"text/html"}, false},
 		{2, "POST", nil, false},
 	} {
 		r := httptest.NewRequest(c.method, "/", nil)
@@ -644,6 +651,132 @@ func TestGRPCCompressedMessages(t *testing.T) {
 	}
 }
 
+// A compressed message gets past the rules by no other way of sending the
+// call: over HTTP/1.1, with a Content-Type a gRPC server takes but that is
+// no strict media type, or to a host without network.grpc, where the call
+// goes on as any request and its upstream may still be a gRPC server.
+// Each is refused before the upstream gets anything; a harmless one
+// passes.
+func TestGRPCCompressedAnyWay(t *testing.T) {
+	// agentic-framework-body; long enough that gzip compresses it, where a
+	// short one goes as a stored block, in plain.
+	bad := `{"note":"proof_write_redamon","pad":"` + strings.Repeat("abcabcabc ", 40) + `"}`
+	if bytes.Contains(gzipped(bad), []byte("redamon")) {
+		t.Fatal("the compressed message shows the marker")
+	}
+	h1 := func(ts *httptest.Server) *http.Client {
+		tr := ts.Client().Transport.(*http.Transport).Clone()
+		tr.ForceAttemptHTTP2 = false
+		tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+		tr.TLSClientConfig.NextProtos = []string{"http/1.1"}
+		return &http.Client{Transport: tr}
+	}
+	for _, c := range []struct {
+		name, network, ct, encoding, body string
+		http1                             bool
+		rule                              string // what refuses it; "" lets it through
+	}{
+		{"HTTP/1.1", "network: {grpc: true}\n", "application/grpc", "gzip", string(grpcCompressed(gzipped(bad))), true, "agentic-framework-body"},
+		{"parameter only", "network: {grpc: true}\n", "application/grpc;x", "gzip", string(grpcCompressed(gzipped(bad))), false, "agentic-framework-body"},
+		{"upper case", "network: {grpc: true}\n", "Application/GRPC", "gzip", string(grpcCompressed(gzipped(bad))), false, "agentic-framework-body"},
+		{"network.grpc off", "", "application/grpc", "gzip", string(grpcCompressed(gzipped(bad))), false, "agentic-framework-body"},
+		{"off, HTTP/1.1", "", "application/grpc+proto", "gzip", string(grpcCompressed(gzipped(bad))), true, "agentic-framework-body"},
+		{"off, second message", "", "application/grpc", "gzip", string(grpcFrame("hi")) + string(grpcCompressed(gzipped(bad))), false, "agentic-framework-body"},
+		{"off, unreadable", "", "application/grpc", "snappy", string(grpcCompressed(gzipped(bad))), false, "limits.body.grpc_encoding"},
+		{"off, harmless", "", "application/grpc", "gzip", string(grpcCompressed(gzipped("hello"))), false, ""},
+		{"off, no gRPC type", "", "application/octet-stream", "gzip", string(grpcCompressed(gzipped(bad))), false, "agentic-framework-body"},
+		{"HTTP/1.1, harmless", "network: {grpc: true}\n", "application/grpc", "gzip", string(grpcCompressed(gzipped("hello"))), true, ""},
+	} {
+		var proto atomic.Int32
+		got := make(chan string, 16)
+		up := grpcEchoNoting(t, &proto, got)
+		h, ts := grpcFront(t, up.URL, "", c.network)
+		req := grpcRequest(t, ts.URL, strings.NewReader(c.body))
+		req.Header.Set("Content-Type", c.ct)
+		req.Header.Set("Grpc-Encoding", c.encoding)
+		client := ts.Client()
+		if c.http1 {
+			client = h1(ts)
+		}
+		resp, ev := h.do(client, req)
+		if c.http1 && resp.ProtoMajor != 1 {
+			t.Fatalf("%s: HTTP/%d to tempeh", c.name, resp.ProtoMajor)
+		}
+		var msgs []string
+	drain:
+		for {
+			select {
+			case m := <-got:
+				msgs = append(msgs, m)
+			default:
+				break drain
+			}
+		}
+		if c.rule == "" {
+			if ev.Decision.Action == "block" || len(msgs) != 1 {
+				t.Errorf("%s: decision %+v, the upstream got %d messages", c.name, ev.Decision, len(msgs))
+			}
+			// A call to a host of network.grpc is one over HTTP/1.1 too:
+			// HTTP/2 to the upstream, its trailers back.
+			if c.network != "" && (proto.Load() != 2 || resp.Trailer.Get("Grpc-Status") != "0") {
+				t.Errorf("%s: HTTP/%d to the upstream, trailers %v", c.name, proto.Load(), resp.Trailer)
+			}
+			continue
+		}
+		if ev.Decision.Action != "block" || findMatch(ev, c.rule) == nil {
+			t.Errorf("%s: decision %+v", c.name, ev.Decision)
+		}
+		if len(msgs) != 0 {
+			t.Errorf("%s: the upstream got %q", c.name, msgs)
+		}
+	}
+}
+
+// grpcText reads a buffered gRPC body as grpcFirst reads a streamed one.
+// A body of many tiny compressed messages costs no reader each.
+func TestGRPCText(t *testing.T) {
+	tiny := grpcCompressed(gzipped(""))
+	many := bytes.Repeat(tiny, (64<<10)/len(tiny))
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	if _, bad := grpcText("gzip", many); bad != "" {
+		t.Fatal(bad)
+	}
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; n > 8<<20 {
+		t.Errorf("%d messages took %d MB", len(many)/len(tiny), n>>20)
+	}
+	// Cut by the buffer within a message's header: no message tempeh
+	// cannot read, only one it has not all of.
+	long := grpcCompressed(gzipped(strings.Repeat("z", 9000)))
+	for cut := 6; cut < 20; cut++ {
+		if _, bad := grpcText("gzip", long[:cut]); bad != "" {
+			t.Errorf("cut at %d: %s", cut, bad)
+		}
+	}
+	for _, c := range []struct {
+		name, encoding string
+		data           []byte
+		want           string
+		unreadable     bool
+	}{
+		{"one message", "", grpcFrame("hi"), "hi", false},
+		{"two", "gzip", append(grpcFrame("a "), grpcCompressed(gzipped("b"))...), "a b", false},
+		{"no message", "", []byte("plain text"), "plain text", false},
+		{"cut short", "", grpcFrame("hello")[:7], "he", false},
+		{"compressed, cut short", "gzip", grpcCompressed(gzipped(strings.Repeat("z", 9000)))[:40], "", false},
+		{"unreadable after one", "snappy", append(grpcFrame("ok"), grpcCompressed([]byte("x"))...), "ok", true},
+		{"message then junk", "", append(grpcFrame("ok"), 7, 'j'), "ok\x07j", false},
+		{"bounded", "", grpcFrame(strings.Repeat("y", 9000)), strings.Repeat("y", engine.MaxBodyText), false},
+	} {
+		text, bad := grpcText(c.encoding, c.data)
+		if (bad != "") != c.unreadable || c.want != "" && string(text) != c.want {
+			t.Errorf("%s: %q, %q", c.name, text, bad)
+		}
+	}
+}
+
 func TestGRPCInflate(t *testing.T) {
 	long := strings.Repeat("z", 10000)
 	for _, c := range []struct {
@@ -657,6 +790,9 @@ func TestGRPCInflate(t *testing.T) {
 		{"bounded", "gzip", gzipped(long), true, true, long[:4096]},
 		{"cut short", "gzip", gzipped(long)[:15], false, true, ""},
 		{"cut short, said whole", "gzip", gzipped(long)[:15], true, false, ""},
+		{"cut in the header", "gzip", gzipped(long)[:5], false, true, ""},
+		{"cut in the header, said whole", "gzip", gzipped(long)[:5], true, false, ""},
+		{"deflate cut in the header", "deflate", []byte{0x78}, false, true, ""},
 		{"identity", "identity", []byte("hi"), true, false, ""},
 		{"no gzip", "gzip", []byte("hi there, no gzip"), true, false, ""},
 	} {

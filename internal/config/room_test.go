@@ -171,6 +171,18 @@ func TestWaitingRoomPaths(t *testing.T) {
 		{"shop.example.com", "/cart;jsessionid=1", false, "shop.example.com/checkout", true, false},
 		{"shop.example.com", "\\checkout\\pay", false, "shop.example.com/checkout", true, false},
 		{"shop.example.com", "/cart/", false, "shop.example.com/checkout", true, false},
+		// Parameters cut before the dots, as Tomcat and Jetty read them, and
+		// after, as most servers do: in the room either way.
+		{"shop.example.com", "/x/..;/checkout/pay", false, "shop.example.com/checkout", true, false},
+		{"shop.example.com", "/assets/..;x=1/checkout/pay", false, "shop.example.com/checkout", true, false},
+		{"shop.example.com", "/x/..;jsessionid=1/cart", false, "shop.example.com/checkout", true, false},
+		{"shop.example.com", "/checkout/..;/public", false, "shop.example.com/checkout", true, false},
+		{"shop.example.com", "/checkout/..;x/admin", false, "shop.example.com/checkout", true, false},
+		{"shop.example.com", "/x/%2e%2e;/checkout/pay", false, "shop.example.com/checkout", true, false},
+		// Case folded by way of upper: "ſ" (long s) is s, "K" (Kelvin) k.
+		{"shop.example.com", "/%C5%BFhop/a/buy", false, "shop.example.com/shop-wide", false, false},
+		{"shop.example.com", "/cartK", false, "shop.example.com", false, false},
+		{"shop.example.com", "/checKout/pay", false, "shop.example.com/checkout", true, false},
 		// Escaped once more than Go undid, for an upstream that decodes twice.
 		{"shop.example.com", "/check%6fut/pay", false, "shop.example.com/checkout", true, false},
 		{"shop.example.com", "/check%256fut/pay", false, "shop.example.com/checkout", true, false},

@@ -43,8 +43,9 @@ type roomPaths struct {
 	paths   [][]string // Paths, as segments, lower case
 }
 
-// pathSegs reads a path pattern as segments, lower case with lower: what
-// roomPaths (lower) and except (as written) match against (roomSegs).
+// pathSegs reads a path pattern as segments, case folded with lower
+// (foldCase): what roomPaths (lower) and except (as written) match against
+// (roomSegs).
 func pathSegs(p string, lower bool) ([]string, error) {
 	if !strings.HasPrefix(p, "/") || len(p) > 256 {
 		return nil, fmt.Errorf("%q: a path from /, up to 256 characters", p)
@@ -53,7 +54,7 @@ func pathSegs(p string, lower bool) ([]string, error) {
 		return nil, fmt.Errorf("%q: a clean path, without ?, #, ; or \\", p)
 	}
 	if lower {
-		p = strings.ToLower(p)
+		p = foldCase(p)
 	}
 	segs := strings.Split(p[1:], "/")
 	for j, s := range segs {
@@ -67,13 +68,22 @@ func pathSegs(p string, lower bool) ([]string, error) {
 	return segs, nil
 }
 
-// roomSegs is the path of a request as rooms match it, lower case: dot
-// segments resolved, // and \ as one /, each segment without its ;
-// parameters, escapes undone again (an upstream that decodes twice reads
-// %252e as .), so no spelling of a path an upstream takes for another
-// goes past the room that path is in. clean reports whether the path was
-// so already: only such a path may be one of waiting_room.except.
-func roomSegs(p string) (segs []string, clean bool) {
+// foldCase folds case as an upstream that routes without it may: to lower
+// case by way of upper, so "ſ" (long s) is "s" and "K" (Kelvin) "k", as
+// engine.EndpointPath does.
+func foldCase(s string) string { return strings.ToLower(strings.ToUpper(s)) }
+
+// roomSegs is the path of a request as rooms match it, in the two readings
+// an upstream may give it, case folded: // and \ as one /, escapes undone
+// again (an upstream that decodes twice reads %252e as .), dot segments
+// resolved and ; parameters cut from each segment. Most servers resolve
+// the dots first, and read /checkout/..;/x as a /checkout path; Tomcat,
+// Jetty and Spring cut the parameters first, and read /x/..;/checkout/pay
+// as /checkout/pay (engine.EndpointPath). A path is in a room when either
+// reading is, so no spelling of a path an upstream takes for another goes
+// past the room that path is in. clean reports whether the path was so
+// already: only such a path may be one of waiting_room.except.
+func roomSegs(p string) (readings [2][]string, clean bool) {
 	q := p
 	for range 4 {
 		u, err := url.PathUnescape(q)
@@ -87,14 +97,21 @@ func roomSegs(p string) (segs []string, clean bool) {
 	if !strings.HasPrefix(q, "/") {
 		q = "/" + q
 	}
-	segs = strings.Split(strings.ToLower(path.Clean(q))[1:], "/")
-	cut := false
-	for i, s := range segs {
-		if j := strings.IndexByte(s, ';'); j >= 0 {
-			segs[i], cut = s[:j], true
-		}
+	f := foldCase(q)
+	dotsFirst := strings.Split(path.Clean(f)[1:], "/")
+	for i, s := range dotsFirst {
+		dotsFirst[i], _, _ = strings.Cut(s, ";")
 	}
-	return segs, unescaped && !cut && q == p && (p == "/" || path.Clean(p) == strings.TrimSuffix(p, "/"))
+	cut := strings.Contains(f, ";")
+	readings = [2][]string{dotsFirst, dotsFirst}
+	if cut {
+		segs := strings.Split(f, "/")
+		for i, s := range segs {
+			segs[i], _, _ = strings.Cut(s, ";")
+		}
+		readings[1] = strings.Split(path.Clean(strings.Join(segs, "/"))[1:], "/")
+	}
+	return readings, unescaped && !cut && q == p && (p == "/" || path.Clean(p) == strings.TrimSuffix(p, "/"))
 }
 
 // loadRooms checks waiting_room.rooms and waiting_room.except.
@@ -181,7 +198,7 @@ func (c *Config) RoomKey(host, p string, encoded bool) (key string, always, exce
 	if len(c.roomPaths) == 0 && len(c.roomExcept) == 0 {
 		return host, false, false
 	}
-	segs, clean := roomSegs(p)
+	readings, clean := roomSegs(p)
 	if clean && !encoded {
 		// As written, case and all: a path an upstream may take for
 		// another is in the room it means.
@@ -197,7 +214,7 @@ func (c *Config) RoomKey(host, p string, encoded bool) (key string, always, exce
 			continue
 		}
 		for _, ps := range r.paths {
-			if segsMatch(ps, segs) {
+			if segsMatch(ps, readings[0]) || segsMatch(ps, readings[1]) {
 				return RoomKeyOf(host, r.Name), r.Always, false
 			}
 		}

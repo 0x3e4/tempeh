@@ -109,8 +109,10 @@ func (s *Server) crawlRefused(host, target string) bool {
 	req := &engine.Request{ID: "search-crawl", DryRun: true, Time: time.Now().UTC(), ClientIP: visitorAddress, Method: http.MethodGet,
 		Scheme: "https", Host: host, Path: path, Query: query, Proto: "HTTP/1.1",
 		Headers: map[string]string{"host": host, "user-agent": agentsearch.Token, "accept": "text/html"}}
+	req.Backend = s.chooseRoute(req, true).backendName() // a rule may keep a backend's pages to some
 	d := s.evaluate(s.Engine.Rules(), req)
-	return d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth
+	return d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth ||
+		d.Action == engine.ActionTarpit && s.cfg.Tarpit.Then == "block" // refused after the wait
 }
 
 // upstreamGet is a GET of target on host from the upstream a visitor's

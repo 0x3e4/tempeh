@@ -61,6 +61,16 @@ limits count it, a client tempeh blocks is blocked. Only once they let it
 through does tempeh answer it, from its index; the upstream never sees
 it.
 
+An answer holds only pages the client asking may read. The crawl read
+them as an anonymous visitor, but a rule may keep a page from some
+clients: by their network, their country or their bot category, or
+behind a challenge. For each page among the hits, the rules judge the
+client's own request as a GET of that page, as the rule tester does,
+with nothing counted, and with the backend the page's route takes. A
+page they would block, challenge, tarpit or send into the labyrinth is
+left out, and the answer fills up with the hits that come after it. A challenge the client already solved counts here as it
+does on the page itself.
+
 ## The crawl
 
 tempeh reads each host from the upstream a visitor's request reaches,

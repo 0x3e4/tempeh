@@ -31,11 +31,25 @@ rest stay as for every host.
 
 ## gRPC
 
-A gRPC call is an HTTP/2 POST with the `Content-Type`
-`application/grpc` (or `application/grpc+proto` and the like) whose
-answer ends in trailers. Without `network.grpc`, such a call goes on as
-any request: to an `http://` upstream over HTTP/1.1, which no gRPC server
-takes. Where it is on, tempeh changes three things for these calls.
+A gRPC call is a POST with the `Content-Type` `application/grpc`
+whose answer ends in trailers. tempeh reads the type as gRPC servers do:
+in any case, alone or followed by `+` (`application/grpc+proto` and the
+like) or `;`, and on any of the request's `Content-Type` headers. A
+client speaks HTTP/2, but tempeh takes a call over HTTP/1.1 as one too:
+what counts is what the upstream gets.
+
+Without `network.grpc`, such a call goes on as any request: to an
+`http://` upstream over HTTP/1.1, which no gRPC server takes, and to an
+`https://` one over HTTP/2 where it offers that. Its messages are read
+for the rules all the same, decompressed by the call's `grpc-encoding`
+as below, so a compressed message hides nothing there either. Some gRPC
+servers (those on gRPC's C core) take a call whatever its
+`Content-Type`, so any request with a `grpc-encoding` other than
+`identity` is read this way too, beside the body as it came. A request
+with two `grpc-encoding` headers is refused, as one with two
+`Content-Type` or `Content-Encoding` headers is: tempeh would read the
+first, a gRPC server the last. Where
+`network.grpc` is on, tempeh changes three things for these calls.
 
 **HTTP/2 to the upstream.** To an `http://` address without TLS (h2c,
 with prior knowledge), to an `https://` one over TLS, also with
@@ -146,10 +160,12 @@ header, an address range) where the bot score would challenge them.
 
 ### What does not pass
 
-gRPC needs HTTP/2 from the client to tempeh: on `listen.https`, or HTTP/3
-on `listen.http3`. `listen.http` speaks HTTP/1.1 only, so a proxy in front
-that hands on plain HTTP cannot pass gRPC to tempeh. A CDN that speaks
-HTTP/2 to its origin over TLS can. A client's `Upgrade: h2c` is never
+gRPC clients speak HTTP/2 to tempeh: on `listen.https`, or HTTP/3 on
+`listen.http3`. `listen.http` speaks HTTP/1.1 only. A call that comes
+over HTTP/1.1 all the same (a proxy in front that bridges gRPC to plain
+HTTP) is a call to tempeh, and goes on to the upstream over HTTP/2 with
+its trailers back. A CDN that speaks HTTP/2 to its origin over TLS
+passes gRPC as it is. A client's `Upgrade: h2c` is never
 passed on: requests on such a connection would never pass tempeh.
 
 gRPC-Web (`application/grpc-web`) is an ordinary HTTP request and passes

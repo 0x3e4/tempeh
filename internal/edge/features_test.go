@@ -561,6 +561,18 @@ func TestDoubledContentType(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden || ev.Decision.Reason != "two Content-Type headers" {
 		t.Fatalf("%d %q", resp.StatusCode, ev.Decision.Reason)
 	}
+	// grpc-go takes the last grpc-encoding, tempeh the first: identity
+	// before gzip would keep a compressed message from the rules.
+	req, _ = http.NewRequest("POST", h.front.URL+"/form", strings.NewReader("x"))
+	for k, v := range browserHeaders {
+		req.Header.Set(k, v)
+	}
+	req.Header.Add("Grpc-Encoding", "identity")
+	req.Header.Add("Grpc-Encoding", "gzip")
+	resp, ev = h.do(h.front.Client(), req)
+	if resp.StatusCode != http.StatusForbidden || ev.Decision.Reason != "two Grpc-Encoding headers" {
+		t.Fatalf("%d %q", resp.StatusCode, ev.Decision.Reason)
+	}
 }
 
 // An upstream answers Expect: 100-continue with 100 before its real status.
