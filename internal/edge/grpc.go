@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"compress/zlib"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -359,16 +361,189 @@ func grpcPayload(b []byte) []byte {
 	return b
 }
 
+// The RPC wire formats besides gRPC whose messages go in gRPC's envelopes
+// (rpcKind): Connect's streaming calls, which name their compression in
+// Connect-Content-Encoding, and gRPC-Web, binary or as base64 text, which
+// names it in Grpc-Encoding as gRPC does. Their servers (connect-go,
+// Envoy's grpc_web filter, grpcwebproxy) take what the client chose, so
+// the rules read the messages as those servers do.
+const (
+	rpcNone        = iota
+	rpcGRPC        // application/grpc, as text: gRPC's own, after any space
+	rpcConnect     // application/connect+proto, +json, ...
+	rpcGRPCWeb     // application/grpc-web, application/grpc-web+proto
+	rpcGRPCWebText // application/grpc-web-text, application/grpc-web-text+proto
+)
+
+// rpcKind tells which of them a Content-Type is, by its start, in any
+// case and after any space (mime.ParseMediaType, which Connect's servers
+// fall back on, trims Unicode's too): Connect's servers take
+// application/connect+ and any codec, grpcwebproxy any type that starts
+// with application/grpc-web(-text). The body text reads by it; what goes
+// to the upstream as a gRPC call is isGRPCType's.
+func rpcKind(ct string) int {
+	ct = strings.ToLower(strings.TrimLeftFunc(ct, unicode.IsSpace))
+	switch {
+	case strings.HasPrefix(ct, "application/connect+"):
+		return rpcConnect
+	case strings.HasPrefix(ct, "application/grpc-web-text"):
+		return rpcGRPCWebText
+	case strings.HasPrefix(ct, "application/grpc-web"):
+		return rpcGRPCWeb
+	case strings.HasPrefix(ct, "application/grpc"):
+		return rpcGRPC
+	}
+	return rpcNone
+}
+
+// rpcBodyText is what the buffered start of a body (data; text: as
+// body.Start made it of data, Content-Encoding undone) says to the rules
+// when it is, or may be read as, an RPC call's: gRPC's, Connect's or
+// gRPC-Web's by its type, or any body whose grpc-encoding says its
+// messages come compressed, which a gRPC server may take whatever its
+// type (gRPC's C core checks the method and te: trailers). ok is false
+// for a body that is none of these: text stays as it is.
+//
+// The rules read it every way an upstream may: its messages as the RPC
+// server reads them (grpcText), from the body as it came and, under
+// Content-Encoding, from the body with that undone (a server behind a
+// filter that decompresses requests); gRPC-Web text base64-decoded, and
+// also as binary messages where it starts as one (a gRPC server that
+// takes any type); and the body as it is where an upstream that speaks no
+// RPC may read it so. Each reading gets its share of body.text.
+// unreadable names a compressed message tempeh cannot read.
+func rpcBodyText(h http.Header, data, text []byte) (out []byte, ok bool, unreadable string) {
+	kind := rpcKind(h.Get("Content-Type"))
+	header, enc := "grpc-encoding", h.Get("Grpc-Encoding")
+	if kind == rpcConnect {
+		header, enc = "connect-content-encoding", h.Get("Connect-Content-Encoding")
+	}
+	typed := kind != rpcNone || grpcTyped(h)
+	if !typed && !grpcCompressing(enc) {
+		return nil, false, ""
+	}
+	ce := strings.ToLower(strings.TrimSpace(h.Get("Content-Encoding")))
+	undone := ce != "" && ce != "identity" // what body.Start made of it may differ
+	var reads [][]byte
+	messages := func(src []byte) {
+		t, bad := grpcText(header, enc, src)
+		if bad != "" && unreadable == "" {
+			unreadable = bad
+		}
+		reads = append(reads, t)
+	}
+	framed := func(b []byte) bool { return len(b) >= 5 && b[0] <= 1 }
+	raw := !typed || undone
+	if kind == rpcGRPCWebText {
+		dec, clean := grpcWebText(data)
+		if undone {
+			// A server that undoes Content-Encoding first finds the
+			// base64 in what body.Start made of the body; one that does
+			// not, in the body as it came.
+			d2, c2 := grpcWebText(text)
+			messages(d2)
+			clean = clean || c2
+		}
+		messages(dec)
+		if framed(data) {
+			messages(data)
+		}
+		raw = raw || !clean // base64 that is none: read its own way, or not at all
+	} else {
+		messages(data)
+		if undone && framed(text) {
+			messages(text)
+		}
+	}
+	if raw {
+		reads = append(reads, text)
+	}
+	return shareText(reads, engine.MaxBodyText), true, unreadable
+}
+
+// shareText is the readings of one body, each as much of max as an even
+// share allows, what one leaves over to those after it; a reading the
+// same as one before counts once.
+func shareText(reads [][]byte, max int) []byte {
+	var uniq [][]byte
+	for _, r := range reads {
+		if len(r) > 0 && !slices.ContainsFunc(uniq, func(u []byte) bool { return bytes.Equal(u, r) }) {
+			uniq = append(uniq, r)
+		}
+	}
+	if len(uniq) == 1 {
+		return uniq[0][:min(len(uniq[0]), max)]
+	}
+	out := make([]byte, 0, max)
+	for i, r := range uniq {
+		share := (max - len(out)) / (len(uniq) - i)
+		out = append(out, r[:min(len(r), share)]...)
+	}
+	return out
+}
+
+// grpcWebText decodes a gRPC-Web-text body: base64. A client may send it
+// in pieces, each padded, so each group of four is decoded on its own, as
+// Envoy decodes it. Spaces, tabs and line breaks are skipped and the URL
+// alphabet's - and _ read as + and /, as the most lenient decoders read
+// them (.NET's, Node's): an upstream that refuses them gets nothing past
+// the rules. A body cut short (by limits.buffer_body) decodes as far as
+// it came. clean is false where the decoding stopped at what is no
+// base64: the upstream reads that differently or not at all.
+func grpcWebText(src []byte) (out []byte, clean bool) {
+	out = make([]byte, 0, len(src)/4*3+3)
+	var q [4]byte
+	var dec [3]byte
+	n := 0
+	for _, c := range src {
+		switch c {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '-':
+			c = '+'
+		case '_':
+			c = '/'
+		}
+		if !isBase64(c) {
+			return out, false
+		}
+		q[n] = c
+		if n++; n == 4 {
+			m, err := base64.StdEncoding.Decode(dec[:], q[:])
+			if err != nil {
+				return out, false
+			}
+			out = append(out, dec[:m]...)
+			n = 0
+		}
+	}
+	if n > 1 { // the end of a body cut short, or one sent without padding
+		m, err := base64.RawStdEncoding.Decode(dec[:], q[:n])
+		if err != nil {
+			return out, false
+		}
+		out = append(out, dec[:m]...)
+	}
+	return out, true
+}
+
+// isBase64 reports whether c is of the standard base64 alphabet, padding
+// included.
+func isBase64(c byte) bool {
+	return 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '+' || c == '/' || c == '='
+}
+
 // grpcText is what the buffered start of a gRPC call's body says to the
 // rules (body.text) where network.grpc is off for its host and it goes on
 // as any request: its messages without their prefixes, a compressed one
 // inflated by the call's grpc-encoding, as grpcFirst reads them; what is
 // no message (a prefix that is none) as it came. The upstream may still
 // be a gRPC server (an https:// one that offers h2), and compression must
-// not hide a message from the rules there either. unreadable names a
-// compressed message tempeh cannot read, "" where there is none; the text
-// stops before it.
-func grpcText(encoding string, data []byte) (text []byte, unreadable string) {
+// not hide a message from the rules there either. It reads the envelopes
+// of Connect and gRPC-Web the same way; header names the one that gave
+// the encoding. unreadable names a compressed message tempeh cannot read,
+// "" where there is none; the text stops before it.
+func grpcText(header, encoding string, data []byte) (text []byte, unreadable string) {
 	var f grpcInflater
 	for len(data) > 0 && len(text) < engine.MaxBodyText {
 		if len(data) < 5 || data[0] > 1 {
@@ -383,7 +558,7 @@ func grpcText(encoding string, data []byte) (text []byte, unreadable string) {
 				if len(encoding) > 32 {
 					encoding = encoding[:32]
 				}
-				return text, fmt.Sprintf("a compressed gRPC message (grpc-encoding %q) tempeh cannot read", encoding)
+				return text, fmt.Sprintf("a compressed gRPC message (%s %q) tempeh cannot read", header, encoding)
 			}
 			p = out
 		}

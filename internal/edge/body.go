@@ -273,25 +273,17 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 	// body.text: the rules' alone, never kept, and decompressed as the
 	// upstream reads it.
 	text := body.Start(r.Header, data, engine.MaxBodyText)
-	typed, enc := grpcTyped(r.Header), r.Header.Get("Grpc-Encoding")
-	if !rc.grpc && (typed || grpcCompressing(enc)) {
-		// gRPC's, to a host without network.grpc (or no POST), or a
-		// body that says its messages come compressed, which a gRPC
-		// server may take whatever its type: its messages as a gRPC
-		// upstream reads them, a compressed one inflated, or the body
-		// refused where tempeh cannot read one.
-		gt, bad := grpcText(enc, data)
-		if bad != "" {
-			in.Refuse("grpc_encoding", bad)
+	if !rc.grpc {
+		// gRPC's, to a host without network.grpc (or no POST), Connect's
+		// or gRPC-Web's, or a body that says its messages come
+		// compressed: its messages as an RPC upstream reads them, or the
+		// body refused where tempeh cannot read one.
+		if rt, ok, bad := rpcBodyText(r.Header, data, text); ok {
+			if bad != "" {
+				in.Refuse("grpc_encoding", bad)
+			}
+			text = rt
 		}
-		if !typed || r.Header.Get("Content-Encoding") != "" {
-			// Nothing to a gRPC server, but an upstream that is none may
-			// read the body as it is, or apply Content-Encoding: the
-			// rules read the body both ways, half each.
-			half := engine.MaxBodyText / 2
-			gt = append(gt[:min(len(gt), half):min(len(gt), half)], text[:min(len(text), half)]...)
-		}
-		text = gt
 	}
 	rc.req.SetBodyText(text, rc.req.Body.Type)
 	return true

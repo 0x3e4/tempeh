@@ -171,6 +171,44 @@ passed on: requests on such a connection would never pass tempeh.
 gRPC-Web (`application/grpc-web`) is an ordinary HTTP request and passes
 as one, with or without `network.grpc`.
 
+### gRPC-Web and Connect
+
+gRPC-Web and Connect's streaming calls are ordinary HTTP requests to
+tempeh, with or without `network.grpc`: their bodies are read ahead
+like any other. Their messages come in gRPC's envelopes all the same,
+and the rules see them in `body.text` as the service reads them, without
+the 5-byte prefixes and decompressed:
+
+| Content-Type | How the messages are read |
+| --- | --- |
+| `application/grpc-web`, `application/grpc-web+proto` | compressed ones inflated by `grpc-encoding` |
+| `application/grpc-web-text`, `application/grpc-web-text+proto` | base64-decoded first (whole or in padded pieces; spaces and line breaks skipped, the URL alphabet read too), then as above |
+| `application/connect+proto` and any other codec | compressed ones inflated by `connect-content-encoding` |
+
+The type is read as these services read it: in any case, and after any
+space before it, Unicode's too. So a client gains nothing by sending its
+message as base64 text or by compressing it the way the protocol
+allows. A compressed message tempeh cannot read (Connect's `br` or
+`zstd`, gRPC's `snappy`) breaks `limits.body` as `grpc_encoding`, as for
+gRPC. Two `Connect-Content-Encoding` headers are refused, as two
+`Grpc-Encoding` headers are: one service would read the first, another
+the last. Connect's unary calls (`application/proto`,
+`application/json`) compress with `Content-Encoding`, as any body does.
+
+Where one body may be read more than one way, the rules read it every
+way, each with its share of the 4 KB: under `Content-Encoding`, the
+messages as they came and with that undone (a service behind a filter
+that decompresses requests); gRPC-Web text that stops being base64,
+decoded as far as it went and as it came; and, under the text's type,
+binary messages too, which a gRPC server takes whatever the type.
+
+> [!NOTE]
+> A Connect streaming call is read ahead like any request. A call that
+> sends one message and waits for the answer before it sends the next
+> gets no answer until its body ends or fills `limits.buffer_body`, and
+> tempeh's read timeout may end it first. For streaming both ways, use
+> gRPC with `network.grpc`.
+
 ## What the upstream is told
 
 tempeh tells the upstream who the client is in `X-Real-IP` and

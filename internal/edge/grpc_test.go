@@ -7,6 +7,7 @@ import (
 	"compress/zlib"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -732,6 +733,171 @@ func TestGRPCCompressedAnyWay(t *testing.T) {
 	}
 }
 
+// The RPC wire formats besides gRPC hide no message from the rules either:
+// a Connect streaming call compressed by Connect-Content-Encoding, and
+// gRPC-Web's base64 text, whole or in padded pieces, with line breaks,
+// compressed frames or Content-Encoding. Each is refused before the
+// upstream gets anything; harmless ones pass as they came.
+func TestRPCFormatsAnyWay(t *testing.T) {
+	bad := `{"note":"proof_write_redamon","pad":"` + strings.Repeat("abcabcabc ", 40) + `"}` // agentic-framework-body
+	b64 := base64.StdEncoding.EncodeToString
+	var lines strings.Builder
+	for s := b64(grpcFrame(bad)); len(s) > 0; s = s[min(len(s), 76):] {
+		lines.WriteString(s[:min(len(s), 76)] + "\r\n")
+	}
+	if u := base64.URLEncoding.EncodeToString(grpcFrame(bad + "\xfb\xff")); !strings.ContainsAny(u, "-_") {
+		t.Fatal("the URL alphabet case has no - or _")
+	}
+	if !strings.Contains(b64(grpcFrame(bad)), "AAA") {
+		t.Fatal("the spaces case has no space")
+	}
+	got := make(chan []byte, 4)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got <- b
+	}))
+	t.Cleanup(up.Close)
+	for _, c := range []struct {
+		name, ct, connect, grpcEnc, contentEnc, body string
+		rule                                         string // what refuses it; "" lets it through
+	}{
+		{"Connect, gzip", "application/connect+proto", "gzip", "", "", string(grpcCompressed(gzipped(bad))), "agentic-framework-body"},
+		{"Connect, upper case, parameter", "Application/Connect+Proto; x=y", "GZIP", "", "", string(grpcCompressed(gzipped(bad))), "agentic-framework-body"},
+		{"Connect, second message", "application/connect+proto", "gzip", "", "", string(grpcFrame("hi")) + string(grpcCompressed(gzipped(bad))), "agentic-framework-body"},
+		{"Connect, unreadable", "application/connect+proto", "br", "", "", string(grpcCompressed(gzipped(bad))), "limits.body.grpc_encoding"},
+		{"Connect, compressed with no encoding", "application/connect+proto", "", "", "", string(grpcCompressed(gzipped(bad))), "limits.body.grpc_encoding"},
+		{"Connect, harmless", "application/connect+proto", "gzip", "", "", string(grpcCompressed(gzipped("hello"))), ""},
+		{"gRPC-Web", "application/grpc-web+proto", "", "", "", string(grpcFrame(bad)), "agentic-framework-body"},
+		{"gRPC-Web, gzip", "application/grpc-web", "", "gzip", "", string(grpcCompressed(gzipped(bad))), "agentic-framework-body"},
+		{"gRPC-Web-text", "application/grpc-web-text", "", "", "", b64(grpcFrame(bad)), "agentic-framework-body"},
+		{"gRPC-Web-text+proto", "application/grpc-web-text+proto", "", "", "", b64(grpcFrame(bad)), "agentic-framework-body"},
+		{"gRPC-Web-text, gzip frames", "application/grpc-web-text", "", "gzip", "", b64(grpcCompressed(gzipped(bad))), "agentic-framework-body"},
+		{"gRPC-Web-text, padded pieces", "application/grpc-web-text", "", "", "", b64(grpcFrame("hi")) + b64(grpcFrame(bad)), "agentic-framework-body"},
+		{"gRPC-Web-text, line breaks", "application/grpc-web-text", "", "", "", lines.String(), "agentic-framework-body"},
+		{"gRPC-Web-text, junk at the end", "application/grpc-web-text", "", "", "", b64(grpcFrame(bad)) + "!", "agentic-framework-body"},
+		{"gRPC-Web-text, Content-Encoding", "application/grpc-web-text", "", "", "gzip", string(gzipped(b64(grpcFrame(bad)))), "agentic-framework-body"},
+		{"gRPC-Web-text, unreadable frame", "application/grpc-web-text", "", "snappy", "", b64(grpcCompressed(gzipped(bad))), "limits.body.grpc_encoding"},
+		{"gRPC-Web-text, harmless", "application/grpc-web-text", "", "", "", b64(grpcFrame("hello")), ""},
+		{"gRPC-Web-text, spaces", "application/grpc-web-text", "", "", "", strings.Join(strings.SplitAfter(b64(grpcFrame(bad)), "AAA"), " "), "agentic-framework-body"},
+		{"gRPC-Web-text, URL alphabet", "application/grpc-web-text", "", "", "", base64.URLEncoding.EncodeToString(grpcFrame(bad + "\xfb\xff")), "agentic-framework-body"},
+		// What a gRPC server takes whatever its type: binary messages under
+		// the text's type, as before it.
+		{"gRPC-Web-text type, binary gzip message", "application/grpc-web-text", "", "gzip", "", string(grpcCompressed(gzipped(bad))), "agentic-framework-body"},
+		// Content-Encoding over the messages, for a server behind a filter
+		// that decompresses requests.
+		{"Connect, Content-Encoding too", "application/connect+proto", "gzip", "", "gzip", string(gzipped(string(grpcCompressed(gzipped(bad))))), "agentic-framework-body"},
+		{"gRPC-Web, Content-Encoding too", "application/grpc-web", "", "gzip", "gzip", string(gzipped(string(grpcCompressed(gzipped(bad))))), "agentic-framework-body"},
+		{"gRPC, Content-Encoding too", "application/grpc", "", "gzip", "gzip", string(gzipped(string(grpcCompressed(gzipped(bad))))), "agentic-framework-body"},
+		// After a space that is Unicode's, which mime.ParseMediaType trims.
+		{"Connect after a no-break space", " application/connect+proto", "gzip", "", "", string(grpcCompressed(gzipped(bad))), "agentic-framework-body"},
+	} {
+		h, ts := grpcFront(t, up.URL, "", "")
+		req := grpcRequest(t, ts.URL, strings.NewReader(c.body))
+		req.Header.Set("Content-Type", c.ct)
+		for k, v := range map[string]string{"Connect-Content-Encoding": c.connect, "Grpc-Encoding": c.grpcEnc, "Content-Encoding": c.contentEnc} {
+			if v != "" {
+				req.Header.Set(k, v)
+			}
+		}
+		_, ev := h.do(ts.Client(), req)
+		var bodies [][]byte
+	drain:
+		for {
+			select {
+			case b := <-got:
+				bodies = append(bodies, b)
+			default:
+				break drain
+			}
+		}
+		if c.rule == "" {
+			if ev.Decision.Action == "block" || len(bodies) != 1 || string(bodies[0]) != c.body {
+				t.Errorf("%s: decision %+v, the upstream got %d bodies", c.name, ev.Decision, len(bodies))
+			}
+			continue
+		}
+		if ev.Decision.Action != "block" || findMatch(ev, c.rule) == nil {
+			t.Errorf("%s: decision %+v", c.name, ev.Decision)
+		}
+		if len(bodies) != 0 {
+			t.Errorf("%s: the upstream got %q", c.name, bodies)
+		}
+	}
+}
+
+// rpcKind tells the RPC formats by the start of their type, in any case.
+func TestRPCKind(t *testing.T) {
+	for ct, want := range map[string]int{
+		"application/connect+proto":       rpcConnect,
+		" APPLICATION/CONNECT+JSON":       rpcConnect,
+		"application/connect":             rpcNone, // Connect's unary calls: Content-Encoding, as any body
+		"application/grpc-web":            rpcGRPCWeb,
+		"application/grpc-web+proto":      rpcGRPCWeb,
+		"application/grpc-web-text":       rpcGRPCWebText,
+		"application/grpc-web-text+proto": rpcGRPCWebText,
+		"application/grpc":                rpcGRPC,
+		" application/connect+proto":      rpcConnect, // after Unicode space, as mime.ParseMediaType
+		"application/proto":               rpcNone,
+	} {
+		if got := rpcKind(ct); got != want {
+			t.Errorf("%q: %d, want %d", ct, got, want)
+		}
+	}
+}
+
+// shareText gives each reading of a body its share, what one leaves over
+// to those after it, and counts a reading twice only once.
+func TestShareText(t *testing.T) {
+	for _, c := range []struct {
+		reads []string
+		max   int
+		want  string
+	}{
+		{[]string{"abcdef"}, 4, "abcd"},
+		{[]string{"abcdef", "uvwxyz"}, 6, "abcuvw"},
+		{[]string{"a", "uvwxyz"}, 6, "auvwxy"},
+		{[]string{"abc", "abc", "xyz"}, 6, "abcxyz"},
+		{[]string{"", "xyz"}, 6, "xyz"},
+		{nil, 6, ""},
+	} {
+		var reads [][]byte
+		for _, r := range c.reads {
+			reads = append(reads, []byte(r))
+		}
+		if got := string(shareText(reads, c.max)); got != c.want {
+			t.Errorf("%q: %q, want %q", c.reads, got, c.want)
+		}
+	}
+}
+
+// grpcWebText decodes base64 whole or in padded pieces, skips spaces and
+// line breaks, reads the URL alphabet, decodes a body cut short as far as
+// it came, and says where it stopped at what is no base64.
+func TestGRPCWebText(t *testing.T) {
+	b64 := base64.StdEncoding.EncodeToString
+	for _, c := range []struct {
+		name, in, want string
+		clean          bool
+	}{
+		{"whole", b64([]byte("hello world")), "hello world", true},
+		{"padded pieces", b64([]byte("a")) + b64([]byte("bc")) + b64([]byte("def")), "abcdef", true},
+		{"line breaks", "aGVs\r\nbG8=\n", "hello", true},
+		{"cut short", b64([]byte("hello world"))[:10], "hello w", true},
+		{"no padding", "aGVsbG8", "hello", true},
+		{"empty", "", "", true},
+		{"junk", b64([]byte("hello")) + "*" + b64([]byte("more")), "hello", false},
+		{"URL alphabet", "Pz8-Pg==", "??>>", true},
+		{"padding first", "=aGV", "", false},
+		{"spaces and tabs", "aGVs bG8=\t", "hello", true},
+		{"no base64", "aGVs~bG8=", "hel", false},
+	} {
+		out, clean := grpcWebText([]byte(c.in))
+		if string(out) != c.want || clean != c.clean {
+			t.Errorf("%s: %q %v, want %q %v", c.name, out, clean, c.want, c.clean)
+		}
+	}
+}
+
 // grpcText reads a buffered gRPC body as grpcFirst reads a streamed one.
 // A body of many tiny compressed messages costs no reader each.
 func TestGRPCText(t *testing.T) {
@@ -740,7 +906,7 @@ func TestGRPCText(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	if _, bad := grpcText("gzip", many); bad != "" {
+	if _, bad := grpcText("grpc-encoding", "gzip", many); bad != "" {
 		t.Fatal(bad)
 	}
 	runtime.ReadMemStats(&after)
@@ -751,7 +917,7 @@ func TestGRPCText(t *testing.T) {
 	// cannot read, only one it has not all of.
 	long := grpcCompressed(gzipped(strings.Repeat("z", 9000)))
 	for cut := 6; cut < 20; cut++ {
-		if _, bad := grpcText("gzip", long[:cut]); bad != "" {
+		if _, bad := grpcText("grpc-encoding", "gzip", long[:cut]); bad != "" {
 			t.Errorf("cut at %d: %s", cut, bad)
 		}
 	}
@@ -770,7 +936,7 @@ func TestGRPCText(t *testing.T) {
 		{"message then junk", "", append(grpcFrame("ok"), 7, 'j'), "ok\x07j", false},
 		{"bounded", "", grpcFrame(strings.Repeat("y", 9000)), strings.Repeat("y", engine.MaxBodyText), false},
 	} {
-		text, bad := grpcText(c.encoding, c.data)
+		text, bad := grpcText("grpc-encoding", c.encoding, c.data)
 		if (bad != "") != c.unreadable || c.want != "" && string(text) != c.want {
 			t.Errorf("%s: %q, %q", c.name, text, bad)
 		}

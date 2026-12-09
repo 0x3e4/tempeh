@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Connect streaming calls compressed with `Connect-Content-Encoding`,
+  and gRPC-Web bodies sent as base64 text (`application/grpc-web-text`),
+  reached the upstream with their messages unread by the rules on
+  `body.text`. tempeh now reads them as the service does: Connect's
+  envelopes inflated by `Connect-Content-Encoding`, gRPC-Web text
+  base64-decoded first (also in padded pieces), and gRPC-Web's frames
+  without their prefixes. Under `Content-Encoding` the rules read the
+  messages both as they came and with it undone, for gRPC too. A
+  compressed message tempeh cannot read breaks `limits.body` as
+  `grpc_encoding`: Connect and gRPC-Web clients that compress with
+  another codec than gzip or deflate (`br`, `zstd`) are refused now
+  where `limits.body` is enforced. Two `Connect-Content-Encoding`
+  headers are refused.
 - A ban a person made with a reason that began with `MCP: ` or
   `repeat offender: ` read as an MCP client's or as tempeh's own for a
   client's reputation, so `tempeh_unban` could lift it, and the second

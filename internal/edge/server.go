@@ -1827,9 +1827,9 @@ func (s *Server) servesName(host string) bool {
 
 // doubled names a header that says how to read the body and comes twice:
 // tempeh reads the first, some apps the last (grpc-go takes the last
-// grpc-encoding).
+// grpc-encoding, connect-go the first Connect-Content-Encoding).
 func doubled(h http.Header) string {
-	for _, k := range []string{"Content-Type", "Content-Encoding", "Grpc-Encoding"} {
+	for _, k := range []string{"Content-Type", "Content-Encoding", "Grpc-Encoding", "Connect-Content-Encoding"} {
 		if len(h.Values(k)) > 1 {
 			return k
 		}
