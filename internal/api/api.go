@@ -692,6 +692,19 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Value = addr.String()
 	}
+	// Who made a ban is told by its reason: an MCP client's, which one may
+	// lift (tempeh_unban), and tempeh's own for a client's reputation, which
+	// one may lift too and which counts towards state.offender_bans.max_active.
+	// Nobody else's starts so.
+	_, fromMCP := r.Context().Value(mcpGrantKey{}).(state.MCPGrant)
+	switch {
+	case !fromMCP && strings.HasPrefix(req.Reason, mcpReason):
+		writeErr(w, http.StatusBadRequest, "reason: "+strings.TrimSpace(mcpReason)+" at its start marks what an MCP client banned")
+		return
+	case strings.HasPrefix(req.Reason, state.OffenderReason):
+		writeErr(w, http.StatusBadRequest, "reason: "+strings.TrimSpace(state.OffenderReason)+" at its start marks what tempeh banned for a client's reputation")
+		return
+	}
 	if req.Kind == "swarm" && a.Edge.Swarms == nil {
 		writeErr(w, http.StatusBadRequest, "swarms are disabled (swarms.enabled in tempeh.yaml)")
 		return

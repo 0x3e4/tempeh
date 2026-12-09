@@ -220,3 +220,21 @@ func TestBanReaches(t *testing.T) {
 		t.Errorf("a fingerprint holds no address: %v", err)
 	}
 }
+
+// A ban's reason tells who made it, and so who may lift it: a person's
+// never reads as an MCP client's or as tempeh's own for a reputation.
+func TestBanReasonsKept(t *testing.T) {
+	e := setupMCPWith(t, proposeYAML)
+	for _, reason := range []string{"MCP: from a person", "repeat offender: by hand"} {
+		body := []byte(`{"kind":"ip","value":"8.8.8.8","ttl":"1h","reason":"` + reason + `"}`)
+		if code := e.call("POST", "/v1/bans", "admin", body, nil); code != 400 {
+			t.Errorf("%q: %d", reason, code)
+		}
+	}
+	if code := e.call("POST", "/v1/bans", "admin", []byte(`{"kind":"ip","value":"8.8.8.8","ttl":"1h","reason":"says MCP: inside"}`), nil); code != 201 {
+		t.Errorf("a reason that only holds it: %d", code)
+	}
+	if len(e.a.Edge.Bans.List()) != 1 {
+		t.Fatalf("bans: %+v", e.a.Edge.Bans.List())
+	}
+}

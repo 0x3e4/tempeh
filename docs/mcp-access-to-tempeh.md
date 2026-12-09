@@ -99,8 +99,10 @@ The tools that act only go the safe way:
 | `tempeh_purge_cache` | what the [cache](caching.md#caching) keeps of one host, or of a path prefix there; never every host or a `*.domain` at once; only with `cache.hosts` |
 | `tempeh_end_bypass` | back to normal: ends a bypass, or an attack mode or a waiting room an MCP client started |
 
-What an MCP client started is told by its reason, which begins with
-`MCP: `. tempeh refuses a reason a person gives that begins so. Whether a
+What an MCP client started or banned is told by its reason, which begins
+with `MCP: `. tempeh refuses a reason a person gives that begins so, for
+a ban too, and a ban reason that begins as tempeh's own for a client's
+reputation (`repeat offender: `): `tempeh_unban` lifts only those. Whether a
 client may start or end attack mode or a waiting room is checked again
 where it is set, with what every worker set.
 

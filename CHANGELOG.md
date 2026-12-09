@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A ban a person made with a reason that began with `MCP: ` or
+  `repeat offender: ` read as an MCP client's or as tempeh's own for a
+  client's reputation, so `tempeh_unban` could lift it, and the second
+  counted towards `state.offender_bans.max_active`. tempeh now refuses
+  such a reason, as it does for a bypass.
+
 ## [0.40.0] - 2026-12-09
 
 ### Added
