@@ -41,6 +41,28 @@ func TestControl(t *testing.T) {
 
 // Public lets only hosts on the internet through: what a stranger's
 // metadata document URL may reach.
+// A network is public when every address of it is: its middle too.
+func TestPublicPrefix(t *testing.T) {
+	for _, s := range []string{"8.8.0.0/16", "8.8.8.0/24", "160.79.0.0/16", "2a00:1450::/32", "2606:4700::/32", "8.8.8.8/32"} {
+		if why := PublicPrefix(netip.MustParsePrefix(s)); why != "" {
+			t.Errorf("%s refused: %s", s, why)
+		}
+	}
+	for _, s := range []string{
+		"198.51.0.0/16", "203.0.0.0/16", "192.0.0.0/16", "198.0.0.0/8", "100.0.0.0/8", "172.0.0.0/8",
+		"10.1.0.0/16", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/16", "224.0.0.0/8", "0.0.0.0/0",
+		"100.100.0.0/16", "2001:db8::/32", "2001::/16", "fe80::/16", "fd00::/16", "::/16", "64:ff9b::/32",
+		"::ffff:8.8.0.0/112", "fd00:ec2::/32",
+	} {
+		if why := PublicPrefix(netip.MustParsePrefix(s)); why == "" {
+			t.Errorf("%s let through", s)
+		}
+	}
+	if why := PublicPrefix(netip.Prefix{}); why == "" {
+		t.Error("no network let through")
+	}
+}
+
 func TestPublic(t *testing.T) {
 	for _, s := range []string{"8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "160.79.104.10"} {
 		if why := Public(netip.MustParseAddr(s)); why != "" {

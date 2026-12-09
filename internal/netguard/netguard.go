@@ -100,6 +100,46 @@ var notPublic = []netip.Prefix{
 	netip.MustParsePrefix("fc00::/7"),
 }
 
+// notHosts are the ranges Public refuses by what the address is (private,
+// loopback, link-local, multicast, cloud metadata): what a network holds
+// in its middle, past its edges.
+var notHosts = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/3"), // multicast, then the reserved and broadcast
+	netip.MustParsePrefix("100.100.100.200/32"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+	netip.MustParsePrefix("fd00:ec2::254/128"),
+}
+
+// PublicPrefix says why not every address of p is a host on the public
+// internet (Public), or "" if each is: for a network a stranger names, a
+// wide one whose middle may hold a range its edges are outside of
+// (198.51.100.0/24 in 198.51.0.0/16). An IPv4-mapped network is refused:
+// it is named as the IPv4 one.
+func PublicPrefix(p netip.Prefix) string {
+	if !p.IsValid() || p.Addr().Is4In6() || p.Addr().Zone() != "" {
+		return "not one network of one family"
+	}
+	p = p.Masked()
+	if why := Public(p.Addr()); why != "" {
+		return why
+	}
+	for _, list := range [][]netip.Prefix{notPublic, notHosts} {
+		for _, q := range list {
+			if q.Overlaps(p) {
+				return "a network that holds a shared or special-purpose range (" + q.String() + ")"
+			}
+		}
+	}
+	return ""
+}
+
 // Public says why ip is not a host on the public internet, or "" if it
 // is: for addresses a stranger names (a client's metadata document), which
 // may reach nothing of the network tempeh runs in.

@@ -3631,6 +3631,23 @@
       tr("waiting-room event {name} for {host}", { name: clean(p.target), host: clean(e.host || "") })),
       el("span", { class: "meta" }, " " + own.join(", "))];
   }
+  // A proposed ban: what, how long, how many addresses a network holds,
+  // and the decisions of what it would ban, on every host as the ban is.
+  function banProposal(p) {
+    const [kind, ...rest] = String(p.target || "").split(":");
+    const value = rest.join(":");
+    const bits = kind === "cidr" && !value.includes(":") ? Number(value.split("/")[1]) : NaN;
+    const what = kind === "ja4" ? tr("ban fingerprint {ja4} on every host", { ja4: clean(value) })
+      : tr("ban network {cidr}", { cidr: clean(value) });
+    const meta = [tr("for {duration}", { duration: clean(p.value) }),
+      bits >= 0 && bits <= 32 ? tr("{n} addresses", { n: fmt(2 ** (32 - bits)) }) : null].filter(Boolean);
+    const show = () => {
+      state.host = "";
+      filterBy("q", (kind === "ja4" ? "ja4:" : "ip:") + quoteQ(value));
+    };
+    return [el("span", { class: "clip", title: what }, what), el("span", { class: "meta" }, " " + meta.join(", ") + " "),
+      el("button", { type: "button", class: "btn btn--link", onclick: show }, tr("show its decisions"))];
+  }
   function renderMCPProposals(rep) {
     const list = (rep.proposals || []).filter((p) => !isGone("proposal:" + p.id));
     const block = $("mcp-proposals-block");
@@ -3655,10 +3672,12 @@
             el("pre", { class: "route-yaml route-yaml--wrap" }, String(p.value || "").split("\n").map(clean).join("\n")))]
         : p.kind === "thresholds" ? thresholdsProposal(p)
         : p.kind === "room_event" ? roomEventProposal(p)
+        : p.kind === "ban" ? banProposal(p)
         : p.kind === "bot_action"
           ? [el("span", {}, tr("{category}: {from} to {to}", { category: catName(p.target), from: botActionName(p.base), to: botActionName(p.value) }))]
           : [clean(p.kind) + " " + clean(p.target) + ": " + clean(p.value)];
     const made = (p) => p.kind === "room_event" ? tr("Confirmed: event {name} set.", { name: clean(p.target) })
+      : p.kind === "ban" ? tr("Confirmed: banned for {duration}.", { duration: clean(p.value) })
       : p.kind === "thresholds" ? tr("Confirmed and made: {change}.", { change: thresholdsWhom(p.target) + ": " + clean(p.value) })
       : p.kind === "new_rule" ? tr("Confirmed: rule {rule} added in shadow.", { rule: clean(p.target) })
       : p.kind === "bot_action" ? tr("Confirmed and made: {change}.", { change: catName(p.target) + " " + botActionName(p.value) })

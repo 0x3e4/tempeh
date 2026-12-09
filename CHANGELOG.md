@@ -29,9 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     only with `tarpit.then: block`, and the dashboard shows what they
     would have changed over the last day;
   - a new waiting-room event for one host (`tempeh_propose_room_event`),
-    within the room's numbers.
+    within the room's numbers;
+  - a ban wider than `tempeh_ban` makes (`tempeh_propose_ban`), for at
+    most 7 days: a network down to an IPv4 /16 or IPv6 /32 with no
+    special-purpose range in it, or a TLS fingerprint no host's visitors
+    brought lately. Never a swarm, whose id anyone can send. Confirmed,
+    it is the person's ban, which no MCP client lifts.
 
-  All but a rule's mode take an admin, as on the dashboard.
+  All but a rule's mode and a ban take an admin, as on the dashboard.
+  The consent page now names every kind a client may propose.
   `tempeh_proposals` tells a client what became of its proposals;
   `tempeh_thresholds` and `tempeh_waiting_rooms` read what they change.
   A proposal waits 30 minutes, is decided once across workers and

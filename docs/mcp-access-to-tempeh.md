@@ -138,6 +138,7 @@ needs `dashboard.actions`.
 | `tempeh_propose_bot_action` | proposes to challenge or block a [category of bots](bot-management.md) |
 | `tempeh_propose_room_event` | proposes a new [waiting-room event](waiting-room.md#set-for-a-time) for one host |
 | `tempeh_propose_thresholds` | proposes lower [thresholds](changing-things-from-the-dashboard.md#the-score-thresholds), for every host or one |
+| `tempeh_propose_ban` | proposes a ban wider than `tempeh_ban` makes: a network or a TLS fingerprint |
 | `tempeh_proposals` | what this client proposed in the last day, and what became of it |
 
 *configure / mcp* lists the proposals under the grants: the rule, its
@@ -191,13 +192,39 @@ tempeh writes it; a room's numbers lowered after that leave the event as
 it was confirmed. This takes the admin role
 and a `tempeh.yaml` that tempeh writes.
 
+**Wide bans.** `tempeh_propose_ban` proposes, for 1 minute to 7 days and
+never for good, what `tempeh_ban` does not ban by itself. A network wider
+than an IPv4 /24 or an IPv6 /48, down to a /16 or a /32, all of it on the
+internet: none that holds a private or special-purpose range anywhere,
+nor `trusted_proxies`, `kernel.never_escalate`, `dashboard.mcp.allow_from`,
+the caller, where the person allowed the client from, or whoever confirms
+it. A client allowed while client addresses were pseudonymized proposes
+no network, as where it was allowed from cannot be told.
+
+A TLS fingerprint (JA4) is banned on every host, so tempeh proposes one
+only when no host's good requests brought it lately, a rare browser's
+too, and only after it has counted them for 3 hours. Nor when a request
+with it came back with tempeh's visitor cookie or a passed challenge in
+the last minute: counted, not as a share, so that requests added to
+dilute them do not hide them. All this is checked again when it is
+confirmed. The proposal links to the decisions of what it would ban, on
+every host.
+
+Never a swarm. Its id is a hash of what a client sends, which anyone can
+send: a crowd's swarm can be made to look like a crawl for the minute
+tempeh looks. A person bans a swarm on the dashboard.
+
+Confirmed, the ban is the person's own: `tempeh_unban`
+does not lift it. Like banning on the dashboard, this takes the operator
+role.
+
 Read the condition of a proposed rule as you would your own. Even in shadow, a rule tells
 the client which requests it matched, through the decisions it may read.
 A condition that tests a header such as `authorization` or `cookie`
 character by character would leak it, a match at a time.
 
 **Who confirms.** By default, the person who allowed the client, with the
-role the change takes on the dashboard (operator for a rule's mode, admin
+role the change takes on the dashboard (operator for a rule's mode or a wide ban, admin
 for a new rule, a category of bots, thresholds or a waiting-room event). With
 `four_eyes: true`, an admin other than that person confirms, never the
 person themselves. Turn it on only with two admins or more. A client

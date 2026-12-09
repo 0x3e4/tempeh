@@ -270,6 +270,22 @@ var proposalKinds = map[string]proposalKind{
 			a.addRoomEvent(w, r, e)
 		},
 	},
+	"ban": {
+		role: RoleOperator, // as banning on the dashboard
+		now:  banNow,
+		valid: func(a *API, target, v string) error {
+			_, _, _, err := a.proposedBan(target, v)
+			return err
+		},
+		fresh: func(base, _ string) string {
+			if base != ruleNew {
+				return "it is banned already: change that ban on the dashboard"
+			}
+			return ""
+		},
+		title: banTitle,
+		apply: func(a *API, w http.ResponseWriter, r *http.Request, p state.MCPProposal) { a.applyBan(w, r, p) },
+	},
 }
 
 var botActionMu sync.Mutex

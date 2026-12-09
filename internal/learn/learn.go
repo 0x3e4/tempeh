@@ -456,6 +456,32 @@ func (l *Learner) Routes(name string) []string {
 	return out
 }
 
+// SetClock makes the learner read the time from now, for tests. Call it
+// before the first Add.
+func (l *Learner) SetClock(now func() time.Time) { l.now = now }
+
+// Settled says whether tempeh has counted requests here long enough that
+// a value good requests brought is known by now: an unknown one was not
+// brought in knownHours hours. Before, nothing is known yet.
+func (l *Learner) Settled() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.covered != 0 && l.now().Unix()/60-l.covered >= knownHours*60
+}
+
+// Seen says whether good requests brought value of dim on any host
+// lately, known yet or not: kept until forgotten or made room for.
+func (l *Learner) Seen(dim, value string) bool {
+	d := dimIndex(dim)
+	if d < 0 {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.hosts[""].dims[d].m[value]
+	return ok
+}
+
 // Known says whether value of dim is known for a host ("": every host).
 func (l *Learner) Known(name, dim, value string) bool {
 	d := dimIndex(dim)
