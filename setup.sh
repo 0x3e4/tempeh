@@ -575,7 +575,7 @@ if [ "$proof" = y ]; then
     say "    header: X-Origin-Proof"
     say "    secret_file: /run/secrets/cdn-proof"
     [ "$cdn" != fastly ] || say "    client_header: X-Client-Address # set by Fastly's VCL to client.ip"
-    say "    require: true  # holds once a worker has seen the proof"
+    say "    require: true  # a wrong proof never counts; none, once a worker has seen it"
     say "# Its address list, refreshed while tempeh runs (the proof is required)."
     say "proxy_lists: {cache: /data/cdn-ranges.json}"
   } >> $cfg
@@ -1061,8 +1061,9 @@ if [ "$proof" = y ]; then
   esac
   [ "$cdn_tls" != http ] || [ "$cdn" = cloudflare ] || say "   $cdn_name reaches tempeh over plain HTTP: the secret crosses the internet readable; HTTPS keeps it private."
   [ "$mode" != 3 ] || [ -n "$proof_in" ] || say "   On the other hosts, setup.sh asks for this secret: paste config/cdn-proof there."
-  say "   Until a worker has seen it, tempeh takes $cdn_name's word without it; then only"
-  say "   with it. System -> status (or tempeh ctl status) shows how many came proven."
-  [ "$mode" != 3 ] || say "   Check it on every host: one with a secret of its own sees only wrong ones, and keeps taking $cdn_name's word."
+  say "   Until a worker has seen it, tempeh takes $cdn_name's word without it (never with a"
+  say "   wrong one); then only with it. System -> status (or tempeh ctl status) shows how"
+  say "   many came proven."
+  [ "$mode" != 3 ] || say "   Check it on every host: one with a secret of its own sees only wrong ones and believes none of $cdn_name's requests."
 fi
 [ "$lock" = n ] || next "Requests that go round $cdn_name straight to this host get 403 (origin_lock). Health checks: ask the admin API's /healthz."

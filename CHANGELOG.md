@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `proxy_proof` with `require`: a request with a wrong proof is never
+  taken as the CDN's, also before a worker has seen the right one. The
+  grace before is for a CDN not set up yet, which sends none; a worker
+  with a secret other than the CDN's (a cluster host that made its own)
+  saw only wrong ones, never armed, and took everyone's word.
+
 ## [0.43.0] - 2026-12-10
 
 ### Added

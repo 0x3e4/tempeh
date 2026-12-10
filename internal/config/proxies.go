@@ -107,8 +107,9 @@ type ProxyProof struct {
 	// the next, while the proxy is changed over to it.
 	SecretFile string `yaml:"secret_file"`
 	// Require: a request without the proof is not taken as the proxy's.
-	// Until a worker has seen the proof once it warns instead, so a proxy
-	// not set up yet does not turn every visitor into the proxy's address.
+	// Until a worker has seen the proof once, a request without one is
+	// taken, so a proxy not set up yet does not turn every visitor into the
+	// proxy's address; one with a wrong proof never is.
 	Require bool `yaml:"require"`
 	// ClientHeader names a header the proxy sets to the visitor's address
 	// alone, read in place of X-Forwarded-For: Fastly appends to that only

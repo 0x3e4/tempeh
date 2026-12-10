@@ -74,6 +74,25 @@ func TestProxyProofRequired(t *testing.T) {
 	if resp, ev := h.get("/", viaCloudflare("")); resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" {
 		t.Fatalf("before the proof was seen: %d %s", resp.StatusCode, ev.Request.ClientIP)
 	}
+	// A wrong proof is not a proxy not set up yet: never taken, seen or
+	// not (a cluster host with a secret of its own would never arm).
+	for _, proof := range []string{"guess", proofSecret[:len(proofSecret)-1]} {
+		resp, ev := h.get("/", viaCloudflare(proof))
+		if resp.StatusCode != http.StatusForbidden || ev.Request.ClientIP != "104.16.0.1" || ev.Request.Proxy != "" ||
+			ev.Request.ProxyProof != ProofWrong || ev.Request.Client.Country == "CH" {
+			t.Fatalf("wrong proof %q before it was seen: %d %s %q %q", proof, resp.StatusCode, ev.Request.ClientIP, ev.Request.Proxy, ev.Request.ProxyProof)
+		}
+	}
+	r0 := httptest.NewRequest("GET", "/", nil)
+	r0.RemoteAddr = "127.0.0.1:1234"
+	r0.Header.Set("X-Forwarded-For", "203.0.113.7, 104.16.0.1")
+	r0.Header.Set("X-Origin-Proof", "guess")
+	if client, _ := h.srv.Forwarded(r0); client.String() != "104.16.0.1" {
+		t.Fatalf("Forwarded with a wrong proof, before it was seen: %s", client)
+	}
+	if h.srv.proofs["cloudflare"].armed.Load() {
+		t.Fatal("armed by a wrong proof")
+	}
 	if resp, ev := h.get("/", viaCloudflare(proofSecret)); resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" ||
 		ev.Request.Proxy != "cloudflare" {
 		t.Fatalf("with the proof: %d %s %q", resp.StatusCode, ev.Request.ClientIP, ev.Request.Proxy)
@@ -100,6 +119,26 @@ func TestProxyProofRequired(t *testing.T) {
 	// One secret in the file here; config tests read two.
 	if p, _ := h.srv.cfg.Proof("cloudflare"); len(p.Secrets) != 1 {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// While the secret is changed over, the file holds two: the CDN's proof
+// with either is right, before a worker has seen one and after, so a
+// worker started with the new one listed never refuses the old one.
+func TestProxyProofTwoSecrets(t *testing.T) {
+	next := "fedcba9876543210fedcba9876543210"
+	secret := filepath.Join(t.TempDir(), "proof")
+	os.WriteFile(secret, []byte(proofSecret+"\n"+next+"\n"), 0o600)
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, cloudflare]\norigin_lock: [\"*\"]\n"+
+		"proxy_proof: {cloudflare: {header: X-Origin-Proof, secret_file: "+secret+", require: true}}\n")
+	for _, proof := range []string{next, proofSecret, next} {
+		if resp, ev := h.get("/", viaCloudflare(proof)); resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" ||
+			ev.Request.ProxyProof != ProofOK {
+			t.Fatalf("proof %q: %d %s %q", proof, resp.StatusCode, ev.Request.ClientIP, ev.Request.ProxyProof)
+		}
+	}
+	if resp, _ := h.get("/", viaCloudflare(next[:len(next)-1])); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("a wrong proof with two secrets: %d", resp.StatusCode)
 	}
 }
 
@@ -393,8 +432,18 @@ func TestFastlyClientHeaderUnproven(t *testing.T) {
 	if _, ev := send(); ev.Request.ClientIP != "203.0.113.7" || ev.Request.ProxyProof != ProofMissing || h.lastHdr.Get("X-Client-Address") == "" {
 		t.Fatalf("before the proof was seen: %s %q", ev.Request.ClientIP, ev.Request.ProxyProof)
 	}
-	if _, ev := send(proofSecret, "guess"); ev.Request.ProxyProof != ProofWrong {
-		t.Fatalf("two proofs: %q", ev.Request.ProxyProof)
+	// A wrong proof, or two (the secret twice too), is never taken, seen
+	// yet or not: the client header names no one and does not go on.
+	for _, proofs := range [][]string{{"guess"}, {proofSecret, "guess"}, {proofSecret, proofSecret}} {
+		_, ev := send(proofs...)
+		if ev.Request.ProxyProof != ProofWrong || ev.Request.ClientIP != "151.101.0.1" || ev.Request.Proxy != "" ||
+			h.lastHdr.Get("X-Client-Address") != "" {
+			t.Fatalf("proofs %q before one was seen: %q %s %q, header %q", proofs, ev.Request.ProxyProof, ev.Request.ClientIP,
+				ev.Request.Proxy, h.lastHdr.Get("X-Client-Address"))
+		}
+	}
+	if st := h.srv.ProofStatus(); len(st) != 1 || st[0].Armed || st[0].Wrong != 3 || st[0].Missing != 1 {
+		t.Fatalf("armed or miscounted by wrong proofs: %+v", st)
 	}
 	if _, ev := send(proofSecret); ev.Request.ClientIP != "203.0.113.7" || ev.Request.ProxyProof != ProofOK {
 		t.Fatalf("with the proof: %s %q", ev.Request.ClientIP, ev.Request.ProxyProof)

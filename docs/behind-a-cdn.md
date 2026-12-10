@@ -130,8 +130,12 @@ the Transform Rule, then remove the old one.
 
 `require` holds only once a worker has seen the proof since it started. A
 zone without the Transform Rule yet would otherwise make every visitor a
-Cloudflare address, all of them sharing its limits. Until then the
-request is taken, and the status says *required once seen*.
+Cloudflare address, all of them sharing its limits. Until then a
+request without the proof is taken, and the status says *required once
+seen*. One with a wrong proof is never taken, seen or not: a CDN not set
+up yet sends none, so a wrong one is another secret or a guess. Such
+requests count as *wrong* in the status: a host with a secret other than
+the CDN's sees nothing else.
 
 `require` holds once a worker has seen the proof on any of its listeners:
 the sites it protects, the dashboard or the MCP listener behind Cloudflare.
@@ -326,8 +330,10 @@ counts as passed on by it, so let only the CDN's addresses reach it.
 Workers on several hosts need the one secret the CDN sets: on the first
 host setup.sh makes it, and on every other it asks for it (paste
 `config/cdn-proof` of the first host). A host with a secret of its own
-sees only wrong proofs, is never armed and keeps taking the CDN's word:
-check the status on every host. Its answers for addresses take
+sees only wrong proofs and takes none of the CDN's requests as passed
+on by it: `origin_lock` refuses them, and without it all its visitors
+are the CDN's addresses, sharing their limits. Check the status on
+every host. Its answers for addresses take
 addresses only: a CDN's name typed as *another* CDN would trust its
 ranges without the proof. `config/` stays out of the image's build
 (`.dockerignore`).

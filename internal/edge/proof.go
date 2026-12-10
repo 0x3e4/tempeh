@@ -193,7 +193,8 @@ func (s *Server) proofOf(r *http.Request, name string) string {
 
 // via reads the way a request came from its peer and X-Forwarded-For. A
 // named proxy's address vouches for the hop before it only with its proof,
-// where proxy_proof requires one and this worker has seen it.
+// where proxy_proof requires one: a wrong one never, none once this worker
+// has seen it.
 func (s *Server) via(r *http.Request, peer netip.Addr) via {
 	v := via{client: peer}
 	namedHop := false
@@ -239,7 +240,11 @@ func (s *Server) via(r *http.Request, peer netip.Addr) via {
 			v.unproven = true
 			return false
 		}
-		if p, _ := s.cfg.Proof(name); p.Require && s.proofs[name] != nil && s.proofs[name].armed.Load() {
+		// Required, a wrong proof is never taken: the grace before a worker
+		// has seen the proof is for a CDN not set up yet, which sends none.
+		// A wrong one is another secret (a host of the cluster with its own,
+		// one changed over without the new one listed here) or a guess.
+		if p, _ := s.cfg.Proof(name); p.Require && (proof == ProofWrong || s.proofs[name] != nil && s.proofs[name].armed.Load()) {
 			v.unproven = true
 			return false
 		}
