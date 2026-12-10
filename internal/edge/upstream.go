@@ -188,6 +188,7 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 			if lim := s.limits.Load(); lim != nil && lim.networkFor != nil {
 				tellUpstream(h, lim.networkFor(stats.Host(pr.In.Host)), lim.countryHeaders, rc.req)
 			}
+			h.Set(edgeClientHeader, edgeToken+" "+rc.req.ClientIP) // for a route to tempeh's own listener (fromOwnEdge)
 			h.Set("X-Tempeh-Request-Id", rc.req.ID)
 			h.Set("X-Tempeh-Score", strconv.Itoa(rc.decision.Score))
 			h.Set("X-Tempeh-Category", rc.req.Client.Category)
@@ -336,7 +337,8 @@ func newTransport(target *url.URL, sniFromHost bool, verify string, pq bool, roo
 	}
 	addr := net.JoinHostPort(target.Hostname(), port)
 	dialer := &net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second, Control: control}
-	t.DialContext = dialer.DialContext
+	dial := trackedDial(dialer.DialContext) // noted, for a route to tempeh's own listener (fromOwnEdge)
+	t.DialContext = dial
 	// Each handshake noted as a link; with pq, a classical one refused.
 	link := func(c *tls.Config) *tls.Config {
 		if pq {
@@ -353,7 +355,7 @@ func newTransport(target *url.URL, sniFromHost bool, verify string, pq bool, roo
 			if err != nil {
 				return nil, err
 			}
-			raw, err := dialer.DialContext(ctx, network, addr)
+			raw, err := dial(ctx, network, addr)
 			if err != nil {
 				return nil, err
 			}
@@ -391,7 +393,7 @@ func newTransport(target *url.URL, sniFromHost bool, verify string, pq bool, roo
 	}
 	if t.DialTLSContext == nil {
 		t.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, network, addr)
+			return dial(ctx, network, addr)
 		}
 	}
 	if !h2 {

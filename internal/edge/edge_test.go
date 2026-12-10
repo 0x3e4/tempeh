@@ -31,17 +31,18 @@ import (
 const browserUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
 
 type harness struct {
-	t        *testing.T
-	srv      *Server
-	front    *httptest.Server
-	upstream *httptest.Server
-	lastHdr  http.Header
-	lastBody []byte
-	mu       sync.Mutex    // lastBody, for upstream requests still running after the response
-	hits     atomic.Int64  // requests that reached the upstream
-	hold     chan struct{} // /slow requests wait until this is closed
-	fetched  sync.Map      // Host -> true, for tempeh's own robots.txt and document fetches
-	cfg      *config.Config
+	t         *testing.T
+	srv       *Server
+	front     *httptest.Server
+	upstream  *httptest.Server
+	lastHdr   http.Header
+	lastBody  []byte
+	mu        sync.Mutex    // lastBody, for upstream requests still running after the response
+	hits      atomic.Int64  // requests that reached the upstream
+	hold      chan struct{} // /slow requests wait until this is closed
+	fetched   sync.Map      // Host -> true, for tempeh's own robots.txt and document fetches
+	ownClient atomic.Value  // netip.Addr: Forwarded on /own-listener
+	cfg       *config.Config
 }
 
 // newHarness runs the repository's default policies and local Sigma rules
@@ -50,6 +51,10 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 	t.Helper()
 	h := &harness{t: t, hold: make(chan struct{})}
 	h.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/own-listener" { // tempeh's own listener behind a route: whom it takes for the client
+			client, _ := h.srv.Forwarded(r)
+			h.ownClient.Store(client)
+		}
 		if r.UserAgent() == "tempeh robots.txt check" || r.UserAgent() == "tempeh openapi" {
 			h.fetched.Store(r.Host, true)
 		}

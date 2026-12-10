@@ -19,7 +19,8 @@ import (
 type MCPServer struct {
 	// Listen is the address of the MCP listener, which serves only the MCP
 	// endpoint and its OAuth endpoints: "127.0.0.1:9300", or ":9300"
-	// behind the proxy that terminates TLS for it.
+	// behind the proxy that terminates TLS for it. That proxy belongs in
+	// trusted_proxies, or all clients are its address (one token budget).
 	Listen string `yaml:"listen"`
 	// URL is the MCP endpoint as clients are given it, and what their
 	// tokens are for: https://mcp.example.com/mcp. Its origin is the

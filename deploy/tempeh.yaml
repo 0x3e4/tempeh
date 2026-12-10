@@ -184,7 +184,7 @@ dashboard:
   # endpoint and its OAuth endpoints, and is the only part that must be
   # reachable from the internet. listen, url and hosts need a restart.
   # mcp:
-  #   listen: ":9300"                    # empty: off
+  #   listen: ":9300"                    # empty: off; a proxy in front of it goes in trusted_proxies (a route of tempeh's own needs none)
   #   url: https://mcp.example.com/mcp   # the MCP endpoint as clients are given it; its origin is the issuer
   #   dashboard_url: ""                  # where browsers reach the dashboard (the consent page); default from oidc.redirect_url or hosts
   #   hosts: []                          # more Host headers the listener answers to

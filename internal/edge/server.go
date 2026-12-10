@@ -252,6 +252,7 @@ type Server struct {
 	proofs       map[string]*proofStat // proxy_proof's proxies, by name
 	warnedPeers  sync.Map              // peers already reported by noteUntrustedForwarding
 	warned       atomic.Int64
+	warnedOwn    atomic.Int64   // noteOwnForwarding's warnings
 	onionWarned  atomic.Int64   // when onionRefused last logged (Unix seconds)
 	banBudget    offenderBudget // the repeat offenders' bans made this minute
 	canaryBudget offenderBudget // the agent canary's bans made this minute
@@ -2005,6 +2006,43 @@ func (s *Server) noteUntrustedForwarding(r *http.Request, peer netip.Addr) {
 	}
 }
 
+// ownListenerPeer is a peer that sent forwarding headers to one of
+// tempeh's own listeners, by the address it reached.
+type ownListenerPeer struct {
+	listener string
+	peer     netip.Addr
+}
+
+// noteOwnForwarding is noteUntrustedForwarding for tempeh's own listeners
+// (the MCP listener, the dashboard, the admin API): logged once per
+// listener and peer, for a bounded number of them kept apart from the
+// edge's, so visitors of the edge cannot use up the warnings. A proxy that
+// publishes such a listener and is missing from trusted_proxies makes all
+// its clients one address: one rate limit for the MCP token endpoint, one
+// allow_from entry, one remote in the audit log. Not counted in
+// UntrustedForwarded, which counts the edge's requests (and a listener
+// asks Forwarded more than once a request).
+func (s *Server) noteOwnForwarding(r *http.Request, peer netip.Addr) {
+	if r.Header.Get("X-Forwarded-For") == "" { // Forwarded alone is not read here: trusting the peer would change nothing
+		return
+	}
+	if s.warnedOwn.Load() >= maxOwnWarnings {
+		return
+	}
+	listener := ""
+	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		listener = a.String()
+	}
+	if _, seen := s.warnedPeers.LoadOrStore(ownListenerPeer{listener, peer}, struct{}{}); !seen {
+		s.warnedOwn.Add(1)
+		s.log.Warn("a request to tempeh's own listener carries X-Forwarded-For from a peer not in trusted_proxies; if the peer is the proxy that publishes the listener, add it, otherwise all its clients share one address, one rate limit and one allow_from entry",
+			"listener", listener, "peer", s.shown(peer.String()))
+	}
+}
+
+// maxOwnWarnings bounds noteOwnForwarding's warnings.
+const maxOwnWarnings = 20
+
 // onionRefused logs, at most once a minute, a connection to listen.onion
 // that was closed for want of a circuit: tor without
 // HiddenServiceExportCircuitID refuses every visitor that way.
@@ -2019,19 +2057,28 @@ func (s *Server) onionRefused(err error) {
 }
 
 // Forwarded names who sent a request to one of tempeh's own listeners (the
-// admin API, the dashboard): the peer that connected, and the client, which
+// admin API, the dashboard, the MCP listener): the peer that connected, and
+// the client, which
 // is the peer unless the peer is in trusted_proxies and says in
 // X-Forwarded-For who it forwards, read from the right as for the requests
 // the edge checks. It takes trusted_proxies as the edge does, from the
 // start: a reload does not change it. Neither is valid when RemoteAddr is
-// no address.
+// no address. A request the edge passed on to the listener (a route
+// to it) is the edge's client (fromOwnEdge). A peer not in trusted_proxies
+// that sends X-Forwarded-For is warned about (noteOwnForwarding).
 func (s *Server) Forwarded(r *http.Request) (client, peer netip.Addr) {
 	peer = peerAddr(r.RemoteAddr)
 	if !peer.IsValid() {
 		return peer, peer
 	}
+	if client, ok := fromOwnEdge(r); ok { // a route of the edge to this listener
+		return client, peer
+	}
 	v := s.via(r, peer)
 	s.arm(v)
+	if s.cfg.Proxy(peer) == "" { // neither trusted nor named (a named one's proof is reported apart)
+		s.noteOwnForwarding(r, peer)
+	}
 	return v.client, peer
 }
 

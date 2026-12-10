@@ -7,7 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- tempeh's own listeners (the MCP listener, the dashboard, the admin API)
+  warn in the log when a peer not in `trusted_proxies` sends
+  `X-Forwarded-For`, once per listener and peer. A proxy publishing the
+  MCP listener without that entry makes all clients one address: one
+  budget of 30 token requests a minute, which anyone could use up for
+  everyone. The MCP setup docs now say to add the proxy, and what an
+  entry such as `127.0.0.1` gives away on the edge.
+
 ### Changed
+
+- The MCP listener (or the dashboard) published through a route of
+  tempeh's own takes the client the edge found, with no `trusted_proxies`
+  entry for tempeh's own address: it knows the connections the edge
+  opened. Before, it needed one, and behind a CDN with `proxy_proof`
+  required it still saw every client as the CDN's address. An
+  `allow_from` that lists `127.0.0.1` for such a route must list the
+  clients now. Upstreams get the client for this in a new header,
+  `X-Tempeh-Edge-Client`.
 
 - `timeout.idle` is 10 minutes when neither a route nor its upstream
   sets it: a WebSocket silent that long either way is closed. Before, it

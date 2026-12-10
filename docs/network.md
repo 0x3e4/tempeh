@@ -229,6 +229,12 @@ network:
 | `pseudo_ipv4: add` | for an IPv6 client, `X-Tempeh-Pseudo-IPv4` |
 | `pseudo_ipv4: overwrite` | for an IPv6 client, the pseudo IPv4 where its address was: `X-Real-IP`, `X-Forwarded-For`, `True-Client-IP`, and what a trusted proxy names it in (`CF-Connecting-IP` and the like); its address in `X-Tempeh-Client-IPv6` |
 
+Every request also carries `X-Tempeh-Edge-Client`: a mark of the tempeh
+process and the client's address, IPv6 as it is. It is for tempeh's own
+listeners behind a route ([MCP access](mcp-access-to-tempeh.md#through-tempehs-own-edge));
+an app can leave it alone. The mark is no secret and safe to log: it counts
+only on a connection tempeh itself opened.
+
 The country is `client.country`, as the rules see it: from
 `geoip.header` where a trusted proxy sends one, otherwise from
 `geoip.database`. Without either, every client's is `XX`. The header

@@ -27,7 +27,8 @@ dashboard:
 1. **Publish the MCP listener over HTTPS** at `url`, through the proxy that
    terminates TLS (or a route of tempeh's own). It serves only the MCP
    endpoint and its OAuth endpoints. The dashboard can stay private: only
-   your browser goes there, to allow a client.
+   your browser goes there, to allow a client. A proxy of your own belongs
+   in `trusted_proxies` ([below](#the-proxy-in-front)).
 2. **Add a connector** in Claude: *Settings → Connectors → Add custom
    connector*, with `https://mcp.example.com/mcp`. Claude Code:
    `claude mcp add --transport http tempeh https://mcp.example.com/mcp`.
@@ -44,11 +45,44 @@ listener opens at the start. Taking `listen` away on a reload makes the
 listener answer 404 to everything until the restart closes it; a new
 address takes effect at the restart, and the reload names it until then.
 
+### The proxy in front
+
+The listener takes the client from `X-Forwarded-For` only when the proxy
+that connects is in `trusted_proxies`. Without it, every client is the
+proxy's address: they share one budget of 30 token requests a minute, and
+anyone who uses it up stops everyone else's sign-in and token refresh.
+`allow_from` and the audit log see the proxy too.
+
+So add the address the listener sees, best the proxy's own: its
+container's or its host's on a network of its own. tempeh logs a warning
+naming the listener and the peer when one not in `trusted_proxies` sends
+`X-Forwarded-For`, once for each, so a missing entry shows at the first
+request. The same holds for the dashboard behind a proxy.
+
+`trusted_proxies` is one list for the edge and tempeh's own listeners, and
+the edge believes an address in it a lot. It may name any client, whose
+address then takes the blame and the bans. Its country and JA4 headers
+count, it may ask `/.tempeh/auth` and `/.tempeh/page`, and `origin_lock`
+lets it in. With `listen.proxy_protocol` it must send the PROXY header.
+`127.0.0.1` gives all that to every program on the host, and to a request
+forgery in any app there, so avoid it where more than your proxy and tempeh
+run.
+
 ### Through tempeh's own edge
 
-Published through another proxy, the listener needs nothing more. Published
-through tempeh itself (a [route](routes-and-backends.md#routes-and-backends) to the listener),
-its requests come from Claude's servers and from programs, which tempeh's
+Published through tempeh itself (a
+[route](routes-and-backends.md#routes-and-backends) straight to the listener),
+the listener needs no `trusted_proxies` entry. It knows the connections the
+edge opened and takes the client the edge found, behind a CDN with
+`proxy_proof` as well.
+
+That needs the route to point at the listener's own address, in the same
+tempeh, with nothing forwarding the port in between: a published Docker
+port, a Kubernetes Service or another worker breaks the match. The
+listener then sees the address that connected and warns as above; point
+the route at the listener's address instead of trusting that one.
+
+Its requests come from Claude's servers and from programs, which tempeh's
 browser checks take for scripts. Name it as an [MCP endpoint](mcp-servers.md#mcp-servers),
 so it gets MCP checks instead of challenges, with its OAuth paths:
 
