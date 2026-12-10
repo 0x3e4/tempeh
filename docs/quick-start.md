@@ -21,8 +21,11 @@ Each question has a default, which Enter takes. It asks about:
 
 - one instance, a cluster of 2 to 9 workers, or workers on several hosts
   that share their state through Redis (Valkey);
+- a CDN in front (Cloudflare with its SSL/TLS mode, CloudFront, Fastly,
+  Bunny or another): its proof, with a secret made for it, its list kept
+  current, and, if you want, requests that go round it refused;
 - where TLS ends (at tempeh, at Caddy with automatic certificates, or at a
-  proxy such as Cloudflare in front), and the load balancer that follows;
+  proxy of yours in front), and the load balancer that follows;
 - your upstream and the Docker network it is on, the ports and the site
   names;
 - the dashboard, and whether tempeh writes its changes into

@@ -11,7 +11,9 @@ TLS itself to compute JA4.
 
 If something else terminates TLS (a CDN or load balancer), set
 `trusted_proxies`. If that component can compute JA4 (e.g. the
-nginx/HAProxy JA4 modules), set `ja4_header` too.
+nginx/HAProxy JA4 modules), set `ja4_header` too. A CDN tempeh knows
+by name takes a secret header besides (`proxy_proof`), and `setup.sh`
+sets both up: see [Behind a CDN](behind-a-cdn.md#with-setupsh).
 
 ## Never expose the admin API
 

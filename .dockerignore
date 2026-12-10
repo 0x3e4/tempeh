@@ -6,3 +6,6 @@ bin
 data
 rules/sigma/sigmahq
 build
+/config
+/compose.yml
+**/*.bak-*

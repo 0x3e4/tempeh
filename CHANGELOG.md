@@ -41,6 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`proxy_lists`) show each list. A fetched address is protected as a
   built-in one is (no ban of tempeh's own, no report, no MCP ban), and a
   restore leaves `proxy_lists` as the file has it.
+- `setup.sh` asks for a CDN in front: Cloudflare (with its SSL/TLS mode,
+  which decides whether tempeh ends TLS and needs a valid certificate),
+  CloudFront, Fastly, Bunny or another by its addresses, and whether a
+  proxy of your own stands between. For a CDN tempeh knows by name it
+  makes the proof's secret (`config/cdn-proof`, kept on a rerun), writes
+  `proxy_proof` with `require: true`, `proxy_lists` and `origin_lock`,
+  and says where to set the header in the CDN.
 - A default rule, `method-parameter`, blocks a POST whose query, form or
   JSON names `_method` (also as PHP and Rack 2 spell it), which Symfony,
   Laravel and Rails run as the method it names. It ships off, as
@@ -98,6 +105,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `setup.sh` stopped with "deploy/tempeh.yaml changed" when given a
+  certificate folder, as `dir: ""` starts three lines there now. Out of
+  answers (input ended) where one is needed, it stops instead of asking
+  again for ever.
 - Laravel reads a body as JSON when `/json` or `+json` stands anywhere in
   its Content-Type (`text/plain; a=/json`), which tempeh did not inspect.
   Such a body is now inspected as JSON, and a form, upload or XML whose

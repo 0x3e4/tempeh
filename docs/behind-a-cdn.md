@@ -11,6 +11,9 @@ geoip: {header: CF-IPCountry}        # optional: Cloudflare's country
 origin_lock: ["*"]                   # every host only through Cloudflare
 ```
 
+`./setup.sh` asks for the CDN and writes all of this page's settings for
+it ([below](#with-setupsh)).
+
 `cloudflare` stands for the ranges Cloudflare publishes for its proxies,
 IPv4 and IPv6. tempeh knows these CDNs by name:
 
@@ -295,6 +298,39 @@ proxy ([auth](auth-requests-nginx-traefik-caddy.md#auth-requests-nginx-traefik-c
 are taken only from an address listed in `trusted_proxies`, never from a
 named proxy's ranges: anyone can open a TCP connection from a CDN's
 addresses (a Cloudflare Worker's socket) and would name the client.
+
+## With setup.sh
+
+`./setup.sh` asks whether a CDN is in front, and which. For Cloudflare it
+asks the SSL/TLS mode of your sites, which decides how Cloudflare reaches
+tempeh:
+
+| Cloudflare's mode | tempeh |
+|---|---|
+| Off, Flexible | plain HTTP; the proof crosses the internet readable |
+| Full | HTTPS, its self-signed certificate will do |
+| Full (strict), Strict (SSL-Only Origin Pull) | HTTPS with a valid certificate: Let's Encrypt's, or a Cloudflare Origin CA certificate |
+
+For the other CDNs it asks the same in their words. For a CDN tempeh
+knows by name it makes a secret in `config/cdn-proof` (readable by tempeh
+and your group, kept when you run it again) and writes `proxy_proof` with
+`require: true`, `proxy_lists` and, if you want, `origin_lock: ["*"]`.
+Fastly gets its `client_header`, and its next steps show the VCL. At the
+end it says where to set the header in the CDN; the secret itself is not
+printed: `cat config/cdn-proof`.
+
+With a proxy of your own between the CDN and tempeh, it asks for that
+proxy's addresses and sets no `origin_lock`: what your proxy passes on
+counts as passed on by it, so let only the CDN's addresses reach it.
+
+Workers on several hosts need the one secret the CDN sets: on the first
+host setup.sh makes it, and on every other it asks for it (paste
+`config/cdn-proof` of the first host). A host with a secret of its own
+sees only wrong proofs, is never armed and keeps taking the CDN's word:
+check the status on every host. Its answers for addresses take
+addresses only: a CDN's name typed as *another* CDN would trust its
+ranges without the proof. `config/` stays out of the image's build
+(`.dockerignore`).
 
 ## In the rules
 

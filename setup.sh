@@ -14,6 +14,7 @@ set -eu
 cd "$(dirname "$0")"
 
 defaults=
+_eof=
 case ${1:-} in
   --defaults) defaults=yes ;;
   -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -34,7 +35,7 @@ ask() {
     return
   fi
   if [ -n "$_def" ]; then printf '%s [%s]: ' "$_prompt" "$_def"; else printf '%s: ' "$_prompt"; fi
-  IFS= read -r _reply || _reply=
+  IFS= read -r _reply || { _reply=; _eof=yes; } # no more answers: the defaults, and no asking again
   [ -n "$_reply" ] || _reply=$_def
   eval "$_var=\$_reply"
 }
@@ -57,7 +58,7 @@ choose() {
       *) if [ "$_pick" -ge 1 ] && [ "$_pick" -le $# ]; then break; fi ;;
     esac
     say "Answer with a number from 1 to $#."
-    [ -z "$defaults" ] || exit 2
+    [ -z "$defaults$_eof" ] || exit 2
   done
   eval "$_cvar=\$_pick"
 }
@@ -71,6 +72,7 @@ yesno() {
       n|N|no) eval "$1=n"; return ;;
     esac
     say "Answer y or n."
+    [ -z "$defaults$_eof" ] || exit 2
   done
 }
 
@@ -84,7 +86,7 @@ number() {
       *) if [ "$_n" -ge "$4" ] && [ "$_n" -le "$5" ]; then return; fi ;;
     esac
     say "Answer with a number from $4 to $5."
-    [ -z "$defaults" ] || exit 2
+    [ -z "$defaults$_eof" ] || exit 2
   done
 }
 
@@ -96,6 +98,14 @@ yaml_list() {
 }
 
 have_docker() { command -v docker >/dev/null 2>&1; }
+
+# addrs_ok ANSWER: addresses and ranges only (a CDN's name is no answer
+# here: it would trust its ranges without the proof setup.sh sets up).
+addrs_ok() {
+  case $1 in *[!0-9A-Fa-f.:/,\ ]*) return 1 ;; esac
+  case $1 in *[0-9]*) return 0 ;; esac
+  return 1
+}
 
 say "tempeh setup"
 say ""
@@ -120,24 +130,132 @@ if [ "$mode" = 3 ]; then
   prefix=$(printf '%s' "$prefix" | tr -cd 'a-z0-9-')
 fi
 
-# ---- 2. TLS ------------------------------------------------------------------
+# ---- 2. a CDN in front -------------------------------------------------------
+
+section "CDN"
+choose cdnpick "Is a CDN in front of this host?" 1 \
+  "No. Visitors connect to this host, or to a proxy of your own." \
+  "Cloudflare." \
+  "Amazon CloudFront." \
+  "Fastly." \
+  "Bunny." \
+  "Another (Akamai, ...). You give its addresses; tempeh trusts them without a proof."
+case $cdnpick in
+  1) cdn=none; cdn_name= ;;
+  2) cdn=cloudflare; cdn_name=Cloudflare ;;
+  3) cdn=cloudfront; cdn_name=CloudFront ;;
+  4) cdn=fastly; cdn_name=Fastly ;;
+  5) cdn=bunny; cdn_name=Bunny ;;
+  6) cdn=other; cdn_name="the CDN" ;;
+esac
+# cdn_tls: how the CDN reaches this host: http, https (any certificate) or
+# valid (a certificate it checks).
+cdn_tls=
+cdn_trusted= # the CDN by name, or its addresses
+trusted_ext= # a proxy of your own in front
+ownproxy=n
+lock=n
+proof=n # y: a CDN tempeh knows by name, with a secret of its own
+proof_in= # the secret of the first host, for another host of the cluster
+if [ "$cdn" = cloudflare ]; then
+  say ""
+  say "Cloudflare's SSL/TLS mode decides how it reaches this host (SSL/TLS -> Overview)."
+  choose cfmode "Which mode do these sites use?" 3 \
+    "Off or Flexible: over plain HTTP. The proof would cross the internet readable: prefer Full (strict)." \
+    "Full: over HTTPS, any certificate (tempeh's self-signed one will do)." \
+    "Full (strict): over HTTPS with a valid certificate (Let's Encrypt, or a Cloudflare Origin CA certificate). Recommended." \
+    "Strict (SSL-Only Origin Pull): as Full (strict), and always over HTTPS."
+  case $cfmode in 1) cdn_tls=http ;; 2) cdn_tls=https ;; *) cdn_tls=valid ;; esac
+elif [ "$cdn" != none ]; then
+  choose cdnmode "How does the CDN reach this host?" 1 \
+    "Over HTTPS, checking the certificate. Recommended." \
+    "Over HTTPS, any certificate (tempeh's self-signed one will do)." \
+    "Over plain HTTP. What it passes on, the proof too, crosses the internet readable."
+  case $cdnmode in 1) cdn_tls=valid ;; 2) cdn_tls=https ;; 3) cdn_tls=http ;; esac
+fi
+case $cdn in
+  none) ;;
+  other)
+    while :; do
+      ask cdn_trusted "The CDN's addresses its requests to you come from, comma-separated IPs or CIDRs" ""
+      addrs_ok "$cdn_trusted" && break
+      say "tempeh needs its addresses or ranges (such as 192.0.2.0/24): without, it would see the CDN as the client."
+      [ -z "$defaults$_eof" ] || exit 2
+    done
+    ;;
+  *)
+    cdn_trusted=$cdn
+    proof=y
+    say ""
+    say "tempeh knows $cdn_name's addresses. Its other customers send from them too,"
+    say "so your $cdn_name sets a header with a secret on every request it passes on, and"
+    say "tempeh takes its word about the visitor only with it. setup.sh makes the"
+    say "secret (config/cdn-proof) and says where to set the header at the end."
+    # Workers on several hosts need the one secret the CDN sets.
+    if [ "$mode" = 3 ] && [ ! -s config/cdn-proof ] && [ -z "$defaults" ]; then
+      say ""
+      say "Every host needs the same secret: $cdn_name sets one value."
+      while :; do
+        printf '%s' "Paste config/cdn-proof of the first host (empty: this is the first host): "
+        _tty=
+        if [ -t 0 ]; then _tty=y; stty -echo; fi
+        IFS= read -r proof_in || { proof_in=; _eof=yes; }
+        [ -z "$_tty" ] || { stty echo; say ""; }
+        case $proof_in in
+          '') break ;;
+          *[!0-9a-fA-F]*) ;;
+          *) [ ${#proof_in} -ge 24 ] && break ;;
+        esac
+        say "That is not the secret setup.sh makes: 64 characters, 0-9 and a-f."
+        [ -z "$_eof" ] || exit 2
+      done
+    fi
+    ;;
+esac
+if [ "$cdn" != none ]; then
+  yesno ownproxy "Does a proxy of your own stand between the CDN and tempeh (it ends TLS)?" n
+  if [ "$ownproxy" = n ]; then
+    yesno lock "Refuse requests that go round the CDN, straight to this host (origin_lock)?" y
+  else
+    say "tempeh takes what your proxy passes on as passed on by it: let only the CDN's"
+    say "addresses reach your proxy, as tempeh cannot tell the requests that went round."
+  fi
+fi
+
+# ---- 3. TLS ------------------------------------------------------------------
 
 section "TLS"
-choose tlsmode "Where should TLS (HTTPS) end?" 1 \
-  "At tempeh. It holds the certificates and sees each client's TLS handshake (JA4, the HTTP/2 and TCP fingerprints): the best detection." \
-  "At Caddy in front. Caddy gets certificates from Let's Encrypt by itself; tempeh loses the TLS, HTTP/2 and TCP signals." \
-  "Somewhere else already (Cloudflare, your own reverse proxy). tempeh speaks plain HTTP behind it."
+case $cdn_tls in
+  http) tlsmode=3 ;;
+  https|valid) tlsmode=1 ;;
+  *)
+    choose tlsmode "Where should TLS (HTTPS) end?" 1 \
+      "At tempeh. It holds the certificates and sees each client's TLS handshake (JA4, the HTTP/2 and TCP fingerprints): the best detection." \
+      "At Caddy in front. Caddy gets certificates from Let's Encrypt by itself; tempeh loses the TLS, HTTP/2 and TCP signals." \
+      "Somewhere else already (your own reverse proxy). tempeh speaks plain HTTP behind it."
+    ;;
+esac
+[ "$ownproxy" = n ] || tlsmode=3
 certs=
 caddytls=1
 acme_email=
-trusted_ext=
-cloudflare=n
 case $tlsmode in
   1)
     say ""
+    [ -z "$cdn_tls" ] || say "TLS ends at tempeh, from the CDN: the handshake tempeh sees is the CDN's."
     say "tempeh reads certificates from a folder with one subfolder per site, each with"
     say "fullchain.pem and privkey.pem, as certbot writes them (/etc/letsencrypt)."
-    ask certs "Folder with your certificates (empty: a self-signed one, for testing)" ""
+    if [ "$cdn_tls" = valid ]; then
+      [ "$cdn" != cloudflare ] || say "A Cloudflare Origin CA certificate (SSL/TLS -> Origin Server) will do, in such a subfolder."
+      while :; do
+        ask certs "Folder with your certificates" ""
+        [ -n "$certs" ] && break
+        say "The CDN checks the certificate: a self-signed one would fail."
+        [ -z "$defaults$_eof" ] || exit 2
+      done
+    else
+      ask certs "Folder with your certificates (empty: a self-signed one$( [ -n "$cdn_tls" ] && echo ", which the CDN takes" || echo ", for testing"))" ""
+    fi
     if [ -n "$certs" ] && [ ! -d "$certs" ]; then
       say "Note: $certs does not exist here (yet). Create it before you start tempeh."
     fi
@@ -151,24 +269,17 @@ case $tlsmode in
     fi
     ;;
   3)
-    yesno cloudflare "Is it Cloudflare?" n
-    if [ "$cloudflare" = y ]; then
-      say "tempeh will trust X-Forwarded-For from Cloudflare's addresses and read the"
-      say "country from CF-IPCountry. Cloudflare's ranges: https://www.cloudflare.com/ips/"
-      def="173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22"
-    else
-      def=
-    fi
-    while :; do
-      ask trusted_ext "Addresses of that proxy, comma-separated IPs or CIDRs (tempeh trusts X-Forwarded-For only from them)" "$def"
-      [ -n "$trusted_ext" ] && break
-      say "tempeh needs them: without, it would see the proxy as the client."
-      [ -z "$defaults" ] || exit 2
+    # A CDN's addresses are known already; a proxy of your own is asked for.
+    while [ "$cdn" = none ] || [ "$ownproxy" = y ]; do
+      ask trusted_ext "Addresses of that proxy, comma-separated IPs or CIDRs (tempeh trusts X-Forwarded-For only from them)" ""
+      addrs_ok "$trusted_ext" && break
+      say "tempeh needs its addresses or ranges (such as 10.0.0.5): without, it would see the proxy as the client."
+      [ -z "$defaults$_eof" ] || exit 2
     done
     ;;
 esac
 
-# ---- 3. load balancer --------------------------------------------------------
+# ---- 4. load balancer --------------------------------------------------------
 
 lb=none
 if [ "$tlsmode" = 2 ]; then
@@ -187,7 +298,7 @@ elif [ "$workers" -gt 1 ]; then
   case $lbpick in 1) lb=haproxy ;; 2) lb=nginx ;; 3) lb=traefik ;; esac
 fi
 
-# ---- 4. upstream and networks -----------------------------------------------
+# ---- 5. upstream and networks -----------------------------------------------
 
 section "Behind tempeh"
 say "Where does tempeh send the requests it lets through? Your app, or the"
@@ -225,16 +336,16 @@ while :; do
     *.*.*.0/24) break ;;
   esac
   say "Give a /24 that ends in .0/24, such as 192.168.231.0/24."
-  [ -z "$defaults" ] || exit 2
+  [ -z "$defaults$_eof" ] || exit 2
 done
 net3=${subnet%.0/24}
 lbip="$net3.10"
 
-# ---- 5. ports and names ------------------------------------------------------
+# ---- 6. ports and names ------------------------------------------------------
 
 section "Ports and names"
 publish=y
-if [ "$tlsmode" = 3 ] && [ -n "$extnet" ]; then
+if [ "$tlsmode" = 3 ] && { [ "$cdn" = none ] || [ "$ownproxy" = y ]; } && [ -n "$extnet" ]; then
   yesno publish "Publish tempeh's port on this host too? (n: your proxy reaches it over $extnet)" n
 fi
 http_port=80
@@ -254,7 +365,7 @@ while :; do
   [ -z "$defaults" ] || { hosts="shop.example.com"; caddytls=2; break; }
 done
 
-# ---- 6. Redis ----------------------------------------------------------------
+# ---- 7. Redis ----------------------------------------------------------------
 
 redis=none
 redis_url=
@@ -277,7 +388,7 @@ if [ "$mode" = 3 ] || [ "$lb" = traefik ]; then
         ask redis_bind "This host's address the other hosts reach it on (private network)" ""
         [ -n "$redis_bind" ] && break
         say "The other hosts need it to connect."
-        [ -z "$defaults" ] || exit 2
+        [ -z "$defaults$_eof" ] || exit 2
       done
       ;;
     2)
@@ -286,14 +397,14 @@ if [ "$mode" = 3 ] || [ "$lb" = traefik ]; then
         ask redis_url "Redis URL (redis://user:password@host:6379/0, rediss:// for TLS)" ""
         case $redis_url in redis://*|rediss://*) break ;; esac
         say "It starts with redis:// or rediss://."
-        [ -z "$defaults" ] || exit 2
+        [ -z "$defaults$_eof" ] || exit 2
       done
       ;;
     3) redis=local ;;
   esac
 fi
 
-# ---- 7. dashboard and extras -------------------------------------------------
+# ---- 8. dashboard and extras -------------------------------------------------
 
 section "Dashboard and extras"
 yesno dashboard "Turn on the web dashboard? It has no login of its own: put your login proxy (Authentik, oauth2-proxy) in front" n
@@ -363,8 +474,12 @@ esac
 case $tlsmode in
   1) say "TLS:           at tempeh, ${certs:-self-signed certificate}" ;;
   2) say "TLS:           at Caddy ($( [ "$caddytls" = 1 ] && echo "Let's Encrypt" || echo "its own CA" ))" ;;
-  3) say "TLS:           in front; trusted: $trusted_ext" ;;
+  3) say "TLS:           in front; trusted: $(echo "${trusted_ext:+$trusted_ext,}$cdn_trusted" | sed 's/,$//')" ;;
 esac
+case $cdn_tls in
+  http) cdn_how="over HTTP" ;; https) cdn_how="over HTTPS" ;; valid) cdn_how="over HTTPS, certificate checked" ;; *) cdn_how= ;;
+esac
+[ "$cdn" = none ] || say "CDN:           $cdn, $cdn_how$( [ "$lock" = n ] || echo "; nothing round it (origin_lock)")"
 say "Load balancer: $lb"
 say "Upstream:      ${upstream:-demo site}"
 [ -z "$extnet" ] || say "Joins network: $extnet"
@@ -422,7 +537,7 @@ if [ "$tlsmode" != 1 ]; then
   replace $cfg '  https: ":8443"' '  https: ""               # TLS ends in front of tempeh'
 elif [ -n "$certs" ]; then
   if [ -d "$certs/live" ]; then tlsdir=/certs/live; else tlsdir=/certs; fi
-  replace $cfg '  dir: ""' "  dir: $tlsdir"
+  replace $cfg '  dir: ""                 # e.g. /etc/letsencrypt' "  dir: $tlsdir"
   replace $cfg '  self_signed: true' '  self_signed: false'
 fi
 replace $cfg 'upstream: "http://nginx:80"' "upstream: \"${upstream:-http://demo:80}\"   # or TEMPEH_UPSTREAM"
@@ -440,7 +555,31 @@ if [ "$geoip" = y ]; then
   replace $cfg '  database: ""' '  database: /data/dbip-country-lite.mmdb'
   replace $cfg '  # asn_database: /data/dbip-asn-lite.mmdb' '  asn_database: /data/dbip-asn-lite.mmdb'
 fi
-[ "$cloudflare" = n ] || replace $cfg '  header: ""' '  header: CF-IPCountry'
+[ "$cdn" != cloudflare ] || replace $cfg '  header: ""' '  header: CF-IPCountry'
+[ "$lock" = n ] || replace $cfg '# origin_lock: ["*"]' 'origin_lock: ["*"]       # setup.sh: every host only through the CDN'
+# A CDN tempeh knows by name: the proof it sets, from a secret of its own.
+# The secret stays as it is when setup.sh runs again: the CDN has it.
+if [ "$proof" = y ]; then
+  if [ -n "$proof_in" ]; then
+    (umask 077; printf '%s' "$proof_in" > config/cdn-proof)
+  elif [ ! -s config/cdn-proof ]; then
+    (umask 077; od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > config/cdn-proof)
+  fi
+  chmod 600 config/cdn-proof 2>/dev/null || true # yours alone until tempeh gets it
+  {
+    say ""
+    say "# The CDN in front and the proof it sets, written by setup.sh: tempeh takes"
+    say "# its word about the visitor only with it (docs/behind-a-cdn.md)."
+    say "proxy_proof:"
+    say "  $cdn:"
+    say "    header: X-Origin-Proof"
+    say "    secret_file: /run/secrets/cdn-proof"
+    [ "$cdn" != fastly ] || say "    client_header: X-Client-Address # set by Fastly's VCL to client.ip"
+    say "    require: true  # holds once a worker has seen the proof"
+    say "# Its address list, refreshed while tempeh runs (the proof is required)."
+    say "proxy_lists: {cache: /data/cdn-ranges.json}"
+  } >> $cfg
+fi
 # The dashboard's docs link goes to the documentation site of its own,
 # when there is one; else to what the dashboard serves under docs/.
 if [ "$docs" = y ]; then
@@ -464,20 +603,29 @@ case $lb in
   haproxy|nginx|traefik) proxy_protocol=true; trusted=$lbip ;;
   caddy) trusted=$lbip ;;
 esac
-if [ -n "$trusted_ext" ]; then
-  trusted=$(echo "${trusted:+$trusted,}$trusted_ext" | tr -d ' ')
-fi
+for t in "$trusted_ext" "$cdn_trusted"; do
+  [ -z "$t" ] || trusted=$(echo "${trusted:+$trusted,}$t" | tr -d ' ')
+done
 
 # tempeh.yaml is done: where tempeh writes it, hand its folder over. tempeh
 # runs as 65532 in the image: it owns the folder, your group may edit the
 # file, and the setgid bit keeps that group on the files tempeh writes in
 # place of it.
+_g=$(id -g)
+if [ "$(id -u)" = 0 ]; then _do=
+elif ! command -v sudo >/dev/null 2>&1; then _do=none
+elif [ -n "$defaults" ]; then _do="sudo -n" # no password prompt to wait on
+else _do=sudo; fi
+# The proof's secret: tempeh reads it, your group too (to give it to the
+# CDN), no one else.
+if [ "$proof" = y ]; then
+  if [ "$_do" = none ] || ! $_do chown "65532:$_g" config/cdn-proof 2>/dev/null || ! $_do chmod 0440 config/cdn-proof; then
+    say "setup: could not hand config/cdn-proof to tempeh (uid 65532). Run:"
+    say "  sudo chown 65532:$_g config/cdn-proof && sudo chmod 0440 config/cdn-proof"
+    say "tempeh does not start until it can read it."
+  fi
+fi
 if [ "$writecfg" = y ]; then
-  _g=$(id -g)
-  if [ "$(id -u)" = 0 ]; then _do=
-  elif ! command -v sudo >/dev/null 2>&1; then _do=none
-  elif [ -n "$defaults" ]; then _do="sudo -n" # no password prompt to wait on
-  else _do=sudo; fi
   if [ "$_do" = none ] || ! $_do chown -R "65532:$_g" config/tempeh 2>/dev/null || ! $_do chmod 2770 config/tempeh || ! $_do chmod 0660 $cfg; then
     say "setup: could not hand config/tempeh/ to tempeh (uid 65532). Run:"
     say "  sudo chown -R 65532:$_g config/tempeh && sudo chmod 2770 config/tempeh && sudo chmod 0660 $cfg"
@@ -660,6 +808,7 @@ keep compose.yml
   say "    - ./rules/sigma/local:/etc/tempeh/rules/sigma/local:ro"
   say "    - tempeh-data:/data"
   [ -z "$certs" ] || say "    - $certs:/certs:ro"
+  [ "$proof" = n ] || say "    - ./config/cdn-proof:/run/secrets/cdn-proof:ro # the CDN's proof; setup.sh made it"
   say "  read_only: true"
   say "  cap_drop: [ALL]"
   say "  security_opt: [\"no-new-privileges:true\"]"
@@ -881,4 +1030,39 @@ if [ "$redis" = here ]; then
   next "On the other hosts, run ./setup.sh, choose \"Cluster across hosts\" and give them"
   say "   this Redis URL (it is also in .env): redis://:$redis_pass@$redis_bind:6379/0"
 fi
-[ "$tlsmode" != 1 ] || [ -n "$certs" ] || next "The certificate is self-signed: browsers warn. Run ./setup.sh again with your certificate folder when you have one."
+[ "$tlsmode" != 1 ] || [ -n "$certs" ] || [ -n "$cdn_tls" ] || next "The certificate is self-signed: browsers warn. Run ./setup.sh again with your certificate folder when you have one."
+# The proof: where the CDN sets it. The secret is not printed here, where
+# the terminal would keep it: cat config/cdn-proof (your group may read it).
+if [ "$proof" = y ]; then
+  case $cdn in
+    cloudflare)
+      next "In Cloudflare: Rules -> Transform Rules -> Modify Request Header, for all"
+      say "   incoming requests: set X-Origin-Proof to the secret in config/cdn-proof."
+      case $cdn_tls in
+        http) say "   SSL/TLS stays Off or Flexible: the secret crosses the internet readable. Full (strict) keeps it private." ;;
+        https) say "   SSL/TLS mode Full; Full (strict) with a valid certificate also checks it is this host." ;;
+      esac
+      ;;
+    cloudfront)
+      next "In CloudFront: the origin's settings -> Add custom header: X-Origin-Proof,"
+      say "   with the secret in config/cdn-proof as its value."
+      ;;
+    fastly)
+      next "In Fastly: a VCL snippet in vcl_recv, with the secret in config/cdn-proof:"
+      say "     if (fastly.ff.visits_this_service == 0 && req.restarts == 0) {"
+      say "       set req.http.X-Client-Address = client.ip;"
+      say "     }"
+      say "     set req.http.X-Origin-Proof = \"<the secret>\";"
+      ;;
+    bunny)
+      next "In Bunny: an Edge Rule for all requests with the action Set Request Header:"
+      say "   X-Origin-Proof, with the secret in config/cdn-proof as its value."
+      ;;
+  esac
+  [ "$cdn_tls" != http ] || [ "$cdn" = cloudflare ] || say "   $cdn_name reaches tempeh over plain HTTP: the secret crosses the internet readable; HTTPS keeps it private."
+  [ "$mode" != 3 ] || [ -n "$proof_in" ] || say "   On the other hosts, setup.sh asks for this secret: paste config/cdn-proof there."
+  say "   Until a worker has seen it, tempeh takes $cdn_name's word without it; then only"
+  say "   with it. System -> status (or tempeh ctl status) shows how many came proven."
+  [ "$mode" != 3 ] || say "   Check it on every host: one with a secret of its own sees only wrong ones, and keeps taking $cdn_name's word."
+fi
+[ "$lock" = n ] || next "Requests that go round $cdn_name straight to this host get 403 (origin_lock). Health checks: ask the admin API's /healthz."
