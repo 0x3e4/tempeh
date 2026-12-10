@@ -36,8 +36,9 @@ type Service struct {
 	opts     Options
 	every    time.Duration
 	scheme   string
-	running  bool   // a crawl is under way (one at a time)
-	crawling string // the host it crawls
+	running  bool               // a crawl is under way (one at a time)
+	crawling string             // the host it crawls
+	stop     context.CancelFunc // ends it: Configure let its host go
 }
 
 type hostIndex struct {
@@ -84,6 +85,9 @@ func (s *Service) Configure(hosts []string, o Options, every time.Duration, sche
 		if !keep[h] {
 			delete(s.hosts, h)
 		}
+	}
+	if s.running && !keep[s.crawling] && s.stop != nil {
+		s.stop() // a host let go of (agent_search.hosts, features.agent_search off) is crawled no further, nor its index written
 	}
 	s.opts, s.every, s.scheme = o.withDefaults(), every, scheme
 	if s.every <= 0 {
@@ -216,14 +220,17 @@ func (s *Service) crawl(ctx context.Context, host string) {
 	asked := hi.asked
 	hi.asked = false
 	s.running, s.crawling = true, host
+	ctx, cancel := context.WithCancel(ctx)
+	s.stop = cancel
 	o, scheme, every := s.opts, s.scheme, s.every
 	s.mu.Unlock()
 	if strings.HasSuffix(host, ".onion") {
 		scheme = "http" // an onion service is reached without TLS
 	}
 	defer func() {
+		cancel()
 		s.mu.Lock()
-		s.running, s.crawling = false, ""
+		s.running, s.crawling, s.stop = false, "", nil
 		s.mu.Unlock()
 	}()
 	// Another worker may have built it while this one waited.
@@ -232,7 +239,8 @@ func (s *Service) crawl(ctx context.Context, host string) {
 	}
 	chunks, rep := Crawl(ctx, s.Get, scheme, host, o)
 	s.mu.Lock()
-	if hi := s.hosts[host]; hi != nil {
+	hi = s.hosts[host]
+	if hi != nil {
 		hi.report, hi.crawled = rep, time.Now()
 		hi.tried = time.Time{}
 		if rep.Pages == 0 && ctx.Err() == nil {
@@ -240,8 +248,8 @@ func (s *Service) crawl(ctx context.Context, host string) {
 		}
 	}
 	s.mu.Unlock()
-	if ctx.Err() != nil {
-		return
+	if ctx.Err() != nil || hi == nil {
+		return // stopped, or the host let go of meanwhile: its index stays as it was
 	}
 	if rep.Pages == 0 {
 		// Nothing read (the upstream down, everything disallowed): the

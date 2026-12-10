@@ -101,6 +101,9 @@ shares with the others.
 | --- | --- |
 | `waiting_room` | every [waiting room](waiting-room.md#turned-off): by hand, by load, by event, per path |
 | `cache` | the [response cache](caching.md#turned-off), its purges and what it kept |
+| `markdown` | pages as [Markdown for agents](markdown-for-agents.md#turned-off) |
+| `agent_search` | [search for agents](search-for-agents.md#turned-off) and its crawler |
+| `page_scripts` | the [page-scripts inventory](page-scripts.md#turned-off) and its alerts |
 
 Environment variables override the file where secrets or per-deployment values belong:
 

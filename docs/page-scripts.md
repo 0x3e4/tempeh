@@ -111,3 +111,12 @@ inventory too large for the others to read.
 inventory. Prometheus has `tempeh_page_scripts_reports_total`,
 `tempeh_page_scripts_reports_refused_total`,
 `tempeh_page_scripts_flagged_total` and `tempeh_page_scripts_new`.
+
+## Turned off
+
+A deployment that wants no inventory sets `features.page_scripts: false`
+in tempeh.yaml (see
+[Turning features off](configuration.md#turning-features-off)). Pages then
+carry no report-only policy, a report sent anyway is answered 404 and not
+taken, so nothing new alerts, and the dashboard and the admin API show
+nothing of it. What the inventory holds stays for when it is on again.

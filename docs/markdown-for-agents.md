@@ -156,3 +156,12 @@ Prometheus counts them in `tempeh_markdown_total{outcome}`.
 A page converted counts for what it cost the upstream as the HTML did,
 but its size teaches the [cost model](costs.md#costs) nothing: it is not
 what the upstream sent.
+
+## Turned off
+
+A deployment that wants no Markdown for agents sets
+`features.markdown: false` in tempeh.yaml (see
+[Turning features off](configuration.md#turning-features-off)). Agents then
+get every page as the upstream answers it, pages no longer vary on
+`Accept`, and the dashboard's switches for it are gone. `markdown` stays
+checked, so turning it on again finds it as written.

@@ -104,3 +104,34 @@ func TestPageScripts(t *testing.T) {
 		t.Errorf("off: %d, forwarded %v", resp.StatusCode, off.hits.Load() != hits)
 	}
 }
+
+// features.page_scripts off: no policy on pages, and a report is not
+// taken, whoever sends it.
+func TestPageScriptsTurnedOff(t *testing.T) {
+	h := guardedHarness(t, "trusted_proxies: [127.0.0.1]\npage_scripts: {enabled: true, sample: 1, confirm: 1}\nfeatures: {page_scripts: false}\n")
+	h.srv.PageScripts = pagescripts.NewStore(h.srv.cfg.PageScripts, nil, "w1")
+	do := func(method, path, ctype, body string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(method, h.front.URL+path, strings.NewReader(body))
+		req.Host = "shop.example.com"
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		if ctype != "" {
+			req.Header.Set("Content-Type", ctype)
+		}
+		req.Header.Set("X-Forwarded-Proto", "https")
+		resp, _ := h.do(h.front.Client(), req)
+		return resp
+	}
+	if got := do("GET", "/html", "", "").Header.Values("Content-Security-Policy-Report-Only"); len(got) != 0 {
+		t.Errorf("policy while off: %q", got)
+	}
+	report := `{"csp-report":{"document-uri":"https://shop.example.com/cart","blocked-uri":"https://cdn.example.net/app.js","effective-directive":"script-src-elem"}}`
+	if resp := do("POST", pagescripts.Path, "application/csp-report", report); resp.StatusCode == http.StatusNoContent {
+		t.Errorf("report taken while off: %d", resp.StatusCode)
+	}
+	if n := h.srv.PageScripts.Accepted.Load(); n != 0 {
+		t.Errorf("accepted: %d", n)
+	}
+}

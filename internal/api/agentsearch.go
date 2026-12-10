@@ -11,6 +11,9 @@ import (
 // last crawl went, and a crawl asked for now.
 
 func (a *API) agentSearch(w http.ResponseWriter, _ *http.Request) {
+	if a.searchOff(w) {
+		return
+	}
 	out := []agentsearch.Status{}
 	if a.Edge != nil && a.Edge.AgentSearch != nil {
 		out = append(out, a.Edge.AgentSearch.Statuses()...)
@@ -19,6 +22,9 @@ func (a *API) agentSearch(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (a *API) crawlNow(w http.ResponseWriter, r *http.Request) {
+	if a.searchOff(w) {
+		return
+	}
 	host := stats.Host(r.PathValue("host"))
 	note(r, "host", host)
 	if a.Edge == nil || a.Edge.AgentSearch == nil || !a.Edge.AgentSearch.CrawlNow(host) {

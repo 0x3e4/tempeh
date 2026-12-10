@@ -168,3 +168,14 @@ onion service's pages are addressed by `http`, the others' by `https`.
 | --- | --- | --- |
 | `GET /v1/agent-search` | viewer | each host's index: its pages and pieces, when it was built, how the last crawl went, and why its file did not read if it did not |
 | `POST /v1/agent-search/{host}/crawl` | admin | crawl the host again within a minute |
+
+## Turned off
+
+A deployment that wants no search for agents sets
+`features.agent_search: false` in tempeh.yaml (see
+[Turning features off](configuration.md#turning-features-off)).
+`/.well-known/search` then goes to the upstream like any path, pages no
+longer link to it, the crawler stops (one under way too, its index not
+written), and the dashboard and the admin API show nothing of it. The
+indexes stay on disk, so turning it on again searches at once, with
+what they held until the next crawl.

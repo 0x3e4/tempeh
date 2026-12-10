@@ -9347,8 +9347,10 @@
 
   function renderAgents(rep) {
     const hosts = rep.hosts || [];
+    const mdOn = featureOn("markdown"), seOn = featureOn("agent_search"); // a feature off: no column of it (features)
     const md = hosts.filter((h) => h.markdown).length, se = hosts.filter((h) => h.search).length;
-    $("agents-meta").textContent = tr("Markdown on {md}, search on {se}", { md: fmt(md), se: fmt(se) });
+    $("agents-meta").textContent = mdOn && seOn ? tr("Markdown on {md}, search on {se}", { md: fmt(md), se: fmt(se) })
+      : mdOn ? tr("Markdown on {md}", { md: fmt(md) }) : tr("search on {se}", { se: fmt(se) });
     if (!hosts.length) {
       empty($("agents"), tr("No host named yet."), tr("Hosts served are listed here, each with its switches."));
       return;
@@ -9359,19 +9361,19 @@
       el("div", { class: "table-wrap" }, el("table", {},
         el("caption", { class: "visually-hidden" }, tr("Hosts, with Markdown for agents and search")),
         el("thead", {}, el("tr", {},
-          el("th", { scope: "col" }, tr("host")), el("th", { scope: "col" }, tr("Markdown")), el("th", { scope: "col" }, tr("search")),
-          el("th", { scope: "col" }, tr("index")), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("actions"))))),
+          el("th", { scope: "col" }, tr("host")), mdOn ? el("th", { scope: "col" }, tr("Markdown")) : null, seOn ? el("th", { scope: "col" }, tr("search")) : null,
+          seOn ? el("th", { scope: "col" }, tr("index")) : null, seOn ? el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("actions"))) : null)),
         el("tbody", {}, hosts.map((h) => el("tr", { key: h.host },
           el("td", {}, el("code", {}, clean(h.host))),
-          el("td", { class: "nowrap" }, agentSwitch(h, "markdown", h.markdown,
+          mdOn ? el("td", { class: "nowrap" }, agentSwitch(h, "markdown", h.markdown,
             h.markdown_by ? tr("by markdown.hosts {entry}: change it in tempeh.yaml", { entry: clean(h.markdown_by) }) : !writes ? tr("tempeh.yaml is not written") : ""),
-            h.markdown_by ? el("span", { class: "meta" }, " " + tr("by {entry}", { entry: clean(h.markdown_by) })) : null),
-          el("td", { class: "nowrap" }, h.can_search ? agentSwitch(h, "search", h.search, !writes ? tr("tempeh.yaml is not written") : "")
-            : el("span", { class: "meta", title: tr("a search crawls a host by its name") }, "—")),
-          el("td", {}, indexCell(h)),
-          el("td", { class: "nowrap" }, allowed.admin && h.search && h.index ? el("button", { type: "button", class: "link", onclick: () =>
+            h.markdown_by ? el("span", { class: "meta" }, " " + tr("by {entry}", { entry: clean(h.markdown_by) })) : null) : null,
+          seOn ? el("td", { class: "nowrap" }, h.can_search ? agentSwitch(h, "search", h.search, !writes ? tr("tempeh.yaml is not written") : "")
+            : el("span", { class: "meta", title: tr("a search crawls a host by its name") }, "—")) : null,
+          seOn ? el("td", {}, indexCell(h)) : null,
+          seOn ? el("td", { class: "nowrap" }, allowed.admin && h.search && h.index ? el("button", { type: "button", class: "link", onclick: () =>
             doing(() => write("POST", "api/agent-search/" + encodeURIComponent(h.host) + "/crawl"), tr("{host} is crawled again within a minute.", { host: clean(h.host) }))
-              .then(loadAgents) }, tr("crawl now")) : null)))))));
+              .then(loadAgents) }, tr("crawl now")) : null) : null))))));
   }
 
   // ---- backups -------------------------------------------------------------------
@@ -9715,7 +9717,7 @@
       state.page === "apis" ? api("api/openapi/apis") : null,
       state.page === "settings" && state.sec === "status" ? api("api/nel") : null,
       featureOn("waiting_room") ? api("api/rooms") : null,
-      state.page === "settings" && state.sec === "status" ? api("api/pagescripts") : null,
+      state.page === "settings" && state.sec === "status" && featureOn("page_scripts") ? api("api/pagescripts") : null,
       state.page === "rules" ? api("api/thresholds") : null,
       featureOn("cache") ? api("api/cache") : null,
       state.page === "settings" && state.sec === "mcp" ? api("api/mcp/proposals") : null,
@@ -9745,7 +9747,7 @@
     if (shared.status === "fulfilled" && shared.value) renderShares(shared.value.filter((s) => !isGone("share:" + s.id)));
     $("tokens-block").hidden = !allowed.admin;
     renderSections();
-    if (state.page === "settings" && state.sec === "hosts") loadAgents();
+    if (state.page === "settings" && state.sec === "hosts" && (featureOn("markdown") || featureOn("agent_search"))) loadAgents();
     if (state.page === "settings" && state.sec === "network") loadNetwork();
     $("alerts-block").hidden = !allowed.admin;
     if (alertRep.status === "fulfilled" && alertRep.value) renderAlerts(alertRep.value);
@@ -10368,6 +10370,8 @@
       if (state.stab === "cache") state.stab = "requests";
       if (state.page === "cache") setPage("overview", false); else syncURL();
     }
+    // features.markdown and features.agent_search both off: no agents block.
+    $("agents-block").hidden = !featureOn("markdown") && !featureOn("agent_search");
     // One field finds a name served and, for admins, serves a new one.
     $("hosts-add").hidden = !allowed.admin;
     $("hosts-label").textContent = allowed.admin ? tr("find or serve") : tr("find");

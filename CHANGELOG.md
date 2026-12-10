@@ -20,6 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered from it or kept, what it kept is dropped on the reload, and
   its page, its statistics tab, `/v1/cache`, purges and
   `tempeh_purge_cache` are gone until it is on again.
+- `features.markdown`, `features.agent_search` and
+  `features.page_scripts` turn the agent features off: no page as
+  Markdown; no `/.well-known/search`, no link to it and no crawl (the
+  indexes stay on disk); no report-only policy on pages and no report
+  taken. Their columns, blocks and admin API endpoints are gone while
+  off.
+
+### Fixed
+
+- A search crawl under way stops when its host is let go of
+  (`agent_search.hosts`, or the feature turned off), and writes no
+  index; it used to run to its end, up to `max_pages` fetches.
 
 ## [0.41.0] - 2026-12-09
 

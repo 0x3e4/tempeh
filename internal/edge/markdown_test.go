@@ -113,3 +113,20 @@ func TestMarkdownScope(t *testing.T) {
 		t.Fatalf("a refused request: %d %q %q", resp.StatusCode, body, ev.Markdown)
 	}
 }
+
+// features.markdown off: an agent gets the page as it is, nothing says
+// it depends on Accept; on again, it gets Markdown.
+func TestMarkdownTurnedOff(t *testing.T) {
+	h := newHarness(t, "markdown:\n  hosts: [\"*\"]\nfeatures: {markdown: false}\n")
+	resp, body, ev := h.askFor("GET", "/article", agentHeaders)
+	if !strings.Contains(body, "<nav>menu</nav>") || ev.Markdown != "" || strings.Contains(strings.Join(resp.Header.Values("Vary"), ","), "Accept") {
+		t.Fatalf("off: %v %q %q", resp.Header, body, ev.Markdown)
+	}
+	on := true
+	cfg := *h.srv.cfg
+	cfg.Features.Markdown = &on
+	h.srv.SetLimits(&cfg)
+	if resp, _, _ := h.askFor("GET", "/article", agentHeaders); resp.Header.Get("Content-Type") != "text/markdown; charset=utf-8" {
+		t.Errorf("on again: %v", resp.Header)
+	}
+}

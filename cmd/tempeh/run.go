@@ -1574,5 +1574,9 @@ func dailySnapshots(ctx context.Context, admin *api.API, cfg func() *config.Conf
 // (reloaded) configuration.
 func configureSearch(s *agentsearch.Service, cfg *config.Config) {
 	a := cfg.AgentSearch
-	s.Configure(cfg.AgentSearchHosts(), agentsearch.Options{MaxPages: a.MaxPages, Depth: a.Depth, Every: cfg.AgentSearchEvery()}, a.Every, "https")
+	hosts := cfg.AgentSearchHosts()
+	if !cfg.Features.AgentSearchOn() {
+		hosts = nil // no host searched nor crawled; the indexes on disk stay for when it is on again
+	}
+	s.Configure(hosts, agentsearch.Options{MaxPages: a.MaxPages, Depth: a.Depth, Every: cfg.AgentSearchEvery()}, a.Every, "https")
 }

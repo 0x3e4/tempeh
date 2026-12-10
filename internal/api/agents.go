@@ -42,14 +42,26 @@ type AgentsChange struct {
 
 func (a *API) listAgents(w http.ResponseWriter, _ *http.Request) {
 	cfg := a.Config()
+	mdOn, searchOn := cfg.Features.MarkdownOn(), cfg.Features.AgentSearchOn()
+	if !mdOn && !searchOn {
+		writeErr(w, http.StatusNotFound, "Markdown and search for agents are off (features.markdown, features.agent_search in tempeh.yaml)")
+		return
+	}
 	status := map[string]agentsearch.Status{}
-	if a.Edge.AgentSearch != nil {
+	if a.Edge.AgentSearch != nil && searchOn {
 		for _, st := range a.Edge.AgentSearch.Statuses() {
 			status[st.Host] = st
 		}
 	}
 	fromConfig, added := a.Edge.HostsList()
-	names := slices.Concat(fromConfig, added, cfg.Markdown.Hosts, cfg.AgentSearchHosts())
+	var mdHosts, searchHosts []string // of a feature off: none, nor its entries
+	if mdOn {
+		mdHosts = cfg.Markdown.Hosts
+	}
+	if searchOn {
+		searchHosts = cfg.AgentSearchHosts()
+	}
+	names := slices.Concat(fromConfig, added, mdHosts, searchHosts)
 	seen := map[string]bool{}
 	rep := AgentsReport{Hosts: []AgentsHost{}, File: a.configFileState()}
 	for _, raw := range names {
@@ -59,8 +71,8 @@ func (a *API) listAgents(w http.ResponseWriter, _ *http.Request) {
 		}
 		seen[n] = true
 		h := AgentsHost{Host: n, CanSearch: !strings.HasPrefix(n, "*.")}
-		h.Markdown, h.MarkdownBy = markdownBy(cfg.Markdown.Hosts, n)
-		h.Search = slices.Contains(cfg.AgentSearchHosts(), n)
+		h.Markdown, h.MarkdownBy = markdownBy(mdHosts, n)
+		h.Search = slices.Contains(searchHosts, n)
 		if st, ok := status[n]; ok {
 			h.Index = &st
 		}
@@ -104,6 +116,15 @@ func (a *API) setAgents(w http.ResponseWriter, r *http.Request) {
 	var req AgentsChange
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	f := a.Config().Features
+	if !f.MarkdownOn() && !f.AgentSearchOn() {
+		writeErr(w, http.StatusNotFound, "Markdown and search for agents are off (features.markdown, features.agent_search in tempeh.yaml)")
+		return
+	}
+	if req.Markdown != nil && featureOff(w, f.MarkdownOn(), "Markdown for agents", "markdown") ||
+		req.Search != nil && featureOff(w, f.AgentSearchOn(), "search for agents", "agent_search") {
 		return
 	}
 	note(r, "host", host)

@@ -35,8 +35,15 @@ func TestFeatures(t *testing.T) {
 	if _, err := loadYAML(t, "features: {waiting_room: false}\nwaiting_room: {active: -1}\n"); err == nil || !strings.Contains(err.Error(), "waiting_room") {
 		t.Errorf("waiting_room not checked: %v", err)
 	}
-	if _, err := loadYAML(t, "features: {cache: false}\ncache: {max_mb: -1}\n"); err == nil || !strings.Contains(err.Error(), "cache.max_mb") {
-		t.Errorf("cache not checked: %v", err)
+	for _, c := range []struct{ yaml, want string }{
+		{"features: {cache: false}\ncache: {max_mb: -1}\n", "cache.max_mb"},
+		{"features: {markdown: false}\nmarkdown: {hosts: [\"a b\"]}\n", "markdown.hosts"},
+		{"features: {agent_search: false}\nagent_search: {hosts: [shop.example.com], max_pages: -1}\n", "agent_search.max_pages"},
+		{"features: {page_scripts: false}\npage_scripts: {hosts: [\"a b\"]}\n", "page_scripts.hosts"},
+	} {
+		if _, err := loadYAML(t, c.yaml); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s not checked: %v", c.want, err)
+		}
 	}
 	// Every name is a key of its own, and Off names it.
 	for _, name := range FeatureNames {

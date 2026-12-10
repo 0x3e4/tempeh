@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -142,5 +144,49 @@ func TestServiceBacksOff(t *testing.T) {
 	}
 	if st := s.Statuses(); st[0].Report.Error == "" {
 		t.Fatalf("%+v", st)
+	}
+}
+
+// A crawl under way when its host is let go of (features.agent_search
+// off, or out of agent_search.hosts) stops: no page fetched after, beyond
+// the one on its way, and no index written.
+func TestCrawlStopsWhenLetGo(t *testing.T) {
+	dir := t.TempDir()
+	var fetched, afterOff atomic.Int64
+	var off atomic.Bool
+	get := func(ctx context.Context, host, target string, max int64) (*Fetched, error) {
+		fetched.Add(1)
+		if off.Load() {
+			afterOff.Add(1)
+		}
+		if target == "/robots.txt" || strings.HasPrefix(target, "/sitemap") {
+			return &Fetched{Status: 404}, nil
+		}
+		var b strings.Builder
+		b.WriteString("<html><head><title>Page " + target + "</title></head><body><main><h1>Heading</h1><p>")
+		b.WriteString(strings.Repeat("Some words about wombats and ledgers on this page. ", 20))
+		b.WriteString("</p>")
+		for i := 0; i < 40; i++ {
+			b.WriteString("<a href=\"/p" + strconv.Itoa(i) + "\">p</a> ")
+		}
+		b.WriteString("</main></body></html>")
+		return &Fetched{Status: 200, Type: "text/html; charset=utf-8", Body: []byte(b.String())}, nil
+	}
+	o := Options{MaxPages: 30, Depth: 3, Every: 20 * time.Millisecond}
+	s := &Service{Dir: dir, Get: get}
+	s.Configure([]string{"shop.example.com"}, o, time.Hour, "https")
+	done := make(chan struct{})
+	go func() { s.Refresh(context.Background()); close(done) }()
+	for i := 0; i < 400 && fetched.Load() < 3; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	off.Store(true)
+	s.Configure(nil, o, time.Hour, "https")
+	<-done
+	if n := afterOff.Load(); n > 1 {
+		t.Errorf("%d pages fetched after the host was let go of", n)
+	}
+	if _, err := os.Stat(s.file("shop.example.com")); err == nil {
+		t.Error("its index written")
 	}
 }

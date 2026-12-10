@@ -2409,6 +2409,8 @@ self.tempehDE = {
   "Markdown": "Markdown",
   "Markdown for agents": "Markdown für Agenten",
   "Markdown on {md}, search on {se}": "Markdown auf {md}, Suche auf {se}",
+  "Markdown on {md}": "Markdown auf {md}",
+  "search on {se}": "Suche auf {se}",
   "No host named yet.": "Noch kein Host genannt.",
   "Turned off for {host}.": "Für {host} ausgeschaltet.",
   "Turned on for {host}.": "Für {host} eingeschaltet.",

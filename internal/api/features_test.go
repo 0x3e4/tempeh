@@ -199,3 +199,74 @@ func TestCacheTurnedOffAPI(t *testing.T) {
 		t.Errorf("actions: %s", rr.Body.String())
 	}
 }
+
+// features.markdown, agent_search and page_scripts false: the admin API
+// and the dashboard's agents block neither show nor change them.
+func TestAgentFeaturesTurnedOffAPI(t *testing.T) {
+	e := setupMCPWith(t, mcpYAML+"markdown: {hosts: [shop.example.com]}\nagent_search: {hosts: [blog.example.com]}\npage_scripts: {enabled: true}\n")
+	f := &e.a.Config().Features
+	off := false
+	agents := func() (int, AgentsReport) {
+		rr := httptest.NewRecorder()
+		e.a.listAgents(rr, httptest.NewRequest(http.MethodGet, "/api/agents", nil))
+		var rep AgentsReport
+		json.Unmarshal(rr.Body.Bytes(), &rep)
+		return rr.Code, rep
+	}
+	turn := func(host, body string) int {
+		rr := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/api/agents/"+host, strings.NewReader(body))
+		r.SetPathValue("host", host)
+		e.a.setAgents(rr, r)
+		return rr.Code
+	}
+
+	f.Markdown = &off
+	code, rep := agents()
+	if code != 200 {
+		t.Fatalf("markdown off: %d", code)
+	}
+	for _, h := range rep.Hosts {
+		if h.Markdown || h.MarkdownBy != "" || h.Host == "shop.example.com" {
+			t.Errorf("markdown shown while off: %+v", h)
+		}
+	}
+	if code := turn("shop.example.com", `{"markdown":true}`); code != 404 {
+		t.Errorf("markdown switched while off: %d", code)
+	}
+
+	f.AgentSearch = &off
+	if code, _ := agents(); code != 404 {
+		t.Errorf("both off: %d", code)
+	}
+	if code := turn("blog.example.com", `{"search":false}`); code != 404 {
+		t.Errorf("search switched while off: %d", code)
+	}
+	if code := turn("blog.example.com", `{}`); code != 404 {
+		t.Errorf("an empty change while both off: %d", code)
+	}
+	if code := e.call("GET", "/v1/agent-search", "admin", nil, nil); code != 404 {
+		t.Errorf("search status: %d", code)
+	}
+	if code := e.call("POST", "/v1/agent-search/blog.example.com/crawl", "admin", nil, nil); code != 404 {
+		t.Errorf("crawl: %d", code)
+	}
+
+	f.PageScripts = &off
+	if code := e.call("GET", "/v1/pagescripts", "admin", nil, nil); code != 404 {
+		t.Errorf("page scripts: %d", code)
+	}
+	for _, p := range []string{"/v1/pagescripts/known", "/v1/pagescripts/forget"} {
+		if code := e.call("POST", p, "admin", []byte(`{"host":"shop.example.com","kind":"script","origin":"https://cdn.example.net"}`), nil); code != 404 {
+			t.Errorf("%s: %d", p, code)
+		}
+	}
+	rr := httptest.NewRecorder()
+	e.a.actions(rr, httptest.NewRequest(http.MethodGet, "/api/actions", nil))
+	var got struct {
+		Off []string `json:"off"`
+	}
+	if json.Unmarshal(rr.Body.Bytes(), &got) != nil || !slices.Equal(got.Off, []string{"markdown", "agent_search", "page_scripts"}) {
+		t.Errorf("actions: %s", rr.Body.String())
+	}
+}

@@ -23,6 +23,9 @@ type PageScriptsReport struct {
 }
 
 func (a *API) pageScriptsReport(w http.ResponseWriter, r *http.Request) {
+	if a.scriptsOff(w) {
+		return
+	}
 	cfg := a.Config()
 	o := cfg.PageScripts
 	rep := PageScriptsReport{Enabled: o.Enabled, Hosts: o.Hosts, Sample: o.Sample, Learn: o.Learn.String(), Confirm: o.Confirm, Sites: []pagescripts.Summary{}}
@@ -44,6 +47,9 @@ type KnownOrigin struct {
 }
 
 func (a *API) knownOrigin(w http.ResponseWriter, r *http.Request) {
+	if a.scriptsOff(w) {
+		return
+	}
 	var req KnownOrigin
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -79,6 +85,9 @@ type ForgotOrigins struct {
 }
 
 func (a *API) forgetOrigins(w http.ResponseWriter, r *http.Request) {
+	if a.scriptsOff(w) {
+		return
+	}
 	var req ForgetOrigins
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())

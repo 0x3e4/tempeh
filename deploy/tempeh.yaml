@@ -332,6 +332,9 @@ hide_response_headers: [Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Vers
 # features:
 #   waiting_room: false
 #   cache: false
+#   markdown: false
+#   agent_search: false
+#   page_scripts: false
 # Network Error Logging: browsers (Chromium) report what fails on the way to
 # a site, also what never reached tempeh (names, TLS, resets, timeouts), to
 # /.tempeh/reports; shown under status. Only the browser's word: counted and
