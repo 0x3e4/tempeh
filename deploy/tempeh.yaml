@@ -357,6 +357,9 @@ nel:
 # that name (XX unknown, T1 Tor), True-Client-IP, and for an IPv6 client
 # a pseudo IPv4 of 240.0.0.0/4 by its /64 (add: X-Tempeh-Pseudo-IPv4;
 # overwrite: in X-Real-IP, True-Client-IP and X-Forwarded-For).
+# X-HTTP-Method-Override and its kin (a POST some frameworks run as PUT or
+# DELETE): drop takes them away, keep passes them on and tempeh judges the
+# method they name.
 # hosts change them for a host or *.domain, the closest name deciding.
 # Applied on reload (docs "Network").
 network:
@@ -364,6 +367,7 @@ network:
   country_header: ""      # such as X-Tempeh-Country or CF-IPCountry
   true_client_ip: false
   pseudo_ipv4: off        # off, add or overwrite
+  method_override: drop   # drop or keep
   hosts: {}               # such as api.example.com: {grpc: true}
 # Page scripts: on one HTML page view in sample, browsers report every script
 # the page runs and every address it sends data to (CSP report-only, nothing

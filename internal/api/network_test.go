@@ -86,3 +86,42 @@ func TestNetworkSettingsDashboard(t *testing.T) {
 	}
 	fileHas(t, path, "    '*.example.net':\n      pseudo_ipv4: add\n")
 }
+
+// method_override: drop or keep, for every host or one; a host's entry
+// keeps it when another key of the entry changes.
+func TestNetworkMethodOverride(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	for _, bad := range []string{`{"method_override":"allow"}`, `{"method_override":"inherit"}`, `{"host":"api.example.com","method_override":"on"}`} {
+		if code := e.call("PUT", "/v1/network", "admin", []byte(bad), nil); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	var rep NetworkReport
+	if code := e.call("GET", "/v1/network", "reader", nil, &rep); code != 200 || rep.MethodOverride != "drop" {
+		t.Errorf("default: %d %q", code, rep.MethodOverride)
+	}
+	if code := e.call("PUT", "/v1/network", "admin", []byte(`{"host":"api.example.com","method_override":"keep"}`), &rep); code != 200 {
+		t.Fatalf("a host's: %d", code)
+	}
+	fileHas(t, path, "    api.example.com:\n      method_override: keep\n")
+	if len(rep.Hosts) != 1 || rep.Hosts[0].MethodOverride == nil || *rep.Hosts[0].MethodOverride != "keep" || rep.MethodOverride != "drop" {
+		t.Errorf("report %+v", rep)
+	}
+	if code := e.call("PUT", "/v1/network", "admin", []byte(`{"host":"api.example.com","grpc":"on"}`), nil); code != 200 {
+		t.Fatalf("another key: %d", code)
+	}
+	if n := e.a.Config().NetworkFor("api.example.com"); n.MethodOverride != "keep" || !n.GRPC {
+		t.Errorf("api: %+v", n)
+	}
+	if n := e.a.Config().NetworkFor("www.example.com"); n.MethodOverride != "drop" {
+		t.Errorf("www: %+v", n)
+	}
+	if code := e.call("PUT", "/v1/network", "admin", []byte(`{"method_override":"keep"}`), &rep); code != 200 || rep.MethodOverride != "keep" {
+		t.Fatalf("every host's: %d %+v", code, rep)
+	}
+	fileHas(t, path, "  method_override: keep\n")
+	if code := e.call("PUT", "/v1/network", "admin", []byte(`{"host":"api.example.com","method_override":"inherit","grpc":"inherit"}`), nil); code != 400 {
+		t.Errorf("an entry of nothing: %d", code)
+	}
+}

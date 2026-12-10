@@ -15,11 +15,12 @@ import (
 // each host of its own (docs "Network"), and what tempeh does without a
 // setting of network's, from where it is set.
 type NetworkReport struct {
-	GRPC          bool          `json:"grpc"`
-	CountryHeader string        `json:"country_header"` // "" for none
-	TrueClientIP  bool          `json:"true_client_ip"`
-	PseudoIPv4    string        `json:"pseudo_ipv4"` // off, add, overwrite
-	Hosts         []NetworkHost `json:"hosts"`
+	GRPC           bool          `json:"grpc"`
+	CountryHeader  string        `json:"country_header"` // "" for none
+	TrueClientIP   bool          `json:"true_client_ip"`
+	PseudoIPv4     string        `json:"pseudo_ipv4"`     // off, add, overwrite
+	MethodOverride string        `json:"method_override"` // drop, keep
+	Hosts          []NetworkHost `json:"hosts"`
 
 	// Listen: listen.https and listen.http as set; DualStack when one
 	// names a port only, so tempeh takes IPv4 and IPv6 alike.
@@ -46,14 +47,15 @@ type NetworkHost struct {
 
 // NetworkHostDoc is a network.hosts entry as tempeh.yaml writes it.
 type NetworkHostDoc struct {
-	GRPC          *bool   `yaml:"grpc,omitempty" json:"grpc,omitempty"`
-	CountryHeader *string `yaml:"country_header,omitempty" json:"country_header,omitempty"`
-	TrueClientIP  *bool   `yaml:"true_client_ip,omitempty" json:"true_client_ip,omitempty"`
-	PseudoIPv4    *string `yaml:"pseudo_ipv4,omitempty" json:"pseudo_ipv4,omitempty"`
+	GRPC           *bool   `yaml:"grpc,omitempty" json:"grpc,omitempty"`
+	CountryHeader  *string `yaml:"country_header,omitempty" json:"country_header,omitempty"`
+	TrueClientIP   *bool   `yaml:"true_client_ip,omitempty" json:"true_client_ip,omitempty"`
+	PseudoIPv4     *string `yaml:"pseudo_ipv4,omitempty" json:"pseudo_ipv4,omitempty"`
+	MethodOverride *string `yaml:"method_override,omitempty" json:"method_override,omitempty"`
 }
 
 func (d NetworkHostDoc) empty() bool {
-	return d.GRPC == nil && d.CountryHeader == nil && d.TrueClientIP == nil && d.PseudoIPv4 == nil
+	return d.GRPC == nil && d.CountryHeader == nil && d.TrueClientIP == nil && d.PseudoIPv4 == nil && d.MethodOverride == nil
 }
 
 // NetworkSettings is the body of PUT /v1/network: without Host (or
@@ -68,6 +70,8 @@ type NetworkSettings struct {
 	CountryHeader *string `json:"country_header,omitempty"`
 	// PseudoIPv4: off, add or overwrite; for a host also inherit.
 	PseudoIPv4 string `json:"pseudo_ipv4,omitempty"`
+	// MethodOverride: drop or keep; for a host also inherit.
+	MethodOverride string `json:"method_override,omitempty"`
 }
 
 const networkInherit = "inherit"
@@ -96,7 +100,7 @@ func networkHosts(cfg *config.Config) []NetworkHost {
 func (a *API) networkReport(w http.ResponseWriter, _ *http.Request) {
 	cfg := a.Config()
 	all := cfg.NetworkFor("") // no host's entry matches "": every host's
-	rep := NetworkReport{GRPC: all.GRPC, CountryHeader: all.CountryHeader, TrueClientIP: all.TrueClientIP, PseudoIPv4: all.PseudoIPv4,
+	rep := NetworkReport{GRPC: all.GRPC, CountryHeader: all.CountryHeader, TrueClientIP: all.TrueClientIP, PseudoIPv4: all.PseudoIPv4, MethodOverride: all.MethodOverride,
 		Hosts: networkHosts(cfg), Listen: []string{}, HTTP3: cfg.Listen.HTTP3, MaxSize: int64(cfg.Limits.Body.MaxSize),
 		NEL: cfg.NEL.Enabled, Onion: cfg.Listen.Onion != "" || len(cfg.OnionLocations()) > 0}
 	for _, l := range []string{cfg.Listen.HTTPS, cfg.Listen.HTTP} {
@@ -209,16 +213,31 @@ func (a *API) setNetwork(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "pseudo_ipv4: off, add or overwrite (for a host also inherit)")
 		return
 	}
-	if !setGRPC && !setTCIP && !setCountry && !setPseudo {
-		writeErr(w, http.StatusBadRequest, "grpc, country_header, true_client_ip or pseudo_ipv4: what to change")
+	var override *string
+	setOverride := req.MethodOverride != ""
+	switch req.MethodOverride {
+	case "":
+	case "drop", "keep":
+		override = &req.MethodOverride
+	case networkInherit:
+		if !forHost {
+			writeErr(w, http.StatusBadRequest, "method_override: inherit is for a host's own entry")
+			return
+		}
+	default:
+		writeErr(w, http.StatusBadRequest, "method_override: drop or keep (for a host also inherit)")
+		return
+	}
+	if !setGRPC && !setTCIP && !setCountry && !setPseudo && !setOverride {
+		writeErr(w, http.StatusBadRequest, "grpc, country_header, true_client_ip, pseudo_ipv4 or method_override: what to change")
 		return
 	}
 	cfg := a.Config()
 	var ops []ConfigOp
 	if !forHost {
 		all := cfg.NetworkFor("")
-		note(r, "host", "all", "before", fmt.Sprintf("grpc %v, country_header %q, true_client_ip %v, pseudo_ipv4 %s",
-			all.GRPC, all.CountryHeader, all.TrueClientIP, all.PseudoIPv4))
+		note(r, "host", "all", "before", fmt.Sprintf("grpc %v, country_header %q, true_client_ip %v, pseudo_ipv4 %s, method_override %s",
+			all.GRPC, all.CountryHeader, all.TrueClientIP, all.PseudoIPv4, all.MethodOverride))
 		if setGRPC {
 			note(r, "grpc", *grpc)
 			if *grpc != all.GRPC {
@@ -243,6 +262,12 @@ func (a *API) setNetwork(w http.ResponseWriter, r *http.Request) {
 				ops = append(ops, ConfigOp{Set: []string{"network", "pseudo_ipv4"}, Value: *pseudo})
 			}
 		}
+		if setOverride {
+			note(r, "method_override", *override)
+			if *override != all.MethodOverride {
+				ops = append(ops, ConfigOp{Set: []string{"network", "method_override"}, Value: *override})
+			}
+		}
 	} else {
 		p, ok := config.HostPattern(host)
 		if !ok || p == "*" {
@@ -254,7 +279,8 @@ func (a *API) setNetwork(w http.ResponseWriter, r *http.Request) {
 		var was NetworkHostDoc
 		for _, h := range networkHosts(cfg) {
 			if h.Host == p {
-				was = NetworkHostDoc{GRPC: h.GRPC, CountryHeader: h.CountryHeader, TrueClientIP: h.TrueClientIP, PseudoIPv4: h.PseudoIPv4}
+				was = NetworkHostDoc{GRPC: h.GRPC, CountryHeader: h.CountryHeader, TrueClientIP: h.TrueClientIP, PseudoIPv4: h.PseudoIPv4,
+					MethodOverride: h.MethodOverride}
 			}
 		}
 		now := was
@@ -270,10 +296,13 @@ func (a *API) setNetwork(w http.ResponseWriter, r *http.Request) {
 		if setPseudo {
 			now.PseudoIPv4 = pseudo
 		}
+		if setOverride {
+			now.MethodOverride = override
+		}
 		note(r, "host", p, "entry", now.text(), "before", was.text())
 		switch {
 		case now.empty():
-			writeErr(w, http.StatusBadRequest, "a host's own entry sets grpc, country_header, true_client_ip or pseudo_ipv4: DELETE it to take every host's")
+			writeErr(w, http.StatusBadRequest, "a host's own entry sets grpc, country_header, true_client_ip, pseudo_ipv4 or method_override: DELETE it to take every host's")
 			return
 		case now.text() != was.text():
 			ops = append(ops, ConfigOp{Set: []string{"network", "hosts", p}, KeyHost: true, Shape: ShapeNetworkHost, Value: now})
@@ -303,6 +332,9 @@ func (d NetworkHostDoc) text() string {
 	}
 	if d.PseudoIPv4 != nil {
 		parts = append(parts, "pseudo_ipv4 "+*d.PseudoIPv4)
+	}
+	if d.MethodOverride != nil {
+		parts = append(parts, "method_override "+*d.MethodOverride)
 	}
 	if len(parts) == 0 {
 		return "every host's"

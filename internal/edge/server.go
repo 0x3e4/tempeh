@@ -719,6 +719,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The body would be read one way here and another way upstream.
 		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
 			Reason: "two " + h + " headers"}
+	} else if rc.auth && overrideLeft(r, req.Method) {
+		// The proxy passes the request on as it is: the app would run the
+		// method a header names, which tempeh did not judge.
+		rc.decision = engine.Decision{Action: engine.ActionBlock, ShadowAction: engine.ActionBlock,
+			Reason: "a method override header the proxy passes on (network.method_override)"}
 	} else if p := rc.route.ambiguous; p != "" {
 		// The path is under a route's as sent and not as normalized, or
 		// the other way round: tempeh would pick by the one and the
@@ -1603,8 +1608,12 @@ func (s *Server) evaluate(rs *engine.RuleSet, req *engine.Request) (d engine.Dec
 }
 
 func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
+	// The method override headers go unless buildRequest judged the POST as
+	// the method they name (decided once: a reload in between changes
+	// nothing); in a spelling with "_" they always go.
+	keep := rc.req.Method != r.Method
 	for k := range r.Header {
-		if untrustedHeader(k, rc.vouched) {
+		if untrustedHeader(k, rc.vouched) || isOverrideHeader(k) && (!keep || !isOwnSpelling(k)) {
 			r.Header.Del(k)
 		}
 	}
@@ -1889,6 +1898,11 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, v via) *engine.R
 		req.Path, req.Query, _ = strings.Cut(r.RequestURI, "?")
 	} else {
 		req.Path, req.Query = r.URL.EscapedPath(), r.URL.RawQuery
+	}
+	// A POST the app runs as the method its override headers name, where
+	// network.method_override keeps them, is judged as that method.
+	if m := s.methodOverride(r, req.Path); m != "" {
+		req.Method = m
 	}
 	for k, v := range r.Header {
 		req.Headers[strings.ToLower(k)] = strings.Join(v, ", ")

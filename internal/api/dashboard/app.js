@@ -1944,6 +1944,8 @@
   const netCountry = (v) => v == null ? el("span", { class: "meta" }, tr("as for every host")) : v ? el("code", {}, clean(v)) : mark("off", tr("not told"));
   const netPseudo = (v) => v == null ? el("span", { class: "meta" }, tr("as for every host"))
     : v === "add" ? trn("in {header}", { header: el("code", {}, "X-Tempeh-Pseudo-IPv4") }) : v === "overwrite" ? tr("in the client's place") : mark("off", tr("not told"));
+  const netOverride = (v) => v == null ? el("span", { class: "meta" }, tr("as for every host"))
+    : v === "keep" ? mark("warn", tr("passed on, the method they name judged")) : mark("ok", tr("taken away"));
 
   function renderNetwork(rep) {
     const edit = networkEditable(), item = (k, ...v) => el("div", {}, el("dt", {}, k), el("dd", {}, v));
@@ -1957,7 +1959,8 @@
       item(tr("the client's country"), rep.country_header ? trn("in {header}", { header: el("code", {}, clean(rep.country_header)) }) : mark("off", tr("not told")),
         rep.country_header ? el("span", { class: "fact__sub" }, from ? tr("from {where}", { where: from }) : tr("none known: XX for every client")) : null),
       item("True-Client-IP", rep.true_client_ip ? mark("ok", tr("the client's address")) : mark("off", tr("not sent"))),
-      item(tr("an IPv6 client's pseudo IPv4"), netPseudo(rep.pseudo_ipv4 || "off")));
+      item(tr("an IPv6 client's pseudo IPv4"), netPseudo(rep.pseudo_ipv4 || "off")),
+      item(tr("method override headers"), netOverride(rep.method_override || "drop")));
     const hosts = rep.hosts || [];
     if (!hosts.length) {
       full($("network-hosts"), el("p", { class: "meta" }, tr("No host has settings of its own.")));
@@ -1968,6 +1971,7 @@
         { key: "country", label: tr("country header") },
         { key: "tcip", label: "True-Client-IP" },
         { key: "pseudo", label: tr("pseudo IPv4") },
+        { key: "override", label: tr("method override") },
         edit ? { key: "act", label: el("span", {}, tr("change")) } : null, // an element: no label before the buttons in a stacked row
       ], (h) => el("tr", { key: h.host },
         el("td", { class: "fill" }, el("code", {}, clean(h.host))),
@@ -1975,6 +1979,7 @@
         el("td", {}, netCountry(h.country_header)),
         el("td", {}, netOnOff(h.true_client_ip)),
         el("td", {}, netPseudo(h.pseudo_ipv4)),
+        el("td", {}, netOverride(h.method_override)),
         edit ? el("td", { class: "nowrap" },
           el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Change {name}", { name: h.host }), onclick: () => editNetworkHost(h) }, tr("change")),
           el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {name} out", { name: h.host }),
@@ -2001,6 +2006,7 @@
     $("network-grpc").value = how(h.grpc);
     $("network-tcip").value = how(h.true_client_ip);
     $("network-pseudo").value = h.pseudo_ipv4 == null ? "inherit" : h.pseudo_ipv4;
+    $("network-override").value = h.method_override == null ? "inherit" : h.method_override;
     $("network-country-how").value = h.country_header == null ? "inherit" : h.country_header ? "set" : "off";
     $("network-country").value = h.country_header || "";
     syncNetworkForm();
@@ -2011,7 +2017,7 @@
   // inherit is for a host's own entry; the name only with "in the header named".
   function syncNetworkForm() {
     const host = $("network-host").value.trim(), every = !host || host === "*" || host.toLowerCase() === "all";
-    for (const id of ["network-grpc", "network-country-how", "network-tcip", "network-pseudo"]) {
+    for (const id of ["network-grpc", "network-country-how", "network-tcip", "network-pseudo", "network-override"]) {
       const s = $(id), opt = s.querySelector("option[value=inherit]");
       opt.disabled = every;
       if (every && s.value === "inherit") s.value = "";
@@ -2029,7 +2035,7 @@
       ev.preventDefault();
       const host = $("network-host").value.trim(), body = {};
       if (host) body.host = host;
-      for (const [id, key] of [["network-grpc", "grpc"], ["network-tcip", "true_client_ip"], ["network-pseudo", "pseudo_ipv4"]]) {
+      for (const [id, key] of [["network-grpc", "grpc"], ["network-tcip", "true_client_ip"], ["network-pseudo", "pseudo_ipv4"], ["network-override", "method_override"]]) {
         if ($(id).value) body[key] = $(id).value;
       }
       const how = $("network-country-how").value;

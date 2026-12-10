@@ -10,7 +10,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/api"
 )
 
-const networkUsage = "usage: tempeh ctl network [set all|<host> [-grpc on|off] [-country-header <name>|off] [-true-client-ip on|off] [-pseudo-ipv4 off|add|overwrite]|off <host>]"
+const networkUsage = "usage: tempeh ctl network [set all|<host> [-grpc on|off] [-country-header <name>|off] [-true-client-ip on|off] [-pseudo-ipv4 off|add|overwrite] [-method-override drop|keep]|off <host>]"
 
 // network shows what network says for every host and each host of its
 // own, and what tempeh does without it; set changes it, off takes a
@@ -41,6 +41,7 @@ func (c *ctl) network(args []string) error {
 	fs.StringVar(&country, "country-header", "", "the header the upstream is told the client's country in, such as CF-IPCountry; off: none (inherit, for a host)")
 	fs.StringVar(&set.TrueClientIP, "true-client-ip", "", "on: the upstream is told the client's address in True-Client-IP (inherit, for a host)")
 	fs.StringVar(&set.PseudoIPv4, "pseudo-ipv4", "", "an IPv6 client's IPv4 from 240.0.0.0/4: off, add (X-Tempeh-Pseudo-IPv4) or overwrite (in the client's place) (inherit, for a host)")
+	fs.StringVar(&set.MethodOverride, "method-override", "", "X-HTTP-Method-Override and its kin: drop (taken away) or keep (passed on, the method they name judged) (inherit, for a host)")
 	fs.Parse(args[2:])
 	if fs.NArg() > 0 {
 		return fmt.Errorf(networkUsage)
@@ -56,8 +57,8 @@ func (c *ctl) network(args []string) error {
 	default:
 		set.CountryHeader = &country
 	}
-	if set.GRPC == "" && set.TrueClientIP == "" && set.PseudoIPv4 == "" && set.CountryHeader == nil {
-		return fmt.Errorf("network set: one of -grpc, -country-header, -true-client-ip, -pseudo-ipv4")
+	if set.GRPC == "" && set.TrueClientIP == "" && set.PseudoIPv4 == "" && set.MethodOverride == "" && set.CountryHeader == nil {
+		return fmt.Errorf("network set: one of -grpc, -country-header, -true-client-ip, -pseudo-ipv4, -method-override")
 	}
 	var rep api.NetworkReport
 	if err := c.do("PUT", "/v1/network", set, &rep); err != nil {
@@ -70,8 +71,9 @@ func (c *ctl) network(args []string) error {
 func printNetwork(rep *api.NetworkReport) {
 	onOff := map[bool]string{true: "on", false: "off"}
 	w := table()
-	fmt.Fprintln(w, "HOST\tGRPC\tCOUNTRY HEADER\tTRUE-CLIENT-IP\tPSEUDO IPV4")
-	fmt.Fprintf(w, "all\t%s\t%s\t%s\t%s\n", onOff[rep.GRPC], cmp.Or(clean(rep.CountryHeader), "-"), onOff[rep.TrueClientIP], clean(rep.PseudoIPv4))
+	fmt.Fprintln(w, "HOST\tGRPC\tCOUNTRY HEADER\tTRUE-CLIENT-IP\tPSEUDO IPV4\tMETHOD OVERRIDE")
+	fmt.Fprintf(w, "all\t%s\t%s\t%s\t%s\t%s\n", onOff[rep.GRPC], cmp.Or(clean(rep.CountryHeader), "-"), onOff[rep.TrueClientIP], clean(rep.PseudoIPv4),
+		clean(rep.MethodOverride))
 	for _, h := range rep.Hosts {
 		b := func(v *bool) string {
 			if v == nil {
@@ -85,7 +87,7 @@ func printNetwork(rep *api.NetworkReport) {
 			}
 			return cmp.Or(clean(*v), "-")
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", clean(h.Host), b(h.GRPC), s(h.CountryHeader), b(h.TrueClientIP), s(h.PseudoIPv4))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", clean(h.Host), b(h.GRPC), s(h.CountryHeader), b(h.TrueClientIP), s(h.PseudoIPv4), s(h.MethodOverride))
 	}
 	w.Flush()
 	listen := make([]string, len(rep.Listen))

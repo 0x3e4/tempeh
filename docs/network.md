@@ -26,6 +26,7 @@ rest stay as for every host.
 | Upload size | `limits.body.max_size`, for every host or one ([Request bodies](request-bodies.md#body-limits-per-host)) |
 | gRPC | `network.grpc`, below |
 | The client's country, True-Client-IP, a pseudo IPv4 | `network.country_header`, `true_client_ip`, `pseudo_ipv4` ([What the upstream is told](#what-the-upstream-is-told)) |
+| Method override headers | `network.method_override` ([Method override headers](#method-override-headers)) |
 | Network errors | browsers report what failed on the way ([Network errors](network-errors.md#network-errors-browsers-report)) |
 | Onion services | Tor Browser is pointed to your onion service ([Onion services](onion-services-tor.md#onion-services-tor)) |
 
@@ -266,6 +267,63 @@ your proxy must set or clear these headers itself.
 > A page your app makes by country needs `Vary` for the header, or the
 > [cache](caching.md#which-answer-for-which-request) gives the first visitor's page to all.
 
+## Method override headers
+
+Some frameworks run a POST as the method a header names: Laravel,
+Symfony, Rails, ASP.NET and Express's method-override read
+`X-HTTP-Method-Override`, OData reads `X-HTTP-Method`, others
+`X-Method-Override`. tempeh judges the method the request came with.
+A rule, a route's `methods` or the API check would let a POST through
+that the app runs as DELETE.
+
+So by default tempeh takes these headers away, in any spelling
+(`X_HTTP_Method_Override` too). The app runs the POST tempeh judged.
+An app that needs them gets them with `keep`, for every host or one:
+
+```yaml
+network:
+  method_override: drop          # drop or keep
+  hosts:
+    api.example.com: {method_override: keep}
+```
+
+With `keep`, tempeh judges a POST as the method
+`X-HTTP-Method-Override` names, in the rules, the routes, login
+endpoints and the API check, and passes the headers on. Only what
+every framework reads alike counts:
+
+- one `X-HTTP-Method-Override` line naming PUT, PATCH, DELETE, OPTIONS,
+  LINK or UNLINK, without case;
+- `X-HTTP-Method` and `X-Method-Override` once each, naming the same,
+  or not at all;
+- none of them named in `Connection`, which would take it away on the
+  way.
+
+Anything else goes, and the POST is judged as it is: a list
+(`DELETE, PUT`) or two lines, which Rack and Symfony refuse; another
+word; GET and HEAD, which Symfony 8 ignores; `X-HTTP-Method` alone,
+which most frameworks do not read. gRPC calls, MCP endpoints (MCP
+servers run the POST) and other methods never keep them. A spelling with `_` always goes.
+
+Set `keep` only for an app that reads the header. On one that does not,
+tempeh would judge a method the app never runs.
+
+The `_method` parameter is not covered. Laravel and Symfony also read it
+from the query (`POST /x?_method=DELETE`), Rails from the form. A rule
+can block it in the query where your app has it on (PHP reads ` _method`
+and `.method` as `_method` too):
+
+```yaml
+- id: method-parameter
+  when: req.method == "POST" && req.query_decoded.matches('(^|&)[ +]*[_. ]method')
+  action: block
+```
+
+With [auth requests](auth-requests-nginx-traefik-caddy.md#auth-requests-nginx-traefik-caddy),
+your proxy passes the request on as it is, and tempeh cannot take
+headers away. A request with an override header it would not keep is
+blocked; with `keep`, a valid one passes, judged as its method.
+
 ## On the dashboard
 
 *configure → network* shows what `network` says for every host, the
@@ -282,6 +340,7 @@ again, and × takes its entry out. It is written into tempeh.yaml
 tempeh ctl network
 tempeh ctl network set all -grpc on -country-header CF-IPCountry
 tempeh ctl network set api.example.com -pseudo-ipv4 add -true-client-ip inherit
+tempeh ctl network set api.example.com -method-override keep
 tempeh ctl network off api.example.com
 ```
 

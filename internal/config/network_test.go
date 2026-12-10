@@ -98,11 +98,37 @@ func TestNetworkHeaders(t *testing.T) {
 
 // The network block as deploy/tempeh.yaml ships it: everything off.
 func TestNetworkShipped(t *testing.T) {
-	c, err := loadYAML(t, "network:\n  grpc: false\n  country_header: \"\"\n  true_client_ip: false\n  pseudo_ipv4: off\n  hosts: {}\n")
+	c, err := loadYAML(t, "network:\n  grpc: false\n  country_header: \"\"\n  true_client_ip: false\n  pseudo_ipv4: off\n  method_override: drop\n  hosts: {}\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := c.NetworkFor("www.example.com"); n != (Network{PseudoIPv4: "off"}) {
+	if n := c.NetworkFor("www.example.com"); n != (Network{PseudoIPv4: "off", MethodOverride: "drop"}) {
 		t.Errorf("%+v", n)
+	}
+}
+
+// method_override drops the override headers unless a host keeps them.
+func TestNetworkMethodOverride(t *testing.T) {
+	c, _ := loadYAML(t, "")
+	if got := c.NetworkFor("www.example.com").MethodOverride; got != "drop" {
+		t.Errorf("default %q, want drop", got)
+	}
+	c, err := loadYAML(t, "network:\n  method_override: keep\n  hosts:\n    \"*.example.com\": {method_override: drop}\n    api.example.com: {method_override: keep}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{
+		"api.example.com": "keep",
+		"www.example.com": "drop",
+		"example.org":     "keep",
+	} {
+		if got := c.NetworkFor(host).MethodOverride; got != want {
+			t.Errorf("%s: %q, want %q", host, got, want)
+		}
+	}
+	for _, in := range []string{"network: {method_override: allow}", "network: {hosts: {a.example.com: {method_override: \"\"}}}"} {
+		if _, err := loadYAML(t, in+"\n"); err == nil || !strings.Contains(err.Error(), "not drop or keep") {
+			t.Errorf("%s: %v", in, err)
+		}
 	}
 }

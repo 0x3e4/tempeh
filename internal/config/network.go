@@ -41,14 +41,22 @@ type NetworkOptions struct {
 	// True-Client-IP and X-Forwarded-For, the address itself then in
 	// X-Tempeh-Client-IPv6).
 	PseudoIPv4 *string `yaml:"pseudo_ipv4,omitempty" json:"pseudo_ipv4,omitempty"`
+	// MethodOverride is what becomes of X-HTTP-Method-Override, X-HTTP-Method
+	// and X-Method-Override, which some frameworks (Laravel, Symfony,
+	// ASP.NET, Express's method-override) run a POST as: drop (the default)
+	// takes them away, so the app runs the method tempeh judged; keep
+	// passes them on for a POST whose headers agree on one method, and
+	// tempeh judges that method.
+	MethodOverride *string `yaml:"method_override,omitempty" json:"method_override,omitempty"`
 }
 
 // Network is what network says for one host.
 type Network struct {
-	GRPC          bool
-	CountryHeader string // canonical; "" for none
-	TrueClientIP  bool
-	PseudoIPv4    string // "off", "add" or "overwrite"
+	GRPC           bool
+	CountryHeader  string // canonical; "" for none
+	TrueClientIP   bool
+	PseudoIPv4     string // "off", "add" or "overwrite"
+	MethodOverride string // "drop" or "keep"
 }
 
 // networkHost is a host's own options, by its normalized pattern.
@@ -119,6 +127,9 @@ func checkNetwork(where string, o *NetworkOptions) error {
 		default:
 			return fmt.Errorf("%s.pseudo_ipv4: %q is not off, add or overwrite", where, *o.PseudoIPv4)
 		}
+	}
+	if o.MethodOverride != nil && *o.MethodOverride != "drop" && *o.MethodOverride != "keep" {
+		return fmt.Errorf("%s.method_override: %q is not drop or keep", where, *o.MethodOverride)
 	}
 	return nil
 }
@@ -192,15 +203,21 @@ func (c *Config) NetworkFor(host string) Network {
 			if h.opts.PseudoIPv4 != nil {
 				o.PseudoIPv4 = h.opts.PseudoIPv4
 			}
+			if h.opts.MethodOverride != nil {
+				o.MethodOverride = h.opts.MethodOverride
+			}
 			break
 		}
 	}
-	n := Network{GRPC: o.GRPC != nil && *o.GRPC, TrueClientIP: o.TrueClientIP != nil && *o.TrueClientIP, PseudoIPv4: "off"}
+	n := Network{GRPC: o.GRPC != nil && *o.GRPC, TrueClientIP: o.TrueClientIP != nil && *o.TrueClientIP, PseudoIPv4: "off", MethodOverride: "drop"}
 	if o.CountryHeader != nil {
 		n.CountryHeader = *o.CountryHeader
 	}
 	if o.PseudoIPv4 != nil {
 		n.PseudoIPv4 = *o.PseudoIPv4
+	}
+	if o.MethodOverride != nil {
+		n.MethodOverride = *o.MethodOverride
 	}
 	return n
 }

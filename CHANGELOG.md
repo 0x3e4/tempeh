@@ -29,6 +29,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- X-HTTP-Method-Override, X-HTTP-Method and X-Method-Override no longer
+  reach the upstream, in any spelling. Laravel, Symfony, Rails, ASP.NET
+  and Express run a POST as the method they name, which tempeh's rules,
+  routes and API check never judged. `network.method_override: keep`,
+  for every host or one, passes them on for a POST and judges the method
+  `X-HTTP-Method-Override` names (PUT, PATCH, DELETE, OPTIONS, LINK or
+  UNLINK, in one line); anything a framework could read otherwise still
+  goes, and gRPC calls and MCP endpoints never keep them. With auth
+  requests, which tempeh cannot strip, a request with an override header
+  it would not keep is blocked. The network page,
+  `tempeh ctl network -method-override` and `PUT /v1/network` set it.
+  The `_method` parameter is not covered: docs "Network" has a rule for
+  the query.
 - Role names are compared without case for the letters A to Z only, a
   subject exactly. Before, Unicode's folding let `ſ` stand for `s`.
 
