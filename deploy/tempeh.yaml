@@ -61,7 +61,7 @@ upstream_health:
 upstream_timeout:
   connect: 30s            # connecting and the TLS handshake
   response: 60s           # the response headers; what follows is not timed
-  idle: 0s                # a WebSocket silent this long is closed; 0: never
+  idle: 10m               # a WebSocket silent this long is closed; up to 24h
 # How requests spread over the main upstream's addresses (docs "Balancing");
 # backends and routes take balance: with the same keys. Read at startup.
 upstream_balance:

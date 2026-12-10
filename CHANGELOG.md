@@ -7,8 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `timeout.idle` is 10 minutes when neither a route nor its upstream
+  sets it: a WebSocket silent that long either way is closed. Before, it
+  stayed open for good, holding its connection to the upstream. An app
+  whose WebSockets stay silent longer sets an `idle` of its own, up to
+  24 hours. `idle: 0s`, which the example tempeh.yaml had as "never", is
+  unset too and now means 10 minutes.
+
 ### Fixed
 
+- The waiting room's load measure, full at 1,000 hosts, measured no
+  new host until one had been unseen for a minute: requests to many
+  names kept fresh left a host that went quiet unmeasured when its load
+  rose again, and `waiting_room.auto` did not open its room. Now a host
+  unseen for a minute makes room, else the one with the fewest answers
+  in the window; a host with a request open, an upload waited on
+  included, never goes.
+- Without `cluster.redis`, the waiting room swept every held place of
+  every host once a second for each host it moved, the store locked
+  meanwhile; with many rooms open that ran far more often than needed.
+  It sweeps once a second, at most 100,000 a time.
 - Thresholds saved or removed on the dashboard while a proposal of
   thresholds was being confirmed on the same worker could be written
   over by it, unseen. The two now wait for each other.

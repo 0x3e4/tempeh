@@ -39,6 +39,9 @@ import (
 const (
 	defaultConnectTimeout  = 30 * time.Second
 	defaultResponseTimeout = 60 * time.Second
+	// A WebSocket silent this long either way is closed: one left behind
+	// would hold its upstream connection for good.
+	defaultIdleTimeout = 10 * time.Minute
 )
 
 type upstream struct {

@@ -20,6 +20,7 @@ type Memory struct {
 	waiting  map[string]map[string]time.Time // host: tickets waiting by lot, by when their page last asked
 	orders   map[string]string               // host: the orders of its pre-queues
 	draws    map[string]string               // host+" "+start: the order drawn for the event's pre-queue
+	swept    time.Time                       // when Forget last swept held
 }
 
 type heldTicket struct {
@@ -28,8 +29,13 @@ type heldTicket struct {
 }
 
 // maxMemoryMembers bounds a host's members in memory, and the holds of all
-// hosts; Forget drops the old ones every second anyway.
+// hosts; Forget drops the old ones every second (up to maxHeldSweep of
+// the holds a time).
 var maxMemoryMembers = 1_000_000 // a var for the tests
+
+// maxHeldSweep bounds what one sweep of the holds looks at: a full map is
+// swept over a few seconds, each piece a short hold of the lock.
+const maxHeldSweep = 100_000
 
 // NewMemory makes an empty store.
 func NewMemory() *Memory {
@@ -100,10 +106,21 @@ func (m *Memory) Forget(_ context.Context, host string, before time.Time) error 
 			delete(m.waiting[host], mb)
 		}
 	}
+	// The holds are all hosts', swept once a second, not once for each
+	// host: a worker moves every queue each second. A hold past its time
+	// counts for nothing meanwhile (TicketOf).
 	now := time.Now()
+	if now.Sub(m.swept) < time.Second {
+		return nil
+	}
+	m.swept = now
+	n := 0
 	for k, h := range m.held {
 		if now.After(h.until) {
 			delete(m.held, k)
+		}
+		if n++; n >= maxHeldSweep {
+			break // the next sweep starts elsewhere: Go's maps are walked from a random place
 		}
 	}
 	return nil

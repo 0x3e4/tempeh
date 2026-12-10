@@ -284,7 +284,7 @@ type Timeouts struct {
 	// (default limits.read_timeout): a long upload needs more.
 	Read time.Duration `yaml:"read"`
 	// Idle closes an upgraded connection (a WebSocket) that carried
-	// nothing either way for this long (default: never).
+	// nothing either way for this long (default 10m).
 	Idle time.Duration `yaml:"idle"`
 }
 

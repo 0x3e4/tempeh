@@ -190,15 +190,15 @@ func (c routeChoice) readTimeout() time.Duration {
 }
 
 // idleTimeout is how long an upgraded connection may carry nothing: its
-// route's timeout.idle, else its upstream's; 0 for never.
+// route's timeout.idle, else its upstream's, else defaultIdleTimeout.
 func (c routeChoice) idleTimeout() time.Duration {
 	if c.route != nil && c.route.idle > 0 {
 		return c.route.idle
 	}
-	if c.up != nil {
+	if c.up != nil && c.up.idle > 0 {
 		return c.up.idle
 	}
-	return 0
+	return defaultIdleTimeout
 }
 
 // idleHijacker hands the proxy, for an upgraded connection (a WebSocket),

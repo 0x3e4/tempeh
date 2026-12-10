@@ -588,3 +588,34 @@ func TestOnePlaceAnAddressWhenFull(t *testing.T) {
 		t.Errorf("%d holds, bound %d", n, maxMemoryMembers)
 	}
 }
+
+// The holds are all hosts', swept once a second, not once for each host
+// a worker moves: with many queues the sweep would run as often, each
+// time over every hold, the store locked.
+func TestHoldsSweptOnceASecond(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemory()
+	m.Hold(ctx, "shop", "a", 1, time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
+	m.Forget(ctx, "shop", t0)
+	if len(m.held) != 0 {
+		t.Fatalf("a hold past its time stayed: %d", len(m.held))
+	}
+	m.Hold(ctx, "blog", "b", 1, time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
+	m.swept = time.Now() // just swept, whatever the machine took meanwhile
+	for i := range 100 {
+		m.Forget(ctx, fmt.Sprintf("host%d", i), t0)
+	}
+	if len(m.held) != 1 {
+		t.Fatalf("swept again within the second: %d holds", len(m.held))
+	}
+	if n, _ := m.TicketOf(ctx, "blog", "b"); n != 0 {
+		t.Errorf("a hold past its time, not swept yet, still counts: %d", n)
+	}
+	m.swept = m.swept.Add(-time.Second)
+	m.Forget(ctx, "shop", t0)
+	if len(m.held) != 0 {
+		t.Errorf("a second later: %d holds", len(m.held))
+	}
+}

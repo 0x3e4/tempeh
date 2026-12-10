@@ -37,34 +37,70 @@ type bucket struct {
 
 type hostLoad struct {
 	inflight atomic.Int64
-	mu       sync.Mutex
-	buckets  [loadBuckets]bucket
-	seen     time.Time
+	// open counts the requests begun and not done, away or not: a host
+	// with one is never dropped, so none counts on a measure that went.
+	open    atomic.Int64
+	mu      sync.Mutex
+	buckets [loadBuckets]bucket
+	seen    time.Time
 }
 
 // NewLoad makes an empty measure.
 func NewLoad() *Load { return &Load{hosts: map[string]*hostLoad{}} }
 
-func (l *Load) host(h string, now time.Time) *hostLoad {
+// begin is h's measure, made when it has none, with one more request
+// open. Full, the hosts unseen for a minute go, else the one with the
+// fewest answers in the window, the one seen longest ago of those: a
+// host its visitors come to now is measured, and names sent once or
+// twice to fill the map make room before it. Only when every host has a
+// request open is h not measured.
+func (l *Load) begin(h string, now time.Time) *hostLoad {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	hl := l.hosts[h]
 	if hl == nil {
 		if len(l.hosts) >= maxLoadHost {
+			slot := now.Unix() / int64(loadBucket/time.Second)
+			least, fewest, at := "", 0, time.Time{}
 			for k, v := range l.hosts {
-				if now.Sub(v.seen) > time.Minute && v.inflight.Load() == 0 {
+				if v.open.Load() != 0 {
+					continue
+				}
+				if now.Sub(v.seen) > time.Minute {
 					delete(l.hosts, k)
+					continue
+				}
+				if n := v.answers(slot); least == "" || n < fewest || n == fewest && v.seen.Before(at) {
+					least, fewest, at = k, n, v.seen
 				}
 			}
 			if len(l.hosts) >= maxLoadHost {
-				return nil
+				if least == "" {
+					return nil
+				}
+				delete(l.hosts, least)
 			}
 		}
 		hl = &hostLoad{}
 		l.hosts[h] = hl
 	}
 	hl.seen = now
+	hl.open.Add(1) // under l.mu: never dropped from here on
+	hl.inflight.Add(1)
 	return hl
+}
+
+// answers are the host's answers in the window that slot ends.
+func (hl *hostLoad) answers(slot int64) int {
+	hl.mu.Lock()
+	defer hl.mu.Unlock()
+	n := 0
+	for _, b := range hl.buckets {
+		if slot-b.slot < loadBuckets && b.slot <= slot {
+			n += b.n
+		}
+	}
+	return n
 }
 
 // Flight is one request in a host's load: counted at its upstream from
@@ -82,11 +118,10 @@ func (l *Load) Begin(host string, now time.Time) *Flight {
 	if l == nil {
 		return nil
 	}
-	hl := l.host(host, now)
+	hl := l.begin(host, now)
 	if hl == nil {
 		return nil
 	}
-	hl.inflight.Add(1)
 	return &Flight{hl: hl}
 }
 
@@ -134,6 +169,7 @@ func (f *Flight) Done(ttfb time.Duration, failed bool, at time.Time) {
 	if !f.away {
 		f.hl.inflight.Add(-1)
 	}
+	f.hl.open.Add(-1)
 	f.mu.Unlock()
 	f.hl.add(ttfb, failed, at)
 }

@@ -135,7 +135,7 @@ func upgrade(t *testing.T, h *harness, path string) (net.Conn, *bufio.Reader) {
 }
 
 // An upgraded connection that carries nothing for timeout.idle is closed;
-// traffic either way keeps it open; without idle it stays, as before.
+// traffic either way keeps it open; without idle it stays for the default.
 func TestIdleTimeout(t *testing.T) {
 	h := timeoutHarness(t)
 	c, br := upgrade(t, h, "/ws")
@@ -159,6 +159,29 @@ func TestIdleTimeout(t *testing.T) {
 		t.Fatal("data from nowhere")
 	} else if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
 		t.Errorf("without idle the connection was closed: %v", err)
+	}
+}
+
+// Without timeout.idle on the route or its upstream, a WebSocket silent
+// for defaultIdleTimeout is closed: one left behind does not hold its
+// upstream connection for good.
+func TestIdleTimeoutDefault(t *testing.T) {
+	for _, c := range []struct {
+		choice routeChoice
+		want   time.Duration
+	}{
+		{routeChoice{}, defaultIdleTimeout},
+		{routeChoice{up: &upstream{}}, defaultIdleTimeout},
+		{routeChoice{up: &upstream{idle: time.Hour}}, time.Hour},
+		{routeChoice{route: &route{idle: time.Minute}, up: &upstream{idle: time.Hour}}, time.Minute},
+		{routeChoice{route: &route{}, up: &upstream{}}, defaultIdleTimeout},
+	} {
+		if got := c.choice.idleTimeout(); got != c.want {
+			t.Errorf("%+v: %s, want %s", c.choice, got, c.want)
+		}
+	}
+	if defaultIdleTimeout != 10*time.Minute {
+		t.Errorf("default %s: the docs say 10m", defaultIdleTimeout)
 	}
 }
 

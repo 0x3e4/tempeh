@@ -163,7 +163,7 @@ routes:
 | `connect` | connecting to an address, and the TLS handshake | 30 s | 100ms to 5m |
 | `response` | waiting on the upstream: its headers, or taking the body (paused while the visitor sends); not what follows the headers | 60 s | 1s to 24h |
 | `read` | the visitor's request, from its first byte to the last of its body | `limits.read_timeout` (60 s) | 1s to 24h |
-| `idle` | an upgraded connection (a WebSocket) carrying nothing either way | none | 1s to 24h |
+| `idle` | an upgraded connection (a WebSocket) carrying nothing either way | 10 m | 1s to 24h |
 
 Where each is set:
 
@@ -198,10 +198,13 @@ it, is given `response`. An upstream that gives a slow body only so long itself
 not counted against either.
 
 **`idle`** closes a WebSocket on which neither side sent anything for that
-long; a byte either way starts it over. Without it, as before, a silent
-WebSocket stays open until either side closes it. An app that pings (every
-30 s, say) keeps its connections with an `idle` of a few minutes, and the
-ones left behind go.
+long; a byte either way starts it over. Unset, it is 10 minutes: a
+WebSocket left behind would otherwise hold its connection to the upstream
+for good. An app that pings (every 30 s, say) keeps its connections, and
+the ones left behind go. An app whose WebSockets stay silent for longer
+needs an `idle` of its own, up to 24 hours. An `idle` of `0s` is unset
+too. Earlier versions kept a silent WebSocket open until either side
+closed it.
 
 > [!NOTE]
 > Rolling updates stop a worker after `listen.drain` (5 s): a request still

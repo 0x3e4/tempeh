@@ -1,6 +1,7 @@
 package room
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -83,5 +84,98 @@ func TestAutoOver(t *testing.T) {
 	}
 	if (Auto{}).On() || (Auto{For: time.Hour}).Over(Measure{InFlight: 1e6}) != "" {
 		t.Error("no threshold set")
+	}
+}
+
+// Full, a host its visitors come to now is measured still: the host seen
+// longest ago makes room, however many names others keep fresh. Only a
+// host with a request at its upstream stays whatever comes.
+func TestLoadFullMakesRoom(t *testing.T) {
+	l := NewLoad()
+	now := t0
+	busy := l.Begin("busy", now) // seen first, but at work
+	for i := range maxLoadHost - 1 {
+		l.Begin(fmt.Sprintf("h%d", i), now.Add(time.Duration(i)*time.Millisecond)).Done(time.Millisecond, false, now)
+	}
+	later := now.Add(10 * time.Second) // all seen within the minute
+	if f := l.Begin("shop", later); f == nil {
+		t.Fatal("a new host while full: not measured")
+	} else {
+		f.Done(time.Millisecond, false, later)
+	}
+	m := l.Measures(later)
+	switch {
+	case m["shop"].Answers != 1:
+		t.Errorf("shop: %+v", m["shop"])
+	case m["busy"].InFlight != 1:
+		t.Errorf("the host at work went: %+v", m["busy"])
+	case len(l.hosts) != maxLoadHost:
+		t.Errorf("%d hosts kept", len(l.hosts))
+	}
+	if _, ok := l.hosts["h0"]; ok {
+		t.Error("the host seen longest ago stayed")
+	}
+	if _, ok := l.hosts["h1"]; !ok {
+		t.Error("more than one went")
+	}
+	busy.Done(time.Millisecond, false, later)
+
+	// Every host at work: a new one is not measured, and none goes.
+	full := NewLoad()
+	for i := range maxLoadHost {
+		full.Begin(fmt.Sprintf("h%d", i), now)
+	}
+	if f := full.Begin("shop", later); f != nil || len(full.hosts) != maxLoadHost {
+		t.Errorf("all at work: %v, %d hosts", f, len(full.hosts))
+	}
+}
+
+// Full, what goes first is a host unseen for a minute, then one of the
+// names with the fewest answers: a host with its window of answers is not
+// reset by names sent once to fill the map, though seen before them. A
+// request waiting on its upload keeps its host too: it comes back to it.
+func TestLoadFullKeepsWhatCounts(t *testing.T) {
+	fill := func(l *Load, from int, at time.Time) {
+		for i := from; len(l.hosts) < maxLoadHost; i++ {
+			l.Begin(fmt.Sprintf("n%d", i), at).Done(time.Millisecond, false, at)
+		}
+	}
+	now := t0
+	l := NewLoad()
+	uploading := l.Begin("upload", now) // seen long ago, but open
+	uploading.Away()                    // not at the upstream meanwhile
+	l.Begin("stale", now).Done(time.Millisecond, false, now)
+	busy := now.Add(50 * time.Second)
+	for range 25 { // the real host: answers in the window, seen before the names
+		l.Begin("shop", busy).Done(time.Millisecond, false, busy)
+	}
+	fill(l, 0, now.Add(55*time.Second))
+	later := now.Add(65 * time.Second)
+	if l.Begin("x", later) == nil {
+		t.Fatal("x not measured")
+	}
+	if _, ok := l.hosts["stale"]; ok {
+		t.Fatal("a host unseen for a minute stayed")
+	}
+	if _, ok := l.hosts["n0"]; !ok {
+		t.Fatal("a name went while a host unseen for a minute was there")
+	}
+	for i := range 5 {
+		if l.Begin(fmt.Sprintf("x%d", i), later) == nil {
+			t.Fatalf("x%d not measured", i)
+		}
+	}
+	for _, h := range []string{"shop", "upload"} {
+		if _, ok := l.hosts[h]; !ok {
+			t.Errorf("%s went", h)
+		}
+	}
+	uploading.Back()
+	if m := l.Measures(later)["upload"]; m.InFlight != 1 {
+		t.Errorf("the upload came back to a measure that went: %+v", m)
+	}
+	uploading.Done(time.Millisecond, false, later)
+	if hl := l.hosts["upload"]; hl != nil && hl.open.Load() != 0 {
+		t.Errorf("open after Done: %d", hl.open.Load())
 	}
 }

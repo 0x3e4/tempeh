@@ -190,7 +190,12 @@ host are no load. A failed answer is none at all, or 502, 503 or 504
 from the upstream; a client that went away, or whose upload broke off
 or came too slowly, is not the upstream's failure, nor is an answer
 that came while its body was still awaited. Each worker measures what
-it sends, so `in_flight` is per worker.
+it sends, so `in_flight` is per worker. It measures up to 1,000 hosts.
+Past that, a host unseen for a minute makes room, else the one with the
+fewest answers in the last 30 seconds: names sent once or twice to fill
+it go before a host its visitors come to. A host with a request open is
+never dropped, and only when every host has one is a new host not
+measured.
 
 What the measure takes is the upstream's time, never the visitor's. A
 request is at the upstream from when tempeh sends it until the answer
