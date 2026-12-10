@@ -775,9 +775,10 @@ events:
   ring: 10000
   sample_allowed: 1.0        # fraction of clean allowed requests written to disk
   # Also redacted, always: headers whose name contains token, secret,
-  # password, passwd, apikey, api-key, api_key, auth, session, credential or
-  # signature, and the query of a Referer (by redact_query_params).
-  redact_headers: [authorization, proxy-authorization, x-api-key, x-auth-token, mcp-session-id]
+  # password, passwd, apikey, api-key, api_key, auth, session, credential,
+  # signature, jwt, assertion or oidc-data, and the query of a Referer (by
+  # redact_query_params).
+  redact_headers: [authorization, proxy-authorization, x-api-key, x-auth-token, mcp-session-id, x-nf-sign, x-vercel-protection-bypass]
   # Query parameters whose name contains one of these words are stored as
   # "[redacted]" (reset tokens, OAuth codes, keys in URLs), also in a
   # parameter that holds a URL (to=, next=). [] disables.

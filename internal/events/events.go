@@ -483,7 +483,10 @@ func containsAny(s string, words []string) bool {
 // in -key (Ocp-Apim-Subscription-Key, X-Functions-Key), but for the
 // WebSocket handshake's.
 var SecretHeaderWords = []string{"token", "secret", "password", "passwd", "apikey", "api-key", "api_key",
-	"auth", "session", "credential", "signature"}
+	"auth", "session", "credential", "signature",
+	// An identity proxy's signed word on who signed in: Cf-Access-Jwt-Assertion,
+	// X-Goog-Iap-Jwt-Assertion, X-Pomerium-Jwt-Assertion, X-Amzn-Oidc-Data.
+	"jwt", "assertion", "oidc-data", "oidc_data"}
 
 // urlHeader reports whether a header value is a URL or path, such as a
 // Referer, whose query may carry what redactQuery hides.

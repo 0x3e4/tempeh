@@ -46,10 +46,12 @@ func TestRedactionInURLs(t *testing.T) {
 		Headers: map[string]string{
 			"referer":        "https://shop.example.com/reset?token=SECRET3&lang=en#top",
 			"x-access-token": "SECRET4", "x-goog-api-key": "SECRET5", "x-csrf-token": "SECRET6",
+			"cf-access-jwt-assertion": "SECRET8", "x-amzn-oidc-data": "SECRET9", "x-goog-iap-jwt-assertion": "SECRET10", "x-jwt": "JWTSECRET",
+			"x-saml-assertion": "SECRET11", "x_amzn_oidc_data": "SECRET12",
 			"signature": "sig1=:SECRET7:", "origin": "https://shop.example.com", "user-agent": "Mozilla/5.0 (x?y)"}}})
 	ev, _ := l.Get("1")
 	data, _ := json.Marshal(ev)
-	for _, secret := range []string{"SECRET1", "SECRET2", "SECRET3", "SECRET4", "SECRET5", "SECRET6", "SECRET7"} {
+	for _, secret := range []string{"SECRET1", "SECRET2", "SECRET3", "SECRET4", "SECRET5", "SECRET6", "SECRET7", "SECRET8", "SECRET9", "SECRET10", "SECRET11", "SECRET12", "JWTSECRET"} {
 		if strings.Contains(string(data), secret) {
 			t.Errorf("%s stored: %s", secret, data)
 		}

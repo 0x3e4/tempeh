@@ -1070,7 +1070,8 @@ func Default() *Config {
 	c.Backup.Daily, c.Backup.Keep = true, 14
 	c.AgentCanary.Enabled, c.AgentCanary.Ban = true, time.Hour
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
-		Redact:      []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token", "mcp-session-id"},
+		Redact: []string{"authorization", "proxy-authorization", "x-api-key", "x-auth-token", "mcp-session-id",
+			"x-nf-sign", "x-vercel-protection-bypass"}, // Netlify's signed word, Vercel's bypass secret
 		RedactQuery: append([]string(nil), events.DefaultRedactQuery...)}
 	c.FailOpen = true
 	c.Limits.ReadTimeout = 60 * time.Second

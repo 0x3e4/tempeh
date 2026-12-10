@@ -50,6 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Events kept the signed word of an identity proxy in front of tempeh
+  (`Cf-Access-Jwt-Assertion`, `X-Goog-Iap-Jwt-Assertion`,
+  `X-Amzn-Oidc-Data`): anyone who reads the events could send it on as
+  the user it names while it was valid. Headers whose name contains jwt,
+  assertion or oidc-data are now redacted, and Netlify's `X-Nf-Sign` and
+  Vercel's `X-Vercel-Protection-Bypass` join the default
+  `events.redact_headers` (a list of your own replaces it: add them).
 - A tab between a body's media type and its parameters
   (`application/xml<TAB>;charset=utf-8`) turned off the inspection of
   forms, uploads and XML: `deny_fields`, the nesting and field limits and
