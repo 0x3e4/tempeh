@@ -4,7 +4,10 @@ import (
 	"crypto/subtle"
 	"net/http"
 	"net/netip"
+	"net/textproto"
+	"slices"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -66,6 +69,7 @@ func (s *Server) ProofStatus() []ProofStatus {
 type via struct {
 	client      netip.Addr
 	trustedPeer bool   // the peer may say who it forwards for
+	ownPeer     bool   // the peer is an address of trusted_proxies, not a named proxy's
 	proxy       string // req.Proxy: "cloudflare", "trusted" or ""
 	named       string // the named proxy (cloudflare) it came through, if any
 	proof       string // what its proof said; "" with no proxy_proof for it
@@ -73,6 +77,66 @@ type via struct {
 	// proxy's word was not taken: the client is the address it came
 	// from, and it did not come through your account with the proxy.
 	unproven bool
+}
+
+// proxyOwnHeaders are the headers each named proxy sets itself, by prefix
+// (canonical form).
+var proxyOwnHeaders = []struct{ prefix, proxy string }{
+	{"Cf-", "cloudflare"},
+	{"Cloudfront-", "cloudfront"}, {"X-Amz-Cf-", "cloudfront"},
+	{"Fastly-", "fastly"},
+}
+
+// otherProxys reports whether the header k is one a named proxy other
+// than named sets. Through named, it is the sender's own word, passed on:
+// Fastly does not take out a CF-IPCountry or CF-Connecting-IP a client
+// wrote. Without a named proxy (your own, a tunnel) nothing changes.
+func otherProxys(k, named string) bool {
+	if named == "" {
+		return false
+	}
+	k = textproto.CanonicalMIMEHeaderKey(strings.ReplaceAll(k, "_", "-"))
+	for _, o := range proxyOwnHeaders {
+		if strings.HasPrefix(k, o.prefix) {
+			return o.proxy != named
+		}
+	}
+	return false
+}
+
+// proxySets are the headers of clientSaid each named proxy sets itself,
+// over what a client wrote. The rest of clientSaid (True-Client-IP,
+// X-Original-URL, Fastly-Client-IP, which Fastly keeps as a client sent
+// it) a CDN passes on as the client wrote it.
+var proxySets = map[string][]string{
+	"cloudflare": {"Cf-Connecting-Ip", "Cf-Connecting-Ipv6", "Cf-Ipcountry"},
+	"cloudfront": {"Cloudfront-Viewer-Address", "Cloudfront-Viewer-Country"},
+}
+
+// saidByProxy reports whether the header k, through the named proxy
+// named, is the proxy's word: one it sets itself, or its client_header.
+func (s *Server) saidByProxy(k, named string) bool {
+	k = textproto.CanonicalMIMEHeaderKey(k)
+	if p, ok := s.cfg.Proof(named); ok && p.ClientHeader != "" && strings.EqualFold(k, p.ClientHeader) {
+		return true
+	}
+	return slices.Contains(proxySets[named], k)
+}
+
+// otherClientHeader reports whether the header k is the client_header of
+// a named proxy the request did not come through, vouched: then it is
+// what the sender wrote, and an app reading it would believe that.
+func (s *Server) otherClientHeader(k string, vouched bool, named string) bool {
+	dashed := strings.ReplaceAll(k, "_", "-")
+	for n, p := range s.cfg.ProxyProof {
+		// Spelled with "_", it is the sender's even through its own CDN:
+		// the CDN overwrites the name it sets, and a CGI-style app reads
+		// both as one.
+		if p.ClientHeader != "" && strings.EqualFold(dashed, p.ClientHeader) && (dashed != k || !vouched || n != named) {
+			return true
+		}
+	}
+	return false
 }
 
 // proofOf checks the proof a request carries for the named proxy name;
@@ -102,6 +166,10 @@ func (s *Server) proofOf(r *http.Request, name string) string {
 func (s *Server) via(r *http.Request, peer netip.Addr) via {
 	v := via{client: peer}
 	namedHop := false
+	// hop is the named proxy's address where it names the visitor in a
+	// header of its own (client_header), read in place of X-Forwarded-For.
+	var hop netip.Addr
+	clientHeader := ""
 	trust := func(a netip.Addr) bool {
 		name := s.cfg.Proxy(a)
 		switch {
@@ -117,25 +185,42 @@ func (s *Server) via(r *http.Request, peer netip.Addr) via {
 		}
 		namedHop = true
 		proof := s.proofOf(r, name)
+		accept := func() bool {
+			if p, ok := s.cfg.Proof(name); ok && p.ClientHeader != "" {
+				hop, clientHeader = a, p.ClientHeader
+			}
+			return true
+		}
 		if v.named == "" {
 			v.named, v.proof = name, proof
 		}
 		if proof == "" || proof == ProofOK {
-			return true
+			return accept()
 		}
 		if p, _ := s.cfg.Proof(name); p.Require && s.proofs[name] != nil && s.proofs[name].armed.Load() {
 			v.unproven = true
 			return false
 		}
-		return true // not required (yet): taken, and warned about
+		return accept() // not required (yet): taken, and warned about
 	}
 	v.trustedPeer = trust(peer)
 	if !v.trustedPeer {
 		return v
 	}
 	v.proxy = s.cfg.Proxy(peer)
+	v.ownPeer = v.proxy == "trusted"
 	if ip := clientFromXFF(r.Header.Values("X-Forwarded-For"), trust); ip.IsValid() {
 		v.client = ip
+	}
+	if clientHeader != "" {
+		// The proxy names the visitor itself. Without that header, with two,
+		// or with anything but an address, the client is the proxy's own.
+		v.client = hop
+		if vs := r.Header.Values(clientHeader); len(vs) == 1 {
+			if a, err := netip.ParseAddr(strings.TrimSpace(vs[0])); err == nil && a.Zone() == "" {
+				v.client = a.Unmap()
+			}
+		}
 	}
 	switch {
 	case v.unproven:

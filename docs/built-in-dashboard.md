@@ -441,7 +441,7 @@ the top lists show it), `query`, `proto`, `status`, `action`, `score`,
 `rules` (`rule`: those that counted), `trusted` (the `allow` rule that decided),
 `overruled` (the rules it overruled), `ban`, `category`, `ua_family`, `bot`, `bot_verified`
 (`true` or `false`), `country`, `asn` (`24940` or `AS24940`), `backend`,
-`proxy` (`cloudflare`, or `trusted` for another; see [Behind a CDN](behind-a-cdn.md#in-the-rules)), `proxy_proof` (`ok`, `missing`, `wrong`),
+`proxy` (`cloudflare`, `cloudfront`, `fastly`, or `trusted` for another; see [Behind a CDN](behind-a-cdn.md#in-the-rules)), `proxy_proof` (`ok`, `missing`, `wrong`),
 `swarm` (a [swarm](swarms.md#swarms) by its id), `intent_family` and `intent_step` (an agent run's framework and step numbers, `intent_step:[8900 TO 9000]`; see [Agent runs](attacks.md#what-an-attack-is)),
 `user_agent` (`ua`), `ja4`, `ja4_r`, `tls_version` (`13` for TLS 1.3), `alpn`,
 `tls_group` (the key exchange agreed), `tls_pq` and `tls_pq_offered` (`true` or `false`; see [Post-quantum TLS](post-quantum.md#seeing-it)),

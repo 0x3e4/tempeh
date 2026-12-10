@@ -20,7 +20,7 @@ func loadYAML(t *testing.T, body string) (*Config, error) {
 // trusted_proxies takes a proxy by name; each address is named for the
 // proxy it belongs to, and a name tempeh does not know is refused.
 func TestNamedProxies(t *testing.T) {
-	c, err := loadYAML(t, "trusted_proxies: [Cloudflare, 10.0.0.0/8, \"104.16.0.0/16\"]\n")
+	c, err := loadYAML(t, "trusted_proxies: [Cloudflare, CloudFront, fastly, 10.0.0.0/8, \"104.16.0.0/16\"]\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +29,9 @@ func TestNamedProxies(t *testing.T) {
 		"172.64.3.4":         "cloudflare",
 		"2606:4700::1":       "cloudflare",
 		"::ffff:162.158.0.1": "cloudflare",
+		"15.158.1.2":         "cloudfront",
+		"151.101.1.1":        "fastly",
+		"2a04:4e42::1":       "fastly",
 		"10.1.2.3":           "trusted",
 		"198.51.100.1":       "",
 	} {
@@ -40,12 +43,52 @@ func TestNamedProxies(t *testing.T) {
 			t.Errorf("%s: trusted %v", addr, c.Trusted(a))
 		}
 	}
-	if _, err := loadYAML(t, "trusted_proxies: [fastly]\n"); err == nil || !strings.Contains(err.Error(), "cloudflare") {
+	if _, err := loadYAML(t, "trusted_proxies: [akamai]\n"); err == nil || !strings.Contains(err.Error(), "cloudflare, cloudfront, fastly") {
 		t.Errorf("an unknown name: %v", err)
 	}
-	for _, r := range namedProxies["cloudflare"] {
-		if _, err := netip.ParsePrefix(r); err != nil {
-			t.Errorf("%s: %v", r, err)
+}
+
+// The built-in lists, as scripts/cdnranges.go writes them: public masked
+// ranges, IPv4 and IPv6 each, and no address two proxies share (it would
+// be taken as either's, with either's proof).
+func TestNamedProxyLists(t *testing.T) {
+	seen := map[string][]netip.Prefix{}
+	for name, ranges := range namedProxies {
+		v4, v6 := 0, 0
+		for _, r := range ranges {
+			p, err := netip.ParsePrefix(r)
+			switch {
+			case err != nil:
+				t.Errorf("%s %s: %v", name, r, err)
+				continue
+			case p != p.Masked(), !p.Addr().IsGlobalUnicast(), p.Addr().IsPrivate(), p.Addr().Is4() && p.Bits() < 12, p.Addr().Is6() && p.Bits() < 24:
+				t.Errorf("%s %s: not a CDN's range", name, r)
+			}
+			if p.Addr().Is4() {
+				v4++
+			} else {
+				v6++
+			}
+			for other, ps := range seen {
+				for _, q := range ps {
+					if q.Overlaps(p) {
+						t.Errorf("%s %s overlaps %s %s", name, p, other, q)
+					}
+				}
+			}
+		}
+		if v4 < 3 || v6 < 1 {
+			t.Errorf("%s: %d IPv4 and %d IPv6 ranges", name, v4, v6)
+		}
+		for _, r := range ranges {
+			if p, err := netip.ParsePrefix(r); err == nil {
+				seen[name] = append(seen[name], p)
+			}
+		}
+	}
+	for _, name := range []string{"cloudflare", "cloudfront", "fastly"} {
+		if len(namedProxies[name]) == 0 {
+			t.Errorf("%s missing", name)
 		}
 	}
 }
@@ -112,15 +155,15 @@ func TestProxyProof(t *testing.T) {
 		t.Fatalf("redact %v, named %v", c.Events.Redact, c.NamedProxies())
 	}
 	for body, want := range map[string]string{
-		"proxy_proof: {fastly: {header: X-P, secret_file: " + good + "}}":                                   "not a proxy tempeh knows",
-		"proxy_proof: {cloudflare: {header: X-P, secret_file: " + good + "}}":                               "not in trusted_proxies",
-		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-Forwarded-For, secret_file: " + good + "}}": "carries something else",
-		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-Tempeh-Proof, secret_file: " + good + "}}":  "carries something else",
-		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: \"X P\", secret_file: " + good + "}}":        "not a header name",
-		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P}}":                                         "secret_file is missing",
-		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + file("short", "short") + "}}": "24 characters",
+		"proxy_proof: {akamai: {header: X-P, secret_file: " + good + "}}":                                                                                              "not a proxy tempeh knows",
+		"proxy_proof: {cloudflare: {header: X-P, secret_file: " + good + "}}":                                                                                          "not in trusted_proxies",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-Forwarded-For, secret_file: " + good + "}}":                                               "carries something else",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-Tempeh-Proof, secret_file: " + good + "}}":                                                "carries something else",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: \"X P\", secret_file: " + good + "}}":                                                       "not a header name",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P}}":                                                                                      "secret_file is missing",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + file("short", "short") + "}}":                                         "24 characters",
 		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + file("three", strings.Repeat(strings.Repeat("a", 30)+"\n", 3)) + "}}": "one or two",
-		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + filepath.Join(dir, "none") + "}}": "secret_file",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + filepath.Join(dir, "none") + "}}":                                     "secret_file",
 	} {
 		if _, err := loadYAML(t, body+"\n"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", body, err, want)
@@ -135,9 +178,9 @@ func TestProxyProofRefusedShapes(t *testing.T) {
 	good := filepath.Join(t.TempDir(), "good")
 	os.WriteFile(good, []byte("0123456789abcdef0123456789abcdef"), 0o600)
 	for body, want := range map[string]string{
-		"proxy_proof: {cloudflare: {header: CF-Origin-Proof, secret_file: " + good + "}}": "carries something else",
-		"proxy_proof: {cloudflare: {header: User-Agent, secret_file: " + good + "}}":      "carries something else",
-		"proxy_proof: {cloudflare: {header: Sec-Fetch-Mode, secret_file: " + good + "}}":  "carries something else",
+		"proxy_proof: {cloudflare: {header: CF-Origin-Proof, secret_file: " + good + "}}":                                           "carries something else",
+		"proxy_proof: {cloudflare: {header: User-Agent, secret_file: " + good + "}}":                                                "carries something else",
+		"proxy_proof: {cloudflare: {header: Sec-Fetch-Mode, secret_file: " + good + "}}":                                            "carries something else",
 		"proxy_proof: {cloudflare: {header: X-P, secret_file: " + good + "}, Cloudflare: {header: X-Q, secret_file: " + good + "}}": "named twice",
 	} {
 		if _, err := loadYAML(t, "trusted_proxies: [cloudflare]\n"+body+"\n"); err == nil || !strings.Contains(err.Error(), want) {
@@ -146,5 +189,67 @@ func TestProxyProofRefusedShapes(t *testing.T) {
 	}
 	if _, err := loadYAML(t, "trusted_proxies: [cloudflare]\nauth: {enabled: true}\n"); err == nil || !strings.Contains(err.Error(), "does not count") {
 		t.Errorf("auth with a named range only: %v", err)
+	}
+	// Each CDN's own headers are refused, whichever proxy the proof is for.
+	for _, h := range []string{"CloudFront-Proof", "X-Amz-Proof", "X-Edge-Proof", "Fastly-Proof"} {
+		body := "trusted_proxies: [fastly, cloudfront]\nproxy_proof: {fastly: {header: " + h + ", secret_file: " + good + ", client_header: X-Client-Address}}\n"
+		if _, err := loadYAML(t, body); err == nil || !strings.Contains(err.Error(), "carries something else") {
+			t.Errorf("%s: %v", h, err)
+		}
+	}
+	_, err := loadYAML(t, "trusted_proxies: [fastly, cloudfront]\nproxy_proof: {fastly: {header: X-Origin-Proof, secret_file: "+good+", client_header: X-Client-Address}, cloudfront: {header: X-Edge-Origin, secret_file: "+good+"}}\n")
+	if err == nil || !strings.Contains(err.Error(), "cloudfront.header") {
+		t.Errorf("cloudfront with x-edge-: %v", err)
+	}
+	c, err := loadYAML(t, "trusted_proxies: [fastly, cloudfront]\nproxy_proof: {fastly: {header: X-Origin-Proof, secret_file: "+good+", client_header: X-Client-Address}, cloudfront: {header: X-Cdn-Proof, secret_file: "+good+"}}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := c.Proof("fastly"); !ok || p.Header != "x-origin-proof" || p.ClientHeader != "x-client-address" {
+		t.Errorf("fastly: %+v", p)
+	}
+	if p, ok := c.Proof("cloudfront"); !ok || p.Header != "x-cdn-proof" || len(c.NamedProxies()) != 2 {
+		t.Errorf("cloudfront: %+v %v", p, c.NamedProxies())
+	}
+}
+
+// client_header names the header a CDN sets to the visitor's address:
+// Fastly needs one, as it passes on what a visitor writes in
+// X-Forwarded-For over plain HTTP; one that carries a list or something
+// else is refused.
+func TestProxyProofClientHeader(t *testing.T) {
+	good := filepath.Join(t.TempDir(), "good")
+	os.WriteFile(good, []byte("0123456789abcdef0123456789abcdef"), 0o600)
+	proof := func(name, client string) string {
+		return "trusted_proxies: [" + name + "]\nproxy_proof: {" + name + ": {header: X-Origin-Proof, secret_file: " + good + client + "}}\n"
+	}
+	for body, want := range map[string]string{
+		proof("fastly", ""): "client_header is missing",
+		proof("fastly", ", client_header: X-Forwarded-For"):                                                               "carries something else",
+		proof("fastly", ", client_header: X-Origin-Proof"):                                                                "carries something else",
+		proof("fastly", ", client_header: Cookie"):                                                                        "carries something else",
+		proof("cloudfront", ", client_header: CloudFront-Viewer-Address"):                                                 "with its port",
+		proof("fastly", ", client_header: X_Client_Address"):                                                              "never",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X_Origin_Proof, secret_file: " + good + "}}\n": "never",
+		proof("fastly", ", client_header: X-Tempeh-Client"):                                                               "carries something else",
+		proof("cloudflare", ", client_header: \"X Y\""):                                                                   "not a header name",
+		"trusted_proxies: [cloudflare]\ngeoip: {header: CF-IPCountry}\n" +
+			"proxy_proof: {cloudflare: {header: X-P, secret_file: " + good + ", client_header: CF-IPCountry}}\n": "carries something else",
+	} {
+		if _, err := loadYAML(t, body); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", body, err, want)
+		}
+	}
+	c, err := loadYAML(t, proof("cloudflare", ", client_header: CF-Connecting-IP"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := c.Proof("cloudflare"); p.ClientHeader != "cf-connecting-ip" {
+		t.Errorf("%+v", p)
+	}
+	if c, err := loadYAML(t, proof("cloudflare", "")); err != nil {
+		t.Fatal(err)
+	} else if p, _ := c.Proof("cloudflare"); p.ClientHeader != "" {
+		t.Errorf("none: %+v", p)
 	}
 }

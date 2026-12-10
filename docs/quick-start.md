@@ -172,7 +172,10 @@ passes on, for nginx to log or route on:
 `True-Client-IP`, `X-Client-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`,
 `Fastly-Client-IP`, `X-Cluster-Client-IP`, `X-Original-Forwarded-For`,
 `X-Forwarded-Port`, `X-Forwarded-Prefix`, `X-Forwarded-Server`,
-`X-Forwarded-Ssl`, `X-Original-URL`, `X-Rewrite-URL` and `CF-IPCountry`.
+`X-Forwarded-Ssl`, `X-Original-URL`, `X-Rewrite-URL`, `CF-IPCountry`,
+`CloudFront-Viewer-Address` and `CloudFront-Viewer-Country`. Through a
+CDN named in `trusted_proxies`, the same go, but for the ones that CDN
+sets itself (see [Behind a CDN](behind-a-cdn.md#several-cdns)).
 `Forwarded` and the `X-Forwarded-*` headers in the table above are always
 tempeh's own.
 

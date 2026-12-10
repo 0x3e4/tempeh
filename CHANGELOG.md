@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `trusted_proxies` knows CloudFront and Fastly by name: `cloudfront`
+  (the ranges CloudFront reaches origins from) and `fastly`, each with
+  its own `proxy_proof`. `proxy_proof.<cdn>.client_header` reads the
+  visitor from a header the CDN sets in place of `X-Forwarded-For`;
+  `fastly` needs it, as Fastly passes on a visitor's own
+  `X-Forwarded-For` over plain HTTP and writes its edge's address after
+  the visitor's with shielding. A CDN's own headers (`CF-`,
+  `CloudFront-`, `X-Amz-Cf-`, `Fastly-`) that come through another CDN
+  are the client's word: `geoip.header` and `ja4_header` do not read
+  them, and they do not reach the upstream. Through any CDN, headers that
+  tell an app the client or the URL (`True-Client-IP`, `X-Original-URL`,
+  `Fastly-Client-IP`) are dropped unless the CDN sets them itself; a
+  proxy of your own behind the CDN keeps its `X-Forwarded-Port`,
+  `-Prefix`, `-Server` and `-Ssl`.
+  `scripts/cdnranges.go` fetches the published ranges before a release,
+  checks them and writes them into tempeh (docs "Behind a CDN").
 - A default rule, `method-parameter`, blocks a POST whose query, form or
   JSON names `_method` (also as PHP and Rack 2 spell it), which Symfony,
   Laravel and Rails run as the method it names. It ships off, as

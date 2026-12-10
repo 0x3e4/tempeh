@@ -3,11 +3,14 @@ package edge
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/0x3e4/tempeh/internal/events"
+	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -196,5 +199,267 @@ func TestProxyProofNoKernelEscalation(t *testing.T) {
 	}
 	if _, entries, _ := h.srv.Blocklist.Snapshot(); len(entries) != 0 {
 		t.Fatalf("blocklist %+v", entries)
+	}
+}
+
+// Each named proxy has its own proof: Fastly's secret in Fastly's header
+// says nothing for a request from Cloudflare's ranges, and the other way
+// round.
+func TestProxyProofPerCDN(t *testing.T) {
+	dir := t.TempDir()
+	cf, fy := filepath.Join(dir, "cf"), filepath.Join(dir, "fy")
+	os.WriteFile(cf, []byte(proofSecret+"\n"), 0o600)
+	os.WriteFile(fy, []byte("fastly-"+proofSecret+"\n"), 0o600)
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, cloudflare, fastly]\n"+
+		"proxy_proof: {cloudflare: {header: X-Origin-Proof, secret_file: "+cf+"}, fastly: {header: X-Fastly-Proof, secret_file: "+fy+", client_header: X-Client-Address}}\n")
+	for _, c := range []struct {
+		hop, header, secret, proxy, proof string
+	}{
+		{"151.101.0.1", "X-Fastly-Proof", "fastly-" + proofSecret, "fastly", ProofOK},
+		{"151.101.0.1", "X-Origin-Proof", proofSecret, "fastly", ProofMissing},
+		{"151.101.0.1", "X-Fastly-Proof", proofSecret, "fastly", ProofWrong},
+		{"104.16.0.1", "X-Fastly-Proof", "fastly-" + proofSecret, "cloudflare", ProofMissing},
+		{"104.16.0.1", "X-Origin-Proof", proofSecret, "cloudflare", ProofOK},
+	} {
+		hdr := map[string]string{"X-Forwarded-For": "203.0.113.7, " + c.hop, c.header: c.secret, "X-Client-Address": "203.0.113.7"}
+		for k, v := range browserHeaders {
+			hdr[k] = v
+		}
+		resp, ev := h.get("/", hdr)
+		if resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" || ev.Request.Proxy != c.proxy || ev.Request.ProxyProof != c.proof {
+			t.Errorf("%s with %s: %d %s %q %q", c.hop, c.header, resp.StatusCode, ev.Request.ClientIP, ev.Request.Proxy, ev.Request.ProxyProof)
+		}
+		if h.lastHdr.Get("X-Origin-Proof") != "" || h.lastHdr.Get("X-Fastly-Proof") != "" {
+			t.Errorf("%s with %s: a proof went on", c.hop, c.header)
+		}
+	}
+}
+
+// What a named proxy says itself counts only through that proxy: through
+// Fastly, a CF-IPCountry or CF-Connecting-IP is the client's own, neither
+// believed nor passed on; your own proxy alone changes nothing.
+func TestOtherProxysHeaders(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, cloudflare, fastly]\ngeoip: {header: CF-IPCountry}\nja4_header: Cf-Ja4\n")
+	const ja4 = "t13d1516h2_8daaf6152771_02713d6af862"
+	for _, c := range []struct {
+		xff, country, ja4 string
+		kept              bool
+	}{
+		{"203.0.113.7, 104.16.0.1", "CH", ja4, true}, // through Cloudflare
+		{"203.0.113.7, 151.101.0.1", "", "", false},  // through Fastly
+		{"203.0.113.7", "CH", ja4, true},             // your own proxy only (a tunnel)
+	} {
+		hdr := map[string]string{"X-Forwarded-For": c.xff, "CF-IPCountry": "CH", "Cf-Connecting-Ip": "198.51.100.9", "Cf_Ray": "1",
+			"Cf-Ja4": ja4, "Fastly-Client-Ip": "198.51.100.8", "Cloudfront-Viewer-Country": "CH"}
+		for k, v := range browserHeaders {
+			hdr[k] = v
+		}
+		resp, ev := h.get("/", hdr)
+		if resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" || ev.Request.Client.Country != c.country || ev.Request.TLS.JA4 != c.ja4 {
+			t.Errorf("%s: %d %s %q %q", c.xff, resp.StatusCode, ev.Request.ClientIP, ev.Request.Client.Country, ev.Request.TLS.JA4)
+		}
+		if got := h.lastHdr.Get("Cf-Ipcountry") != "" && h.lastHdr.Get("Cf-Connecting-Ip") != ""; got != c.kept {
+			t.Errorf("%s: Cloudflare's headers went on %v", c.xff, got)
+		}
+		if (h.lastHdr.Get("Cf_Ray") != "") != c.kept {
+			t.Errorf("%s: Cf_Ray went on %v", c.xff, !c.kept)
+		}
+		if strings.HasSuffix(c.xff, "104.16.0.1") && (h.lastHdr.Get("Fastly-Client-Ip") != "" || h.lastHdr.Get("Cloudfront-Viewer-Country") != "") {
+			t.Errorf("%s: another CDN's header went on", c.xff)
+		}
+	}
+	for k, want := range map[string]bool{"Cf-Ipcountry": true, "cf_ipcountry": true, "X-Amz-Cf-Id": true, "Fastly-Ff": false, "X-Origin-Proof": false} {
+		if got := otherProxys(k, "fastly"); got != want {
+			t.Errorf("%s through fastly: %v", k, got)
+		}
+	}
+	if otherProxys("Cf-Ipcountry", "") || otherProxys("Cf-Ipcountry", "cloudflare") {
+		t.Error("Cloudflare's own, or no named proxy")
+	}
+}
+
+// Fastly appends the visitor to X-Forwarded-For only over TLS and, with
+// shielding, writes its edge's address after the visitor's: the client is
+// what client_header says. Without it, or with anything but one address,
+// the client is Fastly's own address. The header reaches the upstream only
+// through Fastly; generic client headers never through a CDN.
+func TestFastlyClientHeader(t *testing.T) {
+	fy := filepath.Join(t.TempDir(), "fy")
+	os.WriteFile(fy, []byte(proofSecret+"\n"), 0o600)
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, cloudflare, fastly]\n"+
+		"proxy_proof: {fastly: {header: X-Fastly-Proof, secret_file: "+fy+", client_header: X-Client-Address}}\n")
+	for _, c := range []struct {
+		name, xff string
+		client    []string
+		want      string
+	}{
+		{"plain HTTP, a written X-Forwarded-For", "198.51.100.66, 151.101.0.1", []string{"203.0.113.7"}, "203.0.113.7"},
+		{"shielding", "203.0.113.7, 151.101.64.5, 151.101.0.1", []string{" 203.0.113.7 "}, "203.0.113.7"},
+		{"IPv6", "151.101.0.1", []string{"2001:db8::7"}, "2001:db8::7"},
+		{"no header", "203.0.113.7, 151.101.0.1", nil, "151.101.0.1"},
+		{"two", "203.0.113.7, 151.101.0.1", []string{"203.0.113.7", "198.51.100.66"}, "151.101.0.1"},
+		{"a list", "151.101.0.1", []string{"203.0.113.7, 198.51.100.66"}, "151.101.0.1"},
+		{"a zone", "151.101.0.1", []string{"fe80::1%eth0"}, "151.101.0.1"},
+	} {
+		req, _ := http.NewRequest("GET", h.front.URL+"/", nil)
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("X-Forwarded-For", c.xff)
+		req.Header.Set("X-Fastly-Proof", proofSecret)
+		req.Header.Set("X-Original-Url", "/admin")
+		req.Header.Set("True-Client-Ip", "198.51.100.1")
+		req.Header.Set("Fastly-Client-Ip", "198.51.100.2")
+		for _, v := range c.client {
+			req.Header.Add("X-Client-Address", v)
+		}
+		resp, ev := h.do(h.front.Client(), req)
+		if resp.StatusCode != http.StatusOK || ev.Request.ClientIP != c.want || ev.Request.Proxy != "fastly" || ev.Request.ProxyProof != ProofOK {
+			t.Errorf("%s: %d %s %q %q", c.name, resp.StatusCode, ev.Request.ClientIP, ev.Request.Proxy, ev.Request.ProxyProof)
+		}
+		for _, k := range []string{"X-Original-Url", "True-Client-Ip", "Fastly-Client-Ip"} {
+			if h.lastHdr.Get(k) != "" {
+				t.Errorf("%s: %s went on through Fastly", c.name, k)
+			}
+		}
+		if len(c.client) == 1 && h.lastHdr.Get("X-Client-Address") == "" {
+			t.Errorf("%s: Fastly's client_header did not go on", c.name)
+		}
+	}
+	// Through Cloudflare, or your own proxy alone, X-Client-Address is what
+	// the sender wrote: it does not count, and does not go on. Your own
+	// proxy's X-Original-URL does.
+	for _, xff := range []string{"203.0.113.7, 104.16.0.1", "203.0.113.7"} {
+		hdr := map[string]string{"X-Forwarded-For": xff, "X-Client-Address": "198.51.100.66", "X-Original-Url": "/x", "Cf-Connecting-Ip": "203.0.113.7"}
+		for k, v := range browserHeaders {
+			hdr[k] = v
+		}
+		if _, ev := h.get("/", hdr); ev.Request.ClientIP != "203.0.113.7" || h.lastHdr.Get("X-Client-Address") != "" {
+			t.Errorf("%s: %s, X-Client-Address %q", xff, ev.Request.ClientIP, h.lastHdr.Get("X-Client-Address"))
+		}
+		if own := xff == "203.0.113.7"; (h.lastHdr.Get("X-Original-Url") != "") != own || h.lastHdr.Get("Cf-Connecting-Ip") == "" {
+			t.Errorf("%s: X-Original-Url %q, Cf-Connecting-Ip %q", xff, h.lastHdr.Get("X-Original-Url"), h.lastHdr.Get("Cf-Connecting-Ip"))
+		}
+	}
+	if !h.srv.AddressHeader("x-client-address") || !h.srv.AddressHeader("cloudfront-viewer-address") || h.srv.AddressHeader("x-origin-proof") {
+		t.Error("AddressHeader")
+	}
+}
+
+// With pseudonyms, a client_header and CloudFront-Viewer-Address are kept
+// as the other address headers are: by pseudonym.
+func TestClientHeaderPseudonymized(t *testing.T) {
+	fy := filepath.Join(t.TempDir(), "fy")
+	os.WriteFile(fy, []byte(proofSecret+"\n"), 0o600)
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, fastly]\n"+
+		"proxy_proof: {fastly: {header: X-Fastly-Proof, secret_file: "+fy+", client_header: X-Client-Address}}\n")
+	h.srv.Privacy, _ = privacy.New(nil)
+	hdr := map[string]string{"X-Forwarded-For": "151.101.0.1", "X-Fastly-Proof": proofSecret, "X-Client-Address": "203.0.113.7",
+		"Cloudfront-Viewer-Address": "198.51.100.9:443"}
+	for k, v := range browserHeaders {
+		hdr[k] = v
+	}
+	_, ev := h.get("/", hdr)
+	r := ev.Request
+	if !privacy.IsPseudonym(r.ClientIP) || strings.Contains(r.Headers["x-client-address"], "203.0.113") ||
+		strings.Contains(r.Headers["cloudfront-viewer-address"], "198.51.100") || r.Headers["x-client-address"] == "" {
+		t.Fatalf("client %q, x-client-address %q, cloudfront-viewer-address %q", r.ClientIP, r.Headers["x-client-address"], r.Headers["cloudfront-viewer-address"])
+	}
+}
+
+// Fastly's word, client_header included, is taken without the proof until
+// require holds; once it does, a request without the proof names no client
+// by the header, and the header does not go on. Two proof headers prove
+// nothing, even with the secret first.
+func TestFastlyClientHeaderUnproven(t *testing.T) {
+	fy := filepath.Join(t.TempDir(), "fy")
+	os.WriteFile(fy, []byte(proofSecret+"\n"), 0o600)
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, fastly]\n"+
+		"proxy_proof: {fastly: {header: X-Fastly-Proof, secret_file: "+fy+", client_header: X-Client-Address, require: true}}\n")
+	send := func(proofs ...string) (*http.Response, events.Event) {
+		req, _ := http.NewRequest("GET", h.front.URL+"/", nil)
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("X-Forwarded-For", "151.101.0.1")
+		req.Header.Set("X-Client-Address", "203.0.113.7")
+		for _, p := range proofs {
+			req.Header.Add("X-Fastly-Proof", p)
+		}
+		return h.do(h.front.Client(), req)
+	}
+	// Not seen yet: taken, warned about.
+	if _, ev := send(); ev.Request.ClientIP != "203.0.113.7" || ev.Request.ProxyProof != ProofMissing || h.lastHdr.Get("X-Client-Address") == "" {
+		t.Fatalf("before the proof was seen: %s %q", ev.Request.ClientIP, ev.Request.ProxyProof)
+	}
+	if _, ev := send(proofSecret, "guess"); ev.Request.ProxyProof != ProofWrong {
+		t.Fatalf("two proofs: %q", ev.Request.ProxyProof)
+	}
+	if _, ev := send(proofSecret); ev.Request.ClientIP != "203.0.113.7" || ev.Request.ProxyProof != ProofOK {
+		t.Fatalf("with the proof: %s %q", ev.Request.ClientIP, ev.Request.ProxyProof)
+	}
+	_, ev := send()
+	if ev.Request.ClientIP != "151.101.0.1" || ev.Request.Proxy != "" || h.lastHdr.Get("X-Client-Address") != "" {
+		t.Fatalf("required, without it: %s %q, header %q", ev.Request.ClientIP, ev.Request.Proxy, h.lastHdr.Get("X-Client-Address"))
+	}
+}
+
+// A client_header spelled with "_" is the sender's even through its own
+// CDN. A proxy of your own behind the CDN keeps its forwarding headers
+// (X-Forwarded-Prefix, -Port); what names a client or a path goes.
+func TestClientHeaderSpellingAndOwnProxy(t *testing.T) {
+	fy := filepath.Join(t.TempDir(), "fy")
+	os.WriteFile(fy, []byte(proofSecret+"\n"), 0o600)
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, cloudflare, fastly]\n"+
+		"proxy_proof: {fastly: {header: X-Fastly-Proof, secret_file: "+fy+", client_header: X-Client-Address}}\n")
+	req, _ := http.NewRequest("GET", h.front.URL+"/", nil)
+	for k, v := range browserHeaders {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("X-Forwarded-For", "151.101.0.1")
+	req.Header.Set("X-Fastly-Proof", proofSecret)
+	req.Header.Set("X-Client-Address", "203.0.113.9")
+	req.Header["X_Client_Address"] = []string{"198.51.100.66"}
+	if _, ev := h.do(h.front.Client(), req); ev.Request.ClientIP != "203.0.113.9" || h.lastHdr.Get("X-Client-Address") != "203.0.113.9" {
+		t.Fatalf("%s %q", ev.Request.ClientIP, h.lastHdr.Get("X-Client-Address"))
+	}
+	for k := range h.lastHdr {
+		if strings.Contains(k, "_") {
+			t.Errorf("%s went on", k)
+		}
+	}
+	hdr := map[string]string{"X-Forwarded-For": "203.0.113.7, 104.16.0.1", "X-Forwarded-Prefix": "/shop", "X-Forwarded-Port": "443",
+		"X-Original-Url": "/admin", "X-Client-Ip": "198.51.100.1"}
+	for k, v := range browserHeaders {
+		hdr[k] = v
+	}
+	h.get("/", hdr)
+	if h.lastHdr.Get("X-Forwarded-Prefix") != "/shop" || h.lastHdr.Get("X-Forwarded-Port") != "443" ||
+		h.lastHdr.Get("X-Original-Url") != "" || h.lastHdr.Get("X-Client-Ip") != "" {
+		t.Errorf("behind your own proxy behind Cloudflare: %v", h.lastHdr)
+	}
+	// Straight from the CDN, the peer is no proxy of yours.
+	r := httptest.NewRequest("GET", "/", nil)
+	if v := h.srv.via(r, netip.MustParseAddr("104.16.0.1")); v.ownPeer || !v.trustedPeer {
+		t.Errorf("from Cloudflare: %+v", v)
+	}
+	if v := h.srv.via(r, netip.MustParseAddr("127.0.0.1")); !v.ownPeer {
+		t.Errorf("from your own: %+v", v)
+	}
+}
+
+// From a peer not in trusted_proxies, the forwarding headers are the
+// client's own and go.
+func TestForwardedByUntrusted(t *testing.T) {
+	h := newHarness(t, "")
+	hdr := map[string]string{"X-Forwarded-Prefix": "/shop", "X-Forwarded-Port": "8443", "X-Forwarded-Server": "x", "X-Forwarded-Ssl": "on"}
+	for k, v := range browserHeaders {
+		hdr[k] = v
+	}
+	h.get("/", hdr)
+	for k := range hdr {
+		if strings.HasPrefix(k, "X-Forwarded-") && h.lastHdr.Get(k) != "" {
+			t.Errorf("%s went on: %q", k, h.lastHdr.Get(k))
+		}
 	}
 }

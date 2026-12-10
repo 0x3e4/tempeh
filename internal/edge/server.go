@@ -444,7 +444,11 @@ type reqCtx struct {
 	trustedPeer bool
 	// vouched: the peer's word on the client holds; not where a named
 	// proxy's proof (proxy_proof) was required and not there.
-	vouched      bool
+	vouched bool
+	// named: the named proxy it came through (cloudflare), "" for none
+	named string
+	// ownPeer: the peer is a proxy of your own (trusted_proxies by address)
+	ownPeer      bool
 	body         *body.Inspector // nil without a body
 	enforceBody  bool
 	bodyFailed   atomic.Bool // the streamed body ended on the client's side (inspected)
@@ -574,7 +578,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	v := s.via(r, peer)
 	s.noteProof(v)
 	s.dropProof(r)
-	rc := &reqCtx{trustedPeer: v.trustedPeer, vouched: v.trustedPeer && !v.unproven, auth: auth}
+	rc := &reqCtx{trustedPeer: v.trustedPeer, vouched: v.trustedPeer && !v.unproven, named: v.named, ownPeer: v.ownPeer, auth: auth}
 	defer func() { s.releaseMCP(rc, rc.mcpReserved) }() // the message is held until the request is done
 	defer func() { s.apiBuffered.Add(-rc.apiReserved) }()
 	req := s.buildRequest(r, peer, v)
@@ -1613,7 +1617,8 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	// nothing); in a spelling with "_" they always go.
 	keep := rc.req.Method != r.Method
 	for k := range r.Header {
-		if untrustedHeader(k, rc.vouched) || isOverrideHeader(k) && (!keep || !isOwnSpelling(k)) {
+		if untrustedHeader(k, rc.vouched && (rc.named == "" || s.saidByProxy(k, rc.named) || rc.ownPeer && forwardedBy[k])) || otherProxys(k, rc.named) ||
+			s.otherClientHeader(k, rc.vouched, rc.named) || isOverrideHeader(k) && (!keep || !isOwnSpelling(k)) {
 			r.Header.Del(k)
 		}
 	}
@@ -1718,7 +1723,13 @@ var setByTempeh = map[string]bool{"X-Real-Ip": true, "X-Forwarded-For": true, "X
 var clientSaid = map[string]bool{"True-Client-Ip": true, "X-Client-Ip": true, "Cf-Connecting-Ip": true,
 	"Cf-Connecting-Ipv6": true, "Fastly-Client-Ip": true, "X-Cluster-Client-Ip": true, "X-Original-Forwarded-For": true,
 	"X-Forwarded-Port": true, "X-Forwarded-Prefix": true, "X-Forwarded-Server": true, "X-Forwarded-Ssl": true,
-	"X-Original-Url": true, "X-Rewrite-Url": true, "Cf-Ipcountry": true}
+	"X-Original-Url": true, "X-Rewrite-Url": true, "Cf-Ipcountry": true, "Cloudfront-Viewer-Address": true,
+	"Cloudfront-Viewer-Country": true}
+
+// forwardedBy are the headers of clientSaid that say how a proxy of your own
+// was reached (Traefik's StripPrefix, an ALB's port): from it they go on
+// with a CDN in front too, as nothing routes or names a client by them.
+var forwardedBy = map[string]bool{"X-Forwarded-Port": true, "X-Forwarded-Prefix": true, "X-Forwarded-Server": true, "X-Forwarded-Ssl": true}
 
 // untrustedHeader reports whether the header named k must not reach the
 // upstream: tempeh's own (X-Tempeh-*) as a client sent them; the same, or
@@ -1917,7 +1928,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, v via) *engine.R
 	// What the named proxy says of the client (its country, its JA4) is
 	// the sender's own words when its proof was required and not there.
 	vouched := trustedPeer && !v.unproven
-	if vouched && s.cfg.GeoIP.Header != "" {
+	if vouched && s.cfg.GeoIP.Header != "" && !otherProxys(s.cfg.GeoIP.Header, v.named) {
 		req.Client.Country = geo.Normalize(r.Header.Get(s.cfg.GeoIP.Header))
 	}
 	// A trusted proxy that forwards another client's request: the connection
@@ -1969,7 +1980,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, v via) *engine.R
 		req.TLS = engine.TLSInfo{Source: "edge", Present: true, Version: tlsVersionName(r.TLS)}
 		req.TLS.Group, req.TLS.PQ = tlsGroup(r.TLS)
 		req.TLS.PQOffered = req.TLS.PQ // it offered the one agreed, at least
-	} else if vouched && s.cfg.JA4Header != "" {
+	} else if vouched && s.cfg.JA4Header != "" && !otherProxys(s.cfg.JA4Header, v.named) {
 		if ja4 := r.Header.Get(s.cfg.JA4Header); ja4 != "" {
 			req.TLS = engine.TLSInfo{Source: "header", Present: true, JA4: ja4, ALPN: alpnFromJA4(ja4)}
 		}

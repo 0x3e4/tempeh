@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/search"
@@ -162,9 +161,9 @@ func maskAddresses(s string, show func(string) string) string {
 // addressField says whether a search field holds client addresses that an
 // event keeps as pseudonyms: the client's, a word anywhere, and the headers
 // that carry addresses (headers.x-forwarded-for).
-func addressField(f string) bool {
+func (a *API) addressField(f string) bool {
 	if h, ok := strings.CutPrefix(f, "headers."); ok {
-		return edge.IsAddressHeader(h)
+		return a.Edge.AddressHeader(h)
 	}
 	return f == "" || f == "client_ip"
 }
@@ -193,15 +192,15 @@ func (a *API) asHeld(q url.Values) (url.Values, error) {
 			return nil, errors.New("q: " + err.Error())
 		}
 		for _, t := range query.Terms() {
-			if t.Network() || addressField(t.Field) && addressLike(t) {
+			if t.Network() || a.addressField(t.Field) && addressLike(t) {
 				return nil, errors.New("q: " + t.Field + ":" + t.Value + ": " + errNoNetworks.Error())
 			}
-			if addressField(t.Field) && hidesAddress(t) {
+			if a.addressField(t.Field) && hidesAddress(t) {
 				return nil, errors.New("q: " + t.Value + ": " + errAddressInside.Error())
 			}
 		}
 		c.Set("q", query.Rewrite(func(t search.Term) (string, bool) {
-			if !addressField(t.Field) || t.Pattern {
+			if !a.addressField(t.Field) || t.Pattern {
 				return "", false
 			}
 			if p, err := netip.ParsePrefix(t.Value); err == nil && p.Bits() == p.Addr().BitLen() {

@@ -301,13 +301,16 @@ cluster:
 # tempeh is the first hop, otherwise clients could spoof their address.
 # The audit log reads it too: a proxy listed here in front of the dashboard
 # or the admin API makes it name the person's address, not the proxy's.
-# Addresses, ranges, or a proxy by name: cloudflare (its published ranges,
-# built in and updated with tempeh's releases). Read at startup.
+# Addresses, ranges, or a CDN by name: cloudflare, cloudfront, fastly (its
+# published ranges, built in and updated with tempeh's releases). Read at
+# startup.
 trusted_proxies: []       # or TEMPEH_TRUSTED_PROXIES, comma-separated; [cloudflare, 10.0.0.0/8]
 # With a CDN named there: the proof it sets on its requests to you, so its
 # other customers cannot name the client (docs/behind-a-cdn.md).
 # proxy_proof:
 #   cloudflare: {header: X-Origin-Proof, secret_file: /run/secrets/cdn-proof, require: false}
+#   # Fastly needs client_header: a header its VCL sets to client.ip.
+#   fastly: {header: X-Origin-Proof, secret_file: /run/secrets/fastly-proof, client_header: X-Client-Address}
 # Hosts only to be reached through trusted_proxies (a CDN in front): a
 # request for one that comes straight to tempeh gets 403 before any rule.
 # Patterns as hosts has them, "*" for every host; a lock on some hosts

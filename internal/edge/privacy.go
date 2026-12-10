@@ -18,12 +18,28 @@ import (
 
 // addressHeaders are the request headers that carry client addresses.
 var addressHeaders = []string{"x-forwarded-for", "x-real-ip", "forwarded", "cf-connecting-ip", "cf-connecting-ipv6",
-	"true-client-ip", "x-client-ip", "fastly-client-ip", "x-cluster-client-ip", "x-original-forwarded-for"}
+	"true-client-ip", "x-client-ip", "fastly-client-ip", "x-cluster-client-ip", "x-original-forwarded-for", "cloudfront-viewer-address"}
 
 // IsAddressHeader says whether name (lowercase) is a header that carries
 // client addresses: one whose addresses an event holds as pseudonyms with
 // privacy.addresses: pseudonymize.
 func IsAddressHeader(name string) bool { return slices.Contains(addressHeaders, name) }
+
+// AddressHeader is IsAddressHeader, and a client_header of proxy_proof too.
+func (s *Server) AddressHeader(name string) bool {
+	return IsAddressHeader(name) || slices.ContainsFunc(s.addressHeaders(), func(h string) bool { return h == name })
+}
+
+// addressHeaders are addressHeaders and the client_headers of proxy_proof.
+func (s *Server) addressHeaders() []string {
+	headers := addressHeaders
+	for _, p := range s.cfg.ProxyProof {
+		if p.ClientHeader != "" && !slices.Contains(headers, p.ClientHeader) {
+			headers = append(slices.Clip(headers), p.ClientHeader) // lowercase
+		}
+	}
+	return headers
+}
 
 // shown is an address (or network) as tempeh keeps and shows it: itself,
 // or its pseudonym.
@@ -39,7 +55,7 @@ func (s *Server) pseudonymize(ev *events.Event) {
 	r.ClientIP = s.Privacy.Of(r.ClientIP)
 	r.Client.Net = s.Privacy.Of(r.Client.Net)
 	copied := false
-	for _, h := range addressHeaders {
+	for _, h := range s.addressHeaders() {
 		v, ok := r.Headers[h]
 		if !ok {
 			continue

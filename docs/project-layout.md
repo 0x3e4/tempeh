@@ -13,6 +13,7 @@
 ├── scripts/docs.sh       makes docs/ into the documentation site (with docs.awk)
 ├── scripts/fuzz.sh       runs every fuzz target, one after another
 ├── scripts/landmask.go   the dashboard's world map, countrymask.go its countries, countrycells.go their cells for internal/geo
+├── scripts/cdnranges.go  the ranges of the CDNs trusted_proxies knows by name, before a release
 ├── mkdocs.yml            the documentation site's pages and theme
 ├── Makefile              build, test, vet, bench, fuzz, sigma-sync, check, docker, demo
 ├── Dockerfile            build → distroless runtime, plus the enforcer and docs targets

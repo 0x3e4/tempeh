@@ -2116,6 +2116,8 @@
 
   // The log system older decisions are read back from, by its own name.
   const SOURCES = { graylog: "Graylog", loki: "Loki", opensearch: "OpenSearch", elasticsearch: "Elasticsearch" };
+  // The proxies trusted_proxies knows by name (req.proxy), by their own name.
+  const PROXY_NAMES = { cloudflare: "Cloudflare", cloudfront: "CloudFront", fastly: "Fastly" };
   const sourceName = (s) => Object.hasOwn(SOURCES, s || "") ? SOURCES[s] : clean(s || "");
   const historyName = () => sourceName(state.history);
   const backToMemory = () => el("button", { type: "button", class: "btn", onclick: () => { state.hist = null; afterPage(); } }, tr("back to the decisions in memory"));
@@ -2239,7 +2241,7 @@
       country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
       asn: () => keys("networks").map(asnOf),
       backend: () => of((e) => e.request.backend),
-      proxy: () => ["cloudflare", "trusted"],
+      proxy: () => ["cloudflare", "cloudfront", "fastly", "trusted"],
       user_agent: () => of((e) => (e.request.headers || {})["user-agent"]),
       ja4: () => keys("ja4").concat(of((e) => (e.request.tls || {}).ja4)),
       mcp_endpoint: () => keys("mcp_calls"),
@@ -2957,7 +2959,7 @@
       onclick: () => filterQuery("proxy_proof:" + r.proxy_proof) }, mark(PROOF[r.proxy_proof][0], PROOF[r.proxy_proof][1])) : null;
     if (r.proxy || proof) {
       facts.push([tr("came through"), el("span", { class: "acts" },
-        r.proxy ? el("button", { type: "button", class: "link", title: tr("Show the decisions that came through it"), onclick: () => filterQuery("proxy:" + r.proxy) }, r.proxy === "cloudflare" ? "Cloudflare" : tr("a trusted proxy"))
+        r.proxy ? el("button", { type: "button", class: "link", title: tr("Show the decisions that came through it"), onclick: () => filterQuery("proxy:" + r.proxy) }, Object.hasOwn(PROXY_NAMES, r.proxy) ? PROXY_NAMES[r.proxy] : tr("a trusted proxy"))
           : el("span", { class: "meta" }, tr("not taken as the named proxy's")),
         proof)]);
     }
