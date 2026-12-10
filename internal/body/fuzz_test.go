@@ -14,6 +14,11 @@ var fuzzTypes = []string{
 	"application/json",
 	"application/xml",
 	"text/plain",
+	// Content-Types that also name JSON, as Laravel reads them
+	"application/x-www-form-urlencoded; a=/json",
+	`multipart/related; type="application/json"`,
+	mpType + "; a=/json",
+	"application/xml; a=+json",
 }
 
 // FuzzInspector streams arbitrary bodies of every type the inspector
@@ -32,6 +37,10 @@ func FuzzInspector(f *testing.F) {
 	f.Add(uint8(2), []byte(`{"a":[1,{"b":"\"}"}],"__proto__":{}}`))
 	f.Add(uint8(3), []byte(`<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x "y">]><a><b c="d">&x;</b><!-- --></a>`))
 	f.Add(uint8(4), []byte("just text"))
+	f.Add(uint8(5), []byte(" {\"_method\":\"DELETE\"}"))
+	f.Add(uint8(6), []byte("\r\n[1]"))
+	f.Add(uint8(7), []byte("--XyZ\r\nContent-Disposition: form-data; name=a\r\n\r\n{\r\n--XyZ--"))
+	f.Add(uint8(8), []byte("<a>{}</a>"))
 	f.Fuzz(func(t *testing.T, kind uint8, body []byte) {
 		if len(body) > 8<<10 {
 			return // byte by byte is quadratic in places; the bugs are in short bodies

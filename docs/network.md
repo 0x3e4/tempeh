@@ -308,16 +308,28 @@ servers run the POST) and other methods never keep them. A spelling with `_` alw
 Set `keep` only for an app that reads the header. On one that does not,
 tempeh would judge a method the app never runs.
 
-The `_method` parameter is not covered. Laravel and Symfony also read it
-from the query (`POST /x?_method=DELETE`), Rails from the form. A rule
-can block it in the query where your app has it on (PHP reads ` _method`
-and `.method` as `_method` too):
+The `_method` parameter does the same in the query and the body:
+Symfony reads it from the query and a form (`POST /x?_method=DELETE`),
+Laravel from JSON too, Rails from a form. PHP reads ` _method`,
+`.method` and `_method%00x` as `_method` too, Rack 2 `[_method]`. The
+default rule `method-parameter` blocks a POST that names it. It is off,
+as Laravel's own forms send it for PUT and DELETE. Turn it on where
+your app reads the parameter and nothing of yours sends it:
 
 ```yaml
-- id: method-parameter
-  when: req.method == "POST" && req.query_decoded.matches('(^|&)[ +]*[_. ]method')
-  action: block
+rule_modes:
+  method-parameter: enforce
 ```
+
+It sees the whole query, but only the body's first 32 field names in the
+first `limits.buffer_body` bytes: a form padded past them hides one.
+[`limits.body.deny_fields`](request-bodies.md#request-bodies) with
+`_method` finds that exact name anywhere in a form or JSON, but not
+PHP's other spellings. Some of Rack's readings stay open to both: a POST
+without Content-Type, which Rack reads as a form, and an upload part
+named by `Content-ID`, with a backslash in its quoted name or with
+`name=` inside another quoted parameter (`x="; name=_method"`), as
+Rack 2 reads it. Where the parameter matters, turn it off in the app.
 
 With [auth requests](auth-requests-nginx-traefik-caddy.md#auth-requests-nginx-traefik-caddy),
 your proxy passes the request on as it is, and tempeh cannot take

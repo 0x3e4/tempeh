@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A default rule, `method-parameter`, blocks a POST whose query, form or
+  JSON names `_method` (also as PHP and Rack 2 spell it), which Symfony,
+  Laravel and Rails run as the method it names. It ships off, as
+  Laravel's own forms send it: turn it on where nothing of yours does.
+  It sees the body's first 32 field names only (docs "Network").
 - tempeh's own listeners (the MCP listener, the dashboard, the admin API)
   warn in the log when a peer not in `trusted_proxies` sends
   `X-Forwarded-For`, once per listener and peer. A proxy publishing the
@@ -40,8 +45,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   requests, which tempeh cannot strip, a request with an override header
   it would not keep is blocked. The network page,
   `tempeh ctl network -method-override` and `PUT /v1/network` set it.
-  The `_method` parameter is not covered: docs "Network" has a rule for
-  the query.
 - Role names are compared without case for the letters A to Z only, a
   subject exactly. Before, Unicode's folding let `ſ` stand for `s`.
 
@@ -63,6 +66,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Laravel reads a body as JSON when `/json` or `+json` stands anywhere in
+  its Content-Type (`text/plain; a=/json`), which tempeh did not inspect.
+  Such a body is now inspected as JSON, and a form, upload or XML whose
+  Content-Type also names JSON is refused as `content_type` when its body
+  starts as a JSON object or array. A field name padded with leading
+  spaces, which PHP drops, no longer pushes the name out of `body.fields`.
 - Events kept the signed word of an identity proxy in front of tempeh
   (`Cf-Access-Jwt-Assertion`, `X-Goog-Iap-Jwt-Assertion`,
   `X-Amzn-Oidc-Data`): anyone who reads the events could send it on as

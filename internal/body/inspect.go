@@ -57,13 +57,16 @@ const (
 // Parsing more strictly than the backend would let a body hide parts from
 // the limits.
 type Inspector struct {
-	mu       sync.Mutex
-	lim      *Limits
-	info     engine.BodyInfo
-	err      *Violation
-	kind     kind
-	size     int64
-	formSize int64
+	mu    sync.Mutex
+	lim   *Limits
+	info  engine.BodyInfo
+	err   *Violation
+	kind  kind
+	sniff bool // Laravel reads this form, upload or XML as JSON
+	// and the same, decompressed
+	sniffInflated bool
+	size          int64
+	formSize      int64
 
 	// multipart
 	delim    []byte // "\n--" + boundary
@@ -114,6 +117,14 @@ func NewInspector(h http.Header, length int64, lim *Limits) *Inspector {
 	if m := int64(lim.MaxSize); m > 0 && length > m {
 		in.fail("max_size", "Content-Length %d larger than %s (limits.body.max_size)", length, human(m))
 	}
+	// Laravel reads the body as JSON, PHP and the rest as a form, upload
+	// or XML: either reading would leave the other uninspected. Laravel
+	// finds keys only in an object or array, which no such body starts
+	// with, so the first byte decides (multipart/related names a JSON root
+	// in its type parameter).
+	if t := in.info.Type; (t == "form" || t == "multipart" || t == "xml") && laravelJSON(ct) {
+		in.sniff = true
+	}
 	switch in.info.Type {
 	case "form":
 		in.kind = form
@@ -133,12 +144,14 @@ func NewInspector(h http.Header, length int64, lim *Limits) *Inspector {
 	case "xml":
 		in.kind = xmlKind
 	}
-	if in.kind != none {
-		// Servers that decompress request bodies (Express does by default)
-		// parse what tempeh would not see compressed.
+	if in.kind != none || in.sniff {
+		// Servers that decompress request bodies (Express does by default,
+		// Apache in front of PHP with a DEFLATE input filter) parse what
+		// tempeh would not see compressed.
 		switch enc := strings.ToLower(strings.TrimSpace(h.Get("Content-Encoding"))); enc {
 		case "", "identity":
 		case "gzip", "x-gzip", "deflate":
+			in.sniffInflated = in.sniff
 			in.startInflate(enc)
 		default:
 			in.fail("encoding", "body in Content-Encoding %s, which tempeh cannot inspect", short(enc))
@@ -159,6 +172,12 @@ func (in *Inspector) Write(p []byte) error {
 		in.fail("max_size", "larger than %s (limits.body.max_size)", human(m))
 		return in.result()
 	}
+	if in.sniff {
+		in.sniffJSON(p, &in.sniff) // as sent, as PHP reads it
+		if in.err != nil {
+			return in.result()
+		}
+	}
 	if f := in.inflate; f != nil {
 		// The decompressing goroutine scans under the lock.
 		in.mu.Unlock()
@@ -170,8 +189,30 @@ func (in *Inspector) Write(p []byte) error {
 	return in.result()
 }
 
+// sniffJSON refuses a body Laravel would decode to keys: its first byte
+// after whitespace opens a JSON object or array. on is cleared once the
+// first such byte is seen.
+func (in *Inspector) sniffJSON(p []byte, on *bool) {
+	for _, c := range p {
+		if isSpace(c) {
+			continue
+		}
+		*on = false
+		if c == '{' || c == '[' {
+			in.fail("content_type", "JSON body under a %s Content-Type that also names JSON, which backends read differently", in.info.Type)
+		}
+		return
+	}
+}
+
 // scan inspects body bytes (decompressed, if they were compressed).
 func (in *Inspector) scan(p []byte) {
+	if in.sniffInflated {
+		in.sniffJSON(p, &in.sniffInflated) // as a decompressing server hands it on
+		if in.err != nil {
+			return
+		}
+	}
 	switch in.kind {
 	case form:
 		in.formSize += int64(len(p))
@@ -268,6 +309,10 @@ func (in *Inspector) field(name string, file bool) {
 	l := in.lim
 	if len(in.info.Fields) < maxNames {
 		kept := name
+		if len(kept) > maxKeptName {
+			// PHP drops leading spaces: padding them in must not cut off the name.
+			kept = strings.TrimLeft(kept, " ")
+		}
 		if len(kept) > maxKeptName {
 			kept = kept[:maxKeptName]
 		}
@@ -552,9 +597,23 @@ func typeOf(ct string) string {
 	case mt == "text/xml" || mt == "application/xml" || strings.HasPrefix(mt, "application/") && strings.HasSuffix(mt, "+xml"):
 		return "xml" // not image/svg+xml: uploaded drawings often carry a DOCTYPE
 	case strings.HasPrefix(mt, "text/"):
+		if laravelJSON(ct) {
+			return "json"
+		}
 		return "text"
 	}
+	if laravelJSON(ct) {
+		return "json"
+	}
 	return "other"
+}
+
+// laravelJSON reports whether Laravel reads a body of this Content-Type as
+// JSON: it looks for "/json" or "+json" anywhere in the header
+// (Request::isJson), parameters included.
+func laravelJSON(ct string) bool {
+	ct = strings.ToLower(ct)
+	return strings.Contains(ct, "/json") || strings.Contains(ct, "+json")
 }
 
 // trimSpaceLeft takes off what any parser may take for space in front:

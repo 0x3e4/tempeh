@@ -259,6 +259,19 @@ func TestCompressed(t *testing.T) {
 	if in := run("application/x-www-form-urlencoded", "gzip", gz("a=1&b=2"), limits(t, nil)); in.Err() != nil || in.Info().FieldCount != 2 || !in.Info().Complete {
 		t.Errorf("gzip form: %v %+v", in.Err(), in.Info())
 	}
+	// Laravel behind a server that decompresses reads JSON as it does
+	// uncompressed; a body that only claims gzip is read as sent.
+	for _, ct := range []string{"application/x-www-form-urlencoded; a=/json", `multipart/related; type="application/json"`} {
+		if in := run(ct, "gzip", gz(` {"_method":"DELETE"}`), limits(t, nil)); in.Err() == nil || in.Err().Limit != "content_type" {
+			t.Errorf("%q gzip JSON: %v", ct, in.Err())
+		}
+		if in := run(ct, "gzip", []byte(`{"_method":"DELETE"}`), limits(t, nil)); in.Err() == nil || in.Err().Limit != "content_type" {
+			t.Errorf("%q JSON that claims gzip: %v", ct, in.Err())
+		}
+	}
+	if in := run("application/x-www-form-urlencoded; a=/json", "gzip", gz("a=1"), limits(t, nil)); in.Err() != nil || in.Info().FieldCount != 1 {
+		t.Errorf("gzip form naming JSON: %v %+v", in.Err(), in.Info())
+	}
 	var z bytes.Buffer
 	zw := zlib.NewWriter(&z)
 	zw.Write([]byte(`<!DOCTYPE x><x/>`))
@@ -451,5 +464,58 @@ func TestBoundaryWord(t *testing.T) {
 	}
 	if b, ok, two := Boundary("multipart/form-data"); ok || two || b != "" {
 		t.Errorf("none: %q %v %v", b, ok, two)
+	}
+}
+
+// Laravel reads a body as JSON when "/json" or "+json" stands anywhere in
+// its Content-Type: a text or other type is inspected as JSON; a form,
+// upload or XML that also names JSON is refused, as PHP and the others
+// read the body as that.
+func TestLaravelJSON(t *testing.T) {
+	for ct, want := range map[string]string{
+		"text/plain; a=/json":           "json",
+		"application/octet-stream+json": "json",
+		"application/x-foo; x=+JSON":    "json",
+		"text/plain":                    "text",
+		"application/x-foo":             "other",
+	} {
+		if got := MediaType(ct); got != want {
+			t.Errorf("%q: %s, want %s", ct, got, want)
+		}
+	}
+	in, v := inspect(t, "text/plain; a=/json", `{"__proto__":1}`, limits(t, nil))
+	if v == nil || v.Limit != "deny_fields" {
+		t.Errorf("JSON in text: %v %+v", v, in.Info())
+	}
+	for _, ct := range []string{"application/x-www-form-urlencoded; a=/json", mpType + "; a=/json", "application/xml; x=+json"} {
+		for _, body := range []string{`{"_method":"DELETE"}`, "\r\n\t [{}]"} {
+			if _, v := inspect(t, ct, body, limits(t, nil)); v == nil || v.Limit != "content_type" {
+				t.Errorf("%q %q: %v, want content_type", ct, body, v)
+			}
+		}
+	}
+	if in, v := inspect(t, "application/x-www-form-urlencoded; a=/json", " _method=DELETE", limits(t, nil)); v != nil || !slices.Equal(in.Info().Fields, []string{" _method"}) {
+		t.Errorf("form that is no JSON: %v %q", v, in.Info().Fields)
+	}
+	if _, v := inspect(t, "application/xml; x=+json", "<a>{}</a>", limits(t, nil)); v != nil {
+		t.Errorf("XML that is no JSON: %v", v)
+	}
+	// RFC 2387 names the root part's type: an upload like any other.
+	related := `multipart/related; type="application/json"; boundary=XyZ`
+	body := mp("Content-Disposition: form-data; name=\"__proto__\"\r\n\r\n{\"a\":1}")
+	if in, v := inspect(t, related, body, limits(t, nil)); v == nil || v.Limit != "deny_fields" {
+		t.Errorf("multipart/related: %v %+v", v, in.Info())
+	}
+	if _, v := inspect(t, related, mp("Content-Type: application/json\r\n\r\n{\"a\":1}"), limits(t, nil)); v != nil {
+		t.Errorf("multipart/related: %v", v)
+	}
+}
+
+// PHP drops a name's leading spaces: however many, the name is kept for
+// the rules.
+func TestFieldLeadingSpaces(t *testing.T) {
+	in, v := inspect(t, "application/x-www-form-urlencoded", strings.Repeat("+", 300)+"_method=DELETE", limits(t, nil))
+	if v != nil || len(in.Info().Fields) != 1 || in.Info().Fields[0] != "_method" {
+		t.Errorf("%v %q", v, in.Info().Fields)
 	}
 }

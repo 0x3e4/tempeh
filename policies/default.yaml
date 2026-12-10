@@ -93,6 +93,23 @@ rules:
     action: block
     report: [web_app_attack, hacking]
 
+  - id: method-parameter
+    tags: [exploit]
+    title: POST run as another method by a _method parameter
+    # Symfony reads _method from the query and a form, Laravel from JSON
+    # too, Rails from a form, and run the POST as the method it names:
+    # rules, routes and the API check judged a POST. PHP drops leading
+    # spaces from a name, reads a "." as "_" and ends it at a NUL; Rack 2
+    # drops "[" and "]" around it. Off: turn it on where your app reads the
+    # parameter and nothing of yours sends it (docs "Network"). It sees the
+    # whole query, and the body's first 32 field names.
+    when: >
+      req.method == "POST"
+      && (req.query_decoded.matches('(^|&) *[_.]method(\\[|=|&|\\x00|$)')
+        || body.fields.exists(f, f.matches('^[ \\[\\]]*[_.]method(\\[|\\]|\\x00|$)')))
+    action: block
+    mode: off
+
   - id: base64-bad-padding
     tags: [exploit]
     title: Base64 with padding no encoder writes (Java4Shell)

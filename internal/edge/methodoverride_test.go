@@ -183,3 +183,46 @@ func TestMethodOverrideMCP(t *testing.T) {
 		t.Errorf("judged %s, kind %q", ev.Request.Method, ev.Request.MCP.Kind)
 	}
 }
+
+// The method-parameter rule, off as shipped: on, it blocks a POST whose
+// query, form or JSON names _method as PHP and Rack read it.
+func TestMethodParameterRule(t *testing.T) {
+	if _, ev := newHarness(t, "").post("", "application/x-www-form-urlencoded", []byte("_method=DELETE"), false); findMatch(ev, "method-parameter") != nil {
+		t.Error("matched while off")
+	}
+	h := newHarness(t, "rule_modes: {method-parameter: enforce}\n")
+	for _, c := range []struct {
+		query, ctype, body string
+		blocked            bool
+	}{
+		{"_method=DELETE", "", "", true},
+		{"a=1&%5Fmethod=PUT", "", "", true},
+		{"%20_method=PUT", "", "", true},
+		{"+.method=PUT", "", "", true},
+		{"_method[]=PUT", "", "", true},
+		{"", "application/x-www-form-urlencoded", "a=1&_method=DELETE", true},
+		{"", "application/x-www-form-urlencoded", "+.method=DELETE", true},
+		{"", "application/json", `{"_method":"PATCH"}`, true},
+		{"_method%00x=DELETE", "", "", true},
+		{"", "application/x-www-form-urlencoded", "_method%00x=DELETE", true},
+		{"", "application/x-www-form-urlencoded", strings.Repeat("+", 200) + "_method=DELETE", true},
+		{"", "application/x-www-form-urlencoded", "%5B_method%5D=DELETE", true}, // Rack 2
+		{"", "application/x-www-form-urlencoded", "_method%5D=DELETE", true},
+		{"", "multipart/form-data; boundary=XyZ", "--XyZ\r\nContent-Disposition: form-data; name=\"_method\"\r\n\r\nDELETE\r\n--XyZ--\r\n", true},
+		{"", "text/plain; a=/json", `{"_method":"DELETE"}`, true}, // Laravel reads it as JSON
+		{"", "application/x-www-form-urlencoded; a=/json", "_method=DELETE", true},
+		{"x_method=1&_methods=2&method=3&+method=4", "application/x-www-form-urlencoded", "x_method=1&method=2&+method=3", false},
+	} {
+		req, _ := http.NewRequest("POST", h.front.URL+"/upload?"+c.query, strings.NewReader(c.body))
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		if c.ctype != "" {
+			req.Header.Set("Content-Type", c.ctype)
+		}
+		resp, ev := h.do(h.front.Client(), req)
+		if m := findMatch(ev, "method-parameter"); (m != nil) != c.blocked || c.blocked && resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%q %q: %d, matched %v", c.query, c.body, resp.StatusCode, m != nil)
+		}
+	}
+}

@@ -77,6 +77,17 @@ tempeh parses bodies as leniently as the backend does:
   either end. This is stricter than PHP, by design.
 - A request with two Content-Type headers is blocked, as a server that
   joins them hands the app another type.
+- A body is inspected as JSON where Laravel reads it so: `/json` or
+  `+json` anywhere in its Content-Type (`text/plain; a=/json`). A form,
+  upload or XML whose Content-Type also names JSON is refused
+  (`content_type`) when its body starts as a JSON object or array, the
+  only JSON Laravel finds keys in, as PHP and others read it as the form.
+  A compressed body counts as sent and decompressed, as a server in
+  front of PHP may hand it on.
+  An upload such as `multipart/related; type="application/json"` is
+  inspected as one.
+- A field name's leading spaces, which PHP drops, never push the name
+  out of what rules see in `body.fields`.
 - JSON keys are matched decoded (`__proto__`).
 - JSON and XML with NUL bytes (UTF-16, UTF-32) are refused
   (`json_encoding`, `xml_encoding`), because they could not be inspected.
