@@ -111,6 +111,17 @@ func (b *Bypasses) Gen() uint64 {
 // makes it): its own, the closest *.domain's, or the one for all hosts. The
 // closest wins, so one host can be under attack during a bypass for all.
 func (b *Bypasses) Active(host string) (Bypass, bool) {
+	return b.activeSkipping(host, "-") // no mode is "-": "" is a bypass's
+}
+
+// ActiveSkipping is Active with the entries of mode left out: what is in
+// effect for host while that mode does nothing (a waiting room left open
+// with features.waiting_room off).
+func (b *Bypasses) ActiveSkipping(host, mode string) (Bypass, bool) {
+	return b.activeSkipping(host, mode)
+}
+
+func (b *Bypasses) activeSkipping(host, skip string) (Bypass, bool) {
 	if b == nil {
 		return Bypass{}, false
 	}
@@ -121,7 +132,7 @@ func (b *Bypasses) Active(host string) (Bypass, bool) {
 	now := b.now()
 	running := func(key string) (Bypass, bool) {
 		e, ok := m[key]
-		return e, ok && now.Before(e.Until)
+		return e, ok && e.Mode != skip && now.Before(e.Until)
 	}
 	if e, ok := running(host); ok && host != "" {
 		return e, true

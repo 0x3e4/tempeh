@@ -562,3 +562,65 @@ func TestWaitingRoomPaths(t *testing.T) {
 		t.Errorf("bypassed: %+v", r.Room)
 	}
 }
+
+// With features.waiting_room false, nobody waits: not in a room left open
+// by hand, which waives no rule either, and tempeh opens none by itself
+// when the upstream is overloaded.
+func TestWaitingRoomTurnedOff(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.1]\nfeatures: {waiting_room: false}\nwaiting_room: {auto: {in_flight: 1, for: 10m}}\n")
+	h.srv.Room = room.New(room.NewMemory(), func(string) room.Options { return room.Options{Active: 1, Idle: time.Minute} })
+	h.srv.Load = room.NewLoad()
+	h.srv.Bypass.Set(state.Bypass{Host: "shop.example.com", Mode: state.ModeWait, Until: time.Now().Add(time.Hour)})
+	get := func(ip, path string) (*http.Response, engine.Request) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", h.front.URL+path, nil)
+		req.Host = "shop.example.com"
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("X-Forwarded-For", ip)
+		resp, err := h.front.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp, h.srv.Events.Recent(1, nil)[0].Request
+	}
+	for _, ip := range []string{"198.51.100.1", "203.0.113.2", "192.0.2.9"} {
+		if resp, req := get(ip, "/"); resp.StatusCode != 200 || req.Room.State != "" {
+			t.Errorf("%s waited: %d %+v", ip, resp.StatusCode, req.Room)
+		}
+	}
+	// The room left open is no bypass: what a rule blocks stays blocked.
+	if resp, _ := get("203.0.113.2", "/.env"); resp.StatusCode != 403 {
+		t.Errorf("a blocked request: %d", resp.StatusCode)
+	}
+	// Nor does it stand in for a wider one: an attack mode on every host
+	// holds there, a bypass on every host waives nothing there.
+	h.srv.Bypass.Set(state.Bypass{Host: state.AllHosts, Until: time.Now().Add(time.Hour)})
+	if resp, _ := get("203.0.113.2", "/.env"); resp.StatusCode != 403 {
+		t.Errorf("a wider bypass let it through: %d", resp.StatusCode)
+	}
+	h.srv.Bypass.Set(state.Bypass{Host: state.AllHosts, Mode: state.ModeAttack, Until: time.Now().Add(time.Hour)})
+	if resp, _ := get("192.0.2.77", "/"); resp.StatusCode == 200 {
+		t.Errorf("attack mode on every host passed over: %d", resp.StatusCode)
+	}
+	h.srv.Bypass.Remove(state.AllHosts)
+	// Overloaded: no room opened by itself.
+	h.srv.Bypass.Remove("shop.example.com")
+	host := stats.Host(strings.TrimPrefix(h.front.URL, "http://"))
+	go func() {
+		if resp, err := h.front.Client().Get(h.front.URL + "/slow"); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	for i := 0; i < 400 && h.srv.Load.Measures(time.Now())[host].InFlight == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.srv.WatchLoad(context.Background(), time.Now())
+	if b, ok := h.srv.Bypass.Active(host); ok {
+		t.Errorf("opened by itself: %+v", b)
+	}
+	close(h.hold)
+}

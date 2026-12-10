@@ -801,7 +801,7 @@ func cmdRun(args []string) error {
 	go func() {
 		var noted int64
 		for now := range tickUntil(ctx, time.Second) {
-			srv.Room.Tick(ctx, now)
+			srv.TickRooms(ctx, now)
 			srv.WatchLoad(ctx, now)
 			// The queues, for the statistics, once in every ten seconds: a
 			// tick that comes late or skips one second still takes its slot.

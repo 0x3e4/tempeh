@@ -97,6 +97,9 @@ func (e RoomEvent) doc(prequeue time.Duration) map[string]any {
 // setRoomEvent writes an event into waiting_room.events, or changes the
 // one of that name, and reloads: every worker with cluster.redis.
 func (a *API) setRoomEvent(w http.ResponseWriter, r *http.Request) {
+	if a.roomsOff(w) { // first: nothing of waiting_room told while it is off
+		return
+	}
 	var req RoomEvent
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -147,6 +150,9 @@ func (a *API) setRoomEvent(w http.ResponseWriter, r *http.Request) {
 // removeRoomEvent takes an event out of waiting_room.events. Open now, its
 // room closes, unless something else holds it open.
 func (a *API) removeRoomEvent(w http.ResponseWriter, r *http.Request) {
+	if a.roomsOff(w) { // first: nothing of waiting_room told while it is off
+		return
+	}
 	name := r.PathValue("name")
 	note(r, "name", name)
 	evs := a.Config().WaitingRoom.Events

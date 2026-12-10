@@ -638,9 +638,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	bypass, bypassed := s.Bypass.Active(stats.Host(req.Host))
+	roomsOn := s.roomsOn() // off: pickRoom puts no one in a room, a wait bypass left open included
+	if !roomsOn && bypassed && bypass.Mode == state.ModeWait {
+		// A room left open for this host holds no one: it does not stand
+		// in for an attack mode on *.domain or every host. Never for a
+		// wider bypass: the host stays enforced as it was.
+		if wider, ok := s.Bypass.ActiveSkipping(stats.Host(req.Host), state.ModeWait); ok && wider.Mode == state.ModeAttack {
+			bypass = wider
+		}
+	}
 	rc.attack = bypassed && bypass.Mode == state.ModeAttack
 	rc.wait = bypassed && bypass.Mode == state.ModeWait
-	if (!bypassed || rc.attack) && s.Room != nil && s.Room.Scheduled(stats.Host(req.Host), time.Now()) {
+	if roomsOn && (!bypassed || rc.attack) && s.Room != nil && s.Room.Scheduled(stats.Host(req.Host), time.Now()) {
 		rc.wait = true // an event holds the room open (waiting_room.events); a bypass a person set goes over it
 	}
 	s.pickRoom(r, rc, !bypassed || rc.attack || rc.wait)

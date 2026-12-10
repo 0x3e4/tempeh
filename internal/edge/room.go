@@ -67,7 +67,7 @@ func (s *Server) pickRoom(r *http.Request, rc *reqCtx, may bool) {
 	}
 	rc.roomKey = key
 	switch {
-	case except || s.Room == nil:
+	case except || s.Room == nil || !s.roomsOn():
 		rc.inRoom = false
 	case key == host:
 		rc.inRoom = rc.wait
@@ -268,6 +268,21 @@ func (s *Server) answerRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 			Lot: v.Lot, Waiting: max(v.Waiting-1, 0), Full: full, Opens: opens, Shuffle: v.Shuffle && !v.Lot}})
 }
 
+// roomsOn reports whether the waiting room may run (features.waiting_room):
+// off, no request waits, by hand, by load, by event or by path.
+func (s *Server) roomsOn() bool {
+	l := s.limits.Load()
+	return l == nil || !l.roomsOff
+}
+
+// TickRooms moves the rooms' queues on, once a second: none while
+// features.waiting_room is off.
+func (s *Server) TickRooms(ctx context.Context, now time.Time) {
+	if s.Room != nil && s.roomsOn() {
+		s.Room.Tick(ctx, now)
+	}
+}
+
 // AutoBy is who opened a waiting room tempeh opened by itself.
 const AutoBy = "tempeh"
 
@@ -281,7 +296,7 @@ const autoRoomReason = "upstream overloaded: "
 // set for the host, or for all hosts, stays theirs and is not touched.
 func (s *Server) WatchLoad(ctx context.Context, now time.Time) {
 	lim := s.limits.Load()
-	if s.Load == nil || s.Bypass == nil || lim.roomAuto == nil {
+	if s.Load == nil || s.Bypass == nil || lim.roomAuto == nil || lim.roomsOff {
 		return
 	}
 	for host, m := range s.Load.Measures(now) {
@@ -419,7 +434,7 @@ func acceptsJSON(accept string) bool {
 // NoteRooms writes down, for the statistics, how many wait in each room
 // open lately: the most of each minute is what the dashboard shows.
 func (s *Server) NoteRooms(now time.Time) {
-	if s.Room == nil || s.Stats == nil {
+	if s.Room == nil || s.Stats == nil || !s.roomsOn() {
 		return
 	}
 	st := s.Room.Statuses(now)

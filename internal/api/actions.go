@@ -139,7 +139,8 @@ func (a *API) withActions(h http.HandlerFunc) http.HandlerFunc {
 
 // actions tells the page what it may offer.
 func (a *API) actions(w http.ResponseWriter, r *http.Request) {
-	cfg := &a.Config().Dashboard
+	full := a.Config()
+	cfg := &full.Dashboard
 	p := whoFrom(r)
 	on := cfg.Actions && len(cfg.Hosts) > 0
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -153,6 +154,7 @@ func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 		"audit":   a.Audit != nil && p.role >= RoleAdmin,         // the Audit page
 		"backups": a.Backups != nil && on && p.role >= RoleAdmin, // the Backups page
 		"config":  a.configFileState(),                           // where changes to what tempeh.yaml holds go
+		"off":     full.Features.Off(),                           // features turned off: the page shows nothing of them
 	})
 }
 
@@ -576,6 +578,9 @@ func (a *API) setBypass(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "mode must be empty, attack or wait")
 		return
 	}
+	if req.Mode == state.ModeWait && a.roomsOff(w) {
+		return
+	}
 	// What an MCP client set is told by its reason: nobody else's starts so.
 	_, fromMCP := r.Context().Value(mcpGrantKey{}).(state.MCPGrant)
 	if !fromMCP && strings.HasPrefix(req.Reason, mcpReason) {
@@ -600,7 +605,7 @@ func (a *API) setBypass(w http.ResponseWriter, r *http.Request) {
 				for _, b := range entries {
 					list = append(list, b)
 				}
-				return mcpBypassRefused(covering(host, list), host, e.Mode, e.Until)
+				return mcpBypassRefused(covering(host, list), host, e.Mode, e.Until, roomsOffered(a))
 			})
 		}
 	}

@@ -415,3 +415,20 @@ the upstream's figures are this worker's. Prometheus has
 `tempeh_room_active`, `tempeh_room_capacity` and `tempeh_room_waiting`
 per host and `room` (empty for the host's own). The decisions page finds those that waited with
 `rule:waiting-room`.
+
+## Turned off
+
+A deployment that wants no waiting room at all sets
+`features.waiting_room: false` in tempeh.yaml (see
+[Turning features off](configuration.md#turning-features-off)). No request
+waits then, a room left open lets nobody past the rules, and the
+dashboard, the admin API, the MCP tools and `tempeh ctl` show nothing of
+it. `waiting_room` stays checked, so turning it on again finds it as
+written.
+
+A room opened for a host before the switch stays listed until it ends or
+is closed, marked as holding no one. It no longer stands in for an attack
+mode on `*.domain` or every host. A room on `*.domain` or every host no
+longer keeps an MCP client from challenging everyone on a host under it;
+one a person opened for the host itself stays theirs. Proposed events
+wait, and can be confirmed once the waiting room is on again.

@@ -224,7 +224,7 @@ func (s *Server) WriteMetrics(w io.Writer) {
 		}
 	}
 	if s.Room != nil {
-		if rooms := s.Room.Statuses(time.Now()); len(rooms) > 0 {
+		if rooms := s.Room.Statuses(time.Now()); len(rooms) > 0 && s.roomsOn() { // off: no room is open, whatever this worker read last
 			for _, m := range []struct {
 				name, help string
 				v          func(room.Status) float64

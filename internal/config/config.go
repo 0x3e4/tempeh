@@ -286,6 +286,10 @@ type Config struct {
 	NEL      nel.Options `yaml:"nel"`
 	nelHosts []string    // NEL.Hosts, normalized
 
+	// Features turns whole features off (docs "Configuration"): each is on
+	// unless set false. Applied on reload.
+	Features Features `yaml:"features"`
+
 	// PageScripts keeps an inventory of the scripts a site's pages run and
 	// where they send data, as browsers report it on a sample of page
 	// views, and alerts on a new origin (docs "Page scripts"). Applied on

@@ -75,6 +75,9 @@ var roomPathsAt = []string{"waiting_room", "rooms"}
 // that name where it stands (the order says which room takes a path), and
 // reloads: every worker with cluster.redis.
 func (a *API) setRoomPath(w http.ResponseWriter, r *http.Request) {
+	if a.roomsOff(w) { // first: nothing of waiting_room told while it is off
+		return
+	}
 	var req RoomPath
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -124,6 +127,9 @@ func (a *API) setRoomPath(w http.ResponseWriter, r *http.Request) {
 // removeRoomPath takes a room out of waiting_room.rooms: its paths wait
 // in the host's room again. Refused while an event names it.
 func (a *API) removeRoomPath(w http.ResponseWriter, r *http.Request) {
+	if a.roomsOff(w) { // first: nothing of waiting_room told while it is off
+		return
+	}
 	name := r.PathValue("name")
 	note(r, "name", name)
 	cfg := a.Config()
@@ -150,6 +156,9 @@ type RoomExcept struct {
 
 // setRoomExcept writes waiting_room.except, the whole list.
 func (a *API) setRoomExcept(w http.ResponseWriter, r *http.Request) {
+	if a.roomsOff(w) { // first: nothing of waiting_room told while it is off
+		return
+	}
 	var req RoomExcept
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())

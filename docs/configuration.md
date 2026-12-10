@@ -10,7 +10,7 @@ A reload takes up:
 | --- | --- |
 | Certificates | `tls` (but not `tls.reload`) |
 | Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `rule_exceptions`, `bots.categories` |
-| Where requests go | `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers`, `onion_location`, `nel`, `network`, `page_scripts`, `waiting_room`, `cache` |
+| Where requests go | `features`, `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers`, `onion_location`, `nel`, `network`, `page_scripts`, `waiting_room`, `cache` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi`, `markdown`, `agent_search` (but not `dir`) |
 | Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth`, `oidc` and `mcp.listen`, except `oidc.ask_name`), `write_config`, `backup.daily` |
@@ -27,6 +27,7 @@ the restart.
 | **`tls`** | certificates: one per site, picked by SNI, renewals picked up without a restart; `require_post_quantum` for the hosts whose clients must agree a [post-quantum](post-quantum.md#requiring-it) key exchange |
 | **`upstream`** | where allowed requests go: one address or several, with `upstream_fail_timeout`, `upstream_health`, `upstream_timeout` and `upstream_balance` (see [Several upstreams](quick-start.md#several-upstreams), [Timeouts](routes-and-backends.md#timeouts) and [Balancing](routes-and-backends.md#balancing)); `upstream_sni_from_host` for a proxy that keeps its own certificates, `upstream_tls_verify` for an expired or self-signed one, `upstream_post_quantum` to refuse a classical handshake ([Post-quantum TLS](post-quantum.md#requiring-it)) |
 | **`routes`, `backends`** | hosts, and requests picked by path, method or a CEL condition, that go elsewhere than `upstream`; named sets of addresses routes share (see [Routes and backends](routes-and-backends.md#routes-and-backends)); `guarded` on what the dashboard writes, and `upstream_allow` for what those may reach anyway |
+| **`features`** | whole features turned off: off, a feature does not run and the dashboard, the API, the MCP tools and `tempeh ctl` show nothing of it (see [Turning features off](#turning-features-off)) |
 | **`waiting_room`** | how many visitors a host takes while its waiting room is open (`tempeh ctl wait`), how long an idle one keeps its place, per host; `auto`: opening it by itself when the upstream is overloaded; `events`: for a time; `rooms`: for some paths, `except`: paths that never wait (see [Waiting room](waiting-room.md#waiting-room)) |
 | **`nel`** | ask browsers to report what fails on the way to the sites (Network Error Logging), shown under *status* (see [Network errors](network-errors.md#network-errors-browsers-report)) |
 | **`network`** | gRPC calls passed on as gRPC: HTTP/2 to the upstream, bodies that stream from the start, tempeh's own answers as a gRPC status; what the upstream is told of the client (its country, `True-Client-IP`, a pseudo IPv4); for every host or one (see [Network](network.md#network)) |
@@ -70,6 +71,36 @@ the restart.
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |
 | **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy or OpenID Connect, roles by group, and its actions, and its [MCP server](mcp-access-to-tempeh.md#mcp-access-to-tempeh), and the documentation it serves under `docs/` (`docs_dir`, `docs_url`) |
 | **`fail_open`** | let requests through on internal errors (default `true`) |
+
+## Turning features off
+
+`features` turns a whole feature off, for a deployment that does not
+want it at all. Every feature is on unless set `false` here.
+
+```yaml
+features:
+  waiting_room: false
+```
+
+Off, a feature does not run: no request waits in a waiting room, by hand,
+by load, by event or by path, and a room left open lets nobody past the
+rules. The dashboard shows nothing of it (its page, its buttons, its
+settings), and the admin API, the MCP tools and `tempeh ctl` refuse it
+with 404. Its own section, `waiting_room`, is still checked and kept, so
+turning it on again finds it as written.
+
+`features` is set only in tempeh.yaml, by hand: a
+[restore](backup-and-restore.md#backup-and-restore) and the workers'
+config stream leave it as it is. A reload takes it up; a dashboard open
+then shows the change when it is loaded again.
+
+Each worker reads its own file. In a cluster, set the same `features` on
+every worker: one that still has a feature on runs it, and writes what it
+shares with the others.
+
+| Key | What goes |
+| --- | --- |
+| `waiting_room` | waiting rooms by hand, by load (`waiting_room.auto`), by event and per path; the *waiting rooms* page and *Open the waiting room*; `tempeh_waiting_rooms`, `tempeh_open_waiting_room`, `tempeh_propose_room_event` |
 
 Environment variables override the file where secrets or per-deployment values belong:
 

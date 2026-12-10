@@ -541,6 +541,8 @@ func (a *API) confirmRefused(pr state.MCPProposal, p who, rules ruleIndex) strin
 		return "tempeh does not know this kind of proposal"
 	case !pr.Open(time.Now()):
 		return "it is no longer open"
+	case pr.Kind == "room_event" && !roomsOffered(a):
+		return roomsOffWhy // refused before it is taken: on again, it can still be confirmed
 	case !m.Propose:
 		return "dashboard.mcp.propose is off"
 	case !a.Config().Dashboard.Actions:

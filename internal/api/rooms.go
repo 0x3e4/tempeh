@@ -49,6 +49,9 @@ type HostLoad struct {
 }
 
 func (a *API) roomsReport(w http.ResponseWriter, _ *http.Request) {
+	if a.roomsOff(w) {
+		return
+	}
 	cfg, now := a.Config(), time.Now()
 	rep := RoomsReport{Rooms: []room.Status{}, Load: []HostLoad{}, Auto: cfg.WaitingRoom.Auto.Auto,
 		Active: cfg.WaitingRoom.Active, Idle: cfg.WaitingRoom.Idle.String(), Measured: "30s", Hosts: roomHosts(cfg), Events: roomEvents(cfg, now), Paths: roomPaths(cfg), Except: append([]string{}, cfg.WaitingRoom.Except...), NewPerMinute: cfg.WaitingRoom.NewPerMinute, Queue: cfg.WaitingRoom.Queue, JSON: cfg.WaitingRoom.JSON}

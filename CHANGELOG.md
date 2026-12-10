@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `features` in tempeh.yaml turns whole features off; each is on unless
+  set `false`. The first is `waiting_room`: off, no request waits in a
+  room (by hand, by load, by event or per path), a room left open waives
+  no rule nor stands in for a wider attack mode, and the dashboard, the
+  admin API, the MCP tools and `tempeh ctl` show nothing of it. Proposed
+  room events wait until it is on again. Set only by hand, applied on
+  reload.
+
 ## [0.41.0] - 2026-12-09
 
 ### Changed

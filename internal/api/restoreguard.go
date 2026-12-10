@@ -34,7 +34,7 @@ var fileOnlyPaths = [][]string{
 	{"dashboard"}, {"trusted_proxies"}, {"proxy_proof"},
 	{"upstream_health"}, {"upstream_sni_from_host"}, {"upstream_tls_verify"},
 	{"challenge", "private_tokens"}, {"bots", "ranges"}, {"labyrinth", "corpus"},
-	{"pages", "logo"}, {"sigma", "sync"},
+	{"pages", "logo"}, {"sigma", "sync"}, {"features"},
 }
 
 // machinePathKey reports a key that names a file or a directory of this

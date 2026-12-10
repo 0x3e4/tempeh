@@ -1487,6 +1487,7 @@ self.tempehDE = {
   "Open the waiting room": "Den Warteraum öffnen",
   "Past the visitors the host takes (waiting_room), the others wait their turn on a page. Scripts get 503.": "Über die Besucher hinaus, die der Host aufnimmt (waiting_room), warten die anderen auf einer Seite, bis sie dran sind. Skripte bekommen 503.",
   "Waiting room open on {host} until {time}": "Warteraum offen auf {host} bis {time}",
+  "Waiting room left open on {host} until {time}: it holds no one, the waiting room is off": "Warteraum offen gelassen auf {host} bis {time}: er hält niemanden, der Warteraum ist aus",
   "Protection: enforcing, waiting room open": "Schutz: aktiv, Warteraum offen",
   "close the waiting room": "Warteraum schließen",
   "its proof holds": "sein Nachweis stimmt",

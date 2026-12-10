@@ -325,6 +325,12 @@ hide_response_headers: [Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Vers
 # Applied on reload (docs "Onion services (Tor)").
 # onion_location:
 #   shop.example.com: <56 letters>.onion
+# Whole features turned off: off, a feature does not run, and the dashboard,
+# the admin API, the MCP tools and tempeh ctl show nothing of it. Each is on
+# unless set false. Set only here, by hand; applied on reload (docs
+# "Configuration").
+# features:
+#   waiting_room: false
 # Network Error Logging: browsers (Chromium) report what fails on the way to
 # a site, also what never reached tempeh (names, TLS, resets, timeouts), to
 # /.tempeh/reports; shown under status. Only the browser's word: counted and

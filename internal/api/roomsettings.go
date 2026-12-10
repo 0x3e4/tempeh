@@ -62,9 +62,29 @@ func roomHosts(cfg *config.Config) []RoomHost {
 	return out
 }
 
+// roomsOffWhy is the answer to what the waiting room is asked while
+// features.waiting_room is off.
+const roomsOffWhy = "the waiting room is off (features.waiting_room in tempeh.yaml)"
+
+// roomsOff answers 404 and reports true when features.waiting_room is
+// off: nothing of the waiting room is read or changed then.
+func (a *API) roomsOff(w http.ResponseWriter) bool {
+	if a.Config().Features.WaitingRoomOn() {
+		return false
+	}
+	writeErr(w, http.StatusNotFound, roomsOffWhy)
+	return true
+}
+
+// roomsOffered offers the MCP tools of the waiting room while it is on.
+func roomsOffered(a *API) bool { return a.Config().Features.WaitingRoomOn() }
+
 // roomWritable answers the request and reports false when tempeh.yaml is
-// not written here.
+// not written here, or the waiting room is off.
 func (a *API) roomWritable(w http.ResponseWriter) bool {
+	if a.roomsOff(w) {
+		return false
+	}
 	yes, handled := a.toFile(w)
 	switch {
 	case handled:
@@ -80,6 +100,9 @@ func (a *API) roomWritable(w http.ResponseWriter) bool {
 // one, into tempeh.yaml and reloads: every worker with cluster.redis. A
 // room open now takes the new number at once.
 func (a *API) setRoomSettings(w http.ResponseWriter, r *http.Request) {
+	if a.roomsOff(w) { // first: nothing of waiting_room told while it is off
+		return
+	}
 	var req RoomSettings
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -203,6 +226,9 @@ func (a *API) setRoomSettings(w http.ResponseWriter, r *http.Request) {
 // removeRoomHost takes a host's entry out of waiting_room.hosts: it takes
 // waiting_room.active again.
 func (a *API) removeRoomHost(w http.ResponseWriter, r *http.Request) {
+	if a.roomsOff(w) { // first: nothing of waiting_room told while it is off
+		return
+	}
 	p, ok := config.HostPattern(r.PathValue("host"))
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "host: a host name, an address or *.domain")

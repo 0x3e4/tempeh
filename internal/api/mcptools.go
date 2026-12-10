@@ -89,7 +89,7 @@ var mcpTools = []mcpTool{
 		schema: obj(nil), run: readTool("/api/thresholds", nil)},
 	{name: "tempeh_waiting_rooms", title: "Waiting rooms",
 		desc:   "The waiting rooms: those open now and how full, each host's upstream load, the numbers of every room, the events set for a time, and the rooms for some paths.",
-		schema: obj(nil), run: readTool("/api/rooms", nil)},
+		schema: obj(nil), run: readTool("/api/rooms", nil), offered: roomsOffered},
 	{name: "tempeh_stats", title: "Traffic and top lists",
 		desc: "Requests, blocks, challenges and tarpits over a window, with the top clients, paths, rules, networks, countries, bots and responses.",
 		schema: obj(map[string]any{
@@ -172,7 +172,7 @@ var mcpTools = []mcpTool{
 			"host":    hostArg,
 			"minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
 			"reason":  str("why, for the audit log", 200),
-		}, "host", "minutes", "reason"), run: waitingRoomTool},
+		}, "host", "minutes", "reason"), run: waitingRoomTool, offered: roomsOffered},
 	{name: "tempeh_purge_cache", title: "Purge the cache", act: true, idempotent: true,
 		desc: "Drop what tempeh's response cache keeps of one host, or of the paths under a prefix there (every query of them), on every worker. " +
 			"For an answer that should not have been kept. The upstream serves the next requests again, and while it fails, " +
@@ -252,7 +252,7 @@ var mcpTools = []mcpTool{
 			"queue":            map[string]any{"type": "string", "enum": []string{"fifo", "random", "reject"}, "description": "how those who wait get in (left out: the room's)"},
 			"room":             map[string]any{"type": "string", "maxLength": 64, "description": "a room of waiting_room.rooms of that host (left out: the host's own)"},
 			"reason":           str("why, shown to the person who decides and kept in the audit log", 200),
-		}, "name", "host", "start", "end", "reason"), run: proposeRoomEventTool},
+		}, "name", "host", "start", "end", "reason"), run: proposeRoomEventTool, offered: roomsOffered},
 	{name: "tempeh_propose_ban", title: "Propose a wide ban", propose: true, writes: true, idempotent: true,
 		desc: "Propose a ban wider than tempeh_ban makes, for a time: a network wider than an IPv4 /24 or an IPv6 /48 (down to a /16 or a /32, on the internet only), " +
 			"or a TLS fingerprint (JA4) that no host's visitors brought lately, on every host. A swarm is banned by a person on the dashboard. " +
@@ -895,12 +895,19 @@ func covering(host string, entries []state.Bypass) []state.Bypass {
 // client next; one for all hosts or a *.domain too, as an entry for host
 // would go over it there. A waiting room never goes in place of an attack
 // mode, whoever started it: everyone challenged is more protection
-// against bots than a queue. And none is shortened.
-func mcpBypassRefused(cover []state.Bypass, host, mode string, until time.Time) error {
+// against bots than a queue. And none is shortened. roomsOn false
+// (features.waiting_room): a waiting room left open on *.domain or every
+// host holds no one and is in the way of nothing; one on host itself
+// stays its maker's, as an entry for host would take its place (and could
+// be ended through an MCP client next).
+func mcpBypassRefused(cover []state.Bypass, host, mode string, until time.Time, roomsOn bool) error {
 	key, _ := bypassHost(host)
 	for _, b := range cover {
 		if b.Mode != state.ModeAttack && b.Mode != state.ModeWait {
 			continue // a bypass any client may end; either mode over it is more protection
+		}
+		if b.Mode == state.ModeWait && !roomsOn && b.Host != key {
+			continue
 		}
 		if !strings.HasPrefix(b.Reason, mcpReason) {
 			return refusal("%s is on for %s already, not by an MCP client, until %s", modeName(b.Mode), clip(b.Host, 64), b.Until.Format(time.RFC3339))
@@ -925,7 +932,7 @@ func attackTool(a *API, c *toolCall) (any, error) {
 	host := c.str("host")
 	// Checked here for the answer, and again where it is set, under the
 	// lock (setBypass): another worker may have set something since.
-	if err := mcpBypassRefused(a.coveringBypasses(host), host, state.ModeAttack, time.Now().Add(time.Duration(minutes)*time.Minute)); err != nil {
+	if err := mcpBypassRefused(a.coveringBypasses(host), host, state.ModeAttack, time.Now().Add(time.Duration(minutes)*time.Minute), roomsOffered(a)); err != nil {
 		return nil, err
 	}
 	return a.act(c, http.MethodPost, "/api/bypass",
@@ -944,7 +951,7 @@ func waitingRoomTool(a *API, c *toolCall) (any, error) {
 		return nil, fmt.Errorf("minutes: 1 to 60")
 	}
 	host := c.str("host")
-	if err := mcpBypassRefused(a.coveringBypasses(host), host, state.ModeWait, time.Now().Add(time.Duration(minutes)*time.Minute)); err != nil {
+	if err := mcpBypassRefused(a.coveringBypasses(host), host, state.ModeWait, time.Now().Add(time.Duration(minutes)*time.Minute), roomsOffered(a)); err != nil {
 		return nil, err
 	}
 	return a.act(c, http.MethodPost, "/api/bypass",

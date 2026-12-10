@@ -57,6 +57,7 @@ var reloaded = map[string]bool{
 	"onion_location":           true,  // SetLimits
 	"nel":                      true,  // SetLimits; the store is there from the start
 	"waiting_room":             true,  // SetLimits: Room.Configure, the cookie's name
+	"features":                 true,  // SetLimits: roomsOff; the admin API and the dashboard read the current config
 	"page_scripts":             true,  // SetLimits: PageScripts.Configure; the store is there from the start
 	"markdown":                 true,  // SetLimits: markdownFor
 	"agent_search":             true,  // configureSearch

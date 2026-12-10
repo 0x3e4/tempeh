@@ -6325,7 +6325,10 @@
   // What the signed-in user may change; the server decides, this only says
   // what to offer. A change carries the header the server asks for.
   // enabled: changes an operator may make; admin: those only an admin may.
-  const allowed = { enabled: false, admin: false, user: "", role: "", auth: "", share: false };
+  const allowed = { enabled: false, admin: false, user: "", role: "", auth: "", share: false, off: [] };
+  // featureOn: features.<name> in tempeh.yaml is not false; off, the page
+  // shows nothing of it and asks the server nothing of it.
+  const featureOn = (name) => !(allowed.off || []).includes(name);
 
   async function write(method, path, body, type) {
     const headers = { "Tempeh-Action": "1", Accept: "application/json" };
@@ -6467,18 +6470,20 @@
   function bypassLine(b) {
     const v = { host: hostName(b.host), time: clock(b.until).slice(0, 5) };
     return b.mode === "attack" ? tr("Challenging everyone on {host} until {time}", v)
-      : b.mode === "wait" ? tr("Waiting room open on {host} until {time}", v)
-        : tr("Not enforcing on {host} until {time}", v);
+      : b.mode === "wait" && !featureOn("waiting_room") ? tr("Waiting room left open on {host} until {time}: it holds no one, the waiting room is off", v)
+        : b.mode === "wait" ? tr("Waiting room open on {host} until {time}", v)
+          : tr("Not enforcing on {host} until {time}", v);
   }
-  // The events that hold a room open now (waiting_room.events).
-  const eventsOn = () => ((state.rooms && state.rooms.events) || []).filter((e) => e.state === "prequeue" || e.state === "on");
+  // The events that hold a room open now (waiting_room.events); none while
+  // the waiting room is off (features.waiting_room).
+  const eventsOn = () => featureOn("waiting_room") ? ((state.rooms && state.rooms.events) || []).filter((e) => e.state === "prequeue" || e.state === "on") : [];
   function eventLine(e) {
     const v = { host: hostName(e.host), name: e.name, time: clock(Date.parse(e.state === "prequeue" ? e.start : e.end)).slice(0, 5) };
     return e.state === "prequeue" ? tr("Waiting room open on {host} for {name}: nobody new before {time}", v)
       : tr("Waiting room open on {host} for {name} until {time}", v);
   }
   function renderGuardState(list) {
-    const attack = list.find((b) => b.mode === "attack"), wait = list.find((b) => b.mode === "wait"), bypass = list.find((b) => !b.mode);
+    const attack = list.find((b) => b.mode === "attack"), wait = featureOn("waiting_room") && list.find((b) => b.mode === "wait"), bypass = list.find((b) => !b.mode);
     const events = eventsOn();
     const st = attack ? "attack" : bypass ? "bypass" : wait || events.length ? "wait" : "enforcing";
     const b = attack || bypass || wait, n = list.length + events.length;
@@ -6498,10 +6503,11 @@
     alarm.hidden = !list.length && !events.length;
     morph(alarm, list.map((b) => {
       const attack = b.mode === "attack", wait = b.mode === "wait", name = b.host === "*" ? "all" : b.host;
-      return el("div", { key: b.host, class: "alarm__row" + (attack || wait ? " alarm__row--attack" : "") },
+      const holds = wait && featureOn("waiting_room"); // off: a room left open holds no one
+      return el("div", { key: b.host, class: "alarm__row" + (attack || holds ? " alarm__row--attack" : "") },
         el("p", {}, bypassLine(b) +
           (b.by ? ", " + tr("set by {who}", { who: clean(b.by) }) : "") + (b.reason ? ": " + clean(b.reason) : "") + ".",
-          wait ? roomLines(b.host) : null),
+          holds ? roomLines(b.host) : null),
         allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), tr("Back to normal on {host}.", { host: hostName(b.host) })) },
           attack ? tr("stop challenging") : wait ? tr("close the waiting room") : tr("enforce again"))
           : el("code", {}, "tempeh ctl " + (attack ? "attack" : wait ? "wait" : "bypass") + " off " + clean(name)));
@@ -9708,7 +9714,7 @@
       state.page === "settings" && state.sec === "mcp" ? api("api/stats?window=24h&top=50") : null,
       state.page === "apis" ? api("api/openapi/apis") : null,
       state.page === "settings" && state.sec === "status" ? api("api/nel") : null,
-      api("api/rooms"),
+      featureOn("waiting_room") ? api("api/rooms") : null,
       state.page === "settings" && state.sec === "status" ? api("api/pagescripts") : null,
       state.page === "rules" ? api("api/thresholds") : null,
       api("api/cache"),
@@ -10351,6 +10357,10 @@
     } catch { /* an older server: read only */ }
     $("guard").hidden = !allowed.enabled;
     $("ban-form").hidden = !allowed.enabled;
+    // features.waiting_room off: no page, no choice to open one.
+    $("rooms-tab").hidden = !featureOn("waiting_room");
+    $("guard-wait-item").hidden = !featureOn("waiting_room");
+    if (state.page === "rooms" && !featureOn("waiting_room")) setPage("overview", false);
     // One field finds a name served and, for admins, serves a new one.
     $("hosts-add").hidden = !allowed.admin;
     $("hosts-label").textContent = allowed.admin ? tr("find or serve") : tr("find");
