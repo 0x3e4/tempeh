@@ -203,7 +203,7 @@ func TestConvertCostBound(t *testing.T) {
 	} {
 		start := time.Now()
 		p, err := Convert([]byte(src), nil)
-		if took := time.Since(start); took > 3*time.Second {
+		if took := time.Since(start); took > 3*time.Second*raceSlowdown {
 			t.Errorf("%s: %v", name, took)
 		}
 		if err == nil && len(p.Markdown) > 2*len(src)+workFloor {

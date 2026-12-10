@@ -373,8 +373,12 @@ func TestGRPCRulesSeeFirstMessage(t *testing.T) {
 			}
 		case d.Action != "block" || findMatch(ev, "agentic-framework-body") == nil || !strings.HasPrefix(d.Reason, "on the call's first messages"):
 			t.Errorf("%s: decision %+v", c.name, d)
-		case c.answered && !strings.HasSuffix(d.Reason, "cut off after the upstream had answered 200"):
-			t.Errorf("%s: reason %q", c.name, d.Reason)
+		case c.answered && strings.HasSuffix(d.Reason, "cut off after the upstream had answered 200"):
+			// As a rule: the echo answered the message before.
+		case c.answered && (resp.Header.Get("Grpc-Status") != "7" || ev.Request.Status != 403):
+			// Or tempeh read the bad message before the echo answered the
+			// one before (the body comes at once): refused outright.
+			t.Errorf("%s: reason %q, grpc-status %q, status %d", c.name, d.Reason, resp.Header.Get("Grpc-Status"), ev.Request.Status)
 		case !c.answered && (resp.Header.Get("Grpc-Status") != "7" || ev.Request.Status != 403):
 			t.Errorf("%s: grpc-status %q, status %d", c.name, resp.Header.Get("Grpc-Status"), ev.Request.Status)
 		}

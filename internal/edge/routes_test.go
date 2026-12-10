@@ -255,6 +255,20 @@ func TestUpstreamLinks(t *testing.T) {
 		roots := x509.NewCertPool()
 		roots.AddCert(up.Certificate())
 		target, _ := url.Parse(up.URL)
+		// The registry is the process's: a test before may have had an
+		// upstream on this port too, so one more handshake is counted.
+		linkOf := func() *tlslink.Link {
+			for _, l := range tlslink.Default.List() {
+				if l.Kind == tlslink.Upstream && l.Target == target.Host {
+					return &l
+				}
+			}
+			return nil
+		}
+		var before uint64
+		if l := linkOf(); l != nil {
+			before = l.Handshakes
+		}
 		tr := upstreamTransport(target, false, verify, false, roots, nil, 0)
 		resp, err := (&http.Client{Transport: tr}).Get(up.URL)
 		if err != nil {
@@ -262,14 +276,9 @@ func TestUpstreamLinks(t *testing.T) {
 		}
 		resp.Body.Close()
 		up.Close()
-		var link *tlslink.Link
-		for _, l := range tlslink.Default.List() {
-			if l.Kind == tlslink.Upstream && l.Target == target.Host {
-				link = &l
-			}
-		}
-		if link == nil || link.Version != "1.3" || link.Group != "X25519MLKEM768" || !link.PQ || link.Handshakes != 1 {
-			t.Errorf("%s: %+v", verify, link)
+		link := linkOf()
+		if link == nil || link.Version != "1.3" || link.Group != "X25519MLKEM768" || !link.PQ || link.Handshakes != before+1 {
+			t.Errorf("%s: %+v, %d handshakes before", verify, link, before)
 		}
 	}
 	// In the metrics, each with its kind and target.
