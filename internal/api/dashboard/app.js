@@ -2117,7 +2117,7 @@
   // The log system older decisions are read back from, by its own name.
   const SOURCES = { graylog: "Graylog", loki: "Loki", opensearch: "OpenSearch", elasticsearch: "Elasticsearch" };
   // The proxies trusted_proxies knows by name (req.proxy), by their own name.
-  const PROXY_NAMES = { cloudflare: "Cloudflare", cloudfront: "CloudFront", fastly: "Fastly" };
+  const PROXY_NAMES = { cloudflare: "Cloudflare", cloudfront: "CloudFront", fastly: "Fastly", bunny: "Bunny" };
   const sourceName = (s) => Object.hasOwn(SOURCES, s || "") ? SOURCES[s] : clean(s || "");
   const historyName = () => sourceName(state.history);
   const backToMemory = () => el("button", { type: "button", class: "btn", onclick: () => { state.hist = null; afterPage(); } }, tr("back to the decisions in memory"));
@@ -2241,7 +2241,7 @@
       country: () => keys("countries").concat(of((e) => (e.request.client || {}).country)),
       asn: () => keys("networks").map(asnOf),
       backend: () => of((e) => e.request.backend),
-      proxy: () => ["cloudflare", "cloudfront", "fastly", "trusted"],
+      proxy: () => ["bunny", "cloudflare", "cloudfront", "fastly", "trusted"],
       user_agent: () => of((e) => (e.request.headers || {})["user-agent"]),
       ja4: () => keys("ja4").concat(of((e) => (e.request.tls || {}).ja4)),
       mcp_endpoint: () => keys("mcp_calls"),
@@ -7198,6 +7198,13 @@
         : p.ok ? mark("ok", tr("proven")) : mark("off", tr("waiting"));
       const mode = p.require ? (p.armed ? tr("required") : tr("required once seen")) : tr("counted, not required");
       row(name, state, clean(p.header) + ": " + counts + "; " + mode, age(p.last_ok, (when) => tr("last proof {when}", { when })));
+    }
+    // The ranges of a CDN whose proof is required, refreshed while tempeh
+    // runs (proxy_lists): the last good download adds to those built in.
+    for (const l of s.proxy_lists || []) {
+      const st = l.failed ? mark(l.fetched ? "warn" : "bad", l.fetched ? tr("stale") : tr("failed")) : l.fetched ? mark("ok", tr("loaded")) : mark("off", tr("waiting"));
+      row(tr("proxy {name} address list", { name: clean(l.proxy) }), st,
+        tr("{builtin} ranges built in, {fetched} fetched", { builtin: fmt(l.built_in), fetched: fmt(l.fetched) }) + why(l.failed), age(l.updated));
     }
     if (s.networks) row(tr("networks (ASN)"), mark("ok", tr("loaded")), clean(s.networks), "");
     for (const o of s.log_outputs || []) {

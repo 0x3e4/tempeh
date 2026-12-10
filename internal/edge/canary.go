@@ -121,7 +121,7 @@ func (s *Server) canaryBan(req *engine.Request, refused string) string {
 		return ""
 	}
 	client, err := netip.ParseAddr(req.ClientIP)
-	if err != nil || client.IsLoopback() || !s.cfg.MayEscalate(client) || s.cfg.Trusted(client) ||
+	if err != nil || client.IsLoopback() || !s.cfg.MayEscalate(client) || s.trustedAddr(client) ||
 		!s.cfg.MayEscalateRange(state.OffenderKey(client)) {
 		return ""
 	}

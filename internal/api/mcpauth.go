@@ -765,3 +765,14 @@ func (a *API) endMCPGrant(w http.ResponseWriter, r *http.Request) {
 	note(r, "grant_user", g.User, "client", clientLabel(g))
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// unbannable are the networks tempeh must not ban this way: the
+// configuration's (config.Protected), and the ranges this worker fetched
+// for a CDN (proxy_lists), which are trusted_proxies as well.
+func (a *API) unbannable() []netip.Prefix {
+	out := a.Config().Protected()
+	if a.Edge != nil {
+		out = append(out, a.Edge.CDN.Prefixes()...)
+	}
+	return out
+}

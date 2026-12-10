@@ -4,8 +4,12 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/cdnlist"
 )
 
 func loadYAML(t *testing.T, body string) (*Config, error) {
@@ -86,10 +90,17 @@ func TestNamedProxyLists(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"cloudflare", "cloudfront", "fastly"} {
-		if len(namedProxies[name]) == 0 {
-			t.Errorf("%s missing", name)
+	// Each is a list cdnlist reads, refreshes and takes as it is built in.
+	if len(namedProxies) != len(cdnlist.Sources) {
+		t.Errorf("%d named proxies, %d sources", len(namedProxies), len(cdnlist.Sources))
+	}
+	for _, s := range cdnlist.Sources {
+		if _, err := cdnlist.Check(namedProxies[s.Name], s.Min); err != nil {
+			t.Errorf("%s: %v", s.Name, err)
 		}
+	}
+	if o := cdnlist.Overlap(BuiltInRanges()); o != "" {
+		t.Error(o)
 	}
 }
 
@@ -191,7 +202,7 @@ func TestProxyProofRefusedShapes(t *testing.T) {
 		t.Errorf("auth with a named range only: %v", err)
 	}
 	// Each CDN's own headers are refused, whichever proxy the proof is for.
-	for _, h := range []string{"CloudFront-Proof", "X-Amz-Proof", "X-Edge-Proof", "Fastly-Proof"} {
+	for _, h := range []string{"CloudFront-Proof", "X-Amz-Proof", "X-Edge-Proof", "Fastly-Proof", "CDN-Proof"} {
 		body := "trusted_proxies: [fastly, cloudfront]\nproxy_proof: {fastly: {header: " + h + ", secret_file: " + good + ", client_header: X-Client-Address}}\n"
 		if _, err := loadYAML(t, body); err == nil || !strings.Contains(err.Error(), "carries something else") {
 			t.Errorf("%s: %v", h, err)
@@ -251,5 +262,32 @@ func TestProxyProofClientHeader(t *testing.T) {
 		t.Fatal(err)
 	} else if p, _ := c.Proof("cloudflare"); p.ClientHeader != "" {
 		t.Errorf("none: %+v", p)
+	}
+}
+
+// proxy_lists refreshes the ranges of a named proxy whose proof is
+// required, and only of one.
+func TestProxyLists(t *testing.T) {
+	good := filepath.Join(t.TempDir(), "good")
+	os.WriteFile(good, []byte("0123456789abcdef0123456789abcdef"), 0o600)
+	c, err := loadYAML(t, "trusted_proxies: [cloudflare, bunny, fastly, 10.0.0.1]\nproxy_proof: {bunny: {header: X-Origin-Proof, secret_file: "+good+", require: true}, cloudflare: {header: X-Origin-Proof, secret_file: "+good+"}}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.RefreshedProxies(); !slices.Equal(r, []string{"bunny"}) {
+		t.Errorf("RefreshedProxies = %v, want [bunny]", r)
+	}
+	if c.ProxyLists.Refresh != 24*time.Hour || c.ProxyLists.Cache != "" {
+		t.Errorf("proxy_lists default %+v", c.ProxyLists)
+	}
+	if n := c.Proxy(netip.MustParseAddr("23.251.127.2")); n != "bunny" {
+		t.Errorf("Proxy(a Bunny address) = %q", n)
+	}
+	if _, err := loadYAML(t, "proxy_lists: {refresh: 30m}\n"); err == nil || !strings.Contains(err.Error(), "at least 1h") {
+		t.Errorf("refresh 30m: %v", err)
+	}
+	c, err = loadYAML(t, "proxy_lists: {refresh: 6h, cache: /data/cdn.json}\n")
+	if err != nil || c.ProxyLists.Refresh != 6*time.Hour || c.ProxyLists.Cache != "/data/cdn.json" || c.RefreshedProxies() != nil {
+		t.Errorf("proxy_lists %+v, %v", c.ProxyLists, err)
 	}
 }

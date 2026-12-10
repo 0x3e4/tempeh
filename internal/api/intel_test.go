@@ -461,3 +461,42 @@ func TestReportByHand(t *testing.T) {
 		t.Errorf("with pseudonyms: %d %s", code, b)
 	}
 }
+
+// The ranges fetched for a CDN (proxy_lists) are trusted_proxies as well:
+// neither reported nor banned by hand or by an MCP client.
+func TestProtectedFetchedRanges(t *testing.T) {
+	dir := t.TempDir()
+	secret, cache := dir+"/proof", dir+"/cdn.json"
+	os.WriteFile(secret, []byte("0123456789abcdef0123456789abcdef\n"), 0o600)
+	var ps []string
+	for i := range 10 {
+		ps = append(ps, `"11.1.`+string(rune('0'+i))+`.0/24"`)
+	}
+	os.WriteFile(cache, []byte(`{"cloudflare":{"prefixes":[`+strings.Join(ps, ",")+`]}}`), 0o600)
+	e := setupWith(t, "trusted_proxies: [cloudflare]\nproxy_lists: {cache: "+cache+"}\n"+
+		"proxy_proof: {cloudflare: {header: X-Origin-Proof, secret_file: "+secret+", require: true}}\n")
+	in := func() bool {
+		for _, p := range e.a.unbannable() {
+			if p.Contains(netip.MustParseAddr("11.1.3.4")) {
+				return true
+			}
+		}
+		return false
+	}
+	if in() {
+		t.Fatal("protected before the lists were read")
+	}
+	if err := e.a.Edge.CDN.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if !in() {
+		t.Errorf("a fetched range is not protected: %v", e.a.unbannable())
+	}
+	e.a.Secrets, _ = state.NewSecrets("", nil)
+	e.a.Secrets.Set("intel.abuseipdb.key", "k", "test")
+	e.a.Edge.Reporter = report.New(ReportOptions(e.a.Config(), e.a.secretValues()), nil, nil, nil, nil)
+	c := dashboardActions(t, e)
+	if code, b := c.do("POST", "/api/reports/abuseipdb/send", `{"ip":"11.1.3.4","categories":["hacking"]}`, nil); code != 400 || !strings.Contains(b, "11.1.3.0/24") {
+		t.Errorf("reported a fetched CDN address: %d %s", code, b)
+	}
+}

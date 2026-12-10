@@ -45,6 +45,8 @@ func TestRestoreGivesNoMoreThanTheAPI(t *testing.T) {
 		"challenge:",
 		"  private_tokens:",
 		"    issuers: [issuer.example.net]",
+		"proxy_lists:",
+		"  cache: /etc/cron.d/tempeh",
 		"",
 	}, "\n"))
 	var v BackupView
@@ -57,6 +59,7 @@ func TestRestoreGivesNoMoreThanTheAPI(t *testing.T) {
 		"dashboard":      "dashboard.oidc.client_secret_file",
 		"openapi":        "169.254.169.254",
 		"challenge":      "challenge.private_tokens",
+		"proxy_lists":    "proxy_lists is set only in tempeh.yaml",
 	} {
 		s := section(v, key)
 		if !strings.Contains(s.Refused, want) {
@@ -73,6 +76,7 @@ func TestRestoreGivesNoMoreThanTheAPI(t *testing.T) {
 	fileLacks(t, path, "169.254")
 	fileLacks(t, path, "/etc/shadow")
 	fileLacks(t, path, "issuer.example.net")
+	fileLacks(t, path, "cron.d")
 }
 
 // What the file has itself, a restore may put back: an unguarded route to

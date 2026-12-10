@@ -258,7 +258,14 @@ type Config struct {
 	// proof that a request came through your own account with it rather
 	// than another customer's: its ranges are shared by all of them.
 	ProxyProof map[string]ProxyProof `yaml:"proxy_proof"`
-	JA4Header  string                `yaml:"ja4_header"`
+	// ProxyLists refreshes the ranges of a named proxy whose proof is required
+	// (proxy_proof require: true) every Refresh, adding to those built in;
+	// Cache keeps the last good lists across restarts.
+	ProxyLists struct {
+		Refresh time.Duration `yaml:"refresh"`
+		Cache   string        `yaml:"cache"`
+	} `yaml:"proxy_lists"`
+	JA4Header string `yaml:"ja4_header"`
 	// OriginLock are hosts only to be reached through a trusted proxy (a
 	// CDN in front): a request to one that comes straight to tempeh, round
 	// the proxy, is refused. Patterns as hosts has them.
@@ -1110,6 +1117,7 @@ func Default() *Config {
 	c.Costs.MaxRoutes = 5000
 	c.Bots.Ranges.Sources = append([]verify.Source(nil), verify.DefaultSources...)
 	c.Bots.Ranges.Refresh = 12 * time.Hour
+	c.ProxyLists.Refresh = 24 * time.Hour
 	c.Bots.WebBotAuth.MaxAge = time.Hour
 	c.Bots.WebBotAuth.Agents = map[string]BotAgent{
 		"https://chatgpt.com": {Name: "ChatGPT agent", Operator: "openai", Purpose: "agent"},
@@ -1800,6 +1808,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Bots.Ranges.Refresh < time.Hour {
 		return nil, errors.New("bots.ranges.refresh must be at least 1h")
+	}
+	if c.ProxyLists.Refresh < time.Hour {
+		return nil, errors.New("proxy_lists.refresh must be at least 1h")
 	}
 	if a := c.Bots.WebBotAuth.MaxAge; a < time.Minute || a > 7*24*time.Hour {
 		return nil, errors.New("bots.web_bot_auth.max_age must be between 1m and 168h")

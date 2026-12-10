@@ -25,6 +25,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-Prefix`, `-Server` and `-Ssl`.
   `scripts/cdnranges.go` fetches the published ranges before a release,
   checks them and writes them into tempeh (docs "Behind a CDN").
+- `trusted_proxies` knows Bunny by name (`bunny`), with its own
+  `proxy_proof`; its headers (`CDN-`, but `CDN-Loop`) count only through
+  Bunny, and `CDN-` is refused as a proof header. A request with Bunny's
+  proof from an address Bunny's list does not know yet has its list
+  fetched early; the address counts once the list holds it.
+- `proxy_lists`: the list of a CDN whose proof is required is refreshed
+  while tempeh runs (`refresh`, 24 hours) and added to the built-in
+  ranges, the last good one kept in `cache`. A list is taken over HTTPS
+  from the CDN's own host only, and refused with a private or reserved
+  range, one too wide, another CDN's address, half or twice as many
+  ranges as before, or four times the built-in ones. An address known
+  from a fetched list only names the client with the proof, seen yet or
+  not, and never takes the place of an address of your own. **System → status**, `ctl status` and `/v1/status`
+  (`proxy_lists`) show each list. A fetched address is protected as a
+  built-in one is (no ban of tempeh's own, no report, no MCP ban), and a
+  restore leaves `proxy_lists` as the file has it.
 - A default rule, `method-parameter`, blocks a POST whose query, form or
   JSON names `_method` (also as PHP and Rack 2 spell it), which Symfony,
   Laravel and Rails run as the method it names. It ships off, as

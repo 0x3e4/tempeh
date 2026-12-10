@@ -351,7 +351,7 @@ func (a *API) reportByHand(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "ip: "+addr.String()+" is "+why+"; AbuseIPDB takes addresses on the internet only")
 		return
 	}
-	for _, p := range append(a.Config().Protected(), single(a.mcpAddr(r))) {
+	for _, p := range append(a.unbannable(), single(a.mcpAddr(r))) {
 		if p.IsValid() && overlaps(p, single(addr)) { // also a prefix written as ::ffff:a.b.c.d/1xx
 			writeErr(w, http.StatusBadRequest, "ip: "+addr.String()+" is in "+p.String()+", which tempeh does not report (trusted_proxies, kernel.never_escalate, dashboard.mcp.allow_from, or your own address)")
 			return

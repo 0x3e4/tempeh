@@ -106,7 +106,7 @@ func cmdRun(args []string) error {
 		log.Info("shipping logs", "output", o.Name, "type", o.Type, "url", redactURL(o.URL), "streams", o.Streams, "events", o.Events)
 	}
 
-	for _, p := range []string{cfg.Events.Path, cfg.State.BansFile, cfg.State.RuleModesFile, cfg.Admin.TokenFile, cfg.Admin.ReadTokenFile, cfg.Challenge.KeyFile, cfg.Bots.Ranges.Cache} {
+	for _, p := range []string{cfg.Events.Path, cfg.State.BansFile, cfg.State.RuleModesFile, cfg.Admin.TokenFile, cfg.Admin.ReadTokenFile, cfg.Challenge.KeyFile, cfg.Bots.Ranges.Cache, cfg.ProxyLists.Cache} {
 		if p != "" && p != "-" {
 			if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 				return err
@@ -827,6 +827,15 @@ func cmdRun(args []string) error {
 		admin.SigmaStore = cl.Set("sigma:custom")
 	}
 	go syncer.run(ctx)
+	// The CDN lists a worker refreshes (proxy_lists): the last good ones
+	// count until the first download.
+	if err := srv.CDN.Load(); err != nil {
+		log.Warn("cached CDN address lists unreadable", "err", err)
+	}
+	if names := cfg.RefreshedProxies(); len(names) > 0 {
+		go srv.CDN.Run(ctx, cfg.ProxyLists.Refresh, log)
+		log.Info("refreshing CDN address lists", "proxies", names, "every", cfg.ProxyLists.Refresh)
+	}
 	if id := srv.Identity; id != nil {
 		// The last good address lists verify until the first download.
 		if err := id.Ranges.Load(); err != nil {

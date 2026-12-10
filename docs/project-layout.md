@@ -53,6 +53,7 @@
 | `internal/stats` | per-minute aggregates and top-N tables for reporting |
 | `internal/tlslink` | the TLS connections tempeh opens itself (upstream, Redis, OIDC, log system, lookups): each target's latest handshake, post-quantum or classical |
 | `internal/verify` | verification of crawler claims: address lists, reverse DNS, Web Bot Auth |
+| `internal/cdnlist` | the address lists of the CDNs trusted_proxies knows by name: where they come from, what is refused, and their refresh while tempeh runs (proxy_lists) |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |
 | `internal/nel` | the network error reports browsers send (Network Error Logging): the policy headers, the checks, the counts |
 | `internal/pagescripts` | what the sites' pages load, from browsers' CSP reports: the reporting policy, the checks, the inventory per host, learning and new origins |

@@ -715,7 +715,7 @@ func (a *API) banTarget(c *toolCall, s string) (kind, value string, err error) {
 			return "", "", fmt.Errorf("address: %s is %s; an MCP client bans addresses on the internet only", p, why)
 		}
 	}
-	protected := append(a.Config().Protected(), single(a.mcpAddr(c.r)))
+	protected := append(a.unbannable(), single(a.mcpAddr(c.r)))
 	if a.Edge != nil && a.Edge.Privacy == nil && privacy.IsPseudonym(c.g.ConsentAddr) {
 		// Allowed under pseudonymize, which is off now: where it was
 		// allowed from can no longer be told, so no ban is safe.

@@ -79,12 +79,40 @@ type via struct {
 	unproven bool
 }
 
+// proxyOf is the name of the trusted proxy an address belongs to, as
+// config.Proxy has it, or else a named proxy whose list this worker
+// fetched holds it (proxy_lists). An address of your own stays yours: a
+// list from elsewhere never names it.
+func (s *Server) proxyOf(a netip.Addr) string {
+	if name := s.cfg.Proxy(a); name != "" {
+		return name
+	}
+	return s.CDN.Name(a)
+}
+
+// trustedAddr reports whether a is a trusted proxy's address.
+func (s *Server) trustedAddr(a netip.Addr) bool { return s.proxyOf(a) != "" }
+
+// unlistedBunny asks for Bunny's list early when a request from a, an
+// address no list knows, carries Bunny's proof: Bunny's servers are single
+// addresses that change as it adds them. The address does not count as
+// Bunny's until its list holds it: the secret alone would let whoever
+// holds it name any client from a server of their own. It reports whether
+// it asked.
+func (s *Server) unlistedBunny(r *http.Request, a netip.Addr) bool {
+	if _, ok := s.cfg.Proof("bunny"); !ok || !a.IsGlobalUnicast() || a.IsPrivate() || s.proofOf(r, "bunny") != ProofOK {
+		return false
+	}
+	return s.CDN.Soon("bunny")
+}
+
 // proxyOwnHeaders are the headers each named proxy sets itself, by prefix
 // (canonical form).
 var proxyOwnHeaders = []struct{ prefix, proxy string }{
 	{"Cf-", "cloudflare"},
 	{"Cloudfront-", "cloudfront"}, {"X-Amz-Cf-", "cloudfront"},
 	{"Fastly-", "fastly"},
+	{"Cdn-", "bunny"},
 }
 
 // otherProxys reports whether the header k is one a named proxy other
@@ -96,6 +124,9 @@ func otherProxys(k, named string) bool {
 		return false
 	}
 	k = textproto.CanonicalMIMEHeaderKey(strings.ReplaceAll(k, "_", "-"))
+	if k == "Cdn-Loop" {
+		return false // every CDN's (RFC 8586), Bunny's prefix notwithstanding
+	}
 	for _, o := range proxyOwnHeaders {
 		if strings.HasPrefix(k, o.prefix) {
 			return o.proxy != named
@@ -171,9 +202,13 @@ func (s *Server) via(r *http.Request, peer netip.Addr) via {
 	var hop netip.Addr
 	clientHeader := ""
 	trust := func(a netip.Addr) bool {
-		name := s.cfg.Proxy(a)
+		name := s.proxyOf(a)
+		fetched := name != "" && s.cfg.Proxy(a) == ""
 		switch {
 		case name == "":
+			if !namedHop {
+				s.unlistedBunny(r, a)
+			}
 			return false
 		case name == "trusted":
 			return true
@@ -194,8 +229,15 @@ func (s *Server) via(r *http.Request, peer netip.Addr) via {
 		if v.named == "" {
 			v.named, v.proof = name, proof
 		}
-		if proof == "" || proof == ProofOK {
+		if proof == ProofOK || proof == "" && !fetched {
 			return accept()
+		}
+		if fetched {
+			// Known from a list fetched at run time only: its word counts with
+			// the proof alone, seen yet or not, as a list forged on its way
+			// must name no client.
+			v.unproven = true
+			return false
 		}
 		if p, _ := s.cfg.Proof(name); p.Require && s.proofs[name] != nil && s.proofs[name].armed.Load() {
 			v.unproven = true
@@ -207,7 +249,7 @@ func (s *Server) via(r *http.Request, peer netip.Addr) via {
 	if !v.trustedPeer {
 		return v
 	}
-	v.proxy = s.cfg.Proxy(peer)
+	v.proxy = s.proxyOf(peer)
 	v.ownPeer = v.proxy == "trusted"
 	if ip := clientFromXFF(r.Header.Values("X-Forwarded-For"), trust); ip.IsValid() {
 		v.client = ip

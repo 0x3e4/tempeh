@@ -19,17 +19,19 @@ IPv4 and IPv6. tempeh knows these CDNs by name:
 | `cloudflare` | `cloudflare.com/ips` |
 | `cloudfront` | AWS's `ip-ranges.json`, service `CLOUDFRONT_ORIGIN_FACING`: the addresses CloudFront reaches origins from |
 | `fastly` | `api.fastly.com/public-ip-list` |
+| `bunny` | `api.bunny.net/system/edgeserverlist`, single addresses |
 
 The ranges are built into tempeh and come up to date with its releases
-(`scripts/cdnranges.go` fetches and checks them). tempeh does not fetch
-them at run time, because whoever could change a list could set
-`X-Forwarded-For`. Add your own addresses next to a name:
-`[cloudflare, 10.0.0.0/8]`.
+(`scripts/cdnranges.go` fetches and checks them). Add your own addresses
+next to a name: `[cloudflare, 10.0.0.0/8]`. The list of a CDN whose
+[proof](#prove-it-is-your-account) is required is also refreshed while
+tempeh runs ([below](#lists-at-run-time)). Without a required proof
+tempeh fetches no list at run time: whoever could change one could then
+set `X-Forwarded-For`.
 
 Akamai publishes no list for every customer; its Site Shield maps are
 your own. List those addresses: they are trusted like a proxy of yours,
-without a proof. Bunny's edge list changes too often to be built in; list
-its addresses the same way for now.
+without a proof.
 
 What the CDN's connection carries is the CDN's: its TLS handshake, TCP
 stack and HTTP/2 settings. The checks on those stay quiet for such
@@ -70,9 +72,11 @@ own under its name in `proxy_proof`:
 |---|---|
 | CloudFront | the origin's settings, *Add custom header* |
 | Fastly | a VCL snippet in `vcl_recv`, with the visitor's address (below) |
+| Bunny | an Edge Rule with the action *Set Request Header*, for all requests |
 
-Name a header of your own. The CDNs' own (`CF-`, `CloudFront-`,
-`X-Amz-`, `X-Edge-`, `Fastly-`) are refused as the config loads.
+Name a header of your own, spelled with `-` (Bunny drops a name with
+`_`). The CDNs' own (`CF-`, `CloudFront-`, `X-Amz-`, `X-Edge-`,
+`Fastly-`, `CDN-`) are refused as the config loads.
 
 ### The visitor's address from Fastly
 
@@ -141,12 +145,33 @@ Cloudflare's *Authenticated Origin Pulls* with a certificate of your own
 zone, or a tunnel, prove the same at the connection. The shared
 Cloudflare certificate does not: every zone has it.
 
+### Bunny's servers
+
+Bunny lists each of its servers by address, and adds servers as it
+grows. A request with Bunny's proof from an address its list does not
+know yet is no one's: the secret alone would let whoever holds it name
+any client from a server of their own. With the proof required, such a
+request has tempeh fetch Bunny's list early, at most once in ten minutes,
+and a new server counts as soon as the list holds it. Until then its
+visitors show as its address. Bunny sets `X-Forwarded-For` to the visitor alone,
+over HTTP as well, so it needs no `client_header`.
+
+```yaml
+trusted_proxies: [bunny]
+proxy_proof:
+  bunny:
+    header: X-Origin-Proof
+    secret_file: /run/secrets/bunny-proof
+    require: true
+```
+
 ## Several CDNs
 
 Each CDN named in `trusted_proxies` has its own proof, and what one sets
 itself counts only from it. A header of Cloudflare's (any `CF-`, such as
 `CF-IPCountry` or `CF-Connecting-IP`), CloudFront's (`CloudFront-`,
-`X-Amz-Cf-`) or Fastly's (`Fastly-`) that came through another CDN is
+`X-Amz-Cf-`), Fastly's (`Fastly-`) or Bunny's (`CDN-`, but `CDN-Loop`,
+which every CDN may set) that came through another CDN is
 what the client wrote: `geoip.header` and `ja4_header` do not read it,
 and it does not reach the upstream. Behind a proxy of your own or a
 tunnel alone, with no CDN address in between, they count as before.
@@ -187,6 +212,42 @@ shielding writes two of its nodes there, which is why it needs
 do the same, set `client_header` for it too (`CloudFront-Viewer-Address`
 carries a port: have a CloudFront Function set a header of your own to
 `event.viewer.ip`); a decision's details show what came through.
+
+## Lists at run time
+
+A CDN adds servers between tempeh's releases. For a CDN whose proof is
+required (`require: true`), each worker fetches its list at the start and
+then about once a day, and adds what it finds to the ranges built in:
+
+```yaml
+proxy_lists:
+  refresh: 24h                    # at least 1h; each worker a little apart
+  cache: /data/cdn-ranges.json    # the last good lists, for a restart
+```
+
+Only such a CDN's list is fetched, because a list forged on its way would
+add addresses: without the secret they name no client. A list is taken
+only over HTTPS, from the CDN's own host, and only as tempeh would build
+it in. It is refused when it holds a private or reserved range, one wider
+than an IPv4 /12 or an IPv6 /24, an address of another CDN, half as many
+ranges as before or more than twice as many, or more than four times
+the ranges built in (and 100). The last good list then stays, and the
+built-in ranges are never taken away.
+
+An address known from a fetched list only names the client with the
+proof, also before a worker has seen it. An address of your own in
+`trusted_proxies` stays yours, whatever a list says. Otherwise a fetched
+address is trusted as a built-in one is: tempeh never bans it on its own,
+and neither reports it nor lets an MCP client ban it. Whoever could forge
+a list could so keep their own addresses from those bans, though not from
+the limits, the rules or `origin_lock`; the lists come over HTTPS from
+the CDNs' own hosts for that reason.
+
+**System → status** shows each list: ranges built in, fetched, when, and
+why the last download was not taken; so does `tempeh ctl status`. The
+cache is written by tempeh and read at the start with the same checks.
+`proxy_lists`, like `trusted_proxies`, is set only in the file: a restore
+leaves it as the file has it.
 
 ## Lock the origin
 
@@ -238,7 +299,7 @@ addresses (a Cloudflare Worker's socket) and would name the client.
 ## In the rules
 
 `req.proxy` says which proxy a request came through: `"cloudflare"`,
-`"cloudfront"` or `"fastly"`, also when a proxy of your own passed it on
+`"cloudfront"`, `"fastly"` or `"bunny"`, also when a proxy of your own passed it on
 from there, `"trusted"` for another address of `trusted_proxies`, or `""`
 for one that came straight to tempeh or whose required proof was not
 there. A CDN vouches for one hop: an address of its ranges further left

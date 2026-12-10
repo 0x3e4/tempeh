@@ -138,8 +138,8 @@ var proofHeadersRefused = []string{"host", "forwarded", "x-forwarded-for", "x-fo
 
 // proofPrefixesRefused: headers the proxies set themselves and will not
 // let a rule set (Cloudflare's cf-, CloudFront's cloudfront-, x-amz- and
-// x-edge-, Fastly's fastly-), and the browser's own.
-var proofPrefixesRefused = []string{"cf-", "x-cf-", "cloudfront-", "x-amz-", "x-edge-", "fastly-", "accept-", "if-", "sec-", "x-tempeh-"}
+// x-edge-, Fastly's fastly-, Bunny's cdn-), and the browser's own.
+var proofPrefixesRefused = []string{"cf-", "x-cf-", "cloudfront-", "x-amz-", "x-edge-", "fastly-", "cdn-", "accept-", "if-", "sec-", "x-tempeh-"}
 
 // loadProxyProof checks proxy_proof and reads its secrets.
 func (c *Config) loadProxyProof() error {
@@ -219,6 +219,32 @@ func (c *Config) NamedProxies() []string {
 	for _, r := range c.trusted {
 		if r.name != "trusted" && !slices.Contains(out, r.name) {
 			out = append(out, r.name)
+		}
+	}
+	return out
+}
+
+// BuiltInRanges are the ranges of every proxy tempeh knows by name, as
+// this release carries them.
+func BuiltInRanges() map[string][]netip.Prefix {
+	out := make(map[string][]netip.Prefix, len(namedProxies))
+	for n, rs := range namedProxies {
+		for _, r := range rs {
+			out[n] = append(out[n], netip.MustParsePrefix(r))
+		}
+	}
+	return out
+}
+
+// RefreshedProxies are the named proxies of trusted_proxies whose proof is
+// required: their ranges are refreshed while tempeh runs (proxy_lists), as
+// a list forged on its way adds addresses that name no client without the
+// secret.
+func (c *Config) RefreshedProxies() []string {
+	var out []string
+	for _, n := range c.NamedProxies() {
+		if p, ok := c.ProxyProof[n]; ok && p.Require {
+			out = append(out, n)
 		}
 	}
 	return out

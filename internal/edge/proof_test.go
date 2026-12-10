@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -461,5 +462,177 @@ func TestForwardedByUntrusted(t *testing.T) {
 		if strings.HasPrefix(k, "X-Forwarded-") && h.lastHdr.Get(k) != "" {
 			t.Errorf("%s went on: %q", k, h.lastHdr.Get(k))
 		}
+	}
+}
+
+// viaBunny is a visitor's request as a Bunny server (hop) passes it on.
+func viaBunny(hop, proof string) map[string]string {
+	h := map[string]string{"X-Forwarded-For": "203.0.113.7, " + hop}
+	for k, v := range browserHeaders {
+		h[k] = v
+	}
+	if proof != "" {
+		h["X-Origin-Proof"] = proof
+	}
+	return h
+}
+
+// Bunny's servers are single addresses that change as it adds them: one
+// its list does not know yet counts once the list holds it, never on the
+// proof alone (whoever holds the secret could name any client from a
+// server of their own). The proof from it asks for the list early.
+func TestBunnyUnlisted(t *testing.T) {
+	dir := t.TempDir()
+	secret, cache := filepath.Join(dir, "proof"), filepath.Join(dir, "cdn.json")
+	os.WriteFile(secret, []byte(proofSecret+"\n"), 0o600)
+	var ps []string
+	for i := range 50 {
+		ps = append(ps, fmt.Sprintf(`"23.251.127.%d/32"`, 200+i))
+	}
+	os.WriteFile(cache, []byte(`{"bunny":{"prefixes":[`+strings.Join(ps, ",")+`]}}`), 0o600)
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, bunny]\nproxy_lists: {cache: "+cache+"}\n"+
+		"proxy_proof: {bunny: {header: X-Origin-Proof, secret_file: "+secret+", require: true}}\n")
+	const listed, unlisted, far = "23.251.127.2", "23.251.127.200", "45.13.0.1"
+	if h.srv.cfg.Proxy(netip.MustParseAddr(listed)) != "bunny" || h.srv.cfg.Proxy(netip.MustParseAddr(unlisted)) != "" {
+		t.Fatal("the test's addresses")
+	}
+	ask := func(addr, proof string) bool {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Origin-Proof", proof)
+		return h.srv.unlistedBunny(r, netip.MustParseAddr(addr))
+	}
+	if ask(unlisted, "guess") || ask("10.1.2.3", proofSecret) || ask("127.0.0.2", proofSecret) {
+		t.Error("asked for the list without the proof, or for a private address")
+	}
+	if !ask(far, proofSecret) || ask(unlisted, proofSecret) {
+		t.Error("the proof from an unlisted address asks for the list, once in a while")
+	}
+	for _, c := range []struct {
+		name, hop, proof, client, proxy string
+	}{
+		{"listed", listed, proofSecret, "203.0.113.7", "bunny"},
+		{"unlisted", unlisted, proofSecret, unlisted, "trusted"}, // your own proxy only
+		{"far", far, proofSecret, far, "trusted"},
+		{"unlisted, no proof", unlisted, "", unlisted, "trusted"},
+		{"a second hop", unlisted + ", " + listed, proofSecret, unlisted, "bunny"},
+	} {
+		resp, ev := h.get("/", viaBunny(c.hop, c.proof))
+		if resp.StatusCode != http.StatusOK || ev.Request.ClientIP != c.client || ev.Request.Proxy != c.proxy {
+			t.Errorf("%s: %d %s %q", c.name, resp.StatusCode, ev.Request.ClientIP, ev.Request.Proxy)
+		}
+		if h.lastHdr.Get("X-Origin-Proof") != "" {
+			t.Errorf("%s: the proof went on", c.name)
+		}
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = unlisted + ":443"
+	r.Header.Set("X-Forwarded-For", "203.0.113.7")
+	r.Header.Set("X-Origin-Proof", proofSecret)
+	if v := h.srv.via(r, peerAddr(r.RemoteAddr)); v.client.String() != unlisted || v.trustedPeer {
+		t.Errorf("straight from an unlisted server: %+v", v)
+	}
+	// Once its list holds the address, it is Bunny's.
+	if err := h.srv.CDN.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if v := h.srv.via(r, peerAddr(r.RemoteAddr)); v.client.String() != "203.0.113.7" || v.proxy != "bunny" || !v.trustedPeer || v.ownPeer {
+		t.Errorf("straight from a server its list holds: %+v", v)
+	}
+	// A request through an unlisted server asks itself.
+	h3 := newHarness(t, "trusted_proxies: [127.0.0.1, bunny]\nproxy_proof: {bunny: {header: X-Origin-Proof, secret_file: "+secret+", require: true}}\n")
+	h3.get("/", viaBunny(far, proofSecret))
+	if h3.srv.unlistedBunny(r, netip.MustParseAddr(far)) {
+		t.Error("a request from an unlisted server with the proof did not ask for the list")
+	}
+	// Without the proof required, the list is not fetched: nothing to ask.
+	h2 := newHarness(t, "trusted_proxies: [127.0.0.1, bunny]\nproxy_proof: {bunny: {header: X-Origin-Proof, secret_file: "+secret+"}}\n")
+	if h2.srv.unlistedBunny(r, netip.MustParseAddr(far)) {
+		t.Error("asked for a list not refreshed")
+	}
+}
+
+// A named proxy whose proof is required takes the ranges this worker
+// fetched for it (proxy_lists) next to those built in.
+func TestFetchedRanges(t *testing.T) {
+	dir := t.TempDir()
+	secret, cache := filepath.Join(dir, "proof"), filepath.Join(dir, "cdn.json")
+	os.WriteFile(secret, []byte(proofSecret+"\n"), 0o600)
+	var ps []string
+	for i := range 10 {
+		ps = append(ps, fmt.Sprintf("%q", fmt.Sprintf("11.1.%d.0/24", i)))
+	}
+	os.WriteFile(cache, []byte(`{"cloudflare":{"fetched":"2026-12-01T00:00:00Z","prefixes":[`+strings.Join(ps, ",")+`]}}`), 0o600)
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, cloudflare, 11.1.9.7]\nproxy_lists: {cache: "+cache+"}\n"+
+		"proxy_proof: {cloudflare: {header: X-Origin-Proof, secret_file: "+secret+", require: true}}\n")
+	fetched := netip.MustParseAddr("11.1.3.4")
+	if h.srv.proxyOf(fetched) != "" {
+		t.Fatal("a fetched range before Load")
+	}
+	if err := h.srv.CDN.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for a, want := range map[string]string{"11.1.3.4": "cloudflare", "11.1.9.7": "trusted", "104.16.0.1": "cloudflare", "11.2.0.1": "", "127.0.0.1": "trusted"} {
+		if got := h.srv.proxyOf(netip.MustParseAddr(a)); got != want {
+			t.Errorf("proxyOf(%s) = %q, want %q", a, got, want)
+		}
+	}
+	// Before the proof was seen, a built-in range is taken without it; a
+	// fetched one is not.
+	for xff, want := range map[string]string{"203.0.113.7, 104.16.0.1": "203.0.113.7", "203.0.113.7, 11.1.3.4": "11.1.3.4"} {
+		if _, ev := h.get("/", map[string]string{"X-Forwarded-For": xff, "User-Agent": browserHeaders["User-Agent"]}); ev.Request.ClientIP != want {
+			t.Errorf("%s without the proof, not armed: %s %q", xff, ev.Request.ClientIP, ev.Request.Proxy)
+		}
+	}
+	if h.srv.proofs["cloudflare"].armed.Load() {
+		t.Fatal("armed without the proof")
+	}
+	resp, ev := h.get("/", map[string]string{"X-Forwarded-For": "203.0.113.7, 11.1.3.4", "X-Origin-Proof": proofSecret, "User-Agent": browserHeaders["User-Agent"]})
+	if resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" || ev.Request.Proxy != "cloudflare" || ev.Request.ProxyProof != ProofOK {
+		t.Errorf("through a fetched range: %d %s %q %q", resp.StatusCode, ev.Request.ClientIP, ev.Request.Proxy, ev.Request.ProxyProof)
+	}
+	if st := h.srv.CDN.Status(); len(st) != 1 || st[0].Proxy != "cloudflare" || st[0].Fetched != 10 {
+		t.Errorf("Status %+v", st)
+	}
+	// Not required: the fetched ranges are not read.
+	h2 := newHarness(t, "trusted_proxies: [127.0.0.1, cloudflare]\nproxy_lists: {cache: "+cache+"}\n"+
+		"proxy_proof: {cloudflare: {header: X-Origin-Proof, secret_file: "+secret+"}}\n")
+	if err := h2.srv.CDN.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if got := h2.srv.proxyOf(fetched); got != "" || h2.srv.trustedAddr(fetched) {
+		t.Errorf("proxyOf a fetched range of a proof not required = %q", got)
+	}
+}
+
+// Bunny's own headers (CDN-...) count only through Bunny; CDN-Loop is
+// every CDN's.
+func TestBunnyOwnHeaders(t *testing.T) {
+	for _, c := range []struct {
+		k, named string
+		want     bool
+	}{
+		{"Cdn-Requestcountrycode", "cloudflare", true},
+		{"cdn_requestcountrycode", "fastly", true},
+		{"Cdn-Requestcountrycode", "bunny", false},
+		{"Cdn-Loop", "cloudflare", false},
+		{"Cf-Ipcountry", "bunny", true},
+		{"Cdn-Requestcountrycode", "", false},
+	} {
+		if got := otherProxys(c.k, c.named); got != c.want {
+			t.Errorf("%s through %q: %v", c.k, c.named, got)
+		}
+	}
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, cloudflare, bunny]\n")
+	hdr := viaCloudflare("")
+	hdr["CDN-RequestCountryCode"], hdr["CDN-Loop"] = "CH", "cloudflare"
+	h.get("/", hdr)
+	if h.lastHdr.Get("Cdn-Requestcountrycode") != "" || h.lastHdr.Get("Cdn-Loop") == "" {
+		t.Errorf("through Cloudflare the upstream got %v", h.lastHdr)
+	}
+	hdr = viaBunny("23.251.127.2", "")
+	hdr["CDN-RequestCountryCode"] = "CH"
+	h.get("/", hdr)
+	if h.lastHdr.Get("Cdn-Requestcountrycode") != "CH" {
+		t.Errorf("through Bunny the upstream got %v", h.lastHdr)
 	}
 }

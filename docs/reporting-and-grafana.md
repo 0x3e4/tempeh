@@ -471,7 +471,11 @@ one 401.
   and keys);
 - `lookups`: each lookup turned on, whether it looks up
   (and why not), today's count and limit, and for a lookup the names the
-  search takes of its answers.
+  search takes of its answers;
+- `proxy_lists`: for each CDN whose proof is required, its ranges `built_in`
+  and `fetched`, when the last good list came (`updated`), and why the last
+  download was not taken (`failed`); see
+  [Behind a CDN](behind-a-cdn.md#lists-at-run-time).
 
 ### Decision filters
 

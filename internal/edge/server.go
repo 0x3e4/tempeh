@@ -30,6 +30,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/cache"
 	"github.com/0x3e4/tempeh/internal/campaign"
+	"github.com/0x3e4/tempeh/internal/cdnlist"
 	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/cluster"
@@ -194,6 +195,9 @@ type Server struct {
 	// Identity verifies bots and agents (with verify_crawlers); run.go
 	// keeps its address lists and keys current.
 	Identity *verify.Identity
+	// CDN are the ranges fetched while tempeh runs for the named proxies whose
+	// proof is required (proxy_lists); nil-safe.
+	CDN      *cdnlist.Lists
 	Counters Counters
 	metrics  metrics
 
@@ -274,6 +278,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			log.Warn("a named proxy of trusted_proxies has no proxy_proof: every customer of it can name any client to tempeh; see proxy_proof", "proxy", name)
 		}
 	}
+	s.CDN = cdnlist.New(cfg.ProxyLists.Cache, cfg.RefreshedProxies(), config.BuiltInRanges())
 	if cfg.VerifyCrawlers {
 		s.Identity = &verify.Identity{
 			DNS:        verify.New(50_000),
@@ -1124,7 +1129,7 @@ func (s *Server) considerLookups(rc *reqCtx, d *engine.Decision, banned, bypasse
 	}
 	req := rc.req
 	ip, err := netip.ParseAddr(req.ClientIP)
-	if err != nil || s.cfg.Trusted(ip) {
+	if err != nil || s.trustedAddr(ip) {
 		return
 	}
 	attackOnly := d.Action == engine.ActionChallenge && d.Reason == "under attack"
@@ -1546,7 +1551,7 @@ func (s *Server) escalate(client netip.Addr, viaProxy bool, reputation float64, 
 	// Nor a proxy's own address: a CDN edge an unproven sender came
 	// from (proxy_proof) carries your visitors too.
 	if s.Blocklist == nil || th <= 0 || reputation < th || viaProxy || !client.IsValid() || client.IsLoopback() ||
-		!s.cfg.MayEscalate(client) || s.cfg.Trusted(client) || req.Client.BotVerified {
+		!s.cfg.MayEscalate(client) || s.trustedAddr(client) || req.Client.BotVerified {
 		return
 	}
 	p := state.KernelPrefix(client)
@@ -1921,7 +1926,7 @@ func (s *Server) buildRequest(r *http.Request, peer netip.Addr, v via) *engine.R
 	req.Headers["host"] = r.Host
 
 	req.ClientIP = peer.String()
-	if !trustedPeer && !onion.Circuit(peer) && s.cfg.Proxy(peer) == "" { // a visitor's headers, not a proxy left out
+	if !trustedPeer && !onion.Circuit(peer) && s.proxyOf(peer) == "" { // a visitor's headers, not a proxy left out
 		s.noteUntrustedForwarding(r, peer)
 	}
 	req.ClientIP, req.Proxy, req.ProxyProof = v.client.String(), v.proxy, v.proof
@@ -2101,7 +2106,7 @@ func (s *Server) Forwarded(r *http.Request) (client, peer netip.Addr) {
 	}
 	v := s.via(r, peer)
 	s.arm(v)
-	if s.cfg.Proxy(peer) == "" { // neither trusted nor named (a named one's proof is reported apart)
+	if s.proxyOf(peer) == "" { // neither trusted nor named (a named one's proof is reported apart)
 		s.noteOwnForwarding(r, peer)
 	}
 	return v.client, peer
@@ -2127,7 +2132,7 @@ func (s *Server) hopProxy(r *http.Request) string {
 	if err != nil {
 		return ""
 	}
-	return s.cfg.Proxy(a)
+	return s.proxyOf(a)
 }
 
 func clientFromXFF(values []string, trusted func(netip.Addr) bool) netip.Addr {
@@ -2288,7 +2293,7 @@ func (s *Server) considerReport(rc *reqCtx, d *engine.Decision, bypassed bool) {
 	}
 	req := rc.req
 	ip, err := netip.ParseAddr(req.ClientIP)
-	if err != nil || s.cfg.Trusted(ip) || !s.cfg.MayEscalate(ip) || !lookup.Lookable(ip) || req.Client.BotVerified {
+	if err != nil || s.trustedAddr(ip) || !s.cfg.MayEscalate(ip) || !lookup.Lookable(ip) || req.Client.BotVerified {
 		return
 	}
 	if _, browser := req.Headers["sec-fetch-site"]; browser {

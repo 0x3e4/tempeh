@@ -80,7 +80,7 @@ func (a *API) wideNetwork(s string) error {
 	if why := netguard.PublicPrefix(p); why != "" {
 		return fmt.Errorf("cidr: %s is %s; a proposal bans addresses on the internet only", p, why)
 	}
-	for _, q := range a.Config().Protected() {
+	for _, q := range a.unbannable() {
 		if q.IsValid() && overlaps(q, p) {
 			return fmt.Errorf("cidr: %s overlaps %s, which tempeh must not ban this way (trusted_proxies, kernel.never_escalate, dashboard.mcp.allow_from)", p, q)
 		}

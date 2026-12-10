@@ -2230,6 +2230,8 @@ self.tempehDE = {
   "An API is checked against its OpenAPI document: tempeh finds the document on the upstream, checks each request under the API's path against what it describes (the operation, its parameters and body), and learns the endpoints clients use, also those the document lacks. The rules see what does not fit and decide what to do with it.": "Eine API wird gegen ihr OpenAPI-Dokument geprüft: tempeh findet das Dokument auf dem Upstream, prüft jede Anfrage unter dem Pfad der API gegen das, was es beschreibt (die Operation, ihre Parameter und den Body), und lernt die Endpunkte, die Clients nutzen, auch die, die im Dokument fehlen. Die Regeln sehen, was nicht passt, und entscheiden, was damit geschieht.",
   "what the named proxy's proof (proxy_proof) said: ok, missing or wrong": "was der Nachweis des benannten Proxys (proxy_proof) ergab: ok, missing oder wrong",
   "proxy {name}": "Proxy {name}",
+  "proxy {name} address list": "Adressliste von Proxy {name}",
+  "{builtin} ranges built in, {fetched} fetched": "{builtin} Bereiche eingebaut, {fetched} geladen",
   "no proof": "kein Nachweis",
   "its ranges alone are trusted: any of its customers can name the client (proxy_proof)": "nur seinen Adressbereichen wird vertraut: jeder seiner Kunden kann den Client benennen (proxy_proof)",
   "{ok} proven, {missing} without the proof, {wrong} with a wrong one": "{ok} nachgewiesen, {missing} ohne Nachweis, {wrong} mit falschem",

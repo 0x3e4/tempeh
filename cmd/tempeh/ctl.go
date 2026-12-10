@@ -427,6 +427,16 @@ func (c *ctl) status() error {
 			}
 			fmt.Println(line)
 		}
+		for _, l := range st.ProxyLists {
+			line := fmt.Sprintf("proxy %s address list: %d built in, %d fetched", clean(l.Proxy), l.BuiltIn, l.Fetched)
+			if !l.Updated.IsZero() {
+				line += ", " + l.Updated.Local().Format("2006-01-02 15:04")
+			}
+			if l.Failed != "" {
+				line += "; last download not taken: " + clean(l.Failed)
+			}
+			fmt.Println(line)
+		}
 		if b := st.BotLists; b != nil {
 			line := fmt.Sprintf("bot address lists: %d of %d loaded", b.Loaded, b.Sources)
 			if !b.Updated.IsZero() {
