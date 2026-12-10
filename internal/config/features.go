@@ -12,22 +12,30 @@ type Features struct {
 	// (waiting_room.auto), by event (waiting_room.events) and per path
 	// (waiting_room.rooms).
 	WaitingRoom *bool `yaml:"waiting_room"`
+	// Cache: the response cache of cache.hosts, its purges and what it
+	// keeps.
+	Cache *bool `yaml:"cache"`
 }
 
 // FeatureNames are the keys of features, as the dashboard and the docs
 // name them.
-var FeatureNames = []string{"waiting_room"}
+var FeatureNames = []string{"waiting_room", "cache"}
 
 func on(b *bool) bool { return b == nil || *b }
 
 // WaitingRoomOn reports whether the waiting room may run.
 func (f Features) WaitingRoomOn() bool { return on(f.WaitingRoom) }
 
+// CacheOn reports whether the response cache may run.
+func (f Features) CacheOn() bool { return on(f.Cache) }
+
 // Off is the keys of the features turned off.
 func (f Features) Off() []string {
 	out := []string{}
-	if !f.WaitingRoomOn() {
-		out = append(out, "waiting_room")
+	for i, ok := range []bool{f.WaitingRoomOn(), f.CacheOn()} {
+		if !ok {
+			out = append(out, FeatureNames[i])
+		}
 	}
 	return out
 }

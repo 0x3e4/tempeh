@@ -114,7 +114,8 @@ type Store struct {
 	flights   map[Key]*flight
 	now       func() time.Time
 	tick      uint64
-	gen       uint64 // purges seen (Purge)
+	gen       uint64 // purges seen (Purge, SetOff)
+	off       bool   // SetOff: nothing is kept, nothing found
 	entries   int    // answers kept, not counting the marks of those not kept
 	// addrs are the keys kept of each address (Site and URI), so a request
 	// that changes something drops those of its address without a scan.
@@ -190,6 +191,9 @@ func (s *Store) MaxObject() int64 {
 func (s *Store) lookup(k Key, r *http.Request) (found *entry, pass bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.off {
+		return nil, false
+	}
 	now := s.now()
 	for _, e := range slices.Clone(s.keys[k]) {
 		switch {
@@ -232,7 +236,7 @@ func (s *Store) putSince(e *entry, gen uint64, f *flight) bool {
 	e.size = entryOverhead + int64(len(e.key.Scope)+len(e.key.URI)+len(e.key.Path)+len(e.body)) + headerSize(e.header)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if gen != 0 && gen != s.gen || f != nil && f.void {
+	if s.off || gen != 0 && gen != s.gen || f != nil && f.void {
 		return false
 	}
 	if !e.pass && int64(len(e.body)) > s.maxObject || e.size > s.max {
@@ -369,6 +373,24 @@ func (b *entryBody) Close() error {
 func (s *Store) Purge(match func(Key) bool) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.purge(match)
+}
+
+// SetOff turns the store off (features.cache false) or on again. Off, it
+// drops all it keeps, finds nothing and keeps nothing, whenever the
+// answer was asked for. Each turn starts a new generation: an answer on
+// its way across one, asked for before it, is not kept after it either.
+func (s *Store) SetOff(off bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.off == off {
+		return
+	}
+	s.off = off
+	s.purge(func(Key) bool { return true })
+}
+
+func (s *Store) purge(match func(Key) bool) int {
 	s.gen++ // what is on its way now was asked before it
 	n := 0
 	for k, list := range s.keys {

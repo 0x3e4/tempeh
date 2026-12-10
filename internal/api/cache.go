@@ -26,7 +26,27 @@ type CacheView struct {
 	Purges       []state.CachePurge `json:"purges"`
 }
 
+// cacheOff answers 404 and reports true when features.cache is off:
+// nothing of the cache is read or purged then.
+func (a *API) cacheOff(w http.ResponseWriter) bool {
+	if a.Config().Features.CacheOn() {
+		return false
+	}
+	writeErr(w, http.StatusNotFound, "the cache is off (features.cache in tempeh.yaml)")
+	return true
+}
+
+// cacheOffered offers tempeh_purge_cache while the cache is on and keeps
+// a host.
+func cacheOffered(a *API) bool {
+	cfg := a.Config()
+	return cfg.Features.CacheOn() && len(cfg.Cache.Hosts) > 0
+}
+
 func (a *API) cacheView(w http.ResponseWriter, _ *http.Request) {
+	if a.cacheOff(w) {
+		return
+	}
 	cfg := a.Config()
 	v := CacheView{Hosts: append([]string{}, cfg.Cache.Hosts...), Rules: len(cfg.Cache.Rules),
 		MaxMB: cfg.Cache.MaxMB, MaxObjectMB: cfg.Cache.MaxObjectMB, Node: cfg.Cluster.Node, Purges: []state.CachePurge{}}
@@ -50,6 +70,9 @@ type PurgeRequest struct {
 // paths under a prefix there: this worker at once, the others on their
 // next sync.
 func (a *API) purgeCache(w http.ResponseWriter, r *http.Request) {
+	if a.cacheOff(w) {
+		return
+	}
 	var req PurgeRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())

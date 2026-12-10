@@ -80,14 +80,13 @@ want it at all. Every feature is on unless set `false` here.
 ```yaml
 features:
   waiting_room: false
+  cache: false
 ```
 
-Off, a feature does not run: no request waits in a waiting room, by hand,
-by load, by event or by path, and a room left open lets nobody past the
-rules. The dashboard shows nothing of it (its page, its buttons, its
-settings), and the admin API, the MCP tools and `tempeh ctl` refuse it
-with 404. Its own section, `waiting_room`, is still checked and kept, so
-turning it on again finds it as written.
+Off, a feature does not run. The dashboard shows nothing of it (its page,
+its buttons, its settings), and the admin API, the MCP tools and
+`tempeh ctl` refuse it with 404. Its own section is still checked and
+kept, so turning it on again finds it as written.
 
 `features` is set only in tempeh.yaml, by hand: a
 [restore](backup-and-restore.md#backup-and-restore) and the workers'
@@ -100,7 +99,8 @@ shares with the others.
 
 | Key | What goes |
 | --- | --- |
-| `waiting_room` | waiting rooms by hand, by load (`waiting_room.auto`), by event and per path; the *waiting rooms* page and *Open the waiting room*; `tempeh_waiting_rooms`, `tempeh_open_waiting_room`, `tempeh_propose_room_event` |
+| `waiting_room` | every [waiting room](waiting-room.md#turned-off): by hand, by load, by event, per path |
+| `cache` | the [response cache](caching.md#turned-off), its purges and what it kept |
 
 Environment variables override the file where secrets or per-deployment values belong:
 

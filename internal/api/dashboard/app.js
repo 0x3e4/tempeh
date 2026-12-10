@@ -9717,7 +9717,7 @@
       featureOn("waiting_room") ? api("api/rooms") : null,
       state.page === "settings" && state.sec === "status" ? api("api/pagescripts") : null,
       state.page === "rules" ? api("api/thresholds") : null,
-      api("api/cache"),
+      featureOn("cache") ? api("api/cache") : null,
       state.page === "settings" && state.sec === "mcp" ? api("api/mcp/proposals") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
@@ -10361,6 +10361,13 @@
     $("rooms-tab").hidden = !featureOn("waiting_room");
     $("guard-wait-item").hidden = !featureOn("waiting_room");
     if (state.page === "rooms" && !featureOn("waiting_room")) setPage("overview", false);
+    // features.cache off: no page, no tab of the statistics.
+    if (!featureOn("cache")) {
+      $("cache-tab").hidden = true;
+      document.querySelector('[data-stab="cache"]').hidden = true;
+      if (state.stab === "cache") state.stab = "requests";
+      if (state.page === "cache") setPage("overview", false); else syncURL();
+    }
     // One field finds a name served and, for admins, serves a new one.
     $("hosts-add").hidden = !allowed.admin;
     $("hosts-label").textContent = allowed.admin ? tr("find or serve") : tr("find");

@@ -152,3 +152,50 @@ func TestRoomLeftOpenNoBarToAttack(t *testing.T) {
 		t.Errorf("a person's room changed: %+v %v", b, ok)
 	}
 }
+
+// features.cache false: the admin API neither shows the cache nor purges
+// it, and tempeh_purge_cache is neither offered nor callable.
+func TestCacheTurnedOffAPI(t *testing.T) {
+	e := setupMCPWith(t, mcpYAML+"cache:\n  hosts: [shop.example.com]\n")
+	_, access, _ := e.signIn("ada", "ops", "tempeh:read tempeh:operate", true)
+	tools := func() string {
+		_, out := e.rpc(access, nil, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+		b, _ := json.Marshal(out)
+		return string(b)
+	}
+	if !strings.Contains(tools(), `"tempeh_purge_cache"`) {
+		t.Fatal("not offered while on")
+	}
+	if code := e.call("GET", "/v1/cache", "admin", nil, nil); code != 200 {
+		t.Fatalf("on: %d", code)
+	}
+
+	off := false
+	e.a.Config().Features.Cache = &off
+	if l := tools(); strings.Contains(l, `"tempeh_purge_cache"`) || !strings.Contains(l, `"tempeh_ban"`) {
+		t.Errorf("tools while off: %s", l)
+	}
+	_, out := e.rpc(access, nil, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tempeh_purge_cache","arguments":{"host":"shop.example.com"}}}`)
+	if b, _ := json.Marshal(out); !strings.Contains(string(b), "no tool") {
+		t.Errorf("called: %s", b)
+	}
+	if code := e.call("GET", "/v1/cache", "admin", nil, nil); code != 404 {
+		t.Errorf("view: %d", code)
+	}
+	for _, body := range []string{`{"host":"shop.example.com"}`, `{"host":"*"}`, `not json`} {
+		if code := e.call("POST", "/v1/cache/purge", "admin", []byte(body), nil); code != 404 {
+			t.Errorf("purge %s: %d", body, code)
+		}
+	}
+	if l := e.a.Edge.CachePurges.List(); len(l) != 0 {
+		t.Errorf("purged: %+v", l)
+	}
+	rr := httptest.NewRecorder()
+	e.a.actions(rr, httptest.NewRequest(http.MethodGet, "/api/actions", nil))
+	var got struct {
+		Off []string `json:"off"`
+	}
+	if json.Unmarshal(rr.Body.Bytes(), &got) != nil || !slices.Equal(got.Off, []string{"cache"}) {
+		t.Errorf("actions: %s", rr.Body.String())
+	}
+}

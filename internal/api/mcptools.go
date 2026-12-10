@@ -180,7 +180,7 @@ var mcpTools = []mcpTool{
 		schema: obj(map[string]any{
 			"host": str("one host name the cache keeps (no * or *.domain)", 253),
 			"path": str("a prefix of the path, starting with /: /assets/; empty for all of the host", 512),
-		}, "host"), run: purgeTool, offered: func(a *API) bool { return len(a.Config().Cache.Hosts) > 0 }},
+		}, "host"), run: purgeTool, offered: cacheOffered},
 	{name: "tempeh_end_bypass", title: "End a bypass, attack mode or waiting room", act: true, idempotent: true,
 		desc:   "Back to normal for a host (or all): ends a bypass (tempeh enforces again), or attack mode or a waiting room an MCP client started.",
 		schema: obj(map[string]any{"host": hostArg}, "host"), run: endBypassTool},

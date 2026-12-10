@@ -700,3 +700,39 @@ func TestPurgeWhileFetching(t *testing.T) {
 		t.Errorf("entries %+v", st)
 	}
 }
+
+// SetOff (features.cache false) keeps nothing: what was kept is dropped,
+// and an answer asked for before the off but fetched after it is not
+// kept, so the cache on again serves nothing from before.
+func TestStoreSetOff(t *testing.T) {
+	o := &origin{answer: answer(200, "before-off", "Cache-Control", "public, max-age=600")}
+	tr, c := setup(o)
+	p := Policy{}
+	get(t, tr, p, "/kept")
+	if _, _, a := get(t, tr, p, "/kept"); a.Outcome != Hit {
+		t.Fatalf("on: %s", a.Outcome)
+	}
+	var calls atomic.Int64
+	tr.Store.now = func() time.Time {
+		// The 2nd call is RoundTrip's, past the lookup and before the
+		// fetch reads the generation: the reload turns the cache off there.
+		if calls.Add(1) == 2 {
+			tr.Store.SetOff(true)
+		}
+		return c.Now()
+	}
+	get(t, tr, p, "/page")
+	if st := tr.Store.Stats(); st.Entries != 0 {
+		t.Fatalf("kept while off: %+v", st)
+	}
+	tr.Store.now = c.Now
+	if _, _, a := get(t, tr, p, "/page"); a.Outcome == Hit {
+		t.Errorf("off: found %s", a.Outcome)
+	}
+	tr.Store.SetOff(false)
+	for _, path := range []string{"/page", "/kept"} {
+		if _, _, a := get(t, tr, p, path); a.Outcome != Miss {
+			t.Errorf("on again, %s: %s", path, a.Outcome)
+		}
+	}
+}

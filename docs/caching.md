@@ -235,3 +235,13 @@ An answer given from the cache costs the upstream nothing. The
 [waiting room](waiting-room.md#opening-by-itself)'s measure of the upstream
 does not count it. A kept answer that stood in for a failing upstream
 counts as the failure it was.
+
+## Turned off
+
+A deployment that wants no response cache at all sets
+`features.cache: false` in tempeh.yaml (see
+[Turning features off](configuration.md#turning-features-off)). No request
+is then answered from the cache nor kept, what it kept is dropped on the
+reload, and the dashboard, the admin API, the MCP tools and `tempeh ctl`
+show nothing of it. `cache` stays checked, so turning it on again finds
+it as written, with nothing kept from before.

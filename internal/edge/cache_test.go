@@ -176,3 +176,38 @@ func TestCachePurge(t *testing.T) {
 		t.Errorf("observation %+v", o)
 	}
 }
+
+// features.cache off: no request is the cache's, what it kept is dropped
+// on reload, and none of it comes back once the cache is on again.
+func TestCacheTurnedOff(t *testing.T) {
+	h := newHarness(t, "cache:\n  hosts: [\"*\"]\nfeatures: {cache: false}\n")
+	path := "/html?cache=public,%20max-age=60"
+	for i := 0; i < 2; i++ {
+		before := h.hits.Load()
+		if _, _, ev := h.askFor("GET", path, browserHeaders); ev.Cache != "" || h.hits.Load() != before+1 {
+			t.Errorf("off, %d: %q", i, ev.Cache)
+		}
+	}
+	if st := h.srv.CacheStats(); st.Entries != 0 {
+		t.Errorf("kept while off: %+v", st)
+	}
+
+	on, off := true, false
+	cfg := *h.srv.cfg
+	cfg.Features.Cache = &on
+	h.srv.SetLimits(&cfg)
+	h.askFor("GET", path, browserHeaders)
+	if _, _, ev := h.askFor("GET", path, browserHeaders); ev.Cache != string(cache.Hit) {
+		t.Fatalf("on: %q", ev.Cache)
+	}
+	off2 := cfg
+	off2.Features.Cache = &off
+	h.srv.SetLimits(&off2)
+	if st := h.srv.CacheStats(); st.Entries != 0 {
+		t.Errorf("kept after turned off: %+v", st)
+	}
+	h.srv.SetLimits(&cfg)
+	if _, _, ev := h.askFor("GET", path, browserHeaders); ev.Cache != string(cache.Miss) {
+		t.Errorf("on again: %q, kept from before", ev.Cache)
+	}
+}

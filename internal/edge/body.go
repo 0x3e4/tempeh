@@ -104,13 +104,21 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	if visitorName == "" || clearanceName == "" { // a hand-made config
 		visitorName, clearanceName = visitorCookie, clearanceCookie
 	}
+	var cacheFor func(host, path string) (cache.Policy, bool) // features.cache off: no request is the cache's
+	if cfg.Features.CacheOn() {
+		cacheFor = cfg.CacheFor
+	}
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamPQ: cfg.UpstreamPostQuantum, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cfg.CacheFor, scriptsSample: cfg.PageScripts.Sample, roomsOff: !cfg.Features.WaitingRoomOn(), roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban, networkFor: cfg.NetworkFor, countryHeaders: cfg.CountryHeaders()})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: cfg.PageScriptsFor, markdownFor: cfg.MarkdownFor, cacheFor: cacheFor, scriptsSample: cfg.PageScripts.Sample, roomsOff: !cfg.Features.WaitingRoomOn(), roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban, networkFor: cfg.NetworkFor, countryHeaders: cfg.CountryHeaders()})
 	if s.cache != nil {
 		s.cache.Resize(cacheSize(cfg))
+		// Off: nothing kept, found or kept on the way, also of a request
+		// that asked the cache before this reload. On again, nothing comes
+		// back that a purge refused meanwhile would have dropped.
+		s.cache.SetOff(cacheFor == nil)
 	}
 	s.configureSites()
 	if s.Room != nil {
