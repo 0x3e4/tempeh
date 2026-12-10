@@ -1,8 +1,10 @@
 package room
 
 import (
+	"cmp"
 	"context"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +22,15 @@ type Memory struct {
 	waiting  map[string]map[string]time.Time // host: tickets waiting by lot, by when their page last asked
 	orders   map[string]string               // host: the orders of its pre-queues
 	draws    map[string]string               // host+" "+start: the order drawn for the event's pre-queue
-	swept    time.Time                       // when Forget last swept held
+	swept    time.Time                       // when Forget last swept held and the hosts
+	// last is when each host's queue was last used (Tickets, Served, Mark,
+	// MarkWaiting): as Redis lets a queue's keys go sharedTTL after their
+	// last use, it goes then here, or before when maxMemoryHosts are kept.
+	// floor is where a queue made again starts counting: past every ticket
+	// it gave before, so an old ticket goes void (its holder comes in again
+	// as anyone) and never waits behind places nobody holds.
+	last  map[string]time.Time
+	floor int64
 }
 
 type heldTicket struct {
@@ -33,18 +43,89 @@ type heldTicket struct {
 // the holds a time).
 var maxMemoryMembers = 1_000_000 // a var for the tests
 
+// maxMemoryHosts bounds the hosts whose queues memory keeps; full, a
+// tenth goes (evict).
+var maxMemoryHosts = 10_000 // a var for the tests
+
+// memoryFresh is how lately a queue was used to be in use: one a worker
+// moves is read every second.
+const memoryFresh = 5 * time.Second
+
 // maxHeldSweep bounds what one sweep of the holds looks at: a full map is
 // swept over a few seconds, each piece a short hold of the lock.
 const maxHeldSweep = 100_000
 
 // NewMemory makes an empty store.
 func NewMemory() *Memory {
-	return &Memory{tickets: map[string]int64{}, served: map[string]int64{}, seen: map[string]map[string]time.Time{}, held: map[string]heldTicket{}}
+	return &Memory{tickets: map[string]int64{}, served: map[string]int64{}, seen: map[string]map[string]time.Time{},
+		held: map[string]heldTicket{}, last: map[string]time.Time{}}
+}
+
+// use notes host's queue used now, made at floor when it is new. Caller
+// holds mu.
+func (m *Memory) use(host string, now time.Time) {
+	if _, ok := m.last[host]; !ok {
+		if len(m.last) >= maxMemoryHosts {
+			m.evict()
+		}
+		m.tickets[host], m.served[host] = max(m.tickets[host], m.floor), max(m.served[host], m.floor)
+	}
+	m.last[host] = now
+}
+
+// evict forgets a tenth of the hosts: those not in use first (memoryFresh),
+// then those with the fewest waiting, the fewest seen, used longest ago.
+// Names made up to fill memory, each with a visitor or two or a ticket
+// left waiting, go before a room people wait in, which its worker reads
+// every second. Caller holds mu.
+func (m *Memory) evict() {
+	type use struct {
+		host          string
+		fresh         bool
+		waiting, seen int64
+		last          time.Time
+	}
+	now := time.Now()
+	all := make([]use, 0, len(m.last))
+	for h, t := range m.last {
+		all = append(all, use{h, now.Sub(t) < memoryFresh, max(m.tickets[h]-m.served[h], 0), int64(len(m.seen[h]) + len(m.waiting[h])), t})
+	}
+	n := max(len(all)/10, 1)
+	slices.SortFunc(all, func(a, b use) int {
+		if a.fresh != b.fresh {
+			if a.fresh {
+				return 1
+			}
+			return -1
+		}
+		if c := cmp.Compare(a.waiting, b.waiting); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.seen, b.seen); c != 0 {
+			return c
+		}
+		return a.last.Compare(b.last)
+	})
+	for _, u := range all[:n] {
+		m.forgetHost(u.host)
+	}
+}
+
+// forgetHost drops host's queue, its counts raising floor. Caller holds mu.
+func (m *Memory) forgetHost(host string) {
+	m.floor = max(m.floor, m.tickets[host], m.served[host])
+	delete(m.tickets, host)
+	delete(m.served, host)
+	delete(m.seen, host)
+	delete(m.waiting, host)
+	delete(m.orders, host)
+	delete(m.last, host)
 }
 
 func (m *Memory) Tickets(_ context.Context, host string, n int64) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.use(host, time.Now())
 	m.tickets[host] += n
 	return m.tickets[host], nil
 }
@@ -52,13 +133,17 @@ func (m *Memory) Tickets(_ context.Context, host string, n int64) (int64, error)
 func (m *Memory) Served(_ context.Context, host string, n int64) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.served[host] += n
+	m.use(host, time.Now())
+	// Never past the tickets: a move that read them before the queue was
+	// let go and made again at floor would void tickets not given yet.
+	m.served[host] = min(m.served[host]+n, max(m.tickets[host], m.served[host]))
 	return m.served[host], nil
 }
 
 func (m *Memory) Mark(_ context.Context, host string, at time.Time, members ...string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.use(host, time.Now())
 	s := m.seen[host]
 	if s == nil {
 		s = map[string]time.Time{}
@@ -106,14 +191,19 @@ func (m *Memory) Forget(_ context.Context, host string, before time.Time) error 
 			delete(m.waiting[host], mb)
 		}
 	}
-	// The holds are all hosts', swept once a second, not once for each
-	// host: a worker moves every queue each second. A hold past its time
-	// counts for nothing meanwhile (TicketOf).
+	// The holds and the hosts are all hosts', swept once a second, not
+	// once for each host: a worker moves every queue each second. A hold
+	// past its time counts for nothing meanwhile (TicketOf).
 	now := time.Now()
 	if now.Sub(m.swept) < time.Second {
 		return nil
 	}
 	m.swept = now
+	for h, t := range m.last {
+		if now.Sub(t) > sharedTTL {
+			m.forgetHost(h)
+		}
+	}
 	n := 0
 	for k, h := range m.held {
 		if now.After(h.until) {
@@ -291,6 +381,7 @@ func (s *Shared) Admitted(ctx context.Context, host string, minute, n int64) (in
 func (m *Memory) MarkWaiting(_ context.Context, host string, at time.Time, member string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.use(host, time.Now())
 	if m.waiting == nil {
 		m.waiting = map[string]map[string]time.Time{}
 	}

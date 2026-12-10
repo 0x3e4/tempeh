@@ -300,7 +300,7 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 		pass = nil // its place went: it comes in again as anyone
 	}
 	if pass != nil && pass.Ticket {
-		if v := r.ticket(ctx, host, pass.N, false, o, now); !v.void {
+		if v := r.ticket(ctx, host, q, pass.N, false, o, now); !v.void {
 			return v
 		}
 		pass = nil // its ticket went void: it comes in again as anyone
@@ -319,7 +319,7 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 	if t, err := r.store.TicketOf(ctx, host, addr); err != nil {
 		return r.failed()
 	} else if t > 0 {
-		if v := r.ticket(ctx, host, t, true, o, now); !v.void {
+		if v := r.ticket(ctx, host, q, t, true, o, now); !v.void {
 			return v
 		}
 	}
@@ -375,15 +375,15 @@ func (r *Room) Visit(ctx context.Context, host string, pass *Pass, addr string, 
 	r.mu.Lock()
 	q.tickets = max(q.tickets, n)
 	r.mu.Unlock()
-	v := r.ticket(ctx, host, n, true, o, now)
+	v := r.ticket(ctx, host, q, n, true, o, now)
 	return v
 }
 
 // ticket is a visitor with ticket n: in once the queue reached it, else
-// waiting. given: the ticket is new to its cookie.
-func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o Options, now time.Time) Verdict {
+// waiting. given: the ticket is new to its cookie. q is the host's queue as
+// Visit took it: one let go from r.queues meanwhile is read all the same.
+func (r *Room) ticket(ctx context.Context, host string, q *queue, n int64, given bool, o Options, now time.Time) Verdict {
 	r.mu.Lock()
-	q := r.queues[host]
 	served, tickets, ord := q.served, q.tickets, q.orders
 	r.mu.Unlock()
 	// Once an event with Shuffle started, its pre-queue goes in the order
@@ -416,7 +416,7 @@ func (r *Room) ticket(ctx context.Context, host string, n int64, given bool, o O
 		}
 	}
 	if o.Queue == QueueRandom {
-		return r.draw(ctx, host, n, given, o, now)
+		return r.draw(ctx, host, q, n, given, o, now)
 	}
 	// Still waiting: its page asks, so the queue is not empty (move).
 	if err := r.store.MarkWaiting(ctx, host, now, Pass{Ticket: true, N: n}.member()); err != nil {
@@ -450,7 +450,7 @@ const rejectWait = 2 * time.Minute
 // those whose page asked lately as places came free, each with the same
 // chance whenever it came, and holds their places for them. Asking more
 // often wins nothing: it only keeps the ticket among those that draw.
-func (r *Room) draw(ctx context.Context, host string, n int64, given bool, o Options, now time.Time) Verdict {
+func (r *Room) draw(ctx context.Context, host string, q *queue, n int64, given bool, o Options, now time.Time) Verdict {
 	p := Pass{Inside: true, Ticket: true, N: n}
 	// Among those who draw first, then whether it was drawn: the leader
 	// holds a place (Mark) before it takes the drawn out of the draw
@@ -475,7 +475,7 @@ func (r *Room) draw(ctx context.Context, host string, n int64, given bool, o Opt
 		return Verdict{In: true, Pass: &p, Admitted: held(seen, o, now)}
 	}
 	r.mu.Lock()
-	waiting := max(r.queues[host].waiters, 1)
+	waiting := max(q.waiters, 1)
 	r.mu.Unlock()
 	v := Verdict{Ticket: n, Full: true, Lot: true, Waiting: waiting}
 	if o.prequeue(now) {
@@ -642,6 +642,23 @@ func (r *Room) queue(ctx context.Context, host string, now time.Time) *queue {
 		if len(r.queues) >= maxHosts {
 			r.dropQuiet(now)
 		}
+		if len(r.queues) >= maxHosts {
+			// Names visited within the minutes: one goes, so Tick moves at
+			// most maxHosts each second; it is read again from the store
+			// when it is visited. The one that goes has the fewest waiting,
+			// then the fewest inside, then was visited longest ago: names
+			// made up to fill the room, each with one visitor in, go before
+			// a room people wait in, which would take as many addresses
+			// each to match.
+			var least *queue
+			name := ""
+			for h, c := range r.queues {
+				if least == nil || lessBusy(c, least) {
+					least, name = c, h
+				}
+			}
+			delete(r.queues, name)
+		}
 		q = &queue{}
 		r.queues[host] = q
 	}
@@ -661,6 +678,18 @@ func (r *Room) dropQuiet(now time.Time) {
 			delete(r.queues, h)
 		}
 	}
+}
+
+// lessBusy says whether a is less to lose than b, as last read: fewer
+// waiting, then fewer inside, then visited longer ago. Caller holds mu.
+func lessBusy(a, b *queue) bool {
+	if wa, wb := max(a.tickets-a.served, 0), max(b.tickets-b.served, 0); wa != wb {
+		return wa < wb
+	}
+	if a.active != b.active {
+		return a.active < b.active
+	}
+	return a.visited.Before(b.visited)
 }
 
 // ordered reports whether q may go by orders drawn: an event set, or
@@ -713,6 +742,11 @@ func (r *Room) read(ctx context.Context, host string, q *queue, o Options, now t
 		return // as read last, orders and served together
 	}
 	q.orders = ords
+	// A queue made again in the store (its keys gone in Redis) counts from
+	// nothing: its pace starts over, not from a fall of served.
+	if n := len(q.history); n > 0 && served < q.history[n-1].served {
+		q.history = q.history[:0]
+	}
 	q.active, q.tickets, q.served, q.read, q.admitted = active, tickets, served, now, 0
 	q.waiters = waiters
 	q.newCur, q.newPrev, q.newMinute, q.newLocal = cur, prev, m, 0

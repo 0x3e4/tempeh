@@ -162,10 +162,24 @@ each. Without it, each worker keeps its own, and `active` is each
 worker's. If Redis does not answer, the request goes through rather than
 keep everyone out, counted in `tempeh_room_store_failed_total`.
 
+A queue goes 24 hours after its last use, in Redis and in memory alike;
+one a worker moves is used every second, so it never goes so. In memory
+a worker keeps at most 10,000. Past that, a tenth goes: those not used in
+the last seconds first, then those with the fewest waiting, the fewest
+inside, used longest ago, so names made up to fill memory go before a
+room people wait in. A queue that
+goes forgets who is inside too, and counts as empty when made again. It
+counts on from past every ticket it gave, so an old ticket is void: its
+holder comes in again as anyone, and waits behind no place nobody holds.
+
+Each worker moves at most 1,000 queues a second. Past that, one goes from
+its list the same way and is not moved, so nobody is let in from it,
+until its next visitor comes and it is read again from the store.
+
 > [!NOTE]
 > A waiting room for `all` hosts with `hosts` empty keeps a queue for
-> every name it is asked for. List the names in `hosts`, or open it for
-> the hosts that need it.
+> every name it is asked for, within those bounds. List the names in
+> `hosts`, or open it for the hosts that need it.
 
 ## Opening by itself
 

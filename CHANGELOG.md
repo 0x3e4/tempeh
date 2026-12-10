@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Without `cluster.redis`, the waiting room kept the queue of every host
+  name it was asked for until the restart: under a room for `*.domain`
+  or all hosts, names made up for it grew memory without end. A queue
+  now goes 24 hours after its last use, as in Redis, and memory keeps at
+  most 10,000: past that a tenth goes, those with the fewest waiting and
+  inside first, so made-up names go before a room people wait in. A
+  queue made again counts on past its old tickets, so they are void,
+  never a wait behind places nobody holds. The queues a worker moves each
+  second are bounded at 1,000 too, chosen the same way.
 - The waiting room's load measure, full at 1,000 hosts, measured no
   new host until one had been unseen for a minute: requests to many
   names kept fresh left a host that went quiet unmeasured when its load

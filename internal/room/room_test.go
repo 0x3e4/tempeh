@@ -554,7 +554,7 @@ func TestNewTicketNotCaughtUp(t *testing.T) {
 	n, _ := r.store.Tickets(ctx, "shop", 1)
 	r.Visit(ctx, "shop", a.Pass, "a", true, t0.Add(time.Second))
 	r.Tick(ctx, t0.Add(time.Second))
-	if v := r.ticket(ctx, "shop", n, true, r.opt("shop", t0.Add(2*time.Second)), t0.Add(2*time.Second)); v.In {
+	if v := r.ticket(ctx, "shop", r.queue(ctx, "shop", t0.Add(2*time.Second)), n, true, r.opt("shop", t0.Add(2*time.Second)), t0.Add(2*time.Second)); v.In {
 		t.Errorf("a ticket counted out came in: %+v", v)
 	}
 }
@@ -617,5 +617,160 @@ func TestHoldsSweptOnceASecond(t *testing.T) {
 	m.Forget(ctx, "shop", t0)
 	if len(m.held) != 0 {
 		t.Errorf("a second later: %d holds", len(m.held))
+	}
+}
+
+// Without Redis, memory keeps at most maxMemoryHosts queues: full, those
+// used longest ago go, never one in use. A queue made again counts on
+// from past every ticket it gave, and a queue unused for sharedTTL goes,
+// as its keys would in Redis.
+func TestMemoryHostsBounded(t *testing.T) {
+	old := maxMemoryHosts
+	maxMemoryHosts = 20
+	defer func() { maxMemoryHosts = old }()
+	ctx := context.Background()
+	m := NewMemory()
+	m.Tickets(ctx, "early", 7)
+	m.Served(ctx, "early", 7)  // nobody waits: first to go
+	m.Tickets(ctx, "waits", 5) // five wait: stays, though used long ago
+	m.Tickets(ctx, "busy", 3)
+	m.Tickets(ctx, "planted", 9) // a ticket left waiting on a made-up name, used no more
+	m.last["planted"] = time.Now().Add(-10 * time.Second)
+	for i := range 50 {
+		m.Tickets(ctx, fmt.Sprintf("name%d.example.com", i), 1)
+		m.Tickets(ctx, "busy", 0) // its room moves every second
+	}
+	for name, n := range map[string]int{"last": len(m.last), "tickets": len(m.tickets), "served": len(m.served), "seen": len(m.seen)} {
+		if n > maxMemoryHosts {
+			t.Errorf("%s: %d hosts, bound %d", name, n, maxMemoryHosts)
+		}
+	}
+	for _, h := range []string{"busy", "waits"} {
+		if _, ok := m.last[h]; !ok {
+			t.Errorf("%s went", h)
+		}
+	}
+	if n, _ := m.Served(ctx, "waits", 9); n != 5 {
+		t.Errorf("served past the tickets: %d", n)
+	}
+	for _, h := range []string{"early", "planted"} {
+		if _, ok := m.last[h]; ok {
+			t.Fatalf("%s stayed", h)
+		}
+	}
+	tickets, _ := m.Tickets(ctx, "early", 0)
+	served, _ := m.Served(ctx, "early", 0)
+	if tickets < 7 || served != tickets {
+		t.Errorf("made again: tickets %d, served %d; want both past 7", tickets, served)
+	}
+
+	m.last["busy"] = time.Now().Add(-sharedTTL - time.Minute)
+	m.swept = time.Time{}
+	m.Forget(ctx, "other", t0)
+	if _, ok := m.last["busy"]; ok {
+		t.Error("a queue unused for sharedTTL stayed")
+	}
+}
+
+// A ticket of a queue memory let go is void when it comes back: its
+// holder comes in as anyone, and waits behind no place nobody holds.
+func TestTicketOfQueueLetGo(t *testing.T) {
+	r := newRoom(1)
+	ctx := context.Background()
+	a := r.Visit(ctx, "shop", nil, "a", true, t0)
+	var last Verdict
+	for _, addr := range []string{"b", "c", "d"} {
+		last = r.Visit(ctx, "shop", nil, addr, true, t0)
+	}
+	if !a.In || last.Ticket != 3 {
+		t.Fatalf("a %+v, d %+v", a, last)
+	}
+	m := r.store.(*Memory)
+	m.mu.Lock()
+	m.forgetHost("shop")
+	m.mu.Unlock()
+	now := t0.Add(2 * time.Second)
+	r.Tick(ctx, now)
+	if v := r.Visit(ctx, "shop", last.Pass, "d", true, now); !v.In {
+		t.Errorf("d's old ticket: %+v", v)
+	}
+}
+
+// The room keeps at most maxHosts queues: full, with none quiet for ten
+// minutes, the one visited longest ago goes, so Tick moves no more.
+func TestRoomQueuesBounded(t *testing.T) {
+	r := newRoom(10)
+	ctx := context.Background()
+	for i := range maxHosts + 5 {
+		r.queue(ctx, fmt.Sprintf("h%d.example.com", i), t0.Add(time.Duration(i)*time.Millisecond))
+	}
+	r.mu.Lock()
+	n := len(r.queues)
+	_, first := r.queues["h0.example.com"]
+	_, newest := r.queues[fmt.Sprintf("h%d.example.com", maxHosts+4)]
+	r.mu.Unlock()
+	if n != maxHosts || first || !newest {
+		t.Errorf("%d queues, the first kept %v, the newest %v", n, first, newest)
+	}
+}
+
+// A queue let go from the room's while a visit is under way is read all
+// the same: no panic with the room's lock held, which would stop every
+// visit after it.
+func TestQueueLetGoDuringVisit(t *testing.T) {
+	d := &dropStore{Memory: NewMemory()}
+	r := New(d, func(string) Options { return Options{Active: 1, Idle: 5 * time.Minute} })
+	d.r = r
+	ctx := context.Background()
+	r.Visit(ctx, "shop", nil, "a", true, t0)
+	if b := r.Visit(ctx, "shop", nil, "b", true, t0); b.Ticket != 1 {
+		t.Fatalf("b: %+v", b)
+	}
+	d.drop = true
+	if v := r.Visit(ctx, "shop", nil, "b", true, t0.Add(time.Second)); v.Ticket != 1 {
+		t.Errorf("b again, its queue let go meanwhile: %+v", v)
+	}
+	d.drop = false
+	if v := r.Visit(ctx, "shop", nil, "c", true, t0.Add(2*time.Second)); v.Ticket != 2 {
+		t.Errorf("the room after it: %+v", v)
+	}
+}
+
+// dropStore lets the room's queue of a host go as a visit asks for the
+// ticket its address holds, as a flood of other names would.
+type dropStore struct {
+	*Memory
+	r    *Room
+	drop bool
+}
+
+func (d *dropStore) TicketOf(ctx context.Context, host, addr string) (int64, error) {
+	if d.drop {
+		d.r.mu.Lock()
+		delete(d.r.queues, host)
+		d.r.mu.Unlock()
+	}
+	return d.Memory.TicketOf(ctx, host, addr)
+}
+
+// Full, the room lets go of a made-up name before a queue people wait in,
+// though that was visited first.
+func TestRoomKeepsQueueWithWaiting(t *testing.T) {
+	r := newRoom(1)
+	ctx := context.Background()
+	r.Visit(ctx, "shop", nil, "a", true, t0)
+	if b := r.Visit(ctx, "shop", nil, "b", true, t0); b.Ticket != 1 {
+		t.Fatalf("b: %+v", b)
+	}
+	for i := range maxHosts + 5 {
+		at := t0.Add(time.Duration(i+1) * time.Millisecond)
+		r.Visit(ctx, fmt.Sprintf("h%d.example.com", i), nil, "x", true, at)
+	}
+	r.mu.Lock()
+	_, kept := r.queues["shop"]
+	n := len(r.queues)
+	r.mu.Unlock()
+	if !kept || n != maxHosts {
+		t.Errorf("shop kept %v, %d queues", kept, n)
 	}
 }
