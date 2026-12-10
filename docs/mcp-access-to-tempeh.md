@@ -178,7 +178,9 @@ goes up, and none that acts is turned off. The tarpit's moves only with
 upstream after the wait, so a request a challenge stops would get
 through. All this is measured against what decides those hosts now, also
 again right before tempeh writes them, and a proposal that changes
-nothing for them is refused. For a host without its own, the proposal
+nothing for them is refused. Thresholds saved on the dashboard in that
+moment wait for it on the same worker, so neither is written over
+unseen. For a host without its own, the proposal
 shows what decides it now. Opened, *what they would have changed* tries
 them on the last day's decisions, as the thresholds page does. This takes the admin role and a `tempeh.yaml` that
 tempeh writes.

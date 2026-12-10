@@ -234,10 +234,8 @@ var proposalKinds = map[string]proposalKind{
 			if h, ok := strings.CutPrefix(p.Target, thTargetHost); ok {
 				host = h
 			}
-			body, _ := json.Marshal(ThresholdsRequest{Host: host, Thresholds: th})
-			req := r.Clone(r.Context())
-			req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-			a.setThresholds(w, req)
+			// Under the lock still: setThresholds would take it again.
+			a.putThresholds(w, r.Clone(r.Context()), ThresholdsRequest{Host: host, Thresholds: th})
 		},
 	},
 	"room_event": {

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Thresholds saved or removed on the dashboard while a proposal of
+  thresholds was being confirmed on the same worker could be written
+  over by it, unseen. The two now wait for each other.
+
 ## [0.42.0] - 2026-12-10
 
 ### Added

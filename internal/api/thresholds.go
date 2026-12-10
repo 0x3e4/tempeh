@@ -274,12 +274,21 @@ func (a *API) thresholdsWritable(w http.ResponseWriter) bool {
 }
 
 // setThresholds writes thresholds, or a host's entry of thresholds.hosts,
-// into tempeh.yaml and reloads: every worker with cluster.redis.
+// into tempeh.yaml and reloads: every worker with cluster.redis. It holds
+// thresholdsMu as a confirmed proposal does, so neither writes over what
+// the other wrote after it checked.
 func (a *API) setThresholds(w http.ResponseWriter, r *http.Request) {
 	req, ok := readThresholds(w, r)
 	if !ok {
 		return
 	}
+	thresholdsMu.Lock()
+	defer thresholdsMu.Unlock()
+	a.putThresholds(w, r, req)
+}
+
+// putThresholds is setThresholds, for a caller holding thresholdsMu.
+func (a *API) putThresholds(w http.ResponseWriter, r *http.Request, req ThresholdsRequest) {
 	cfg := a.Config()
 	var ops []ConfigOp
 	if req.Host == "" {
@@ -325,6 +334,8 @@ func (a *API) removeHostThresholds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	note(r, "host", p)
+	thresholdsMu.Lock()
+	defer thresholdsMu.Unlock()
 	if !slices.ContainsFunc(a.Config().ThresholdHosts(), func(h engine.HostRule) bool { return h.Pattern == p }) {
 		writeErr(w, http.StatusNotFound, "thresholds.hosts has no entry for "+p)
 		return

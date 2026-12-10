@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
 )
@@ -187,6 +188,37 @@ func TestParseThresholds(t *testing.T) {
 	for _, v := range []string{"", "challenge 1, tarpit 2, block 3 ", "challenge 1, tarpit 2, block 3, labyrinth 4", "challenge 01, tarpit 2, block 3", "challenge +1, tarpit 2, block 3"} {
 		if _, ok := parseThresholds(v); ok {
 			t.Errorf("%q passed", v)
+		}
+	}
+}
+
+// A person's save waits for a confirmed proposal being written, and the
+// other way round: both hold thresholdsMu, so neither writes over what
+// the other wrote after it checked.
+func TestThresholdsSaveWaitsForProposal(t *testing.T) {
+	e, _ := newRuleEnv(t, false)
+	withConfigFile(t, e.env)
+	for _, c := range []struct{ method, path, body string }{
+		{"PUT", "/v1/thresholds", `{"host":"shop.example.com","challenge":10,"tarpit":20,"block":40}`},
+		{"DELETE", "/v1/thresholds/hosts/shop.example.com", ""},
+	} {
+		thresholdsMu.Lock()
+		done := make(chan int, 1)
+		go func() { done <- e.call(c.method, c.path, "admin", []byte(c.body), nil) }()
+		select {
+		case code := <-done:
+			thresholdsMu.Unlock()
+			t.Fatalf("%s answered %d while a proposal was being written", c.method, code)
+		case <-time.After(200 * time.Millisecond):
+		}
+		thresholdsMu.Unlock()
+		select {
+		case code := <-done:
+			if code != 200 {
+				t.Fatalf("%s: %d", c.method, code)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s never answered", c.method)
 		}
 	}
 }
