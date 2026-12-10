@@ -34,6 +34,7 @@ type MCPGrant struct {
 	User         string    `json:"user"`                    // as the dashboard names them
 	Owner        string    `json:"owner,omitempty"`         // who it is, stably: the provider's subject, or the login proxy's user
 	Names        []string  `json:"names,omitempty"`         // what roles may name them by, as at the sign-in
+	Typed        bool      `json:"typed,omitempty"`         // Names with their kind (user:, group: ...); bare in a grant from before kinds
 	Auth         string    `json:"auth"`                    // "oidc" or "proxy": how roles are read
 	ClientID     string    `json:"client_id"`               //
 	ClientName   string    `json:"client_name"`             //

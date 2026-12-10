@@ -618,7 +618,8 @@ type ReloadResult struct {
 	Errors       []string     `json:"errors,omitempty"`
 	SigmaFailed  []sigmaIssue `json:"sigma_failed,omitempty"`
 	// Warnings names rules that would refuse ordinary large requests for
-	// their cost, and APIs whose requests can go to several routes.
+	// their cost, APIs whose requests can go to several routes, and
+	// dashboard.roles entries that name more, or less, than they seem.
 	Warnings []string `json:"warnings,omitempty"`
 	// Restart names what changed in tempeh.yaml that only a restart takes up.
 	Restart []string `json:"restart,omitempty"`

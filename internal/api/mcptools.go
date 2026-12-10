@@ -313,7 +313,7 @@ func (a *API) runTool(r *http.Request, g state.MCPGrant, role Role, t mcpTool, r
 	if err := checkArgs(t.schema, args); err != nil {
 		return errResult(err.Error())
 	}
-	c := &toolCall{r: r, g: g, p: who{user: g.User, role: role, auth: g.Auth, names: g.Names}, args: args}
+	c := &toolCall{r: r, g: g, p: who{user: g.User, role: role, auth: g.Auth, names: grantNames(g)}, args: args}
 	data, err := t.run(a, c)
 	if err != nil {
 		return errResult(err.Error())

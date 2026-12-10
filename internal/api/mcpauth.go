@@ -207,7 +207,7 @@ func hasScope(scope, want string) bool { return slices.Contains(strings.Fields(s
 // read it today, at most what the scope allows.
 func (a *API) grantRole(g state.MCPGrant) Role {
 	d := &a.Config().Dashboard
-	role := roleFor(d.Roles, g.Auth, g.Names)
+	role := roleFor(d.Roles, g.Auth, grantNames(g))
 	ceiling := RoleViewer
 	if hasScope(g.Scope, scopeOperate) && d.MCP.Write {
 		ceiling = RoleOperator

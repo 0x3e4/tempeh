@@ -191,8 +191,8 @@ type Config struct {
 		// X-Forwarded-Groups (oauth2-proxy), Remote-Groups (Authelia), or
 		// TEMPEH_DASHBOARD_GROUPS_HEADER. Applied on reload.
 		GroupsHeader string `yaml:"groups_header"`
-		// Roles say who may do what, by group, user name or email
-		// address. Applied on reload.
+		// Roles say who may do what, by group, user name, email address
+		// or subject (see Roles). Applied on reload.
 		Roles Roles `yaml:"roles"`
 		// OIDC is the provider people sign in with when Auth is "oidc".
 		// Needs a restart.
@@ -830,11 +830,15 @@ type Config struct {
 	upstreamAllow Allow
 }
 
-// Roles list who has each role on the dashboard: group names, user names
-// or email addresses, compared without case. Someone named in several
-// has the highest. viewer reads; operator also bans, bypasses and sets
-// rule modes; admin also adds and removes rules, hosts, routes and bot
-// rules. Empty viewer means everyone who gets in may read.
+// Roles list who has each role on the dashboard, each entry with its kind
+// before it: group:ops, user:alice, email:boss@example.com, or sub: and
+// the provider's subject. An entry without one names a group, a user or
+// an email alike, as before kinds; a user who may pick their name at the
+// provider could take a group's (RoleWarnings). Compared without case,
+// ASCII letters only; a subject exactly. Someone named in several has the
+// highest. viewer reads; operator also bans, bypasses and sets rule
+// modes; admin also adds and removes rules, hosts, routes and bot rules.
+// Empty viewer means everyone who gets in may read.
 type Roles struct {
 	Admin    []string `yaml:"admin"`
 	Operator []string `yaml:"operator"`
@@ -843,6 +847,59 @@ type Roles struct {
 
 // Empty reports whether no role names anyone.
 func (r Roles) Empty() bool { return len(r.Admin)+len(r.Operator)+len(r.Viewer) == 0 }
+
+// RoleKinds are the kinds a dashboard.roles entry may name.
+var RoleKinds = []string{"user", "sub", "email", "group"}
+
+// RoleEntry splits a dashboard.roles entry into its kind (one of
+// RoleKinds, any case) and the name; kind "" for an entry without one.
+func RoleEntry(e string) (kind, name string) {
+	e = strings.TrimSpace(e)
+	if k, n, ok := strings.Cut(e, ":"); ok {
+		if k = strings.ToLower(strings.TrimSpace(k)); slices.Contains(RoleKinds, k) {
+			return k, strings.TrimSpace(n)
+		}
+	}
+	return "", e
+}
+
+// RoleWarnings names, for each role, the entries without a kind: such an
+// entry gives the role to a user name, an email or a group alike, so a
+// user who may pick their name at the provider (or the login proxy) can
+// take an admin group's or an admin's address. One whose word before a
+// colon is no kind tempeh knows (groups:ops) is said to be. And behind a
+// login proxy, email: and sub: name nobody: only OIDC gives them.
+func (c *Config) RoleWarnings() []string {
+	var out []string
+	for _, role := range []struct {
+		name    string
+		entries []string
+	}{{"admin", c.Dashboard.Roles.Admin}, {"operator", c.Dashboard.Roles.Operator}, {"viewer", c.Dashboard.Roles.Viewer}} {
+		var untyped, oidcOnly []string
+		for _, e := range role.entries {
+			k, n := RoleEntry(e)
+			switch {
+			case k == "":
+				q := strconv.Quote(n)
+				if word, _, ok := strings.Cut(n, ":"); ok && word != "" && !strings.ContainsFunc(word, func(r rune) bool { return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z') }) {
+					q += fmt.Sprintf(" (no kind %q)", word)
+				}
+				untyped = append(untyped, q)
+			case (k == "email" || k == "sub") && c.Dashboard.Auth != "oidc":
+				oidcOnly = append(oidcOnly, strconv.Quote(strings.TrimSpace(e)))
+			}
+		}
+		if len(untyped) > 0 {
+			out = append(out, fmt.Sprintf("dashboard.roles.%s: %s name a group, a user or an email alike; write group:, user:, email: or sub: before each, or a user who picks such a name gets the role",
+				role.name, strings.Join(untyped, ", ")))
+		}
+		if len(oidcOnly) > 0 {
+			out = append(out, fmt.Sprintf("dashboard.roles.%s: %s name nobody behind a login proxy: it gives a user and groups, email: and sub: come with auth: oidc",
+				role.name, strings.Join(oidcOnly, ", ")))
+		}
+	}
+	return out
+}
 
 // OIDC is the OpenID Connect provider the dashboard signs people in with.
 type OIDC struct {
@@ -1834,8 +1891,8 @@ func (c *Config) MayEscalateRange(p netip.Prefix) bool {
 type Diagnostics struct {
 	PolicyErrors []error
 	// PolicyWarnings names rules that would refuse ordinary large requests
-	// (policy.CostWarnings) and APIs whose requests can go to several
-	// routes (APIRouteWarnings).
+	// (policy.CostWarnings), APIs whose requests can go to several routes
+	// (APIRouteWarnings) and role entries without a kind (RoleWarnings).
 	PolicyWarnings []string
 	Sigma          *sigma.Report
 	Policies       int
@@ -1960,7 +2017,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleExcep
 		}
 	}
 	// Measured on the modes the rules run with.
-	d.PolicyWarnings = append(append(policy.CostWarnings(rules), policy.TypeWarnings(rules)...), c.APIRouteWarnings()...)
+	d.PolicyWarnings = append(append(append(policy.CostWarnings(rules), policy.TypeWarnings(rules)...), c.APIRouteWarnings()...), c.RoleWarnings()...)
 	rs := engine.NewRuleSet(rules, c.Thresholds.Thresholds)
 	rs.Hosts = c.thresholdHosts
 	rs.FailClosed = !c.FailOpen

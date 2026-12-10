@@ -153,14 +153,19 @@ dashboard:
   # X-authentik-groups (Authentik), X-Forwarded-Groups (oauth2-proxy),
   # Remote-Groups (Authelia); or TEMPEH_DASHBOARD_GROUPS_HEADER.
   # groups_header: X-authentik-groups
-  # Who may do what, by group, user name or email address (without case).
+  # Who may do what, each entry with its kind: group:, user:, email: (OIDC,
+  # an address not called unverified) or sub: (the provider's subject); case
+  # does not count. An entry without a kind names any of them, and is warned
+  # about: a user who picks that name at the provider would get the role.
+  # Write kinds only once every tempeh on this file runs 0.43 or later: an
+  # older one reads group:x as a name anyone could pick.
   # viewer reads; operator also bans, bypasses, sets rule modes and shares
   # links; admin also adds and removes rules, hosts, routes and bot rules
   # and reloads. Without any, a login proxy lets in admins and OIDC viewers.
   # An empty viewer list lets everyone in read. Applied on reload.
   # roles:
-  #   admin: [tempeh-admins]
-  #   operator: [soc]
+  #   admin: [group:tempeh-admins]
+  #   operator: [group:soc]
   #   viewer: []
   # oidc:
   #   issuer: https://id.example.com/application/o/tempeh/   # exactly as the provider names itself (TEMPEH_OIDC_ISSUER)

@@ -267,7 +267,7 @@ func (a *API) oauthAuthorize(w http.ResponseWriter, r *http.Request, p who, sign
 		redirectHost = u.Host
 	}
 	err := a.MCP.AddCode(state.TokenHash(code), state.MCPCode{
-		Grant: state.MCPGrant{User: p.user, Owner: p.owner(), ConsentAddr: a.consentAddr(a.mcpAddr(r)), Names: p.names, Auth: p.auth, ClientID: req.client.ID, ClientName: req.client.Name,
+		Grant: state.MCPGrant{User: p.user, Owner: p.owner(), ConsentAddr: a.consentAddr(a.mcpAddr(r)), Names: p.names, Typed: true, Auth: p.auth, ClientID: req.client.ID, ClientName: req.client.Name,
 			RedirectHost: redirectHost, Scope: scope, Resource: m.URL, Expires: now.Add(m.GrantTTL), Idle: int64(m.IdleTTL.Seconds())},
 		Redirect: req.redirect, Challenge: req.challenge, Expires: now.Add(mcpCodeTTL),
 	})

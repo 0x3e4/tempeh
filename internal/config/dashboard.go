@@ -33,6 +33,9 @@ func (c *Config) checkDashboardAuth() error {
 			if strings.TrimSpace(n) == "" || len(n) > 256 || strings.ContainsFunc(n, unicode.IsControl) {
 				return fmt.Errorf("dashboard.roles.%s: %q is not a group, user or address", role, n)
 			}
+			if k, name := RoleEntry(n); k != "" && name == "" {
+				return fmt.Errorf("dashboard.roles.%s: %q names no %s", role, n, k)
+			}
 		}
 	}
 	switch d.Auth {

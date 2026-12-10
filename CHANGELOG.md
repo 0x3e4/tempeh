@@ -16,8 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   budget of 30 token requests a minute, which anyone could use up for
   everyone. The MCP setup docs now say to add the proxy, and what an
   entry such as `127.0.0.1` gives away on the edge.
+- `dashboard.roles` entries take a kind: `group:`, `user:`, `email:` or
+  `sub:`, and then name only that. An entry without one still names a
+  group, a user name or an address alike, so a user who may pick their
+  name at the provider could call themselves `tempeh-admins` and get that
+  group's role; tempeh now warns of each such entry when it starts and on
+  a reload. Sessions and MCP grants from before hold their names without
+  kinds: once you write kinds, people sign in again and MCP clients are
+  allowed again. Write kinds only once every worker runs this version,
+  and take them out before going back: an older tempeh reads
+  `group:tempeh-admins` as a plain name anyone could pick.
 
 ### Changed
+
+- Role names are compared without case for the letters A to Z only, a
+  subject exactly. Before, Unicode's folding let `ſ` stand for `s`.
 
 - The MCP listener (or the dashboard) published through a route of
   tempeh's own takes the client the edge found, with no `trusted_proxies`

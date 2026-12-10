@@ -1126,7 +1126,7 @@ func logDiagnostics(log *slog.Logger, d *config.Diagnostics) {
 		log.Error("policy rule not loaded", "err", err)
 	}
 	for _, w := range d.PolicyWarnings {
-		log.Warn("check the rules or the routes", "warning", w)
+		log.Warn("check the rules, routes or roles", "warning", w)
 	}
 	for _, f := range d.Sigma.Failed {
 		log.Warn("sigma rule not loaded", "file", f.File, "reason", f.Reason)

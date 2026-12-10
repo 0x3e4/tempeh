@@ -20,6 +20,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/logship"
 	"github.com/0x3e4/tempeh/internal/oidc"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // Role is what someone may do on the dashboard. Each includes the ones
@@ -37,10 +38,10 @@ func (r Role) String() string {
 	return [...]string{"none", "viewer", "operator", "admin"}[r]
 }
 
-// roleFor is the highest role whose list names one of names (groups, user
-// name, email address), compared without case. Without any roles, a login
-// proxy lets in admins (what dashboard.actions always meant) and OIDC
-// viewers: everyone the provider knows must not be able to turn tempeh off.
+// roleFor is the highest role whose list names one of names (see named).
+// Without any roles, a login proxy lets in admins (what
+// dashboard.actions always meant) and OIDC viewers: everyone the provider
+// knows must not be able to turn tempeh off.
 func roleFor(roles config.Roles, auth string, names []string) Role {
 	if roles.Empty() {
 		if auth == "oidc" {
@@ -51,7 +52,7 @@ func roleFor(roles config.Roles, auth string, names []string) Role {
 	in := func(list []string) bool {
 		for _, n := range names {
 			for _, l := range list {
-				if strings.EqualFold(strings.TrimSpace(l), n) {
+				if roleNames(l, n) {
 					return true
 				}
 			}
@@ -67,6 +68,71 @@ func roleFor(roles config.Roles, auth string, names []string) Role {
 		return RoleViewer
 	}
 	return RoleNone
+}
+
+// named is a person's name with its kind, as roles read it: user:, sub:,
+// email: or group:, then the name the provider or the login proxy gave.
+// tempeh writes the kind, so a name the person picked never chooses it.
+// A session or MCP grant made before kinds holds its names bare; asHeld
+// reads them as any:, which only an entry without a kind names.
+func named(kind, name string) string { return kind + ":" + name }
+
+// asHeld are the names a session or MCP grant holds: with their kind
+// since kinds (typed), bare before.
+func asHeld(names []string, typed bool) []string {
+	if typed {
+		return names
+	}
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = named("any", n)
+	}
+	return out
+}
+
+// grantNames are the names an MCP grant holds, as roles read them.
+func grantNames(g state.MCPGrant) []string { return asHeld(g.Names, g.Typed) }
+
+// roleNames reports whether the dashboard.roles entry names the person's
+// name (see named). An entry with a kind names only a name of that kind;
+// one without names any kind, as before kinds. Compared without case,
+// ASCII letters only: Unicode's folding would let U+017F stand for s. A
+// subject is compared exactly, as the provider gives it.
+func roleNames(entry, name string) bool {
+	ek, ev := config.RoleEntry(entry)
+	nk, nv, ok := strings.Cut(name, ":")
+	if !ok { // never written so; read as from before kinds
+		nk, nv = "any", name
+	}
+	switch {
+	case ek == "":
+		return asciiFold(ev, nv)
+	case ek != nk:
+		return false
+	case ek == "sub":
+		return ev == nv
+	}
+	return asciiFold(ev, nv)
+}
+
+// asciiFold is strings.EqualFold for ASCII letters only.
+func asciiFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
 }
 
 // who is the person a dashboard request comes from.
@@ -93,10 +159,12 @@ func (a *API) identify(r *http.Request) (p who, signedIn bool) {
 		p.user = dashboardUser(r, d.UserHeader, d.DefaultUser)
 		var names []string
 		if d.UserHeader != "" && strings.TrimSpace(r.Header.Get(d.UserHeader)) != "" {
-			names = append(names, p.user)
+			names = append(names, named("user", p.user))
 		}
 		if d.GroupsHeader != "" {
-			names = append(names, splitGroups(r.Header.Values(d.GroupsHeader))...)
+			for _, g := range splitGroups(r.Header.Values(d.GroupsHeader)) {
+				names = append(names, named("group", g))
+			}
 		}
 		p.auth, p.names = "proxy", namedOnly(d.Roles, names)
 		p.role = roleFor(d.Roles, "proxy", names)
@@ -107,7 +175,8 @@ func (a *API) identify(r *http.Request) (p who, signedIn bool) {
 	if err != nil || !a.Auth.open("session", c.Value, &s) || a.Auth.now().Unix() > s.Exp {
 		return who{}, false
 	}
-	return who{user: s.User, role: roleFor(d.Roles, "oidc", s.Names), auth: "oidc", names: s.Names}, true
+	names := asHeld(s.Names, s.Typed)
+	return who{user: s.User, role: roleFor(d.Roles, "oidc", names), auth: "oidc", names: names}, true
 }
 
 // splitGroups reads a proxy's groups header: Authentik separates them
@@ -173,6 +242,7 @@ const (
 type session struct {
 	User  string   `json:"u"`
 	Names []string `json:"n"`
+	Typed bool     `json:"t,omitempty"` // Names with their kind (named); bare in a session from before
 	Exp   int64    `json:"e"`
 }
 
@@ -314,13 +384,15 @@ func (a *API) signInDone(w http.ResponseWriter, r *http.Request) {
 	d := &a.Config().Dashboard
 	// The names a role can be given by; of the groups, those a role names
 	// now, so the cookie stays small whatever the provider lists.
-	names := []string{id.User, id.Subject}
+	// The user claim is a user's name whatever it holds (an address too):
+	// only a verified email is one (oidc's identity).
+	names := []string{named("user", id.User), named("sub", id.Subject)}
 	if id.Email != "" {
-		names = append(names, id.Email)
+		names = append(names, named("email", id.Email))
 	}
-	named := config.Roles{Viewer: append(append(append([]string{}, d.Roles.Admin...), d.Roles.Operator...), d.Roles.Viewer...)}
+	all := config.Roles{Viewer: append(append(append([]string{}, d.Roles.Admin...), d.Roles.Operator...), d.Roles.Viewer...)}
 	for _, g := range id.Groups {
-		if len(names) < maxNames && !named.Empty() && roleFor(named, "oidc", []string{g}) == RoleViewer {
+		if g := named("group", g); len(names) < maxNames && !all.Empty() && roleFor(all, "oidc", []string{g}) == RoleViewer {
 			names = append(names, g)
 		}
 	}
@@ -331,7 +403,7 @@ func (a *API) signInDone(w http.ResponseWriter, r *http.Request) {
 		a.authPage(w, r, http.StatusForbidden, en("No access"), en("You are signed in as {user}, but no role in dashboard.roles names you or one of your groups."), "user", user)
 		return
 	}
-	sess := session{User: user, Names: names, Exp: a.Auth.now().Add(a.Auth.session).Unix()}
+	sess := session{User: user, Names: names, Typed: true, Exp: a.Auth.now().Add(a.Auth.session).Unix()}
 	http.SetCookie(w, a.Auth.cookie(sessionCookie, a.Auth.seal("session", sess), a.Auth.base, a.Auth.session))
 	a.logAuth(r, slog.LevelInfo, "dashboard sign-in", "user", user, "role", role.String())
 	// An MCP client's sign-in that waited for this one goes on.
@@ -521,7 +593,9 @@ func namedOnly(roles config.Roles, names []string) []string {
 // provider; the subject is not), the login proxy's user otherwise.
 func (p who) owner() string {
 	if p.auth == "oidc" && len(p.names) > 1 {
-		return "sub:" + p.names[1]
+		if kind, sub, _ := strings.Cut(p.names[1], ":"); kind == "sub" || kind == "any" { // any: as held from before kinds
+			return "sub:" + sub
+		}
 	}
 	return "user:" + strings.ToLower(p.user)
 }

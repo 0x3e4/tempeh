@@ -19,9 +19,9 @@ dashboard:
   hosts: [tempeh.example.com]
   actions: true
   auth: oidc
-  roles:                       # groups, user names or email addresses, without case
-    admin: [tempeh-admins]
-    operator: [soc]
+  roles:                       # by kind: group:, user:, email: or sub:
+    admin: [group:tempeh-admins]
+    operator: [group:soc, email:carol@example.com]
     viewer: []                 # empty: everyone who gets in may read
   oidc:
     issuer: https://id.example.com/application/o/tempeh/
@@ -46,7 +46,7 @@ PKCE either way. The groups have to reach the ID token:
 | Authentik | in `groups` with the `profile` scope; pick a *Signing Key* on the provider |
 | Keycloak | a *Group Membership* mapper on the client (full group path off), or list the users |
 | Entra ID | group object ids once *groups claim* is on; name those, or use app roles with `groups_claim: roles` |
-| Google | no groups: list email addresses |
+| Google | no groups: list addresses with `email:` |
 
 Some providers want a `groups` scope for it: add it to `oidc.scopes`.
 
@@ -72,8 +72,9 @@ Some providers want a `groups` scope for it: add it to `oidc.scopes`.
 ## Who gets which role
 
 - **The role of a person** is the highest whose list names one of their
-  groups, their user name (`oidc.user_claim`) or their email address. An
-  address counts only when the provider does not say it is unverified.
+  groups, their user name (`oidc.user_claim`), their email address or
+  their subject. An address counts only when the provider does not say it
+  is unverified.
 - **Without any roles,** a login proxy lets in admins, as
   `dashboard.actions` always did, and OIDC lets in viewers: everyone the
   provider knows must not be able to turn tempeh off. tempeh says so when
@@ -82,6 +83,44 @@ Some providers want a `groups` scope for it: add it to `oidc.scopes`.
 - **Roles are looked up on every request,** from what the provider said at
   the sign-in. Taking someone out of `roles` locks them out at once; a group
   you add to `roles` counts from their next sign-in.
+
+### Kinds of names
+
+Each entry says what it names, before a colon:
+
+| Entry | Names |
+| --- | --- |
+| `group:soc` | a group from `oidc.groups_claim` or `groups_header` |
+| `user:carol` | the user name from `oidc.user_claim` or `user_header` |
+| `email:carol@example.com` | with OIDC, an email address the provider has not called unverified |
+| `sub:8f2c…` | the provider's subject, exactly |
+
+An entry with a kind names nothing else. Case does not count, for the
+letters A to Z only; a subject is compared exactly.
+
+An entry without a kind names a group, a user name or an address alike,
+as before kinds. That is a risk where people may pick their own user name
+at the provider: one who calls themselves `tempeh-admins` would get the
+role of `[tempeh-admins]`. tempeh warns of every such entry when it starts
+and on a reload; write the kind before it.
+
+The user claim is a user name, whatever it holds. With `user_claim: email`
+or a provider that falls back to the address, `user:` names it, and
+`email:` only when the provider does not call the address unverified.
+
+> [!WARNING]
+> Write kinds only once every tempeh that reads this file (every worker,
+> every host of a cluster) runs 0.43.0 or later, and take them out before
+> going back to an older one. An older tempeh reads `group:tempeh-admins`
+> as a plain name, which anyone who may pick their user name could take.
+
+Behind a login proxy there are users and groups only: `email:` and `sub:`
+come with OIDC, and tempeh warns of them otherwise. It warns too of a
+word before a colon that is no kind (`groups:soc`).
+
+Sessions and MCP grants from before kinds hold their names without one.
+Only entries without a kind name them, so once you write kinds, people
+sign in again, and MCP clients are allowed again, to have their role.
 
 ## Sessions and signing out
 

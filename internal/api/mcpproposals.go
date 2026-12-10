@@ -472,7 +472,7 @@ func (a *API) ruleIndex() ruleIndex {
 // reads them today. The scope to act has no part in it.
 func (a *API) mayPropose(g state.MCPGrant) bool {
 	d := &a.Config().Dashboard
-	return hasScope(g.Scope, scopePropose) && d.MCP.Propose && roleFor(d.Roles, g.Auth, g.Names) >= RoleOperator
+	return hasScope(g.Scope, scopePropose) && d.MCP.Propose && roleFor(d.Roles, g.Auth, grantNames(g)) >= RoleOperator
 }
 
 // proposedBy is the grant a proposal came from, as far as ownedBy asks.
@@ -784,7 +784,7 @@ func (a *API) addProposal(w http.ResponseWriter, r *http.Request, g state.MCPGra
 		writeErr(w, http.StatusForbidden, "with dashboard.mcp.four_eyes, the person allows this client again before it proposes")
 		return
 	}
-	if !m.FourEyes && roleFor(a.Config().Dashboard.Roles, g.Auth, g.Names) < k.role {
+	if !m.FourEyes && roleFor(a.Config().Dashboard.Roles, g.Auth, grantNames(g)) < k.role {
 		// Only they confirm it, and they could not.
 		writeErr(w, http.StatusForbidden, fmt.Sprintf("this takes the %s role, which %s does not have", k.role, g.User))
 		return
