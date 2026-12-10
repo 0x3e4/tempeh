@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.1] - 2026-12-10
+
 ### Fixed
 
 - A proposed rule with a line separator (U+2028) or another line break
@@ -3588,7 +3590,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.44.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.44.1...HEAD
+[0.44.1]: https://github.com/0x3e4/tempeh/compare/v0.44.0...v0.44.1
 [0.44.0]: https://github.com/0x3e4/tempeh/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/0x3e4/tempeh/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/0x3e4/tempeh/compare/v0.41.0...v0.42.0
