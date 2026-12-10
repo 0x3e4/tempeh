@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A proposed rule with a line separator (U+2028) or another line break
+  but `\n` in it was refused with a message cut after "other than": it
+  held a line break itself. It now names the characters and says to write
+  them as a CEL escape (`"\u2028"`). `tempeh_propose_rule` tells clients
+  that `req.path` is still percent-encoded and what `req.path_decoded`
+  and `req.path_normalized` hold, that both keep a backslash, and how to
+  match traversal with either separator.
+- Dashboard on a phone: the audit log's kinds (all, changes, sign-ins,
+  ...) scrolled up and down as well as sideways; now only sideways, and
+  a focused kind shows its whole focus ring.
+- Dashboard on a phone: a proposal is a block over the width, its rule
+  readable whole, and the confirm and reject buttons on the screen. A
+  table stacked on a phone is no wider than the screen: a line that never
+  wraps ends in an ellipsis.
+
 ## [0.44.0] - 2026-12-10
 
 ### Added

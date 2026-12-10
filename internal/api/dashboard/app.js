@@ -3703,7 +3703,7 @@
       { key: "when", label: tr("when"), cls: "opt--mid", sort: (p) => Date.parse(p.created) },
       actionsCol(),
     ], (p) => el("tr", { key: p.id },
-        el("td", { class: "fill-wide" }, what(p)),
+        el("td", { class: "fill-wide fill" }, what(p)),
         el("td", { class: "nowrap" }, el("span", { class: "clip clip--short", title: clean(p.client) }, clean(p.client))),
         others ? el("td", { class: "nowrap" }, el("span", { class: "clip clip--short", title: clean(p.user) }, clean(p.user))) : null,
         el("td", { class: "meta opt" }, p.reason ? el("span", { class: "clip", title: clean(p.reason) }, clean(p.reason)) : ""),
@@ -3717,7 +3717,8 @@
           p.can_reject ? sureButton(tr("reject"), () => doing(() => write("POST", "api/mcp/proposals/" + encodeURIComponent(p.id) + "/reject"),
             tr("Rejected: nothing changed.")), "proposal-no:" + p.id) : null,
           p.state === "open" && !p.can_confirm && p.why ? el("span", { class: "meta clip clip--short", title: clean(p.why) }, " " + clean(p.why)) : null)),
-    { label: tr("Proposal pages") }));
+    // On a phone each proposal a block: the change, its rule whole, over the width.
+    { label: tr("Proposal pages"), stack: true }));
   }
 
   // ---- MCP servers -----------------------------------------------------------

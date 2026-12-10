@@ -195,6 +195,17 @@ loaded rule or a file in `policies_dir` already has. It checks the id again righ
 overwrites a rule. Adding a rule takes the admin role, as on the
 dashboard: without `four_eyes`, only an admin's client may propose one.
 
+A line break other than `\n` in `when` (`\r`, U+0085, U+2028, U+2029) is
+refused as the character, as YAML would store it as a break: in a CEL
+string write it as an escape, `"\u2028"`. `req.path` is the path as sent,
+still percent-encoded: match a character in it on `req.path_decoded`
+(decoded twice, so `%e2%80%a8`, `%E2%80%A8` and `%25e2…` alike), and a
+backslash as `'\\'` there too (`\`, `%5C` or `%255C` as sent).
+`req.path_normalized` resolves `../` but keeps a backslash and the case,
+so it never sees `..\` as a step up the way IIS does. For traversal with
+either separator, turn the backslash into a slash first:
+`req.path_decoded.replace('\\', '/').contains('/../')`.
+
 **Bot categories.** `tempeh_propose_bot_action` proposes `challenge` or
 `block` for every bot of a category, verified or not. It never proposes
 `allow` or `verified`: both let verified bots past the rules. It only

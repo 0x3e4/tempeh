@@ -789,8 +789,9 @@ details.room-form[open] > summary { color: inherit; }
 @media (max-width: 40rem) {
   .audit__picks .select { flex: 1 1 40%; max-width: none; }
   /* the kinds keep one row, which scrolls sideways, so the records start sooner */
-  #audit-kinds { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  #audit-kinds { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; } /* sideways only: auto on x makes y scroll too */
   #audit-kinds .tab { flex: none; }
+  #audit-kinds .tab:focus-visible { outline-offset: -2px; } /* inside the strip, which clips above and below */
   .audit__what code { white-space: normal; overflow-wrap: anywhere; }
   /* each record a block: when and how it ended, who and its details, then what */
   .audit__table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -1166,6 +1167,7 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
   /* .stack (grid's o.stack): each row a block, what it is on the first
      line, the sentence that fills the row on the next, and after it the
      rest, each named by its column. The heads stay as a line of sort buttons. */
+  table.stack { width: 100%; table-layout: fixed; } /* as wide as its box: a line that never wraps (.clip) ends in an ellipsis, not past the edge */
   table.stack thead tr { display: flex; flex-wrap: wrap; column-gap: var(--space-sm); border-bottom: var(--rule-hair) solid var(--color-rule-2); }
   table.stack thead th { padding: 0 0 var(--space-2xs); border: 0; white-space: nowrap; }
   table.stack .th-sort { white-space: nowrap; flex-direction: row; } /* in the line of heads the mark after its word, numbers too */

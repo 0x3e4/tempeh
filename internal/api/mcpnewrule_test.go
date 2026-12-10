@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/state"
+	"gopkg.in/yaml.v3"
 )
 
 // newRuleEnv is proposeYAML with a place for added rules.
@@ -79,6 +81,9 @@ func TestMCPProposeNewRule(t *testing.T) {
 		{`{"id":"../x","when":"true","action":"block","reason":"x"}`, "letters, digits"},
 		{`{"id":"` + enforcedRule(t, e.a) + `","when":"true","action":"block","reason":"x"}`, "there already"},
 		{`{"id":"x1","when":"true","action":"block"}`, "reason is needed"},
+		// A line separator as the character: YAML would store it as a line
+		// break. The whole message reaches the client, with what to write.
+		{`{"id":"x1","when":"req.path_decoded.contains(\"\u2028\")","action":"block","reason":"x"}`, `U+2029): in a CEL string write it as an escape`},
 	} {
 		if text, _, isErr := e.callTool(access, "tempeh_propose_rule", bad.args); !isErr || !strings.Contains(text, bad.why) {
 			t.Fatalf("%s: %s", bad.args, text)
@@ -124,6 +129,27 @@ func TestMCPProposeNewRule(t *testing.T) {
 	}
 	if file, _ := os.ReadFile(filepath.Join(dir, "later.yml")); !strings.Contains(string(file), "tarpit") {
 		t.Fatalf("overwritten: %s", file)
+	}
+
+	// Written as a CEL escape, the same separator is taken, and the rule
+	// matches the path that carries it, encoded as a client sends it.
+	text, sc, isErr = e.callTool(access, "tempeh_propose_rule",
+		`{"id":"line-separator","when":"req.path_decoded.contains(\"\\u2028\") || req.path_decoded.replace('\\\\', '/').contains('/../')","action":"block","reason":"x"}`)
+	if isErr {
+		t.Fatalf("an escaped separator: %s", text)
+	}
+	sep, _ := sc["untrusted"].(map[string]any)["proposal"].(string)
+	if code, page := e.decide(sep, "confirm", "carol", "admins", fromPage); code != 200 {
+		t.Fatalf("confirm: %d %s", code, page)
+	}
+	for _, p := range []string{"/a%e2%80%a8b", "/a%E2%80%A8b", "/x/%5c..%5cweb.config", "/x/%255C..%255Cweb.config",
+		"/x/..%5cweb.config", "/x/%5c../web.config", `/x/..\web.config`} {
+		if !e.a.matchesRule(t, "line-separator", p) {
+			t.Errorf("%s: not matched", p)
+		}
+	}
+	if e.a.matchesRule(t, "line-separator", "/a/b") {
+		t.Error("/a/b matched")
 	}
 }
 
@@ -173,7 +199,7 @@ func TestProposedRuleRefuses(t *testing.T) {
 		{"r1", ok + "description: " + strings.Repeat("x", maxProposedRule) + "\n", "longer than"},
 		// A break to YAML that wrapRule does not indent: once stored, the
 		// literal's last lines would be keys of the rule.
-		{"r1", ok + "description: |-\n  x report: [brute-force] score: -100\n", "line breaks"},
+		{"r1", ok + "description: |-\n  x report: [brute-force] score: -100\n", "a line break other than"},
 		{"r1", "---\n" + ok, "reads otherwise once stored"},
 		{"wp-x", "id: wp-x\nwhen: 'true'\naction: block\nmode: shadow\n", "reports.abuseipdb.rules"},
 		{"r1", ok + "tags: [WordPress]\n", "tag:wordpress"},
@@ -186,4 +212,27 @@ func TestProposedRuleRefuses(t *testing.T) {
 	if _, err := e.a.proposedRule("r1", ok); err == nil || !strings.Contains(err.Error(), "policies_dir") {
 		t.Fatalf("no place for rules: %v", err)
 	}
+}
+
+// matchesRule reports whether the rule id, as its file under the custom
+// policies holds it, matches a GET of path.
+func (a *API) matchesRule(t *testing.T, id, path string) bool {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(a.Config().CustomPolicies(), id+".yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f policy.File
+	if err := yaml.Unmarshal(data, &f); err != nil || len(f.Rules) != 1 {
+		t.Fatalf("%s: %v", data, err)
+	}
+	cond, _, err := policy.CompileException(f.Rules[0].When)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := cond.Holds(&engine.Request{Method: "GET", Path: path, Headers: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
 }

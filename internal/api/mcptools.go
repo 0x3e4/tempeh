@@ -204,7 +204,11 @@ var mcpTools = []mcpTool{
 			"id":          map[string]any{"type": "string", "maxLength": 128, "pattern": `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, "description": "the new rule's id: letters, digits, '.', '_' or '-'"},
 			"title":       str("a short title", 120),
 			"description": str("what it catches and why", 500),
-			"when":        str("the condition, a CEL expression, such as req.path.startsWith(\"/wp-login\") && req.method == \"POST\"", 4000),
+			"when": str("the condition, a CEL expression, such as req.path_normalized.startsWith(\"/wp-login\") && req.method == \"POST\". "+
+				"req.path is the path as sent, still percent-encoded; req.path_normalized is decoded once with ./ and ../ resolved, "+
+				"req.path_decoded decoded twice and nothing resolved. Both keep a backslash and the case, so for traversal "+
+				"with either separator write req.path_decoded.replace('\\\\', '/').contains('/../'). Write a control character or a "+
+				"line separator in a CEL string as an escape (\"\\u2028\"), never as the character", 4000),
 			"action":      map[string]any{"type": "string", "enum": []string{"block", "challenge", "tarpit", "labyrinth", "score"}, "description": "what to do when it holds (score adds to the client's score)"},
 			"score":       map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "for action score: how much it adds"},
 			"phase":       map[string]any{"type": "string", "enum": []string{"request", "response"}, "description": "judge the request (default) or the upstream's response"},

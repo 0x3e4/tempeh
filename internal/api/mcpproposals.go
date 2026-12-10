@@ -415,7 +415,8 @@ func (a *API) proposedRule(id, src string) (policy.Spec, error) {
 	if strings.ContainsAny(src, "\r\u0085  ") {
 		// Line breaks to YAML that wrapRule does not indent: what is
 		// stored would read otherwise than what was checked.
-		return policy.Spec{}, errors.New("the rule has line breaks other than \n")
+		return policy.Spec{}, errors.New(`the rule has a line break other than \n as it is (\r, U+0085, U+2028 or U+2029): ` +
+			`in a CEL string write it as an escape, such as "\u2028"`)
 	}
 	spec, err := policySpec(src)
 	switch {
