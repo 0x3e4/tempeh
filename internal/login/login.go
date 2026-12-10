@@ -26,7 +26,6 @@ import (
 	"hash/fnv"
 	"io"
 	"math"
-	"mime"
 	"mime/multipart"
 	"net/url"
 	"regexp"
@@ -37,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	reqbody "github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/engine"
 )
 
@@ -264,14 +264,24 @@ func Accounts(body []byte, contentType, contentEncoding, query, field string) (n
 	var vals []string
 	sent := len(body) > 0
 	body = inflated(body, contentEncoding)
-	mt, params, _ := mime.ParseMediaType(contentType)
-	switch {
-	case len(body) == 0:
-	case mt == "application/x-www-form-urlencoded":
+	// The type as the body inspector reads it: as leniently as the most
+	// lenient backend (PHP takes "application/x-www-form-urlencoded,x" for
+	// a form, Go's mime does not), so no backend reads a name tempeh missed.
+	kind := ""
+	if len(body) > 0 {
+		kind = reqbody.MediaType(contentType)
+	}
+	switch kind {
+	case "form":
 		vals = formValues(string(body), field)
-	case mt == "multipart/form-data":
-		vals = multipartValues(body, params["boundary"], field)
-	case mt == "application/json" || strings.HasSuffix(mt, "+json"):
+	case "multipart":
+		b, ok, two := reqbody.Boundary(contentType)
+		if two {
+			ambiguous = true // each backend would read other parts
+		} else if ok {
+			vals = multipartValues(body, b, field)
+		}
+	case "json":
 		vals = jsonValues(body, field)
 	}
 	inBody := len(vals)
@@ -289,7 +299,7 @@ func Accounts(body []byte, contentType, contentEncoding, query, field string) (n
 		}
 	}
 	sort.Strings(names)
-	return names, len(names) > 1 || sent && inBody == 0 && len(names) > 0
+	return names, ambiguous || len(names) > 1 || sent && inBody == 0 && len(names) > 0
 }
 
 // maxAccounts bounds the accounts one request counts for.

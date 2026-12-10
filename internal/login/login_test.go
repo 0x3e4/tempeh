@@ -57,6 +57,11 @@ func TestAccountIn(t *testing.T) {
 		{"", "application/json", "email", ""},
 		{"email=a", "text/plain", "email", ""},
 		{"email=a", "application/x-www-form-urlencoded", "", ""},
+		// As leniently as the most lenient backend: PHP reads these as forms.
+		{"email=a", "application/x-www-form-urlencoded,x", "email", "a"},
+		{"email=a", "application/x-www-form-urlencoded x", "email", "a"},
+		{"email=a", "\xa0application/x-www-form-urlencoded\t;charset=utf-8", "email", "a"},
+		{"--b\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\nm@x\r\n--b--\r\n", "multipart/form-data; boundary*=utf-8''b", "email", ""},
 	} {
 		names, _ := Accounts([]byte(c.body), c.ctype, "", "", c.field)
 		if got := strings.Join(names, "\n"); got != c.want {
@@ -497,5 +502,21 @@ func TestFailureSays(t *testing.T) {
 		if got := e.FailureSays(); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.e, got, c.want)
 		}
+	}
+}
+
+// A multipart boundary backends read differently hides which name the app
+// reads: the request counts as shaped to hide it.
+func TestAccountTwoBoundaries(t *testing.T) {
+	body := "--b\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\nm@x\r\n--b--\r\n"
+	for _, ct := range []string{"multipart/form-data; xboundary=a; boundary=b", "multipart/form-data; boundary=a; boundary=b",
+		"multipart/form-data; BOUNDARY=b; x=boundary", "multipart/form-data; boundary=b\xa0",
+		"multipart/form-data; BOUNDARY=b; x=boundary; x=y"} {
+		if names, ambiguous := Accounts([]byte(body), ct, "", "", "email"); !ambiguous || len(names) != 0 {
+			t.Errorf("%q: %q %v", ct, names, ambiguous)
+		}
+	}
+	if names, ambiguous := Accounts([]byte(body), "multipart/mixed; boundary=b", "", "", "email"); ambiguous || len(names) != 1 {
+		t.Errorf("multipart/mixed: %q %v", names, ambiguous)
 	}
 }

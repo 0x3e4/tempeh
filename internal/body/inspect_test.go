@@ -373,3 +373,83 @@ hosts:
 		}
 	}
 }
+
+// A tab before the parameters (or before the type) does not hide the body
+// from inspection: parsers that trim HTTP's whitespace read the real type.
+func TestTypeWithTab(t *testing.T) {
+	for _, c := range []struct{ ctype, body, limit string }{
+		{"application/x-www-form-urlencoded\t;charset=utf-8", "x=1&php_session_upload_progress=1", "deny_fields"},
+		{"\tapplication/x-www-form-urlencoded", "x=1&php_session_upload_progress=1", "deny_fields"},
+		{"multipart/form-data\t; boundary=XyZ", mp("Content-Disposition: form-data; name=\"a[b][c][d][e][f]\"\r\n\r\nx"), "max_depth"},
+		{"application/xml\t;charset=utf-8", `<!DOCTYPE r><r/>`, "xml_dtd"},
+		{"text/xml\t", `<!DOCTYPE r><r/>`, "xml_dtd"},
+	} {
+		if _, v := inspect(t, c.ctype, c.body, limits(t, nil)); v == nil || v.Limit != c.limit {
+			t.Errorf("%q: got %v, want %s", c.ctype, v, c.limit)
+		}
+	}
+}
+
+// Whitespace any backend trims, before the type or after it, does not
+// hide the body either; a type it does not end stays another.
+func TestTypeWithSpaces(t *testing.T) {
+	for ct, want := range map[string]string{
+		"\xa0application/xml":                        "xml",
+		"application/xml\xa0;charset=utf-8":          "xml",
+		"application/x-www-form-urlencoded\x85":      "form",
+		"application/xml\u2003":                      "xml",
+		"\u2003Application/XML\t;x":                  "xml",
+		"appl\u0130cation/xml":                       "xml", // lowercased as Go's mime does
+		"application/xmlx":                           "other",
+		"application/x-www-form-urlencoded:x":        "form",
+		"multipart/form-data\u00a0; boundary=XyZ":    "multipart",
+		"text/plain\xa0":                             "text",
+		"application/vnd.api+json\x85; charset=utf8": "json",
+	} {
+		if got := typeOf(ct); got != want {
+			t.Errorf("%q: %s, want %s", ct, got, want)
+		}
+	}
+	if _, v := inspect(t, "application/x-www-form-urlencoded\xa0;x", "x=1&php_session_upload_progress=1", limits(t, nil)); v == nil || v.Limit != "deny_fields" {
+		t.Errorf("NBSP before the parameters: %v", v)
+	}
+}
+
+// A boundary backends read differently refuses the body: each would see
+// other parts. Where only one finds a boundary, it counts.
+func TestMultipartTwoBoundaries(t *testing.T) {
+	body := mp("Content-Disposition: form-data; name=\"a[b][c][d][e][f]\"\r\n\r\nx")
+	for _, ct := range []string{"multipart/form-data; boundary=XyZ ;x", "multipart/form-data; boundary=XyZ ;charset=utf-8", "multipart/form-data; xboundary=A; boundary=XyZ",
+		"multipart/form-data; boundary*=utf-8''XyZ", "multipart/form-data; boundary = XyZ",
+		"multipart/form-data; boundary=A; boundary=XyZ", "multipart/form-data; boundary=XyZ; BOUNDARY=A", "multipart/form-data; boundary=A, boundary=XyZ",
+		"multipart/form-data; BOUNDARY=XyZ; x=boundary", "multipart/form-data; Boundary=XyZ; foo=\"boundary\"",
+		"multipart/form-data; boundary=XyZ\xa0", "multipart/form-data; boundary=XyZ\x85;x=y", "multipart/form-data; boundary=\u2003XyZ",
+		"multipart/form-data; boundary=\xa0XyZ", "multipart/form-data; BOUNDARY=XyZ; x=boundary; x=y"} {
+		if _, v := inspect(t, ct, body, limits(t, nil)); v == nil || v.Limit != "multipart_boundary" {
+			t.Errorf("%q: %v, want multipart_boundary", ct, v)
+		}
+	}
+	for _, ct := range []string{mpType, `multipart/form-data; boundary="XyZ"`, "multipart/form-data; BOUNDARY=XyZ",
+		"multipart/mixed; boundary=XyZ", "Multipart/Related; boundary=XyZ; type=\"application/xop+xml\"", "multipart/form-data; charset=utf-8; boundary=XyZ",
+		"multipart/form-data; xboundary=XyZ"} { // the last: PHP's alone, which tempeh reads
+		if _, v := inspect(t, ct, body, limits(t, nil)); v == nil || v.Limit != "max_depth" {
+			t.Errorf("%q: %v, want max_depth", ct, v)
+		}
+	}
+}
+
+// A browser's boundary holds the word, as a value: one boundary still.
+func TestBoundaryWord(t *testing.T) {
+	for ct, want := range map[string]string{
+		"multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW":   "----WebKitFormBoundary7MA4YWxkTrZu0gW",
+		"multipart/form-data; boundary=\"boundary\"":                            "boundary",
+		"multipart/form-data;boundary=---------------------------9051914041544": "---------------------------9051914041544",
+	} {
+		if b, ok, two := Boundary(ct); !ok || two || b != want {
+			t.Errorf("%q: %q %v %v", ct, b, ok, two)
+		}
+	}
+	if b, ok, two := Boundary("multipart/form-data"); ok || two || b != "" {
+		t.Errorf("none: %q %v %v", b, ok, two)
+	}
+}

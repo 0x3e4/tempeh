@@ -64,6 +64,19 @@ tempeh parses bodies as leniently as the backend does:
 - Multipart bodies are read the way PHP reads them: a boundary with or
   without CR, quoted parameters with backslash escapes, folded headers,
   parts after the closing boundary.
+- The type is read up to the first character a media type cannot hold
+  (`;`, `,`, space, tab, any other whitespace), as backends that trim
+  the header read it: `application/xml<TAB>;x` is inspected as XML.
+  Leading whitespace of any kind is skipped.
+- Any `multipart/` type is inspected as a form: Spring, Tomcat and
+  Python parse `multipart/mixed` as one too.
+- A multipart boundary that PHP and other parsers read differently is
+  refused (`multipart_boundary`), because tempeh could not know which
+  parts the backend sees. That is a second `boundary=`, a boundary PHP
+  misses or reads from another parameter, or a space PHP keeps at
+  either end. This is stricter than PHP, by design.
+- A request with two Content-Type headers is blocked, as a server that
+  joins them hands the app another type.
 - JSON keys are matched decoded (`__proto__`).
 - JSON and XML with NUL bytes (UTF-16, UTF-32) are refused
   (`json_encoding`, `xml_encoding`), because they could not be inspected.

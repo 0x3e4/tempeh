@@ -3,10 +3,13 @@ package body
 import (
 	"bytes"
 	"fmt"
+	"mime"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/0x3e4/tempeh/internal/engine"
 )
@@ -115,8 +118,12 @@ func NewInspector(h http.Header, length int64, lim *Limits) *Inspector {
 	case "form":
 		in.kind = form
 	case "multipart":
-		// Without a boundary PHP does not parse the body at all.
-		if b, ok := boundary(ct); ok {
+		// Without a boundary no backend parses the body at all; with two,
+		// each would see other parts.
+		switch b, ok, two := Boundary(ct); {
+		case two:
+			in.fail("multipart_boundary", "multipart boundary that backends read differently (%s)", short(b))
+		case ok:
 			in.kind = multipart
 			in.delim = []byte("\n--" + b)
 			in.buf = []byte{'\n'} // the body may start with a boundary
@@ -521,19 +528,25 @@ func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
 }
 
-// typeOf classifies a Content-Type the way PHP picks a body parser: the
-// media type, up to the first ';', ',' or space, without case.
+// typeOf classifies a Content-Type the way the most lenient backend picks
+// a body parser: PHP's media type ends at the first ';', ',' or space;
+// parsers that trim whitespace (Go's mime, Node, Python) read
+// "application/xml\t;x", "\xa0application/xml" or "application/xml "
+// as XML. So whitespace of any kind goes in front, the type is lowercased
+// as Go's mime does (U+0130 is i), and it ends at the first byte that is
+// no token character nor '/'. Inspecting what PHP would not parse is
+// stricter for PHP and what keeps the others safe.
 func typeOf(ct string) string {
-	mt := ct
-	if i := strings.IndexAny(mt, ";, "); i >= 0 {
+	mt := trimSpaceLeft(ct)
+	mt = strings.ToLower(mt)
+	if i := strings.IndexFunc(mt, func(r rune) bool { return r >= utf8.RuneSelf || r != '/' && !tchar(byte(r)) }); i >= 0 {
 		mt = mt[:i]
 	}
-	mt = strings.ToLower(mt)
 	switch {
 	case mt == "application/x-www-form-urlencoded":
 		return "form"
-	case mt == "multipart/form-data":
-		return "multipart"
+	case strings.HasPrefix(mt, "multipart/"):
+		return "multipart" // Spring, Tomcat and Python parse multipart/mixed as a form too
 	case strings.Contains(mt, "json"):
 		return "json"
 	case mt == "text/xml" || mt == "application/xml" || strings.HasPrefix(mt, "application/") && strings.HasSuffix(mt, "+xml"):
@@ -542,6 +555,101 @@ func typeOf(ct string) string {
 		return "text"
 	}
 	return "other"
+}
+
+// trimSpaceLeft takes off what any parser may take for space in front:
+// ASCII whitespace, the Latin-1 bytes NEL (0x85) and NBSP (0xa0) as Node
+// and Python read a header, and Unicode's spaces.
+func trimSpaceLeft(s string) string {
+	for s != "" {
+		if c := s[0]; isSpace(c) || c == 0x85 || c == 0xa0 {
+			s = s[1:]
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(s)
+		if r == utf8.RuneError || !unicode.IsSpace(r) {
+			return s
+		}
+		s = s[n:]
+	}
+	return s
+}
+
+// trimSpaceRight is trimSpaceLeft at the end.
+func trimSpaceRight(s string) string {
+	for s != "" {
+		if c := s[len(s)-1]; isSpace(c) || c == 0x85 || c == 0xa0 {
+			s = s[:len(s)-1]
+			continue
+		}
+		r, n := utf8.DecodeLastRuneInString(s)
+		if r == utf8.RuneError || !unicode.IsSpace(r) {
+			return s
+		}
+		s = s[:len(s)-n]
+	}
+	return s
+}
+
+// tchar reports whether c may stand in an HTTP token (RFC 9110).
+func tchar(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
+}
+
+// MediaType is a Content-Type's kind as the inspector reads it: form,
+// multipart, json, xml, text or other (typeOf).
+func MediaType(ct string) string { return typeOf(ct) }
+
+// Boundary is a multipart Content-Type's boundary as backends read it:
+// PHP's way (boundary). two says backends may read another, so the body
+// would be other parts to each and cannot be inspected (b is then PHP's):
+//   - the parameters name a boundary more than once (boundaryParams),
+//     where Tomcat, Django and Werkzeug take the last;
+//   - PHP finds none, or another, where others read the parameter
+//     ("BOUNDARY=B; x=boundary; x=y": PHP looks for the lowercase word
+//     first, then takes the value after the next '=', y);
+//   - the standard way (Go's mime, as busboy reads it) finds another
+//     ("xboundary=A; boundary=B");
+//   - PHP keeps a space at either end that others trim ("boundary=B ;x",
+//     NBSP or NEL, which Python strips).
+func Boundary(ct string) (b string, ok, two bool) {
+	_, params, err := mime.ParseMediaType(ct)
+	std := params["boundary"]
+	n, named := boundaryParams(ct)
+	php, phpOK := boundary(ct)
+	switch {
+	case !phpOK && n == 0 && std == "":
+		return "", false, false
+	case !phpOK, n > 1,
+		n == 1 && named != php,
+		err == nil && std != "" && std != php,
+		trimSpaceLeft(php) != php || trimSpaceRight(php) != php:
+		return php, false, true
+	}
+	return php, true, false
+}
+
+// boundaryParams counts the parameters of ct named boundary or boundary*
+// (RFC 2231), cut at every ';' and ',' as the least careful parser cuts
+// them: names without case, spaces of any kind around them. value is the
+// last one's, its spaces and quotes taken off (a quoted value holding ';'
+// or ',' comes out cut, and so unlike PHP's: refused, not misread).
+func boundaryParams(ct string) (n int, value string) {
+	for i, p := range strings.FieldsFunc(ct, func(r rune) bool { return r == ';' || r == ',' }) {
+		if i == 0 {
+			continue // the media type
+		}
+		name, v, _ := strings.Cut(p, "=")
+		name = lowerASCII(trimSpaceRight(trimSpaceLeft(name)))
+		if name == "boundary" || strings.HasPrefix(name, "boundary*") {
+			n++
+			value = trimSpaceRight(trimSpaceLeft(v))
+			if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+				value = value[1 : len(value)-1]
+			}
+		}
+	}
+	return n, value
 }
 
 // boundary extracts the multipart boundary like PHP's rfc1867 parser: the

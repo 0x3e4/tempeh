@@ -50,6 +50,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A tab between a body's media type and its parameters
+  (`application/xml<TAB>;charset=utf-8`) turned off the inspection of
+  forms, uploads and XML: `deny_fields`, the nesting and field limits and
+  `allow_xml_dtd` did not apply, while backends that trim the whitespace
+  read the body as its type. Any whitespace or character a media type
+  cannot hold now ends the type, and leading whitespace of any kind goes.
+  Any `multipart/` type is inspected, as Spring, Tomcat and Python parse
+  `multipart/mixed` as a form. A multipart boundary that PHP and other
+  parsers read differently (a second `boundary=`, one PHP misses or reads
+  from another parameter, a space PHP keeps) is refused as
+  `multipart_boundary`. The login accounts read from a body follow the
+  same reading, and a doubtful boundary counts as ambiguous.
 - Without `cluster.redis`, the waiting room kept the queue of every host
   name it was asked for until the restart: under a room for `*.domain`
   or all hosts, names made up for it grew memory without end. A queue
