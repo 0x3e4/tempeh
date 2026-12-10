@@ -407,6 +407,7 @@ one 401.
 | `GET /v1/clients/{ip}` | viewer | a client's behaviour counters |
 | `POST /v1/clients/{ip}/forgive`, `POST /v1/clients/{ip}/allow` | operator | forgive a client, or let it past every rule ([A misjudged client](changing-things-from-the-dashboard.md#a-misjudged-client)) |
 | `GET/POST /v1/bypass`, `DELETE /v1/bypass/{host}` | viewer / operator | the bypasses and *challenge everyone* and the waiting rooms in effect ([Bypass and under attack](changing-things-from-the-dashboard.md#bypass-and-under-attack)) |
+| `DELETE /v1/proxy_proof/{proxy}/seen` | admin | forget that a worker saw a CDN's proof: its word is taken without it again until one sees it ([Prove it is your account](behind-a-cdn.md#prove-it-is-your-account)) |
 | `GET /v1/swarms?host=&top=` | viewer | the swarms of the last minute with the most clients, as this worker counts them; `ban` names the ban that blocks one |
 | `GET /v1/costs?host=&top=` | viewer | the most expensive routes this worker learned |
 | `GET /v1/logins` | viewer | each [login endpoint](logins.md#logins) with its window and the attempts, failures and accounts (up to 256) in it |

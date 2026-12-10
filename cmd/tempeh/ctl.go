@@ -21,6 +21,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/api"
 	"github.com/0x3e4/tempeh/internal/audit"
 	"github.com/0x3e4/tempeh/internal/campaign"
+	"github.com/0x3e4/tempeh/internal/edge"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/explain"
 	"github.com/0x3e4/tempeh/internal/logship"
@@ -32,6 +33,9 @@ const ctlUsage = `Usage: tempeh ctl [-url URL] [-token T] [-json] <command> [arg
 
 Commands:
   status                          counters and loaded rules
+  proof forget <proxy>            forget that a CDN's proof (proxy_proof) was
+                                  seen: every worker takes its word without
+                                  the proof again, until one sees it
   rules [-source policy|sigma] [-hits]
                                   rules with hit counters
   rule <id> -mode enforce|shadow|off|default
@@ -246,6 +250,8 @@ func cmdCtl(args []string) error {
 		return c.attacks(rest)
 	case "openapi":
 		return c.openapi(rest)
+	case "proof":
+		return c.proof(rest)
 	case "forgive", "allow":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl %s <ip>", cmd)
@@ -387,6 +393,34 @@ func (c *ctl) get(path string, out any, print func()) error {
 
 func table() *tabwriter.Writer { return tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0) }
 
+// proofLine says what a named proxy's requests proved (proxy_proof).
+func proofLine(p edge.ProofStatus) string {
+	if p.Header == "" {
+		return fmt.Sprintf("proxy %s: no proxy_proof, its ranges alone are trusted", clean(p.Proxy))
+	}
+	mode := "counted, not required"
+	switch {
+	case p.Require && p.Armed:
+		mode = "required"
+	case p.Require:
+		mode = "required once seen"
+	}
+	line := fmt.Sprintf("proxy %s proof (%s): %s; %d ok, %d missing, %d wrong", clean(p.Proxy), clean(p.Header), mode, p.OK, p.Missing, p.Wrong)
+	if !p.SeenSince.IsZero() {
+		line += ", seen since " + p.SeenSince.Local().Format("2006-01-02 15:04") + " (kept)"
+	}
+	return line
+}
+
+// proof forgets what was kept of a named proxy's proof: its word is taken
+// without it again, on every worker, until one sees it.
+func (c *ctl) proof(args []string) error {
+	if len(args) != 2 || args[0] != "forget" {
+		return fmt.Errorf("usage: tempeh ctl proof forget <proxy>")
+	}
+	return c.do("DELETE", "/v1/proxy_proof/"+url.PathEscape(args[1])+"/seen", nil, nil)
+}
+
 func (c *ctl) status() error {
 	var st api.Status
 	return c.get("/v1/status", &st, func() {
@@ -426,6 +460,9 @@ func (c *ctl) status() error {
 				line += "; last check failed: " + clean(s.Error)
 			}
 			fmt.Println(line)
+		}
+		for _, p := range st.ProxyProof {
+			fmt.Println(proofLine(p))
 		}
 		for _, l := range st.ProxyLists {
 			line := fmt.Sprintf("proxy %s address list: %d built in, %d fetched", clean(l.Proxy), l.BuiltIn, l.Fetched)

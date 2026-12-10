@@ -160,6 +160,8 @@ func (c *Config) loadProxyProof() error {
 		switch {
 		case !validHeaderName(h) || strings.Contains(h, "_"):
 			return fmt.Errorf("proxy_proof.%s.header: %q is not a header name (spelled with \"-\", never \"_\")", name, p.Header)
+		case len(h) > 128:
+			return fmt.Errorf("proxy_proof.%s.header: at most 128 characters", name)
 		case slices.Contains(proofHeadersRefused, h) || slices.ContainsFunc(proofPrefixesRefused, func(p string) bool { return strings.HasPrefix(h, p) }) ||
 			strings.EqualFold(h, c.JA4Header) || strings.EqualFold(h, c.GeoIP.Header):
 			return fmt.Errorf("proxy_proof.%s.header: %s carries something else; name a header of its own, such as X-Origin-Proof", name, p.Header)

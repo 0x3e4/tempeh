@@ -7196,7 +7196,9 @@
       const counts = tr("{ok} proven, {missing} without the proof, {wrong} with a wrong one", { ok: fmt(p.ok), missing: fmt(p.missing), wrong: fmt(p.wrong) });
       const state = p.missing + p.wrong > 0 && !p.ok ? mark("bad", tr("not proven")) : p.missing + p.wrong > 0 ? mark("warn", tr("partly proven"))
         : p.ok ? mark("ok", tr("proven")) : mark("off", tr("waiting"));
-      const mode = p.require ? (p.armed ? tr("required") : tr("required once seen")) : tr("counted, not required");
+      let mode = p.require ? (p.armed ? tr("required") : tr("required once seen")) : tr("counted, not required");
+      // Seen once and kept: required from the start, on every worker.
+      if (p.seen_since) mode += "; " + tr("seen since {when}, on every worker", { when: stamp(p.seen_since) });
       row(name, state, clean(p.header) + ": " + counts + "; " + mode, age(p.last_ok, (when) => tr("last proof {when}", { when })));
     }
     // The ranges of a CDN whose proof is required, refreshed while tempeh

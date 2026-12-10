@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/privacy"
@@ -119,6 +120,168 @@ func TestProxyProofRequired(t *testing.T) {
 	// One secret in the file here; config tests read two.
 	if p, _ := h.srv.cfg.Proof("cloudflare"); len(p.Secrets) != 1 {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// keptHarness is proofHarness with require, keeping the proofs seen in
+// file, as every worker on a data directory does.
+func keptHarness(t *testing.T, file string) (*harness, *state.ProofsSeen) {
+	t.Helper()
+	h := proofHarness(t, true)
+	ps, err := state.NewProofsSeen(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.KeepProofs(ps)
+	return h, ps
+}
+
+// waitKept waits for the proof of cloudflare to be kept in ps.
+func waitKept(t *testing.T, ps *state.ProofsSeen) {
+	t.Helper()
+	for range 200 {
+		if _, ok := ps.Seen("cloudflare", "x-origin-proof"); ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the proof seen was not kept")
+}
+
+// A proof one worker saw is required from the start on another, or the
+// same restarted: the grace for a proxy not set up yet came back with
+// every restart, and the proxy's other customers could name any client
+// until the first proven request. Forgotten, it holds on no worker again
+// until one sees it.
+func TestProxyProofKept(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "proofs-seen.json")
+	h1, ps1 := keptHarness(t, file)
+	if resp, _ := h1.get("/", viaCloudflare(proofSecret)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("with the proof: %d", resp.StatusCode)
+	}
+	waitKept(t, ps1)
+	h2, ps2 := keptHarness(t, file) // started after: has not seen the proof itself
+	if resp, ev := h2.get("/", viaCloudflare("")); resp.StatusCode != http.StatusForbidden || ev.Request.ClientIP != "104.16.0.1" {
+		t.Fatalf("restarted, without the proof: %d %s", resp.StatusCode, ev.Request.ClientIP)
+	}
+	if st := h2.srv.ProofStatus(); len(st) != 1 || !st[0].Armed || st[0].SeenSince.IsZero() {
+		t.Fatalf("status: %+v", st)
+	}
+	// tempeh's own listeners take it too.
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Set("X-Forwarded-For", "203.0.113.7, 104.16.0.1")
+	if client, _ := h2.srv.Forwarded(r); client.String() != "104.16.0.1" {
+		t.Fatalf("Forwarded without the proof, restarted: %s", client)
+	}
+
+	// It sees the proof itself too, kept by the other already: forgotten,
+	// it holds it no more either.
+	if resp, _ := h2.get("/", viaCloudflare(proofSecret)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("restarted, with the proof: %d", resp.StatusCode)
+	}
+
+	time.Sleep(10 * time.Millisecond) // the file's change must show in its time
+	if found, err := ps2.Forget("cloudflare"); !found || err != nil {
+		t.Fatalf("forget: %v %v", found, err)
+	}
+	if resp, ev := h2.get("/", viaCloudflare("")); resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" {
+		t.Fatalf("forgotten here, without the proof: %d %s", resp.StatusCode, ev.Request.ClientIP)
+	}
+	// The worker that saw it holds it until it reads the table again.
+	if err := ps1.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if resp, ev := h1.get("/", viaCloudflare("")); resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" {
+		t.Fatalf("forgotten on another worker, without the proof: %d %s", resp.StatusCode, ev.Request.ClientIP)
+	}
+	// Seen again, it is kept again at once.
+	if resp, _ := h1.get("/", viaCloudflare(proofSecret)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("with the proof again: %d", resp.StatusCode)
+	}
+	waitKept(t, ps1)
+}
+
+// A worker that saw the proof but could not keep it (Redis had not
+// answered yet) follows the table all the same: forgotten there after
+// another kept it, it holds it no more.
+func TestProxyProofForgottenNotKeptHere(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "proofs-seen.json")
+	h1, ps1 := keptHarness(t, file)
+	h2, ps2 := keptHarness(t, file)
+	ps2.Pend() // its notes are refused
+	if resp, _ := h2.get("/", viaCloudflare(proofSecret)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("with the proof: %d", resp.StatusCode)
+	}
+	time.Sleep(50 * time.Millisecond) // its note, refused
+	if _, ok := ps2.Seen("cloudflare", "x-origin-proof"); ok {
+		t.Fatal("kept while its table waits for Redis")
+	}
+	if resp, _ := h1.get("/", viaCloudflare(proofSecret)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("with the proof, the other: %d", resp.StatusCode)
+	}
+	waitKept(t, ps1)
+	if err := ps2.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if found, err := ps1.Forget("cloudflare"); !found || err != nil {
+		t.Fatalf("forget: %v %v", found, err)
+	}
+	if err := ps2.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if resp, ev := h2.get("/", viaCloudflare("")); resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" {
+		t.Fatalf("forgotten, armed here without keeping it: %d %s", resp.StatusCode, ev.Request.ClientIP)
+	}
+}
+
+// A host of the cluster keeping the proof under a header of its own does
+// not disarm this one, which keeps it under its own header again when it
+// sees it next.
+func TestProxyProofKeptByAnotherHeader(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "proofs-seen.json")
+	h, ps := keptHarness(t, file)
+	if resp, _ := h.get("/", viaCloudflare(proofSecret)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("with the proof: %d", resp.StatusCode)
+	}
+	waitKept(t, ps)
+	other, _ := state.NewProofsSeen(file)
+	time.Sleep(10 * time.Millisecond)
+	if err := other.Note("cloudflare", "X-Their-Proof", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ps.Seen("cloudflare", "x-origin-proof"); ok {
+		t.Fatal("the other header did not take its place")
+	}
+	if resp, ev := h.get("/", viaCloudflare("")); resp.StatusCode != http.StatusForbidden || ev.Request.ClientIP != "104.16.0.1" {
+		t.Fatalf("disarmed by another header: %d %s", resp.StatusCode, ev.Request.ClientIP)
+	}
+	h.srv.proofs["cloudflare"].noted.Store(0) // a minute on
+	if resp, _ := h.get("/", viaCloudflare(proofSecret)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("with the proof again: %d", resp.StatusCode)
+	}
+	waitKept(t, ps)
+}
+
+// Kept under another header (proxy_proof's header changed), the proof is
+// not required from the start: the proxy sets the new one only once
+// someone set it up there.
+func TestProxyProofKeptOtherHeader(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "proofs-seen.json")
+	ps, _ := state.NewProofsSeen(file)
+	if err := ps.Note("cloudflare", "X-Old-Proof", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := keptHarness(t, file)
+	if resp, ev := h.get("/", viaCloudflare("")); resp.StatusCode != http.StatusOK || ev.Request.ClientIP != "203.0.113.7" {
+		t.Fatalf("kept under another header: %d %s", resp.StatusCode, ev.Request.ClientIP)
+	}
+	if st := h.srv.ProofStatus(); st[0].Armed || !st[0].SeenSince.IsZero() {
+		t.Fatalf("status: %+v", st)
 	}
 }
 

@@ -128,17 +128,38 @@ the Transform Rule, then remove the old one.
 | `false` | is taken as before, and counted: **system → status** says how many came with the proof, without it, or with a wrong one |
 | `true` | is not taken as the CDN's: its client is the CDN address it came from, its country and JA4 headers are ignored, `req.proxy` is empty, and `origin_lock` refuses it |
 
-`require` holds only once a worker has seen the proof since it started. A
-zone without the Transform Rule yet would otherwise make every visitor a
-Cloudflare address, all of them sharing its limits. Until then a
-request without the proof is taken, and the status says *required once
-seen*. One with a wrong proof is never taken, seen or not: a CDN not set
-up yet sends none, so a wrong one is another secret or a guess. Such
-requests count as *wrong* in the status: a host with a secret other than
-the CDN's sees nothing else.
+`require` holds only once a worker has seen the proof. A zone without
+the Transform Rule yet would otherwise make every visitor a Cloudflare
+address, all of them sharing its limits. Until then a request without
+the proof is taken, and the status says *required once seen*. One with a
+wrong proof is never taken, seen or not: a CDN not set up yet sends none,
+so a wrong one is another secret or a guess. Such requests count as
+*wrong* in the status: a host with a secret other than the CDN's sees
+nothing else.
 
-`require` holds once a worker has seen the proof on any of its listeners:
-the sites it protects, the dashboard or the MCP listener behind Cloudflare.
+A worker sees the proof on any of its listeners: the sites it protects,
+the dashboard or the MCP listener behind Cloudflare. tempeh keeps that it
+saw it, with its header, in `proofs-seen.json` next to the bans, or in
+Redis with `cluster.redis`. From then on `require` holds from the start,
+after a restart and on every worker (with Redis, on every host), and the
+status says *seen since*.
+Without that, every restart would take the CDN's word without the proof
+again until the first proven request, and on a quiet site another
+customer of the CDN could name any client meanwhile. A proof kept under
+another header does not count: after you change `header`, it holds once
+the new one is seen. One CDN keeps one record, so give it the same
+`header` on every host: hosts with headers of their own take turns
+keeping theirs, and one restarted meanwhile waits for a proof again.
+
+Setting up a CDN zone anew that does not send the proof yet, forget it:
+
+```sh
+tempeh ctl proof forget cloudflare   # DELETE /v1/proxy_proof/cloudflare/seen, an admin's
+```
+
+Every worker takes the CDN's word without the proof again, until one sees
+it. The audit log names who forgot it. Proven requests through another
+zone of the same CDN keep it, as a worker holds the proof per CDN.
 
 A request without the proof keeps the Cloudflare address as its client,
 and tempeh never bans a proxy's address on its own (no repeat-offender or

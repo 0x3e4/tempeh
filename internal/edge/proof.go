@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // What a request's proof (proxy_proof) said.
@@ -25,8 +27,81 @@ type proofStat struct {
 	lastOK             atomic.Int64 // Unix seconds
 	// armed: this worker has seen the proof once since it started, so the
 	// proxy is set up, and require holds. Before, a proxy not set up yet
-	// would make every visitor its address.
+	// would make every visitor its address. What a worker saw is kept
+	// (proofsSeen), and holds for every worker from then on: see armed().
 	armed atomic.Bool
+	// present: the kept proofs held this proxy's, under any header, when
+	// this worker last read them; noted: when it last tried to keep it
+	// (Unix seconds), at most once a minute.
+	present atomic.Bool
+	noted   atomic.Int64
+}
+
+// armed reports whether require holds for the named proxy name: this
+// worker has seen its proof, or one has and it was kept, under the header
+// proxy_proof names now.
+func (s *Server) armed(name string) bool {
+	st := s.proofs[name]
+	if st == nil {
+		return false
+	}
+	if st.armed.Load() {
+		return true
+	}
+	p, _ := s.cfg.Proof(name)
+	_, ok := s.proofsSeen.Seen(name, p.Header)
+	return ok
+}
+
+// KeepProofs keeps the proofs the workers have seen in ps (a file next to
+// the bans, or Redis): one seen holds after a restart and on every
+// worker. Call it before serving.
+func (s *Server) KeepProofs(ps *state.ProofsSeen) {
+	s.proofsSeen = ps
+	for name, st := range s.proofs {
+		st.present.Store(ps.Kept(name))
+	}
+	ps.Watch(s.proofsChanged)
+}
+
+// proofsChanged follows the kept proofs: one gone (tempeh ctl proof
+// forget) holds no more on any worker, what it saw itself included, until
+// one sees it again. Kept under another header (a host of the cluster
+// with a header of its own, or one changed over) it is not gone: this
+// worker keeps what it saw, and keeps it under its own header again.
+func (s *Server) proofsChanged(m map[string]state.ProofSeen) {
+	for name, st := range s.proofs {
+		_, ok := m[name]
+		if !st.present.Swap(ok) || ok {
+			continue
+		}
+		st.armed.Store(false)
+		st.noted.Store(0)
+		s.log.Warn("proxy_proof forgotten: its proxy's word is taken without it until a worker sees it again", "proxy", name)
+	}
+}
+
+// ProofsSeen is the table of the proofs seen, kept.
+func (s *Server) ProofsSeen() *state.ProofsSeen { return s.proofsSeen }
+
+// keep keeps that this worker saw name's proof, unless it is kept already:
+// at most once a minute, off the request's way.
+func (s *Server) keep(name string) {
+	st := s.proofs[name]
+	p, _ := s.cfg.Proof(name)
+	if _, ok := s.proofsSeen.Seen(name, p.Header); ok {
+		return
+	}
+	now := time.Now()
+	last := st.noted.Load()
+	if now.Unix()-last < 60 || !st.noted.CompareAndSwap(last, now.Unix()) {
+		return
+	}
+	go func() {
+		if err := s.proofsSeen.Note(name, p.Header, now); err != nil {
+			s.log.Warn("proxy_proof seen, but not kept: a restart takes its proxy's word without it again until it is seen", "proxy", name, "err", err)
+		}
+	}()
 }
 
 // ProofStatus is what a named proxy's requests proved on this worker.
@@ -41,6 +116,9 @@ type ProofStatus struct {
 	Missing uint64    `json:"missing"`
 	Wrong   uint64    `json:"wrong"`
 	LastOK  time.Time `json:"last_ok,omitzero"`
+	// SeenSince: a worker saw the proof then, and it was kept, so it is
+	// required from the start, after a restart and on every worker.
+	SeenSince time.Time `json:"seen_since,omitzero"`
 }
 
 // ProofStatus lists proxy_proof's proxies, by name.
@@ -53,8 +131,11 @@ func (s *Server) ProofStatus() []ProofStatus {
 	}
 	for name, st := range s.proofs {
 		p, _ := s.cfg.Proof(name)
-		ps := ProofStatus{Proxy: name, Header: p.Header, Require: p.Require, Armed: st.armed.Load(),
+		ps := ProofStatus{Proxy: name, Header: p.Header, Require: p.Require, Armed: s.armed(name),
 			OK: st.ok.Load(), Missing: st.missing.Load(), Wrong: st.wrong.Load()}
+		if seen, ok := s.proofsSeen.Seen(name, p.Header); ok {
+			ps.SeenSince = seen.At
+		}
 		if t := st.lastOK.Load(); t > 0 {
 			ps.LastOK = time.Unix(t, 0).UTC()
 		}
@@ -244,7 +325,7 @@ func (s *Server) via(r *http.Request, peer netip.Addr) via {
 		// has seen the proof is for a CDN not set up yet, which sends none.
 		// A wrong one is another secret (a host of the cluster with its own,
 		// one changed over without the new one listed here) or a guess.
-		if p, _ := s.cfg.Proof(name); p.Require && (proof == ProofWrong || s.proofs[name] != nil && s.proofs[name].armed.Load()) {
+		if p, _ := s.cfg.Proof(name); p.Require && (proof == ProofWrong || s.armed(name)) {
 			v.unproven = true
 			return false
 		}
@@ -302,7 +383,14 @@ func (s *Server) noteProof(v via) {
 // or MCP listener behind the proxy is held to it as well.
 func (s *Server) arm(v via) {
 	st := s.proofs[v.named]
-	if st == nil || v.proof != ProofOK || st.armed.Swap(true) {
+	if st == nil || v.proof != ProofOK {
+		return
+	}
+	// Armed first: a proof forgotten meanwhile (proofsChanged) is kept
+	// again below, as this request proved it.
+	was := st.armed.Swap(true)
+	s.keep(v.named) // unless kept under its header: a lookup, then at most a note a minute
+	if was {
 		return
 	}
 	if p, _ := s.cfg.Proof(v.named); p.Require {

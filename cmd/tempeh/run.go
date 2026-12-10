@@ -244,6 +244,12 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The proofs (proxy_proof) a worker has seen: required from the start
+	// after that, on every worker.
+	proofsSeen, err := state.NewProofsSeen(stateFile(cfg, "proofs-seen.json"))
+	if err != nil {
+		return err
+	}
 	// privacy.addresses: pseudonymize: the key lives next to the bans, or in
 	// Redis with several hosts, or in memory only.
 	var pseudonyms *privacy.Pseudonyms
@@ -299,6 +305,7 @@ func cmdRun(args []string) error {
 		tokens.Pend()
 		secrets.Pend()
 		offenders.Pend()
+		proofsSeen.Pend()
 		if shares != nil {
 			shares.Pend()
 		}
@@ -320,6 +327,7 @@ func cmdRun(args []string) error {
 			func() error { return tokens.Share(cl.Set("api_tokens")) },
 			func() error { return secrets.Share(cl.Set("secrets")) },
 			func() error { return offenders.Share(cl.Set("offenders")) },
+			func() error { return proofsSeen.Share(cl.Set("proofs_seen")) },
 		}
 		if shares != nil {
 			pending = append(pending, func() error { return shares.Share(cl.Set("shares")) })
@@ -503,6 +511,7 @@ func cmdRun(args []string) error {
 	srv.Servers = servers
 	srv.CachePurges = purges
 	srv.Offenders = offenders
+	srv.KeepProofs(proofsSeen)
 	srv.Privacy = pseudonyms
 	srv.Bots = botRules
 	srv.Shares = shares
@@ -1003,6 +1012,9 @@ func cmdRun(args []string) error {
 			}
 			if err := offenders.Refresh(); err != nil {
 				log.Warn("repeat offenders not reloaded", "err", err)
+			}
+			if err := proofsSeen.Refresh(); err != nil {
+				log.Warn("proofs seen not reloaded", "err", err)
 			}
 			if pseudonyms != nil {
 				if err := pseudonyms.Sync(); err != nil {

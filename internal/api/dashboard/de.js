@@ -2240,6 +2240,7 @@ self.tempehDE = {
   "proven": "nachgewiesen",
   "required": "verlangt",
   "required once seen": "verlangt, sobald gesehen",
+  "seen since {when}, on every worker": "gesehen seit {when}, auf jedem Worker",
   "counted, not required": "gezählt, nicht verlangt",
   "last proof {when}": "letzter Nachweis {when}",
   "Page scripts": "Seitenskripte",

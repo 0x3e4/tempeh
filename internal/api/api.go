@@ -194,6 +194,7 @@ func (a *API) Handler() http.Handler {
 		mux.HandleFunc("GET /metrics", a.metrics)
 	}
 	mux.HandleFunc("GET /v1/status", read(a.status))
+	mux.HandleFunc("DELETE /v1/proxy_proof/{proxy}/seen", write(a.forgetProof))
 	mux.HandleFunc("GET /v1/stats", read(a.stats))
 	mux.HandleFunc("GET /v1/rules", read(a.rules))
 	mux.HandleFunc("GET /v1/rules/{id}/source", read(a.ruleSource))

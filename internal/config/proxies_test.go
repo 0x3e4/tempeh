@@ -171,6 +171,7 @@ func TestProxyProof(t *testing.T) {
 		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-Forwarded-For, secret_file: " + good + "}}":                                               "carries something else",
 		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-Tempeh-Proof, secret_file: " + good + "}}":                                                "carries something else",
 		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: \"X P\", secret_file: " + good + "}}":                                                       "not a header name",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-" + strings.Repeat("p", 127) + ", secret_file: " + good + "}}":                            "at most 128 characters",
 		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P}}":                                                                                      "secret_file is missing",
 		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + file("short", "short") + "}}":                                         "24 characters",
 		"trusted_proxies: [cloudflare]\nproxy_proof: {cloudflare: {header: X-P, secret_file: " + file("three", strings.Repeat(strings.Repeat("a", 30)+"\n", 3)) + "}}": "one or two",

@@ -1062,8 +1062,8 @@ if [ "$proof" = y ]; then
   [ "$cdn_tls" != http ] || [ "$cdn" = cloudflare ] || say "   $cdn_name reaches tempeh over plain HTTP: the secret crosses the internet readable; HTTPS keeps it private."
   [ "$mode" != 3 ] || [ -n "$proof_in" ] || say "   On the other hosts, setup.sh asks for this secret: paste config/cdn-proof there."
   say "   Until a worker has seen it, tempeh takes $cdn_name's word without it (never with a"
-  say "   wrong one); then only with it. System -> status (or tempeh ctl status) shows how"
-  say "   many came proven."
+  say "   wrong one); then only with it, on every worker and after restarts too. System ->"
+  say "   status (or tempeh ctl status) shows how many came proven."
   [ "$mode" != 3 ] || say "   Check it on every host: one with a secret of its own sees only wrong ones and believes none of $cdn_name's requests."
 fi
 [ "$lock" = n ] || next "Requests that go round $cdn_name straight to this host get 403 (origin_lock). Health checks: ask the admin API's /healthz."

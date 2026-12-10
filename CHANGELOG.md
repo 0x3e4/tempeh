@@ -7,7 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `tempeh ctl proof forget <proxy>` (`DELETE /v1/proxy_proof/{proxy}/seen`,
+  an admin's, audited): forget that a CDN's proof was seen, for a zone set
+  up anew. The status says since when a proof is kept (`seen_since`), and
+  `tempeh ctl status` lists each CDN's proof.
+
 ### Security
+
+- A CDN's proof once seen is kept (`proofs-seen.json` next to the bans,
+  or Redis with `cluster.redis`): `require` holds from the start after a
+  restart and on every worker. Before, every restart took the CDN's word
+  without the proof again until the first proven request, and on a quiet
+  site another customer of the CDN could name any client meanwhile. Kept
+  under another header, it does not count.
 
 - `proxy_proof` with `require`: a request with a wrong proof is never
   taken as the CDN's, also before a worker has seen the right one. The

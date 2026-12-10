@@ -254,6 +254,7 @@ type Server struct {
 	cluster *cluster.Cluster
 
 	proofs       map[string]*proofStat // proxy_proof's proxies, by name
+	proofsSeen   *state.ProofsSeen     // the proofs a worker has seen, kept (KeepProofs)
 	warnedPeers  sync.Map              // peers already reported by noteUntrustedForwarding
 	warned       atomic.Int64
 	warnedOwn    atomic.Int64   // noteOwnForwarding's warnings
@@ -300,6 +301,8 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		return config.Allow{}
 	})
 	s.Bots, _ = state.NewBots("")
+	ps, _ := state.NewProofsSeen("")
+	s.KeepProofs(ps)
 	s.operators = state.NewRates(10_000)
 	s.mcpRates = state.NewRates(100_000)
 	s.shareRates = state.NewRates(10_000)
