@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-19
+
 ### Added
 
 - The dashboard's sidebar has your account at its foot, always in sight: your name and role, and on a click what the role lets you do here, which of your names gave it (`group:soc`), the language and *Sign out*. It takes the place of the flags, and signing out moves there from the footer.
@@ -3652,7 +3654,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.46.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.47.0...HEAD
+[0.47.0]: https://github.com/0x3e4/tempeh/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/0x3e4/tempeh/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/0x3e4/tempeh/compare/v0.44.1...v0.45.0
 [0.44.1]: https://github.com/0x3e4/tempeh/compare/v0.44.0...v0.44.1
