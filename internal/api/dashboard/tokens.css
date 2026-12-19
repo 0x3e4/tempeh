@@ -20,9 +20,12 @@
   --container: 100%; --gutter: clamp(64px, 3vw, 128px); /* the whole width, wide screens too: the owner's call; layout uses it, not a cap */ --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
   /* the gold-dark (2026-12-19): a deeper ground, the sidebar and cards a step up, hover a step more */
-  --color-paper: oklch(14% 0.006 75); --color-paper-2: oklch(18% 0.007 75); --color-paper-3: oklch(22.5% 0.009 75);
+  --surface-1: oklch(18% 0.007 75); --surface-2: oklch(22.5% 0.009 75); --surface-3: oklch(26.5% 0.01 75); /* the grounds, step by step: a card steps paper-2 and paper-3 up one (app.css) */
+  --color-paper: oklch(14% 0.006 75); --color-paper-2: var(--surface-1); --color-paper-3: var(--surface-2);
+  --color-field-ground: var(--color-paper-2); /* a field's own ground; sunk to paper in a card */
   --color-ink: oklch(93% 0.012 85); --color-ink-2: oklch(80% 0.016 85); --color-muted: oklch(68% 0.018 85);
-  --color-rule: oklch(25.5% 0.009 75); --color-rule-2: oklch(34% 0.012 75);
+  --color-rule: oklch(25.5% 0.009 75); --color-rule-2: oklch(34% 0.012 75); --rule-raised: oklch(29% 0.01 75); /* a rule in a card, a step up with its grounds */
+  --color-ground: var(--color-paper); /* what a mark punched out of a chart shows: the page, or a card's ground in a card */
   --color-field: oklch(50% 0.012 75); /* a field's rim: 3:1 on paper and paper-2, so the field is seen as one */
   --color-accent: oklch(71.7% 0.098 73); --color-accent-ink: oklch(16% 0.02 72); --color-focus: oklch(71.7% 0.098 73);
   --color-cool: oklch(72% 0.06 235);
