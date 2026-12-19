@@ -16,6 +16,13 @@ opens it over the page for a moment, and the page stays where it is. On a
 phone the sidebar is a bar, and the menu button at its right end slides the
 pages in from the left; a tap beside them or Escape closes them.
 
+The sidebar's foot stays in sight while the pages scroll: the *Docs* link
+and your account, with your name and role. A click on the account opens
+what it may do here (see [Who gets which role](signing-in-and-roles.md#who-gets-which-role)),
+the language, and *Sign out* with OIDC. The panel names the role and which
+of your names gave it, such as `group:tempeh-admins`, or says that
+`dashboard.roles` names no one for it.
+
 | Group | Page | What it shows |
 | --- | --- | --- |
 | Monitor | *Overview* | traffic, the world map, what was saved, the top lists, the TLS of the clients ([The TLS hello](client-signals.md#the-tls-hello)), logins and routes |
@@ -351,8 +358,8 @@ and `secrets`.
 
 The dashboard speaks English and German, and so do its sign-in and the
 consent page for MCP clients. A browser that prefers German over English
-(`Accept-Language`) gets German. The flags at the sidebar's foot change
-it, and the browser keeps the choice in the `tempeh-lang` cookie.
+(`Accept-Language`) gets German. The account at the sidebar's foot
+changes it, and the browser keeps the choice in the `tempeh-lang` cookie.
 
 Some things stay English in both: rule titles, log and search fields, the
 search syntax, config keys and these docs. They are what you type and

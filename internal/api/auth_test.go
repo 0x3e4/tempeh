@@ -43,6 +43,23 @@ func TestRoleFor(t *testing.T) {
 			t.Errorf("%+v %s %v: %s, want %s", c.roles, c.auth, c.names, got, c.want)
 		}
 	}
+	for _, c := range []struct {
+		roles config.Roles
+		role  Role
+		names []string
+		want  string
+	}{
+		{config.Roles{}, RoleAdmin, nil, "default"},
+		{roles, RoleViewer, []string{"group:staff"}, "default"}, // no viewer list: everyone in reads
+		{roles, RoleOperator, []string{"group:staff", "group:SOC"}, "group:SOC"},
+		{roles, RoleAdmin, []string{"group:soc", "email:ROOT@example.com"}, "email:ROOT@example.com"},
+		{config.Roles{Admin: []string{"a"}, Viewer: []string{"group:staff"}}, RoleViewer, []string{"user:x", "group:staff"}, "group:staff"},
+		{roles, RoleNone, []string{"group:guest"}, ""},
+	} {
+		if got := grantedBy(c.roles, c.role, c.names); got != c.want {
+			t.Errorf("granted %s %v: %q, want %q", c.role, c.names, got, c.want)
+		}
+	}
 	if g := splitGroups([]string{"tempeh-admins|staff", " soc, ops "}); strings.Join(g, ";") != "tempeh-admins;staff;soc;ops" {
 		t.Errorf("groups %q", g)
 	}
@@ -79,7 +96,7 @@ func TestProxyRoles(t *testing.T) {
 	_, body := c.do("GET", "/api/actions", "", as("soc"))
 	var got map[string]any
 	json.Unmarshal([]byte(body), &got)
-	if got["enabled"] != true || got["admin"] != false || got["role"] != "operator" || got["user"] != "bob" {
+	if got["enabled"] != true || got["admin"] != false || got["role"] != "operator" || got["user"] != "bob" || got["granted"] != "group:soc" {
 		t.Errorf("actions for an operator: %s", body)
 	}
 }

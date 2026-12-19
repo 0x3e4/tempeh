@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard's sidebar has your account at its foot, always in sight: your name and role, and on a click what the role lets you do here, which of your names gave it (`group:soc`), the language and *Sign out*. It takes the place of the flags, and signing out moves there from the footer.
+
+### Changed
+
+- A field that offers values in the dashboard (a host, a rule's id, a room) lists them in the page's own list, as the search does, instead of the browser's: typing narrows it, the arrows and Enter take one.
+
 ## [0.46.0] - 2026-12-19
 
 ### Added

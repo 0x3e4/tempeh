@@ -150,6 +150,7 @@ func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 		"docs":    a.docsLink(),
 		"user":    p.user,
 		"role":    p.role.String(),
+		"granted": grantedBy(cfg.Roles, p.role, p.names),         // which of their names gave the role, or "default"
 		"auth":    cfg.Auth,                                      // oidc: the page offers to sign out
 		"audit":   a.Audit != nil && p.role >= RoleAdmin,         // the Audit page
 		"backups": a.Backups != nil && on && p.role >= RoleAdmin, // the Backups page

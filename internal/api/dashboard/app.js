@@ -115,6 +115,7 @@
       if (k === "class") n.className = v;
       else if (k === "key") n.dataset.key = v;
       else if (k.startsWith("on")) n[k] = v;
+      else if (k === "list" && tag === "input") asFieldList(n, v); // the page's own listbox, not the browser's
       else n.setAttribute(k, v === true ? "" : v);
     }
     for (const kid of kids.flat(Infinity)) {
@@ -147,6 +148,150 @@
     for (const kid of kids.flat(Infinity)) if (kid != null) n.append(kid instanceof Node ? kid : String(kid));
     return n;
   }
+
+  // ---- field lists -----------------------------------------------------------
+
+  // A field that offers values (data-list: the id of a datalist holding
+  // them) opens the listbox the search has, not the browser's own: under
+  // the field, in the page's look, over whatever card it is in. Typing
+  // narrows it to the values that hold what was typed, those starting with
+  // it first; a click on the field or Alt+Down shows them all. The arrows
+  // walk it, Enter or a click takes one, Escape or Tab closes it. The
+  // datalist stays the store, so what fills it keeps doing so.
+  const fieldList = { input: null, items: [], active: -1, box: null };
+  function asFieldList(n, list) {
+    n.dataset.list = list;
+    n.setAttribute("role", "combobox");
+    n.setAttribute("aria-autocomplete", "list");
+    n.setAttribute("aria-expanded", "false");
+    n.setAttribute("aria-controls", "field-list");
+  }
+  function fieldListBox() {
+    if (!fieldList.box) {
+      const box = fieldList.box = el("ul", { class: "suggest field-list", id: "field-list", role: "listbox", hidden: true });
+      box.addEventListener("mousedown", (ev) => ev.preventDefault()); // the field keeps the focus, as the search's list does
+      box.addEventListener("click", (ev) => {
+        const li = ev.target.closest("[data-i]");
+        if (li) takeFieldValue(+li.dataset.i);
+      });
+    }
+    return fieldList.box;
+  }
+  function openFieldList(input, all) {
+    const store = document.getElementById(input.dataset.list);
+    const typed = all ? "" : input.value.trim().toLowerCase();
+    const starts = (o) => +!o.value.toLowerCase().startsWith(typed);
+    const items = (store ? [...store.querySelectorAll("option")] : [])
+      .filter((o) => !o.disabled && o.value)
+      .map((o) => ({ value: o.value, note: o.textContent.trim() === o.value ? "" : o.textContent.trim() }))
+      .filter((o) => !typed || o.value.toLowerCase().includes(typed) || o.note.toLowerCase().includes(typed))
+      .sort((a, b) => typed ? starts(a) - starts(b) : 0)
+      .slice(0, 200);
+    if (!items.length || items.length === 1 && items[0].value === input.value) {
+      closeFieldList();
+      return;
+    }
+    const box = fieldListBox(), home = input.closest("dialog") || document.body;
+    if (box.parentNode !== home) home.append(box);
+    if (fieldList.input && fieldList.input !== input) closeFieldList();
+    Object.assign(fieldList, { input, items, active: -1 });
+    input.removeAttribute("aria-activedescendant"); // the items are new
+    const label = input.getAttribute("aria-label") || (input.labels && input.labels[0] ? input.labels[0].textContent.trim() : "");
+    box.setAttribute("aria-label", label);
+    box.replaceChildren(...items.map((it, i) => el("li", { class: "suggest__item" + (it.value === input.value ? " is-current" : ""), id: "field-list-" + i, role: "option", "aria-selected": "false", "data-i": i },
+      el("span", { class: "suggest__label" }, clean(it.value)), it.note ? el("span", { class: "suggest__note" }, clean(it.note)) : null)));
+    box.hidden = false;
+    box.scrollTop = 0;
+    input.setAttribute("aria-expanded", "true");
+    placeFieldList();
+  }
+  // Fixed under the field (or over it, short of room below), as wide as it
+  // and never narrower than a host name needs.
+  function placeFieldList() {
+    const { input, box } = fieldList;
+    if (!input || !box || box.hidden) return;
+    const r = input.getBoundingClientRect();
+    if (!input.isConnected || !r.width || r.bottom < 0 || r.top > innerHeight) {
+      closeFieldList();
+      return;
+    }
+    const below = innerHeight - r.bottom, up = below < 180 && r.top > below;
+    box.classList.toggle("field-list--up", up);
+    input.classList.toggle("is-listing", !up);
+    input.classList.toggle("is-listing-up", up);
+    Object.assign(box.style, {
+      left: Math.min(r.left, innerWidth - Math.max(r.width, 192) - 8) + "px", width: Math.max(r.width, 192) + "px",
+      top: up ? "" : r.bottom + "px", bottom: up ? innerHeight - r.top + "px" : "",
+      maxHeight: Math.max(120, Math.min(288, (up ? r.top : below) - 12)) + "px",
+    });
+  }
+  function closeFieldList() {
+    const { input, box } = fieldList;
+    if (box) box.hidden = true;
+    if (input) {
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+      input.classList.remove("is-listing", "is-listing-up");
+    }
+    Object.assign(fieldList, { input: null, items: [], active: -1 });
+  }
+  function moveFieldList(step) {
+    const n = fieldList.items.length;
+    if (!n) return;
+    fieldList.active = fieldList.active < 0 ? (step > 0 ? 0 : n - 1) : (fieldList.active + step + n) % n;
+    for (const li of fieldList.box.children) li.setAttribute("aria-selected", String(+li.dataset.i === fieldList.active));
+    const li = fieldList.box.children[fieldList.active];
+    fieldList.input.setAttribute("aria-activedescendant", li.id);
+    li.scrollIntoView({ block: "nearest" });
+  }
+  // The value taken goes in as if typed: what listens to the field hears it.
+  function takeFieldValue(i) {
+    const input = fieldList.input, it = fieldList.items[i];
+    if (!input || !it) return;
+    closeFieldList();
+    input.value = it.value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  const listed = (t) => t instanceof HTMLInputElement && !!t.dataset.list;
+  // A typed value narrows; the events takeFieldValue sends are not typed.
+  document.addEventListener("input", (ev) => { if (ev.isTrusted && listed(ev.target)) openFieldList(ev.target, false); });
+  document.addEventListener("click", (ev) => {
+    if (!listed(ev.target)) return;
+    if (fieldList.input === ev.target) closeFieldList();
+    else openFieldList(ev.target, true);
+  });
+  document.addEventListener("keydown", (ev) => {
+    const t = ev.target;
+    if (!listed(t)) return;
+    const open = fieldList.input === t;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (!open) openFieldList(t, ev.altKey || !t.value);
+      if (fieldList.input === t && !ev.altKey) moveFieldList(ev.key === "ArrowDown" ? 1 : -1);
+    } else if (ev.key === "Enter" && open && fieldList.active >= 0) {
+      ev.preventDefault(); // takes the value; the form is sent by the next Enter
+      takeFieldValue(fieldList.active);
+    } else if (ev.key === "Escape" && open) {
+      ev.preventDefault();
+      ev.stopPropagation(); // the list shuts, not a dialog or menu around the field
+      closeFieldList();
+    } else if (ev.key === "Tab" && open) {
+      closeFieldList();
+    }
+  });
+  document.addEventListener("focusout", (ev) => { if (ev.target === fieldList.input) closeFieldList(); });
+  // a press elsewhere shuts it too, also when its field left the page with the focus in it
+  document.addEventListener("pointerdown", (ev) => { if (fieldList.input && ev.target !== fieldList.input && !fieldList.box.contains(ev.target)) closeFieldList(); });
+  addEventListener("scroll", (ev) => { if (fieldList.input && ev.target !== fieldList.box) placeFieldList(); }, { capture: true, passive: true });
+  addEventListener("resize", () => placeFieldList());
+  // The fields index.html writes with list=: the same listbox.
+  for (const n of document.querySelectorAll("input[list]")) {
+    const list = n.getAttribute("list");
+    n.removeAttribute("list");
+    asFieldList(n, list);
+  }
+  document.body.append(fieldListBox()); // there for aria-controls from the start
 
   // Shows control, zero-width and bidi characters as escapes instead of
   // letting them reorder or hide text (like clean() in tempeh ctl). The
@@ -6942,6 +7087,51 @@
       { label: tr("Kernel block pages") }));
   }
 
+  // ---- the account -----------------------------------------------------------
+
+  // Up to two letters of a name for its avatar: "anna.berg@example.com" AB;
+  // letters and digits only, never a control or bidi character.
+  function initials(name) {
+    const parts = String(name).split("@")[0].split(/[\s._-]+/).map((p) => (p.match(/[\p{L}\p{N}]/u) || [""])[0]).filter(Boolean);
+    return parts.slice(0, 2).join("").toUpperCase();
+  }
+
+  // The account at the sidebar's foot: who is signed in and how, their role
+  // and which of their names gave it (dashboard.roles), what it lets them
+  // do here, and signing out with OIDC.
+  function renderMe() {
+    const user = allowed.user || "", role = allowed.role || "";
+    const letters = initials(user);
+    if (letters) $("me-initials").textContent = letters;
+    $("me-name").textContent = user ? clean(user) : tr("Account");
+    if (user) $("me-name").setAttribute("translate", "no");
+    $("me-role").textContent = role && role !== "none" ? tr(role) : "";
+    // folded, the avatar alone: its tooltip names who and the role
+    $("me").querySelector("summary").title = (user ? clean(user) + (role && role !== "none" ? " (" + tr(role) + ")" : "") + ": " : "") + tr("Your account and language");
+    $("me-fullname").textContent = user ? clean(user) : tr("No name given");
+    $("me-how").textContent = allowed.auth === "oidc" ? tr("Signed in with single sign-on")
+      : user ? tr("Named by the login proxy") : tr("The login proxy gives no name");
+    const granted = String(allowed.granted || "").replace(/^any:/, ""); // a session from before names had kinds
+    $("me-grant").replaceChildren(el("span", { class: "badge" }, tr(role || "none")), " ",
+      granted === "default" ? tr("as everyone who gets in: dashboard.roles names no one for it")
+        : granted ? [tr("through"), " ", el("code", { translate: "no" }, clean(granted))] : "");
+    const may = [[true, tr("read every page")],
+      [allowed.enabled, tr("ban and unban, bypass, set rule modes, share links")],
+      [allowed.admin, tr("add rules, hosts, routes and bot rules, change the setup")],
+      [allowed.audit, tr("read the audit log")],
+      [allowed.backups, tr("take and restore backups")]];
+    $("me-may").replaceChildren(...may.filter(([on]) => on).map(([, text]) =>
+      el("li", {}, svg("svg", { class: "me__tick", viewBox: "0 0 16 16", width: "12", height: "12", "aria-hidden": "true", focusable: "false" }, svg("path", { d: "M3 8.5l3 3 7-7" })), text)));
+    const note = $("me-note");
+    note.hidden = !!allowed.enabled;
+    note.textContent = role === "operator" || role === "admin"
+      ? tr("Changes are off on this dashboard (dashboard.actions), whatever the role.")
+      : tr("Changing anything takes the operator or admin role.");
+    const out = $("me-out");
+    out.hidden = allowed.auth !== "oidc";
+    out.onclick = () => write("POST", "auth/logout").then(() => location.assign("auth/signed-out"), (e) => say(e.message, true));
+  }
+
   // ---- rules -----------------------------------------------------------------
 
   const ruling = { all: [], added: new Map(), uploaded: new Set(), q: "", open: new Set(), verdict: "" };
@@ -10243,7 +10433,7 @@
     fold.setAttribute("aria-expanded", String(!folded));
     fold.title = folded ? tr("Unfold the sidebar") : tr("Fold the sidebar");
     // Folded, an item shows its icon alone: its tooltip names it, before what it holds.
-    for (const a of side.querySelectorAll(".side__item")) {
+    for (const a of side.querySelectorAll(".side__item:not(.me__button)")) { // the account names itself (renderMe)
       const name = a.querySelector(".side__text").textContent.trim();
       if (!("desc" in a.dataset)) a.dataset.desc = a.title === name ? "" : a.title; // docs' title is its name
       const desc = a.dataset.desc;
@@ -10264,8 +10454,36 @@
     dialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e); });
     dialog.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e)) dialog.close(); });
   }
-  // The flags at the sidebar's foot: the one shown pressed, another draws the page again in its language.
-  for (const b of side.querySelectorAll(".side__flag")) {
+  // The account at the sidebar's foot opens over the page: who, what they
+  // may do, the language. Beside a floating sidebar its panel is fixed by
+  // the button (the sidebar scrolls and would cut it off), over it while
+  // open, beside the rail while folded; in the phone's drawer it opens in
+  // place. A language another draws the page again in it.
+  const me = $("me"), mePanel = $("me-panel");
+  const wide = matchMedia("(min-width: 60.01rem)");
+  const placeMe = (force) => {
+    if (!(me.open || force === true) || !wide.matches) return;
+    const b = me.querySelector("summary").getBoundingClientRect(), s = side.getBoundingClientRect();
+    const rail = root.dataset.side === "folded" && !side.classList.contains("is-peek");
+    mePanel.style.left = (rail ? s.right + 8 : b.left) + "px";
+    mePanel.style.bottom = Math.max(8, innerHeight - (rail ? b.bottom : b.top - 6)) + "px";
+  };
+  me.querySelector("summary").addEventListener("click", () => { if (!me.open) placeMe(true); }); // placed before it shows, not a frame after
+  me.addEventListener("toggle", () => {
+    placeMe();
+    if (me.open && !wide.matches) mePanel.scrollIntoView({ block: "nearest" });
+  });
+  new ResizeObserver(placeMe).observe(side);
+  side.addEventListener("scroll", placeMe, { passive: true });
+  addEventListener("resize", placeMe);
+  document.addEventListener("pointerdown", (ev) => { if (me.open && !me.contains(ev.target)) me.open = false; });
+  me.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !me.open) return;
+    ev.stopPropagation(); // the menu shuts, not the drawer around it
+    me.open = false;
+    me.querySelector("summary").focus();
+  });
+  for (const b of me.querySelectorAll(".me__lang")) {
     b.setAttribute("aria-pressed", String(b.dataset.lang === I18N.lang));
     b.addEventListener("click", () => { if (b.dataset.lang !== I18N.lang) I18N.setLang(b.dataset.lang); });
   }
@@ -10278,7 +10496,7 @@
   let noPeek = false, peekTimer = 0;
   const peek = (on) => {
     clearTimeout(peekTimer);
-    side.classList.toggle("is-peek", on && root.dataset.side === "folded" && !noPeek);
+    side.classList.toggle("is-peek", on && root.dataset.side === "folded" && !noPeek && !me.open); // the account open beside the rail stays put
   };
   const peekSoon = (on) => { clearTimeout(peekTimer); peekTimer = setTimeout(() => peek(on), on ? 120 : 150); };
   const unpeek = () => { noPeek = true; peek(false); };
@@ -10622,11 +10840,8 @@
     const who = allowed.user ? clean(allowed.user) + (allowed.role ? " (" + allowed.role + ")" : "") : "";
     const note = allowed.enabled ? (who ? tr("Every change made here goes to the audit log, as {who}.", { who }) : tr("Every change made here goes to the audit log.")) + " "
       : allowed.auth === "oidc" ? tr("Signed in as {who}: read-only.", { who }) + " " : null;
-    if (note) {
-      $("foot-note").replaceChildren(note, allowed.auth === "oidc"
-        ? el("button", { type: "button", class: "link", onclick: () => write("POST", "auth/logout").then(() => location.assign("auth/signed-out"), (e) => say(e.message, true)) }, tr("sign out"))
-        : "");
-    }
+    if (note) $("foot-note").replaceChildren(note);
+    renderMe();
     refresh();
     openStream();
   }

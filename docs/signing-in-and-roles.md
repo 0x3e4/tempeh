@@ -75,6 +75,10 @@ Some providers want a `groups` scope for it: add it to `oidc.scopes`.
   groups, their user name (`oidc.user_claim`), their email address or
   their subject. An address counts only when the provider does not say it
   is unverified.
+- **The account at the sidebar's foot** shows the role and which of the
+  person's names gave it (`group:soc`, `email:anna@example.com`), and what
+  it lets them do on this dashboard. Only their own names show, never the
+  lists in `dashboard.roles`.
 - **Without any roles,** a login proxy lets in admins, as
   `dashboard.actions` always did, and OIDC lets in viewers: everyone the
   provider knows must not be able to turn tempeh off. tempeh says so when
@@ -128,7 +132,7 @@ sign in again, and MCP clients are allowed again, to have their role.
   worker shares (`dashboard.key` next to `state.bans_file`, or the
   cluster's). It counts on all of them and across restarts. Nothing is
   stored.
-- **Signing out** (in the footer) ends the sign-in at tempeh. The session
+- **Signing out** (the account at the sidebar's foot) ends the sign-in at tempeh. The session
   at the provider stays, because ending it would sign the person out of
   every other application, so the next sign-in may not ask for a password.
 - **The audit log** has every sign-in, refused ones with why, and every

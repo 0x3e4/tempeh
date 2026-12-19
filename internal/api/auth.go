@@ -70,6 +70,35 @@ func roleFor(roles config.Roles, auth string, names []string) Role {
 	return RoleNone
 }
 
+// grantedBy says which of a person's names gave them role, as the page
+// shows it ("group:tempeh-admins"): "default" when no list decided it (no
+// roles at all, or a viewer while no viewer list is set), "" for none.
+// Only their own names: never an entry of the roles.
+func grantedBy(roles config.Roles, role Role, names []string) string {
+	var list []string
+	switch role {
+	case RoleAdmin:
+		list = roles.Admin
+	case RoleOperator:
+		list = roles.Operator
+	case RoleViewer:
+		list = roles.Viewer
+	default:
+		return ""
+	}
+	if roles.Empty() || role == RoleViewer && len(list) == 0 {
+		return "default"
+	}
+	for _, n := range names {
+		for _, l := range list {
+			if roleNames(l, n) {
+				return n
+			}
+		}
+	}
+	return ""
+}
+
 // named is a person's name with its kind, as roles read it: user:, sub:,
 // email: or group:, then the name the provider or the login proxy gave.
 // tempeh writes the kind, so a name the person picked never chooses it.
