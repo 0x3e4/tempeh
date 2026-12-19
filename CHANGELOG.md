@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The sidebar's groups and pages, and the place shown in the bar at the top, are capitalised (*Monitor*, *Overview*, *MCP*).
   - Buttons, fields, lists and tabs have soft corners and a raised ground, and fields keep a rim that tells them from the page.
   - Menus, suggestions, toasts and the explain dialog float as cards, and statuses and who acted are rounded tags.
-  - In tables, figures are a little smaller and lighter beside the words, and a number column's head is set like the others.
+  - In tables, figures are a little smaller and lighter beside the words, and a number column's head is set like the others. A word in a column of figures (*no check*) is set in the text's face, and a rule's ID under its title in the monospace of names.
   - Each part of a page is a card, on the overview, in the setup and on the other pages; the decisions list stays on the page beside its card. In a card, wells and buttons stand a step above it and fields sink into it.
   - An overview panel's grip waits in the card's margin and shows when the panel is pointed at, so a heading stands over what it heads.
 - The dashboard's sidebar floats beside the page. Folded to its rail, pointing at the rail (or tabbing into it) opens the sidebar over the page for a moment, and the page doesn't move. On a phone the menu slides in from the left over a dimmed page, and a tap beside it or Escape closes it.

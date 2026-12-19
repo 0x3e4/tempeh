@@ -5287,7 +5287,7 @@
         el("td", { class: "meta opt nowrap" }, b.category ? catName(b.category) : "–"),
         r.checkable
           ? el("td", { class: "num" }, fmt(r.verified))
-          : el("td", { class: "num meta", title: tr("The operator documents no way to check this bot") }, tr("no check")),
+          : el("td", { class: "num num--word meta", title: tr("The operator documents no way to check this bot") }, tr("no check")),
         el("td", { class: "num" }, fmt(r.unverified)));
     }, { cls: "compact", label: tr("Bot pages") }));
   }
@@ -7002,7 +7002,7 @@
       const isOpen = ruling.open.has(r.id) && r.if_enforced;
       return [el("tr", { key: r.id, class: isOpen ? "has-sub is-open" : null },
           el("td", { class: "fill-wide" }, el("button", { type: "button", class: "link clip rule-title", title: tr("Load into Test a rule: {rule}", { rule: clean(r.title || r.id) }), onclick: () => loadRule(r) }, clean(r.title || r.id)),
-            r.title ? el("span", { class: "meta clip wide-only" }, clean(r.id)) : null,
+            r.title ? el("span", { class: "meta clip wide-only mono", translate: "no" }, clean(r.id)) : null,
             (r.exceptions || []).length ? el("div", { class: "rule-except" },
               r.exceptions.map((x) => el("span", { class: "meta rule-except__one", title: clean(x.when) },
                 tr("except: {what}", { what: clean(x.note || x.when) }),
