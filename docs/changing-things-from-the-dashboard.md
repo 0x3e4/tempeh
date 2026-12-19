@@ -41,8 +41,8 @@ With `actions` on, the page offers:
   rules;
 - for admins, also the score thresholds, hosts, routes, bot rules, MCP
   endpoints, APIs, tokens,
-  the pages' look and texts, alerts, address lists, the lookups and the
-  network settings.
+  the pages' look and texts, alerts, address lists, the lookups, the
+  network settings and a host's own robots.txt lines.
 
 The [roles](signing-in-and-roles.md#signing-in-and-roles) say who may do which. Every change goes
 to the audit log. Only a page of the dashboard itself can make one: a form
@@ -199,6 +199,7 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 | The pages' look and texts | `pages`, or `pages.hosts.<host>` |
 | Markdown and search for AI agents (*hosts*) | `markdown.hosts`, `agent_search.hosts` |
 | What the upstream is told, gRPC (*network*) | `network`; a host's own `network.hosts.<host>` |
+| A host's own robots.txt lines (*Bots*, *robots.txt*) | `robots.hosts.<host>` |
 
 Bans, bypasses, upstream addresses drained or in maintenance, tokens and
 shared links are not settings of the file: they expire, or hold secrets,

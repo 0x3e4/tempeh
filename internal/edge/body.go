@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -64,6 +65,10 @@ type hotLimits struct {
 	networkFor func(host string) config.Network
 	// countryHeaders are every network.country_header (tellUpstream).
 	countryHeaders []string
+	// robotsFor is a host's entry of robots.hosts (robotstxt.go);
+	// robotsHosts the entries, to see a reload change them.
+	robotsFor   func(host string) (config.RobotsHost, bool)
+	robotsHosts map[string]config.RobotsHost
 }
 
 // SetLimits applies the body and response limits, the challenge settings,
@@ -116,11 +121,22 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	if cfg.Features.PageScriptsOn() {
 		scriptsFor = cfg.PageScriptsFor
 	}
+	prev := s.limits.Load()
 	s.limits.Store(&hotLimits{body: &cfg.Limits.Body, sessionCookies: cookies,
 		challenge: newChallengeOpts(cfg), mcp: cfg.MCP.Endpoints,
 		costs: costs, pages: pages, visitor: visitorAge(cfg), visitorName: visitorName, clearanceName: clearanceName, hosts: cfg.HostList(),
 		routes: cfg.Routes, backends: cfg.Backends, tlsVerify: cfg.UpstreamTLSVerify, upstreamPQ: cfg.UpstreamPostQuantum, upstreamAllow: cfg.UpstreamAllowed(), hideHeaders: cfg.HideResponseHeaders,
-		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: scriptsFor, markdownFor: markdownFor, cacheFor: cacheFor, scriptsSample: cfg.PageScripts.Sample, roomsOff: !cfg.Features.WaitingRoomOn(), roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban, networkFor: cfg.NetworkFor, countryHeaders: cfg.CountryHeaders()})
+		botCategories: cfg.Bots.Categories, originLock: lock, onionLocation: cfg.OnionLocations(), nelFor: cfg.NELFor, nelMaxAge: cfg.NEL.MaxAge, scriptsFor: scriptsFor, markdownFor: markdownFor, cacheFor: cacheFor, scriptsSample: cfg.PageScripts.Sample, roomsOff: !cfg.Features.WaitingRoomOn(), roomCookie: cfg.WaitingRoom.Cookie, roomAuto: cfg.RoomAuto, roomKey: cfg.RoomKey, canary: cfg.AgentCanary.Enabled, canaryBan: cfg.AgentCanary.Ban, networkFor: cfg.NetworkFor, countryHeaders: cfg.CountryHeaders(),
+		robotsFor: cfg.RobotsFor, robotsHosts: cfg.Robots.Hosts})
+	if !maps.EqualFunc(prev.robotsHostsOf(), cfg.Robots.Hosts, func(a, b config.RobotsHost) bool { return a == b }) {
+		// The change goes out at once, and the bots are held to the file
+		// tempeh answers: not to the one before it, nor to a fetch begun
+		// before it.
+		s.robotsAnswers.reset()
+		if s.robots != nil {
+			s.robots.Reset()
+		}
+	}
 	if s.cache != nil {
 		s.cache.Resize(cacheSize(cfg))
 		// Off: nothing kept, found or kept on the way, also of a request
@@ -509,4 +525,12 @@ func sessionID(v string) bool {
 		}
 	}
 	return true
+}
+
+// robotsHostsOf is robots.hosts as l had it; none before the first.
+func (l *hotLimits) robotsHostsOf() map[string]config.RobotsHost {
+	if l == nil {
+		return nil
+	}
+	return l.robotsHosts
 }

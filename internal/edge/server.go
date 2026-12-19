@@ -225,6 +225,9 @@ type Server struct {
 	mcpSessions *sessions
 	// robots holds each host's robots.txt (nil: robots.enabled is off).
 	robots *robots.Cache
+	// robotsAnswers keeps the robots.txt tempeh answers for a host of
+	// robots.hosts a short while.
+	robotsAnswers robotsAnswers
 	// Tokens are the Privacy Pass issuers whose tokens clear a client in
 	// place of a challenge (nil: challenge.private_tokens has none).
 	Tokens      *privacypass.Issuers
@@ -364,13 +367,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 		}
 	}
 	if cfg.Robots.Enabled {
-		s.robots = robots.NewCache(cfg.Robots.TTL, cfg.Robots.MaxHosts, func(ctx context.Context, key string) (*robots.File, error) {
-			host, u := s.robotsUpstream(key)
-			if u == nil {
-				return &robots.File{}, nil // a visitor gets 404: no rules (RFC 9309)
-			}
-			return u.robots(ctx, u.sendHost(host))
-		})
+		s.robots = robots.NewCache(cfg.Robots.TTL, cfg.Robots.MaxHosts, s.robotsFile)
 	}
 	if pt := cfg.Challenge.PrivateTokens; len(pt.Issuers) > 0 {
 		s.Tokens = privacypass.NewIssuers(pt.Issuers, time.Hour, log)
@@ -863,6 +860,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A search of the site (agent_search.hosts), once the rules let it
 		// through: tempeh answers from its index, the upstream sees nothing.
 		s.AgentSearch.Serve(rec, r, stats.Host(req.Host), s.searchAllows(rc))
+		s.Counters.Allowed.Add(1)
+	case s.servesRobots(r, stats.Host(req.Host)):
+		// The host's own robots.txt (robots.hosts), once the rules let it
+		// through: the upstream's file with lines added, or lines instead.
+		s.answerRobots(rec, r, rc)
 		s.Counters.Allowed.Add(1)
 	default:
 		if !s.forwardLogin(rec, r, rc) {
@@ -1427,20 +1429,25 @@ func (s *Server) robotsKey(host string, req *engine.Request) string {
 }
 
 // robotsUpstream is where robots.txt under key (robotsKey) is fetched
-// from: the route it names, or the route a visitor's GET takes.
-func (s *Server) robotsUpstream(key string) (host string, u *upstream) {
+// from: the route it names, or the route a visitor's GET takes, and the
+// prefix that route takes off the path (strip_prefix).
+func (s *Server) robotsUpstream(key string) (host string, u *upstream, strip string) {
 	host, idx, routed := strings.Cut(key, "\x00")
 	if routed {
 		if i, err := strconv.Atoi(idx); err == nil {
 			if list, ok := s.routes().routesOf(host); ok && i >= 0 && i < len(list) {
-				return host, list[i].up
+				return host, list[i].up, list[i].strip
 			}
 			if i < 0 {
-				return host, nil // no route takes it: no rules
+				return host, nil, "" // no route takes it: no rules
 			}
 		}
 	}
-	return host, s.upstreamAt(host, "/robots.txt")
+	c := s.routeAt(host, RobotsPath)
+	if c.route != nil {
+		strip = c.route.strip
+	}
+	return host, c.up, strip
 }
 
 // mcpCall names what a message asked of an MCP endpoint: the tool it

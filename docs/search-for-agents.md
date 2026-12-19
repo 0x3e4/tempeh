@@ -119,7 +119,10 @@ agent_search:
 robots.txt is read as RFC 9309 has it: none (a 4xx) allows everything,
 one that cannot be read (a 5xx, no answer) allows nothing and the crawl
 waits, a redirect on the host is followed. A path is checked against it
-as it is fetched: `/%61ccount/` is `/account/`.
+as it is fetched: `/%61ccount/` is `/account/`. Where
+[`robots.hosts`](ai-bots-and-agents.md#your-own-robotstxt-lines) gives the host
+lines of its own, the crawl reads the file tempeh answers, those lines
+included.
 
 A crawl that reads no page (the upstream down, everything disallowed)
 keeps the index there was, and is tried again after an hour. An index

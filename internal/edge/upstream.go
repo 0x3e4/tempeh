@@ -26,7 +26,6 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/markdown"
 	"github.com/0x3e4/tempeh/internal/netguard"
-	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
 	"github.com/0x3e4/tempeh/internal/tlslink"
@@ -72,7 +71,6 @@ type upstream struct {
 	// client asks the upstream itself (robots.txt, OpenAPI documents). It
 	// follows no redirect.
 	client *http.Client
-	robots func(ctx context.Context, host string) (*robots.File, error)
 	// cacheID tells its answers apart from another upstream's in the cache:
 	// its addresses.
 	cacheID string
@@ -138,11 +136,6 @@ func (s *Server) newUpstream(addrs config.Upstreams, health config.Health, host 
 	}
 	u.client = &http.Client{Transport: u, Timeout: 15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if s.cfg.Robots.Enabled {
-		// Straight from the upstream, as a crawler would see the file. A
-		// redirect is not followed: it leaves the host unknown.
-		u.robots = robots.Fetcher(u.client, u.target.Scheme+"://"+u.target.Host)
-	}
 	u.proxy = &httputil.ReverseProxy{
 		// The cache answers what it holds before an address is picked.
 		Transport: &cache.Transport{Next: u, Store: s.cache, Background: cacheBackground},

@@ -20,6 +20,7 @@ type Cache struct {
 
 	mu    sync.Mutex
 	hosts map[string]*entry
+	gen   uint64 // Reset counts up: a fetch begun before it is not kept
 }
 
 type entry struct {
@@ -27,6 +28,15 @@ type entry struct {
 	until   time.Time
 	loading bool
 	used    time.Time
+}
+
+// Reset drops every host's file: each is fetched again when a bot next
+// asks for it. A fetch under way is not kept.
+func (c *Cache) Reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	clear(c.hosts)
 }
 
 // NewCache fetches robots.txt with fetch, for up to max hosts.
@@ -52,7 +62,7 @@ func (c *Cache) Check(host, token, uri string) string {
 		select {
 		case c.inflight <- struct{}{}:
 			e.loading = true
-			go c.load(host)
+			go c.load(host, c.gen)
 		default: // busy: ask again with the next request
 		}
 	}
@@ -79,7 +89,7 @@ func (c *Cache) evict() {
 	delete(c.hosts, oldest)
 }
 
-func (c *Cache) load(host string) {
+func (c *Cache) load(host string, gen uint64) {
 	defer func() { <-c.inflight }()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -87,8 +97,8 @@ func (c *Cache) load(host string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e := c.hosts[host]
-	if e == nil {
-		return
+	if e == nil || gen != c.gen {
+		return // dropped, or Reset since: what it read may be stale
 	}
 	e.loading = false
 	e.until = c.now().Add(c.ttl)

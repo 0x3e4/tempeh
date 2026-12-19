@@ -316,6 +316,7 @@ type Config struct {
 	// (docs "Network"). Applied on reload.
 	Network        NetworkConfig `yaml:"network"`
 	networkHosts   []networkHost // Network.Hosts, normalized, the closest first
+	robotsHosts    []robotsHost  // Robots.Hosts, normalized, the closest first
 	countryHeaders []string      // every network.country_header, of every host
 
 	// AgentSearch lets AI agents search the content of the hosts it names
@@ -713,6 +714,11 @@ type Config struct {
 		Enabled  bool          `yaml:"enabled"`
 		TTL      time.Duration `yaml:"ttl"`
 		MaxHosts int           `yaml:"max_hosts"`
+		// Hosts are the robots.txt tempeh answers itself, for a host or
+		// *.domain (the closest name decides): the upstream's file with
+		// lines added, or lines of its own in its place. Taken up on
+		// reload; the bots are held to it and the search crawls by it.
+		Hosts map[string]RobotsHost `yaml:"hosts,omitempty"`
 	} `yaml:"robots"`
 
 	// Swarms groups each host's requests by how their clients look, so a
@@ -1608,6 +1614,9 @@ func Load(path string) (*Config, error) {
 		c.pageScriptsHosts = append(c.pageScriptsHosts, n)
 	}
 	if err := c.loadMarkdown(); err != nil {
+		return nil, err
+	}
+	if err := c.loadRobots(); err != nil {
 		return nil, err
 	}
 	if err := c.loadNetwork(); err != nil {

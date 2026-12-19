@@ -79,6 +79,20 @@ func (s *Server) CrawlGet(ctx context.Context, host, target string, max int64) (
 	if s.crawlRefused(host, target) {
 		return &agentsearch.Fetched{Status: http.StatusForbidden, Refused: true}, nil
 	}
+	if target == RobotsPath {
+		// The file tempeh answers a visitor (robots.hosts), not only the
+		// upstream's: the search keeps out what its lines keep out.
+		if own, ok := s.ownRobots(ctx, host); ok {
+			out := &agentsearch.Fetched{Status: own.Status, Type: "text/plain; charset=utf-8"}
+			if own.Status == http.StatusOK {
+				out.Body = own.Body
+				if int64(len(out.Body)) > max {
+					out.Body = out.Body[:max]
+				}
+			}
+			return out, nil
+		}
+	}
 	resp, err := s.upstreamGet(ctx, host, target, agentsearch.Token, "text/html, application/xhtml+xml;q=0.9, */*;q=0.5")
 	if err != nil {
 		return nil, err
@@ -125,16 +139,26 @@ func (s *Server) upstreamGet(ctx context.Context, host, target, agent, accept st
 	if err != nil {
 		return nil, err
 	}
-	p, query := ref.Path, ref.RawQuery
-	c := s.routeAt(host, p)
-	u := c.up
-	if u == nil {
-		return nil, errors.New("no route of " + host + " takes " + p)
+	c := s.routeAt(host, ref.Path)
+	if c.up == nil {
+		return nil, errors.New("no route of " + host + " takes " + ref.Path)
 	}
-	if c.route != nil && c.route.strip != "" {
+	strip := ""
+	if c.route != nil {
+		strip = c.route.strip
+	}
+	return routeGet(ctx, c.up, strip, host, ref.Path, ref.RawQuery, agent, accept)
+}
+
+// routeGet is upstreamGet's GET of path (decoded) and query on host from
+// u, the upstream of a route that takes strip off: what goes upstream is
+// what a visitor's GET of it through that route sends, without anything
+// of a visitor's.
+func routeGet(ctx context.Context, u *upstream, strip, host, p, query, agent, accept string) (*http.Response, error) {
+	if strip != "" {
 		to := url.URL{Path: p}
-		if !stripPrefix(&to, c.route.strip) {
-			return nil, errors.New(p + " is not under " + c.route.strip)
+		if !stripPrefix(&to, strip) {
+			return nil, errors.New(p + " is not under " + strip)
 		}
 		p = to.Path
 	}

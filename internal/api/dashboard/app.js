@@ -2058,6 +2058,172 @@
     };
   }
 
+  // robots.txt (bots): a host's file as the upstream has it, and what tempeh
+  // answers in its place (robots.hosts); an admin adds lines to it or
+  // answers with lines of tempeh's where tempeh.yaml is written here.
+  const robotsTxt = { gen: 0, rep: null, view: 0 };
+
+  async function loadRobotsTxt() {
+    const gen = ++robotsTxt.gen;
+    try {
+      const rep = await api("api/robots");
+      if (gen === robotsTxt.gen) renderRobotsTxt(rep);
+    } catch (err) {
+      if (gen === robotsTxt.gen) stale($("robotstxt-hosts"), "api/robots", err);
+    }
+  }
+
+  const robotsEditable = () => allowed.admin && writesConfig();
+  const robotsMode = (m) => m === "replace" ? tr("in place of the upstream's file") : tr("added to the upstream's file");
+  const robotsLines = (text) => { const t = String(text || "").replace(/\n+$/, ""); return t ? t.split("\n").length : 0; };
+
+  // The entry that applies to host: its own, else the closest *.domain's.
+  function robotsEntry(host) {
+    const h = host.trim().toLowerCase().replace(/\.$/, "");
+    let best = null;
+    for (const e of (robotsTxt.rep && robotsTxt.rep.hosts) || []) {
+      if (e.host === h) return e;
+      if (e.host.startsWith("*.") && h.endsWith(e.host.slice(1)) && (!best || e.host.length > best.host.length)) best = e;
+    }
+    return best;
+  }
+
+  function renderRobotsTxt(rep) {
+    robotsTxt.rep = rep;
+    const edit = robotsEditable();
+    $("robotstxt-meta").textContent = !rep.enabled ? tr("robots.enabled is off: tempeh answers the file, but holds no bot to it.")
+      : edit ? tr("Written into tempeh.yaml, under robots.hosts.") : tr("Set in tempeh.yaml, under robots.hosts.");
+    full($("robotstxt-served"), (rep.served || []).map((h) => el("option", { value: h })));
+    for (const id of ["robotstxt-mode-field", "robotstxt-text-field", "robotstxt-save", "robotstxt-remove"]) $(id).hidden = !edit;
+    const hosts = rep.hosts || [];
+    if (!hosts.length) {
+      full($("robotstxt-hosts"), el("p", { class: "meta" }, tr("No host has lines of tempeh's: each upstream's robots.txt goes out as it is.")));
+      return;
+    }
+    full($("robotstxt-hosts"), grid("robotstxt-hosts", hosts, [
+      { key: "host", label: tr("host"), sort: (h) => h.host },
+      { key: "mode", label: tr("tempeh's lines") },
+      { key: "lines", label: tr("lines"), sort: (h) => robotsLines(h.text) },
+      { key: "act", label: el("span", {}, tr("show")) }, // an element: no label before the buttons in a stacked row
+    ], (h) => el("tr", { key: h.host },
+      el("td", { class: "fill" }, el("code", {}, clean(h.host))),
+      el("td", {}, robotsMode(h.mode)),
+      el("td", { class: "num" }, fmt(robotsLines(h.text))),
+      el("td", { class: "nowrap" },
+        el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Show {name}", { name: h.host }), onclick: () => pickRobots(h.host) }, edit ? tr("change") : tr("show")),
+        edit ? el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {name} out", { name: h.host }),
+          onclick: () => removeRobots(h.host) }, "×") : null)),
+    { cls: "compact", label: tr("Hosts with lines of tempeh's"), stack: true }));
+  }
+
+  // The form filled with what applies to host, and its file shown.
+  function pickRobots(host) {
+    $("robotstxt-host").value = host;
+    fillRobots();
+    if (!host.startsWith("*.")) showRobots();
+    $("robotstxt-host").focus();
+  }
+
+  function fillRobots() {
+    const e = robotsEntry($("robotstxt-host").value);
+    $("robotstxt-mode").value = e ? e.mode : "off";
+    $("robotstxt-text").value = e ? e.text : "";
+    syncRobotsForm();
+  }
+
+  function syncRobotsForm() {
+    $("robotstxt-text").disabled = $("robotstxt-mode").value === "off";
+  }
+
+  // A file as the page shows it: what it says, a line to a line.
+  const robotsPre = (text) => el("pre", { class: "route-yaml" }, String(text || "").split("\n").map(clean).join("\n"));
+
+  function renderRobotsView(v) {
+    const up = v.upstream || {};
+    const upHead = up.status === 0 ? tr("no answer: {why}", { why: clean(up.error || "") })
+      : up.status >= 200 && up.status < 300 ? tr("{status}, {n} bytes", { status: up.status, n: fmt(new TextEncoder().encode(up.body || "").length) })
+        : up.status >= 400 && up.status < 500 ? tr("{status}: no file, so no rules", { status: up.status })
+          : tr("{status}: crawlers take nothing as allowed while it lasts", { status: up.status });
+    const upBox = el("div", {}, el("h3", { class: "storage-head" }, tr("The upstream's file")), el("p", { class: "meta" }, upHead),
+      up.status >= 200 && up.status < 300 ? robotsPre(up.body) : null, up.error && up.status ? el("p", { class: "meta" }, clean(up.error)) : null);
+    const s = v.served;
+    let outBox;
+    if (!s) {
+      outBox = el("div", {}, el("h3", { class: "storage-head" }, tr("What tempeh answers")), el("p", { class: "meta" }, tr("The upstream's file, as it is.")));
+    } else if (s.status !== 200) {
+      outBox = el("div", {}, el("h3", { class: "storage-head" }, tr("What tempeh answers")),
+        el("p", { class: "meta" }, mark("warn", tr("503: the upstream's file could not be read, so lines added to it would allow what it may forbid; crawlers take nothing as allowed meanwhile."))));
+    } else {
+      outBox = el("div", {}, el("h3", { class: "storage-head" }, tr("What tempeh answers")),
+        el("p", { class: "meta" }, robotsMode(v.entry && v.entry.mode)),
+        s.cut ? el("p", { class: "meta" }, mark("warn", tr("The upstream's file is cut at the end of a line, so tempeh's lines fit within the 512 KiB crawlers read."))) : null,
+        robotsPre(s.body));
+    }
+    full($("robotstxt-view"), el("div", { class: "robotstxt__files" }, upBox, outBox));
+  }
+
+  // Shows the host's file: for an admin with the form as it stands, so a
+  // change is seen before it is saved.
+  async function showRobots() {
+    const host = $("robotstxt-host").value.trim();
+    if (!host) {
+      say(tr("Host: a name tempeh serves, such as shop.example.com."), true);
+      return;
+    }
+    const n = ++robotsTxt.view;
+    full($("robotstxt-view"), el("p", { class: "meta" }, tr("Reading {host}'s robots.txt...", { host })));
+    try {
+      const v = robotsEditable()
+        ? await write("POST", "api/robots/preview", JSON.stringify({ host, mode: $("robotstxt-mode").value, text: $("robotstxt-text").value }))
+        : await api("api/robots/" + encodeURIComponent(host));
+      if (n === robotsTxt.view) renderRobotsView(v);
+    } catch (err) {
+      if (n === robotsTxt.view) full($("robotstxt-view"), el("p", { class: "meta" }, mark("warn", clean(err.message))));
+    }
+  }
+
+  function removeRobots(host) {
+    doing(async () => {
+      renderRobotsTxt(await write("DELETE", "api/robots/hosts/" + encodeURIComponent(host)));
+      if ($("robotstxt-host").value.trim().toLowerCase() === host) {
+        fillRobots();
+        showRobots();
+      }
+    }, tr("{name} is taken out.", { name: host }));
+  }
+
+  function wireRobotsTxt() {
+    $("robotstxt-host").addEventListener("change", fillRobots);
+    $("robotstxt-mode").addEventListener("change", syncRobotsForm);
+    $("robotstxt-show").onclick = showRobots;
+    $("robotstxt-remove").onclick = () => {
+      const host = $("robotstxt-host").value.trim().toLowerCase();
+      const e = robotsEntry(host);
+      if (!e || e.host !== host) {
+        say(tr("{name} has no lines of tempeh's of its own.", { name: host || "–" }), true);
+        return;
+      }
+      removeRobots(host);
+    };
+    $("robotstxt-form").onsubmit = (ev) => {
+      ev.preventDefault();
+      const host = $("robotstxt-host").value.trim(), mode = $("robotstxt-mode").value;
+      if (!host) {
+        say(tr("Host: a name tempeh serves, such as shop.example.com."), true);
+        return;
+      }
+      if (mode === "off") {
+        $("robotstxt-remove").onclick();
+        return;
+      }
+      doing(async () => {
+        renderRobotsTxt(await write("PUT", "api/robots", JSON.stringify({ host, mode, text: $("robotstxt-text").value })));
+        if (!host.startsWith("*.")) showRobots();
+      }, tr("Saved."));
+    };
+    syncRobotsForm();
+  }
+
   function wireCache() {
     $("cache-purge").onsubmit = (ev) => {
       ev.preventDefault();
@@ -9767,6 +9933,7 @@
     renderSections();
     if (state.page === "settings" && state.sec === "hosts" && (featureOn("markdown") || featureOn("agent_search"))) loadAgents();
     if (state.page === "settings" && state.sec === "network") loadNetwork();
+    if (state.page === "bots") loadRobotsTxt();
     $("alerts-block").hidden = !allowed.admin;
     if (alertRep.status === "fulfilled" && alertRep.value) renderAlerts(alertRep.value);
     $("keys-block").hidden = !allowed.admin;
@@ -10212,6 +10379,7 @@
   wireRoomEvents();
   wireRoomPaths();
   wireNetwork();
+  wireRobotsTxt();
   $("audit-q").value = auditing.q;
   let auditTyping = 0;
   $("audit-q").addEventListener("input", (ev) => {

@@ -142,3 +142,79 @@ func match(pattern, uri string) bool {
 	}
 	return !anchored || pos == len(uri)
 }
+
+// closeGroup ends a run of User-agent lines with no rule after it: crawlers
+// (and Parse) join User-agent lines across empty lines, so lines after
+// such a run would apply to its bots too. An empty Disallow allows
+// everything, as a group without rules does.
+const closeGroup = "Disallow:\n"
+
+// Compose is the robots.txt of upstream (the site's own file) with lines
+// after it, separated by an empty line, each ending in a newline. Where
+// both together would pass MaxSize, what crawlers read, the upstream's
+// file is cut at the end of a line so the lines added still fit: cut
+// reports that. Where the upstream's file (as kept) ends in User-agent
+// lines with no rule after them, closeGroup ends that group first, so the
+// lines added stay a group of their own.
+func Compose(upstream []byte, lines string) (out []byte, cut bool) {
+	if bytes.IndexByte(upstream, '\r') >= 0 {
+		// A lone \r ends a line for some crawlers: as \n, the cut and the
+		// group the file ends in are the ones they see.
+		upstream = bytes.ReplaceAll(bytes.ReplaceAll(upstream, []byte("\r\n"), []byte("\n")), []byte("\r"), []byte("\n"))
+	}
+	lines = strings.TrimRight(lines, "\n") + "\n"
+	room := MaxSize - len(lines) - 2 - len(closeGroup)
+	if room < 0 {
+		room = 0
+	}
+	if len(upstream) > room {
+		cut = true
+		upstream = upstream[:room]
+		if i := bytes.LastIndexByte(upstream, '\n'); i >= 0 {
+			upstream = upstream[:i+1]
+		} else {
+			upstream = nil
+		}
+	}
+	out = make([]byte, 0, len(upstream)+len(lines)+2+len(closeGroup))
+	out = append(out, upstream...)
+	if len(out) > 0 {
+		if out[len(out)-1] != '\n' {
+			out = append(out, '\n')
+		}
+		if openGroup(upstream) {
+			out = append(out, closeGroup...)
+		}
+		out = append(out, '\n')
+	}
+	return append(out, lines...), cut
+}
+
+// openGroup reports whether data, read as Parse reads it, ends in a run
+// of User-agent lines that no Allow or Disallow line has followed.
+func openGroup(data []byte) bool {
+	open := false
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")) // as Parse does
+	for len(data) > 0 {
+		line := data
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			line, data = data[:i], data[i+1:]
+		} else {
+			data = nil
+		}
+		if i := bytes.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		key, _, ok := bytes.Cut(line, []byte(":"))
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(string(bytes.TrimSpace(key))) {
+		case "user-agent":
+			open = true
+		case "allow", "disallow":
+			open = false
+		}
+	}
+	return open
+}

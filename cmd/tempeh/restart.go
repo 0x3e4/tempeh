@@ -64,6 +64,7 @@ var reloaded = map[string]bool{
 	"agent_search.dir":         false, // where the indexes are, from the start
 	"cache":                    true,  // SetLimits: cacheFor, and the store resized
 	"backup.daily":             true,  // the daily snapshot reads the current config; dir and keep stay as started
+	"robots.hosts":             true,  // SetLimits: robotsFor, the cache reset; enabled, ttl and max_hosts stay as started
 }
 
 // restartOnly names what changed between two configurations that only a

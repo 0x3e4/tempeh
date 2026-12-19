@@ -109,8 +109,7 @@ func TestRouteRobots(t *testing.T) {
 routes:
   app.example.com: {upstream: `+ext.URL+`, host: upstream}
 `)
-	u := h.srv.upstreamAt("app.example.com", "/robots.txt")
-	f, err := u.robots(t.Context(), u.sendHost("app.example.com"))
+	f, err := h.srv.robotsFile(t.Context(), "app.example.com")
 	if err != nil || f == nil {
 		t.Fatalf("robots: %v %v", f, err)
 	}

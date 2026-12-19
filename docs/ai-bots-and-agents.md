@@ -269,7 +269,8 @@ robots:
   wait for the file: until it is in, `req.robots` is empty.
 - **Bounds.** `ttl` is at least 1m. Files of up to `max_hosts` hosts are
   kept; past that, the one used least recently goes. Only hosts tempeh
-  serves (`hosts`) start a fetch. The block is read at startup.
+  serves (`hosts`) start a fetch. The block is read at startup, except
+  `hosts` (below), which a reload takes up.
 
 Two default rules use it:
 
@@ -282,6 +283,100 @@ Two default rules use it:
 > Search engines keep robots.txt for up to a day, and OpenAI says
 > ChatGPT-User may not follow it because a person asked: watch the second
 > rule before you enforce it.
+
+### Your own robots.txt lines
+
+A host's robots.txt is the upstream's to write. When the app can't be
+changed, or you want the same lines on every site, tempeh answers
+`/robots.txt` itself for the hosts in `robots.hosts`. A name or `*.domain`
+names them, and the closest name decides, as in `network.hosts`.
+
+```yaml
+robots:
+  hosts:
+    shop.example.com:
+      mode: add               # the upstream's file, these lines after it
+      text: |
+        User-agent: GPTBot
+        User-agent: CCBot
+        Disallow: /
+    "*.staging.example.com":
+      mode: replace           # these lines alone; the upstream is not asked
+      text: |
+        User-agent: *
+        Disallow: /
+```
+
+With `add`, tempeh reads the upstream's file and puts the lines after it,
+an empty line between. With `replace`, it answers the lines alone. An
+empty `text` there allows every bot everything.
+
+Crawlers join `User-agent` lines across empty lines. Where the upstream's
+file ends in `User-agent` lines with no rule after them, tempeh first ends
+that group with an empty `Disallow:`, which allows what the group allowed
+before. Otherwise the lines added would apply to those bots too.
+
+tempeh reads the upstream's file the way a crawler's GET through tempeh
+reaches it: under the upstream's own path and `strip_prefix`, with
+`X-Forwarded-Proto: https` and `X-Forwarded-Host`, and with nothing of the
+client's. Hosts without an entry are read the same way for `req.robots`.
+
+The bots are held to the file tempeh answers. `req.robots` and the rules
+`robots-txt-ignored` read it, the lines added included, so a crawler that
+ignores them is blocked. The [search](search-for-agents.md#search-for-agents)
+crawls by it too.
+
+What tempeh answers is kept for a minute, up to 16 MiB of files in all, so
+crawlers asking again cost the upstream nothing. A reload that changes `robots.hosts` drops it and every
+file read before, so the change goes out at once and no bot is held to the
+old lines.
+
+What tempeh answers, and when:
+
+| The upstream's file | `add` answers | `replace` answers |
+| --- | --- | --- |
+| 2xx | its file, then the lines | the lines |
+| 4xx (none) | the lines alone | the lines |
+| 5xx, a redirect, no answer | 503, `Retry-After: 60` | the lines |
+
+The 503 is on purpose. The lines alone would allow what the site's own file
+may forbid, and a crawler that gets a 5xx takes nothing as allowed (RFC
+9309). Meanwhile `req.robots` stays unknown, so no bot is blocked on a
+guess.
+
+Only `GET` and `HEAD` of `/robots.txt` are answered, and only once the
+rules let the request through: a client they block is blocked here too.
+Other methods and other paths go to the upstream as before. The answer is
+`text/plain; charset=utf-8` with an `ETag` (`If-None-Match` gets a 304)
+and `Cache-Control: max-age=300`, so a CDN in front passes a change on
+within five minutes. For a host with several routes, `add` reads the file
+from the route the client's own GET of `/robots.txt` takes.
+
+The lines are checked when they load, so a crawler reads them as meant:
+
+- every line is empty, a `#` comment or `Field: value` (User-agent,
+  Allow, Disallow, Sitemap, Crawl-delay and others);
+- a `User-agent` line names a bot, such as `GPTBot`, or `*` for all;
+- with `add`, a rule comes after a `User-agent` line, or it would join the
+  upstream's last group;
+- no control character, no U+0085, U+2028, U+2029 or byte order mark;
+- UTF-8, at most 64 KiB.
+
+They go out tidied: `\r\n` becomes `\n`, spaces and tabs around a line and
+empty lines at the start and end are dropped. Crawlers read them the same.
+
+The upstream's file and the lines together stay within the 512 KiB
+crawlers read. Where they would not, the upstream's file is cut at the end
+of a line, and the dashboard says so.
+
+The dashboard's *Bots* page has a *robots.txt* part. Pick a host to see the
+upstream's file as it is now and what tempeh answers in its place. An
+admin, where tempeh.yaml is written here, adds lines or answers with lines
+of tempeh's, sees the result before saving, and takes them out again; each
+change is in the audit log. Through the admin API it is `GET /v1/robots`,
+`GET /v1/robots/{host}`, `POST /v1/robots/preview`, `PUT /v1/robots` and
+`DELETE /v1/robots/hosts/{host}` (see the
+[API reference](reporting-and-grafana.md#admin-api-reference)).
 
 ## AI bots on the dashboard
 

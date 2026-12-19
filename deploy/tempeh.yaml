@@ -663,11 +663,20 @@ pages:
 # Hold crawlers and AI fetchers to each site's robots.txt: tempeh reads the
 # file from the upstream when a bot first asks for a host and sets
 # req.robots ("allow"/"disallow") for clients that claim to be bots. Read at
-# startup.
+# startup, except hosts, which a reload takes up.
 robots:
   enabled: true
   ttl: 10m                # how long a host's robots.txt is kept
   max_hosts: 1000
+  # robots.txt tempeh answers itself, for a host or *.domain: add puts the
+  # lines after the upstream's file, replace answers them alone. The bots
+  # are held to that file, and the search crawls by it.
+  # hosts:
+  #   shop.example.com:
+  #     mode: add
+  #     text: |
+  #       User-agent: GPTBot
+  #       Disallow: /
 
 # Group each host's requests by how their clients look (handshake, headers,
 # browser), so a scraper spread over thousands of residential addresses

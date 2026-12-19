@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
 
 	"gopkg.in/yaml.v3"
@@ -227,6 +228,8 @@ const (
 	ShapeRoomHost = "room_host"
 	// ShapeNetworkHost: a NetworkHostDoc, an entry of network.hosts.
 	ShapeNetworkHost = "network_host"
+	// ShapeRobotsHost: a config.RobotsHost, an entry of robots.hosts.
+	ShapeRobotsHost = "robots_host"
 )
 
 // reshape decodes v, as JSON brought it, into the form shape names.
@@ -255,6 +258,12 @@ func reshape(shape string, v any) (any, error) {
 	case ShapeNetworkHost:
 		var d NetworkHostDoc
 		err = json.Unmarshal(b, &d)
+		return d, err
+	case ShapeRobotsHost:
+		var d config.RobotsHost
+		if err = strictJSON(b, &d); err == nil {
+			err = config.CheckRobotsHost(d) // what another worker passed on loads here too
+		}
 		return d, err
 	}
 	return nil, fmt.Errorf("a change of a shape this worker does not know: %q", shape)

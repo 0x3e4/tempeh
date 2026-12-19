@@ -434,6 +434,34 @@
     <p class="meta block__note">Verified: the operator confirmed the address (by DNS or its published ranges), or a Web Bot Auth signature did. An allow rule that matches still wins over challenge and block.</p>
   </section>
 
+  <section class="block" data-pg="bots" aria-labelledby="h-robotstxt">
+    <div class="head">
+      <h2 id="h-robotstxt">robots.txt</h2>
+      <p class="meta" id="robotstxt-meta"></p>
+    </div>
+    <p class="meta block__lede">What a host's robots.txt asks of crawlers. tempeh adds lines to the upstream's file, or answers with lines of its own in its place; the bots are held to the file it answers.</p>
+    <div class="region" id="robotstxt-hosts"></div>
+    <form class="room-settings" id="robotstxt-form" aria-label="A host's robots.txt">
+      <label class="field" for="robotstxt-host"><span class="field__label">host</span>
+        <input id="robotstxt-host" class="input" type="text" list="robotstxt-served" maxlength="253" autocomplete="off" spellcheck="false" placeholder="shop.example.com"></label>
+      <datalist id="robotstxt-served"></datalist>
+      <label class="field field--pair" for="robotstxt-mode" id="robotstxt-mode-field"><span class="field__label">tempeh's lines</span>
+        <select id="robotstxt-mode" class="select">
+          <option value="off">none</option>
+          <option value="add">after the upstream's file</option>
+          <option value="replace">instead of the upstream's file</option>
+        </select></label>
+      <label class="field field--wide" for="robotstxt-text" id="robotstxt-text-field"><span class="field__label">lines</span>
+        <textarea id="robotstxt-text" class="textarea" rows="8" maxlength="65536" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="User-agent: GPTBot&#10;Disallow: /"></textarea></label>
+      <div class="room-settings__go">
+        <button class="btn" type="button" id="robotstxt-show">show</button>
+        <button class="btn" type="submit" id="robotstxt-save">Save</button>
+        <button class="btn btn--link" type="button" id="robotstxt-remove">take tempeh's lines out</button>
+      </div>
+    </form>
+    <div class="region" id="robotstxt-view" aria-live="polite"></div>
+  </section>
+
   <section class="block" data-pg="bots" aria-labelledby="h-bot-dir">
     <div class="head">
       <h2 id="h-bot-dir">Who came</h2>

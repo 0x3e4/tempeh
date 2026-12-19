@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A host's own robots.txt lines (`robots.hosts`, a name or `*.domain`):
+  tempeh answers `GET` and `HEAD /robots.txt` itself, once the rules let
+  the request through, with the upstream's file and the lines after it
+  (`add`) or the lines alone (`replace`). Where `add` can't read the
+  upstream's file (5xx, a redirect, no answer) it answers 503, as the
+  lines alone would allow what that file may forbid. The bots are held to
+  the file tempeh answers (`req.robots`, `robots-txt-ignored`), and the
+  search crawls by it; a reload that changes the lines drops every file
+  read before. The lines are checked as they load (fields only, a
+  `User-agent` line first with `add`, no control characters or line
+  separators, 64 KiB). On the dashboard's *Bots* page, *robots.txt* shows
+  a host's file as the upstream has it and what tempeh answers in its
+  place; an admin adds lines or replaces the file, with a preview, each
+  change in the audit log. Admin API: `GET /v1/robots`,
+  `GET /v1/robots/{host}`, `POST /v1/robots/preview`, `PUT /v1/robots`,
+  `DELETE /v1/robots/hosts/{host}`. What tempeh answers is kept a minute;
+  where the upstream's file ends in a group with no rule, an empty
+  `Disallow:` ends it before the lines added.
+
+### Changed
+
+- tempeh reads a host's robots.txt (for `req.robots` too) the way a
+  crawler's GET through tempeh reaches it: under the upstream's own path
+  and `strip_prefix`, with `X-Forwarded-Proto: https` and
+  `X-Forwarded-Host`. Before, it asked the upstream's root without them,
+  so an upstream with a path, or one that sends plain HTTP on to https,
+  left its file unread.
+
 ## [0.44.1] - 2026-12-10
 
 ### Fixed
