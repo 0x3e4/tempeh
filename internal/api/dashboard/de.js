@@ -1453,6 +1453,7 @@ self.tempehDE = {
   "Never kept: redact_headers, or a name that holds a secret": "Nie gespeichert: redact_headers, oder ein Name, der ein Geheimnis enthält",
   "hidden": "verborgen",
   "Show the decisions with this {name}": "Entscheidungen mit diesem {name} zeigen",
+  "Show the decisions of {rule}": "Die Entscheidungen von {rule} zeigen",
   "show fewer": "weniger zeigen",
   "show all {n}": "alle {n} zeigen",
   "show whole values": "ganze Werte zeigen",

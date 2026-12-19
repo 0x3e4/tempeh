@@ -6963,6 +6963,14 @@
       empty($("rules"), tr("No rule matches."), tr("Rules come from the policy files, the Sigma sources and what was added below."));
       return;
     }
+    // A rule's hits open its decisions in one click (rule:, matched and
+    // counted; overruled matches are under its exceptions).
+    // Its name starts with what it shows, as voice control says it.
+    const hitsLink = (r, text) => {
+      if (!r.hits || r.failed) return text;
+      const says = tr("Show the decisions of {rule}", { rule: clean(r.title || r.id) });
+      return el("button", { type: "button", class: "link rule-hits", title: says, "aria-label": text + ": " + says, onclick: () => filterQuery("rule:" + quoteQ(r.id)) }, text);
+    };
     const mode = (r) => r.failed ? el("span", { class: "rule-failed" }, tr("not loaded"))
       : allowed.enabled
       ? el("select", { class: "select select--row", "aria-label": tr("Mode of {rule}", { rule: clean(r.id) }),
@@ -7010,14 +7018,14 @@
               el("span", { class: "meta" }, el("button", { type: "button", class: "link", onclick: () => filterQuery("overruled:" + quoteQ(r.id)) },
                 tr("{n} matches taken on this worker", { n: fmt(r.excepted || 0) })))) : null,
             r.failed ? el("span", { class: "meta rule-failed" }, clean(r.failed))
-              : el("span", { class: "meta clip narrow-only" }, effect(r) + " · " + (r.hits === 1 ? tr("{n} hit", { n: fmt(r.hits) }) : tr("{n} hits", { n: fmt(r.hits) })))),
+              : el("span", { class: "meta clip narrow-only" }, effect(r) + " · ", hitsLink(r, r.hits === 1 ? tr("{n} hit", { n: fmt(r.hits) }) : tr("{n} hits", { n: fmt(r.hits) })))),
           el("td", { class: "opt nowrap" }, clean(r.source)),
           el("td", { class: "opt nowrap" }, r.failed ? "" : effect(r)),
           el("td", {}, mode(r)),
           el("td", { class: "opt nowrap" }, r.if_enforced ? el("button", { type: "button", class: "link rollout-verdict", "aria-expanded": String(!!isOpen),
             title: tr("What it would have done enforced this week"), onclick: () => { if (ruling.open.has(r.id)) ruling.open.delete(r.id); else ruling.open.add(r.id); renderRules(); } },
             verdictMark(r.if_enforced.verdict)) : ""),
-          el("td", { class: "num opt" }, fmt(r.hits)),
+          el("td", { class: "num opt" }, hitsLink(r, fmt(r.hits))),
           el("td", { class: "nowrap wrap-narrow" }, remove(r))),
         isOpen ? el("tr", { key: r.id + ":enforced", class: "sub-row" }, el("td", { colspan: cols.length }, rolloutDetail(r))) : null];
     }, { cls: "compact", label: tr("Rule pages") }));

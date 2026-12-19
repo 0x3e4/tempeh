@@ -147,6 +147,10 @@ worker's newest hits show up within half a minute. A deleted rule starts
 over. `tempeh_rule_hits_total` on `/metrics` stays this worker's, as a
 counter should.
 
+A click on a rule's hits opens *Decisions* searched for `rule:<id>`. It
+finds only the decisions tempeh still keeps, so often fewer than the hits.
+Matches an exception took are behind the rule's *except* line instead.
+
 **Test a rule** evaluates a Sigma or CEL rule without loading it:
 
 - **Against recorded traffic:** the requests in memory, or the event logs

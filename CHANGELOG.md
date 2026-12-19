@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A click on a rule's hits in the dashboard opens its decisions (`rule:<id>`), on a phone in the line under the rule's title.
+
 ### Changed
+
+- The current page in the dashboard's sidebar, and the current integration, are marked by their ground and rim, without a coloured bar.
 
 - The dashboard has a calmer look:
   - Text is set in Inter, which ships with tempeh, and figures, codes and names stay in Martian Mono.
