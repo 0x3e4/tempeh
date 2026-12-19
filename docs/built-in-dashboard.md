@@ -8,38 +8,40 @@ decide who sees and does what.
 
 ## The pages
 
-A sidebar lists the pages in four groups, each with its icon. Its « button
-folds it to a rail of the icons alone, leaving wide tables the room; a
-tooltip names each page, and the browser keeps it folded until » opens it
-again. On a phone the sidebar is a bar, and the menu button
-at its right end opens the pages.
+A sidebar floats at the left and lists the pages in four groups, each with
+its icon. Its « button folds it to a rail of the icons alone, leaving wide
+tables the room, and the browser keeps it folded until » opens it again.
+While it is folded, pointing at the rail (or moving into it with the Tab key)
+opens it over the page for a moment, and the page stays where it is. On a
+phone the sidebar is a bar, and the menu button at its right end slides the
+pages in from the left; a tap beside them or Escape closes them.
 
 | Group | Page | What it shows |
 | --- | --- | --- |
-| monitor | *overview* | traffic, the world map, what was saved, the top lists, the TLS of the clients ([The TLS hello](client-signals.md#the-tls-hello)), logins and routes |
-| | *statistics* | requests, visitors, performance, security, the cache and the upstream over the window, each a tab of figures set against the window before, a chart and its top lists ([more](#statistics)) |
-| | *decisions* | the decisions, searched and filtered, each with why beside it |
-| | *anomalies* | where traffic left what is normal for the hour, the rules made from it, and the last week at a glance ([Anomalies](anomalies.md#anomalies)) |
-| | *bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
-| | *bans* | the active bans, each with the flag of where it came from |
-| protect | *rules* | the rules, the score thresholds ([changed here](changing-things-from-the-dashboard.md#the-score-thresholds), with a preview) and the rule tester |
-| | *apis* | with `openapi.apis`: each API's document and the endpoints learned from its traffic; admins add and change APIs there ([APIs](apis-openapi.md#apis-on-the-dashboard)) |
-| | *cache* | with `cache.hosts`: the share of requests answered from the cache, and the requests and bytes it spared the upstream, over time; what the worker answering keeps, the purges of the last hour, and a purge for an operator ([Caching](caching.md#on-the-dashboard)) |
-| | *waiting rooms* | the rooms open and the visitors inside and waiting, how many each takes (changed there by an admin), the upstreams' load `auto` judges by, the rooms over time (waiting, let in, the wait), the rooms set for a time and those for some paths, set there by an admin ([Waiting room](waiting-room.md#watching-it)) |
-| configure | *hosts* | the names served, those refused with 421, and for AI agents each host's [Markdown](markdown-for-agents.md#on-the-dashboard) and [search](search-for-agents.md#on-the-dashboard) |
-| | *upstreams* | the routes |
-| | *network* | what the upstream is told of the client (country, True-Client-IP, pseudo IPv4) and whether gRPC passes, for every host and a host's own, changed there by an admin; how tempeh listens ([Network](network.md#on-the-dashboard)) |
-| | *access* | shared links and API tokens, for those who may see them |
-| | *mcp* | the [MCP servers](mcp-servers.md#mcp-servers-on-the-dashboard) behind tempeh, which admins add and change; tempeh's own MCP server and the clients allowed |
-| | *integrations* | the services, each with its state, beside the one open ([more](#integrations-on-the-dashboard)) |
-| | *pages* | the editor for the challenge and blocked [pages](pages.md#pages), with a preview |
-| system | *status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads; the upstream addresses and whether each is in use; the TLS connections tempeh makes itself, post-quantum or classical ([Post-quantum TLS](post-quantum.md#tempehs-own-connections)); the network errors browsers reported; what the sites' pages load, with new origins first, *known* and *forget* for an operator, and a note on a full host ([Page scripts](page-scripts.md#page-scripts)); folded away, where the data is kept (files, Redis or memory) |
-| | *audit* | for admins: who changed what ([Audit log](reporting-and-grafana.md#audit-log)) |
-| | *backups* | for admins, with `dashboard.actions`: the snapshots of the setup, one against what runs now, sections put back, exports and imports ([Backup and restore](backup-and-restore.md#on-the-dashboard)) |
+| Monitor | *Overview* | traffic, the world map, what was saved, the top lists, the TLS of the clients ([The TLS hello](client-signals.md#the-tls-hello)), logins and routes |
+| | *Statistics* | requests, visitors, performance, security, the cache and the upstream over the window, each a tab of figures set against the window before, a chart and its top lists ([more](#statistics)) |
+| | *Decisions* | the decisions, searched and filtered, each with why beside it |
+| | *Anomalies* | where traffic left what is normal for the hour, the rules made from it, and the last week at a glance ([Anomalies](anomalies.md#anomalies)) |
+| | *Bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
+| | *Bans* | the active bans, each with the flag of where it came from |
+| Protect | *Rules* | the rules, the score thresholds ([changed here](changing-things-from-the-dashboard.md#the-score-thresholds), with a preview) and the rule tester |
+| | *APIs* | with `openapi.apis`: each API's document and the endpoints learned from its traffic; admins add and change APIs there ([APIs](apis-openapi.md#apis-on-the-dashboard)) |
+| | *Cache* | with `cache.hosts`: the share of requests answered from the cache, and the requests and bytes it spared the upstream, over time; what the worker answering keeps, the purges of the last hour, and a purge for an operator ([Caching](caching.md#on-the-dashboard)) |
+| | *Waiting rooms* | the rooms open and the visitors inside and waiting, how many each takes (changed there by an admin), the upstreams' load `auto` judges by, the rooms over time (waiting, let in, the wait), the rooms set for a time and those for some paths, set there by an admin ([Waiting room](waiting-room.md#watching-it)) |
+| Configure | *Hosts* | the names served, those refused with 421, and for AI agents each host's [Markdown](markdown-for-agents.md#on-the-dashboard) and [search](search-for-agents.md#on-the-dashboard) |
+| | *Upstreams* | the routes |
+| | *Network* | what the upstream is told of the client (country, True-Client-IP, pseudo IPv4) and whether gRPC passes, for every host and a host's own, changed there by an admin; how tempeh listens ([Network](network.md#on-the-dashboard)) |
+| | *Access* | shared links and API tokens, for those who may see them |
+| | *MCP* | the [MCP servers](mcp-servers.md#mcp-servers-on-the-dashboard) behind tempeh, which admins add and change; tempeh's own MCP server and the clients allowed |
+| | *Integrations* | the services, each with its state, beside the one open ([more](#integrations-on-the-dashboard)) |
+| | *Pages* | the editor for the challenge and blocked [pages](pages.md#pages), with a preview |
+| System | *Status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads; the upstream addresses and whether each is in use; the TLS connections tempeh makes itself, post-quantum or classical ([Post-quantum TLS](post-quantum.md#tempehs-own-connections)); the network errors browsers reported; what the sites' pages load, with new origins first, *known* and *forget* for an operator, and a note on a full host ([Page scripts](page-scripts.md#page-scripts)); folded away, where the data is kept (files, Redis or memory) |
+| | *Audit* | for admins: who changed what ([Audit log](reporting-and-grafana.md#audit-log)) |
+| | *Backups* | for admins, with `dashboard.actions`: the snapshots of the setup, one against what runs now, sections put back, exports and imports ([Backup and restore](backup-and-restore.md#on-the-dashboard)) |
 
 ### Integrations on the dashboard
 
-*integrations* lists the services on the left, each with a word or two on
+*Integrations* lists the services on the left, each with a word or two on
 its state (*on*, *off*, *needs a key*, *dry run*), and shows the one picked
 beside the list: [alerts](alerts-apprise.md#alerts-apprise), each [lookup](sigma-rules.md#lookups)
 service ([GreyNoise](sigma-rules.md#greynoise) among them), the [service keys](sigma-rules.md#integrations) and the

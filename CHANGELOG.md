@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The dashboard has a calmer look:
+  - Text is set in Inter, which ships with tempeh, and figures, codes and names stay in Martian Mono.
+  - The gold-dark colours are refined, with softer corners on controls.
+  - The bar at the top stays readable over what scrolls beneath it.
+  - The sidebar's groups and pages, and the place shown in the bar at the top, are capitalised (*Monitor*, *Overview*, *MCP*).
+- The dashboard's sidebar floats beside the page. Folded to its rail, pointing at the rail (or tabbing into it) opens the sidebar over the page for a moment, and the page doesn't move. On a phone the menu slides in from the left over a dimmed page, and a tap beside it or Escape closes it.
+
 ## [0.45.0] - 2026-12-19
 
 ### Added

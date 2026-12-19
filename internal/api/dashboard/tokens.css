@@ -5,6 +5,9 @@
 @font-face { font-family: "Martian Mono"; font-style: normal; font-display: swap; font-weight: 100 800; font-stretch: 75% 112.5%;
   src: url("./fonts/martian-mono-latin-ext.woff2") format("woff2-variations");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+/* Inter (SIL OFL 1.1, fonts/OFL-Inter.txt), the text's face; Martian Mono the figures', codes' and names' */
+@font-face { font-family: "Inter"; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url("./fonts/inter-variable.woff2") format("woff2-variations"), url("./fonts/inter-variable.woff2") format("woff2"); }
 :root {
   color-scheme: dark;
   --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
@@ -16,9 +19,10 @@
   --color-ok: oklch(76% 0.15 150); --color-warn: oklch(84% 0.14 95); /* state only: healthy, needs a look */
   --container: 100%; --gutter: clamp(64px, 3vw, 128px); /* the whole width, wide screens too: the owner's call; layout uses it, not a cap */ --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
-  --color-paper: oklch(15% 0.006 80); --color-paper-2: oklch(19% 0.007 80); --color-paper-3: oklch(24% 0.009 80);
+  /* the gold-dark (2026-12-19): a deeper ground, the sidebar and cards a step up, hover a step more */
+  --color-paper: oklch(14% 0.006 75); --color-paper-2: oklch(18% 0.007 75); --color-paper-3: oklch(22.5% 0.009 75);
   --color-ink: oklch(93% 0.012 85); --color-ink-2: oklch(80% 0.016 85); --color-muted: oklch(68% 0.018 85);
-  --color-rule: oklch(28% 0.01 80); --color-rule-2: oklch(39% 0.014 80);
+  --color-rule: oklch(25.5% 0.009 75); --color-rule-2: oklch(34% 0.012 75);
   --color-accent: oklch(71.7% 0.098 73); --color-accent-ink: oklch(16% 0.02 72); --color-focus: oklch(71.7% 0.098 73);
   --color-cool: oklch(72% 0.06 235);
   --color-accent-wash: oklch(27% 0.03 72);
@@ -26,7 +30,12 @@
   --map-0: oklch(30% 0.01 85); --map-1: oklch(41% 0.045 73); --map-2: oklch(51% 0.065 73); --map-3: oklch(61% 0.085 73); --map-4: oklch(71.7% 0.098 73); --map-5: oklch(84% 0.08 80);
   --glyph-0: oklch(30% 0.01 85); --glyph-1: oklch(38% 0.012 85); --glyph-2: oklch(47% 0.014 85); --glyph-3: oklch(57% 0.016 85);
   --glyph-4: oklch(67% 0.018 85); --glyph-5: oklch(77% 0.018 85); --glyph-6: oklch(86% 0.016 85); --glyph-7: oklch(94% 0.012 85);
-  --font-display: "Martian Mono", ui-monospace, monospace; --font-body: var(--font-display); --font-outlier: var(--font-display);
+  --font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --font-display: var(--font-body);
+  --font-mono: "Martian Mono", ui-monospace, monospace; --font-outlier: var(--font-mono);
+  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px;
   --radius-card: 0; --radius-pill: 0; --rule-hair: 1px; --shadow-card: none;
-  --tracking-display: -0.02em; --display-weight: 500; --stretch-display: 112.5%; --stretch-body: 87.5%;
+  /* what floats over the page (the sidebar, menus): a hairline and a soft drop */
+  --shadow-float: 0 0 0 1px oklch(100% 0 0 / 0.04), 0 12px 32px -12px oklch(0% 0 0 / 0.6), 0 2px 6px -2px oklch(0% 0 0 / 0.4);
+  --float-inset: 8px;
+  --tracking-display: -0.015em; --display-weight: 600; --stretch-display: 100%; --stretch-body: 100%;
 }

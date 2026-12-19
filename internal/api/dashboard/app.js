@@ -10220,8 +10220,11 @@
     // Tab out of it; a click on its own text (focus going nowhere) keeps it open
     if (side.hasAttribute("data-open") && ev.relatedTarget instanceof Node && !side.contains(ev.relatedTarget)) openMenu(false);
   });
-  document.addEventListener("pointerdown", (ev) => {
-    if (side.hasAttribute("data-open") && !side.contains(ev.target)) openMenu(false);
+  // A click, not a press: closed on the press, the click after it would land
+  // on what lay under the dimmed page (Safari on a phone).
+  document.addEventListener("click", (ev) => {
+    // outside it, or on the dimmed page behind the drawer (the bar's own ::after, so the bar is the target)
+    if (side.hasAttribute("data-open") && (!side.contains(ev.target) || ev.target === side)) openMenu(false);
   });
   matchMedia("(min-width: 60.01rem)").addEventListener("change", (m) => { if (m.matches) openMenu(false); });
   // On a desktop the sidebar folds to a rail with the logo and this button,
@@ -10258,9 +10261,39 @@
     b.setAttribute("aria-pressed", String(b.dataset.lang === I18N.lang));
     b.addEventListener("click", () => { if (b.dataset.lang !== I18N.lang) I18N.setLang(b.dataset.lang); });
   }
+  // Folded, the rail opens over the page while a mouse rests on it or a
+  // key's focus is in it (peek). The pointer waits a moment either way, so
+  // passing over the rail opens nothing; the class and the width change
+  // together, the open layout never squeezed into the rail. Folded by a
+  // click, a page picked or Escape, it stays a rail until the pointer or the
+  // focus has left it, or a key moves the focus on. A touch opens nothing.
+  let noPeek = false, peekTimer = 0;
+  const peek = (on) => {
+    clearTimeout(peekTimer);
+    side.classList.toggle("is-peek", on && root.dataset.side === "folded" && !noPeek);
+  };
+  const peekSoon = (on) => { clearTimeout(peekTimer); peekTimer = setTimeout(() => peek(on), on ? 120 : 150); };
+  const unpeek = () => { noPeek = true; peek(false); };
+  side.addEventListener("pointerenter", (ev) => { if (ev.pointerType !== "touch") peekSoon(true); });
+  side.addEventListener("pointerleave", () => {
+    noPeek = false;
+    if (side.matches(":has(:focus-visible)")) clearTimeout(peekTimer); else peekSoon(false);
+  });
+  // a key moving the focus on in it opens it again, after Escape or a page picked as well
+  side.addEventListener("focusin", () => { if (side.matches(":has(:focus-visible)")) { noPeek = false; peek(true); } });
+  side.addEventListener("focusout", (ev) => {
+    if (ev.relatedTarget instanceof Node && side.contains(ev.relatedTarget)) return;
+    noPeek = false;
+    if (!side.matches(":hover")) peek(false);
+  });
+  side.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && root.dataset.side === "folded") unpeek(); });
+  for (const a of side.querySelectorAll("[data-nav]")) a.addEventListener("click", () => { if (root.dataset.side === "folded") unpeek(); }); // a peek still waiting too
   showFold();
-  fold.addEventListener("click", () => {
+  fold.addEventListener("click", (ev) => {
     const folded = root.dataset.side !== "folded";
+    // folded by a click, the rail stays a rail under the pointer; by a key, the next Tab peeks
+    noPeek = folded && ev.detail > 0;
+    peek(false);
     if (folded) root.dataset.side = "folded"; else delete root.dataset.side;
     try {
       if (folded) localStorage.setItem("tempeh-side", "folded"); else localStorage.removeItem("tempeh-side");

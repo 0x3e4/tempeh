@@ -266,7 +266,7 @@ signed in: the image brings the site along in `/usr/share/tempeh/docs`
 host without internet too, and no other container is needed for it, behind
 HAProxy as behind nginx.
 
-The *docs* link at the foot of the sidebar (in the menu on a phone) opens
+The *Docs* link at the foot of the sidebar (in the menu on a phone) opens
 it in a new tab. `dashboard.docs_url` sends the link elsewhere: to the
 documentation as a site of its own (`TEMPEH_DASHBOARD_DOCS_URL`, or what
 `./setup.sh` writes when it publishes one); `docs_url: ""` takes the link

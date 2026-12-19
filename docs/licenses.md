@@ -14,7 +14,11 @@ keeps its own license:
   from ThreatDefence's
   [agentic attack detections](https://github.com/ThreatDefence/agentic-attack-detections)
   (MIT, its notice in the file's header).
-- **Martian Mono:** the dashboard's font is by
+- **Inter:** the dashboard's text is set in
+  [Inter](https://github.com/rsms/inter) by Rasmus Andersson, under the SIL
+  Open Font License 1.1
+  ([`internal/api/dashboard/fonts/OFL-Inter.txt`](../internal/api/dashboard/fonts/OFL-Inter.txt)).
+- **Martian Mono:** the dashboard's figures, codes and names are set in a font by
   [Evil Martians](https://github.com/evilmartians/mono), under the SIL Open
   Font License 1.1
   ([`internal/api/dashboard/fonts/OFL.txt`](../internal/api/dashboard/fonts/OFL.txt)).
