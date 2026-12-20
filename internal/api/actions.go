@@ -149,6 +149,7 @@ func (a *API) actions(w http.ResponseWriter, r *http.Request) {
 		"share":   a.Edge.Shares != nil,
 		"docs":    a.docsLink(),
 		"user":    p.user,
+		"unnamed": p.unnamed, // user is dashboard.default_user: the page shows it as a label, not a person
 		"role":    p.role.String(),
 		"granted": grantedBy(cfg.Roles, p.role, p.names),         // which of their names gave the role, or "default"
 		"auth":    cfg.Auth,                                      // oidc: the page offers to sign out

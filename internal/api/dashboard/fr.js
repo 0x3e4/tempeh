@@ -2780,6 +2780,8 @@ self.tempehText = {
   "Signed in with single sign-on": "Connecté par authentification unique",
   "Named by the login proxy": "Nommé par le proxy de connexion",
   "The login proxy gives no name": "Le proxy de connexion ne transmet aucun nom",
+  "The login proxy gives no name: changes are recorded under dashboard.default_user": "Le proxy de connexion ne transmet aucun nom : les modifications sont enregistrées sous dashboard.default_user",
+  "Other languages": "Autres langues",
   "viewer": "lecteur",
   "admin": "admin",
   "as everyone who gets in: dashboard.roles names no one for it": "comme tous ceux qui entrent : dashboard.roles n’y nomme personne",

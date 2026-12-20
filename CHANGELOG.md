@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Dashboard: the time and columns menus of the decisions close when the other opens, on a click elsewhere and on Escape; the columns menu tells which columns the width leaves out, the time last. Every host field suggests the hosts tempeh serves. An export to take in is picked by a button that shows the file's name, in the dashboard's language. Numbers and dates follow the dashboard's language. Number fields have no spin arrows, choices in table rows are as tall as the rows' buttons, and the bar at the top no longer lets the page show through.
 - Dashboard on a phone: a row of tabs scrolls sideways with the chosen one in view, fields keep 16px text so the phone does not zoom in, and link buttons and switches are at least 24px to tap.
+- The account menu shows the language in use and opens the others on a click, instead of listing all five. When the login proxy sends no name, the account shows `dashboard.default_user` as a label, a plain word capitalised (*Dashboard*) and says that changes are recorded under it, not that the proxy named it; `/api/actions` tells the page with `unnamed`.
 
 ## [0.47.1] - 2026-12-20
 

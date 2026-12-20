@@ -177,18 +177,19 @@ body.app > .foot { grid-area: foot; }
 .me__label { margin: 0; color: var(--color-muted); font-size: var(--text-xs); font-weight: 500; }
 .me__grant { margin: 0; color: var(--color-ink-2); font-size: var(--text-xs); line-height: 1.6; }
 .me__grant code { overflow-wrap: anywhere; }
-/* the languages: a list, each by its flag and its own name; the one shown on a raised ground with a tick */
+/* the language shown, a button that opens the others under it, each by its flag and its own name */
 .me__langs { display: grid; gap: var(--space-3xs); }
+.me__langs[hidden], .me__lang[hidden] { display: none; }
 .me__lang {
   display: flex; align-items: center; gap: var(--space-sm); min-height: 32px; padding: 0 var(--space-xs);
   border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-ink-2);
   font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer;
 }
-.me__lang[aria-pressed="true"] { background: var(--color-paper-3); color: var(--color-ink); cursor: default; }
-.me__lang[aria-pressed="true"]::after {
-  content: ""; width: 4px; height: 8px; margin: -2px 4px 0 auto; border: solid var(--color-accent); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
-}
-@media (hover: hover) { .me__lang:not([aria-pressed="true"]):hover { background: var(--color-paper-3); color: var(--color-ink); } }
+.me__lang--now { border: var(--rule-hair) solid var(--color-rule-2); color: var(--color-ink); }
+.me__lang-shown { display: flex; align-items: center; gap: var(--space-sm); min-width: 0; }
+.me__lang-chevron { flex: none; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 1.5; color: var(--color-muted); }
+.me__lang--now[aria-expanded="true"] .me__lang-chevron { transform: rotate(180deg); }
+@media (hover: hover) { .me__lang:hover { background: var(--color-paper-3); color: var(--color-ink); } }
 .me__out { justify-self: start; }
 .side__out .icon--out { margin-left: calc(var(--space-2xs) - var(--space-sm)); fill: currentColor; }
 /* each page's icon: a line drawing in the item's colour, before its name */

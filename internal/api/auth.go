@@ -166,10 +166,11 @@ func asciiFold(a, b string) bool {
 
 // who is the person a dashboard request comes from.
 type who struct {
-	user  string
-	role  Role
-	auth  string   // "oidc" or "proxy": how role was read
-	names []string // what roles may name them by: an MCP grant keeps them, to read the role again on every call
+	user    string
+	role    Role
+	auth    string   // "oidc" or "proxy": how role was read
+	unnamed bool     // the login proxy gave no name: user is dashboard.default_user
+	names   []string // what roles may name them by: an MCP grant keeps them, to read the role again on every call
 }
 
 type whoKey struct{}
@@ -189,6 +190,8 @@ func (a *API) identify(r *http.Request) (p who, signedIn bool) {
 		var names []string
 		if d.UserHeader != "" && strings.TrimSpace(r.Header.Get(d.UserHeader)) != "" {
 			names = append(names, named("user", p.user))
+		} else {
+			p.unnamed = true
 		}
 		if d.GroupsHeader != "" {
 			for _, g := range splitGroups(r.Header.Values(d.GroupsHeader)) {

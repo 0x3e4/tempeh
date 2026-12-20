@@ -7116,15 +7116,21 @@
   // with OIDC.
   function renderMe() {
     const user = allowed.user || "", role = allowed.role || "";
-    const letters = initials(user);
+    // A name the login proxy did not give is dashboard.default_user, a label
+    // for nobody in particular ("dashboard"): a plain word is capitalised, an
+    // address or a name with more in it stays as written.
+    const unnamed = !!allowed.unnamed && !!user;
+    const shown = unnamed && /^[a-z]+$/.test(user) ? user.charAt(0).toUpperCase() + user.slice(1) : user;
+    const letters = initials(shown);
     if (letters) $("me-initials").textContent = letters;
-    $("me-name").textContent = user ? clean(user) : tr("Account");
-    if (user) $("me-name").setAttribute("translate", "no");
+    $("me-name").textContent = shown ? clean(shown) : tr("Account");
+    if (shown) $("me-name").setAttribute("translate", "no");
     $("me-role").textContent = role && role !== "none" ? tr(role) : "";
     // folded, the avatar alone: its tooltip names who and the role
-    $("me").querySelector("summary").title = (user ? clean(user) + (role && role !== "none" ? " (" + tr(role) + ")" : "") + ": " : "") + tr("Your account and language");
-    $("me-fullname").textContent = user ? clean(user) : tr("No name given");
+    $("me").querySelector("summary").title = (shown ? clean(shown) + (role && role !== "none" ? " (" + tr(role) + ")" : "") + ": " : "") + tr("Your account and language");
+    $("me-fullname").textContent = shown ? clean(shown) : tr("No name given");
     $("me-how").textContent = allowed.auth === "oidc" ? tr("Signed in with single sign-on")
+      : unnamed ? tr("The login proxy gives no name: changes are recorded under dashboard.default_user")
       : user ? tr("Named by the login proxy") : tr("The login proxy gives no name");
     const granted = String(allowed.granted || "").replace(/^any:/, ""); // a session from before names had kinds
     // replaceChildren takes nodes and strings, never an array: spread
@@ -10541,13 +10547,31 @@
   me.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || !me.open) return;
     ev.stopPropagation(); // the menu shuts, not the drawer around it
+    if (!langList.hidden && (langList.contains(document.activeElement) || document.activeElement === langNow)) {
+      showLangs(false); // the languages first, then the menu
+      langNow.focus();
+      return;
+    }
     me.open = false;
     me.querySelector("summary").focus();
   });
-  for (const b of me.querySelectorAll(".me__lang")) {
-    b.setAttribute("aria-pressed", String(b.dataset.lang === I18N.lang));
-    b.addEventListener("click", () => { if (b.dataset.lang !== I18N.lang) I18N.setLang(b.dataset.lang); });
+  // The language shown, and under it, opened, the others: each by its flag
+  // and its own name.
+  const langNow = $("me-lang-now"), langList = $("me-langs");
+  for (const b of langList.querySelectorAll(".me__lang")) {
+    const now = b.dataset.lang === I18N.lang;
+    b.hidden = now;
+    if (now) $("me-lang-shown").replaceChildren(...[...b.childNodes].map((n) => n.cloneNode(true)));
+    if (now) $("me-lang-shown").lang = b.lang;
+    b.addEventListener("click", () => I18N.setLang(b.dataset.lang));
   }
+  const showLangs = (open) => {
+    langList.hidden = !open;
+    langNow.setAttribute("aria-expanded", String(open));
+    if (open) langList.scrollIntoView({ block: "nearest" }); // a short window: the panel, or the drawer, scrolls to them
+  };
+  langNow.addEventListener("click", () => showLangs(langList.hidden));
+  me.addEventListener("toggle", () => { if (!me.open) showLangs(false); });
   // Folded, the rail opens over the page while a mouse rests on it or a
   // key's focus is in it (peek). The pointer waits a moment either way, so
   // passing over the rail opens nothing; the class and the width change

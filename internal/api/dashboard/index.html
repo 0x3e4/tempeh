@@ -99,12 +99,13 @@
           </div>
           <div class="me__part" role="group" aria-labelledby="me-lang-label">
             <p class="me__label" id="me-lang-label">Language</p>
-            <div class="me__langs">
-              <button type="button" class="me__lang" data-lang="en" lang="en" translate="no" aria-pressed="false"><img class="flag" src="flags/GB.svg" width="18" height="12" alt="">English</button>
-              <button type="button" class="me__lang" data-lang="de" lang="de" translate="no" aria-pressed="false"><img class="flag" src="flags/DE.svg" width="18" height="12" alt="">Deutsch</button>
-              <button type="button" class="me__lang" data-lang="es" lang="es" translate="no" aria-pressed="false"><img class="flag" src="flags/ES.svg" width="18" height="12" alt="">Español</button>
-              <button type="button" class="me__lang" data-lang="fr" lang="fr" translate="no" aria-pressed="false"><img class="flag" src="flags/FR.svg" width="18" height="12" alt="">Français</button>
-              <button type="button" class="me__lang" data-lang="zh" lang="zh-Hans" translate="no" aria-pressed="false"><img class="flag" src="flags/CN.svg" width="18" height="12" alt="">中文</button>
+            <button type="button" class="me__lang me__lang--now" id="me-lang-now" aria-expanded="false" aria-controls="me-langs" title="Other languages"><span class="me__lang-shown" id="me-lang-shown" translate="no"></span><svg class="me__lang-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4"/></svg></button>
+            <div class="me__langs" id="me-langs" hidden>
+              <button type="button" class="me__lang" data-lang="en" lang="en" translate="no"><img class="flag" src="flags/GB.svg" width="18" height="12" alt="">English</button>
+              <button type="button" class="me__lang" data-lang="de" lang="de" translate="no"><img class="flag" src="flags/DE.svg" width="18" height="12" alt="">Deutsch</button>
+              <button type="button" class="me__lang" data-lang="es" lang="es" translate="no"><img class="flag" src="flags/ES.svg" width="18" height="12" alt="">Español</button>
+              <button type="button" class="me__lang" data-lang="fr" lang="fr" translate="no"><img class="flag" src="flags/FR.svg" width="18" height="12" alt="">Français</button>
+              <button type="button" class="me__lang" data-lang="zh" lang="zh-Hans" translate="no"><img class="flag" src="flags/CN.svg" width="18" height="12" alt="">中文</button>
             </div>
           </div>
           <button type="button" class="btn me__out" id="me-out" hidden>Sign out</button>

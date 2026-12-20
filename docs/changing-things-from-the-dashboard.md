@@ -23,7 +23,9 @@ dashboard:
 
 Put it in `.env` as `TEMPEH_DASHBOARD_USER_HEADER` to keep `tempeh.yaml` the
 same for everyone; `./setup.sh` asks for it. Without one, or when the proxy
-sends none, changes are by `default_user`.
+sends none, changes are by `default_user`. The account at the sidebar's
+foot then says so and shows the name as a label, a plain word
+capitalised: *Dashboard*.
 
 > [!IMPORTANT]
 > The header names, it does not authenticate. The proxy decides who gets

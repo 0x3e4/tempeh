@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,6 +32,28 @@ func TestDashboardUser(t *testing.T) {
 	e.a.Config().Dashboard.DefaultUser = "ops"
 	if got := by(nil); got != "ops" {
 		t.Errorf("no header named: %q", got)
+	}
+
+	// /api/actions says when the name is the default one, so the page shows
+	// it as a label and not as a person
+	unnamed := func(edit func(*http.Request)) any {
+		t.Helper()
+		_, body := c.do("GET", "/api/actions", "", edit)
+		var got map[string]any
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("actions: %v %s", err, body)
+		}
+		return got["unnamed"]
+	}
+	if got := unnamed(nil); got != true {
+		t.Errorf("no header configured: unnamed %v", got)
+	}
+	e.a.Config().Dashboard.UserHeader = "X-authentik-username"
+	if got := unnamed(nil); got != false {
+		t.Errorf("named by the proxy: unnamed %v", got)
+	}
+	if got := unnamed(func(r *http.Request) { r.Header.Set("X-authentik-username", "  ") }); got != true {
+		t.Errorf("a blank name: unnamed %v", got)
 	}
 }
 

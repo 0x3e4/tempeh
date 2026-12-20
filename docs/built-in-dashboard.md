@@ -21,7 +21,9 @@ and your account, with your name and role. A click on the account opens
 the role and which of your names gave it, such as `group:tempeh-admins`
 (or that `dashboard.roles` names no one for it; see
 [Who gets which role](signing-in-and-roles.md#who-gets-which-role)), the
-language, and *Sign out* with OIDC.
+language shown, which opens the others, and *Sign out* with OIDC. When the
+login proxy sends no name, the account is `default_user` as a label, a
+plain word capitalised (*Dashboard*).
 
 | Group | Page | What it shows |
 | --- | --- | --- |
@@ -363,8 +365,8 @@ The dashboard speaks English, German, Spanish, French and Chinese
 clients. A browser gets the first of them it lists in `Accept-Language`,
 by its weight; one that asks for Chinese in its traditional script
 (`zh-TW`, `zh-Hant`) gets the next language it lists, or English. The
-account at the sidebar's foot changes it, and the browser keeps the
-choice in the `tempeh-lang` cookie.
+account at the sidebar's foot changes it (a click on the language shown
+lists the others), and the browser keeps the choice in the `tempeh-lang` cookie.
 Numbers and dates are written in the language shown, in the browser's own
 variant of it where it lists one (`en-GB`, `de-AT`).
 

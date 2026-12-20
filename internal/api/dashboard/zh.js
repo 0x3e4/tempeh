@@ -2767,6 +2767,8 @@ self.tempehText = {
   "Signed in with single sign-on": "已通过单点登录登录",
   "Named by the login proxy": "由登录代理提供名称",
   "The login proxy gives no name": "登录代理未提供名称",
+  "The login proxy gives no name: changes are recorded under dashboard.default_user": "登录代理未提供名称：更改将记录在 dashboard.default_user 名下",
+  "Other languages": "其他语言",
   "viewer": "查看者",
   "admin": "管理员",
   "as everyone who gets in: dashboard.roles names no one for it": "与所有登录者相同：dashboard.roles 中未为此指定任何人",
