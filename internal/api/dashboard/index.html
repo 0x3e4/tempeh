@@ -704,7 +704,7 @@
       <div class="field-row">
         <span class="field field--grow">
           <label for="route-host" class="field__label">site</label>
-          <input id="route-host" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
+          <input id="route-host" class="input" list="known-hosts" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
         </span>
         <span class="field field--grow">
           <label for="route-upstream" class="field__label">server</label>
@@ -735,7 +735,7 @@
     <form class="field-row route-edit-start" id="route-edit-start" novalidate hidden>
       <span class="field field--grow">
         <label for="route-edit-host" class="field__label">routes of a site, by path, method or a condition</label>
-        <input id="route-edit-host" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
+        <input id="route-edit-host" class="input" list="known-hosts" type="text" autocomplete="off" spellcheck="false" placeholder="shop.example.com or *.example.com">
       </span>
       <button type="submit" class="btn">edit its routes</button>
     </form>
@@ -772,7 +772,7 @@
       <summary>Change it, for every host or one</summary>
       <form class="room-settings" id="network-form" aria-label="Change the network settings">
         <label class="field" for="network-host"><span class="field__label">host</span>
-          <input id="network-host" class="input" type="text" maxlength="253" autocomplete="off" spellcheck="false" placeholder="every host, or shop.example.com"></label>
+          <input id="network-host" class="input" list="known-hosts" type="text" maxlength="253" autocomplete="off" spellcheck="false" placeholder="every host, or shop.example.com"></label>
         <label class="field" for="network-grpc"><span class="field__label">gRPC</span>
           <select id="network-grpc" class="select">
             <option value="">as it is</option>
@@ -1145,7 +1145,7 @@
     <div class="charts region" id="room-chart" hidden></div>
     <form class="room-settings" id="room-settings" aria-label="Visitors a waiting room takes" hidden>
       <label class="field" for="room-host"><span class="field__label">host</span>
-        <input id="room-host" class="input" type="text" maxlength="253" autocomplete="off" value="all" placeholder="all, shop.example.com or *.example.com" required></label>
+        <input id="room-host" class="input" list="known-hosts" type="text" maxlength="253" autocomplete="off" value="all" placeholder="all, shop.example.com or *.example.com" required></label>
       <label class="field" for="room-active"><span class="field__label">visitors at once</span>
         <input id="room-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric" placeholder="as it is"></label>
       <label class="field" for="room-per-min"><span class="field__label">let in a minute, at most</span>
@@ -1181,7 +1181,7 @@
         <label class="field" for="room-event-name"><span class="field__label">name</span>
           <input id="room-event-name" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="launch" required></label>
         <label class="field" for="room-event-host"><span class="field__label">host</span>
-          <input id="room-event-host" class="input" type="text" maxlength="253" autocomplete="off" placeholder="shop.example.com or *.example.com" required></label>
+          <input id="room-event-host" class="input" list="known-hosts" type="text" maxlength="253" autocomplete="off" placeholder="shop.example.com or *.example.com" required></label>
         <label class="field" for="room-event-room"><span class="field__label">room</span>
           <input id="room-event-room" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="the host's own" list="room-path-names"></label>
         <datalist id="room-path-names"></datalist>
@@ -1228,7 +1228,7 @@
         <label class="field" for="room-path-name"><span class="field__label">name</span>
           <input id="room-path-name" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="checkout" required></label>
         <label class="field" for="room-path-host"><span class="field__label">host</span>
-          <input id="room-path-host" class="input" type="text" maxlength="253" autocomplete="off" placeholder="shop.example.com or *.example.com" required></label>
+          <input id="room-path-host" class="input" list="known-hosts" type="text" maxlength="253" autocomplete="off" placeholder="shop.example.com or *.example.com" required></label>
         <label class="field" for="room-path-active"><span class="field__label">visitors at once</span>
           <input id="room-path-active" class="input" type="number" min="1" max="10000000" step="1" inputmode="numeric" placeholder="every host's"></label>
         <label class="field" for="room-path-per-min"><span class="field__label">let in a minute, at most</span>
@@ -1300,15 +1300,16 @@
         <button type="submit" class="btn btn--primary">make a snapshot</button>
       </form>
       <form class="field-row" id="backups-import" aria-label="Take in an export">
-        <label class="field" for="backups-file"><span class="field__label">an export</span>
-          <input id="backups-file" class="input" name="file" type="file" accept=".gz,.tgz,application/gzip" required></label>
-        <button type="submit" class="btn">take it in</button>
+        <label class="field" for="backups-file"><span class="field__label" id="backups-file-label">an export</span>
+          <span class="file-pick"><input id="backups-file" class="file-pick__input" name="file" type="file" accept=".gz,.tgz,application/gzip" aria-labelledby="backups-file-label" aria-describedby="backups-file-name"><span class="btn file-pick__btn" aria-hidden="true">choose a file</span><span class="file-pick__name" id="backups-file-name">none chosen</span></span></label>
+        <button type="submit" class="btn" id="backups-take" disabled>take it in</button>
       </form>
     </div>
     <div class="region" id="backups"></div>
     <div class="region" id="backup-view"></div>
   </section>
 </main>
+<datalist id="known-hosts"></datalist> <!-- the hosts tempeh serves, for every host field (app.js renderHosts) -->
 
 <!-- what a JA4 says, opened by the ? beside one (ja4Help in app.js): the code taken apart, what it can and cannot tell -->
 <dialog class="explain" id="ja4-dialog" closedby="any" aria-labelledby="ja4-title">

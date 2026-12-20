@@ -80,7 +80,9 @@ The decisions and the audit log come a page at a time from the server,
 newest first. They have the page size, not the sort.
 
 On a phone a table keeps to the screen. Columns that matter less go, a long
-head takes two lines, and a row's actions stand one under the other. The
+head takes two lines, and a row's actions stand one under the other. A
+row of tabs keeps one line, which scrolls sideways with the chosen tab in
+view. The
 attacks and anomalies of the last week show each row as a block: the kind
 and host first, then the sentence, then when it started, how long it lasted
 and how much, each named. Their heads stay as a row of sort buttons.
@@ -267,8 +269,8 @@ handshake does not fit the browser the User-Agent names.
 **Columns.** The menu at the right of the search switches status, host,
 category, bot score, cost, JA4 and worker on, and time, score, client,
 request and reason off (without the request, the action picks the row).
-Columns that don't fit the window's width are left out, and the menu says
-which.
+Columns that don't fit the window's width are left out, the least useful
+first and the time last, and the menu says which.
 
 ### Filters and search
 
@@ -363,6 +365,8 @@ by its weight; one that asks for Chinese in its traditional script
 (`zh-TW`, `zh-Hant`) gets the next language it lists, or English. The
 account at the sidebar's foot changes it, and the browser keeps the
 choice in the `tempeh-lang` cookie.
+Numbers and dates are written in the language shown, in the browser's own
+variant of it where it lists one (`en-GB`, `de-AT`).
 
 Some things stay English in every language: rule titles, log and search
 fields, the search syntax, config keys and these docs. They are what you

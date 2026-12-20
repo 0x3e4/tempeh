@@ -8,9 +8,10 @@
   // The page's language (i18n.js). Its static text is translated first,
   // before anything here reads it; tr(text, vars) is a text in
   // that language.
-  const I18N = self.tempehI18n || { lang: "en", translateDOM() {}, setLang() {},
+  const I18N = self.tempehI18n || { lang: "en", locale: "en", translateDOM() {}, setLang() {},
     t: (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s) };
   const tr = I18N.t;
+  const LOC = I18N.locale || "en"; // numbers and dates in the language shown
   // trn is tr for el's kids: each {name} is the node (or text) vars has for
   // it, where the language puts it ("Could not load {what}: {error}").
   const trn = (text, vars) => tr(text).split(/(\{\w+\})/)
@@ -312,8 +313,8 @@
     });
   }
 
-  const nf = new Intl.NumberFormat();
-  const pctFmt = [0, 1].map((d) => new Intl.NumberFormat(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const nf = new Intl.NumberFormat(LOC);
+  const pctFmt = [0, 1].map((d) => new Intl.NumberFormat(LOC, { minimumFractionDigits: d, maximumFractionDigits: d }));
   const fmt = (n) => nf.format(n || 0);
   function pct(part, whole) {
     if (!whole || !part) return "0%";
@@ -321,7 +322,11 @@
     if (p > 0 && p < 0.1) return tr("under {p}", { p: pctFmt[1].format(0.1) + "%" });
     return pctFmt[p < 10 ? 1 : 0].format(p) + "%";
   }
-  const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  // clock is a time of day to the second, hm to the minute, both on a 24-hour
+  // clock as the language writes it ("09:41", "09 h 41" in fr-CA): never cut
+  // one from the other, the parts are not where "09:41:07" has them.
+  const clock = (t) => new Date(t).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  const hm = (t) => new Date(t).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   // HTTP statuses by name (RFC 9110 and the registry; 499 as nginx logs a
   // client that went away), and what each class means.
   const STATUS = {
@@ -349,10 +354,10 @@
     return STATUS[s] ? s + " " + STATUS[s] : STATUS_CLASS[s] ? s + " " + STATUS_CLASS[s] : s;
   };
 
-  const stamp = (t) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "medium", hour12: false });
+  const stamp = (t) => new Date(t).toLocaleString(LOC, { dateStyle: "medium", timeStyle: "medium", hourCycle: "h23" });
 
   // A moment ahead, short: "Mon 23 Nov, 14:00", and how far off.
-  const whenShort = (t) => new Date(t).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) + " (" + relative(t) + ")";
+  const whenShort = (t) => new Date(t).toLocaleString(LOC, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) + " (" + relative(t) + ")";
 
   // A moment in the past; one a clock a little ahead makes future is now.
   const since = (t) => Date.now() - new Date(t).getTime() < 60000 ? tr("just now") : relative(t);
@@ -858,7 +863,7 @@
   // Values compare as numbers, or as text the way people read it (2 before
   // 10, no case); an empty value goes last whichever way.
   const blank = (v) => v == null || v === "" || Number.isNaN(v);
-  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const collator = new Intl.Collator(LOC, { numeric: true, sensitivity: "base" });
   const compareValues = (a, b) => typeof a === "number" && typeof b === "number" ? a - b : collator.compare(String(a), String(b));
   const sortMark = (dir) => svg("svg", { class: "sort-mark", viewBox: "0 0 10 10", width: "10", height: "10", "aria-hidden": "true", focusable: "false" },
     svg("path", { d: dir > 0 ? "M5 2l3.5 5h-7z" : dir < 0 ? "M5 8 1.5 3h7z" : "M5 1l3 3.5H2zM5 9 2 5.5h6z" }));
@@ -942,16 +947,16 @@
   const point = (c) => c.cursor == null ? null : (c.report.series || []).find((p) => Date.parse(p.time) === c.cursor) || null;
 
   // Days are UTC, as the server counts them.
-  const date = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric", timeZone: "UTC" });
+  const date = (t) => new Date(t).toLocaleDateString(LOC, { month: "short", day: "numeric", timeZone: "UTC" });
   const DAY = 1440;
-  const tickLabel = (c, time) => minutes(c.report.step) >= DAY ? date(time) : clock(time).slice(0, 5);
+  const tickLabel = (c, time) => minutes(c.report.step) >= DAY ? date(time) : hm(time);
 
   function stepLabel(c, time) {
     const per = minutes(c.report.step);
     if (per === DAY) return date(time);
     if (per > DAY) return tr("{from} to {to}", { from: date(time), to: date(time + (per - DAY) * 60000) });
-    const from = clock(time).slice(0, 5);
-    return per === 1 ? from : tr("{from} to {to}", { from, to: clock(time + per * 60000).slice(0, 5) });
+    const from = hm(time);
+    return per === 1 ? from : tr("{from} to {to}", { from, to: hm(time + per * 60000) });
   }
 
   // Where a step ends: its last day, or the minute it ends at.
@@ -959,7 +964,7 @@
     const per = minutes(c.report.step);
     if (per === DAY) return date(time);
     if (per > DAY) return date(time + (per - DAY) * 60000);
-    return clock(time + (per === 1 ? 0 : per * 60000)).slice(0, 5);
+    return hm(time + (per === 1 ? 0 : per * 60000));
   }
 
   // The window in words.
@@ -1290,7 +1295,7 @@
     const units = ["B", "KB", "MB", "GB", "TB", "PB"];
     let v = n || 0, u = 0;
     for (; v >= 1000 && u < units.length - 1; u++) v /= 1000;
-    return (v >= 100 || u === 0 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString() + " " + units[u];
+    return (v >= 100 || u === 0 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString(LOC) + " " + units[u];
   };
   const about = (n) => (n ? "~" : "") + size(n);
 
@@ -1325,7 +1330,7 @@
       cell("saved_bytes", about(bytes), tr("# the upstream did not send {when}", { when })),
       cell("saved_requests", fmt(kept), tr("# requests it never saw")),
       cell("saved_share", pct(bytes, bytes + sent), tr("# of what it would have sent")),
-      life && (state.window !== "all" || state.host) ? cell("saved_life", about(life.bytes), tr("# since {date}, {n} requests, all hosts", { date: new Date(life.since).toLocaleDateString([], { dateStyle: "medium" }), n: fmt(life.requests) })) : null,
+      life && (state.window !== "all" || state.host) ? cell("saved_life", about(life.bytes), tr("# since {date}, {n} requests, all hosts", { date: new Date(life.since).toLocaleDateString(LOC, { dateStyle: "medium" }), n: fmt(life.requests) })) : null,
     ];
     $("saved-figures").dataset.n = shown.filter(Boolean).length === 4 ? "4" : "3";
     full($("saved-figures"), shown);
@@ -1793,7 +1798,7 @@
       el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("purged")), el("th", { scope: "col" }, tr("host")),
         el("th", { scope: "col" }, tr("path")), el("th", { scope: "col" }, tr("by")))),
       el("tbody", {}, ...purges.map((p) => el("tr", { key: p.id },
-        el("td", {}, clock(Date.parse(p.at)).slice(0, 5)),
+        el("td", {}, hm(Date.parse(p.at))),
         el("td", {}, el("code", {}, clean(p.host))),
         el("td", {}, el("code", {}, clean(p.path || "/"))),
         el("td", {}, clean(p.by || "")))))))
@@ -1943,7 +1948,7 @@
       if (edit) full($("room-events"), el("p", { class: "meta" }, tr("None set. An event opens a host's room by itself for a launch or a sale: before it starts, those who come wait for it.")));
       return;
     }
-    const at = (s) => new Date(s).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+    const at = (s) => new Date(s).toLocaleString(LOC, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     const nums = (e) => [e.active ? tr("{n} at once", { n: fmt(e.active) }) : "", e.new_per_minute < 0 ? tr("no bound a minute") : e.new_per_minute ? tr("{n} a minute", { n: fmt(e.new_per_minute) }) : "",
       e.queue === "random" ? tr("by lot") : e.queue === "reject" ? tr("no queue") : e.queue === "fifo" ? tr("in turn") : ""].filter(Boolean).join(", ");
     full($("room-events"), grid("room-events", events, [
@@ -2858,7 +2863,7 @@
   function timeShown(s) {
     if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z?$/.test(s)) return clean(s);
     const d = new Date(s);
-    return isNaN(d) ? clean(s) : d.toLocaleString([], { dateStyle: "short", timeStyle: /:\d\d:\d\dZ?$/.test(s) ? "medium" : "short" });
+    return isNaN(d) ? clean(s) : d.toLocaleString(LOC, { dateStyle: "short", timeStyle: /:\d\d:\d\dZ?$/.test(s) ? "medium" : "short", hourCycle: "h23" });
   }
 
   // A time filter in words.
@@ -2870,7 +2875,7 @@
       // The same day twice says the end's clock only.
       const a = new Date(m[1]), b = new Date(m[2]), sec = /:\d\d:\d\dZ?$/.test(m[2]);
       const sameDay = !isNaN(a) && !isNaN(b) && a.toDateString() === b.toDateString() && /T/.test(m[2]);
-      return timeShown(m[1]) + " – " + (sameDay ? b.toLocaleTimeString([], { timeStyle: sec ? "medium" : "short" }) : timeShown(m[2]));
+      return timeShown(m[1]) + " – " + (sameDay ? b.toLocaleTimeString(LOC, { timeStyle: sec ? "medium" : "short", hourCycle: "h23" }) : timeShown(m[2]));
     }
     if ((m = /^>=(\S+)$/.exec(v))) return tr("from {time}", { time: timeShown(m[1]) });
     if ((m = /^<=(\S+)$/.exec(v))) return tr("until {time}", { time: timeShown(m[1]) });
@@ -2882,7 +2887,12 @@
   function setTime(v, older = false) {
     if (state.time === v && !older) return;
     state.time = v;
-    $("ledger-time").open = false;
+    const menu = $("ledger-time");
+    if (menu.open) { // closed, the focus goes back to its button, not to the page
+      const inside = menu.contains(document.activeElement);
+      menu.open = false;
+      if (inside) menu.querySelector("summary").focus();
+    }
     if (state.page !== "decisions") setPage("decisions", false);
     state.event = "";
     resetPaging();
@@ -3056,23 +3066,23 @@
       };
       const c = r.client || {}, on = ledgerCols;
       return el("tr", { key: r.id, "aria-current": r.id === state.event ? "true" : null, onclick: select },
-        on.time ? el("td", { "data-col": "time", class: "nowrap num opt" }, clock(r.time)) : null,
+        on.time ? el("td", { "data-col": "time", class: "nowrap num" }, clock(r.time)) : null,
         el("td", { class: "act-" + d.action }, on.request ? shown("did", d.action) : el("button", { type: "button", class: "link",
           title: clean(r.method + " " + r.host + uri(r)), onclick: (ev) => { ev.stopPropagation(); select(); } }, shown("did", d.action)),
         d.shadow_action !== d.action ? el("span", { class: "meta" }, " / " + shown("did", d.shadow_action)) : null),
-        on.score ? el("td", { "data-col": "score", class: "num opt" }, String(d.score)) : null,
+        on.score ? el("td", { "data-col": "score", class: "num" }, String(d.score)) : null,
         on.status ? el("td", { "data-col": "status", class: "num nowrap", title: r.status ? statusName(r.status) : tr("no response") }, r.status ? String(r.status) : "–") : null,
         on.client ? el("td", { "data-col": "client" }, el("span", { class: "client" }, flag(c.country),
           el("span", { class: "clip clip--client", title: clean(r.client_ip) }, marked(clean(r.client_ip), hl("client"))))) : null,
         on.request ? el("td", { "data-col": "request", class: "req" }, el("button", { type: "button", class: "link clip", title: clean(r.method + " " + r.host + uri(r)),
           onclick: (ev) => { ev.stopPropagation(); select(); } }, marked(clean(r.method + " " + uri(r) + (state.host || on.host ? "" : "  " + r.host)), hl("request")))) : null,
-        on.host ? el("td", { "data-col": "host", class: "opt host-cell" }, el("span", { class: "clip", title: clean(r.host) }, marked(clean(r.host), hl("host")))) : null,
-        on.category ? el("td", { "data-col": "category", class: "opt nowrap meta" }, clean(shown("category", c.category || ""))) : null,
-        on.bot_score ? el("td", { "data-col": "bot_score", class: "num opt" }, c.bot_score != null ? String(c.bot_score) : "") : null,
-        on.cost ? el("td", { "data-col": "cost", class: "num opt" }, r.cost_spent || r.cost ? String(r.cost_spent || r.cost) : "") : null,
-        on.ja4 ? el("td", { "data-col": "ja4", class: "opt" }, el("span", { class: "clip clip--short", title: clean((r.tls || {}).ja4 || "") }, marked(clean((r.tls || {}).ja4 || ""), hl("ja4")))) : null,
-        on.worker ? el("td", { "data-col": "worker", class: "opt nowrap meta" }, clean(e.node || "")) : null,
-        on.reason ? el("td", { "data-col": "reason", class: "opt opt--wide" }, el("span", { class: "clip clip--short", title: clean(d.reason) }, marked(clean(d.reason), hl("reason")))) : null);
+        on.host ? el("td", { "data-col": "host", class: "host-cell" }, el("span", { class: "clip", title: clean(r.host) }, marked(clean(r.host), hl("host")))) : null,
+        on.category ? el("td", { "data-col": "category", class: "nowrap meta" }, clean(shown("category", c.category || ""))) : null,
+        on.bot_score ? el("td", { "data-col": "bot_score", class: "num" }, c.bot_score != null ? String(c.bot_score) : "") : null,
+        on.cost ? el("td", { "data-col": "cost", class: "num" }, r.cost_spent || r.cost ? String(r.cost_spent || r.cost) : "") : null,
+        on.ja4 ? el("td", { "data-col": "ja4" }, el("span", { class: "clip clip--short", title: clean((r.tls || {}).ja4 || "") }, marked(clean((r.tls || {}).ja4 || ""), hl("ja4")))) : null,
+        on.worker ? el("td", { "data-col": "worker", class: "nowrap meta" }, clean(e.node || "")) : null,
+        on.reason ? el("td", { "data-col": "reason" }, el("span", { class: "clip clip--short", title: clean(d.reason) }, marked(clean(d.reason), hl("reason")))) : null);
     });
     const on = ledgerCols;
     const from = state.offset + 1, to = state.offset + list.length;
@@ -3081,18 +3091,18 @@
     full($("ledger"),
       el("div", { class: "table-wrap" }, el("table", {},
         el("thead", {}, el("tr", {},
-          on.time ? el("th", { "data-col": "time", scope: "col", class: "opt" }, tr("time")) : null, el("th", { scope: "col" }, tr("action")),
-          on.score ? el("th", { "data-col": "score", scope: "col", class: "num opt" }, tr("score")) : null,
+          on.time ? el("th", { "data-col": "time", scope: "col" }, tr("time")) : null, el("th", { scope: "col" }, tr("action")),
+          on.score ? el("th", { "data-col": "score", scope: "col", class: "num" }, tr("score")) : null,
           on.status ? el("th", { "data-col": "status", scope: "col", class: "num" }, tr("status")) : null,
           on.client ? el("th", { "data-col": "client", scope: "col" }, tr("client")) : null,
           on.request ? el("th", { "data-col": "request", scope: "col" }, tr("request")) : null,
-          on.host ? el("th", { "data-col": "host", scope: "col", class: "opt" }, tr("host")) : null,
-          on.category ? el("th", { "data-col": "category", scope: "col", class: "opt" }, tr("category")) : null,
-          on.bot_score ? el("th", { "data-col": "bot_score", scope: "col", class: "num opt", title: tr("How likely the client is automated, 0 to 100") }, tr("bot")) : null,
-          on.cost ? el("th", { "data-col": "cost", scope: "col", class: "num opt" }, tr("cost")) : null,
-          on.ja4 ? el("th", { "data-col": "ja4", scope: "col", class: "opt" }, "JA4") : null,
-          on.worker ? el("th", { "data-col": "worker", scope: "col", class: "opt" }, tr("worker")) : null,
-          on.reason ? el("th", { "data-col": "reason", scope: "col", class: "opt opt--wide" }, tr("reason")) : null)),
+          on.host ? el("th", { "data-col": "host", scope: "col" }, tr("host")) : null,
+          on.category ? el("th", { "data-col": "category", scope: "col" }, tr("category")) : null,
+          on.bot_score ? el("th", { "data-col": "bot_score", scope: "col", class: "num", title: tr("How likely the client is automated, 0 to 100") }, tr("bot")) : null,
+          on.cost ? el("th", { "data-col": "cost", scope: "col", class: "num" }, tr("cost")) : null,
+          on.ja4 ? el("th", { "data-col": "ja4", scope: "col" }, "JA4") : null,
+          on.worker ? el("th", { "data-col": "worker", scope: "col" }, tr("worker")) : null,
+          on.reason ? el("th", { "data-col": "reason", scope: "col" }, tr("reason")) : null)),
         el("tbody", {}, rows))),
       state.hist ? [
         el("p", { class: "meta" }, tr("Older than the decisions in memory, read back from {source}.", { source: historyName() }) + " ", backToMemory()),
@@ -5476,7 +5486,7 @@
 
   const backTo = (t) => {
     const d = new Date(t);
-    return d.toDateString() === new Date().toDateString() ? clock(t) : d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + clock(t);
+    return d.toDateString() === new Date().toDateString() ? clock(t) : d.toLocaleDateString(LOC, { day: "numeric", month: "short" }) + " " + clock(t);
   };
 
   function whoLink(dim, kind, key) {
@@ -5548,6 +5558,7 @@
       hosts.sort((a, b) => rank(a) - rank(b));
     }
     state.knownHosts = hosts;
+    morph($("known-hosts"), hosts.map((h) => el("option", { key: h, value: h })));
     hostCombo.counts = counts;
     hostCombo.other = ((rep.totals || {}).requests || 0) - [...counts.values()].reduce((a, n) => a + n, 0);
     renderPageHosts();
@@ -6106,7 +6117,7 @@
   // The open anomalies of one host and route: where, since when, each
   // metric in a sentence; its details (those of its first: requests, if
   // they are among them) open in place.
-  const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  const hhmm = (t) => new Date(t).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   // The rules made from a card's anomalies, each once.
   const rulesOf = (as) => [...new Map(as.flatMap((a) => a.rules || []).map((r) => [r.id, r])).values()];
   // How far from its normal: 15× for a rise, −80% for a drop; nothing when
@@ -6264,7 +6275,7 @@
     const shown8 = [...rows].sort((p, q) => latest(q[1]) - latest(p[1])).slice(0, 8);
     const days = bounds.slice(0, 7);
     // The weekday and the date apart, so a phone can put one over the other.
-    const dayName = (d) => [el("span", { class: "week__wd" }, d.toLocaleDateString([], { weekday: "short" })), " ", d.toLocaleDateString([], { day: "numeric" })];
+    const dayName = (d) => [el("span", { class: "week__wd" }, d.toLocaleDateString(LOC, { weekday: "short" })), " ", d.toLocaleDateString(LOC, { day: "numeric" })];
     const nowX = x(Date.now());
     const track = (as) => svg("svg", { class: "week__track", viewBox: "0 0 " + W + " 10", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" },
       days.slice(1).map((d) => svg("line", { x1: x(d.getTime()).toFixed(0), x2: x(d.getTime()).toFixed(0), y1: "0", y2: "10", class: "week__day" })),
@@ -6792,7 +6803,7 @@
   // What a bypass does, in a line: not enforcing, challenging everyone, or
   // the waiting room open.
   function bypassLine(b) {
-    const v = { host: hostName(b.host), time: clock(b.until).slice(0, 5) };
+    const v = { host: hostName(b.host), time: hm(b.until) };
     return b.mode === "attack" ? tr("Challenging everyone on {host} until {time}", v)
       : b.mode === "wait" && !featureOn("waiting_room") ? tr("Waiting room left open on {host} until {time}: it holds no one, the waiting room is off", v)
         : b.mode === "wait" ? tr("Waiting room open on {host} until {time}", v)
@@ -6802,7 +6813,7 @@
   // the waiting room is off (features.waiting_room).
   const eventsOn = () => featureOn("waiting_room") ? ((state.rooms && state.rooms.events) || []).filter((e) => e.state === "prequeue" || e.state === "on") : [];
   function eventLine(e) {
-    const v = { host: hostName(e.host), name: e.name, time: clock(Date.parse(e.state === "prequeue" ? e.start : e.end)).slice(0, 5) };
+    const v = { host: hostName(e.host), name: e.name, time: hm(Date.parse(e.state === "prequeue" ? e.start : e.end)) };
     return e.state === "prequeue" ? tr("Waiting room open on {host} for {name}: nobody new before {time}", v)
       : tr("Waiting room open on {host} for {name} until {time}", v);
   }
@@ -6905,8 +6916,8 @@
       ], (r) => el("tr", { key: r.host + "/" + (r.room || "") },
         el("td", { class: "nowrap" }, hostCell(r.host), r.room ? el("span", { class: "room-name" }, " · ", el("code", {}, clean(r.room))) : null,
           r.event ? el("span", { class: "fact__sub" }, r.prequeue
-          ? tr("{name}: nobody new before {time}", { name: r.event.name, time: clock(Date.parse(r.event.start)).slice(0, 5) })
-          : tr("{name}, until {time}", { name: r.event.name, time: clock(Date.parse(r.event.end)).slice(0, 5) })) : null),
+          ? tr("{name}: nobody new before {time}", { name: r.event.name, time: hm(Date.parse(r.event.start)) })
+          : tr("{name}, until {time}", { name: r.event.name, time: hm(Date.parse(r.event.end)) })) : null),
         el("td", { class: "num" }, fmt(r.active) + " / " + fmt(r.capacity)),
         el("td", { class: "num" }, fmt(r.waiting), r.queue === "random" ? el("span", { class: "fact__sub" }, tr("by lot")) : r.queue === "reject" ? el("span", { class: "fact__sub" }, tr("no queue")) : null),
         el("td", { class: "num opt" }, r.new_per_min ? fmt(r.new_last_min) + " / " + fmt(r.new_per_min) : r.per_min >= 0.1 ? fmt(Math.round(r.per_min)) : "")), { cls: "compact", label: tr("Room pages") }) : null,
@@ -8902,7 +8913,7 @@
   function trafficResult(res) {
     const inMemory = res.source === "memory";
     const workers = new Set((res.samples || []).map((m) => m.node || "")).size > 1; // as the decisions: a column only for more than one
-    const when = (t) => inMemory ? clock(t) : new Date(t).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+    const when = (t) => inMemory ? clock(t) : new Date(t).toLocaleString(LOC, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     const samples = res.samples || [];
     const open = tester.open || (tester.open = new Set());
     const cols = 5 + (workers ? 1 : 0);
@@ -9636,7 +9647,7 @@
       // How it ended sits beside who acted: "alice 403", then what.
       const row = el("tr", { key: e.id },
         el("td", { class: "nowrap audit__time" }, el("time", { datetime: e.time, title: when.toString() },
-          when.toLocaleDateString(I18N.lang, { month: "short", day: "numeric" }) + " " + clock(when))),
+          when.toLocaleDateString(LOC, { month: "short", day: "numeric" }) + " " + clock(when))),
         el("td", { class: "audit__who" }, el("span", { class: "badge badge--" + e.actor_type }, shown("actor", e.actor_type)),
           e.actor !== e.actor_type ? [" ", el("span", { class: "audit__actor" }, clean(e.actor))] : null),
         el("td", { class: "nowrap audit__status" }, el("span", { class: "pill pill--" + e.outcome, title: shown("outcome", e.outcome) }, clean(e.status ? status : shown("outcome", status)))),
@@ -9788,7 +9799,7 @@
 
   const backupWhen = (t) => {
     const d = new Date(t);
-    return el("time", { datetime: t, title: d.toString() }, d.toLocaleDateString(I18N.lang, { year: "numeric", month: "short", day: "numeric" }) + " ",
+    return el("time", { datetime: t, title: d.toString() }, d.toLocaleDateString(LOC, { year: "numeric", month: "short", day: "numeric" }) + " ",
       el("span", { class: "when-time" }, clock(d)));
   };
   const kib = (n) => n >= 1048576 ? fmt(Math.round(n / 104857.6) / 10) + " MB" : fmt(Math.max(1, Math.round(n / 1024))) + " KB";
@@ -10035,13 +10046,33 @@
         await loadBackups();
       }, tr("Snapshot made."));
     };
+    // the file picked, by its name in the page's language: the browser's own
+    // field speaks the browser's language and cuts the name short
+    // While one is sent, none other: a second press, or another file picked
+    // meanwhile, waits until it is in.
+    let importing = false;
+    const picked = () => {
+      const file = $("backups-file").files[0];
+      $("backups-file-name").textContent = file ? clean(file.name) : tr("none chosen");
+      $("backups-take").disabled = !file || importing;
+    };
+    $("backups-file").onchange = picked;
+    picked(); // a file the browser kept over a reload
     $("backups-import").onsubmit = (ev) => {
       ev.preventDefault();
       const file = $("backups-file").files[0];
-      if (!file) return;
+      if (!file || importing) return;
+      importing = true;
+      picked();
       doing(async () => {
-        const m = await write("POST", "api/backups/import", file, "application/gzip");
-        $("backups-file").value = "";
+        let m;
+        try {
+          m = await write("POST", "api/backups/import", file, "application/gzip");
+          if ($("backups-file").files[0] === file) $("backups-file").value = ""; // not one picked meanwhile
+        } finally {
+          importing = false;
+          picked(); // the file, or none once it is in; a failure can be sent again
+        }
         await loadBackups();
         if (m && m.id) await openSnapshot(m.id, true);
       }, tr("Taken in as a snapshot of its own."));
@@ -10327,6 +10358,36 @@
 
   // ---- wiring ----------------------------------------------------------------
 
+  // A row of tabs that scrolls sideways (a phone) keeps the chosen one in
+  // view: when it is chosen, when its page shows and when the width changes.
+  function keepPressed(strip) {
+    const t = strip.querySelector('.tab[aria-pressed="true"]');
+    if (!t || strip.scrollWidth <= strip.clientWidth) return;
+    const s = strip.getBoundingClientRect(), r = t.getBoundingClientRect();
+    if (r.left < s.left) strip.scrollLeft -= s.left - r.left + 8;
+    else if (r.right > s.right) strip.scrollLeft += r.right - s.right + 8;
+  }
+  const keepAllPressed = () => { for (const f of document.querySelectorAll(".filters")) keepPressed(f); };
+  // only a tab newly chosen: a refresh sets every tab's aria-pressed again,
+  // which must not pull back a row someone scrolled
+  new MutationObserver((changes) => {
+    const rows = new Set();
+    for (const c of changes) {
+      if (c.oldValue === "true" || c.target.getAttribute("aria-pressed") !== "true") continue;
+      const f = c.target.closest && c.target.closest(".filters");
+      if (f) rows.add(f);
+    }
+    for (const f of rows) keepPressed(f);
+  }).observe(document.body, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["aria-pressed"] });
+  // the width only: a phone's bar folding away as the page scrolls changes
+  // the height, and must not pull back a row someone scrolled
+  let tabsWidth = innerWidth;
+  addEventListener("resize", () => {
+    if (innerWidth === tabsWidth) return;
+    tabsWidth = innerWidth;
+    requestAnimationFrame(keepAllPressed);
+  });
+
   // Pages are parts of this one: everything keeps loading, the tabs pick
   // what shows.
   function setPage(page, top = true) {
@@ -10335,6 +10396,7 @@
     syncURL();
     renderTabs();
     requestAnimationFrame(fitColumns); // the table was laid out hidden
+    requestAnimationFrame(keepAllPressed);
     if (top) window.scrollTo({ top: 0 });
     if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks" || page === "cache" || page === "statistics" || page === "rooms") refresh(); // their lists are only fetched while shown
     if (page === "audit") {
@@ -10354,6 +10416,7 @@
     syncURL();
     renderTabs();
     requestAnimationFrame(fitColumns);
+    requestAnimationFrame(keepAllPressed);
     if (top) window.scrollTo({ top: 0 });
     if (sec === "hosts" || sec === "network" || sec === "access" || sec === "mcp" || sec === "integrations") refresh();
   }
@@ -10777,16 +10840,24 @@
     banValue(banKind(value), value, $("ban-ttl").value, "from the dashboard").then(() => { $("ban-value").value = ""; });
   });
 
-  // The columns menu closes on a click elsewhere and on Escape.
+  // The decisions' time and columns menus: one open at a time, closed by a
+  // click elsewhere and by Escape, which gives the focus back to its button.
+  const ledgerMenus = () => [$("ledger-time"), $("ledger-cols")];
+  for (const m of ledgerMenus()) {
+    m.addEventListener("toggle", () => {
+      if (m.open) for (const o of ledgerMenus()) if (o !== m) o.open = false;
+    });
+  }
   document.addEventListener("click", (ev) => {
-    const m = $("ledger-cols");
-    if (m.open && !m.contains(ev.target)) m.open = false;
+    for (const m of ledgerMenus()) if (m.open && !m.contains(ev.target)) m.open = false;
   });
   document.addEventListener("keydown", (ev) => {
-    const m = $("ledger-cols");
-    if (ev.key === "Escape" && m.open) {
+    if (ev.key !== "Escape" || ev.defaultPrevented) return; // a list in a field took it
+    for (const m of ledgerMenus()) {
+      if (!m.open) continue;
+      const inside = m.contains(document.activeElement);
       m.open = false;
-      m.querySelector("summary").focus();
+      if (inside) m.querySelector("summary").focus();
     }
   });
 

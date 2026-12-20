@@ -2354,6 +2354,8 @@ self.tempehText = {
   "Take in an export": "导入导出文件",
   "an export": "导出文件",
   "take it in": "导入",
+  "choose a file": "选择文件",
+  "none chosen": "未选择",
   "1 snapshot kept": "保留 1 个快照",
   "{n} snapshots kept": "保留 {n} 个快照",
   "No snapshot yet.": "暂无快照。",

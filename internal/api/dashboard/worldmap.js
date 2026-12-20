@@ -13,6 +13,7 @@ import { CODES, OWNER, SPOTS } from "./countries.js";
 
 // tr is a text in the page's language (i18n.js, loaded before this module).
 const tr = (self.tempehI18n && self.tempehI18n.t) || ((s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m)) : s));
+const LOC = (self.tempehI18n && self.tempehI18n.locale) || "en"; // numbers and dates in the language shown
 const STEPS = 5; // --map-1 .. --map-5; --map-0 is a country with none
 const MAX_ZOOM = 8;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -252,7 +253,7 @@ export function worldMap(box, { name, flag, pick }) {
       sw.style.setProperty("--step", `var(--map-${i})`);
       const lab = document.createElement("span");
       lab.className = "worldmap__from";
-      lab.textContent = start.toLocaleString();
+      lab.textContent = start.toLocaleString(LOC);
       const it = document.createElement("span");
       it.className = "worldmap__item";
       it.append(sw, lab);
@@ -295,7 +296,7 @@ export function worldMap(box, { name, flag, pick }) {
     if (now !== said || tip.hidden) {
       said = now;
       const v = document.createElement("strong");
-      v.textContent = n ? n.toLocaleString() + (total ? ` (${Math.round((100 * n) / total) || "<1"}%)` : "") : tr("no requests");
+      v.textContent = n ? n.toLocaleString(LOC) + (total ? ` (${Math.round((100 * n) / total) || "<1"}%)` : "") : tr("no requests");
       const l = document.createElement("span");
       l.className = "worldmap__name";
       l.append(...[flag ? flag(code) : null, name(code) + " " + code].filter(Boolean));
@@ -506,7 +507,7 @@ export function worldMap(box, { name, flag, pick }) {
     counts = next;
     max = Math.max(0, ...next.values());
     total = all;
-    const top = [...next].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${name(CODES[k])} ${n.toLocaleString()}`);
+    const top = [...next].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${name(CODES[k])} ${n.toLocaleString(LOC)}`);
     stage.setAttribute("aria-label", top.length ? tr("Requests by country, most first: {list}", { list: top.join(", ") }) : tr("No requests with a country yet"));
     if (!W) layout(); else draw();
     drawLegend();

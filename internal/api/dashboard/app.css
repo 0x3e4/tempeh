@@ -197,8 +197,7 @@ body.app > .foot { grid-area: foot; }
   position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; gap: var(--space-md); min-height: var(--bar-h);
   padding-inline: max(var(--gutter), (100% - var(--container)) / 2 + var(--gutter)); /* level with main's container */
   border-bottom: var(--rule-hair) solid var(--color-rule);
-  /* the page shows through, blurred, as it scrolls under */
-  background: color-mix(in oklab, var(--color-paper) 92%, transparent); -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2);
+  background: var(--color-paper); /* solid: text scrolling under it would read through */
 }
 .where { display: flex; align-items: baseline; gap: var(--space-xs); min-width: 0; max-width: none; margin: 0; color: var(--color-ink); font-size: var(--text-sm); }
 .where__group, .where__sep { color: var(--color-muted); }
@@ -519,7 +518,7 @@ p:not([class]) { max-width: none; }
 .rule-except__one { overflow-wrap: anywhere; }
 .except-here { display: inline-block; margin-inline-start: var(--space-xs); }
 .textarea.except__when { min-height: calc(3lh + 2 * var(--space-xs)); white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
-.compact .select--row { height: 26px; padding-inline: var(--space-xs); font-size: var(--text-xs); }
+.compact .select--row { padding-inline: var(--space-xs); } /* as tall as the rows' buttons (.select--row) */
 td.fill-wide { width: 100%; max-width: 0; }
 td.fill-wide .clip { max-width: 100%; }
 /* an address's state wraps between its parts, never inside "in use" */
@@ -769,7 +768,7 @@ td { overflow-wrap: break-word; }
 .clip { display: block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clip--short { max-width: 16ch; }
 .clip--client { max-width: 18ch; }
-.ledger td.req { width: 100%; max-width: 0; }
+.ledger td.req { width: 100%; max-width: 0; min-width: 9rem; } /* the request keeps room to read: the table runs over and fitColumns drops columns instead */
 /* The host takes what its name needs, up to 22 characters; the request the rest. */
 .ledger td.host-cell { white-space: nowrap; }
 .ledger td.host-cell .clip { max-width: 22ch; }
@@ -885,6 +884,7 @@ details.room-form[open] > summary { color: inherit; }
 
 /* AI agents (hosts): a switch for Markdown and one for search per host, the search's index beside them */
 #agents-block .is-error { color: var(--color-error); }
+.agents__switch { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; cursor: pointer; } /* the box alone is small to hit: the label around it takes the press */
 .agents__switch input { accent-color: var(--color-accent); }
 .audit .search.audit__search { flex: 1 1 min(20rem, 100%); max-width: none; }
 #audit-note { margin-bottom: var(--space-sm); }
@@ -900,10 +900,10 @@ details.room-form[open] > summary { color: inherit; }
 .audit__more td { padding-top: 0; }
 @media (max-width: 40rem) {
   .audit__picks .select { flex: 1 1 40%; max-width: none; }
-  /* the kinds keep one row, which scrolls sideways, so the records start sooner */
-  #audit-kinds { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; } /* sideways only: auto on x makes y scroll too */
-  #audit-kinds .tab { flex: none; }
-  #audit-kinds .tab:focus-visible { outline-offset: -2px; } /* inside the strip, which clips above and below */
+  /* a row of tabs keeps one line, which scrolls sideways, so what they show starts sooner */
+  .filters { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; } /* sideways only: auto on x makes y scroll too */
+  .filters .tab { flex: none; }
+  .filters .tab:focus-visible { outline-offset: -2px; } /* inside the strip, which clips above and below */
   .audit__what code { white-space: normal; overflow-wrap: anywhere; }
   /* each record a block: when and how it ended, who and its details, then what */
   .audit__table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -939,7 +939,7 @@ details.room-form[open] > summary { color: inherit; }
 .pager__buttons { display: flex; gap: var(--space-xs); }
 /* where the page stands, and how many rows a page shows beside it */
 .pager__where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); }
-.pager__size .select { height: 30px; padding-inline: var(--space-xs); }
+.pager__size .select { height: 36px; padding-inline: var(--space-xs); } /* level with the newer/older buttons */
 
 /* a column's head sorts its table: the words, and a mark that says which way (faint while it does not) */
 .th-sort {
@@ -1218,7 +1218,7 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
   .side .side__item { min-height: 44px; }
   .side__foot { bottom: calc(-1 * var(--space-lg)); padding-bottom: var(--space-lg); } /* over the drawer's padding */
   .side__foot:has(.me[open]) { position: static; } /* open, the account scrolls with the drawer, the pages not hidden under it */
-  .topbar { position: static; padding-inline: var(--space-sm) calc(var(--gutter) + 36px + var(--space-sm)); background: var(--color-paper); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .topbar { position: static; padding-inline: var(--space-sm) calc(var(--gutter) + 36px + var(--space-sm)); }
   .where { display: none; }
   /* the guard's menu spans the screen, under the bar */
   .menu { position: static; }
@@ -1239,7 +1239,9 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
   .bar__updated { display: none; }
   .host-pick { flex: 1 1 auto; min-width: 0; }
   .host-pick .combo { width: 100%; }
-  .input { font-size: var(--text-md); }
+  /* 16px in a field: a phone zooms into anything smaller when it gets the focus */
+  .input, .select, .textarea { font-size: var(--text-md); }
+  button.link { min-width: 24px; min-height: 24px; } /* a finger's target: at least 24px each way */
   .query .search { flex-basis: 100%; }
   .query__examples thead { display: none; }
   .query__examples tr { display: grid; padding-block: var(--space-2xs); border-bottom: var(--rule-hair) solid var(--color-rule); }
@@ -1647,3 +1649,14 @@ a, button, summary, input, select, textarea, label { -webkit-tap-highlight-color
 .suggestion .acts { margin: 0; }
 .suggestion__rule summary { width: fit-content; }
 .suggestion-head { margin: var(--space-sm) 0 0; font-size: var(--text-md); }
+/* a file field as a button and the name of the file picked: the browser's
+   own speaks the browser's language and cuts the name short on a phone */
+.file-pick { position: relative; display: flex; align-items: center; gap: var(--space-sm); min-width: 0; min-height: 36px; cursor: pointer; }
+.file-pick__input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.file-pick__btn { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding-inline: var(--space-sm); border-radius: var(--radius-sm); font-size: var(--text-sm); pointer-events: none; }
+.file-pick__name { min-width: 0; overflow: hidden; color: var(--color-muted); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.file-pick__input:focus-visible + .file-pick__btn { outline: 2px solid var(--color-focus, var(--color-accent)); outline-offset: 2px; }
+@media (hover: hover) { .file-pick:hover .file-pick__btn { border-color: var(--color-field); background: var(--color-paper-3); } }
+/* a number is typed: the browser's arrows are small targets and take room from it */
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }

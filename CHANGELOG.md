@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The dashboard, its sign-in and the consent page for MCP clients speak Spanish, French and simplified Chinese besides English and German. The browser's `Accept-Language` picks the first of them it lists; Chinese in its traditional script is not served. The account menu lists each language by its flag and its own name.
 
+### Changed
+
+- Dashboard: the time and columns menus of the decisions close when the other opens, on a click elsewhere and on Escape; the columns menu tells which columns the width leaves out, the time last. Every host field suggests the hosts tempeh serves. An export to take in is picked by a button that shows the file's name, in the dashboard's language. Numbers and dates follow the dashboard's language. Number fields have no spin arrows, choices in table rows are as tall as the rows' buttons, and the bar at the top no longer lets the page show through.
+- Dashboard on a phone: a row of tabs scrolls sideways with the chosen one in view, fields keep 16px text so the phone does not zoom in, and link buttons and switches are at least 24px to tap.
+
 ## [0.47.1] - 2026-12-20
 
 ### Changed

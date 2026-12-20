@@ -20,6 +20,14 @@
   const asked = (root.lang || "en").split("-")[0]; // "zh-Hans": zh
   const lang = Object.hasOwn(LANGS, asked) ? asked : "en";
   const dict = lang !== "en" ? self.tempehText || {} : {};
+  // locale formats numbers and dates in the language shown: the browser's
+  // own variant of it where it has one (en-GB, de-AT), Chinese always in its
+  // simplified script, which is the one shown.
+  // A tag Intl does not take (a hand-edited browser setting) counts for
+  // nothing: one would stop every number on the page.
+  const valid = (l) => { try { return Intl.getCanonicalLocales(l).length === 1; } catch { return false; } };
+  const locale = lang === "zh" ? "zh-Hans"
+    : (navigator.languages || []).find((l) => typeof l === "string" && l.split("-")[0].toLowerCase() === lang && valid(l)) || lang;
   let done = false;
 
   const squash = (s) => s.replace(/\s+/g, " ").trim();
@@ -89,5 +97,5 @@
     location.reload();
   }
 
-  self.tempehI18n = { lang, langs: LANGS, t, translateDOM, setLang };
+  self.tempehI18n = { lang, locale, langs: LANGS, t, translateDOM, setLang };
 })();

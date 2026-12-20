@@ -2365,6 +2365,8 @@ self.tempehText = {
   "Take in an export": "Importer un export",
   "an export": "un export",
   "take it in": "l’importer",
+  "choose a file": "choisir un fichier",
+  "none chosen": "aucun choisi",
   "1 snapshot kept": "1 instantané conservé",
   "{n} snapshots kept": "{n} instantanés conservés",
   "No snapshot yet.": "Pas encore d’instantané.",
