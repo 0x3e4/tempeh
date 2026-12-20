@@ -123,7 +123,7 @@
         <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 1l6 2.5v4C14 11.2 11.4 14 8 15 4.6 14 2 11.2 2 7.5v-4z"/></svg>
       </summary>
       <div class="menu__panel">
-        <p class="menu__state" id="guard-state">Enforcing on all hosts.</p>
+        <p class="menu__state" id="guard-state">Enforcing on every host.</p>
         <div class="choice" role="group" aria-label="What to do">
           <div class="choice__item">
             <button type="button" class="choice__title" data-guard="" aria-pressed="true" aria-describedby="guard-off-desc">Stop enforcing</button>
@@ -187,8 +187,8 @@
       <div class="combo">
         <input id="host" class="input combo__input" type="text" autocomplete="off" spellcheck="false" enterkeyhint="go"
           role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="host-list"
-          placeholder="all hosts">
-        <button type="button" class="combo__toggle" id="host-toggle" tabindex="-1" aria-label="Show all hosts" aria-controls="host-list" aria-expanded="false">
+          placeholder="every host">
+        <button type="button" class="combo__toggle" id="host-toggle" tabindex="-1" aria-label="Show the hosts" aria-controls="host-list" aria-expanded="false">
           <svg class="icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path class="icon__line" d="M3.5 6l4.5 4.5L12.5 6"/></svg>
         </button>
         <ul class="suggest combo__list" id="host-list" role="listbox" aria-label="Hosts" hidden></ul>
@@ -320,7 +320,7 @@
         </details>
       </div>
     </div>
-    <p class="meta block__note" id="map-host-all" hidden>Countries for one host are kept by the minute, not by the day: pick a window up to 24h, or all hosts.</p>
+    <p class="meta block__note" id="map-host-all" hidden>Countries for one host are kept by the minute, not by the day: pick a window up to 24h, or every host.</p>
     <p class="meta block__note" id="map-empty" hidden>No countries yet. Set <code>geoip.header</code> (CF-IPCountry behind Cloudflare) or <code>geoip.database</code> in tempeh.yaml.</p>
   </section>
 

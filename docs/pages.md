@@ -158,7 +158,7 @@ texts in one.
 
 ## Page settings per host
 
-Overrides under `hosts` start from the settings for all hosts, not from
+Overrides under `hosts` start from the settings shared by every host, not from
 each other. An exact host wins over `*.domain`, the closest domain over a
 farther one. A language under `translations` in an override replaces that
 language's entry for all hosts.
@@ -187,7 +187,7 @@ pages:
 ```
 
 **What wins.** A setting a host's own entry sets wins over the site's. The
-site's win over the settings for all hosts, and those over tempeh's
+site's win over the settings shared by every host, and those over tempeh's
 defaults. So `light: {accent: ...}` under a host keeps that accent and
 takes the rest from the site.
 

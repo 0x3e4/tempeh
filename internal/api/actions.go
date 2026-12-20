@@ -639,7 +639,7 @@ func bypassTitle(e state.Bypass) string {
 
 func bypassName(host string) string {
 	if host == state.AllHosts {
-		return "all hosts"
+		return "every host"
 	}
 	return host
 }
@@ -679,7 +679,11 @@ func (a *API) removeBypass(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		failed(w, err)
 	case !found:
-		writeErr(w, http.StatusNotFound, "no bypass for "+bypassName(host))
+		msg := "no bypass for " + bypassName(host)
+		if host == state.AllHosts {
+			msg = "no bypass that covers every host" // not "for every host": that reads as some host having none
+		}
+		writeErr(w, http.StatusNotFound, msg)
 	default:
 		if a.Edge.Notifier.Enabled(notify.Bypass) {
 			a.Edge.Notifier.Notify(notify.Event{Kind: notify.Bypass, Severity: notify.Success,

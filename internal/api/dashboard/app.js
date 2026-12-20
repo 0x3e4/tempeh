@@ -1358,7 +1358,7 @@
       cell("saved_bytes", about(bytes), tr("# the upstream did not send {when}", { when })),
       cell("saved_requests", fmt(kept), tr("# requests it never saw")),
       cell("saved_share", pct(bytes, bytes + sent), tr("# of what it would have sent")),
-      life && (state.window !== "all" || state.host) ? cell("saved_life", about(life.bytes), tr("# since {date}, {n} requests, all hosts", { date: new Date(life.since).toLocaleDateString(LOC, { dateStyle: "medium" }), n: fmt(life.requests) })) : null,
+      life && (state.window !== "all" || state.host) ? cell("saved_life", about(life.bytes), tr("# since {date}, {n} requests, every host", { date: new Date(life.since).toLocaleDateString(LOC, { dateStyle: "medium" }), n: fmt(life.requests) })) : null,
     ];
     $("saved-figures").dataset.n = shown.filter(Boolean).length === 4 ? "4" : "3";
     full($("saved-figures"), shown);
@@ -1681,7 +1681,7 @@
     const d = STATS[state.stab], top = rep.top || {};
     $("stats-tops-meta").textContent = state.window === "all" ? tr("all days") : tr("last {window}", { window: state.window });
     if (state.window === "all" && state.host) {
-      empty($("stats-tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or all hosts for every day."));
+      empty($("stats-tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or every host for all days."));
       return;
     }
     const lists = d.tops.filter(([dim]) => dim !== "hosts" || !state.host)
@@ -5264,7 +5264,7 @@
       ? (list.length === 1 ? tr("{n} country, {window}", { n: fmt(list.length), window: state.window === "all" ? tr("all days") : tr("last {window}", { window: state.window }) })
         : tr("{n} countries, {window}", { n: fmt(list.length), window: state.window === "all" ? tr("all days") : tr("last {window}", { window: state.window }) }))
       : "";
-    // One host over every day has no countries: the days keep them for all hosts only.
+    // One host over every day has no countries: the days keep them only for the hosts together.
     const hostAll = !!state.host && state.window === "all";
     $("map-host-all").hidden = !hostAll;
     $("map-empty").hidden = hostAll || list.length > 0 || !((stats.totals || {}).requests);
@@ -5340,8 +5340,8 @@
       return;
     }
     if (state.window === "all" && state.host) {
-      empty($("tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or all hosts for every day."));
-      empty($("tls-tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or all hosts for every day."));
+      empty($("tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or every host for all days."));
+      empty($("tls-tops"), tr("One host's top lists cover the last 24 hours."), tr("Pick 24h for this host, or every host for all days."));
       return;
     }
     const lists = TOPS.filter(([dim]) => (dim !== "ja4" || (top.ja4 || []).length) && (dim !== "hosts" || (!state.host && (top.hosts || []).length)) &&
@@ -5449,7 +5449,7 @@
     $("bot-dir-meta").textContent = tr("tempeh knows {n} bots by name", { n: fmt(known.size) });
     if (!bots.stats) return;
     if (state.window === "all" && state.host) {
-      empty($("bot-dir"), tr("One host’s lists cover the last 24 hours."), tr("Pick 24h for this host, or all hosts for every day."));
+      empty($("bot-dir"), tr("One host’s lists cover the last 24 hours."), tr("Pick 24h for this host, or every host for all days."));
       return;
     }
     const seen = new Map();
@@ -5609,7 +5609,7 @@
     const q = hostCombo.typed ? $("host").value.trim().toLowerCase() : "";
     const hosts = state.knownHosts || [];
     if (!q) {
-      return [{ host: "", label: tr("all hosts") }, ...hosts.map((h) => ({ host: h, label: h, n: hostCombo.counts.get(h) })),
+      return [{ host: "", label: tr("every host") }, ...hosts.map((h) => ({ host: h, label: h, n: hostCombo.counts.get(h) })),
         ...(hostCombo.other > 0 ? [{ hint: true, label: tr("other hosts ({n})", { n: fmt(hostCombo.other) }), title: tr("Hosts without stats of their own: see stats.hosts and stats.max_hosts") }] : [])];
     }
     const found = hosts.filter((h) => h.toLowerCase().includes(q))
@@ -5669,7 +5669,7 @@
   }
 
   // Enter: the active row; else the host typed out whole; else, with the
-  // field emptied, all hosts.
+  // field emptied, every host.
   function commitHost() {
     const input = $("host"), v = input.value.trim();
     if (!$("host-list").hidden && hostCombo.active >= 0) return chooseHost(hostCombo.items[hostCombo.active].host);
@@ -6831,7 +6831,7 @@
     return "ja4";
   }
 
-  const hostName = (h) => h === "*" ? tr("all hosts") : clean(h);
+  const hostName = (h) => h === "*" ? tr("every host") : clean(h);
 
   // A bypass in effect is the loudest thing on the page.
   // The protection button's outline and its menu say what is in effect: a
@@ -6858,7 +6858,7 @@
     const events = eventsOn();
     const st = attack ? "attack" : bypass ? "bypass" : wait || events.length ? "wait" : "enforcing";
     const b = attack || bypass || wait, n = list.length + events.length;
-    const text = !b && !events.length ? tr("Enforcing on all hosts.")
+    const text = !b && !events.length ? tr("Enforcing on every host.")
       : (b ? bypassLine(b) : eventLine(events[0])) + (n > 1 ? ", " + tr("and {n} more", { n: n - 1 }) : "") + ".";
     $("guard").dataset.state = st;
     const label = st === "attack" ? tr("Protection: challenging everyone") : st === "bypass" ? tr("Protection: not enforcing")
@@ -6975,7 +6975,7 @@
   function renderGuard() {
     const pick = $("guard-host");
     const was = pick.value;
-    morph(pick, [el("option", { key: ":all", value: "all" }, tr("all hosts")),
+    morph(pick, [el("option", { key: ":all", value: "all" }, tr("every host")),
       ...(state.knownHosts || []).map((h) => el("option", { key: h, value: h }, clean(h)))]);
     if (state.host && !pick.dataset.touched) pick.value = state.host;
     if (pick.value !== was) syncGuardRoom(); // the number shown is the host's picked
@@ -9210,7 +9210,7 @@
   const sent = () => ({ ...pages.draft, links: pages.draft.links.filter((l) => l.text.trim() || l.url.trim()) });
 
   // The YAML for what the draft changes against what it starts from: the
-  // defaults for all hosts, the settings for all hosts for one host.
+  // defaults for every host, those shared settings for one host.
   function pagesYAML() {
     const d = sent(), base = draftOf(pages.rep.base), q = JSON.stringify, out = [];
     for (const k of ["site_name", "lang", "font", "translate"]) if (d[k] !== base[k]) out.push(k + ": " + q(d[k]));
@@ -9239,7 +9239,7 @@
     if (!pages.host) return r.hosts.length ? tr("Hosts with an entry of their own keep it.") : "";
     if (r.override === pages.host) return tr("Replaces the entry for {host} in pages.hosts.", { host: clean(pages.host) });
     if (r.override) return tr("{entry} applies to this host now; an entry of its own takes its place here.", { entry: clean(r.override) });
-    return tr("Starts from the settings for all hosts.");
+    return tr("Starts from the settings shared by every host.");
   }
 
   function previewPages() {
@@ -9359,7 +9359,7 @@
               renderSiteLook();
               previewPages();
             } }), " ", label))),
-        el("p", { class: "meta" }, tr("tempeh reads the host's own start page in the background, through its upstream, about once a day. A setting a host's own entry sets wins over the site's; the site's win over the settings for all hosts.")),
+        el("p", { class: "meta" }, tr("tempeh reads the host's own start page in the background, through its upstream, about once a day. A setting a host's own entry sets wins over the site's; the site's win over the settings shared by every host.")),
         el("div", { id: "pages-site" })));
     renderSiteLook();
     showPageTexts();
@@ -9464,7 +9464,7 @@
   function renderPageHosts() {
     if (!pages.rep) return;
     const hosts = [...new Set([...pages.rep.hosts, ...(state.knownHosts || []), ...(pages.host ? [pages.host] : [])])];
-    morph($("pages-host"), [el("option", { key: ":all", value: "" }, tr("all hosts")),
+    morph($("pages-host"), [el("option", { key: ":all", value: "" }, tr("every host")),
       ...hosts.map((h) => el("option", { key: h, value: h }, pages.rep.hosts.includes(h) ? tr("{host} (own entry)", { host: clean(h) }) : clean(h)))]);
     $("pages-host").value = pages.host;
   }

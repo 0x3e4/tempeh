@@ -159,14 +159,14 @@ var mcpTools = []mcpTool{
 		desc:   "Let one client start over: the bans tempeh made for its reputation lifted, its reputation and its kernel block cleared. Bans a person made stay.",
 		schema: obj(map[string]any{"address": str("the client's address", 64)}, "address"), run: forgiveTool},
 	{name: "tempeh_challenge_everyone", title: "Challenge everyone", act: true, idempotent: true,
-		desc: "Attack mode: every client of a host (or all hosts) must pass a challenge first, for up to an hour. More protection, more friction for people.",
+		desc: "Attack mode: every client of a host (or of every host) must pass a challenge first, for up to an hour. More protection, more friction for people.",
 		schema: obj(map[string]any{
 			"host":    hostArg,
 			"minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
 			"reason":  str("why, for the audit log", 200),
 		}, "host", "minutes", "reason"), run: attackTool},
 	{name: "tempeh_open_waiting_room", title: "Open a waiting room", act: true, idempotent: true,
-		desc: "The waiting room for a host (or all hosts), for up to an hour: the host takes as many visitors as it serves, the others wait their turn on a page. " +
+		desc: "The waiting room for a host (or every host), for up to an hour: the host takes as many visitors as it serves, the others wait their turn on a page. " +
 			"For an upstream overloaded by people, not by bots (tempeh_challenge_everyone is for those). More friction for people.",
 		schema: obj(map[string]any{
 			"host":    hostArg,

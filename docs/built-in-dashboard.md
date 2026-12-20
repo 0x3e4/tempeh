@@ -401,7 +401,7 @@ in front answers the chat app with its own page instead.
 over the overview, the decisions and the bots switches them to one of them:
 figures, charts, decisions and top lists. Type a few letters of a host to
 narrow the list, or open all of it with the arrow; Enter takes the
-highlighted one, and an emptied field goes back to all hosts. The "Hosts"
+highlighted one, and an emptied field goes back to every host. The "Hosts"
 list on the overview does the same.
 
 - **Which hosts get their own stats:** the first `stats.max_hosts` (16)

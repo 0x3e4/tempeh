@@ -123,8 +123,8 @@ site reads it, one on another origin does not.
 An admin changes the numbers without the file at hand: in the protection
 menu, *Open the waiting room* shows how many the host picked takes, and
 lets in a minute, and how those who wait get in; what is changed there
-is written into tempeh.yaml before the room opens (for *all hosts*, every
-host's). *Protect* → *waiting rooms* lists them, each host's own with × to take
+is written into tempeh.yaml before the room opens (for *every host*, the
+numbers they share). *Protect* → *waiting rooms* lists them, each host's own with × to take
 it out, and saves `active`, `new_per_minute`, `queue`, `json` and
 `idle` for every host, or all but `idle` for a host's own; a field left
 empty stays as it is.
