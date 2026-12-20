@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The account panel in the dashboard's sidebar shows the role and which of your names gave it, without a list of what the role may do.
+
+### Fixed
+
+- The account panel showed `[object HTMLElement]` in place of the name that gave the role.
+
 ## [0.47.0] - 2026-12-19
 
 ### Added

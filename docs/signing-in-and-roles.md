@@ -76,9 +76,8 @@ Some providers want a `groups` scope for it: add it to `oidc.scopes`.
   their subject. An address counts only when the provider does not say it
   is unverified.
 - **The account at the sidebar's foot** shows the role and which of the
-  person's names gave it (`group:soc`, `email:anna@example.com`), and what
-  it lets them do on this dashboard. Only their own names show, never the
-  lists in `dashboard.roles`.
+  person's names gave it (`group:soc`, `email:anna@example.com`). Only
+  their own names show, never the lists in `dashboard.roles`.
 - **Without any roles,** a login proxy lets in admins, as
   `dashboard.actions` always did, and OIDC lets in viewers: everyone the
   provider knows must not be able to turn tempeh off. tempeh says so when

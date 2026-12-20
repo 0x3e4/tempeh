@@ -7097,8 +7097,8 @@
   }
 
   // The account at the sidebar's foot: who is signed in and how, their role
-  // and which of their names gave it (dashboard.roles), what it lets them
-  // do here, and signing out with OIDC.
+  // and which of their names gave it (dashboard.roles), and signing out
+  // with OIDC.
   function renderMe() {
     const user = allowed.user || "", role = allowed.role || "";
     const letters = initials(user);
@@ -7112,21 +7112,10 @@
     $("me-how").textContent = allowed.auth === "oidc" ? tr("Signed in with single sign-on")
       : user ? tr("Named by the login proxy") : tr("The login proxy gives no name");
     const granted = String(allowed.granted || "").replace(/^any:/, ""); // a session from before names had kinds
-    $("me-grant").replaceChildren(el("span", { class: "badge" }, tr(role || "none")), " ",
-      granted === "default" ? tr("as everyone who gets in: dashboard.roles names no one for it")
-        : granted ? [tr("through"), " ", el("code", { translate: "no" }, clean(granted))] : "");
-    const may = [[true, tr("read every page")],
-      [allowed.enabled, tr("ban and unban, bypass, set rule modes, share links")],
-      [allowed.admin, tr("add rules, hosts, routes and bot rules, change the setup")],
-      [allowed.audit, tr("read the audit log")],
-      [allowed.backups, tr("take and restore backups")]];
-    $("me-may").replaceChildren(...may.filter(([on]) => on).map(([, text]) =>
-      el("li", {}, svg("svg", { class: "me__tick", viewBox: "0 0 16 16", width: "12", height: "12", "aria-hidden": "true", focusable: "false" }, svg("path", { d: "M3 8.5l3 3 7-7" })), text)));
-    const note = $("me-note");
-    note.hidden = !!allowed.enabled;
-    note.textContent = role === "operator" || role === "admin"
-      ? tr("Changes are off on this dashboard (dashboard.actions), whatever the role.")
-      : tr("Changing anything takes the operator or admin role.");
+    // replaceChildren takes nodes and strings, never an array: spread
+    const how = granted === "default" ? [tr("as everyone who gets in: dashboard.roles names no one for it")]
+      : granted ? [tr("through"), " ", el("code", { translate: "no" }, clean(granted))] : [];
+    $("me-grant").replaceChildren(el("span", { class: "badge" }, tr(role || "none")), ...(how.length ? [" ", ...how] : []));
     const out = $("me-out");
     out.hidden = allowed.auth !== "oidc";
     out.onclick = () => write("POST", "auth/logout").then(() => location.assign("auth/signed-out"), (e) => say(e.message, true));

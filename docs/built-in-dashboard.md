@@ -18,10 +18,10 @@ pages in from the left; a tap beside them or Escape closes them.
 
 The sidebar's foot stays in sight while the pages scroll: the *Docs* link
 and your account, with your name and role. A click on the account opens
-what it may do here (see [Who gets which role](signing-in-and-roles.md#who-gets-which-role)),
-the language, and *Sign out* with OIDC. The panel names the role and which
-of your names gave it, such as `group:tempeh-admins`, or says that
-`dashboard.roles` names no one for it.
+the role and which of your names gave it, such as `group:tempeh-admins`
+(or that `dashboard.roles` names no one for it; see
+[Who gets which role](signing-in-and-roles.md#who-gets-which-role)), the
+language, and *Sign out* with OIDC.
 
 | Group | Page | What it shows |
 | --- | --- | --- |
