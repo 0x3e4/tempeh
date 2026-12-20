@@ -25,12 +25,17 @@ rules, evaluation takes about 100 µs per request on one core
 ## Dashboard texts
 
 The dashboard's texts are written in English, and each one is its own key
-in `internal/api/dashboard/de.js`, which holds its German. In the page's
+in each language's file in `internal/api/dashboard/`: `de.js`, `es.js`,
+`fr.js` and `zh.js` (simplified Chinese). A new or changed text goes into
+all of them in the same change. In the page's
 HTML a text is translated as it stands; mark code and names with
 `translate="no"`. In the scripts it goes through `tr("No logins in
 {window}.", {window})`, and on the sign-in pages served from Go through
 `en("...")` and `.L.Tr` in the templates. `go test ./internal/api/ -run
-TestGermanComplete` lists every text without its German.
+TestTranslations` lists every text a language lacks, and every one with
+other `{names}` than its English. A new language is a file of the same
+keys and a line in the `langs` map of `internal/api/lang.go`, its button in
+the account menu and its name in `LANGS` of `i18n.js`.
 
 ## Anomaly scenarios
 

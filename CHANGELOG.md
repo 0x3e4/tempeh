@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard, its sign-in and the consent page for MCP clients speak Spanish, French and simplified Chinese besides English and German. The browser's `Accept-Language` picks the first of them it lists; Chinese in its traditional script is not served. The account menu lists each language by its flag and its own name.
+
 ## [0.47.1] - 2026-12-20
 
 ### Changed

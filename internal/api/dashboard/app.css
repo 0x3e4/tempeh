@@ -168,7 +168,7 @@ body.app > .foot { grid-area: foot; }
   border-radius: var(--radius-md); background: var(--color-paper-2); color: var(--color-ink); box-shadow: var(--shadow-float); white-space: normal;
 }
 .me:not([open]) .me__panel { display: none; }
-@media (min-width: 60.01rem) { .me__panel { position: fixed; z-index: calc(var(--z-sticky-nav) + 1); } } /* placed by app.js: the sidebar scrolls and would cut it off */
+@media (min-width: 60.01rem) { .me__panel { position: fixed; z-index: calc(var(--z-sticky-nav) + 1); max-height: var(--me-max, none); overflow-y: auto; overscroll-behavior: contain; } } /* placed by app.js: the sidebar scrolls and would cut it off */
 @media (max-width: 60rem) { .me__panel { width: auto; margin-top: var(--space-2xs); box-shadow: none; } } /* in the drawer, in place */
 .me__head { display: grid; gap: var(--space-3xs); }
 .me__fullname { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
@@ -177,13 +177,17 @@ body.app > .foot { grid-area: foot; }
 .me__label { margin: 0; color: var(--color-muted); font-size: var(--text-xs); font-weight: 500; }
 .me__grant { margin: 0; color: var(--color-ink-2); font-size: var(--text-xs); line-height: 1.6; }
 .me__grant code { overflow-wrap: anywhere; }
-.me__langs { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2xs); }
+/* the languages: a list, each by its flag and its own name; the one shown on a raised ground with a tick */
+.me__langs { display: grid; gap: var(--space-3xs); }
 .me__lang {
-  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); min-height: 32px; padding: 0 var(--space-sm);
-  border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-sm); background: none; color: var(--color-ink-2);
-  font: inherit; font-size: var(--text-sm); cursor: pointer;
+  display: flex; align-items: center; gap: var(--space-sm); min-height: 32px; padding: 0 var(--space-xs);
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-ink-2);
+  font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer;
 }
-.me__lang[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-wash); color: var(--color-ink); cursor: default; }
+.me__lang[aria-pressed="true"] { background: var(--color-paper-3); color: var(--color-ink); cursor: default; }
+.me__lang[aria-pressed="true"]::after {
+  content: ""; width: 4px; height: 8px; margin: -2px 4px 0 auto; border: solid var(--color-accent); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
 @media (hover: hover) { .me__lang:not([aria-pressed="true"]):hover { background: var(--color-paper-3); color: var(--color-ink); } }
 .me__out { justify-self: start; }
 .side__out .icon--out { margin-left: calc(var(--space-2xs) - var(--space-sm)); fill: currentColor; }

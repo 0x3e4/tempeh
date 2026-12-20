@@ -1,7 +1,7 @@
 // German for the dashboard and its sign-in (i18n.js, lang.go): each English
 // text of the page, as written in English, and its German. Strict JSON
 // between the braces; a test (i18n_test.go) checks every text has one.
-self.tempehDE = {
+self.tempehText = {
   "Tempeh - Dashboard": "Tempeh - Dashboard",
   "Tempeh dashboard, reload": "Tempeh-Dashboard, neu laden",
   "Identity-aware security gateway": "Identitätsbasiertes Sicherheits-Gateway",

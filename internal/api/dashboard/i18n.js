@@ -1,22 +1,25 @@
-// The dashboard's languages: English, its source and its keys, and German
-// (de.js). The server picks one for the page (lang.go: the choice made in
-// the sidebar, kept in the tempeh-lang cookie, or else the browser's
-// Accept-Language), says it in <html lang>, and for German adds de.js
-// before this script, which then hides the page (i18n-pending) until its static
-// text is translated: by app.js, first thing, or at DOMContentLoaded, or
-// after a second at most, so a German page never shows its English first.
+// The dashboard's languages: English, its source and its keys, and German,
+// Spanish, French and Simplified Chinese (de.js, es.js, fr.js, zh.js, each
+// self.tempehText). The server picks one for the page (lang.go: the choice
+// made in the account menu, kept in the tempeh-lang cookie, or else the
+// browser's Accept-Language), says it in <html lang>, and for one besides
+// English adds its file before this script, which then hides the page
+// (i18n-pending) until its static text is translated: by app.js, first
+// thing, or at DOMContentLoaded, or after a second at most, so a page never
+// shows its English first.
 //
-// t(text, vars) is a text in the language
-// shown, the English itself where German has none. The static text of a
-// page is translated by its exact words (whitespace collapsed); an element
-// with translate="no" keeps its own, as do code, kbd and samp.
+// t(text, vars) is a text in the language shown, the English itself where
+// the language has none. The static text of a page is translated by its
+// exact words (whitespace collapsed); an element with translate="no" keeps
+// its own, as do code, kbd and samp.
 (() => {
   "use strict";
   const COOKIE = "tempeh-lang";
-  const LANGS = { en: "English", de: "Deutsch" };
+  const LANGS = { en: "English", de: "Deutsch", es: "Español", fr: "Français", zh: "中文" }; // each in its own words
   const root = document.documentElement;
-  const lang = root.lang === "de" ? "de" : "en";
-  const dict = lang === "de" ? self.tempehDE || {} : {};
+  const asked = (root.lang || "en").split("-")[0]; // "zh-Hans": zh
+  const lang = Object.hasOwn(LANGS, asked) ? asked : "en";
+  const dict = lang !== "en" ? self.tempehText || {} : {};
   let done = false;
 
   const squash = (s) => s.replace(/\s+/g, " ").trim();
@@ -80,7 +83,7 @@
   // setLang keeps the choice for a year, for the dashboard's path and what
   // is under it (the sign-in), and draws the page again in it.
   function setLang(l) {
-    if (!LANGS[l]) return;
+    if (!Object.hasOwn(LANGS, l)) return;
     const path = location.pathname.replace(/[^/]*$/, "") || "/";
     document.cookie = COOKIE + "=" + l + "; path=" + path + "; max-age=31536000; samesite=lax" + (location.protocol === "https:" ? "; secure" : "");
     location.reload();

@@ -496,7 +496,7 @@ type signInView struct {
 func (v signInView) T(key string) string { return v.L.Tr(key, v.Vars...) }
 
 var signInTemplate = template.Must(template.New("sign-in").Parse(`<!doctype html>
-<html lang="{{.L}}">
+<html lang="{{.L.Tag}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

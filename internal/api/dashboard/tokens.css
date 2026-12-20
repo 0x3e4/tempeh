@@ -34,7 +34,7 @@
   --map-0: oklch(30% 0.01 85); --map-1: oklch(41% 0.045 73); --map-2: oklch(51% 0.065 73); --map-3: oklch(61% 0.085 73); --map-4: oklch(71.7% 0.098 73); --map-5: oklch(84% 0.08 80);
   --glyph-0: oklch(30% 0.01 85); --glyph-1: oklch(38% 0.012 85); --glyph-2: oklch(47% 0.014 85); --glyph-3: oklch(57% 0.016 85);
   --glyph-4: oklch(67% 0.018 85); --glyph-5: oklch(77% 0.018 85); --glyph-6: oklch(86% 0.016 85); --glyph-7: oklch(94% 0.012 85);
-  --font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --font-display: var(--font-body);
+  --font-body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; /* Chinese in its own face, Inter has none */ --font-display: var(--font-body);
   --font-mono: "Martian Mono", ui-monospace, monospace; --font-outlier: var(--font-mono);
   --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px;
   --radius-card: 10px; --radius-pill: 999px; --rule-hair: 1px; --shadow-card: none;

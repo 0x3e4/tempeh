@@ -16,13 +16,25 @@ func TestLangOf(t *testing.T) {
 		{"", "", "en"},
 		{"de-AT,de;q=0.9,en;q=0.8", "", "de"},
 		{"en-US,en;q=0.9,de;q=0.8", "", "en"},
-		{"fr-FR,fr;q=0.9,de;q=0.5", "", "de"}, // the first of the two it speaks
-		{"de;q=0.2,en;q=0.9", "", "en"},       // by q, not by place
+		{"fr-FR,fr;q=0.9,de;q=0.5", "", "fr"},
+		{"pt-BR,pt;q=0.9,de;q=0.5", "", "de"}, // the first it speaks
+		{"es-419,es;q=0.9", "", "es"},
+		{"zh-CN,zh;q=0.9", "", "zh"},
+		{"zh-Hans-CN", "", "zh"},
+		{"zh-TW,zh-Hant;q=0.9,en;q=0.5", "", "en"}, // Chinese only in its simplified script
+		{"zh-HK, de;q=0.8", "", "de"},
+		{"zh-SG", "", "zh"},
+		{"zh-Hans", "", "zh"},
+		{"ZH-hans-cn", "", "zh"},
+		{"zh-MO,fr;q=0.1", "", "fr"},
+		{"zh-Hant-CN", "", "en"},
+		{"de;q=0.2,en;q=0.9", "", "en"}, // by q, not by place
 		{"de;q=0", "", "en"},
 		{"ja", "", "en"},
-		{"de-DE", "en", "en"}, // the choice made in the sidebar wins
+		{"de-DE", "en", "en"}, // the choice made in the account menu wins
 		{"en", "de", "de"},
-		{"de", "fr", "de"}, // a cookie it does not speak is not a choice
+		{"de", "fr", "fr"},
+		{"de", "xx", "de"}, // a cookie it does not speak is not a choice
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		if c.accept != "" {
@@ -34,6 +46,9 @@ func TestLangOf(t *testing.T) {
 		if got := langOf(r); got != c.want {
 			t.Errorf("Accept-Language %q, cookie %q: %q, want %q", c.accept, c.cookie, got, c.want)
 		}
+	}
+	if lang("zh").Tag() != "zh-Hans" || lang("en").Tag() != "en" || lang("fr").Tag() != "fr" {
+		t.Error("tags")
 	}
 }
 
@@ -110,8 +125,9 @@ func TestConsentGerman(t *testing.T) {
 	}
 }
 
-// The dashboard's page: for German, de.js before i18n.js and lang="de";
-// for English, neither. Never hidden by the server: without scripts it shows.
+// The dashboard's page: for German, de.js before i18n.js and lang="de"; for
+// Chinese, zh.js and its script's tag; for English, neither. Never hidden
+// by the server: without scripts it shows.
 func TestIndexLanguage(t *testing.T) {
 	get := func(accept string) string {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -123,6 +139,10 @@ func TestIndexLanguage(t *testing.T) {
 	de := get("de")
 	if !strings.Contains(de, `<html lang="de">`) || !strings.Contains(de, `<script src="`+assets.url("de.js")+`"></script>`+"\n"+`<script src="`+assets.url("i18n.js")+`">`) {
 		t.Errorf("the German page lacks its language or de.js:\n%.600s", de)
+	}
+	zh := get("zh-CN, en;q=0.5")
+	if !strings.Contains(zh, `<html lang="zh-Hans">`) || !strings.Contains(zh, `<script src="`+assets.url("zh.js")+`"></script>`+"\n"+`<script src="`+assets.url("i18n.js")+`">`) || strings.Contains(zh, `src="de.js`) {
+		t.Errorf("the Chinese page lacks its language or zh.js:\n%.600s", zh)
 	}
 	en := get("en")
 	if !strings.Contains(en, `<html lang="en">`) || strings.Contains(en, `src="de.js`) || strings.Contains(en, "i18n-pending") {

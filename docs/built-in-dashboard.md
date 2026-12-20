@@ -356,16 +356,20 @@ and `secrets`.
 
 ## Language
 
-The dashboard speaks English and German, and so do its sign-in and the
-consent page for MCP clients. A browser that prefers German over English
-(`Accept-Language`) gets German. The account at the sidebar's foot
-changes it, and the browser keeps the choice in the `tempeh-lang` cookie.
+The dashboard speaks English, German, Spanish, French and Chinese
+(simplified), and so do its sign-in and the consent page for MCP
+clients. A browser gets the first of them it lists in `Accept-Language`,
+by its weight; one that asks for Chinese in its traditional script
+(`zh-TW`, `zh-Hant`) gets the next language it lists, or English. The
+account at the sidebar's foot changes it, and the browser keeps the
+choice in the `tempeh-lang` cookie.
 
-Some things stay English in both: rule titles, log and search fields, the
-search syntax, config keys and these docs. They are what you type and
-what other tools show, so one name for each works everywhere. Actions,
-modes and client categories show in German (*blockiert*, *Schatten*), but
-the search takes their value as tempeh records it: `action:block`.
+Some things stay English in every language: rule titles, log and search
+fields, the search syntax, config keys and these docs. They are what you
+type and what other tools show, so one name for each works everywhere.
+Actions, modes and client categories show translated (*blockiert*,
+*bloqueado*), but the search takes their value as tempeh records it:
+`action:block`.
 
 ## Icons and link previews
 

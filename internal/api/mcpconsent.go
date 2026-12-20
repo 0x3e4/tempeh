@@ -295,7 +295,7 @@ type consentView struct {
 }
 
 var consentTemplate = template.Must(template.New("consent").Funcs(pageFuncs).Parse(`<!doctype html>
-<html lang="{{.L}}">
+<html lang="{{.L.Tag}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

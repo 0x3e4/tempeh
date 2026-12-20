@@ -18,10 +18,14 @@
     .filter((p) => p !== "");
   // shown is a value from the data as the page shows it: did (what tempeh
   // did to a request), does (what a rule does), mode, category, actor and
-  // outcome have their German under "did:block" and so on in de.js; English
-  // shows the value itself. Filters, the search, links and the API keep the
-  // value: action:block finds blocked requests in either language.
+  // outcome have their translation under "did:block" and so on in each
+  // language's file (de.js, es.js, ...); English shows the value itself.
+  // Filters, the search, links and the API keep the value: action:block finds
+  // blocked requests in every language.
   const trv = (kind, v) => { const k = kind + ":" + v, s = tr(k); return s === k ? v : s; };
+  // midSentence is a name as it reads inside a sentence: its first letter
+  // small, but for German nouns and an acronym ("AI crawlers", "IA").
+  const midSentence = (s) => I18N.lang === "de" || /^.\p{Lu}/u.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
   const SHOWN = {
     did: { allow: trv("did", "allow"), block: trv("did", "block"), tarpit: trv("did", "tarpit"), challenge: trv("did", "challenge"),
       labyrinth: trv("did", "labyrinth") },
@@ -5366,7 +5370,7 @@
     const pick = (cat) => {
       const now = (rules.get(cat) || {}).action || "";
       if (!allowed.admin) return BOT_ACTIONS.find(([v]) => v === now)[1];
-      return el("select", { class: "select select--row", "aria-label": tr("What happens to {category}", { category: I18N.lang === "en" ? catName(cat).toLowerCase() : catName(cat) }),
+      return el("select", { class: "select select--row", "aria-label": tr("What happens to {category}", { category: midSentence(catName(cat)) }),
         onchange: (ev) => {
           const to = ev.target.value, path = "api/bots/" + encodeURIComponent(cat);
           doing(() => (to ? write("PUT", path, JSON.stringify({ action: to })) : write("DELETE", path)), catName(cat) + ": " + BOT_DOES[to] + ".");
@@ -10455,7 +10459,12 @@
     const b = me.querySelector("summary").getBoundingClientRect(), s = side.getBoundingClientRect();
     const rail = root.dataset.side === "folded" && !side.classList.contains("is-peek");
     mePanel.style.left = (rail ? s.right + 8 : b.left) + "px";
-    mePanel.style.bottom = Math.max(8, innerHeight - (rail ? b.bottom : b.top - 6)) + "px";
+    const bottom = Math.max(8, innerHeight - (rail ? b.bottom : b.top - 6));
+    mePanel.style.bottom = bottom + "px";
+    // a short window scrolls it, its top on the screen down to a window of
+    // about 200px; a property only the wide layout reads, so the drawer
+    // keeps no height of a wide window's
+    mePanel.style.setProperty("--me-max", Math.max(160, innerHeight - bottom - 8) + "px");
   };
   me.querySelector("summary").addEventListener("click", () => { if (!me.open) placeMe(true); }); // placed before it shows, not a frame after
   me.addEventListener("toggle", () => {

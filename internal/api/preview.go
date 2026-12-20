@@ -57,15 +57,16 @@ func previewTags(base string) string {
 }
 
 // serveIndex writes the dashboard's page with its preview tags, in r's
-// language: for German, de.js before i18n.js, which hides the page until
-// it is translated (so without scripts it shows, in English).
+// language: for one besides English, its file (de.js, zh.js) before
+// i18n.js, which hides the page until it is translated (so without scripts
+// it shows, in English).
 func (a *API) serveIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Add("Vary", "Accept-Language, Cookie")
 	page := strings.Replace(indexPage, "<!--preview-->", previewTags(a.dashboardBase(r)), 1)
-	if langOf(r) == "de" {
-		page = strings.Replace(page, `<html lang="en">`, `<html lang="de">`, 1)
-		page = strings.Replace(page, "<!--lang-->", `<script src="`+assets.url("de.js")+`"></script>`+"\n", 1)
+	if l := langOf(r); l != "en" {
+		page = strings.Replace(page, `<html lang="en">`, `<html lang="`+l.Tag()+`">`, 1)
+		page = strings.Replace(page, "<!--lang-->", `<script src="`+assets.url(langs[l].file)+`"></script>`+"\n", 1)
 	}
 	_, _ = io.WriteString(w, page)
 }
